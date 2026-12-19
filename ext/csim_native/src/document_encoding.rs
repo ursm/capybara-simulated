@@ -9,8 +9,8 @@ use encoding_rs::{Encoding, UTF_16BE, UTF_16LE, UTF_8, WINDOWS_1252, X_USER_DEFI
 
 use crate::dom::register;
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "decodeDocument", decode_document_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "decodeDocument", decode_document_op);
 }
 
 // __dom.decodeDocument(bytes, contentType, xhr) -> [text, encoding name]: the calling realm's document's, which a frame's
@@ -20,7 +20,7 @@ fn decode_document_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     let mut bytes = vec![0u8; view.byte_length()];
     view.copy_contents(&mut bytes);
     let content_type = args.get(1).to_rust_string_lossy(scope);
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let reading = if args.get(2).is_true() { Reading::Xhr } else { Reading::Navigation(inherited(scope, cid)) };
     let (text, used, _) = sniff(&bytes, &content_type, reading).decode(&bytes);
     let (Some(text), Some(name)) = (v8::String::new(scope, &text), v8::String::new(scope, used.name())) else { return };

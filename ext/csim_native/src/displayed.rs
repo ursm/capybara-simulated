@@ -426,7 +426,7 @@ fn area_rect(n: &NodeData) -> [f64; 4] {
 // is not yet known to stand, as it does once `laidOut` has said so; null where the realm has no engine.
 fn displayed_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let viewport = crate::viewport::of(scope, cid);
     let kept = kept(scope, cid, viewport);
     kept.laid_out |= args.get(1).is_true();
@@ -468,6 +468,6 @@ fn kept<'s>(scope: &'s mut v8::PinScope<'_, '_>, cid: i32, viewport: [f64; 2]) -
     let key = Key { generations: ANSWER_KEY.map(|w| g.get(w)), scroll: g.get(crate::dom::GEN_SCROLL), viewport, animated_at };
     arena.displayed.at(key)
 }
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "displayed", displayed_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "displayed", displayed_op);
 }

@@ -8,13 +8,13 @@
 use crate::dom::{call_host_step, dom, node_value, realm, realm_id, register, NodeId};
 use crate::session_history::navigation_ongoing_of;
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "runJavascriptURL", run_op, context_id);
-    register(scope, ns, "frameJavascriptURL", frame_url_op, context_id);
-    register(scope, ns, "javascriptURLSource", source_op, context_id);
-    register(scope, ns, "javascriptMarkup", markup_op, context_id);
-    register(scope, ns, "javascriptDocument", document_op, context_id);
-    register(scope, ns, "javascriptFrameDocument", frame_document_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "runJavascriptURL", run_op);
+    register(scope, ns, "frameJavascriptURL", frame_url_op);
+    register(scope, ns, "javascriptURLSource", source_op);
+    register(scope, ns, "javascriptMarkup", markup_op);
+    register(scope, ns, "javascriptDocument", document_op);
+    register(scope, ns, "javascriptFrameDocument", frame_document_op);
 }
 
 // Realm `cid`'s navigable's navigation to the `javascript:` URL `url` begun — its ongoing one from now on, a top-level
@@ -48,7 +48,7 @@ fn cancel(scope: &mut v8::PinScope<'_, '_>, container: NodeId) -> Option<()> {
 // __dom.runJavascriptURL(url): the calling realm's navigable navigated to it (`run`).
 fn run_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let url = args.get(0).to_rust_string_lossy(scope);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     run(scope, cid, &url);
 }
 // __dom.frameJavascriptURL(containerNid, realm, src) -> HTML "navigate" of container `containerNid`'s navigable, whose document
@@ -64,7 +64,7 @@ fn frame_url_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     if cancel(scope, container).is_none() {
         return;
     }
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     rv.set_null();
     if realm(scope, cid).navigation_verdict(cid, target, url.href(), false) == "navigate" {
         rv.set(crate::subresource_obtain::text(scope, url.href()));
@@ -77,7 +77,7 @@ fn frame_url_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 fn source_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let url = args.get(0).to_rust_string_lossy(scope);
     let navigation = args.get(1).number_value(scope).map_or(0, |n| n as u64);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = realm(scope, cid);
     if navigation_ongoing_of(arena, cid, navigation) && !arena.sandboxed(cid, crate::sandbox::SCRIPTS) {
         rv.set(crate::subresource_obtain::text(scope, &crate::url_ops::javascript_url_source(&url)));
@@ -90,7 +90,7 @@ fn source_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
 // have (frame_navigation.rs `hold_planned_of`).
 fn markup_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = &mut dom(scope).arena;
     if !args.get(0).is_string() || crate::navigation_plan::navigation_planned(arena, cid) {
         return;
@@ -103,7 +103,7 @@ fn markup_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
 // __dom.javascriptDocument(markup) -> a top-level document's replacement planned for the host, undefined — or a frame's the
 // container to replace it through, null where it has none now: its frame removed by the script.
 fn document_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = realm(scope, cid);
     if arena.top_level_realm(cid) == cid {
         let markup = args.get(0).to_rust_string_lossy(scope);

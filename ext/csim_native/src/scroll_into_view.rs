@@ -339,19 +339,19 @@ pub(crate) fn scroll_into_view(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: N
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "scrollIntoView", scroll_into_view_op, context_id);
-    crate::dom::register(scope, ns, "scrollIntoViewIfNeeded", scroll_if_needed_op, context_id);
-    crate::dom::register(scope, ns, "driverScrollBy", driver_scroll_by_op, context_id);
-    crate::dom::register(scope, ns, "driverScrollTo", driver_scroll_to_op, context_id);
-    crate::dom::register(scope, ns, "revealCaret", reveal_caret_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "scrollIntoView", scroll_into_view_op);
+    crate::dom::register(scope, ns, "scrollIntoViewIfNeeded", scroll_if_needed_op);
+    crate::dom::register(scope, ns, "driverScrollBy", driver_scroll_by_op);
+    crate::dom::register(scope, ns, "driverScrollTo", driver_scroll_to_op);
+    crate::dom::register(scope, ns, "revealCaret", reveal_caret_op);
 }
 
 // __dom.scrollIntoView(nid, block, inline) — `scroll_into_view`, aligned by the `ScrollLogicalPosition`s named.
 fn scroll_into_view_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = nid_arg(scope, &args, 0) else { return };
     let [block, inline] = [1, 2].map(|i| Align::named(&args.get(i).to_rust_string_lossy(scope)));
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     scroll_into_view(scope, cid, id, block, inline);
 }
 
@@ -362,7 +362,7 @@ fn scroll_into_view_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
 // `scroll` at every ancestor an editor reacts to (it hung Avo's ACE-backed code field).
 fn scroll_if_needed_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     rv.set_bool(scroll_if_needed(scope, cid, id, args.get(1).is_true()));
 }
 pub(crate) fn scroll_if_needed(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, nearest: bool) -> bool {
@@ -394,7 +394,7 @@ fn caret_reveal_plan(arena: &mut RealmArena, root: NodeId, rect: [f64; 4]) -> Ve
 // __dom.revealCaret(rootNid, nid, offset): the caret at (`nid`, `offset`) — its rect as the text geometry has it, the box of
 // what is there where the text has none (text_geometry.rs `caret_rect_of`) — shown in `rootNid` (`caret_reveal_plan`).
 fn reveal_caret_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let (Some(root), Some(node)) = (nid_arg(scope, &args, 0), nid_arg(scope, &args, 1)) else { return };
     let offset = args.get(2).uint32_value(scope).unwrap_or(0);
     if crate::walk_ops::lay_out_text(scope, cid).is_err() {
@@ -409,7 +409,7 @@ fn reveal_caret_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 fn driver_scroll_by_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = nid_arg(scope, &args, 0) else { return };
     let by = point_arg(scope, &args, 1);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     driver_scroll(scope, cid, id, DriverScroll::By(by));
 }
 // __dom.driverScrollTo(nid, position, x, y): Capybara's `scroll_to` of an element to a point, or (`x` and `y` null) to the
@@ -426,7 +426,7 @@ fn driver_scroll_to_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     } else {
         DriverScroll::To(point_arg(scope, &args, 2))
     };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     driver_scroll(scope, cid, id, how);
 }
 fn point_arg(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, at: i32) -> [f64; 2] {

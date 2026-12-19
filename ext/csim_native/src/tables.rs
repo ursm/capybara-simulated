@@ -6,12 +6,12 @@
 use crate::dom::{nodes_value, nid_arg, realm, realm_id, register, NodeData, NodeId, NodeKind, RealmArena};
 use crate::mutation::Change;
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "tableParts", table_parts, context_id);
-    register(scope, ns, "tableIndex", table_index, context_id);
-    register(scope, ns, "tableInsert", table_insert, context_id);
-    register(scope, ns, "tableRemove", table_remove, context_id);
-    register(scope, ns, "tableReplace", table_replace, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "tableParts", table_parts);
+    register(scope, ns, "tableIndex", table_index);
+    register(scope, ns, "tableInsert", table_insert);
+    register(scope, ns, "tableRemove", table_remove);
+    register(scope, ns, "tableReplace", table_replace);
 }
 
 // (…an HTML element of the local name `tag` — an SVG `<tr>` is no table part)
@@ -104,7 +104,7 @@ const TFOOT: u32 = 6;
 // __dom.tableParts(nid, part) -> a table's rows (0), a section's rows (1), a row's cells (2), a table's bodies (3), its
 // first caption (4), thead (5) or tfoot (6) child — in tree order, as `nodes_value` answers them.
 fn table_parts(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Some(id) = nid_arg(scope, &args, 0) else { return };
     let part = args.get(1).uint32_value(scope).unwrap_or(u32::MAX);
     let arena = realm(scope, cid);
@@ -128,7 +128,7 @@ const ROW_INDEX: u32 = 0;
 const SECTION_ROW_INDEX: u32 = 1;
 const CELL_INDEX: u32 = 2;
 fn table_index(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Some(id) = nid_arg(scope, &args, 0) else { return rv.set_int32(-1) };
     let which = args.get(1).uint32_value(scope);
     let arena = realm(scope, cid);
@@ -177,7 +177,7 @@ fn table_insert(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     let part = args.get(1).uint32_value(scope).unwrap_or(u32::MAX);
     let index = args.get(2).int32_value(scope).unwrap_or(-1);
     let Ok(steps) = v8::Local::<v8::Array>::try_from(args.get(3)) else { return };
-    let caller = realm_id(scope, &args);
+    let caller = realm_id(scope);
     let Some(cid) = crate::dom::dom(scope).arena.get(id).map(|n| n.realm) else { return };
     let arena = realm(scope, cid);
     // (…its name, and where it goes: the parent and the child it goes before — none for a table with no rows yet, whose
@@ -246,7 +246,7 @@ fn table_remove(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     let part = args.get(1).uint32_value(scope).unwrap_or(u32::MAX);
     let index = args.get(2).int32_value(scope).unwrap_or(-1);
     let Ok(steps) = v8::Local::<v8::Array>::try_from(args.get(3)) else { return };
-    let caller = realm_id(scope, &args);
+    let caller = realm_id(scope);
     let Some(cid) = crate::dom::dom(scope).arena.get(id).map(|n| n.realm) else { return };
     let arena = realm(scope, cid);
     let gone = match part {
@@ -281,7 +281,7 @@ fn table_replace(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     let Some(id) = nid_arg(scope, &args, 0) else { return };
     let part = args.get(1).uint32_value(scope).unwrap_or(u32::MAX);
     let Ok(steps) = v8::Local::<v8::Array>::try_from(args.get(2)) else { return };
-    let caller = realm_id(scope, &args);
+    let caller = realm_id(scope);
     let Some(cid) = crate::dom::dom(scope).arena.get(id).map(|n| n.realm) else { return };
     if !matches!(part, CAPTION | THEAD | TFOOT) {
         return;

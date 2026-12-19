@@ -5,8 +5,8 @@
 use crate::dom::{realm, realm_id, register};
 use crate::subresource_obtain::{text, text_or_null};
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "workerCreation", worker_creation_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "workerCreation", worker_creation_op);
 }
 
 // __dom.workerCreation(url, shared, type, name, credentials) -> the worker of the script at `url` as the host spawns it:
@@ -24,7 +24,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 // - `origin` the time it is made at and what its clock begins with (agent_clock.rs `worker_origin`).
 fn worker_creation_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let shared = args.get(1).is_true();
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let origin = crate::agent_clock::worker_origin(scope, cid, true);
     let cluster = crate::realm_location::agent_cluster_key(scope, cid);
     let arena = realm(scope, cid);

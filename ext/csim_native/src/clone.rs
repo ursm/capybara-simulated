@@ -31,15 +31,15 @@ use v8::{ValueDeserializerHelper, ValueSerializerHelper};
 
 use crate::dom::{dom, host_step, realm, realm_id, register};
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "structuredSerialize", structured_serialize, context_id);
-    register(scope, ns, "structuredDeserialize", structured_deserialize, context_id);
-    register(scope, ns, "structuredDiscard", structured_discard, context_id);
-    register(scope, ns, "structuredBytes", structured_bytes, context_id);
-    register(scope, ns, "structuredFromBytes", structured_from_bytes, context_id);
-    register(scope, ns, "structuredExport", structured_export, context_id);
-    register(scope, ns, "structuredImport", structured_import, context_id);
-    register(scope, ns, "structuredDropWire", structured_drop_wire, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "structuredSerialize", structured_serialize);
+    register(scope, ns, "structuredDeserialize", structured_deserialize);
+    register(scope, ns, "structuredDiscard", structured_discard);
+    register(scope, ns, "structuredBytes", structured_bytes);
+    register(scope, ns, "structuredFromBytes", structured_from_bytes);
+    register(scope, ns, "structuredExport", structured_export);
+    register(scope, ns, "structuredImport", structured_import);
+    register(scope, ns, "structuredDropWire", structured_drop_wire);
 }
 
 // What a serialization is for, as the bindings number it (`structuredSerialize`'s `mode`) — which says what it may
@@ -927,7 +927,7 @@ fn transfer(scope: &mut v8::PinScope<'_, '_>, list: Vec<Listed<'_>>, across: boo
 // to another, 2 for storage). The number is the isolate's: any realm of it may read the value back — one sharing
 // SharedArrayBuffers or WebAssembly.Modules a realm of the agent cluster it was serialized in alone.
 fn structured_serialize(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let mode = Mode::numbered(args.get(2).uint32_value(scope).unwrap_or(WITHIN_AGENT));
     let across = mode == Mode::Across;
     let check = Step::named("transferCheck");
@@ -989,7 +989,7 @@ fn abandon(scope: &mut v8::PinScope<'_, '_>, ports: &[v8::Local<'_, v8::Value>])
 fn structured_deserialize(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(number) = number_arg(scope, args.get(0)) else { return };
     let with_ports = args.get(1).boolean_value(scope);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Some(serialized) = dom(scope).serialized.remove(&number) else { return };
     if let Some(cluster) = &serialized.cluster {
         if crate::realm_location::agent_cluster_key(scope, cid) != *cluster {

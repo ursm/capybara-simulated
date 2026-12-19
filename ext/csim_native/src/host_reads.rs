@@ -10,10 +10,10 @@
 use crate::dom::{realm_id, NodeData, NodeId, NodeKind, RealmArena, STATE_CUSTOM, STATE_XML_DOCUMENT};
 use crate::reflect::{LONG, LONG_NON_NEGATIVE, UNSIGNED, UNSIGNED_POSITIVE, UNSIGNED_RANGE};
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "hostAttribute", host_attribute, context_id);
-    crate::dom::register(scope, ns, "hostValue", host_value, context_id);
-    crate::dom::register(scope, ns, "hostDescribe", host_describe, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "hostAttribute", host_attribute);
+    crate::dom::register(scope, ns, "hostValue", host_value);
+    crate::dom::register(scope, ns, "hostDescribe", host_describe);
 }
 
 // The HTML elements whose interface has the member, by the member's name: a URL's `href` and `src` (a `<base>`'s `href`
@@ -81,7 +81,7 @@ impl Answer {
 // The element `value` is the object of — and the realm whose arena holds it (the caller's where that realm is gone).
 fn element_of(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> Option<(NodeId, i32)> {
     let id = crate::node_handle::nid_of(scope, args.get(0))?;
-    let caller = realm_id(scope, args);
+    let caller = realm_id(scope);
     let d = crate::dom::dom(scope);
     let cid = d.arena.get(id)?.realm;
     Some((id, if d.arena.enter_known(cid).is_some() { cid } else { caller }))

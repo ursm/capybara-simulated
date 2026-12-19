@@ -161,9 +161,9 @@ pub(crate) fn encode(entries: &[(String, Value<'_>)], encoding: Option<&'static 
     body
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "formDataParts", form_data_op, context_id);
-    crate::dom::register(scope, ns, "multipartEncode", encode_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "formDataParts", form_data_op);
+    crate::dom::register(scope, ns, "multipartEncode", encode_op);
 }
 // __dom.multipartEncode(entries, boundary) -> the body (`encode`, in UTF-8) as a Uint8Array: `entries` a flat array,
 // each entry `name, value` for a field or `name, [filename, type, bytes]` for a file (its bytes a blob's bytes object, or

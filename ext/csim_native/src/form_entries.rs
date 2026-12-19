@@ -133,10 +133,10 @@ fn hard_wrap(text: &[u16], cols: usize) -> Vec<u16> {
     out
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "formEntries", form_entries, context_id);
-    crate::dom::register(scope, ns, "formSubmission", form_submission, context_id);
-    crate::dom::register(scope, ns, "formSubmitNext", form_submit_next, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "formEntries", form_entries);
+    crate::dom::register(scope, ns, "formSubmission", form_submission);
+    crate::dom::register(scope, ns, "formSubmitNext", form_submit_next);
 }
 
 impl RealmArena {
@@ -337,7 +337,7 @@ fn form_entries(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     let submitter = nid_arg(scope, &args, 1);
     let encoding = crate::dom::utf16_arg(scope, args.get(2));
     let at = (args.get(3).int32_value(scope).unwrap_or(0), args.get(4).int32_value(scope).unwrap_or(0));
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let entries = {
         let d = crate::dom::dom(scope);
         let arena: &RealmArena = d.arena.enter(cid);

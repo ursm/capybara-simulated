@@ -195,12 +195,12 @@ pub(crate) fn style_is_css(n: &NodeData) -> bool {
     n.plain_attr("type").is_none_or(|t| t.is_empty() || t.eq_ignore_ascii_case("text/css"))
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "associatesSheet", associates_sheet_op, context_id);
-    crate::dom::register(scope, ns, "styleIsCss", style_is_css_op, context_id);
-    crate::dom::register(scope, ns, "sheetGen", sheet_gen_op, context_id);
-    crate::dom::register(scope, ns, "takeStyleLoads", take_style_loads_op, context_id);
-    crate::dom::register(scope, ns, "ownerSheetShown", owner_sheet_shown_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "associatesSheet", associates_sheet_op);
+    crate::dom::register(scope, ns, "styleIsCss", style_is_css_op);
+    crate::dom::register(scope, ns, "sheetGen", sheet_gen_op);
+    crate::dom::register(scope, ns, "takeStyleLoads", take_style_loads_op);
+    crate::dom::register(scope, ns, "ownerSheetShown", owner_sheet_shown_op);
 }
 
 
@@ -256,8 +256,8 @@ pub(crate) fn forget_cascade_key(arena: &mut crate::dom::RealmArena, cid: i32) {
 
 // __dom.takeStyleLoads() -> the `<style>` elements owed a `load` since their sheets were made (`renew_sheet`), as
 // `nodes_value` answers them — none any more.
-fn take_style_loads_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+fn take_style_loads_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
     let owed = std::mem::take(&mut crate::dom::dom(scope).arena.style_loads_owed);
     rv.set(crate::dom::nodes_value(scope, cid, &owed));
 }
@@ -284,7 +284,7 @@ fn style_is_css_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 // __dom.ownerSheetShown(nid): a CSSStyleSheet shows the owner's sheet (`MadeSheet::shown`).
 fn owner_sheet_shown_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = nid_arg(scope, &args, 0) else { return };
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     if let Some(made) = crate::dom::realm(scope, cid).made_sheets.get_mut(&id).filter(|m| m.realm == cid) {
         made.shown = true;
     }

@@ -126,20 +126,20 @@ fn base_function<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<v8::Local<'s, v
     template.get_function(scope)
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     if let (Some(base), Some(name)) = (base_function(scope), v8::String::new(scope, "SearchParamsBase")) {
         ns.set(scope, name.into(), base.into());
     }
-    crate::dom::register(scope, ns, "searchParamsSize", size_op, context_id);
-    crate::dom::register(scope, ns, "searchParamsAppend", append_op, context_id);
-    crate::dom::register(scope, ns, "searchParamsDelete", delete_op, context_id);
-    crate::dom::register(scope, ns, "searchParamsGet", get_op, context_id);
-    crate::dom::register(scope, ns, "searchParamsGetAll", get_all_op, context_id);
-    crate::dom::register(scope, ns, "searchParamsHas", has_op, context_id);
-    crate::dom::register(scope, ns, "searchParamsSet", set_op, context_id);
-    crate::dom::register(scope, ns, "searchParamsSort", sort_op, context_id);
-    crate::dom::register(scope, ns, "searchParamsSerialize", serialize_op, context_id);
-    crate::dom::register(scope, ns, "searchParamsPairs", pairs_op, context_id);
+    crate::dom::register(scope, ns, "searchParamsSize", size_op);
+    crate::dom::register(scope, ns, "searchParamsAppend", append_op);
+    crate::dom::register(scope, ns, "searchParamsDelete", delete_op);
+    crate::dom::register(scope, ns, "searchParamsGet", get_op);
+    crate::dom::register(scope, ns, "searchParamsGetAll", get_all_op);
+    crate::dom::register(scope, ns, "searchParamsHas", has_op);
+    crate::dom::register(scope, ns, "searchParamsSet", set_op);
+    crate::dom::register(scope, ns, "searchParamsSort", sort_op);
+    crate::dom::register(scope, ns, "searchParamsSerialize", serialize_op);
+    crate::dom::register(scope, ns, "searchParamsPairs", pairs_op);
 }
 
 fn text(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>) -> String {

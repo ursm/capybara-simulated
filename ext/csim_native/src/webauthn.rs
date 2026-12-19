@@ -765,28 +765,28 @@ pub(crate) fn set_user_verified_for_ruby(partition: u64, id: String, verified: b
 }
 
 // ── The bindings' ops ───────────────────────────────────────────────────────────────────────────────────────────────
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "webauthnCreate", create_op, context_id);
-    register(scope, ns, "webauthnGet", get_op, context_id);
-    register(scope, ns, "webauthnLifetime", lifetime_op, context_id);
-    register(scope, ns, "webauthnAsk", ask_op, context_id);
-    register(scope, ns, "webauthnExpire", expire_op, context_id);
-    register(scope, ns, "webauthnCancel", cancel_op, context_id);
-    register(scope, ns, "webauthnSignalUnknownCredential", signal_unknown_credential_op, context_id);
-    register(scope, ns, "webauthnSignalAllAcceptedCredentials", signal_all_accepted_credentials_op, context_id);
-    register(scope, ns, "webauthnSignalCurrentUserDetails", signal_current_user_details_op, context_id);
-    register(scope, ns, "webauthnPlatformAuthenticatorAvailable", platform_authenticator_available_op, context_id);
-    register(scope, ns, "webauthnClientCapabilities", client_capabilities_op, context_id);
-    register(scope, ns, "webauthnResponseJSON", response_json_op, context_id);
-    register(scope, ns, "webauthnOptionsFromJSON", options_from_json_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "webauthnCreate", create_op);
+    register(scope, ns, "webauthnGet", get_op);
+    register(scope, ns, "webauthnLifetime", lifetime_op);
+    register(scope, ns, "webauthnAsk", ask_op);
+    register(scope, ns, "webauthnExpire", expire_op);
+    register(scope, ns, "webauthnCancel", cancel_op);
+    register(scope, ns, "webauthnSignalUnknownCredential", signal_unknown_credential_op);
+    register(scope, ns, "webauthnSignalAllAcceptedCredentials", signal_all_accepted_credentials_op);
+    register(scope, ns, "webauthnSignalCurrentUserDetails", signal_current_user_details_op);
+    register(scope, ns, "webauthnPlatformAuthenticatorAvailable", platform_authenticator_available_op);
+    register(scope, ns, "webauthnClientCapabilities", client_capabilities_op);
+    register(scope, ns, "webauthnResponseJSON", response_json_op);
+    register(scope, ns, "webauthnOptionsFromJSON", options_from_json_op);
 }
 
 fn partition_arg(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> u64 {
     args.get(0).number_value(scope).unwrap_or(0.0) as u64
 }
 // The calling realm's document, as `Caller` says of it.
-fn caller(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> Caller {
-    let realm = realm_id(scope, args);
+fn caller(scope: &mut v8::PinScope<'_, '_>) -> Caller {
+    let realm = realm_id(scope);
     let arena = &mut crate::dom::dom(scope).arena;
     let (cross_origin, top_origin) = crate::referrer::ancestors_of_document(arena, realm);
     let has_transient_activation = arena.transiently_activated(realm);
@@ -900,7 +900,7 @@ fn permitted(scope: &mut v8::PinScope<'_, '_>, realm: i32, feature: &str) -> Opt
 // §2.5.4 "Create a Credential" and [[Create]]'s client steps, a cross-origin caller's user activation consumed by them
 // (§5.1.3 step 2), whatever comes of them after: the request's number, undefined for a signal already aborted.
 fn begin_create_steps(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, options: v8::Local<'_, v8::Object>) -> Option<f64> {
-    let realm = realm_id(scope, args);
+    let realm = realm_id(scope);
     fully_active(scope, realm)?;
     let pk = public_key(scope, options)?;
     permitted(scope, realm, "publickey-credentials-create")?;
@@ -911,7 +911,7 @@ fn begin_create_steps(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallb
     let conditional = member_text(scope, options, "mediation").as_deref() == Some("conditional");
     let creation = creation_options(scope, pk, conditional)?;
     let lifetime = lifetime_of(creation.timeout);
-    let caller = caller(scope, args);
+    let caller = caller(scope);
     if caller.cross_origin && !conditional {
         crate::dom::dom(scope).arena.consume_activation(realm);
     }
@@ -922,7 +922,7 @@ fn begin_create_steps(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallb
 // here, its TypeError; and "silent", a public key credential always taking a gesture, before any WebAuthn step looks at
 // the options.)
 fn begin_get_steps(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, options: v8::Local<'_, v8::Object>) -> Option<f64> {
-    let realm = realm_id(scope, args);
+    let realm = realm_id(scope);
     fully_active(scope, realm)?;
     if args.get(1).is_true() {
         return None;
@@ -940,7 +940,7 @@ fn begin_get_steps(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallback
     let conditional = mediation.as_deref() == Some("conditional");
     let assertion = request_options(scope, pk, conditional);
     let lifetime = (!conditional).then(|| lifetime_of(assertion.timeout));
-    let caller = caller(scope, args);
+    let caller = caller(scope);
     let request = begin_get(assertion, &caller).map_or_else(Request::Refused, Request::Get);
     Some(make_active(scope, realm, lifetime, request))
 }
@@ -959,15 +959,15 @@ fn get_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
     }
 }
 // The request `number` of the calling realm's document, out of it — none where it is no longer the active one.
-fn take_active(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, number: f64) -> Option<Box<ActiveRequest>> {
-    let realm = realm_id(scope, args);
+fn take_active(scope: &mut v8::PinScope<'_, '_>, number: f64) -> Option<Box<ActiveRequest>> {
+    let realm = realm_id(scope);
     let state = crate::dom::dom(scope).arena.realm_state_mut(realm)?;
     state.webauthn_request.take_if(|active| active.number as f64 == number)
 }
 // __dom.webauthnLifetime(number) -> its lifetime timer's ms, undefined for none.
 fn lifetime_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let number = args.get(0).number_value(scope).unwrap_or(0.0);
-    let realm = realm_id(scope, &args);
+    let realm = realm_id(scope);
     let lifetime = crate::dom::dom(scope).arena.realm_state(realm).and_then(|state| state.webauthn_request.as_ref()).filter(|active| active.number as f64 == number).and_then(|active| active.lifetime);
     if let Some(lifetime) = lifetime {
         rv.set_double(lifetime);
@@ -977,7 +977,7 @@ fn lifetime_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 // active one.
 fn expire_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let number = args.get(0).number_value(scope).unwrap_or(0.0);
-    if take_active(scope, &args, number).is_some() {
+    if take_active(scope, number).is_some() {
         throw(scope, Failure { name: "NotAllowedError", message: NOT_ALLOWED.to_owned() });
     }
 }
@@ -986,7 +986,7 @@ fn expire_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
 fn ask_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let partition = partition_arg(scope, &args);
     let number = args.get(1).number_value(scope).unwrap_or(0.0);
-    let Some(active) = take_active(scope, &args, number) else { return };
+    let Some(active) = take_active(scope, number) else { return };
     let asked = match &active.request {
         Request::Silent => return rv.set_null(),
         Request::Refused(_) => None,
@@ -999,7 +999,7 @@ fn ask_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
         }
         Some(Asked::Refused(failure)) => return throw(scope, failure),
         Some(Asked::Waits) => {
-            let realm = realm_id(scope, &args);
+            let realm = realm_id(scope);
             if let Some(state) = crate::dom::dom(scope).arena.realm_state_mut(realm) {
                 state.webauthn_request = Some(active);
             }
@@ -1058,7 +1058,7 @@ fn common_members(scope: &mut v8::PinScope<'_, '_>, out: v8::Local<'_, v8::Objec
 // __dom.webauthnCancel(number): the authenticators cancelled (§6.3.4): an aborted request gone from its document.
 fn cancel_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let number = args.get(0).number_value(scope).unwrap_or(0.0);
-    take_active(scope, &args, number);
+    take_active(scope, number);
 }
 
 // ── JSON (§5.1, §5.1.8, §5.1.9) ─────────────────────────────────────────────────────────────────────────────────────
@@ -1160,16 +1160,16 @@ fn signalled_id(member: &str, name: &str, text: &str) -> Outcome<Vec<u8>> {
     base64url_decode(text).map_or_else(|| fail("TypeError", format!("Failed to execute '{member}' on 'PublicKeyCredential': Invalid base64url string for {name}.")), Ok)
 }
 // A signal's arguments: the dictionary, its RP ID checked (§5.1.10.1).
-fn signal_rp_id(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, options: v8::Local<'_, v8::Object>) -> Outcome<String> {
+fn signal_rp_id(scope: &mut v8::PinScope<'_, '_>, options: v8::Local<'_, v8::Object>) -> Outcome<String> {
     let requested = member_text(scope, options, "rpId");
-    caller(scope, args).rp_id(requested.as_deref())
+    caller(scope).rp_id(requested.as_deref())
 }
 // __dom.webauthnSignalUnknownCredential(partition, options)
 fn signal_unknown_credential_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let partition = partition_arg(scope, &args);
     let Ok(options) = v8::Local::<v8::Object>::try_from(args.get(1)) else { return };
     let credential_id = member_text(scope, options, "credentialId").unwrap_or_default();
-    let outcome = signalled_id("signalUnknownCredential", "credentialId", &credential_id).and_then(|id| Ok((id, signal_rp_id(scope, &args, options)?)));
+    let outcome = signalled_id("signalUnknownCredential", "credentialId", &credential_id).and_then(|id| Ok((id, signal_rp_id(scope, options)?)));
     match outcome {
         Ok((id, rp_id)) => unknown_credential(partition, &rp_id, &id),
         Err(failure) => throw(scope, failure),
@@ -1184,7 +1184,7 @@ fn signal_all_accepted_credentials_op(scope: &mut v8::PinScope<'_, '_>, args: v8
     let accepted = member_list(scope, options, "allAcceptedCredentialIds", |scope, item| Some(item.to_rust_string_lossy(scope)));
     let outcome = signalled_id(MEMBER, "userId", &user_id).and_then(|user_id| {
         let accepted = accepted.iter().map(|id| signalled_id(MEMBER, "allAcceptedCredentialIds", id)).collect::<Outcome<Vec<_>>>()?;
-        Ok((user_id, accepted, signal_rp_id(scope, &args, options)?))
+        Ok((user_id, accepted, signal_rp_id(scope, options)?))
     });
     match outcome {
         Ok((user_id, accepted, rp_id)) => all_accepted_credentials(partition, &rp_id, &user_id, &accepted),
@@ -1195,7 +1195,7 @@ fn signal_all_accepted_credentials_op(scope: &mut v8::PinScope<'_, '_>, args: v8
 fn signal_current_user_details_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(options) = v8::Local::<v8::Object>::try_from(args.get(0)) else { return };
     let user_id = member_text(scope, options, "userId").unwrap_or_default();
-    let outcome = signalled_id("signalCurrentUserDetails", "userId", &user_id).and_then(|_| signal_rp_id(scope, &args, options));
+    let outcome = signalled_id("signalCurrentUserDetails", "userId", &user_id).and_then(|_| signal_rp_id(scope, options));
     if let Err(failure) = outcome {
         throw(scope, failure);
     }

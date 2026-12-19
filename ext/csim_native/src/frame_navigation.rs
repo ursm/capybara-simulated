@@ -391,51 +391,51 @@ impl RealmArena {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "frameLoadBegin", frame_load_begin, context_id);
-    crate::dom::register(scope, ns, "frameLoadNext", frame_load_next, context_id);
-    crate::dom::register(scope, ns, "renavigateFrame", renavigate_frame, context_id);
-    crate::dom::register(scope, ns, "frameLoadGate", frame_load_gate, context_id);
-    crate::dom::register(scope, ns, "frameNav", frame_nav, context_id);
-    crate::dom::register(scope, ns, "frameAttributesNavigate", frame_attributes_navigate, context_id);
-    crate::dom::register(scope, ns, "takeSwDeferredFrames", take_sw_deferred_frames, context_id);
-    crate::dom::register(scope, ns, "swDeferredReplays", sw_deferred_replays, context_id);
-    crate::dom::register(scope, ns, "setFrameNav", set_frame_nav, context_id);
-    crate::dom::register(scope, ns, "loadDelaySettled", load_delay_settled, context_id);
-    crate::dom::register(scope, ns, "loadDelayedNow", load_delayed_now, context_id);
-    crate::dom::register(scope, ns, "loadDueIn", load_due_in, context_id);
-    crate::dom::register(scope, ns, "loadWaitsOnImages", load_waits_on_images, context_id);
-    crate::dom::register(scope, ns, "loadTaskOwes", load_task_owes, context_id);
-    crate::dom::register(scope, ns, "loadTaskPays", load_task_pays, context_id);
-    crate::dom::register(scope, ns, "supersedeFrameNav", supersede_frame_nav, context_id);
-    crate::dom::register(scope, ns, "containerDiscarding", container_discarding, context_id);
-    crate::dom::register(scope, ns, "containerDiscarded", container_discarded, context_id);
-    crate::dom::register(scope, ns, "frameNavUrl", frame_nav_url, context_id);
-    crate::dom::register(scope, ns, "setFrameNavUrl", set_frame_nav_url, context_id);
-    crate::dom::register(scope, ns, "frameLoadFired", frame_load_fired, context_id);
-    crate::dom::register(scope, ns, "hostCommitBegins", host_commit_begins, context_id);
-    crate::dom::register(scope, ns, "frameSrcdocCommits", frame_srcdoc_commits, context_id);
-    crate::dom::register(scope, ns, "frameLoadingSrcdoc", frame_loading_srcdoc, context_id);
-    crate::dom::register(scope, ns, "frameTraversalSrcdoc", frame_traversal_srcdoc, context_id);
-    crate::dom::register(scope, ns, "frameDestination", frame_destination, context_id);
-    crate::dom::register(scope, ns, "cancelFrameNavigation", cancel_frame_navigation, context_id);
-    crate::dom::register(scope, ns, "stopFrameLoading", stop_frame_loading, context_id);
-    crate::dom::register(scope, ns, "stopChildFramesLoading", stop_child_frames_loading, context_id);
-    crate::dom::register(scope, ns, "navigationTurnQueued", navigation_turn_queued, context_id);
-    crate::dom::register(scope, ns, "navigationTurnDelay", navigation_turn_delay, context_id);
-    crate::dom::register(scope, ns, "navigationTurnKey", navigation_turn_key, context_id);
-    crate::dom::register(scope, ns, "navigationTurnRan", navigation_turn_ran, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "frameLoadBegin", frame_load_begin);
+    crate::dom::register(scope, ns, "frameLoadNext", frame_load_next);
+    crate::dom::register(scope, ns, "renavigateFrame", renavigate_frame);
+    crate::dom::register(scope, ns, "frameLoadGate", frame_load_gate);
+    crate::dom::register(scope, ns, "frameNav", frame_nav);
+    crate::dom::register(scope, ns, "frameAttributesNavigate", frame_attributes_navigate);
+    crate::dom::register(scope, ns, "takeSwDeferredFrames", take_sw_deferred_frames);
+    crate::dom::register(scope, ns, "swDeferredReplays", sw_deferred_replays);
+    crate::dom::register(scope, ns, "setFrameNav", set_frame_nav);
+    crate::dom::register(scope, ns, "loadDelaySettled", load_delay_settled);
+    crate::dom::register(scope, ns, "loadDelayedNow", load_delayed_now);
+    crate::dom::register(scope, ns, "loadDueIn", load_due_in);
+    crate::dom::register(scope, ns, "loadWaitsOnImages", load_waits_on_images);
+    crate::dom::register(scope, ns, "loadTaskOwes", load_task_owes);
+    crate::dom::register(scope, ns, "loadTaskPays", load_task_pays);
+    crate::dom::register(scope, ns, "supersedeFrameNav", supersede_frame_nav);
+    crate::dom::register(scope, ns, "containerDiscarding", container_discarding);
+    crate::dom::register(scope, ns, "containerDiscarded", container_discarded);
+    crate::dom::register(scope, ns, "frameNavUrl", frame_nav_url);
+    crate::dom::register(scope, ns, "setFrameNavUrl", set_frame_nav_url);
+    crate::dom::register(scope, ns, "frameLoadFired", frame_load_fired);
+    crate::dom::register(scope, ns, "hostCommitBegins", host_commit_begins);
+    crate::dom::register(scope, ns, "frameSrcdocCommits", frame_srcdoc_commits);
+    crate::dom::register(scope, ns, "frameLoadingSrcdoc", frame_loading_srcdoc);
+    crate::dom::register(scope, ns, "frameTraversalSrcdoc", frame_traversal_srcdoc);
+    crate::dom::register(scope, ns, "frameDestination", frame_destination);
+    crate::dom::register(scope, ns, "cancelFrameNavigation", cancel_frame_navigation);
+    crate::dom::register(scope, ns, "stopFrameLoading", stop_frame_loading);
+    crate::dom::register(scope, ns, "stopChildFramesLoading", stop_child_frames_loading);
+    crate::dom::register(scope, ns, "navigationTurnQueued", navigation_turn_queued);
+    crate::dom::register(scope, ns, "navigationTurnDelay", navigation_turn_delay);
+    crate::dom::register(scope, ns, "navigationTurnKey", navigation_turn_key);
+    crate::dom::register(scope, ns, "navigationTurnRan", navigation_turn_ran);
     let turn_due = crate::dom::dom(scope).arena.frame_navigations.1.turn_due.store();
     crate::dom::view_word(scope, ns, "navigationTurnDue", turn_due);
-    crate::dom::register(scope, ns, "frameNavAsks", frame_nav_asks, context_id);
-    crate::dom::register(scope, ns, "frameNavigationFinalized", frame_navigation_finalized, context_id);
-    crate::dom::register(scope, ns, "takeFrameNavigations", take_frame_navigations, context_id);
-    crate::dom::register(scope, ns, "frameContent", frame_content, context_id);
-    crate::dom::register(scope, ns, "setFrameContent", set_frame_content, context_id);
-    crate::dom::register(scope, ns, "frameBlobLoaded", frame_blob_loaded, context_id);
-    crate::dom::register(scope, ns, "processFrameSrc", process_frame_src, context_id);
-    crate::dom::register(scope, ns, "takeFrameSandbox", take_frame_sandbox, context_id);
-    crate::dom::register(scope, ns, "releaseFrameSandbox", release_frame_sandbox, context_id);
+    crate::dom::register(scope, ns, "frameNavAsks", frame_nav_asks);
+    crate::dom::register(scope, ns, "frameNavigationFinalized", frame_navigation_finalized);
+    crate::dom::register(scope, ns, "takeFrameNavigations", take_frame_navigations);
+    crate::dom::register(scope, ns, "frameContent", frame_content);
+    crate::dom::register(scope, ns, "setFrameContent", set_frame_content);
+    crate::dom::register(scope, ns, "frameBlobLoaded", frame_blob_loaded);
+    crate::dom::register(scope, ns, "processFrameSrc", process_frame_src);
+    crate::dom::register(scope, ns, "takeFrameSandbox", take_frame_sandbox);
+    crate::dom::register(scope, ns, "releaseFrameSandbox", release_frame_sandbox);
 }
 
 // HTML "shared attribute processing steps for iframe and frame elements" step 3, as the frame `container`'s attributes
@@ -531,7 +531,7 @@ fn release_frame_sandbox(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
 // makes being made.
 fn take_frame_sandbox(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(container) = nid_arg(scope, &args, 0) else { return rv.set_null() };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let sandbox = crate::dom::realm(scope, cid).take_frame_sandbox(container);
     match sandbox.and_then(|s| v8::String::new(scope, &s)) {
         Some(s) => rv.set(s.into()),
@@ -541,7 +541,7 @@ fn take_frame_sandbox(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
 // __dom.processFrameSrc(containerNid) -> whether `process_src` refused the frame's `src`.
 fn process_frame_src(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(container) = nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     rv.set_bool(process_src(crate::dom::realm(scope, cid), container));
 }
 
@@ -559,7 +559,7 @@ fn frame_blob_loaded(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     let Some(container) = nid_arg(scope, &args, 0) else { return };
     let url = utf16_arg(scope, args.get(1));
     let (reload, take) = (args.get(2).is_true(), args.get(3).is_true());
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Some(nav) = crate::dom::realm(scope, cid).frame_navigations.0.get_mut(&container) else { return };
     let answer = if nav.contents[CONTENT_PENDING_BLOB].as_ref().is_some_and(|c| c.url == url) {
         nav.contents[CONTENT_LOADED] = if take { nav.contents[CONTENT_PENDING_BLOB].take() } else { nav.contents[CONTENT_PENDING_BLOB].clone() };
@@ -579,7 +579,7 @@ fn frame_content(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     let Some(container) = nid_arg(scope, &args, 0) else { return rv.set_null() };
     let slot = args.get(1).uint32_value(scope).unwrap_or(u32::MAX) as usize;
     let take = args.get(2).is_true();
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let content = crate::dom::realm(scope, cid).frame_navigations.0.get_mut(&container).and_then(|nav| nav.contents.get_mut(slot)).and_then(|c| if take { c.take() } else { c.clone() });
     let Some(content) = content else { return rv.set_null() };
     let url = utf16_value(scope, &content.url);
@@ -635,7 +635,7 @@ fn set_frame_content(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
         let (referrer, policy, csp) = (text(scope, args.get(5)), text(scope, args.get(6)), text(scope, args.get(7)));
         Content { url, bytes, content_type, referrer, policy, csp }
     });
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     // (…none carried by a container with no navigation state: nothing to make for it)
     if content.is_none() && !arena.frame_navigations.0.contains_key(&container) {
@@ -701,7 +701,7 @@ fn frame_destination(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
 // navigation made about to run — one its `load` handler begins of the frame after it the frame's next.
 fn host_commit_begins(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(container) = nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     let pending = arena.frame_nav_has(container, COMMIT_PENDING);
     let nav = arena.frame_navigation(container);
@@ -716,14 +716,14 @@ fn host_commit_begins(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
 // null for none. __dom.frameTraversalSrcdoc(containerNid, markup) — a traversal's: what its build loads.
 fn frame_srcdoc_commits(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(container) = nid_arg(scope, &args, 0) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let nav = crate::dom::realm(scope, cid).frame_navigation(container);
     nav.document_srcdoc = nav.loading_srcdoc.take();
 }
 fn frame_loading_srcdoc(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
     let Some(container) = nid_arg(scope, &args, 0) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let srcdoc = crate::dom::realm(scope, cid).frame_navigations.0.get(&container).and_then(|nav| nav.loading_srcdoc.clone());
     if let Some(s) = srcdoc.and_then(|s| v8::String::new(scope, &s)) {
         rv.set(s.into());
@@ -732,7 +732,7 @@ fn frame_loading_srcdoc(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
 fn frame_traversal_srcdoc(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(container) = nid_arg(scope, &args, 0) else { return };
     let srcdoc = args.get(1).to_rust_string_lossy(scope);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     crate::dom::realm(scope, cid).frame_navigation(container).traversal_srcdoc = Some(srcdoc);
 }
 // A navigation of frame realm `realm`'s navigable begun: its document aborted where its parser is active still (HTML
@@ -885,7 +885,7 @@ fn take_frame_navigations(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
 // history step" sets its ongoing navigation to "traversal").
 fn cancel_frame_navigation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(container) = nid_arg(scope, &args, 0) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     crate::dom::realm(scope, cid).cancel_frame_navigation(container);
 }
 impl RealmArena {
@@ -919,7 +919,7 @@ fn frame_load_fired(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let Some(container) = nid_arg(scope, &args, 0) else { return };
     let Some(at) = args.get(1).number_value(scope) else { return };
     let committed = args.get(2).is_true();
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     if committed {
         arena.set_frame_nav(container, LOAD_FIRED, true);
@@ -931,7 +931,7 @@ fn frame_load_fired(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 // be unloaded (`RealmArena::frame_nav_asks`), -1 for none: the one it owes, no document above it asking already.
 fn frame_nav_asks(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(container) = nid_arg(scope, &args, 0) else { return rv.set_int32(-1) };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     rv.set_int32(crate::dom::realm(scope, cid).frame_nav_asks(container, None, -1));
 }
 impl RealmArena {
@@ -969,7 +969,7 @@ fn frame_attributes_navigate(scope: &mut v8::PinScope<'_, '_>, args: v8::Functio
     };
     let Some(container) = crate::node_handle::nid_of(scope, args.get(0)) else { return answer(scope, rv, ATTR_NAV_NO_ENTRY, "") };
     let doc = crate::node_handle::document_nid(scope, args.get(0));
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     let Some(realm) = arena.frame_realm(container) else { return answer(scope, rv, ATTR_NAV_NO_ENTRY, "") };
     let Some(node) = arena.get(container) else { return answer(scope, rv, ATTR_NAV_NO_ENTRY, "") };
@@ -1021,7 +1021,7 @@ fn renavigate_frame(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
         v.map(|v| v.to_rust_string_lossy(scope))
     });
     let (prompted, coming) = (args.get(7).is_true(), args.get(8).is_true());
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     if by_attributes {
         arena.set_frame_nav(container, URL_NAV, false);
@@ -1067,15 +1067,15 @@ fn renavigate_frame(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 // __dom.frameNav(containerNid) -> the container's navigation flags.
 fn frame_nav(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(container) = nid_arg(scope, &args, 0) else { return rv.set_uint32(0) };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     rv.set_uint32(crate::dom::realm(scope, cid).frame_nav(container));
 }
 
 // __dom.takeSwDeferredFrames() -> the containers of the calling realm whose builds are parked on a service worker still
 // activating (`DEFERRED_SW`) and not yet handed to a replay — handed now — in the order they were parked: what an
 // activation's change replays, each parked until its replay runs (its `FN_DEFERRED_SW` cleared then, the bindings').
-fn take_sw_deferred_frames(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn take_sw_deferred_frames(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     let ours: Vec<NodeId> = arena.frame_navigations.0.keys().copied().filter(|&c| arena.get(c).is_some_and(|n| n.realm == cid)).collect();
     let mut parked: Vec<(u32, NodeId)> = Vec::new();
@@ -1096,7 +1096,7 @@ fn take_sw_deferred_frames(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
 // connected — its whole navigation's steps, the build re-parking where another worker of its scope is activating.
 fn sw_deferred_replays(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(container) = nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     arena.set_frame_nav(container, DEFERRED_SW, false);
     rv.set_bool(arena.is_connected(container));
@@ -1173,7 +1173,7 @@ fn owe_container_load_of(scope: &mut v8::PinScope<'_, '_>, realm: i32) -> bool {
 // which an earlier load of its fired already.
 fn load_task_owes(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let due = args.get(0).uint32_value(scope).unwrap_or(crate::document_lifecycle::DUE_PARSED);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     rv.set_bool(match due {
         crate::document_lifecycle::DUE_PARSED => *load_delay_of(scope, cid) == CONTAINER_LOAD_OWED,
         due => due == crate::document_lifecycle::DUE_WRITTEN,
@@ -1182,7 +1182,7 @@ fn load_task_owes(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 fn load_task_pays(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (owes, fired) = (args.get(0).is_true(), args.get(1).is_true());
     let written = args.get(2).uint32_value(scope).is_some_and(|due| due != crate::document_lifecycle::DUE_PARSED);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     if !fired {
         let delayed = if owes { owe_container_load_of(scope, cid) } else { *load_delay_of(scope, cid) != 0 };
         if !written || delayed {
@@ -1194,23 +1194,23 @@ fn load_task_pays(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 
 // __dom.loadDelaySettled() -> whether the calling realm's document's load was delayed and nothing delays it now
 // (`load_delayed_here`): its load due.
-fn load_delay_settled(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn load_delay_settled(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     rv.set_bool(arena.realm_state(cid).is_some_and(|s| s.load_delay != 0) && !arena.load_delayed_here(cid));
 }
 // __dom.loadDelayedNow() -> whether something delays the calling realm's document's load event now: what
 // `load_delayed_here` counts, or a load gate's work still to run (load_gates.rs).
-fn load_delayed_now(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn load_delayed_now(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     rv.set_bool(arena.load_delayed_here(cid) || arena.realm_state(cid).is_some_and(|s| s.load_gates.pending()));
 }
 // __dom.loadWaitsOnImages() -> whether the calling realm's document's load — or that of a child navigable's document,
 // however deep, as an iframe's delays its container's — still to fire, waits on an image the host is fetching on a thread
 // of its own: what a visit waits for in real time (browser.rb `await_document_load`), its landing then on the clock.
-fn load_waits_on_images(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn load_waits_on_images(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     rv.set_bool(waits_on_images(crate::dom::realm(scope, cid), cid));
 }
 fn waits_on_images(arena: &RealmArena, cid: i32) -> bool {
@@ -1220,8 +1220,8 @@ fn waits_on_images(arena: &RealmArena, cid: i32) -> bool {
 // __dom.loadDueIn() -> how many ms after now the earliest work the calling realm's document's load still waits on is due —
 // 0 for work due now — -1 where its load came, or waits on nothing the event loop is to reach (`load_due_at`): what a
 // visit steps the event loop to before it returns (browser.rb `await_document_load`).
-fn load_due_in(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn load_due_in(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let clock = crate::dom::realm(scope, cid).event_loop.clock;
     rv.set_double(load_due_at(scope, cid).map_or(-1.0, |at| (at - clock).max(0.0)));
 }
@@ -1281,7 +1281,7 @@ fn set_frame_nav(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     let Some(container) = nid_arg(scope, &args, 0) else { return };
     let flags = args.get(1).uint32_value(scope).unwrap_or(0);
     let on = args.get(2).boolean_value(scope);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     crate::dom::realm(scope, cid).set_frame_nav(container, flags, on);
 }
 impl RealmArena {
@@ -1333,7 +1333,7 @@ impl RealmArena {
 fn container_discarding(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
     let Some(container) = nid_arg(scope, &args, 0) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     let Some(realm) = arena.frame_realm(container).filter(|&r| !arena.unloading(r)) else { return };
     let above = arena.ancestor_unloading(realm);
@@ -1351,7 +1351,7 @@ fn container_discarding(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
 // loaded and the one loaded last, gone with it: the new one loads its `src`.
 fn container_discarded(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(container) = nid_arg(scope, &args, 0) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     let lost = arena.discard_navigable(container);
     arena.set_frame_nav(container, LOAD_FIRED | LOAD_OWED | CONTEXT_READY | BUILD_QUEUED | COMMIT_PENDING | PROMPT_OWED, false);
@@ -1373,7 +1373,7 @@ fn container_discarded(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
 // (…and its child navigable's navigation begun, its ongoing one: session_history.rs `begin_navigation_of`)
 fn supersede_frame_nav(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(container) = nid_arg(scope, &args, 0) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     arena.supersede_frame_nav(container);
     crate::session_history::begin_navigation_of(arena, cid, Some(container));
@@ -1418,15 +1418,15 @@ fn stop_frame(arena: &mut RealmArena, cid: i32, container: NodeId, by_stop: bool
 fn stop_frame_loading(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(container) = nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
     let by_stop = args.get(1).is_true();
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     rv.set_bool(stop_frame(crate::dom::realm(scope, cid), cid, container, by_stop));
 }
 // __dom.stopChildFramesLoading() -> the containers in the calling realm's document, and in its frames' documents down, whose
 // navigations `stop()` stopped: it cancels "any instances of the fetch algorithm in the context of document", of a frame's
 // navigation its parent began among them (Chrome and Firefox cancel them all, by whichever document's script they began,
 // their frames' not yet built too).
-fn stop_child_frames_loading(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn stop_child_frames_loading(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     let mut realms = vec![cid];
     let mut next = 0;
@@ -1533,7 +1533,7 @@ fn frame_nav_url(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     let Some(container) = nid_arg(scope, &args, 0) else { return };
     let slot = args.get(1).int32_value(scope).unwrap_or(-1);
     let take = args.get(2).is_true();
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Some(nav) = crate::dom::realm(scope, cid).frame_navigations.0.get_mut(&container) else { return };
     let url = match slot {
         URL_SRC => if take { nav.src.take() } else { nav.src.clone() },
@@ -1558,7 +1558,7 @@ fn set_frame_nav_url(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     let slot = args.get(1).int32_value(scope).unwrap_or(-1);
     let v = args.get(2);
     let url = if v.is_undefined() { None } else if v.is_null() { Some(None) } else { Some(Some(utf16_arg(scope, v))) };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     // (…none carried by a container with no navigation state: nothing to make for it)
     if url.is_none() && !arena.frame_navigations.0.contains_key(&container) {
@@ -1706,7 +1706,7 @@ fn frame_load_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let now = args.get(2).number_value(scope).unwrap_or(0.0);
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(3)) else { return answer(scope, rv, LOAD_NONE, 0.0, 0) };
     let doc = crate::node_handle::document_nid(scope, args.get(0));
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     if arena.frame_nav_has(container, LOAD_FIRED) {
         return answer(scope, rv, LOAD_NONE, 0.0, 0);
@@ -1998,7 +1998,7 @@ fn frame_load_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let phase = args.get(2).uint32_value(scope).unwrap_or(u32::MAX);
     let answer = args.get(3).number_value(scope).unwrap_or(0.0);
     let now = args.get(4).number_value(scope).unwrap_or(0.0);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let (what, next, arg) = load_next(scope, cid, container, id, phase, answer, now);
     rv.set_double(f64::from(what) + f64::from(next) * 16.0 + arg as f64 * 256.0);
 }
@@ -2007,7 +2007,7 @@ fn frame_load_gate(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let Some(container) = crate::node_handle::nid_of(scope, args.get(0)) else { return };
     let id = args.get(1).uint32_value(scope).unwrap_or(0);
     let gate = args.get(2).uint32_value(scope);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     if let Some(run) = crate::dom::realm(scope, cid).load_run(container, id) {
         run.gate = gate;
     }

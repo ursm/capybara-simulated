@@ -211,29 +211,29 @@ fn with<R>(f: impl FnOnce(&mut Registry) -> R) -> R {
 
 const MAX_GENERATED: f64 = 9_007_199_254_740_992.0; // 2^53
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "idbKey", key_op, context_id);
-    register(scope, ns, "idbCompare", compare_op, context_id);
-    register(scope, ns, "idbInRange", in_range_op, context_id);
-    register(scope, ns, "idbStore", store_info, context_id);
-    register(scope, ns, "idbIndexCreate", index_create, context_id);
-    register(scope, ns, "idbIndexDelete", index_delete, context_id);
-    register(scope, ns, "idbIndexRetire", index_retire, context_id);
-    register(scope, ns, "idbIndexRename", index_rename, context_id);
-    register(scope, ns, "idbIndexId", index_id, context_id);
-    register(scope, ns, "idbIndex", index_info, context_id);
-    register(scope, ns, "idbKeyGiven", key_given, context_id);
-    register(scope, ns, "idbRecordKey", record_key, context_id);
-    register(scope, ns, "idbUpdatesKey", updates_key, context_id);
-    register(scope, ns, "idbStoreRecord", store_record, context_id);
-    register(scope, ns, "idbDelete", delete, context_id);
-    register(scope, ns, "idbRetrieve", retrieve, context_id);
-    register(scope, ns, "idbCount", count, context_id);
-    register(scope, ns, "idbCursorOpen", cursor_open, context_id);
-    register(scope, ns, "idbCursorMove", cursor_move, context_id);
-    register(scope, ns, "idbCursorIterate", cursor_iterate, context_id);
-    register(scope, ns, "idbCursorHolds", cursor_holds, context_id);
-    register(scope, ns, "idbPopulate", populate, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "idbKey", key_op);
+    register(scope, ns, "idbCompare", compare_op);
+    register(scope, ns, "idbInRange", in_range_op);
+    register(scope, ns, "idbStore", store_info);
+    register(scope, ns, "idbIndexCreate", index_create);
+    register(scope, ns, "idbIndexDelete", index_delete);
+    register(scope, ns, "idbIndexRetire", index_retire);
+    register(scope, ns, "idbIndexRename", index_rename);
+    register(scope, ns, "idbIndexId", index_id);
+    register(scope, ns, "idbIndex", index_info);
+    register(scope, ns, "idbKeyGiven", key_given);
+    register(scope, ns, "idbRecordKey", record_key);
+    register(scope, ns, "idbUpdatesKey", updates_key);
+    register(scope, ns, "idbStoreRecord", store_record);
+    register(scope, ns, "idbDelete", delete);
+    register(scope, ns, "idbRetrieve", retrieve);
+    register(scope, ns, "idbCount", count);
+    register(scope, ns, "idbCursorOpen", cursor_open);
+    register(scope, ns, "idbCursorMove", cursor_move);
+    register(scope, ns, "idbCursorIterate", cursor_iterate);
+    register(scope, ns, "idbCursorHolds", cursor_holds);
+    register(scope, ns, "idbPopulate", populate);
 }
 
 // ── Names and key paths as the bindings hold them ───────────────────────────────────────────────────────────────────

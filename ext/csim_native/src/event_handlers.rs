@@ -31,9 +31,9 @@ pub(crate) fn inline_handler(arena: &RealmArena, id: NodeId, name: &str) -> Opti
     ELEMENT_EVENT_HANDLERS.binary_search(&name).is_ok().then_some(false)
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "inlineHandler", inline_handler_op, context_id);
-    crate::dom::register(scope, ns, "handlerForwarded", handler_forwarded_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "inlineHandler", inline_handler_op);
+    crate::dom::register(scope, ns, "handlerForwarded", handler_forwarded_op);
 }
 
 // __dom.inlineHandler(nid, name) -> [eventType, forwarded] for the element's event handler content attribute `name`
@@ -41,7 +41,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 fn inline_handler_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = nid_arg(scope, &args, 0) else { return rv.set_null() };
     let name = args.get(1).to_rust_string_lossy(scope);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Some(forwarded) = inline_handler(crate::dom::realm(scope, cid), id, &name) else { return rv.set_null() };
     let ty = v8::String::new(scope, event_type(&name)).unwrap().into();
     let forwarded = v8::Boolean::new(scope, forwarded).into();
@@ -53,7 +53,7 @@ fn inline_handler_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
 fn handler_forwarded_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
     let name = args.get(1).to_rust_string_lossy(scope);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     rv.set_bool(arena.get(id).is_some_and(|n| n.is_html_named("body") || n.is_html_named("frameset")) && forwarded(&name));
 }

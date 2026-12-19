@@ -41,15 +41,15 @@ fn serialize(set: &[Vec<u16>]) -> Vec<u16> {
     out
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     use crate::dom::register;
-    register(scope, ns, "tokenListLength", token_list_length, context_id);
-    register(scope, ns, "tokenListItem", token_list_item, context_id);
-    register(scope, ns, "tokenListContains", token_list_contains, context_id);
-    register(scope, ns, "tokenListEdit", token_list_edit, context_id);
-    register(scope, ns, "tokenListSupports", token_list_supports, context_id);
-    register(scope, ns, "linkTypes", link_types_op, context_id);
-    register(scope, ns, "linkNoopener", link_noopener_op, context_id);
+    register(scope, ns, "tokenListLength", token_list_length);
+    register(scope, ns, "tokenListItem", token_list_item);
+    register(scope, ns, "tokenListContains", token_list_contains);
+    register(scope, ns, "tokenListEdit", token_list_edit);
+    register(scope, ns, "tokenListSupports", token_list_supports);
+    register(scope, ns, "linkTypes", link_types_op);
+    register(scope, ns, "linkNoopener", link_noopener_op);
 }
 
 // The link types a `rel` value names (HTML §4.6.7), ASCII case-insensitively, as `LINK_*` bits: what a `<link>`
@@ -128,7 +128,7 @@ fn token_list_supports(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     let Some(id) = nid_arg(scope, &args, 0) else { return };
     let attr = args.get(1).to_rust_string_lossy(scope);
     let token = args.get(2).to_rust_string_lossy(scope).to_ascii_lowercase();
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Some(local) = crate::dom::realm(scope, cid).get(id).map(|n| n.local_name.to_string()) else { return };
     if let Some(supported) = supported_tokens(&local, &attr) {
         rv.set_bool(supported.contains(&token.as_str()));
@@ -139,7 +139,7 @@ fn token_list_supports(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
 fn value(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> Option<Vec<u16>> {
     let id = nid_arg(scope, args, 0)?;
     let name = args.get(1).to_rust_string_lossy(scope);
-    let cid = realm_id(scope, args);
+    let cid = realm_id(scope);
     crate::dom::realm(scope, cid).get(id)?.plain_attr_units(&name)
 }
 

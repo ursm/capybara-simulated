@@ -181,9 +181,9 @@ impl Condition {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "swAddRoutes", add_routes_op, context_id);
-    crate::dom::register(scope, ns, "swFetchRoute", fetch_route_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "swAddRoutes", add_routes_op);
+    crate::dom::register(scope, ns, "swFetchRoute", fetch_route_op);
 }
 
 // __dom.swAddRoutes(rules, hasFetchHandler, scriptURL) — `InstallEvent.addRoutes` of `rules` the bindings converted: each
@@ -202,7 +202,7 @@ fn add_routes_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
             Err(message) => return throw_type_error(scope, message),
         }
     }
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let kept = crate::dom::dom(scope).sw_router_rules.entry(cid).or_default();
     if kept.len() + rules.len() > MAX_RULES {
         return throw_type_error(scope, "the number of router rules exceeds the limit");
@@ -237,7 +237,7 @@ impl Source {
 // __dom.swFetchRoute(url, method, mode, destination) -> `[route, cache name]` (`Source::route`) of the realm's first rule
 // a request of these matches, null where the request goes to the fetch event as without a router.
 fn fetch_route_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Some(rules) = crate::dom::dom(scope).sw_router_rules.remove(&cid) else { return rv.set_null() };
     let [url, method, mode, destination] = [0, 1, 2, 3].map(|i| text(scope, args.get(i)));
     let found = rules.iter().find(|r| r.condition.matches(scope, &url, &method, &mode, &destination)).and_then(|r| r.source.route(&method));

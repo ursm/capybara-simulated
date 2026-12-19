@@ -706,25 +706,25 @@ pub(crate) fn box_parent(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
     None
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "isInert", is_inert_op, context_id);
-    crate::dom::register(scope, ns, "hitTest", hit_test_op, context_id);
-    crate::dom::register(scope, ns, "elementsFromPoint", elements_from_point_op, context_id);
-    crate::dom::register(scope, ns, "pointerTarget", pointer_target_op, context_id);
-    crate::dom::register(scope, ns, "clickRefusal", click_refusal_op, context_id);
-    crate::dom::register(scope, ns, "clickObstructor", click_obstructor_op, context_id);
-    crate::dom::register(scope, ns, "obscured", obscured_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "isInert", is_inert_op);
+    crate::dom::register(scope, ns, "hitTest", hit_test_op);
+    crate::dom::register(scope, ns, "elementsFromPoint", elements_from_point_op);
+    crate::dom::register(scope, ns, "pointerTarget", pointer_target_op);
+    crate::dom::register(scope, ns, "clickRefusal", click_refusal_op);
+    crate::dom::register(scope, ns, "clickObstructor", click_obstructor_op);
+    crate::dom::register(scope, ns, "obscured", obscured_op);
 }
 
 // __dom.isInert(nid) -> whether the node is inert (`RealmArena::is_inert`): the driver refuses to click it.
 fn is_inert_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let inert = crate::dom::nid_arg(scope, &args, 0).is_some_and(|id| crate::dom::realm(scope, cid).is_inert(id));
     rv.set_bool(inert);
 }
 // One painting question asked with the realm's arena and its style engine's animations at the event loop's clock.
-pub(crate) fn painting<R>(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, ask: impl FnOnce(&mut Painting<'_>) -> R) -> Option<R> {
-    let cid = crate::dom::realm_id(scope, args);
+pub(crate) fn painting<R>(scope: &mut v8::PinScope<'_, '_>, ask: impl FnOnce(&mut Painting<'_>) -> R) -> Option<R> {
+    let cid = crate::dom::realm_id(scope);
     painting_in(scope, cid, ask)
 }
 // …of realm `cid`, whichever realm's op asks.
@@ -745,7 +745,7 @@ pub(crate) fn painting_in<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, ask: im
 // __dom.hitTest(x, y) -> the topmost element a hit at the viewport point lands on (`Painting::hit`), or null.
 fn hit_test_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let [x, y] = [0, 1].map(|k| args.get(k).number_value(scope).unwrap_or(f64::NAN));
-    let hit = painting(scope, &args, |p| p.hit(x, y, false)).and_then(|hits| hits.first().copied());
+    let hit = painting(scope, |p| p.hit(x, y, false)).and_then(|hits| hits.first().copied());
     rv.set(crate::dom::node_value(scope, hit));
 }
 // Whether the viewport point is inside realm `cid`'s viewport: CSSOM View's point members answer nothing outside it,
@@ -762,10 +762,10 @@ fn elements_from_point_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
     let root = crate::node_handle::nid_of(scope, args.get(0));
     let [x, y] = [1, 2].map(|k| args.get(k).number_value(scope).unwrap_or(f64::NAN));
     let all = args.get(3).is_true();
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let mut out: Vec<NodeId> = Vec::new();
     if let Some(root) = root.filter(|_| inside_viewport(scope, cid, x, y)) {
-        let hits = painting(scope, &args, |p| p.hit(x, y, all)).unwrap_or_default();
+        let hits = painting(scope, |p| p.hit(x, y, all)).unwrap_or_default();
         let arena = crate::dom::realm(scope, cid);
         for hit in hits {
             let el = crate::event_path::retarget_node(arena, hit, root);
@@ -784,7 +784,7 @@ fn elements_from_point_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
 fn pointer_target_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(target) = crate::dom::nid_arg(scope, &args, 0) else { return rv.set_null() };
     let [x, y] = [1, 2].map(|k| args.get(k).number_value(scope).unwrap_or(f64::NAN));
-    let at = painting(scope, &args, |p| {
+    let at = painting(scope, |p| {
         let hit = p.hit(x, y, false).first().copied()?;
         let inside = crate::geometry::flat_inclusive_ancestor(p.arena, target, hit);
         // (…an option is picked in its `<select>`'s picker, which is in no box of the page's)
@@ -803,7 +803,7 @@ fn click_refusal_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let Some(target) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let [x, y] = [1, 2].map(|k| args.get(k).number_value(scope).unwrap_or(f64::NAN));
     let [sized, clipped] = [3, 4].map(|k| args.get(k).is_true());
-    let refusal = painting(scope, &args, |p| {
+    let refusal = painting(scope, |p| {
         let boxless = p.arena.get(target).is_some_and(|n| ["option", "optgroup", "area"].iter().any(|tag| n.is_html_named(tag)));
         match () {
             () if boxless => None,
@@ -835,9 +835,9 @@ fn click_obstructor_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     let Some(target) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let [x, y] = [1, 2].map(|k| args.get(k).number_value(scope).unwrap_or(f64::NAN));
     let Some(&[tx, ty, tw, th]) = crate::dom::f64_arg(args.get(3)).first_chunk::<4>() else { return };
-    let [vw, vh] = crate::viewport::here(scope, &args);
-    let cid = crate::dom::realm_id(scope, &args);
-    let Some(hit) = painting(scope, &args, |p| p.hit(x, y, false)) else { return };
+    let [vw, vh] = crate::viewport::here(scope);
+    let cid = crate::dom::realm_id(scope);
+    let Some(hit) = painting(scope, |p| p.hit(x, y, false)) else { return };
     let hit = hit.first().copied();
     let arena = crate::dom::realm(scope, cid);
     let other = if arena.is_inert(target) {
@@ -895,7 +895,7 @@ fn click_point(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, from: Opt
 // generations, so the geometry across its boundary is composed document by document, whatever their origins — a
 // cross-origin frame is sized, clipped and occluded by its container though script can't reach across.
 fn obscured_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let mut cid = crate::dom::realm_id(scope, &args);
+    let mut cid = crate::dom::realm_id(scope);
     let mut aimed = crate::dom::nid_arg(scope, &args, 0);
     let mut from = None;
     while let Some(id) = aimed {

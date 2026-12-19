@@ -10,16 +10,16 @@
 use crate::dom::{realm, realm_id, NodeData, NodeId, RealmArena, Text, STATE_CUSTOM, STATE_SELECTED, STATE_SELECTED_DIRTY, STATE_SELECTED_INIT, STATE_XML_DOCUMENT};
 use crate::namespaces::{valid_attribute_local_name, validate_and_extract};
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "attrKey", attr_key, context_id);
-    crate::dom::register(scope, ns, "attrGet", attr_get, context_id);
-    crate::dom::register(scope, ns, "attrNames", attr_names, context_id);
-    crate::dom::register(scope, ns, "attrMapNames", attr_map_names, context_id);
-    crate::dom::register(scope, ns, "attrMapNamed", attr_map_named, context_id);
-    crate::dom::register(scope, ns, "datasetAttr", dataset_attr_op, context_id);
-    crate::dom::register(scope, ns, "datasetNames", dataset_names_op, context_id);
-    crate::dom::register(scope, ns, "attrName", attr_name, context_id);
-    crate::dom::register(scope, ns, "attrWrite", attr_write, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "attrKey", attr_key);
+    crate::dom::register(scope, ns, "attrGet", attr_get);
+    crate::dom::register(scope, ns, "attrNames", attr_names);
+    crate::dom::register(scope, ns, "attrMapNames", attr_map_names);
+    crate::dom::register(scope, ns, "attrMapNamed", attr_map_named);
+    crate::dom::register(scope, ns, "datasetAttr", dataset_attr_op);
+    crate::dom::register(scope, ns, "datasetNames", dataset_names_op);
+    crate::dom::register(scope, ns, "attrName", attr_name);
+    crate::dom::register(scope, ns, "attrWrite", attr_write);
 }
 
 // The arena's node `id`.
@@ -330,7 +330,7 @@ const STEP_PLUGIN: u32 = 1 << 23; // an `<embed>`'s `src` / `type`, an `<object>
 fn attr_write(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let element = args.get(0);
     let Some(id) = crate::node_handle::nid_of(scope, element) else { return };
-    let caller = realm_id(scope, &args);
+    let caller = realm_id(scope);
     let Some(cid) = crate::dom::dom(scope).arena.get(id).map(|n| n.realm) else { return };
     let how = args.get(1).uint32_value(scope).unwrap_or(SET);
     let units = |scope: &mut v8::PinScope<'_, '_>, i: i32| crate::dom::utf16_arg(scope, args.get(i));

@@ -103,9 +103,9 @@ fn response_refusal(fetched: bool, response_type: &str, status: u32, vary: &str)
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "cacheCheckKey", check_key_op, context_id);
-    crate::dom::register(scope, ns, "cacheCheckResponse", check_response_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "cacheCheckKey", check_key_op);
+    crate::dom::register(scope, ns, "cacheCheckResponse", check_response_op);
 }
 fn text(scope: &mut v8::PinScope<'_, '_>, value: Option<v8::Local<'_, v8::Value>>) -> String {
     value.filter(|v| !v.is_null_or_undefined()).map(|v| v.to_rust_string_lossy(scope)).unwrap_or_default()

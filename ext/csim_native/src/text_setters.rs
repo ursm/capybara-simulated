@@ -4,9 +4,9 @@
 
 use crate::dom::{nid_arg, realm, realm_id, NodeData, NodeId, NodeKind};
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "setInnerText", set_inner_text, context_id);
-    crate::dom::register(scope, ns, "setOuterText", set_outer_text, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "setInnerText", set_inner_text);
+    crate::dom::register(scope, ns, "setOuterText", set_outer_text);
 }
 
 // The runs of `units` between its line breaks: one more than it has line breaks, an empty one where two meet or one
@@ -64,7 +64,7 @@ fn set_inner_text(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     let Some(element) = nid_arg(scope, &args, 0) else { return };
     let units = value_units(scope, args.get(1));
     let Ok(steps) = v8::Local::<v8::Array>::try_from(args.get(2)) else { return };
-    let caller = realm_id(scope, &args);
+    let caller = realm_id(scope);
     let Some(cid) = crate::dom::dom(scope).arena.get(element).map(|n| n.realm) else { return };
     let (nodes, held) = fragment_nodes(scope, cid, element, &units);
     let Some(change) = crate::mutation::replace_all(scope, cid, caller, element, &nodes, steps) else { return };
@@ -82,7 +82,7 @@ fn set_outer_text(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     let Some(element) = nid_arg(scope, &args, 0) else { return };
     let units = value_units(scope, args.get(1));
     let Ok(steps) = v8::Local::<v8::Array>::try_from(args.get(2)) else { return };
-    let caller = realm_id(scope, &args);
+    let caller = realm_id(scope);
     let Some(cid) = crate::dom::dom(scope).arena.get(element).map(|n| n.realm) else { return };
     let arena = realm(scope, cid);
     if arena.parent_of(element).is_none() {

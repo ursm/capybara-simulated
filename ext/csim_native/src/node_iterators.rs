@@ -190,12 +190,12 @@ pub(crate) fn base_function<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<v8::
     template.get_function(scope)
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     use crate::dom::register;
-    register(scope, ns, "iteratorInit", iterator_init, context_id);
-    register(scope, ns, "iteratorReference", iterator_reference, context_id);
-    register(scope, ns, "iteratorBefore", iterator_before, context_id);
-    register(scope, ns, "iteratorsLive", iterators_live, context_id);
+    register(scope, ns, "iteratorInit", iterator_init);
+    register(scope, ns, "iteratorReference", iterator_reference);
+    register(scope, ns, "iteratorBefore", iterator_before);
+    register(scope, ns, "iteratorsLive", iterators_live);
 }
 
 // __dom.iteratorsLive() -> how many live NodeIterators the isolate keeps (those V8 collected freed first).

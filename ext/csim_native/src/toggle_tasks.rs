@@ -100,8 +100,8 @@ pub(crate) fn fire_before_toggle(scope: &mut v8::PinScope<'_, '_>, el: NodeId, o
     fire_toggle_event(scope, target, "beforetoggle", !opening, opening, source, opening)
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "queueToggleTask", queue_toggle_task_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "queueToggleTask", queue_toggle_task_op);
 }
 
 // __dom.queueToggleTask(element, oldOpen, newOpen) — a details element's toggle task queued (`queue_toggle_task`), its

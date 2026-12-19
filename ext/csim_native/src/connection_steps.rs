@@ -78,7 +78,7 @@ impl RealmArena {
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "connectionStepElements", connection_step_elements, context_id);
+    crate::dom::register(scope, ns, "connectionStepElements", connection_step_elements);
     crate::dom::register_fast(scope, ns, "connectionSteps", connection_steps_op, CONNECTION_STEPS_FAST, context_id);
 }
 
@@ -86,7 +86,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 // (`connection_step_elements`), as `nodes_value` answers.
 fn connection_step_elements(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(root) = nid_arg(scope, &args, 0) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let ids = crate::dom::realm(scope, cid).connection_step_elements(root);
     rv.set(crate::dom::nodes_value(scope, cid, &ids));
 }

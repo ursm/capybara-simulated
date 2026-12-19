@@ -16,8 +16,8 @@ use std::collections::HashMap;
 use crate::dom::{NodeId, NodeKind, RealmArena};
 use crate::style::StyleEngine;
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "commandQuery", command_query_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "commandQuery", command_query_op);
 }
 
 type Point = (NodeId, u32);
@@ -692,7 +692,7 @@ fn command_query_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
         }
     };
     let command = args.get(1).to_rust_string_lossy(scope);
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let range = crate::selection::caret_points(scope, cid, args.get(2)).1.map(|[start, end]| (start, end));
     // (…none while a text control is focused: the document's selection is not what a command there acts on — its own
     // is, which is no range of nodes; Firefox answers so, Chrome reads the control's own style)
@@ -704,7 +704,7 @@ fn command_query_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let mut kept = Kept::take(crate::dom::realm(scope, cid), range);
     let answer = match kept.answers.get(&(reads, what)) {
         Some(answer) => Some(answer.clone()),
-        None => crate::rendered::with_engine(scope, &args, |engine, arena, now| {
+        None => crate::rendered::with_engine(scope, |engine, arena, now| {
             let mut q = Query { engine, arena, now, kept: std::mem::take(&mut kept) };
             let answer = query(&mut q, reads, what, range);
             kept = q.kept;

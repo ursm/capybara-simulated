@@ -53,11 +53,11 @@ impl RealmArena {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "comboboxList", combobox_list_op, context_id);
-    crate::dom::register(scope, ns, "filterCombobox", filter_combobox_op, context_id);
-    crate::dom::register(scope, ns, "comboboxShow", show_op, context_id);
-    crate::dom::register(scope, ns, "comboboxHide", hide_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "comboboxList", combobox_list_op);
+    crate::dom::register(scope, ns, "filterCombobox", filter_combobox_op);
+    crate::dom::register(scope, ns, "comboboxShow", show_op);
+    crate::dom::register(scope, ns, "comboboxHide", hide_op);
 }
 // __dom.comboboxShow(input): the datalist of the customizable combobox `input`, focused or an arrow key down on it, shown: a
 // cancelable `beforetoggle` first, a listener that cancels it, throws or disconnects the datalist suppressing the show
@@ -104,7 +104,7 @@ fn toggle(scope: &mut v8::PinScope<'_, '_>, list: NodeId, open: bool) -> Option<
 }
 // __dom.comboboxList(inputNid) -> the list it filters (`combobox_list`), or null.
 fn combobox_list_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let list = nid_arg(scope, &args, 0).and_then(|input| realm(scope, cid).combobox_list(input));
     let list = node_value(scope, list);
     rv.set(list);
@@ -112,6 +112,6 @@ fn combobox_list_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 // __dom.filterCombobox(inputNid, listNid) — `filter_combobox`.
 fn filter_combobox_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let (Some(input), Some(list)) = (nid_arg(scope, &args, 0), nid_arg(scope, &args, 1)) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     realm(scope, cid).filter_combobox(input, list);
 }

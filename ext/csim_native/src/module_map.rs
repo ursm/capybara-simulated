@@ -235,16 +235,16 @@ enum Root {
     Inline(Script),
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "importMapRegister", import_map_register_op, context_id);
-    register(scope, ns, "moduleResolve", module_resolve_op, context_id);
-    register(scope, ns, "moduleGraphResult", module_graph_result_op, context_id);
-    register(scope, ns, "moduleImportBegin", module_import_begin_op, context_id);
-    register(scope, ns, "moduleGraphFetched", module_graph_fetched_op, context_id);
-    register(scope, ns, "activeScript", active_script_op, context_id);
-    register(scope, ns, "noteReferringScript", note_referring_script_op, context_id);
-    register(scope, ns, "moduleGraphBegin", module_graph_begin_op, context_id);
-    register(scope, ns, "moduleGraphDue", module_graph_due_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "importMapRegister", import_map_register_op);
+    register(scope, ns, "moduleResolve", module_resolve_op);
+    register(scope, ns, "moduleGraphResult", module_graph_result_op);
+    register(scope, ns, "moduleImportBegin", module_import_begin_op);
+    register(scope, ns, "moduleGraphFetched", module_graph_fetched_op);
+    register(scope, ns, "activeScript", active_script_op);
+    register(scope, ns, "noteReferringScript", note_referring_script_op);
+    register(scope, ns, "moduleGraphBegin", module_graph_begin_op);
+    register(scope, ns, "moduleGraphDue", module_graph_due_op);
 }
 
 fn map_of<'s>(scope: &'s mut v8::PinScope<'_, '_>, cid: i32) -> Option<&'s mut ModuleMap> {
@@ -273,7 +273,7 @@ fn import_map_register_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
             return;
         }
     };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     if let Some(map) = map_of(scope, cid) {
         import_map::merge(&mut map.import_map, new, &map.resolved);
     }
@@ -307,7 +307,7 @@ fn unresolved(specifier: &str) -> Rethrow {
 // a TypeError.
 fn module_resolve_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (specifier, base) = (args.get(0).to_rust_string_lossy(scope), args.get(1).to_rust_string_lossy(scope));
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     match resolve(scope, cid, &specifier, &base) {
         Some(url) => rv.set(text(scope, &url)),
         None => rv.set_null(),
@@ -351,7 +351,7 @@ fn module_graph_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
     rv.set_uint32(0);
     let url = args.get(0).to_rust_string_lossy(scope);
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     keep_host(scope, cid, host);
     let arena = realm(scope, cid);
     let plan = crate::subresource_plan::plan_in(arena, crate::subresource_plan::J_MODULE_SCRIPT, None, None, None);
@@ -364,7 +364,7 @@ fn module_graph_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
 // loop's clock has come), 0 for one whose every module is in, -1 for none: what a worker's graph waits on with a timer.
 fn module_graph_due_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let gid = args.get(0).uint32_value(scope).unwrap_or(0);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     match advance_due(scope, cid, gid) {
         Ok(due) => rv.set_double(due.unwrap_or(-1.0)),
         Err(_) => rv.set_double(-1.0),
@@ -450,9 +450,9 @@ pub(crate) fn worker_referring(scope: &mut v8::PinScope<'_, '_>, cid: i32, base:
 // its name and the referring script number its record carries (`referring_of`). What a timer's string handler is
 // compiled as (HTML timer initialization steps: the initiating script's base URL and fetch options); null where no
 // page's script is on the stack.
-fn active_script_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+fn active_script_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Some(frame) = crate::script::page_frame(scope) else { return };
     let number = referring_of(scope, cid, frame.id);
     let items = [text(scope, &frame.name), v8::Number::new(scope, number as f64).into()];
@@ -474,7 +474,7 @@ pub(crate) fn note_referring_script(scope: &mut v8::PinScope<'_, '_>, cid: i32, 
 // __dom.noteReferringScript(id, number) — …one the host compiled (v8_runtime.rb `runScriptCached`).
 fn note_referring_script_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let (Some(id), Some(number)) = (args.get(0).int32_value(scope), args.get(1).integer_value(scope)) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     note_referring_script(scope, cid, id, number);
 }
 
@@ -1048,7 +1048,7 @@ fn outcome_value<'s>(scope: &mut v8::PinScope<'s, '_>, outcome: Outcome) -> v8::
 // links the host is to link it by (`outcome`).
 fn module_graph_result_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let gid = args.get(0).uint32_value(scope).unwrap_or(0);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let _ = advance(scope, cid, gid, true);
     let outcome = map_of(scope, cid).and_then(|map| outcome(map, gid)).unwrap_or(Outcome::Null);
     drop_graph(scope, cid, gid, false);
@@ -1072,7 +1072,7 @@ fn module_import_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
     let type_attribute = string_arg(scope, args.get(1));
     let referring = args.get(2).integer_value(scope).unwrap_or(0);
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(3)) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     keep_host(scope, cid, host);
     let arena = realm(scope, cid);
     let doc = arena.realm_document(cid);
@@ -1114,7 +1114,7 @@ fn module_import_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
 // __dom.moduleGraphFetched(gid) -> whether the graph `gid` waited on a fetch (`Graph::fetched`) — as far as it has gone on.
 fn module_graph_fetched_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let gid = args.get(0).uint32_value(scope).unwrap_or(0);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let fetched = map_of(scope, cid).and_then(|map| map.graphs.iter().find(|g| g.id == gid)).is_some_and(|g| g.fetched);
     rv.set_bool(fetched);
 }

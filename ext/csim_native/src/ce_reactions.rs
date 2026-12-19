@@ -495,42 +495,42 @@ impl crate::dom::RealmArena {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "ceTakeQueue", ce_take_queue, context_id);
-    register(scope, ns, "ceTakeBackup", ce_take_backup, context_id);
-    register(scope, ns, "ceTakeReaction", ce_take_reaction, context_id);
-    register(scope, ns, "ceDefine", ce_define, context_id);
-    register(scope, ns, "ceHook", ce_hook, context_id);
-    register(scope, ns, "ceEnqueueUpgrade", ce_enqueue_upgrade, context_id);
-    register(scope, ns, "ceSubtreeHook", ce_subtree_hook, context_id);
-    register(scope, ns, "ceAttributeChanged", ce_attribute_changed, context_id);
-    register(scope, ns, "ceMakeRegistry", ce_make_registry, context_id);
-    register(scope, ns, "ceNamed", ce_named, context_id);
-    register(scope, ns, "ceLookUp", ce_look_up, context_id);
-    register(scope, ns, "ceRegistryForeign", ce_registry_foreign, context_id);
-    register(scope, ns, "ceRegistryFor", ce_registry_for, context_id);
-    register(scope, ns, "ceDefinitionFor", ce_definition_for, context_id);
-    register(scope, ns, "ceRegistryOf", ce_registry_of, context_id);
-    register(scope, ns, "ceSetRegistry", ce_set_registry, context_id);
-    register(scope, ns, "ceKeepNull", ce_keep_null, context_id);
-    register(scope, ns, "ceRestamp", ce_restamp, context_id);
-    register(scope, ns, "ceFormStateReset", ce_form_state_reset, context_id);
-    register(scope, ns, "ceFormOwnersReset", ce_form_owners_reset, context_id);
-    register(scope, ns, "ceDisabledReset", ce_disabled_reset, context_id);
-    register(scope, ns, "ceSetKeepNull", ce_set_keep_null, context_id);
-    register(scope, ns, "ceUpgrade", ce_upgrade, context_id);
-    register(scope, ns, "ceUpgradeEnd", ce_upgrade_end, context_id);
-    register(scope, ns, "ceConstructionTop", ce_construction_top, context_id);
-    register(scope, ns, "ceCreating", ce_creating, context_id);
-    register(scope, ns, "ceCreated", ce_created, context_id);
-    register(scope, ns, "ceMarkConstructed", ce_mark_constructed, context_id);
-    register(scope, ns, "ceMakeCustom", ce_make_custom, context_id);
-    register(scope, ns, "ceFormAssociated", ce_form_associated, context_id);
-    register(scope, ns, "ceDefineCheck", ce_define_check, context_id);
-    register(scope, ns, "ceDefineEnd", ce_define_end, context_id);
-    register(scope, ns, "ceConstructorDefinition", ce_constructor_definition, context_id);
-    register(scope, ns, "ceTryUpgrades", ce_try_upgrades, context_id);
-    register(scope, ns, "ceInitialize", ce_initialize, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "ceTakeQueue", ce_take_queue);
+    register(scope, ns, "ceTakeBackup", ce_take_backup);
+    register(scope, ns, "ceTakeReaction", ce_take_reaction);
+    register(scope, ns, "ceDefine", ce_define);
+    register(scope, ns, "ceHook", ce_hook);
+    register(scope, ns, "ceEnqueueUpgrade", ce_enqueue_upgrade);
+    register(scope, ns, "ceSubtreeHook", ce_subtree_hook);
+    register(scope, ns, "ceAttributeChanged", ce_attribute_changed);
+    register(scope, ns, "ceMakeRegistry", ce_make_registry);
+    register(scope, ns, "ceNamed", ce_named);
+    register(scope, ns, "ceLookUp", ce_look_up);
+    register(scope, ns, "ceRegistryForeign", ce_registry_foreign);
+    register(scope, ns, "ceRegistryFor", ce_registry_for);
+    register(scope, ns, "ceDefinitionFor", ce_definition_for);
+    register(scope, ns, "ceRegistryOf", ce_registry_of);
+    register(scope, ns, "ceSetRegistry", ce_set_registry);
+    register(scope, ns, "ceKeepNull", ce_keep_null);
+    register(scope, ns, "ceRestamp", ce_restamp);
+    register(scope, ns, "ceFormStateReset", ce_form_state_reset);
+    register(scope, ns, "ceFormOwnersReset", ce_form_owners_reset);
+    register(scope, ns, "ceDisabledReset", ce_disabled_reset);
+    register(scope, ns, "ceSetKeepNull", ce_set_keep_null);
+    register(scope, ns, "ceUpgrade", ce_upgrade);
+    register(scope, ns, "ceUpgradeEnd", ce_upgrade_end);
+    register(scope, ns, "ceConstructionTop", ce_construction_top);
+    register(scope, ns, "ceCreating", ce_creating);
+    register(scope, ns, "ceCreated", ce_created);
+    register(scope, ns, "ceMarkConstructed", ce_mark_constructed);
+    register(scope, ns, "ceMakeCustom", ce_make_custom);
+    register(scope, ns, "ceFormAssociated", ce_form_associated);
+    register(scope, ns, "ceDefineCheck", ce_define_check);
+    register(scope, ns, "ceDefineEnd", ce_define_end);
+    register(scope, ns, "ceConstructorDefinition", ce_constructor_definition);
+    register(scope, ns, "ceTryUpgrades", ce_try_upgrades);
+    register(scope, ns, "ceInitialize", ce_initialize);
     // (…and the stack's depth and deepest queue, and how many upgrades construct, a view on the isolate's one buffer)
     let store = {
         let reactions = &mut dom(scope).arena.ce_reactions;
@@ -636,7 +636,7 @@ fn held_list(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>) 
 // backup element queue's microtask is to be queued. (Its when-defined promise the bindings resolve, as it returns.)
 fn ce_define(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let code = args.get(0).uint32_value(scope).unwrap_or(UNSET);
-    let realm = realm_id(scope, &args);
+    let realm = realm_id(scope);
     let name = name_key_arg(scope, args.get(1));
     let local_name = name_key_arg(scope, args.get(2));
     let object = v8::Weak::new(scope, args.get(3));
@@ -846,7 +846,7 @@ fn ce_try_upgrades(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let Some(root) = crate::node_handle::nid_of(scope, args.get(0)) else { return rv.set_bool(false) };
     let which = args.get(1).uint32_value(scope).unwrap_or(TRY_MADE);
     let code = args.get(2).uint32_value(scope).unwrap_or(UNSET);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let queue = try_upgrades(scope, cid, root, args.get(0), which, code, args.get(3));
     rv.set_bool(queue);
 }
@@ -863,7 +863,7 @@ fn ce_initialize(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     // SAFETY: the handle lives while its object, an argument, does.
     let handle = unsafe { handle.as_ref() };
     let code = args.get(1).uint32_value(scope).unwrap_or(UNSET);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Some(root) = handle.nid() else {
         // (…an Attr, in no tree: step 1's check of its node document's registry, its handle's, and no element in it to
         // initialize — Chrome and Firefox return undefined)
@@ -1049,7 +1049,7 @@ fn ce_enqueue_upgrade(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
 fn ce_subtree_hook(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(root) = nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
     let which = args.get(1).int32_value(scope).unwrap_or(-1).max(0) as usize;
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let mut queue = false;
     for id in realm(scope, cid).custom_elements_in(root) {
         queue |= enqueue_callback(scope, id, which, &[]);
@@ -1105,7 +1105,7 @@ pub(crate) fn enqueue_attribute_changed(scope: &mut v8::PinScope<'_, '_>, id: No
 // __dom.ceMakeRegistry(registry, scoped) -> its code: a CustomElementRegistry made in the calling realm, which a node's
 // association names it by.
 fn ce_make_registry(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let realm = realm_id(scope, &args);
+    let realm = realm_id(scope);
     let object = v8::Weak::new(scope, args.get(0));
     let scoped = args.get(1).is_true();
     let reactions = &mut dom(scope).arena.ce_reactions;
@@ -1205,7 +1205,7 @@ fn ce_registry_foreign(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
 
 // __dom.ceRegistryFor(node) -> the node's registry, as `registry_for` resolves it: null for the null registry.
 fn ce_registry_for(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let code = registry_for(scope, cid, args.get(0)).unwrap_or(NULL);
     rv.set(registry_value(scope, code));
 }
@@ -1213,7 +1213,7 @@ fn ce_registry_for(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 // __dom.ceDefinitionFor(element) -> the bindings' object for the definition HTML "look up a custom element definition"
 // finds for the element in its registry — an HTML element, by its local name and is value — or undefined.
 fn ce_definition_for(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let def = definition_for(scope, cid, args.get(0));
     let found = def.and_then(|d| dom(scope).arena.ce_reactions.definition_object(d));
     if let Some(object) = weak_local(scope, found) {
@@ -1289,7 +1289,7 @@ fn ce_restamp(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     let code = args.get(2).uint32_value(scope).unwrap_or(UNSET);
     let object = v8::Local::<v8::Object>::try_from(args.get(3)).ok().filter(|_| code >= FIRST_REGISTRY);
     let elements_only = args.get(4).is_true();
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let handles: Vec<*const crate::node_handle::NodeHandle> = {
         let arena = realm(scope, cid);
         let mut out = Vec::new();
@@ -1507,7 +1507,7 @@ const FORM_DISABLED_STATE: u32 = 2;
 fn ce_form_state_reset(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
     let which = args.get(2).uint32_value(scope).unwrap_or(0);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     rv.set_bool(reset_form_state(scope, cid, id, args.get(1), which));
 }
 // __dom.ceFormOwnersReset(rootNid) -> the same for the form-associated custom elements of the root's tree whose `form`
@@ -1517,7 +1517,7 @@ fn ce_form_state_reset(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
 // those few ids, and walks the tree only where one moved; in any other tree (a shadow tree's) every one.
 fn ce_form_owners_reset(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(root) = nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let moved = if realm(scope, cid).get(root).is_some_and(|n| n.kind == crate::dom::NodeKind::Document) {
         let named: Vec<String> = dom(scope).arena.ce_reactions.form_ids.keys().filter(|(doc, _)| *doc == root).map(|(_, id)| id.clone()).collect();
         let mut moved = Vec::new();
@@ -1550,7 +1550,7 @@ fn ce_form_owners_reset(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
 fn ce_disabled_reset(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_bool(false);
     let Some(id) = nid_arg(scope, &args, 0) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = realm(scope, cid);
     let Some(n) = arena.get(id) else { return };
     let resets = if n.state & crate::dom::STATE_FORM_ASSOCIATED != 0 {

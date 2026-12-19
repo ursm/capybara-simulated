@@ -9,9 +9,9 @@
 
 use crate::dom::{dom, register};
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "indexedObject", indexed_object, context_id);
-    register(scope, ns, "allCollectionObject", all_collection_object, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "indexedObject", indexed_object);
+    register(scope, ns, "allCollectionObject", all_collection_object);
 }
 
 // src/v8_shim.cc: a template's objects made HTML's [[IsHTMLDDA]] ones, and callable — a call of one the function its

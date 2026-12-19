@@ -950,16 +950,16 @@ fn box_blur(src: &[f32], dst: &mut [f32], w: usize, h: usize, radius: usize, hor
 }
 
 // ── the ops ──
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "canvasRect", canvas_rect, context_id);
-    crate::dom::register(scope, ns, "canvasDrawPath", canvas_draw_path, context_id);
-    crate::dom::register(scope, ns, "canvasClip", canvas_clip, context_id);
-    crate::dom::register(scope, ns, "imageDataAllocate", image_data_allocate, context_id);
-    crate::dom::register(scope, ns, "imageDataCheck", image_data_check, context_id);
-    crate::dom::register(scope, ns, "imageDataArrayOver", image_data_array_over, context_id);
-    crate::dom::register(scope, ns, "canvasFocusRing", canvas_focus_ring, context_id);
-    crate::dom::register(scope, ns, "canvasGetImageData", canvas_get_image_data, context_id);
-    crate::dom::register(scope, ns, "canvasPutImageData", canvas_put_image_data, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "canvasRect", canvas_rect);
+    crate::dom::register(scope, ns, "canvasDrawPath", canvas_draw_path);
+    crate::dom::register(scope, ns, "canvasClip", canvas_clip);
+    crate::dom::register(scope, ns, "imageDataAllocate", image_data_allocate);
+    crate::dom::register(scope, ns, "imageDataCheck", image_data_check);
+    crate::dom::register(scope, ns, "imageDataArrayOver", image_data_array_over);
+    crate::dom::register(scope, ns, "canvasFocusRing", canvas_focus_ring);
+    crate::dom::register(scope, ns, "canvasGetImageData", canvas_get_image_data);
+    crate::dom::register(scope, ns, "canvasPutImageData", canvas_put_image_data);
 }
 
 // The bytes of a `Uint8ClampedArray` / `Uint8Array`: where they lie, and how many there are (none for a detached one).

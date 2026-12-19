@@ -14,21 +14,21 @@ use crate::fetch_rules::{ROUTE_NETWORK, ROUTE_SERVICE_WORKER};
 use crate::request_state::Request;
 use crate::sw_request::{byte_text, SwRequest};
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "fetchRequest", fetch_request_op, context_id);
-    register(scope, ns, "eventSourceRequest", event_source_request_op, context_id);
-    register(scope, ns, "webSocketRequest", web_socket_request_op, context_id);
-    register(scope, ns, "importScriptRequest", import_script_request_op, context_id);
-    register(scope, ns, "subresourceWorkerRequest", subresource_worker_request_op, context_id);
-    register(scope, ns, "swRequestClient", request_client_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "fetchRequest", fetch_request_op);
+    register(scope, ns, "eventSourceRequest", event_source_request_op);
+    register(scope, ns, "webSocketRequest", web_socket_request_op);
+    register(scope, ns, "importScriptRequest", import_script_request_op);
+    register(scope, ns, "subresourceWorkerRequest", subresource_worker_request_op);
+    register(scope, ns, "swRequestClient", request_client_op);
 }
 
 // __dom.swRequestClient() -> the calling realm as a request's client is judged by the network (`Client`): `[URL, origin,
 // its document's ancestors' origins, its referrer source]` — what the host's chain of a request it answers in place is
 // made with (sw_request.rs `RbSwChain`), and the referrer source it refers by (a srcdoc document's its container's;
 // null for none).
-fn request_client_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn request_client_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let client = Client::of(&mut dom(scope).arena, cid);
     let ancestors: Vec<v8::Local<v8::Value>> = client.ancestors.iter().map(|a| optional(scope, a.as_deref())).collect();
     let source = optional(scope, client.referrer.as_deref());
@@ -182,7 +182,7 @@ fn answer(scope: &mut v8::PinScope<'_, '_>, mut rv: v8::ReturnValue<'_, v8::Valu
 // sends; undefined but for a request a service worker answers);
 // and the response a preload had where one answers it — null for a network error (preload_map.rs `preloaded`).
 fn fetch_request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     // (…a Request's promise settles at an opaque response's head, which an XHR's events never wait on: workers.js)
     let (request, head_first): (Request, bool) = if let Some(r) = crate::request_state::request(scope, args.get(0)) {
         (r.borrow().clone(), true)
@@ -250,7 +250,7 @@ fn fetch_request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 // (`controller`, 0 none) for an http(s) URL — its chain of hops through the worker then (sw_request.rs `SwChain`) — else
 // the network.
 fn event_source_request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Some((url, with_credentials, last_event_id)) = crate::event_source_state::request_facts(scope, args.get(0)) else { return };
     let controlled = args.get(1).int32_value(scope).unwrap_or(0) != 0;
     let client = Client::of(&mut dom(scope).arena, cid);
@@ -295,7 +295,7 @@ fn event_source_request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
 // (fetch_plan.rs `FetchPlan`: its cookies, its Origin, its cache mode's headers, its Fetch Metadata), over the socket it
 // then speaks the protocol on. No service worker answers it (its service-workers mode is `none`): the network does.
 fn web_socket_request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Some((url, protocols)) = crate::ws_state::request_facts(scope, args.get(0)) else { return };
     let url = match url.split_once(':') {
         Some(("ws", rest)) => format!("http:{rest}"),
@@ -324,7 +324,7 @@ fn web_socket_request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
 // network, where no service worker answered it (HTML "fetch a classic worker-imported script"): a GET of `url`, its
 // destination `script`, its cache mode `cache`, its referrer its client — the worker, whose script's URL refers.
 fn import_script_request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let url = args.get(0).to_rust_string_lossy(scope);
     let cache = if args.get(1).is_string() { args.get(1).to_rust_string_lossy(scope) } else { "default".to_owned() };
     let client = Client::of(&mut dom(scope).arena, cid);
@@ -346,7 +346,7 @@ fn import_script_request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::Function
 // and credentials, the referrer policy it is made under — its element's `referrerpolicy` among them — and its
 // destination), of `integrity` metadata, its `Accept` `accept`: referred by the calling realm.
 fn subresource_worker_request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let plan = args.get(0).uint32_value(scope).unwrap_or(0);
     let integrity = if args.get(1).is_string() { args.get(1).to_rust_string_lossy(scope) } else { String::new() };
     let [url, accept] = [2, 3].map(|k| args.get(k).to_rust_string_lossy(scope));

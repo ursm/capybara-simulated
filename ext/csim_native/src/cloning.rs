@@ -9,10 +9,10 @@
 use web_atoms::ns;
 use crate::dom::{NodeData, NodeId, NodeKind, RealmArena, STATE_CHECKED, STATE_CHECKED_DIRTY, STATE_INDETERMINATE, STATE_IS_VALUE};
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "cloneTree", clone_tree_op, context_id);
-    crate::dom::register(scope, ns, "setCloneShadowRootHook", set_clone_shadow_root_hook, context_id);
-    crate::dom::register(scope, ns, "takeCloneException", take_clone_exception, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "cloneTree", clone_tree_op);
+    crate::dom::register(scope, ns, "setCloneShadowRootHook", set_clone_shadow_root_hook);
+    crate::dom::register(scope, ns, "takeCloneException", take_clone_exception);
 }
 
 // The attributes whose steps are the bindings' (`appendedAttributeSteps`, an event handler's content attribute) — a
@@ -37,7 +37,7 @@ fn clone_tree_op<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::FunctionCallbac
     let deep = args.get(1).is_true();
     let Some(cid) = crate::dom::dom(scope).arena.get(src).map(|n| n.realm) else { return };
     let (mut held, mut steps) = (Vec::new(), Vec::new());
-    let maker = crate::dom::realm_id(scope, &args);
+    let maker = crate::dom::realm_id(scope);
     let document = v8::Local::<v8::Object>::try_from(args.get(2)).ok();
     let copy = if let Some(object) = document {
         let Some(copy) = crate::node_handle::nid_of(scope, args.get(2)) else { return };
@@ -305,7 +305,7 @@ fn take_clone_exception(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCal
 // __dom.setCloneShadowRootHook(hook) — the realm's hook a clone attaches a shadow root through (`clone_shadow_root`).
 fn set_clone_shadow_root_hook(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(hook) = v8::Local::<v8::Function>::try_from(args.get(0)) else { return };
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let hook = v8::Weak::new(scope, hook);
     crate::dom::dom(scope).clone_shadow_hooks.insert(cid, hook);
 }

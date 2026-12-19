@@ -7,16 +7,16 @@ use encoding_rs::{CoderResult, Decoder, DecoderResult, Encoding};
 
 use crate::dom::{realm_id, register};
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "encodingName", encoding_name, context_id);
-    register(scope, ns, "textDecode", text_decode, context_id);
-    register(scope, ns, "decodeBytes", decode_bytes, context_id);
-    register(scope, ns, "textDecoderOpen", text_decoder_open, context_id);
-    register(scope, ns, "textDecoderPush", text_decoder_push, context_id);
-    register(scope, ns, "textDecoderClose", text_decoder_close, context_id);
-    register(scope, ns, "utf8Encode", utf8_encode, context_id);
-    register(scope, ns, "utf8EncodeInto", utf8_encode_into, context_id);
-    register(scope, ns, "utf8EncodeChunk", utf8_encode_chunk, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "encodingName", encoding_name);
+    register(scope, ns, "textDecode", text_decode);
+    register(scope, ns, "decodeBytes", decode_bytes);
+    register(scope, ns, "textDecoderOpen", text_decoder_open);
+    register(scope, ns, "textDecoderPush", text_decoder_push);
+    register(scope, ns, "textDecoderClose", text_decoder_close);
+    register(scope, ns, "utf8Encode", utf8_encode);
+    register(scope, ns, "utf8EncodeInto", utf8_encode_into);
+    register(scope, ns, "utf8EncodeChunk", utf8_encode_chunk);
 }
 
 // An encoding by its name (every name is one of its own labels).
@@ -202,7 +202,7 @@ pub(crate) fn drop_realm(scope: &mut v8::PinScope<'_, '_>, realm: i32) {
 fn text_decoder_open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(encoding) = encoding_arg(scope, args.get(0)) else { return rv.set_int32(0) };
     let decoder = new_decoder(encoding, args.get(1).boolean_value(scope));
-    let realm = realm_id(scope, &args);
+    let realm = realm_id(scope);
     let all = decoders(scope);
     all.next += 1;
     let id = all.next;
@@ -214,7 +214,7 @@ fn text_decoder_open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
 // after `last`; after an error mid-stream it carries on at the next call with the state it had — an ISO-2022-JP mode
 // switch holds — and without the rest of this input (WPT textdecoder-mistakes "fatal stream", both halves).
 fn text_decoder_push(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let key = (realm_id(scope, &args), args.get(0).uint32_value(scope).unwrap_or(0));
+    let key = (realm_id(scope), args.get(0).uint32_value(scope).unwrap_or(0));
     let Some(bytes) = bytes_arg(scope, args.get(1)) else { return };
     let last = args.get(2).boolean_value(scope);
     let fatal = args.get(3).boolean_value(scope);
@@ -234,7 +234,7 @@ fn text_decoder_push(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
 
 // __dom.textDecoderClose(id): a streaming decoder the page side is done with.
 fn text_decoder_close(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let key = (realm_id(scope, &args), args.get(0).uint32_value(scope).unwrap_or(0));
+    let key = (realm_id(scope), args.get(0).uint32_value(scope).unwrap_or(0));
     decoders(scope).live.remove(&key);
 }
 

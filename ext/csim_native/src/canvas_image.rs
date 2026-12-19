@@ -180,12 +180,12 @@ fn image_rects(given: [Option<f64>; 8], size: [u32; 2], natural: [u32; 2]) -> [f
     [or(0, 0), or(1, 0), or(2, size[0]), or(3, size[1]), or(4, 0), or(5, 0), or(6, whole(size[0], natural[0])), or(7, whole(size[1], natural[1]))]
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "canvasDrawImage", canvas_draw_image, context_id);
-    register(scope, ns, "canvasCreatePattern", canvas_create_pattern, context_id);
-    register(scope, ns, "imageBitmapOfSource", image_bitmap_of_source, context_id);
-    register(scope, ns, "imageBitmapOfBlob", image_bitmap_of_blob, context_id);
-    register(scope, ns, "imageBitmapOfImageData", image_bitmap_of_image_data, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "canvasDrawImage", canvas_draw_image);
+    register(scope, ns, "canvasCreatePattern", canvas_create_pattern);
+    register(scope, ns, "imageBitmapOfSource", image_bitmap_of_source);
+    register(scope, ns, "imageBitmapOfBlob", image_bitmap_of_blob);
+    register(scope, ns, "imageBitmapOfImageData", image_bitmap_of_image_data);
 }
 
 // HTML: "The image data must be processed in the original direction, even if the dimensions given are negative": each

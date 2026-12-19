@@ -278,23 +278,23 @@ fn base_function<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<v8::Local<'s, v
     template.get_function(scope)
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     if let (Some(base), Some(name)) = (base_function(scope), v8::String::new(scope, "HeadersBase")) {
         ns.set(scope, name.into(), base.into());
     }
-    crate::dom::register(scope, ns, "headersAppend", append_op, context_id);
-    crate::dom::register(scope, ns, "headersSet", set_op, context_id);
-    crate::dom::register(scope, ns, "headersDelete", delete_op, context_id);
-    crate::dom::register(scope, ns, "headersGet", get_op, context_id);
-    crate::dom::register(scope, ns, "headersContentLength", content_length_op, context_id);
-    crate::dom::register(scope, ns, "headersHas", has_op, context_id);
-    crate::dom::register(scope, ns, "headersSetCookies", set_cookies_op, context_id);
-    crate::dom::register(scope, ns, "headersPairs", pairs_op, context_id);
-    crate::dom::register(scope, ns, "headersWire", wire_op, context_id);
-    crate::dom::register(scope, ns, "headersGuard", guard_op, context_id);
-    crate::dom::register(scope, ns, "headersCopy", copy_op, context_id);
-    crate::dom::register(scope, ns, "headersFromNetwork", from_network_op, context_id);
-    crate::dom::register(scope, ns, "headersForXhr", for_xhr_op, context_id);
+    crate::dom::register(scope, ns, "headersAppend", append_op);
+    crate::dom::register(scope, ns, "headersSet", set_op);
+    crate::dom::register(scope, ns, "headersDelete", delete_op);
+    crate::dom::register(scope, ns, "headersGet", get_op);
+    crate::dom::register(scope, ns, "headersContentLength", content_length_op);
+    crate::dom::register(scope, ns, "headersHas", has_op);
+    crate::dom::register(scope, ns, "headersSetCookies", set_cookies_op);
+    crate::dom::register(scope, ns, "headersPairs", pairs_op);
+    crate::dom::register(scope, ns, "headersWire", wire_op);
+    crate::dom::register(scope, ns, "headersGuard", guard_op);
+    crate::dom::register(scope, ns, "headersCopy", copy_op);
+    crate::dom::register(scope, ns, "headersFromNetwork", from_network_op);
+    crate::dom::register(scope, ns, "headersForXhr", for_xhr_op);
 }
 
 // A ByteString argument's bytes (a code unit past 0xFF, which no ByteString has, as 0xFF), and bytes as a string again.

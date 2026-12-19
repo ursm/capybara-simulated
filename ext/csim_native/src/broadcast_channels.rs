@@ -100,13 +100,13 @@ impl BroadcastChannels {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "bcNew", new_op, context_id);
-    register(scope, ns, "bcClose", close_op, context_id);
-    register(scope, ns, "bcPost", post_op, context_id);
-    register(scope, ns, "bcReceive", receive_op, context_id);
-    register(scope, ns, "bcChannel", channel_op, context_id);
-    register(scope, ns, "bcState", state_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "bcNew", new_op);
+    register(scope, ns, "bcClose", close_op);
+    register(scope, ns, "bcPost", post_op);
+    register(scope, ns, "bcReceive", receive_op);
+    register(scope, ns, "bcChannel", channel_op);
+    register(scope, ns, "bcState", state_op);
 }
 
 // A delivery of `message` to each channel of `targets`, a task of its realm's event loop (broadcast-channel.js
@@ -187,7 +187,7 @@ fn id_arg(scope: &mut v8::PinScope<'_, '_>, v: v8::Local<'_, v8::Value>) -> u64 
 // __dom.bcNew(channel, name) -> the number of `channel`, a new open one of the calling realm's, of that name and the
 // realm's storage key.
 fn new_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let realm = realm_id(scope, &args);
+    let realm = realm_id(scope);
     let name = args.get(1).to_rust_string_lossy(scope);
     let key = crate::realm_location::storage_key_text(&mut dom(scope).arena, realm);
     let channels = &mut dom(scope).broadcast_channels;

@@ -104,8 +104,8 @@ impl Parser {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "eventStream", event_stream_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "eventStream", event_stream_op);
 }
 // __dom.eventStream(text, lastEventId) -> [type, data, lastEventId, …, lastEventIdString, retry]: the events a whole
 // stream's text dispatches, of a source whose last event ID string is `lastEventId` (`resumed`), and what a

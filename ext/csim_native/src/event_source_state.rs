@@ -134,21 +134,21 @@ fn base_function<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<v8::Local<'s, v
     template.get_function(scope)
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     if let (Some(base), Some(name)) = (base_function(scope), v8::String::new(scope, "EventSourceStateBase")) {
         ns.set(scope, name.into(), base.into());
     }
-    crate::dom::register(scope, ns, "esField", field_op, context_id);
-    crate::dom::register(scope, ns, "esSetId", set_id_op, context_id);
-    crate::dom::register(scope, ns, "esClose", close_op, context_id);
-    crate::dom::register(scope, ns, "esDeliver", deliver_op, context_id);
-    crate::dom::register(scope, ns, "esServed", served_op, context_id);
-    crate::dom::register(scope, ns, "esReconnect", reconnect_op, context_id);
-    crate::dom::register(scope, ns, "esReconnectDue", reconnect_due_op, context_id);
-    crate::dom::register(scope, ns, "esRegister", register_op, context_id);
-    crate::dom::register(scope, ns, "esSourceOf", source_of_op, context_id);
-    crate::dom::register(scope, ns, "esDrop", drop_op, context_id);
-    crate::dom::register(scope, ns, "esAbort", abort_op, context_id);
+    crate::dom::register(scope, ns, "esField", field_op);
+    crate::dom::register(scope, ns, "esSetId", set_id_op);
+    crate::dom::register(scope, ns, "esClose", close_op);
+    crate::dom::register(scope, ns, "esDeliver", deliver_op);
+    crate::dom::register(scope, ns, "esServed", served_op);
+    crate::dom::register(scope, ns, "esReconnect", reconnect_op);
+    crate::dom::register(scope, ns, "esReconnectDue", reconnect_due_op);
+    crate::dom::register(scope, ns, "esRegister", register_op);
+    crate::dom::register(scope, ns, "esSourceOf", source_of_op);
+    crate::dom::register(scope, ns, "esDrop", drop_op);
+    crate::dom::register(scope, ns, "esAbort", abort_op);
 }
 
 // What the request a source's connection makes is of (fetch_request.rs `eventSourceRequest`): its URL, whether it sends
@@ -166,7 +166,7 @@ fn forget(scope: &mut v8::PinScope<'_, '_>, key: u64) {
 // __dom.esRegister(state, target) — the source `target` (the bindings' object) wrapping `state`, made in the calling
 // realm, held in its registry until it is closed.
 fn register_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let (Ok(state), Ok(target)) = (v8::Local::<v8::Object>::try_from(args.get(0)), v8::Local::<v8::Object>::try_from(args.get(1))) else { return };
     let Some(source) = source(scope, state.into()) else { return };
     if source.borrow().key != 0 {
@@ -179,7 +179,7 @@ fn register_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 // __dom.esSourceOf(id) -> the calling realm's source whose connection is the host's `id`, undefined for none (closed,
 // or reconnecting since).
 fn source_of_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let id = args.get(0).int32_value(scope).unwrap_or(0);
     if id <= 0 {
         return;
@@ -192,8 +192,8 @@ fn source_of_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 
 // __dom.esDrop() -> the host's ids of the connections to close: the "unloading document cleanup steps" — each source of
 // the calling realm closed as its document goes (a frame removed or navigated), whatever its connection waits on.
-fn drop_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+fn drop_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
     let mut ids: Vec<v8::Local<v8::Value>> = Vec::new();
     for entry in crate::dom::dom(scope).event_sources.take_realm(cid) {
         let state = v8::Local::new(scope, entry.state);
@@ -213,8 +213,8 @@ fn drop_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
 // network error, which fails each source of the calling realm whose connection is in flight (connecting or reading its
 // body, the host's `id`; a service worker's answer awaited, 0): each closed now, its `error` the bindings' to fire. One
 // waiting out its reconnection time has no fetch to cancel, and goes on waiting.
-fn abort_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+fn abort_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
     let mut items: Vec<v8::Local<v8::Value>> = Vec::new();
     for (target, state) in crate::dom::dom(scope).event_sources.of_realm(cid) {
         let state = v8::Local::new(scope, state);

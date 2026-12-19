@@ -121,14 +121,14 @@ fn base_function<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<v8::Local<'s, v
     template.get_function(scope)
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     if let (Some(base), Some(name)) = (base_function(scope), v8::String::new(scope, "ImageBitmapStateBase")) {
         ns.set(scope, name.into(), base.into());
     }
-    crate::dom::register(scope, ns, "imageBitmapState", state_op, context_id);
-    crate::dom::register(scope, ns, "imageBitmapSize", size_op, context_id);
-    crate::dom::register(scope, ns, "imageBitmapClose", close_op, context_id);
-    crate::dom::register(scope, ns, "imageBitmapCloneRefusal", clone_refusal_op, context_id);
+    crate::dom::register(scope, ns, "imageBitmapState", state_op);
+    crate::dom::register(scope, ns, "imageBitmapSize", size_op);
+    crate::dom::register(scope, ns, "imageBitmapClose", close_op);
+    crate::dom::register(scope, ns, "imageBitmapCloneRefusal", clone_refusal_op);
 }
 
 // Why a bitmap cannot be serialized or transferred, its steps the same for both: "If value's [[Detached]] internal slot is

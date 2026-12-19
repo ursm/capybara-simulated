@@ -564,9 +564,9 @@ pub(crate) fn descendants(arena: &RealmArena, root: NodeId) -> Vec<NodeId> {
 }
 
 // ── the ops ──────────────────────────────────────────────────────────────────────────────────────────────────────────
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "documentFocus", document_focus_op, context_id);
-    crate::dom::register(scope, ns, "activeElement", active_element_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "documentFocus", document_focus_op);
+    crate::dom::register(scope, ns, "activeElement", active_element_op);
 }
 
 // __dom.documentFocus(docNid, hover) -> the element the realm of the document has focused (or, `hover`, hovered) — its

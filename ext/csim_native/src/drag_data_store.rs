@@ -325,24 +325,24 @@ fn base_function<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<v8::Local<'s, v
     template.get_function(scope)
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     if let (Some(base), Some(name)) = (base_function(scope), v8::String::new(scope, "DragDataStoreBase")) {
         ns.set(scope, name.into(), base.into());
     }
-    crate::dom::register(scope, ns, "dragStoreLength", length, context_id);
-    crate::dom::register(scope, ns, "dragStoreSetMode", set_mode, context_id);
-    crate::dom::register(scope, ns, "dragStoreItemAt", item_at, context_id);
-    crate::dom::register(scope, ns, "dragStoreItem", item, context_id);
-    crate::dom::register(scope, ns, "dragStoreText", text, context_id);
-    crate::dom::register(scope, ns, "dragStoreAdd", add, context_id);
-    crate::dom::register(scope, ns, "dragStoreRemove", remove, context_id);
-    crate::dom::register(scope, ns, "dragStoreSetData", set_data, context_id);
-    crate::dom::register(scope, ns, "dragStoreClearData", clear_data, context_id);
-    crate::dom::register(scope, ns, "dragStoreGetData", get_data, context_id);
-    crate::dom::register(scope, ns, "dragStoreTypes", types, context_id);
-    crate::dom::register(scope, ns, "dragStoreFiles", files, context_id);
-    crate::dom::register(scope, ns, "dragStoreEffect", effect, context_id);
-    crate::dom::register(scope, ns, "dragStoreSetEffect", set_effect, context_id);
+    crate::dom::register(scope, ns, "dragStoreLength", length);
+    crate::dom::register(scope, ns, "dragStoreSetMode", set_mode);
+    crate::dom::register(scope, ns, "dragStoreItemAt", item_at);
+    crate::dom::register(scope, ns, "dragStoreItem", item);
+    crate::dom::register(scope, ns, "dragStoreText", text);
+    crate::dom::register(scope, ns, "dragStoreAdd", add);
+    crate::dom::register(scope, ns, "dragStoreRemove", remove);
+    crate::dom::register(scope, ns, "dragStoreSetData", set_data);
+    crate::dom::register(scope, ns, "dragStoreClearData", clear_data);
+    crate::dom::register(scope, ns, "dragStoreGetData", get_data);
+    crate::dom::register(scope, ns, "dragStoreTypes", types);
+    crate::dom::register(scope, ns, "dragStoreFiles", files);
+    crate::dom::register(scope, ns, "dragStoreEffect", effect);
+    crate::dom::register(scope, ns, "dragStoreSetEffect", set_effect);
 }
 
 fn string<'s>(scope: &mut v8::PinScope<'s, '_>, s: &str) -> v8::Local<'s, v8::Value> {

@@ -84,15 +84,15 @@ fn base_function<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<v8::Local<'s, v
     template.get_function(scope)
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     if let (Some(base), Some(name)) = (base_function(scope), v8::String::new(scope, "OffscreenCanvasStateBase")) {
         ns.set(scope, name.into(), base.into());
     }
-    crate::dom::register(scope, ns, "offscreenCanvasSize", size_op, context_id);
-    crate::dom::register(scope, ns, "offscreenCanvasResize", resize_op, context_id);
-    crate::dom::register(scope, ns, "offscreenCanvasDetached", detached_op, context_id);
-    crate::dom::register(scope, ns, "offscreenCanvasDetach", detach_op, context_id);
-    crate::dom::register(scope, ns, "offscreenCanvasTransferRefusal", transfer_refusal_op, context_id);
+    crate::dom::register(scope, ns, "offscreenCanvasSize", size_op);
+    crate::dom::register(scope, ns, "offscreenCanvasResize", resize_op);
+    crate::dom::register(scope, ns, "offscreenCanvasDetached", detached_op);
+    crate::dom::register(scope, ns, "offscreenCanvasDetach", detach_op);
+    crate::dom::register(scope, ns, "offscreenCanvasTransferRefusal", transfer_refusal_op);
 }
 
 // __dom.offscreenCanvasSize(state, axis) -> its width (axis 0) or height (1).

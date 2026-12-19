@@ -14,13 +14,13 @@ use crate::dom::{dom, nid_arg, realm, realm_id, register, NodeId, NodeKind, Real
 use crate::font_files::Terminated;
 use crate::sheet_owners::MadeSheet;
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "ownerSheet", owner_sheet_op, context_id);
-    register(scope, ns, "fetchedSheet", fetched_sheet_op, context_id);
-    register(scope, ns, "styleFresh", style_fresh_op, context_id);
-    register(scope, ns, "styleFlush", style_flush_op, context_id);
-    register(scope, ns, "parsedSheets", parsed_sheets_op, context_id);
-    register(scope, ns, "cascadeStale", cascade_stale_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "ownerSheet", owner_sheet_op);
+    register(scope, ns, "fetchedSheet", fetched_sheet_op);
+    register(scope, ns, "styleFresh", style_fresh_op);
+    register(scope, ns, "styleFlush", style_flush_op);
+    register(scope, ns, "parsedSheets", parsed_sheets_op);
+    register(scope, ns, "cascadeStale", cascade_stale_op);
 }
 
 impl RealmArena {
@@ -337,7 +337,7 @@ fn sheet_value(scope: &mut v8::PinScope<'_, '_>, rv: &mut v8::ReturnValue<'_, v8
 // __dom.ownerSheet(styleNid, host) -> [sheetId, rev] of a connected `<style>`'s sheet (`style_sheet`), undefined for none.
 fn owner_sheet_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (Some(style), Some(host)) = (nid_arg(scope, &args, 0), host_arg(&args, 1)) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     if let Ok(sheet) = style_sheet(scope, cid, host, style) {
         sheet_value(scope, &mut rv, sheet);
     }
@@ -347,7 +347,7 @@ fn owner_sheet_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 // undefined for one with no `href`, or whose fetch failed (`fetched_sheet`).
 fn fetched_sheet_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (Some(owner), Some(host)) = (nid_arg(scope, &args, 0), host_arg(&args, 1)) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     if let Ok(sheet) = fetched_sheet(scope, cid, host, owner) {
         sheet_value(scope, &mut rv, sheet);
     }
@@ -380,8 +380,8 @@ pub(crate) fn blocks_scripts(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v
 }
 // __dom.styleFresh(): the realm's style engine handed what it is to style with, where it was not yet (`brought_up`) —
 // asked by the bindings before a read where a mark says so.
-fn style_fresh_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn style_fresh_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let _ = brought_up(scope, cid);
 }
 // __dom.parsedSheets(beforeScript): the cascade made fresh for the style sheets whose elements the parser inserted since it
@@ -391,7 +391,7 @@ fn style_fresh_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 // fetch of it was made: the script's timers come after it.
 fn parsed_sheets_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let before_script = args.get(0).is_true();
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = realm(scope, cid);
     let Some(lists) = arena.realm_state_mut(cid).map(|s| &mut s.script_lists) else { return };
     let parsed = std::mem::take(&mut lists.sheets_parsed);
@@ -426,8 +426,8 @@ fn feed_due(arena: &RealmArena, cid: i32) -> bool {
         || (arena.realm_state(cid).is_some_and(|s| s.shadow_hosts) && [g.get(GEN_SHADOWS_FED), g.get(GEN_SHADOWS_TREE)] != [cascade, g.get(GEN_TREE)])
 }
 // __dom.styleFlush(): the realm's document styled as it stands (`styled`), as a forced `getComputedStyle` has it.
-fn style_flush_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn style_flush_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let _ = styled(scope, cid);
 }
 // Realm `cid`'s document — the current realm's — styled as it stands: a frame's against its container's box as it is now
@@ -459,7 +459,7 @@ const STALE: u32 = 1;
 const VERSION: u32 = 2;
 fn cascade_stale_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let what = args.get(0).uint32_value(scope).unwrap_or(STALE);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = realm(scope, cid);
     if what & STALE != 0 {
         arena.stale_cascade(cid, false);

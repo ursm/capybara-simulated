@@ -154,8 +154,8 @@ impl RealmArena {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "ioOptions", io_options_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "ioOptions", io_options_op);
 }
 
 // A margin as its attribute gives it back: each side's pixels or percentage, top / right / bottom / left.

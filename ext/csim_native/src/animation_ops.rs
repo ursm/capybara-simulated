@@ -14,35 +14,35 @@ use crate::css_animations::Overrides;
 use crate::dom::{dom, nid_arg, realm_id, register, style_op, RealmArena};
 use crate::style::StyleEngine;
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "animationFrameDue", animation_frame_due, context_id);
-    register(scope, ns, "animEffect", anim_effect, context_id);
-    register(scope, ns, "animEffectSet", anim_effect_set, context_id);
-    register(scope, ns, "animNew", anim_new, context_id);
-    register(scope, ns, "animCall", anim_call, context_id);
-    register(scope, ns, "animState", anim_state, context_id);
-    register(scope, ns, "animTiming", anim_timing, context_id);
-    register(scope, ns, "animOverallProgress", anim_overall_progress, context_id);
-    register(scope, ns, "animTimingCheck", anim_timing_check, context_id);
-    register(scope, ns, "animSignals", anim_signals, context_id);
-    register(scope, ns, "animHeld", anim_held, context_id);
-    register(scope, ns, "animDrop", anim_drop, context_id);
-    register(scope, ns, "animStrayed", anim_strayed, context_id);
-    register(scope, ns, "animCommitValues", anim_commit_values, context_id);
-    register(scope, ns, "animList", anim_list, context_id);
-    register(scope, ns, "keyframeProperty", keyframe_property_op, context_id);
-    register(scope, ns, "animAdopt", anim_adopt, context_id);
-    register(scope, ns, "animEffectTiming", anim_effect_timing, context_id);
-    register(scope, ns, "animEffectOptions", anim_effect_options, context_id);
-    register(scope, ns, "animKeyframes", anim_keyframes, context_id);
-    register(scope, ns, "animReconcile", anim_reconcile, context_id);
-    register(scope, ns, "timelineNow", timeline_now, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "animationFrameDue", animation_frame_due);
+    register(scope, ns, "animEffect", anim_effect);
+    register(scope, ns, "animEffectSet", anim_effect_set);
+    register(scope, ns, "animNew", anim_new);
+    register(scope, ns, "animCall", anim_call);
+    register(scope, ns, "animState", anim_state);
+    register(scope, ns, "animTiming", anim_timing);
+    register(scope, ns, "animOverallProgress", anim_overall_progress);
+    register(scope, ns, "animTimingCheck", anim_timing_check);
+    register(scope, ns, "animSignals", anim_signals);
+    register(scope, ns, "animHeld", anim_held);
+    register(scope, ns, "animDrop", anim_drop);
+    register(scope, ns, "animStrayed", anim_strayed);
+    register(scope, ns, "animCommitValues", anim_commit_values);
+    register(scope, ns, "animList", anim_list);
+    register(scope, ns, "keyframeProperty", keyframe_property_op);
+    register(scope, ns, "animAdopt", anim_adopt);
+    register(scope, ns, "animEffectTiming", anim_effect_timing);
+    register(scope, ns, "animEffectOptions", anim_effect_options);
+    register(scope, ns, "animKeyframes", anim_keyframes);
+    register(scope, ns, "animReconcile", anim_reconcile);
+    register(scope, ns, "timelineNow", timeline_now);
 }
 
 // __dom.timelineNow() -> the calling realm's document timeline's time (`RealmArena::timeline_time`): the one its engine
 // runs every animation on.
-fn timeline_now(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    rv.set_double(crate::dom::realm_clock(scope, &args));
+fn timeline_now(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    rv.set_double(crate::dom::realm_clock(scope));
 }
 
 // The document timeline at its time (`RealmArena::timeline_time`), before an op reads or moves an animation.
@@ -77,8 +77,8 @@ pub(crate) fn next_frame_delay_of(scope: &mut v8::PinScope<'_, '_>, realm: i32) 
 pub(crate) fn frame_due(scope: &mut v8::PinScope<'_, '_>, realm: i32) -> bool {
     next_frame_delay_of(scope, realm) == Some(0.0)
 }
-fn animation_frame_due(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn animation_frame_due(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     rv.set_bool(frame_due(scope, cid));
 }
 // …and whether it needs frames at all: what keeps the driver stepping the page.
@@ -90,10 +90,9 @@ pub(crate) fn frames_due(scope: &mut v8::PinScope<'_, '_>, realm: i32) -> bool {
 // op does nothing).
 fn with_engine(
     scope: &mut v8::PinScope<'_, '_>,
-    args: &v8::FunctionCallbackArguments<'_>,
     op: impl FnOnce(&mut v8::PinScope<'_, '_>, &mut StyleEngine, &RealmArena),
 ) {
-    let cid = realm_id(scope, args);
+    let cid = realm_id(scope);
     style_op(scope, cid, |scope| {
         let d = dom(scope);
         let (Some(engine), Some(arena)) = (d.styles.get_mut(&cid), d.arena.enter_known(cid)) else { return };
@@ -111,10 +110,9 @@ fn with_engine(
 // the generations before any flush — a `display: none` animation canceled read as not rendered still.
 fn with_engine_marking(
     scope: &mut v8::PinScope<'_, '_>,
-    args: &v8::FunctionCallbackArguments<'_>,
     op: impl FnOnce(&mut v8::PinScope<'_, '_>, &mut StyleEngine, &RealmArena),
 ) {
-    with_engine(scope, args, |scope, engine, arena| {
+    with_engine(scope, |scope, engine, arena| {
         let at = engine.web_animations.touched();
         op(scope, engine, arena);
         let touched = engine.web_animations.touched_since(at);
@@ -303,7 +301,7 @@ fn target_arg(
 // constructor) — and the timing as the bindings read it; or the message of the TypeError either is refused with, no
 // effect made.
 fn anim_effect(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    with_engine(scope, &args, |scope, engine, arena| {
+    with_engine(scope, |scope, engine, arena| {
         let composite = composite_arg(string_arg(scope, args.get(3)).as_deref()).unwrap_or(CompositeOperation::Replace);
         let accumulate = string_arg(scope, args.get(4)).as_deref() == Some("accumulate");
         // (…the timing checked first, then the keyframes: Web Animations' constructor updates the timing properties
@@ -339,7 +337,7 @@ fn anim_effect(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 // __dom.animTimingCheck(timing) -> the message of the TypeError a timing as the bindings read it is refused with, or
 // null (`timing_arg`): what a KeyframeEffect's constructor asks before it reads its keyframes.
 fn anim_timing_check(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    with_engine(scope, &args, |scope, engine, _arena| match timing_arg(engine, &array_arg(scope, args.get(0))) {
+    with_engine(scope, |scope, engine, _arena| match timing_arg(engine, &array_arg(scope, args.get(0))) {
         Ok(_) => rv.set_null(),
         Err(message) => rv.set(string_value(scope, &message)),
     });
@@ -350,7 +348,7 @@ fn anim_timing_check(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
 // answered with the TypeError's message where it is refused), `target` (a: node | -1, b: pseudo), `keyframes` (a: keyframes as the bindings read them — answered with
 // the TypeError's message where they are none), `composite` / `iterationComposite` (a: the operation). What a page sets of a CSS animation's effect, its style no longer does.
 fn anim_effect_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    with_engine_marking(scope, &args, |scope, engine, arena| {
+    with_engine_marking(scope, |scope, engine, arena| {
         let Some(id) = number_arg(scope, args.get(0)).map(|n| n as EffectId) else { return };
         match string_arg(scope, args.get(1)).as_deref() {
             Some("timing") => {
@@ -437,7 +435,7 @@ fn anim_effect_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 
 // __dom.animNew(effect | 0, timeline origin time | null) -> animation id.
 fn anim_new(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    with_engine_marking(scope, &args, |scope, engine, _arena| {
+    with_engine_marking(scope, |scope, engine, _arena| {
         let effect = number_arg(scope, args.get(0)).map(|n| n as EffectId).filter(|&e| e != 0);
         let timeline = number_arg(scope, args.get(1));
         let id = engine.web_animations_op(|model| model.new_animation(effect, timeline));
@@ -448,7 +446,7 @@ fn anim_new(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
 // __dom.animCall(animation, method, arg) -> undefined, or the name of the error the method throws
 // (`InvalidStateError`, `TypeError`).
 fn anim_call(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    with_engine_marking(scope, &args, |scope, engine, arena| {
+    with_engine_marking(scope, |scope, engine, arena| {
         let Some(id) = number_arg(scope, args.get(0)).map(|n| n as AnimationId) else { return };
         let method = string_arg(scope, args.get(1)).unwrap_or_default();
         let arg = number_arg(scope, args.get(2));
@@ -524,7 +522,7 @@ fn anim_call(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
 
 // __dom.animDrop(kind, id): a handle is gone (`animation` / `effect`), and what it held with it.
 fn anim_drop(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    with_engine(scope, &args, |scope, engine, _arena| {
+    with_engine(scope, |scope, engine, _arena| {
         let kind = string_arg(scope, args.get(0));
         let Some(id) = number_arg(scope, args.get(1)).map(|n| n as u32) else { return };
         engine.web_animations_op(|model| match kind.as_deref() {
@@ -549,9 +547,9 @@ const COMMIT_NOT_RENDERED: u32 = 2;
 fn anim_commit_values(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = number_arg(scope, args.get(0)).map(|n| n as AnimationId) else { return };
     let laid_out = args.get(1).is_true();
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let mut target = None;
-    with_engine(scope, &args, |_, engine, arena| {
+    with_engine(scope, |_, engine, arena| {
         let model = &engine.web_animations;
         let Some(effect) = model.animations.get(&id).and_then(|a| a.effect).and_then(|e| model.effects.get(&e)) else { return };
         target = effect.target.as_ref().map(|t| {
@@ -568,7 +566,7 @@ fn anim_commit_values(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     if crate::rendered::rendered_in(scope, realm, node, true, false) != Some(true) {
         return rv.set_uint32(COMMIT_NOT_RENDERED);
     }
-    with_engine(scope, &args, |scope, engine, arena| {
+    with_engine(scope, |scope, engine, arena| {
         at_time(engine, arena);
         let values = engine.committed_values(arena, id);
         let as_matrix = values.iter().any(|v| matches!(v, AnimationValue::Transform(t) if mixed_as_matrix(t)));
@@ -640,7 +638,7 @@ fn string_value<'s>(scope: &mut v8::PinScope<'s, '_>, text: &str) -> v8::Local<'
 // __dom.animState(animation) -> [playState, currentTime | null, startTime | null, playbackRate, pending,
 // readyGeneration, readySettled, finishedGeneration, finishedSettled, replaceState, finishNotificationQueued].
 fn anim_state(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    with_engine(scope, &args, |scope, engine, arena| {
+    with_engine(scope, |scope, engine, arena| {
         let Some(id) = number_arg(scope, args.get(0)).map(|n| n as AnimationId) else { return };
         at_time(engine, arena);
         let model = &engine.web_animations;
@@ -675,7 +673,7 @@ fn anim_state(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 
 // __dom.animOverallProgress(animation) -> its overall progress (`Animations::overall_progress`), null for none.
 fn anim_overall_progress(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    with_engine(scope, &args, |scope, engine, arena| {
+    with_engine(scope, |scope, engine, arena| {
         let Some(id) = number_arg(scope, args.get(0)).map(|n| n as AnimationId) else { return rv.set_null() };
         at_time(engine, arena);
         match engine.web_animations.overall_progress(id) {
@@ -688,7 +686,7 @@ fn anim_overall_progress(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
 // phase, duration, fill] — what `getComputedTiming()` adds to the timing, and what it resolves of it: the iteration
 // duration (`auto` 0) and the fill mode (`auto` none, a keyframe effect's — §4.6 "fill modes").
 fn anim_timing(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    with_engine(scope, &args, |scope, engine, arena| {
+    with_engine(scope, |scope, engine, arena| {
         let Some(id) = number_arg(scope, args.get(0)).map(|n| n as EffectId) else { return };
         at_time(engine, arena);
         let Some(timing) = engine.web_animations.computed_timing(id) else { return };
@@ -724,8 +722,8 @@ fn anim_timing(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 // (`ready` / `readyReject` / `finished` / `finishedReject`, its generation), queue a microtask for the animation's
 // finish notification (`finishNotification`, generation null), or hold the handle an event of which was queued
 // (`eventQueued`, generation null).
-fn anim_signals(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    with_engine(scope, &args, |scope, engine, _arena| {
+fn anim_signals(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    with_engine(scope, |scope, engine, _arena| {
         let signals = engine.web_animations.take_signals();
         let mut items: Vec<v8::Local<v8::Value>> = Vec::with_capacity(signals.len() * 3);
         for signal in signals {
@@ -747,7 +745,7 @@ fn anim_signals(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 
 // __dom.animHeld(animation) -> whether its handle is held whatever the page holds of it (`held`).
 fn anim_held(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    with_engine(scope, &args, |scope, engine, arena| {
+    with_engine(scope, |scope, engine, arena| {
         let Some(id) = number_arg(scope, args.get(0)).map(|n| n as AnimationId) else { return rv.set_bool(false) };
         at_time(engine, arena);
         rv.set_bool(engine.web_animations.held(id));
@@ -756,9 +754,9 @@ fn anim_held(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
 
 // __dom.animStrayed() -> [effect, …]: the effects whose target is another realm's now, an adoption having taken it — but a
 // CSS animation's or transition's, which goes as its owner's style does.
-fn anim_strayed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
-    with_engine(scope, &args, |scope, engine, arena| {
+fn anim_strayed(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
+    with_engine(scope, |scope, engine, arena| {
         let model = &engine.web_animations;
         let strayed = model.effects.iter().filter(|(_, e)| {
             e.target.as_ref().is_some_and(|t| arena.get(t.node).is_some_and(|n| n.realm != cid))
@@ -774,7 +772,7 @@ fn anim_strayed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 // __dom.animList(nid, subtree) -> [animation, …]: what `element.getAnimations({subtree})` (an element) or a document's
 // or shadow root's `getAnimations()` (subtree) reports — the relevant animations, in composite order.
 fn anim_list(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    with_engine(scope, &args, |scope, engine, arena| {
+    with_engine(scope, |scope, engine, arena| {
         let Some(node) = nid_arg(scope, &args, 0) else { return rv.set(v8::Array::new(scope, 0).into()) };
         at_time(engine, arena);
         let subtree = args.get(1).boolean_value(scope);
@@ -788,7 +786,7 @@ fn anim_list(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
 // made for an animation the engine made — `animation` (a CSS animation, its `animationName` the name) or `transition`
 // (a CSS transition, its `transitionProperty`) — and for its effect: what they signal has somewhere to go from now on.
 fn anim_adopt(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    with_engine(scope, &args, |scope, engine, _arena| {
+    with_engine(scope, |scope, engine, _arena| {
         let Some(id) = number_arg(scope, args.get(0)).map(|n| n as AnimationId) else { return };
         let model = &mut engine.web_animations;
         let Some(a) = model.animations.get_mut(&id) else { return };
@@ -819,7 +817,7 @@ fn anim_adopt(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 // attributes of those names read — its pseudo-element as the page named it, or as style targets it, and its composite
 // operations, a CSS animation's as its style keeps them.
 fn anim_effect_options(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    with_engine(scope, &args, |scope, engine, _arena| {
+    with_engine(scope, |scope, engine, _arena| {
         let Some(id) = number_arg(scope, args.get(0)).map(|n| n as EffectId) else { return };
         let Some(e) = engine.web_animations.effects.get(&id) else { return };
         let pseudo = e.pseudo_element.clone().or_else(|| e.target.as_ref()?.pseudo.as_ref().and_then(crate::style::pseudo_name).map(str::to_owned));
@@ -844,7 +842,7 @@ fn anim_effect_options(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
 // __dom.animEffectTiming(effect) -> [delay, endDelay, fill, iterationStart, iterations, duration, direction, easing]:
 // an effect's timing as the engine holds it — a CSS animation's, which its style keeps up to date.
 fn anim_effect_timing(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    with_engine(scope, &args, |scope, engine, _arena| {
+    with_engine(scope, |scope, engine, _arena| {
         let Some(id) = number_arg(scope, args.get(0)).map(|n| n as EffectId) else { return };
         let Some(t) = engine.web_animations.effects.get(&id).map(|e| timing_items(&e.timing)) else { return };
         let items = t.map(|item| item.value(scope));
@@ -856,7 +854,7 @@ fn anim_effect_timing(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
 // declaration count, (property, value)…]: an effect's keyframes as `getKeyframes()` reports them — a script's as it
 // wrote them, a CSS animation's from its `@keyframes` rule.
 fn anim_keyframes(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    with_engine(scope, &args, |scope, engine, _arena| {
+    with_engine(scope, |scope, engine, _arena| {
         let Some(id) = number_arg(scope, args.get(0)).map(|n| n as EffectId) else { return };
         let frames = engine.keyframes_text(id);
         let mut items: Vec<v8::Local<v8::Value>> = vec![v8::Number::new(scope, frames.len() as f64).into()];
@@ -883,7 +881,7 @@ fn anim_keyframes(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 // property that reaches what is keyed on it.
 fn anim_reconcile(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let nids = crate::dom::f64_arg(args.get(0)).to_vec();
-    with_engine(scope, &args, |_scope, engine, arena| {
+    with_engine(scope, |_scope, engine, arena| {
         let ids: Vec<crate::dom::NodeId> = nids.iter().filter_map(|&n| crate::dom::NodeId::from_i64(n as i64).filter(|_| n >= 0.0)).collect();
         if engine.reconcile_animated(arena, &ids).0 {
             arena.generations.bump(crate::dom::GEN_CASCADE);

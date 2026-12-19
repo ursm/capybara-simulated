@@ -484,17 +484,17 @@ fn number_takes(before: &[u16], text: &[u16], after: &[u16]) -> bool {
     })
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "selectionApplies", selection_applies_op, context_id);
-    crate::dom::register(scope, ns, "textSelection", text_selection_op, context_id);
-    crate::dom::register(scope, ns, "setTextSelection", set_text_selection_op, context_id);
-    crate::dom::register(scope, ns, "rangeTextEdit", range_text_op, context_id);
-    crate::dom::register(scope, ns, "typeText", type_text_op, context_id);
-    crate::dom::register(scope, ns, "editControl", edit_control_op, context_id);
-    crate::dom::register(scope, ns, "relevantValue", relevant_value_op, context_id);
-    crate::dom::register(scope, ns, "childText", child_text_op, context_id);
-    crate::dom::register(scope, ns, "wholeText", whole_text_op, context_id);
-    crate::dom::register(scope, ns, "documentTitle", document_title_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "selectionApplies", selection_applies_op);
+    crate::dom::register(scope, ns, "textSelection", text_selection_op);
+    crate::dom::register(scope, ns, "setTextSelection", set_text_selection_op);
+    crate::dom::register(scope, ns, "rangeTextEdit", range_text_op);
+    crate::dom::register(scope, ns, "typeText", type_text_op);
+    crate::dom::register(scope, ns, "editControl", edit_control_op);
+    crate::dom::register(scope, ns, "relevantValue", relevant_value_op);
+    crate::dom::register(scope, ns, "childText", child_text_op);
+    crate::dom::register(scope, ns, "wholeText", whole_text_op);
+    crate::dom::register(scope, ns, "documentTitle", document_title_op);
 }
 
 // __dom.relevantValue(control) -> the value the user edits (`relevant_value`): a dirty value as typed, a clean input's
@@ -538,7 +538,7 @@ fn document_title_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
 fn selection_applies_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
     let for_select = args.get(1).is_true();
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     rv.set_bool(arena.get(id).is_some_and(|n| arena.selection_applies(n, for_select)));
 }
@@ -549,7 +549,7 @@ fn text_selection_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     rv.set_null();
     let Some(id) = nid_arg(scope, &args, 0) else { return };
     let applicable_only = args.get(1).is_true();
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     if applicable_only && !arena.get(id).is_some_and(|n| arena.selection_applies(n, false)) {
         return;
@@ -570,7 +570,7 @@ fn set_text_selection_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
     let start = args.get(1).uint32_value(scope).unwrap_or(0);
     let end = args.get(2).uint32_value(scope).unwrap_or(0);
     let direction = Direction::parse(&args.get(3).to_rust_string_lossy(scope));
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     rv.set_bool(crate::dom::realm(scope, cid).set_text_selection(id, start, end, direction));
 }
 
@@ -588,7 +588,7 @@ fn range_text_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
         Some((args.get(2).uint32_value(scope).unwrap_or(0), args.get(3).uint32_value(scope).unwrap_or(0)))
     };
     let mode = if args.get(4).is_undefined() { String::from("preserve") } else { args.get(4).to_rust_string_lossy(scope) };
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     match crate::dom::realm(scope, cid).range_text(id, &replacement, range, &mode) {
         Ok((value, start, end, direction)) => {
             let items: [v8::Local<'_, v8::Value>; 4] = [

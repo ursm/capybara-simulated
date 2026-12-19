@@ -147,11 +147,11 @@ fn url_text(s: magnus::RString) -> String {
     String::from_utf8_lossy(unsafe { s.as_slice() }).into_owned()
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "blobRegistrySet", set_op, context_id);
-    register(scope, ns, "blobRegistryMarkers", markers_op, context_id);
-    register(scope, ns, "blobRegistryFill", fill_op, context_id);
-    register(scope, ns, "setBlobWindow", set_window_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "blobRegistrySet", set_op);
+    register(scope, ns, "blobRegistryMarkers", markers_op);
+    register(scope, ns, "blobRegistryFill", fill_op);
+    register(scope, ns, "setBlobWindow", set_window_op);
 }
 
 // The window the calling isolate is of, whose registry its contexts' blob URLs go in (`setBlobWindow`).
@@ -176,7 +176,7 @@ fn set_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
     let bytes = (!args.get(1).is_null_or_undefined()).then(|| crate::blob_data::bytes_arg(scope, args.get(1)).unwrap_or_default().into());
     let ty = args.get(2).to_rust_string_lossy(scope);
     let owner = Some(args.get(3).to_rust_string_lossy(scope));
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let site = Some(crate::blob_rules::partition_site(crate::dom::realm(scope, cid), cid));
     lock().entry(window).or_default().insert(url, Entry { bytes, ty, owner, site });
 }

@@ -30,10 +30,10 @@ pub(crate) fn hides_nonce(n: &NodeData) -> bool {
     n.kind == NodeKind::Element && n.plain_attr("nonce").is_some_and(|v| !v.is_empty())
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "nonce", nonce, context_id);
-    crate::dom::register(scope, ns, "setNonce", set_nonce, context_id);
-    crate::dom::register(scope, ns, "hideNonce", hide_nonce, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "nonce", nonce);
+    crate::dom::register(scope, ns, "setNonce", set_nonce);
+    crate::dom::register(scope, ns, "hideNonce", hide_nonce);
 }
 
 // The element of a node argument, and its realm.

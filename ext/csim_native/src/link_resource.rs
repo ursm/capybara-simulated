@@ -5,8 +5,8 @@
 use crate::dom::{nid_arg, realm, realm_id, NodeId, RealmArena, STATE_LINK_MEDIA_SKIPPED};
 use crate::token_list::{link_types, LINK_ALTERNATE, LINK_MODULEPRELOAD, LINK_PREFETCH, LINK_PRELOAD, LINK_STYLESHEET};
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "linkMediaSkipped", link_media_skipped_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "linkMediaSkipped", link_media_skipped_op);
 }
 
 // What a link's load does (`link_plan`): nothing — no fetch, no event; fail at once — its `error`, no fetch; or fetch.
@@ -146,7 +146,7 @@ pub(crate) fn media_matches(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: Node
 // what plans it again).
 fn link_media_skipped_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     rv.set_bool(realm(scope, cid).get(id).is_some_and(|n| n.state & STATE_LINK_MEDIA_SKIPPED != 0));
 }
 

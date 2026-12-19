@@ -207,40 +207,40 @@ impl RealmArena {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "locationPart", location_part, context_id);
-    register(scope, ns, "setLocationURL", set_location_url, context_id);
-    register(scope, ns, "setTargetHash", set_target_hash, context_id);
-    register(scope, ns, "documentOrigin", document_origin, context_id);
-    register(scope, ns, "opaqueOriginCause", opaque_origin_cause, context_id);
-    register(scope, ns, "frameOrigins", frame_origins_op, context_id);
-    register(scope, ns, "keepsWindowFor", keeps_window_for, context_id);
-    register(scope, ns, "documentCommitOrder", document_commit_order, context_id);
-    register(scope, ns, "pageSandbox", page_sandbox, context_id);
-    register(scope, ns, "sandboxed", sandboxed_op, context_id);
-    register(scope, ns, "originKey", origin_key, context_id);
-    register(scope, ns, "originStorageKey", origin_storage_key, context_id);
-    register(scope, ns, "realmOrigin", realm_origin, context_id);
-    register(scope, ns, "realmOriginKey", realm_origin_key, context_id);
-    register(scope, ns, "sameOriginDomainRealm", same_origin_domain_realm, context_id);
-    register(scope, ns, "forgetOrigins", forget_origins, context_id);
-    register(scope, ns, "setOriginKey", set_origin_key, context_id);
-    register(scope, ns, "crossOriginIsolated", cross_origin_isolated_op, context_id);
-    register(scope, ns, "setCrossOriginIsolation", set_cross_origin_isolation, context_id);
-    register(scope, ns, "setWorkerSecure", set_worker_secure, context_id);
-    register(scope, ns, "originAgentCluster", origin_agent_cluster, context_id);
-    register(scope, ns, "setAgentClusterKey", set_agent_cluster_key, context_id);
-    register(scope, ns, "setBrowsingContextGroup", set_browsing_context_group, context_id);
-    register(scope, ns, "browsingContextGroup", browsing_context_group, context_id);
-    register(scope, ns, "effectiveDomain", effective_domain_op, context_id);
-    register(scope, ns, "setDomain", set_domain_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "locationPart", location_part);
+    register(scope, ns, "setLocationURL", set_location_url);
+    register(scope, ns, "setTargetHash", set_target_hash);
+    register(scope, ns, "documentOrigin", document_origin);
+    register(scope, ns, "opaqueOriginCause", opaque_origin_cause);
+    register(scope, ns, "frameOrigins", frame_origins_op);
+    register(scope, ns, "keepsWindowFor", keeps_window_for);
+    register(scope, ns, "documentCommitOrder", document_commit_order);
+    register(scope, ns, "pageSandbox", page_sandbox);
+    register(scope, ns, "sandboxed", sandboxed_op);
+    register(scope, ns, "originKey", origin_key);
+    register(scope, ns, "originStorageKey", origin_storage_key);
+    register(scope, ns, "realmOrigin", realm_origin);
+    register(scope, ns, "realmOriginKey", realm_origin_key);
+    register(scope, ns, "sameOriginDomainRealm", same_origin_domain_realm);
+    register(scope, ns, "forgetOrigins", forget_origins);
+    register(scope, ns, "setOriginKey", set_origin_key);
+    register(scope, ns, "crossOriginIsolated", cross_origin_isolated_op);
+    register(scope, ns, "setCrossOriginIsolation", set_cross_origin_isolation);
+    register(scope, ns, "setWorkerSecure", set_worker_secure);
+    register(scope, ns, "originAgentCluster", origin_agent_cluster);
+    register(scope, ns, "setAgentClusterKey", set_agent_cluster_key);
+    register(scope, ns, "setBrowsingContextGroup", set_browsing_context_group);
+    register(scope, ns, "browsingContextGroup", browsing_context_group);
+    register(scope, ns, "effectiveDomain", effective_domain_op);
+    register(scope, ns, "setDomain", set_domain_op);
     let domain_writes = crate::dom::dom(scope).arena.domain_writes.store();
     crate::dom::view_word(scope, ns, "domainWrites", domain_writes);
 }
 
 // __dom.documentOrigin() -> the serialization of the calling realm's document's origin (`RealmLocation::origin`).
-fn document_origin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn document_origin(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let origin = realm(scope, cid).location.origin().to_owned();
     rv.set(v8::String::new(scope, &origin).unwrap().into());
 }
@@ -251,8 +251,8 @@ const OPAQUE_NONE: u32 = 0;
 const OPAQUE_SANDBOXED: u32 = 1;
 const OPAQUE_DATA_URL: u32 = 2;
 const OPAQUE_INHERITED: u32 = 3;
-fn opaque_origin_cause(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn opaque_origin_cause(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let location = &realm(scope, cid).location;
     let cause = if location.origin() != "null" {
         OPAQUE_NONE
@@ -325,7 +325,7 @@ fn frame_origins_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let text = |scope: &mut v8::PinScope<'_, '_>, i: i32| (!args.get(i).is_null_or_undefined()).then(|| args.get(i).to_rust_string_lossy(scope));
     let url = text(scope, 0).unwrap_or_default();
     let (sandbox, csp) = (text(scope, 1), text(scope, 2));
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let created = frame_origins(realm(scope, cid), cid, &url, sandbox.as_deref(), csp.as_deref());
     let value = creation_value(scope, created);
     rv.set(value);
@@ -349,7 +349,7 @@ fn top_level_flags(scope: &mut v8::PinScope<'_, '_>, cid: i32, csp: Option<&str>
 // response of Content-Security-Policy `csp` (null for none) is judged by (navigation_fetch.rs `response`).
 fn page_sandbox(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let csp = (!args.get(0).is_null_or_undefined()).then(|| args.get(0).to_rust_string_lossy(scope));
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let flags = top_level_flags(scope, cid, csp.as_deref());
     rv.set_uint32(flags);
 }
@@ -402,7 +402,7 @@ pub(crate) fn seed_frame_document(scope: &mut v8::PinScope<'_, '_>, cid: i32, pa
 fn sandboxed_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(flag) = args.get(0).uint32_value(scope).filter(|&f| f != 0) else { return rv.set_bool(false) };
     let id = nid_arg(scope, &args, 1);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = realm(scope, cid);
     let realm = id.and_then(|id| arena.get(id)).map_or(cid, |n| n.realm);
     rv.set_bool(arena.sandboxed(realm, flag));
@@ -438,7 +438,7 @@ fn keeps_window_for(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let url = text(scope, 0).unwrap_or_default();
     let csp = text(scope, 1);
     let origin = text(scope, 2);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     rv.set_bool(keeps_window_of(realm(scope, cid), cid, &url, csp.as_deref(), origin.as_deref()));
 }
 // …realm `cid`'s (frame_response.rs, a frame's build), `origin` none its URL's.
@@ -450,8 +450,8 @@ pub(crate) fn keeps_window_of(arena: &mut crate::dom::RealmArena, cid: i32, url:
     crate::document_init::keeps_window(initial, location.origin(), location.domain.is_some(), origin.as_deref(), csp)
 }
 // __dom.originKey() -> the key the calling realm's origin is matched by (`RealmLocation::origin_key`).
-fn origin_key(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn origin_key(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let key = realm(scope, cid).location.origin_key(cid);
     rv.set(v8::String::new(scope, &key).unwrap().into());
 }
@@ -488,8 +488,8 @@ pub(crate) fn storage_key_text(arena: &mut RealmArena, cid: i32) -> String {
 // __dom.originStorageKey() -> the calling realm's storage key, as one string — null for an opaque origin (a sandboxed
 // frame's, a data: worker's), which has none: its every storage request (IndexedDB, Cache Storage, Web Locks) a
 // SecurityError.
-fn origin_storage_key(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn origin_storage_key(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     match storage_key(&mut crate::dom::dom(scope).arena, cid).filter(|(_, origin)| !is_opaque_origin_key(origin)) {
         Some((site, origin)) => rv.set(v8::String::new(scope, &format!("{site} {origin}")).unwrap().into()),
         None => rv.set_null(),
@@ -604,7 +604,7 @@ impl RealmArena {
 // (`same_origin_domain`) — false for a realm gone (fail CLOSED).
 fn same_origin_domain_realm(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let theirs = args.get(0).int32_value(scope);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = realm(scope, cid);
     rv.set_bool(theirs.is_some_and(|r| arena.realms_same_origin_domain(cid, r)));
 }
@@ -620,7 +620,7 @@ pub(crate) fn same_origin(scope: &mut v8::PinScope<'_, '_>, cid: i32, other: i32
 // __dom.setOriginKey(key) — the key the calling realm's origin is matched by, inherited: a worker's, its creator's.
 fn set_origin_key(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let key = (!args.get(0).is_null_or_undefined()).then(|| args.get(0).to_rust_string_lossy(scope));
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     realm(scope, cid).location.origin_key = key;
 }
 
@@ -628,18 +628,18 @@ fn set_origin_key(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 // its agent cluster then origin-keyed (`origin_keyed_cluster`).
 fn set_cross_origin_isolation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let isolated = args.get(0).boolean_value(scope);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     realm(scope, cid).location.cross_origin_isolated = isolated;
 }
 // __dom.crossOriginIsolated() -> whether it is.
-fn cross_origin_isolated_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn cross_origin_isolated_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     rv.set_bool(realm(scope, cid).location.cross_origin_isolated);
 }
 // __dom.setWorkerSecure(secure) — whether the calling realm, a worker's, is a secure context (`worker_secure`).
 fn set_worker_secure(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let secure = args.get(0).is_true();
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     realm(scope, cid).location.worker_secure = Some(secure);
 }
 impl RealmArena {
@@ -671,15 +671,15 @@ impl RealmArena {
 }
 // __dom.originAgentCluster() -> whether the calling realm's agent cluster is origin-keyed (`origin_keyed_cluster`): HTML's
 // `originAgentCluster` getter.
-fn origin_agent_cluster(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn origin_agent_cluster(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     rv.set_bool(crate::dom::dom(scope).arena.origin_keyed_cluster(cid, false));
 }
 
 // __dom.setAgentClusterKey(key) — the calling realm's agent cluster key, a worker's (`agent_cluster_key`).
 fn set_agent_cluster_key(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let key = (!args.get(0).is_null_or_undefined()).then(|| args.get(0).to_rust_string_lossy(scope));
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     realm(scope, cid).location.cluster_key = key;
 }
 // Realm `cid`'s agent cluster key, in its window's browsing context group — a worker's the one its host gave it — what a
@@ -699,15 +699,15 @@ pub(crate) fn agent_cluster_key(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> S
 // and the window's own name.
 fn set_browsing_context_group(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let (group, window) = (args.get(0).to_rust_string_lossy(scope), args.get(1).to_rust_string_lossy(scope));
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     realm(scope, cid).location.group = (group, window);
 }
 
 // __dom.browsingContextGroup() -> [group, cross-origin isolated] of the calling realm's window: what a window
 // `window.open` made in this isolate keeps for its documents and its frames to be made in, its page's left since
 // (v8_runtime.rb `window_group`).
-fn browsing_context_group(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn browsing_context_group(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let location = &realm(scope, cid).location;
     let (group, isolated) = (location.group.0.clone(), location.cross_origin_isolated);
     let items = [v8::String::new(scope, &group).unwrap().into(), v8::Boolean::new(scope, isolated).into()];
@@ -718,7 +718,7 @@ fn browsing_context_group(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
 // frame's opaque URL reports, where one is set.
 fn location_part(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let part = args.get(0).int32_value(scope).unwrap_or(0) as usize;
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let location = &realm(scope, cid).location;
     let text = match &location.origin_override {
         Some(origin) if part == ORIGIN => origin.clone(),
@@ -731,7 +731,7 @@ fn location_part(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
 // __dom.setLocationURL(href) — the realm's URL is `href` (`RealmLocation::set_url`): an observable change.
 fn set_location_url(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let href = args.get(0).to_rust_string_lossy(scope);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = realm(scope, cid);
     arena.location.set_url(&href);
     // (…a URL change observable progress: the settle generation moves on it as on a DOM mutation)
@@ -745,7 +745,7 @@ fn set_location_url(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 fn set_target_hash(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let doc = nid_arg(scope, &args, 0);
     let hash = (!args.get(1).is_undefined()).then(|| args.get(1).to_rust_string_lossy(scope));
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let navigated = hash.is_some();
     realm(scope, cid).retarget(doc, hash);
     if navigated {
@@ -876,7 +876,7 @@ fn set_domain_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     let (target, effective) = allowed.flatten().map_or((None, None), |(realm, effective)| (Some(realm), effective));
     let (why, host) = match domain_to_set(effective.as_deref(), &value) {
         Ok(host) => {
-            let cid = realm_id(scope, &args);
+            let cid = realm_id(scope);
             let arena = &mut crate::dom::dom(scope).arena;
             if let Some(target) = target.filter(|_| !arena.origin_keyed_cluster(cid, false)) {
                 arena.set_origin_domain(target, host);

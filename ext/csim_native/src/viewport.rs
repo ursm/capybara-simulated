@@ -86,15 +86,15 @@ impl Viewport {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "viewport", viewport_op, context_id);
-    register(scope, ns, "clientWindow", client_window_op, context_id);
-    register(scope, ns, "screen", screen_op, context_id);
-    register(scope, ns, "devicePixelRatio", device_pixel_ratio_op, context_id);
-    register(scope, ns, "viewportSet", set_op, context_id);
-    register(scope, ns, "frameViewportStands", stands_op, context_id);
-    register(scope, ns, "frameViewportGive", give_op, context_id);
-    register(scope, ns, "resizeSteps", resize_steps_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "viewport", viewport_op);
+    register(scope, ns, "clientWindow", client_window_op);
+    register(scope, ns, "screen", screen_op);
+    register(scope, ns, "devicePixelRatio", device_pixel_ratio_op);
+    register(scope, ns, "viewportSet", set_op);
+    register(scope, ns, "frameViewportStands", stands_op);
+    register(scope, ns, "frameViewportGive", give_op);
+    register(scope, ns, "resizeSteps", resize_steps_op);
 }
 
 // A realm's viewport, `cid`'s — none for one dropped, or a frame's whose navigable is gone (a removed frame's window,
@@ -108,8 +108,8 @@ pub(crate) fn of(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> [f64; 2] {
     crate::dom::realm(scope, cid).window_viewport.size()
 }
 // …and the one an op works in: its own realm's.
-pub(crate) fn here(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> [f64; 2] {
-    let cid = realm_id(scope, args);
+pub(crate) fn here(scope: &mut v8::PinScope<'_, '_>) -> [f64; 2] {
+    let cid = realm_id(scope);
     of(scope, cid)
 }
 
@@ -162,7 +162,7 @@ fn size_arg(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgumen
 // __dom.viewport(axis) -> the realm's viewport width (axis 0) or height (1).
 fn viewport_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let axis = usize::from(args.get(0).uint32_value(scope) == Some(1));
-    rv.set_double(here(scope, &args)[axis]);
+    rv.set_double(here(scope)[axis]);
 }
 
 // __dom.clientWindow(axis) -> the width (axis 0) or height (1) of the client window the realm's document is shown in
@@ -170,7 +170,7 @@ fn viewport_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 // the window's, shown or not (Chrome and Firefox: a 200px frame's 1024) — none for a realm whose navigable is gone.
 fn client_window_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let axis = usize::from(args.get(0).uint32_value(scope) == Some(1));
-    let mut cid = realm_id(scope, &args);
+    let mut cid = realm_id(scope);
     let arena = &crate::dom::dom(scope).arena;
     if arena.is_dropped(cid) || arena.navigables.lost_navigable(cid) {
         return rv.set_double(0.0);
@@ -202,7 +202,7 @@ fn device_pixel_ratio_op(_scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionC
 // __dom.viewportSet(width, height, loading): the driver moved the realm's (top-level) window, or loads its document at
 // that size.
 fn set_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Some(size) = size_arg(scope, &args, 0) else { return };
     let loading = args.get(2).is_true();
     let realm = crate::dom::realm(scope, cid);
@@ -218,8 +218,8 @@ fn media_moved(realm: &mut crate::dom::RealmArena, was: [f64; 2]) {
 }
 
 // __dom.frameViewportStands() -> `stands`, of the realm.
-fn stands_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn stands_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let stands = stands(scope, cid);
     rv.set_bool(stands);
 }
@@ -227,7 +227,7 @@ fn stands_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
 // __dom.frameViewportGive(width, height) / (null) -> whether the content box (or none) the realm's (a frame's) container
 // hands it is not what it last handed it.
 fn give_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let size = size_arg(scope, &args, 0);
     let arena = &crate::dom::dom(scope).arena;
     let given_in = arena.parent_realm(cid).and_then(|p| arena.realm_state(p)).map(crate::walk_ops::layout_state);
@@ -240,8 +240,8 @@ fn give_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
 }
 
 // __dom.resizeSteps() -> whether the realm's window is not the size it was at its last resize steps (`resize_steps`).
-fn resize_steps_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn resize_steps_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     rv.set_bool(crate::dom::realm(scope, cid).window_viewport.resize_steps());
 }
 

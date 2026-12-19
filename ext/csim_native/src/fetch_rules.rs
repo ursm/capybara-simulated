@@ -483,12 +483,12 @@ pub(crate) fn default_accept_for_ruby(destination: String) -> String {
 }
 
 // ── For the bindings ──
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "beaconCors", beacon_cors_op, context_id);
-    crate::dom::register(scope, ns, "blobResponse", blob_response_op, context_id);
-    crate::dom::register(scope, ns, "responseHeader", response_header_op, context_id);
-    crate::dom::register(scope, ns, "fetchRoute", fetch_route_op, context_id);
-    crate::dom::register(scope, ns, "headerValue", header_value_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "beaconCors", beacon_cors_op);
+    crate::dom::register(scope, ns, "blobResponse", blob_response_op);
+    crate::dom::register(scope, ns, "responseHeader", response_header_op);
+    crate::dom::register(scope, ns, "fetchRoute", fetch_route_op);
+    crate::dom::register(scope, ns, "headerValue", header_value_op);
 }
 pub(crate) fn byte_string(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>) -> Vec<u8> {
     let Some(s) = value.to_string(scope) else { return Vec::new() };

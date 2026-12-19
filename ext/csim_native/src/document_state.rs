@@ -227,18 +227,18 @@ impl RealmArena {
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
     // (…a fast call: a sheet's cascade key and its owner's sheet memo read the mode on every refresh)
     crate::dom::register_fast(scope, ns, "docState", doc_state, DOC_STATE_FAST, context_id);
-    crate::dom::register(scope, ns, "setDocState", set_doc_state, context_id);
+    crate::dom::register(scope, ns, "setDocState", set_doc_state);
     // (…and one: a node's name and an element's serialization ask whether its document is an HTML one)
     crate::dom::register_fast(scope, ns, "docIsHtml", doc_is_html, DOC_IS_HTML_FAST, context_id);
-    crate::dom::register(scope, ns, "docUrl", doc_url, context_id);
-    crate::dom::register(scope, ns, "docBaseUrl", doc_base_url, context_id);
-    crate::dom::register(scope, ns, "docText", doc_text, context_id);
-    crate::dom::register(scope, ns, "docParseUrl", doc_parse_url, context_id);
-    crate::dom::register(scope, ns, "setDocText", set_doc_text, context_id);
-    crate::dom::register(scope, ns, "docLastModified", doc_last_modified, context_id);
-    crate::dom::register(scope, ns, "currentScript", current_script, context_id);
-    crate::dom::register(scope, ns, "setCurrentScript", set_current_script, context_id);
-    crate::dom::register(scope, ns, "ignoreDestructiveWrites", ignore_destructive_writes, context_id);
+    crate::dom::register(scope, ns, "docUrl", doc_url);
+    crate::dom::register(scope, ns, "docBaseUrl", doc_base_url);
+    crate::dom::register(scope, ns, "docText", doc_text);
+    crate::dom::register(scope, ns, "docParseUrl", doc_parse_url);
+    crate::dom::register(scope, ns, "setDocText", set_doc_text);
+    crate::dom::register(scope, ns, "docLastModified", doc_last_modified);
+    crate::dom::register(scope, ns, "currentScript", current_script);
+    crate::dom::register(scope, ns, "setCurrentScript", set_current_script);
+    crate::dom::register(scope, ns, "ignoreDestructiveWrites", ignore_destructive_writes);
 }
 
 // __dom.docState(docNid, field) -> the document's field (0 its mode — 0 no-quirks, 1 limited-quirks, 2 quirks; 1 its

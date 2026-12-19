@@ -157,11 +157,11 @@ pub(crate) fn validate_and_extract(namespace: Option<Vec<u16>>, qualified: &[u16
     Ok((namespace, prefix.map(<[u16]>::to_vec), local.to_vec()))
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "locateNamespace", locate_namespace_op, context_id);
-    crate::dom::register(scope, ns, "locatePrefix", locate_prefix_op, context_id);
-    crate::dom::register(scope, ns, "validName", valid_name_op, context_id);
-    crate::dom::register(scope, ns, "validateAndExtract", validate_and_extract_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "locateNamespace", locate_namespace_op);
+    crate::dom::register(scope, ns, "locatePrefix", locate_prefix_op);
+    crate::dom::register(scope, ns, "validName", valid_name_op);
+    crate::dom::register(scope, ns, "validateAndExtract", validate_and_extract_op);
 }
 
 // __dom.validName(kind, name) -> whether `name` is a valid element local name (kind 0), attribute local name (1) or
@@ -202,7 +202,7 @@ fn locate_namespace_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     rv.set_null();
     let Some(id) = nid_arg(scope, &args, 0) else { return };
     let prefix = (!args.get(1).is_null_or_undefined()).then(|| utf16_arg(scope, args.get(1)));
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let found = locate_namespace(crate::dom::realm(scope, cid), id, prefix.as_deref());
     if let Some(s) = found.and_then(|units| v8::String::new_from_two_byte(scope, &units, v8::NewStringType::Normal)) {
         rv.set(s.into());
@@ -214,7 +214,7 @@ fn locate_prefix_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     rv.set_null();
     let Some(id) = nid_arg(scope, &args, 0) else { return };
     let namespace = utf16_arg(scope, args.get(1));
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let found = locate_prefix(crate::dom::realm(scope, cid), id, &namespace);
     if let Some(s) = found.and_then(|p| v8::String::new_from_two_byte(scope, &p, v8::NewStringType::Normal)) {
         rv.set(s.into());

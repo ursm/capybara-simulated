@@ -9,16 +9,16 @@ use ada_url::Url;
 
 use crate::dom::register;
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "urlParse", url_parse, context_id);
-    register(scope, ns, "urlSet", url_set, context_id);
-    register(scope, ns, "urlCanRewrite", url_can_rewrite, context_id);
-    register(scope, ns, "postMessageTarget", post_message_target_op, context_id);
-    register(scope, ns, "postMessageReaches", post_message_reaches_op, context_id);
-    register(scope, ns, "metaReferrerSteps", meta_referrer_steps_op, context_id);
-    register(scope, ns, "noteRequestPolicy", note_request_policy_op, context_id);
-    register(scope, ns, "requestPolicy", request_policy_op, context_id);
-    register(scope, ns, "hyperlinkReferrerPolicy", hyperlink_referrer_policy_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "urlParse", url_parse);
+    register(scope, ns, "urlSet", url_set);
+    register(scope, ns, "urlCanRewrite", url_can_rewrite);
+    register(scope, ns, "postMessageTarget", post_message_target_op);
+    register(scope, ns, "postMessageReaches", post_message_reaches_op);
+    register(scope, ns, "metaReferrerSteps", meta_referrer_steps_op);
+    register(scope, ns, "noteRequestPolicy", note_request_policy_op);
+    register(scope, ns, "requestPolicy", request_policy_op);
+    register(scope, ns, "hyperlinkReferrerPolicy", hyperlink_referrer_policy_op);
 }
 
 // A URL's parts, each by its number in `parts`' order: what the bindings (url.js, location.js) and a realm's location
@@ -212,7 +212,7 @@ pub(crate) fn referrer_policy_attribute(node: &crate::dom::NodeData) -> &'static
 // __dom.hyperlinkReferrerPolicy(nid) -> the policy the hyperlink is followed under (`hyperlink_referrer_policy`).
 fn hyperlink_referrer_policy_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let policy = crate::dom::realm(scope, cid).get(id).map_or("", hyperlink_referrer_policy);
     rv.set(v8::String::new(scope, policy).unwrap().into());
 }
@@ -331,7 +331,7 @@ pub(crate) fn policy_of_header_for_ruby(header: String) -> Option<&'static str> 
 // __dom.metaReferrerSteps(nid): a connected `<meta name="referrer">`'s post-connection steps (`meta_referrer_steps`).
 fn meta_referrer_steps_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     crate::dom::realm(scope, cid).meta_referrer_steps(id);
 }
 
@@ -345,13 +345,13 @@ pub(crate) fn inherit_referrer_policy(arena: &mut crate::dom::RealmArena, doc: c
 // __dom.noteRequestPolicy(nid): `note_request_policy`.
 fn note_request_policy_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     crate::dom::realm(scope, cid).note_request_policy(id);
 }
 // __dom.requestPolicy(nid) -> the policy the element was inserted under ('' for none), undefined where none was noted.
 fn request_policy_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Some(&policy) = crate::dom::realm(scope, cid).request_policies.get(&id) else { return };
     if let Some(s) = v8::String::new(scope, policy) {
         rv.set(s.into());

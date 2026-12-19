@@ -2988,19 +2988,19 @@ fn plan_on(t: &mut Traversable, planned: Planned) {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "setSessionHistory", set_session_history, context_id);
-    crate::dom::register(scope, ns, "sessionStorageShed", session_storage_shed_op, context_id);
-    crate::dom::register(scope, ns, "historyLength", history_length_op, context_id);
-    crate::dom::register(scope, ns, "historyTraverse", history_traverse_op, context_id);
-    crate::dom::register(scope, ns, "navigableTraversing", navigable_traversing_op, context_id);
-    crate::dom::register(scope, ns, "applyTraversal", apply_traversal_op, context_id);
-    crate::dom::register(scope, ns, "windowsTraversing", windows_traversing_op, context_id);
-    crate::dom::register(scope, ns, "historyUpdate", history_update_op, context_id);
-    crate::dom::register(scope, ns, "historyScrollRestoration", history_scroll_restoration_op, context_id);
-    crate::dom::register(scope, ns, "frameNavigable", frame_navigable_op, context_id);
-    crate::dom::register(scope, ns, "frameEntry", frame_entry_op, context_id);
-    crate::dom::register(scope, ns, "beginFrameEntry", begin_frame_entry_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "setSessionHistory", set_session_history);
+    crate::dom::register(scope, ns, "sessionStorageShed", session_storage_shed_op);
+    crate::dom::register(scope, ns, "historyLength", history_length_op);
+    crate::dom::register(scope, ns, "historyTraverse", history_traverse_op);
+    crate::dom::register(scope, ns, "navigableTraversing", navigable_traversing_op);
+    crate::dom::register(scope, ns, "applyTraversal", apply_traversal_op);
+    crate::dom::register(scope, ns, "windowsTraversing", windows_traversing_op);
+    crate::dom::register(scope, ns, "historyUpdate", history_update_op);
+    crate::dom::register(scope, ns, "historyScrollRestoration", history_scroll_restoration_op);
+    crate::dom::register(scope, ns, "frameNavigable", frame_navigable_op);
+    crate::dom::register(scope, ns, "frameEntry", frame_entry_op);
+    crate::dom::register(scope, ns, "beginFrameEntry", begin_frame_entry_op);
 }
 
 // Whether top-level traversable `id` — the isolate's page's — is closing or closed (HTML's `closed` getter: its "is
@@ -3092,7 +3092,7 @@ pub(crate) fn popup_sandbox_of(arena: &crate::dom::RealmArena, realm: i32) -> u3
 // __dom.sessionStorageShed(realm) -> realm `realm`'s (storage.js: the realm whose global's area it is, whichever realm's
 // method runs).
 fn session_storage_shed_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = args.get(0).int32_value(scope).unwrap_or_else(|| crate::dom::realm_id(scope, &args));
+    let cid = args.get(0).int32_value(scope).unwrap_or_else(|| crate::dom::realm_id(scope));
     let shed = session_storage_of(&crate::dom::dom(scope).arena, cid);
     rv.set_double(shed as f64);
 }
@@ -3119,8 +3119,8 @@ fn state_arg(value: v8::Local<'_, v8::Value>) -> Option<Arc<[u8]>> {
 // (`traversable_of`) — the page's, its frames' with it; a window's of this isolate — or 1, the one entry of its initial
 // document, for a realm of none; a SecurityError for a document that is not fully active (HTML's History `length`
 // getter).
-fn history_length_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+fn history_length_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     if !arena.navigables.fully_active(cid) {
         let Some(message) = v8::String::new(
@@ -3149,7 +3149,7 @@ fn navigable_traversing_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
 fn history_traverse_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let delta = args.get(0).integer_value(scope).unwrap_or(0);
     let by_user = args.get(1).is_true();
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let queued = traversable_of(crate::dom::realm(scope, cid), cid).filter(|_| delta != 0).map(|(t, window)| (lock(&t).queue(delta, by_user), window.unwrap_or(0)));
     let ((token, delay), top) = queued.unwrap_or(((0, 0), -1));
     let items = [v8::Number::new(scope, token as f64).into(), v8::Integer::new_from_unsigned(scope, delay).into(), v8::Integer::new(scope, top).into()];
@@ -3177,8 +3177,8 @@ pub(crate) fn destroy_navigable_history(arena: &crate::dom::RealmArena, realm: i
 // __dom.windowsTraversing() -> the realms of the windows `window.open` made in this isolate a traversal queued of which
 // makes a document again, its task still to apply it: what the host applies as the task that asked ends, as it does the
 // page's (history.js `applyWindowTraversals`).
-fn windows_traversing_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+fn windows_traversing_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     let windows: Vec<i32> = arena.stepped_windows().into_iter().filter(|&w| arena.window_history(w).is_some_and(|(h, _)| h.queued_documents())).collect();
     let items: Vec<v8::Local<v8::Value>> = windows.into_iter().map(|w| v8::Integer::new(scope, w).into()).collect();
@@ -3206,7 +3206,7 @@ fn apply_traversal_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     let token = args.get(0).number_value(scope).map_or(0, |n| n as u64);
     let all = args.get(1).is_true();
     let by_host = args.get(2).is_true();
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Some((traversable, window)) = traversable_of(crate::dom::realm(scope, cid), cid) else { return rv.set_null() };
     let top = window.unwrap_or(0);
     // (…none while one taken before waits for the host to apply it: those queued after it judged from the step it goes
@@ -3372,7 +3372,7 @@ pub(crate) fn ensure_frame_entry(arena: &crate::dom::RealmArena, realm: i32) {
 // (`frame_navigable`), the host's — null for none.
 fn frame_navigable_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let realm = args.get(0).int32_value(scope).unwrap_or(0);
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Some(frame) = frame_navigable(crate::dom::realm(scope, cid), realm) else { return rv.set_null() };
     let items = [
         v8::Integer::new_from_unsigned(scope, frame.nav).into(),
@@ -3401,7 +3401,7 @@ pub(crate) fn frame_reload_referrer(arena: &crate::dom::RealmArena, realm: i32) 
 fn frame_entry_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let realm = args.get(0).int32_value(scope).unwrap_or(0);
     let create = args.get(1).is_true();
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Some((frame, id)) = frame_entry(crate::dom::realm(scope, cid), realm, create) else { return rv.set_null() };
     let items = [v8::Number::new(scope, frame.traversable_id as f64).into(), v8::Number::new(scope, id as f64).into()];
     rv.set(v8::Array::new_with_elements(scope, &items).into());
@@ -3422,7 +3422,7 @@ fn begin_frame_entry_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     if url.get(..11).is_some_and(|scheme| scheme.eq_ignore_ascii_case("javascript:")) {
         return rv.set_null();
     }
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     let initial = frame_entry(arena, realm, false).is_none()
         && arena.realm_tree(realm).3
@@ -3458,7 +3458,7 @@ fn history_update_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     let url = args.get(0).to_rust_string_lossy(scope);
     let state = state_arg(args.get(1));
     let push = args.get(2).is_true();
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     history_update(crate::dom::realm(scope, cid), cid, &url, state, push);
 }
 fn history_update(arena: &mut crate::dom::RealmArena, cid: i32, url: &str, state: Option<Arc<[u8]>>, push: bool) {
@@ -3506,7 +3506,7 @@ pub(crate) fn navigate_to_fragment(arena: &mut crate::dom::RealmArena, cid: i32,
 fn history_scroll_restoration_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let manual = args.get(0);
     let manual = (!manual.is_undefined()).then(|| manual.is_true());
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     // (…none of a document being unloaded, whose navigable's active entry is already the next one's: as `historyUpdate`)
     if !arena.session_history_takes(cid) {

@@ -304,36 +304,36 @@ impl NavigationPlan {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "planNavigation", plan_navigation, context_id);
-    register(scope, ns, "supersedePlanned", supersede_planned, context_id);
-    register(scope, ns, "takeNavigation", take_navigation, context_id);
-    register(scope, ns, "takeSubmission", take_submission, context_id);
-    register(scope, ns, "takeDownload", take_download, context_id);
-    register(scope, ns, "takeClickIntent", take_click_intent, context_id);
-    register(scope, ns, "takeLocation", take_location, context_id);
-    register(scope, ns, "takeReload", take_reload, context_id);
-    register(scope, ns, "takeTraversal", take_traversal, context_id);
-    register(scope, ns, "takeWindowNavigations", take_window_navigations, context_id);
-    register(scope, ns, "windowsPlanned", windows_planned, context_id);
-    register(scope, ns, "planFormSubmission", plan_form_submission, context_id);
-    register(scope, ns, "planWindowSubmission", plan_window_submission, context_id);
-    register(scope, ns, "takeRoutedSubmission", take_routed_submission, context_id);
-    register(scope, ns, "submissionRoute", submission_route, context_id);
-    register(scope, ns, "takeFrameSubmission", take_frame_submission, context_id);
-    register(scope, ns, "ownPlanned", own_planned, context_id);
-    register(scope, ns, "plannedNext", planned_next, context_id);
-    register(scope, ns, "plannedThrough", planned_through, context_id);
-    register(scope, ns, "navigationAwaited", navigation_awaited, context_id);
-    register(scope, ns, "flushedLocation", flushed_location, context_id);
-    register(scope, ns, "stopOwnLoading", stop_own_loading, context_id);
-    register(scope, ns, "flushBegin", flush_begin, context_id);
-    register(scope, ns, "flushEnd", flush_end, context_id);
-    register(scope, ns, "flushRestore", flush_restore, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "planNavigation", plan_navigation);
+    register(scope, ns, "supersedePlanned", supersede_planned);
+    register(scope, ns, "takeNavigation", take_navigation);
+    register(scope, ns, "takeSubmission", take_submission);
+    register(scope, ns, "takeDownload", take_download);
+    register(scope, ns, "takeClickIntent", take_click_intent);
+    register(scope, ns, "takeLocation", take_location);
+    register(scope, ns, "takeReload", take_reload);
+    register(scope, ns, "takeTraversal", take_traversal);
+    register(scope, ns, "takeWindowNavigations", take_window_navigations);
+    register(scope, ns, "windowsPlanned", windows_planned);
+    register(scope, ns, "planFormSubmission", plan_form_submission);
+    register(scope, ns, "planWindowSubmission", plan_window_submission);
+    register(scope, ns, "takeRoutedSubmission", take_routed_submission);
+    register(scope, ns, "submissionRoute", submission_route);
+    register(scope, ns, "takeFrameSubmission", take_frame_submission);
+    register(scope, ns, "ownPlanned", own_planned);
+    register(scope, ns, "plannedNext", planned_next);
+    register(scope, ns, "plannedThrough", planned_through);
+    register(scope, ns, "navigationAwaited", navigation_awaited);
+    register(scope, ns, "flushedLocation", flushed_location);
+    register(scope, ns, "stopOwnLoading", stop_own_loading);
+    register(scope, ns, "flushBegin", flush_begin);
+    register(scope, ns, "flushEnd", flush_end);
+    register(scope, ns, "flushRestore", flush_restore);
 }
 
-fn plan<'a>(scope: &'a mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> &'a mut NavigationPlan {
-    let cid = realm_id(scope, args);
+fn plan<'a>(scope: &'a mut v8::PinScope<'_, '_>) -> &'a mut NavigationPlan {
+    let cid = realm_id(scope);
     &mut realm(scope, cid).navigation_plan
 }
 
@@ -348,7 +348,7 @@ fn plan_navigation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let text = |scope: &mut v8::PinScope<'_, '_>, i: i32| args.get(i).to_rust_string_lossy(scope);
     let (url, referrer_policy) = (text(scope, 0), text(scope, 2));
     let target = crate::dom::utf16_arg(scope, args.get(1));
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     if !matches!(realm(scope, cid).choose_navigable(cid, &target), Choice::Current | Choice::TopLevel(_)) {
         return;
     }
@@ -378,8 +378,8 @@ fn note_activation(scope: &mut v8::PinScope<'_, '_>, request: v8::Local<'_, v8::
 // __dom.supersedePlanned(): a navigation of the top-level document planned elsewhere (a traversal making its document again,
 // a location's, a click's) — the navigation, the submission, the location navigation, the reload and a frame's submission
 // planned before it taken by none.
-fn supersede_planned(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn supersede_planned(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let arena = realm(scope, cid);
     // (…not a traversal's, which a navigation of the navigable it traverses is ignored by: HTML "navigate")
     if arena.navigation_plan.traversal_planned() {
@@ -399,23 +399,23 @@ pub(crate) fn navigation_planned(arena: &crate::dom::RealmArena, cid: i32) -> bo
 
 // __dom.takeNavigation() -> [url, referrerPolicy, blob, activated] of the navigation planned, which the realm plans no
 // more — or null.
-fn take_navigation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+fn take_navigation(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
-    if let Some(values) = navigation_taken(scope, &args) {
+    if let Some(values) = navigation_taken(scope) {
         rv.set(v8::Array::new_with_elements(scope, &values).into());
     }
 }
-fn navigation_taken<'s>(scope: &mut v8::PinScope<'s, '_>, args: &v8::FunctionCallbackArguments<'_>) -> Option<[v8::Local<'s, v8::Value>; 4]> {
-    let n = plan(scope, args).navigation.take()?;
+fn navigation_taken<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<[v8::Local<'s, v8::Value>; 4]> {
+    let n = plan(scope).navigation.take()?;
     let blob = n.blob.map_or_else(|| v8::undefined(scope).into(), |b| v8::Local::new(scope, b));
     let (url, policy) = (v8::String::new(scope, &n.url)?, v8::String::new(scope, &n.referrer_policy)?);
     Some([url.into(), policy.into(), blob, v8::Boolean::new(scope, n.activated).into()])
 }
 
 // __dom.takeSubmission() -> the request of the submission planned, which the realm plans no more, or null.
-fn take_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+fn take_submission(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
-    let Some(Submission(request, _)) = plan(scope, &args).submission.take() else { return };
+    let Some(Submission(request, _)) = plan(scope).submission.take() else { return };
     rv.set(v8::Local::new(scope, request));
 }
 
@@ -423,14 +423,14 @@ fn take_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 // realm's, else a frame's, else a window's: each realm keeps its own plan, and a frame's script (a timer's, one the driver
 // runs in it) plans one the host takes as any task ends — `realm` the one whose document planned it, the download's
 // initiator — which it plans no more, or null.
-fn take_download(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+fn take_download(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
-    if let Some(values) = download_taken(scope, &args) {
+    if let Some(values) = download_taken(scope) {
         rv.set(v8::Array::new_with_elements(scope, &values).into());
     }
 }
-fn download_taken<'s>(scope: &mut v8::PinScope<'s, '_>, args: &v8::FunctionCallbackArguments<'_>) -> Option<[v8::Local<'s, v8::Value>; 4]> {
-    let own = realm_id(scope, args);
+fn download_taken<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<[v8::Local<'s, v8::Value>; 4]> {
+    let own = realm_id(scope);
     let arena = &crate::dom::dom(scope).arena;
     let others: Vec<i32> = arena.linked_frame_realms().into_iter().chain(arena.stepped_windows()).filter(|&r| r != own).collect();
     let mut found = None;
@@ -452,14 +452,14 @@ fn download_taken<'s>(scope: &mut v8::PinScope<'s, '_>, args: &v8::FunctionCallb
 const CLICK_SUBMIT: u32 = 0;
 const CLICK_NAVIGATE: u32 = 1;
 const CLICK_DOWNLOAD: u32 = 2;
-fn take_click_intent(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+fn take_click_intent(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
-    if plan(scope, &args).submission.is_some() {
+    if plan(scope).submission.is_some() {
         let kind = v8::Integer::new_from_unsigned(scope, CLICK_SUBMIT).into();
         return rv.set(v8::Array::new_with_elements(scope, &[kind]).into());
     }
-    let navigation = navigation_taken(scope, &args);
-    let download = download_taken(scope, &args);
+    let navigation = navigation_taken(scope);
+    let download = download_taken(scope);
     let Some((kind, values)) = navigation.map(|n| (CLICK_NAVIGATE, n)).or(download.map(|d| (CLICK_DOWNLOAD, d))) else { return };
     let kind = v8::Integer::new_from_unsigned(scope, kind).into();
     let [a, b, c, d] = values;
@@ -570,9 +570,9 @@ pub(crate) fn plan_reload(scope: &mut v8::PinScope<'_, '_>, cid: i32, activated:
 // [source referrer policy, source CSP list]]
 // of the location navigation planned (initiatorRealm and the Referer null for the document's own, blob undefined for none,
 // document null for all but a `javascript:` URL's), which it plans no more — or null.
-fn take_location(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+fn take_location(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
-    let Some(l) = plan(scope, &args).own.location.take() else { return };
+    let Some(l) = plan(scope).own.location.take() else { return };
     let items = location_items(scope, l);
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
@@ -729,10 +729,10 @@ fn frame_traversal_items<'s>(scope: &mut v8::PinScope<'s, '_>, t: FrameTraversal
 // from its delta, session_history.rs `Applying`), one moving a frame of it as `takeWindowNavigations` gives it —
 // none of that kind before it is due (`frame_traversal_due`) — or null. Its traversable told whether one is still planned
 // (session_history.rs `planned_for_host`).
-fn take_traversal(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn take_traversal(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let due = frame_traversal_due(scope, cid);
-    let own = &mut plan(scope, &args).own;
+    let own = &mut plan(scope).own;
     let item = if let Some(t) = own.frame_traversal.take_if(|_| due) {
         Some(frame_traversal_items(scope, t))
     } else {
@@ -740,7 +740,7 @@ fn take_traversal(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
             vec![v8::String::new(scope, "traverse").unwrap().into(), v8::Number::new(scope, t.delta as f64).into(), v8::Boolean::new(scope, t.by_user).into()]
         })
     };
-    let waiting = plan(scope, &args).traversal_waiting();
+    let waiting = plan(scope).traversal_waiting();
     crate::session_history::note_planned_of(&crate::dom::dom(scope).arena, cid, waiting);
     match item {
         Some(item) => rv.set(v8::Array::new_with_elements(scope, &item).into()),
@@ -774,13 +774,13 @@ fn reload_queued(arena: &mut crate::dom::RealmArena) -> Option<u64> {
 }
 // (…`[mark]` instead while tasks queued on its document's event loop before it are still to run: `reload_queued`, which
 // the host runs first)
-fn take_reload(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn take_reload(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     if let Some(queued) = reload_queued(realm(scope, cid)) {
         let mark = v8::Number::new(scope, queued as f64).into();
         return rv.set(v8::Array::new_with_elements(scope, &[mark]).into());
     }
-    if let Some(reload) = plan(scope, &args).own.reload.take() {
+    if let Some(reload) = plan(scope).own.reload.take() {
         rv.set_bool(reload.activated);
     }
 }
@@ -805,7 +805,7 @@ fn plan_form_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     rv.set_uint32(FORM_PLANNED);
     let (Some(form), Ok(object)) = (crate::dom::nid_arg(scope, &args, 0), v8::Local::<v8::Object>::try_from(args.get(1))) else { return };
     let interactive = args.get(2).is_true();
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let target = crate::dom::member(scope, object, "target").map_or_else(Vec::new, |v| crate::dom::utf16_arg(scope, v));
     let rel = crate::dom::member(scope, object, "rel").map_or_else(String::new, |v| v.to_rust_string_lossy(scope));
     let action = crate::dom::member(scope, object, "action").map_or_else(String::new, |v| v.to_rust_string_lossy(scope));
@@ -905,7 +905,7 @@ fn plan_window_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
     let (true, Ok(object)) = (args.get(0).is_int32(), v8::Local::<v8::Object>::try_from(args.get(1))) else { return };
     let Some(window) = args.get(0).int32_value(scope) else { return };
     let rel = crate::dom::member(scope, object, "rel").map_or_else(String::new, |v| v.to_rust_string_lossy(scope));
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let referrer = form_referrer(&mut crate::dom::dom(scope).arena, cid, &rel);
     let request = v8::Global::new(scope, args.get(1));
     plan_top_level_submission(scope, window, cid, request, referrer);
@@ -1030,9 +1030,9 @@ fn routed_items<'s>(scope: &mut v8::PinScope<'s, '_>, source: i32, request: &v8:
 }
 // __dom.takeFrameSubmission() -> `[realm, request, …route_items]` of that submission, which it plans no more — the page's
 // navigable its route, its container none — or null.
-fn take_frame_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+fn take_frame_submission(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
-    let Some(s) = plan(scope, &args).own.submission.take() else { return };
+    let Some(s) = plan(scope).own.submission.take() else { return };
     rv.set(routed_item(scope, s.realm, &s.request, Route::Top, s.referrer, false));
 }
 // __dom.stopOwnLoading(byStop) -> whether a top-level document had a navigation of it planned, let go now: HTML "stop loading"
@@ -1041,13 +1041,13 @@ fn take_frame_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
 // still planned too, as they do; not a traversal's.
 fn stop_own_loading(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let by_stop = args.get(0).is_true();
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let top = realm(scope, cid);
     if top.unloading(cid) {
         return rv.set_bool(false);
     }
     begin_navigation_of(top, cid, None);
-    let plan = plan(scope, &args);
+    let plan = plan(scope);
     let mut stopped = plan.own.location.take().is_some();
     stopped |= plan.navigation.take().is_some();
     stopped |= plan.own.reload.take().is_some();
@@ -1080,12 +1080,12 @@ pub(crate) const OWN_TRAVERSAL: u32 = 1 << 6;
 // …the host's for a frame's navigable, the two of them.
 pub(crate) const OWN_FRAMES_PLANNED: u32 = OWN_FRAME_NAVIGATION | OWN_ROUTED_SUBMISSION;
 // __dom.ownPlanned() -> which of the `OWN_*` is planned, 0 for none.
-fn own_planned(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+fn own_planned(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let arena = &crate::dom::dom(scope).arena;
     let routed = arena.routed_submissions.first_planned().is_some_and(|at| arena.frame_navigations.due(at));
     let bit = |set: bool, bit: u32| if set { bit } else { 0 };
     let frames = bit(arena.frame_navigations.hosted(), OWN_FRAME_NAVIGATION) | bit(routed, OWN_ROUTED_SUBMISSION);
-    let plan = plan(scope, &args);
+    let plan = plan(scope);
     let own = &plan.own;
     let document = own.location.as_ref().is_some_and(|l| l.document.is_some());
     let bits = bit(own.location.is_some(), OWN_LOCATION)
@@ -1160,7 +1160,7 @@ fn planned_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     use TakeKind as K;
     let mask = args.get(0).uint32_value(scope).unwrap_or(0);
     let through = args.get(1).number_value(scope).filter(|t| *t > 0.0).map_or(u64::MAX, |t| t as u64);
-    let own = realm_id(scope, &args);
+    let own = realm_id(scope);
     let mut best: Option<(u64, TakeKind)> = None;
     let mut consider = |kind: TakeKind, at: Option<u64>| {
         if let Some(at) = at.filter(|&at| mask & (1 << kind as u8) != 0 && at <= through) {
@@ -1186,7 +1186,7 @@ fn planned_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     consider(K::Window, window_at);
     let download = std::iter::once(own).chain(others).filter_map(|cid| realm(scope, cid).navigation_plan.download.front().map(|d| d.3)).min();
     consider(K::Download, download);
-    let plan = plan(scope, &args);
+    let plan = plan(scope);
     let own = &plan.own;
     consider(K::Location, own.location.as_ref().map(|_| own.planned));
     consider(K::Reload, own.reload.as_ref().map(|_| own.planned));
@@ -1204,15 +1204,15 @@ fn planned_through(_scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbac
 // no ongoing navigation of its records yet: a reload (HTML "apply the reload history step" sets it to "traversal"), a form's
 // submission or a hyperlink's of its own navigable. What a fetch under way is ended by as well as by its number
 // (navigate.rs `awaited`).
-fn navigation_awaited(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let plan = plan(scope, &args);
+fn navigation_awaited(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let plan = plan(scope);
     rv.set_bool(plan.own.reload.is_some() || plan.own.submission.is_some() || plan.submission.is_some() || plan.navigation.is_some());
 }
 // __dom.flushedLocation() -> whether the tasks of the flush just over planned a location navigation of the calling realm's
 // document (`flushEnd`): what goes on after a `javascript:` URL's document, in its place here (browser.rb
 // `commit_javascript_document`).
-fn flushed_location(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    rv.set_bool(plan(scope, &args).flushed.as_ref().is_some_and(|own| own.location.as_ref().is_some_and(|l| l.document.is_none())));
+fn flushed_location(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    rv.set_bool(plan(scope).flushed.as_ref().is_some_and(|own| own.location.as_ref().is_some_and(|l| l.document.is_none())));
 }
 // __dom.flushBegin(): the tasks due before a navigation of the page about to run — what it planned kept apart, so they
 // plan anew, and what each window `window.open` made in this isolate planned, and the host of its frames (they run on
@@ -1223,12 +1223,12 @@ fn flushed_location(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 // top-level documents whose traversal it let go so: the traversals queued behind it, which waited for it, have a task
 // no more, the bindings' to queue them one (history.js `requeueTraversals`). (One that commits a document drops
 // the page's with the rest of its plan: the page load's reset.)
-fn traversables(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> Vec<i32> {
-    let cid = realm_id(scope, args);
+fn traversables(scope: &mut v8::PinScope<'_, '_>) -> Vec<i32> {
+    let cid = realm_id(scope);
     std::iter::once(cid).chain(crate::dom::dom(scope).arena.stepped_windows()).collect()
 }
-fn flush_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    for r in traversables(scope, &args) {
+fn flush_begin(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    for r in traversables(scope) {
         let plan = &mut realm(scope, r).navigation_plan;
         plan.saved = Some(std::mem::take(&mut plan.own));
     }
@@ -1236,8 +1236,8 @@ fn flush_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     arena.frame_navigations.flush_begin();
     arena.routed_submissions.saved = Some(std::mem::take(&mut arena.routed_submissions.entries));
 }
-fn flush_end(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    for r in traversables(scope, &args) {
+fn flush_end(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    for r in traversables(scope) {
         let plan = &mut realm(scope, r).navigation_plan;
         let saved = plan.saved.take().unwrap_or_default();
         plan.flushed = Some(std::mem::replace(&mut plan.own, saved));
@@ -1251,7 +1251,7 @@ fn flush_restore(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     let drop = args.get(0).is_true();
     let mut restored = false;
     let mut orphaned = Vec::new();
-    for r in traversables(scope, &args) {
+    for r in traversables(scope) {
         let plan = &mut realm(scope, r).navigation_plan;
         let Some(flushed) = plan.flushed.take() else { continue };
         if drop {

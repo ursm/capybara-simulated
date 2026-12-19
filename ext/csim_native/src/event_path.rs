@@ -139,12 +139,12 @@ fn path(arena: &RealmArena, target: NodeId, related: Related, composed: bool) ->
     steps
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "eventPath", event_path, context_id);
-    crate::dom::register(scope, ns, "passiveTarget", passive_target, context_id);
-    crate::dom::register(scope, ns, "activationTarget", activation_target_op, context_id);
-    crate::dom::register(scope, ns, "retarget", retarget_op, context_id);
-    crate::dom::register(scope, ns, "composedPath", composed_path_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "eventPath", event_path);
+    crate::dom::register(scope, ns, "passiveTarget", passive_target);
+    crate::dom::register(scope, ns, "activationTarget", activation_target_op);
+    crate::dom::register(scope, ns, "retarget", retarget_op);
+    crate::dom::register(scope, ns, "composedPath", composed_path_op);
 }
 
 // DOM `composedPath()` (§2.2): of an event path's steps — each whether it is a closed shadow root and whether it is a slot
@@ -218,7 +218,7 @@ fn composed_path_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 fn retarget_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(a) = nid_arg(scope, &args, 0) else { return };
     let b = nid_arg(scope, &args, 1);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     let found = match b {
         Some(b) => retarget(arena, Related::Node(a), b),
@@ -252,7 +252,7 @@ fn activation_target_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     let Some(target) = nid_arg(scope, &args, 0) else { return rv.set_null() };
     let related = related_arg(scope, &args, 1);
     let (bubbles, composed) = (args.get(3).is_true(), args.get(4).is_true());
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let found = activation_target(crate::dom::realm(scope, cid), target, related, bubbles, composed);
     rv.set(crate::dom::node_value(scope, found));
 }
@@ -286,7 +286,7 @@ pub(crate) fn path_plan(arena: &RealmArena, path: impl IntoIterator<Item = NodeI
 // made or one nested in another.
 fn passive_target(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     let root = arena.root_of(id);
     let passive = root == id || arena.first_element_child(root) == Some(id) || arena.relative(root, crate::dom::RELATIVE_BODY) == Some(id);
@@ -310,7 +310,7 @@ fn event_path(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     let form_stop = args.get(4).is_true();
     let (activation, bubbles) = (args.get(5).is_true(), args.get(6).is_true());
     let touches = crate::dom::nids_arg(scope, args.get(7));
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     let steps = path(arena, target, related, composed);
     let in_shadow = |id: NodeId| arena.get(arena.root_of(id)).is_some_and(|n| n.host.is_some());

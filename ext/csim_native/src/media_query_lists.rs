@@ -51,10 +51,10 @@ impl MediaQueryLists {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "mqlNew", new_op, context_id);
-    register(scope, ns, "mqlListened", listened_op, context_id);
-    register(scope, ns, "mqlChanges", changes_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "mqlNew", new_op);
+    register(scope, ns, "mqlListened", listened_op);
+    register(scope, ns, "mqlChanges", changes_op);
 }
 
 fn id_arg(scope: &mut v8::PinScope<'_, '_>, v: v8::Local<'_, v8::Value>) -> u64 {
@@ -69,8 +69,8 @@ pub(crate) fn matches(scope: &mut v8::PinScope<'_, '_>, cid: i32, media: &str, v
     crate::style::media_matches(d.styles.get(&cid), arena, screen, media)
 }
 
-pub(crate) fn viewport_here(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> (f32, f32) {
-    let [w, h] = crate::viewport::here(scope, args);
+pub(crate) fn viewport_here(scope: &mut v8::PinScope<'_, '_>) -> (f32, f32) {
+    let [w, h] = crate::viewport::here(scope);
     (w as f32, h as f32)
 }
 
@@ -78,9 +78,9 @@ pub(crate) fn viewport_here(scope: &mut v8::PinScope<'_, '_>, args: &v8::Functio
 // `media`, its matches state its answer on the realm's viewport.
 fn new_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let object = v8::Weak::new(scope, args.get(0));
-    let realm = realm_id(scope, &args);
+    let realm = realm_id(scope);
     let media = args.get(1).to_rust_string_lossy(scope);
-    let viewport = viewport_here(scope, &args);
+    let viewport = viewport_here(scope);
     let matches = matches(scope, realm, &media, viewport);
     let lists = &mut dom(scope).media_query_lists;
     if lists.of.len() >= lists.sweep_at.max(64) {
@@ -110,9 +110,9 @@ fn listened_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 
 // __dom.mqlChanges() -> the calling realm's lists whose answer on its viewport flipped since the last
 // evaluation, oldest first, each with its new one — [list, matches, list, matches, …] — their matches states updated.
-fn changes_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let realm = realm_id(scope, &args);
-    let viewport = viewport_here(scope, &args);
+fn changes_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let realm = realm_id(scope);
+    let viewport = viewport_here(scope);
     let media = crate::dom::realm(scope, realm).generations.get(crate::dom::GEN_MEDIA);
     let mut lists = std::mem::take(&mut dom(scope).media_query_lists);
     lists.evaluated.insert(realm, media);

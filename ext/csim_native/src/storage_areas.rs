@@ -78,20 +78,20 @@ pub(crate) fn copy(from: u64, to: u64) {
 }
 
 // ── For the bindings ─────────────────────────────────────────────────────────────────────────────────────────────────
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "storageGet", get_op, context_id);
-    register(scope, ns, "storageSet", set_op, context_id);
-    register(scope, ns, "storageRemove", remove_op, context_id);
-    register(scope, ns, "storageClear", clear_op, context_id);
-    register(scope, ns, "storageKey", key_op, context_id);
-    register(scope, ns, "storageLength", length_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "storageGet", get_op);
+    register(scope, ns, "storageSet", set_op);
+    register(scope, ns, "storageRemove", remove_op);
+    register(scope, ns, "storageClear", clear_op);
+    register(scope, ns, "storageKey", key_op);
+    register(scope, ns, "storageLength", length_op);
 }
 
 // The storage key of realm `realm`'s document (realm_location.rs `storage_key`), the realm whose global's area it is,
 // whichever realm's method runs. None for an opaque origin, which has none: the bindings' getters throw before any op
 // runs.
-fn storage_key(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, realm: v8::Local<'_, v8::Value>) -> Option<(String, String)> {
-    let realm = if realm.is_int32() { realm.int32_value(scope)? } else { realm_id(scope, args) };
+fn storage_key(scope: &mut v8::PinScope<'_, '_>, realm: v8::Local<'_, v8::Value>) -> Option<(String, String)> {
+    let realm = if realm.is_int32() { realm.int32_value(scope)? } else { realm_id(scope) };
     let arena = &mut crate::dom::dom(scope).arena;
     if arena.is_dropped(realm) {
         return None;
@@ -101,7 +101,7 @@ fn storage_key(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgu
 // The area an op names: its shed (arg 0) and realm arg 1's storage key — None for none, or no shed.
 fn area_key(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> Option<(u64, String, String)> {
     let partition = args.get(0).number_value(scope).filter(|p| *p >= 1.0)? as u64;
-    let (site, origin) = storage_key(scope, args, args.get(1))?;
+    let (site, origin) = storage_key(scope, args.get(1))?;
     Some((partition, site, origin))
 }
 
@@ -177,7 +177,7 @@ fn changed(
     old: Option<Vec<u16>>,
     new: Option<Vec<u16>>,
 ) {
-    let realm = if args.get(1).is_int32() { args.get(1).int32_value(scope).unwrap_or(0) } else { realm_id(scope, args) };
+    let realm = if args.get(1).is_int32() { args.get(1).int32_value(scope).unwrap_or(0) } else { realm_id(scope) };
     let arena = &crate::dom::dom(scope).arena;
     let url = arena.realm_state(realm).map(|s| s.location.href().to_owned()).unwrap_or_default();
     let mail = arena.mail.clone().filter(|mail| mail.local_storage == area.0);

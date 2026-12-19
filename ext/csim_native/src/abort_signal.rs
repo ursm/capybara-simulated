@@ -147,12 +147,12 @@ impl AbortSignals {
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "abortSignalNew", new_op, context_id);
-    register(scope, ns, "abortSignalFirstAborted", first_aborted_op, context_id);
-    register(scope, ns, "abortSignalAny", any_op, context_id);
-    register(scope, ns, "abortSignalAbort", abort_op, context_id);
+    register(scope, ns, "abortSignalNew", new_op);
+    register(scope, ns, "abortSignalFirstAborted", first_aborted_op);
+    register(scope, ns, "abortSignalAny", any_op);
+    register(scope, ns, "abortSignalAbort", abort_op);
     register_fast(scope, ns, "abortSignalAborted", aborted_op, ABORTED_FAST, context_id);
-    register(scope, ns, "abortSignalRoots", roots_op, context_id);
+    register(scope, ns, "abortSignalRoots", roots_op);
 }
 
 fn id_arg(scope: &mut v8::PinScope<'_, '_>, v: v8::Local<'_, v8::Value>) -> u64 {
@@ -174,7 +174,7 @@ fn objects_of<'s>(scope: &mut v8::PinScope<'s, '_>, ids: &[u64]) -> v8::Local<'s
 fn make_signal(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, made: impl FnOnce(&mut Graph) -> u64) -> u64 {
     let object = args.get(0);
     // (…the registry out of the Dom for the weak handle's making, which needs the scope)
-    let realm = realm_id(scope, args);
+    let realm = realm_id(scope);
     let mut signals = std::mem::take(&mut dom(scope).abort_signals);
     let id = signals.make(scope, realm, object, made);
     dom(scope).abort_signals = signals;

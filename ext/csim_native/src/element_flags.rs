@@ -31,9 +31,9 @@ pub(crate) const STYLE_LOAD_FIRED: u16 = 1 << 6;
 // A classic script's Resource Timing entry filed (element-flags.js `SCRIPT_TIMING_FILED`): an element's once.
 pub(crate) const SCRIPT_TIMING_FILED: u16 = 1 << 9;
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "elementFlags", element_flags, context_id);
-    crate::dom::register(scope, ns, "setElementFlags", set_element_flags, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "elementFlags", element_flags);
+    crate::dom::register(scope, ns, "setElementFlags", set_element_flags);
 }
 
 // __dom.elementFlags(nid) -> the element's flags.

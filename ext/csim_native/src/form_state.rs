@@ -126,17 +126,17 @@ impl RealmArena {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "persistedStateControls", persisted_state_controls, context_id);
-    crate::dom::register(scope, ns, "persistedFormState", persisted_form_state, context_id);
-    crate::dom::register(scope, ns, "persistedCustomElements", persisted_custom_elements, context_id);
-    crate::dom::register(scope, ns, "restoreFormControl", restore_form_control, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "persistedStateControls", persisted_state_controls);
+    crate::dom::register(scope, ns, "persistedFormState", persisted_form_state);
+    crate::dom::register(scope, ns, "persistedCustomElements", persisted_custom_elements);
+    crate::dom::register(scope, ns, "restoreFormControl", restore_form_control);
 }
 
 // __dom.persistedStateControls(docNid) -> the document's controls whose state it keeps (`persisted_state_controls`).
 fn persisted_state_controls(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(doc) = nid_arg(scope, &args, 0) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let controls = realm(scope, cid).persisted_state_controls(doc);
     rv.set(crate::dom::nodes_value(scope, cid, &controls));
 }
@@ -145,7 +145,7 @@ fn persisted_state_controls(scope: &mut v8::PinScope<'_, '_>, args: v8::Function
 // form-associated custom elements, each with whether its state is kept (`persisted_custom_elements`).
 fn persisted_custom_elements(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(doc) = nid_arg(scope, &args, 0) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let elements = realm(scope, cid).persisted_custom_elements(doc);
     let mut items: Vec<v8::Local<v8::Value>> = Vec::with_capacity(elements.len() * 2);
     for (id, kept) in elements {
@@ -159,7 +159,7 @@ fn persisted_custom_elements(scope: &mut v8::PinScope<'_, '_>, args: v8::Functio
 // nothing, a value as a string, a checkedness as a boolean, a select's selected options' values as an array of strings.
 fn persisted_form_state(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(doc) = nid_arg(scope, &args, 0) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = realm(scope, cid);
     let states: Vec<PersistedState> = arena.persisted_state_controls(doc).into_iter().map(|c| arena.persisted_state(c)).collect();
     let items: Vec<v8::Local<v8::Value>> = states
@@ -196,7 +196,7 @@ fn restore_form_control(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     } else {
         PersistedState::Value(crate::dom::utf16_arg(scope, v))
     };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let d = crate::dom::dom(scope);
     let arena = d.arena.enter(cid);
     let engine = d.styles.get(&cid);

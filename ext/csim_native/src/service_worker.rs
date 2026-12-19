@@ -579,19 +579,19 @@ impl ServiceWorkerGlobal {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "swGlobalInit", global_init_op, context_id);
-    crate::dom::register(scope, ns, "swGlobal", global_op, context_id);
-    crate::dom::register(scope, ns, "swInstalled", installed_op, context_id);
-    crate::dom::register(scope, ns, "swReserving", reserving_op, context_id);
-    crate::dom::register(scope, ns, "swReservingOver", reserving_over_op, context_id);
-    crate::dom::register(scope, ns, "swClientWait", client_wait_op, context_id);
-    crate::dom::register(scope, ns, "swClientWaiters", client_waiters_op, context_id);
-    crate::dom::register(scope, ns, "swSelfWaits", self_waits_op, context_id);
-    crate::dom::register(scope, ns, "swSoftUpdateLater", soft_update_later_op, context_id);
-    crate::dom::register(scope, ns, "swSoftUpdateDue", soft_update_due_op, context_id);
-    crate::dom::register(scope, ns, "swResponseFilter", response_filter_op, context_id);
-    crate::dom::register(scope, ns, "swFilterAnswer", filter_answer_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "swGlobalInit", global_init_op);
+    crate::dom::register(scope, ns, "swGlobal", global_op);
+    crate::dom::register(scope, ns, "swInstalled", installed_op);
+    crate::dom::register(scope, ns, "swReserving", reserving_op);
+    crate::dom::register(scope, ns, "swReservingOver", reserving_over_op);
+    crate::dom::register(scope, ns, "swClientWait", client_wait_op);
+    crate::dom::register(scope, ns, "swClientWaiters", client_waiters_op);
+    crate::dom::register(scope, ns, "swSelfWaits", self_waits_op);
+    crate::dom::register(scope, ns, "swSoftUpdateLater", soft_update_later_op);
+    crate::dom::register(scope, ns, "swSoftUpdateDue", soft_update_due_op);
+    crate::dom::register(scope, ns, "swResponseFilter", response_filter_op);
+    crate::dom::register(scope, ns, "swFilterAnswer", filter_answer_op);
 }
 
 // __dom.swGlobalInit(registration, scope, updateViaCache, importsJson): the calling realm a service worker's, spawned with
@@ -604,15 +604,15 @@ fn global_init_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
         .map(|map| map.into_iter().map(|(url, record)| (url, record.to_string())).collect())
         .unwrap_or_default();
     let global = ServiceWorkerGlobal { registration, scope: text(scope, 1).unwrap_or_default(), update_via_cache: text(scope, 2).unwrap_or_default(), probed_imports, ..Default::default() };
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     if let Some(s) = crate::dom::realm(scope, cid).realm_state_mut(cid) {
         s.service_worker = Some(global);
     }
 }
 // __dom.swGlobal() -> `[scope, updateViaCache, registration]` of the calling service worker's realm ('' for a mode it was
 // given none of), or undefined for another realm.
-fn global_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+fn global_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
     let Some(g) = crate::dom::realm(scope, cid).realm_state(cid).and_then(|s| s.service_worker.as_ref()) else { return };
     let (sw_scope, uvc, registration) = (g.scope.clone(), g.update_via_cache.clone(), g.registration);
     fn string<'s>(scope: &mut v8::PinScope<'s, '_>, s: &str) -> v8::Local<'s, v8::Value> {
@@ -623,8 +623,8 @@ fn global_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
 }
 // __dom.swInstalled(): the calling service worker past installing — its install event's lifetime promises settled,
 // whatever came of them.
-fn installed_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+fn installed_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
     if let Some(g) = crate::dom::realm(scope, cid).realm_state_mut(cid).and_then(|s| s.service_worker.as_mut()) {
         g.installed = true;
     }
@@ -653,7 +653,7 @@ impl ServiceWorkerGlobal {
     }
 }
 fn with_global(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, f: impl FnOnce(&mut ServiceWorkerGlobal, String)) {
-    let cid = crate::dom::realm_id(scope, args);
+    let cid = crate::dom::realm_id(scope);
     let id = args.get(0).to_rust_string_lossy(scope);
     if let Some(g) = crate::dom::realm(scope, cid).realm_state_mut(cid).and_then(|s| s.service_worker.as_mut()) {
         f(g, id);
@@ -696,8 +696,8 @@ fn client_waiters_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
 }
 // __dom.swSelfWaits() -> the reserved clients a `clients.get` waits on whose navigations' events are unanswered; undefined
 // for none, no array made (asked at every idle poll of the worker's).
-fn self_waits_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+fn self_waits_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
     let ids: Vec<String> = crate::dom::realm(scope, cid).realm_state(cid).and_then(|s| s.service_worker.as_ref()).map_or_else(Vec::new, |g| g.self_waits().map(str::to_owned).collect());
     if ids.is_empty() {
         return;
@@ -711,8 +711,8 @@ fn self_waits_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
 // measured — the page that navigation made under way.
 const SOFT_UPDATE_DELAY_MS: u32 = 1000;
 // __dom.swSoftUpdateLater() -> the ms until a Soft Update asked now, -1 where one is coming already: one at a time.
-fn soft_update_later_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+fn soft_update_later_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
     let Some(g) = crate::dom::realm(scope, cid).realm_state_mut(cid).and_then(|s| s.service_worker.as_mut()) else { return rv.set_int32(-1) };
     if std::mem::replace(&mut g.soft_update_coming, true) {
         return rv.set_int32(-1);
@@ -720,8 +720,8 @@ fn soft_update_later_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     rv.set_uint32(SOFT_UPDATE_DELAY_MS);
 }
 // __dom.swSoftUpdateDue(): it has come.
-fn soft_update_due_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+fn soft_update_due_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
     if let Some(g) = crate::dom::realm(scope, cid).realm_state_mut(cid).and_then(|s| s.service_worker.as_mut()) {
         g.soft_update_coming = false;
     }

@@ -402,16 +402,16 @@ fn matrix_arguments(text: &str) -> Vec<Option<Vec<f64>>> {
 }
 
 // ── the ops ──
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "matrixParse", matrix_parse, context_id);
-    crate::dom::register(scope, ns, "matrixMethod", matrix_method, context_id);
-    crate::dom::register(scope, ns, "matrixText", matrix_text, context_id);
-    crate::dom::register(scope, ns, "matrixMultiply", matrix_multiply, context_id);
-    crate::dom::register(scope, ns, "matrixPoint", matrix_point, context_id);
-    crate::dom::register(scope, ns, "matrixFromSequence", matrix_from_sequence, context_id);
-    crate::dom::register(scope, ns, "matrixFixUp", matrix_fix_up, context_id);
-    crate::dom::register(scope, ns, "matrixKeeps2D", matrix_keeps_2d, context_id);
-    crate::dom::register(scope, ns, "matrixIsIdentity", matrix_is_identity, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "matrixParse", matrix_parse);
+    crate::dom::register(scope, ns, "matrixMethod", matrix_method);
+    crate::dom::register(scope, ns, "matrixText", matrix_text);
+    crate::dom::register(scope, ns, "matrixMultiply", matrix_multiply);
+    crate::dom::register(scope, ns, "matrixPoint", matrix_point);
+    crate::dom::register(scope, ns, "matrixFromSequence", matrix_from_sequence);
+    crate::dom::register(scope, ns, "matrixFixUp", matrix_fix_up);
+    crate::dom::register(scope, ns, "matrixKeeps2D", matrix_keeps_2d);
+    crate::dom::register(scope, ns, "matrixIsIdentity", matrix_is_identity);
 }
 
 fn matrix_arg(val: v8::Local<'_, v8::Value>) -> Option<M> {

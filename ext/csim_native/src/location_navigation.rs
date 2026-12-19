@@ -11,13 +11,13 @@ use crate::clone::throw_named;
 use crate::dom::{call_host_step, dom, node_value, realm, realm_id, register};
 use crate::navigables::realm_arg;
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "locationNavigation", location_navigation_op, context_id);
-    register(scope, ns, "locationPartNavigation", location_part_navigation_op, context_id);
-    register(scope, ns, "navigateLocation", navigate_location_op, context_id);
-    register(scope, ns, "navigateFrom", navigate_from_op, context_id);
-    register(scope, ns, "navigateToFragment", navigate_to_fragment_op, context_id);
-    register(scope, ns, "reloadDocument", reload_document_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "locationNavigation", location_navigation_op);
+    register(scope, ns, "locationPartNavigation", location_part_navigation_op);
+    register(scope, ns, "navigateLocation", navigate_location_op);
+    register(scope, ns, "navigateFrom", navigate_from_op);
+    register(scope, ns, "navigateToFragment", navigate_to_fragment_op);
+    register(scope, ns, "reloadDocument", reload_document_op);
 }
 
 // The document of the entry settings object — that of the script that called a Location's member, whichever window's it
@@ -69,7 +69,7 @@ fn has_relevant_document(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
 // none at all where it has no relevant Document, else `input` encoding-parsed relative to the ENTRY settings object, a
 // failure a SyntaxError, so a malformed URL never reaches the navigation.
 fn location_navigation_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Some(target) = realm_arg(scope, args.get(0)).filter(|&target| has_relevant_document(scope, target)) else { return };
     let input = crate::url_ops::usv(scope, args.get(1));
     let words = args.get(2).to_rust_string_lossy(scope);
@@ -86,7 +86,7 @@ fn location_navigation_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
 // members: none where it has no relevant Document, else the URL the part's setter makes of its document's (url_ops.rs
 // `location_set`), in the document's encoding — none where it navigates nowhere, a SyntaxError for a protocol that is none.
 fn location_part_navigation_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     if !has_relevant_document(scope, cid) {
         return;
     }
@@ -180,7 +180,7 @@ fn fragment(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &str, replace: bool
 // `load` handler — with no transient activation of the document navigating it replaces its session history entry (Chrome:
 // `location.href` as a page loads leaves no entry of it to go back to); `replace()`'s always does.
 fn navigate_location_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let url = args.get(0).to_rust_string_lossy(scope);
     let initiator = args.get(2).int32_value(scope).filter(|&r| r != cid);
     let arena = realm(scope, cid);
@@ -197,7 +197,7 @@ fn navigate_location_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
 // `activated` the source snapshot's activation where the host took it before a new window consumed it (Driver
 // `open_realm_window`), else the initiator's as it is now.
 fn navigate_from_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let url = args.get(0).to_rust_string_lossy(scope);
     let initiator = if args.get(1).is_null() { None } else { Some(args.get(1).int32_value(scope).unwrap_or(cid)) };
     let policy = if args.get(2).is_string() { args.get(2).to_rust_string_lossy(scope) } else { String::new() };
@@ -211,7 +211,7 @@ fn navigate_from_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 // __dom.navigateToFragment(url, replace) -> whether `url` is a fragment of the calling realm's document's own, navigated to at
 // once (`fragment`): an anchor's or an area's click, a frame's attributes', the host's.
 fn navigate_to_fragment_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let url = args.get(0).to_rust_string_lossy(scope);
     rv.set_bool(fragment(scope, cid, &url, args.get(1).is_true()).unwrap_or(false));
 }
@@ -222,8 +222,8 @@ fn navigate_to_fragment_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
 // snapshot of the document it reloads. None of a window still at its initial about:blank with the navigation it was
 // opened for planned: that one goes on (Chrome and Firefox measured: `w = open(url); w.location.reload()` loads `url`, once),
 // where one `open()` made at no URL reloads as a new about:blank.
-fn reload_document_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn reload_document_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let arena = realm(scope, cid);
     if arena.top_level_realm(cid) != cid {
         crate::frame_navigation::plan_reload(arena, cid);

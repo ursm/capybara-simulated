@@ -798,21 +798,21 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
     p.list
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "paintPage", paint_page, context_id);
-    crate::dom::register(scope, ns, "paintTexts", paint_texts, context_id);
-    crate::dom::register(scope, ns, "paintRuns", paint_runs, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "paintPage", paint_page);
+    crate::dom::register(scope, ns, "paintTexts", paint_texts);
+    crate::dom::register(scope, ns, "paintRuns", paint_runs);
 }
 
 // The display list of an op's page (`display_list`): `root` its root element (-1 for none), `body` its body, the frame
 // `width` × `height` shifted by (`dx`, `dy`), with the text the last pass that paints placed, which it takes.
 fn list_of(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> Option<(List, [f64; 4])> {
-    let cid = crate::dom::realm_id(scope, args);
+    let cid = crate::dom::realm_id(scope);
     let root = crate::dom::nid_arg(scope, args, 0);
     let body = crate::dom::nid_arg(scope, args, 1);
     let number = |scope: &mut v8::PinScope<'_, '_>, i: i32| args.get(i).number_value(scope).unwrap_or(0.0);
     let frame = [number(scope, 2), number(scope, 3), number(scope, 4), number(scope, 5)];
-    let now = crate::dom::realm_clock(scope, args);
+    let now = crate::dom::realm_clock(scope);
     let d = crate::dom::dom(scope);
     let (Some(engine), Some(arena)) = (d.styles.get_mut(&cid), d.arena.enter_known(cid)) else { return None };
     // (…what the paint's own recording pass placed, taken: none where it laid nothing out)
@@ -823,7 +823,7 @@ fn list_of(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgument
 // __dom.paintPage(root, body, width, height, dx, dy) -> the page painted (`list_of`): the bitmap of a surface of the
 // frame's size the list is drawn on, a Uint8ClampedArray of its RGBA pixels.
 fn paint_page(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     crate::dom::style_op(scope, cid, |scope| paint_page_unguarded(scope, &args, rv));
 }
 fn paint_page_unguarded(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -837,7 +837,7 @@ fn paint_page_unguarded(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCal
 // __dom.paintTexts(root, body, width, height, dx, dy) -> `[text, rtl, …]`: the texts the page's paint draws, in the order
 // it draws them, each with whether it is drawn right to left — for the specs that ask which way a piece was told to go.
 fn paint_texts(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     crate::dom::style_op(scope, cid, |scope| paint_texts_unguarded(scope, &args, rv));
 }
 fn paint_texts_unguarded(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -854,8 +854,8 @@ fn paint_texts_unguarded(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCa
 
 // __dom.paintRuns() -> [rows, texts]: the text pieces the last pass that paints placed (`Painted`), taken — for the specs
 // that ask WHERE a piece was told to go, the pixels only saying that ink landed somewhere.
-fn paint_runs(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+fn paint_runs(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
     let Some(arena) = crate::dom::dom(scope).arena.enter_known(cid) else { return };
     let painted = arena.painted.take().unwrap_or_default();
     let rows: v8::Local<v8::Value> = crate::dom::f64_array(scope, &painted.rows).into();

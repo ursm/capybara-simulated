@@ -7,8 +7,8 @@
 
 use crate::dom::{nid_arg, realm, realm_id, register, NodeId, RealmArena};
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "declarativeRefresh", declarative_refresh_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "declarativeRefresh", declarative_refresh_op);
 }
 
 // The value's parts: its delay in seconds and the URL string it names, none for the document's own — None where it is
@@ -96,7 +96,7 @@ fn declarative_refresh_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
     let Some(doc) = nid_arg(scope, &args, 0) else { return };
     let input = args.get(1).to_rust_string_lossy(scope);
     let meta = args.get(2).is_true();
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = realm(scope, cid);
     let Some(due) = arena.declarative_refresh(cid, doc, &input, meta) else { return };
     if !arena.document_states.lifecycle(doc).is_completely_loaded() {

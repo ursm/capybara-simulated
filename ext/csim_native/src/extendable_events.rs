@@ -91,18 +91,18 @@ fn base_function<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<v8::Local<'s, v
     template.get_function(scope)
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     if let (Some(base), Some(name)) = (base_function(scope), v8::String::new(scope, "ExtendableEventStateBase")) {
         ns.set(scope, name.into(), base.into());
     }
-    crate::dom::register(scope, ns, "extWaitUntil", wait_until_op, context_id);
-    crate::dom::register(scope, ns, "extSettled", settled_op, context_id);
-    crate::dom::register(scope, ns, "extAwait", await_op, context_id);
-    crate::dom::register(scope, ns, "fetchRespondWith", respond_with_op, context_id);
-    crate::dom::register(scope, ns, "fetchDispatched", dispatched_op, context_id);
-    crate::dom::register(scope, ns, "fetchFulfilled", fulfilled_op, context_id);
-    crate::dom::register(scope, ns, "fetchHandled", handled_op, context_id);
-    crate::dom::register(scope, ns, "fetchHandledState", handled_state_op, context_id);
+    crate::dom::register(scope, ns, "extWaitUntil", wait_until_op);
+    crate::dom::register(scope, ns, "extSettled", settled_op);
+    crate::dom::register(scope, ns, "extAwait", await_op);
+    crate::dom::register(scope, ns, "fetchRespondWith", respond_with_op);
+    crate::dom::register(scope, ns, "fetchDispatched", dispatched_op);
+    crate::dom::register(scope, ns, "fetchFulfilled", fulfilled_op);
+    crate::dom::register(scope, ns, "fetchHandled", handled_op);
+    crate::dom::register(scope, ns, "fetchHandledState", handled_state_op);
 }
 
 impl Lifetime {

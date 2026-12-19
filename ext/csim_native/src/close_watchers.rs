@@ -247,19 +247,19 @@ impl OrTerminated for Result<(), Stop> {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "closeWatcherNew", new_op, context_id);
-    crate::dom::register(scope, ns, "closeWatcherRequestClose", request_close_op, context_id);
-    crate::dom::register(scope, ns, "closeWatcherClose", close_op, context_id);
-    crate::dom::register(scope, ns, "closeWatcherDestroy", destroy_op, context_id);
-    crate::dom::register(scope, ns, "closeRequest", close_request_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "closeWatcherNew", new_op);
+    crate::dom::register(scope, ns, "closeWatcherRequestClose", request_close_op);
+    crate::dom::register(scope, ns, "closeWatcherClose", close_op);
+    crate::dom::register(scope, ns, "closeWatcherDestroy", destroy_op);
+    crate::dom::register(scope, ns, "closeRequest", close_request_op);
 }
 
 // __dom.closeWatcherNew(watcher) -> the number of the close watcher a `CloseWatcher` is made with (its constructor's
 // "establish a close watcher" in the calling realm's Window), or -1 where that Window's document is not fully active.
 fn new_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(object) = v8::Local::<v8::Object>::try_from(args.get(0)) else { return rv.set_double(-1.0) };
-    let realm = realm_id(scope, &args);
+    let realm = realm_id(scope);
     let owner = Owner::Script(v8::Global::new(scope, object));
     let arena = &mut dom(scope).arena;
     let id = arena.navigables.fully_active(realm).then(|| arena.establish_close_watcher(realm, owner)).flatten();

@@ -6,10 +6,10 @@ use ada_url::Url;
 
 use crate::dom::{nid_arg, register, NodeId};
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "hyperlinkPart", hyperlink_part_op, context_id);
-    register(scope, ns, "hyperlinkSet", hyperlink_set_op, context_id);
-    register(scope, ns, "baseHref", base_href_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "hyperlinkPart", hyperlink_part_op);
+    register(scope, ns, "hyperlinkSet", hyperlink_set_op);
+    register(scope, ns, "baseHref", base_href_op);
 }
 
 // An `<a>`'s or `<area>`'s url: none where it has no `href` or that is no URL.

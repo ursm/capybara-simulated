@@ -82,9 +82,9 @@ pub(crate) fn value_mode(ty: &str) -> u32 {
     facts(ty) >> VALUE_MODE_SHIFT
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "inputType", input_type_op, context_id);
-    crate::dom::register(scope, ns, "inputFacts", input_facts_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "inputType", input_type_op);
+    crate::dom::register(scope, ns, "inputFacts", input_facts_op);
 }
 
 // The type state of `element` (an `<input>`, or anything carrying a `type`): `state`.

@@ -326,23 +326,23 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register_fast(scope, ns, "hrNow", hr_now, HR_NOW_FAST, context_id);
     register_fast(scope, ns, "dateNow", date_now, DATE_NOW_FAST, context_id);
     register_fast(scope, ns, "perfNow", perf_now_op, PERF_NOW_FAST, context_id);
-    register(scope, ns, "realmTime", realm_time, context_id);
-    register(scope, ns, "workerOrigin", worker_origin_op, context_id);
-    register(scope, ns, "wireNow", wire_now, context_id);
-    register(scope, ns, "windowTimeHere", window_time_here, context_id);
-    register(scope, ns, "spentSince", spent_since, context_id);
-    register(scope, ns, "timeOrigin", time_origin, context_id);
-    register(scope, ns, "clockAtLeast", clock_at_least, context_id);
-    register(scope, ns, "caughtUp", caught_up, context_id);
-    register(scope, ns, "clockTell", clock_tell, context_id);
-    register(scope, ns, "clockPublish", clock_publish, context_id);
-    register(scope, ns, "clockEpochSet", clock_epoch_set, context_id);
-    register(scope, ns, "clockWorkerRealm", clock_worker_realm, context_id);
-    register(scope, ns, "timeTravelSet", time_travel_set, context_id);
-    register(scope, ns, "timeTravelFrom", time_travel_from, context_id);
-    register(scope, ns, "agentWait", agent_wait, context_id);
-    register(scope, ns, "agentExcuse", agent_excuse, context_id);
-    register(scope, ns, "agentIdle", agent_idle, context_id);
+    register(scope, ns, "realmTime", realm_time);
+    register(scope, ns, "workerOrigin", worker_origin_op);
+    register(scope, ns, "wireNow", wire_now);
+    register(scope, ns, "windowTimeHere", window_time_here);
+    register(scope, ns, "spentSince", spent_since);
+    register(scope, ns, "timeOrigin", time_origin);
+    register(scope, ns, "clockAtLeast", clock_at_least);
+    register(scope, ns, "caughtUp", caught_up);
+    register(scope, ns, "clockTell", clock_tell);
+    register(scope, ns, "clockPublish", clock_publish);
+    register(scope, ns, "clockEpochSet", clock_epoch_set);
+    register(scope, ns, "clockWorkerRealm", clock_worker_realm);
+    register(scope, ns, "timeTravelSet", time_travel_set);
+    register(scope, ns, "timeTravelFrom", time_travel_from);
+    register(scope, ns, "agentWait", agent_wait);
+    register(scope, ns, "agentExcuse", agent_excuse);
+    register(scope, ns, "agentIdle", agent_idle);
     // SAFETY: a live context's handle, which the shim reads its microtask queue from.
     unsafe { csim_watch_checkpoints(scope.as_raw_isolate_ptr(), &*context) };
     let d = dom(scope);
@@ -381,8 +381,8 @@ const NUMBER_FAST: v8::fast_api::CFunctionInfo = v8::fast_api::CFunctionInfo::ne
 // __dom.hrNow() -> the calling realm's high resolution time: milliseconds since its time origin, on its agent's clock —
 // its virtual clock and the script time since then — held where a message or a timer brought it on; a worker's on its
 // window's clock. Uncoarsened, as `Date` reads it too (`perfNow` coarsens it).
-fn hr_now(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn hr_now(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     rv.set_double(read(dom(scope), cid, true).hr_now());
 }
 fn hr_now_fast(_receiver: v8::Local<v8::Value>, options: *mut v8::fast_api::FastApiCallbackOptions) -> f64 {
@@ -418,8 +418,8 @@ pub(crate) fn perf_answered(d: &mut Dom, cid: i32, start: f64) -> f64 {
     perf_now(d, cid)
 }
 // __dom.perfNow() -> the calling realm's current high resolution time. (…a fast call: `performance.now()`)
-fn perf_now_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn perf_now_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     rv.set_double(perf_now(dom(scope), cid));
 }
 fn perf_now_fast(_receiver: v8::Local<v8::Value>, options: *mut v8::fast_api::FastApiCallbackOptions) -> f64 {
@@ -432,8 +432,8 @@ const PERF_NOW_FAST: &[v8::fast_api::CFunction] = &[v8::fast_api::CFunction::new
 // sees the instant the timer fired at, as `performance.now()` does: Backburner (Ember's runloop) stores its deadlines as
 // `Date.now() + wait` and checks them on each `setTimeout`-driven tick, which a `Date` on the wall clock alone never
 // caught up with. (…a fast call: `Date.now()`, `new Date()`)
-fn date_now(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn date_now(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     rv.set_double(date_of(read(dom(scope), cid, true)));
 }
 fn date_now_fast(_receiver: v8::Local<v8::Value>, options: *mut v8::fast_api::FastApiCallbackOptions) -> f64 {
@@ -446,8 +446,8 @@ fn date_of(mut read: Read<'_>) -> f64 {
 }
 
 // __dom.realmTime() -> the calling realm's time, in milliseconds since the epoch, before its host's offset: its `Date`'s.
-fn realm_time(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn realm_time(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let mut read = read(dom(scope), cid, true);
     rv.set_double(read.epoch + read.hr_now());
 }
@@ -469,8 +469,8 @@ pub(crate) fn worker_origin<'s>(scope: &mut v8::PinScope<'s, '_>, cid: i32, open
     v8::Array::new_with_elements(scope, &items)
 }
 // __dom.workerOrigin() -> the calling realm's, for a worker its host makes.
-fn worker_origin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn worker_origin_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     rv.set(worker_origin(scope, cid, false).into());
 }
 
@@ -482,8 +482,8 @@ pub(crate) fn own_now(d: &mut Dom, cid: i32) -> f64 {
 // __dom.wireNow() -> the time a message the calling realm posts carries, which it lands no earlier than (workers.js
 // `encodeMessage`): its `Date`'s, before any offset — a worker's on its window's clock, as its `Date` is — on the agent's
 // scale (`agent_shift_of`).
-fn wire_now(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn wire_now(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let d = dom(scope);
     let mut read = read(d, cid, true);
     let now = read.epoch + read.hr_now();
@@ -492,8 +492,8 @@ fn wire_now(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
 
 // __dom.windowTimeHere() -> the window's time a worker stands at: the time it caught up with and the virtual time since,
 // none of its scripts' (a window's own, its `Date`'s on its virtual clock) — what `spentSince` counts from.
-fn window_time_here(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn window_time_here(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let d = dom(scope);
     let virtual_now = d.arena.event_loop.clock;
     let read = read(d, cid, false);
@@ -510,7 +510,7 @@ fn window_time_here(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 // worker runs on (sw-client.js).
 fn spent_since(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let base = args.get(0).number_value(scope).unwrap_or(0.0);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let read = read(dom(scope), cid, true);
     let own = read.clock.window.own(read.epoch, read.hr, read.ran);
     rv.set_double(own.max(read.epoch + read.held) - base);
@@ -518,8 +518,8 @@ fn spent_since(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 
 // __dom.timeOrigin() -> the calling realm's time origin, in milliseconds since the epoch, with its host's offset: what
 // `performance.timeOrigin` reads, coarsened as its `now()` is. (A read of the origin, which opens no turn.)
-fn time_origin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn time_origin(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let d = dom(scope);
     let resolution = resolution(d, cid);
     let read = read(d, cid, false);
@@ -534,7 +534,7 @@ fn time_origin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 // meanwhile counts from there (timers.rs `EventLoop::led`).
 fn clock_at_least(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(ms) = args.get(0).number_value(scope) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     hold(dom(scope), cid, ms);
 }
 pub(crate) fn hold(d: &mut Dom, cid: i32, ms: f64) {
@@ -588,7 +588,7 @@ fn caught_up(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     let ahead = args.get(1).number_value(scope).unwrap_or(0.0);
     let held = args.get(2).number_value(scope).unwrap_or(0.0);
     let idle = args.get(3).is_true();
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let d = dom(scope);
     if held > 0.0 {
         let Read { ran, clock, .. } = read(d, cid, false);
@@ -627,7 +627,7 @@ fn clock_epoch_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let since = args.get(1).number_value(scope).filter(|t| t.is_finite() && *t > 0.0).unwrap_or(0.0);
     let shift = args.get(2).number_value(scope).filter(|t| t.is_finite()).unwrap_or(0.0);
     let travel = args.get(3).number_value(scope).filter(|t| t.is_finite()).unwrap_or(0.0);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let d = dom(scope);
     let clock = d.arena.event_loop.clock;
     let now = d.agent_time.stands(clock, false);
@@ -642,8 +642,8 @@ fn clock_epoch_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 
 // __dom.clockWorkerRealm() — the calling realm is a worker's, its scope installed (workers.js): its clock reads its
 // window's (`WorkerClock`).
-fn clock_worker_realm(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn clock_worker_realm(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     realm_state_now(dom(scope), cid).clock.worker = true;
 }
 
@@ -651,7 +651,7 @@ fn clock_worker_realm(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
 // loading, whatever it took from its main realm as it was made (`TimeOrigin`). No other realm's moves.
 fn time_travel_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let ms = args.get(0).number_value(scope).filter(|t| t.is_finite()).unwrap_or(0.0);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     if let Some(origin) = realm_state_now(dom(scope), cid).time_origin.as_mut() {
         origin.travel = ms;
     }
@@ -661,7 +661,7 @@ fn time_travel_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 // parent's, as it is made, a frame of a pop-up that took an offset of its own reading the pop-up's and not the page's.
 fn time_travel_from(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let from = args.get(0).int32_value(scope).unwrap_or(0);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let d = dom(scope);
     let Some(travel) = d.arena.realm_state(from).and_then(|s| s.time_origin).map(|o| o.travel) else { return };
     if let Some(origin) = realm_state_now(d, cid).time_origin.as_mut() {
@@ -811,8 +811,8 @@ fn clock_tell(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 
 // __dom.clockPublish() — an event loop step is over: what its clock reads told the host, where it has a window clock
 // (`clockTell`) — the calling realm's own time as the step leaves it, and where it is held (`step_date`).
-fn clock_publish(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn clock_publish(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let d = dom(scope);
     let (date, held) = step_date(d, cid);
     if let Some(clock) = &d.arena.event_loop.told {

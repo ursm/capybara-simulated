@@ -3,9 +3,9 @@
 
 use crate::dom::{NodeId, RealmArena};
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "titlePlace", title_place_op, context_id);
-    crate::dom::register(scope, ns, "bodyPlace", body_place_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "titlePlace", title_place_op);
+    crate::dom::register(scope, ns, "bodyPlace", body_place_op);
 }
 
 // What a `document.title` write sets the text of.

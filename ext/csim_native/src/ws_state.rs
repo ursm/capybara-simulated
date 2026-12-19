@@ -167,19 +167,19 @@ fn base_function<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<v8::Local<'s, v
     template.get_function(scope)
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     if let (Some(base), Some(name)) = (base_function(scope), v8::String::new(scope, "WebSocketStateBase")) {
         ns.set(scope, name.into(), base.into());
     }
-    crate::dom::register(scope, ns, "wsField", field_op, context_id);
-    crate::dom::register(scope, ns, "wsSetField", set_field_op, context_id);
-    crate::dom::register(scope, ns, "wsSend", send_op, context_id);
-    crate::dom::register(scope, ns, "wsDrained", drained_op, context_id);
-    crate::dom::register(scope, ns, "wsClose", close_op, context_id);
-    crate::dom::register(scope, ns, "wsDeliver", deliver_op, context_id);
-    crate::dom::register(scope, ns, "wsRegister", register_op, context_id);
-    crate::dom::register(scope, ns, "wsSocketOf", socket_of_op, context_id);
-    crate::dom::register(scope, ns, "wsDrop", drop_op, context_id);
+    crate::dom::register(scope, ns, "wsField", field_op);
+    crate::dom::register(scope, ns, "wsSetField", set_field_op);
+    crate::dom::register(scope, ns, "wsSend", send_op);
+    crate::dom::register(scope, ns, "wsDrained", drained_op);
+    crate::dom::register(scope, ns, "wsClose", close_op);
+    crate::dom::register(scope, ns, "wsDeliver", deliver_op);
+    crate::dom::register(scope, ns, "wsRegister", register_op);
+    crate::dom::register(scope, ns, "wsSocketOf", socket_of_op);
+    crate::dom::register(scope, ns, "wsDrop", drop_op);
 }
 
 // What the request its opening handshake makes is of (fetch_request.rs `webSocketRequest`): its URL and the
@@ -192,7 +192,7 @@ pub(crate) fn request_facts(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'
 // __dom.wsRegister(state, target) — the socket `target` (the bindings' object) wrapping `state`, made in the calling
 // realm, held in its registry until it is closed.
 fn register_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let (Ok(state), Ok(target)) = (v8::Local::<v8::Object>::try_from(args.get(0)), v8::Local::<v8::Object>::try_from(args.get(1))) else { return };
     let Some(socket) = socket(scope, state.into()) else { return };
     if socket.borrow().key != 0 {
@@ -205,7 +205,7 @@ fn register_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 // __dom.wsSocketOf(id) -> the calling realm's socket whose connection is the host's `id`, undefined for none (closed,
 // or made to disappear with its document).
 fn socket_of_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let id = args.get(0).int32_value(scope).unwrap_or(0);
     if id <= 0 {
         return;
@@ -218,8 +218,8 @@ fn socket_of_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 // __dom.wsDrop() -> `[id, code, …]`: the "unloading document cleanup steps" — each socket of the calling realm made to
 // disappear as its document goes (a frame removed or navigated), unheard from now on: one still connecting or open
 // starting its closing handshake as Going Away (1001) on the host's connection `id`.
-fn drop_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+fn drop_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
     let mut items: Vec<v8::Local<v8::Value>> = Vec::new();
     for entry in crate::dom::dom(scope).web_sockets.take_realm(cid) {
         let state = v8::Local::new(scope, entry.state);

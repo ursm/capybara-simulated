@@ -1798,25 +1798,25 @@ fn kdf_derive(p: &Params, key: &Key, length: Option<u32>) -> Outcome<Vec<u8>> {
 
 // ── the ops ──
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "cryptoRegistered", registered_op, context_id);
-    crate::dom::register(scope, ns, "cryptoKeyInfo", key_info_op, context_id);
-    crate::dom::register(scope, ns, "cryptoKeyRecord", key_record_op, context_id);
-    crate::dom::register(scope, ns, "cryptoKeyFromRecord", key_from_record_op, context_id);
-    crate::dom::register(scope, ns, "cryptoDigest", digest_op, context_id);
-    crate::dom::register(scope, ns, "cryptoImportKey", import_op, context_id);
-    crate::dom::register(scope, ns, "cryptoExportKey", export_op, context_id);
-    crate::dom::register(scope, ns, "cryptoGenerateKey", generate_op, context_id);
-    crate::dom::register(scope, ns, "cryptoSign", sign_op, context_id);
-    crate::dom::register(scope, ns, "cryptoVerify", verify_op, context_id);
-    crate::dom::register(scope, ns, "cryptoEncrypt", encrypt_op, context_id);
-    crate::dom::register(scope, ns, "cryptoDecrypt", decrypt_op, context_id);
-    crate::dom::register(scope, ns, "cryptoDeriveBits", derive_bits_op, context_id);
-    crate::dom::register(scope, ns, "cryptoDeriveKey", derive_key_op, context_id);
-    crate::dom::register(scope, ns, "cryptoWrapKey", wrap_op, context_id);
-    crate::dom::register(scope, ns, "cryptoUnwrapBytes", unwrap_op, context_id);
-    crate::dom::register(scope, ns, "cryptoRandomFill", random_fill_op, context_id);
-    crate::dom::register(scope, ns, "cryptoRandomUUID", random_uuid_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "cryptoRegistered", registered_op);
+    crate::dom::register(scope, ns, "cryptoKeyInfo", key_info_op);
+    crate::dom::register(scope, ns, "cryptoKeyRecord", key_record_op);
+    crate::dom::register(scope, ns, "cryptoKeyFromRecord", key_from_record_op);
+    crate::dom::register(scope, ns, "cryptoDigest", digest_op);
+    crate::dom::register(scope, ns, "cryptoImportKey", import_op);
+    crate::dom::register(scope, ns, "cryptoExportKey", export_op);
+    crate::dom::register(scope, ns, "cryptoGenerateKey", generate_op);
+    crate::dom::register(scope, ns, "cryptoSign", sign_op);
+    crate::dom::register(scope, ns, "cryptoVerify", verify_op);
+    crate::dom::register(scope, ns, "cryptoEncrypt", encrypt_op);
+    crate::dom::register(scope, ns, "cryptoDecrypt", decrypt_op);
+    crate::dom::register(scope, ns, "cryptoDeriveBits", derive_bits_op);
+    crate::dom::register(scope, ns, "cryptoDeriveKey", derive_key_op);
+    crate::dom::register(scope, ns, "cryptoWrapKey", wrap_op);
+    crate::dom::register(scope, ns, "cryptoUnwrapBytes", unwrap_op);
+    crate::dom::register(scope, ns, "cryptoRandomFill", random_fill_op);
+    crate::dom::register(scope, ns, "cryptoRandomUUID", random_uuid_op);
 }
 
 // A member of a dictionary the bindings made — its own, never one a page's `Object.prototype` holds (an

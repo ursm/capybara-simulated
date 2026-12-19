@@ -1034,13 +1034,13 @@ fn dist_to_segment(px: f64, py: f64, p1: (f64, f64), p2: (f64, f64)) -> f64 {
 }
 
 // ── the ops ──
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "canvasPath", canvas_path, context_id);
-    crate::dom::register(scope, ns, "canvasPathRoundRect", canvas_path_round_rect, context_id);
-    crate::dom::register(scope, ns, "canvasPathAdd", canvas_path_add, context_id);
-    crate::dom::register(scope, ns, "canvasPathSvg", canvas_path_svg, context_id);
-    crate::dom::register(scope, ns, "canvasPathEmpty", canvas_path_empty, context_id);
-    crate::dom::register(scope, ns, "canvasHit", canvas_hit, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "canvasPath", canvas_path);
+    crate::dom::register(scope, ns, "canvasPathRoundRect", canvas_path_round_rect);
+    crate::dom::register(scope, ns, "canvasPathAdd", canvas_path_add);
+    crate::dom::register(scope, ns, "canvasPathSvg", canvas_path_svg);
+    crate::dom::register(scope, ns, "canvasPathEmpty", canvas_path_empty);
+    crate::dom::register(scope, ns, "canvasHit", canvas_hit);
 }
 
 fn numbers<const N: usize>(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, from: i32) -> [f64; N] {

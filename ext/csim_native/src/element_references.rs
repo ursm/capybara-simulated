@@ -114,11 +114,11 @@ impl RealmArena {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "referencedElements", referenced_elements, context_id);
-    crate::dom::register(scope, ns, "setReferencedElements", set_referenced_elements, context_id);
-    crate::dom::register(scope, ns, "internalAttribute", internal_attribute, context_id);
-    crate::dom::register(scope, ns, "setInternalAttribute", set_internal_attribute, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "referencedElements", referenced_elements);
+    crate::dom::register(scope, ns, "setReferencedElements", set_referenced_elements);
+    crate::dom::register(scope, ns, "internalAttribute", internal_attribute);
+    crate::dom::register(scope, ns, "setInternalAttribute", set_internal_attribute);
 }
 
 // __dom.referencedElements(nid, attribute, list, internals) -> the element `attribute` reflects as (null for none), or
@@ -130,7 +130,7 @@ fn referenced_elements(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     let list = args.get(2).is_true();
     let internals = args.get(3).is_true();
     let Some(attribute) = attribute_index(&name) else { return rv.set_null() };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     match realm(scope, cid).attr_associated(host, attribute, list, internals) {
         Some(elements) if list => {
             let value = nodes_value(scope, cid, &elements);
@@ -173,7 +173,7 @@ fn set_referenced_elements(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
 fn internal_attribute(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(host) = nid_arg(scope, &args, 0) else { return rv.set_null() };
     let name = args.get(1).to_rust_string_lossy(scope);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     match realm(scope, cid).internal_attributes.get(&host).and_then(|map| map.get(&name)).cloned() {
         Some(units) => {
             let value = crate::dom::utf16_value(scope, &units);
@@ -190,7 +190,7 @@ fn set_internal_attribute(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
     let name = args.get(1).to_rust_string_lossy(scope);
     let value = args.get(2);
     let units = (!value.is_null_or_undefined()).then(|| crate::dom::utf16_arg(scope, value));
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let all = &mut realm(scope, cid).internal_attributes;
     match units {
         Some(units) => {

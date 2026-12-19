@@ -254,14 +254,14 @@ fn owning<'s>(scope: &mut v8::PinScope<'s, '_>, bytes: Vec<u8>) -> v8::Local<'s,
     blob_object(scope, source, 0, len)
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "blobMake", make_op, context_id);
-    crate::dom::register(scope, ns, "blobSlice", slice_op, context_id);
-    crate::dom::register(scope, ns, "blobSize", size_op, context_id);
-    crate::dom::register(scope, ns, "blobBytes", bytes_op, context_id);
-    crate::dom::register(scope, ns, "blobFile", file_op, context_id);
-    crate::dom::register(scope, ns, "blobFileReference", file_reference_op, context_id);
-    crate::dom::register(scope, ns, "blobFileOf", file_of_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "blobMake", make_op);
+    crate::dom::register(scope, ns, "blobSlice", slice_op);
+    crate::dom::register(scope, ns, "blobSize", size_op);
+    crate::dom::register(scope, ns, "blobBytes", bytes_op);
+    crate::dom::register(scope, ns, "blobFile", file_op);
+    crate::dom::register(scope, ns, "blobFileReference", file_reference_op);
+    crate::dom::register(scope, ns, "blobFileOf", file_of_op);
 }
 
 // __dom.blobMake(parts, native) -> a blob's bytes, its parts' (§3.1 "process blob parts") in order: a string's UTF-8

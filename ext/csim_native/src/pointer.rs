@@ -56,14 +56,14 @@ pub(crate) fn orientation(tilt_x: Option<f64>, tilt_y: Option<f64>, altitude: Op
     [round(x.to_degrees()), round(y.to_degrees()), altitude, azimuth]
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "pointerOrientation", orientation_op, context_id);
-    crate::dom::register(scope, ns, "pointerGesture", gesture_op, context_id);
-    crate::dom::register(scope, ns, "pointerNext", next_op, context_id);
-    crate::dom::register(scope, ns, "setPointerCapture", set_capture_op, context_id);
-    crate::dom::register(scope, ns, "releasePointerCapture", release_capture_op, context_id);
-    crate::dom::register(scope, ns, "hasPointerCapture", has_capture_op, context_id);
-    crate::dom::register(scope, ns, "setHovered", set_hovered_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "pointerOrientation", orientation_op);
+    crate::dom::register(scope, ns, "pointerGesture", gesture_op);
+    crate::dom::register(scope, ns, "pointerNext", next_op);
+    crate::dom::register(scope, ns, "setPointerCapture", set_capture_op);
+    crate::dom::register(scope, ns, "releasePointerCapture", release_capture_op);
+    crate::dom::register(scope, ns, "hasPointerCapture", has_capture_op);
+    crate::dom::register(scope, ns, "setHovered", set_hovered_op);
 }
 
 // A document's hovered element (`:hover`), `el` or none: the one element of its realm that carries STATE_HOVERED (dom.rs
@@ -926,7 +926,7 @@ fn gesture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     let button = args.get(2).uint32_value(scope).unwrap_or(0);
     let detail = args.get(3).uint32_value(scope).unwrap_or(1);
     let point = (args.get(4).number_value(scope).unwrap_or(0.0), args.get(5).number_value(scope).unwrap_or(0.0));
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     end_stale_drag(scope);
     let d = crate::dom::dom(scope);
     if phases & PRESS != 0 {

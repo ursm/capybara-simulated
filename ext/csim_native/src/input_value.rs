@@ -437,13 +437,13 @@ pub(crate) fn typed_number(raw: &str) -> String {
 }
 
 // ── the ops ──
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "inputSanitize", input_sanitize, context_id);
-    crate::dom::register(scope, ns, "inputValueOf", input_value_of, context_id);
-    crate::dom::register(scope, ns, "inputValueWrite", input_value_write, context_id);
-    crate::dom::register(scope, ns, "inputValueAs", input_value_as, context_id);
-    crate::dom::register(scope, ns, "inputValueFrom", input_value_from, context_id);
-    crate::dom::register(scope, ns, "inputStep", input_step, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "inputSanitize", input_sanitize);
+    crate::dom::register(scope, ns, "inputValueOf", input_value_of);
+    crate::dom::register(scope, ns, "inputValueWrite", input_value_write);
+    crate::dom::register(scope, ns, "inputValueAs", input_value_as);
+    crate::dom::register(scope, ns, "inputValueFrom", input_value_from);
+    crate::dom::register(scope, ns, "inputStep", input_step);
 }
 
 impl crate::dom::RealmArena {
@@ -484,7 +484,7 @@ pub(crate) fn colour_value(engine: Option<&crate::style::StyleEngine>, arena: &c
 // colour by the style engine, opaque sRGB `#rrggbb`, `#000000` for no colour — and as `textarea`, a textarea's: its
 // newlines normalized (CR LF and CR a LF), as its `value` setter normalizes them.
 fn input_sanitize(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let id = crate::dom::nid_arg(scope, &args, 0);
     let ty = args.get(1).to_rust_string_lossy(scope);
     let value = crate::dom::utf16_arg(scope, args.get(2));
@@ -504,7 +504,7 @@ fn input_sanitize(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 // __dom.inputValueOf(input) -> what its `value` getter returns (`input_value`) — null for a file input, whose files the
 // bindings hold.
 fn input_value_of(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let caller = crate::dom::realm_id(scope, &args);
+    let caller = crate::dom::realm_id(scope);
     let text = crate::node_handle::nid_of(scope, args.get(0)).and_then(|id| value_in(scope, caller, id));
     match text {
         Some(text) => rv.set(text.value(scope)),
@@ -524,7 +524,7 @@ fn value_in(scope: &mut v8::PinScope<'_, '_>, caller: i32, id: crate::dom::NodeI
 }
 // The input an op's argument 0 is, its type state, and its value as a number or a step reads it ('' for a file input).
 fn input_arg(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> Option<(crate::dom::NodeId, &'static str, String)> {
-    let caller = crate::dom::realm_id(scope, args);
+    let caller = crate::dom::realm_id(scope);
     let id = crate::node_handle::nid_of(scope, args.get(0))?;
     let value = value_in(scope, caller, id).map_or_else(String::new, |text| String::from_utf16_lossy(&text.into_units()));
     let ty = crate::dom::dom(scope).arena.get(id)?.input_type();

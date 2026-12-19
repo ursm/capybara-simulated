@@ -8,12 +8,12 @@
 
 use crate::dom::{realm, NodeData, NodeId, RealmArena, STATE_CHECKED, STATE_CHECKED_DIRTY, STATE_INDETERMINATE};
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "preActivate", pre_activate, context_id);
-    crate::dom::register(scope, ns, "cancelActivation", cancel_activation, context_id);
-    crate::dom::register(scope, ns, "activation", activation, context_id);
-    crate::dom::register(scope, ns, "invokerAction", invoker_action, context_id);
-    crate::dom::register(scope, ns, "buttonCommand", button_command_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "preActivate", pre_activate);
+    crate::dom::register(scope, ns, "cancelActivation", cancel_activation);
+    crate::dom::register(scope, ns, "activation", activation);
+    crate::dom::register(scope, ns, "invokerAction", invoker_action);
+    crate::dom::register(scope, ns, "buttonCommand", button_command_op);
 }
 
 impl RealmArena {

@@ -235,24 +235,24 @@ pub(crate) fn base_function<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<v8::
     template.get_function(scope)
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     use crate::dom::register;
-    register(scope, ns, "rangeSet", range_set, context_id);
-    register(scope, ns, "rangeContainer", range_container, context_id);
-    register(scope, ns, "rangeOffset", range_offset, context_id);
-    register(scope, ns, "rangesLive", ranges_live, context_id);
-    register(scope, ns, "isRange", is_range, context_id);
-    register(scope, ns, "rangeSetPoint", range_set_point, context_id);
-    register(scope, ns, "rangePointError", range_point_error, context_id);
-    register(scope, ns, "nodeLength", node_length_op, context_id);
-    register(scope, ns, "rangeComparePoint", range_compare_point, context_id);
-    register(scope, ns, "rangeCompareBoundaries", range_compare_boundaries, context_id);
-    register(scope, ns, "rangeCollapsed", range_collapsed, context_id);
-    register(scope, ns, "rangeCommonAncestor", range_common_ancestor, context_id);
-    register(scope, ns, "rangeIntersectsNode", range_intersects_node, context_id);
-    register(scope, ns, "rangeText", range_text, context_id);
-    register(scope, ns, "rangeRects", range_rects, context_id);
-    register(scope, ns, "rangeTextPoints", range_text_points, context_id);
+    register(scope, ns, "rangeSet", range_set);
+    register(scope, ns, "rangeContainer", range_container);
+    register(scope, ns, "rangeOffset", range_offset);
+    register(scope, ns, "rangesLive", ranges_live);
+    register(scope, ns, "isRange", is_range);
+    register(scope, ns, "rangeSetPoint", range_set_point);
+    register(scope, ns, "rangePointError", range_point_error);
+    register(scope, ns, "nodeLength", node_length_op);
+    register(scope, ns, "rangeComparePoint", range_compare_point);
+    register(scope, ns, "rangeCompareBoundaries", range_compare_boundaries);
+    register(scope, ns, "rangeCollapsed", range_collapsed);
+    register(scope, ns, "rangeCommonAncestor", range_common_ancestor);
+    register(scope, ns, "rangeIntersectsNode", range_intersects_node);
+    register(scope, ns, "rangeText", range_text);
+    register(scope, ns, "rangeRects", range_rects);
+    register(scope, ns, "rangeTextPoints", range_text_points);
 }
 
 // ── boundary points in tree order (DOM §5.2) ─────────────────────────────────────────────────────────────────────
@@ -300,7 +300,7 @@ const POINT_PAST_LENGTH: u32 = 2;
 fn range_point_error(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(nid) = nid_arg(scope, &args, 0) else { return rv.set_uint32(0) };
     let offset = args.get(1).uint32_value(scope).unwrap_or(0);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let code = match crate::range_contents::point_error(crate::dom::realm(scope, cid), nid, offset) {
         None => 0,
         Some(crate::range_contents::PointError::Doctype) => POINT_DOCTYPE,
@@ -312,7 +312,7 @@ fn range_point_error(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
 // children's count), the engine's — not a `data` getter a page may replace.
 fn node_length_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(nid) = nid_arg(scope, &args, 0) else { return rv.set_uint32(0) };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     rv.set_uint32(crate::range_contents::node_length(crate::dom::realm(scope, cid), nid));
 }
 // __dom.rangeSetPoint(range, which, node, nid, offset) — DOM "set the start or end" (§5.5), the node and offset checked
@@ -323,7 +323,7 @@ fn range_set_point(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let (Some(nid), Some(points)) = (nid_arg(scope, &args, 3), entry_points(scope, args.get(0))) else { return range_set(scope, args, rv) };
     let offset = args.get(4).uint32_value(scope).unwrap_or(0);
     let point = Boundary { node: nid, offset };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     let other = points[1 - which];
     let order = compare(arena, point, other);
@@ -405,7 +405,7 @@ pub(crate) fn container<'s>(scope: &mut v8::PinScope<'s, '_>, range: v8::Local<'
 fn range_compare_point(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (Some(points), Some(nid)) = (entry_points(scope, args.get(0)), nid_arg(scope, &args, 1)) else { return };
     let point = Boundary { node: nid, offset: args.get(2).uint32_value(scope).unwrap_or(0) };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     use std::cmp::Ordering::*;
     let value = match (compare(arena, point, points[START]), compare(arena, point, points[END])) {
@@ -432,7 +432,7 @@ fn range_compare_boundaries(scope: &mut v8::PinScope<'_, '_>, args: v8::Function
         2 => (this[END], other[END]),
         _ => (this[START], other[END]),
     };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     // (…in another tree where the two ranges' roots differ: each range's points share a root)
     match ordering_value(compare(arena, a, b)) {
@@ -446,7 +446,7 @@ fn range_compare_boundaries(scope: &mut v8::PinScope<'_, '_>, args: v8::Function
 // root included) always is.
 fn range_intersects_node(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (Some(points), Some(nid)) = (entry_points(scope, args.get(0)), nid_arg(scope, &args, 1)) else { return rv.set_bool(false) };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     if arena.root_of(nid) != arena.root_of(points[START].node) {
         return rv.set_bool(false);
@@ -468,7 +468,7 @@ fn range_collapsed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 // __dom.rangeCommonAncestor(range) -> the nearest inclusive ancestor of both its containers, as `node_value` answers it.
 fn range_common_ancestor(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some([s, e]) = entry_points(scope, args.get(0)) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let found = common_ancestor(crate::dom::realm(scope, cid), s.node, e.node);
     rv.set(crate::dom::node_value(scope, Some(found)));
 }
@@ -478,7 +478,7 @@ fn range_common_ancestor(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
 // `selectAllChildren` selection's `(el, 0)-(el, n)` as `(text, 0)-(text, length)`).
 fn range_text_points(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some([s, e]) = entry_points(scope, args.get(0)) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     let [s, e] = [s, e].map(|p| text_point(arena, p));
     let mut out = Vec::with_capacity(4);
@@ -542,7 +542,7 @@ fn following(arena: &RealmArena, id: NodeId, skip_children: bool) -> Option<Node
 // and end one Text node, its data between them.
 fn range_text(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some([s, e]) = entry_points(scope, args.get(0)) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let out = text_between(crate::dom::realm(scope, cid), (s.node, s.offset), (e.node, e.offset));
     let value = crate::dom::utf16_value(scope, &out);
     rv.set(value);
@@ -648,7 +648,7 @@ fn selected(arena: &RealmArena, s: Boundary, e: Boundary) -> Vec<Selected> {
 // with `bounding`, the one rect `getBoundingClientRect` answers of them instead (`bounding_rect`).
 fn range_rects(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some([s, e]) = entry_points(scope, args.get(0)) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let rects = crate::text_geometry::with_text(scope, cid, |arena, g| {
         let mut rects: Vec<f64> = Vec::new();
         for part in selected(arena, s, e) {

@@ -29,8 +29,8 @@ const FRAME_LATER: u32 = 3;
 // it would.
 const FRAME_ERROR: u32 = 4;
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "frameResponse", frame_response_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "frameResponse", frame_response_op);
 }
 
 // __dom.frameResponse(container, host, initial) -> what a build of the frame `container`'s document makes of its response
@@ -59,7 +59,7 @@ fn frame_response_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
         .and_then(|d| crate::node_handle::nid_of(scope, d.into()));
     let initial = args.get(2).is_true();
     let defer = args.get(3).is_true() && !initial;
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     // (…none past the nesting limit, nothing fetched for it: navigables.rs `MAX_FRAME_DEPTH`)
     if realm(scope, cid).realm_tree(cid).1 >= crate::navigables::MAX_FRAME_DEPTH {
         let code = v8::Integer::new_from_unsigned(scope, FRAME_KEPT).into();

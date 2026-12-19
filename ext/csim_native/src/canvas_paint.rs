@@ -148,13 +148,13 @@ fn base_function<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<v8::Local<'s, v
     template.get_function(scope)
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     if let (Some(base), Some(name)) = (base_function(scope), v8::String::new(scope, "CanvasPaintBase")) {
         ns.set(scope, name.into(), base.into());
     }
-    crate::dom::register(scope, ns, "canvasGradientInit", canvas_gradient_init, context_id);
-    crate::dom::register(scope, ns, "canvasAddColorStop", canvas_add_color_stop, context_id);
-    crate::dom::register(scope, ns, "canvasPatternTransform", canvas_pattern_transform, context_id);
+    crate::dom::register(scope, ns, "canvasGradientInit", canvas_gradient_init);
+    crate::dom::register(scope, ns, "canvasAddColorStop", canvas_add_color_stop);
+    crate::dom::register(scope, ns, "canvasPatternTransform", canvas_pattern_transform);
 }
 
 // A paint's interface object, traced by its handle.
@@ -229,7 +229,7 @@ fn canvas_add_color_stop(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
         return rv.set_uint32(OFFSET_OUT_OF_RANGE);
     }
     let text = args.get(2).to_rust_string_lossy(scope);
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Some(color) = crate::canvas_state::parse_color(scope, cid, &text, "black") else { return rv.set_uint32(NO_COLOR) };
     let [r, g, b] = color.rgb.map(f64::from);
     let mut stops = h.stops.borrow_mut();

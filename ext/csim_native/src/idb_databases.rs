@@ -534,36 +534,36 @@ pub(crate) fn clear(partition: u64) {
     lock().clear(partition);
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "idbOpen", open, context_id);
-    register(scope, ns, "idbDeleteDatabase", delete_database, context_id);
-    register(scope, ns, "idbTurn", turn, context_id);
-    register(scope, ns, "idbAck", ack, context_id);
-    register(scope, ns, "idbDatabases", databases, context_id);
-    register(scope, ns, "idbConnection", connection, context_id);
-    register(scope, ns, "idbClose", close, context_id);
-    register(scope, ns, "idbTransaction", transaction, context_id);
-    register(scope, ns, "idbFinished", finished, context_id);
-    register(scope, ns, "idbTxState", tx_state, context_id);
-    register(scope, ns, "idbCheck", check_op, context_id);
-    register(scope, ns, "idbTxEnter", tx_enter, context_id);
-    register(scope, ns, "idbTxLeave", tx_leave, context_id);
-    register(scope, ns, "idbTxRequest", tx_request, context_id);
-    register(scope, ns, "idbTxTake", tx_take, context_id);
-    register(scope, ns, "idbTxRequeue", tx_requeue, context_id);
-    register(scope, ns, "idbTxSteps", tx_steps, context_id);
-    register(scope, ns, "idbTxCommit", tx_commit, context_id);
-    register(scope, ns, "idbTxArm", tx_arm, context_id);
-    register(scope, ns, "idbTxComplete", tx_complete, context_id);
-    register(scope, ns, "idbTxAbort", tx_abort, context_id);
-    register(scope, ns, "idbUpgradeEnd", upgrade_end, context_id);
-    register(scope, ns, "idbRequestDone", request_done, context_id);
-    register(scope, ns, "idbTxStoreId", tx_store_id, context_id);
-    register(scope, ns, "idbTxScope", tx_scope, context_id);
-    register(scope, ns, "idbClosePending", close_pending, context_id);
-    register(scope, ns, "idbStoreCreate", store_create, context_id);
-    register(scope, ns, "idbStoreDelete", store_delete, context_id);
-    register(scope, ns, "idbStoreRename", store_rename, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "idbOpen", open);
+    register(scope, ns, "idbDeleteDatabase", delete_database);
+    register(scope, ns, "idbTurn", turn);
+    register(scope, ns, "idbAck", ack);
+    register(scope, ns, "idbDatabases", databases);
+    register(scope, ns, "idbConnection", connection);
+    register(scope, ns, "idbClose", close);
+    register(scope, ns, "idbTransaction", transaction);
+    register(scope, ns, "idbFinished", finished);
+    register(scope, ns, "idbTxState", tx_state);
+    register(scope, ns, "idbCheck", check_op);
+    register(scope, ns, "idbTxEnter", tx_enter);
+    register(scope, ns, "idbTxLeave", tx_leave);
+    register(scope, ns, "idbTxRequest", tx_request);
+    register(scope, ns, "idbTxTake", tx_take);
+    register(scope, ns, "idbTxRequeue", tx_requeue);
+    register(scope, ns, "idbTxSteps", tx_steps);
+    register(scope, ns, "idbTxCommit", tx_commit);
+    register(scope, ns, "idbTxArm", tx_arm);
+    register(scope, ns, "idbTxComplete", tx_complete);
+    register(scope, ns, "idbTxAbort", tx_abort);
+    register(scope, ns, "idbUpgradeEnd", upgrade_end);
+    register(scope, ns, "idbRequestDone", request_done);
+    register(scope, ns, "idbTxStoreId", tx_store_id);
+    register(scope, ns, "idbTxScope", tx_scope);
+    register(scope, ns, "idbClosePending", close_pending);
+    register(scope, ns, "idbStoreCreate", store_create);
+    register(scope, ns, "idbStoreDelete", store_delete);
+    register(scope, ns, "idbStoreRename", store_rename);
 }
 
 fn u32_arg(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, i: i32) -> u32 {
@@ -585,7 +585,7 @@ fn names_value<'s>(scope: &mut v8::PinScope<'s, '_>, names: &[Name]) -> v8::Loca
 
 // __dom.idbOpen(storageKey, name, version, request): an open request queued (`version` undefined: none asked).
 fn open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(agent) = agent_of(scope, &args) else { return };
+    let Some(agent) = agent_of(scope) else { return };
     let Some(key) = db_key(scope, &args, agent) else { return };
     let version = args.get(2);
     let version = (!version.is_undefined()).then(|| version.number_value(scope)).flatten();
@@ -594,7 +594,7 @@ fn open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_
 }
 // __dom.idbDeleteDatabase(storageKey, name, request): a delete request queued.
 fn delete_database(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(agent) = agent_of(scope, &args) else { return };
+    let Some(agent) = agent_of(scope) else { return };
     let Some(key) = db_key(scope, &args, agent) else { return };
     let request = u32_arg(scope, &args, 2);
     lock().enqueue(key, agent, request, None);
@@ -612,7 +612,7 @@ fn ack(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>
 // __dom.idbDatabases(storageKey) -> [name, version, …]: the session's databases of the storage key, at the version their
 // transactions committed (none at 0).
 fn databases(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(agent) = agent_of(scope, &args) else { return };
+    let Some(agent) = agent_of(scope) else { return };
     let storage = string_arg(scope, &args, 0);
     let found: Vec<(Name, f64)> = {
         let reg = lock();
@@ -931,7 +931,7 @@ fn upgrade_end(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 
 // __dom.idbRequestDone(request): an open request answered once its upgrade finished — the next request's turn.
 fn request_done(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(agent) = agent_of(scope, &args) else { return };
+    let Some(agent) = agent_of(scope) else { return };
     let request = u32_arg(scope, &args, 0);
     let mut reg = lock();
     let key = reg.queues.iter().find(|(_, q)| q.front().is_some_and(|p| p.agent == agent && p.request == request)).map(|(k, _)| k.clone());

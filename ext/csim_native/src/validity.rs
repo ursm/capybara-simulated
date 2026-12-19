@@ -942,42 +942,42 @@ impl RealmArena {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "validityFlags", validity_flags, context_id);
-    crate::dom::register(scope, ns, "willValidate", will_validate, context_id);
-    crate::dom::register(scope, ns, "setCustomValidity", set_custom_validity, context_id);
-    crate::dom::register(scope, ns, "validationMessage", validation_message, context_id);
-    crate::dom::register(scope, ns, "actuallyDisabled", actually_disabled, context_id);
-    crate::dom::register(scope, ns, "listOfOptions", list_of_options, context_id);
-    crate::dom::register(scope, ns, "selectedOptions", selected_options, context_id);
-    crate::dom::register(scope, ns, "selectedIndex", selected_index, context_id);
-    crate::dom::register(scope, ns, "selectIndex", select_index, context_id);
-    crate::dom::register(scope, ns, "selectValue", select_value, context_id);
-    crate::dom::register(scope, ns, "checkSubmitter", check_submitter, context_id);
-    crate::dom::register(scope, ns, "buttonType", button_type, context_id);
-    crate::dom::register(scope, ns, "optionConnecting", option_connecting, context_id);
-    crate::dom::register(scope, ns, "askForReset", ask_for_reset, context_id);
-    crate::dom::register(scope, ns, "optionSelect", option_select, context_id);
-    crate::dom::register(scope, ns, "elementAncestor", element_ancestor_op, context_id);
-    crate::dom::register(scope, ns, "initialiseOptions", initialise_options, context_id);
-    crate::dom::register(scope, ns, "formOwner", form_owner, context_id);
-    crate::dom::register(scope, ns, "formAttribute", form_attribute, context_id);
-    crate::dom::register(scope, ns, "listAttribute", list_attribute, context_id);
-    crate::dom::register(scope, ns, "formListed", form_listed, context_id);
-    crate::dom::register(scope, ns, "formReset", form_reset, context_id);
-    crate::dom::register(scope, ns, "optionPick", option_pick, context_id);
-    crate::dom::register(scope, ns, "arrowDefault", arrow_default, context_id);
-    crate::dom::register(scope, ns, "fieldsetListed", fieldset_listed, context_id);
-    crate::dom::register(scope, ns, "formNamed", form_named, context_id);
-    crate::dom::register(scope, ns, "formNamedItem", form_named_item, context_id);
-    crate::dom::register(scope, ns, "formSupportedNames", form_supported_names, context_id);
-    crate::dom::register(scope, ns, "editingHost", editing_host, context_id);
-    crate::dom::register(scope, ns, "optionText", option_text_op, context_id);
-    crate::dom::register(scope, ns, "isLabelable", is_labelable, context_id);
-    crate::dom::register(scope, ns, "labeledControl", labeled_control, context_id);
-    crate::dom::register(scope, ns, "labelsOf", labels_of, context_id);
-    crate::dom::register(scope, ns, "isEditable", is_editable, context_id);
-    crate::dom::register(scope, ns, "isFormAssociated", is_form_associated, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "validityFlags", validity_flags);
+    crate::dom::register(scope, ns, "willValidate", will_validate);
+    crate::dom::register(scope, ns, "setCustomValidity", set_custom_validity);
+    crate::dom::register(scope, ns, "validationMessage", validation_message);
+    crate::dom::register(scope, ns, "actuallyDisabled", actually_disabled);
+    crate::dom::register(scope, ns, "listOfOptions", list_of_options);
+    crate::dom::register(scope, ns, "selectedOptions", selected_options);
+    crate::dom::register(scope, ns, "selectedIndex", selected_index);
+    crate::dom::register(scope, ns, "selectIndex", select_index);
+    crate::dom::register(scope, ns, "selectValue", select_value);
+    crate::dom::register(scope, ns, "checkSubmitter", check_submitter);
+    crate::dom::register(scope, ns, "buttonType", button_type);
+    crate::dom::register(scope, ns, "optionConnecting", option_connecting);
+    crate::dom::register(scope, ns, "askForReset", ask_for_reset);
+    crate::dom::register(scope, ns, "optionSelect", option_select);
+    crate::dom::register(scope, ns, "elementAncestor", element_ancestor_op);
+    crate::dom::register(scope, ns, "initialiseOptions", initialise_options);
+    crate::dom::register(scope, ns, "formOwner", form_owner);
+    crate::dom::register(scope, ns, "formAttribute", form_attribute);
+    crate::dom::register(scope, ns, "listAttribute", list_attribute);
+    crate::dom::register(scope, ns, "formListed", form_listed);
+    crate::dom::register(scope, ns, "formReset", form_reset);
+    crate::dom::register(scope, ns, "optionPick", option_pick);
+    crate::dom::register(scope, ns, "arrowDefault", arrow_default);
+    crate::dom::register(scope, ns, "fieldsetListed", fieldset_listed);
+    crate::dom::register(scope, ns, "formNamed", form_named);
+    crate::dom::register(scope, ns, "formNamedItem", form_named_item);
+    crate::dom::register(scope, ns, "formSupportedNames", form_supported_names);
+    crate::dom::register(scope, ns, "editingHost", editing_host);
+    crate::dom::register(scope, ns, "optionText", option_text_op);
+    crate::dom::register(scope, ns, "isLabelable", is_labelable);
+    crate::dom::register(scope, ns, "labeledControl", labeled_control);
+    crate::dom::register(scope, ns, "labelsOf", labels_of);
+    crate::dom::register(scope, ns, "isEditable", is_editable);
+    crate::dom::register(scope, ns, "isFormAssociated", is_form_associated);
 }
 
 // __dom.isFormAssociated(nid) -> whether the element is a form-associated one (`element_state::is_form_associated`).
@@ -994,14 +994,14 @@ fn node_test(
     mut rv: v8::ReturnValue<'_, v8::Value>,
     test: impl FnOnce(&RealmArena, NodeId) -> bool,
 ) {
-    let cid = crate::dom::realm_id(scope, args);
+    let cid = crate::dom::realm_id(scope);
     let Some(id) = crate::dom::nid_arg(scope, args, 0) else { return rv.set_bool(false) };
     rv.set_bool(test(crate::dom::realm(scope, cid), id));
 }
 
 // __dom.isLabelable(nid) -> whether the element is labelable (`element_state::is_labelable`).
 fn is_labelable(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
     rv.set_bool(crate::dom::realm(scope, cid).is_labelable(id));
 }
@@ -1021,7 +1021,7 @@ fn nodes_answer(
     mut rv: v8::ReturnValue<'_, v8::Value>,
     answer: impl FnOnce(&RealmArena, NodeId) -> Vec<NodeId>,
 ) {
-    let cid = crate::dom::realm_id(scope, args);
+    let cid = crate::dom::realm_id(scope);
     let Some(id) = crate::dom::nid_arg(scope, args, 0) else { return };
     let arena = crate::dom::realm(scope, cid);
     let nodes = answer(arena, id);
@@ -1032,7 +1032,7 @@ fn nodes_answer(
 // ASCII whitespace stripped and collapsed.
 fn option_text_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let text = crate::dom::realm(scope, cid).option_text_units(id);
     rv.set(crate::dom::utf16_value(scope, &text));
 }
@@ -1062,14 +1062,14 @@ fn node_answer(
     mut rv: v8::ReturnValue<'_, v8::Value>,
     answer: impl FnOnce(&RealmArena, NodeId) -> Option<NodeId>,
 ) {
-    let cid = crate::dom::realm_id(scope, args);
+    let cid = crate::dom::realm_id(scope);
     let node = crate::dom::nid_arg(scope, args, 0).and_then(|id| answer(crate::dom::realm(scope, cid), id));
     rv.set(crate::dom::node_value(scope, node));
 }
 
 // __dom.formSupportedNames(formNid) -> the names its named elements are reachable by (`form_supported_names`).
 fn form_supported_names(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Some(form) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let names = crate::dom::realm(scope, cid).form_supported_names(form);
     let items: Vec<v8::Local<v8::Value>> = names
@@ -1080,7 +1080,7 @@ fn form_supported_names(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
 }
 // __dom.formNamed(formNid, name) -> the form's named elements of `name` (`element_state::form_named`), from its tree.
 fn form_named(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Some(form) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let name = crate::dom::utf16_arg(scope, args.get(1));
     let arena = crate::dom::realm(scope, cid);
@@ -1090,7 +1090,7 @@ fn form_named(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 // __dom.formNamedItem(formNid, name) -> what the form's named getter answers for `name` (`form_named_item`): the element,
 // true for several (the bindings' RadioNodeList), or undefined.
 fn form_named_item(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Some(form) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let name = crate::dom::utf16_arg(scope, args.get(1));
     match crate::dom::realm(scope, cid).form_named_item(form, &name) {
@@ -1108,7 +1108,7 @@ fn form_named_item(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 
 // __dom.fieldsetListed(nid) -> a fieldset's listed descendants (`element_state::fieldset_listed`), from the fieldset.
 fn fieldset_listed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Some(fieldset) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let listed = crate::dom::realm(scope, cid).fieldset_listed(fieldset);
     rv.set(crate::dom::nodes_value(scope, cid, &listed));
@@ -1116,7 +1116,7 @@ fn fieldset_listed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 
 // __dom.formListed(nid) -> the form's listed elements (`element_state::form_listed`), from the form's tree.
 fn form_listed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Some(form) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let arena = crate::dom::realm(scope, cid);
     let listed = arena.form_listed(form);
@@ -1131,7 +1131,7 @@ fn form_listed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 // files are emptied, the outputs to reset and the selects whose `<selectedcontent>` follows — in tree order, together —
 // and the options whose selectedness changed.
 fn form_reset(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Some(form) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let arena = crate::dom::realm(scope, cid);
     let (mut elements, mut files, mut followers, mut options, mut values) = (vec![], vec![], vec![], vec![], vec![]);
@@ -1301,7 +1301,7 @@ const OPTION_RUN: u32 = 1;
 const OPTION_PER_OPTION: u32 = 1 << 1;
 // __dom.optionConnecting(optionNid, parsed) -> [select, bits] (`option_connecting`), null for nothing to do.
 fn option_connecting(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Some(option) = crate::dom::nid_arg(scope, &args, 0) else { return rv.set_null() };
     let parsed = args.get(1).is_true();
     let Some((select, bits)) = crate::dom::realm(scope, cid).option_connecting(option, parsed) else { return rv.set_null() };
@@ -1313,7 +1313,7 @@ fn option_connecting(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
 // __dom.optionSelect(nid) -> the select whose list of options the option is in (`option_select`), as `node_value`
 // answers it — null for none.
 fn option_select(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let found = crate::dom::nid_arg(scope, &args, 0).and_then(|o| crate::dom::realm(scope, cid).option_select(o));
     rv.set(crate::dom::node_value(scope, found));
 }
@@ -1321,7 +1321,7 @@ fn option_select(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
 // __dom.elementAncestor(nid, namespace, name, inclusive) -> the node (`inclusive`) or its nearest ancestor that is an
 // element of `namespace` named `name` (`element_ancestor`), as `node_value` answers it — null for none.
 fn element_ancestor_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let ns = web_atoms::Namespace::from(args.get(1).to_rust_string_lossy(scope));
     let name = args.get(2).to_rust_string_lossy(scope);
     let inclusive = args.get(3).is_true();
@@ -1334,7 +1334,7 @@ fn element_ancestor_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
 // as `nodes_value` answers them, and how its `<selectedcontent>` follows — nothing where no select is affected (nor past
 // a node factory that threw: its exception is what the op ends with).
 fn ask_for_reset(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Some(parent) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let nodes = crate::dom::nids_arg(scope, args.get(1));
     let inserted = args.get(2).is_true();
@@ -1349,7 +1349,7 @@ fn ask_for_reset(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
 // __dom.initialiseOptions(nid) -> the options — of a select, or an option itself — whose selectedness their
 // initialisation changed (`initialise_options`), as `nodes_value` answers.
 fn initialise_options(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let changed = crate::dom::realm(scope, cid).initialise_options(id);
     rv.set(crate::dom::nodes_value(scope, cid, &changed));
@@ -1359,7 +1359,7 @@ fn initialise_options(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
 // button (element_state.rs `is_submit_button`) — a TypeError for any other element — whose form owner is the form: a
 // NotFoundError for another's. `words` begins the message.
 fn check_submitter(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let (form, submitter) = (crate::dom::nid_arg(scope, &args, 0), crate::dom::nid_arg(scope, &args, 1));
     let words = args.get(2).to_rust_string_lossy(scope);
     let arena = crate::dom::realm(scope, cid);
@@ -1372,7 +1372,7 @@ fn check_submitter(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 
 // __dom.buttonType(nid) -> what a `<button>`'s `type` IDL attribute answers (element_state.rs `button_type`).
 fn button_type(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let Some(state) = crate::dom::realm(scope, cid).button_type(id) else { return };
     if let Some(state) = v8::String::new(scope, state) {
@@ -1382,7 +1382,7 @@ fn button_type(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 
 // __dom.listOfOptions(nid) -> a `<select>`'s list of options (`list_of_options`), as `nodes_value` answers.
 fn list_of_options(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Some(select) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let ids = crate::dom::realm(scope, cid).list_of_options(select);
     rv.set(crate::dom::nodes_value(scope, cid, &ids));
@@ -1390,7 +1390,7 @@ fn list_of_options(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 
 // __dom.selectedOptions(selectNid, first) -> its selected options (`selected_options`), as `nodes_value` answers.
 fn selected_options(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Some(select) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let first = args.get(1).is_true();
     let ids: Vec<NodeId> = crate::dom::realm(scope, cid).selected_options(select, first).into_iter().map(|(_, o)| o).collect();
@@ -1399,7 +1399,7 @@ fn selected_options(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 
 // __dom.selectedIndex(selectNid) -> the index of its first selected option, -1 with none.
 fn selected_index(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Some(select) = crate::dom::nid_arg(scope, &args, 0) else { return rv.set_int32(-1) };
     let first = crate::dom::realm(scope, cid).selected_options(select, true).first().map_or(-1, |&(i, _)| i as i32);
     rv.set_int32(first);
@@ -1408,14 +1408,14 @@ fn selected_index(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 // __dom.selectIndex(selectNid, index) / __dom.selectValue(selectNid, value) -> the options whose selectedness changed
 // as the index-th option, or the first of that value, is picked (`select_option`), as `nodes_value` answers.
 fn select_index(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Some(select) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let index = args.get(1).integer_value(scope).unwrap_or(-1);
     let changed = crate::dom::realm(scope, cid).select_option(select, |_, i, _| i as i64 == index);
     rv.set(crate::dom::nodes_value(scope, cid, &changed));
 }
 fn select_value(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Some(select) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let value = crate::dom::utf16_arg(scope, args.get(1));
     let changed = crate::dom::realm(scope, cid).select_option(select, |arena, _, o| arena.option_value(o) == value);
@@ -1425,21 +1425,21 @@ fn select_value(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 // __dom.validityFlags(nid) -> the constraints the element suffers from (`validity`), its ValidityState's flags in IDL
 // order, bit 0 `valueMissing` to bit 9 `customError`.
 fn validity_flags(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return rv.set_int32(0) };
     rv.set_int32(i32::from(crate::dom::realm(scope, cid).validity(id)));
 }
 
 // __dom.willValidate(nid) -> whether the element is a candidate for constraint validation (`will_validate`).
 fn will_validate(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
     rv.set_bool(crate::dom::realm(scope, cid).will_validate(id));
 }
 
 // __dom.setCustomValidity(nid, flags, message) -> whether the element's custom validity changed (`set_custom_validity`).
 fn set_custom_validity(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
     let flags = args.get(1).uint32_value(scope).unwrap_or(0) as u16;
     let message = crate::dom::utf16_arg(scope, args.get(2));
@@ -1448,7 +1448,7 @@ fn set_custom_validity(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
 
 // __dom.validationMessage(nid) -> the element's validation message (`validation_message`).
 fn validation_message(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let message = crate::dom::realm(scope, cid).validation_message(id);
     rv.set(crate::dom::utf16_value(scope, &message));
@@ -1456,7 +1456,7 @@ fn validation_message(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
 
 // __dom.actuallyDisabled(nid) -> whether the element is actually disabled (`element_state::is_actually_disabled`).
 fn actually_disabled(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
     rv.set_bool(crate::dom::realm(scope, cid).is_actually_disabled(id));
 }

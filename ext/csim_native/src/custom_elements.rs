@@ -41,13 +41,13 @@ impl RealmArena {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "validCustomElementName", valid_custom_element_name, context_id);
-    crate::dom::register(scope, ns, "customElementsIn", custom_elements_in, context_id);
-    crate::dom::register(scope, ns, "checkConstructed", check_constructed, context_id);
-    crate::dom::register(scope, ns, "checkAttachInternals", check_attach_internals, context_id);
-    crate::dom::register(scope, ns, "attachShadowPlan", attach_shadow_plan, context_id);
-    crate::dom::register(scope, ns, "declarativeShadowFlags", declarative_shadow_flags, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "validCustomElementName", valid_custom_element_name);
+    crate::dom::register(scope, ns, "customElementsIn", custom_elements_in);
+    crate::dom::register(scope, ns, "checkConstructed", check_constructed);
+    crate::dom::register(scope, ns, "checkAttachInternals", check_attach_internals);
+    crate::dom::register(scope, ns, "attachShadowPlan", attach_shadow_plan);
+    crate::dom::register(scope, ns, "declarativeShadowFlags", declarative_shadow_flags);
 }
 
 // What an element's local name makes of it as a shadow host (DOM "attach a shadow root" step 2, "valid shadow host
@@ -85,7 +85,7 @@ fn attach_shadow_plan(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     use crate::dom::{SHADOW_CLOSED, SHADOW_DECLARATIVE, SHADOW_INTERNALS, STATE_PRECUSTOMIZED};
     let Some(id) = crate::node_handle::nid_of(scope, args.get(0)) else { return };
     let flags = args.get(1).uint32_value(scope).unwrap_or(0) as u8;
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Some(n) = crate::dom::dom(scope).arena.get(id) else { return };
     let kind = shadow_host_kind(n);
     let defined = kind == HOST_CUSTOM || n.is_value.is_some();
@@ -140,7 +140,7 @@ fn check_constructed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
 fn check_attach_internals(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     use crate::ce_reactions::Internals;
     let Some(id) = crate::node_handle::nid_of(scope, args.get(0)) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let definition = crate::ce_reactions::internals_of(scope, cid, args.get(0));
     let Some(n) = crate::dom::dom(scope).arena.get(id) else { return };
     let why = if n.is_value.is_some() || definition == Internals::Undefined {
@@ -187,7 +187,7 @@ fn declarative_shadow_flags(scope: &mut v8::PinScope<'_, '_>, args: v8::Function
 // __dom.customElementsIn(rootNid) -> the custom elements of its subtree (`custom_elements_in`), as `nodes_value` answers.
 fn custom_elements_in(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(root) = nid_arg(scope, &args, 0) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let ids = crate::dom::realm(scope, cid).custom_elements_in(root);
     rv.set(crate::dom::nodes_value(scope, cid, &ids));
 }

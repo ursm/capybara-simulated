@@ -605,24 +605,24 @@ impl ListenerTypes {
     }
 }
 
-pub(crate) fn install_listeners(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "listenerStore", listener_store, context_id);
-    crate::dom::register(scope, ns, "listenerStores", listener_stores, context_id);
-    crate::dom::register(scope, ns, "listenedIn", listened_in, context_id);
-    crate::dom::register(scope, ns, "dispatchPath", dispatch_path, context_id);
-    crate::dom::register(scope, ns, "noteListenerType", note_listener_type, context_id);
-    crate::dom::register(scope, ns, "listenerTypeKnown", listener_type_known, context_id);
-    crate::dom::register(scope, ns, "rareData", rare_data, context_id);
-    crate::dom::register(scope, ns, "nidOf", nid_of_op, context_id);
-    crate::dom::register(scope, ns, "collectGarbage", collect_garbage, context_id);
-    crate::dom::register(scope, ns, "collectDiscarded", collect_discarded, context_id);
-    crate::dom::register(scope, ns, "nodeData", node_data, context_id);
-    crate::dom::register(scope, ns, "liveValue", live_value, context_id);
-    crate::dom::register(scope, ns, "setLiveValue", set_live_value, context_id);
-    crate::dom::register(scope, ns, "checkedness", checkedness, context_id);
-    crate::dom::register(scope, ns, "nodeDocument", node_document, context_id);
-    crate::dom::register(scope, ns, "elementTagName", element_tag_name, context_id);
-    crate::dom::register(scope, ns, "setNodeDocument", set_node_document, context_id);
+pub(crate) fn install_listeners(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "listenerStore", listener_store);
+    crate::dom::register(scope, ns, "listenerStores", listener_stores);
+    crate::dom::register(scope, ns, "listenedIn", listened_in);
+    crate::dom::register(scope, ns, "dispatchPath", dispatch_path);
+    crate::dom::register(scope, ns, "noteListenerType", note_listener_type);
+    crate::dom::register(scope, ns, "listenerTypeKnown", listener_type_known);
+    crate::dom::register(scope, ns, "rareData", rare_data);
+    crate::dom::register(scope, ns, "nidOf", nid_of_op);
+    crate::dom::register(scope, ns, "collectGarbage", collect_garbage);
+    crate::dom::register(scope, ns, "collectDiscarded", collect_discarded);
+    crate::dom::register(scope, ns, "nodeData", node_data);
+    crate::dom::register(scope, ns, "liveValue", live_value);
+    crate::dom::register(scope, ns, "setLiveValue", set_live_value);
+    crate::dom::register(scope, ns, "checkedness", checkedness);
+    crate::dom::register(scope, ns, "nodeDocument", node_document);
+    crate::dom::register(scope, ns, "elementTagName", element_tag_name);
+    crate::dom::register(scope, ns, "setNodeDocument", set_node_document);
     let store = {
         let types = &mut crate::dom::dom(scope).arena.listener_types;
         let gained = types.gained;
@@ -675,7 +675,7 @@ fn listener_stores(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 // has a value — a `document.open()` erases. A node with no handle has none: the store is the handle's.
 fn listened_in(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(root) = crate::dom::nid_arg(scope, &args, 0) else { return };
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let mut held: Vec<(crate::dom::NodeId, *const NodeHandle)> = Vec::new();
     let arena = &crate::dom::dom(scope).arena;
     let mut stack = vec![root];

@@ -598,24 +598,24 @@ fn parses<'s>(scope: &'s mut v8::PinScope<'_, '_>) -> &'s mut Parses {
     scope.get_slot_mut::<Parses>().expect("Parses slot was just set")
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "htmlParse", html_parse, context_id);
-    register(scope, ns, "htmlRunBuilt", html_run_built, context_id);
-    register(scope, ns, "htmlSheetsInserted", html_sheets_inserted, context_id);
-    register(scope, ns, "htmlHandle", html_handle, context_id);
-    register(scope, ns, "htmlScriptBegin", html_script_begin, context_id);
-    register(scope, ns, "htmlScriptEnd", html_script_end, context_id);
-    register(scope, ns, "htmlWrite", html_write, context_id);
-    register(scope, ns, "htmlParserState", html_parser_state, context_id);
-    register(scope, ns, "htmlPendingNext", html_pending_next, context_id);
-    register(scope, ns, "htmlPendingOver", html_pending_over, context_id);
-    register(scope, ns, "htmlResume", html_resume, context_id);
-    register(scope, ns, "htmlDone", html_done, context_id);
-    register(scope, ns, "docParser", doc_parser, context_id);
-    register(scope, ns, "htmlLiveParses", html_live_parses, context_id);
-    register(scope, ns, "htmlClose", html_close, context_id);
-    register(scope, ns, "htmlParseFragment", html_parse_fragment, context_id);
-    register(scope, ns, "htmlParseDocument", html_parse_document, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "htmlParse", html_parse);
+    register(scope, ns, "htmlRunBuilt", html_run_built);
+    register(scope, ns, "htmlSheetsInserted", html_sheets_inserted);
+    register(scope, ns, "htmlHandle", html_handle);
+    register(scope, ns, "htmlScriptBegin", html_script_begin);
+    register(scope, ns, "htmlScriptEnd", html_script_end);
+    register(scope, ns, "htmlWrite", html_write);
+    register(scope, ns, "htmlParserState", html_parser_state);
+    register(scope, ns, "htmlPendingNext", html_pending_next);
+    register(scope, ns, "htmlPendingOver", html_pending_over);
+    register(scope, ns, "htmlResume", html_resume);
+    register(scope, ns, "htmlDone", html_done);
+    register(scope, ns, "docParser", doc_parser);
+    register(scope, ns, "htmlLiveParses", html_live_parses);
+    register(scope, ns, "htmlClose", html_close);
+    register(scope, ns, "htmlParseFragment", html_parse_fragment);
+    register(scope, ns, "htmlParseDocument", html_parse_document);
 }
 
 // Run a parser op, catching a panic (a bug in the parser, or one a page's input found) where it would otherwise unwind
@@ -660,7 +660,7 @@ fn html_parse(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         let mut standins = StandIns::default();
         let well_formed = args.get(1).boolean_value(scope);
         let html = parser_text(scope, args.get(0), well_formed, &mut standins);
-        let cid = crate::dom::realm_id(scope, &args);
+        let cid = crate::dom::realm_id(scope);
         let start = ParseStart {
             scripting: true,
             iframe_srcdoc: crate::url_ops::url_matches_about_srcdoc(&crate::dom::realm(scope, cid).document_url(doc, false)),
@@ -976,7 +976,7 @@ fn html_run_built(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 fn html_sheets_inserted(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let id = parse_id(scope, &args);
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return };
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let owners = parses(scope).live.get_mut(&id).map(|p| std::mem::take(&mut p.sheet_owners)).unwrap_or_default();
     if let Some(state) = crate::dom::realm(scope, cid).realm_state_mut(cid) {
         state.script_lists.sheets_parsed = true;
@@ -1992,7 +1992,7 @@ fn html_parse_fragment(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
         // nearest `form`, the mode its node document's)
         let context = crate::dom::nid_arg(scope, &args, 2);
         let context_doc = crate::node_handle::nid_of(scope, args.get(3));
-        let cid = crate::dom::realm_id(scope, &args);
+        let cid = crate::dom::realm_id(scope);
         let arena = crate::dom::realm(scope, cid);
         let element = context.and_then(|c| arena.get(c).map(|n| (c, n))).filter(|(_, n)| n.kind == crate::dom::NodeKind::Element);
         let name = element.map_or_else(
@@ -2051,7 +2051,7 @@ fn html_parse_document(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
         let opts = TreeBuilderOpts { scripting_enabled: false, ..Default::default() };
         let declarative = crate::dom::dom(scope).arena.document_states.flag(document, ALLOWS_DECLARATIVE);
         let tokenizer = Tokenizer::new(TreeConstruction(TreeBuilder::new(Sink::new(None, declarative, false), opts)), TokenizerOpts { discard_bom: false, ..Default::default() });
-        let cid = crate::dom::realm_id(scope, &args);
+        let cid = crate::dom::realm_id(scope);
         let doc = v8::Local::<v8::Object>::try_from(args.get(2)).ok().map(|d| v8::Local::new(scope, d));
         let ops = parsed(tokenizer, html);
         let mut build = Build::new(cid, doc, vec![Some(document), None, None]);

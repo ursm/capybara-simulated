@@ -182,12 +182,12 @@ pub(crate) fn clear(partition: u64) {
     lock().clear(partition);
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "locksRefusal", refusal_op, context_id);
-    register(scope, ns, "locksRequest", request_op, context_id);
-    register(scope, ns, "locksRelease", release_op, context_id);
-    register(scope, ns, "locksAbort", abort_op, context_id);
-    register(scope, ns, "locksQuery", query_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "locksRefusal", refusal_op);
+    register(scope, ns, "locksRequest", request_op);
+    register(scope, ns, "locksRelease", release_op);
+    register(scope, ns, "locksAbort", abort_op);
+    register(scope, ns, "locksQuery", query_op);
 }
 
 fn bucket(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, agent: u64) -> Option<Bucket> {
@@ -227,7 +227,7 @@ const QUEUED: u32 = 0;
 const IF_AVAILABLE: u32 = 1;
 const STEAL: u32 = 2;
 fn request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(agent) = agent_of(scope, &args) else { return rv.set_null() };
+    let Some(agent) = agent_of(scope) else { return rv.set_null() };
     let Some(bucket) = bucket(scope, &args, agent) else { return rv.set_null() };
     let Some(name) = name_arg(scope, args.get(1)) else { return rv.set_null() };
     let exclusive = args.get(2).boolean_value(scope);
@@ -245,20 +245,20 @@ fn request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 }
 // __dom.locksRelease(lock) -> whether this realm's lock was held, and is let go now.
 fn release_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(agent) = agent_of(scope, &args) else { return rv.set_bool(false) };
+    let Some(agent) = agent_of(scope) else { return rv.set_bool(false) };
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
     rv.set_bool(lock().release(agent, id));
 }
 // __dom.locksAbort(request) -> whether this realm's request was still queued, and is out of its queue now.
 fn abort_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(agent) = agent_of(scope, &args) else { return rv.set_bool(false) };
+    let Some(agent) = agent_of(scope) else { return rv.set_bool(false) };
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
     rv.set_bool(lock().abort(agent, id));
 }
 // __dom.locksQuery(storageKey) -> [held count, name, exclusive, clientId, …]: the manager's held locks, then its queued
 // requests, each in order (§3.9 "snapshot the lock state").
 fn query_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(agent) = agent_of(scope, &args) else { return rv.set_null() };
+    let Some(agent) = agent_of(scope) else { return rv.set_null() };
     let Some(bucket) = bucket(scope, &args, agent) else { return rv.set_null() };
     let (held, pending): (Vec<Request>, Vec<Request>) = {
         let reg = lock();

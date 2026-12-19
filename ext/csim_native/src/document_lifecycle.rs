@@ -155,25 +155,25 @@ impl Lifecycle {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "renewDocument", renew_op, context_id);
-    crate::dom::register(scope, ns, "docLoadBegin", load_begin, context_id);
-    crate::dom::register(scope, ns, "docOpen", open, context_id);
-    crate::dom::register(scope, ns, "docMarkupSteps", markup_steps_op, context_id);
-    crate::dom::register(scope, ns, "docContentLoadedDue", content_loaded_due, context_id);
-    crate::dom::register(scope, ns, "docContentLoadedEnd", content_loaded_end, context_id);
-    crate::dom::register(scope, ns, "docLoadDue", load_due, context_id);
-    crate::dom::register(scope, ns, "docLoadNext", load_next, context_id);
-    crate::dom::register(scope, ns, "docReleaseWrittenLoad", release_written_load_op, context_id);
-    crate::dom::register(scope, ns, "docHidePage", hide_page, context_id);
-    crate::dom::register(scope, ns, "docFinishLoading", finish_loading, context_id);
-    crate::dom::register(scope, ns, "docCompletelyLoaded", completely_loaded, context_id);
-    crate::dom::register(scope, ns, "docLoadFired", load_fired, context_id);
-    crate::dom::register(scope, ns, "docAbortParser", abort_parser_op, context_id);
-    crate::dom::register(scope, ns, "docLoadAborted", load_aborted, context_id);
-    crate::dom::register(scope, ns, "docParserAborted", parser_aborted, context_id);
-    crate::dom::register(scope, ns, "docAbortStep", abort_step, context_id);
-    crate::dom::register(scope, ns, "docCompleteInitial", complete_initial, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "renewDocument", renew_op);
+    crate::dom::register(scope, ns, "docLoadBegin", load_begin);
+    crate::dom::register(scope, ns, "docOpen", open);
+    crate::dom::register(scope, ns, "docMarkupSteps", markup_steps_op);
+    crate::dom::register(scope, ns, "docContentLoadedDue", content_loaded_due);
+    crate::dom::register(scope, ns, "docContentLoadedEnd", content_loaded_end);
+    crate::dom::register(scope, ns, "docLoadDue", load_due);
+    crate::dom::register(scope, ns, "docLoadNext", load_next);
+    crate::dom::register(scope, ns, "docReleaseWrittenLoad", release_written_load_op);
+    crate::dom::register(scope, ns, "docHidePage", hide_page);
+    crate::dom::register(scope, ns, "docFinishLoading", finish_loading);
+    crate::dom::register(scope, ns, "docCompletelyLoaded", completely_loaded);
+    crate::dom::register(scope, ns, "docLoadFired", load_fired);
+    crate::dom::register(scope, ns, "docAbortParser", abort_parser_op);
+    crate::dom::register(scope, ns, "docLoadAborted", load_aborted);
+    crate::dom::register(scope, ns, "docParserAborted", parser_aborted);
+    crate::dom::register(scope, ns, "docAbortStep", abort_step);
+    crate::dom::register(scope, ns, "docCompleteInitial", complete_initial);
 }
 
 fn lifecycle_of<'s>(scope: &'s mut v8::PinScope<'_, '_>, doc: NodeId) -> &'s mut Lifecycle {
@@ -209,7 +209,7 @@ pub(crate) fn pend_document(arena: &mut crate::dom::RealmArena, cid: i32, referr
 // the initial one hid that), its initial about:blank one no more, and no credential request active for it.
 fn renew_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(doc) = nid_arg(scope, &args, 0) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     crate::realm_location::renew_origin(arena, cid);
     crate::mutation_observers::forget_targets_in(arena, doc);
@@ -236,7 +236,7 @@ fn renew_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
 // none was told: no part of it a previous document's.
 fn load_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(doc) = nid_arg(scope, &args, 0) else { return rv.set_uint32(0) };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     crate::documents::forget_template_document(scope, doc);
     let arena = crate::dom::realm(scope, cid);
     let pending = match arena.realm_state_mut(cid) {
@@ -511,7 +511,7 @@ const PHASE_OVER: u32 = 9;
 const PHASE_FIRED: u32 = 10;
 fn load_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let phase = args.get(0).uint32_value(scope).unwrap_or(PHASE_OVER);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let step = |what: u32, next: u32| what + 16 * next;
     rv.set_uint32(step(DOC_LOAD_OVER, PHASE_OVER));
     let Some(doc) = crate::dom::realm(scope, cid).realm_document(cid) else { return };
@@ -685,7 +685,7 @@ fn finish_loading(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     rv.set_null();
     let Some(doc) = nid_arg(scope, &args, 0) else { return };
     lifecycle_of(scope, doc).completely_loaded = true;
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     if arena.realm_document(cid) != Some(doc) {
         return;
@@ -706,7 +706,7 @@ fn abort_parser_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let Some(doc) = crate::dom::nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
     let images = args.get(1).is_true();
     let replaced = args.get(2).is_true();
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     let own = images || replaced || arena.realm_state(cid).is_some_and(|s| s.load_gates.own_fetches());
     let frames_only = !own && arena.document_states.lifecycle(doc).content_loaded_over && arena.has_frames(cid);
@@ -715,8 +715,8 @@ fn abort_parser_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     rv.set_bool(!frames_only && lc.abort_parser(true));
 }
 // __dom.docLoadAborted() — the calling realm's document aborted: nothing of it delays its parent's load any more.
-fn load_aborted(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn load_aborted(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     set_load_delay(scope, cid, 0);
 }
 // __dom.docParserAborted(docNid) -> whether the document's active parser was aborted: HTML's flag, which the document open

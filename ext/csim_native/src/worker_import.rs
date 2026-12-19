@@ -13,8 +13,8 @@ use crate::subresource_judge::{facts_of, judge, Consumer, J_WORKER_IMPORT, SRC_N
 use crate::dom::member;
 use crate::subresource_obtain::{call, text, H_IMPORT_NETWORK, H_SW_IMPORT};
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "workerImport", worker_import_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "workerImport", worker_import_op);
 }
 
 // A script the worker imported: its source text, whether its errors are muted, and its base URL — its response's, after
@@ -33,7 +33,7 @@ fn worker_import_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return rv.set_null() };
     let url = args.get(0).to_rust_string_lossy(scope);
     let start = args.get(2);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let mut entry = None;
     let imported = match worker_import(scope, host, cid, &url, &mut entry) {
         Ok(imported) => imported,

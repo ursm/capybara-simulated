@@ -846,12 +846,12 @@ fn source_at(sources: &[Source], at: u32) -> Option<&Source> {
     sources.iter().rev().find(|s| s.offset <= at)
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "caretPositionFromPoint", caret_position_from_point, context_id);
-    crate::dom::register(scope, ns, "caretRect", caret_rect, context_id);
-    crate::dom::register(scope, ns, "caretMoveKeep", caret_move_keep, context_id);
-    crate::dom::register(scope, ns, "caretMoveForget", caret_move_forget, context_id);
-    crate::dom::register(scope, ns, "selectionModifyTarget", selection_modify_target, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "caretPositionFromPoint", caret_position_from_point);
+    crate::dom::register(scope, ns, "caretRect", caret_rect);
+    crate::dom::register(scope, ns, "caretMoveKeep", caret_move_keep);
+    crate::dom::register(scope, ns, "caretMoveForget", caret_move_forget);
+    crate::dom::register(scope, ns, "selectionModifyTarget", selection_modify_target);
 }
 
 // What a query of the realm's text asks of its arena and its text geometry (`RealmArena::with_text`).
@@ -874,7 +874,7 @@ pub(crate) fn caret_at_point(scope: &mut v8::PinScope<'_, '_>, cid: i32, x: f64,
 // nothing.
 fn caret_position_from_point(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let [x, y] = [0, 1].map(|k| args.get(k).number_value(scope).unwrap_or(f64::NAN));
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     if !crate::hit_test::inside_viewport(scope, cid, x, y) {
         return;
     }
@@ -907,7 +907,7 @@ pub(crate) fn current(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
 fn caret_rect(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(node) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let offset = args.get(1).uint32_value(scope).unwrap_or(0);
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     if let Some(rect) = caret_rect_of(scope, cid, node, offset, args.get(2).is_true(), false) {
         rv.set(crate::dom::f64_array(scope, &rect).into());
     }
@@ -982,12 +982,12 @@ fn caret_move_keep(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let offset = args.get(1).uint32_value(scope).unwrap_or(0);
     let x = args.get(2).is_number().then(|| args.get(2).number_value(scope)).flatten();
     let upstream = args.get(3).is_true();
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     crate::dom::dom(scope).caret_moves.insert(cid, CaretMove { node, offset, x, upstream });
 }
 // …and `caretMoveForget()`: none any more — something else set the selection.
-fn caret_move_forget(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+fn caret_move_forget(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
     crate::dom::dom(scope).caret_moves.remove(&cid);
 }
 
@@ -1051,7 +1051,7 @@ mod tests {
 // the boundaries of a sentence or a paragraph, move nothing yet. None for a direction or a granularity the method does
 // not know; else whether it goes forward and where to, with the x a line-wise move went at and whether it is upstream.
 #[allow(clippy::type_complexity)]
-fn modify_target(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, cid: i32, node: NodeId, offset: u32, direction: &str, granularity: &str) -> Option<(bool, Option<((NodeId, u32), Option<f64>, bool)>)> {
+fn modify_target(scope: &mut v8::PinScope<'_, '_>, cid: i32, node: NodeId, offset: u32, direction: &str, granularity: &str) -> Option<(bool, Option<((NodeId, u32), Option<f64>, bool)>)> {
     const GRANULARITIES: [&str; 9] =
         ["character", "word", "sentence", "line", "paragraph", "lineboundary", "sentenceboundary", "paragraphboundary", "documentboundary"];
     if !["forward", "backward", "left", "right"].contains(&direction) || !GRANULARITIES.contains(&granularity) {
@@ -1060,7 +1060,7 @@ fn modify_target(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackAr
     let forward = match direction {
         "forward" => true,
         "backward" => false,
-        visual => (visual == "right") != visual_rtl(scope, args, cid, node, offset, granularity),
+        visual => (visual == "right") != visual_rtl(scope, cid, node, offset, granularity),
     };
     let arena = crate::dom::realm(scope, cid);
     // (…the root editable element the focus is in (`editing_root`), or the body, or the root of its tree: one
@@ -1070,7 +1070,7 @@ fn modify_target(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackAr
         arena.relative(top, crate::dom::RELATIVE_BODY).filter(|_| arena.is_document(top)).unwrap_or(top)
     });
     let step = |scope: &mut v8::PinScope<'_, '_>, word: bool| {
-        crate::rendered::with_engine(scope, args, |engine, arena, now| {
+        crate::rendered::with_engine(scope, |engine, arena, now| {
             if word { arena.caret_word_step(engine, now, node, offset, forward, true) } else { arena.caret_step(engine, now, node, offset, forward, true) }
         })
         .flatten()
@@ -1079,12 +1079,12 @@ fn modify_target(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackAr
     let to = match granularity {
         "character" => step(scope, false),
         "word" => step(scope, true),
-        "line" => line_step(scope, args, cid, root, node, offset, forward),
+        "line" => line_step(scope, cid, root, node, offset, forward),
         "paragraph" => {
             let (mut node, mut offset) = (node, offset);
             loop {
                 let wraps = forward && with_text(scope, cid, |arena, g| arena.line_wraps(g, node, offset)).unwrap_or(false);
-                let at = line_step(scope, args, cid, root, node, offset, forward);
+                let at = line_step(scope, cid, root, node, offset, forward);
                 let Some(((n, o), x, upstream)) = at else { break None };
                 let next_wraps = forward && wraps || !forward && with_text(scope, cid, |arena, g| arena.line_wraps(g, n, o)).unwrap_or(false);
                 if (n, o) == (node, offset) || !next_wraps {
@@ -1106,13 +1106,13 @@ fn modify_target(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackAr
 }
 // …a line's: up or down a line, past the first or last to the host's first or last caret position.
 #[allow(clippy::type_complexity)]
-fn line_step(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, cid: i32, root: NodeId, node: NodeId, offset: u32, forward: bool) -> Option<((NodeId, u32), Option<f64>, bool)> {
-    let edge = crate::rendered::with_engine(scope, args, |engine, arena, now| arena.caret_edge(engine, now, root, forward))?;
+fn line_step(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, node: NodeId, offset: u32, forward: bool) -> Option<((NodeId, u32), Option<f64>, bool)> {
+    let edge = crate::rendered::with_engine(scope, |engine, arena, now| arena.caret_edge(engine, now, root, forward))?;
     line_over(scope, cid, root, node, offset, !forward, Some(edge)).map(|(at, x)| (at, Some(x), false))
 }
 // …and whether 'left' and 'right' at (`node`, `offset`) go by right-to-left: the strong direction of the text there by a
 // character or a word, else (or to a line's boundary) its element's `direction`; by a line or more, never.
-fn visual_rtl(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, cid: i32, node: NodeId, offset: u32, granularity: &str) -> bool {
+fn visual_rtl(scope: &mut v8::PinScope<'_, '_>, cid: i32, node: NodeId, offset: u32, granularity: &str) -> bool {
     let by_character = granularity == "character" || granularity == "word";
     if !by_character && granularity != "lineboundary" {
         return false;
@@ -1125,7 +1125,7 @@ fn visual_rtl(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgum
     }
     let element = if arena.is_element(node) { Some(node) } else { arena.parent_of(node).filter(|&p| arena.is_element(p)) };
     let Some(element) = element else { return false };
-    crate::rendered::with_engine(scope, args, |engine, arena, now| engine.value(arena, element, "direction", None, now)).flatten().as_deref() == Some("rtl")
+    crate::rendered::with_engine(scope, |engine, arena, now| engine.value(arena, element, "direction", None, now)).flatten().as_deref() == Some("rtl")
 }
 // __dom.selectionModifyTarget(focusNode, focusOffset, direction, granularity) -> `[forward, node, offset, x,
 // upstream]` where `modify` moves the focus (`modify_target`, `direction` and `granularity` ASCII-lowercased), `[forward]`
@@ -1135,8 +1135,8 @@ fn selection_modify_target(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
     let offset = args.get(1).uint32_value(scope).unwrap_or(0);
     let direction = args.get(2).to_rust_string_lossy(scope).to_ascii_lowercase();
     let granularity = args.get(3).to_rust_string_lossy(scope).to_ascii_lowercase();
-    let cid = crate::dom::realm_id(scope, &args);
-    let Some((forward, to)) = modify_target(scope, &args, cid, node, offset, &direction, &granularity) else { return };
+    let cid = crate::dom::realm_id(scope);
+    let Some((forward, to)) = modify_target(scope, cid, node, offset, &direction, &granularity) else { return };
     let mut values: Vec<v8::Local<v8::Value>> = vec![v8::Boolean::new(scope, forward).into()];
     if let Some(((node, offset), x, upstream)) = to {
         values.push(crate::dom::nodes_value(scope, cid, &[node]));

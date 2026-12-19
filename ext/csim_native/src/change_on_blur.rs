@@ -61,9 +61,9 @@ impl RealmArena {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "changeEdited", edited_op, context_id);
-    crate::dom::register(scope, ns, "changeCommit", commit_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "changeEdited", edited_op);
+    crate::dom::register(scope, ns, "changeCommit", commit_op);
 }
 
 // __dom.changeEdited(nid, edited): the user edited the control's value (true), or a `change` the edit fired at once —

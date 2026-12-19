@@ -129,8 +129,8 @@ impl RealmArena {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "autofocusInsert", insert_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "autofocusInsert", insert_op);
     // (…and the flag, a view on the isolate's one buffer)
     let store = {
         let autofocus = &mut crate::dom::dom(scope).arena.autofocus;

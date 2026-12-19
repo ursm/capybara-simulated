@@ -89,9 +89,9 @@ fn display_p3_profile() -> &'static [u8] {
     })
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "encodeImage", encode_image, context_id);
-    crate::dom::register(scope, ns, "canvasEncode", canvas_encode, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "encodeImage", encode_image);
+    crate::dom::register(scope, ns, "canvasEncode", canvas_encode);
 }
 
 // __dom.encodeImage(pixels, width, height, type, quality, colorSpace) -> `[mime, bytes]`: the bitmap (`pixels` RGBA,

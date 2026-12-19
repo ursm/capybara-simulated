@@ -255,21 +255,21 @@ enum Went {
     Kept(String, VecDeque<u64>, u64, String),
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "portNew", new_op, context_id);
-    register(scope, ns, "portEntangle", entangle_op, context_id);
-    register(scope, ns, "portChannel", channel_op, context_id);
-    register(scope, ns, "portPeer", peer_op, context_id);
-    register(scope, ns, "portDetached", detached_op, context_id);
-    register(scope, ns, "portRemoteEnd", remote_end_op, context_id);
-    register(scope, ns, "portAccept", accept_op, context_id);
-    register(scope, ns, "portNext", next_op, context_id);
-    register(scope, ns, "portEnable", enable_op, context_id);
-    register(scope, ns, "portClose", close_op, context_id);
-    register(scope, ns, "portTransfer", transfer_op, context_id);
-    register(scope, ns, "portToEnd", to_end_op, context_id);
-    register(scope, ns, "portAtEnd", at_end_op, context_id);
-    register(scope, ns, "portOfEnd", of_end_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "portNew", new_op);
+    register(scope, ns, "portEntangle", entangle_op);
+    register(scope, ns, "portChannel", channel_op);
+    register(scope, ns, "portPeer", peer_op);
+    register(scope, ns, "portDetached", detached_op);
+    register(scope, ns, "portRemoteEnd", remote_end_op);
+    register(scope, ns, "portAccept", accept_op);
+    register(scope, ns, "portNext", next_op);
+    register(scope, ns, "portEnable", enable_op);
+    register(scope, ns, "portClose", close_op);
+    register(scope, ns, "portTransfer", transfer_op);
+    register(scope, ns, "portToEnd", to_end_op);
+    register(scope, ns, "portAtEnd", at_end_op);
+    register(scope, ns, "portOfEnd", of_end_op);
 }
 
 fn id_arg(scope: &mut v8::PinScope<'_, '_>, v: v8::Local<'_, v8::Value>) -> u64 {
@@ -304,7 +304,7 @@ fn messages_value<'s>(scope: &mut v8::PinScope<'s, '_>, list: &VecDeque<u64>) ->
 // __dom.portNew(port) -> the number of `port`, a new one entangled with none, disabled.
 fn new_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let weak = v8::Weak::new(scope, args.get(0));
-    let realm = realm_id(scope, &args);
+    let realm = realm_id(scope);
     let d = dom(scope);
     let id = d.message_ports.make(realm, Some(weak));
     d.let_go_of_messages();

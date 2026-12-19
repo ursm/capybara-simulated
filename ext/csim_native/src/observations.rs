@@ -39,8 +39,8 @@ impl RealmState {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "observationsChanged", observations_changed, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "observationsChanged", observations_changed);
 }
 
 // Whether realm `cid`'s update of `kind` has anything to run — it has observers of it, and it is owed or the layout moved
@@ -71,8 +71,8 @@ pub(crate) fn owe(scope: &mut v8::PinScope<'_, '_>, cid: i32, kinds: u32) {
 // __dom.observationsChanged() — something either kind observes may have moved (a DOM mutation, a viewport change): both
 // owed by the calling realm, and by each realm whose observers observe another realm's node that was not asked since its
 // update last ran (foreign_observations.rs), asked now — the event loop woken where any was not owed before.
-fn observations_changed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn observations_changed(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     changed(scope, cid);
 }
 pub(crate) fn changed(scope: &mut v8::PinScope<'_, '_>, cid: i32) {

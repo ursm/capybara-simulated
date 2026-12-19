@@ -413,10 +413,10 @@ fn format_component(r: f64) -> String {
     format!("{mantissa}e{sign}{digits:0>2}")
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "resolvedValue", resolved_value_op, context_id);
-    crate::dom::register(scope, ns, "customPropertyCount", custom_property_count_op, context_id);
-    crate::dom::register(scope, ns, "customPropertyName", custom_property_name_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "resolvedValue", resolved_value_op);
+    crate::dom::register(scope, ns, "customPropertyCount", custom_property_count_op);
+    crate::dom::register(scope, ns, "customPropertyName", custom_property_name_op);
 }
 
 // __dom.resolvedValue(nid, pseudo, name, laidOut) -> the resolved value (`resolved_value`): a string; null where
@@ -426,11 +426,11 @@ fn resolved_value_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     let pseudo = (!args.get(1).is_null_or_undefined()).then(|| args.get(1).to_rust_string_lossy(scope));
     let name = args.get(2).to_rust_string_lossy(scope);
     let laid_out = args.get(3).is_true();
-    let read = |scope: &mut v8::PinScope<'_, '_>| with_engine(scope, &args, |engine, arena, now| resolved_value(engine, arena, id, pseudo.as_deref(), &name, laid_out, now));
+    let read = |scope: &mut v8::PinScope<'_, '_>| with_engine(scope, |engine, arena, now| resolved_value(engine, arena, id, pseudo.as_deref(), &name, laid_out, now));
     let mut answer = read(scope);
     // (…read again once the faces a font metric was computed without are told: font_resolve.rs `teach_style_faces` — and
     // once the document is laid out for a container it asked)
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     if crate::container_queries::settle_read(scope, cid) {
         answer = read(scope);
     }
@@ -453,7 +453,7 @@ fn resolved_value_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
 fn custom_property_count_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let pseudo = (!args.get(1).is_null_or_undefined()).then(|| args.get(1).to_rust_string_lossy(scope));
-    if let Some(count) = with_engine(scope, &args, |engine, arena, now| custom_property_count(engine, arena, id, pseudo.as_deref(), now)).flatten() {
+    if let Some(count) = with_engine(scope, |engine, arena, now| custom_property_count(engine, arena, id, pseudo.as_deref(), now)).flatten() {
         rv.set_uint32(count as u32);
     }
 }
@@ -464,7 +464,7 @@ fn custom_property_name_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let pseudo = (!args.get(1).is_null_or_undefined()).then(|| args.get(1).to_rust_string_lossy(scope));
     let index = args.get(2).uint32_value(scope).unwrap_or(0) as usize;
-    let name = with_engine(scope, &args, |engine, arena, now| custom_property_name(engine, arena, id, pseudo.as_deref(), index, now)).flatten();
+    let name = with_engine(scope, |engine, arena, now| custom_property_name(engine, arena, id, pseudo.as_deref(), index, now)).flatten();
     if let Some(s) = name.and_then(|n| v8::String::new(scope, &n)) {
         rv.set(s.into());
     }

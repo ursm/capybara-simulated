@@ -87,8 +87,8 @@ impl Drop for RealmAgents {
     }
 }
 // The agent the calling realm is, where it is one.
-pub(crate) fn agent_of(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> Option<u64> {
-    let realm = realm_id(scope, args);
+pub(crate) fn agent_of(scope: &mut v8::PinScope<'_, '_>) -> Option<u64> {
+    let realm = realm_id(scope);
     scope.get_slot::<RealmAgents>().and_then(|a| a.0.get(&realm).copied())
 }
 // The agent realm `realm` was, gone (its context begun anew or disposed).
@@ -116,20 +116,20 @@ pub(crate) fn drop_owner(owner: u64) {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "agentJoin", join, context_id);
-    register(scope, ns, "agentTake", take_op, context_id);
-    register(scope, ns, "agentsPending", pending_here, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "agentJoin", join);
+    register(scope, ns, "agentTake", take_op);
+    register(scope, ns, "agentsPending", pending_here);
 }
 
 // __dom.agentJoin(partition): this realm an agent of session `partition`'s — of the owner token its worker was given
 // (realm_identity.rs), 0 for none — where it is not yet one.
 fn join(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    if agent_of(scope, &args).is_some() {
+    if agent_of(scope).is_some() {
         return;
     }
     let partition = args.get(0).integer_value(scope).unwrap_or(0) as u64;
-    let realm = realm_id(scope, &args);
+    let realm = realm_id(scope);
     let owner = crate::dom::realm(scope, realm).realm_state(realm).map_or(0, |s| s.identity.agent_owner());
     let agent = new_agent(partition, owner);
     if scope.get_slot::<RealmAgents>().is_none() {
@@ -138,8 +138,8 @@ fn join(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_
     scope.get_slot_mut::<RealmAgents>().expect("RealmAgents slot was just set").0.insert(realm, agent);
 }
 // __dom.agentTake() -> [kind, later, a, b, c, d, …]: the notices this realm's agent has, taken (null for none).
-fn take_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(agent) = agent_of(scope, &args) else { return rv.set_null() };
+fn take_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(agent) = agent_of(scope) else { return rv.set_null() };
     let notices = take(agent);
     if notices.is_empty() {
         return rv.set_null();

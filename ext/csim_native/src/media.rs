@@ -318,15 +318,15 @@ fn resizing<'s, 'i>(scope: &mut v8::PinScope<'s, 'i>, id: NodeId, steps: impl Fn
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "mediaGet", media_get, context_id);
-    crate::dom::register(scope, ns, "mediaSet", media_set, context_id);
-    crate::dom::register(scope, ns, "mediaLoad", media_load, context_id);
-    crate::dom::register(scope, ns, "mediaInvoke", media_invoke, context_id);
-    crate::dom::register(scope, ns, "mediaPlay", media_play, context_id);
-    crate::dom::register(scope, ns, "mediaPause", media_pause, context_id);
-    crate::dom::register(scope, ns, "mediaSourceInserted", media_source_inserted, context_id);
-    crate::dom::register(scope, ns, "canPlayType", can_play_type_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "mediaGet", media_get);
+    crate::dom::register(scope, ns, "mediaSet", media_set);
+    crate::dom::register(scope, ns, "mediaLoad", media_load);
+    crate::dom::register(scope, ns, "mediaInvoke", media_invoke);
+    crate::dom::register(scope, ns, "mediaPlay", media_play);
+    crate::dom::register(scope, ns, "mediaPause", media_pause);
+    crate::dom::register(scope, ns, "mediaSourceInserted", media_source_inserted);
+    crate::dom::register(scope, ns, "canPlayType", can_play_type_op);
 }
 
 // `canPlayType` (§4.8.11.3): '' for a container we cannot demux or a codec we do not decode in it; for MP4 or WebM with no
@@ -532,7 +532,7 @@ fn media_load(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 }
 fn media_load_steps(scope: &mut v8::PinScope<'_, '_>, id: NodeId, args: v8::FunctionCallbackArguments<'_>) {
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return };
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let arena = &mut crate::dom::dom(scope).arena;
     let m = arena.media_mut(id);
     m.load += 1;
@@ -596,7 +596,7 @@ fn invoke_selection(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, host
 fn media_invoke(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = element(scope, args.get(0)) else { return };
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return };
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     invoke_selection(scope, cid, id, host);
 }
 // __dom.mediaSourceInserted(parent, source, host) — HTMLSourceElement's insertion steps (`source_inserted`): the resource
@@ -605,7 +605,7 @@ fn media_invoke(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 fn media_source_inserted(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let (Some(media), Some(source)) = (element(scope, args.get(0)), element(scope, args.get(1))) else { return };
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(2)) else { return };
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Some((_, resumed)) = crate::dom::dom(scope).arena.source_inserted(media, source) else { return };
     select_soon(scope, cid, media, host, resumed);
 }
@@ -803,7 +803,7 @@ fn media_play(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 }
 fn media_play_steps(scope: &mut v8::PinScope<'_, '_>, id: NodeId, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return rv.set_uint32(NOT_SUPPORTED) };
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let arena = &crate::dom::dom(scope).arena;
     if !allowed_to_play(arena, id) {
         return rv.set_uint32(NOT_ALLOWED);
@@ -857,7 +857,7 @@ fn media_play_steps(scope: &mut v8::PinScope<'_, '_>, id: NodeId, args: v8::Func
 fn media_pause(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = element(scope, args.get(0)) else { return };
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return };
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     invoke_selection(scope, cid, id, host);
     let m = crate::dom::dom(scope).arena.media_mut(id);
     if std::mem::take(&mut m.playing) {

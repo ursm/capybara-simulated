@@ -802,16 +802,16 @@ impl SwChain {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "swChainStart", chain_start_op, context_id);
-    crate::dom::register(scope, ns, "swChainAnswer", chain_answer_op, context_id);
-    crate::dom::register(scope, ns, "swChainFallthrough", chain_fallthrough_op, context_id);
-    crate::dom::register(scope, ns, "swChainDrop", chain_drop_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "swChainStart", chain_start_op);
+    crate::dom::register(scope, ns, "swChainAnswer", chain_answer_op);
+    crate::dom::register(scope, ns, "swChainFallthrough", chain_fallthrough_op);
+    crate::dom::register(scope, ns, "swChainDrop", chain_drop_op);
 }
 
 // The calling realm's chains, `f` asked of them.
-fn chains<T>(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, f: impl FnOnce(&mut Chains) -> T) -> Option<T> {
-    let cid = crate::dom::realm_id(scope, args);
+fn chains<T>(scope: &mut v8::PinScope<'_, '_>, f: impl FnOnce(&mut Chains) -> T) -> Option<T> {
+    let cid = crate::dom::realm_id(scope);
     crate::dom::realm(scope, cid).realm_state_mut(cid).map(|s| f(&mut s.sw_chains))
 }
 fn string<'s>(scope: &mut v8::PinScope<'s, '_>, s: &str) -> v8::Local<'s, v8::Value> {
@@ -824,7 +824,7 @@ fn chain_start_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
     let body = args.get(1).to_rust_string_lossy(scope);
     let client = args.get(2).to_rust_string_lossy(scope);
-    let wire = chains(scope, &args, |c| {
+    let wire = chains(scope, |c| {
         let r = &mut c.live.get_mut(&id)?.request;
         if r.method != "GET" && r.method != "HEAD" {
             r.body_b64 = body;
@@ -855,7 +855,7 @@ fn chain_answer_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
         location: location.as_deref(),
         referrer_policy: policy.as_deref(),
     };
-    let Some(Some(step)) = chains(scope, &args, |c| {
+    let Some(Some(step)) = chains(scope, |c| {
         let step = c.live.get_mut(&id)?.answer(&response);
         if !matches!(step, ChainStep::Follow(_)) {
             c.live.remove(&id);
@@ -878,7 +878,7 @@ fn chain_answer_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 // (`SwChain::network_request`). The chain ends.
 fn chain_fallthrough_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
-    let Some(Some(chain)) = chains(scope, &args, |c| c.live.remove(&id)) else { return };
+    let Some(Some(chain)) = chains(scope, |c| c.live.remove(&id)) else { return };
     if let Some(request) = chain.network_request() {
         rv.set(string(scope, &request));
     }
@@ -887,7 +887,7 @@ fn chain_fallthrough_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
 // __dom.swChainDrop(chain): the chain's request given up on.
 fn chain_drop_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
-    chains(scope, &args, |c| c.live.remove(&id));
+    chains(scope, |c| c.live.remove(&id));
 }
 
 // …and the text a byte string is.

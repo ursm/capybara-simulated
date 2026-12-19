@@ -232,17 +232,17 @@ fn base_function<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<v8::Local<'s, v
     template.get_function(scope)
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     if let (Some(base), Some(name)) = (base_function(scope), v8::String::new(scope, "FontFaceStateBase")) {
         ns.set(scope, name.into(), base.into());
     }
-    crate::dom::register(scope, ns, "ffField", field_op, context_id);
-    crate::dom::register(scope, ns, "ffSet", set_op, context_id);
-    crate::dom::register(scope, ns, "ffSetFile", set_file_op, context_id);
-    crate::dom::register(scope, ns, "ffStart", start_op, context_id);
-    crate::dom::register(scope, ns, "ffSettle", settle_op, context_id);
-    crate::dom::register(scope, ns, "ffSettleTask", settle_task_op, context_id);
-    crate::dom::register(scope, ns, "ffFile", file_op, context_id);
+    crate::dom::register(scope, ns, "ffField", field_op);
+    crate::dom::register(scope, ns, "ffSet", set_op);
+    crate::dom::register(scope, ns, "ffSetFile", set_file_op);
+    crate::dom::register(scope, ns, "ffStart", start_op);
+    crate::dom::register(scope, ns, "ffSettle", settle_op);
+    crate::dom::register(scope, ns, "ffSettleTask", settle_task_op);
+    crate::dom::register(scope, ns, "ffFile", file_op);
 }
 
 // The fields `ffField` reads, by number (font-face.js names them): 0..10 the attributes' descriptors, then these.
@@ -348,7 +348,7 @@ fn settle_task_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
         return;
     }
     let Some(finish) = crate::dom::host_step(scope, "finishFontFace") else { return };
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let (owner, ok, syntax) = (args.get(1), v8::Boolean::new(scope, args.get(2).is_true()).into(), v8::Boolean::new(scope, args.get(3).is_true()).into());
     crate::timers::queue_task_at(scope, cid, finish, &[owner, ok, syntax]);
 }
@@ -393,7 +393,7 @@ pub(crate) fn load_inputs(scope: &mut v8::PinScope<'_, '_>, state: v8::Local<'_,
 fn file_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (Ok(state), Ok(subresources), Ok(owner)) = (v8::Local::<v8::Object>::try_from(args.get(0)), v8::Local::<v8::Function>::try_from(args.get(1)), v8::Local::<v8::Object>::try_from(args.get(2))) else { return rv.set_null() };
     let Some((file, sources, referrer)) = load_inputs(scope, state.into()) else { return rv.set_null() };
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let file = crate::font_files::face_file(scope, cid, file.as_deref(), &sources, referrer.as_deref(), f64::INFINITY, subresources, Some((owner, state)));
     crate::font_files::answer_file(scope, &mut rv, file);
 }

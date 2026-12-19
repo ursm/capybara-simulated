@@ -8,15 +8,15 @@
 use crate::dom::{nid_arg, realm, realm_id, register};
 use crate::validity::{parse_html_integer, parse_non_negative, parse_positive};
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "reflectNumber", reflect_number, context_id);
-    register(scope, ns, "reflectedNumberWrite", reflected_number_write, context_id);
-    register(scope, ns, "reflectEnum", reflect_enum, context_id);
-    register(scope, ns, "meterValue", meter_value, context_id);
-    register(scope, ns, "progressValue", progress_value, context_id);
-    register(scope, ns, "autofill", autofill_op, context_id);
-    register(scope, ns, "elementReflection", element_reflection_op, context_id);
-    register(scope, ns, "shadowIncludingInclusiveAncestor", shadow_including_inclusive_ancestor_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "reflectNumber", reflect_number);
+    register(scope, ns, "reflectedNumberWrite", reflected_number_write);
+    register(scope, ns, "reflectEnum", reflect_enum);
+    register(scope, ns, "meterValue", meter_value);
+    register(scope, ns, "progressValue", progress_value);
+    register(scope, ns, "autofill", autofill_op);
+    register(scope, ns, "elementReflection", element_reflection_op);
+    register(scope, ns, "shadowIncludingInclusiveAncestor", shadow_including_inclusive_ancestor_op);
 }
 
 impl crate::reflect_keywords::KeywordTable {
@@ -278,7 +278,7 @@ fn parse_float_value(s: &str) -> Option<f64> {
 // __dom.reflectNumber(nid, name, kind, default, min, max) -> the numeric IDL attribute that reflects the element's
 // `name` content attribute, by `kind`.
 fn reflect_number(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Some(id) = nid_arg(scope, &args, 0) else { return };
     let name = args.get(1).to_rust_string_lossy(scope);
     let kind = args.get(2).uint32_value(scope).unwrap_or(LONG);
@@ -308,7 +308,7 @@ fn written(current: Option<&str>, kind: u32, default: f64, value: f64) -> Result
 // element's `name` content attribute (`written`): the value's text, as script writes the number — or null for no write,
 // a refusal code for an IndexSizeError.
 fn reflected_number_write(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Some(id) = nid_arg(scope, &args, 0) else { return rv.set_null() };
     let name = args.get(1).to_rust_string_lossy(scope);
     let kind = args.get(2).uint32_value(scope).unwrap_or(LONG);
@@ -360,14 +360,14 @@ pub(crate) fn progress_value_of(n: &crate::dom::NodeData, which: usize) -> f64 {
 }
 // __dom.meterValue(nid, which) / __dom.progressValue(nid, which) -> one of those values.
 fn meter_value(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Some(id) = nid_arg(scope, &args, 0) else { return };
     let which = args.get(1).uint32_value(scope).unwrap_or(0) as usize;
     let Some(n) = realm(scope, cid).get(id) else { return };
     rv.set_double(meter_value_of(n, which));
 }
 fn progress_value(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Some(id) = nid_arg(scope, &args, 0) else { return };
     let which = args.get(1).uint32_value(scope).unwrap_or(0) as usize;
     let Some(n) = realm(scope, cid).get(id) else { return };
@@ -423,7 +423,7 @@ pub(crate) fn autofill(value: &str, anchor_mantle: bool) -> String {
 // __dom.autofill(nid) -> the control's `autocomplete` (`autofill`), a hidden input wearing the anchor mantle.
 fn autofill_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = nid_arg(scope, &args, 0) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = realm(scope, cid);
     let Some(n) = arena.get(id) else { return };
     let anchor = n.is_html_named("input") && n.input_type() == "hidden";

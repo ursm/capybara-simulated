@@ -112,23 +112,23 @@ fn base_function<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<v8::Local<'s, v
     template.get_function(scope)
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     if let (Some(base), Some(name)) = (base_function(scope), v8::String::new(scope, "SelectionBase")) {
         ns.set(scope, name.into(), base.into());
     }
-    crate::dom::register(scope, ns, "selectionGet", selection_get, context_id);
-    crate::dom::register(scope, ns, "selectionSet", selection_set, context_id);
-    crate::dom::register(scope, ns, "selectionDirect", selection_direct, context_id);
-    crate::dom::register(scope, ns, "selectionCollapse", selection_collapse, context_id);
-    crate::dom::register(scope, ns, "selectionCollapseTo", selection_collapse_to, context_id);
-    crate::dom::register(scope, ns, "selectionExtend", selection_extend, context_id);
-    crate::dom::register(scope, ns, "selectionBaseAndExtent", selection_base_and_extent, context_id);
-    crate::dom::register(scope, ns, "selectionSelectChildren", selection_select_children, context_id);
-    crate::dom::register(scope, ns, "selectionAddRange", selection_add_range, context_id);
-    crate::dom::register(scope, ns, "selectionRemoveRange", selection_remove_range, context_id);
-    crate::dom::register(scope, ns, "selectionContains", selection_contains, context_id);
-    crate::dom::register(scope, ns, "selectionComposed", selection_composed, context_id);
-    crate::dom::register(scope, ns, "scheduleSelectionChange", schedule_selection_change, context_id);
+    crate::dom::register(scope, ns, "selectionGet", selection_get);
+    crate::dom::register(scope, ns, "selectionSet", selection_set);
+    crate::dom::register(scope, ns, "selectionDirect", selection_direct);
+    crate::dom::register(scope, ns, "selectionCollapse", selection_collapse);
+    crate::dom::register(scope, ns, "selectionCollapseTo", selection_collapse_to);
+    crate::dom::register(scope, ns, "selectionExtend", selection_extend);
+    crate::dom::register(scope, ns, "selectionBaseAndExtent", selection_base_and_extent);
+    crate::dom::register(scope, ns, "selectionSelectChildren", selection_select_children);
+    crate::dom::register(scope, ns, "selectionAddRange", selection_add_range);
+    crate::dom::register(scope, ns, "selectionRemoveRange", selection_remove_range);
+    crate::dom::register(scope, ns, "selectionContains", selection_contains);
+    crate::dom::register(scope, ns, "selectionComposed", selection_composed);
+    crate::dom::register(scope, ns, "scheduleSelectionChange", schedule_selection_change);
 }
 
 // What a member reads (`selectionGet`), by the code the bindings name it with.
@@ -217,7 +217,7 @@ fn container_of<'s>(scope: &mut v8::PinScope<'s, '_>, sel: &SelectionHandle, whi
 fn selection_get(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(sel) = handle(scope, args.get(0)) else { return };
     let code = args.get(1).uint32_value(scope).unwrap_or(u32::MAX);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let s = selected(scope, cid, sel);
     let counted = s.as_ref().filter(|s| s.counted);
     match code {
@@ -370,7 +370,7 @@ fn selection_collapse(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
         sel.select(scope, None, NONE);
         return rv.set_uint32(if changed { CHANGED } else { IGNORED });
     };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = realm(scope, cid);
     let outcome = match check_point(arena, (point.1, point.2)) {
         Some(error) => error,
@@ -385,7 +385,7 @@ fn selection_collapse(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
 fn selection_collapse_to(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (Some(sel), Some(fresh)) = (handle(scope, args.get(0)), object_arg(&args, 1)) else { return };
     let which = usize::from(args.get(2).boolean_value(scope));
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Some(s) = selected(scope, cid, sel) else { return rv.set_uint32(EMPTY) };
     let Some(node) = container_of(scope, sel, which) else { return rv.set_uint32(EMPTY) };
     let (nid, offset) = if which == 1 { s.end } else { s.start };
@@ -399,7 +399,7 @@ fn selection_collapse_to(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
 fn selection_extend(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (Some(sel), Some(fresh)) = (handle(scope, args.get(0)), object_arg(&args, 1)) else { return };
     let Some(to) = point_arg(scope, &args, 2) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     if !in_document(realm(scope, cid), sel, to.1) {
         return rv.set_uint32(IGNORED);
     }
@@ -420,7 +420,7 @@ fn selection_extend(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 fn selection_base_and_extent(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (Some(sel), Some(fresh)) = (handle(scope, args.get(0)), object_arg(&args, 1)) else { return };
     let (Some(anchor), Some(focus)) = (point_arg(scope, &args, 2), point_arg(scope, &args, 5)) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = realm(scope, cid);
     if anchor.2 > node_length(arena, anchor.1) || focus.2 > node_length(arena, focus.1) {
         return rv.set_uint32(OFFSET);
@@ -440,7 +440,7 @@ fn selection_base_and_extent(scope: &mut v8::PinScope<'_, '_>, args: v8::Functio
 fn selection_select_children(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (Some(sel), Some(fresh), Some(node)) = (handle(scope, args.get(0)), object_arg(&args, 1), object_arg(&args, 2)) else { return };
     let Some(nid) = nid_arg(scope, &args, 3) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = realm(scope, cid);
     if arena.get(nid).is_some_and(|n| n.node_type() == crate::dom::DOCUMENT_TYPE_NODE) {
         return rv.set_uint32(DOCTYPE);
@@ -458,7 +458,7 @@ fn selection_select_children(scope: &mut v8::PinScope<'_, '_>, args: v8::Functio
 fn selection_add_range(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (Some(sel), Some(range)) = (handle(scope, args.get(0)), object_arg(&args, 1)) else { return };
     let Some([start, _]) = points(scope, range.into()) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let foreign = Some(realm(scope, cid).root_of(start.0)) != sel.document.get();
     if foreign || selected(scope, cid, sel).is_some_and(|s| s.counted) {
         return rv.set_uint32(IGNORED);
@@ -483,7 +483,7 @@ fn selection_remove_range(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
 fn selection_contains(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (Some(sel), Some(nid)) = (handle(scope, args.get(0)), nid_arg(scope, &args, 1)) else { return };
     let partial = args.get(2).boolean_value(scope);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Some(s) = selected(scope, cid, sel).filter(|s| s.counted) else { return rv.set_bool(false) };
     let arena = realm(scope, cid);
     if Some(arena.root_of(nid)) != sel.document.get() {
@@ -502,7 +502,7 @@ fn selection_contains(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
 // it for the start, after it for the end.
 fn selection_composed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(sel) = handle(scope, args.get(0)) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Some(s) = selected(scope, cid, sel) else { return rv.set_null() };
     let given: Vec<NodeId> = crate::dom::nids_arg(scope, args.get(1));
     let arena = realm(scope, cid);
@@ -559,7 +559,7 @@ fn selection_text(arena: &mut RealmArena, doc: Option<NodeId>, range: Option<((N
 // the flag cleared before it fires.
 fn schedule_selection_change(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(target) = crate::node_handle::nid_of(scope, args.get(0)) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let scheduled = &mut crate::dom::dom(scope).arena.selection_change_scheduled;
     if args.get(1).is_true() {
         scheduled.remove(&(cid, target));

@@ -1786,8 +1786,8 @@ const DONE_FALSE: u32 = 2;
 
 // The gesture's next batch to the bindings, the outcome of the step they took last `outcome` — the gesture over with it
 // where it has nothing left that waits on the bindings; or, where it has no step left, its answer.
-fn answer_next(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>, outcome: u32) {
-    let caller = crate::dom::realm_id(scope, args);
+fn answer_next(scope: &mut v8::PinScope<'_, '_>, mut rv: v8::ReturnValue<'_, v8::Value>, outcome: u32) {
+    let caller = crate::dom::realm_id(scope);
     let d = crate::dom::dom(scope);
     let Some(gesture) = d.keyboard.gestures.last_mut() else { return rv.set_bool(false) };
     let cid = gesture.cid;
@@ -1855,7 +1855,7 @@ const UNKNOWN_KEY: &str = "unknown key: ";
 // focused text control or editing host taken instead), a testdriver's key action (`what` the key: a character, or a code
 // point WebDriver names a key by) — its answer where it has none: false where there is no element to play it at.
 fn gesture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let kind = args.get(0).uint32_value(scope).unwrap_or(SEND_KEYS);
     let turns = args.get(3).is_true();
     // (…none left under it of a realm gone: one a frame's navigation ended between its steps)
@@ -1877,7 +1877,7 @@ fn gesture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
                 let answer = crate::dom::utf16_value(scope, &answer);
                 return rv.set(answer);
             }
-            let (how, to) = crate::rendered::with_engine(scope, &args, |engine, arena, now| send_target(engine, arena, n, now)).unwrap_or((0, n));
+            let (how, to) = crate::rendered::with_engine(scope, |engine, arena, now| send_target(engine, arena, n, now)).unwrap_or((0, n));
             let mut gesture = KeyGesture::new(cid, n, turns);
             gesture.send_keys(crate::dom::realm(scope, cid), how, to, atoms);
             gesture
@@ -1929,7 +1929,7 @@ fn gesture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     gesture.root = d.arena.top_level_realm(cid);
     gesture.typeahead = d.keyboard.typeahead.take();
     d.keyboard.gestures.push(gesture);
-    answer_next(scope, &args, rv, 0);
+    answer_next(scope, rv, 0);
 }
 
 // A key action of WebDriver's keyboard input source (the testdriver's `keyDown` / `keyUp`), the key `value`, at the
@@ -1973,7 +1973,7 @@ fn key_action(arena: &mut RealmArena, keyboard: &mut Keyboard, cid: i32, down: b
 // answer at its end.
 fn next_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
     let outcome = args.get(0).uint32_value(scope).unwrap_or(0);
-    answer_next(scope, &args, rv, outcome);
+    answer_next(scope, rv, outcome);
 }
 
 // __dom.keySelection(n, selectionState) -> `SELECTION_*`: the selection a key edits in editing host `n` — the
@@ -1983,7 +1983,7 @@ fn next_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
 fn selection_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_uint32(SELECTION_NONE);
     let Some(n) = crate::node_handle::nid_of(scope, args.get(0)) else { return };
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let (_, connected) = crate::selection::caret_points(scope, cid, args.get(1));
     let Some([start, end]) = connected else { return };
     let arena = crate::dom::realm(scope, cid);
@@ -2034,13 +2034,13 @@ fn own_property<'s>(scope: &mut v8::PinScope<'s, '_>, obj: v8::Local<'s, v8::Obj
     obj.get(scope, key.into()).filter(|v| !v.is_null_or_undefined())
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "keyGesture", gesture_op, context_id);
-    crate::dom::register(scope, ns, "keyNext", next_op, context_id);
-    crate::dom::register(scope, ns, "keySelection", selection_op, context_id);
-    crate::dom::register(scope, ns, "keyAbort", abort_op, context_id);
-    crate::dom::register(scope, ns, "keysHeld", held_op, context_id);
-    crate::dom::register(scope, ns, "keyModifiers", modifiers_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "keyGesture", gesture_op);
+    crate::dom::register(scope, ns, "keyNext", next_op);
+    crate::dom::register(scope, ns, "keySelection", selection_op);
+    crate::dom::register(scope, ns, "keyAbort", abort_op);
+    crate::dom::register(scope, ns, "keysHeld", held_op);
+    crate::dom::register(scope, ns, "keyModifiers", modifiers_op);
 }
 // __dom.keyModifiers(names) -> the bits (CTRL | META | ALT | SHIFT) of the modifier keys `names` names (`modifier`): a
 // click's keys held, the host's.

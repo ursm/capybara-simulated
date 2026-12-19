@@ -45,8 +45,8 @@ impl RealmArena {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "detailsToClose", details_to_close, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "detailsToClose", details_to_close);
 }
 
 // What `detailsToClose` is asked of: an element's `open` set (`OPENED`: "ensure details exclusivity by closing other
@@ -61,7 +61,7 @@ const INSERTED: u32 = 2;
 // order they close (`OPENED`, `NAMED`, `INSERTED`), as `nodes_value` answers.
 fn details_to_close(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let how = args.get(1).uint32_value(scope).unwrap_or(OPENED);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     // (…none to look for where the isolate has no details element: what every insertion asks first)
     if how == INSERTED && crate::dom::dom(scope).arena.details_elements == 0 {
         return rv.set(v8::Array::new(scope, 0).into());

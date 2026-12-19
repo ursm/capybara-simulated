@@ -79,27 +79,27 @@ impl ResizeObservers {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "roCreate", ro_create, context_id);
-    crate::dom::register(scope, ns, "roObserve", ro_observe, context_id);
-    crate::dom::register(scope, ns, "roUnobserve", ro_unobserve, context_id);
-    crate::dom::register(scope, ns, "roDisconnect", ro_disconnect, context_id);
-    crate::dom::register(scope, ns, "roUpdate", ro_update, context_id);
-    crate::dom::register(scope, ns, "roTakeActive", ro_take_active, context_id);
-    crate::dom::register(scope, ns, "roHolds", ro_holds, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "roCreate", ro_create);
+    crate::dom::register(scope, ns, "roObserve", ro_observe);
+    crate::dom::register(scope, ns, "roUnobserve", ro_unobserve);
+    crate::dom::register(scope, ns, "roDisconnect", ro_disconnect);
+    crate::dom::register(scope, ns, "roUpdate", ro_update);
+    crate::dom::register(scope, ns, "roTakeActive", ro_take_active);
+    crate::dom::register(scope, ns, "roHolds", ro_holds);
 }
 
 // __dom.roHolds(id) -> whether the realm holds the observer still: it observes something, or has an observation this
 // round found active not yet broadcast.
 fn ro_holds(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = args.get(0).uint32_value(scope) else { return rv.set_bool(false) };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     rv.set_bool(crate::dom::realm(scope, cid).resize_observers.observer(id).is_some());
 }
 
 // __dom.roCreate() -> a new ResizeObserver's number, which orders it among the realm's.
-fn ro_create(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn ro_create(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let observers = &mut crate::dom::realm(scope, cid).resize_observers;
     let id = observers.next;
     observers.next += 1;
@@ -124,7 +124,7 @@ fn ro_observe(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     if !node.is_object() {
         return;
     }
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     // (…none by a realm whose context is gone — a frame its own callback removed, observing on: its target would root
     // the context it is in, which nothing lets go of again before the next visit)
     if crate::dom::realm(scope, cid).context_gone(cid) {
@@ -150,7 +150,7 @@ fn ro_observe(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 fn ro_unobserve(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = args.get(0).uint32_value(scope) else { return rv.set_bool(false) };
     let target = nid_arg(scope, &args, 1);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let observers = &mut crate::dom::realm(scope, cid).resize_observers;
     let Some(observer) = observers.observer(id) else { return rv.set_bool(false) };
     if let Some(target) = target {
@@ -169,7 +169,7 @@ fn ro_unobserve(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 // __dom.roDisconnect(id) — the observer observes nothing, and what this round found active of it is not broadcast.
 fn ro_disconnect(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = args.get(0).uint32_value(scope) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     arena.resize_observers.observing.retain(|o| o.id != id);
     arena.note_resize_foreign(cid);
@@ -182,8 +182,8 @@ fn ro_disconnect(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
 // the bindings' `broadcastResizeObservations` (observers.js), their callbacks, which answers the shallowest depth it
 // broadcast — and those gathered again below it. One left skipped is the loop error, reported — and still active: one
 // more update owed, which reports it.
-fn ro_update(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn ro_update(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     // (…this realm's update run: a change in a realm it observes a node of asks it again)
     crate::dom::dom(scope).arena.foreign_observations_ran(cid);
     if !crate::observations::due(scope, cid, crate::observations::RESIZE, |st| &mut st.resize_observers.last_generation) {
@@ -265,7 +265,7 @@ fn measure(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Vec<([f64; 10], f64)> 
 // reported.
 fn ro_take_active(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = args.get(0).uint32_value(scope) else { return rv.set_null() };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let observers = &mut crate::dom::realm(scope, cid).resize_observers;
     let Some(observer) = observers.observer(id) else { return rv.set_null() };
     let active = std::mem::take(&mut observer.active);

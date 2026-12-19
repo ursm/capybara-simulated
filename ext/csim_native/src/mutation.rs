@@ -209,11 +209,11 @@ fn move_refusal(arena: &RealmArena, node: NodeId, node_type: u32, parent: NodeId
     (node_type == ELEMENT && another).then_some(Refusal::MoveElement)
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "checkInsertion", check_insertion, context_id);
-    crate::dom::register(scope, ns, "changeChildren", change_children_op, context_id);
-    crate::dom::register(scope, ns, "checkMove", check_move, context_id);
-    crate::dom::register(scope, ns, "moveChild", move_child_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "checkInsertion", check_insertion);
+    crate::dom::register(scope, ns, "changeChildren", change_children_op);
+    crate::dom::register(scope, ns, "checkMove", check_move);
+    crate::dom::register(scope, ns, "moveChild", move_child_op);
 }
 
 // The node type of `node` — an Attr's where it has no slot, the one kind that has none.
@@ -234,7 +234,7 @@ fn check_insertion(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let Some(parent) = crate::node_handle::nid_of(scope, args.get(1)) else { return Refusal::ParentKind { parent: ATTRIBUTE_NODE }.throw(scope) };
     let child = (!args.get(2).is_null_or_undefined()).then(|| crate::node_handle::nid_of(scope, args.get(2)));
     let replace = args.get(3).is_true();
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = realm(scope, cid);
     if let Some(refused) = refusal(arena, node, type_of(arena, node), parent, type_of(arena, Some(parent)), child, replace) {
         return refused.throw(scope);
@@ -254,7 +254,7 @@ fn check_move(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         return Refusal::MoveTree.throw(scope);
     };
     let child = (!args.get(2).is_null_or_undefined()).then(|| crate::node_handle::nid_of(scope, args.get(2)));
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = realm(scope, cid);
     if let Some(refused) = move_refusal(arena, node, type_of(arena, Some(node)), parent, type_of(arena, Some(parent)), child) {
         refused.throw(scope);
@@ -536,7 +536,7 @@ fn change_children_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     }
     let child = nid_arg(scope, &args, 3);
     let adopt_all = matches!(removing, Removing::All) && !nodes.is_empty() && args.get(4).is_true();
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let caller = args.get(6).int32_value(scope).unwrap_or(cid);
     match change_children(scope, cid, caller, parent, removing, &nodes, node_list, child, adopt_all, steps) {
         Some(Ok(removed)) => {
@@ -590,7 +590,7 @@ fn move_child(scope: &mut v8::PinScope<'_, '_>, cid: i32, caller: i32, parent: N
 fn move_child_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (Some(node), Some(parent)) = (nid_arg(scope, &args, 0), nid_arg(scope, &args, 1)) else { return };
     let child = nid_arg(scope, &args, 2);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let caller = args.get(3).int32_value(scope).unwrap_or(cid);
     // (…nothing past a node factory that threw making its records: its exception is what the op ends with)
     let Some(old) = move_child(scope, cid, caller, parent, node, child) else { return };

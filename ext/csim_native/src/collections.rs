@@ -137,16 +137,16 @@ fn each_element(arena: &RealmArena, scope: NodeId, mut visit: impl FnMut(NodeId,
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "elementsBy", elements_by, context_id);
-    crate::dom::register(scope, ns, "elementById", element_by_id, context_id);
-    crate::dom::register(scope, ns, "documentNamed", document_named, context_id);
-    crate::dom::register(scope, ns, "documentNames", document_names, context_id);
-    crate::dom::register(scope, ns, "allNamed", all_named, context_id);
-    crate::dom::register(scope, ns, "allNames", all_names, context_id);
-    crate::dom::register(scope, ns, "windowNamed", window_named, context_id);
-    crate::dom::register(scope, ns, "namedIn", named_in, context_id);
-    crate::dom::register(scope, ns, "namesIn", names_in, context_id);
-    crate::dom::register(scope, ns, "radioListValue", radio_list_value, context_id);
+    crate::dom::register(scope, ns, "elementsBy", elements_by);
+    crate::dom::register(scope, ns, "elementById", element_by_id);
+    crate::dom::register(scope, ns, "documentNamed", document_named);
+    crate::dom::register(scope, ns, "documentNames", document_names);
+    crate::dom::register(scope, ns, "allNamed", all_named);
+    crate::dom::register(scope, ns, "allNames", all_names);
+    crate::dom::register(scope, ns, "windowNamed", window_named);
+    crate::dom::register(scope, ns, "namedIn", named_in);
+    crate::dom::register(scope, ns, "namesIn", names_in);
+    crate::dom::register(scope, ns, "radioListValue", radio_list_value);
     crate::dom::register_fast(scope, ns, "namedGates", named_gates_op, NAMED_GATES_FAST, context_id);
 }
 
@@ -196,7 +196,7 @@ const NAMED_GATES_FAST: &[v8::fast_api::CFunction] = &[v8::fast_api::CFunction::
 fn element_by_id(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(root) = crate::node_handle::node_arg(scope, args.get(0)) else { return };
     let id = utf16_arg(scope, args.get(1));
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     let mut found = arena.element_by_id(root, &id);
     if found == Some(root) && args.get(2).is_true() {
@@ -211,7 +211,7 @@ fn element_by_id(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
 fn document_named(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(doc) = nid_arg(scope, &args, 0) else { return };
     let name = utf16_arg(scope, args.get(1));
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let found = crate::dom::realm(scope, cid).document_named(doc, &name);
     rv.set(crate::dom::nodes_value(scope, cid, &found));
 }
@@ -219,7 +219,7 @@ fn document_named(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 // __dom.documentNames(docNid) -> [name] — the document's supported property names (`RealmArena::document_names`).
 fn document_names(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(doc) = nid_arg(scope, &args, 0) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let names = crate::dom::realm(scope, cid).document_names(doc);
     let strings: Vec<v8::Local<'_, v8::Value>> = names
         .iter()
@@ -233,7 +233,7 @@ fn document_names(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 fn all_named(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(doc) = nid_arg(scope, &args, 0) else { return };
     let name = utf16_arg(scope, args.get(1));
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let found = crate::dom::realm(scope, cid).all_named(doc, &name);
     rv.set(crate::dom::nodes_value(scope, cid, &found));
 }
@@ -241,7 +241,7 @@ fn all_named(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
 // __dom.allNames(docNid) -> [name] — `document.all`'s supported property names (`RealmArena::all_names`).
 fn all_names(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(doc) = nid_arg(scope, &args, 0) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let names = crate::dom::realm(scope, cid).all_names(doc);
     let strings: Vec<v8::Local<'_, v8::Value>> = names
         .iter()
@@ -259,7 +259,7 @@ fn window_named(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     let Some(doc) = nid_arg(scope, &args, 0) else { return };
     let name = utf16_arg(scope, args.get(1));
     let kind = args.get(2).int32_value(scope).unwrap_or(WINDOW_OBJECTS);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let mut found = crate::dom::realm(scope, cid).window_named(doc, &name, kind);
     if kind == WINDOW_NAVIGABLES {
         // (…a target name the navigable gave itself only where its document is same origin with this one: HTML §7.2.2.3
@@ -292,7 +292,7 @@ fn names(n: &NodeData, name: &[u16]) -> bool {
 // first control of thousands — reads no more of the list.
 fn named_in(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let name = utf16_arg(scope, args.get(1));
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let list = v8::Local::<v8::Array>::try_from(args.get(0)).ok().filter(|_| !name.is_empty());
     let named = |scope: &mut v8::PinScope<'_, '_>, list: v8::Local<'_, v8::Array>, i: u32| {
         let id = list.get_index(scope, i).and_then(|v| crate::node_handle::nid_of(scope, v));
@@ -313,7 +313,7 @@ fn named_in(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
 // each one's id and, an HTML element's, its `name`, in order, neither empty, each once.
 fn names_in(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let nodes = list_nodes(scope, args.get(0));
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     let mut out: Vec<Vec<u16>> = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -597,7 +597,7 @@ fn elements_by(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
         CLASSES => {
             // (…in the mode of the scope's document, `b` its nid: `document_mode`)
             let doc = nid_arg(scope, &args, 3);
-            let cid = crate::dom::realm_id(scope, &args);
+            let cid = crate::dom::realm_id(scope);
             let quirks = crate::dom::realm(scope, cid).document_mode(doc).0;
             let list = utf16_arg(scope, a);
             let wanted: Vec<Vec<u16>> = list
@@ -630,7 +630,7 @@ fn elements_by(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
         NAME => Filter::Name(utf16_arg(scope, a)),
         SHEET_OWNERS => Filter::SheetOwners,
         SHADOW_INCLUDING_ELEMENTS | IMAGE_ELEMENTS => {
-            let cid = realm_id(scope, &args);
+            let cid = realm_id(scope);
             let pick = |n: &crate::dom::NodeData| match kind {
                 IMAGE_ELEMENTS => crate::image_requests::is_image_element(n),
                 _ => true,
@@ -639,7 +639,7 @@ fn elements_by(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
             return rv.set(crate::dom::nodes_value(scope, cid, &ids));
         }
         CHILD_ELEMENTS => {
-            let cid = realm_id(scope, &args);
+            let cid = realm_id(scope);
             let arena = crate::dom::realm(scope, cid);
             let ids: Vec<NodeId> = arena.get(root).map_or_else(Vec::new, |n| {
                 n.children.iter().copied().filter(|&c| arena.get(c).is_some_and(|c| c.kind == NodeKind::Element)).collect()
@@ -648,7 +648,7 @@ fn elements_by(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
         }
         _ => return,
     };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let ids = collect(crate::dom::realm(scope, cid), root, &filter);
     let answer = crate::dom::nodes_value(scope, cid, &ids);
     rv.set(answer);
@@ -694,7 +694,7 @@ fn radio_list_value(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let Ok(list) = v8::Local::<v8::Array>::try_from(args.get(0)) else { return };
     let set = (!args.get(1).is_undefined()).then(|| utf16_arg(scope, args.get(1)));
     let ids: Vec<Option<NodeId>> = (0..list.length()).map(|i| list.get_index(scope, i).and_then(|v| crate::node_handle::nid_of(scope, v))).collect();
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena: &RealmArena = crate::dom::dom(scope).arena.enter(cid);
     let mut radios = ids.iter().enumerate().filter_map(|(i, id)| {
         let n = arena.get((*id)?).filter(|n| n.is_html_named("input") && n.input_type() == "radio")?;

@@ -9,9 +9,9 @@ use crate::dom::{realm, NodeId, NodeKind, RealmArena};
 use crate::editing::{inline_level, selection_host, blank, block_of, cell_of, inline_content, island_of, make_br, table_part, within};
 use crate::mutation::Change;
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "editDelete", edit_delete, context_id);
-    crate::dom::register(scope, ns, "deletionRange", deletion_range_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "editDelete", edit_delete);
+    crate::dom::register(scope, ns, "deletionRange", deletion_range_op);
 }
 
 // Whether an island holds an editing host of its own — what no step deletes (Chrome).
@@ -74,7 +74,7 @@ fn edit_delete(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     let (forward, word) = (args.get(4).is_true(), args.get(5).is_true());
     let Ok(steps) = v8::Local::<v8::Array>::try_from(args.get(6)) else { return };
     let steps = v8::Local::new(scope, steps);
-    let Some((cid, caret, changes)) = deletion(scope, &args, steps, (sc, so), (ec, eo), forward, word) else { return };
+    let Some((cid, caret, changes)) = deletion(scope, steps, (sc, so), (ec, eo), forward, word) else { return };
     let mut out: Vec<v8::Local<'_, v8::Value>> = vec![crate::dom::node_value(scope, Some(caret.0))];
     if crate::dom::factory_threw(scope) {
         return;
@@ -91,7 +91,6 @@ fn edit_delete(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 // nothing is deleted.
 pub(crate) fn deletion<'s>(
     scope: &mut v8::PinScope<'s, '_>,
-    args: &v8::FunctionCallbackArguments<'_>,
     steps: v8::Local<'s, v8::Array>,
     (sc, so): (NodeId, u32),
     (ec, eo): (NodeId, u32),
@@ -99,8 +98,8 @@ pub(crate) fn deletion<'s>(
     word: bool,
 ) -> Option<(i32, (NodeId, u32), Vec<Change>)> {
     let collapsed = sc == ec && so == eo;
-    let (host, range, took) = deletion_range(scope, args, (sc, so), (ec, eo), forward, word)?;
-    let caller = crate::dom::realm_id(scope, args);
+    let (host, range, took) = deletion_range(scope, (sc, so), (ec, eo), forward, word)?;
+    let caller = crate::dom::realm_id(scope);
     let cid = crate::dom::dom(scope).arena.get(host).map(|n| n.realm)?;
     let (caret, changes) = delete(scope, caller, steps, host, range, took, forward, collapsed)??;
     Some((cid, caret, changes))
@@ -111,7 +110,6 @@ pub(crate) fn deletion<'s>(
 // what the step took besides; none past the host's edge.
 pub(crate) fn deletion_range(
     scope: &mut v8::PinScope<'_, '_>,
-    args: &v8::FunctionCallbackArguments<'_>,
     (sc, so): (NodeId, u32),
     (ec, eo): (NodeId, u32),
     forward: bool,
@@ -121,7 +119,7 @@ pub(crate) fn deletion_range(
     let (host, ((sc, so), (ec, eo))) = selection_host(&crate::dom::dom(scope).arena, (sc, so), (ec, eo))?;
     // (…the range: the selection's, or the caret's to where a step takes it — none past the host's edge)
     let range = if collapsed {
-        crate::rendered::with_engine(scope, args, |engine, arena, now| {
+        crate::rendered::with_engine(scope, |engine, arena, now| {
             let mut to = if word { arena.caret_word_step(engine, now, sc, so, forward, false) } else { arena.caret_step(engine, now, sc, so, forward, false) }?;
             let mut took = Took::Step;
             // (…a step into an island, or past a block atom, to its far edge: it whole)
@@ -164,7 +162,7 @@ fn deletion_range_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     let (Some(sc), Some(ec)) = (crate::dom::nid_arg(scope, &args, 0), crate::dom::nid_arg(scope, &args, 2)) else { return };
     let (so, eo) = (args.get(1).uint32_value(scope).unwrap_or(0), args.get(3).uint32_value(scope).unwrap_or(0));
     let (forward, word) = (args.get(4).is_true(), args.get(5).is_true());
-    let Some((host, (start, end), _)) = deletion_range(scope, &args, (sc, so), (ec, eo), forward, word) else { return };
+    let Some((host, (start, end), _)) = deletion_range(scope, (sc, so), (ec, eo), forward, word) else { return };
     let Some(cid) = crate::dom::dom(scope).arena.get(host).map(|n| n.realm) else { return };
     let arena = realm(scope, cid);
     let points = [start, end].map(|p| crate::ranges::text_point_of(arena, p));

@@ -37,8 +37,8 @@ fn normalized(digest: &str) -> String {
     digest.trim_end_matches('=').replace('-', "+").replace('_', "/")
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "integrityRefuses", refuses_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "integrityRefuses", refuses_op);
 }
 // __dom.integrityRefuses(bytes, metadata, opaque) -> `integrity_refuses` of a response of `bytes` — a body's bytes
 // object, or a view (blob_data.rs `bytes_arg`) — opaque or not.

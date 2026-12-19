@@ -248,20 +248,20 @@ impl RealmArena {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "imageUpdate", update_op, context_id);
-    crate::dom::register(scope, ns, "imageFetchesStop", fetches_stop, context_id);
-    crate::dom::register(scope, ns, "imageSize", size_op, context_id);
-    crate::dom::register(scope, ns, "imageNaturalSize", natural_size_op, context_id);
-    crate::dom::register(scope, ns, "imageComplete", complete_op, context_id);
-    crate::dom::register(scope, ns, "imageDecodes", decodes_op, context_id);
-    crate::dom::register(scope, ns, "imageUrl", url, context_id);
-    crate::dom::register(scope, ns, "imageLazyPending", lazy_pending, context_id);
-    crate::dom::register(scope, ns, "imageFetchRealm", fetch_realm, context_id);
-    crate::dom::register(scope, ns, "imagesHoldLoad", hold_load, context_id);
-    crate::dom::register(scope, ns, "imageFetchLand", fetch_land, context_id);
-    crate::dom::register(scope, ns, "imageLazyResume", lazy_resume, context_id);
-    crate::dom::register(scope, ns, "takePictureImages", take_picture_images, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "imageUpdate", update_op);
+    crate::dom::register(scope, ns, "imageFetchesStop", fetches_stop);
+    crate::dom::register(scope, ns, "imageSize", size_op);
+    crate::dom::register(scope, ns, "imageNaturalSize", natural_size_op);
+    crate::dom::register(scope, ns, "imageComplete", complete_op);
+    crate::dom::register(scope, ns, "imageDecodes", decodes_op);
+    crate::dom::register(scope, ns, "imageUrl", url);
+    crate::dom::register(scope, ns, "imageLazyPending", lazy_pending);
+    crate::dom::register(scope, ns, "imageFetchRealm", fetch_realm);
+    crate::dom::register(scope, ns, "imagesHoldLoad", hold_load);
+    crate::dom::register(scope, ns, "imageFetchLand", fetch_land);
+    crate::dom::register(scope, ns, "imageLazyResume", lazy_resume);
+    crate::dom::register(scope, ns, "takePictureImages", take_picture_images);
 }
 
 impl RealmArena {
@@ -282,8 +282,8 @@ impl RealmArena {
 }
 // __dom.takePictureImages() -> the `<img>`s owed "update the image data" by a change of their `<picture>`'s `<source>`s
 // (`owe_picture_images`), taken.
-fn take_picture_images(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+fn take_picture_images(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
     let owed = std::mem::take(&mut crate::dom::dom(scope).arena.picture_images_owed);
     rv.set(crate::dom::nodes_value(scope, cid, &owed));
 }
@@ -368,7 +368,7 @@ fn update_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     let Some(id) = element(scope, args.get(0)) else { return };
     let flags = args.get(1).uint32_value(scope).unwrap_or(0);
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(2)) else { return };
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Some(doc) = crate::dom::node_document(scope, id) else { return };
     let arena = crate::dom::realm(scope, cid);
     if !arena.document_fully_active(doc) {
@@ -592,8 +592,8 @@ impl RealmArena {
 }
 // __dom.imageLazyPending() -> whether one of the calling realm's document has (`lazy_pending`): what the rendering update
 // asks before it lays out to resume one (dom-nodes.js `resumeLazyImages`).
-fn lazy_pending(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+fn lazy_pending(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
     rv.set_bool(crate::dom::realm(scope, cid).lazy_pending(Some(cid)));
 }
 // __dom.imageLazyResume(host) — at the rendering update, its layout current: the lazy load intersection observer's steps
@@ -601,7 +601,7 @@ fn lazy_pending(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 // (`resume`); one gone, or whose request a later one aborted, forgotten.
 fn lazy_resume(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(0)) else { return };
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     let mut lazy = std::mem::take(&mut arena.lazy_images);
     lazy.retain(|&(el, load)| arena.get(el).is_some() && arena.image(el).is_some_and(|r| r.live(load)));
@@ -825,8 +825,8 @@ fn settle_decodes(scope: &mut v8::PinScope<'_, '_>, el: v8::Local<'_, v8::Value>
 // instance whose stable state has not come has made no request yet: it goes on to its `load` or its `error` as it would —
 // Chrome and Firefox, with a real image, for an `src` set, a node inserted or a `document.write` in the same task as the
 // `stop()` (rvfn x_real_*, 2026-11-06).
-fn fetches_stop(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+fn fetches_stop(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
     let arena = &mut crate::dom::dom(scope).arena;
     let mut stopped: Vec<(NodeId, u32)> = arena.image_fetches.values().filter(|f| f.realm == cid).map(|f| (f.node, f.load)).collect();
     arena.image_fetches.retain(|_, f| f.realm != cid);
@@ -968,7 +968,7 @@ pub(crate) fn begin_host_fetch(scope: &mut v8::PinScope<'_, '_>, realm: i32, id:
 // later request aborted.
 fn fetch_land(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(2)) else { return rv.set_bool(false) };
     let arena = &mut crate::dom::dom(scope).arena;
     let Some(f) = arena.image_fetches.get(&id) else { return rv.set_bool(false) };

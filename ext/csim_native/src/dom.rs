@@ -139,7 +139,7 @@ pub(crate) enum Relation {
 fn nodes_under(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(root) = nid_arg(scope, &args, 0) else { return };
     let named = crate::dom::f64_arg(args.get(1)).to_vec();
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = realm(scope, cid);
     let kept: Vec<NodeId> = named
         .iter()
@@ -2896,8 +2896,8 @@ impl RealmArena {
 
 // The per-isolate DOM: the node arena, with each realm's state (keyed by rusty_racer's context_id — main = 0,
 // frames 1,2,…), plus the isolate-scoped instance templates every wrapper is stamped from. Reached from any
-// callback via dom(scope); an op works in its realm's state by the context_id carried as each realm's `__dom`
-// function data (see `realm_id` / `realm` / `install`). Templates serve every realm.
+// callback via dom(scope); an op works in its realm's state by the context_id the context it runs in carries — its
+// function's realm's (see `realm_id` / `realm` / `install`). Templates serve every realm.
 #[derive(Default)]
 pub(crate) struct Dom {
     // The slots of the nodes V8 collected, to be freed (`node_handle::reclaim`).
@@ -2913,9 +2913,9 @@ pub(crate) struct Dom {
     // holds in its internal field — its brand, which a node's object is told by (`node_handle::handle_of`).
     pub(crate) node_template: Option<v8::Global<v8::FunctionTemplate>>,
     pub(crate) node_brand: Option<v8::Global<v8::External>>,
-    // The private key each realm's global carries its realm id under (`realm_of_global`) — a property no script sees,
-    // not a context's embedder data: a context slot gives V8 a finalizer to run at teardown (rusty_racer's
-    // `id_of_context` says why it keeps none either).
+    // The private key each realm's global carries its realm id under (`realm_of_global`) — a property no script sees.
+    // (Its context carries it too, for its ops, in V8's own embedder data — `realm_id` — never in a rusty_v8 context slot:
+    // that gives V8 a finalizer to run at teardown, as rusty_racer's `id_of_context` says.)
     realm_key: Option<v8::Global<v8::Private>>,
     // …and the one it carries its engine ops under (`engine_of`): another realm's code holding the window reaches them so.
     engine_key: Option<v8::Global<v8::Private>>,
@@ -2923,6 +2923,8 @@ pub(crate) struct Dom {
     // taken off the bindings' `__csimTakeEngine` as the realm is installed — which a platform function is one of
     // (`is_platform_function`).
     snapshot_scripts: Vec<i32>,
+    // The ops every realm's `__dom` holds, by name: each one's function template, made once an isolate (`register`).
+    op_entries: std::collections::HashMap<&'static str, OpEntry>,
     // The template a legacy platform object with an indexed getter is made from (legacy.rs).
     pub(crate) indexed_template: Option<v8::Global<v8::ObjectTemplate>>,
     // …and the one an HTMLAllCollection is (legacy.rs `allCollectionObject`).
@@ -3098,12 +3100,22 @@ pub(crate) fn dom<'s>(scope: &'s mut v8::PinScope<'_, '_>) -> &'s mut Dom {
 const NODE_WEIGHT: i64 = std::mem::size_of::<NodeData>() as i64;
 const EXTERNAL_STEP: i64 = 1 << 20;
 
-// The context_id of the realm whose `__dom` invoked this callback — carried as each realm's `__dom`
-// function DATA (set in `install`), so an op works in its OWN realm's state. `0` (main) when
-// unset. This is how the isolate-global `Dom` is partitioned per realm without threading a realm id
-// through the JS op signatures.
-pub(crate) fn realm_id(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> i32 {
-    args.data().int32_value(scope).unwrap_or(0)
+// The context_id of the realm whose `__dom` invoked this callback, so an op works in its OWN realm's state: the realm
+// its function was made in, whose context V8 enters as it calls it — which carries its id in its embedder data
+// (`install`). `0` (main) where it carries none. This is how the isolate-global `Dom` is partitioned per realm without
+// threading a realm id through the JS op signatures, or giving each realm its own op functions' templates to carry it.
+pub(crate) fn realm_id(scope: &mut v8::PinScope<'_, '_>) -> i32 {
+    // SAFETY: the shim reads the isolate's current context, in a callback's handle scope, on the isolate's thread.
+    unsafe { csim_current_realm(scope.as_raw_isolate_ptr(), REALM_FIELD, 0) }
+}
+// The embedder data field of a realm's context its id is in (`realm_id`), past rusty_v8's own two: index 1 its context
+// slots' annex, which a field past it has the shim hold null (`csim_context_set_realm`).
+const REALM_FIELD: i32 = 2;
+const ANNEX_FIELD: i32 = 1;
+// src/v8_shim.cc: a context's realm, set and read.
+unsafe extern "C" {
+    fn csim_context_set_realm(isolate: v8::UnsafeRawIsolatePtr, context: *const v8::Context, annex: i32, index: i32, realm: i32);
+    fn csim_current_realm(isolate: v8::UnsafeRawIsolatePtr, index: i32, fallback: i32) -> i32;
 }
 
 // The arena, holding realm `cid`'s state (`RealmArena::enter`) — the realm whose `__dom` an op was called through.
@@ -3414,8 +3426,8 @@ pub(crate) fn call_host_step<'s>(scope: &mut v8::PinScope<'s, '_>, name: &str, a
 
 // Install the realm's engine ops (`__dom`: the arena build / query / match surface + attrsView) into |ctx|, building
 // the isolate-shared templates on first call. Mirrors install_host_namespace's shape (its own
-// HandleScope + ContextScope, safe to re-run per realm — each realm gets its own function set carrying
-// its context_id).
+// HandleScope + ContextScope, safe to re-run per realm — each realm gets its own functions, made from the isolate's
+// templates, which find their realm by its context: its id in its embedder data, `realm_id`).
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8::Context>, context_id: i32) {
     v8::scope!(let scope, &mut *scope);
     let context = v8::Local::new(scope, ctx);
@@ -3428,6 +3440,9 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     let key = realm_key(scope);
     let id = v8::Integer::new(scope, context_id);
     global.set_private(scope, key, id.into());
+    // (…and its context, the one its ops run in: `realm_id`)
+    // SAFETY: `context` is a live context of this isolate, entered on its thread.
+    unsafe { csim_context_set_realm(scope.as_raw_isolate_ptr(), &*context, ANNEX_FIELD, REALM_FIELD, context_id) };
     // A new context for a realm id the arena has seen (main's, at every warm reset): nothing of the old context is
     // reachable from it any more, so its nodes go now, as they would one by one as V8 collected them.
     crate::pointer::realm_gone(scope, context_id);
@@ -3440,9 +3455,11 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
 
     // The arena for this realm is created lazily (realm(scope, cid) on first touch) and cleared per
     // page by resetArena, so a re-installed realm (main = context_id 0 on every reset) reuses its slot
-    // rather than accumulating. Each op below carries `context_id` as its function data so it works in
-    // THIS realm's state.
-    let ns = v8::Object::new(scope);
+    // rather than accumulating. Each op below works in the state of the realm whose context it runs in: THIS realm's.
+    // The object holding them is made a dictionary from the start, as its ~1500 properties would make it anyway: no
+    // realm makes the ~1000 maps its first properties would each add a transition to the realm's Object maps for.
+    let object_prototype = v8::Object::new(scope).get_prototype(scope).expect("an object's prototype");
+    let ns = v8::Object::with_prototype_and_properties(scope, object_prototype, &[], &[]);
     // The constructor every node's object is made through (node_handle.rs).
     if let Some(base) = crate::node_handle::base_function(scope) {
         let key = v8::String::new(scope, "NodeBase").expect("a short string");
@@ -3453,175 +3470,175 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
         let key = v8::String::new(scope, "RangeBase").expect("a short string");
         ns.set(scope, key.into(), base.into());
     }
-    crate::ranges::install(scope, ns, context_id);
+    crate::ranges::install(scope, ns);
     // …the constructor every NodeIterator's state is held by, and its ops (node_iterators.rs)
     if let Some(base) = crate::node_iterators::base_function(scope) {
         let key = v8::String::new(scope, "NodeIteratorBase").expect("a short string");
         ns.set(scope, key.into(), base.into());
     }
-    crate::node_iterators::install(scope, ns, context_id);
+    crate::node_iterators::install(scope, ns);
     // …and an attribute's token set (token_list.rs)
-    crate::token_list::install(scope, ns, context_id);
+    crate::token_list::install(scope, ns);
     // …and the element lists named by a filter (collections.rs)
     crate::collections::install(scope, ns, context_id);
-    crate::mutation_observers::install(scope, ns, context_id);
-    crate::navigables::install(scope, ns, context_id);
-    crate::unload_walks::install(scope, ns, context_id);
-    crate::frame_navigation::install(scope, ns, context_id);
-    crate::frame_response::install(scope, ns, context_id);
-    crate::worker_import::install(scope, ns, context_id);
-    crate::load_gates::install(scope, ns, context_id);
+    crate::mutation_observers::install(scope, ns);
+    crate::navigables::install(scope, ns);
+    crate::unload_walks::install(scope, ns);
+    crate::frame_navigation::install(scope, ns);
+    crate::frame_response::install(scope, ns);
+    crate::worker_import::install(scope, ns);
+    crate::load_gates::install(scope, ns);
     crate::document_state::install(scope, ns, context_id);
-    crate::document_lifecycle::install(scope, ns, context_id);
-    crate::document_members::install(scope, ns, context_id);
-    crate::documents::install(scope, ns, context_id);
-    crate::toggle_tasks::install(scope, ns, context_id);
-    crate::selected_coordinates::install(scope, ns, context_id);
-    crate::realm_location::install(scope, ns, context_id);
-    crate::document_init::install(scope, ns, context_id);
-    crate::referrer::install(scope, ns, context_id);
-    crate::font_resolve::install(scope, ns, context_id);
-    crate::subresource_obtain::install(scope, ns, context_id);
-    crate::sheet_feed::install(scope, ns, context_id);
-    crate::geolocation::install(scope, ns, context_id);
-    crate::resize_observers::install(scope, ns, context_id);
-    crate::perf_timeline::install(scope, ns, context_id);
-    crate::xhr_state::install(scope, ns, context_id);
-    crate::element_flags::install(scope, ns, context_id);
+    crate::document_lifecycle::install(scope, ns);
+    crate::document_members::install(scope, ns);
+    crate::documents::install(scope, ns);
+    crate::toggle_tasks::install(scope, ns);
+    crate::selected_coordinates::install(scope, ns);
+    crate::realm_location::install(scope, ns);
+    crate::document_init::install(scope, ns);
+    crate::referrer::install(scope, ns);
+    crate::font_resolve::install(scope, ns);
+    crate::subresource_obtain::install(scope, ns);
+    crate::sheet_feed::install(scope, ns);
+    crate::geolocation::install(scope, ns);
+    crate::resize_observers::install(scope, ns);
+    crate::perf_timeline::install(scope, ns);
+    crate::xhr_state::install(scope, ns);
+    crate::element_flags::install(scope, ns);
     crate::foreign_observations::install(scope, ns);
-    crate::observations::install(scope, ns, context_id);
-    crate::intersection_observers::install(scope, ns, context_id);
-    crate::scroll_events::install(scope, ns, context_id);
+    crate::observations::install(scope, ns);
+    crate::intersection_observers::install(scope, ns);
+    crate::scroll_events::install(scope, ns);
     crate::timers::install(scope, ns, context_id);
     crate::agent_clock::install(scope, ns, context_id, context);
-    crate::ce_reactions::install(scope, ns, context_id);
-    crate::scroll_boxes::install(scope, ns, context_id);
-    crate::form_entries::install(scope, ns, context_id);
-    crate::caret::install(scope, ns, context_id);
-    crate::text_geometry::install(scope, ns, context_id);
+    crate::ce_reactions::install(scope, ns);
+    crate::scroll_boxes::install(scope, ns);
+    crate::form_entries::install(scope, ns);
+    crate::caret::install(scope, ns);
+    crate::text_geometry::install(scope, ns);
     // …and the tree mutation algorithms' checks (mutation.rs)
-    crate::mutation::install(scope, ns, context_id);
+    crate::mutation::install(scope, ns);
     // …and where one node is against another (traversal.rs)
-    crate::traversal::install(scope, ns, context_id);
+    crate::traversal::install(scope, ns);
     // …and the namespace lookups (namespaces.rs)
-    crate::namespaces::install(scope, ns, context_id);
+    crate::namespaces::install(scope, ns);
     // …and the event path through shadow trees (event_path.rs)
-    crate::event_handlers::install(scope, ns, context_id);
-    crate::event_path::install(scope, ns, context_id);
+    crate::event_handlers::install(scope, ns);
+    crate::event_path::install(scope, ns);
     // …and the realm's id, which spaces its nodes' handle ids apart from every other realm's (dom-nodes.js `Node`).
     let key = v8::String::new(scope, "realmId").expect("a short string");
     let id = v8::Integer::new(scope, context_id);
     ns.set(scope, key.into(), id.into());
     // A node's making, and the id-level queries over the tree (query / matchesId).
-    register(scope, ns, "importNode", import_node, context_id);
-    register(scope, ns, "setElementPrefix", set_element_prefix, context_id);
+    register(scope, ns, "importNode", import_node);
+    register(scope, ns, "setElementPrefix", set_element_prefix);
     // Every other node kind, character-data changes, and the parser's per-node tree steps.
-    register(scope, ns, "createNode", create_node, context_id);
-    register(scope, ns, "setData", set_data, context_id);
-    register(scope, ns, "appendData", append_data, context_id);
-    register(scope, ns, "insertChild", insert_child, context_id);
-    register(scope, ns, "removeChildren", remove_children, context_id);
-    register(scope, ns, "inspectNode", inspect_node, context_id);
+    register(scope, ns, "createNode", create_node);
+    register(scope, ns, "setData", set_data);
+    register(scope, ns, "appendData", append_data);
+    register(scope, ns, "insertChild", insert_child);
+    register(scope, ns, "removeChildren", remove_children);
+    register(scope, ns, "inspectNode", inspect_node);
     // Element state no attribute carries, for the state pseudo-classes (`:checked`, `:focus`, `:hover`, …).
-    register(scope, ns, "setState", set_state, context_id);
+    register(scope, ns, "setState", set_state);
     register_fast(scope, ns, "state", state, STATE_FAST, context_id);
     register_fast(scope, ns, "realmOf", realm_of, REALM_OF_FAST, context_id);
     register_fast(scope, ns, "isConnected", is_connected, IS_CONNECTED_FAST, context_id);
-    register(scope, ns, "relativeNode", relative_node, context_id);
-    register(scope, ns, "childAt", child_at, context_id);
-    register(scope, ns, "nodeOf", node_of, context_id);
-    register(scope, ns, "childNodes", child_nodes, context_id);
+    register(scope, ns, "relativeNode", relative_node);
+    register(scope, ns, "childAt", child_at);
+    register(scope, ns, "nodeOf", node_of);
+    register(scope, ns, "childNodes", child_nodes);
     register_fast(scope, ns, "childCount", child_count, CHILD_COUNT_FAST, context_id);
     register_fast(scope, ns, "childIndex", child_index_op, CHILD_INDEX_FAST, context_id);
     register_fast(scope, ns, "contains", contains, CONTAINS_FAST, context_id);
-    register(scope, ns, "setArena", set_arena, context_id);
-    register(scope, ns, "setNodeFactory", set_node_factory, context_id);
-    register(scope, ns, "arenaOf", arena_of, context_id);
-    register(scope, ns, "pseudoBox", pseudo_box, context_id);
-    register(scope, ns, "directionality", directionality, context_id);
-    register(scope, ns, "setTemplateContent", set_template_content, context_id);
-    register(scope, ns, "doctypeField", doctype_field, context_id);
-    register(scope, ns, "setIsValue", set_is_value, context_id);
-    register(scope, ns, "setContainerMargins", set_container_margins, context_id);
-    register(scope, ns, "setShadowHost", set_shadow_host, context_id);
-    register(scope, ns, "shadowInit", shadow_init, context_id);
-    register(scope, ns, "setShadowInit", set_shadow_init, context_id);
+    register(scope, ns, "setArena", set_arena);
+    register(scope, ns, "setNodeFactory", set_node_factory);
+    register(scope, ns, "arenaOf", arena_of);
+    register(scope, ns, "pseudoBox", pseudo_box);
+    register(scope, ns, "directionality", directionality);
+    register(scope, ns, "setTemplateContent", set_template_content);
+    register(scope, ns, "doctypeField", doctype_field);
+    register(scope, ns, "setIsValue", set_is_value);
+    register(scope, ns, "setContainerMargins", set_container_margins);
+    register(scope, ns, "setShadowHost", set_shadow_host);
+    register(scope, ns, "shadowInit", shadow_init);
+    register(scope, ns, "setShadowInit", set_shadow_init);
     // Slot assignment (slots.rs): what each slot is assigned, run over a shadow tree as what it depends on changes, and
     // read back by its slots and its slottables.
-    register(scope, ns, "assignSlots", assign_slots, context_id);
-    register(scope, ns, "slotAssign", slot_assign, context_id);
-    register(scope, ns, "assignedSlotOf", assigned_slot_of, context_id);
-    register(scope, ns, "assignedNodesOf", assigned_nodes_of, context_id);
-    register(scope, ns, "setCustomStates", set_custom_states, context_id);
-    register(scope, ns, "query", query, context_id);
-    register(scope, ns, "matches", matches, context_id);
-    register(scope, ns, "closest", closest, context_id);
-    register(scope, ns, "pseudoElementSelector", pseudo_element_selector, context_id);
-    register(scope, ns, "effectPseudoElement", effect_pseudo_element, context_id);
-    register(scope, ns, "xpathPrefixes", xpath_prefixes, context_id);
-    register(scope, ns, "xpathEvaluate", xpath_evaluate, context_id);
-    register(scope, ns, "nodePath", node_path_op, context_id);
-    register(scope, ns, "resetArena", reset_arena, context_id);
+    register(scope, ns, "assignSlots", assign_slots);
+    register(scope, ns, "slotAssign", slot_assign);
+    register(scope, ns, "assignedSlotOf", assigned_slot_of);
+    register(scope, ns, "assignedNodesOf", assigned_nodes_of);
+    register(scope, ns, "setCustomStates", set_custom_states);
+    register(scope, ns, "query", query);
+    register(scope, ns, "matches", matches);
+    register(scope, ns, "closest", closest);
+    register(scope, ns, "pseudoElementSelector", pseudo_element_selector);
+    register(scope, ns, "effectPseudoElement", effect_pseudo_element);
+    register(scope, ns, "xpathPrefixes", xpath_prefixes);
+    register(scope, ns, "xpathEvaluate", xpath_evaluate);
+    register(scope, ns, "nodePath", node_path_op);
+    register(scope, ns, "resetArena", reset_arena);
     // The style engine (stylo): the `@font-face` rules of a document's sheets (which sheet_feed.rs hands it).
     // …the realm's sheets they are made of (sheets.rs).
-    register(scope, ns, "sheetDrop", sheet_drop, context_id);
-    crate::style_sheet_object::install(scope, ns, context_id);
+    register(scope, ns, "sheetDrop", sheet_drop);
+    crate::style_sheet_object::install(scope, ns);
     // …and CSSOM's rules over them (cssom_rule.rs).
-    crate::font_feature_rule::install(scope, ns, context_id);
-    register(scope, ns, "ruleRules", rule_rules, context_id);
-    register(scope, ns, "ruleText", rule_text, context_id);
-    register(scope, ns, "ruleGet", rule_get, context_id);
-    register(scope, ns, "ruleItems", rule_items, context_id);
-    register(scope, ns, "ruleSet", rule_set, context_id);
-    register(scope, ns, "ruleInsert", rule_insert, context_id);
-    register(scope, ns, "ruleDelete", rule_delete, context_id);
-    register(scope, ns, "keyframeAppend", keyframe_append, context_id);
-    register(scope, ns, "keyframeFind", keyframe_find, context_id);
-    register(scope, ns, "keyframeDelete", keyframe_delete, context_id);
-    register(scope, ns, "importSheet", import_sheet, context_id);
-    register(scope, ns, "ruleDrop", rule_drop, context_id);
-    register(scope, ns, "sheetMedia", sheet_media, context_id);
-    register(scope, ns, "sheetDisabled", sheet_disabled, context_id);
-    register(scope, ns, "mediaText", media_text, context_id);
-    register(scope, ns, "sheetMediaText", sheet_media_text, context_id);
-    crate::adopted_sheets::install(scope, ns, context_id);
-    register(scope, ns, "mediaQueries", media_queries, context_id);
-    register(scope, ns, "mediaAppend", media_append, context_id);
-    register(scope, ns, "mediaDelete", media_delete, context_id);
-    register(scope, ns, "styleValue", style_value, context_id);
-    register(scope, ns, "styleProperties", style_properties, context_id);
+    crate::font_feature_rule::install(scope, ns);
+    register(scope, ns, "ruleRules", rule_rules);
+    register(scope, ns, "ruleText", rule_text);
+    register(scope, ns, "ruleGet", rule_get);
+    register(scope, ns, "ruleItems", rule_items);
+    register(scope, ns, "ruleSet", rule_set);
+    register(scope, ns, "ruleInsert", rule_insert);
+    register(scope, ns, "ruleDelete", rule_delete);
+    register(scope, ns, "keyframeAppend", keyframe_append);
+    register(scope, ns, "keyframeFind", keyframe_find);
+    register(scope, ns, "keyframeDelete", keyframe_delete);
+    register(scope, ns, "importSheet", import_sheet);
+    register(scope, ns, "ruleDrop", rule_drop);
+    register(scope, ns, "sheetMedia", sheet_media);
+    register(scope, ns, "sheetDisabled", sheet_disabled);
+    register(scope, ns, "mediaText", media_text);
+    register(scope, ns, "sheetMediaText", sheet_media_text);
+    crate::adopted_sheets::install(scope, ns);
+    register(scope, ns, "mediaQueries", media_queries);
+    register(scope, ns, "mediaAppend", media_append);
+    register(scope, ns, "mediaDelete", media_delete);
+    register(scope, ns, "styleValue", style_value);
+    register(scope, ns, "styleProperties", style_properties);
     // CSSOM's declaration blocks, over the engine's (cssom_decl.rs): each takes the block's TEXT, its kind and the
     // document's mode.
-    register(scope, ns, "declValue", decl_value, context_id);
-    register(scope, ns, "declImportant", decl_important, context_id);
-    register(scope, ns, "declText", decl_text, context_id);
-    register(scope, ns, "declNames", decl_names, context_id);
-    register(scope, ns, "declSet", decl_set, context_id);
-    register(scope, ns, "declRemove", decl_remove, context_id);
-    register(scope, ns, "declReplace", decl_replace, context_id);
-    register(scope, ns, "declSupports", decl_supports, context_id);
-    register(scope, ns, "declSupportsCondition", decl_supports_condition, context_id);
-    register(scope, ns, "cssNumber", css_number, context_id);
-    register(scope, ns, "mediaMatches", media_matches, context_id);
-    register(scope, ns, "cssEscape", css_escape, context_id);
-    register(scope, ns, "styleTick", style_tick, context_id);
-    register(scope, ns, "styleCommitPending", style_commit_pending, context_id);
-    register(scope, ns, "styleTakeAnimationEvents", style_take_animation_events, context_id);
-    crate::animation_ops::install(scope, ns, context_id);
-    crate::walk_ops::install(scope, ns, context_id);
-    crate::geometry::install(scope, ns, context_id);
-    crate::hit_test::install(scope, ns, context_id);
-    crate::scroll_into_view::install(scope, ns, context_id);
-    crate::rendered::install(scope, ns, context_id);
-    crate::displayed::install(scope, ns, context_id);
-    crate::focus::install(scope, ns, context_id);
-    crate::focus_update::install(scope, ns, context_id);
-    crate::autofocus::install(scope, ns, context_id);
-    crate::sheet_owners::install(scope, ns, context_id);
-    crate::link_resource::install(scope, ns, context_id);
-    crate::link_loads::install(scope, ns, context_id);
-    crate::blob_urls::install(scope, ns, context_id);
-    crate::blob_rules::install(scope, ns, context_id);
+    register(scope, ns, "declValue", decl_value);
+    register(scope, ns, "declImportant", decl_important);
+    register(scope, ns, "declText", decl_text);
+    register(scope, ns, "declNames", decl_names);
+    register(scope, ns, "declSet", decl_set);
+    register(scope, ns, "declRemove", decl_remove);
+    register(scope, ns, "declReplace", decl_replace);
+    register(scope, ns, "declSupports", decl_supports);
+    register(scope, ns, "declSupportsCondition", decl_supports_condition);
+    register(scope, ns, "cssNumber", css_number);
+    register(scope, ns, "mediaMatches", media_matches);
+    register(scope, ns, "cssEscape", css_escape);
+    register(scope, ns, "styleTick", style_tick);
+    register(scope, ns, "styleCommitPending", style_commit_pending);
+    register(scope, ns, "styleTakeAnimationEvents", style_take_animation_events);
+    crate::animation_ops::install(scope, ns);
+    crate::walk_ops::install(scope, ns);
+    crate::geometry::install(scope, ns);
+    crate::hit_test::install(scope, ns);
+    crate::scroll_into_view::install(scope, ns);
+    crate::rendered::install(scope, ns);
+    crate::displayed::install(scope, ns);
+    crate::focus::install(scope, ns);
+    crate::focus_update::install(scope, ns);
+    crate::autofocus::install(scope, ns);
+    crate::sheet_owners::install(scope, ns);
+    crate::link_resource::install(scope, ns);
+    crate::link_loads::install(scope, ns);
+    crate::blob_urls::install(scope, ns);
+    crate::blob_rules::install(scope, ns);
     let edges = dom(scope).arena.edge_gen.store();
     view_word(scope, ns, "edgeGen", edges);
     let changes = dom(scope).arena.change_flags.store();
@@ -3632,153 +3649,153 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     if let (Some(view), Some(key)) = (v8::Uint32Array::new(scope, buffer, 0, GENERATIONS), v8::String::new(scope, "generations")) {
         ns.set(scope, key.into(), view.into());
     }
-    crate::change_on_blur::install(scope, ns, context_id);
-    crate::character_data::install(scope, ns, context_id);
-    crate::element_references::install(scope, ns, context_id);
-    crate::svg_geometry::install(scope, ns, context_id);
-    crate::cloning::install(scope, ns, context_id);
-    crate::range_contents::install(scope, ns, context_id);
-    crate::editing_commands::install(scope, ns, context_id);
-    crate::editing_delete::install(scope, ns, context_id);
-    crate::editing_insert::install(scope, ns, context_id);
-    crate::xml_parse::install(scope, ns, context_id);
-    crate::custom_elements::install(scope, ns, context_id);
-    crate::details::install(scope, ns, context_id);
-    crate::adopt::install(scope, ns, context_id);
-    crate::script::install(scope, ns, context_id);
-    crate::script_fetch::install(scope, ns, context_id);
-    crate::script_lists::install(scope, ns, context_id);
-    crate::dialogs::install(scope, ns, context_id);
+    crate::change_on_blur::install(scope, ns);
+    crate::character_data::install(scope, ns);
+    crate::element_references::install(scope, ns);
+    crate::svg_geometry::install(scope, ns);
+    crate::cloning::install(scope, ns);
+    crate::range_contents::install(scope, ns);
+    crate::editing_commands::install(scope, ns);
+    crate::editing_delete::install(scope, ns);
+    crate::editing_insert::install(scope, ns);
+    crate::xml_parse::install(scope, ns);
+    crate::custom_elements::install(scope, ns);
+    crate::details::install(scope, ns);
+    crate::adopt::install(scope, ns);
+    crate::script::install(scope, ns);
+    crate::script_fetch::install(scope, ns);
+    crate::script_lists::install(scope, ns);
+    crate::dialogs::install(scope, ns);
     crate::connection_steps::install(scope, ns, context_id);
-    crate::text_selection::install(scope, ns, context_id);
-    crate::intersection::install(scope, ns, context_id);
-    crate::node_handle::install_listeners(scope, ns, context_id);
-    crate::resolved::install(scope, ns, context_id);
-    crate::mime::install(scope, ns, context_id);
-    crate::font_faces::install(scope, ns, context_id);
-    crate::canvas::install(scope, ns, context_id);
-    crate::canvas_state::install(scope, ns, context_id);
-    crate::selection::install(scope, ns, context_id);
-    crate::canvas_text::install(scope, ns, context_id);
-    crate::canvas_paint::install(scope, ns, context_id);
-    crate::media::install(scope, ns, context_id);
-    crate::realm_identity::install(scope, ns, context_id);
-    crate::select_options::install(scope, ns, context_id);
-    crate::text_setters::install(scope, ns, context_id);
-    crate::user_activation::install(scope, ns, context_id);
-    crate::system_clipboard::install(scope, ns, context_id);
-    crate::blob_registry::install(scope, ns, context_id);
-    crate::image_requests::install(scope, ns, context_id);
-    crate::command_state::install(scope, ns, context_id);
-    crate::drag_and_drop::install(scope, ns, context_id);
-    crate::drag_data_store::install(scope, ns, context_id);
-    crate::search_params::install(scope, ns, context_id);
-    crate::request_state::install(scope, ns, context_id);
-    crate::response_state::install(scope, ns, context_id);
-    crate::url_pattern::install(scope, ns, context_id);
-    crate::sw_router::install(scope, ns, context_id);
-    crate::ws_state::install(scope, ns, context_id);
-    crate::event_source_state::install(scope, ns, context_id);
-    crate::extendable_events::install(scope, ns, context_id);
-    crate::font_face_state::install(scope, ns, context_id);
-    crate::font_face_set::install(scope, ns, context_id);
-    crate::service_worker::install(scope, ns, context_id);
-    crate::storage_areas::install(scope, ns, context_id);
-    crate::paint::install(scope, ns, context_id);
-    crate::keys::install(scope, ns, context_id);
-    crate::cache_storage::install(scope, ns, context_id);
-    crate::cache_matching::install(scope, ns, context_id);
-    crate::webcrypto::install(scope, ns, context_id);
-    crate::webauthn::install(scope, ns, context_id);
-    crate::integrity::install(scope, ns, context_id);
-    crate::pointer::install(scope, ns, context_id);
-    crate::viewport::install(scope, ns, context_id);
-    crate::navigator::install(scope, ns, context_id);
-    crate::navigation_plan::install(scope, ns, context_id);
-    crate::location_navigation::install(scope, ns, context_id);
-    crate::javascript_urls::install(scope, ns, context_id);
-    crate::module_map::install(scope, ns, context_id);
-    crate::canvas_path::install(scope, ns, context_id);
-    crate::dom_matrix::install(scope, ns, context_id);
-    crate::validity::install(scope, ns, context_id);
-    crate::form_state::install(scope, ns, context_id);
-    crate::combobox::install(scope, ns, context_id);
-    crate::input_types::install(scope, ns, context_id);
-    crate::data_url::install(scope, ns, context_id);
-    crate::declarative_refresh::install(scope, ns, context_id);
-    crate::event_stream::install(scope, ns, context_id);
-    crate::fetch_request::install(scope, ns, context_id);
-    crate::sw_request::install(scope, ns, context_id);
-    crate::sw_registry::install(scope, ns, context_id);
-    crate::sw_objects::install(scope, ns, context_id);
-    crate::worker_creation::install(scope, ns, context_id);
-    crate::fetch_rules::install(scope, ns, context_id);
-    crate::subresource_plan::install(scope, ns, context_id);
-    crate::headers::install(scope, ns, context_id);
-    crate::resource_timing::install(scope, ns, context_id);
-    crate::multipart::install(scope, ns, context_id);
-    crate::idb::install(scope, ns, context_id);
-    crate::wasm::install(scope, ns, context_id);
-    crate::session_history::install(scope, ns, context_id);
-    crate::agents::install(scope, ns, context_id);
-    crate::idb_databases::install(scope, ns, context_id);
-    crate::web_locks::install(scope, ns, context_id);
+    crate::text_selection::install(scope, ns);
+    crate::intersection::install(scope, ns);
+    crate::node_handle::install_listeners(scope, ns);
+    crate::resolved::install(scope, ns);
+    crate::mime::install(scope, ns);
+    crate::font_faces::install(scope, ns);
+    crate::canvas::install(scope, ns);
+    crate::canvas_state::install(scope, ns);
+    crate::selection::install(scope, ns);
+    crate::canvas_text::install(scope, ns);
+    crate::canvas_paint::install(scope, ns);
+    crate::media::install(scope, ns);
+    crate::realm_identity::install(scope, ns);
+    crate::select_options::install(scope, ns);
+    crate::text_setters::install(scope, ns);
+    crate::user_activation::install(scope, ns);
+    crate::system_clipboard::install(scope, ns);
+    crate::blob_registry::install(scope, ns);
+    crate::image_requests::install(scope, ns);
+    crate::command_state::install(scope, ns);
+    crate::drag_and_drop::install(scope, ns);
+    crate::drag_data_store::install(scope, ns);
+    crate::search_params::install(scope, ns);
+    crate::request_state::install(scope, ns);
+    crate::response_state::install(scope, ns);
+    crate::url_pattern::install(scope, ns);
+    crate::sw_router::install(scope, ns);
+    crate::ws_state::install(scope, ns);
+    crate::event_source_state::install(scope, ns);
+    crate::extendable_events::install(scope, ns);
+    crate::font_face_state::install(scope, ns);
+    crate::font_face_set::install(scope, ns);
+    crate::service_worker::install(scope, ns);
+    crate::storage_areas::install(scope, ns);
+    crate::paint::install(scope, ns);
+    crate::keys::install(scope, ns);
+    crate::cache_storage::install(scope, ns);
+    crate::cache_matching::install(scope, ns);
+    crate::webcrypto::install(scope, ns);
+    crate::webauthn::install(scope, ns);
+    crate::integrity::install(scope, ns);
+    crate::pointer::install(scope, ns);
+    crate::viewport::install(scope, ns);
+    crate::navigator::install(scope, ns);
+    crate::navigation_plan::install(scope, ns);
+    crate::location_navigation::install(scope, ns);
+    crate::javascript_urls::install(scope, ns);
+    crate::module_map::install(scope, ns);
+    crate::canvas_path::install(scope, ns);
+    crate::dom_matrix::install(scope, ns);
+    crate::validity::install(scope, ns);
+    crate::form_state::install(scope, ns);
+    crate::combobox::install(scope, ns);
+    crate::input_types::install(scope, ns);
+    crate::data_url::install(scope, ns);
+    crate::declarative_refresh::install(scope, ns);
+    crate::event_stream::install(scope, ns);
+    crate::fetch_request::install(scope, ns);
+    crate::sw_request::install(scope, ns);
+    crate::sw_registry::install(scope, ns);
+    crate::sw_objects::install(scope, ns);
+    crate::worker_creation::install(scope, ns);
+    crate::fetch_rules::install(scope, ns);
+    crate::subresource_plan::install(scope, ns);
+    crate::headers::install(scope, ns);
+    crate::resource_timing::install(scope, ns);
+    crate::multipart::install(scope, ns);
+    crate::idb::install(scope, ns);
+    crate::wasm::install(scope, ns);
+    crate::session_history::install(scope, ns);
+    crate::agents::install(scope, ns);
+    crate::idb_databases::install(scope, ns);
+    crate::web_locks::install(scope, ns);
     crate::abort_signal::install(scope, ns, context_id);
-    crate::message_ports::install(scope, ns, context_id);
-    crate::broadcast_channels::install(scope, ns, context_id);
-    crate::window_mail::install(scope, ns, context_id);
-    crate::media_query_lists::install(scope, ns, context_id);
-    crate::image_bitmaps::install(scope, ns, context_id);
-    crate::offscreen_canvas::install(scope, ns, context_id);
-    crate::canvas_image::install(scope, ns, context_id);
-    crate::caret_moves::install(scope, ns, context_id);
-    crate::blob_data::install(scope, ns, context_id);
-    crate::tables::install(scope, ns, context_id);
-    crate::attributes::install(scope, ns, context_id);
-    crate::selected_content::install(scope, ns, context_id);
-    crate::nonce::install(scope, ns, context_id);
-    crate::popovers::install(scope, ns, context_id);
-    crate::close_watchers::install(scope, ns, context_id);
-    crate::activation::install(scope, ns, context_id);
-    crate::input_value::install(scope, ns, context_id);
-    crate::image_encode::install(scope, ns, context_id);
-    crate::serialize::install(scope, ns, context_id);
-    crate::html_parse::install(scope, ns, context_id);
-    crate::hyperlinks::install(scope, ns, context_id);
-    crate::url_ops::install(scope, ns, context_id);
-    crate::text_codec::install(scope, ns, context_id);
-    crate::values::install(scope, ns, context_id);
-    crate::clone::install(scope, ns, context_id);
-    crate::legacy::install(scope, ns, context_id);
-    crate::reflect::install(scope, ns, context_id);
-    crate::host_reads::install(scope, ns, context_id);
-    crate::document_encoding::install(scope, ns, context_id);
-    register(scope, ns, "nowNanos", now_nanos, context_id);
+    crate::message_ports::install(scope, ns);
+    crate::broadcast_channels::install(scope, ns);
+    crate::window_mail::install(scope, ns);
+    crate::media_query_lists::install(scope, ns);
+    crate::image_bitmaps::install(scope, ns);
+    crate::offscreen_canvas::install(scope, ns);
+    crate::canvas_image::install(scope, ns);
+    crate::caret_moves::install(scope, ns);
+    crate::blob_data::install(scope, ns);
+    crate::tables::install(scope, ns);
+    crate::attributes::install(scope, ns);
+    crate::selected_content::install(scope, ns);
+    crate::nonce::install(scope, ns);
+    crate::popovers::install(scope, ns);
+    crate::close_watchers::install(scope, ns);
+    crate::activation::install(scope, ns);
+    crate::input_value::install(scope, ns);
+    crate::image_encode::install(scope, ns);
+    crate::serialize::install(scope, ns);
+    crate::html_parse::install(scope, ns);
+    crate::hyperlinks::install(scope, ns);
+    crate::url_ops::install(scope, ns);
+    crate::text_codec::install(scope, ns);
+    crate::values::install(scope, ns);
+    crate::clone::install(scope, ns);
+    crate::legacy::install(scope, ns);
+    crate::reflect::install(scope, ns);
+    crate::host_reads::install(scope, ns);
+    crate::document_encoding::install(scope, ns);
+    register(scope, ns, "nowNanos", now_nanos);
     // A node's attributes written wholesale, and their namespaces.
     // The store-flip's native-backed attribute store: __dom.attrsView(nid) -> an interceptor object over
     // that node's attributes (the Element constructor installs it in place of the JS `{}`).
-    register(scope, ns, "attrsView", attrs_view, context_id);
-    register(scope, ns, "adoptSubtree", adopt_subtree, context_id);
+    register(scope, ns, "attrsView", attrs_view);
+    register(scope, ns, "adoptSubtree", adopt_subtree);
     // …and a node's object, held by its handle from its making (node_handle.rs)
-    register(scope, ns, "setNodeObject", crate::node_handle::set_node_object, context_id);
-    register(scope, ns, "leavingElements", leaving_elements, context_id);
-    register(scope, ns, "nodesUnder", nodes_under, context_id);
-    register(scope, ns, "handleEdgesMismatch", handle_edges_mismatch, context_id);
+    register(scope, ns, "setNodeObject", crate::node_handle::set_node_object);
+    register(scope, ns, "leavingElements", leaving_elements);
+    register(scope, ns, "nodesUnder", nodes_under);
+    register(scope, ns, "handleEdgesMismatch", handle_edges_mismatch);
     // Free a disposed realm's state and nodes — csim calls this before tearing down a frame realm (main
     // reuses id 0). Takes an explicit id (the realm being dropped), not the caller's own.
-    register(scope, ns, "dropRealm", drop_realm, context_id);
-    register(scope, ns, "discardRealm", discard_realm_op, context_id);
-    register(scope, ns, "forgetRealmObjects", forget_realm_objects, context_id);
+    register(scope, ns, "dropRealm", drop_realm);
+    register(scope, ns, "discardRealm", discard_realm_op);
+    register(scope, ns, "forgetRealmObjects", forget_realm_objects);
     // The layout walk's reuse counts (the pass itself, `ensureLayout`, is walk_ops.rs's).
-    register(scope, ns, "layoutMeasureCounts", layout_measure_counts, context_id);
-    register(scope, ns, "childEntriesMoved", child_entries_moved, context_id);
-    register(scope, ns, "engineOf", engine_of, context_id);
-    register(scope, ns, "functionRealm", function_realm, context_id);
-    register(scope, ns, "defineLazyGlobals", define_lazy_globals, context_id);
-    register(scope, ns, "realmOfGlobal", realm_of_global_op, context_id);
-    register(scope, ns, "isProxy", is_proxy, context_id);
-    register(scope, ns, "proxyTarget", proxy_target, context_id);
-    register(scope, ns, "isPlatformFunction", is_platform_function, context_id);
+    register(scope, ns, "layoutMeasureCounts", layout_measure_counts);
+    register(scope, ns, "childEntriesMoved", child_entries_moved);
+    register(scope, ns, "engineOf", engine_of);
+    register(scope, ns, "functionRealm", function_realm);
+    register(scope, ns, "defineLazyGlobals", define_lazy_globals);
+    register(scope, ns, "realmOfGlobal", realm_of_global_op);
+    register(scope, ns, "isProxy", is_proxy);
+    register(scope, ns, "proxyTarget", proxy_target);
+    register(scope, ns, "isPlatformFunction", is_platform_function);
     // The ops are no property of the global: the realm's bindings take them as the realm is made, before any script of a
     // page's runs (engine.js `__csimTakeEngine`, which the snapshot's global holds until then and loses as it is called),
     // with the realm's host object — rusty_racer's namespace and the host's procs on it, no global's, where the bindings
@@ -3804,51 +3821,84 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
 }
 
 // Register one `__dom.<name>` for a realm — `__dom` the name of a realm's ops object, which its bindings hold as `dom`
-// (engine.js) — carrying the realm's `context_id` as the function's DATA so `realm_id(scope, &args)` can work in that
-// realm's state (each realm gets its own ops object with its own functions, so the data is per-realm).
+// (engine.js): a function of the realm's own, made from the op's template, which the isolate makes once, as its first
+// realm registers the op (`op_entry`) — so what V8 makes of a template, its SharedFunctionInfo, is made once too, and a
+// realm's install makes no more than the function itself. Every realm's function is the same op: it finds the realm it
+// works in by the context it runs in (`realm_id`). No constructor — an op is called, never `new`ed — so no `prototype`
+// object is made with each.
 pub(crate) fn register(
     scope: &mut v8::PinScope<'_, '_>,
     ns: v8::Local<'_, v8::Object>,
-    name: &str,
+    name: &'static str,
     callback: impl v8::MapFnTo<v8::FunctionCallback>,
-    context_id: i32,
 ) {
-    let data: v8::Local<v8::Value> = v8::Integer::new(scope, context_id).into();
-    if let (Some(f), Some(k)) = (
-        v8::Function::builder(callback).data(data).build(scope),
-        v8::String::new(scope, name),
-    ) {
-        // (…one op to a name: a second module registering a name it shares replaced the first's silently — `rangeText`,
-        // Range's stringifier, once answered as a text control's `setRangeText`)
-        assert!(!ns.has_own_property(scope, k.into()).unwrap_or(false), "__dom.{name} registered twice");
-        ns.set(scope, k.into(), f.into());
+    let callback = callback.map_fn_to();
+    let (key, template) = op_entry(scope, name, callback, |scope| {
+        let template = v8::FunctionTemplate::builder_raw(callback).constructor_behavior(v8::ConstructorBehavior::Throw).build(scope);
+        Some(v8::Global::new(scope, template))
+    });
+    if let Some(f) = template.and_then(|t| t.get_function(scope)) {
+        ns.set(scope, key.into(), f.into());
     }
 }
 
 // …and one with a FAST path (V8's fast API calls): optimised code calls `fast` directly, with no handle scope and no
 // arguments object — for an op a hot loop asks of plain numbers, answering a number. Its callback options give it the
-// isolate, and so the engine's state; anything the fast signature does not take falls back to `callback`.
+// isolate, and so the engine's state, but no context to find its realm by: the template carries `context_id` as its
+// data (`fast_dom_mut`), so each realm's is its own. Anything the fast signature does not take falls back to `callback`.
 pub(crate) fn register_fast(
     scope: &mut v8::PinScope<'_, '_>,
     ns: v8::Local<'_, v8::Object>,
-    name: &str,
+    name: &'static str,
     callback: impl v8::MapFnTo<v8::FunctionCallback>,
     fast: &'static [v8::fast_api::CFunction],
     context_id: i32,
 ) {
+    let callback = callback.map_fn_to();
+    let (key, _) = op_entry(scope, name, callback, |_| None);
     let data: v8::Local<v8::Value> = v8::Integer::new(scope, context_id).into();
-    let template = v8::FunctionTemplate::builder(callback).data(data).build_fast(scope, fast);
-    if let (Some(f), Some(k)) = (template.get_function(scope), v8::String::new(scope, name)) {
-        assert!(!ns.has_own_property(scope, k.into()).unwrap_or(false), "__dom.{name} registered twice");
-        ns.set(scope, k.into(), f.into());
+    let template = v8::FunctionTemplate::builder_raw(callback).data(data).build_fast(scope, fast);
+    if let Some(f) = template.get_function(scope) {
+        ns.set(scope, key.into(), f.into());
     }
+}
+
+// An op the isolate's realms register (`register`): the callback it was registered with, the name its function is
+// under, and its template — none for a fast one's, whose realm's is its own (`register_fast`).
+pub(crate) struct OpEntry {
+    callback: v8::FunctionCallback,
+    key: v8::Global<v8::String>,
+    template: Option<v8::Global<v8::FunctionTemplate>>,
+}
+// …op `name`'s key and template, made (`template`) as the isolate's first realm registers it. (…one op to a name: a second
+// module registering a name it shares replaced the first's silently — `rangeText`, Range's stringifier, once answered as
+// a text control's `setRangeText` — so a name is refused another callback than the one it was first registered with.)
+fn op_entry<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    name: &'static str,
+    callback: v8::FunctionCallback,
+    template: impl FnOnce(&mut v8::PinScope<'s, '_>) -> Option<v8::Global<v8::FunctionTemplate>>,
+) -> (v8::Local<'s, v8::String>, Option<v8::Local<'s, v8::FunctionTemplate>>) {
+    let held = scope.get_slot::<Dom>().and_then(|d| d.op_entries.get(name)).map(|op| {
+        assert!(std::ptr::fn_addr_eq(op.callback, callback), "__dom.{name} registered twice");
+        (v8::Local::new(scope, &op.key), op.template.as_ref().map(|t| v8::Local::new(scope, t)))
+    });
+    if let Some(held) = held {
+        return held;
+    }
+    let key = v8::String::new_from_utf8(scope, name.as_bytes(), v8::NewStringType::Internalized).expect("a short string");
+    let made = template(scope);
+    let local = made.as_ref().map(|t| v8::Local::new(scope, t));
+    let entry = OpEntry { callback, key: v8::Global::new(scope, key), template: made };
+    dom(scope).op_entries.insert(name, entry);
+    (key, local)
 }
 // The engine's state, for a fast path (`register_fast`).
 pub(crate) fn fast_dom<'a>(options: *mut v8::fast_api::FastApiCallbackOptions<'a>) -> Option<&'a Dom> {
     // SAFETY: V8 hands a fast call its options, whose isolate is the one calling, on its thread.
     unsafe { (*options).isolate_unchecked() }.get_slot::<Dom>()
 }
-// …to change, with the calling realm: the op's function data is the realm's id (`register_fast`).
+// …to change, with the calling realm: a fast op's function data is its realm's id (`register_fast`).
 pub(crate) fn fast_dom_mut<'a>(options: *mut v8::fast_api::FastApiCallbackOptions<'a>) -> Option<(&'a mut Dom, i32)> {
     // SAFETY: as `fast_dom`, with no borrow of the engine's state held across the call.
     let options = unsafe { &mut *options };
@@ -3929,7 +3979,7 @@ fn node_of(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
 fn leaving_elements(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = nid_arg(scope, &args, 0) else { return };
     let frames = args.get(1).int32_value(scope) == Some(1);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let found = realm(scope, cid).leaving_elements(id, frames);
     if !found.is_empty() {
         rv.set(nodes_value(scope, cid, &found));
@@ -3938,7 +3988,7 @@ fn leaving_elements(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 // __dom.childNodes(nid) -> the node's children, as `nodes_value` answers.
 fn child_nodes(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = nid_arg(scope, &args, 0) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let kids = realm(scope, cid).get(id).map(|n| n.children.to_vec()).unwrap_or_default();
     rv.set(nodes_value(scope, cid, &kids));
 }
@@ -4021,7 +4071,7 @@ const CONTAINS_FAST: &[v8::fast_api::CFunction] = &[v8::fast_api::CFunction::new
 // and sets no other; a realm's, or undefined for one that set none or is gone.
 fn set_arena(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(arena) = v8::Local::<v8::Object>::try_from(args.get(0)) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let weak = v8::Weak::new(scope, arena);
     let arenas = &mut dom(scope).arenas;
     arenas.retain(|_, w| !w.is_empty());
@@ -4032,7 +4082,7 @@ fn set_arena(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
 // realm holds it.
 fn set_node_factory(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(factory) = v8::Local::<v8::Function>::try_from(args.get(0)) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let weak = v8::Weak::new(scope, factory);
     let factories = &mut dom(scope).factories;
     factories.retain(|_, w| !w.is_empty());
@@ -4075,7 +4125,7 @@ fn import_node(
         })
     });
     let (local_name, ns, prefix) = (LocalName::from(local), Namespace::from(ns), prefix.map(String::into_boxed_str));
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     crate::node_handle::reclaim(dom(scope));
     let (arena, engine) = arena_and_engine(scope, cid);
     let id = arena.create(
@@ -4125,7 +4175,7 @@ fn create_node(
     } else {
         LocalName::default()
     };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     crate::node_handle::reclaim(dom(scope));
     let (arena, engine) = arena_and_engine(scope, cid);
     let id = arena.create(NodeData { local_name, cdata: node_type == CDATA_SECTION_NODE, doctype_ids, ..NodeData::of_kind(kind, data) }, parent);
@@ -4234,7 +4284,7 @@ fn insert_child(
         return;
     };
     let before = nid_arg(scope, &args, 2);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     insert_nodes(scope, cid, parent, &[child], before);
 }
 
@@ -4341,7 +4391,7 @@ fn set_state(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     let Some(id) = nid_arg(scope, &args, 0) else { return rv.set_uint32(0) };
     let mask = args.get(1).uint32_value(scope).unwrap_or(0);
     let bits = args.get(2).uint32_value(scope).unwrap_or(0);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = realm(scope, cid);
     let had = arena.get(id).map_or(0, |n| n.state);
     let next = (had & !mask) | (bits & mask);
@@ -4398,7 +4448,7 @@ fn doctype_field(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
 fn set_template_content(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = nid_arg(scope, &args, 0) else { return };
     let content = nid_arg(scope, &args, 1);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     realm(scope, cid).set_template_content(id, content);
 }
 
@@ -4407,7 +4457,7 @@ fn set_is_value(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     let Some(id) = nid_arg(scope, &args, 0) else { return };
     let v = args.get(1);
     let value = (!v.is_null_or_undefined()).then(|| utf16_arg(scope, v).into_boxed_slice());
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     if let Some(node) = realm(scope, cid).get_mut_quietly(id) {
         node.is_value = value;
     }
@@ -4465,7 +4515,7 @@ impl RealmArena {
 // __dom.directionality(nid) -> whether the element's directionality is rtl (`element_state::is_rtl`, what `:dir()`
 // matches).
 fn directionality(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Some(id) = nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
     rv.set_bool(realm(scope, cid).is_rtl(id));
 }
@@ -4485,7 +4535,7 @@ fn set_container_margins(
         }
     }
     let body = nid_arg(scope, &args, 0);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let (arena, engine) = arena_and_engine(scope, cid);
     if arena.container_margins == margins {
         return;
@@ -4531,7 +4581,7 @@ fn set_custom_states(
             }
         }
     }
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let (arena, engine) = arena_and_engine(scope, cid);
     arena.set_custom_states(id, states);
     if let Some(engine) = engine {
@@ -4564,7 +4614,7 @@ fn set_shadow_host(
     let (Some(root), Some(host)) = (nid_arg(scope, &args, 0), nid_arg(scope, &args, 1)) else {
         return;
     };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let init = args.get(2).uint32_value(scope).unwrap_or(0) as u8;
     let (arena, engine) = arena_and_engine(scope, cid);
     arena.set_shadow_host(root, host, init);
@@ -4593,7 +4643,7 @@ fn assign_slots(
     _rv: v8::ReturnValue<'_, v8::Value>,
 ) {
     let Some(root) = nid_arg(scope, &args, 0) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let changed = assign_slots_in(scope, cid, Some(root), &[]);
     // (…each slot whose assigned nodes changed, and the nodes that LEFT it: the flat tree changed shape under it — what it
     // lays out is its new assigned set, inheriting from it, which no DOM mutation marks, the light node that moved being
@@ -4699,7 +4749,7 @@ fn slot_attribute_steps(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, 
 fn slot_assign(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(slot) = nid_arg(scope, &args, 0) else { return };
     let nodes = nids_arg(scope, args.get(1));
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let roots = realm(scope, cid).assign_manual(slot, &nodes);
     rv.set(nodes_value(scope, cid, &roots));
 }
@@ -4712,7 +4762,7 @@ fn assigned_slot_of(
     mut rv: v8::ReturnValue<'_, v8::Value>,
 ) {
     let Some(id) = nid_arg(scope, &args, 0) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = realm(scope, cid);
     let slot = arena.get(id).and_then(|n| n.assigned_slot).filter(|&s| arena.get(s).is_some());
     let answer = nodes_value(scope, cid, slot.as_slice());
@@ -4728,7 +4778,7 @@ fn assigned_nodes_of(
 ) {
     let Some(slot) = nid_arg(scope, &args, 0) else { return };
     let flatten = args.get(1).is_true();
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = realm(scope, cid);
     let ids = if flatten {
         let mut out = Vec::new();
@@ -4753,7 +4803,7 @@ fn inspect_node(
     let Some(id) = nid_arg(scope, &args, 0) else {
         return;
     };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Some((kind, local_name, data, parent, state, host, value, children)) = realm(scope, cid).get(id).map(|n| {
         let kind = match n.kind {
             NodeKind::Element => ELEMENT_NODE,
@@ -4871,7 +4921,7 @@ pub(crate) fn take_out(scope: &mut v8::PinScope<'_, '_>, cid: i32, child: NodeId
 // observers' transient registrations they take, and the parent's slot steps for them (`slot_steps`).
 fn remove_children(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(parent) = nid_arg(scope, &args, 0) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let kids = take_all(scope, cid, parent);
     rv.set(nodes_value(scope, cid, &kids));
 }
@@ -5127,18 +5177,17 @@ pub(crate) fn handle_arg(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCa
 // `f` over the realm's sheets and the lock they are read under; and — after a mutation — its engine told the rules moved.
 pub(crate) fn with_sheets<R>(
     scope: &mut v8::PinScope<'_, '_>,
-    args: &v8::FunctionCallbackArguments<'_>,
     f: impl FnOnce(&mut crate::sheets::SheetStore, &style::shared_lock::SharedRwLock) -> R,
 ) -> R {
-    let cid = realm_id(scope, args);
+    let cid = realm_id(scope);
     let arena = realm(scope, cid);
     let lock = arena.style_lock.0.clone();
     f(&mut arena.sheets, &lock)
 }
 // CSSOM is about to reach the sheet `id`'s rules: one sharing a kept parse takes a copy of its own (sheets.rs `own`),
 // which the engine cascades in its place.
-pub(crate) fn own_sheet(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, id: u32) {
-    let cid = realm_id(scope, args);
+pub(crate) fn own_sheet(scope: &mut v8::PinScope<'_, '_>, id: u32) {
+    let cid = realm_id(scope);
     own_sheet_in(scope, cid, id);
 }
 pub(crate) fn own_sheet_in(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32) {
@@ -5150,16 +5199,16 @@ pub(crate) fn own_sheet_in(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32) 
 // The sheet an insertion or a removal is in: the one given — or, for a rule a sheet no longer holds (a grouping rule
 // removed from it, whose own list CSSOM still edits), the one its parent rule was made in.
 fn sheet_arg(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, parent: Option<u32>) -> Option<u32> {
-    handle_arg(scope, args, 0).or_else(|| sheet_of(scope, args, parent?))
+    handle_arg(scope, args, 0).or_else(|| sheet_of(scope, parent?))
 }
 // The id of the sheet the rule `handle` is in.
-fn sheet_of(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, handle: u32) -> Option<u32> {
-    with_sheets(scope, args, |store, _| store.rule(handle).map(|r| r.sheet))
+fn sheet_of(scope: &mut v8::PinScope<'_, '_>, handle: u32) -> Option<u32> {
+    with_sheets(scope, |store, _| store.rule(handle).map(|r| r.sheet))
 }
 // …the sheet `sheet`'s rules moved by a CSSOM write: the cascade stale and its rule set another (sheet_feed.rs
 // `stale_cascade`), a shadow root's sheet's as much as the document's.
-pub(crate) fn rules_moved(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, sheet: Option<u32>) {
-    let cid = realm_id(scope, args);
+pub(crate) fn rules_moved(scope: &mut v8::PinScope<'_, '_>, sheet: Option<u32>) {
+    let cid = realm_id(scope);
     rules_moved_in(scope, cid, sheet);
     let arena = realm(scope, cid);
     arena.stale_cascade(cid, false);
@@ -5182,7 +5231,7 @@ pub(crate) fn rules_moved_in(scope: &mut v8::PinScope<'_, '_>, cid: i32, sheet: 
 // __dom.ruleRules(handle) -> [handle, interface, …]: the rules (or keyframes) the rule holds; null where it holds none.
 fn rule_rules(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(handle) = handle_arg(scope, &args, 0) else { return rv.set_null() };
-    match with_sheets(scope, &args, |store, lock| crate::cssom_rule::child_rules(store, lock, handle)) {
+    match with_sheets(scope, |store, lock| crate::cssom_rule::child_rules(store, lock, handle)) {
         Some(rules) => rv.set(rule_array(scope, None, &rules)),
         None => rv.set_null(),
     }
@@ -5190,7 +5239,7 @@ fn rule_rules(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 // __dom.ruleText(handle) -> the rule's `cssText`.
 fn rule_text(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(handle) = handle_arg(scope, &args, 0) else { return };
-    if let Some(css) = with_sheets(scope, &args, |store, lock| crate::cssom_rule::css_text(store, lock, handle)) {
+    if let Some(css) = with_sheets(scope, |store, lock| crate::cssom_rule::css_text(store, lock, handle)) {
         set_str(scope, &mut rv, &css);
     }
 }
@@ -5198,7 +5247,7 @@ fn rule_text(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
 fn rule_get(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(handle) = handle_arg(scope, &args, 0) else { return rv.set_null() };
     let what = args.get(1).to_rust_string_lossy(scope);
-    match with_sheets(scope, &args, |store, lock| crate::cssom_rule::get(store, lock, handle, &what)) {
+    match with_sheets(scope, |store, lock| crate::cssom_rule::get(store, lock, handle, &what)) {
         Some(value) => set_str(scope, &mut rv, &value),
         None => rv.set_null(),
     }
@@ -5209,7 +5258,7 @@ fn rule_items(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     rv.set_null();
     let Some(handle) = handle_arg(scope, &args, 0) else { return };
     let what = args.get(1).to_rust_string_lossy(scope);
-    let Some(items) = with_sheets(scope, &args, |store, lock| crate::cssom_rule::items(store, lock, handle, &what)) else { return };
+    let Some(items) = with_sheets(scope, |store, lock| crate::cssom_rule::items(store, lock, handle, &what)) else { return };
     let values: Vec<v8::Local<v8::Value>> = items
         .iter()
         .map(|item| match item {
@@ -5228,10 +5277,10 @@ fn rule_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     let Some(handle) = handle_arg(scope, &args, 0) else { return };
     let what = args.get(1).to_rust_string_lossy(scope);
     let value = args.get(2).to_rust_string_lossy(scope);
-    let took = with_sheets(scope, &args, |store, lock| crate::cssom_rule::set(store, lock, handle, &what, &value));
+    let took = with_sheets(scope, |store, lock| crate::cssom_rule::set(store, lock, handle, &what, &value));
     if took {
-        let sheet = sheet_of(scope, &args, handle);
-        rules_moved(scope, &args, sheet);
+        let sheet = sheet_of(scope, handle);
+        rules_moved(scope, sheet);
     } else if what == "key" {
         let words = format!("Failed to set the 'keyText' property on 'CSSKeyframeRule': The key '{value}' is invalid and cannot be parsed");
         crate::clone::throw_named(scope, "SyntaxError", &words);
@@ -5244,16 +5293,16 @@ fn rule_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
 fn rule_insert(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let parent = handle_arg(scope, &args, 1);
     let Some(sheet) = sheet_arg(scope, &args, parent) else { return };
-    own_sheet(scope, &args, sheet);
+    own_sheet(scope, sheet);
     let css = args.get(2).to_rust_string_lossy(scope);
     let index = args.get(3).uint32_value(scope).unwrap_or(0) as usize;
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     realm(scope, cid).generations.note_style(&css);
-    match with_sheets(scope, &args, |store, lock| crate::cssom_rule::insert(store, lock, sheet, parent, &css, index)) {
+    match with_sheets(scope, |store, lock| crate::cssom_rule::insert(store, lock, sheet, parent, &css, index)) {
         Ok((handle, kind, pending)) => {
-            rules_moved(scope, &args, Some(sheet));
+            rules_moved(scope, Some(sheet));
             if let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(4)) {
-                let location = with_sheets(scope, &args, |store, lock| store.location(lock, sheet));
+                let location = with_sheets(scope, |store, lock| store.location(lock, sheet));
                 let arena = realm(scope, cid);
                 let environment = location.and_then(|url| crate::sheet_fetch::encoding_of(arena, cid, &url)).map(str::to_owned);
                 let doc = arena.realm_document(cid);
@@ -5271,10 +5320,10 @@ fn rule_insert(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 fn rule_delete(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let parent = handle_arg(scope, &args, 1);
     let Some(sheet) = sheet_arg(scope, &args, parent) else { return };
-    own_sheet(scope, &args, sheet);
+    own_sheet(scope, sheet);
     let index = args.get(2).uint32_value(scope).unwrap_or(u32::MAX) as usize;
-    match with_sheets(scope, &args, |store, lock| crate::cssom_rule::delete(store, lock, sheet, parent, index)) {
-        Ok(()) => rules_moved(scope, &args, Some(sheet)),
+    match with_sheets(scope, |store, lock| crate::cssom_rule::delete(store, lock, sheet, parent, index)) {
+        Ok(()) => rules_moved(scope, Some(sheet)),
         Err(name) => crate::clone::throw_named(scope, name, &format!("Failed to delete the rule: {name}")),
     }
 }
@@ -5282,10 +5331,10 @@ fn rule_delete(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 fn keyframe_append(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(handle) = handle_arg(scope, &args, 0) else { return rv.set_null() };
     let css = args.get(1).to_rust_string_lossy(scope);
-    match with_sheets(scope, &args, |store, lock| crate::cssom_rule::append_keyframe(store, lock, handle, &css)) {
+    match with_sheets(scope, |store, lock| crate::cssom_rule::append_keyframe(store, lock, handle, &css)) {
         Some(keyframe) => {
-            let sheet = sheet_of(scope, &args, handle);
-            rules_moved(scope, &args, sheet);
+            let sheet = sheet_of(scope, handle);
+            rules_moved(scope, sheet);
             rv.set_uint32(keyframe);
         }
         None => rv.set_null(),
@@ -5295,20 +5344,20 @@ fn keyframe_append(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 fn keyframe_find(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(handle) = handle_arg(scope, &args, 0) else { return rv.set_int32(-1) };
     let key = args.get(1).to_rust_string_lossy(scope);
-    let index = with_sheets(scope, &args, |store, lock| crate::cssom_rule::find_keyframe(store, lock, handle, &key));
+    let index = with_sheets(scope, |store, lock| crate::cssom_rule::find_keyframe(store, lock, handle, &key));
     rv.set_int32(index.map_or(-1, |i| i as i32));
 }
 // __dom.keyframeDelete(handle, index): the keyframe at `index` removed.
 fn keyframe_delete(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let (Some(handle), Some(index)) = (handle_arg(scope, &args, 0), handle_arg(scope, &args, 1)) else { return };
-    with_sheets(scope, &args, |store, lock| crate::cssom_rule::delete_keyframe(store, lock, handle, index as usize));
-    let sheet = sheet_of(scope, &args, handle);
-    rules_moved(scope, &args, sheet);
+    with_sheets(scope, |store, lock| crate::cssom_rule::delete_keyframe(store, lock, handle, index as usize));
+    let sheet = sheet_of(scope, handle);
+    rules_moved(scope, sheet);
 }
 // __dom.importSheet(handle) -> the id of an `@import`'s sheet, null while it has none.
 fn import_sheet(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(handle) = handle_arg(scope, &args, 0) else { return rv.set_null() };
-    match with_sheets(scope, &args, |store, lock| crate::cssom_rule::imported_sheet(store, lock, handle)) {
+    match with_sheets(scope, |store, lock| crate::cssom_rule::imported_sheet(store, lock, handle)) {
         Some(id) => rv.set_uint32(id),
         None => rv.set_null(),
     }
@@ -5317,23 +5366,23 @@ fn import_sheet(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 // applies under it now (its rules kept).
 fn sheet_media(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(sheet) = handle_arg(scope, &args, 0) else { return };
-    own_sheet(scope, &args, sheet);
+    own_sheet(scope, sheet);
     let text = utf16_arg(scope, args.get(1));
     let media = String::from_utf16_lossy(&text);
     let quirks = quirks_arg(scope, &args, 2);
-    with_sheets(scope, &args, |store, lock| {
+    with_sheets(scope, |store, lock| {
         if let Some(stored) = store.stored_mut(sheet) {
             stored.media_text = text;
         }
         store.set_media(lock, sheet, &media, quirks);
     });
-    rules_moved(scope, &args, Some(sheet));
+    rules_moved(scope, Some(sheet));
 }
 // __dom.sheetDisabled(handle[, disabled]) -> whether the sheet is disabled (`sheet_disabled_in`); with `disabled`, that set
 // first, where it is another — which sheets take part is the document's to say again.
 fn sheet_disabled(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(sheet) = handle_arg(scope, &args, 0) else { return rv.set_bool(false) };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = realm(scope, cid);
     let disabled = sheet_disabled_in(arena, sheet);
     if args.length() < 2 || args.get(1).is_true() == disabled {
@@ -5349,7 +5398,7 @@ fn sheet_disabled(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     }
     arena.sheet_epoch += 1;
     rv.set_bool(sheet_disabled_in(arena, sheet));
-    rules_moved(scope, &args, Some(sheet));
+    rules_moved(scope, Some(sheet));
 }
 // …an owner's sheet disabled where its document's sets leave it out — an alternate one, one of a set not selected — or its
 // flag says so, that kept once the owner lets it go; any other by its flag.
@@ -5364,7 +5413,7 @@ fn sheet_disabled_in(arena: &mut RealmArena, sheet: u32) -> bool {
 fn sheet_media_text(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(sheet) = handle_arg(scope, &args, 0) else { return };
     let text = (args.length() > 1).then(|| utf16_arg(scope, args.get(1)));
-    let current = with_sheets(scope, &args, |store, _| {
+    let current = with_sheets(scope, |store, _| {
         let stored = store.stored_mut(sheet)?;
         if let Some(text) = text {
             stored.media_text = text;
@@ -5412,7 +5461,7 @@ fn media_delete(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 // __dom.ruleDrop(handle): the CSSOM object naming the rule is gone.
 fn rule_drop(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(handle) = handle_arg(scope, &args, 0) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     if let Some(arena) = dom(scope).arena.enter_known(cid) {
         arena.sheets.drop_rule(handle);
     }
@@ -5421,7 +5470,7 @@ fn rule_drop(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
 // __dom.nodePath(element) -> its path as Capybara reports one (xpath.rs `node_path`), or null in a shadow tree.
 fn node_path_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = nid_arg(scope, &args, 0) else { return rv.set_null() };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     match crate::xpath::node_path(realm(scope, cid), id).and_then(|p| v8::String::new(scope, &p)) {
         Some(path) => rv.set(path.into()),
         None => rv.set_null(),
@@ -5466,7 +5515,7 @@ fn xpath_evaluate(
     if result_type > crate::xpath::FIRST_ORDERED_NODE_TYPE {
         return crate::clone::throw_type_error(scope, &format!("Unknown XPathResult type {result_type}."));
     }
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let attr_key = args.get(2).is_string().then(|| args.get(2).to_rust_string_lossy(scope));
     // (…an attribute of no element held, as it is evaluated, by a node of no kind)
     let detached = v8::Local::<v8::Array>::try_from(args.get(5)).ok().zip(attr_key.as_ref()).map(|(of, key)| {
@@ -5698,7 +5747,7 @@ pub(crate) fn style_import_in(
 // __dom.sheetDrop(sheetId): the page let go of the sheet.
 fn sheet_drop(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = args.get(0).uint32_value(scope) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     if let Some(arena) = dom(scope).arena.enter_known(cid) {
         arena.sheets.drop_sheet(id);
     }
@@ -5711,7 +5760,7 @@ fn style_value(
     args: v8::FunctionCallbackArguments<'_>,
     rv: v8::ReturnValue<'_, v8::Value>,
 ) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     style_op(scope, cid, |scope| style_value_unguarded(scope, args, rv));
 }
 fn style_value_unguarded(
@@ -5721,8 +5770,8 @@ fn style_value_unguarded(
 ) {
     let Some(id) = nid_arg(scope, &args, 0) else { return };
     let name = args.get(1).to_rust_string_lossy(scope);
-    let cid = realm_id(scope, &args);
-    let now = realm_clock(scope, &args);
+    let cid = realm_id(scope);
+    let now = realm_clock(scope);
     let read = |scope: &mut v8::PinScope<'_, '_>| {
         let d = dom(scope);
         let (Some(engine), Some(arena)) = (d.styles.get_mut(&cid), d.arena.enter_known(cid)) else { return Err(()) };
@@ -5819,7 +5868,7 @@ fn decl_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     let key = decl_key(scope, &args);
     let name = args.get(4).to_rust_string_lossy(scope);
     let value = args.get(5).to_rust_string_lossy(scope);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     realm(scope, cid).generations.note_style(&value);
     let made = written_style(scope, &args, &key, 7);
     match crate::cssom_decl::set(&key, made, &name, &value, args.get(6).is_true()) {
@@ -5863,10 +5912,10 @@ fn written_style(
     at: i32,
 ) -> Option<std::rc::Rc<crate::cssom_decl::Block>> {
     if let Some(rule) = handle_arg(scope, args, at + 1) {
-        return with_sheets(scope, args, |store, lock| crate::cssom_rule::rule_block(store, lock, rule)).map(std::rc::Rc::new);
+        return with_sheets(scope, |store, lock| crate::cssom_rule::rule_block(store, lock, rule)).map(std::rc::Rc::new);
     }
     let id = nid_arg(scope, args, at)?;
-    let cid = realm_id(scope, args);
+    let cid = realm_id(scope);
     realm(scope, cid).get(id)?.written_style.as_ref()?.for_key(key)
 }
 // …and the block a write made, put in its place: the rule's, or kept on the element.
@@ -5878,15 +5927,15 @@ fn keep_written_style(
     written: crate::cssom_decl::Written,
 ) {
     if let Some(rule) = handle_arg(scope, args, at + 1) {
-        if with_sheets(scope, args, |store, lock| crate::cssom_rule::set_rule_block(store, lock, rule, written.into_block())) {
-            let sheet = sheet_of(scope, args, rule);
-            rules_moved(scope, args, sheet);
+        if with_sheets(scope, |store, lock| crate::cssom_rule::set_rule_block(store, lock, rule, written.into_block())) {
+            let sheet = sheet_of(scope, rule);
+            rules_moved(scope, sheet);
         }
         return;
     }
     let Some(id) = nid_arg(scope, args, at) else { return };
     let Some(style) = crate::cssom_decl::WrittenStyle::new(key, written) else { return };
-    let cid = realm_id(scope, args);
+    let cid = realm_id(scope);
     if let Some(node) = realm(scope, cid).get_mut(id) {
         node.written_style = Some(Box::new(style));
     }
@@ -5908,8 +5957,8 @@ fn css_number(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 // (`style::media_matches`).
 fn media_matches(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let text = args.get(0).to_rust_string_lossy(scope);
-    let viewport = crate::media_query_lists::viewport_here(scope, &args);
-    let cid = realm_id(scope, &args);
+    let viewport = crate::media_query_lists::viewport_here(scope);
+    let cid = realm_id(scope);
     rv.set_bool(crate::media_query_lists::matches(scope, cid, &text, viewport));
 }
 
@@ -5951,8 +6000,8 @@ fn decl_supports_condition(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
 
 // The time the calling realm's style engine answers an op's question at — where its animations are sampled: its
 // document timeline's (`RealmArena::timeline_time`).
-pub(crate) fn realm_clock(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> f64 {
-    let cid = realm_id(scope, args);
+pub(crate) fn realm_clock(scope: &mut v8::PinScope<'_, '_>) -> f64 {
+    let cid = realm_id(scope);
     dom(scope).arena.timeline_time(cid)
 }
 
@@ -6010,16 +6059,16 @@ fn style_tick(
     args: v8::FunctionCallbackArguments<'_>,
     rv: v8::ReturnValue<'_, v8::Value>,
 ) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     style_op(scope, cid, |scope| style_tick_unguarded(scope, args, rv));
 }
 fn style_tick_unguarded(
     scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments<'_>,
+    _args: v8::FunctionCallbackArguments<'_>,
     _rv: v8::ReturnValue<'_, v8::Value>,
 ) {
-    let now = realm_clock(scope, &args);
-    let cid = realm_id(scope, &args);
+    let now = realm_clock(scope);
+    let cid = realm_id(scope);
     let d = dom(scope);
     let (Some(engine), Some(arena)) = (d.styles.get_mut(&cid), d.arena.enter_known(cid)) else { return };
     // (The Web Animations' frame first: it moves their timeline, and the flush composes what it moved — those of an owner
@@ -6045,12 +6094,12 @@ fn style_tick_unguarded(
 // (`Animations::commit_pending`), and the style flushed with them — the events they owe left to the next update's.
 fn style_commit_pending(
     scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments<'_>,
+    _args: v8::FunctionCallbackArguments<'_>,
     _rv: v8::ReturnValue<'_, v8::Value>,
 ) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     style_op(scope, cid, |scope| {
-        let now = realm_clock(scope, &args);
+        let now = realm_clock(scope);
         let d = dom(scope);
         let (Some(engine), Some(arena)) = (d.styles.get_mut(&cid), d.arena.enter_known(cid)) else { return };
         engine.web_animations_op(|animations| animations.commit_pending(now));
@@ -6076,10 +6125,10 @@ fn style_commit_pending(
 // `timelineTime`, null for none. `animation` the engine's id of the animation it is about.
 fn style_take_animation_events(
     scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments<'_>,
+    _args: v8::FunctionCallbackArguments<'_>,
     mut rv: v8::ReturnValue<'_, v8::Value>,
 ) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let d = dom(scope);
     let (Some(engine), Some(arena)) = (d.styles.get_mut(&cid), d.arena.enter_known(cid)) else { return };
     let events = engine.take_animation_events(arena);
@@ -6112,10 +6161,10 @@ fn style_take_animation_events(
 // than after the idle passes that would evict them (`walk_reuse::IDLE_PASSES`).
 fn reset_arena(
     scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments<'_>,
+    _args: v8::FunctionCallbackArguments<'_>,
     _rv: v8::ReturnValue<'_, v8::Value>,
 ) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     realm(scope, cid).reset();
     // (…and the custom element reactions it is owed: the backup element queue ran first — `invalidateArena` — as the old
     // page's microtask would have before it went; and a page of the main realm's begins with no call running)
@@ -6139,7 +6188,7 @@ fn reset_arena(
 // in the slots it has (`RealmArena::adopt`).
 fn adopt_subtree(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let hosts = realm(scope, cid).adopt(id);
     rv.set_bool(hosts);
 }
@@ -6152,7 +6201,7 @@ fn handle_edges_mismatch(
     mut rv: v8::ReturnValue<'_, v8::Value>,
 ) {
     let Some(id) = nid_arg(scope, &args, 0) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     if let Some(message) = realm(scope, cid).edge_mismatch(id) {
         let s = v8::String::new(scope, &message).expect("a short string");
         rv.set(s.into());
@@ -6259,8 +6308,8 @@ pub(crate) fn write_f64s(val: v8::Local<'_, v8::Value>, vals: &[f64]) {
 
 // __dom.childEntriesMoved() -> how many entries the lists of children moved or renumbered so far, for a spec
 // (`RealmArena::shift_children`).
-fn child_entries_moved(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn child_entries_moved(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     rv.set_double(realm(scope, cid).child_entries_moved as f64);
 }
 
@@ -6270,10 +6319,10 @@ fn child_entries_moved(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
 // gate.
 fn layout_measure_counts(
     scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments<'_>,
+    _args: v8::FunctionCallbackArguments<'_>,
     mut rv: v8::ReturnValue<'_, v8::Value>,
 ) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let d = dom(scope);
     let mut counts = [0.0; 6];
     if let Some(m) = d.walk_reuse.get(&cid).map(|r| &r.measure) {
@@ -6400,7 +6449,7 @@ fn attrs_view(
     let Some(id) = nid_arg(scope, &args, 0) else {
         return;
     };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Some(template) = dom(scope).attrs_view_template.clone() else {
         return;
     };

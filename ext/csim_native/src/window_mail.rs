@@ -123,7 +123,7 @@ fn mail_take_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     let relays = args.get(0).is_true();
     let mut items: Vec<v8::Local<'_, v8::Value>> = vec![v8::Integer::new_from_unsigned(scope, (held.posts.len() + held.changes.len()) as u32).into()];
     if !held.posts.is_empty() {
-        let cid = crate::dom::realm_id(scope, &args);
+        let cid = crate::dom::realm_id(scope);
         let here = crate::agent_clock::step_date(crate::dom::dom(scope), cid).0;
         for post in &held.posts {
             let data = restamped(&post.data, post.sent, here);
@@ -158,8 +158,8 @@ fn restamped(data: &str, sent: f64, here: f64) -> std::borrow::Cow<'_, str> {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "mailTake", mail_take_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "mailTake", mail_take_op);
 }
 
 // ── For the host ─────────────────────────────────────────────────────────────────────────────────────────────────────

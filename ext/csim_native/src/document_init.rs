@@ -248,9 +248,9 @@ pub(crate) fn initialize(made: Made) -> Init {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "documentInit", document_init_op, context_id);
-    register(scope, ns, "documentCreate", document_create_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "documentInit", document_init_op);
+    register(scope, ns, "documentCreate", document_create_op);
 }
 
 // A realm's document, where the realm is one the engine knows and has a document still (none of a realm gone): what
@@ -363,7 +363,7 @@ fn document_init_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let entry = if !stores_policy_container(&url) {
         None
     } else if let Some(frame) = int(scope, "frame_entry") {
-        let cid = crate::dom::realm_id(scope, &args);
+        let cid = crate::dom::realm_id(scope);
         crate::session_history::frame_entry_of(realm(scope, cid), frame)
     } else {
         list(scope, params, "entry").and_then(|a| {
@@ -516,7 +516,7 @@ fn document_create_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     let text = |scope: &mut v8::PinScope<'_, '_>, k: &str| member(scope, init, k).map(|v| v.to_rust_string_lossy(scope));
     let (url, csp) = (text(scope, "url").unwrap_or_default(), text(scope, "csp"));
     let (origin, location_origin) = (text(scope, "origin"), text(scope, "locationOrigin"));
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     match list(scope, init, "frame") {
         Some(frame) => {
             let parent = frame.get_index(scope, 0).and_then(|v| v.int32_value(scope)).unwrap_or(0);

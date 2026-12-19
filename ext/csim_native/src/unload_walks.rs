@@ -384,14 +384,14 @@ impl RealmArena {
 // __dom.frameBuildBegin(containerNid) -> whether the frame's build begins (`begin_frame_build`).
 fn frame_build_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(container) = nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     rv.set_bool(crate::dom::realm(scope, cid).begin_frame_build(container));
 }
 // __dom.frameBuildEnd(containerNid) -> the frame's build done (`end_frame_build`): the steps of its `load` held while it
 // was under way, to run again — `[run, phase, …]` (frame_navigation.rs `frameLoadNext`).
 fn frame_build_end(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(container) = nid_arg(scope, &args, 0) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     arena.end_frame_build(container);
     let held = arena.take_after_build(container);
@@ -407,20 +407,20 @@ pub(crate) fn define(native: magnus::RModule) -> Result<(), magnus::Error> {
     Ok(())
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "promptWalk", prompt_walk, context_id);
-    crate::dom::register(scope, ns, "promptShows", prompt_shows, context_id);
-    crate::dom::register(scope, ns, "promptAnswered", prompt_answered, context_id);
-    crate::dom::register(scope, ns, "promptVerdict", prompt_verdict, context_id);
-    crate::dom::register(scope, ns, "teardown", teardown, context_id);
-    crate::dom::register(scope, ns, "abortWalk", abort_walk, context_id);
-    crate::dom::register(scope, ns, "abortNext", abort_next, context_id);
-    crate::dom::register(scope, ns, "teardownNext", teardown_next, context_id);
-    crate::dom::register(scope, ns, "walkNext", walk_next, context_id);
-    crate::dom::register(scope, ns, "walkEnd", walk_end, context_id);
-    crate::dom::register(scope, ns, "endLeftOpenSince", end_left_open_since, context_id);
-    crate::dom::register(scope, ns, "frameBuildBegin", frame_build_begin, context_id);
-    crate::dom::register(scope, ns, "frameBuildEnd", frame_build_end, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "promptWalk", prompt_walk);
+    crate::dom::register(scope, ns, "promptShows", prompt_shows);
+    crate::dom::register(scope, ns, "promptAnswered", prompt_answered);
+    crate::dom::register(scope, ns, "promptVerdict", prompt_verdict);
+    crate::dom::register(scope, ns, "teardown", teardown);
+    crate::dom::register(scope, ns, "abortWalk", abort_walk);
+    crate::dom::register(scope, ns, "abortNext", abort_next);
+    crate::dom::register(scope, ns, "teardownNext", teardown_next);
+    crate::dom::register(scope, ns, "walkNext", walk_next);
+    crate::dom::register(scope, ns, "walkEnd", walk_end);
+    crate::dom::register(scope, ns, "endLeftOpenSince", end_left_open_since);
+    crate::dom::register(scope, ns, "frameBuildBegin", frame_build_begin);
+    crate::dom::register(scope, ns, "frameBuildEnd", frame_build_end);
 }
 
 // __dom.promptWalk(realm, traversal, shown) -> the walk asking realm `realm`'s document and its descendants' whether they
@@ -428,39 +428,39 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 fn prompt_walk(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let root = args.get(0).int32_value(scope).unwrap_or(0);
     let traversal = args.get(1).is_true();
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let shown = args.get(2).is_true();
     rv.set_uint32(crate::dom::realm(scope, cid).begin_prompt(cid, root, traversal, shown));
 }
 // __dom.promptShows(walk) -> whether the user is to be asked now (`prompt_shows`).
 fn prompt_shows(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     rv.set_bool(crate::dom::realm(scope, cid).prompt_shows(id));
 }
 // __dom.promptAnswered(walk, confirmed) — what the user answered (`prompt_answered`).
 fn prompt_answered(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
     let confirmed = args.get(1).is_true();
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     crate::dom::realm(scope, cid).prompt_answered(id, confirmed);
 }
 // __dom.promptVerdict(walk) -> what the check came to (`PROMPT_*`).
 fn prompt_verdict(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     rv.set_uint32(crate::dom::realm(scope, cid).prompt_verdict(id));
 }
 // __dom.abortWalk() -> the walk aborting this realm's document and its descendants' (`begin_abort`).
-fn abort_walk(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn abort_walk(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     rv.set_uint32(crate::dom::realm(scope, cid).begin_abort(cid));
 }
 // __dom.abortNext(walk) -> the next step of the abort (`abort_next`): its realm shifted above `ABORT_BITS`, the step in
 // them — -1 for none.
 fn abort_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let step = crate::dom::realm(scope, cid).abort_next(id);
     rv.set_int32(step.map_or(-1, |(realm, what)| (realm << ABORT_BITS) | what as i32));
 }
@@ -471,27 +471,27 @@ fn teardown(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     let root = args.get(0);
     let Some(root) = root.is_int32().then(|| root.int32_value(scope)).flatten().filter(|&r| r >= 0) else { return rv.set_int32(-1) };
     let Some(teardown) = Teardown::of(args.get(1).uint32_value(scope).unwrap_or(u32::MAX)) else { return rv.set_int32(-1) };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     rv.set_uint32(crate::dom::realm(scope, cid).begin_teardown(root, teardown));
 }
 // __dom.teardownNext(walk) -> the next step of the teardown (`teardown_next`): its realm shifted above `STEP_BITS`, the
 // step in them — -1 for none.
 fn teardown_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let step = crate::dom::realm(scope, cid).teardown_next(cid, id);
     rv.set_int32(step.map_or(-1, |(realm, what)| (realm << STEP_BITS) | what as i32));
 }
 // __dom.walkNext(walk) -> the realm whose document's events to fire next (`walk_next`), -1 for none.
 fn walk_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     rv.set_int32(crate::dom::realm(scope, cid).walk_next(id).unwrap_or(-1));
 }
 // __dom.walkEnd(walk) -> the realms to destroy (`end_walk`), the walk done.
 fn walk_end(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let removed = crate::dom::realm(scope, cid).end_walk(id);
     let items: Vec<v8::Local<'_, v8::Value>> = removed.iter().map(|&r| v8::Integer::new(scope, r).into()).collect();
     rv.set(v8::Array::new_with_elements(scope, &items).into());
@@ -502,7 +502,7 @@ fn walk_end(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
 // twice.
 fn end_left_open_since(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let mark = args.get(0).uint32_value(scope).unwrap_or(0);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let ended = crate::dom::realm(scope, cid).end_left_open_since(mark) + crate::dom::dom(scope).agent_time.end_waits_since(mark);
     rv.set_uint32(u32::try_from(ended).unwrap_or(u32::MAX));
 }

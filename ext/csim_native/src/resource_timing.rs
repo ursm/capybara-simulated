@@ -239,8 +239,8 @@ pub(crate) fn entry_fields(f: &Facts) -> Vec<(&'static str, Field)> {
     ]
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "resourceTimingEntry", entry_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "resourceTimingEntry", entry_op);
 }
 // A string of `s` — a key internalized, as a property key is (every entry makes its fields).
 fn key<'s>(scope: &mut v8::PinScope<'s, '_>, s: &str) -> Option<v8::Local<'s, v8::String>> {
@@ -422,7 +422,7 @@ fn entry_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     // response exposes none of: Resource Timing "mark resource timing", the response's origin not the request's)
     let mut navigation = false;
     let mut memory_cached = false;
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     // (…of its consumer's `kind` — `J_*`, constants.js, `J_*` here for a fetch only an entry is filed for — its request's
     // `plan`, else its element's (`nid`) now: what says its initiator type, whether its request is a no-cors one and
     // whether the page files it at all — `filed_once`)

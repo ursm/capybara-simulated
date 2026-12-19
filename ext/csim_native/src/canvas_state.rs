@@ -530,21 +530,21 @@ fn template<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<v8::Local<'s, v8::Fu
     Some(t)
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     if let (Some(base), Some(name)) = (template(scope).and_then(|t| t.get_function(scope)), v8::String::new(scope, "CanvasStateBase")) {
         ns.set(scope, name.into(), base.into());
     }
-    crate::dom::register(scope, ns, "canvasColorSpace", canvas_color_space, context_id);
-    crate::dom::register(scope, ns, "canvasContextAttributes", canvas_context_attributes, context_id);
-    crate::dom::register(scope, ns, "canvasGet", canvas_get, context_id);
-    crate::dom::register(scope, ns, "canvasSet", canvas_set, context_id);
-    crate::dom::register(scope, ns, "canvasStack", canvas_stack, context_id);
-    crate::dom::register(scope, ns, "canvasTransform", canvas_transform, context_id);
-    crate::dom::register(scope, ns, "canvasLineDash", canvas_line_dash, context_id);
-    crate::dom::register(scope, ns, "canvasFontFace", canvas_font_face, context_id);
-    crate::dom::register(scope, ns, "canvasOriginClean", canvas_origin_clean, context_id);
-    crate::dom::register(scope, ns, "canvasTakeBitmap", canvas_take_bitmap, context_id);
-    crate::dom::register(scope, ns, "canvasResize", canvas_resize, context_id);
+    crate::dom::register(scope, ns, "canvasColorSpace", canvas_color_space);
+    crate::dom::register(scope, ns, "canvasContextAttributes", canvas_context_attributes);
+    crate::dom::register(scope, ns, "canvasGet", canvas_get);
+    crate::dom::register(scope, ns, "canvasSet", canvas_set);
+    crate::dom::register(scope, ns, "canvasStack", canvas_stack);
+    crate::dom::register(scope, ns, "canvasTransform", canvas_transform);
+    crate::dom::register(scope, ns, "canvasLineDash", canvas_line_dash);
+    crate::dom::register(scope, ns, "canvasFontFace", canvas_font_face);
+    crate::dom::register(scope, ns, "canvasOriginClean", canvas_origin_clean);
+    crate::dom::register(scope, ns, "canvasTakeBitmap", canvas_take_bitmap);
+    crate::dom::register(scope, ns, "canvasResize", canvas_resize);
 }
 
 // __dom.canvasTakeBitmap(state) -> the context's bitmap, which it has none of from now on (`transferToImageBitmap`), or
@@ -815,7 +815,7 @@ fn canvas_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         FILL_STYLE | STROKE_STYLE | SHADOW_COLOR => {
             let text = value.to_rust_string_lossy(scope);
             let current = if text.to_ascii_lowercase().contains("currentcolor") { current_color(scope, canvas) } else { "black".into() };
-            let cid = crate::dom::realm_id(scope, &args);
+            let cid = crate::dom::realm_id(scope);
             let Some(color) = parse_color(scope, cid, &text, &current) else { return };
             let mut s = h.state.borrow_mut();
             match which {
@@ -989,7 +989,7 @@ fn canvas_font_face(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
         let s = h.state();
         (s.font.clone(), STRETCH_PERCENTS[s.stretch as usize])
     };
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     rv.set_int32(crate::font_resolve::handle(scope, cid, &font.family, crate::font_faces::Styling::of(font.weight, font.slant, stretch)));
 }
 

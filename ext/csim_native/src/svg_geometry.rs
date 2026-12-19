@@ -1883,14 +1883,14 @@ pub(crate) fn point_at_length(arena: &RealmArena, id: NodeId, distance: f64) -> 
     Some(last)
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "svgIsOutermost", is_outermost_op, context_id);
-    crate::dom::register(scope, ns, "svgBBox", bbox_op, context_id);
-    crate::dom::register(scope, ns, "svgCTM", ctm_op, context_id);
-    crate::dom::register(scope, ns, "svgTextLength", text_length_op, context_id);
-    crate::dom::register(scope, ns, "svgPointIn", point_in_op, context_id);
-    crate::dom::register(scope, ns, "svgTotalLength", total_length_op, context_id);
-    crate::dom::register(scope, ns, "svgPointAtLength", point_at_length_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "svgIsOutermost", is_outermost_op);
+    crate::dom::register(scope, ns, "svgBBox", bbox_op);
+    crate::dom::register(scope, ns, "svgCTM", ctm_op);
+    crate::dom::register(scope, ns, "svgTextLength", text_length_op);
+    crate::dom::register(scope, ns, "svgPointIn", point_in_op);
+    crate::dom::register(scope, ns, "svgTotalLength", total_length_op);
+    crate::dom::register(scope, ns, "svgPointAtLength", point_at_length_op);
 }
 
 fn numbers_value<'s>(scope: &mut v8::PinScope<'s, '_>, values: &[f64]) -> v8::Local<'s, v8::Value> {
@@ -1911,7 +1911,7 @@ fn is_outermost_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 fn bbox_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::node_handle::node_arg(scope, args.get(0)) else { return rv.set_null() };
     let (fill, stroke) = (args.get(1).is_true(), args.get(2).is_true());
-    let answer = crate::rendered::with_engine(scope, &args, |engine, arena, _| with_instance_styles(engine, || bbox(arena, id, fill, stroke)));
+    let answer = crate::rendered::with_engine(scope, |engine, arena, _| with_instance_styles(engine, || bbox(arena, id, fill, stroke)));
     match answer.flatten() {
         Some(b) => {
             let value = numbers_value(scope, &b);
@@ -1924,7 +1924,7 @@ fn bbox_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
 fn ctm_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::node_handle::node_arg(scope, args.get(0)) else { return };
     let screen = args.get(1).is_true();
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let m = ctm(crate::dom::realm(scope, cid), id, screen);
     let value = numbers_value(scope, &m);
     rv.set(value);
@@ -1932,7 +1932,7 @@ fn ctm_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
 // __dom.svgTextLength(element) -> [its number of characters, their advance] (`text_length`).
 fn text_length_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::node_handle::node_arg(scope, args.get(0)) else { return };
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let (chars, advance) = text_length(crate::dom::realm(scope, cid), id);
     let value = numbers_value(scope, &[chars as f64, advance]);
     rv.set(value);
@@ -1943,13 +1943,13 @@ fn point_in_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     let x = args.get(1).number_value(scope).unwrap_or(0.0);
     let y = args.get(2).number_value(scope).unwrap_or(0.0);
     let stroke = args.get(3).is_true();
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     rv.set_bool(point_in(crate::dom::realm(scope, cid), id, x, y, stroke));
 }
 // __dom.svgTotalLength(element) -> `total_length`, or null.
 fn total_length_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::node_handle::node_arg(scope, args.get(0)) else { return rv.set_null() };
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     match total_length(crate::dom::realm(scope, cid), id) {
         Some(len) => rv.set_double(len),
         None => rv.set_null(),
@@ -1959,7 +1959,7 @@ fn total_length_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 fn point_at_length_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::node_handle::node_arg(scope, args.get(0)) else { return rv.set_null() };
     let distance = args.get(1).number_value(scope).unwrap_or(0.0);
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     match point_at_length(crate::dom::realm(scope, cid), id, distance) {
         Some(p) => {
             let value = numbers_value(scope, &p);

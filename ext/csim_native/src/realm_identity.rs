@@ -47,12 +47,12 @@ impl RealmIdentity {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "realmIdentify", identify_op, context_id);
-    crate::dom::register(scope, ns, "realmClientId", client_id_op, context_id);
-    crate::dom::register(scope, ns, "realmWindowKey", window_key_op, context_id);
-    crate::dom::register(scope, ns, "workerHandle", worker_handle_op, context_id);
-    crate::dom::register(scope, ns, "moduleWorker", module_worker_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "realmIdentify", identify_op);
+    crate::dom::register(scope, ns, "realmClientId", client_id_op);
+    crate::dom::register(scope, ns, "realmWindowKey", window_key_op);
+    crate::dom::register(scope, ns, "workerHandle", worker_handle_op);
+    crate::dom::register(scope, ns, "moduleWorker", module_worker_op);
 }
 
 // The calling realm's identity, `f` asked of it — none for a realm of no state.
@@ -66,7 +66,7 @@ fn identify_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     let field = args.get(0).to_rust_string_lossy(scope);
     let value = args.get(1);
     let (text, number, flag) = (value.to_rust_string_lossy(scope), value.integer_value(scope).unwrap_or(0), value.boolean_value(scope));
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Some(s) = crate::dom::realm(scope, cid).realm_state_mut(cid) else { return };
     let identity = &mut s.identity;
     match field.as_str() {
@@ -84,8 +84,8 @@ fn identify_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 
 // __dom.realmClientId() -> the client id the calling realm adopted, or undefined for none (sw-client.js `clientId`
 // mints one of its realm then).
-fn client_id_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+fn client_id_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
     let Some(Some(id)) = of(scope, cid, |i| i.client_id.clone()) else { return };
     if let Some(s) = v8::String::new(scope, &id) {
         rv.set(s.into());
@@ -94,21 +94,21 @@ fn client_id_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 
 // __dom.realmWindowKey() -> the window key of the calling realm — a window `window.open` made — or undefined for a realm
 // of none: a window's key its realm's id then (navigables.rs `window_key`).
-fn window_key_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+fn window_key_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
     if let Some(Some(key)) = of(scope, cid, |i| i.window_key) {
         rv.set_uint32(key);
     }
 }
 
 // __dom.workerHandle() -> the calling worker's handle (0 for a window's realm).
-fn worker_handle_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+fn worker_handle_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
     rv.set_uint32(of(scope, cid, |i| i.worker_handle).unwrap_or(0));
 }
 
 // __dom.moduleWorker() -> whether the calling realm is a module worker's (`{type: 'module'}`).
-fn module_worker_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+fn module_worker_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
     rv.set_bool(of(scope, cid, |i| i.module_worker).unwrap_or(false));
 }

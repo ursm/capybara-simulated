@@ -9,13 +9,13 @@
 
 use crate::dom::{realm, realm_id, GEN_DIRTY, GEN_NODES, GEN_SETTLE, GEN_SUBTREE_MARKS, GEN_TREE};
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "replaceData", replace_data_op, context_id);
-    crate::dom::register(scope, ns, "splitText", split_text_op, context_id);
-    crate::dom::register(scope, ns, "normalize", normalize_op, context_id);
-    crate::dom::register(scope, ns, "xmlName", xml_name_op, context_id);
-    crate::dom::register(scope, ns, "pseudoAttributes", pseudo_attributes_op, context_id);
-    crate::dom::register(scope, ns, "pseudoAttributesData", pseudo_attributes_data_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "replaceData", replace_data_op);
+    crate::dom::register(scope, ns, "splitText", split_text_op);
+    crate::dom::register(scope, ns, "normalize", normalize_op);
+    crate::dom::register(scope, ns, "xmlName", xml_name_op);
+    crate::dom::register(scope, ns, "pseudoAttributes", pseudo_attributes_op);
+    crate::dom::register(scope, ns, "pseudoAttributesData", pseudo_attributes_data_op);
 }
 
 // The rules for parsing pseudo-attributes from a string (xml-stylesheet §3) — a processing instruction's attribute map
@@ -195,7 +195,7 @@ fn replace_data_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let Some(id) = crate::node_handle::nid_of(scope, node) else { return };
     let Some(data) = args.get(3).to_string(scope) else { return };
     let (offset, count) = (args.get(1).uint32_value(scope).unwrap_or(0), args.get(2).uint32_value(scope).unwrap_or(0));
-    let caller = realm_id(scope, &args);
+    let caller = realm_id(scope);
     if let Err(refusal) = replace_data(scope, caller, id, node, offset as usize, count as usize, data) {
         rv.set_uint32(refusal);
     }
@@ -298,7 +298,7 @@ fn split_text_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     let Some(id) = crate::node_handle::nid_of(scope, node) else { return };
     let offset = args.get(1).uint32_value(scope).unwrap_or(0) as usize;
     let Ok(steps) = v8::Local::<v8::Array>::try_from(args.get(2)) else { return };
-    let caller = realm_id(scope, &args);
+    let caller = realm_id(scope);
     let Some((cid, length)) = crate::dom::dom(scope).arena.get(id).map(|n| (n.realm, n.data.len())) else { return };
     if offset > length {
         return rv.set_uint32(OFFSET_PAST_DATA);
@@ -354,7 +354,7 @@ pub(crate) fn split_text(
 fn normalize_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(root) = crate::node_handle::nid_of(scope, args.get(0)) else { return };
     let Ok(steps) = v8::Local::<v8::Array>::try_from(args.get(1)) else { return };
-    let caller = realm_id(scope, &args);
+    let caller = realm_id(scope);
     let Some(cid) = crate::dom::dom(scope).arena.get(root).map(|n| n.realm) else { return };
     let exclusive = |arena: &crate::dom::RealmArena, n: crate::dom::NodeId| arena.get(n).is_some_and(|d| d.kind == crate::dom::NodeKind::Text && !d.cdata);
     // (…the descendants in tree order: a stack, last child pushed first)

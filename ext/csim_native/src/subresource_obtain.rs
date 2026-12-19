@@ -110,11 +110,11 @@ impl RealmArena {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "fetchCssImages", fetch_css_images_op, context_id);
-    register(scope, ns, "fetchTimedResources", fetch_timed_resources_op, context_id);
-    register(scope, ns, "obtainResume", resume_op, context_id);
-    register(scope, ns, "processPlugin", process_plugin_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "fetchCssImages", fetch_css_images_op);
+    register(scope, ns, "fetchTimedResources", fetch_timed_resources_op);
+    register(scope, ns, "obtainResume", resume_op);
+    register(scope, ns, "processPlugin", process_plugin_op);
 }
 
 // `host(step, …args)` on the page side: what it answers, none for null or undefined, or where it throws — Terminated
@@ -274,9 +274,9 @@ fn entry_desc(scope: &mut v8::PinScope<'_, '_>, r: &Request, answered: Answered)
 // service worker's `fetch` event (destination `image`) and its entry.
 fn fetch_css_images_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let doc = crate::dom::nid_arg(scope, &args, 0);
-    let owed = crate::rendered::take_owed_css_images(scope, &args);
+    let owed = crate::rendered::take_owed_css_images(scope);
     let (Some(doc), Ok(host)) = (doc, v8::Local::<v8::Function>::try_from(args.get(1))) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     for (initiator, url, referrer) in owed {
         if fetch_css_image(scope, cid, doc, host, initiator, url, referrer).is_err() {
             return;
@@ -312,7 +312,7 @@ fn fetch_css_image(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, host
 fn fetch_timed_resources_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(2)) else { return };
     let (Some(el), Some(doc)) = (crate::dom::nid_arg(scope, &args, 0), crate::dom::nid_arg(scope, &args, 1)) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let found = crate::subresources::timed_resources(realm(scope, cid), el, doc);
     for (initiator, url, code) in found {
         if fetch_timed(scope, cid, el, doc, host, initiator, url, code).is_err() {
@@ -412,7 +412,7 @@ pub(crate) fn abort_image_request(scope: &mut v8::PinScope<'_, '_>, cid: i32, el
 fn resume_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(4)) else { return };
     let token = args.get(0).uint32_value(scope).unwrap_or(0);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Some(r) = realm(scope, cid).obtains.remove(&token) else { return };
     if r.kind & 0xff == crate::subresource_judge::J_AUDIO {
         let render = view_bytes(scope, args.get(3));
@@ -462,7 +462,7 @@ fn resume_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
 fn process_plugin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(2)) else { return };
     let (Some(el), Some(doc)) = (crate::dom::nid_arg(scope, &args, 0), crate::dom::nid_arg(scope, &args, 1)) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     if let Ok(done) = process_plugin(scope, cid, el, doc, host) {
         rv.set_uint32(done);
     }

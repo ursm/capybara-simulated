@@ -11,10 +11,10 @@ use crate::dom::{realm, NodeData, NodeId, NodeKind, RealmArena};
 use crate::mutation::{Change, Refusal};
 use crate::node_handle::NodeHandle;
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "processRangeContents", process_range_contents, context_id);
-    crate::dom::register(scope, ns, "rangeInsertNode", range_insert_node, context_id);
-    crate::dom::register(scope, ns, "rangeSurroundContents", range_surround_contents, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "processRangeContents", process_range_contents);
+    crate::dom::register(scope, ns, "rangeInsertNode", range_insert_node);
+    crate::dom::register(scope, ns, "rangeSurroundContents", range_surround_contents);
 }
 
 // What is made of the contents: a copy (`CLONE`), the contents moved into a fragment (`EXTRACT`), or nothing
@@ -246,7 +246,7 @@ fn process_range_contents(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
     let (so, eo) = (args.get(1).uint32_value(scope).unwrap_or(0), args.get(3).uint32_value(scope).unwrap_or(0));
     let mode = args.get(4).uint32_value(scope).unwrap_or(DELETE);
     let Ok(steps) = v8::Local::<v8::Array>::try_from(args.get(5)) else { return };
-    let caller = crate::dom::realm_id(scope, &args);
+    let caller = crate::dom::realm_id(scope);
     let Some(cid) = crate::dom::dom(scope).arena.get(sc).map(|n| n.realm) else { return };
     crate::cloning::begin_clone(scope);
     let arena = realm(scope, cid);
@@ -336,7 +336,7 @@ fn range_insert_node(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     let range = args.get(0);
     let node = crate::node_handle::nid_of(scope, args.get(1));
     let Ok(steps) = v8::Local::<v8::Array>::try_from(args.get(2)) else { return };
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let mut changes = Vec::new();
     match insert_node(scope, cid, range, node, steps, &mut changes) {
         Ok(()) => {}
@@ -439,7 +439,7 @@ fn range_surround_contents(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
     // (…an Attr, which has no slot, no such kind: refused as the insertion refuses it, after the extraction)
     let new_parent = crate::node_handle::nid_of(scope, args.get(1));
     let Ok(steps) = v8::Local::<v8::Array>::try_from(args.get(2)) else { return };
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Some([(sc, so), (ec, eo)]) = crate::ranges::points(scope, range) else { return };
     let arena = realm(scope, cid);
     if crate::ranges::partial_non_text(arena, sc, so, ec, eo) {

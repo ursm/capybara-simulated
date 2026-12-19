@@ -179,11 +179,11 @@ impl RedirectTaint {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "requestClient", request_client_op, context_id);
-    register(scope, ns, "navigationSource", navigation_source_op, context_id);
-    register(scope, ns, "documentCookieURL", document_cookie_url_op, context_id);
-    register(scope, ns, "ancestorDocuments", ancestor_documents_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "requestClient", request_client_op);
+    register(scope, ns, "navigationSource", navigation_source_op);
+    register(scope, ns, "documentCookieURL", document_cookie_url_op);
+    register(scope, ns, "ancestorDocuments", ancestor_documents_op);
 }
 
 // What a request's client knows of the document of realm `r` (0 the page's) — where the engine has the realm, the page's
@@ -311,7 +311,7 @@ fn container_value<'s>(scope: &mut v8::PinScope<'s, '_>, policy: &str, csp: Opti
 // policy its document had as the element was inserted): the URL alone is the realm's then, and the document's policy
 // only a srcdoc one's container's.
 fn request_client_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let r = if args.get(0).is_undefined() { crate::dom::realm_id(scope, &args) } else { args.get(0).int32_value(scope).unwrap_or(0) };
+    let r = if args.get(0).is_undefined() { crate::dom::realm_id(scope) } else { args.get(0).int32_value(scope).unwrap_or(0) };
     let element_policy = args.get(1).to_rust_string_lossy(scope);
     let told = args.get(2).is_boolean().then(|| args.get(2).is_true());
     let arena = &mut dom(scope).arena;
@@ -499,7 +499,7 @@ fn cookie_url(arena: &mut RealmArena, r: i32, own: String) -> Option<String> {
 // navigation's — or null, none: no cookies.
 fn document_cookie_url_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(doc) = crate::dom::nid_arg(scope, &args, 0) else { return rv.set_null() };
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     let r = arena.get(doc).map_or(cid, |n| n.realm);
     let own = arena.document_url(doc, false);

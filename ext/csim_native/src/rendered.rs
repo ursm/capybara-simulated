@@ -888,13 +888,13 @@ fn visible_text_in(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, cli
     out
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "rendered", rendered_op, context_id);
-    crate::dom::register(scope, ns, "visibleText", visible_text_op, context_id);
-    crate::dom::register(scope, ns, "innerText", inner_text_op, context_id);
-    crate::dom::register(scope, ns, "renderedRangeText", rendered_range_text_op, context_id);
-    crate::dom::register(scope, ns, "boxKind", box_kind_op, context_id);
-    crate::dom::register(scope, ns, "transparent", transparent_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "rendered", rendered_op);
+    crate::dom::register(scope, ns, "visibleText", visible_text_op);
+    crate::dom::register(scope, ns, "innerText", inner_text_op);
+    crate::dom::register(scope, ns, "renderedRangeText", rendered_range_text_op);
+    crate::dom::register(scope, ns, "boxKind", box_kind_op);
+    crate::dom::register(scope, ns, "transparent", transparent_op);
 }
 
 // What box `id` generates by its own computed style, which says so before anything is laid out: `BOX_NONE` none — a
@@ -1013,8 +1013,8 @@ pub(crate) fn note_css_images(arena: &RealmArena, id: NodeId, style: &ComputedVa
 // presentational hint, `css` for every other) and the location of the sheet that declared it, which it is referred by
 // (None for its document: `StyleEngine::image_referrer`). Taken: none is owed after (subresource_obtain.rs
 // `fetchCssImages`).
-pub(crate) fn take_owed_css_images(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> Vec<(&'static str, String, Option<String>)> {
-    let owed = with_engine(scope, args, |engine, arena, now| {
+pub(crate) fn take_owed_css_images(scope: &mut v8::PinScope<'_, '_>) -> Vec<(&'static str, String, Option<String>)> {
+    let owed = with_engine(scope, |engine, arena, now| {
         engine.flush(arena, now);
         let owed = std::mem::take(&mut arena.css_images.borrow_mut().owed);
         owed.into_iter()
@@ -1029,7 +1029,7 @@ pub(crate) fn take_owed_css_images(scope: &mut v8::PinScope<'_, '_>, args: &v8::
     // (…none where the realm has no engine to say which: let go of all the same — owed for ever, they would keep its
     // event loop stepping, `realmPending`)
     owed.unwrap_or_else(|| {
-        let cid = crate::dom::realm_id(scope, args);
+        let cid = crate::dom::realm_id(scope);
         crate::dom::realm(scope, cid).css_images.get_mut().owed.clear();
         Vec::new()
     })
@@ -1045,15 +1045,15 @@ pub(crate) fn transparent(engine: &mut StyleEngine, arena: &RealmArena, id: Node
 // __dom.transparent(nid) -> `transparent`; undefined where the realm has no style engine.
 fn transparent_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
-    if let Some(answer) = with_engine(scope, &args, |engine, arena, now| transparent(engine, arena, id, now)) {
+    if let Some(answer) = with_engine(scope, |engine, arena, now| transparent(engine, arena, id, now)) {
         rv.set_bool(answer);
     }
 }
 
 // One question asked of the realm's arena and its style engine at the event loop's clock `now`: what it answers, or nothing
 // where the realm has no engine or the engine failed a verification (thrown here).
-pub(crate) fn with_engine<R>(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, ask: impl FnOnce(&mut StyleEngine, &RealmArena, f64) -> R) -> Option<R> {
-    let cid = crate::dom::realm_id(scope, args);
+pub(crate) fn with_engine<R>(scope: &mut v8::PinScope<'_, '_>, ask: impl FnOnce(&mut StyleEngine, &RealmArena, f64) -> R) -> Option<R> {
+    let cid = crate::dom::realm_id(scope);
     with_engine_in(scope, cid, ask)
 }
 // …of the realm whose tree `el` is in, the sheets its bindings hold fed to it first (cascade.js
@@ -1126,7 +1126,7 @@ impl Answered {
 fn rendered_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let [ignore_visibility, honour_skips] = [args.get(1).is_true(), args.get(2).is_true()];
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     if let Some(r) = rendered_in(scope, cid, id, ignore_visibility, honour_skips) {
         rv.set_bool(r);
     }
@@ -1147,8 +1147,8 @@ pub(crate) fn rendered_in(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId
 
 // A node's text as a read asks it (`inner` its `innerText`, else its visible text), kept (`Answered`) — but a
 // `<textarea>`'s, its value, which changes with no generation moving (cheap: no subtree walk).
-fn kept_text(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, id: NodeId, inner: bool) -> Option<std::rc::Rc<[u16]>> {
-    let cid = crate::dom::realm_id(scope, args);
+fn kept_text(scope: &mut v8::PinScope<'_, '_>, id: NodeId, inner: bool) -> Option<std::rc::Rc<[u16]>> {
+    let cid = crate::dom::realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     let textarea = arena.get(id).is_some_and(|n| n.kind == NodeKind::Element && tag(n) == "textarea");
     if !textarea {
@@ -1156,7 +1156,7 @@ fn kept_text(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgume
             return Some(text);
         }
     }
-    let text: std::rc::Rc<[u16]> = with_engine(scope, args, |engine, arena, now| {
+    let text: std::rc::Rc<[u16]> = with_engine(scope, |engine, arena, now| {
         // HTML "innerText getter" step 1: an element NOT being rendered — DISPLAY-side hiding (display:none, `hidden`, an
         // unrendered ancestor), not `visibility: hidden`, which generates boxes — answers its textContent, not the
         // (empty) rendered text (Avo's date_field_controller reads one inside an inactive tab), up the FLAT tree: a
@@ -1176,7 +1176,7 @@ fn kept_text(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgume
 // __dom.visibleText(nid) -> the node's visible text (`visible_text`), kept; undefined where the realm has no engine.
 fn visible_text_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
-    if let Some(text) = kept_text(scope, &args, id, false) {
+    if let Some(text) = kept_text(scope, id, false) {
         let s = v8::String::new_from_two_byte(scope, &text, v8::NewStringType::Normal).unwrap();
         rv.set(s.into());
     }
@@ -1185,7 +1185,7 @@ fn visible_text_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 // rendered text — kept; undefined where the realm has no engine.
 fn inner_text_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
-    if let Some(text) = kept_text(scope, &args, id, true) {
+    if let Some(text) = kept_text(scope, id, true) {
         let s = v8::String::new_from_two_byte(scope, &text, v8::NewStringType::Normal).unwrap();
         rv.set(s.into());
     }
@@ -1195,7 +1195,7 @@ fn inner_text_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
 fn rendered_range_text_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (Some(start), Some(end)) = (crate::dom::nid_arg(scope, &args, 0), crate::dom::nid_arg(scope, &args, 2)) else { return };
     let (from, to) = (args.get(1).uint32_value(scope).unwrap_or(0), args.get(3).uint32_value(scope).unwrap_or(0));
-    if let Some(text) = with_engine(scope, &args, |engine, arena, now| range_text(engine, arena, (start, from), (end, to), now)) {
+    if let Some(text) = with_engine(scope, |engine, arena, now| range_text(engine, arena, (start, from), (end, to), now)) {
         rv.set(crate::dom::utf16_value(scope, &text));
     }
 }
@@ -1204,7 +1204,7 @@ fn rendered_range_text_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
 // no engine.
 fn box_kind_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
-    if let Some(kind) = with_engine(scope, &args, |engine, arena, now| {
+    if let Some(kind) = with_engine(scope, |engine, arena, now| {
         engine.flush(arena, now);
         box_kind(arena, id)
     }) {

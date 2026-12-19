@@ -495,9 +495,9 @@ fn document_steps(src: &[u16], loads: bool) -> Vec<Operand> {
     steps.ops
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "xmlBuild", xml_build, context_id);
-    crate::dom::register(scope, ns, "xmlParse", xml_parse, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "xmlBuild", xml_build);
+    crate::dom::register(scope, ns, "xmlParse", xml_parse);
 }
 
 // __dom.xmlParse(source, docNid) -> the number of the XML document's parse: the document's active parser from now on, whose
@@ -505,7 +505,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 fn xml_parse(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let src = crate::dom::utf16_arg(scope, args.get(0));
     let Some(doc) = nid_arg(scope, &args, 1) else { return };
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     rv.set_uint32(crate::html_parse::begin_xml_parse(scope, cid, doc, document_steps(&src, true)));
 }
 

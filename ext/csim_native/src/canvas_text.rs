@@ -12,9 +12,9 @@ use crate::canvas_state::{handle, CanvasStateHandle, ALIGNS, KERNINGS};
 use crate::font::{Caps, Synthesis};
 use crate::text::{line, Baseline, Placement};
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "canvasMeasureText", canvas_measure_text, context_id);
-    crate::dom::register(scope, ns, "canvasDrawText", canvas_draw_text, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "canvasMeasureText", canvas_measure_text);
+    crate::dom::register(scope, ns, "canvasDrawText", canvas_draw_text);
 }
 
 // What a line of text is set with: the face (font.rs's handle, -1 for none — one that sets its capitals, `register_caps`)

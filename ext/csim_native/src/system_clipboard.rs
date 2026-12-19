@@ -49,19 +49,19 @@ pub(crate) fn script_may_access(partition: u64, write: bool, activated: bool) ->
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "clipboardCount", count_op, context_id);
-    register(scope, ns, "clipboardRead", read_op, context_id);
-    register(scope, ns, "clipboardWrite", write_op, context_id);
-    register(scope, ns, "clipboardKey", key_op, context_id);
-    register(scope, ns, "clipboardItemTypes", item_types_op, context_id);
-    register(scope, ns, "clipboardItemIndex", item_index_op, context_id);
-    register(scope, ns, "clipboardWriteKeys", write_keys_op, context_id);
-    register(scope, ns, "clipboardFiles", files_op, context_id);
-    register(scope, ns, "clipboardWriteSelected", write_selected_op, context_id);
-    register(scope, ns, "clipboardAllowed", allowed_op, context_id);
-    register(scope, ns, "clipboardSetPermission", set_permission_op, context_id);
-    register(scope, ns, "clipboardFillStore", fill_store_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "clipboardCount", count_op);
+    register(scope, ns, "clipboardRead", read_op);
+    register(scope, ns, "clipboardWrite", write_op);
+    register(scope, ns, "clipboardKey", key_op);
+    register(scope, ns, "clipboardItemTypes", item_types_op);
+    register(scope, ns, "clipboardItemIndex", item_index_op);
+    register(scope, ns, "clipboardWriteKeys", write_keys_op);
+    register(scope, ns, "clipboardFiles", files_op);
+    register(scope, ns, "clipboardWriteSelected", write_selected_op);
+    register(scope, ns, "clipboardAllowed", allowed_op);
+    register(scope, ns, "clipboardSetPermission", set_permission_op);
+    register(scope, ns, "clipboardFillStore", fill_store_op);
 }
 
 // The data types a page may write and read (§6.4, §6.5): the mandatory ones, and the optional ones this clipboard
@@ -229,7 +229,7 @@ fn write_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
 fn allowed_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let partition = partition(scope, &args);
     let write = args.get(1).is_true();
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let activated = crate::dom::realm(scope, cid).transiently_activated(cid);
     rv.set_bool(script_may_access(partition, write, activated));
 }

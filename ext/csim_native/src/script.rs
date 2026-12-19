@@ -353,7 +353,7 @@ fn document_line(url: &str, line: u32) -> u32 {
 fn script_enter_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
     let Some(el) = nid_arg(scope, &args, 0) else { return };
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Ok(body) = v8::Local::<v8::String>::try_from(args.get(1)) else { return };
     let url = args.get(2).is_string().then(|| args.get(2).to_rust_string_lossy(scope));
     let (label, referring, map) = match url {
@@ -455,7 +455,7 @@ fn exception_site_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
             stack = stack_location(&text.to_rust_string_lossy(tc));
         }
     }
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let mut muted = false;
     if !crate::dom::realm(scope, cid).muted_scripts.is_empty() {
         let mut scripts: Vec<String> = [&thrown, &stack].into_iter().flatten().map(|at| at.1.clone()).collect();
@@ -500,9 +500,9 @@ fn thrown_text_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 // page script's (`page_script`) — is a classic one whose errors are muted (`muted_scripts`): the script a promise it
 // rejected was rejected by (HTML HostPromiseRejectionTracker). At once false where no script is muted, as a page's
 // rejections are many and its muted scripts few.
-fn running_script_muted_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+fn running_script_muted_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_bool(false);
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     if crate::dom::realm(scope, cid).muted_scripts.is_empty() {
         return;
     }
@@ -610,22 +610,22 @@ pub(crate) fn note_muted(arena: &mut crate::dom::RealmArena, url: &str, muted: b
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "exceptionSite", exception_site_op, context_id);
-    crate::dom::register(scope, ns, "isNativeError", is_native_error_op, context_id);
-    crate::dom::register(scope, ns, "thrownText", thrown_text_op, context_id);
-    crate::dom::register(scope, ns, "scriptEnter", script_enter_op, context_id);
-    crate::dom::register(scope, ns, "runningScriptMuted", running_script_muted_op, context_id);
-    crate::dom::register(scope, ns, "scriptOnStack", script_on_stack_op, context_id);
-    crate::dom::register(scope, ns, "scriptBlocksParser", script_blocks_parser_op, context_id);
-    crate::dom::register(scope, ns, "scriptType", script_type_op, context_id);
-    crate::dom::register(scope, ns, "scriptSource", script_source_op, context_id);
-    crate::dom::register(scope, ns, "scriptSupports", script_supports_op, context_id);
-    crate::dom::register(scope, ns, "scriptFlags", script_flags_op, context_id);
-    crate::dom::register(scope, ns, "setScriptFlags", set_script_flags_op, context_id);
-    crate::dom::register(scope, ns, "prepareScript", prepare_script_op, context_id);
-    crate::dom::register(scope, ns, "runClassicScript", run_classic_script_op, context_id);
-    crate::dom::register(scope, ns, "scriptCompiledBefore", script_compiled_before_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "exceptionSite", exception_site_op);
+    crate::dom::register(scope, ns, "isNativeError", is_native_error_op);
+    crate::dom::register(scope, ns, "thrownText", thrown_text_op);
+    crate::dom::register(scope, ns, "scriptEnter", script_enter_op);
+    crate::dom::register(scope, ns, "runningScriptMuted", running_script_muted_op);
+    crate::dom::register(scope, ns, "scriptOnStack", script_on_stack_op);
+    crate::dom::register(scope, ns, "scriptBlocksParser", script_blocks_parser_op);
+    crate::dom::register(scope, ns, "scriptType", script_type_op);
+    crate::dom::register(scope, ns, "scriptSource", script_source_op);
+    crate::dom::register(scope, ns, "scriptSupports", script_supports_op);
+    crate::dom::register(scope, ns, "scriptFlags", script_flags_op);
+    crate::dom::register(scope, ns, "setScriptFlags", set_script_flags_op);
+    crate::dom::register(scope, ns, "prepareScript", prepare_script_op);
+    crate::dom::register(scope, ns, "runClassicScript", run_classic_script_op);
+    crate::dom::register(scope, ns, "scriptCompiledBefore", script_compiled_before_op);
 }
 
 // __dom.scriptCompiledBefore(label, length) — whether the classic script `label` of `length` code units was compiled in
@@ -694,7 +694,7 @@ fn run_classic_script_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
     if let Some(script) = v8::Script::compile(scope, source, Some(&origin)) {
         // (…its code's script id the referring script a frame of it is: module_map.rs `activeScript`)
         if number != 0 {
-            let cid = crate::dom::realm_id(scope, &args);
+            let cid = crate::dom::realm_id(scope);
             let id = unsafe { csim_script_id(&*script) };
             crate::module_map::note_referring_script(scope, cid, id, number);
         }
@@ -899,7 +899,7 @@ fn script_blocks_parser_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
 // and, of a module or a classic one, what it runs by as it is now (`Source`), a change of its attributes or its text before
 // it runs changing nothing: an external one's URL, null for a `src` that is none, or an inline one's text (`url` undefined).
 fn prepare_script_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let (id, by) = (nid_arg(scope, &args, 0), args.get(1).uint32_value(scope).unwrap_or(BY_SCRIPT));
     let found = id.and_then(|id| Some((id, crate::node_handle::node_document_of(scope, id)?)));
     let arena = crate::dom::realm(scope, cid);

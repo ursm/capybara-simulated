@@ -16,10 +16,10 @@ use style::Atom;
 use crate::dom::{handle_arg, register, rules_moved, with_sheets};
 use crate::sheets::{Rule, SheetStore};
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "fontFeatureFamily", family_op, context_id);
-    register(scope, ns, "fontFeatureSet", set_op, context_id);
-    register(scope, ns, "fontFeatureDelete", delete_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "fontFeatureFamily", family_op);
+    register(scope, ns, "fontFeatureSet", set_op);
+    register(scope, ns, "fontFeatureDelete", delete_op);
 }
 
 // Rule `handle` made the one `edit` makes of it, in `list` — the list of rules holding it, none for a rule removed — and for
@@ -53,12 +53,12 @@ fn rewrite(
 fn write(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, edit: impl FnOnce(&mut FontFeatureValuesRule) -> bool) {
     let Some(handle) = handle_arg(scope, args, 0) else { return };
     let (sheet, parent) = (handle_arg(scope, args, 1), handle_arg(scope, args, 2));
-    let took = with_sheets(scope, args, |store, lock| {
+    let took = with_sheets(scope, |store, lock| {
         let list = if sheet.is_none() && parent.is_none() { None } else { crate::cssom_rule::target_list(store, lock, sheet.unwrap_or(0), parent) };
         rewrite(store, lock, handle, list.map(|(rules, _)| rules), edit)
     });
     if took {
-        rules_moved(scope, args, sheet);
+        rules_moved(scope, sheet);
     }
 }
 

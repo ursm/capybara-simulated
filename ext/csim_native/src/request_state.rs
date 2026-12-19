@@ -285,14 +285,14 @@ fn base_function<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<v8::Local<'s, v
     template.get_function(scope)
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     if let (Some(base), Some(name)) = (base_function(scope), v8::String::new(scope, "RequestStateBase")) {
         ns.set(scope, name.into(), base.into());
     }
-    crate::dom::register(scope, ns, "requestField", field_op, context_id);
-    crate::dom::register(scope, ns, "requestAdopt", adopt_op, context_id);
-    crate::dom::register(scope, ns, "requestRefusesBody", refuses_body_op, context_id);
-    crate::dom::register(scope, ns, "requestStreamRefusal", stream_refusal_op, context_id);
+    crate::dom::register(scope, ns, "requestField", field_op);
+    crate::dom::register(scope, ns, "requestAdopt", adopt_op);
+    crate::dom::register(scope, ns, "requestRefusesBody", refuses_body_op);
+    crate::dom::register(scope, ns, "requestStreamRefusal", stream_refusal_op);
 }
 
 // The fields `requestField` reads, by number (fetch.js `RequestSlots` names them).

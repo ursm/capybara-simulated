@@ -63,14 +63,14 @@ pub(crate) fn generation(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> u64 {
     (u64::from(arena.generations.get(crate::dom::GEN_CASCADE)) << 32) | u64::from(fonts)
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "fontFaceFile", font_face_file, context_id);
-    register(scope, ns, "fontFetchLand", font_fetch_land, context_id);
-    register(scope, ns, "fontFacesWanted", font_faces_wanted, context_id);
-    register(scope, ns, "fontsDeclared", fonts_declared, context_id);
-    register(scope, ns, "fontFetchesAbort", font_fetches_abort, context_id);
-    register(scope, ns, "fontSetOfRealm", font_set_of_realm, context_id);
-    register(scope, ns, "teachStyleFaces", teach_style_faces_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "fontFaceFile", font_face_file);
+    register(scope, ns, "fontFetchLand", font_fetch_land);
+    register(scope, ns, "fontFacesWanted", font_faces_wanted);
+    register(scope, ns, "fontsDeclared", fonts_declared);
+    register(scope, ns, "fontFetchesAbort", font_fetches_abort);
+    register(scope, ns, "fontSetOfRealm", font_set_of_realm);
+    register(scope, ns, "teachStyleFaces", teach_style_faces_op);
 }
 
 // The file the document's face `index` is read from (`face_file`), asked once per face list: the face's set told what it
@@ -336,7 +336,7 @@ fn rule_index(scope: &mut v8::PinScope<'_, '_>, cid: i32, rule: Option<u32>) -> 
 // __dom.fontFaceFile(rule) -> the file the face of the document's `@font-face` rule `rule` is read from (`indexed_file`),
 // null where it has none native reads, undefined while its download is under way: a script's ask (FontFaceSet `load()`).
 fn font_face_file(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let rule = args.get(0).uint32_value(scope);
     // (…fetched through its own realm's host steps: a set of another realm's, `load()` called across, asks of it none)
     if crate::dom::current_realm(scope) != Some(cid) {
@@ -360,7 +360,7 @@ fn font_fetch_land(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let Some(host) = page_host(scope) else { return };
     let host = Host { landing: true, ..host };
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Ok(Some(landed)) = crate::font_files::land(scope, cid, id, host.subresources) else { return };
     let arena = realm(scope, cid);
     let reading: Vec<usize> = (0..arena.font_faces.len())
@@ -393,8 +393,8 @@ fn font_fetch_land(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 
 // __dom.fontFacesWanted() -> whether what was laid out is to be laid out again (`faces_wanted`): asked at each rendering
 // update and as a canvas's text is measured or drawn — what a layout pass asks itself (walk_ops.rs `walk_pass`).
-fn font_faces_wanted(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn font_faces_wanted(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     rv.set_bool(faces_wanted(scope, cid));
 }
 // The faces of the realm's list a character measured has asked for since (font.rs `take_wanted`: a `unicode-range` face,
@@ -452,7 +452,7 @@ pub(crate) fn rule_status(scope: &mut v8::PinScope<'_, '_>, cid: i32, rule: Opti
 // Chrome errors them as it stops) — bridge.entry.js `wakeFontLands`.
 fn font_fetches_abort(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(0)) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Ok(ids) = crate::font_files::drop_flights(scope, cid, host, true) else { return };
     rv.set(crate::dom::f64_array(scope, &ids.into_iter().map(f64::from).collect::<Vec<_>>()).into());
 }
@@ -476,8 +476,8 @@ pub(crate) fn declared_rules(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool
 }
 // __dom.fontsDeclared() -> whether the realm's document declares an `@font-face` that applies (`declared_rules`): a page
 // with none makes no FontFaceSet for the rendering update to load its faces by (font-face.js `loadUsedFonts`).
-fn fonts_declared(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn fonts_declared(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let declared = declared_rules(scope, cid) && !realm(scope, cid).rule_rows.is_empty();
     rv.set_bool(declared);
 }
@@ -489,7 +489,7 @@ fn font_set_of_realm(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     if crate::font_face_set::set(scope, state.into()).is_none() {
         return;
     }
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let kept = v8::Global::new(scope, state);
     realm(scope, cid).font_set = Some(kept);
 }
@@ -497,7 +497,7 @@ fn font_set_of_realm(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
 // __dom.teachStyleFaces() — the faces the realm's style engine computed a font metric without told (`teach_style_faces`):
 // another realm's engine asking of this one's, which only this realm's bindings fetch and settle faces for (canvas_state.rs
 // `font_base`).
-fn teach_style_faces_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn teach_style_faces_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     teach_style_faces(scope, cid);
 }

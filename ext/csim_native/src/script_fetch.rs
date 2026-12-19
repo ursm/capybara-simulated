@@ -33,10 +33,10 @@ enum Fetch {
     Module(u32),
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "scriptFetchDue", due_op, context_id);
-    register(scope, ns, "scriptFetchLanded", landed_op, context_id);
-    register(scope, ns, "parserBegins", parser_begins_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "scriptFetchDue", due_op);
+    register(scope, ns, "scriptFetchLanded", landed_op);
+    register(scope, ns, "parserBegins", parser_begins_op);
 }
 
 // __dom.parserBegins() — the calling realm's document's parser begins: the fetches it begins as it scans ahead of what it
@@ -45,8 +45,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 // after now as their servers took: begun now, whatever the parser waits on before it reaches their end tags (Chrome and
 // Firefox: a deferred script after a parser-blocking one lands with it where their servers take as long, csim-bench r13
 // `e_mix6`).
-fn parser_begins_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn parser_begins_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let arena = realm(scope, cid);
     let places = arena.event_loop.reserve_speculative();
     let clock = arena.event_loop.now();
@@ -146,7 +146,7 @@ pub(crate) fn due_now(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId) ->
 // __dom.scriptFetchDue(id) -> how many milliseconds after now the fetch `id` lands (`due_in`), -1 for none.
 fn due_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     rv.set_double(due_in(scope, cid, id).unwrap_or(-1.0));
 }
 
@@ -155,7 +155,7 @@ fn due_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
 fn landed_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
     let mark = args.get(1).is_true();
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     rv.set_bool(landed(scope, cid, id, mark));
 }
 pub(crate) fn landed(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32, mark: bool) -> bool {

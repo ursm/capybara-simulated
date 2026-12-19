@@ -7,12 +7,12 @@ use crate::font_files::Terminated;
 use crate::walk::{self, Basis, Face, Outcome};
 use crate::walk_reuse;
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "ensureLayout", ensure_layout, context_id);
-    register(scope, ns, "layoutStats", layout_stats, context_id);
-    register(scope, ns, "verifyLayoutReuse", verify_layout_reuse, context_id);
-    register(scope, ns, "forgetLayout", forget_layout, context_id);
-    register(scope, ns, "noteScrolled", note_scrolled_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "ensureLayout", ensure_layout);
+    register(scope, ns, "layoutStats", layout_stats);
+    register(scope, ns, "verifyLayoutReuse", verify_layout_reuse);
+    register(scope, ns, "forgetLayout", forget_layout);
+    register(scope, ns, "noteScrolled", note_scrolled_op);
 }
 
 // What a pass reads: the settle generation (a mutation), the rule set's, and the layout dirty sequence — the marks a
@@ -26,8 +26,8 @@ pub(crate) fn laid_out(arena: &RealmArena) -> bool {
 }
 // __dom.forgetLayout(): the next layout read lays the document out whatever the generations say — a viewport moved
 // (the window's, or the frame's container), which moves none of them, or a pass recording what it lays out.
-fn forget_layout(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn forget_layout(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     realm(scope, cid).laid_out_at = None;
 }
 // The generation realm `cid`'s geometry is valid for, its document styled as it stands: two reads of one value cannot see
@@ -42,8 +42,8 @@ pub(crate) fn geometry_generation(scope: &mut v8::PinScope<'_, '_>, cid: i32) ->
 }
 // __dom.noteScrolled(): a scroll into view was asked for (`note_scrolled`), whether or not it moved anything: a pagination
 // sentinel in view already gates on the intersection recheck it asks for.
-fn note_scrolled_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn note_scrolled_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     note_scrolled(scope, cid);
 }
 // Realm `cid`'s scroll generation moved, and the rendering update asked for that answers it, as in a browser: the
@@ -62,7 +62,7 @@ pub(crate) fn note_scrolled(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
 // a browser (`lay_out`) — `records` its text pieces asked for besides: `RECORD_GEOMETRY` the text geometry's
 // (text_geometry.rs), which is this layout's then, `RECORD_PAINT` the painter's, the document laid out again for them.
 fn ensure_layout(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let _ = match args.get(0).integer_value(scope).unwrap_or(0) {
         RECORD_PAINT => pass(scope, cid, RECORD_PAINT, true),
         RECORD_GEOMETRY => lay_out_text(scope, cid),
@@ -175,8 +175,8 @@ pub(crate) struct LayoutCounts {
 }
 // __dom.layoutStats() -> `{passes, rust, rustFellBack}`: the realm's `LayoutCounts` — the host's to read after each spec
 // session (spec/support/session_teardown.rb), and the perf gate's count of the passes (spec/support/perf_gate.rb).
-fn layout_stats(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn layout_stats(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let counted = &realm(scope, cid).layout_counts;
     let (passes, walked) = (counted.passes, counted.walked);
     let declined: Vec<_> = counted.declined.iter().map(|(why, &n)| (why.clone(), n)).collect();
@@ -202,7 +202,7 @@ fn layout_stats(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 // moves no box is not one it can see, and needs none. The kept MEASURES are checked besides, against laying the subtree
 // out again on the spot, which sees what a measure writes that no box shows (a record, a count).
 fn verify_layout_reuse(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     realm(scope, cid).verify_layout_reuse = args.get(0).is_true();
 }
 // What a build came to: built and kept, the faces it needs first, its decline, what reusing the last pass got wrong — or

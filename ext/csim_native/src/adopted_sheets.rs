@@ -3,12 +3,12 @@
 
 use crate::dom::{dom, nid_arg, realm, realm_id, register, NodeId, RealmArena};
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "adoptedSheetCount", count_op, context_id);
-    register(scope, ns, "adoptedSheetAt", at_op, context_id);
-    register(scope, ns, "adoptedSheetPut", put_op, context_id);
-    register(scope, ns, "adoptedSheetsTruncate", truncate_op, context_id);
-    register(scope, ns, "declarativeSheets", declarative_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "adoptedSheetCount", count_op);
+    register(scope, ns, "adoptedSheetAt", at_op);
+    register(scope, ns, "adoptedSheetPut", put_op);
+    register(scope, ns, "adoptedSheetsTruncate", truncate_op);
+    register(scope, ns, "declarativeSheets", declarative_op);
 }
 
 // Whether the sheet `id` contributes rules at `screen`: its disabled flag clear, no style sheet set leaving it out, and
@@ -155,7 +155,7 @@ pub(crate) fn moved(scope: &mut v8::PinScope<'_, '_>, root: NodeId, doc: NodeId)
 // `text/css`, or none to load — leaving its placeholder sheet empty (shadowrootadoptedstylesheets-async-fetch-failure), a
 // `data:` / `blob:` one no sheet at all)
 fn declarative_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let (Some(root), Some(template)) = (nid_arg(scope, &args, 0), nid_arg(scope, &args, 1)) else { return };
     let arena = realm(scope, cid);
     let written = arena.get(template).and_then(|n| n.attr_units("shadowrootadoptedstylesheets").map(std::borrow::Cow::into_owned));

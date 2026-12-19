@@ -20,9 +20,9 @@
 
 use crate::dom::NodeId;
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "dragOutside", outside_op, context_id);
-    crate::dom::register(scope, ns, "dragEntryPoint", entry_point_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "dragOutside", outside_op);
+    crate::dom::register(scope, ns, "dragEntryPoint", entry_point_op);
 }
 
 type Point = (f64, f64);
@@ -105,7 +105,7 @@ pub(crate) fn dragged_url(scope: &mut v8::PinScope<'_, '_>, cid: i32, source: No
 fn outside_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     crate::drag_data_store::begin_drag(scope, args.get(1));
     let (transfer, store) = (v8::Global::new(scope, args.get(0)), v8::Global::new(scope, args.get(1)));
-    let realm = crate::dom::realm_id(scope, &args);
+    let realm = crate::dom::realm_id(scope);
     let d = crate::dom::dom(scope);
     let Some(document) = d.arena.realm_document(realm) else { return };
     d.mouse.drag = Some(Drag { source: None, current: None, transfer, store, link: false, operation: false, fired: None, realm, document });

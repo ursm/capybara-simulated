@@ -590,10 +590,10 @@ pub(crate) fn client_controller_of(partition: u64, id: &str) -> Option<(u32, boo
 // Whether the process has made a service worker at all: until it has, no client has a controller, and a client's read of
 // it (every request's) takes no lock.
 static ANY_WORKER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "swController", controller_op, context_id);
-    crate::dom::register(scope, ns, "swClientFacts", client_facts_op, context_id);
-    crate::dom::register(scope, ns, "swCreationURL", creation_url_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "swController", controller_op);
+    crate::dom::register(scope, ns, "swClientFacts", client_facts_op);
+    crate::dom::register(scope, ns, "swCreationURL", creation_url_op);
 }
 // __dom.swClientFacts(created) -> what the calling realm's environment is as a service-worker client, the engine's: `[creation
 // URL, frame type, origin, top-level site of its storage key]` — its document's URL as it stands (HTML: the creation URL,
@@ -603,7 +603,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 // created so was asked of already: null too (one no navigation created — an initial about:blank, a `javascript:` URL's
 // result — is a client from its load).
 fn client_facts_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let created = args.get(0).is_true();
     let arena = crate::dom::realm(scope, cid);
     let reported = arena.realm_state_mut(cid).is_some_and(|s| std::mem::replace(&mut s.client_reported, created));
@@ -621,8 +621,8 @@ fn client_facts_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 // __dom.swCreationURL() -> the creation URL of the calling realm's client, as the registry keeps it from its first report
 // (history.pushState leaves it) — what its `ready` matches a registration by (Service Workers §3.4.4) — undefined where
 // it is no client.
-fn creation_url_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+fn creation_url_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     let Some(id) = arena.realm_state(cid).and_then(|s| s.identity.sw_client()) else { return };
     let url = lock().existing(arena.sw_registry).and_then(|p| p.clients.iter().find(|c| c.id == id && c.ready).map(|c| c.url.clone()));
@@ -639,7 +639,7 @@ fn controller_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
         return rv.set_uint32(0);
     }
     let routing = args.get(0).is_true();
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     rv.set_uint32(controller_of(crate::dom::realm(scope, cid), cid, routing));
 }
 // …realm `cid`'s.

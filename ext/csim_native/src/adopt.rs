@@ -12,9 +12,9 @@ use crate::dom::{nid_arg, nodes_value, realm, realm_id, NodeId, NodeKind, STATE_
 use crate::node_handle::NodeHandle;
 use std::rc::Rc;
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "adoptInto", adopt_into, context_id);
-    crate::dom::register(scope, ns, "importInto", import_into, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "adoptInto", adopt_into);
+    crate::dom::register(scope, ns, "importInto", import_into);
 }
 
 // What the walk of a tree leaves to do for a node, in shadow-including tree order.
@@ -44,7 +44,7 @@ struct Adoption {
 fn adopt_into<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::FunctionCallbackArguments<'s>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(root) = crate::node_handle::nid_of(scope, args.get(0)) else { return };
     let Ok(doc) = v8::Local::<v8::Object>::try_from(args.get(1)) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let old = crate::editing::document_of(scope, root);
     if old == Some(doc) {
         return leave_contents(scope, cid, root);
@@ -230,7 +230,7 @@ fn import_into(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     let window_registry = doc.map_or(UNSET, |doc| window_registry_of(scope, doc));
     let fallback = args.get(2).uint32_value(scope).filter(|&code| code != window_registry).unwrap_or(UNSET);
     let fallback_registry = v8::Local::<v8::Object>::try_from(args.get(3)).ok().filter(|_| fallback >= FIRST_REGISTRY);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let (handles, contents, mapped, named) = {
         let arena = realm(scope, cid);
         let reactions = &arena.ce_reactions;

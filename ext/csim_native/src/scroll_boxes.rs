@@ -124,13 +124,13 @@ pub(crate) fn padding_edge_box(engine: &mut StyleEngine, arena: &RealmArena, id:
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "scrollingElement", scrolling_element_op, context_id);
-    crate::dom::register(scope, ns, "scrollElement", scroll_element_op, context_id);
-    crate::dom::register(scope, ns, "scrollViewport", scroll_viewport_op, context_id);
-    crate::dom::register(scope, ns, "scrollOffset", scroll_offset_op, context_id);
-    crate::dom::register(scope, ns, "viewportScroll", viewport_scroll_op, context_id);
-    crate::dom::register(scope, ns, "paddingEdgeBox", padding_edge_box_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "scrollingElement", scrolling_element_op);
+    crate::dom::register(scope, ns, "scrollElement", scroll_element_op);
+    crate::dom::register(scope, ns, "scrollViewport", scroll_viewport_op);
+    crate::dom::register(scope, ns, "scrollOffset", scroll_offset_op);
+    crate::dom::register(scope, ns, "viewportScroll", viewport_scroll_op);
+    crate::dom::register(scope, ns, "paddingEdgeBox", padding_edge_box_op);
 }
 
 // A box of realm `cid`'s document that keeps a scroll offset — the root for the viewport — moved to (x, y), an axis given
@@ -257,13 +257,13 @@ fn scroll_args(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgu
 fn scroll_element_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = nid_arg(scope, &args, 0) else { return };
     let (to, by) = scroll_args(scope, &args, 1);
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     scroll_element(scope, cid, id, to, by);
 }
 // __dom.scrollViewport(x, y, by) — the window's scrolls (`scroll_box` of the root): none of a document with no root.
 fn scroll_viewport_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let (to, by) = scroll_args(scope, &args, 0);
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     if let Some(root) = viewport_box(crate::dom::realm(scope, cid), cid) {
         scroll_box(scope, cid, root, to, by);
     }
@@ -276,7 +276,7 @@ fn viewport_box(arena: &RealmArena, cid: i32) -> Option<NodeId> {
 fn scroll_offset_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = nid_arg(scope, &args, 0) else { return rv.set_double(0.0) };
     let axis = axis_arg(scope, &args, 1);
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let quirks = quirks_of(scope, id);
     let kept = with_engine_in(scope, cid, |engine, arena, now| scroll_holder(engine, arena, id, quirks, now)).unwrap_or(Some(id));
     rv.set_double(kept.map_or(0.0, |kept| settled_offset(scope, cid, kept, axis)));
@@ -285,7 +285,7 @@ fn scroll_offset_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 // `scrollY`.
 fn viewport_scroll_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let axis = axis_arg(scope, &args, 0);
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let root = viewport_box(crate::dom::realm(scope, cid), cid);
     rv.set_double(root.map_or(0.0, |root| settled_offset(scope, cid, root, axis)));
 }
@@ -297,12 +297,12 @@ fn axis_arg(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgumen
 // `nodes_value` answers — in the document's mode (`document_mode`).
 fn scrolling_element_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(doc) = nid_arg(scope, &args, 0) else { return };
-    let found = with_engine(scope, &args, |engine, arena, now| {
+    let found = with_engine(scope, |engine, arena, now| {
         let quirks = arena.document_mode(Some(doc)).0;
         scrolling_element(engine, arena, doc, quirks, now)
     })
     .flatten();
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     rv.set(crate::dom::nodes_value(scope, cid, found.as_slice()));
 }
 
@@ -310,7 +310,7 @@ fn scrolling_element_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
 // `nodes_value` answers.
 fn padding_edge_box_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = nid_arg(scope, &args, 0) else { return };
-    let found = with_engine(scope, &args, |engine, arena, now| padding_edge_box(engine, arena, id, now)).unwrap_or(id);
-    let cid = crate::dom::realm_id(scope, &args);
+    let found = with_engine(scope, |engine, arena, now| padding_edge_box(engine, arena, id, now)).unwrap_or(id);
+    let cid = crate::dom::realm_id(scope);
     rv.set(crate::dom::nodes_value(scope, cid, &[found]));
 }

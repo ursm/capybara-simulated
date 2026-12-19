@@ -140,13 +140,13 @@ pub(crate) fn extract(header: &str) -> Option<MimeType> {
     mime
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "mimeParse", mime_parse, context_id);
-    crate::dom::register(scope, ns, "mimeSerialize", mime_serialize, context_id);
-    crate::dom::register(scope, ns, "mimeExtract", mime_extract, context_id);
-    crate::dom::register(scope, ns, "mimeIsXml", mime_is_xml, context_id);
-    crate::dom::register(scope, ns, "documentKind", document_kind_op, context_id);
-    crate::dom::register(scope, ns, "mimeCharsetUtf8", mime_charset_utf8, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "mimeParse", mime_parse);
+    crate::dom::register(scope, ns, "mimeSerialize", mime_serialize);
+    crate::dom::register(scope, ns, "mimeExtract", mime_extract);
+    crate::dom::register(scope, ns, "mimeIsXml", mime_is_xml);
+    crate::dom::register(scope, ns, "documentKind", document_kind_op);
+    crate::dom::register(scope, ns, "mimeCharsetUtf8", mime_charset_utf8);
 }
 
 // An XML MIME type (MIME Sniffing §4.6): `text/xml`, `application/xml`, or any `+xml` subtype — of a type or its

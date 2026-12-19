@@ -12,18 +12,18 @@
 use crate::dom::{realm, NodeId, NodeKind, RealmArena};
 use crate::editing_insert::Edit;
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "editCommand", edit_command, context_id);
-    crate::dom::register(scope, ns, "commandSupport", command_support_op, context_id);
-    crate::dom::register(scope, ns, "commandTarget", command_target_op, context_id);
-    crate::dom::register(scope, ns, "commandGesture", command_gesture_op, context_id);
-    crate::dom::register(scope, ns, "commandNext", command_next_op, context_id);
-    crate::dom::register(scope, ns, "commandAbort", command_abort_op, context_id);
-    crate::dom::register(scope, ns, "selectAllTarget", select_all_target_op, context_id);
-    crate::dom::register(scope, ns, "selectAllWhat", select_all_what_op, context_id);
-    crate::dom::register(scope, ns, "clipboardMarkup", clipboard_markup_op, context_id);
-    crate::dom::register(scope, ns, "editInsertFragment", edit_insert_fragment, context_id);
-    crate::dom::register(scope, ns, "pasteRemovals", paste_removals_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "editCommand", edit_command);
+    crate::dom::register(scope, ns, "commandSupport", command_support_op);
+    crate::dom::register(scope, ns, "commandTarget", command_target_op);
+    crate::dom::register(scope, ns, "commandGesture", command_gesture_op);
+    crate::dom::register(scope, ns, "commandNext", command_next_op);
+    crate::dom::register(scope, ns, "commandAbort", command_abort_op);
+    crate::dom::register(scope, ns, "selectAllTarget", select_all_target_op);
+    crate::dom::register(scope, ns, "selectAllWhat", select_all_what_op);
+    crate::dom::register(scope, ns, "clipboardMarkup", clipboard_markup_op);
+    crate::dom::register(scope, ns, "editInsertFragment", edit_insert_fragment);
+    crate::dom::register(scope, ns, "pasteRemovals", paste_removals_op);
 }
 
 // What carrying a command out comes to, beyond `inputType`'s `input`: the engine's edit of it alone; text inserted (the
@@ -165,7 +165,7 @@ fn clipboard_allowed(scope: &mut v8::PinScope<'_, '_>, cid: i32, action: Action,
 fn command_target_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let name = args.get(0).to_rust_string_lossy(scope);
     let active = crate::dom::nid_arg(scope, &args, 1);
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let partition = args.get(3).integer_value(scope).unwrap_or(0) as u64;
     let allowed = command(&name).is_some_and(|&(_, _, _, action)| clipboard_allowed(scope, cid, action, partition));
     let (kind, node) = if allowed { command_target(scope, cid, &name, active, args.get(2)) } else { (TARGET_NONE, None) };
@@ -457,7 +457,7 @@ fn select_all_target_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
         let none = v8::null(scope).into();
         return rv.set(v8::Array::new_with_elements(scope, &[none, none]).into());
     };
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let arena = realm(scope, cid);
     let page = select_all_page(arena, doc, node);
     let control = !page && node.is_some_and(|n| select_all_control(arena, n));
@@ -481,7 +481,7 @@ const SELECT_ALL_EMPTIED: u32 = 3;
 // __dom.selectAllWhat(doc, subject | -1, active | -1) -> `[how, node | null]`.
 fn select_all_what_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (doc, node, active) = (crate::dom::nid_arg(scope, &args, 0), crate::dom::nid_arg(scope, &args, 1), crate::dom::nid_arg(scope, &args, 2));
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let arena = realm(scope, cid);
     let (how, node) = match (doc, node) {
         (Some(doc), None) => match arena.body_element(doc).or_else(|| arena.first_element_child(doc)) {
@@ -589,7 +589,7 @@ fn command_gesture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     }
     let value = args.get(2);
     let mut cmd = Command {
-        cid: crate::dom::realm_id(scope, &args),
+        cid: crate::dom::realm_id(scope),
         guarded,
         name: canonical,
         action,
@@ -752,7 +752,7 @@ fn clipboard_event_target(scope: &mut v8::PinScope<'_, '_>, cid: i32, active: Op
 // clone of them `fragment`, in the inline elements that hold the whole of it (`<b>f[o]o</b>` is `<b>o</b>`, its ancestors' up
 // to the block or the editing host holding it), its `href`s and `src`s absolute against the document: Chrome, Firefox.
 fn clipboard_markup_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let (Some(fragment), Some(start), Some(end)) = (crate::dom::nid_arg(scope, &args, 0), crate::dom::nid_arg(scope, &args, 1), crate::dom::nid_arg(scope, &args, 2)) else { return };
     let arena = realm(scope, cid);
     let mut holders = Vec::new();
@@ -905,7 +905,7 @@ fn edit_command(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     let Some(&(canonical, _, _, action)) = command(&args.get(5).to_rust_string_lossy(scope)) else { return };
     let value = crate::dom::utf16_arg(scope, args.get(6));
     let Ok(steps) = v8::Local::<v8::Array>::try_from(args.get(8)) else { return };
-    let caller = crate::dom::realm_id(scope, &args);
+    let caller = crate::dom::realm_id(scope);
     let Some(cid) = crate::dom::dom(scope).arena.get(host).map(|n| n.realm) else { return };
     crate::cloning::begin_clone(scope);
     let steps = v8::Local::new(scope, steps);
@@ -933,7 +933,7 @@ fn edit_command(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
             // (…of a selection, where these ask one: `execCommand('insertText', false, '')` at a caret, none)
             let selection_only = matches!(action, Action::Text | Action::Html | Action::Cut);
             if !(selection_only && a == f) {
-                if let Some((_, place, made)) = crate::editing_delete::deletion(scope, &args, steps, a, f, action == Action::ForwardDelete, false) {
+                if let Some((_, place, made)) = crate::editing_delete::deletion(scope, steps, a, f, action == Action::ForwardDelete, false) {
                     fire = true;
                     caret = Caret::Moved(place.0, place.1);
                     changes = made;
@@ -1028,7 +1028,7 @@ fn edit_insert_fragment(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     let (Some(host), Some(anchor), Some(focus), Some(fragment)) = (crate::dom::nid_arg(scope, &args, 0), crate::dom::nid_arg(scope, &args, 1), crate::dom::nid_arg(scope, &args, 3), crate::dom::nid_arg(scope, &args, 5)) else { return };
     let (ao, fo) = (args.get(2).uint32_value(scope).unwrap_or(0), args.get(4).uint32_value(scope).unwrap_or(0));
     let Ok(steps) = v8::Local::<v8::Array>::try_from(args.get(6)) else { return };
-    let caller = crate::dom::realm_id(scope, &args);
+    let caller = crate::dom::realm_id(scope);
     let Some(cid) = crate::dom::dom(scope).arena.get(host).map(|n| n.realm) else { return };
     crate::cloning::begin_clone(scope);
     let steps = v8::Local::new(scope, steps);
@@ -1050,7 +1050,7 @@ fn edit_insert_fragment(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     let caret = match edit.fragment(scope, range.0, &kids, &descendants) {
         Some((node, offset)) if pasted => {
             // (…what shows nothing told by the styles the pasted nodes have: they are styled first — a paste, no keystroke)
-            let place = crate::rendered::with_engine(scope, &args, |engine, arena, now| {
+            let place = crate::rendered::with_engine(scope, |engine, arena, now| {
                 engine.flush(arena, now);
                 let before = arena.get(node).map_or(&[][..], |n| &n.children[..(offset as usize).min(n.children.len())]);
                 crate::editing_insert::shown_end(arena, before)
@@ -1174,7 +1174,7 @@ fn runs_script(value: &str) -> bool {
 // __dom.pasteRemovals(fragmentNid) -> [nodes, element, attribute, …]: what the bindings take out of a paste's fragment
 // before it goes in (`paste_removals`).
 fn paste_removals_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Some(fragment) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let (nodes, attributes) = paste_removals(realm(scope, cid), fragment);
     let mut out = vec![crate::dom::nodes_value(scope, cid, &nodes)];

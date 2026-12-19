@@ -16,12 +16,12 @@ pub(crate) fn mime_type(input: &str) -> Option<String> {
     Some(data_url::DataUrl::process(input).ok()?.mime_type().to_string())
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "dataUrlResponse", data_url_response_op, context_id);
-    crate::dom::register(scope, ns, "base64Encode", base64_encode_op, context_id);
-    crate::dom::register(scope, ns, "base64Decode", base64_decode_op, context_id);
-    crate::dom::register(scope, ns, "bytesBase64", bytes_base64_op, context_id);
-    crate::dom::register(scope, ns, "base64Bytes", base64_bytes_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "dataUrlResponse", data_url_response_op);
+    crate::dom::register(scope, ns, "base64Encode", base64_encode_op);
+    crate::dom::register(scope, ns, "base64Decode", base64_decode_op);
+    crate::dom::register(scope, ns, "bytesBase64", bytes_base64_op);
+    crate::dom::register(scope, ns, "base64Bytes", base64_bytes_op);
 }
 
 // __dom.dataUrlResponse(url, method) -> [content type, its body's bytes (a Uint8Array)]: Fetch's "scheme fetch" of a `data:` URL

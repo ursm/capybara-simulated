@@ -15,11 +15,11 @@ use crate::dom::{call_host_step, dom, register};
 // or navigated, whose timers never run: `drop_realm`), the promise's resolver, the value, and whether it succeeded.
 pub(crate) type Pending = (i32, v8::Global<v8::PromiseResolver>, v8::Global<v8::Value>, bool);
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     scope.set_wasm_async_resolve_promise_callback(resolve_later);
     scope.set_wasm_streaming_callback(stream);
-    register(scope, ns, "wasmResponse", wasm_response_op, context_id);
-    register(scope, ns, "wasmStreamed", wasm_streamed_op, context_id);
+    register(scope, ns, "wasmResponse", wasm_response_op);
+    register(scope, ns, "wasmStreamed", wasm_streamed_op);
 }
 
 // A stream V8 awaits the bytes of, and the realm it is of.

@@ -496,13 +496,13 @@ fn light_dismiss_open_popovers(scope: &mut v8::PinScope<'_, '_>, doc: NodeId, ta
     hide_popovers_until(scope, doc, clicked, false, true).or_terminated()
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "showPopover", show_popover_op, context_id);
-    crate::dom::register(scope, ns, "hidePopover", hide_popover_op, context_id);
-    crate::dom::register(scope, ns, "togglePopover", toggle_popover_op, context_id);
-    crate::dom::register(scope, ns, "popoverTargetSteps", popover_target_steps_op, context_id);
-    crate::dom::register(scope, ns, "popoverAttributeChanged", popover_attribute_changed_op, context_id);
-    crate::dom::register(scope, ns, "lightDismiss", light_dismiss_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "showPopover", show_popover_op);
+    crate::dom::register(scope, ns, "hidePopover", hide_popover_op);
+    crate::dom::register(scope, ns, "togglePopover", toggle_popover_op);
+    crate::dom::register(scope, ns, "popoverTargetSteps", popover_target_steps_op);
+    crate::dom::register(scope, ns, "popoverAttributeChanged", popover_attribute_changed_op);
+    crate::dom::register(scope, ns, "lightDismiss", light_dismiss_op);
 }
 
 // An algorithm's end as an op answers it: 0, or the code of the exception the bindings throw — none set where a script

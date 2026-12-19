@@ -75,10 +75,10 @@ impl LoadGates {
 // never load. As the boot's own drain of them is (browser.rb `BOOT_SCRIPT_DRAIN_MAX_ITER`).
 const FLUSH_ROUNDS: usize = 300;
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "loadGate", load_gate_op, context_id);
-    crate::dom::register(scope, ns, "loadGateTake", load_gate_take_op, context_id);
-    crate::dom::register(scope, ns, "loadGateEnd", load_gate_end_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "loadGate", load_gate_op);
+    crate::dom::register(scope, ns, "loadGateTake", load_gate_take_op);
+    crate::dom::register(scope, ns, "loadGateEnd", load_gate_end_op);
 }
 
 // Gate `id` of realm `cid`'s let go of, still to run: the work it was for gone — an image request a later one aborted
@@ -105,7 +105,7 @@ fn load_gate_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     let holds = delayed && args.get(2).is_true();
     let speculative = args.get(3).is_true();
     let due = args.get(5).number_value(scope).unwrap_or(0.0);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = realm(scope, cid);
     let due_at = arena.event_loop.now() + due.max(0.0);
     let frame = el.and_then(|el| arena.get(el)).is_some_and(|n| n.is_html_named("iframe") || n.is_html_named("frame"));
@@ -121,7 +121,7 @@ fn load_gate_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 // null where not.
 fn load_gate_take_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     match gates_of(scope, cid).and_then(|g| take(g, id)) {
         Some(work) => rv.set(v8::Local::new(scope, work).into()),
         None => rv.set_null(),
@@ -136,7 +136,7 @@ fn take(gates: &mut LoadGates, id: u32) -> Option<v8::Global<v8::Function>> {
 // __dom.loadGateEnd(id) — the work of the gate `id` over: its document's load asked about again by the bindings.
 fn load_gate_end_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     if let Some(gates) = gates_of(scope, cid) {
         gates.running.retain(|&(running, _)| running != id);
     }

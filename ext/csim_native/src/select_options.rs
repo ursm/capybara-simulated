@@ -11,11 +11,11 @@ use crate::dom::{nid_arg, realm, realm_id, NodeId};
 // value it is given, the bindings'.)
 const PAD_LIMIT: u32 = 100_000;
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "optionsPlace", options_place, context_id);
-    crate::dom::register(scope, ns, "optionsAddReference", options_add_reference, context_id);
-    crate::dom::register(scope, ns, "optionsRemove", options_remove, context_id);
-    crate::dom::register(scope, ns, "optionsSetLength", options_set_length, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "optionsPlace", options_place);
+    crate::dom::register(scope, ns, "optionsAddReference", options_add_reference);
+    crate::dom::register(scope, ns, "optionsRemove", options_remove);
+    crate::dom::register(scope, ns, "optionsSetLength", options_set_length);
 }
 
 // __dom.optionsPlace(select, index, steps) -> [place, changes…]: HTML "setting a new indexed property value" of the
@@ -35,7 +35,7 @@ fn options_place(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
         }
         return;
     };
-    let change = if count == 0 { None } else { Some(pad(scope, &args, select, count, steps)) };
+    let change = if count == 0 { None } else { Some(pad(scope, select, count, steps)) };
     if let Some(out) = match change {
         None => crate::tables::answer(scope, cid, None, &[]),
         Some(change) => change.and_then(|change| crate::tables::answer(scope, cid, None, &[change])),
@@ -46,7 +46,6 @@ fn options_place(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
 // (…a padding of `count` blank options appended to the select at once — none for more than `PAD_LIMIT` — as one change)
 fn pad<'s>(
     scope: &mut v8::PinScope<'s, '_>,
-    args: &v8::FunctionCallbackArguments<'_>,
     select: NodeId,
     count: u32,
     steps: v8::Local<'_, v8::Array>,
@@ -54,7 +53,7 @@ fn pad<'s>(
     if count == 0 || count > PAD_LIMIT {
         return None;
     }
-    let caller = realm_id(scope, args);
+    let caller = realm_id(scope);
     let cid = crate::dom::dom(scope).arena.get(select).map(|n| n.realm)?;
     let (mut made, mut held) = (Vec::new(), Vec::new());
     for _ in 0..count {
@@ -75,19 +74,18 @@ fn options_remove(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     let from = args.get(1).uint32_value(scope).unwrap_or(u32::MAX) as usize;
     let to = args.get(2).uint32_value(scope).unwrap_or(0) as usize;
     let Ok(steps) = v8::Local::<v8::Array>::try_from(args.get(3)) else { return };
-    if let Some(out) = remove(scope, &args, select, from, to, steps) {
+    if let Some(out) = remove(scope, select, from, to, steps) {
         rv.set(out);
     }
 }
 fn remove<'s>(
     scope: &mut v8::PinScope<'s, '_>,
-    args: &v8::FunctionCallbackArguments<'_>,
     select: NodeId,
     from: usize,
     to: usize,
     steps: v8::Local<'_, v8::Array>,
 ) -> Option<v8::Local<'s, v8::Value>> {
-    let caller = realm_id(scope, args);
+    let caller = realm_id(scope);
     let cid = crate::dom::dom(scope).arena.get(select).map(|n| n.realm)?;
     let options: Vec<NodeId> = realm(scope, cid).list_of_options(select);
     let gone: Vec<NodeId> = options.get(from..to.min(options.len())).map(<[NodeId]>::to_vec).unwrap_or_default();
@@ -109,9 +107,9 @@ fn options_set_length(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     let current = realm(scope, cid).list_of_options(select).len();
     let out = match (length as usize).cmp(&current) {
         std::cmp::Ordering::Greater if length <= PAD_LIMIT => {
-            pad(scope, &args, select, length - current as u32, steps).and_then(|change| crate::tables::answer(scope, cid, None, &[change]))
+            pad(scope, select, length - current as u32, steps).and_then(|change| crate::tables::answer(scope, cid, None, &[change]))
         }
-        std::cmp::Ordering::Less => remove(scope, &args, select, length as usize, current, steps),
+        std::cmp::Ordering::Less => remove(scope, select, length as usize, current, steps),
         _ => None,
     };
     if let Some(out) = out {

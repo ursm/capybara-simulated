@@ -15,15 +15,15 @@ use crate::cloning::BindingsSteps;
 use crate::dom::{nid_arg, realm, realm_id, NodeId, RealmArena};
 use crate::element_flags::{EVER_CONNECTED, SELECT_HAS_SELECTED_CONTENT};
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "updateSelectedContent", update_selected_content, context_id);
-    crate::dom::register(scope, ns, "takeSelectedContentUpdates", take_selected_content_updates, context_id);
-    crate::dom::register(scope, ns, "selectRun", select_run, context_id);
-    crate::dom::register(scope, ns, "selectFinalize", select_finalize, context_id);
-    crate::dom::register(scope, ns, "selectConnected", select_connected, context_id);
-    crate::dom::register(scope, ns, "selectedContentConnected", selected_content_connected, context_id);
-    crate::dom::register(scope, ns, "selectNodeParsed", select_node_parsed, context_id);
-    crate::dom::register(scope, ns, "selectMoved", select_moved, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "updateSelectedContent", update_selected_content);
+    crate::dom::register(scope, ns, "takeSelectedContentUpdates", take_selected_content_updates);
+    crate::dom::register(scope, ns, "selectRun", select_run);
+    crate::dom::register(scope, ns, "selectFinalize", select_finalize);
+    crate::dom::register(scope, ns, "selectConnected", select_connected);
+    crate::dom::register(scope, ns, "selectedContentConnected", selected_content_connected);
+    crate::dom::register(scope, ns, "selectNodeParsed", select_node_parsed);
+    crate::dom::register(scope, ns, "selectMoved", select_moved);
 }
 
 // How a select's `<selectedcontent>` follows a reconcile: not at all (it has none), now, now re-cloned (a re-insertion),
@@ -126,8 +126,8 @@ fn answer(scope: &mut v8::PinScope<'_, '_>, cid: i32, reconciled: &[Reconciled],
 }
 
 // __dom.takeSelectedContentUpdates() -> the selects queued (`content_follows`), in the order queued — none any more.
-fn take_selected_content_updates(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn take_selected_content_updates(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let pending = std::mem::take(&mut realm(scope, cid).pending_selected_content);
     rv.set(crate::dom::nodes_value(scope, cid, &pending));
 }
@@ -135,7 +135,7 @@ fn take_selected_content_updates(scope: &mut v8::PinScope<'_, '_>, args: v8::Fun
 // __dom.selectRun(select, just, defer) -> `[select, changed, content]` (`run`) — `just` the option just selected, or
 // none — or an empty list for an element that is no select.
 fn select_run(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let select = nid_arg(scope, &args, 0);
     let just = nid_arg(scope, &args, 1);
     let defer = args.get(2).is_true();
@@ -145,7 +145,7 @@ fn select_run(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 
 // __dom.selectFinalize(select) -> `[select, changed, content]` (`finalize`), or an empty list.
 fn select_finalize(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let reconciled = nid_arg(scope, &args, 0).and_then(|s| finalize(realm(scope, cid), s));
     answer(scope, cid, reconciled.as_slice(), &mut rv);
 }
@@ -158,7 +158,7 @@ fn select_finalize(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 // they would serialize the same — selectedcontent-mutations test8), now where it is first. A select connected from
 // here on.
 fn select_connected(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Some(select) = nid_arg(scope, &args, 0) else { return rv.set(v8::Array::new(scope, 0).into()) };
     let per_option = args.get(1).is_true();
     let arena = realm(scope, cid);
@@ -183,7 +183,7 @@ fn select_connected(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 // step: a first connection fills it (an update that changes nothing where the parse mirrored it already), a
 // re-connection re-clones (a tree mutation, which records). An empty list for one in no select.
 fn selected_content_connected(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let sc = nid_arg(scope, &args, 0);
     let arena = realm(scope, cid);
     let reconciled = sc.and_then(|sc| {
@@ -207,7 +207,7 @@ fn selected_content_connected(scope: &mut v8::PinScope<'_, '_>, args: v8::Functi
 // with no implicit selection to track, reconciles ONCE as it closes, replacing the authored content
 // (selectedcontent-mutations test6). All idempotent: the connect walk's later runs change nothing.
 fn select_node_parsed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let popped = args.get(1).is_true();
     let node = nid_arg(scope, &args, 0);
     let arena = realm(scope, cid);
@@ -239,7 +239,7 @@ fn select_node_parsed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
 // `<selectedcontent>` follows at the next microtask, unlike a fresh insertion's (selectedcontent-movebefore); the
 // selection itself settles now.
 fn select_moved(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let (Some(node), old_parent) = (nid_arg(scope, &args, 0), nid_arg(scope, &args, 1)) else { return rv.set(v8::Array::new(scope, 0).into()) };
     let arena = realm(scope, cid);
     let mut reconciled = Vec::new();
@@ -282,7 +282,7 @@ fn update_selected_content(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
     let Some(select) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let force = args.get(1).is_true();
     let Ok(steps) = v8::Local::<v8::Array>::try_from(args.get(2)) else { return };
-    let caller = realm_id(scope, &args);
+    let caller = realm_id(scope);
     let Some(cid) = crate::dom::dom(scope).arena.get(select).map(|n| n.realm) else { return };
     crate::cloning::begin_clone(scope);
     let arena = realm(scope, cid);

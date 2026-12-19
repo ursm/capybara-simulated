@@ -326,20 +326,20 @@ impl RealmArena {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "moCreate", create, context_id);
-    crate::dom::register(scope, ns, "moObserve", observe, context_id);
-    crate::dom::register(scope, ns, "moDisconnect", disconnect, context_id);
-    crate::dom::register(scope, ns, "moRemoveTransients", remove_transients, context_id);
-    crate::dom::register(scope, ns, "moTakeRecords", take_records, context_id);
-    crate::dom::register(scope, ns, "moTakeBatch", take_batch, context_id);
-    crate::dom::register(scope, ns, "moTakeObservations", take_observations, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "moCreate", create);
+    crate::dom::register(scope, ns, "moObserve", observe);
+    crate::dom::register(scope, ns, "moDisconnect", disconnect);
+    crate::dom::register(scope, ns, "moRemoveTransients", remove_transients);
+    crate::dom::register(scope, ns, "moTakeRecords", take_records);
+    crate::dom::register(scope, ns, "moTakeBatch", take_batch);
+    crate::dom::register(scope, ns, "moTakeObservations", take_observations);
     let asked = crate::dom::dom(scope).arena.observers.observations_asked.store();
     crate::dom::view_word(scope, ns, "observationsAsked", asked);
-    crate::dom::register(scope, ns, "noteParsed", note_parsed, context_id);
-    crate::dom::register(scope, ns, "moQueue", queue, context_id);
-    crate::dom::register(scope, ns, "moTakePending", take_pending, context_id);
-    crate::dom::register(scope, ns, "moHasPending", has_pending, context_id);
+    crate::dom::register(scope, ns, "noteParsed", note_parsed);
+    crate::dom::register(scope, ns, "moQueue", queue);
+    crate::dom::register(scope, ns, "moTakePending", take_pending);
+    crate::dom::register(scope, ns, "moHasPending", has_pending);
     // (…and the flags, a view on the isolate's one buffer)
     let store = {
         let observers = &mut crate::dom::dom(scope).arena.observers;
@@ -352,8 +352,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 }
 
 // __dom.moQueue(): the agent's mutation observer microtask is queued, in the calling realm's queue (flag [1]).
-fn queue(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn queue(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let observers = &mut crate::dom::dom(scope).arena.observers;
     observers.queued_in = Some(cid);
     if let Some(flags) = &observers.flags {
@@ -378,14 +378,14 @@ fn has_pending(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArgu
 }
 
 // The arena of the realm a binding is called in.
-fn arena<'s>(scope: &'s mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> &'s mut RealmArena {
-    let cid = realm_id(scope, args);
+fn arena<'s>(scope: &'s mut v8::PinScope<'_, '_>) -> &'s mut RealmArena {
+    let cid = realm_id(scope);
     crate::dom::realm(scope, cid)
 }
 
 // __dom.moCreate() -> a new observer's number, the isolate's, of the realm calling.
-fn create(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn create(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let store = &mut crate::dom::realm(scope, cid).observers;
     store.next += 1;
     store.realms.insert(store.next, cid);
@@ -446,19 +446,19 @@ fn observe(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
         }
         filter
     });
-    arena(scope, &args).observers.observe(observer, target, Rc::new(Options { flags, filter }));
+    arena(scope).observers.observe(observer, target, Rc::new(Options { flags, filter }));
 }
 
 // __dom.moDisconnect(observer).
 fn disconnect(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let observer = args.get(0).uint32_value(scope).unwrap_or(0);
-    arena(scope, &args).observers.disconnect(observer);
+    arena(scope).observers.disconnect(observer);
 }
 
 // __dom.moRemoveTransients(observer).
 fn remove_transients(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let observer = args.get(0).uint32_value(scope).unwrap_or(0);
-    arena(scope, &args).observers.remove_transients(observer);
+    arena(scope).observers.remove_transients(observer);
 }
 
 // …whether any observer is interested in `change` of `target` — so a record of it is worth making.
@@ -505,7 +505,7 @@ fn taken<'s>(scope: &mut v8::PinScope<'s, '_>, records: Vec<(v8::Global<v8::Arra
 // __dom.moTakeRecords(observer) -> its records (`taken`), its queue emptied — `takeRecords()`.
 fn take_records(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let observer = args.get(0).uint32_value(scope).unwrap_or(0);
-    let records = arena(scope, &args).observers.records.remove(&observer).unwrap_or_default();
+    let records = arena(scope).observers.records.remove(&observer).unwrap_or_default();
     rv.set(taken(scope, records).into());
 }
 
@@ -532,7 +532,7 @@ impl ParsedMarks {
 // (`ParsedMarks`).
 fn note_parsed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(parent) = nid_arg(scope, &args, 0) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let parsed = &mut crate::dom::realm(scope, cid).parsed;
     if parsed.layout_ran {
         parsed.parents.insert(parent);
@@ -579,9 +579,9 @@ fn take_observations(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallba
 // longer pending — and its signal slots, in the order signaled, taken: a notification's part in this realm. Each
 // observer's records are taken as its turn comes (`moTakeRecords`): one an earlier callback queued for it is its, and
 // one an earlier callback took, or disconnected, has none.
-fn take_batch(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
-    let store = &mut arena(scope, &args).observers;
+fn take_batch(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
+    let store = &mut arena(scope).observers;
     let (mut mine, rest): (Vec<u32>, Vec<u32>) = store.notify.iter().partition(|o| store.realms.get(o) == Some(&cid));
     store.notify = rest;
     mine.sort_unstable();

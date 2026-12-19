@@ -247,29 +247,29 @@ fn base_function<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<v8::Local<'s, v
     template.get_function(scope)
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     if let (Some(base), Some(name)) = (base_function(scope), v8::String::new(scope, "XhrBase")) {
         ns.set(scope, name.into(), base.into());
     }
-    crate::dom::register(scope, ns, "xhrGet", get_op, context_id);
-    crate::dom::register(scope, ns, "xhrSet", set_op, context_id);
-    crate::dom::register(scope, ns, "xhrOpen", open_op, context_id);
-    crate::dom::register(scope, ns, "xhrCredentials", credentials_op, context_id);
-    crate::dom::register(scope, ns, "xhrFinal", final_op, context_id);
-    crate::dom::register(scope, ns, "xhrSend", send_op, context_id);
-    crate::dom::register(scope, ns, "xhrCurrent", current_op, context_id);
-    crate::dom::register(scope, ns, "xhrInFlight", in_flight_op, context_id);
-    crate::dom::register(scope, ns, "xhrTerminate", terminate_op, context_id);
-    crate::dom::register(scope, ns, "xhrLoadstarts", loadstarts_op, context_id);
-    crate::dom::register(scope, ns, "xhrRespond", respond_op, context_id);
-    crate::dom::register(scope, ns, "xhrErrorSteps", error_steps_op, context_id);
-    crate::dom::register(scope, ns, "xhrNext", next_op, context_id);
-    crate::dom::register(scope, ns, "xhrUploadSent", upload_sent_op, context_id);
-    crate::dom::register(scope, ns, "xhrUnsend", unsend_op, context_id);
-    crate::dom::register(scope, ns, "xhrSetTimeout", set_timeout_op, context_id);
-    crate::dom::register(scope, ns, "xhrSetWithCredentials", set_with_credentials_op, context_id);
-    crate::dom::register(scope, ns, "xhrSetResponseType", set_response_type_op, context_id);
-    crate::dom::register(scope, ns, "xhrOverrideMimeType", override_mime_type_op, context_id);
+    crate::dom::register(scope, ns, "xhrGet", get_op);
+    crate::dom::register(scope, ns, "xhrSet", set_op);
+    crate::dom::register(scope, ns, "xhrOpen", open_op);
+    crate::dom::register(scope, ns, "xhrCredentials", credentials_op);
+    crate::dom::register(scope, ns, "xhrFinal", final_op);
+    crate::dom::register(scope, ns, "xhrSend", send_op);
+    crate::dom::register(scope, ns, "xhrCurrent", current_op);
+    crate::dom::register(scope, ns, "xhrInFlight", in_flight_op);
+    crate::dom::register(scope, ns, "xhrTerminate", terminate_op);
+    crate::dom::register(scope, ns, "xhrLoadstarts", loadstarts_op);
+    crate::dom::register(scope, ns, "xhrRespond", respond_op);
+    crate::dom::register(scope, ns, "xhrErrorSteps", error_steps_op);
+    crate::dom::register(scope, ns, "xhrNext", next_op);
+    crate::dom::register(scope, ns, "xhrUploadSent", upload_sent_op);
+    crate::dom::register(scope, ns, "xhrUnsend", unsend_op);
+    crate::dom::register(scope, ns, "xhrSetTimeout", set_timeout_op);
+    crate::dom::register(scope, ns, "xhrSetWithCredentials", set_with_credentials_op);
+    crate::dom::register(scope, ns, "xhrSetResponseType", set_response_type_op);
+    crate::dom::register(scope, ns, "xhrOverrideMimeType", override_mime_type_op);
 }
 
 // The fields `xhrGet` / `xhrSet` read and write, as the bindings number them (xhr.js `X_*`).

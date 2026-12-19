@@ -200,6 +200,25 @@ extern "C" void csim_key_generated_code(v8::Isolate* isolate, const v8::Context*
   ctx->AllowCodeGenerationFromStrings(false);
 }
 
+// The realm `context` is made for, as its embedder data field `index` holds it (dom.rs `install`) — V8's own field, which
+// rusty_v8's context slots are not: theirs give each context an annex, and with it a finalizer to run at teardown (its
+// annex pointer the field before, `annex`, held null here so that none is read where none was made).
+extern "C" void csim_context_set_realm(v8::Isolate* isolate, const v8::Context* context, int annex, int index, int realm) {
+  auto ctx = *reinterpret_cast<const v8::Local<v8::Context>*>(&context);
+  ctx->SetEmbedderDataV2(index, v8::Integer::New(isolate, realm));
+  ctx->SetAlignedPointerInEmbedderData(annex, nullptr, v8::kEmbedderDataTypeTagDefault);
+}
+
+// …and the realm of the context running: an op's own, which V8 enters as it calls the op's function (execution.cc
+// `Invoke`'s `SaveAndSwitchContext`, the API call builtins' function context) — or `fallback` where that context holds
+// none.
+extern "C" int csim_current_realm(v8::Isolate* isolate, int index, int fallback) {
+  v8::Local<v8::Context> ctx = isolate->GetCurrentContext();
+  if (ctx.IsEmpty() || static_cast<int>(ctx->GetNumberOfEmbedderDataFields()) <= index) return fallback;
+  v8::Local<v8::Data> realm = ctx->GetEmbedderDataV2(index);
+  return realm->IsValue() && realm.As<v8::Value>()->IsInt32() ? realm.As<v8::Int32>()->Value() : fallback;
+}
+
 #include "cppgc/testing.h"
 #include "v8-cppgc.h"
 

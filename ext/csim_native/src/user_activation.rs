@@ -10,13 +10,13 @@ use crate::dom::{realm, realm_id, RealmArena};
 // The transient activation duration: Chrome's and Firefox's five seconds.
 const TRANSIENT_DURATION: f64 = 5000.0;
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "activationNotify", activation_notify, context_id);
-    crate::dom::register(scope, ns, "userInputNotify", user_input_notify, context_id);
-    crate::dom::register(scope, ns, "userActivation", user_activation, context_id);
-    crate::dom::register(scope, ns, "consumeActivation", consume_activation, context_id);
-    crate::dom::register(scope, ns, "sourceActivation", source_activation, context_id);
-    crate::dom::register(scope, ns, "showPickerRefusal", show_picker_refusal, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "activationNotify", activation_notify);
+    crate::dom::register(scope, ns, "userInputNotify", user_input_notify);
+    crate::dom::register(scope, ns, "userActivation", user_activation);
+    crate::dom::register(scope, ns, "consumeActivation", consume_activation);
+    crate::dom::register(scope, ns, "sourceActivation", source_activation);
+    crate::dom::register(scope, ns, "showPickerRefusal", show_picker_refusal);
 }
 
 impl RealmArena {
@@ -123,8 +123,8 @@ fn activation_triggering(event_type: &str, key: &str, pointer_type: &str) -> boo
 
 // __dom.activationNotify() — the activation notification steps for the calling realm's document (the driver's own
 // grant of it, `test_driver.bless`)…
-fn activation_notify(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn activation_notify(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     realm(scope, cid).activation_notify(cid);
 }
 // …and __dom.userInputNotify(type, key, pointerType): those steps where an event of `type` (a keydown of `key`, a
@@ -143,7 +143,7 @@ const TRANSIENT: u32 = 1;
 // __dom.userActivation(kind) -> whether the calling realm's window has the activation `kind` names.
 fn user_activation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let kind = args.get(0).uint32_value(scope).unwrap_or(u32::MAX);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = realm(scope, cid);
     let active = match kind {
         STICKY => arena.realm_state(cid).is_some_and(|s| s.last_activation.is_some()),
@@ -157,15 +157,15 @@ fn user_activation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 // document of realm `realm` begins (the calling realm's where none is given): whether its window has transient
 // activation now, which the navigation's request then carries (its user-activation, Fetch's `Sec-Fetch-User`).
 fn source_activation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let source = args.get(0).int32_value(scope).filter(|&r| r >= 0).unwrap_or(cid);
     rv.set_bool(realm(scope, cid).transiently_activated(source));
 }
 
 // __dom.consumeActivation() -> whether the calling realm's window had transient activation, which is consumed
 // (`RealmArena::consume_activation`).
-fn consume_activation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn consume_activation(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     rv.set_bool(realm(scope, cid).consume_activation(cid));
 }
 
@@ -180,7 +180,7 @@ const PICKER_NO_ACTIVATION: u32 = 4;
 // __dom.showPickerRefusal(control) -> the refusal (`PICKER_*`) of a `showPicker()` of the control, or 0 — its window's
 // activation consumed.
 fn show_picker_refusal(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Some(id) = crate::node_handle::nid_of(scope, args.get(0)) else { return rv.set_uint32(0) };
     let arena = realm(scope, cid);
     let Some(n) = arena.get(id) else { return rv.set_uint32(0) };

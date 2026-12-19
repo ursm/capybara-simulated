@@ -10,14 +10,14 @@ use crate::document_state::{
 };
 use crate::dom::{nid_arg, realm_id, register, utf16_arg, NodeData, NodeId, NodeKind, RealmArena, STATE_XML_DOCUMENT};
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "documentMade", document_made, context_id);
-    register(scope, ns, "documentToParse", document_to_parse, context_id);
-    register(scope, ns, "htmlDocumentMade", html_document_made, context_id);
-    register(scope, ns, "xmlDocumentMade", xml_document_made, context_id);
-    register(scope, ns, "windowDocumentMade", window_document_made, context_id);
-    register(scope, ns, "inertTemplateDocument", inert_template_document_op, context_id);
-    register(scope, ns, "setContentType", set_content_type_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "documentMade", document_made);
+    register(scope, ns, "documentToParse", document_to_parse);
+    register(scope, ns, "htmlDocumentMade", html_document_made);
+    register(scope, ns, "xmlDocumentMade", xml_document_made);
+    register(scope, ns, "windowDocumentMade", window_document_made);
+    register(scope, ns, "inertTemplateDocument", inert_template_document_op);
+    register(scope, ns, "setContentType", set_content_type_op);
 }
 
 impl RealmArena {
@@ -90,7 +90,7 @@ fn document_arg<'s>(scope: &mut v8::PinScope<'s, '_>, args: &v8::FunctionCallbac
 // undefined, and a `body`.
 fn html_document_made(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some((object, doc)) = document_arg(scope, &args) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let title = (!args.get(1).is_undefined()).then(|| utf16_arg(scope, args.get(1)));
     crate::dom::dom(scope).arena.set_content_type(doc, Some("text/html".into()));
     let doctype = NodeData { doctype_ids: Some(Box::default()), ..NodeData::of_kind(NodeKind::Other, "html".encode_utf16().collect()) };
@@ -122,7 +122,7 @@ fn xml_document_made(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
 // allowing declarative shadow roots; with the `html`, `head` and `body` every load of the realm grafts onto.
 fn window_document_made(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some((object, doc)) = document_arg(scope, &args) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = &mut crate::dom::dom(scope).arena;
     arena.set_content_type(doc, None);
     arena.document_states.set_text(doc, TEXT_URL, None);

@@ -147,28 +147,28 @@ impl ScriptLists {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "unfetchedLandingBegin", unfetched_begin_op, context_id);
-    register(scope, ns, "parserScriptBegin", parser_begin_op, context_id);
-    register(scope, ns, "insertedScriptBegin", inserted_begin_op, context_id);
-    register(scope, ns, "scriptLandingNext", next_op, context_id);
-    register(scope, ns, "scriptLandingTake", take_op, context_id);
-    register(scope, ns, "scriptLandingsWake", wake_op, context_id);
-    register(scope, ns, "scriptsPending", pending_op, context_id);
-    register(scope, ns, "sheetBlockEnd", sheet_end_op, context_id);
-    register(scope, ns, "sheetBlockSettle", sheet_settle_op, context_id);
-    register(scope, ns, "sheetWaitersParsed", waiters_parsed_op, context_id);
-    register(scope, ns, "sheetWaitersParserDone", waiters_parser_done_op, context_id);
-    register(scope, ns, "parserSheetWait", parser_sheet_wait_op, context_id);
-    register(scope, ns, "sheetsBlockingLate", sheets_blocking_late_op, context_id);
-    register(scope, ns, "scriptPrepare", prepare_op, context_id);
-    register(scope, ns, "scriptPreparedDue", prepared_due_op, context_id);
-    register(scope, ns, "scriptWaitNext", wait_next_op, context_id);
-    register(scope, ns, "scriptRun", run_op, context_id);
-    register(scope, ns, "scriptRelease", release_op, context_id);
-    register(scope, ns, "theEndBegin", the_end_begin_op, context_id);
-    register(scope, ns, "theEndNext", the_end_next_op, context_id);
-    register(scope, ns, "theEndOver", the_end_over_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "unfetchedLandingBegin", unfetched_begin_op);
+    register(scope, ns, "parserScriptBegin", parser_begin_op);
+    register(scope, ns, "insertedScriptBegin", inserted_begin_op);
+    register(scope, ns, "scriptLandingNext", next_op);
+    register(scope, ns, "scriptLandingTake", take_op);
+    register(scope, ns, "scriptLandingsWake", wake_op);
+    register(scope, ns, "scriptsPending", pending_op);
+    register(scope, ns, "sheetBlockEnd", sheet_end_op);
+    register(scope, ns, "sheetBlockSettle", sheet_settle_op);
+    register(scope, ns, "sheetWaitersParsed", waiters_parsed_op);
+    register(scope, ns, "sheetWaitersParserDone", waiters_parser_done_op);
+    register(scope, ns, "parserSheetWait", parser_sheet_wait_op);
+    register(scope, ns, "sheetsBlockingLate", sheets_blocking_late_op);
+    register(scope, ns, "scriptPrepare", prepare_op);
+    register(scope, ns, "scriptPreparedDue", prepared_due_op);
+    register(scope, ns, "scriptWaitNext", wait_next_op);
+    register(scope, ns, "scriptRun", run_op);
+    register(scope, ns, "scriptRelease", release_op);
+    register(scope, ns, "theEndBegin", the_end_begin_op);
+    register(scope, ns, "theEndNext", the_end_next_op);
+    register(scope, ns, "theEndOver", the_end_over_op);
 }
 
 impl ScriptLists {
@@ -226,7 +226,7 @@ fn begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, fetch: u32, kin
 // __dom.unfetchedLandingBegin(el) -> the number of the landing (`begin`) of the parser's `async` script `el` that fetches
 // nothing, its task "the end"'s to queue.
 fn unfetched_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let id = nid_arg(scope, &args, 0).map_or(0, |el| begin(scope, cid, el, 0, Kind::Unfetched, false, None));
     rv.set_uint32(id);
 }
@@ -262,7 +262,7 @@ fn parser_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     rv.set_int32(0);
     let Some(el) = nid_arg(scope, &args, 0) else { return };
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Some(doc) = crate::node_handle::node_document_of(scope, el) else { return };
     let (listed, source) = match realm(scope, cid).list_parser_script(cid, el, doc) {
         EndTag::Nothing => return,
@@ -286,7 +286,7 @@ fn inserted_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     let Some(el) = nid_arg(scope, &args, 0) else { return };
     let module = args.get(1).is_true();
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(4)) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let source = if args.get(2).is_undefined() {
         Source::Inline(crate::dom::utf16_arg(scope, args.get(3)))
     } else {
@@ -329,7 +329,7 @@ fn next_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
     let phase = args.get(1).uint32_value(scope).unwrap_or(PHASE_TASK);
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(2)) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Ok((what, arg)) = next(scope, cid, id, phase, host) else { return };
     let items = [v8::Integer::new_from_unsigned(scope, what).into(), v8::Number::new(scope, arg).into()];
     rv.set(v8::Array::new_with_elements(scope, &items).into());
@@ -524,7 +524,7 @@ fn take_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
     rv.set_null();
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = realm(scope, cid);
     let Some(l) = lists_of(arena, cid).and_then(|lists| lists.remove(id)) else { return };
     if crate::script_fetch::drop_fetch(scope, cid, l.fetch, host).is_err() {
@@ -564,8 +564,8 @@ fn take_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
 // __dom.scriptLandingsWake() -> `[el, id, …]`: the landings waiting on their servers — their task queued at once as their
 // document aborts, not as late as the server would have answered (HTML "abort a document" cancels the fetch, a network
 // error at once): queued again, each, by the caller.
-fn wake_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn wake_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let Some(lists) = lists_of(realm(scope, cid), cid) else { return };
     let mut woken = Vec::new();
     for l in lists.landings.iter_mut().filter(|l| l.state == State::Waiting) {
@@ -585,8 +585,8 @@ fn pairs_value<'s>(scope: &mut v8::PinScope<'s, '_>, pairs: &[(NodeId, u32)]) ->
 }
 
 // __dom.scriptsPending() -> how many of the calling realm's scripts it waits on the landing of (`ScriptLists::pending`).
-fn pending_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn pending_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     rv.set_uint32(lists_of(realm(scope, cid), cid).map_or(0, |lists| lists.pending()));
 }
 
@@ -621,7 +621,7 @@ pub(crate) fn sheet_queued(arena: &mut RealmArena, cid: i32, el: NodeId, queued:
 fn sheet_end_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(el) = nid_arg(scope, &args, 0) else { return };
     let seq = args.get(1).uint32_value(scope).unwrap_or(0);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let mut released = Vec::new();
     end_sheet(scope, cid, el, seq, &mut released);
     rv.set(released_value(scope, &released));
@@ -629,7 +629,7 @@ fn sheet_end_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 // __dom.sheetBlockSettle(batch) -> as `sheetBlockEnd`: the elements of `batch` connected, those whose connection queued
 // no load task (no fetch, disconnected) blocking nothing.
 fn sheet_settle_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let mut released = Vec::new();
     if lists_of(realm(scope, cid), cid).is_some_and(|lists| !lists.sheets.is_empty()) {
         if let Ok(batch) = v8::Local::<v8::Array>::try_from(args.get(0)) {
@@ -687,8 +687,8 @@ fn released_value<'s>(scope: &mut v8::PinScope<'s, '_>, released: &[(NodeId, u32
 // each its own task. HTML's branch for them states no wait at all; where it is silent the browsers decide, and Firefox
 // runs one held so as DOMContentLoaded comes (`dcl a.js-ran stopped csserr`, rv-r13-probe `s4_stopasync`; Chrome holds
 // DOMContentLoaded itself back until the sheet is in, which shows nothing of the script's wait).
-fn waiters_parser_done_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn waiters_parser_done_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let arena = realm(scope, cid);
     let Some(lists) = lists_of(arena, cid) else { return };
     let mut waiting = std::mem::take(&mut lists.sheet_waiters);
@@ -700,8 +700,8 @@ fn waiters_parser_done_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
 // __dom.sheetWaitersParsed() -> `[el, id, …]`: the landings let go of as the parser waited, run now that it has gone on —
 // the script it waited to run first, as the parser resumes from that wait before the event loop runs the next task; or
 // "the end", where it waited for none. A sheet that ended as it waited holds those that land after it no more.
-fn waiters_parsed_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn waiters_parsed_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let Some(lists) = lists_of(realm(scope, cid), cid) else { return };
     lists.sheet_ended_parsing = false;
     let waiting = std::mem::take(&mut lists.waiters_parsed);
@@ -712,15 +712,15 @@ fn waiters_parsed_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
 // __dom.sheetsBlockingLate() -> how many ms after now the last style sheet whose load task is queued and that blocks the
 // calling realm's scripts still lands — 0 for one due now — -1 for none: what the parser's wait on its script spins the
 // event loop for (`WAIT_SHEETS`), a sheet's `@import`s told as its load task learns of them (`sheet_queued`).
-fn sheets_blocking_late_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn sheets_blocking_late_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let arena = realm(scope, cid);
     rv.set_double(sheets_late(arena, cid).unwrap_or(-1.0));
 }
 // __dom.parserSheetWait(): the mark the parser's next script waits by (`ScriptLists::sheet_wait`: script.rs `parser_waits`, one
 // its `async` scripts land with) taken where a style sheet came to block scripts since it was last asked.
-fn parser_sheet_wait_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn parser_sheet_wait_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let arena = realm(scope, cid);
     let fetched = lists_of(arena, cid).is_some_and(|lists| std::mem::take(&mut lists.sheet_fetched));
     if fetched {
@@ -795,7 +795,7 @@ fn prepare_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     let by = args.get(1).uint32_value(scope).unwrap_or(crate::script::BY_PARSER);
     let awaited = args.get(2).is_true();
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(3)) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     if let Ok(what) = prepare(scope, cid, el, by, awaited, host) {
         rv.set_double(f64::from(what.0) + f64::from(what.1) * 8.0);
     }
@@ -902,7 +902,7 @@ pub(crate) fn prepared_ready_now(scope: &mut v8::PinScope<'_, '_>, cid: i32, id:
 // `PENDING_QUEUE`), which waits out what is left (`scriptWaitNext`).
 fn prepared_due_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = realm(scope, cid);
     let late = sheets_late(arena, cid).unwrap_or(0.0);
     let Some(lists) = lists_of(arena, cid) else { return rv.set_double(0.0) };
@@ -938,7 +938,7 @@ const WAIT_SHEETS: u32 = 6;
 fn wait_next_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Ok((what, arg)) = wait_next(scope, cid, id, host) else { return };
     let items = [v8::Integer::new_from_unsigned(scope, what).into(), v8::Number::new(scope, arg).into()];
     rv.set(v8::Array::new_with_elements(scope, &items).into());
@@ -1013,7 +1013,7 @@ fn wait_next(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: u32, host: v8::Loca
 fn release_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let _ = stop(scope, cid, id, host);
 }
 // …the wait over with none to run: the script prepared let go of, its fetch with it.
@@ -1043,7 +1043,7 @@ const RUN_PARSER_MODULE: u32 = 3;
 fn run_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Some(p) = lists_of(realm(scope, cid), cid).and_then(|lists| {
         let at = lists.prepared.iter().position(|p| p.id == id)?;
         Some(lists.prepared.remove(at))
@@ -1149,7 +1149,7 @@ const END_SUSPEND: u32 = 7;
 fn the_end_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_uint32(0);
     let Some(doc) = nid_arg(scope, &args, 0) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Some(lists) = lists_of(realm(scope, cid), cid) else { return };
     lists.next += 1;
     let id = lists.next;
@@ -1159,7 +1159,7 @@ fn the_end_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 // __dom.theEndOver(id) — "the end" `id` over, however it ended.
 fn the_end_over_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     if let Some(lists) = lists_of(realm(scope, cid), cid) {
         lists.ends.retain(|e| e.id != id);
     }
@@ -1170,7 +1170,7 @@ fn the_end_over_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 fn the_end_next_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
     let on_stack = args.get(1).is_true();
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let (what, el, arg) = the_end_next(scope, cid, id, on_stack);
     let el = crate::dom::node_value(scope, el);
     let items = [v8::Integer::new_from_unsigned(scope, what).into(), el, v8::Integer::new_from_unsigned(scope, arg).into()];

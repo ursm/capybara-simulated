@@ -303,15 +303,15 @@ fn nearest_clicked_dialog(arena: &RealmArena, target: NodeId, x: f64, y: f64) ->
     std::iter::successors(Some(target), |&n| crate::geometry::flat_parent(arena, n)).find(|&n| open_dialog(n))
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "dialogShow", show_op, context_id);
-    crate::dom::register(scope, ns, "dialogClose", close_op, context_id);
-    crate::dom::register(scope, ns, "dialogRequestClose", request_close_op, context_id);
-    crate::dom::register(scope, ns, "dialogCommand", command_op, context_id);
-    crate::dom::register(scope, ns, "dialogSetupSteps", setup_steps_op, context_id);
-    crate::dom::register(scope, ns, "dialogReturnValue", dialog_return_value, context_id);
-    crate::dom::register(scope, ns, "dialogClosedBy", dialog_closed_by, context_id);
-    crate::dom::register(scope, ns, "removingSteps", removing_steps, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "dialogShow", show_op);
+    crate::dom::register(scope, ns, "dialogClose", close_op);
+    crate::dom::register(scope, ns, "dialogRequestClose", request_close_op);
+    crate::dom::register(scope, ns, "dialogCommand", command_op);
+    crate::dom::register(scope, ns, "dialogSetupSteps", setup_steps_op);
+    crate::dom::register(scope, ns, "dialogReturnValue", dialog_return_value);
+    crate::dom::register(scope, ns, "dialogClosedBy", dialog_closed_by);
+    crate::dom::register(scope, ns, "removingSteps", removing_steps);
 }
 
 // A string argument, none for null or undefined.
@@ -373,7 +373,7 @@ fn setup_steps_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 fn removing_steps(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(root) = nid_arg(scope, &args, 0) else { return };
     // (…in the realm whose tree it left, whose document's modal stack its dialogs leave, whichever realm's code removed it)
-    let caller = realm_id(scope, &args);
+    let caller = realm_id(scope);
     let cid = dom(scope).arena.get(root).map_or(caller, |n| n.realm);
     crate::dom::realm(scope, cid).removing_steps(root, None);
 }

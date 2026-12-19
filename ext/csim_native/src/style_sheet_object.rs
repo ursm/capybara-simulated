@@ -6,11 +6,11 @@
 use crate::dom::{handle_arg, own_sheet, realm, realm_id, register, rule_array, rules_moved, with_sheets};
 use crate::sheets::{SheetSource, StoredSheet};
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "sheetConstruct", construct_op, context_id);
-    register(scope, ns, "sheetReplace", replace_op, context_id);
-    register(scope, ns, "sheetReplacePending", replace_pending_op, context_id);
-    register(scope, ns, "sheetRules", rules_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "sheetConstruct", construct_op);
+    register(scope, ns, "sheetReplace", replace_op);
+    register(scope, ns, "sheetReplacePending", replace_pending_op);
+    register(scope, ns, "sheetRules", rules_op);
 }
 
 // Realm `cid`'s document's base URL, and whether it is in quirks mode: what a constructed sheet is made in.
@@ -26,7 +26,7 @@ fn document_of(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> (String, bool) {
 // the `baseURL` given (null for none) parsed against that — a NotAllowedError where it is no URL — and its media list
 // `media` as the engine serializes it.
 fn construct_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let (location, quirks) = document_of(scope, cid);
     let base = if args.get(0).is_string() {
         let given = args.get(0).to_rust_string_lossy(scope);
@@ -43,7 +43,7 @@ fn construct_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     let media = crate::cssom_rule::media_text(&args.get(1).to_rust_string_lossy(scope));
     let disabled = args.get(2).is_true();
     let source = SheetSource { css: String::new(), base: base.clone(), media: media.clone(), constructed: true, located: false };
-    let id = with_sheets(scope, &args, |store, lock| {
+    let id = with_sheets(scope, |store, lock| {
         let (id, _) = store.make(lock, &source, quirks);
         if let Some(sheet) = store.stored_mut(id) {
             sheet.media_text = media.encode_utf16().collect();
@@ -61,9 +61,9 @@ fn construct_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 
 // Whether the sheet argument 0 names may be made of other text by `member`, `replace` or `replaceSync`: a constructed one
 // alone, that no `replace()` is making of some already — else a NotAllowedError.
-fn may_replace(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, sheet: u32, member: &str) -> bool {
+fn may_replace(scope: &mut v8::PinScope<'_, '_>, sheet: u32, member: &str) -> bool {
     let (constructed, pending) =
-        with_sheets(scope, args, |store, _| store.get(sheet).map_or((false, false), |s| (s.constructed, s.modification_disallowed)));
+        with_sheets(scope, |store, _| store.get(sheet).map_or((false, false), |s| (s.constructed, s.modification_disallowed)));
     if !constructed {
         let words = format!("Failed to execute '{member}' on 'CSSStyleSheet': Can't call {member} on non-constructed CSSStyleSheets.");
         crate::clone::throw_named(scope, "NotAllowedError", &words);
@@ -81,8 +81,8 @@ fn throw_pending(scope: &mut v8::PinScope<'_, '_>, what: &str) {
 // until then.
 fn replace_pending_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(sheet) = handle_arg(scope, &args, 0) else { return };
-    if may_replace(scope, &args, sheet, "replace") {
-        with_sheets(scope, &args, |store, _| store.stored_mut(sheet).map(|s| s.modification_disallowed = true));
+    if may_replace(scope, sheet, "replace") {
+        with_sheets(scope, |store, _| store.stored_mut(sheet).map(|s| s.modification_disallowed = true));
     }
 }
 // __dom.sheetReplace(sheet, text, landed): the constructed sheet made of `text` — its `@import`s ignored, at the base URL it
@@ -91,13 +91,13 @@ fn replace_pending_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
 fn replace_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(sheet) = handle_arg(scope, &args, 0) else { return };
     let landed = args.get(2).is_true();
-    if !landed && !may_replace(scope, &args, sheet, "replaceSync") {
+    if !landed && !may_replace(scope, sheet, "replaceSync") {
         return;
     }
     let css = args.get(1).to_rust_string_lossy(scope);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let (_, quirks) = document_of(scope, cid);
-    with_sheets(scope, &args, |store, lock| {
+    with_sheets(scope, |store, lock| {
         let Some(stored) = store.stored_mut(sheet) else { return };
         if landed {
             stored.modification_disallowed = false;
@@ -107,7 +107,7 @@ fn replace_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         let source = SheetSource { css, base, media, constructed: true, located: false };
         store.replace(lock, sheet, &source, quirks);
     });
-    rules_moved(scope, &args, Some(sheet));
+    rules_moved(scope, Some(sheet));
 }
 
 // __dom.sheetRules(sheet, version, what, modifying) -> [version, handle, interface, …]: the sheet's rules, or undefined where
@@ -117,7 +117,7 @@ fn replace_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 fn rules_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(sheet) = handle_arg(scope, &args, 0) else { return };
     let state = |s: &StoredSheet| (s.version, s.origin_dirty, s.modification_disallowed);
-    let Some((version, dirty, disallowed)) = with_sheets(scope, &args, |store, _| store.get(sheet).map(state)) else { return };
+    let Some((version, dirty, disallowed)) = with_sheets(scope, |store, _| store.get(sheet).map(state)) else { return };
     let what = args.get(2).to_rust_string_lossy(scope);
     if dirty {
         return crate::clone::throw_named(scope, "SecurityError", &format!("Failed to {what} 'CSSStyleSheet': Cannot access rules"));
@@ -128,7 +128,7 @@ fn rules_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     if args.get(1).uint32_value(scope) == Some(version) && args.get(1).is_number() {
         return;
     }
-    own_sheet(scope, &args, sheet);
-    let rules = with_sheets(scope, &args, |store, lock| crate::cssom_rule::sheet_rules(store, lock, sheet)).unwrap_or_default();
+    own_sheet(scope, sheet);
+    let rules = with_sheets(scope, |store, lock| crate::cssom_rule::sheet_rules(store, lock, sheet)).unwrap_or_default();
     rv.set(rule_array(scope, Some(version), &rules));
 }

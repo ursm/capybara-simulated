@@ -11,8 +11,8 @@ use crate::editing::{inline_level, selection_host, block_of, edge, has_content, 
 use crate::mutation::Change;
 use crate::node_handle::NodeHandle;
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "editInsert", edit_insert, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "editInsert", edit_insert);
 }
 
 // What an insertion inserts (`editInsert`'s `kind`): text, a line break, a paragraph's break.
@@ -43,7 +43,7 @@ fn edit_insert(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
         units
     });
     let Ok(steps) = v8::Local::<v8::Array>::try_from(args.get(6)) else { return };
-    let caller = crate::dom::realm_id(scope, &args);
+    let caller = crate::dom::realm_id(scope);
     let steps = v8::Local::new(scope, steps);
     let ((sc, so), (ec, eo)) = if kind == TEXT && (sc, so) == (ec, eo) {
         let place = typing_place(&crate::dom::dom(scope).arena, (sc, so));

@@ -3,9 +3,9 @@
 
 use crate::dom::register;
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "isSharedArrayBuffer", is_shared_array_buffer, context_id);
-    register(scope, ns, "isArrayExotic", is_array_exotic, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "isSharedArrayBuffer", is_shared_array_buffer);
+    register(scope, ns, "isArrayExotic", is_array_exotic);
 }
 
 // __dom.isSharedArrayBuffer(value) -> whether it is a SharedArrayBuffer, any realm's (Web IDL's IsSharedArrayBuffer):

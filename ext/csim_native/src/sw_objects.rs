@@ -7,18 +7,18 @@ use crate::dom::{realm, realm_id, register};
 use crate::subresource_obtain::text;
 use crate::sw_registry as registry;
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "setServiceWorkerRegistry", set_registry_op, context_id);
-    register(scope, ns, "swJob", job_op, context_id);
-    register(scope, ns, "swClientURL", client_url_op, context_id);
-    register(scope, ns, "swRegistrations", registrations_op, context_id);
-    register(scope, ns, "swMatchRegistration", match_registration_op, context_id);
-    register(scope, ns, "swVersions", versions_op, context_id);
-    register(scope, ns, "swWorker", worker_op, context_id);
-    register(scope, ns, "swRegistrationSettings", registration_settings_op, context_id);
-    register(scope, ns, "swSetNavigationPreload", set_navigation_preload_op, context_id);
-    register(scope, ns, "swClient", client_op, context_id);
-    register(scope, ns, "swMatchClients", match_clients_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "setServiceWorkerRegistry", set_registry_op);
+    register(scope, ns, "swJob", job_op);
+    register(scope, ns, "swClientURL", client_url_op);
+    register(scope, ns, "swRegistrations", registrations_op);
+    register(scope, ns, "swMatchRegistration", match_registration_op);
+    register(scope, ns, "swVersions", versions_op);
+    register(scope, ns, "swWorker", worker_op);
+    register(scope, ns, "swRegistrationSettings", registration_settings_op);
+    register(scope, ns, "swSetNavigationPreload", set_navigation_preload_op);
+    register(scope, ns, "swClient", client_op);
+    register(scope, ns, "swMatchClients", match_clients_op);
 }
 
 // __dom.setServiceWorkerRegistry(partition) — the registry of the isolate's session (`sw_partition_new`), the host's to
@@ -55,7 +55,7 @@ fn job_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
     let kind = args.get(0).to_rust_string_lossy(scope);
     let mut script_url = crate::url_ops::usv(scope, args.get(1));
     let mut at = (!args.get(2).is_null()).then(|| crate::url_ops::usv(scope, args.get(2)));
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     if kind == "register" {
         let base = crate::document_init::api_base_url(scope, cid);
         let origin = realm(scope, cid).location.origin().to_owned();
@@ -97,7 +97,7 @@ pub(crate) fn client_tag(arena: &crate::dom::RealmArena, cid: i32) -> i32 {
 // one, which a sandboxed frame's is, no URL's (§3.4.3).
 fn client_url_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let input = crate::url_ops::usv(scope, args.get(0));
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let base = crate::document_init::api_base_url(scope, cid);
     let Ok(url) = ada_url::Url::parse(input.as_str(), Some(base.as_str())) else {
         return crate::clone::throw_type_error(scope, &format!("getRegistration: '{input}' is no URL"));
@@ -111,8 +111,8 @@ fn client_url_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
 
 // __dom.swRegistrations() -> the registration map as the calling realm's storage key has it, `[id, scope]` of each, in the
 // order made.
-fn registrations_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn registrations_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let (partition, site, origin) = storage_key(scope, cid);
     let found: Vec<_> = registry::registrations_of(partition, &site, &origin).into_iter().map(|r| registration_value(scope, r)).collect();
     rv.set(array(scope, &found));
@@ -121,7 +121,7 @@ fn registrations_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 // undefined for none.
 fn match_registration_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let url = args.get(0).to_rust_string_lossy(scope);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let (partition, site, origin) = storage_key(scope, cid);
     if let Some(found) = registry::match_registration(partition, &site, &origin, &url) {
         rv.set(registration_value(scope, found));
@@ -130,7 +130,7 @@ fn match_registration_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
 // __dom.swVersions(id) -> the registration `id`'s versions, `[installing, waiting, active]`, each a worker's handle or 0.
 fn versions_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let id = number(scope, &args);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let (installing, waiting, active) = registry::versions(realm(scope, cid).sw_registry, id);
     let items = [installing, waiting, active].map(|h| v8::Integer::new_from_unsigned(scope, h.unwrap_or(0)).into());
     rv.set(array(scope, &items));
@@ -138,7 +138,7 @@ fn versions_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 // __dom.swWorker(handle) -> `[script URL, state]` of the service worker `handle`, undefined for one the registry has let go.
 fn worker_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let handle = number(scope, &args);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     if let Some((url, _, state, _)) = registry::worker(realm(scope, cid).sw_registry, handle) {
         let items = [text(scope, &url), text(scope, &state)];
         rv.set(array(scope, &items));
@@ -148,7 +148,7 @@ fn worker_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
 // mode (undefined before a job committed one), preload enabled, preload header value]`, undefined for none of the session's.
 fn registration_settings_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let id = number(scope, &args);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     if let Some((update_via_cache, enabled, header)) = registry::registration_settings(realm(scope, cid).sw_registry, id) {
         let items = [
             match update_via_cache {
@@ -166,7 +166,7 @@ fn set_navigation_preload_op(scope: &mut v8::PinScope<'_, '_>, args: v8::Functio
     let id = number(scope, &args);
     let enabled = (!args.get(1).is_null()).then(|| args.get(1).is_true());
     let header = (!args.get(2).is_null()).then(|| args.get(2).to_rust_string_lossy(scope));
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     registry::set_navigation_preload(realm(scope, cid).sw_registry, id, enabled, header);
 }
 
@@ -192,7 +192,7 @@ fn client_value<'s>(scope: &mut v8::PinScope<'s, '_>, c: &registry::ClientSeen) 
 // controlled by it, focused, execution ready]`; undefined where it is none, or of another storage key.
 fn client_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let id = args.get(0).to_rust_string_lossy(scope);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let (partition, handle, origin) = service_worker(scope, cid);
     if let Some(client) = registry::client(partition, handle, &origin, &id) {
         rv.set(client_value(scope, &client));
@@ -202,7 +202,7 @@ fn client_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
 fn match_clients_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let include_uncontrolled = args.get(0).is_true();
     let kind = args.get(1).to_rust_string_lossy(scope);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let (partition, handle, origin) = service_worker(scope, cid);
     let clients: Vec<_> = registry::match_clients(partition, handle, &origin, include_uncontrolled, &kind).iter().map(|c| client_value(scope, c)).collect();
     rv.set(array(scope, &clients));

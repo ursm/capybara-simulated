@@ -48,13 +48,13 @@ pub(crate) fn entry_key_for_ruby(url: String) -> String {
     entry_key(&url)
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "blobUrlKey", blob_url_key, context_id);
-    register(scope, ns, "blobUrlSet", blob_url_set, context_id);
-    register(scope, ns, "blobUrlGet", blob_url_get, context_id);
-    register(scope, ns, "blobUrlDelete", blob_url_delete, context_id);
-    register(scope, ns, "blobResolve", blob_resolve, context_id);
-    register(scope, ns, "navigationBlob", navigation_blob_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "blobUrlKey", blob_url_key);
+    register(scope, ns, "blobUrlSet", blob_url_set);
+    register(scope, ns, "blobUrlGet", blob_url_get);
+    register(scope, ns, "blobUrlDelete", blob_url_delete);
+    register(scope, ns, "blobResolve", blob_resolve);
+    register(scope, ns, "navigationBlob", navigation_blob_op);
 }
 
 // What a `blob:` URL names, as window `window` knows it: a blob of this isolate's store — while the window's registry, the
@@ -128,7 +128,7 @@ fn found_bytes(scope: &mut v8::PinScope<'_, '_>, found: Found) -> Option<(Vec<u8
 fn blob_resolve(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(window) = crate::blob_registry::window_here(scope) else { return rv.set_null() };
     let key = entry_key(&args.get(0).to_rust_string_lossy(scope));
-    let judge = args.get(1).is_true().then(|| realm_id(scope, &args));
+    let judge = args.get(1).is_true().then(|| realm_id(scope));
     match find(scope, window, &key, judge) {
         Some(Some(Found::Stored(blob, ..))) => rv.set(v8::Local::new(scope, blob).into()),
         Some(Some(Found::Registered(Some(bytes), ty))) => {
@@ -188,7 +188,7 @@ fn blob_url_key(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 fn blob_url_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(blob) = v8::Local::<v8::Object>::try_from(args.get(1)) else { return };
     let url = entry_key(&args.get(0).to_rust_string_lossy(scope));
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let (blob, bytes) = (v8::Global::new(scope, blob), v8::Global::new(scope, args.get(2)));
     let ty = args.get(3).to_rust_string_lossy(scope);
     dom(scope).arena.blob_urls.0.insert(url, Entry { realm: cid, blob, bytes, ty });

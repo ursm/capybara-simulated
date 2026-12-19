@@ -673,64 +673,64 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
         event_loop.held = false;
         event_loop.asked = false;
     }
-    register(scope, ns, "clockNow", clock_now, context_id);
-    register(scope, ns, "eventLoopNow", event_loop_now, context_id);
-    register(scope, ns, "clockTo", clock_to, context_id);
-    register(scope, ns, "clockBy", clock_by, context_id);
-    register(scope, ns, "clockFollow", clock_follow, context_id);
-    register(scope, ns, "timersWake", timers_wake, context_id);
-    register(scope, ns, "timersWakeForRendering", timers_wake_for_rendering, context_id);
-    register(scope, ns, "timersIdle", timers_idle, context_id);
-    register(scope, ns, "timersHold", timers_hold, context_id);
-    register(scope, ns, "timersActive", timers_active, context_id);
-    register(scope, ns, "workerAsk", worker_ask, context_id);
-    register(scope, ns, "workerAsked", worker_asked, context_id);
-    register(scope, ns, "timerAdd", timer_add, context_id);
-    register(scope, ns, "timerClear", timer_clear, context_id);
-    register(scope, ns, "timerNext", timer_next, context_id);
-    register(scope, ns, "realmPending", realm_pending, context_id);
-    register(scope, ns, "timersQueuedBy", timers_queued_by, context_id);
-    register(scope, ns, "timerNextQueuedBy", timer_next_queued_by, context_id);
-    register(scope, ns, "nextTimerDelay", next_timer_delay, context_id);
-    register(scope, ns, "timerOnceAwaited", timer_once_awaited, context_id);
-    register(scope, ns, "timerTaskEnd", timer_task_end, context_id);
-    register(scope, ns, "agentStep", agent_step, context_id);
-    register(scope, ns, "agentNext", agent_next, context_id);
-    register(scope, ns, "crossingAdd", crossing_add, context_id);
-    register(scope, ns, "crossingNext", crossing_next, context_id);
-    register(scope, ns, "crossingTurnDelay", crossing_turn_delay, context_id);
-    register(scope, ns, "swAsked", sw_asked, context_id);
-    register(scope, ns, "swAnswered", sw_answered, context_id);
-    register(scope, ns, "agentFramesOwed", agent_frames_owed, context_id);
-    register(scope, ns, "agentReady", agent_ready, context_id);
-    register(scope, ns, "renderBegins", render_begins, context_id);
-    register(scope, ns, "renderNext", render_next, context_id);
-    register(scope, ns, "renderEnds", render_ends, context_id);
-    register(scope, ns, "stepRenderOwed", step_render_owed, context_id);
-    register(scope, ns, "stepRenderAt", step_render_at, context_id);
-    register(scope, ns, "stepRendered", step_rendered, context_id);
-    register(scope, ns, "stepAnimFrameAt", step_anim_frame_at, context_id);
-    register(scope, ns, "stepPin", step_pin, context_id);
-    register(scope, ns, "agentRealms", agent_realms, context_id);
-    register(scope, ns, "agentSettleGen", agent_settle_gen, context_id);
-    register(scope, ns, "frameAdd", frame_add, context_id);
-    register(scope, ns, "frameCancel", frame_cancel, context_id);
-    register(scope, ns, "frameBegin", frame_begin, context_id);
-    register(scope, ns, "frameNext", frame_next, context_id);
-    register(scope, ns, "frameEnd", frame_end, context_id);
-    register(scope, ns, "frameCount", frame_count, context_id);
-    register(scope, ns, "idleAdd", idle_add, context_id);
-    register(scope, ns, "idleTake", idle_take, context_id);
-    register(scope, ns, "idleBegin", idle_begin, context_id);
-    register(scope, ns, "idleNext", idle_next, context_id);
-    register(scope, ns, "idleRemaining", idle_remaining, context_id);
+    register(scope, ns, "clockNow", clock_now);
+    register(scope, ns, "eventLoopNow", event_loop_now);
+    register(scope, ns, "clockTo", clock_to);
+    register(scope, ns, "clockBy", clock_by);
+    register(scope, ns, "clockFollow", clock_follow);
+    register(scope, ns, "timersWake", timers_wake);
+    register(scope, ns, "timersWakeForRendering", timers_wake_for_rendering);
+    register(scope, ns, "timersIdle", timers_idle);
+    register(scope, ns, "timersHold", timers_hold);
+    register(scope, ns, "timersActive", timers_active);
+    register(scope, ns, "workerAsk", worker_ask);
+    register(scope, ns, "workerAsked", worker_asked);
+    register(scope, ns, "timerAdd", timer_add);
+    register(scope, ns, "timerClear", timer_clear);
+    register(scope, ns, "timerNext", timer_next);
+    register(scope, ns, "realmPending", realm_pending);
+    register(scope, ns, "timersQueuedBy", timers_queued_by);
+    register(scope, ns, "timerNextQueuedBy", timer_next_queued_by);
+    register(scope, ns, "nextTimerDelay", next_timer_delay);
+    register(scope, ns, "timerOnceAwaited", timer_once_awaited);
+    register(scope, ns, "timerTaskEnd", timer_task_end);
+    register(scope, ns, "agentStep", agent_step);
+    register(scope, ns, "agentNext", agent_next);
+    register(scope, ns, "crossingAdd", crossing_add);
+    register(scope, ns, "crossingNext", crossing_next);
+    register(scope, ns, "crossingTurnDelay", crossing_turn_delay);
+    register(scope, ns, "swAsked", sw_asked);
+    register(scope, ns, "swAnswered", sw_answered);
+    register(scope, ns, "agentFramesOwed", agent_frames_owed);
+    register(scope, ns, "agentReady", agent_ready);
+    register(scope, ns, "renderBegins", render_begins);
+    register(scope, ns, "renderNext", render_next);
+    register(scope, ns, "renderEnds", render_ends);
+    register(scope, ns, "stepRenderOwed", step_render_owed);
+    register(scope, ns, "stepRenderAt", step_render_at);
+    register(scope, ns, "stepRendered", step_rendered);
+    register(scope, ns, "stepAnimFrameAt", step_anim_frame_at);
+    register(scope, ns, "stepPin", step_pin);
+    register(scope, ns, "agentRealms", agent_realms);
+    register(scope, ns, "agentSettleGen", agent_settle_gen);
+    register(scope, ns, "frameAdd", frame_add);
+    register(scope, ns, "frameCancel", frame_cancel);
+    register(scope, ns, "frameBegin", frame_begin);
+    register(scope, ns, "frameNext", frame_next);
+    register(scope, ns, "frameEnd", frame_end);
+    register(scope, ns, "frameCount", frame_count);
+    register(scope, ns, "idleAdd", idle_add);
+    register(scope, ns, "idleTake", idle_take);
+    register(scope, ns, "idleBegin", idle_begin);
+    register(scope, ns, "idleNext", idle_next);
+    register(scope, ns, "idleRemaining", idle_remaining);
 }
 
 // __dom.frameAdd(callback) -> its id: an animation frame callback of the calling realm's — none kept for a realm that
 // takes no page timers (`takes_page_timers`), which answers with an id all the same.
 fn frame_add(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let callback = v8::Global::new(scope, args.get(0));
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = &mut dom(scope).arena;
     let takes = arena.takes_page_timers(cid);
     let timers = &mut arena.enter(cid).timers;
@@ -747,7 +747,7 @@ fn frame_add(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
 // in the next.
 fn frame_cancel(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = args.get(0).uint32_value(scope) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let timers = &mut dom(scope).arena.enter(cid).timers;
     // (…both in the order of their ids, which only grow: the frame's leftovers, then those requested after it began)
     if let Ok(at) = timers.frames.binary_search_by_key(&id, |&(f, _)| f) {
@@ -759,8 +759,8 @@ fn frame_cancel(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 
 // __dom.frameBegin() -> how many callbacks the frame now beginning runs: those requested so far, taken — none where a
 // frame is still running its own (a step a callback of it runs, nested), whose callbacks are its to run.
-fn frame_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn frame_begin(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let timers = &mut dom(scope).arena.enter(cid).timers;
     if !timers.running.is_empty() {
         return rv.set_uint32(0);
@@ -771,8 +771,8 @@ fn frame_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 }
 
 // __dom.frameNext() -> the frame's next callback not cancelled, taken, or undefined once it has run them all.
-fn frame_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn frame_next(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let Some((_, callback)) = dom(scope).arena.enter(cid).timers.running.pop_front() else { return };
     let callback = v8::Local::new(scope, callback);
     rv.set(callback);
@@ -780,8 +780,8 @@ fn frame_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 
 // __dom.frameEnd() — the frame begun has ended: any of its callbacks not run — where something left its loop — go back
 // before those requested since, to run in the next.
-fn frame_end(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn frame_end(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let timers = &mut dom(scope).arena.enter(cid).timers;
     while let Some(left) = timers.running.pop_back() {
         timers.frames.push_front(left);
@@ -796,8 +796,8 @@ pub(crate) fn owe_focus_fixup(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
 }
 
 // __dom.frameCount() -> how many callbacks the calling realm has requested for a frame to come.
-fn frame_count(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn frame_count(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     rv.set_uint32(dom(scope).arena.enter(cid).timers.frames.len() as u32);
 }
 
@@ -808,7 +808,7 @@ fn idle_add(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     let callback = v8::Global::new(scope, args.get(0));
     let timeout = args.get(1).number_value(scope).unwrap_or(0.0);
     let timed_out = v8::Global::new(scope, args.get(2));
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let handle = {
         let timers = &mut dom(scope).arena.enter(cid).timers;
         timers.last_idle += 1;
@@ -850,7 +850,7 @@ fn taken_idle(arena: &mut RealmArena, cid: i32, request: IdleRequest) -> v8::Glo
 fn idle_take(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(handle) = args.get(0).uint32_value(scope) else { return };
     let cancelled = args.get(1).is_true();
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = &mut dom(scope).arena;
     let Some(request) = arena.enter(cid).timers.take_idle(handle) else { return };
     let callback = taken_idle(arena, cid, request);
@@ -862,16 +862,16 @@ fn idle_take(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
 }
 // __dom.idleBegin() -> whether the idle period the calling realm's event loop begins now has a callback to run
 // (`Timers::begin_idle`).
-fn idle_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn idle_begin(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let d = dom(scope);
     let (now, ran) = (d.arena.event_loop.clock, d.agent_time.script_time(false));
     rv.set_bool(d.arena.enter(cid).timers.begin_idle(now, ran));
 }
 // __dom.idleNext() -> [handle, callback]: the idle period's next runnable callback, taken — undefined once there is none,
 // or its deadline has passed (§5.5 "invoke idle callbacks": the rest wait for the next).
-fn idle_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn idle_next(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let d = dom(scope);
     let ran = d.agent_time.script_time(false);
     let arena = &mut d.arena;
@@ -886,8 +886,8 @@ fn idle_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     rv.set(v8::Array::new_with_elements(scope, &[handle, callback]).into());
 }
 // __dom.idleRemaining() -> what is left of the calling realm's idle period, as it stands (`Timers::idle_remaining`).
-fn idle_remaining(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn idle_remaining(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let d = dom(scope);
     let ran = d.agent_time.script_time(true);
     rv.set_double(d.arena.idle_remaining(cid, ran));
@@ -1009,14 +1009,14 @@ fn timers_wake(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArgu
     wake(scope);
 }
 // __dom.timersWakeForRendering() — …for what a style flush or a Web Animations call started (`wake_for_rendering`).
-fn timers_wake_for_rendering(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn timers_wake_for_rendering(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     wake_for_rendering(scope, cid);
 }
 // __dom.timersIdle() — …and told it has none, where it has none (`idle`): as a step of it ends, or a task it was to run
 // is gone.
-fn timers_idle(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn timers_idle(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     idle(scope, cid);
 }
 // __dom.timersHold(held) — the host's flag held as it is, or let go of (`EventLoop::held`): told then whether the loop
@@ -1025,7 +1025,7 @@ fn timers_hold(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     let held = args.get(0).is_true();
     dom(scope).arena.event_loop.held = held;
     if !held {
-        let cid = realm_id(scope, &args);
+        let cid = realm_id(scope);
         idle(scope, cid);
     }
 }
@@ -1116,7 +1116,7 @@ fn timer_add(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         _ if task && args.get(5).is_true() => AHEAD,
         _ => IN_TURN,
     };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let d = dom(scope);
     let (not_early, lead) = if (timeout > 0.0 && source != Some(Source::Turn)) || !task {
         let (at, lead) = crate::agent_clock::timer_times(d, cid, timeout);
@@ -1166,7 +1166,7 @@ fn timer_add(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
 // queued it.
 fn timer_clear(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(key) = args.get(0).integer_value(scope) else { return rv.set_bool(false) };
-    let caller = realm_id(scope, &args);
+    let caller = realm_id(scope);
     let arena = &mut dom(scope).arena;
     let cid = if key < 0 { arena.task_keys.realms.remove(&key) } else { Some(caller) };
     arena.event_loop.changed();
@@ -1179,8 +1179,8 @@ fn timer_clear(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 
 // __dom.timerTaskEnd() — the task the calling realm's last `timerNext` took has run: what runs next — its microtasks,
 // each the running task of its own — is no timer task until another is taken.
-fn timer_task_end(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn timer_task_end(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     dom(scope).arena.end_timer_task(cid);
 }
 
@@ -1191,7 +1191,7 @@ fn timer_task_end(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 // running from here, a platform task none. (A task a terminated handler never ended is ended here first.)
 fn timer_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let limit = args.get(0).number_value(scope).unwrap_or(f64::INFINITY);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let d = dom(scope);
     let arena = &mut d.arena;
     let now = arena.event_loop.clock;
@@ -1241,7 +1241,7 @@ fn timer_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 // is owed for, an animation that needs frames (`frames_due`) — and, with `subtree`, any realm of its child navigables
 // does, theirs too: what keeps the driver stepping the page.
 fn realm_pending(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let realm = if args.get(0).is_int32() { args.get(0).int32_value(scope).unwrap_or(0) } else { realm_id(scope, &args) };
+    let realm = if args.get(0).is_int32() { args.get(0).int32_value(scope).unwrap_or(0) } else { realm_id(scope) };
     let subtree = args.get(1).is_true();
     rv.set_bool(pending(scope, realm, subtree));
 }
@@ -1271,8 +1271,8 @@ fn rendering_requested(arena: &crate::dom::RealmArena, realm: i32) -> bool {
 // rendering update requested (`rendering_requested`), else its earliest timer's, or a frame an animation its style engine runs is due —
 // and its frames', whose tasks its event loop runs too (`agentNext`), the earliest of them; -1 for none. What the host's
 // fast-forward goes as far as, a far-future timer left parked.
-fn next_timer_delay(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn next_timer_delay(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let mut pending = vec![cid];
     let mut min = f64::INFINITY;
     while let Some(realm) = pending.pop() {
@@ -1301,8 +1301,8 @@ fn next_timer_delay(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 
 // __dom.timerOnceAwaited() -> whether the calling realm has a timer set that runs once, past a Soft Update's, which is the
 // platform's: what may be the coming of something it waits on, where one that repeats is a poll.
-fn timer_once_awaited(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn timer_once_awaited(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let state = dom(scope).arena.realm_state(cid);
     let own = usize::from(state.and_then(|s| s.service_worker.as_ref()).is_some_and(|g| g.soft_update_coming()));
     let timers = state.map(|s| &s.timers);
@@ -1387,7 +1387,7 @@ struct CrossingKey {
 fn crossing_add(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let at = args.get(1).number_value(scope).unwrap_or(0.0);
     let id = args.get(2).number_value(scope).unwrap_or(0.0);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let d = dom(scope);
     // (…nothing for a realm whose context is gone: `next_crossing`)
     if d.arena.context_gone(cid) {
@@ -1464,7 +1464,7 @@ fn turn_due(d: &mut crate::dom::Dom, cid: i32, when: f64) -> Option<f64> {
 // called by a turn of it, which is over.
 fn crossing_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let turn_ends = args.get(0).is_true();
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     if turn_ends {
         dom(scope).arena.enter(cid).crossings.turn = false;
     }
@@ -1516,8 +1516,8 @@ fn crossing_arrives(scope: &mut v8::PinScope<'_, '_>, cid: i32, when: f64) {
 
 // __dom.crossingTurnDelay() -> the time to the turn of the calling realm's crossing queue that `crossingNext` last asked
 // for.
-fn crossing_turn_delay(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn crossing_turn_delay(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     rv.set_double(dom(scope).arena.enter(cid).crossings.turn_delay);
 }
 
@@ -1838,7 +1838,7 @@ fn agent_settle_gen(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbac
 // takes a time.
 fn sw_asked(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let d = dom(scope);
     let asked = crate::agent_clock::own_now(d, cid) + crate::agent_clock::agent_shift_of(d, cid);
     d.arena.enter(cid).crossings.asked.insert(id, asked);
@@ -1855,7 +1855,7 @@ fn sw_answered(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
     let spent = args.get(1).number_value(scope).unwrap_or(0.0);
     let took = args.get(2).number_value(scope).unwrap_or(0.0);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let asked = dom(scope).arena.enter(cid).crossings.asked.remove(&id);
     rv.set_double(asked.map_or(0.0, |asked| asked + if spent > took { spent } else { took }));
 }

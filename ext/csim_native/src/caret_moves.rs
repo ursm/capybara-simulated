@@ -40,9 +40,9 @@ enum Move {
     TextWanted,
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "keyMoveTarget", key_move_target_op, context_id);
-    register(scope, ns, "focusCaret", focus_caret_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "keyMoveTarget", key_move_target_op);
+    register(scope, ns, "focusCaret", focus_caret_op);
 }
 
 // __dom.focusCaret(el, selectionState) -> [[node], offset] where focusing an element puts its document's selection, or
@@ -52,7 +52,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 // the control's (Chrome, measured 2026-11-27; Firefox since bug 2032191 — WPT html/interaction/focus/focus-selection).
 fn focus_caret_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(el) = crate::node_handle::nid_of(scope, args.get(0)) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let arena = &dom(scope).arena;
     let control = arena.get(el).is_some_and(|n| n.is_html_named("textarea") || (n.is_html_named("input") && n.input_has(crate::input_types::SELECT)));
     let point = if control {
@@ -67,7 +67,7 @@ fn focus_caret_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
         if range.is_some_and(|[start, _]| dom(scope).arena.is_inclusive_ancestor(el, start.0)) {
             return;
         }
-        let Some(edge) = crate::rendered::with_engine(scope, &args, |engine, arena, now| arena.caret_edge(engine, now, el, false)) else { return };
+        let Some(edge) = crate::rendered::with_engine(scope, |engine, arena, now| arena.caret_edge(engine, now, el, false)) else { return };
         edge
     };
     let items = [crate::dom::nodes_value(scope, cid, &[point.0]), v8::Integer::new_from_unsigned(scope, point.1).into()];
@@ -78,7 +78,7 @@ fn focus_caret_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 // `host` — or None where it moves nowhere; one that reads the lines of its text asked for its text laid out first where
 // it is not (`laid_out`).
 fn key_move(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, n: NodeId, motion: u32, host: bool, laid_out: bool) -> Option<Move> {
-    let cid = realm_id(scope, args);
+    let cid = realm_id(scope);
     let forward = motion & MOVE_FORWARD != 0;
     let extend = if motion & MOVE_EXTEND != 0 { EDIT_EXTEND } else { 0 };
     let textarea = dom(scope).arena.get(n).is_some_and(|e| e.is_html_named("textarea"));
@@ -91,7 +91,7 @@ fn key_move(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgumen
                 // (…to the start or end of the caret's line in the host — its whole text's with Control)
                 let root = editing_host?;
                 if whole {
-                    let at = crate::rendered::with_engine(scope, args, |engine, arena, now| arena.caret_edge(engine, now, root, forward))?;
+                    let at = crate::rendered::with_engine(scope, |engine, arena, now| arena.caret_edge(engine, now, root, forward))?;
                     return Some(Move::Point(at, None, false, KEEP));
                 }
                 if !laid_out {
@@ -128,7 +128,7 @@ fn key_move(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgumen
                         return Some(Move::Point(if forward { end } else { start }, None, false, 0));
                     }
                 }
-                let to = crate::rendered::with_engine(scope, args, |engine, arena, now| {
+                let to = crate::rendered::with_engine(scope, |engine, arena, now| {
                     if word { arena.caret_word_step(engine, now, focus.0, focus.1, forward, true) } else { arena.caret_step(engine, now, focus.0, focus.1, forward, true) }
                 })??;
                 return Some(Move::Point(to, None, false, 0));
@@ -150,7 +150,7 @@ fn key_move(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgumen
                 }
                 let root = editing_host?;
                 let focus = focus?;
-                let edge = crate::rendered::with_engine(scope, args, |engine, arena, now| arena.caret_edge(engine, now, root, !up))?;
+                let edge = crate::rendered::with_engine(scope, |engine, arena, now| arena.caret_edge(engine, now, root, !up))?;
                 let (at, x) = crate::text_geometry::line_over(scope, cid, root, focus.0, focus.1, up, Some(edge))?;
                 let arena = &dom(scope).arena;
                 let element = if arena.is_element(at.0) { Some(at.0) } else { arena.parent_of(at.0) };
@@ -187,7 +187,7 @@ fn key_move_target_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     let host = args.get(2).is_true();
     let laid_out = args.get(4).is_true();
     let Some(answer) = key_move(scope, &args, n, motion, host, laid_out) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     fn x<'s>(scope: &mut v8::PinScope<'s, '_>, x: Option<f64>) -> v8::Local<'s, v8::Value> {
         match x {
             Some(x) => v8::Number::new(scope, x).into(),

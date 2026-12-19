@@ -1491,18 +1491,18 @@ fn inline_percentage_axis(
     side.is_some_and(|lp| lp.has_percentage())
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     use crate::dom::register;
-    register(scope, ns, "renderedBox", rendered_box_op, context_id);
-    register(scope, ns, "scrollSize", scroll_size_op, context_id);
-    register(scope, ns, "laidOutScrollSize", laid_out_scroll_size_op, context_id);
-    register(scope, ns, "paddingEdgeOrigin", padding_edge_origin_op, context_id);
-    register(scope, ns, "clientBox", client_box_op, context_id);
-    register(scope, ns, "frameViewport", frame_viewport_op, context_id);
-    register(scope, ns, "clientRects", client_rects_op, context_id);
-    register(scope, ns, "pointerRect", pointer_rect_op, context_id);
-    register(scope, ns, "offsets", offsets_op, context_id);
-    register(scope, ns, "pageOrigin", page_origin, context_id);
+    register(scope, ns, "renderedBox", rendered_box_op);
+    register(scope, ns, "scrollSize", scroll_size_op);
+    register(scope, ns, "laidOutScrollSize", laid_out_scroll_size_op);
+    register(scope, ns, "paddingEdgeOrigin", padding_edge_origin_op);
+    register(scope, ns, "clientBox", client_box_op);
+    register(scope, ns, "frameViewport", frame_viewport_op);
+    register(scope, ns, "clientRects", client_rects_op);
+    register(scope, ns, "pointerRect", pointer_rect_op);
+    register(scope, ns, "offsets", offsets_op);
+    register(scope, ns, "pageOrigin", page_origin);
 }
 
 // __dom.renderedBox(nid, out) / scrollSize(nid, out) -> whether `nid` has one: its box as the page measures it
@@ -1547,7 +1547,7 @@ fn answer_into<const N: usize>(
     mut rv: v8::ReturnValue<'_, v8::Value>,
     read: fn(&RealmArena, NodeId) -> Option<[f64; N]>,
 ) {
-    let cid = crate::dom::realm_id(scope, args);
+    let cid = crate::dom::realm_id(scope);
     let answer = crate::dom::nid_arg(scope, args, 0).and_then(|id| read(crate::dom::realm(scope, cid), id));
     if let Some(vals) = answer {
         crate::dom::write_f64s(args.get(1), &vals);
@@ -1610,7 +1610,7 @@ fn offsets_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 // containing block's origin, ignoring any transforms") — the viewport's own scroll added back to where the engine finds
 // the box in it (`first_box_origin`), where Chrome and Firefox give the viewport's position — or 0 for one not rendered.
 fn page_origin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let axis = (args.get(1).int32_value(scope).unwrap_or(0) as usize).min(1);
     let Some(id) = crate::dom::nid_arg(scope, &args, 0).filter(|_| crate::walk_ops::lay_out_realm(scope, cid).is_ok()) else { return };
     let arena = crate::dom::realm(scope, cid);
@@ -1619,7 +1619,7 @@ fn page_origin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 }
 // __dom.clientRects(nid) -> Float64Array: `nid`'s client rects, `[x, y, w, h]` each (`client_rects`), none for no box.
 fn client_rects_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let flat: Vec<f64> = crate::dom::nid_arg(scope, &args, 0)
         .and_then(|id| client_rects(crate::dom::realm(scope, cid), id))
         .map(|rects| rects.into_iter().flatten().collect())
@@ -1631,8 +1631,8 @@ fn client_rects_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 // w, h, clipped]` written to `out`.
 fn pointer_rect_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
-    let viewport = crate::viewport::here(scope, &args);
-    let rect = crate::rendered::with_engine(scope, &args, |engine, arena, now| pointer_rect(engine, arena, id, viewport, now));
+    let viewport = crate::viewport::here(scope);
+    let rect = crate::rendered::with_engine(scope, |engine, arena, now| pointer_rect(engine, arena, id, viewport, now));
     crate::dom::write_f64s(args.get(1), &rect.unwrap_or([0.0; 5]));
 }
 

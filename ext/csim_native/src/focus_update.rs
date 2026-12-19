@@ -550,26 +550,26 @@ pub(crate) fn window_takes_system_focus(scope: &mut v8::PinScope<'_, '_>, top: i
 }
 
 // ── the ops ──────────────────────────────────────────────────────────────────────────────────────────────────────────
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "focusingSteps", focusing_steps_op, context_id);
-    crate::dom::register(scope, ns, "focusMethod", focus_method_op, context_id);
-    crate::dom::register(scope, ns, "unfocusingSteps", unfocusing_steps_op, context_id);
-    crate::dom::register(scope, ns, "focusViewport", focus_viewport_op, context_id);
-    crate::dom::register(scope, ns, "pressFocus", press_focus_op, context_id);
-    crate::dom::register(scope, ns, "sequentialFocus", sequential_focus_op, context_id);
-    crate::dom::register(scope, ns, "focusWindow", focus_window_op, context_id);
-    crate::dom::register(scope, ns, "focusFixup", focus_fixup_op, context_id);
-    crate::dom::register(scope, ns, "flushAutofocus", flush_autofocus_op, context_id);
-    crate::dom::register(scope, ns, "windowOpened", window_opened_op, context_id);
-    crate::dom::register(scope, ns, "systemFocusHere", system_focus_here_op, context_id);
-    crate::dom::register(scope, ns, "systemFocusAway", system_focus_away_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "focusingSteps", focusing_steps_op);
+    crate::dom::register(scope, ns, "focusMethod", focus_method_op);
+    crate::dom::register(scope, ns, "unfocusingSteps", unfocusing_steps_op);
+    crate::dom::register(scope, ns, "focusViewport", focus_viewport_op);
+    crate::dom::register(scope, ns, "pressFocus", press_focus_op);
+    crate::dom::register(scope, ns, "sequentialFocus", sequential_focus_op);
+    crate::dom::register(scope, ns, "focusWindow", focus_window_op);
+    crate::dom::register(scope, ns, "focusFixup", focus_fixup_op);
+    crate::dom::register(scope, ns, "flushAutofocus", flush_autofocus_op);
+    crate::dom::register(scope, ns, "windowOpened", window_opened_op);
+    crate::dom::register(scope, ns, "systemFocusHere", system_focus_here_op);
+    crate::dom::register(scope, ns, "systemFocusAway", system_focus_away_op);
 }
 
 // __dom.systemFocusHere() — the window manager's focus given to this realm's window, as the driver switches to it (a
 // WebDriver "switch to window" activates it): its Windows their `focus` and what its documents kept theirs, the window
 // that had the system focus in this isolate its Windows blurred (`window_takes_system_focus`) — nothing where it has it.
-fn system_focus_here_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+fn system_focus_here_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
     if crate::dom::dom(scope).arena.focus_chain().first() != Some(&cid) {
         window_takes_system_focus(scope, cid);
     }
@@ -577,8 +577,8 @@ fn system_focus_here_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
 // __dom.systemFocusAway() — …and taken from this isolate's windows for a window of another browsing context group (a
 // `noopener` pop-up's isolate): what has the focus blurred, its Windows with it, each document keeping its area
 // (`lose_system_focus`), so only one window's documents have focus.
-fn system_focus_away_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+fn system_focus_away_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
     lose_system_focus(scope, cid);
 }
 
@@ -594,7 +594,7 @@ fn window_opened_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
         window_takes_system_focus(scope, realm);
     }
     let url = args.get(2).to_rust_string_lossy(scope);
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     rv.set_bool(url.starts_with("javascript:") && crate::dom::dom(scope).arena.navigation_verdict(cid, realm, &url, false) == "navigate");
 }
 
@@ -726,21 +726,21 @@ fn press_focus_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 // (`sequential_navigation`), from this realm's traversable.
 fn sequential_focus_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let reverse = args.get(0).is_true();
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     if let Some(moved) = sequential_navigation(scope, cid, reverse) {
         rv.set_bool(moved);
     }
 }
 
 // __dom.focusWindow(): the Window's `focus()` (`focus_window`).
-fn focus_window_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+fn focus_window_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
     focus_window(scope, cid);
 }
 
 // __dom.focusFixup(): the rendering update's focus fixup for this realm's document (`focus_fixup`).
-fn focus_fixup_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+fn focus_fixup_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
     focus_fixup(scope, cid);
 }
 
@@ -748,8 +748,8 @@ fn focus_fixup_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 // top-level one owed it (`flush_autofocus_candidates`) — the element it focused scrolled into view where it is not, as
 // Chrome and Firefox do (WPT autofocus update-the-rendering: its `scroll` before the frame's animation frame callbacks),
 // where HTML runs only the focusing steps.
-fn flush_autofocus_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+fn flush_autofocus_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
     let Some(focused) = flush_autofocus_candidates(scope, cid).flatten() else { return };
     if let Some(realm) = crate::dom::dom(scope).arena.document_realm_of(focused) {
         crate::scroll_into_view::scroll_if_needed(scope, realm, focused, false);

@@ -377,7 +377,7 @@ fn added_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
 fn connect_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(s) = set(scope, args.get(0)) else { return };
     let Ok(me) = v8::Local::<v8::Object>::try_from(args.get(0)) else { return };
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let materialising = args.get(2).uint32_value(scope).filter(|_| args.get(2).is_number());
     let own = crate::font_resolve::realm_set(scope, cid).is_some_and(|r| r.strict_equals(me.into()));
     let styled = own && crate::font_resolve::declared_rules(scope, cid);
@@ -450,7 +450,7 @@ fn connect_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 // none): text the page changed may use it now. A page whose faces have all been asked for pays nothing.
 fn used_fonts_due_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(s) = set(scope, args.get(0)) else { return rv.set_bool(false) };
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     crate::font_resolve::declared_rules(scope, cid);
     let at = Some(crate::dom::realm(scope, cid).rule_rows_gen);
     let due = s.used_fonts_due.replace(false) | (s.used_fonts_at.replace(at) != at);
@@ -573,21 +573,21 @@ fn base_function<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<v8::Local<'s, v
     template.get_function(scope)
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     if let (Some(base), Some(name)) = (base_function(scope), v8::String::new(scope, "FontFaceSetStateBase")) {
         ns.set(scope, name.into(), base.into());
     }
-    crate::dom::register(scope, ns, "fsAdd", add_op, context_id);
-    crate::dom::register(scope, ns, "fsDelete", delete_op, context_id);
-    crate::dom::register(scope, ns, "fsClear", clear_op, context_id);
-    crate::dom::register(scope, ns, "fsAdded", added_op, context_id);
-    crate::dom::register(scope, ns, "fsConnect", connect_op, context_id);
-    crate::dom::register(scope, ns, "fsUsedFontsDue", used_fonts_due_op, context_id);
-    crate::dom::register(scope, ns, "fsCssFace", css_face_op, context_id);
-    crate::dom::register(scope, ns, "fsEnvironmentSettled", environment_settled_op, context_id);
-    crate::dom::register(scope, ns, "fsTakeDone", take_done_op, context_id);
-    crate::dom::register(scope, ns, "fsReady", ready_op, context_id);
-    crate::dom::register(scope, ns, "fsLoading", loading_op, context_id);
-    crate::dom::register(scope, ns, "ffSets", face_sets_op, context_id);
-    crate::dom::register(scope, ns, "fsTouch", touch_op, context_id);
+    crate::dom::register(scope, ns, "fsAdd", add_op);
+    crate::dom::register(scope, ns, "fsDelete", delete_op);
+    crate::dom::register(scope, ns, "fsClear", clear_op);
+    crate::dom::register(scope, ns, "fsAdded", added_op);
+    crate::dom::register(scope, ns, "fsConnect", connect_op);
+    crate::dom::register(scope, ns, "fsUsedFontsDue", used_fonts_due_op);
+    crate::dom::register(scope, ns, "fsCssFace", css_face_op);
+    crate::dom::register(scope, ns, "fsEnvironmentSettled", environment_settled_op);
+    crate::dom::register(scope, ns, "fsTakeDone", take_done_op);
+    crate::dom::register(scope, ns, "fsReady", ready_op);
+    crate::dom::register(scope, ns, "fsLoading", loading_op);
+    crate::dom::register(scope, ns, "ffSets", face_sets_op);
+    crate::dom::register(scope, ns, "fsTouch", touch_op);
 }

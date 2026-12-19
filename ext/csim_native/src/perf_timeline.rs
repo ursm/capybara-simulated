@@ -130,26 +130,26 @@ impl PerfTimeline {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "perfRecord", perf_record, context_id);
-    crate::dom::register(scope, ns, "perfEntries", perf_entries, context_id);
-    crate::dom::register(scope, ns, "perfMeasure", perf_measure, context_id);
-    crate::dom::register(scope, ns, "perfEntryTypes", perf_entry_types, context_id);
-    crate::dom::register(scope, ns, "perfTimingName", perf_timing_name, context_id);
-    crate::dom::register(scope, ns, "perfClear", perf_clear, context_id);
-    crate::dom::register(scope, ns, "perfSetResourceBufferSize", perf_set_resource_buffer_size, context_id);
-    crate::dom::register(scope, ns, "perfOverflow", perf_overflow, context_id);
-    crate::dom::register(scope, ns, "perfCopyOverflow", perf_copy_overflow, context_id);
-    crate::dom::register(scope, ns, "poCreate", po_create, context_id);
-    crate::dom::register(scope, ns, "poForget", po_forget, context_id);
-    crate::dom::register(scope, ns, "poObserve", po_observe, context_id);
-    crate::dom::register(scope, ns, "poDisconnect", po_disconnect, context_id);
-    crate::dom::register(scope, ns, "poTask", po_task, context_id);
-    crate::dom::register(scope, ns, "poDroppedEntries", po_dropped_entries, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "perfRecord", perf_record);
+    crate::dom::register(scope, ns, "perfEntries", perf_entries);
+    crate::dom::register(scope, ns, "perfMeasure", perf_measure);
+    crate::dom::register(scope, ns, "perfEntryTypes", perf_entry_types);
+    crate::dom::register(scope, ns, "perfTimingName", perf_timing_name);
+    crate::dom::register(scope, ns, "perfClear", perf_clear);
+    crate::dom::register(scope, ns, "perfSetResourceBufferSize", perf_set_resource_buffer_size);
+    crate::dom::register(scope, ns, "perfOverflow", perf_overflow);
+    crate::dom::register(scope, ns, "perfCopyOverflow", perf_copy_overflow);
+    crate::dom::register(scope, ns, "poCreate", po_create);
+    crate::dom::register(scope, ns, "poForget", po_forget);
+    crate::dom::register(scope, ns, "poObserve", po_observe);
+    crate::dom::register(scope, ns, "poDisconnect", po_disconnect);
+    crate::dom::register(scope, ns, "poTask", po_task);
+    crate::dom::register(scope, ns, "poDroppedEntries", po_dropped_entries);
 }
 
-fn timeline<'s>(scope: &'s mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> &'s mut PerfTimeline {
-    let cid = realm_id(scope, args);
+fn timeline<'s>(scope: &'s mut v8::PinScope<'_, '_>) -> &'s mut PerfTimeline {
+    let cid = realm_id(scope);
     &mut crate::dom::realm(scope, cid).perf_timeline
 }
 
@@ -175,7 +175,7 @@ fn perf_record(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     // (…a NaN start, which no IDL `double` lets through, ordered as JS's comparator orders one: as 0)
     let start = args.get(2).number_value(scope).filter(|s| !s.is_nan()).unwrap_or(0.0);
     let with_navigation = args.get(3).is_true();
-    let t = timeline(scope, &args);
+    let t = timeline(scope);
     let navigation = match (with_navigation, t.navigation_id) {
         (false, _) => 0,
         (true, Some(id)) => id,
@@ -224,7 +224,7 @@ fn perf_entries(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
         _ => None,
     };
     let name = Some(args.get(1)).filter(|n| n.is_string()).map(|n| utf16_arg(scope, n));
-    let found = timeline(scope, &args).filtered(kind, name.as_deref());
+    let found = timeline(scope).filtered(kind, name.as_deref());
     rv.set(serials(scope, found));
 }
 
@@ -252,7 +252,7 @@ const MARK_NONE: f64 = -4.0;
 // "Convert a mark to a timestamp" (User Timing §3.1) of `mark`, in a window or not: a number itself; a PerformanceTiming
 // name navigation's (§3.2: navigationStart 0, every other an event not yet happened); any other name the start time of
 // the most recent mark of it — or, refused, one of the `MARK_*` codes (each below 0, which no timestamp is).
-fn mark_timestamp(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, mark: v8::Local<'_, v8::Value>, in_window: bool) -> f64 {
+fn mark_timestamp(scope: &mut v8::PinScope<'_, '_>, mark: v8::Local<'_, v8::Value>, in_window: bool) -> f64 {
     if mark.is_number() {
         // (…a number that is none no timestamp either — the bindings' conversion lets none through)
         let at = mark.number_value(scope).unwrap_or(f64::NAN);
@@ -268,7 +268,7 @@ fn mark_timestamp(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackA
             MARK_TIMING_EMPTY
         };
     }
-    let t = timeline(scope, args);
+    let t = timeline(scope);
     t.entries.iter().rev().find(|e| e.kind == Kind::Mark && e.name == name).map_or(MARK_NONE, |e| e.start)
 }
 
@@ -313,7 +313,7 @@ fn perf_measure(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     // (…a mark converted, or the op answered with its refusal)
     macro_rules! at {
         ($i:expr) => {{
-            let at = mark_timestamp(scope, &args, args.get($i), in_window);
+            let at = mark_timestamp(scope, args.get($i), in_window);
             if at < 0.0 {
                 return rv.set(numbers(scope, [at, f64::from($i)]));
             }
@@ -351,7 +351,7 @@ fn perf_timing_name(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 fn perf_clear(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(kind) = Kind::of(&args.get(0).to_rust_string_lossy(scope)) else { return rv.set(v8::Array::new(scope, 0).into()) };
     let name = Some(args.get(1)).filter(|n| n.is_string()).map(|n| utf16_arg(scope, n));
-    let t = timeline(scope, &args);
+    let t = timeline(scope);
     let mut gone = Vec::new();
     if kind == Kind::Resource {
         gone.extend(t.primary.drain(..).map(|e| e.serial));
@@ -371,14 +371,14 @@ fn perf_clear(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 // `resourcetimingbufferfull` handler makes room for the waiting entries).
 fn perf_set_resource_buffer_size(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let size = args.get(0).uint32_value(scope).unwrap_or(0);
-    timeline(scope, &args).size = size;
+    timeline(scope).size = size;
 }
 
 // __dom.perfOverflow() -> how many resources the secondary buffer holds, and whether the primary buffer has room for
 // one — `[count, room]` — as the buffer-full task's steps go round ("fire a buffer full event"); with none left, the
 // task done: an entry after it goes to the primary buffer again.
-fn perf_overflow(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let t = timeline(scope, &args);
+fn perf_overflow(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let t = timeline(scope);
     let count = t.secondary.len() as u32;
     let room = t.can_add_resource();
     if count == 0 {
@@ -394,7 +394,7 @@ fn perf_overflow(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
 // held as this round began (the page made no room) — the rest dropped, counted, and the task done.
 fn perf_copy_overflow(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let before = args.get(0).uint32_value(scope).unwrap_or(0) as usize;
-    let t = timeline(scope, &args);
+    let t = timeline(scope);
     t.copy_secondary();
     let mut dropped = Vec::new();
     if before <= t.secondary.len() {
@@ -406,8 +406,8 @@ fn perf_copy_overflow(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
 }
 
 // __dom.poCreate() -> the number naming a new PerformanceObserver.
-fn po_create(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let t = timeline(scope, &args);
+fn po_create(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let t = timeline(scope);
     t.next_observer += 1;
     rv.set_uint32(t.next_observer);
 }
@@ -431,7 +431,7 @@ fn po_observe(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     }
     let replace = args.get(2).is_true();
     let buffered = Some(args.get(3)).filter(|b| b.is_string()).and_then(|b| Kind::of(&b.to_rust_string_lossy(scope)));
-    let t = timeline(scope, &args);
+    let t = timeline(scope);
     if *t.observer_types.entry(id).or_insert(replace) != replace {
         return rv.set_null();
     }
@@ -454,7 +454,7 @@ fn po_observe(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 // __dom.poForget(id) — observer `id` collected (it was registered no more): its type let go of too.
 fn po_forget(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
-    let t = timeline(scope, &args);
+    let t = timeline(scope);
     t.observer_types.remove(&id);
     t.observers.retain(|o| o.id != id);
 }
@@ -462,13 +462,13 @@ fn po_forget(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
 // __dom.poDisconnect(id) — observer `id` registered no more, its types let go of.
 fn po_disconnect(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
-    timeline(scope, &args).observers.retain(|o| o.id != id);
+    timeline(scope).observers.retain(|o| o.id != id);
 }
 
 // __dom.poTask() -> the registered observers, in the order they registered, as the PerformanceObserver task begins (a
 // copy: one registered by a callback waits for the next) — the task queued no more.
-fn po_task(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let t = timeline(scope, &args);
+fn po_task(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let t = timeline(scope);
     t.observer_task_queued = false;
     let ids: Vec<u32> = t.observers.iter().map(|o| o.id).collect();
     rv.set(serials(scope, ids));
@@ -478,7 +478,7 @@ fn po_task(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
 // first time its callback asks since an observe() — null after (the callback's options carry none).
 fn po_dropped_entries(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
-    let t = timeline(scope, &args);
+    let t = timeline(scope);
     let dropped_resources = t.dropped_resources;
     match t.observer(id).filter(|o| o.requires_dropped_entries) {
         Some(o) => {

@@ -361,7 +361,7 @@ fn traverse<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::FunctionCallbackArgu
     let kind = args.get(0).uint32_value(scope).unwrap_or(u32::MAX);
     let what_to_show = args.get(3).uint32_value(scope).unwrap_or(0);
     let filter = v8::Local::<v8::Function>::try_from(args.get(4)).ok();
-    let mut walk = Walk { cid: realm_id(scope, &args), root, what_to_show, filter, node, moved_before: None, current: node, iterator: None };
+    let mut walk = Walk { cid: realm_id(scope), root, what_to_show, filter, node, moved_before: None, current: node, iterator: None };
     let found = match kind {
         PARENT_NODE => walk.parent_node(scope),
         FIRST_CHILD | LAST_CHILD => walk.children(scope, kind == FIRST_CHILD),
@@ -384,7 +384,7 @@ fn iterator_traverse<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::FunctionCal
     let next = args.get(1).is_true();
     let what_to_show = args.get(2).uint32_value(scope).unwrap_or(0);
     let filter = v8::Local::<v8::Function>::try_from(args.get(3)).ok();
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let iterator = Some((id, !next));
     let mut walk = Walk { cid, root, what_to_show, filter, node: at.node, moved_before: None, current: at.node, iterator };
     let Ok(found) = walk.iterate(scope, next, at.before) else { return };
@@ -474,13 +474,13 @@ pub(crate) fn pre_remove_all(arena: &RealmArena, parent: NodeId, root: NodeId, a
     Some(Pointer { node: parent, before: false })
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "comparePosition", compare_position, context_id);
-    crate::dom::register(scope, ns, "traverse", traverse, context_id);
-    crate::dom::register(scope, ns, "iteratorTraverse", iterator_traverse, context_id);
-    crate::dom::register(scope, ns, "traverseCurrent", traverse_current, context_id);
-    crate::dom::register(scope, ns, "isEqualNode", is_equal_node, context_id);
-    crate::dom::register(scope, ns, "textContent", text_content, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "comparePosition", compare_position);
+    crate::dom::register(scope, ns, "traverse", traverse);
+    crate::dom::register(scope, ns, "iteratorTraverse", iterator_traverse);
+    crate::dom::register(scope, ns, "traverseCurrent", traverse_current);
+    crate::dom::register(scope, ns, "isEqualNode", is_equal_node);
+    crate::dom::register(scope, ns, "textContent", text_content);
 }
 
 impl RealmArena {
@@ -546,7 +546,7 @@ fn exact_attributes(n: &NodeData) -> Vec<(Vec<u16>, Vec<u16>, Vec<u16>)> {
 
 // __dom.isEqualNode(a, b) -> whether the two nodes are equal (`is_equal_node`).
 fn is_equal_node(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let (Some(a), Some(b)) = (nid_arg(scope, &args, 0), nid_arg(scope, &args, 1)) else { return rv.set_bool(false) };
     rv.set_bool(crate::dom::realm(scope, cid).is_equal_node(a, b));
 }
@@ -561,7 +561,7 @@ fn text_content(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     let kind = unsafe { ptr.as_ref() }.nid().and_then(|id| crate::dom::dom(scope).arena.get(id).map(|n| (id, n.node_type())));
     match kind {
         Some((id, 1 | 11)) => {
-            let cid = realm_id(scope, &args);
+            let cid = realm_id(scope);
             let text = crate::dom::realm(scope, cid).text_content(id);
             if let Some(string) = v8::String::new_from_two_byte(scope, &text, v8::NewStringType::Normal) {
                 rv.set(string.into());
@@ -581,7 +581,7 @@ fn text_content(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
 // different nodes, each given as its slot — an Attr's as its element's (null for none) and its store key there (null for
 // a node that is no Attr) — and a number telling it from the other (an Attr's own slot).
 fn compare_position(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let side = |scope: &mut v8::PinScope<'_, '_>, i: i32| {
         let node = nid_arg(scope, &args, i);
         let key = args.get(i + 1);

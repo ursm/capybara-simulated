@@ -63,11 +63,11 @@ pub(crate) fn blob_text(units: &[u16], native: bool) -> Vec<u8> {
     out
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "blobType", blob_type_op, context_id);
-    crate::dom::register(scope, ns, "blobSliceRange", slice_range_op, context_id);
-    crate::dom::register(scope, ns, "blobUrlUsable", usable_op, context_id);
-    crate::dom::register(scope, ns, "blobPartitionSite", partition_site_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "blobType", blob_type_op);
+    crate::dom::register(scope, ns, "blobSliceRange", slice_range_op);
+    crate::dom::register(scope, ns, "blobUrlUsable", usable_op);
+    crate::dom::register(scope, ns, "blobPartitionSite", partition_site_op);
 }
 
 // The storage partition of realm `cid`'s blob URLs (File API's "check for same-partition blob URL usage", Storage's
@@ -92,8 +92,8 @@ pub(crate) fn same_partition(arena: &mut crate::dom::RealmArena, cid: i32, site:
 }
 // __dom.blobPartitionSite() -> `partition_site` of the calling realm: what the host judges a blob URL another window made
 // by (browser.rb `partition_blob`).
-fn partition_site_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+fn partition_site_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
     let site = partition_site(crate::dom::realm(scope, cid), cid);
     if let Some(s) = v8::String::new(scope, &site) {
         rv.set(s.into());
@@ -119,7 +119,7 @@ fn slice_range_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 // `same_partition`)
 fn usable_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let url = args.get(0).to_rust_string_lossy(scope);
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let window = crate::blob_registry::window_here(scope);
     let key = crate::blob_urls::entry_key(&url);
     let site = window.and_then(|w| crate::blob_registry::site_of(w, &key));

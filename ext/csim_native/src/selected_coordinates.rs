@@ -33,9 +33,9 @@ impl RealmArena {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "selectedCoordinate", selected_coordinate, context_id);
-    crate::dom::register(scope, ns, "setSelectedCoordinate", set_selected_coordinate, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "selectedCoordinate", selected_coordinate);
+    crate::dom::register(scope, ns, "setSelectedCoordinate", set_selected_coordinate);
 }
 
 // __dom.selectedCoordinate(nid) -> the button's selected coordinate, `[x, y]` — the origin where none was selected.

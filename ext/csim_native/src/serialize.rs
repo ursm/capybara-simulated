@@ -563,15 +563,15 @@ pub(crate) fn xml(arena: &RealmArena, id: NodeId, inner: bool, well_formed: bool
     Ok(w.out)
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "serializeHtml", serialize_html, context_id);
-    crate::dom::register(scope, ns, "serializeXml", serialize_xml, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "serializeHtml", serialize_html);
+    crate::dom::register(scope, ns, "serializeXml", serialize_xml);
 }
 
 // __dom.serializeXml(nid, inner, wellFormed) -> the node as XML (`xml`) — or, `inner`, its children — or `[message]`
 // where it has no well-formed serialization.
 fn serialize_xml(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let (inner, well_formed) = (args.get(1).is_true(), args.get(2).is_true());
     match xml(crate::dom::realm(scope, cid), id, inner, well_formed) {
@@ -654,7 +654,7 @@ fn serializable_shadows(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, 
 // document's) children as HTML — or, `outer`, the element itself (`html`) — with the shadow roots `getHTML()`'s options
 // ask for (`serializable_shadows`): none for no options.
 fn serialize_html(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let outer = args.get(1).is_true();
     let serializable = args.get(2).is_true();

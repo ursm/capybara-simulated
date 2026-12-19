@@ -557,9 +557,9 @@ fn word_unit(u: u16) -> bool {
     u == u16::from(b'_') || (!(0xD800..=0xDFFF).contains(&u) && (crate::unicode::is_letter(u32::from(u)) || crate::unicode::is_number(u32::from(u))))
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "caretWord", caret_word, context_id);
-    crate::dom::register(scope, ns, "caretEdge", caret_edge, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "caretWord", caret_word);
+    crate::dom::register(scope, ns, "caretEdge", caret_edge);
 }
 
 // Whether the element is in an atom a caret is placed beside, never in (`CARET_VOID_TAGS`: it, or an element holding it —
@@ -581,7 +581,7 @@ fn points<'s>(scope: &mut v8::PinScope<'s, '_>, cid: i32, nodes: &[NodeId], offs
 fn caret_word(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(node) = nid_arg(scope, &args, 0) else { return };
     let offset = args.get(1).uint32_value(scope).unwrap_or(0);
-    let cid = crate::dom::realm_id(scope, &args);
+    let cid = crate::dom::realm_id(scope);
     if let Some((s, so, e, eo)) = crate::dom::realm(scope, cid).caret_word(node, offset) {
         rv.set(points(scope, cid, &[s, e], &[so, eo]));
     }
@@ -591,8 +591,8 @@ fn caret_word(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 fn caret_edge(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(root) = nid_arg(scope, &args, 0) else { return };
     let end = args.get(1).is_true();
-    let cid = crate::dom::realm_id(scope, &args);
-    if let Some((to, at)) = crate::rendered::with_engine(scope, &args, |engine, arena, now| arena.caret_edge(engine, now, root, end)) {
+    let cid = crate::dom::realm_id(scope);
+    if let Some((to, at)) = crate::rendered::with_engine(scope, |engine, arena, now| arena.caret_edge(engine, now, root, end)) {
         rv.set(points(scope, cid, &[to], &[at]));
     }
 }

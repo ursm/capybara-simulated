@@ -12,12 +12,12 @@ use crate::font_files::Terminated;
 use crate::link_resource::{Plan, OBTAINS_MODULEPRELOAD, OBTAINS_STYLESHEET, PLAN_FAIL, PLAN_FETCH};
 use crate::subresource_plan::PLAN_REQUEST;
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "linkLoadBegin", link_load_begin_op, context_id);
-    crate::dom::register(scope, ns, "styleLoadBegin", style_load_begin_op, context_id);
-    crate::dom::register(scope, ns, "linkLoadNext", link_load_next_op, context_id);
-    crate::dom::register(scope, ns, "sheetLoadsAbort", sheet_loads_abort_op, context_id);
-    crate::dom::register(scope, ns, "modulePreloadsAbort", module_preloads_abort_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "linkLoadBegin", link_load_begin_op);
+    crate::dom::register(scope, ns, "styleLoadBegin", style_load_begin_op);
+    crate::dom::register(scope, ns, "linkLoadNext", link_load_next_op);
+    crate::dom::register(scope, ns, "sheetLoadsAbort", sheet_loads_abort_op);
+    crate::dom::register(scope, ns, "modulePreloadsAbort", module_preloads_abort_op);
 }
 
 // The steps the bindings take, in order (constants.js `LINK_LOAD_*`): fire `load` (`[FIRE, el, true]`) or `error` at the
@@ -113,7 +113,7 @@ fn queue_task(scope: &mut v8::PinScope<'_, '_>, cid: i32, task: Task) -> u32 {
 // for a disconnected one: its attributes set before it is inserted, connecting it is what obtains its resource.
 fn link_load_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (Some(el), Ok(host)) = (nid_arg(scope, &args, 0), v8::Local::<v8::Function>::try_from(args.get(1))) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let mut steps = Vec::new();
     if link_begin(scope, cid, host, el, false, &mut steps).is_ok() {
         rv.set(steps_value(scope, &steps));
@@ -239,7 +239,7 @@ fn link_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8
 // its load the next task's.
 fn style_load_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (Some(el), Ok(host)) = (nid_arg(scope, &args, 0), v8::Local::<v8::Function>::try_from(args.get(1))) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let mut steps = Vec::new();
     if style_begin(scope, cid, host, el, &mut steps).is_ok() {
         rv.set(steps_value(scope, &steps));
@@ -290,7 +290,7 @@ fn queue_imports(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, due: f6
 fn link_load_next_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let mut steps = Vec::new();
     if next(scope, cid, host, id, &mut steps).is_ok() {
         rv.set(steps_value(scope, &steps));
@@ -437,15 +437,15 @@ fn url_of(scope: &mut v8::PinScope<'_, '_>, doc: Option<NodeId>, href: Option<&s
 // have answered — whichever of this and its own time comes first running it.
 fn sheet_loads_abort_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(0)) else { return };
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let Ok(owners) = crate::sheet_fetch::fetches_abort(scope, cid, host) else { return };
     let ids: Vec<u32> = loads_of(realm(scope, cid), cid).map(|loads| owners.iter().filter_map(|el| loads.owners.get(el).copied()).collect()).unwrap_or_default();
     rv.set(ids_value(scope, &ids));
 }
 // __dom.modulePreloadsAbort() -> the landing tasks of the realm's modulepreloads whose fetches its document's abort
 // cancelled (module_map.rs `preloads_abort`): each its `error` at once (Chrome and Firefox, rvmod `p_mpstop`).
-fn module_preloads_abort_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn module_preloads_abort_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     let gids = crate::module_map::preloads_abort(scope, cid);
     let ids: Vec<u32> = loads_of(realm(scope, cid), cid)
         .map(|loads| {

@@ -164,18 +164,18 @@ fn permission_state(name: &str, member: Option<&str>, source: &Source) -> Result
     })
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "geolocationRequest", request_op, context_id);
-    register(scope, ns, "geolocationWatch", watch_op, context_id);
-    register(scope, ns, "geolocationClearWatch", clear_watch_op, context_id);
-    register(scope, ns, "geolocationWatches", watches_op, context_id);
-    register(scope, ns, "geolocationMoved", moved_op, context_id);
-    register(scope, ns, "permissionMember", permission_member_op, context_id);
-    register(scope, ns, "permissionState", permission_state_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "geolocationRequest", request_op);
+    register(scope, ns, "geolocationWatch", watch_op);
+    register(scope, ns, "geolocationClearWatch", clear_watch_op);
+    register(scope, ns, "geolocationWatches", watches_op);
+    register(scope, ns, "geolocationMoved", moved_op);
+    register(scope, ns, "permissionMember", permission_member_op);
+    register(scope, ns, "permissionState", permission_state_op);
 }
 
-fn state<'s>(scope: &'s mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> Option<&'s mut Geolocation> {
-    let cid = realm_id(scope, args);
+fn state<'s>(scope: &'s mut v8::PinScope<'_, '_>) -> Option<&'s mut Geolocation> {
+    let cid = realm_id(scope);
     realm(scope, cid).realm_state_mut(cid).map(|s| &mut s.geolocation)
 }
 fn partition_arg(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, i: i32) -> u64 {
@@ -196,10 +196,10 @@ fn request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     let watch = args.get(1).int32_value(scope).unwrap_or(0);
     let timeout = args.get(2).uint32_value(scope).unwrap_or(0);
     let now = args.get(3).number_value(scope).unwrap_or(0.0);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let active = realm(scope, cid).navigables.fully_active(cid);
     let secure = realm(scope, cid).secure_context(cid);
-    let Some(geolocation) = state(scope, &args).filter(|_| active) else { return rv.set_uint32(POSITION_UNAVAILABLE) };
+    let Some(geolocation) = state(scope).filter(|_| active) else { return rv.set_uint32(POSITION_UNAVAILABLE) };
     let source = if secure { session_source(partition) } else { Source::Denied };
     let p = match geolocation.request(source, watch, timeout, now) {
         Ok(p) => p,
@@ -218,13 +218,13 @@ fn request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 
 // __dom.geolocationWatch() -> a new watch id, among the realm's watch ids: 0 for a document that is not fully active, whose
 // request is no watch's.
-fn watch_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+fn watch_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_int32(0);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     if !realm(scope, cid).navigables.fully_active(cid) {
         return;
     }
-    let Some(geolocation) = state(scope, &args) else { return };
+    let Some(geolocation) = state(scope) else { return };
     geolocation.last_watch = geolocation.last_watch.wrapping_add(1).max(1);
     geolocation.watches.insert(geolocation.last_watch);
     rv.set_int32(geolocation.last_watch);
@@ -233,7 +233,7 @@ fn watch_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
 // __dom.geolocationClearWatch(id): the id no longer among the realm's watch ids.
 fn clear_watch_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let id = args.get(0).int32_value(scope).unwrap_or(0);
-    if let Some(g) = state(scope, &args) {
+    if let Some(g) = state(scope) {
         g.watches.remove(&id);
     }
 }
@@ -242,7 +242,7 @@ fn clear_watch_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 // one.
 fn watches_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let one = args.get(0).is_number().then(|| args.get(0).int32_value(scope).unwrap_or(0));
-    let ids: Vec<i32> = state(scope, &args).map(|g| g.watches.iter().copied().collect()).unwrap_or_default();
+    let ids: Vec<i32> = state(scope).map(|g| g.watches.iter().copied().collect()).unwrap_or_default();
     if let Some(id) = one {
         return rv.set_bool(ids.contains(&id));
     }

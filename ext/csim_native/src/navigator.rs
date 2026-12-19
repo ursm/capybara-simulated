@@ -32,12 +32,12 @@ impl Navigator {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "userAgent", user_agent_op, context_id);
-    register(scope, ns, "setUserAgent", set_user_agent_op, context_id);
-    register(scope, ns, "onLine", on_line_op, context_id);
-    register(scope, ns, "setOnLine", set_on_line_op, context_id);
-    register(scope, ns, "beaconURL", beacon_url_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "userAgent", user_agent_op);
+    register(scope, ns, "setUserAgent", set_user_agent_op);
+    register(scope, ns, "onLine", on_line_op);
+    register(scope, ns, "setOnLine", set_on_line_op);
+    register(scope, ns, "beaconURL", beacon_url_op);
 }
 
 // __dom.beaconURL(url) -> the URL `sendBeacon` posts to (Beacon step 3): `url` parsed by the URL parser — UTF-8, whatever
@@ -46,7 +46,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 // document's encoding: `%E9` for `é` on a windows-1252 page, where the spec's parser makes `%C3%A9`.)
 fn beacon_url_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let url = args.get(0).to_rust_string_lossy(scope);
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let base = crate::document_init::api_base_url(scope, cid);
     let parsed = ada_url::Url::parse(&url, Some(&base)).ok();
     let words = match &parsed {
@@ -64,7 +64,7 @@ const APP_VERSION: u32 = 1;
 
 // __dom.userAgent(which) -> the realm's user agent string (`USER_AGENT_STRING`), or its `appVersion` (`APP_VERSION`).
 fn user_agent_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let which = args.get(0).uint32_value(scope).unwrap_or(USER_AGENT_STRING);
     let navigator = &crate::dom::realm(scope, cid).navigator;
     let text = if which == APP_VERSION { navigator.app_version() } else { navigator.user_agent() }.to_owned();
@@ -75,20 +75,20 @@ fn user_agent_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
 
 // __dom.setUserAgent(ua): the user agent string a session configured, from now on.
 fn set_user_agent_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let ua = args.get(0).to_rust_string_lossy(scope);
     crate::dom::realm(scope, cid).navigator.user_agent = Some(ua);
 }
 
 // __dom.onLine() -> whether the realm's navigator is online.
-fn on_line_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+fn on_line_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
     rv.set_bool(!crate::dom::realm(scope, cid).navigator.offline);
 }
 
 // __dom.setOnLine(online) -> whether that changed it (the bindings fire `online` / `offline` where it did).
 fn set_on_line_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let offline = !args.get(0).is_true();
     let state = &mut crate::dom::realm(scope, cid).navigator;
     rv.set_bool(std::mem::replace(&mut state.offline, offline) != offline);

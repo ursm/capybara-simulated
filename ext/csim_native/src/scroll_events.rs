@@ -34,8 +34,8 @@ impl RealmArena {
     }
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    crate::dom::register(scope, ns, "takeScrollEvents", take_scroll_events, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "takeScrollEvents", take_scroll_events);
 }
 
 // __dom.takeScrollEvents(docNid, end) -> the document's pending scroll (`end`: scrollend) event targets, in order, as
@@ -43,7 +43,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 fn take_scroll_events(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(doc) = nid_arg(scope, &args, 0) else { return };
     let end = args.get(1).is_true();
-    let cid = realm_id(scope, &args);
+    let cid = realm_id(scope);
     let targets = crate::dom::realm(scope, cid).take_scroll_events(doc, end);
     rv.set(crate::dom::nodes_value(scope, cid, &targets));
 }

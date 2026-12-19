@@ -57,17 +57,17 @@ pub(crate) fn clear(partition: u64) {
     lock().retain(|(p, _), _| *p != partition);
 }
 
-pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, context_id: i32) {
-    register(scope, ns, "cacheOpen", open_op, context_id);
-    register(scope, ns, "cacheHas", has_op, context_id);
-    register(scope, ns, "cacheDelete", delete_op, context_id);
-    register(scope, ns, "cacheNames", names_op, context_id);
-    register(scope, ns, "cacheMatch", match_op, context_id);
-    register(scope, ns, "cacheMatchNamed", match_named_op, context_id);
-    register(scope, ns, "cacheMatchAll", match_all_op, context_id);
-    register(scope, ns, "cacheKeys", keys_op, context_id);
-    register(scope, ns, "cachePutAll", put_all_op, context_id);
-    register(scope, ns, "cacheRemove", remove_op, context_id);
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    register(scope, ns, "cacheOpen", open_op);
+    register(scope, ns, "cacheHas", has_op);
+    register(scope, ns, "cacheDelete", delete_op);
+    register(scope, ns, "cacheNames", names_op);
+    register(scope, ns, "cacheMatch", match_op);
+    register(scope, ns, "cacheMatchNamed", match_named_op);
+    register(scope, ns, "cacheMatchAll", match_all_op);
+    register(scope, ns, "cacheKeys", keys_op);
+    register(scope, ns, "cachePutAll", put_all_op);
+    register(scope, ns, "cacheRemove", remove_op);
 }
 
 // What the first two arguments name: the session's partition and the storage key.
