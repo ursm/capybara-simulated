@@ -634,11 +634,44 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 // same script run again — the same bundle on the next page — compiles in the engine at the cost of a lookup, its text
 // never copied out to the host and back. A label and a length is a guess at the source, which only the cache's own
 // lookup is sure of: a script of the same length under the same URL and of another text is compiled in full, never run
-// as the other.
+// as the other. Nor does the record outlive the cache: a collection that cleared it (`compilation_cache_clears`) has
+// every script go the host's way again.
 fn script_compiled_before_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let label = args.get(0).to_rust_string_lossy(scope);
     let length = args.get(1).uint32_value(scope).unwrap_or(0);
-    rv.set_bool(!crate::dom::dom(scope).host_compiled_scripts.insert((label, length)));
+    let clears = compilation_cache_clears();
+    let dom = crate::dom::dom(scope);
+    if dom.host_compiled_clears != clears {
+        dom.host_compiled_scripts.clear();
+        dom.host_compiled_clears = clears;
+    }
+    rv.set_bool(!dom.host_compiled_scripts.insert((label, length)));
+}
+
+// How many collections have cleared an isolate's compilation cache — any isolate's: what the host's records of what an
+// isolate compiled (`scriptCompiledBefore`, v8_runtime.rb `@compiled_module_urls`) are good for only as long as this
+// stands where it stood as they were begun. V8 clears the cache, at the start, in every collection of all it can
+// (`Heap::CollectAllAvailableGarbage`, which tells its callbacks so): `LowMemoryNotification` — rusty_racer's after a
+// script ran out of heap, the specs' full collection (node_handle.rs `collectGarbage`) — its own last resort at the
+// heap's limit, and a heap snapshot's. (`MemoryPressureNotification`'s critical level clears it in no collection, and
+// tells no callback: nothing here sends one.) Counted for the process, not the isolate — a callback's data would outlive
+// the isolate's slots, which go before its teardown collection — so a worker's clears the window's records as well,
+// which then go the host's way once more, by its bytecode cache: a cost, never a script run as another.
+static COMPILATION_CACHE_CLEARS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub(crate) fn compilation_cache_clears() -> u64 {
+    COMPILATION_CACHE_CLEARS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+unsafe extern "C" fn count_compilation_cache_clear(_isolate: v8::UnsafeRawIsolatePtr, _type: v8::GCType, flags: v8::GCCallbackFlags, _data: *mut std::ffi::c_void) {
+    if flags.0 & v8::GCCallbackFlags::kGCCallbackFlagCollectAllAvailableGarbage.0 != 0 {
+        COMPILATION_CACHE_CLEARS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+// …counted in `isolate` from now on: once an isolate, as its engine state is made (dom.rs `dom`).
+pub(crate) fn count_compilation_cache_clears(isolate: &mut v8::Isolate) {
+    isolate.add_gc_prologue_callback(count_compilation_cache_clear, std::ptr::null_mut(), v8::GCType::kGCTypeMarkSweepCompact);
 }
 
 // __dom.runClassicScript(label, source, referring) — HTML "run a classic script": `source` compiled as a Script of the

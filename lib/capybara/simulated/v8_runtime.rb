@@ -197,10 +197,8 @@ module Capybara
         def terminate                        = @iso.terminate
         def dispose                          = @iso.dispose
         def perform_microtask_checkpoint     = @iso.perform_microtask_checkpoint
-        # V8 heap accounting + a forced full GC. Used by the per-visit
-        # heap-pressure relief in `rebuild_ctx`.
+        # V8 heap accounting, for the per-visit heap-pressure relief in `rebuild_ctx`.
         def heap_statistics                  = @iso.heap_statistics
-        def low_memory_notification          = @iso.low_memory_notification
         # Run pending foreground platform tasks — chiefly the FinalizationRegistry cleanup callbacks
         # V8 posts when it collects an object one holds (a CSSOM rule's or sheet's, a TextDecoder's:
         # cssom.js, cascade.js, encoding.js), whose native state is freed only when these run, so the
@@ -360,10 +358,13 @@ module Capybara
         # `@compiled_module_urls` tracks the module URLs this isolate has
         # already compiled, for the no-cd path in `compile_fetched_module`. It
         # persists across warm realm resets (same isolate, warm in-memory
-        # compilation cache) and is cleared only on a true rebuild (different
-        # isolate, cold cache). (A classic script's twin is the isolate's own:
-        # script.rs `scriptCompiledBefore`.)
-        @compiled_module_urls = {}
+        # compilation cache) and is cleared on a true rebuild (different
+        # isolate, cold cache) and once a collection has cleared the cache
+        # (`@compiled_module_clears`, script.rs `compilation_cache_clears`). (A
+        # classic script's twin is the isolate's own: script.rs
+        # `scriptCompiledBefore`.)
+        @compiled_module_urls   = {}
+        @compiled_module_clears = Native.compilation_cache_clears
         # The used heap (bytes) the last collection `relieve_heap_pressure` made left.
         @heap_after_gc = 0
         # The number of the last module record made (`module_record`), the map's for it: one series for every realm.
@@ -945,14 +946,14 @@ module Capybara
         rebuild_ctx(keep_windows: false, document: false)
       end
 
-      # Memory-pressure threshold (MB) above which `rebuild_ctx` forces a full
-      # GC, compilation cache and all. Measured
-      # against used heap **+ external** (ArrayBuffer backing stores, image
-      # pixel buffers) — `used_heap_size` alone misses the external component,
-      # which on image-heavy specs is the bulk of the footprint. Default 1 GB:
-      # far above a normal single visit (~200-500 MB) so ordinary specs never
-      # trigger it, far below the 4 GB old-space cap so a multi-visit spec
-      # reclaims long before the near-heap-limit GC would thrash. `0` disables.
+      # Memory-pressure threshold (MB) above which any rebuild makes the collection
+      # `relieve_heap_pressure` makes. Measured against used heap **+ external**
+      # (ArrayBuffer backing stores, image pixel buffers) — `used_heap_size` alone
+      # misses the external component, which on image-heavy specs is the bulk of
+      # the footprint. Default 1 GB: far above a normal single visit (~200-500 MB)
+      # so ordinary specs never reach it, far below the 4 GB old-space cap so a
+      # multi-visit spec reclaims long before the near-heap-limit GC would thrash.
+      # `0` disables.
       GC_PRESSURE_MB = (ENV['CSIM_V8_GC_PRESSURE_MB'] || '1024').to_i
 
       # How far (MB) the used heap may have grown, since the last collection
@@ -974,18 +975,24 @@ module Capybara
       # the peak before a GC, not what is live (measured 2026-12-18 on Avo: 60-75
       # MB live, 230-330 MB before each of V8's own). So once the used heap has
       # grown RESET_GC_MB past what the last collection here left, the reset makes
-      # one of its own (node_handle.rs `collectDiscarded`), which keeps the
-      # compilation cache the next page's scripts hit. No realm of the session's
-      # is left to see what it frees: its WeakRefs and FinalizationRegistries
-      # went with their documents. (The used heap alone: external memory has a
-      # limit of its own in V8, which collects by it, and a collection may
-      # free backing stores after it returns — a figure read here still counts
-      # the dead ones.)
+      # one of its own. No realm of the session's is left to see what it frees:
+      # its WeakRefs and FinalizationRegistries went with their documents. (The
+      # used heap alone: external memory has a limit of its own in V8, which
+      # collects by it, and a collection may free backing stores after it returns
+      # — a figure read here still counts the dead ones.)
       #
-      # Past GC_PRESSURE_MB (used heap + external), at any rebuild, the last
-      # resort: a multi-visit spec that piled up dead per-frame realms — measured
-      # at ~once per 25-50 iframe-heavy visits, reclaiming native contexts back
-      # to 1 and the heap to baseline — whose GC frees the caches too.
+      # Past GC_PRESSURE_MB (used heap + external), at any rebuild — a navigation's
+      # too, between tasks, where V8 may collect at any allocation — the same
+      # collection, as the last resort: a multi-visit spec that piled up dead
+      # per-frame realms, measured at ~once per 25-50 iframe-heavy visits.
+      #
+      # Either way the collection is node_handle.rs `collectDiscarded`, which keeps
+      # the isolate's compilation cache, the next page's scripts and modules
+      # compiled against it (as long as V8 has not flushed their bytecode). V8's
+      # public collections clear it, and the records of what this isolate compiled
+      # (script.rs `scriptCompiledBefore`, `@compiled_module_urls`) with it
+      # (script.rs `compilation_cache_clears`): the next page's every script would
+      # be compiled anew, from source or the bytecode cache.
       def relieve_heap_pressure(session_reset:)
         s    = @ctx.heap_statistics
         used = s[:used_heap_size].to_i
@@ -997,11 +1004,8 @@ module Capybara
                       s[:number_of_native_contexts].to_i, over, grew))
         end
         return unless over || grew
-        if over
-          @ctx.low_memory_notification
-        else
-          V8Runtime.engine_call(@ctx, 'collectDiscarded')
-        end
+
+        V8Runtime.engine_call(@ctx, 'collectDiscarded')
         a              = @ctx.heap_statistics
         @heap_after_gc = a[:used_heap_size].to_i
         if HEAP_DIAG
@@ -1632,9 +1636,15 @@ module Capybara
       # URL goes through the on-disk bytecode cache and warms it. The in-memory cache is source-keyed and re-populated by
       # every compile, so a changed body or a GC-aged-out entry costs ONE re-parse and is warm again — no sticky cliff.
       # (Only the on-disk blob for a changed body stays unwarmed; acceptable, module URLs here are fingerprinted-immutable.)
-      # Realms share the isolate's cache, so the tracking applies to frame-realm compiles too. On a cold rebuild
-      # `@compiled_module_urls` is cleared and everything returns to the `cached_data` path.
+      # Realms share the isolate's cache, so the tracking applies to frame-realm compiles too. On a cold rebuild, and
+      # once a collection has cleared the cache, `@compiled_module_urls` is cleared and everything returns to the
+      # `cached_data` path.
       def compile_fetched_module(body, url, target, host_defined)
+        clears = Native.compilation_cache_clears
+        unless clears == @compiled_module_clears
+          @compiled_module_urls.clear
+          @compiled_module_clears = clears
+        end
         return target.compile_module(body, filename: url, host_defined: host_defined) if @compiled_module_urls.key?(url)
 
         sha     = Digest::SHA256.hexdigest(body)

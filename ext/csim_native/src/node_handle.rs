@@ -343,11 +343,12 @@ const GC_REASON_CONTEXT_DISPOSAL: c_int = 3;
 // compilation cache. Measured 2026-12-19 on Avo: neither costs wall time.)
 const NO_GC_CALLBACK_FLAGS: c_int = 0;
 
-// `__dom.collectDiscarded()` — a host step (engine.js `HOST_OPS`), the host's as a session's reset has discarded every
-// document of its isolate (v8_runtime.rb `relieve_heap_pressure`): what the heap's limit cannot know — that all of the
-// last pages' realms are garbage at once, a context of several megabytes each, where V8 alone lets the heap grow to a
-// few times its live size before it looks. The native stack is scanned for what it may hold, as in any collection of
-// V8's own; no realm of the session's is left to observe what it frees.
+// `__dom.collectDiscarded()` — a host step (engine.js `HOST_OPS`), the host's as a rebuild has discarded a document's
+// realm (v8_runtime.rb `relieve_heap_pressure`): a session's reset, every document of its isolate — what the heap's
+// limit cannot know: that all of the last pages' realms are garbage at once, a context of several megabytes each, where
+// V8 alone lets the heap grow to a few times its live size before it looks — or any rebuild past the host's memory
+// ceiling. The native stack is scanned for what it may hold, as in any collection of V8's own, and the isolate's
+// compilation cache is kept, the next page's scripts compiled against it.
 fn collect_discarded(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     // SAFETY: the isolate is the scope's own, entered on this thread, and a function a script called may collect: V8's
     // `gc()` under `--expose-gc` calls the same function from one, as a forced collection where this is none.

@@ -3010,6 +3010,9 @@ pub(crate) struct Dom {
     // The classic scripts the host's bytecode cache compiled in this isolate, by label and length (script.rs
     // `scriptCompiledBefore`): every realm's, whichever document — the isolate's compilation cache has their code.
     pub(crate) host_compiled_scripts: std::collections::HashSet<(String, u32)>,
+    // …as long as the isolate's compilation cache has stood since this many collections cleared one
+    // (script.rs `compilation_cache_clears`)
+    pub(crate) host_compiled_clears: u64,
     // …and the texts of classic scripts the host answers by number, by it — the order they were held in beside them, with
     // each one's length, and their code units all told (subresource_obtain.rs `held_text_in`).
     pub(crate) held_texts: std::collections::HashMap<u32, v8::Global<v8::String>>,
@@ -3070,6 +3073,7 @@ pub(crate) fn dom<'s>(scope: &'s mut v8::PinScope<'_, '_>) -> &'s mut Dom {
     match scope.get_slot_mut::<Dom>() {
         None => {
             scope.set_slot(Dom::default());
+            crate::script::count_compilation_cache_clears(scope);
         }
         Some(d) if d.arena.external.abs() >= EXTERNAL_STEP => {
             let delta = std::mem::take(&mut d.arena.external);

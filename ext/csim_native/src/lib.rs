@@ -496,6 +496,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     native.define_module_function("cors_safelisted_response_header", magnus::function!(fetch_rules::cors_safelisted_response_header_for_ruby, 1))?;
     native.define_module_function("http_token", magnus::function!(fetch_rules::http_token_for_ruby, 1))?;
     native.define_module_function("javascript_content", magnus::function!(script::javascript_content_for_ruby, 1))?;
+    native.define_module_function("compilation_cache_clears", magnus::function!(script::compilation_cache_clears, 0))?;
     native.define_module_function("referring_number", magnus::function!(module_map::referring_number_for_ruby, 2))?;
     native.define_module_function("module_response", magnus::function!(module_map::module_response_for_ruby, 4))?;
     native.define_module_function("module_destination", magnus::function!(module_map::destination, 1))?;
