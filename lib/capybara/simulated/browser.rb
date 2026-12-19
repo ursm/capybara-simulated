@@ -10431,7 +10431,7 @@ module Capybara
       # A response body with its content codings undone (content_coding.rs: gzip, deflate, br, zstd, stacked last first;
       # one no browser takes left as it came) — nil where it fails to decode, which its fetch takes as a network error.
       def decode_content_encoding(body, headers)
-        coding = headers.find {|k, _| k.to_s.downcase == 'content-encoding' }&.last
+        coding = header_field(headers, 'content-encoding')
         return body if coding.nil? || body.nil? || body.empty?
         Native.content_decoded(body, Array(coding).join(','))   # (Rack 3 may hand the value as an array)
       end
@@ -12600,9 +12600,9 @@ module Capybara
       # (…one of a status no response can have — no three digits — none at all: a network error, as a malformed one is)
       def framed_response(method, status, headers, body)
         return nil unless (0..999).cover?(status.to_i)
-        return [status, headers, body] if headers.any? {|k, _| k.to_s.casecmp?('transfer-encoding') }
+        return [status, headers, body] if headers.any? {|k, _| field_name?(k, 'transfer-encoding') }
 
-        fields         = headers.filter_map {|k, v| v if k.to_s.casecmp?('content-length') }
+        fields         = headers.filter_map {|k, v| v if field_name?(k, 'content-length') }
         framed, length = Native.message_length(fields.empty? ? nil : Native.combined_field(fields.flatten))
         unless framed
           close_rack_body(body)
@@ -12827,9 +12827,13 @@ module Capybara
 
       # A response's header `name`, by its name ASCII case-insensitively — a Rack 2 app may spell it any way — or nil.
       def header_field(headers, name)
-        headers&.each {|key, value| return value if key.to_s.casecmp?(name) }
+        headers&.each {|key, value| return value if field_name?(key, name) }
         nil
       end
+      # Whether a response header's `key` is the field `name`: ASCII case-insensitively, as field names compare (RFC 9110
+      # §5.1) — not by Unicode case folding, under which `ſet-cookie` would be `set-cookie` — and with none of the folded
+      # copies of both that `casecmp?` makes, which every lookup paid per header of the response it scanned.
+      def field_name?(key, name) = key.to_s.casecmp(name)&.zero? || false
 
       # Header names/values are BYTE sequences (RFC 9110), and script reads them
       # isomorphic-decoded — each byte the code point it is (Fetch's header list,
@@ -12936,7 +12940,7 @@ module Capybara
 
       # A response header's value as text, by its name in any case — nil for none.
       def cors_value(headers, name)
-        pair = (headers || {}).find {|k, _| k.to_s.casecmp?(name) }
+        pair = (headers || {}).find {|k, _| field_name?(k, name) }
         pair && header_text(pair.last)
       end
 
