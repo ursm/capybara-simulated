@@ -117,11 +117,16 @@ impl StyleLock {
     }
 }
 
-// What stylo keeps on a node, beside it: an element's id as an atom, its `style` attribute and presentational hints as
-// parsed (on first read after they changed), the computed style of the last traversal, and the traversal's flags —
-// a shadow root's and a document's slot hold only the flags matching leaves on a parent.
+// What stylo keeps on a node, beside it: an element's id as an atom, its class names and its attributes' names as atoms
+// and its `style` attribute and presentational hints as parsed (each on first read after they changed), the computed
+// style of the last traversal, and the traversal's flags — a shadow root's and a document's slot hold only the flags
+// matching leaves on a parent.
 pub(crate) struct StyleSlot {
     id: Option<Atom>,
+    // (…the atoms a rule lookup, the bloom filter and the sharing cache ask for each time they meet the element, as
+    // Gecko keeps them on its attributes: interning a name is a lookup in the process-wide atom table)
+    classes: UnsafeCell<OnceCell<Box<[Atom]>>>,
+    attr_names: UnsafeCell<OnceCell<Box<[LocalName]>>>,
     // (Both in an UnsafeCell: the verify pass empties them through a shared reference, between traversals.)
     style_attr: UnsafeCell<OnceCell<Option<Arc<Locked<PropertyDeclarationBlock>>>>>,
     // The presentational hints its own attributes give it, parsed on first read after any of them changes.
@@ -151,6 +156,8 @@ impl StyleSlot {
     pub(crate) fn of(node: &crate::dom::NodeData) -> StyleSlot {
         StyleSlot {
             id: node.plain_attr("id").filter(|v| !v.is_empty()).map(Atom::from),
+            classes: UnsafeCell::new(OnceCell::new()),
+            attr_names: UnsafeCell::new(OnceCell::new()),
             style_attr: UnsafeCell::new(OnceCell::new()),
             hints: UnsafeCell::new(OnceCell::new()),
             data: UnsafeCell::new(None),
@@ -183,6 +190,8 @@ impl StyleSlot {
     fn clear_caches(&self) {
         // SAFETY: called between traversals — nothing holds a borrow of either cell's contents.
         unsafe {
+            *self.classes.get() = OnceCell::new();
+            *self.attr_names.get() = OnceCell::new();
             *self.style_attr.get() = OnceCell::new();
             *self.hints.get() = OnceCell::new();
         }
@@ -194,12 +203,28 @@ impl StyleSlot {
         if name.is_none_or(|n| n == "id") {
             self.id = id.filter(|v| !v.is_empty());
         }
+        if name.is_none_or(|n| n == "class") {
+            *self.classes.get_mut() = OnceCell::new();
+        }
+        // (…a written value names no attribute anew, but a write is told with no word of whether it added one)
+        *self.attr_names.get_mut() = OnceCell::new();
         if name.is_none_or(|n| n == "style") {
             *self.style_attr.get_mut() = OnceCell::new();
         }
         if name.is_none_or(|n| n != "style" && n != "class") {
             *self.hints.get_mut() = OnceCell::new();
         }
+    }
+
+    // `node`'s class names (`node` the element this slot is of), as atoms.
+    fn classes(&self, node: &crate::dom::NodeData) -> &[Atom] {
+        // SAFETY: no traversal writes the cell while a read of it is held — it is emptied only between traversals.
+        unsafe { &*self.classes.get() }.get_or_init(|| node.get_attr("class").unwrap_or("").split_ascii_whitespace().map(Atom::from).collect())
+    }
+    // …and its attributes' names.
+    fn attr_names(&self, node: &crate::dom::NodeData) -> &[LocalName] {
+        // SAFETY: as `classes`.
+        unsafe { &*self.attr_names.get() }.get_or_init(|| node.attributes.iter().map(|(name, _)| LocalName::from(name.as_str())).collect())
     }
 }
 
@@ -4257,11 +4282,11 @@ impl<'a> selectors::Element for StyleNode<'a> {
         self.slot().id.as_ref().is_some_and(|own| case.eq(own.as_bytes(), id.as_bytes()))
     }
     fn has_class(&self, name: &AtomIdent, case: CaseSensitivity) -> bool {
-        self.node()
-            .get_attr("class")
-            .unwrap_or("")
-            .split_ascii_whitespace()
-            .any(|c| case.eq(c.as_bytes(), name.as_bytes()))
+        let mut classes = self.slot().classes(self.node()).iter();
+        match case {
+            CaseSensitivity::CaseSensitive => classes.map(AtomIdent::cast).any(|c| c == name),
+            CaseSensitivity::AsciiCaseInsensitive => classes.any(|c| c.eq_ignore_ascii_case(&name.0)),
+        }
     }
     fn has_custom_state(&self, name: &AtomIdent) -> bool {
         self.arena().has_custom_state(self.id, name)
@@ -4377,9 +4402,8 @@ impl<'a> TElement for StyleNode<'a> {
     where
         F: FnMut(&AtomIdent),
     {
-        for c in self.node().get_attr("class").unwrap_or("").split_ascii_whitespace() {
-            let atom = Atom::from(c);
-            callback(AtomIdent::cast(&atom));
+        for c in self.slot().classes(self.node()) {
+            callback(AtomIdent::cast(c));
         }
     }
     fn each_custom_state<F>(&self, _callback: F)
@@ -4409,8 +4433,8 @@ impl<'a> TElement for StyleNode<'a> {
     where
         F: FnMut(&LocalName),
     {
-        for (name, _) in &self.node().attributes {
-            callback(&LocalName::from(name.as_str()));
+        for name in self.slot().attr_names(self.node()) {
+            callback(name);
         }
     }
     fn has_dirty_descendants(&self) -> bool {
