@@ -704,7 +704,7 @@ fn command_query_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let mut kept = Kept::take(crate::dom::realm(scope, cid), range);
     let answer = match kept.answers.get(&(reads, what)) {
         Some(answer) => Some(answer.clone()),
-        None => crate::rendered::with_engine(scope, |engine, arena, now| {
+        None => crate::rendered::with_engine_in(scope, cid, |engine, arena, now| {
             let mut q = Query { engine, arena, now, kept: std::mem::take(&mut kept) };
             let answer = query(&mut q, reads, what, range);
             kept = q.kept;

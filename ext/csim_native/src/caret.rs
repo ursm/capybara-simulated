@@ -592,7 +592,7 @@ fn caret_edge(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     let Some(root) = nid_arg(scope, &args, 0) else { return };
     let end = args.get(1).is_true();
     let cid = crate::dom::realm_id(scope);
-    if let Some((to, at)) = crate::rendered::with_engine(scope, |engine, arena, now| arena.caret_edge(engine, now, root, end)) {
+    if let Some((to, at)) = crate::rendered::with_engine_in(scope, cid, |engine, arena, now| arena.caret_edge(engine, now, root, end)) {
         rv.set(points(scope, cid, &[to], &[at]));
     }
 }

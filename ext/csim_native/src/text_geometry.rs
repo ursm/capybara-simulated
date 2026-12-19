@@ -1070,7 +1070,7 @@ fn modify_target(scope: &mut v8::PinScope<'_, '_>, cid: i32, node: NodeId, offse
         arena.relative(top, crate::dom::RELATIVE_BODY).filter(|_| arena.is_document(top)).unwrap_or(top)
     });
     let step = |scope: &mut v8::PinScope<'_, '_>, word: bool| {
-        crate::rendered::with_engine(scope, |engine, arena, now| {
+        crate::rendered::with_engine_in(scope, cid, |engine, arena, now| {
             if word { arena.caret_word_step(engine, now, node, offset, forward, true) } else { arena.caret_step(engine, now, node, offset, forward, true) }
         })
         .flatten()
@@ -1107,7 +1107,7 @@ fn modify_target(scope: &mut v8::PinScope<'_, '_>, cid: i32, node: NodeId, offse
 // …a line's: up or down a line, past the first or last to the host's first or last caret position.
 #[allow(clippy::type_complexity)]
 fn line_step(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, node: NodeId, offset: u32, forward: bool) -> Option<((NodeId, u32), Option<f64>, bool)> {
-    let edge = crate::rendered::with_engine(scope, |engine, arena, now| arena.caret_edge(engine, now, root, forward))?;
+    let edge = crate::rendered::with_engine_in(scope, cid, |engine, arena, now| arena.caret_edge(engine, now, root, forward))?;
     line_over(scope, cid, root, node, offset, !forward, Some(edge)).map(|(at, x)| (at, Some(x), false))
 }
 // …and whether 'left' and 'right' at (`node`, `offset`) go by right-to-left: the strong direction of the text there by a
@@ -1125,7 +1125,7 @@ fn visual_rtl(scope: &mut v8::PinScope<'_, '_>, cid: i32, node: NodeId, offset: 
     }
     let element = if arena.is_element(node) { Some(node) } else { arena.parent_of(node).filter(|&p| arena.is_element(p)) };
     let Some(element) = element else { return false };
-    crate::rendered::with_engine(scope, |engine, arena, now| engine.value(arena, element, "direction", None, now)).flatten().as_deref() == Some("rtl")
+    crate::rendered::with_engine_in(scope, cid, |engine, arena, now| engine.value(arena, element, "direction", None, now)).flatten().as_deref() == Some("rtl")
 }
 // __dom.selectionModifyTarget(focusNode, focusOffset, direction, granularity) -> `[forward, node, offset, x,
 // upstream]` where `modify` moves the focus (`modify_target`, `direction` and `granularity` ASCII-lowercased), `[forward]`

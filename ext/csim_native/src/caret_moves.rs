@@ -67,7 +67,7 @@ fn focus_caret_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
         if range.is_some_and(|[start, _]| dom(scope).arena.is_inclusive_ancestor(el, start.0)) {
             return;
         }
-        let Some(edge) = crate::rendered::with_engine(scope, |engine, arena, now| arena.caret_edge(engine, now, el, false)) else { return };
+        let Some(edge) = crate::rendered::with_engine_in(scope, cid, |engine, arena, now| arena.caret_edge(engine, now, el, false)) else { return };
         edge
     };
     let items = [crate::dom::nodes_value(scope, cid, &[point.0]), v8::Integer::new_from_unsigned(scope, point.1).into()];
@@ -91,7 +91,7 @@ fn key_move(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgumen
                 // (…to the start or end of the caret's line in the host — its whole text's with Control)
                 let root = editing_host?;
                 if whole {
-                    let at = crate::rendered::with_engine(scope, |engine, arena, now| arena.caret_edge(engine, now, root, forward))?;
+                    let at = crate::rendered::with_engine_in(scope, cid, |engine, arena, now| arena.caret_edge(engine, now, root, forward))?;
                     return Some(Move::Point(at, None, false, KEEP));
                 }
                 if !laid_out {
@@ -128,7 +128,7 @@ fn key_move(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgumen
                         return Some(Move::Point(if forward { end } else { start }, None, false, 0));
                     }
                 }
-                let to = crate::rendered::with_engine(scope, |engine, arena, now| {
+                let to = crate::rendered::with_engine_in(scope, cid, |engine, arena, now| {
                     if word { arena.caret_word_step(engine, now, focus.0, focus.1, forward, true) } else { arena.caret_step(engine, now, focus.0, focus.1, forward, true) }
                 })??;
                 return Some(Move::Point(to, None, false, 0));
@@ -150,7 +150,7 @@ fn key_move(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArgumen
                 }
                 let root = editing_host?;
                 let focus = focus?;
-                let edge = crate::rendered::with_engine(scope, |engine, arena, now| arena.caret_edge(engine, now, root, !up))?;
+                let edge = crate::rendered::with_engine_in(scope, cid, |engine, arena, now| arena.caret_edge(engine, now, root, !up))?;
                 let (at, x) = crate::text_geometry::line_over(scope, cid, root, focus.0, focus.1, up, Some(edge))?;
                 let arena = &dom(scope).arena;
                 let element = if arena.is_element(at.0) { Some(at.0) } else { arena.parent_of(at.0) };

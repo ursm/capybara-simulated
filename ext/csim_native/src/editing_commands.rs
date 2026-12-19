@@ -1050,7 +1050,7 @@ fn edit_insert_fragment(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     let caret = match edit.fragment(scope, range.0, &kids, &descendants) {
         Some((node, offset)) if pasted => {
             // (…what shows nothing told by the styles the pasted nodes have: they are styled first — a paste, no keystroke)
-            let place = crate::rendered::with_engine(scope, |engine, arena, now| {
+            let place = crate::rendered::with_engine_in(scope, cid, |engine, arena, now| {
                 engine.flush(arena, now);
                 let before = arena.get(node).map_or(&[][..], |n| &n.children[..(offset as usize).min(n.children.len())]);
                 crate::editing_insert::shown_end(arena, before)

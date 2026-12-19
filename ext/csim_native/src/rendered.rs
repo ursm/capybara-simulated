@@ -1156,7 +1156,7 @@ fn kept_text(scope: &mut v8::PinScope<'_, '_>, id: NodeId, inner: bool) -> Optio
             return Some(text);
         }
     }
-    let text: std::rc::Rc<[u16]> = with_engine(scope, |engine, arena, now| {
+    let text: std::rc::Rc<[u16]> = with_engine_in(scope, cid, |engine, arena, now| {
         // HTML "innerText getter" step 1: an element NOT being rendered — DISPLAY-side hiding (display:none, `hidden`, an
         // unrendered ancestor), not `visibility: hidden`, which generates boxes — answers its textContent, not the
         // (empty) rendered text (Avo's date_field_controller reads one inside an inactive tab), up the FLAT tree: a

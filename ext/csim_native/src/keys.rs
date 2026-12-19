@@ -1877,7 +1877,7 @@ fn gesture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
                 let answer = crate::dom::utf16_value(scope, &answer);
                 return rv.set(answer);
             }
-            let (how, to) = crate::rendered::with_engine(scope, |engine, arena, now| send_target(engine, arena, n, now)).unwrap_or((0, n));
+            let (how, to) = crate::rendered::with_engine_in(scope, cid, |engine, arena, now| send_target(engine, arena, n, now)).unwrap_or((0, n));
             let mut gesture = KeyGesture::new(cid, n, turns);
             gesture.send_keys(crate::dom::realm(scope, cid), how, to, atoms);
             gesture

@@ -3104,12 +3104,15 @@ const EXTERNAL_STEP: i64 = 1 << 20;
 // its function was made in, whose context V8 enters as it calls it — which carries its id in its embedder data
 // (`install`). `0` (main) where it carries none. This is how the isolate-global `Dom` is partitioned per realm without
 // threading a realm id through the JS op signatures, or giving each realm its own op functions' templates to carry it.
+// It means that only inside an op's callback: Rust that has entered another realm's context answers for that one, so a
+// helper that holds its realm's id passes it on (`with_engine_in`, `rules_moved_in` …) rather than asking again.
 pub(crate) fn realm_id(scope: &mut v8::PinScope<'_, '_>) -> i32 {
     // SAFETY: the shim reads the isolate's current context, in a callback's handle scope, on the isolate's thread.
     unsafe { csim_current_realm(scope.as_raw_isolate_ptr(), REALM_FIELD, 0) }
 }
 // The embedder data field of a realm's context its id is in (`realm_id`), past rusty_v8's own two: index 1 its context
-// slots' annex, which a field past it has the shim hold null (`csim_context_set_realm`).
+// slots' annex, which a field past it has the shim hold null (`csim_context_set_realm`). rusty_v8's
+// `Context::set_embedder_data(0, …)` writes this very field, and its context slots make an annex: neither is used.
 const REALM_FIELD: i32 = 2;
 const ANNEX_FIELD: i32 = 1;
 // src/v8_shim.cc: a context's realm, set and read.
@@ -3394,10 +3397,12 @@ pub(crate) fn realm_of_global(scope: &mut v8::PinScope<'_, '_>, global: v8::Loca
     let key = realm_key(scope);
     global.get_private(scope, key).filter(|v| v.is_int32()).and_then(|v| v.int32_value(scope))
 }
-// …and the realm of the context the engine runs in now: the realm whose bindings' steps `host_step` finds.
+// …and the realm of the context the engine runs in now: the realm whose bindings' steps `host_step` finds — as its
+// context carries it (`install`), none for a context no realm's `__dom` was installed into.
 pub(crate) fn current_realm(scope: &mut v8::PinScope<'_, '_>) -> Option<i32> {
-    let global = scope.get_current_context().global(scope);
-    realm_of_global(scope, global)
+    // SAFETY: as `realm_id`'s.
+    let realm = unsafe { csim_current_realm(scope.as_raw_isolate_ptr(), REALM_FIELD, -1) };
+    (realm >= 0).then_some(realm)
 }
 // A node's node document: the document its object holds, else — a node of its realm's own document, whose objects
 // default to it — the root of its tree, where that is a document.
@@ -3833,7 +3838,7 @@ pub(crate) fn register(
     callback: impl v8::MapFnTo<v8::FunctionCallback>,
 ) {
     let callback = callback.map_fn_to();
-    let (key, template) = op_entry(scope, name, callback, |scope| {
+    let (key, template) = op_entry(scope, ns, name, callback, false, |scope| {
         let template = v8::FunctionTemplate::builder_raw(callback).constructor_behavior(v8::ConstructorBehavior::Throw).build(scope);
         Some(v8::Global::new(scope, template))
     });
@@ -3855,7 +3860,7 @@ pub(crate) fn register_fast(
     context_id: i32,
 ) {
     let callback = callback.map_fn_to();
-    let (key, _) = op_entry(scope, name, callback, |_| None);
+    let (key, _) = op_entry(scope, ns, name, callback, true, |_| None);
     let data: v8::Local<v8::Value> = v8::Integer::new(scope, context_id).into();
     let template = v8::FunctionTemplate::builder_raw(callback).data(data).build_fast(scope, fast);
     if let Some(f) = template.get_function(scope) {
@@ -3867,30 +3872,38 @@ pub(crate) fn register_fast(
 // under, and its template — none for a fast one's, whose realm's is its own (`register_fast`).
 pub(crate) struct OpEntry {
     callback: v8::FunctionCallback,
+    fast: bool,
     key: v8::Global<v8::String>,
     template: Option<v8::Global<v8::FunctionTemplate>>,
 }
 // …op `name`'s key and template, made (`template`) as the isolate's first realm registers it. (…one op to a name: a second
 // module registering a name it shares replaced the first's silently — `rangeText`, Range's stringifier, once answered as
-// a text control's `setRangeText` — so a name is refused another callback than the one it was first registered with.)
+// a text control's `setRangeText` — so a name is refused another callback, or another kind, than it was first registered
+// with; and, where a build checks itself, a name the realm's `__dom` holds already, as anything else set on it.)
 fn op_entry<'s>(
     scope: &mut v8::PinScope<'s, '_>,
+    ns: v8::Local<'_, v8::Object>,
     name: &'static str,
     callback: v8::FunctionCallback,
+    fast: bool,
     template: impl FnOnce(&mut v8::PinScope<'s, '_>) -> Option<v8::Global<v8::FunctionTemplate>>,
 ) -> (v8::Local<'s, v8::String>, Option<v8::Local<'s, v8::FunctionTemplate>>) {
     let held = scope.get_slot::<Dom>().and_then(|d| d.op_entries.get(name)).map(|op| {
-        assert!(std::ptr::fn_addr_eq(op.callback, callback), "__dom.{name} registered twice");
+        assert!(std::ptr::fn_addr_eq(op.callback, callback) && op.fast == fast, "__dom.{name} registered twice");
         (v8::Local::new(scope, &op.key), op.template.as_ref().map(|t| v8::Local::new(scope, t)))
     });
-    if let Some(held) = held {
-        return held;
-    }
-    let key = v8::String::new_from_utf8(scope, name.as_bytes(), v8::NewStringType::Internalized).expect("a short string");
-    let made = template(scope);
-    let local = made.as_ref().map(|t| v8::Local::new(scope, t));
-    let entry = OpEntry { callback, key: v8::Global::new(scope, key), template: made };
-    dom(scope).op_entries.insert(name, entry);
+    let (key, local) = match held {
+        Some(held) => held,
+        None => {
+            let key = v8::String::new_from_utf8(scope, name.as_bytes(), v8::NewStringType::Internalized).expect("a short string");
+            let made = template(scope);
+            let local = made.as_ref().map(|t| v8::Local::new(scope, t));
+            let entry = OpEntry { callback, fast, key: v8::Global::new(scope, key), template: made };
+            dom(scope).op_entries.insert(name, entry);
+            (key, local)
+        }
+    };
+    debug_assert!(!ns.has_own_property(scope, key.into()).unwrap_or(false), "__dom.{name} registered twice");
     (key, local)
 }
 // The engine's state, for a fast path (`register_fast`).

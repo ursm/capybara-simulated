@@ -201,17 +201,21 @@ extern "C" void csim_key_generated_code(v8::Isolate* isolate, const v8::Context*
 }
 
 // The realm `context` is made for, as its embedder data field `index` holds it (dom.rs `install`) — V8's own field, which
-// rusty_v8's context slots are not: theirs give each context an annex, and with it a finalizer to run at teardown (its
-// annex pointer the field before, `annex`, held null here so that none is read where none was made).
+// rusty_v8's context slots are not: theirs give each context an annex, and with it a finalizer to run at teardown. Its
+// annex pointer is the field before, `annex`: where the context had no field that far, growing it to `index` leaves
+// that one undefined, which reads back as a pointer, so it is held null — none read where none was made.
 extern "C" void csim_context_set_realm(v8::Isolate* isolate, const v8::Context* context, int annex, int index, int realm) {
   auto ctx = *reinterpret_cast<const v8::Local<v8::Context>*>(&context);
+  bool had_annex = static_cast<int>(ctx->GetNumberOfEmbedderDataFields()) > annex;
   ctx->SetEmbedderDataV2(index, v8::Integer::New(isolate, realm));
-  ctx->SetAlignedPointerInEmbedderData(annex, nullptr, v8::kEmbedderDataTypeTagDefault);
+  if (!had_annex) ctx->SetAlignedPointerInEmbedderData(annex, nullptr, v8::kEmbedderDataTypeTagDefault);
 }
 
-// …and the realm of the context running: an op's own, which V8 enters as it calls the op's function (execution.cc
-// `Invoke`'s `SaveAndSwitchContext`, the API call builtins' function context) — or `fallback` where that context holds
-// none.
+// …and the realm of the context running: an op's own, `fallback` where that context holds none. Calling an API function
+// enters the context it was made in (execution.cc `Invoke`'s `SaveAndSwitchContext`; CallFunction loads the callee's
+// context), and optimised code hands the API call builtin its caller's context only because V8 never inlines an API
+// call across native contexts (js-call-reducer.cc "Don't inline cross native context", Maglev's
+// `TryBuildCallKnownJSFunction`, builtins-x64.cc `Generate_CallApiCallbackImpl`): a V8 that did would misroute ops.
 extern "C" int csim_current_realm(v8::Isolate* isolate, int index, int fallback) {
   v8::Local<v8::Context> ctx = isolate->GetCurrentContext();
   if (ctx.IsEmpty() || static_cast<int>(ctx->GetNumberOfEmbedderDataFields()) <= index) return fallback;
