@@ -45,7 +45,7 @@ driver bug) only when one of these holds:
    algorithm) — a real async
    runtime, or legacy-multibyte / Unicode-version-tied
    encoding tables (ISO-2022-JP & friends; the *residual* IDNA cases where
-   `uri-idna` diverges from the WPT reference — **not IDNA wholesale**: see
+   the `idna` crate diverges from the WPT reference — **not IDNA wholesale**: see
    the in-scope note below).
 2. **It's a spec edge no real browser-built library or app depends on,
    AND satisfying it would require a library-shaped hack (rule 2) or a
@@ -175,7 +175,7 @@ earned-out before as "a subsystem we don't model", then reverted):
   computed `display`, a wheel-event target change, and `commitStyles` in a
   `display: none` subtree. None is a layout gap. All nine are re-tested every
   run — the gate turns RED on an allowlisted subtest that starts passing.
-- **IDNA, Streams, Workers, EventSource are MODELED** (uri-idna /
+- **IDNA, Streams, Workers, EventSource are MODELED** (the `idna` crate /
   web-streams-polyfill / thread / TCPSocket). A failing IDNA test is usually
   a driver over-/under-rejection bug to fix (e.g. an `xn--` A-label browsers
   keep but we rejected), not a "Unicode table" to exclude — diagnose the
