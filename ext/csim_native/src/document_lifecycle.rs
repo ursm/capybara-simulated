@@ -712,7 +712,11 @@ fn abort_parser_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let frames_only = !own && arena.document_states.lifecycle(doc).content_loaded_over && arena.has_frames(cid);
     let lc = lifecycle_of(scope, doc);
     lc.aborts = lc.aborts.wrapping_add(1);
-    rv.set_bool(!frames_only && lc.abort_parser(true));
+    let aborted = !frames_only && lc.abort_parser(true);
+    if aborted {
+        crate::dom::realm(scope, cid).settle_target(doc);
+    }
+    rv.set_bool(aborted);
 }
 // __dom.docLoadAborted() — the calling realm's document aborted: nothing of it delays its parent's load any more.
 fn load_aborted(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {

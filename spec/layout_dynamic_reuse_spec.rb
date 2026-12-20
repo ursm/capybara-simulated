@@ -767,15 +767,15 @@ RSpec.describe 'layout reuse across dynamic style state', engine_global: true do
     end
 
     # …but only where every writer of the state is seen. A clean checkbox's checkedness is its ATTRIBUTE's, a form's
-    # validity its controls', `:dir()` follows `dir=auto` text, `:target` an `id`, and a modal dialog's `open` attribute
-    # is read beside its modal flag: each flips with no state bump, so a subtree that read such a rule is not kept. Kept,
-    # each read the box from before its flip back. Every shape is laid out once after an unrelated edit — which is what
-    # makes the subtree one the walk could keep — before the flip, and the figure after it is a fresh page's.
+    # validity its controls', `:dir()` follows `dir=auto` text, and a modal dialog's `open` attribute is read beside its
+    # modal flag: each flips with no state bump, so a subtree that read such a rule is not kept. Kept, each read the box
+    # from before its flip back. Every shape is laid out once after an unrelated edit — which is what makes the subtree
+    # one the walk could keep — before the flip, and the figure after it is a fresh page's.
     #
-    # Chrome agrees on the first three. On the last two it flips NOTHING, and so does the spec: the target element is
-    # the one the fragment named when it was navigated to (an `id` given later does not make another one it), and
-    # removing `open` runs the dialog cleanup steps, which leave `is modal` set — `:modal` still matches. The driver's
-    # style answers flip both — pinned as gaps, the walk still held to whatever the style says.
+    # Chrome agrees on the first four. On the `:target` one it flips NOTHING, and so does the spec: the target element is
+    # the one the fragment named when it was navigated to (an `id` given later does not make another one it). On the
+    # last it flips nothing either: removing `open` runs the dialog cleanup steps, which leave `is modal` set — `:modal`
+    # still matches. The driver's style answer flips it — pinned as a gap, the walk still held to what the style says.
     it 'does not keep a subtree a state some writer flips unseen reaches' do
       shapes = [
         ['input:checked ~ p { width: 50px }', '<input id="i" type="checkbox"><p id="p"></p>', '',
@@ -785,7 +785,7 @@ RSpec.describe 'layout reuse across dynamic style state', engine_global: true do
         ['div:dir(rtl) + p { width: 50px }', '<div dir="auto"><span id="t">abc</span></div><p id="p"></p>', '',
          "document.getElementById('t').firstChild.data = '\\u05e9\\u05dc\\u05d5\\u05dd'", [100, 50], nil],
         [':target + p { width: 50px }', '<div id="d"></div><p id="p"></p>', "location.hash = '#sec'",
-         "document.getElementById('d').id = 'sec'", [100, 100], 50],
+         "document.getElementById('d').id = 'sec'", [100, 100], nil],
         ['dialog:modal ~ p { width: 50px }', '<dialog id="d">hi</dialog><p id="p"></p>', "document.getElementById('d').showModal()",
          "document.getElementById('d').removeAttribute('open')", [50, 50], 100]
       ]

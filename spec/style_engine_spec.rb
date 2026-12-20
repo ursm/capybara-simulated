@@ -494,13 +494,53 @@ RSpec.describe 'style engine invalidation', engine_global: true do
     expect(color(s, '#p')).to eq('rgb(1, 1, 1)')
   end
 
-  # An id is a state input: `:target` names one, and `<input form=…>` finds its form owner by one. (These three hold
-  # the behaviour; on this path the JS side's own writes moved the state epoch too, so they passed before the fix.)
-  it 'restyles the target when an id makes it one' do
-    s = visit('<div id="d">d</div>', head: '<style>:target { color: rgb(2, 2, 2) }</style>')
-    expect(color(s, 'div', 'location.hash = "#x"; getComputedStyle(document.getElementById("d")).color; document.getElementById("d").id = "x";')).to eq('rgb(2, 2, 2)')
+  # The target element is the one scrolling to the fragment found (HTML "scroll to the fragment"), not whichever has its
+  # id now: an id written later neither takes `:target` from it nor gives it to another — until the next scroll to the
+  # fragment, a navigation to it, finds the one that has it then. Chrome 159 and Firefox: a, a, null, d.
+  it 'keeps the target element the fragment found through id changes' do
+    s = visit('<div id="a">a</div><div id="d">d</div>', head: '<style>:target { color: rgb(2, 2, 2) }</style>')
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const a = document.getElementById('a'), d = document.getElementById('d');
+        const target = () => { const t = [a, d].find((e) => getComputedStyle(e).color === 'rgb(2, 2, 2)'); return t ? t.textContent : null; };
+        location.hash = '#a';
+        const seen = [target()];
+        a.id = 'q';
+        seen.push(target());
+        d.id = 'a';
+        seen.push(target(), document.querySelector(':target')?.textContent ?? null);
+        location.hash = '#late';
+        const late = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'late'}));
+        seen.push(late.matches(':target'));
+        location.hash = '#q';
+        location.hash = '#a';
+        seen.push(target());
+        return seen;
+      })()
+    JS
+    expect(got).to eq(['a', 'a', 'a', 'a', false, 'd'])
   end
 
+  # …and a load's fragment is tried again as the parser goes on, while it indicates nothing (HTML "try to scroll to the
+  # fragment"): the element the parse reaches is the target, and stays it whatever id it is given after.
+  it 'finds the target of a load fragment the parser reaches late, and keeps it' do
+    html = '<!DOCTYPE html><html><head><style>:target { color: rgb(2, 2, 2) }</style></head><body>' \
+           '<script>window.early = document.querySelector(":target");</script><p id="other">o</p><p id="late">l</p></body></html>'
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] })
+    s.visit '/#late'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const late = document.getElementById('late'), other = document.getElementById('other');
+        const seen = [window.early, getComputedStyle(late).color];
+        late.id = 'moved';
+        other.id = 'late';
+        return seen.concat(getComputedStyle(late).color, getComputedStyle(other).color);
+      })()
+    JS
+    expect(got).to eq([nil, 'rgb(2, 2, 2)', 'rgb(2, 2, 2)', 'rgb(0, 0, 0)'])
+  end
+
+  # An id is a state input `<input form=…>` finds its form owner by.
   it 'restyles the forms whose controls an id change moves' do
     s = visit('<form id="f"></form><form id="g"></form><input form="f" required>',
               head: '<style>form:invalid { color: rgb(4, 5, 6) }</style>')
