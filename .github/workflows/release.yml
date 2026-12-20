@@ -1,12 +1,12 @@
 name: Release
 
 # Platform gems — the native extension (csim_native: V8, the native DOM, layout) precompiled, so `gem install` needs no
-# Rust toolchain — for the platforms the rusty_racer dependency ships (x86_64-linux, aarch64-linux, arm64-darwin,
-# x86_64-darwin), each carrying a build per Ruby ABI the gemspec supports (3.3, 3.4, 4.0: lib/capybara/simulated/<x.y>/,
-# which v8_runtime.rb picks), and the source gem as the fallback for every other platform (and Ruby), which compiles
-# the extension at install. Built as rusty_racer's are, by cibuildgem: NATIVELY on a runner of each platform, as the v8
-# crate links a prebuilt V8 of the target's — a cross-compile would take it and the C++ shim (build.rs) across a
-# toolchain boundary for nothing.
+# Rust toolchain — for x86_64-linux, aarch64-linux and arm64-darwin, each carrying a build per Ruby ABI the gemspec
+# supports (3.3, 3.4, 4.0: lib/capybara/simulated/<x.y>/, which v8_runtime.rb picks), and the source gem as the
+# fallback for every other platform (and Ruby), which compiles the extension at install. Intel macOS is one of those:
+# Apple ends it with macOS 27, GitHub its runners in 2027, and Homebrew already builds it no bottles. Built as
+# rusty_racer's are, by cibuildgem: NATIVELY on a runner of each platform, as the v8 crate links a prebuilt V8 of the
+# target's — a cross-compile would take it and the C++ shim (build.rs) across a toolchain boundary for nothing.
 on:
   # A vX.Y.Z tag builds, verifies and publishes that version (verify_tag: the tag must be the gem's version).
   push:
@@ -54,7 +54,7 @@ jobs:
       fail-fast: false
       matrix:
         # ubuntu-22.04 (glibc 2.35) for the widest glibc reach, as rusty_racer; its aarch64 twin runs natively.
-        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-latest, macos-26-intel]
+        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -92,7 +92,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-latest, macos-26-intel]
+        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-latest]
         ruby: ['3.3', '3.4', '4.0']
     runs-on: ${{ matrix.os }}
     steps:
@@ -100,14 +100,9 @@ jobs:
         with:
           ruby-version: ${{ matrix.ruby }}
 
-      # Text is measured from the face fontconfig resolves (README "System libraries"), which macOS does not ship. The
-      # runner images carry one; upgrading it on Intel, which Homebrew no longer builds bottles for, compiles it and its
-      # dependencies (OpenSSL among them) from source, past the job's timeout.
+      # Text is measured from the face fontconfig resolves (README "System libraries"), which macOS does not ship.
       - name: fontconfig
         if: runner.os == 'macOS'
-        env:
-          HOMEBREW_NO_INSTALL_UPGRADE: 1
-          HOMEBREW_NO_AUTO_UPDATE: 1
         run: brew install fontconfig
 
       - uses: actions/download-artifact@v8
@@ -117,7 +112,7 @@ jobs:
       - name: Install the platform gem alone, and drive a page with it
         run: |
           set -euo pipefail
-          gem install --no-document "$(ls pkg/*.gem | grep -E -- '-(x86_64|aarch64|arm64)-(linux|darwin)\.gem$')"
+          gem install --no-document "$(ls pkg/*.gem | grep -E -- '-(x86_64-linux|aarch64-linux|arm64-darwin)\.gem$')"
           cd "$RUNNER_TEMP"
           ruby -e '
             require "capybara/simulated"

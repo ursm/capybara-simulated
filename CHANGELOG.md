@@ -11,8 +11,8 @@ commits; see "Upgrading from 0.11" at the end for what an existing suite has to 
 
 - **The gem has a native extension** (`csim_native`, Rust): V8, through [rusty_racer](https://github.com/ursm/rusty_racer)
   linked in as a library, plus the engine. Prebuilt platform gems ship it compiled for `x86_64-linux`,
-  `aarch64-linux`, `arm64-darwin` and `x86_64-darwin`. On any other platform `bundle install` builds it from source,
-  which needs Rust 1.95 or newer (`cargo`), a C++20 compiler (GCC 12+ / Clang 14+) and libclang.
+  `aarch64-linux` and `arm64-darwin`. On any other platform (Intel macOS among them) `bundle install` builds it from
+  source, which needs Rust 1.95 or newer (`cargo`), a C++20 compiler (GCC 12+ / Clang 14+) and libclang.
 - `rusty_racer` is now a dependency of the gem, pinned to the exact version the extension is built against — nothing to
   add to your Gemfile.
 - **fontconfig** is the one system library needed at run time (text is measured from the font files it resolves).

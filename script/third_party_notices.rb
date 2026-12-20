@@ -25,7 +25,6 @@ module ThirdPartyNotices
     x86_64-unknown-linux-gnu
     aarch64-unknown-linux-gnu
     aarch64-apple-darwin
-    x86_64-apple-darwin
   ].freeze
 
   LICENSE_FILE = /\A(?:licen[cs]e|copying|copyright|notice|unlicense)/i

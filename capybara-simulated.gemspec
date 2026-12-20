@@ -41,7 +41,7 @@ Gem::Specification.new do |spec|
   spec.require_paths = ['lib']
 
   # The native extension (Rust): the V8 engine (rusty_racer, linked as a library) + the native DOM,
-  # built into one cdylib. A platform gem (x86_64-linux, aarch64-linux, arm64-darwin, x86_64-darwin:
+  # built into one cdylib. A platform gem (x86_64-linux, aarch64-linux, arm64-darwin:
   # .github/workflows/release.yml) ships it precompiled, `extensions` cleared; this, the source gem, compiles
   # it at install — Rust (ext/csim_native/Cargo.toml `rust-version`), libclang, a C++20 compiler and the
   # network (README "Install").
