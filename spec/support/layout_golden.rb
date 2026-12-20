@@ -154,9 +154,9 @@ module LayoutGolden
 
   # A page as headless Chrome lays it out: the example's app served over HTTP (so the page's own requests — a font —
   # reach it), with a script in its head that takes SNAPSHOT_JS once the page and its fonts have loaded and leaves it in
-  # the title, which `--dump-dom` carries out.
+  # the title, which `--dump-dom` carries out. `CSIM_CHROME_BIN` names the Chrome to run where it is not at the path below.
   module ChromeSnapshot
-    BIN     = '/usr/bin/google-chrome-stable'
+    BIN     = ENV.fetch('CSIM_CHROME_BIN', '/usr/bin/google-chrome-stable')
     JOBS    = 8
     TIMEOUT = 30
     SCRIPT  = "<script>addEventListener('load', () => document.fonts.ready.then(() => { document.title = JSON.stringify(#{SNAPSHOT_JS.strip}); }));</script>"
