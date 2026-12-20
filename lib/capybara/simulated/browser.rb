@@ -546,9 +546,14 @@ module Capybara
       # inbound message / fetch (releasing the GVL so it runs). Bounded so a genuinely stuck worker
       # can't hang settle — the outer poll loop re-drives across calls. (…the lockstep's too: worker_records.rs)
       WORKER_ROUND_TRIP_BUDGET = WorkerHost::ROUND_TRIP_BUDGET
-      # …and the time a worker's clock reads past its origin as its script begins: one step of `performance.now()`'s
-      # resolution, so its first read is past it (HR-Time: a worker's `now()` > 0), the same every run.
-      WORKER_START_MS = 0.1
+      # …and the time a worker's clock reads past its origin as its script begins: what starting it took — its agent made,
+      # its script fetched, its global set up — the same every run, as no real time of the host's start of it is the
+      # worker's (`run_worker`). A millisecond, under a browser's: a blob: worker's first `performance.now()` reads
+      # 1.1-1.9 ms in Chrome, 2-3 ms in Firefox (measured 2026-12-21). What it posts first lands on its maker's clock no
+      # earlier than its start, so a worker made on its predecessor's message has a time origin that far on: one step of
+      # `now()`'s resolution, the value this was, put two workers made back to back one 0.1 ms tick apart, a difference a
+      # double of epoch magnitude can read as 0.09985 (hr-time/clamped-time-origin.html, `current - prev > 0.1`).
+      WORKER_START_MS = 1
       # (…and how long a worker still BOOTING is waited for, the engine's: worker_records.rs BOOT_GUARD)
       # …and how long a request awaited in place (a navigation's; `sw_direct_reply`: a sync XHR, a worker's main script or
       # import, a document's script) waits for its service worker's answer. Only a hang reaches this, the worker then ended:
@@ -6231,10 +6236,11 @@ module Capybara
       # worker's clock follows it (`worker_clock_step`), and a step of the window's that a worker's timer falls within
       # stops there (V8Runtime#run_loop_step, which goes on to the step's end) — `worker_due_within`, the ms from now to
       # it, a frame at least (FRAME_STEP_MS: a worker due sooner runs what is due by then in one go, a round trip a frame
-      # at most), nil for none (none at all for a window with no live worker, the common case: one hash read) — the worker
-      # then running what is due (`run_workers_due`) and what it posted delivered, before the window goes on. So a worker's
-      # `setInterval` posting to a page is heard at its own times, between the page's timers, not in a burst a poll of
-      # real time later.
+      # at most — a deliberate gap, a service worker's 10 ms timer answering at 16, kept as steps any finer are more
+      # worker round trips per virtual second: ruled 2026-12-21), nil for none (none at all for a window with no live
+      # worker, the common case: one hash read) — the worker then running what is due (`run_workers_due`) and what it
+      # posted delivered, before the window goes on. So a worker's `setInterval` posting to a page is heard at its own
+      # times, between the page's timers, not in a burst a poll of real time later.
       # (…`waited` the real time the step's barriers took so far: a worker that keeps them waiting a round-trip budget in
       # all — one busy in a long call — cut for no more, the step going on to its end, its tick taken as it comes)
       # Returns [the ms, the real time its own runs took of the step's budget].
@@ -9423,8 +9429,8 @@ module Capybara
         # Booted: its script runs from here, what a window's wait on it is counted against (worker_records.rs
         # `Record::deadline`).
         @worker_host.worker_script_began(handle)
-        # …and its clock from its time origin, the time it was made at — its high resolution time beginning a step of its
-        # clock past it (WORKER_START_MS), as a browser's worker reads a time past its origin from its first statement, and
+        # …and its clock from its time origin, the time it was made at — its high resolution time beginning the modelled
+        # start past it (WORKER_START_MS), as a browser's worker reads a time past its origin from its first statement, and
         # its scripts' time counted from that statement: not the real time its start took, its script fetched, its isolate
         # made and its scope installed, which its window's clock does not go on through — a worker read its window's
         # `Date` that far ahead for good, 25 ms on a loaded machine (agent_clock.rs).

@@ -41,7 +41,7 @@ RSpec.describe 'a request a service worker answers, on the clock', engine_global
         // fetch answered at 1000. The 0 ms row times each event's own dispatch as a rule: its timer has run as the second
         // comes. A request behind another the worker is busy with is another example's. Made one after the other instead,
         // the XHR's answer came a frame late under load, by a known gap: a worker timer due less than a frame ahead runs at
-        // the window's next frame, 16 ms late — Browser#worker_due_within's FRAME_STEP_MS floor.)
+        // the window's next frame, up to 16 ms late — Browser#worker_due_within's FRAME_STEP_MS floor.)
         e.respondWith((due[u.search] ??= new Promise((res) => setTimeout(() => { delete due[u.search]; res(); }, ms))).then(answer));
       });
     JS
