@@ -41,8 +41,10 @@ module ThirdPartyNotices
     'rusty_racer' => 'MIT'  # the gem's own license (rusty_racer.gemspec)
   }.freeze
 
-  # V8 as rusty_v8 150.4.0 builds it into its static library: its submodules at that tag, each license file as the
-  # upstream revision has it.
+  # V8 as rusty_v8 150.4.0 — the v8 crate of that version — builds it into its static library: its submodules at that
+  # tag, each license file as the upstream revision has it. A lock with another v8 fails the script, --check included,
+  # until they are refreshed.
+  V8_VERSION = '150.4.0'
   V8_COMPONENTS = [
     ['rusty_v8', 'MIT', 'https://github.com/denoland/rusty_v8 (v150.4.0)', 'rusty_v8.txt'],
     ['V8', 'BSD-3-Clause', 'https://github.com/denoland/v8 (ac1e239891)', 'v8.txt'],
@@ -107,8 +109,19 @@ module ThirdPartyNotices
 
   def license(package) = package['license'] || DECLARED.fetch(package['name']) { abort "#{package['name']} declares no license" }
 
+  # Where `package`'s source is had: crates.io, or a git dependency's repository at the commit the build compiles.
+  def source(package)
+    case package['source']
+    when /\Agit\+([^?#]+).*#(\h+)\z/ then "#{$1} (#{$2[0, 12]})"
+    when /\Aregistry\+/                then 'crates.io'
+    else abort "#{package['name']}: an unknown source #{package['source'].inspect}"
+    end
+  end
+
   def render
     crates = packages.sort_by {|key, _| key.downcase }
+    v8     = crates.map(&:last).find {|package| package['name'] == 'v8' }
+    abort "the lock's v8 is #{v8 && v8['version']}, V8_COMPONENTS #{V8_VERSION}'s: refresh them" unless v8 && v8['version'] == V8_VERSION
     # (…a text the components share given once, after the list of those it is the text of)
     groups = Hash.new {|h, k| h[k] = [] }
     V8_COMPONENTS.each do |name, _, _, file|
@@ -126,6 +139,10 @@ module ThirdPartyNotices
       below. (The JavaScript the gem ships keeps its own notices: `vendor/js/vendor.bundle.js`.) The OpenH264 decoder is
       built from its source, which Cisco's H.264 patent license does not cover: it covers Cisco's own binaries alone.
 
+      Every crate's source is where its row says: crates.io, or a git repository at the commit the build compiles (the
+      source gem's Cargo.lock pins each one). That is where the Source Code Form of the MPL-2.0 crates is available —
+      the stylo style engine and its crates, from the modified fork named.
+
       ## V8 (rusty_v8's prebuilt static library)
 
       | Component | License | Source |
@@ -134,9 +151,9 @@ module ThirdPartyNotices
     V8_COMPONENTS.each do |name, spdx, source, _|
       out << "| #{name} | #{spdx} | #{source} |\n"
     end
-    out << "\n## Rust crates\n\n| Crate | Version | License |\n|---|---|---|\n"
+    out << "\n## Rust crates\n\n| Crate | Version | License | Source |\n|---|---|---|---|\n"
     crates.each do |_, package|
-      out << "| #{package['name']} | #{package['version']} | #{license(package)} |\n"
+      out << "| #{package['name']} | #{package['version']} | #{license(package)} | #{source(package)} |\n"
     end
     out << "\n## License texts\n"
     groups.each do |texts, names|

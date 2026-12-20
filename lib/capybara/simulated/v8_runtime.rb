@@ -14,15 +14,16 @@ require 'weakref'
 # installs the native DOM into every realm. Required BEFORE 'rusty_racer' so the
 # gem's Ruby file adds its API wrappers without loading a second V8 .so.
 #
-# A platform gem carries one build per Ruby minor version, under <major.minor>/
-# here (an extension is built against one Ruby's ABI); a source install and
-# `rake compile` build the one beside this file. Picked by existence rather than
-# by rescuing a LoadError, so a build that is there but fails to load says why.
-versioned = "#{RUBY_VERSION[/\A\d+\.\d+/]}/csim_native"
-if File.exist?(File.join(__dir__, "#{versioned}.#{RbConfig::CONFIG['DLEXT']}"))
-  require_relative versioned
-else
+# A source install and `rake compile` build the one beside this file; a platform
+# gem carries none there, but one build per Ruby minor version, under
+# <major.minor>/ (an extension is built against one Ruby's ABI). The one beside
+# wins, so a checkout's fresh `rake compile` is never shadowed by a platform
+# build left behind. Picked by existence rather than by rescuing a LoadError,
+# so a build that is there but fails to load says why.
+if File.exist?(File.join(__dir__, "csim_native.#{RbConfig::CONFIG['DLEXT']}"))
   require_relative 'csim_native'
+else
+  require_relative "#{RUBY_VERSION[/\A\d+\.\d+/]}/csim_native"
 end
 require 'rusty_racer'
 

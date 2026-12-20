@@ -33,6 +33,8 @@ __pycache__/
 ext/*/target/
 lib/capybara/simulated/*.so
 lib/capybara/simulated/*.bundle
+# (…a platform gem's per-Ruby builds, which `rake native` / cibuildgem stage here)
+lib/capybara/simulated/[0-9]*.[0-9]*/
 *.orig
 *.rej
 isolate-*.log

@@ -43,8 +43,13 @@ jobs:
   compile:
     name: Compile + package (${{ matrix.os }})
     needs: verify_tag
-    # Three ABIs' builds of the extension, the dependencies' share reused across them.
+    # Three ABIs' builds of the extension. cibuildgem builds through a plain Rake::ExtensionTask of its own — the
+    # Rakefile's RbSys one, which would set it, never runs — so each Ruby's Makefile would keep a cargo target of its
+    # own under tmp/: one shared target directory reuses the dependencies across the three (rb-sys rebuilds what
+    # depends on the Ruby it builds for), and rust-cache carries it across runs.
     timeout-minutes: 90
+    env:
+      RB_SYS_CARGO_TARGET_DIR: ${{ github.workspace }}/target
     strategy:
       fail-fast: false
       matrix:
@@ -67,6 +72,8 @@ jobs:
         with:
           ruby-version: '3.3'
           bundler-cache: true
+
+      - uses: Swatinem/rust-cache@v2
 
       # pkg/capybara-simulated-<version>-<platform>.gem (a build per Ruby ABI, `extensions` cleared) and the source gem,
       # uploaded as the artifact stage-<os>-<arch>.
