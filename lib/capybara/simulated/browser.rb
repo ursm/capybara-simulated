@@ -997,33 +997,18 @@ module Capybara
         s = css.to_s
         return find_xpath(s, context_handle) if xpath_shaped?(s)
         find_with_timer_fallback(:css, s, context_handle) do
-          dom_call('query', context_handle || current_document_handle, s).to_a
-        rescue StandardError => e
-          # Invalid selector → empty result. Callers that genuinely
-          # need the throw go through `evaluate_script`.
-          raise unless invalid_selector_error?(e)
-          []
+          found(dom_call('query', context_handle || current_document_handle, s))
         end
       end
 
-      def find_first_css(css, context_handle = nil)
-        s = css.to_s
-        find_with_timer_fallback(:css_first, s, context_handle) do
-          h = dom_call('queryOne', context_handle || current_document_handle, s).to_i
-          h.zero? ? nil : h
-        rescue StandardError => e
-          raise unless invalid_selector_error?(e)
-          nil
-        end
-      end
+      # A find's answer: the handles it found — or, where its selector is none, the words of the exception a page would
+      # get for it (host-queries.js `query`, `evaluateXPath`), raised as an error Capybara does not retry, as Selenium's
+      # InvalidSelectorError is not: a typo fails at once, where an empty answer would wait out the whole wait time and
+      # pass every negative assertion.
+      private def found(answer)
+        raise Capybara::Simulated::InvalidSelector, "invalid selector: #{answer}" if answer.is_a?(String)
 
-      # JS-side selector parser throws a `DOMException('csim: …',
-      # 'SyntaxError')`, which V8 surfaces as a `RustyRacer::RuntimeError`
-      # whose message is `"SyntaxError: csim: …"`. Match the `csim: ` marker
-      # anywhere in the message (it's no longer at the start once the
-      # DOMException name is prefixed).
-      def invalid_selector_error?(e)
-        e.is_a?(RustyRacer::RuntimeError) && e.message.include?('csim: ')
+        answer.to_a
       end
 
       def xpath_shaped?(s)
@@ -1042,7 +1027,7 @@ module Capybara
       def find_xpath(xpath, context_handle = nil)
         xpath_str = xpath.to_s
         find_with_timer_fallback(:xpath, xpath_str, context_handle) do
-          dom_call('evaluateXPath', xpath_str, context_handle || 0).to_a
+          found(dom_call('evaluateXPath', xpath_str, context_handle || 0))
         end
       end
 
