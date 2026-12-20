@@ -921,9 +921,10 @@ impl RealmArena {
         }
         self.will_validate(id).then(|| self.validity(id) == 0)
     }
-    // `:user-valid` / `:user-invalid`: the same, once the user has interacted with the control.
+    // `:user-valid` / `:user-invalid`: the same, once the user has interacted with the control — an input, a textarea or
+    // a select alone (HTML §4.16.3): a submission's mark on a button or a form-associated custom element matches neither.
     pub(crate) fn is_user_valid_pseudo(&self, id: NodeId) -> Option<bool> {
-        let n = self.get(id)?;
+        let n = self.get(id).filter(|n| n.is_html_named("input") || n.is_html_named("textarea") || n.is_html_named("select"))?;
         if n.state & STATE_USER_INTERACTED == 0 || !self.will_validate(id) {
             return None;
         }
