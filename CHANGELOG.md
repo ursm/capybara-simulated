@@ -12,7 +12,7 @@ commits; see "Upgrading from 0.11" at the end for what an existing suite has to 
 - **The gem has a native extension** (`csim_native`, Rust): V8, through [rusty_racer](https://github.com/ursm/rusty_racer)
   linked in as a library, plus the engine. Prebuilt platform gems ship it compiled for `x86_64-linux`,
   `aarch64-linux`, `arm64-darwin` and `x86_64-darwin`. On any other platform `bundle install` builds it from source,
-  which needs a Rust toolchain (`cargo`), a C++20 compiler (GCC 12+ / Clang 14+) and libclang.
+  which needs Rust 1.95 or newer (`cargo`), a C++20 compiler (GCC 12+ / Clang 14+) and libclang.
 - `rusty_racer` is now a dependency of the gem, pinned to the exact version the extension is built against — nothing to
   add to your Gemfile.
 - **fontconfig** is the one system library needed at run time (text is measured from the font files it resolves).
@@ -137,7 +137,7 @@ frames).
   `Capybara::Simulated::Driver.new` and `CSIM_JS_ENGINE`. Remove `gem 'rusty_racer'` from your Gemfile too (or let it
   resolve to the version the gem pins).
 - **A native extension is built or downloaded at install** (see Installation). CI images for platforms without a
-  prebuilt gem need Rust and libclang.
+  prebuilt gem need Rust 1.95+ and libclang.
 - **fontconfig is required.** `require 'capybara/simulated'` raises where the library is missing, where 0.11 fell back
   to estimating text widths: install it on slim CI images (`libfontconfig1` on Debian / Ubuntu).
 - **Errors your app raises now fail the test**, background requests' included, at the next `visit`, `refresh`, failing
