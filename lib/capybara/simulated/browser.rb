@@ -4407,13 +4407,16 @@ module Capybara
 
         begin
           # (…its certificate verified, and the host it is for, as every other request's is by Net::HTTP: a bare context
-          # verifies nothing, and `hostname=` alone only names the host to the server)
+          # verifies nothing, and `hostname=` alone only names the host to the server — which an address is not named
+          # to, RFC 6066 §3, so its certificate is checked against it after the handshake, as Net::HTTP does)
           context = OpenSSL::SSL::SSLContext.new
           context.set_params
-          ssl = OpenSSL::SSL::SSLSocket.new(tcp, context)
+          address = uri.host.start_with?('[') || uri.host.match?(/\A\d+\.\d+\.\d+\.\d+\z/)
+          ssl     = OpenSSL::SSL::SSLSocket.new(tcp, context)
           ssl.sync_close = true
-          ssl.hostname   = uri.hostname
+          ssl.hostname   = uri.hostname unless address
           ssl.connect
+          ssl.post_connection_check(uri.hostname) if address
           ssl
         rescue StandardError
           tcp.close

@@ -74,7 +74,8 @@ RSpec.describe 'an EventSource connection', :external_network do
   end
 
   # A TLS stream's server proves who it is, as every https request's does: a certificate no trusted authority issued
-  # fails the connection — a network error — before a byte of the request is sent.
+  # fails the connection — a network error — before a byte of the request is sent. (An address names no server to it:
+  # server name indication is for host names, RFC 6066 §3.)
   it 'fails a TLS stream whose certificate it cannot verify' do
     key  = OpenSSL::PKey::RSA.new(2048)
     cert = OpenSSL::X509::Certificate.new
@@ -88,6 +89,11 @@ RSpec.describe 'an EventSource connection', :external_network do
     context = OpenSSL::SSL::SSLContext.new
     context.cert = cert
     context.key  = key
+    names  = Queue.new
+    context.servername_cb = lambda {|(_socket, name)|
+      names << name
+      nil
+    }
     tcp    = TCPServer.new('127.0.0.1', 0)
     server = OpenSSL::SSL::SSLServer.new(tcp, context)
     heads  = Queue.new
@@ -104,6 +110,7 @@ RSpec.describe 'an EventSource connection', :external_network do
     end
     expect(first_event("https://127.0.0.1:#{tcp.addr[1]}/")).to eq('error')
     expect(heads).to be_empty
+    expect(names).to be_empty
   ensure
     tcp&.close
   end
