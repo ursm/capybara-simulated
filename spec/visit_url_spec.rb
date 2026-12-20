@@ -36,6 +36,21 @@ RSpec.describe 'visit' do
     expect([session.current_url, session.current_path]).to eq(['http://www.example.com/dom/a|b?q={1}`', '/dom/a|b'])
   end
 
+  # (…a `[` / `]` in a path too, which the URL Standard leaves as they are and Ruby's URI refuses there alone — a frame
+  # loading an SVG link's `href`, `[object SVGAnimatedString]`, had raised URI::InvalidURIError — whatever requests it:
+  # a visit, a frame's navigation, a script's fetch)
+  it 'requests a path with brackets as it is, however it is requested' do
+    session.visit '/[x]/a|b{c}^?a[b]=1'
+    session.execute_script(<<~JS)
+      const frame = document.createElement('iframe');
+      frame.src = '[object SVGAnimatedString]';
+      frame.onload = () => { fetch('/f[1]?k[]=v').then((r) => r.text()).then(() => { window.done = true; }); };
+      document.body.append(frame);
+    JS
+    expect(session.evaluate_async_script('const done = arguments[0]; (function poll() { window.done ? done(true) : setTimeout(poll, 10); })()')).to be(true)
+    expect(seen).to eq(['/[x]/a|b%7Bc%7D%5E?a[b]=1', '/[x]/[object%20SVGAnimatedString]?', '/f[1]?k[]=v'])
+  end
+
   it "resolves a page's navigation the same way" do
     session.visit '/start'
     session.execute_script("location.href = '/dom/c|d.html'")
