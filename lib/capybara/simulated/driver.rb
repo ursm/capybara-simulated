@@ -479,6 +479,7 @@ module Capybara
           until (download = @browser.saved_downloads[seen])
             raise Capybara::ExpectationNotMet, 'expect_download: no download began' if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
 
+            Simulated.pause 0.01
             @browser.tick_real_time
           end
           FakeDownload.new(*download)
@@ -498,16 +499,17 @@ module Capybara
         end
         def respond_to_missing?(*) = false
 
-        # (…`body` run with `expression` evaluated — as a parenthesised expression, so that a function's text is a function,
-        # else as a script — and the rest of `args` after it, its answer awaited, a rejection raised as a throw is)
+        # (…`body` run with `expression` evaluated, once — as a parenthesised expression where it compiles as one, so that a
+        # function's text is a function, else as a script — and the rest of `args` after it, its answer awaited, a
+        # rejection raised as a throw is)
         private def settled(body, expression, *args)
           answer = @driver.evaluate_async_script(<<~JS, expression, *args)
             const done = arguments[arguments.length - 1], args = Array.prototype.slice.call(arguments, 0, -1);
             new Promise((resolve) => {
-              try { args[0] = (0, eval)('(' + args[0] + '\\n)'); } catch (e) {
-                if (!(e instanceof SyntaxError)) throw e;
-                args[0] = (0, eval)(args[0]);
-              }
+              const wrapped = '(' + args[0] + '\\n)';
+              let expression = true;
+              try { new Function('return ' + wrapped); } catch (e) { expression = false; }
+              args[0] = (0, eval)(expression ? wrapped : args[0]);
               resolve((function () { #{body} }).apply(null, args));
             }).then((value) => done({ value }), (e) => done({ rejected: String(e && e.stack || e) }));
           JS

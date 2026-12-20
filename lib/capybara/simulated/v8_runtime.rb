@@ -1288,6 +1288,8 @@ module Capybara
         attach_run_script_with_cache(realm)
         attach_module_steps(realm, realm)
         reseed_realm_js(realm, group)
+        # (…its console's lines wanted as its page's are: Browser#console_wanted?)
+        V8Runtime.engine_call(realm, 'setTraceActive', true) if @browser.console_wanted?
         realm
       end
       # The page's browsing context group and whether it is cross-origin isolated: what a window `window.open` made in

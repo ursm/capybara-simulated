@@ -120,6 +120,9 @@ RSpec.describe 'the driver contract' do
         expect(pw.evaluate('() => document.getElementById("s")')).to be_a(Capybara::Simulated::Node)
         expect { pw.evaluate('async () => { throw new Error("nope") }') }.to raise_error(RustyRacer::RuntimeError, /nope/)
         expect(pw.eval_on_selector('#s', '(s, v) => s.options[v].text', arg: 1)).to eq('B')
+        session.execute_script('window.n = 0')
+        expect { pw.evaluate("(() => { window.n++; JSON.parse('bad') })()") }.to raise_error(RustyRacer::RuntimeError)
+        expect(session.evaluate_script('window.n')).to eq(1)
       end
     end
 
@@ -149,6 +152,25 @@ RSpec.describe 'the driver contract' do
       session.visit '/'
       session.execute_script("console.log('after')")
       expect(lines.map(&:last)).not_to include('after')
+    end
+
+    it "hands its listeners the console of the next document and of a frame's, with no trace running" do
+      prev = ENV['CSIM_TRACE']
+      ENV['CSIM_TRACE'] = 'off'
+      session = session_at_page
+      lines = []
+      session.driver.with_playwright_page {|pw| pw.on('console', ->(msg) { lines << msg.text }) }
+      session.visit '/'
+      session.execute_script(<<~JS)
+        console.log('page');
+        const f = document.createElement('iframe');
+        f.srcdoc = '<script>console.log("frame")<\\/script>';
+        document.body.append(f);
+      JS
+      session.evaluate_script('1') # (…a step, for the frame's load)
+      expect(lines).to include('page', 'frame')
+    ensure
+      prev.nil? ? ENV.delete('CSIM_TRACE') : ENV['CSIM_TRACE'] = prev
     end
 
     it "begins the next document's Date at the time its clock was installed at" do

@@ -2632,7 +2632,7 @@ module Capybara
 
       def start_trace(metadata = {})
         @trace = Trace.new(metadata: metadata)
-        @runtime.call('setTraceActive', true)
+        tell_console_wanted
       end
 
       # Persist `trace` (defaults to live or pending) to `path` and
@@ -2646,7 +2646,7 @@ module Capybara
       def clear_trace!
         @trace         = nil
         @pending_trace = nil
-        @runtime.call('setTraceActive', console_wanted?)
+        tell_console_wanted
       end
 
       # Wraps a driver action so the trace records description, urls,
@@ -2665,7 +2665,7 @@ module Capybara
         return yield if @trace.nil? && @trace_mode == :off
         if @trace.nil?
           @trace = Trace.new(metadata: {auto_started_at: Time.now.getutc.iso8601(3)})
-          @runtime.call('setTraceActive', true)
+          tell_console_wanted
         end
         return yield if @recording_action
         @recording_action = true
@@ -2738,14 +2738,23 @@ module Capybara
         raise ArgumentError, "no page event #{event.inspect} (one of #{PAGE_EVENTS.join(', ')})" unless PAGE_EVENTS.include?(event)
 
         ((@page_listeners ||= {})[event] ||= []) << handler
-        @runtime.call('setTraceActive', true)
+        tell_console_wanted
       end
 
       private def emit_page_event(event, *args)
         @page_listeners&.[](event)&.each {|handler| handler.call(*args) }
       end
-      # Whether the page's console lines are wanted on this side: by a trace, a listener, or the stderr mirror.
-      private def console_wanted? = !@trace.nil? || !@page_listeners.nil? || CONSOLE_STDERR
+      # Whether the page's console lines are wanted on this side: by a trace, a listener, or the stderr mirror — what
+      # every document of this isolate is told as it boots (`bootContext`, V8Runtime#seed_realm_bridge)…
+      def console_wanted? = !@trace.nil? || !@page_listeners.nil? || CONSOLE_STDERR
+      # …and as it changes, every document live: the page's, and each frame's and window's of it.
+      private def tell_console_wanted
+        wanted = console_wanted?
+        @runtime.call('setTraceActive', wanted)
+        @runtime.frame_realm_ids.each do |realm|
+          @runtime.realm_call(realm, 'setTraceActive', wanted) if @runtime.frame_realm_alive?(realm)
+        end
+      end
 
       # info/debug/log lines almost never carry stack traces — keep them
       # out of the regex pass so per-call cost stays at the severity gate.
@@ -3829,7 +3838,7 @@ module Capybara
         @runtime.reset_page
         @runtime.call('forgetOrigins')
         # (…the console's lines wanted by nothing of the last test's: the trace it had is pending, its listeners gone)
-        @runtime.call('setTraceActive', console_wanted?)
+        tell_console_wanted
         reset_timer_state
         # (…and nothing the last test's pages planned is owed to a poll: `take_planned`)
         @plans_left = false
@@ -12053,7 +12062,7 @@ module Capybara
         # `isHtmlDocument` false) and the encoding's HTTP-charset signal.
         init['historyState'] = history_state if history_state
         opts = {
-          'traceActive'        => !@trace.nil?,
+          'traceActive'        => console_wanted?,
           'timezone'           => ENV['TZ'].to_s,
           'timeTravelOffsetMs' => epoch_offset_ms,
           'clockEpochMs'       => clock_epoch_ms,
