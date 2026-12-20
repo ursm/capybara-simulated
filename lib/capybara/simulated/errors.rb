@@ -25,9 +25,12 @@ module Capybara
     class ElementNotInteractable < Capybara::ElementNotFound; end
 
     # Raised by a find whose selector is none — CSS that does not parse, XPath that does not, names a prefix nothing
-    # binds, or is evaluated from a shadow root — in the words of the exception the page's own query would throw. Not
-    # retried (Selenium's InvalidSelectorError is not either): a selector with a typo matches nothing however long
-    # Capybara waits.
+    # binds, or is evaluated from a shadow root — in the words of the exception the page's own query would throw, where
+    # an empty answer would pass every negative assertion and blame the page for a typo. Listed as an
+    # `invalid_element_error`, as Capybara's Selenium driver lists InvalidSelectorError: Capybara's own first try of a
+    # query whose `text:` is a Symbol builds an XPath with an empty predicate (`(…)[]`, SelectorQuery#xpath) and counts on
+    # the retry, which drops it. So a typo raises this at once on a page with nothing under way (`wait?` false: Capybara
+    # retries only a reload that found a new node) and after the wait on one that has.
     class InvalidSelector < Capybara::CapybaraError; end
 
     # Raised by `save_screenshot` when the page could not be rastered: it painted nothing.

@@ -1182,7 +1182,12 @@ module Capybara
         end
       end
 
-      def invalid_element_errors = [Capybara::Simulated::StaleElement, Capybara::Simulated::ClickIntercepted, Capybara::Simulated::ElementNotInteractable]
+      def invalid_element_errors = [
+        Capybara::Simulated::StaleElement,
+        Capybara::Simulated::ClickIntercepted,
+        Capybara::Simulated::ElementNotInteractable,
+        Capybara::Simulated::InvalidSelector
+      ]
       def no_such_window_error   = Capybara::WindowError
 
       # A real raster of the laid-out page (see ext/csim_native/src/paint.rs), not a serialization of it: the

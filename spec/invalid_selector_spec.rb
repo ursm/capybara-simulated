@@ -4,9 +4,10 @@ require 'capybara/simulated'
 require_relative 'support/session_teardown'
 
 # A selector that is none — CSS that does not parse, XPath that does not, or names a prefix nothing binds — fails the
-# find at once, as Selenium's InvalidSelectorError does: an empty answer would wait out Capybara's whole wait time and
-# then blame the page, and pass every negative assertion whatever the page holds. And the page's own SyntaxError is in a
-# browser's words (Chrome's), with nothing of the driver's in them.
+# find with InvalidSelector, as Selenium's InvalidSelectorError does: an empty answer blamed the page, and passed every
+# negative assertion whatever the page held. Capybara retries it as Selenium's (its own first try of a Symbol `text:`
+# builds an XPath it cannot parse), so it raises at once on an idle page and after the wait on a busy one. And the
+# page's own SyntaxError is in a browser's words (Chrome's), with nothing of the driver's in them.
 RSpec.describe 'an invalid selector' do
   let(:app) {
     ->(_env) {
@@ -23,7 +24,7 @@ RSpec.describe 'an invalid selector' do
     simulated_session(app).tap {|s| s.visit '/' }
   end
 
-  it 'raises from a CSS find at once, in the words the page would get, and Capybara does not retry it' do
+  it 'raises from a CSS find at once on an idle page, in the words the page would get' do
     session = session_at_page
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     expect { session.find(:css, 'li[data-id=1 2]', wait: 3) }.to raise_error(
@@ -31,6 +32,12 @@ RSpec.describe 'an invalid selector' do
       "invalid selector: Failed to execute 'querySelectorAll' on 'Document': 'li[data-id=1 2]' is not a valid selector."
     )
     expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 1
+  end
+
+  it 'raises InvalidSelector, not ElementNotFound, once the wait on a busy page is over' do
+    session = session_at_page
+    session.execute_script('setInterval(() => {}, 50)')
+    expect { session.find(:css, 'li[', wait: 0.3) }.to raise_error(Capybara::Simulated::InvalidSelector)
   end
 
   it 'fails a negative assertion instead of passing it' do
@@ -53,6 +60,25 @@ RSpec.describe 'an invalid selector' do
     )
     expect { session.find(:xpath, '//svg:rect', wait: 0) }.to raise_error(
       Capybara::Simulated::InvalidSelector, /unresolvable namespace prefixes/
+    )
+  end
+
+  it 'raises from an XPath find in a shadow root, which no XPath evaluates from' do
+    session = session_at_page
+    host = session.find(:css, '#host', visible: :all)
+    session.execute_script("arguments[0].attachShadow({mode: 'open'}).innerHTML = '<p>x</p>'", host)
+    expect { host.shadow_root.find(:xpath, './/p', wait: 0) }.to raise_error(
+      Capybara::Simulated::InvalidSelector, /not a valid XPath context node/
+    )
+  end
+
+  it 'raises from an XPath find whose value is no set of elements' do
+    session = session_at_page
+    expect { session.all(:xpath, 'count(//li)', wait: 0).to_a }.to raise_error(
+      Capybara::Simulated::InvalidSelector, /'count\(\/\/li\)' is the number 1, not a set of elements/
+    )
+    expect { session.all(:xpath, '//li/text()', wait: 0).to_a }.to raise_error(
+      Capybara::Simulated::InvalidSelector, /a node of type 3/
     )
   end
 

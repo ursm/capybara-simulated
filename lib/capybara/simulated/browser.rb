@@ -1002,9 +1002,8 @@ module Capybara
       end
 
       # A find's answer: the handles it found — or, where its selector is none, the words of the exception a page would
-      # get for it (host-queries.js `query`, `evaluateXPath`), raised as an error Capybara does not retry, as Selenium's
-      # InvalidSelectorError is not: a typo fails at once, where an empty answer would wait out the whole wait time and
-      # pass every negative assertion.
+      # get for it (host-queries.js `query`, `evaluateXPath`), raised as InvalidSelector, where an empty answer would pass
+      # every negative assertion and blame the page for a typo.
       private def found(answer)
         raise Capybara::Simulated::InvalidSelector, "invalid selector: #{answer}" if answer.is_a?(String)
 
@@ -1268,8 +1267,8 @@ module Capybara
         end
       end
 
-      # Single-slot cache for the most recent find_xpath / find_css /
-      # find_first_css result. Capybara's `synchronize` retry loop
+      # Single-slot cache for the most recent find_xpath / find_css
+      # result. Capybara's `synchronize` retry loop
       # re-issues the same find on every poll while waiting for an
       # element to appear or disappear; if no DOM-mutating event has
       # happened since the last call (no timer fired, no click / set /
