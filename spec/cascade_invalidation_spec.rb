@@ -230,7 +230,13 @@ RSpec.describe 'cascade invalidation', engine_global: true do
   # The other half of the same contract, and the one rule 3 cares about: a dynamic rule that only
   # PAINTS must not invalidate layout at all. When layout keyed on the style-state generation
   # unconditionally, one `setRangeText` on a page with a `:hover { background: … }` rule relaid out
-  # the whole document — 1 ms became 2.9 s for 100 type-and-measure rounds on a 300-row page.
+  # the whole document — in the JS layout, 1 ms became 2.9 s for 100 type-and-measure rounds on a
+  # 300-row page. Each keystroke is a pass all the same — the input's value is in it — so what tells
+  # is what the pass did: the Rust walk walks only the records the edit is in, four a round, and
+  # splices the rest back (`layoutMeasureCounts`); a rule that restyled the rows walks all 204. Its
+  # measures put back are no tell: a pass that restyled every row still put back 196. A wall-clock
+  # bound of 300 ms stood here, which a loaded machine broke (979 ms for 13 ms of work) and which a
+  # fresh pass of this page, a quarter of a millisecond in the Rust walk, could no longer fail.
   it 'does not relay out for a dynamic rule that only paints' do
     rows = (1..200).map {|i| "<div class='r'>row #{i}</div>" }.join
     app = lambda {|_env|
@@ -240,19 +246,18 @@ RSpec.describe 'cascade invalidation', engine_global: true do
     }
     s = simulated_session(app)
     s.visit '/'
-    elapsed = s.evaluate_script(<<~JS)
+    got = s.evaluate_script(<<~JS)
       (() => {
         const t = document.getElementById('t'), e = document.querySelector('.r');
         e.getBoundingClientRect();                       // warm the pass
-        const t0 = Date.now();
+        const walked0 = __dom.layoutMeasureCounts()[4], rust0 = RustyRacer.steps.nativeLayoutStats().rust;
         for (let i = 0; i < 100; i++) { t.setRangeText('x', 0, 0); e.getBoundingClientRect(); }
-        return Date.now() - t0;
+        return [RustyRacer.steps.nativeLayoutStats().rust - rust0, __dom.layoutMeasureCounts()[4] - walked0];
       })()
     JS
-    # A full relayout per keystroke is ~2 s on this page; a cached one is single-digit ms. The
-    # bound is loose enough to survive a slow machine and still an order of magnitude under the
-    # regression it exists to catch.
-    expect(elapsed).to be < 300
+    passes, walked = got
+    expect(passes).to eq(100)        # …each round laid out by the Rust walk, or the count says nothing
+    expect(walked).to be <= 100 * 10 # …the records the edit is in: 400 (every row restyled each round: 20,400)
   end
 
   it 'never caches an element another realm owns' do
