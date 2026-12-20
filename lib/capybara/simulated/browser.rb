@@ -11641,11 +11641,6 @@ module Capybara
         Native.cookie_jar_set(@cookie_jar, url, s, context, cookie_now) unless s.empty?
       end
 
-      # Web Storage's sheds for the bindings (storage.js): [localStorage's, sessionStorage's] — the engine keeps their
-      # areas (storage_areas.rs), which outlive the per-visit `rebuild_ctx` (Forem caches user data in `localStorage` on
-      # one page for the next).
-      def storage_partitions = [@local_storage, @session_storage]
-
       # The top-level traversable a modal handler is for — this window's, whose dialogs it answers (Driver#run_modal) —
       # and that of realm `realm`'s document: the page's, a frame's of it, or a window's `window.open` made in this
       # isolate, by its session history's number.
