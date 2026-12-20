@@ -109,7 +109,9 @@ impl Walk<'_> {
     }
     // How many times a `repeat(<n>, …)` writes its `body` tracks out after `before` others: `n`, but no more than keep the
     // explicit grid within the lines placement reaches (`grid::MAX_LINE`, Firefox's: §6.5 lets an implementation clamp
-    // the grid) — `repeat(1000000000, 1px)` is otherwise a billion tracks.
+    // the grid) — `repeat(1000000000, 1px)` is otherwise a billion tracks. None at all once `before` has reached it. The
+    // tracks written after a repeat are not counted: there are no more of them than the declaration spells out, so
+    // they cannot multiply, and the explicit grid can pass the clamp by that many (Firefox clamps it whole).
     fn repeat_copies(n: i32, before: usize, body: usize) -> usize {
         (n.max(1) as usize).min((grid::MAX_LINE as usize).saturating_sub(before) / body.max(1))
     }

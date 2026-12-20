@@ -3874,9 +3874,14 @@ pub(crate) trait Op: Copy + for<'s, 'i> Fn(&mut v8::PinScope<'s, 'i>, v8::Functi
 impl<F> Op for F where F: Copy + for<'s, 'i> Fn(&mut v8::PinScope<'s, 'i>, v8::FunctionCallbackArguments<'s>, v8::ReturnValue<'s, v8::Value>) {}
 
 // The op `F` run with a panic — a bug — caught, where it would otherwise unwind into V8's callback frame and abort the
-// process, and the whole suite run with it: thrown to the page as an Error instead, and told on stderr, so it fails the
-// one example it happened in. (The style engine's ops and the parser's also put their own state right: `style_op`,
-// html_parse.rs `guarded`.) Unwinding costs nothing until there is a panic to unwind.
+// process, and the whole suite run with it: thrown to the page as an Error instead, and told on stderr with the op's
+// name (after the panic hook's own line, which has its location). The page may catch the Error, and an op that panicked
+// halfway through changing the arena leaves it as it was then — nothing here puts it right or poisons it — so the
+// example is not certain to fail: the stderr line is the report that always survives. (The style engine's ops and the
+// parser's do put their own state right: `style_op`, html_parse.rs `guarded`.) Unwinding costs nothing until there is a
+// panic to unwind: the op inlines into the wrapper, its landing pad out of line. Ops registered otherwise — the fast
+// API's C functions, the classes' constructors, `Function::builder` callbacks, the indexed property handlers — are not
+// wrapped.
 fn guarded_op<'s, 'i, F: Op>(scope: &mut v8::PinScope<'s, 'i>, args: v8::FunctionCallbackArguments<'s>, rv: v8::ReturnValue<'s, v8::Value>) {
     const { assert!(std::mem::size_of::<F>() == 0, "an op is a function item") };
     // SAFETY: `F` has no bytes for a value to be made of (above), as V8's own callback mapping makes one.
