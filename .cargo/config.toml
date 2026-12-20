@@ -1,6 +1,0 @@
-# A Ruby extension leaves Ruby's C API to be resolved by the interpreter that loads it. Linux links a shared
-# library with undefined symbols as a matter of course; Apple's linker refuses unless told to look them up at
-# load time. rb-sys passes that flag for csim_native itself, but rusty_racer is also built as a cdylib of its
-# own (crate-type ["lib", "cdylib"]) as a dependency here, and that link needs it too.
-[target.'cfg(target_vendor = "apple")']
-rustflags = ["-C", "link-arg=-Wl,-undefined,dynamic_lookup"]
