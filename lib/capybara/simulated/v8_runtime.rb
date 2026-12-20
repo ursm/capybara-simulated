@@ -1291,10 +1291,10 @@ module Capybara
 
       # Bring a freshly-created realm context — made from the snapshot, its bindings in it already — up to a runnable
       # bridge, shared by the frame and window realm constructors. The
-      # replayed `runScriptCached` / module steps close over the MAIN
-      # ctx they were first attached to, so a realm script routing through them
-      # (≥64KB, or `type=module`) would run against the main
-      # document — rebind realm-executing variants on top, then reseed per-realm JS.
+      # replayed script / module steps close over the MAIN ctx they were first
+      # attached to, so a realm's javascript: URL or `type=module` script would
+      # run against the main document, and its bytecode cache's produce compile
+      # in it — rebind realm-executing variants on top, then reseed per-realm JS.
       def seed_realm_bridge(realm, group = nil)
         attach_run_script_with_cache(realm)
         attach_module_steps(realm, realm)
@@ -1740,17 +1740,16 @@ module Capybara
         end
       end
 
-      # Override the JS-side `runScript` fallback with a Ruby host fn
-      # that bytecode-caches each script body in a process-wide hash + on-disk
-      # store (`Context#compile` + `Script#cached_data`). Discourse's main
+      # Back the JS-side `runScript` with Ruby host fns that bytecode-cache each big script body in a process-wide hash +
+      # on-disk store (`Context#compile` + `Script#cached_data`). Discourse's main
       # chunk is ~140 ms of parse + JIT per visit otherwise; the cache reduces
       # it to a deserialize + run path. Worker isolates run on their own
       # threads — `compile` from the main thread against a Worker isolate is
       # unsafe — so the class-level `attach_host_fns` (used by `build_worker`)
       # intentionally skips this attach.
       # V8's bytecode cache only pays off above a body-size threshold
-      # — the rendezvous round-trip + Ruby-side SHA256 + compile +
-      # dispose runs ~150–300 µs, while compiling a tiny script in the
+      # — the rendezvous round-trip + Ruby-side SHA256 + disk read
+      # runs ~150–300 µs, while compiling a tiny script in the
       # realm (`runClassicScript`) is a few µs. Above the
       # threshold, V8 parse + JIT cold-path is multiple ms — worth
       # the cache. Redmine's jQuery + Stimulus inline scripts
@@ -1773,48 +1772,29 @@ module Capybara
       def attach_run_script_with_cache(c)
         version_tag = self.class.cached_data_version_tag
         debug = Simulated.env_flag?('CSIM_SCRIPT_CACHE_DEBUG')
-        # Big bodies → Ruby-side bytecode cache. The dispatcher below
-        # runs small bodies in the engine (`runClassicScript`) so they
-        # don't pay the rendezvous round-trip.
-        c.attach('@runScriptCached', ->(label, body, referring) {
-          src = body.to_s
-          # (…its record carrying the referring script its `import()`s name: script.rs `scriptEnter`)
-          host_defined = referring.to_i.zero? ? nil : referring
-          # Only a script this isolate has not compiled before comes here: the dispatcher compiles one it has in the
-          # engine, against V8's source-keyed in-memory cache (script.rs `scriptCompiledBefore`) — none of a 19 MB
-          # chunk's text copied out of V8 and back (~30 ms a visit), nor its SHA256 taken, nor the disk read.
-          #
-          # No `safe_call`: a compile or
-          # run error raises RustyRacer::ParseError / RuntimeError, which rusty
-          # throws on at the call site as the value the script threw (its
-          # SyntaxError, its Error, its `42`), so bridge.entry.js's
-          # `try { runScript(…) } catch` reports it (`window.onerror`)
-          # as it does a small script's. Swallowed here, a big bundle that
-          # threw at load fired no ErrorEvent at all.
+        # Big bodies → the bytecode cache: the code it keeps of one this isolate has not compiled before (a binary String,
+        # a Uint8Array to the page), which the engine compiles the page's own string from (engine.js `runScript`, script.rs
+        # `runClassicScript`) — nil where it keeps none. Only such a script comes here: one compiled before the engine
+        # finds in V8's source-keyed in-memory cache (script.rs `scriptCompiledBefore`) — none of a 19 MB chunk's text
+        # copied out of V8 (~30 ms a visit), nor its SHA256 taken, nor the disk read — and finds by the identity of the
+        # string the isolate holds of it (subresource_obtain.rs `held_text_in`), which a compile of the host's copy of it
+        # would have had V8 compare in full with that copy on every page. The dispatcher below runs small bodies in the
+        # engine with none, so they don't pay the rendezvous round-trip.
+        # V8 forbids `produce_cache: true` from inside a host-fn callback, so a miss — or a blob the engine refused
+        # (`@scriptCodeCacheStale`) — is queued for a top-level produce by `ScriptCache.warm_pending!` after the current
+        # `V8Runtime#call` returns.
+        c.attach('@scriptCodeCache', ->(label, body) {
+          src    = body.to_s
           sha    = Digest::SHA256.hexdigest(src)
           cached = ScriptCache.lookup(sha, version_tag)
-          script = c.compile(src, filename: label.to_s, cached_data: cached, host_defined: host_defined)
-          $stderr.puts "[runScript] label=#{label.to_s[0,60]} hit=#{!cached.nil?} rejected=#{script.cache_rejected?}" if debug
-          # V8 forbids `produce_cache: true` from inside a host-fn
-          # callback so we queue misses + rejects for top-level
-          # produce via `ScriptCache.warm_pending!` after the
-          # current `V8Runtime#call` returns.
-          if cached.nil? || script.cache_rejected?
-            ScriptCache.queue_warm(c, sha, label, src, version_tag, stale: !cached.nil?)
-          end
-          # (…its code's script id the referring script a frame of it is: module_map.rs `activeScript`)
-          V8Runtime.engine_call(c, 'noteReferringScript', script.script_id, host_defined) if host_defined
-          begin
-            # run_void, not run: a `<script>`'s completion value is nobody's
-            # answer, and marshalling it would drag a large inline script's
-            # trailing jQuery-ish expression (a non-cloneable `ce.fn.init`)
-            # through the deep-copy filter for nothing. This is why `src` is
-            # the body verbatim — it used to carry a `;undefined` suffix, which
-            # then had to be hashed into the bytecode-cache key as well.
-            script.run_void
-          ensure
-            script.dispose
-          end
+          $stderr.puts "[runScript] label=#{label.to_s[0, 60]} hit=#{!cached.nil?}" if debug
+          ScriptCache.queue_warm(c, sha, label, src, version_tag) if cached.nil?
+          cached
+        })
+        c.attach('@scriptCodeCacheStale', ->(label, body) {
+          src = body.to_s
+          $stderr.puts "[runScript] label=#{label.to_s[0, 60]} rejected" if debug
+          ScriptCache.queue_warm(c, Digest::SHA256.hexdigest(src), label, src, version_tag, stale: true)
           nil
         })
         # A javascript: URL's source (url-parse.js `evaluateJavascriptSource`), run as a top-level Script, as HTML runs it — its
@@ -1825,15 +1805,16 @@ module Capybara
         install_run_script_dispatcher(c)
       end
 
-      # The JS-side `runScript` dispatcher: a body past the bytecode-cache threshold to the cache path above, any
-      # other run as a classic Script of the realm in the engine (script.rs `runClassicScript`: HTML "run a classic
-      # script" — its top-level declarations the global ones, its `let` / `const` / `class` in the global lexical
-      # environment the realm's scripts share, a redeclaration a SyntaxError before any of it runs; named its label, which
-      # its errors' stacks and its `import()`s' referrer report): engine.js `installRunScript`. It snapshots the CURRENT
-      # `runScriptCached` host fn, so it must run after the attach it captures (`attach_run_script_with_cache`
-      # installs it last for exactly that reason).
+      # The JS-side `runScript` dispatcher: every classic script run as a Script of the realm in the engine (script.rs
+      # `runClassicScript`: HTML "run a classic script" — its top-level declarations the global ones, its `let` / `const` /
+      # `class` in the global lexical environment the realm's scripts share, a redeclaration a SyntaxError before any of
+      # it runs; named its label, which its errors' stacks and its `import()`s' referrer report), a body past the
+      # bytecode-cache threshold from the code the host fns above keep of it: engine.js `installRunScript`. It snapshots
+      # the CURRENT `scriptCodeCache` host fns, so it must run after the attach it captures
+      # (`attach_run_script_with_cache` installs it last for exactly that reason).
+      # With the cache off there is nothing to ask the host for: every script is compiled in the engine as it is.
       def install_run_script_dispatcher(c)
-        V8Runtime.engine_call(c, 'installRunScript', SCRIPT_CACHE_MIN_BYTES)
+        V8Runtime.engine_call(c, 'installRunScript', ScriptCache.enabled? ? SCRIPT_CACHE_MIN_BYTES : Float::INFINITY)
       end
 
       # A fresh per-frame realm boots from the snapshot, so the realm's own state is seeded as the page's is

@@ -41,10 +41,9 @@ pub(crate) fn usable_by(arena: &mut crate::dom::RealmArena, cid: i32, key: &str)
     usable
 }
 
-// A string part of a Blob's (§3.1 "process blob parts"), as its bytes: UTF-8 encoded — a lone surrogate U+FFFD, the
-// USVString it is — its line endings converted to the native ones (`\n`) where `endings` is "native".
-pub(crate) fn blob_text(units: &[u16], native: bool) -> Vec<u8> {
-    let text = String::from_utf16_lossy(units);
+// A string part of a Blob's (§3.1 "process blob parts"), as its bytes: `text`, the USVString it is UTF-8 encoded — a
+// lone surrogate U+FFFD — its line endings converted to the native ones (`\n`) where `endings` is "native".
+pub(crate) fn blob_text(text: String, native: bool) -> Vec<u8> {
     if !native {
         return text.into_bytes();
     }
@@ -152,9 +151,7 @@ mod tests {
 
     #[test]
     fn a_string_part_is_utf_8_its_line_endings_native_where_asked() {
-        let u = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
-        assert_eq!(blob_text(&u("a\r\nb\rc\nd"), true), b"a\nb\nc\nd");
-        assert_eq!(blob_text(&u("a\r\nb"), false), b"a\r\nb");
-        assert_eq!(blob_text(&[0xD800, 0x61], false), "\u{FFFD}a".as_bytes());
+        assert_eq!(blob_text("a\r\nb\rc\nd".to_owned(), true), b"a\nb\nc\nd");
+        assert_eq!(blob_text("a\r\nb".to_owned(), false), b"a\r\nb");
     }
 }

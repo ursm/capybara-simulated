@@ -124,9 +124,8 @@ pub(crate) struct ModuleMap {
     graphs: Vec<Graph>,
     next_graph: u32,
     // The referring script number (`referring_number`) each script was compiled with, by the id V8's stack frames name its
-    // code by — a classic one's the engine compiled (script.rs `runClassicScript`) or the host did (`runScriptCached`, its
-    // `Script#script_id`), a module's (its record's `Module#script_id`): what a string a timer of it compiles is compiled
-    // with (`activeScript`).
+    // code by — a classic one's (script.rs `runClassicScript`), a module's (its record's `Module#script_id`): what a string
+    // a timer of it compiles is compiled with (`activeScript`).
     referring_scripts: FxHashMap<i32, i64>,
     // The realm's host steps (subresource-host.js), which a graph's fetches go on through as they are asked about.
     host: Option<v8::Global<v8::Function>>,
@@ -243,7 +242,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "moduleImportBegin", module_import_begin_op);
     register(scope, ns, "moduleGraphFetched", module_graph_fetched_op);
     register(scope, ns, "activeScript", active_script_op);
-    register(scope, ns, "noteReferringScript", note_referring_script_op);
     register(scope, ns, "moduleGraphBegin", module_graph_begin_op);
     register(scope, ns, "moduleGraphDue", module_graph_due_op);
 }
@@ -465,18 +463,12 @@ fn active_script_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbac
 fn referring_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: i32) -> i64 {
     realm(scope, cid).realm_states_mut().find_map(|state| state.modules.referring_scripts.get(&id).copied()).unwrap_or(0)
 }
-// …a classic script about to run, its code's script id `id`, recorded as the referring script `number` it carries — one
-// the engine compiled (script.rs `runClassicScript`).
+// …a classic script about to run (script.rs `runClassicScript`), its code's script id `id`, recorded as the referring
+// script `number` it carries.
 pub(crate) fn note_referring_script(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: i32, number: i64) {
     if let Some(map) = map_of(scope, cid) {
         map.note_referring_script(id, number);
     }
-}
-// __dom.noteReferringScript(id, number) — …one the host compiled (v8_runtime.rb `runScriptCached`).
-fn note_referring_script_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let (Some(id), Some(number)) = (args.get(0).int32_value(scope), args.get(1).integer_value(scope)) else { return };
-    let cid = realm_id(scope);
-    note_referring_script(scope, cid, id, number);
 }
 
 fn new_graph(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: Root, waiting: Vec<(Key, f64)>) -> Option<u32> {
