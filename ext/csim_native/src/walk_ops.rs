@@ -59,29 +59,18 @@ pub(crate) fn note_scrolled(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
 }
 
 // __dom.ensureLayout(records): the realm's document styled and laid out as it stands — what a read of its geometry is in
-// a browser (`lay_out`) — `records` its text pieces asked for besides: `RECORD_GEOMETRY` the text geometry's
-// (text_geometry.rs), which is this layout's then, `RECORD_PAINT` the painter's, the document laid out again for them.
+// a browser (`lay_out`), its text geometry with it (text_geometry.rs) — and, `records` `RECORD_PAINT`, the pieces a
+// painter draws, the document laid out again for them.
 fn ensure_layout(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
-    let _ = match args.get(0).integer_value(scope).unwrap_or(0) {
-        RECORD_PAINT => pass(scope, cid, RECORD_PAINT, true),
-        RECORD_GEOMETRY => lay_out_text(scope, cid),
-        _ => lay_out(scope, cid, 0),
-    };
-}
-// …the text geometry this layout's: one made before without recording followed by one that does.
-pub(crate) fn lay_out_text(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Result<(), Terminated> {
-    lay_out(scope, cid, RECORD_GEOMETRY)?;
-    if crate::text_geometry::current(scope, cid) {
-        return Ok(());
-    }
-    pass(scope, cid, RECORD_GEOMETRY, true)
+    let paints = args.get(0).integer_value(scope) == Some(RECORD_PAINT);
+    let _ = pass(scope, cid, paints);
 }
 // …realm `cid`'s, whichever realm's code reads it: the current one's here, another's by its own bindings, whose steps
 // fetch its sheets and settle its faces.
 pub(crate) fn lay_out_realm(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Result<(), Terminated> {
     if crate::dom::current_realm(scope) == Some(cid) {
-        return lay_out(scope, cid, 0);
+        return lay_out(scope, cid);
     }
     let Some(doc) = realm(scope, cid).realm_document(cid) else { return Ok(()) };
     let doc = crate::dom::node_value(scope, Some(doc));
@@ -90,13 +79,15 @@ pub(crate) fn lay_out_realm(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Resul
 // Realm `cid`'s document — where it has a document element — styled as it stands (`styled`) and laid out where what a pass
 // reads moved since the last (`laid_out`): by the Rust walk from its root element, its boxes kept in the arena for the
 // geometry (geometry.rs `store_layout`). What the walk lays nothing out for — an SVG or other XML document's root, which
-// is no box it lays out, or a page it declined, counted by reason (`LayoutCounts`) — has the root's box alone.
-pub(crate) fn lay_out(scope: &mut v8::PinScope<'_, '_>, cid: i32, records: i64) -> Result<(), Terminated> {
-    pass(scope, cid, records, false)
+// is no box it lays out, or a page it declined, counted by reason (`LayoutCounts`) — has the root's box alone. Every pass
+// records where its text landed (text_geometry.rs), which a query of the text reads off: one of its own was one pass in
+// sixteen of an Avo run's, each laid out nearly whole, as the measures a pass kept without the text pieces held none.
+pub(crate) fn lay_out(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Result<(), Terminated> {
+    pass(scope, cid, false)
 }
-// …or, `again`, laid out whether anything moved or not, for what the last pass did not record. (Styled first all the same:
-// its container queries' settling lays it out too, recording nothing.)
-fn pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, records: i64, again: bool) -> Result<(), Terminated> {
+// …or laid out whether anything moved or not, recording what a painter draws as well (`paints`), which no other pass
+// does. (Styled first all the same: its container queries' settling lays it out too, for no painter.)
+fn pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, paints: bool) -> Result<(), Terminated> {
     let root = |scope: &mut v8::PinScope<'_, '_>| {
         let arena = realm(scope, cid);
         arena.realm_document(cid).and_then(|doc| arena.first_element_child(doc))
@@ -110,13 +101,13 @@ fn pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, records: i64, again: bool) -
     crate::mutation_observers::mark_parsed(scope, cid);
     let Some(root) = root(scope) else { return Ok(()) };
     let arena = realm(scope, cid);
-    if !again && laid_out(arena) {
+    if !paints && laid_out(arena) {
         return Ok(());
     }
     arena.laid_out_at = Some(layout_state(arena));
     arena.layout_counts.passes += 1;
     if arena.get(root).is_some_and(|n| n.is_html()) {
-        let declined = walk_pass(scope, cid, root, records)?;
+        let declined = walk_pass(scope, cid, root, paints)?;
         let counts = &mut realm(scope, cid).layout_counts;
         match declined {
             None => {
@@ -135,12 +126,12 @@ fn pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, records: i64, again: bool) -
 // fourth time is one too many — counted again from the pass laid out once more for the `unicode-range` faces its text
 // asked for, where one's file was there at once (font_resolve.rs `faces_wanted`), which is done once. A measure put back
 // that laid out differently, under the reuse check (`verifyLayoutReuse`), is thrown: a decline would hide it.
-fn walk_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, records: i64) -> Result<Option<String>, Terminated> {
+fn walk_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, paints: bool) -> Result<Option<String>, Terminated> {
     let [w, h] = crate::viewport::of(scope, cid);
     let check = realm(scope, cid).verify_layout_reuse;
     let (mut wanted, mut told) = (false, 0);
     loop {
-        match build_pass(scope, cid, root, Basis { w, h }, records, check) {
+        match build_pass(scope, cid, root, Basis { w, h }, paints, check) {
             Pass::Built if !wanted && crate::font_resolve::faces_wanted(scope, cid) => (wanted, told) = (true, 0),
             Pass::Built => return Ok(None),
             Pass::NeedsFaces(faces) => {
@@ -214,10 +205,8 @@ enum Pass {
     Mismatch(String),
     Gone,
 }
-const RECORD_GEOMETRY: i64 = 1;
 const RECORD_PAINT: i64 = 2;
-fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: Basis, records: i64, check: bool) -> Pass {
-    let (texts, paints) = (records >= RECORD_GEOMETRY, records == RECORD_PAINT);
+fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: Basis, paints: bool, check: bool) -> Pass {
     let generation = crate::font_resolve::generation(scope, cid);
     let d = dom(scope);
     let Some(arena) = d.arena.enter_known(cid) else { return Pass::Gone };
@@ -231,12 +220,11 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
     let root_rtl = walk::principal_starts_right(arena, root);
     // (…splicing back from the last kept pass what did not change since it: `Walk::splice`; under the check, the pass is
     // walked whole as well, and the two held against each other)
-    // (…a pass that paints splicing only what the last kept whole, the marks of its text runs included)
     let (maths, prior) = d.walk_reuse.entry(cid).or_default().for_walk(generation);
     let (built, whole) = loop {
         arena.faces.with(|faces| faces.at_generation(generation));
-        let built = on_deep_stack(|| walk::build(arena, engine, root, basis, &arena.faces, maths, prior, texts));
-        let whole = (check && prior.is_some()).then(|| on_deep_stack(|| walk::build(arena, engine, root, basis, &arena.faces, maths, None, texts)));
+        let built = on_deep_stack(|| walk::build(arena, engine, root, basis, &arena.faces, maths, prior));
+        let whole = (check && prior.is_some()).then(|| on_deep_stack(|| walk::build(arena, engine, root, basis, &arena.faces, maths, None)));
         // (…the generated boxes it met that render with no slot to name them by: made, and the pass walked again)
         let Outcome::NeedsBoxes(boxes) = &built else { break (built, whole) };
         for &(el, which) in boxes {
@@ -260,8 +248,8 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
         Outcome::NeedsFaces => return Pass::NeedsFaces(arena.faces.with(|faces| faces.missing.clone())),
     };
     let walk::Built { mut inputs, runs, run_texts, inlines, grids, anon, inline_nids, extents, spliced, walked, paint } = built;
-    // The layout of every subtree built as the last pass built it is the measure cache's to put back (`walk_reuse`) — for
-    // a pass that answers its text pieces, a measure that holds them (`layout::Measured::texts`).
+    // The layout of every subtree built as the last pass built it is the measure cache's to put back (`walk_reuse`), its
+    // text pieces with it (`layout::Measured::texts`).
     let reuse = dom(scope).walk_reuse.entry(cid).or_default();
     let streams = walk_reuse::Streams { inputs: &inputs, runs: &runs, run_texts: &run_texts, grids: &grids, inlines: &inlines, extents: &extents, spliced: &spliced };
     let walk_reuse::Pass { roots, ends, ids } = reuse.chunks(&streams);
@@ -269,7 +257,7 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
     let mut measure = std::mem::take(&mut reuse.measure);
     let maths = std::mem::take(&mut reuse.maths);
     let cache = Some((&mut measure, roots, check));
-    let out = on_deep_stack(|| crate::layout::layout_block_in_place(&mut inputs, &runs, &run_texts, &grids, &inlines, &maths.values, f64::NAN, f64::NAN, basis.w, root_rtl, cache, texts));
+    let out = on_deep_stack(|| crate::layout::layout_block_in_place(&mut inputs, &runs, &run_texts, &grids, &inlines, &maths.values, f64::NAN, f64::NAN, basis.w, root_rtl, cache, true));
     // (…and a pass that paints answers each text piece as the painter draws it — beside the rows that index the runs, which
     // only this side has: its row, its text and its pen steps, the baseline's run shift taken back off and a hyphen's owner
     // the character's before it)
@@ -319,9 +307,7 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
         crate::geometry::store_layout(arena, &laid, &inline_nids, &anon);
         anchored = crate::scroll_anchoring::adjust(arena);
         // (…and where its text is, with the runs the walk kept: text_geometry.rs)
-        if texts {
-            *arena.text_geometry.borrow_mut() = Some(crate::text_geometry::TextGeometry::new(arena.layout_pass, walked, std::mem::take(&mut laid.texts)));
-        }
+        *arena.text_geometry.borrow_mut() = Some(crate::text_geometry::TextGeometry::new(arena.layout_pass, walked, std::mem::take(&mut laid.texts)));
     }
     // (…answered `true` — the boxes are the arena's now — a pass that paints keeping its text pieces for the painter)
     if let (Some((rows, texts, steps)), Some(arena)) = (painted, dom(scope).arena.enter_known(cid)) {

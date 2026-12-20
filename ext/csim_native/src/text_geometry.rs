@@ -1,4 +1,4 @@
-// Where the text of the last layout that recorded it is (walk_ops.rs `RECORD_GEOMETRY`): each piece a line placed (`layout::TextRow`), the run it draws from, and what each part of that run's text came from (`walk::Source`) —
+// Where the text of the last layout is (walk_ops.rs `lay_out`): each piece a line placed (`layout::TextRow`), the run it draws from, and what each part of that run's text came from (`walk::Source`) —
 // what a caret from a point is read off (CSSOM View's `caretPositionFromPoint`, where a press sets the caret, where
 // ArrowUp / ArrowDown go) and a range's rects. The runs, their texts and their marks are the pass the walk keeps
 // (`walk::Prior`), read through a `TextView`; the rows are the layout's, kept here.
@@ -145,13 +145,8 @@ fn blanks(arena: &RealmArena, g: &TextView, inline_nids: &[f64]) -> Vec<Blank> {
 }
 
 impl RealmArena {
-    // Whether the last pass that recorded its text is the current layout (`prior` the pass the walk kept): what a query
-    // of the text can be read off without one that does (layout.js `ensureTextGeometry`)…
-    pub(crate) fn text_current(&self, prior: Option<&Prior>) -> bool {
-        self.text_geometry.borrow().as_ref().is_some_and(|g| g.pass == self.layout_pass && prior.is_some_and(|p| p.walked == g.walked))
-    }
-    // …and that text geometry, with the runs of the pass the walk kept for it, for `ask` — none where either is another
-    // layout's.
+    // The text geometry of the current layout, with the runs of the pass the walk kept for it (`prior`), for `ask` — none
+    // where either is another layout's: one the walk declined.
     pub(crate) fn with_text<R>(&self, prior: Option<&Prior>, ask: impl FnOnce(&TextView) -> R) -> Option<R> {
         let geometry = self.text_geometry.borrow();
         let g = geometry.as_ref().filter(|g| g.pass == self.layout_pass)?;
@@ -895,13 +890,6 @@ fn caret_position_from_point(scope: &mut v8::PinScope<'_, '_>, args: v8::Functio
     rv.set(v8::Array::new_with_elements(scope, &[node, offset]).into());
 }
 
-// Whether realm `cid`'s text geometry is its current layout's (`RealmArena::text_current`).
-pub(crate) fn current(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
-    let d = crate::dom::dom(scope);
-    let prior = d.walk_reuse.get(&cid).and_then(|r| r.last());
-    d.arena.enter_known(cid).is_some_and(|arena| arena.text_current(prior))
-}
-
 // __dom.caretRect(nid, offset, upstream) -> [x, y, width, height]: the caret's rect at the place (`caret_rect`), or
 // undefined.
 fn caret_rect(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -912,7 +900,7 @@ fn caret_rect(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         rv.set(crate::dom::f64_array(scope, &rect).into());
     }
 }
-// …of realm `cid`'s text as the last recording pass placed it — `boxed`, where the text has none there, the box of the
+// …of realm `cid`'s text as the last layout placed it — `boxed`, where the text has none there, the box of the
 // child there or the element (`box_caret_rect`): a caret revealed (scroll_into_view.rs).
 pub(crate) fn caret_rect_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, node: NodeId, offset: u32, upstream: bool, boxed: bool) -> Option<[f64; 4]> {
     with_text(scope, cid, |arena, g| {

@@ -1403,7 +1403,7 @@ pub(crate) struct RealmState {
     pub(crate) geometry_epoch: std::cell::Cell<u64>,
     pub(crate) boxes_epoch: std::cell::Cell<u64>,
     pub(crate) geometry_memo: std::cell::RefCell<crate::geometry::Memo>,
-    // Where the text of the last layout that recorded its pieces is (text_geometry.rs) — a caret from a point's.
+    // Where the text of the last layout is (text_geometry.rs) — a caret from a point's.
     pub(crate) text_geometry: std::cell::RefCell<Option<crate::text_geometry::TextGeometry>>,
     // …and the text pieces of the last pass that painted, as the painter draws them (paint.rs).
     pub(crate) painted: std::cell::RefCell<Option<crate::paint::Painted>>,

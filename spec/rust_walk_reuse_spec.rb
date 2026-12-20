@@ -86,6 +86,26 @@ RSpec.describe 'the Rust walk puts back what did not change', engine_global: tru
     expect(got[1]).to be < 600
   end
 
+  # …and where the text landed is read off the pass that laid it out (walk_ops.rs `lay_out`): a range's rects after an
+  # edit ask no pass of their own, which put back no measure a pass reading only boxes had kept, as one held no text.
+  it 'reads the text geometry off the pass a box read made' do
+    s = session(%(<div id="top">top</div><div id="l">#{ROWS}</div>))
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const range = document.createRange();
+        const rects = () => { range.selectNodeContents(document.getElementById('s7')); return range.getClientRects()[0]; };
+        const edit = (id) => { document.getElementById(id).firstChild.data += '!'; document.body.offsetHeight; };
+        document.body.offsetHeight;
+        for (const id of ['s3', 'top', 's4', 'top']) edit(id);
+        const passes = RustyRacer.steps.nativeLayoutStats().rust;
+        edit('s5');
+        const rect = rects();
+        return [RustyRacer.steps.nativeLayoutStats().rust - passes, rect.top === document.getElementById('s7').getBoundingClientRect().top];
+      })()
+    JS
+    expect(got).to eq([1, true])
+  end
+
   # …and what is put back is what laying it out again comes to, a stretched item's records included: the stretch is the
   # layout's own, not left in them (`height_from_outside`).
   it 'puts back a stretched item of a grid as it was' do

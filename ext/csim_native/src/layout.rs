@@ -1638,7 +1638,8 @@ pub(crate) fn layout_block(inputs: &[Input], runs: &[Run], run_texts: &[RunText]
 // next (`walk_ops::layout_build` assembles them), and a copy into cells first was a second copy of the page's records every pass.
 #[allow(clippy::too_many_arguments)]
 // …and with the chunks the pass placed, where each root is, and the measures kept of them (`MeasureCache`); `texts` asks
-// for the TEXT PIECES as well (`TextRow`), which only a paint does.
+// for the TEXT PIECES as well (`TextRow`), which every pass of the walk's does (walk_ops.rs `lay_out`) and a measure it
+// keeps holds.
 pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_texts: &[RunText], grids: &[f64], inlines: &[InlineBox], maths: &[f64], root_x: f64, root_y: f64, root_cb_w: f64, root_from_right: bool, kept: Option<(&mut MeasureCache, rustc_hash::FxHashMap<usize, ChunkRoot>, bool)>, texts: bool) -> Outcome {
     let _measure_guard = kept.map(|(cache, roots, check)| MeasureCacheGuard::install(cache, roots, check, inputs.len()));
     if inputs.is_empty() {
@@ -2118,7 +2119,7 @@ fn line_layout(
             }
         }};
     }
-    // The TEXT PIECES on the current line, while a paint asks for them (`TextRow`) — (run, start, end, x from the
+    // The TEXT PIECES on the current line, where the pass asks for them (`TextRow`) — (run, start, end, x from the
     // content edge, advance, the relative offset of the inlines around it) — settled at close against the line's
     // alignment and baseline, and the pieces every closed line settled. Nothing is recorded otherwise.
     let recording = records_texts();
@@ -4325,9 +4326,8 @@ pub(crate) struct Measured {
     inputs: Vec<Input>,
     frags: Vec<(usize, Vec<FragRow>)>,
     inl_at: usize,
-    // …and its text pieces, where the pass that kept it recorded them (`records_texts`) — run indices counted from
-    // `runs_at` — which a pass that records them puts back only from a measure that has them.
-    texts: Option<Vec<(usize, Vec<TextRow>)>>,
+    // …and its text pieces — run indices counted from `runs_at`.
+    texts: Vec<(usize, Vec<TextRow>)>,
     runs_at: usize,
     indef: u64,
 }
@@ -4724,8 +4724,7 @@ fn measure_chunk(
     let hit = MEASURE_PASS.with(|m| {
         let pass = m.borrow();
         let kept = pass.as_ref()?.cache.by_chunk.get(&root.id)?;
-        let texts = records_texts();
-        let k = kept.iter().find(|k| k.w == wb && k.imposed_h == hb && k.bfc == bfc && k.root.same(&at_rest) && (!texts || k.texts.is_some()))?;
+        let k = kept.iter().find(|k| k.w == wb && k.imposed_h == hb && k.bfc == bfc && k.root.same(&at_rest))?;
         let (x, y) = (boxes[i].x, boxes[i].y);
         boxes[i..i + root.n].copy_from_slice(&k.boxes);
         boxes[i].x = x;
@@ -4747,11 +4746,9 @@ fn measure_chunk(
         for (off, rows) in &k.frags {
             store_frags(i + off, rows.iter().map(|r| [r[0] + shift, r[1], r[2], r[3], r[4]]).collect());
         }
-        if texts {
-            let shift = root.runs_at as f64 - k.runs_at as f64;
-            for (off, rows) in k.texts.iter().flatten() {
-                store_texts(i + off, rows.iter().map(|r| { let mut r = *r; r[0] += shift; r }).collect());
-            }
+        let shift = root.runs_at as f64 - k.runs_at as f64;
+        for (off, rows) in &k.texts {
+            store_texts(i + off, rows.iter().map(|r| { let mut r = *r; r[0] += shift; r }).collect());
         }
         INDEF_PCT_H_READS.with(|n| n.set(n.get() + k.indef));
         Some(k.info)
@@ -4825,10 +4822,10 @@ fn measure_chunk(
             (!rows.is_empty()).then_some((off, rows))
         }).collect(),
         inl_at: root.inl_at,
-        texts: records_texts().then(|| (0..root.n).filter_map(|off| {
+        texts: (0..root.n).filter_map(|off| {
             let rows = texts_of(i + off);
             (!rows.is_empty()).then_some((off, rows))
-        }).collect()),
+        }).collect(),
         runs_at: root.runs_at,
         indef: INDEF_PCT_H_READS.with(|n| n.get()) - indef0,
     };

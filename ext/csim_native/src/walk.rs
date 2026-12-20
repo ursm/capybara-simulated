@@ -300,8 +300,8 @@ pub(crate) struct Built {
     pub(crate) extents: Vec<Extent>,
     pub(crate) spliced: Vec<Splice>,
     pub(crate) walked: u64,
-    // …and what a painter needs of each TEXT run the walk made, beside its text (`PaintMark`) — none for a run spliced
-    // back from the last pass, so a pass that paints is walked whole.
+    // …and what a painter and the text geometry need of each TEXT run, beside its text (`PaintMark`), in run order — a
+    // run spliced back from the last pass with the mark it had there.
     pub(crate) paint: Vec<PaintMark>,
 }
 // A text run as a painter draws it: its run index, its baseline shift, its font's content box (its ascent and height,
@@ -387,8 +387,7 @@ pub(crate) struct Prior {
     pub(crate) ids: Vec<u32>,
     pub(crate) reach: Vec<crate::walk_reuse::Reach>,
     pub(crate) walked: u64,
-    // …and the marks of its text runs it has (`PaintMark`, in run order): a pass that paints made them all, a pass that
-    // did not carried on those of the subtrees it spliced.
+    // …and the marks of its text runs (`PaintMark`, in run order).
     pub(crate) paint: Vec<PaintMark>,
 }
 
@@ -455,10 +454,10 @@ pub(crate) fn position_code(position: Position) -> u8 {
     }
 }
 
-// (…`painting`: a pass a painter records, whose text runs keep what it draws them by — `PaintMark` — and none else does)
+// (…its text runs each keeping what a painter draws them by and the text geometry reads them by — `PaintMark`)
 // (…`faces` locked for no longer than a look at them: a style the walk has the engine compute — a `::placeholder`'s —
 // asks them for its `ex` or `lh` as it is computed)
-pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: NodeId, basis: Basis, faces: &SharedFaces, maths: &mut MathTable, prior: Option<&Prior>, painting: bool) -> Outcome {
+pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: NodeId, basis: Basis, faces: &SharedFaces, maths: &mut MathTable, prior: Option<&Prior>) -> Outcome {
     faces.with(|faces| faces.missing.clear());
     let walked = arena.begin_layout_walk();
     let texts = typed_arena::Arena::new();
@@ -474,7 +473,6 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
         runs: Vec::new(),
         run_texts: Vec::new(),
         paint: Vec::new(),
-        painting,
         grids: Vec::new(),
         maths: &mut maths.values,
         math_index: &mut maths.index,
@@ -689,7 +687,6 @@ struct Walk<'a> {
     runs: Vec<Run>,
     run_texts: Vec<RunText>,
     paint: Vec<PaintMark>,
-    painting: bool,
     // The grid stream a table's (or a grid's) record names its columns in (`grid_start`).
     grids: Vec<f64>,
     // The programs the records name, each once (`[length, op, a, b, …]` at its offset), and where each one is — the
@@ -2452,13 +2449,8 @@ impl<'a> Walk<'a> {
         }
         let [end, runs_end, grids_end, inls_end] = end;
         let [runs_at, grids_at, inls_at] = was.start;
-        // (…and the marks of its text runs, where the last pass had them: carried on whole, so a later pass that paints
-        // can splice it too — a pass that paints splices only a subtree whose every text run has one)
+        // (…and the marks of its text runs, carried on whole)
         let (lo, hi) = (prior.paint.partition_point(|m| m.run < runs_at), prior.paint.partition_point(|m| m.run < runs_end));
-        let marked = hi - lo == prior.runs[runs_at..runs_end].iter().filter(|r| r.kind == crate::layout::RUN_TEXT).count();
-        if self.painting && !marked {
-            return false;
-        }
         let at = self.inputs.len();
         let d_rec = at as i32 - j as i32;
         let d_run = self.runs.len() as i32 - runs_at as i32;
@@ -2490,10 +2482,8 @@ impl<'a> Walk<'a> {
             });
             self.inputs.push(x);
         }
-        if marked {
-            let d = self.runs.len() as isize - runs_at as isize;
-            self.paint.extend(prior.paint[lo..hi].iter().map(|m| PaintMark { run: (m.run as isize + d) as usize, ..m.clone() }));
-        }
+        let d = self.runs.len() as isize - runs_at as isize;
+        self.paint.extend(prior.paint[lo..hi].iter().map(|m| PaintMark { run: (m.run as isize + d) as usize, ..m.clone() }));
         for u in runs_at..runs_end {
             let mut r = prior.runs[u];
             match r.kind {
@@ -3035,11 +3025,7 @@ impl<'a> Walk<'a> {
         let textarea = self.node(id).rendering_tag() == "textarea";
         let ws_mode = if textarea { ws_mode_of(owner)? } else { WS_PRE };
         let vmax = self.split_vmax(owner, &font, &text, ws_mode)?;
-        let (owners, sources) = if self.painting {
-            (vec![(0, id.to_f64())], vec![Source { offset: 0, node: id, flags: CONTROL_VALUE }])
-        } else {
-            (Vec::new(), Vec::new())
-        };
+        let (owners, sources) = (vec![(0, id.to_f64())], vec![Source { offset: 0, node: id, flags: CONTROL_VALUE }]);
         let run = Pending::Text { font, text, wrap: wrap_mode(owner), ws: ws_mode, shift: 0.0, vmax, owners, sources, isolated: false };
         let g = Gather { block: style, idx, runs: vec![run], makes_line: true, floats: Vec::new(), rel: None, isolated: false };
         let strut = self.font_info(style, style)?;
@@ -3058,7 +3044,7 @@ impl<'a> Walk<'a> {
         r.indent_each_line = indent_bits & 512 != 0;
         r.text_overflows = textarea || !placeholder;
         self.commit(idx, g);
-        if let Some(mark) = self.paint.last_mut().filter(|_| self.painting && placeholder) {
+        if let Some(mark) = self.paint.last_mut().filter(|_| placeholder) {
             mark.placeholder = true;
         }
         Ok(())
@@ -4284,9 +4270,7 @@ impl<'a> Walk<'a> {
         for r in g.runs {
             let run = match r {
                 Pending::Text { font, text, wrap, ws, shift, vmax, owners, sources, isolated } => {
-                    if self.painting {
-                        self.paint.push(PaintMark { run: self.runs.len(), shift, content: [font.content_asc, font.content_h], owners: owners.into(), sources: sources.into(), placeholder: false });
-                    }
+                    self.paint.push(PaintMark { run: self.runs.len(), shift, content: [font.content_asc, font.content_h], owners: owners.into(), sources: sources.into(), placeholder: false });
                     self.run_texts.push(Some(text.into()));
                     // The run's place on its line: its ascent, `vertical-align` included, and its line-height below
                     // that — each raised to the deepest a split's faces need, so the line never shrinks.
@@ -4450,8 +4434,7 @@ impl<'a> Walk<'a> {
                     // join does not GLUE a word, and neither side of a `pre-line` join is white space alone.
                     // (…written in the element it is a child of in the flat tree: a box-less one's, where it was spliced
                     // through one, a generated box's for its text)
-                    // (…asked only of a pass a painter records: no other reads it)
-                    let written_in = if self.painting { self.parent_of(c).map_or(-1.0, |p| p.to_f64()) } else { -1.0 };
+                    let written_in = self.parent_of(c).map_or(-1.0, |p| p.to_f64());
                     let vmax = self.split_vmax(owner, font, raw, ws_mode)?;
                     // (…and what of the node's data the run holds: all of it, but what was taken out above)
                     let flags = if stripped.len() < raw.len() { STRIPPED_CR_FF } else { 0 } | if td.len() < stripped.len() { STRIPPED_SHY } else { 0 };
@@ -4466,21 +4449,15 @@ impl<'a> Walk<'a> {
                             && (is_css_ws(*text.last().unwrap()) || is_css_ws(td[0]))
                             && !(ws_mode == WS_PRE_LINE && has_content(text) != has_content(&td));
                         if joinable {
-                            if self.painting {
-                                if owners.last().is_none_or(|&(_, o)| o != written_in) {
-                                    owners.push((text.len() as u32, written_in));
-                                }
-                                sources.push(Source { offset: text.len() as u32, node: c, flags });
+                            if owners.last().is_none_or(|&(_, o)| o != written_in) {
+                                owners.push((text.len() as u32, written_in));
                             }
+                            sources.push(Source { offset: text.len() as u32, node: c, flags });
                             text.extend_from_slice(&td);
                             continue;
                         }
                     }
-                    let (owners, sources) = if self.painting {
-                        (vec![(0, written_in)], vec![Source { offset: 0, node: c, flags }])
-                    } else {
-                        (Vec::new(), Vec::new())
-                    };
+                    let (owners, sources) = (vec![(0, written_in)], vec![Source { offset: 0, node: c, flags }]);
                     g.runs.push(Pending::Text { font: *font, text: td.into_owned(), wrap, ws: ws_mode, shift, vmax, owners, sources, isolated: g.isolated });
                 }
                 NodeKind::Element => {
