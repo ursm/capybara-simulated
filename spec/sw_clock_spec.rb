@@ -21,6 +21,7 @@ RSpec.describe 'a request a service worker answers, on the clock', engine_global
 
   let(:app) {
     sw = <<~JS
+      const due = {};
       self.addEventListener('install', () => self.skipWaiting());
       self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
       self.addEventListener('fetch', (e) => {
@@ -34,7 +35,14 @@ RSpec.describe 'a request a service worker answers, on the clock', engine_global
         if (!u.searchParams.has('ms')) return;
         const ms = Number(u.searchParams.get('ms')), hops = Number(u.searchParams.get('hops') || 0);
         const answer = () => hops > 0 ? Response.redirect(`/d.txt?ms=${ms}&hops=${hops - 1}`, 302) : new Response('sw');
-        e.respondWith(new Promise((res) => setTimeout(() => res(answer()), ms)));
+        // (…the requests of one query answered at one timer, set as the first of them came: a page's fetch() and XHR made in
+        // one task are two `fetch` events, one after the other, and a timer of the second's own was set later by the time
+        // the worker's thread spent on the first — a loaded CI runner stopping it there for 60 ms timed the XHR out, the
+        // fetch answered at 1000. The 0 ms row still times each event's own dispatch: its timer has run as the second
+        // comes. A request behind another the worker is busy with is another example's. Made one after the other instead,
+        // the XHR's answer came a frame late under load: a worker timer due less than a frame ahead is run at the window's
+        // next frame — Browser#worker_due_within, FRAME_STEP_MS.)
+        e.respondWith((due[u.search] ??= new Promise((res) => setTimeout(() => { delete due[u.search]; res(); }, ms))).then(answer));
       });
     JS
     worker = <<~JS
@@ -97,7 +105,9 @@ RSpec.describe 'a request a service worker answers, on the clock', engine_global
     poll_until(timeout: 20) { s.evaluate_script('got.fetch && got.xhr ? got : null') }
   end
 
-  # (…`got` came `at` ms of the virtual clock after the request — exactly, however loaded the machine — and as long or
+  # (…`got` came `at` ms of the virtual clock after the request — exactly, unless the worker's thread was stopped longer
+  # than the page's in the turn the request's event ran in: the answer carries its scripts' time, and a 60 ms stop there
+  # times the 0 ms row's 50 ms timeout out, in a browser too — and as long or
   # longer on `performance.now()`, which shows the time the scripts ran for beside it — the page's and the worker's that
   # answered, which its answer carries — hundreds of milliseconds of it on a machine under 64 CPU burners — at the
   # 0.1 ms `performance.now()` resolves to, the difference of two of its readings a double's: 99.99999999999997)
