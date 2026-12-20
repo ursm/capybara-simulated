@@ -306,6 +306,25 @@ RSpec.describe 'Worker clock', engine_global: true do
     expect(waited).to be_between(300, 1000)
   end
 
+  # …past what starting it took, the same every run (Browser::WORKER_START_MS): a worker made on its predecessor's
+  # first message begins a start on from it. A step of `now()`'s resolution put each one tick on, a difference of two
+  # time origins a double can read as 0.09985 (hr-time/clamped-time-origin.html).
+  it 'begins its clock past its start' do
+    session = visit_page('postMessage([performance.timeOrigin, performance.now()]);', <<~SCRIPT)
+      const url = URL.createObjectURL(new Blob(['postMessage(performance.timeOrigin);'], {type: 'text/javascript'}));
+      window.origins = [];
+      const next = () => {
+        const worker = new Worker(url);
+        worker.onmessage = (e) => { window.origins.push(e.data); if (window.origins.length < 10) next(); };
+      };
+      next();
+    SCRIPT
+    _origin, start = session.evaluate_script('window.log[0][0]')
+    expect(start).to eq(1)
+    origins = poll_until { (o = session.evaluate_script('window.origins')).size == 10 && o }
+    expect(origins.each_cons(2).map {|a, b| b - a }).to all(be >= 0.9)
+  end
+
   # …nor is its making any of its maker's time: the real time its spawn takes — its thread started, its isolate begun,
   # 10 ms at rest and 70 under load — is the host's, which a browser's `new Worker()` returns before. Counted as the
   # page's script time, its clock read eight spawns' worth on (158 ms), and the timers it set before them ran that much

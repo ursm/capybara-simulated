@@ -254,7 +254,11 @@ worker, dedicated, shared or service, sets as its own scripts have run its
 `Date` past the clock it follows falls due on that clock all the same, running
 with its `Date` lifted to the timer's time
 (`Timer::not_early`, timers.rs), where HTML would run it that much later: falling due
-later would move it by the driver's own script time too; and a worker's
+later would move it by the driver's own script time too; and a worker timer due less
+than a frame (`FRAME_STEP_MS`, 16 ms) ahead of the clock it follows runs at that
+window's next frame (`Browser#worker_due_within`), up to a frame late — a service
+worker's 10 ms timer answers at 16: a finer step would cost more worker round trips
+per virtual second; and a worker's
 `Date` stays its maker's document's, where a next page's begins again at the
 wall clock, so a service worker that outlives a page reads as far ahead of the
 next one as the last page's virtual time ran ahead of real time — every
