@@ -94,8 +94,8 @@ impl ElemName for Name<'_> {
 // What the tree builder asks of a node it made: its name (boxed, so a reference to it outlives the list growing),
 // its template contents' handle, and whether it is a MathML `annotation-xml` integration point. And where the parse put
 // it — its parent and how deep that is: a document 0, a template's contents (or a declarative shadow root) as deep as
-// its template (or host), so nesting templates counts every element around them, as Chrome's open-element stack does
-// (`Sink::insertion_parent`).
+// its template (the template under its host), so nesting templates counts every element around them, as Chrome's
+// stack of open elements does (`Sink::insertion_parent`).
 #[derive(Default)]
 struct Node {
     name: Option<Box<QualName>>,
@@ -373,7 +373,8 @@ impl TreeSink for Sink {
         let root = self.new_handle(Node::default());
         let mut nodes = self.nodes.borrow_mut();
         nodes[*template as usize].contents = root;
-        nodes[root as usize].depth = nodes[*host as usize].depth;
+        // (…as deep as the template, which is on the stack of open elements while its content is parsed)
+        nodes[root as usize].depth = nodes[*host as usize].depth + 1;
         let parent = match nodes[*host as usize].contents {
             0 => *host,
             contents => contents,

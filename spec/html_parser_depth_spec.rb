@@ -41,5 +41,18 @@ RSpec.describe 'the HTML parser' do
       })()
     JS
     expect(got).to eq([401, 109, 292, 400])
+
+    # (…and a declarative shadow root's, the template still open around them as they are parsed — Chrome's figures)
+    body    = "#{'<div>' * 300}<div id=h><template shadowrootmode=open>#{'<span>' * 400}x</template></div>"
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=utf-8><body>#{body}"]] })
+    session.visit '/'
+    got = session.evaluate_script(<<~'JS')
+      (() => {
+        let depth = 0, e = document.getElementById('h').shadowRoot;
+        while (e.firstElementChild) { e = e.firstElementChild; depth++; }
+        return [depth, e.parentNode.children.length];
+      })()
+    JS
+    expect(got).to eq([209, 192])
   end
 end
