@@ -60,6 +60,14 @@ const FUNCTION_METHODS = new Set(['apply', 'bind', 'call']);
 const ACCESSORS = new Set(['buffer', 'byteLength', 'byteOffset']);
 // (…and the statics that walk a list by its iterator: `arrayFrom` — engine.js's `listFrom` is called instead)
 const ITERATING_CALLS = new Set(['arrayFrom', 'objectFromEntries']);
+// (…and the streams the bindings make, which read what they are handed — an underlying source, sink or transformer, a
+// queuing strategy — as a WebIDL dictionary, `type`, `pull`, `cancel`, `highWaterMark` …, through its prototype chain,
+// and one not handed as `{}`: each is handed, and an object literal handed one is of no prototype, `__proto__: null`, so
+// no member a page put on Object.prototype is read — streams.js `DEFAULT_STRATEGY` where the default will do)
+const STREAM_CLASSES = new Map([['ReadableStream', 2], ['WritableStream', 2], ['TransformStream', 3]]);
+const nullPrototype = (property) => property.type === 'Property' && !property.computed && !property.shorthand
+  && ((property.key.type === 'Identifier' && property.key.name === '__proto__') || property.key.value === '__proto__')
+  && property.value.type === 'Literal' && property.value.value === null;
 
 const sources = readdirSync(SRC, { recursive: true }).filter((entry) => entry.endsWith('.js') && entry !== 'intrinsics.js').sort();
 let failures = 0;
@@ -123,6 +131,17 @@ for (const entry of sources) {
     if (inFunction && node.type === 'CallExpression' && node.callee.type === 'Identifier' && ITERATING_CALLS.has(node.callee.name)) {
       console.error(`${at}: \`${node.callee.name}(…)\` walks its argument by its iterator — call engine.js's list helper`);
       failures++;
+    }
+    if (node.type === 'NewExpression' && node.callee.type === 'Identifier' && STREAM_CLASSES.has(node.callee.name)) {
+      if (node.arguments.length < STREAM_CLASSES.get(node.callee.name)) {
+        console.error(`${at}: \`new ${node.callee.name}\` handed fewer dictionaries than it reads — hand each (streams.js \`DEFAULT_STRATEGY\`)`);
+        failures++;
+      }
+      for (const argument of node.arguments) {
+        if (argument.type !== 'ObjectExpression' || argument.properties.some(nullPrototype)) continue;
+        console.error(`${path}:${argument.loc.start.line}:${argument.loc.start.column + 1}: a dictionary handed \`new ${node.callee.name}\` with a prototype — \`__proto__: null\``);
+        failures++;
+      }
     }
     if (inFunction && node.type === 'ForOfStatement') {
       console.error(`${at}: for…of — walk the list by index`);
