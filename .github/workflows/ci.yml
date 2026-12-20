@@ -14,11 +14,11 @@ jobs:
   # versions.
   test:
     runs-on: ubuntu-latest
-    # Runs in 10-15 min, the native extension's cold build included; the cap is there for the runner-side hangs (an apt mirror
-    # that never answers has stalled this step for 20+ min more than once), which
-    # GitHub would otherwise let sit for its 6-hour default before anyone can
+    # Runs in 15-25 min: about 15 with the Rust build cache warm, 8 more for the native extension's cold build (a branch's
+    # first run). The cap is there for the runner-side hangs (an apt mirror that never answers has stalled this step for
+    # 20+ min more than once), which GitHub would otherwise let sit for its 6-hour default before anyone can
     # `gh run rerun --failed`.
-    timeout-minutes: 25
+    timeout-minutes: 35
 
     strategy:
       fail-fast: false
