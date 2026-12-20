@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'capybara/simulated'
+require 'tmpdir'
 require_relative 'support/session_teardown'
 
 # The parts of Capybara's driver contract the driver answers as its other drivers do: an async script that throws, the
@@ -108,23 +109,89 @@ RSpec.describe 'the driver contract' do
   end
 
   describe 'with_playwright_page' do
-    it 'calls a function literal with its argument' do
+    it "evaluates as Playwright's page.evaluate does: a function by its value, called with its arg, its promise awaited" do
       session = session_at_page
       session.driver.with_playwright_page do |pw|
-        expect(pw.evaluate('(n) => n * 2', 21)).to eq(42)
-        expect(pw.evaluate('() => document.title')).to eq('main')
+        expect(pw.evaluate('(n) => n * 2', arg: 21)).to eq(42)
+        expect(pw.evaluate('function () { return document.title }')).to eq('main')
         expect(pw.evaluate('document.title')).to eq('main')
+        expect(pw.evaluate('(() => 1)()')).to eq(1)
+        expect(pw.evaluate('async () => 3')).to eq(3)
+        expect(pw.evaluate('() => document.getElementById("s")')).to be_a(Capybara::Simulated::Node)
+        expect { pw.evaluate('async () => { throw new Error("nope") }') }.to raise_error(RustyRacer::RuntimeError, /nope/)
+        expect(pw.eval_on_selector('#s', '(s, v) => s.options[v].text', arg: 1)).to eq('B')
       end
     end
 
-    it 'takes what it arms or listens with, and raises for what it does not model' do
+    it "hands the page's console lines, uncaught errors and dialogs to its listeners until the session's reset" do
+      session = session_at_page
+      lines, errors, dialogs = [], [], []
+      session.driver.with_playwright_page do |pw|
+        pw.on('console', ->(msg) { lines << [msg.type, msg.text] })
+        pw.on('pageerror', ->(error) { errors << [error.name, error.message] })
+        pw.on('dialog', lambda {|dialog|
+          dialogs << [dialog.type, dialog.message]
+          dialog.dismiss
+        })
+      end
+      session.execute_script(<<~JS)
+        console.warn('careful', 1);
+        setTimeout(() => { throw new TypeError('boom') });
+        window.answer = confirm('sure?');
+      JS
+      session.evaluate_script('1') # (…a step, for the timer's throw)
+      expect(lines).to include(['warning', 'careful 1'])
+      expect(errors).to eq([%w[TypeError boom]])
+      expect(dialogs).to eq([['confirm', 'sure?']])
+      expect(session.evaluate_script('window.answer')).to be(false)
+
+      session.reset!
+      session.visit '/'
+      session.execute_script("console.log('after')")
+      expect(lines.map(&:last)).not_to include('after')
+    end
+
+    it "begins the next document's Date at the time its clock was installed at" do
+      session = session_at_page
+      session.driver.with_playwright_page {|pw| pw.clock.install(time: Time.utc(2025, 6, 5, 22)) }
+      session.visit '/'
+      expect(session.evaluate_script('new Date().getUTCFullYear()')).to eq(2025)
+      session.reset!
+      session.visit '/'
+      expect(session.evaluate_script('new Date().getUTCFullYear()')).to eq(Time.now.utc.year)
+    end
+
+    it 'hands back the download the block began' do
+      was = ENV.fetch('CSIM_DOWNLOADS_DIR', nil)
+      Dir.mktmpdir do |dir|
+        ENV['CSIM_DOWNLOADS_DIR'] = dir
+        session = session_at_page
+        session.driver.with_playwright_page do |pw|
+          download = pw.expect_download do
+            session.execute_script(<<~JS)
+              const a = document.createElement('a');
+              a.href = 'data:text/plain,hi'; a.download = 'hi.txt';
+              document.body.append(a); a.click();
+            JS
+          end
+          expect(download.suggested_filename).to eq('hi.txt')
+          expect(File.read(download.path)).to eq('hi')
+          expect { pw.expect_download(timeout: 100) {} }.to raise_error(Capybara::ExpectationNotMet)
+        end
+      end
+    ensure
+      ENV['CSIM_DOWNLOADS_DIR'] = was
+    end
+
+    it 'takes what it only arms, and raises for what it does not model' do
       session = session_at_page
       session.driver.with_playwright_page do |pw|
-        expect(pw.on('console', ->(_) {})).to be_nil
-        expect(pw.clock.set_fixed_time(Time.now)).to be_nil
+        expect(pw.route('**/*', ->(_) {})).to be_nil
         expect(pw.viewport_size).to eq(width: session.driver.current_browser.viewport_width,
                                        height: session.driver.current_browser.viewport_height)
         expect { pw.keyboard }.to raise_error(Capybara::NotSupportedByDriverError, /Page#keyboard/)
+        expect { pw.clock.fast_forward(1000) }.to raise_error(Capybara::NotSupportedByDriverError, /Clock#fast_forward/)
+        expect { pw.on('request', ->(_) {}) }.to raise_error(Capybara::NotSupportedByDriverError, /"request"/)
         expect(pw).not_to respond_to(:wait_for_selector)
       end
     end

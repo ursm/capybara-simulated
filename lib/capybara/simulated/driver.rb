@@ -323,12 +323,12 @@ module Capybara
       # Playwright-driver compatibility: a suite written for capybara-playwright-driver reaches the browser through
       # `page.driver.with_playwright_page { |pw_page| … }` — Discourse's system specs on every example (a console logger, a
       # CDP timezone override, a fixed clock), Mastodon's to listen to the console. Yields a `FakePlaywrightPage`: the part
-      # of Playwright's Page this engine models, by name — what it can do, done (`evaluate`, `locator`, the viewport, a
-      # screenshot), and what a suite only arms or listens with and that has nothing to act on here, taken and ignored, each
-      # named below. Anything else raises Capybara::NotSupportedByDriverError, so a test never goes on believing an action
-      # ran that did not.
+      # of Playwright's Page this engine models, by name — what it can do, done (`evaluate`, `locator`, the page's events,
+      # its clock's start, the viewport, a screenshot, a download), and what a suite only arms and that has nothing to act
+      # on here, taken and ignored, each named below. Anything else raises Capybara::NotSupportedByDriverError, so a test
+      # never goes on believing an action ran that did not.
       def with_playwright_page
-        yield FakePlaywrightPage.new(current_browser) if block_given?
+        yield FakePlaywrightPage.new(self, current_browser) if block_given?
       end
 
       # What a browser's automation grants a page, here the session's: `clipboard-read` and `clipboard-write`, without which
@@ -345,7 +345,10 @@ module Capybara
       end
 
       class FakePlaywrightPage
-        def initialize(browser) = (@browser = browser)
+        def initialize(driver, browser)
+          @driver  = driver
+          @browser = browser
+        end
 
         # (…`pw_page.context`, a Playwright test's way to the browser: its permissions and cookies the session's, a CDP
         # session to say what our engine has no use for — and nothing else, which raises)
@@ -361,29 +364,77 @@ module Capybara
           def send_message(*, **) = {}
           def detach = nil
         end
-        # (…`pw_page.clock`, Playwright's fake timers: the page's clock is the driver's own virtual one, which nothing here
-        # sets — `install` and `set_fixed_time` are taken and ignored, the page's `Date` going on as it runs)
-        class FakeClock
-          def install(**) = nil
-          def set_fixed_time(*) = nil
+        # (…`pw_page.clock`, Playwright's fake timers, as far as a page's clock here can be set: the time the documents
+        # loaded from now on begin their `Date` at, which goes on as their clock runs (Browser#install_page_clock). So
+        # `set_fixed_time` and `set_system_time` set where it starts, as `install` does, and do not freeze it; what drives
+        # the clock by hand — `fast_forward`, `run_for`, `pause_at` — raises, the page's clock the driver's own.)
+        FakeClock = Struct.new(:browser) do
+          def install(time: nil)
+            browser.install_page_clock(time) if time
+            nil
+          end
+          def set_fixed_time(time)  = install(time: time)
+          def set_system_time(time) = install(time: time)
+
+          def method_missing(name, *)
+            raise Capybara::NotSupportedByDriverError,
+                  "capybara-simulated does not model Playwright's Clock##{name} (with_playwright_page)"
+          end
+          def respond_to_missing?(*) = false
+        end
+        # (…what the page's events hand a listener (`on`): a console line, an uncaught error, a dialog — whose `accept` and
+        # `dismiss` answer it as `alert` / `confirm` / `prompt` / `beforeunload` would be)
+        FakeConsoleMessage = Struct.new(:type, :text)
+        FakePageError      = Struct.new(:name, :message, :stack)
+        FakeDialog         = Struct.new(:type, :message, :default_value, :answer) do
+          def accept(prompt_text = nil)
+            answer.call(type == 'prompt' ? (prompt_text || default_value).to_s : (type == 'alert' ? nil : true))
+          end
+          def dismiss = answer.call(type == 'confirm' || type == 'beforeunload' ? false : nil)
+        end
+        # (…the console's levels by Playwright's name for each, where it has another)
+        CONSOLE_TYPES = {'warn' => 'warning', 'group' => 'startGroup', 'groupCollapsed' => 'startGroupCollapsed'}.freeze
+        # (…`expect_download`'s answer: the file the download was saved to, under `downloads_directory`)
+        FakeDownload = Struct.new(:url, :path) do
+          def suggested_filename = File.basename(path)
+          def save_as(to) = FileUtils.cp(path, to)
+          def failure = nil
         end
 
         def context = FakeContext.new(@browser)
-        def clock   = FakeClock.new
+        def clock   = FakeClock.new(@browser)
         def url     = @browser.current_url
 
-        # Playwright's `page.evaluate(expression, arg)`: a string of a function literal is called, with `arg` where one is
-        # given; any other string is evaluated as an expression.
-        def evaluate(js, *arg)
-          src = js.to_s.strip
-          return @browser.evaluate_script(src) unless function_literal?(src)
-
-          @browser.evaluate_script("(#{src})(...arguments)", arg)
+        # `pw_page.on(event, handler)`, for the page's events this engine has: 'console', 'pageerror' and 'dialog', each
+        # until the session's reset (Browser#listen_page_event). A dialog a listener neither accepts nor dismisses takes
+        # the default answer, where Playwright's would wait for one.
+        def on(event, handler = nil, &block)
+          handler ||= block
+          listener =
+            case event.to_s
+            when 'console'   then ->(level, text) { handler.call(FakeConsoleMessage.new(CONSOLE_TYPES.fetch(level, level), text)) }
+            when 'pageerror' then ->(name, message, stack) { handler.call(FakePageError.new(name, message, stack)) }
+            when 'dialog'    then ->(*dialog) { handler.call(FakeDialog.new(*dialog)) }
+            else raise Capybara::NotSupportedByDriverError, "capybara-simulated has no Playwright page event #{event.to_s.inspect}"
+            end
+          @browser.listen_page_event(event.to_s, listener)
+          nil
         end
-        # …and `page.eval_on_selector(selector, function, arg)`: the function called with the selector's first match.
-        def eval_on_selector(selector, js, *arg)
-          element = Capybara.current_session.find(:css, selector)
-          Capybara.current_session.evaluate_script("(#{js.to_s.strip})(...arguments)", element, *arg)
+
+        # Playwright's `page.evaluate(expression, arg:)`: the expression's value — called, with `arg`, where it is a
+        # function, as Playwright decides by the value — awaited where it is a promise, its elements as nodes.
+        def evaluate(expression, arg: nil) = settled(<<~JS, expression.to_s, arg)
+          const v = arguments[0];
+          return typeof v === 'function' ? v(arguments[1]) : v;
+        JS
+        # …and `page.eval_on_selector(selector, expression, arg:)`: the function called with the selector's first match.
+        def eval_on_selector(selector, expression, arg: nil, **)
+          element = @driver.find_css(selector.to_s).first
+          raise Capybara::ElementNotFound, "eval_on_selector: no element matches #{selector.inspect}" unless element
+
+          settled(<<~JS, expression.to_s, element, arg)
+            return arguments[0](arguments[1], arguments[2]);
+          JS
         end
         # `pw_page.locator(selector)` returns a Locator that proxies
         # click / fill / count / etc. through Capybara's current
@@ -419,18 +470,25 @@ module Capybara
           nil
         end
 
-        # What a suite arms or listens with that has nothing to act on here, taken and ignored: an event listener — the
-        # console, a page error, a dialog — no event of this engine's reaches; a media emulation and a route, which no
-        # request of the page's passes through; a wait for a load state, which every command already settles. And a
-        # download's wait, whose block — the action that downloads — runs, with no Download to hand back.
-        def on(*) = nil
+        # `pw_page.expect_download { … }`: the download the block's action began, once it is saved — or
+        # Capybara::ExpectationNotMet where none is, by `timeout` (ms; Capybara's wait time by default).
+        def expect_download(timeout: nil, **)
+          seen = @browser.saved_downloads.size
+          yield if block_given?
+          deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + (timeout ? timeout / 1000.0 : Capybara.default_max_wait_time)
+          until (download = @browser.saved_downloads[seen])
+            raise Capybara::ExpectationNotMet, 'expect_download: no download began' if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+
+            @browser.tick_real_time
+          end
+          FakeDownload.new(*download)
+        end
+
+        # What a suite arms that has nothing to act on here, taken and ignored: a media emulation and a route, which no
+        # request of the page's passes through, and a wait for a load state, which every command already settles.
         def emulate_media(**) = nil
         def route(*) = nil
         def wait_for_load_state(**) = nil
-        def expect_download(**)
-          yield if block_given?
-          nil
-        end
 
         # Anything else of Playwright's Page — the mouse, the touchscreen, the keyboard, a selector's wait — is not
         # modelled: raised, rather than answered with a stand-in a test would take for the action done.
@@ -440,8 +498,22 @@ module Capybara
         end
         def respond_to_missing?(*) = false
 
-        private def function_literal?(src)
-          src.match?(/\A(\(?\s*(async\s+)?(\(.*?\)|\w+)\s*=>|\(?\s*(async\s+)?function\s*\*?\s*\()/m)
+        # (…`body` run with `expression` evaluated — as a parenthesised expression, so that a function's text is a function,
+        # else as a script — and the rest of `args` after it, its answer awaited, a rejection raised as a throw is)
+        private def settled(body, expression, *args)
+          answer = @driver.evaluate_async_script(<<~JS, expression, *args)
+            const done = arguments[arguments.length - 1], args = Array.prototype.slice.call(arguments, 0, -1);
+            new Promise((resolve) => {
+              try { args[0] = (0, eval)('(' + args[0] + '\\n)'); } catch (e) {
+                if (!(e instanceof SyntaxError)) throw e;
+                args[0] = (0, eval)(args[0]);
+              }
+              resolve((function () { #{body} }).apply(null, args));
+            }).then((value) => done({ value }), (e) => done({ rejected: String(e && e.stack || e) }));
+          JS
+          raise RustyRacer::RuntimeError, answer['rejected'] if answer.key?('rejected')
+
+          answer['value']
         end
       end
 

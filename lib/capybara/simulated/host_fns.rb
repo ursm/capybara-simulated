@@ -63,7 +63,7 @@ module Capybara
         # A window `window.open` made in this isolate closing, or closed (window.js): its RealmWindow asks again.
         'windowRealmsChanged'          => ->(b) { b.window_realms_changed; nil },
         'modalDialog'                  => ->(b, type, message, default_value, realm) { b.handle_modal(type, message, default_value, realm) },
-        'logConsole'                   => ->(b, severity, message) { b.log_console(severity, message); nil },
+        'logConsole'                   => ->(b, severity, message, error) { b.page_console(severity, message, error); nil },
         'eventSourceOpen'              => ->(b, request) { b.event_source_open(request) },
         'eventSourceClose'             => ->(b, id) { b.event_source_close(id); nil },
         'wsOpen'                       => ->(b, request) { b.ws_open(request) },

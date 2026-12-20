@@ -2149,6 +2149,9 @@ module Capybara
         pending = @runtime.call('takePendingDownload')
         save_download(pending) if pending.is_a?(Hash) && pending['url']
       end
+      # …and the downloads this session saved, in order: each its URL and the file it was saved to
+      # (`save_downloaded_response`).
+      def saved_downloads = @saved_downloads || []
 
       # A download's resource saved to `downloads_directory` — `download` the one a hyperlink planned (navigation_plan.rs
       # `takeDownload`: its URL, file name, the realm whose document planned it and the link's referrer policy), by that
@@ -2643,7 +2646,7 @@ module Capybara
       def clear_trace!
         @trace         = nil
         @pending_trace = nil
-        @runtime.call('setTraceActive', false)
+        @runtime.call('setTraceActive', console_wanted?)
       end
 
       # Wraps a driver action so the trace records description, urls,
@@ -2711,6 +2714,38 @@ module Capybara
         return unless @trace&.recording?
         @trace.log_console(severity, annotate_console_message(severity, message))
       end
+
+      # A line the page's console printed (console.js `logger`), at its log level — or, at 'pageerror', an uncaught
+      # exception or unhandled rejection no handler of the page's cancelled (`logUncaught`), `error` its
+      # [name, message, stack]: to the suite's listeners (`listen_page_event`), then the trace, as a `console.error` line.
+      def page_console(severity, message, error)
+        if severity == 'pageerror'
+          emit_page_event('pageerror', *error)
+          severity = 'error'
+        else
+          emit_page_event('console', severity, message.to_s)
+        end
+        log_console(severity, message)
+      end
+
+      # The page events a suite listens to (Driver::FakePlaywrightPage#on): a console line ('console': the level and the
+      # text), an uncaught error ('pageerror': its name, message and stack) and a dialog ('dialog': its type, message and
+      # default value, and a function to answer it with) — `handler` called with each as it comes, until the session's
+      # reset, as a Playwright page's listeners go with its context. A console line crosses from the page only while
+      # something wants it (`console_wanted?`).
+      PAGE_EVENTS = %w[console pageerror dialog].freeze
+      def listen_page_event(event, handler)
+        raise ArgumentError, "no page event #{event.inspect} (one of #{PAGE_EVENTS.join(', ')})" unless PAGE_EVENTS.include?(event)
+
+        ((@page_listeners ||= {})[event] ||= []) << handler
+        @runtime.call('setTraceActive', true)
+      end
+
+      private def emit_page_event(event, *args)
+        @page_listeners&.[](event)&.each {|handler| handler.call(*args) }
+      end
+      # Whether the page's console lines are wanted on this side: by a trace, a listener, or the stderr mirror.
+      private def console_wanted? = !@trace.nil? || !@page_listeners.nil? || CONSOLE_STDERR
 
       # info/debug/log lines almost never carry stack traces — keep them
       # out of the regex pass so per-call cost stays at the severity gate.
@@ -3761,6 +3796,9 @@ module Capybara
         @pending_trace    = @trace
         @trace            = nil
         @recording_action = false
+        @page_listeners   = nil   # (…and the suite's listeners to its page: `listen_page_event`)
+        @page_clock       = nil   # (…and the clock it set: `install_page_clock`)
+        @saved_downloads  = nil   # (…and the downloads its pages saved: `saved_downloads`)
         # Cancel any open SSE reader threads — the new VM has no JS-side
         # EventSource instances to dispatch into, and the old handles
         # would collide on the fresh handle counter the bridge starts
@@ -3790,10 +3828,8 @@ module Capybara
         @browsing_context_group.renew
         @runtime.reset_page
         @runtime.call('forgetOrigins')
-        # Per-visit ctx rebuild drops the JS-side trace-active flag,
-        # so re-flip it if we're carrying a pending trace into the
-        # next visit.
-        @runtime.call('setTraceActive', false)
+        # (…the console's lines wanted by nothing of the last test's: the trace it had is pending, its listeners gone)
+        @runtime.call('setTraceActive', console_wanted?)
         reset_timer_state
         # (…and nothing the last test's pages planned is owed to a poll: `take_planned`)
         @plans_left = false
@@ -6651,10 +6687,22 @@ module Capybara
       # How far the host's clock (`Time.now`, which a test's `travel_to` moves) stands off the real one, read as `real_ms`
       # — the same read the document's time origin is taken from — in milliseconds: what a window's document's time origin
       # holds as the host boots it (agent_clock.rs `WindowClock#travel_taken`).
-      def time_travel_offset_ms(real_ms) = @runtime.window_clock.travel_taken(Time.now.to_f, real_ms)
+      def time_travel_offset_ms(real_ms) = @runtime.window_clock.travel_taken(host_clock_s(real_ms), real_ms)
       # …and what a document this isolate loads into a window the page opened holds: its opener's offset, where the host's
       # clock has not moved since (`WindowClock#travel_kept`).
-      def window_travel_offset_ms = @runtime.window_clock.travel_kept(Time.now.to_f, Process.clock_gettime(Process::CLOCK_REALTIME, :float_millisecond))
+      def window_travel_offset_ms
+        real_ms = Process.clock_gettime(Process::CLOCK_REALTIME, :float_millisecond)
+        @runtime.window_clock.travel_kept(host_clock_s(real_ms), real_ms)
+      end
+      # The clock a suite set for its pages (`pw_page.clock.install(time:)`, Driver::FakePlaywrightPage): `time` now, going
+      # on at real time from here. A document loaded from now on, until the session's reset, takes its `Date` from it
+      # instead of from the host's clock; the document loaded already keeps its own.
+      def install_page_clock(time)
+        @page_clock = [time.to_f * 1000, Process.clock_gettime(Process::CLOCK_REALTIME, :float_millisecond)]
+      end
+      # (…the time a document's `Date` begins at, read as the real clock reads `real_ms`, in seconds: the suite's clock for
+      # its pages where it set one, else the host's)
+      private def host_clock_s(real_ms) = @page_clock ? (@page_clock[0] + real_ms - @page_clock[1]) / 1000 : Time.now.to_f
 
       # A document loaded, its client reported: the reserved client its navigation made of it let go of where the report
       # made it none — a document of an opaque origin (a CSP-sandboxed one) is no client — `clients.get` of it then none.
@@ -11574,10 +11622,16 @@ module Capybara
       # the test.
       # (…a dialog of realm `realm`'s document answered by a handler of its window's alone, as selenium's
       # `switch_to.alert` finds the current window's: Driver#take_modal_handler — another window's taking the default)
+      # (…and told the suite's listeners first, any of which may answer it — `listen_page_event`: a handler armed by
+      # `accept_confirm` and the like answers it over theirs)
       def handle_modal(type, message, default_value, realm = 0)
+        answered = nil
+        emit_page_event('dialog', type.to_s, message.to_s, default_value.to_s, ->(answer) { answered ||= [answer] })
         handler = @driver&.take_modal_handler(traversable_id_of(realm))
         if handler
           handler.call(type, message, default_value)
+        elsif answered
+          answered.first
         else
           case type.to_s
           when 'alert'   then nil
@@ -12257,7 +12311,8 @@ module Capybara
         filename = Native.download_filename(content_disposition_header(headers), url.to_s, hint, ctype)
         dir = downloads_directory
         FileUtils.mkdir_p(dir)
-        File.binwrite(File.join(dir, filename), read_rack_body(body))
+        File.binwrite(path = File.join(dir, filename), read_rack_body(body))
+        (@saved_downloads ||= []) << [url.to_s, path]
       end
 
       # …a `data:` URL's, its response its own: no request made of it, and nothing saved of one that is no such URL.
