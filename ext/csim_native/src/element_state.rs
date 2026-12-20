@@ -745,10 +745,11 @@ impl RealmArena {
     pub(crate) fn is_popover_open(&self, id: NodeId) -> bool {
         self.has_state(id, STATE_POPOVER_OPEN) && self.is_connected(id)
     }
-    // `:modal`: a dialog shown modally that is still open (any way of closing it drops the `open` attribute), in a
-    // document.
+    // `:modal`: a dialog whose is modal flag is set, in a document — which closing it or taking it out of the document
+    // clears, and removing its `open` attribute does not (HTML: that runs the dialog cleanup steps alone, and "the Document
+    // will still be blocked by a modal dialog"; Chrome).
     pub(crate) fn is_modal(&self, id: NodeId) -> bool {
-        self.get(id).is_some_and(|n| n.state & STATE_MODAL != 0 && n.plain_attr("open").is_some()) && self.is_connected(id)
+        self.has_state(id, STATE_MODAL) && self.is_connected(id)
     }
     // `:placeholder-shown`: a `<textarea>`, or an `<input>` of a type the `placeholder` applies to, with one and an
     // empty value — the SANITIZED value, as it is shown.
@@ -851,27 +852,33 @@ impl RealmArena {
         answer
     }
 
-    // `:target`: the realm document's target element (target.js) — its indicated part for its target fragments, tried
-    // in turn: the first element of its tree (not a shadow tree) with that id, else the first HTML `<a>` with that name.
-    // Only an element whose own id or name is one of them can be, so every other answers without walking the tree.
+    // `:target`: the realm document's target element (HTML "scroll to the fragment" sets it to the indicated part of its
+    // fragment, and nothing else moves it: an id written later makes no other element the target, nor the target none —
+    // Chrome, Firefox), connected to that document — or, while the document's parser runs, the indicated part as it
+    // resolves now ("try to scroll to the fragment", tried again until it is found or the parser stops) — which only an
+    // element whose own id or name is one of the fragments can be, so every other answers without walking the tree.
     pub(crate) fn is_target(&self, id: NodeId) -> bool {
-        let Some((doc, fragments)) = &self.target else { return false };
-        let Some(n) = self.get(id) else { return false };
-        let named = |n: &NodeData, f: &str| n.is_html_named("a") && n.plain_attr("name") == Some(f);
-        let candidate = |f: &String| n.get_attr("id") == Some(f.as_str()) || named(n, f);
-        if !fragments.iter().any(candidate) || self.root_of(id) != *doc {
-            return false;
+        let Some(target) = &self.target else { return false };
+        if !(target.tries && self.document_states.lifecycle(target.doc).is_parsing()) {
+            return target.element == Some(id) && self.root_of(id) == target.doc;
         }
-        self.indicated_part(*doc, fragments) == Some(id)
+        let Some(n) = self.get(id) else { return false };
+        let named = |f: &str| n.is_html_named("a") && n.plain_attr("name") == Some(f);
+        target.fragments.iter().any(|f| n.get_attr("id") == Some(f.as_str()) || named(f))
+            && self.root_of(id) == target.doc
+            && self.indicated_part(target.doc, &target.fragments) == Some(id)
     }
     // The target element of the document `doc` in realm `cid`, or none.
     pub(crate) fn target_element_of(&self, cid: i32, doc: NodeId) -> Option<NodeId> {
-        let (target_doc, fragments) = self.realm_state(cid)?.target.as_ref()?;
-        (*target_doc == doc).then(|| self.indicated_part(doc, fragments)).flatten()
+        let target = self.realm_state(cid)?.target.as_ref().filter(|t| t.doc == doc)?;
+        if target.tries && self.document_states.lifecycle(doc).is_parsing() {
+            return self.indicated_part(doc, &target.fragments);
+        }
+        target.element.filter(|&e| self.root_of(e) == doc)
     }
     // …its indicated part for its target fragments: the first element of its tree with the id of one of them, tried in
     // turn, else the first HTML `<a>` with that name.
-    fn indicated_part(&self, doc: NodeId, fragments: &[String]) -> Option<NodeId> {
+    pub(crate) fn indicated_part(&self, doc: NodeId, fragments: &[String]) -> Option<NodeId> {
         let named = |n: &NodeData, f: &str| n.is_html_named("a") && n.plain_attr("name") == Some(f);
         fragments.iter().find_map(|f| {
             self.find_in_tree(doc, |_, e| e.get_attr("id") == Some(f.as_str())).or_else(|| self.find_in_tree(doc, |_, e| named(e, f)))

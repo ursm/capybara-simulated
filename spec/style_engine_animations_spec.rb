@@ -848,7 +848,42 @@ RSpec.describe 'style engine animations', engine_global: true do
     expect(read).to eq(['0px', 8, '7px', '30px', 38])
   end
 
+  # …and an animation a state starts runs, on an element styled before the state flipped as on one never read.
+  it 'runs an animation a hover starts on an element read before it' do
+    s = page('<p id="p">p</p>', '@keyframes grow { from { width: 100px } to { width: 300px } } ' \
+                                '#p { width: 100px } #p:hover { animation: grow 1s linear forwards }')
+    read = [s.evaluate_script("getComputedStyle(document.getElementById('p')).width")]
+    s.find('#p').hover
+    s.evaluate_async_script('setTimeout(arguments[0], 1100)')
+    read << s.evaluate_script(<<~JS)
+      (() => {
+        const p = document.getElementById('p');
+        return [getComputedStyle(p).width, p.getBoundingClientRect().width, p.getAnimations().length];
+      })()
+    JS
+    expect(read).to eq(['100px', ['300px', 300, 1]])
+  end
+
   # ── CSS transitions as the model's own objects ──
+  # `cancel()` takes a CSS transition's effect away (Web Animations §4.4.15 "cancel an animation"): the value is the
+  # after-change one at once, and stays it, with a `transitioncancel` owed.
+  it 'drops a canceled transition' do
+    s = page('<div id="a">a</div>', '#a { width: 100px; transition: width 10s linear } #a.w { width: 200px }')
+    s.execute_script("const a = document.getElementById('a'); getComputedStyle(a).width; a.className = 'w';")
+    s.evaluate_async_script('setTimeout(arguments[0], 1000)')
+    read = s.evaluate_script(<<~JS)
+      (() => {
+        const a = document.getElementById('a'), list = a.getAnimations(), mid = parseFloat(getComputedStyle(a).width);
+        list.forEach((x) => x.cancel());
+        return [list.map((x) => x.constructor.name), mid > 100 && mid < 200, getComputedStyle(a).width, a.getAnimations().length];
+      })()
+    JS
+    s.evaluate_async_script('setTimeout(arguments[0], 1000)')
+    read << s.evaluate_script("getComputedStyle(document.getElementById('a')).width")
+    read << s.evaluate_script("document.getElementById('a').getBoundingClientRect().width")
+    expect(read).to eq([['CSSTransition'], true, '200px', 0, '200px', 200])
+    expect(drain(s).grep(/\Atransition/).map {|e| e.split(':').first }).to eq(%w[transitionrun transitionstart transitioncancel])
+  end
   # A CSS transition is a `CSSTransition` naming its property, before the CSS animations in composite order, and the
   # object its events carry.
   it 'is a CSSTransition the page can hold' do

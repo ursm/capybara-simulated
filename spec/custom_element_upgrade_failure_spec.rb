@@ -11,6 +11,14 @@ RSpec.describe 'a custom element whose upgrade fails' do
     }
   }
   let(:session) { simulated_session(app) }
+  # (…CSIM_STYLE_VERIFY holding each restyle against a full one, for an example that reads a style)
+  around(:each, :style_verify) do |example|
+    saved = ENV['CSIM_STYLE_VERIFY']
+    ENV['CSIM_STYLE_VERIFY'] = '1'
+    example.run
+  ensure
+    ENV['CSIM_STYLE_VERIFY'] = saved
+  end
   before { session.visit('/') }
   after { session.reset_session! }
 
@@ -25,6 +33,24 @@ RSpec.describe 'a custom element whose upgrade fails' do
         window.removeEventListener('error', onerror);
         seen.push(host.firstChild.matches(':defined'));
         return seen;
+      })()
+    JS
+  end
+
+  # A failed upgrade leaves the element undefined (HTML: `:defined` matches an element whose custom element state is
+  # "uncustomized" or "custom") — as styled by a style read before the upgrade, which the verify holds against a style
+  # made afresh.
+  it 'leaves an element whose upgrade failed out of :defined, as styled', :style_verify do
+    expect(session.evaluate_script(<<~JS)).to eq(['rgb(0, 0, 0)', 'rgb(0, 0, 0)'])
+      (() => {
+        document.head.append(Object.assign(document.createElement('style'), {textContent: 'x-failed:defined { color: rgb(1, 2, 3) }'}));
+        host.innerHTML = '<x-failed></x-failed>';
+        const el = host.firstChild, before = getComputedStyle(el).color;
+        const onerror = (e) => e.preventDefault();
+        window.addEventListener('error', onerror);
+        customElements.define('x-failed', class extends HTMLElement { constructor() { super(); throw new RangeError('nope'); } });
+        window.removeEventListener('error', onerror);
+        return [before, getComputedStyle(el).color];
       })()
     JS
   end

@@ -494,13 +494,53 @@ RSpec.describe 'style engine invalidation', engine_global: true do
     expect(color(s, '#p')).to eq('rgb(1, 1, 1)')
   end
 
-  # An id is a state input: `:target` names one, and `<input form=…>` finds its form owner by one. (These three hold
-  # the behaviour; on this path the JS side's own writes moved the state epoch too, so they passed before the fix.)
-  it 'restyles the target when an id makes it one' do
-    s = visit('<div id="d">d</div>', head: '<style>:target { color: rgb(2, 2, 2) }</style>')
-    expect(color(s, 'div', 'location.hash = "#x"; getComputedStyle(document.getElementById("d")).color; document.getElementById("d").id = "x";')).to eq('rgb(2, 2, 2)')
+  # The target element is the one scrolling to the fragment found (HTML "scroll to the fragment"), not whichever has its
+  # id now: an id written later neither takes `:target` from it nor gives it to another — until the next scroll to the
+  # fragment, a navigation to it, finds the one that has it then. Chrome 159 and Firefox: a, a, null, d.
+  it 'keeps the target element the fragment found through id changes' do
+    s = visit('<div id="a">a</div><div id="d">d</div>', head: '<style>:target { color: rgb(2, 2, 2) }</style>')
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const a = document.getElementById('a'), d = document.getElementById('d');
+        const target = () => { const t = [a, d].find((e) => getComputedStyle(e).color === 'rgb(2, 2, 2)'); return t ? t.textContent : null; };
+        location.hash = '#a';
+        const seen = [target()];
+        a.id = 'q';
+        seen.push(target());
+        d.id = 'a';
+        seen.push(target(), document.querySelector(':target')?.textContent ?? null);
+        location.hash = '#late';
+        const late = document.body.appendChild(Object.assign(document.createElement('div'), {id: 'late'}));
+        seen.push(late.matches(':target'));
+        location.hash = '#q';
+        location.hash = '#a';
+        seen.push(target());
+        return seen;
+      })()
+    JS
+    expect(got).to eq(['a', 'a', 'a', 'a', false, 'd'])
   end
 
+  # …and a load's fragment is tried again as the parser goes on, while it indicates nothing (HTML "try to scroll to the
+  # fragment"): the element the parse reaches is the target, and stays it whatever id it is given after.
+  it 'finds the target of a load fragment the parser reaches late, and keeps it' do
+    html = '<!DOCTYPE html><html><head><style>:target { color: rgb(2, 2, 2) }</style></head><body>' \
+           '<script>window.early = document.querySelector(":target");</script><p id="other">o</p><p id="late">l</p></body></html>'
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] })
+    s.visit '/#late'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const late = document.getElementById('late'), other = document.getElementById('other');
+        const seen = [window.early, getComputedStyle(late).color];
+        late.id = 'moved';
+        other.id = 'late';
+        return seen.concat(getComputedStyle(late).color, getComputedStyle(other).color);
+      })()
+    JS
+    expect(got).to eq([nil, 'rgb(2, 2, 2)', 'rgb(2, 2, 2)', 'rgb(0, 0, 0)'])
+  end
+
+  # An id is a state input `<input form=…>` finds its form owner by.
   it 'restyles the forms whose controls an id change moves' do
     s = visit('<form id="f"></form><form id="g"></form><input form="f" required>',
               head: '<style>form:invalid { color: rgb(4, 5, 6) }</style>')
@@ -513,6 +553,68 @@ RSpec.describe 'style engine invalidation', engine_global: true do
     s = visit('<textarea id="t" required placeholder="p">x</textarea>',
               head: '<style>textarea:invalid { color: rgb(4, 5, 6) }</style>')
     expect(color(s, '#t', 'document.getElementById("t").firstChild.data = "";')).to eq('rgb(4, 5, 6)')
+  end
+
+  # Every writer of a state input restyles what reads it — the ones no state setter is involved in too: an attribute a
+  # clean control's state follows, a default value, a control inserted into or taken out of a form, one its `form`
+  # attribute gives to a form it is not in, a dialog's `open` attribute written, a modal dialog taken out of the
+  # document. Each case reads before it writes, so a style kept from before the write is what it would see.
+  it 'restyles through a state input written behind its setter' do
+    [
+      ['<input type="checkbox" id="c"><div><p id="t">t</p></div>', 'input:checked ~ div p', "c.setAttribute('checked', '')"],
+      ['<input id="c" placeholder="p"><p id="t">t</p>', 'input:not(:placeholder-shown) + p', "c.setAttribute('value', 'v')"],
+      ['<input id="c" placeholder="p"><p id="t">t</p>', 'input:not(:placeholder-shown) + p', "c.defaultValue = 'v'"],
+      ['<input id="c"><p id="t">t</p>', 'input:invalid + p', "c.setAttribute('required', '')"],
+      ['<input id="c"><p id="t">t</p>', 'input:disabled + p', "c.setAttribute('disabled', '')"],
+      ['<form id="c"></form><p id="t">t</p>', 'form:invalid + p', "c.append(Object.assign(document.createElement('input'), {required: true}))"],
+      ['<form id="c"><input required></form><p id="t">t</p>', 'form:valid + p', 'c.firstChild.remove()'],
+      ['<form id="f"></form><input id="c" form="f"><p id="t">t</p>', 'form:invalid + input + p', 'c.required = true'],
+      ['<dialog id="c">d</dialog><p id="t">t</p>', 'dialog:open + p', "c.setAttribute('open', '')"],
+      ['<dialog id="c">d</dialog><p id="t">t</p>', 'body:has(dialog:modal) p', 'c.remove()', 'c.showModal()']
+    ].each do |body, selector, write, setup|
+      s = visit(body, css: "#{selector} { color: rgb(1, 2, 3) }")
+      got = s.evaluate_script(<<~JS)
+        (() => {
+          const c = document.getElementById('c'), read = () => getComputedStyle(document.getElementById('t')).color;
+          #{setup};
+          const before = read();
+          #{write};
+          return [before, read()];
+        })()
+      JS
+      expect(got).to eq(setup ? ['rgb(1, 2, 3)', 'rgb(0, 0, 0)'] : ['rgb(0, 0, 0)', 'rgb(1, 2, 3)']), "#{selector} after #{write}"
+    end
+  end
+
+  # A shadow host matches `:hover` and `:focus-within` by what its tree holds (Selectors 4: up the flat tree), and
+  # `:focus` while the focus is in its tree (HTML §4.16.3) — and is styled by the match, read before the move as after.
+  it 'restyles a shadow host by a state its tree holds' do
+    s = visit('<div id="h"></div>', css: '#h:hover { color: rgb(1, 2, 3) } #h:focus { background-color: rgb(4, 5, 6) } ' \
+                                        '#h:focus-within { border-top-color: rgb(7, 8, 9) }')
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const h = document.getElementById('h'), sr = h.attachShadow({mode: 'open'});
+        sr.innerHTML = '<span id="s">s</span><input id="i">';
+        const read = () => {
+          const cs = getComputedStyle(h);
+          return [h.matches(':hover'), h.matches(':focus'), cs.color, cs.backgroundColor, cs.borderTopColor];
+        };
+        const seen = [read()];
+        RustyRacer.steps.hoverElement(sr.getElementById('s'));
+        seen.push(read());
+        sr.getElementById('i').focus();
+        seen.push(read());
+        sr.getElementById('i').blur();
+        seen.push(read());
+        return seen;
+      })()
+    JS
+    expect(got).to eq([
+      [false, false, 'rgb(0, 0, 0)', 'rgba(0, 0, 0, 0)', 'rgb(0, 0, 0)'],
+      [true, false, 'rgb(1, 2, 3)', 'rgba(0, 0, 0, 0)', 'rgb(1, 2, 3)'],
+      [true, true, 'rgb(1, 2, 3)', 'rgb(4, 5, 6)', 'rgb(7, 8, 9)'],
+      [true, false, 'rgb(1, 2, 3)', 'rgba(0, 0, 0, 0)', 'rgb(1, 2, 3)']
+    ])
   end
 
   it 'lets the light children of a host that gains a shadow root go' do

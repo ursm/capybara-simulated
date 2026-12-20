@@ -122,6 +122,12 @@ RSpec.describe 'element state in the native arena', engine_global: true do
       document.getElementById('pop').hidePopover();
     JS
     expect(native_ids(':modal, :popover-open')).to eq([])
+    # Removing a modal dialog's `open` runs its cleanup steps alone, which leave it modal (HTML; Chrome): closing it or
+    # taking it out of the document is what ends that.
+    session.execute_script("document.getElementById('dlg').showModal(); document.getElementById('dlg').removeAttribute('open')")
+    expect([native_ids(':modal'), native_ids(':open')]).to eq([%w[dlg], %w[det]])
+    session.execute_script("document.getElementById('dlg').remove()")
+    expect(native_ids(':modal')).to eq([])
   end
 
   it 'follows focus and hover up the tree' do
@@ -485,8 +491,12 @@ RSpec.describe 'element state in the native arena', engine_global: true do
 
     it 'sets user validity on a committed user edit and on an interactive submission' do
       session.execute_script(<<~JS)
+        customElements.define('x-face', class extends HTMLElement {
+          static formAssociated = true;
+          constructor() { super(); this.attachInternals().setValidity({valueMissing: true}, 'missing'); }
+        });
         document.body.innerHTML = '<form id=uf><input id=ut required><input id=un type=number min=5>' +
-          '<input id=uu required><button id=ub>go</button></form>';
+          '<input id=uu required><x-face id=uface></x-face><button id=ub>go</button></form>';
       JS
       expect(native_ids(':user-invalid')).to eq([])
       session.find('#ut').fill_in(with: 'x')
@@ -494,10 +504,17 @@ RSpec.describe 'element state in the native arena', engine_global: true do
       expect(native_ids(':user-invalid')).to eq(%w[ut])
       session.find('#un').fill_in(with: '3')   # kept as typed: out of range, as in a browser
       expect(native_ids('#un:user-invalid, #un:out-of-range')).to eq(%w[un])
-      # A submission — click_button too — is interactive: refused while a control is invalid, and marks every control.
+      # A submission — click_button too — is interactive: refused while a control is invalid, and marks every control —
+      # which an invalid form-associated custom element stops too, but matches neither pseudo-class: they are an input's,
+      # a textarea's and a select's alone (HTML §4.16.3; Chrome).
       session.click_button('go')
       expect(native_ids(':user-invalid')).to eq(%w[ut un uu])
+      expect(native_ids(':user-valid')).to eq([])
       expect(session.current_url).not_to include('?')
+      # …and a reset sets each input's user validity back to false (HTML: its reset algorithm; Chrome). (The button the
+      # submission marked too is no input, textarea or select, which alone `:user-valid` / `:user-invalid` match.)
+      session.execute_script("document.getElementById('uf').reset()")
+      expect(native_ids(':user-invalid, :user-valid')).to eq([])
     end
 
     it 'ignores a pattern V8 rejects, as the page does' do

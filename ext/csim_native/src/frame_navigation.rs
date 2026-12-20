@@ -739,7 +739,12 @@ fn frame_traversal_srcdoc(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
 // "navigate" queues "abort a document and its descendants", which a parse that runs to its end here has not left yet) —
 // whether it was (none for a realm with no document).
 pub(crate) fn abort_document(arena: &mut crate::dom::RealmArena, realm: i32) -> bool {
-    arena.realm_document(realm).is_some_and(|doc| arena.document_states.lifecycle_mut(doc).abort_parser(false))
+    let Some(doc) = arena.realm_document(realm) else { return false };
+    let aborted = arena.document_states.lifecycle_mut(doc).abort_parser(false);
+    if aborted {
+        arena.enter(realm).settle_target(doc);
+    }
+    aborted
 }
 // A navigation of realm `cid`'s navigable, container `container`'s, to `url` — no fragment of its document, which is navigated
 // to at once (location_navigation.rs) — planned for the host (`HostNavigation`), replacing the one it planned (a form's of its

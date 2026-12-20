@@ -1228,6 +1228,16 @@ impl PointerMarks {
     }
 }
 
+// A document's target element (HTML "the target element"), as its fragment was last scrolled to: the element its
+// fragments indicated — and whether they are still being tried, as a parse of the document runs.
+#[derive(PartialEq)]
+pub(crate) struct DocumentTarget {
+    pub(crate) doc: NodeId,
+    pub(crate) fragments: Vec<String>,
+    pub(crate) element: Option<NodeId>,
+    pub(crate) tries: bool,
+}
+
 // A realm's own state (`RealmArena`): its document's.
 #[derive(Default)]
 pub(crate) struct RealmState {
@@ -1343,9 +1353,8 @@ pub(crate) struct RealmState {
     // Whether the user's last driven input in it was a pointer's (a press) rather than the keyboard's (Tab, keys sent),
     // which a focus it moves shows no ring for (focus_update.rs `latch_focus_ring`).
     pub(crate) pointer_modality: bool,
-    // The realm document and its target fragments (as it stands, then decoded), when it has any — what `:target`
-    // resolves (`is_target`).
-    pub(crate) target: Option<(NodeId, Vec<String>)>,
+    // The realm document's target element, when a fragment was scrolled to — what `:target` matches (`is_target`).
+    pub(crate) target: Option<DocumentTarget>,
     // The realm's URL, as its `Location` reads it, and its document's target fragment (realm_location.rs).
     pub(crate) location: crate::realm_location::RealmLocation,
     // The font files its faces' sources gave (font_files.rs).
@@ -2372,9 +2381,16 @@ impl RealmArena {
         self.custom_states.get(&id).is_some_and(|s| s.iter().any(|n| n == name))
     }
 
-    // The document `doc`'s target fragments (none: nothing is the target).
+    // The document `doc` scrolled to its target fragments (as it stands, then decoded; none: nothing is the target): its
+    // target element their indicated part now — and where there is none yet and its parser runs, whatever they indicate
+    // until it stops (`settle_target`): HTML "try to scroll to the fragment", tried again while the indicated part is
+    // null. (Once found it stops in HTML; here an id moved under a parse still running before it stops is followed.)
     pub(crate) fn set_target(&mut self, doc: NodeId, fragments: Vec<String>) {
-        let target = (!fragments.is_empty()).then_some((doc, fragments));
+        let target = (!fragments.is_empty()).then(|| {
+            let element = self.indicated_part(doc, &fragments);
+            let tries = element.is_none() && self.document_states.lifecycle(doc).is_parsing();
+            DocumentTarget { doc, fragments, element, tries }
+        });
         if self.target == target {
             return;
         }
@@ -2382,6 +2398,16 @@ impl RealmArena {
         self.state_epoch += 1;
         self.generations.bump(GEN_STYLE_STATE);
         self.target = target;
+    }
+    // `doc`'s parser stopped (its "the end" begun, or it was aborted): the fragment is tried no more, so the target element is
+    // what it indicates now, and stays it.
+    pub(crate) fn settle_target(&mut self, doc: NodeId) {
+        let Some(target) = self.target.as_ref().filter(|t| t.doc == doc && t.tries) else { return };
+        let element = self.indicated_part(doc, &target.fragments);
+        if let Some(target) = self.target.as_mut() {
+            target.element = element;
+            target.tries = false;
+        }
     }
     // Whether the focus shows its ring (`focus_ring`).
     pub(crate) fn set_focus_ring(&mut self, ring: u8) {
