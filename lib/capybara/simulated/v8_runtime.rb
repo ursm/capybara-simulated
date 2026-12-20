@@ -20,6 +20,7 @@ require_relative 'runtime_shared'
 require_relative 'host_fns'
 require_relative 'script_cache'
 require_relative 'worker_runtime'
+require_relative 'env'
 
 
 begin
@@ -54,7 +55,7 @@ begin
   # (Standard Node distribution ships the post-processor; no extra
   # install needed.) The log is per-isolate, and warm-compile keeps one
   # isolate for the whole run, so expect a single aggregate log.
-  if ENV['CSIM_V8_PROF'] == '1'
+  if Capybara::Simulated.env_flag?('CSIM_V8_PROF')
     RustyRacer::Platform.set_flags!(:prof, 'logfile-per-isolate': nil)
   end
   # `CSIM_V8_FLAGS` passes arbitrary V8 flags through to
@@ -295,7 +296,7 @@ module Capybara
       end
 
       def self.snapshot_cache_path
-        return nil if ENV['CSIM_SNAPSHOT_CACHE'].to_s.casecmp('off').zero?
+        return nil unless Simulated.env_flag?('CSIM_SNAPSHOT_CACHE', default: true)
         dir = ENV['CSIM_SNAPSHOT_CACHE_DIR'] ||
               File.join(ENV['HOME'] || '/tmp', '.cache', 'capybara-simulated', 'snapshot')
         sha = Digest::SHA256.hexdigest(RuntimeShared.snapshot_src)
@@ -963,7 +964,7 @@ module Capybara
 
       # Opt-in heap accounting on every rebuild (CSIM_HEAP_DIAG). Resolved once
       # at load (rule 3: don't re-read env per call); zero cost when off.
-      HEAP_DIAG = !ENV['CSIM_HEAP_DIAG'].nil?
+      HEAP_DIAG = Simulated.env_flag?('CSIM_HEAP_DIAG')
 
       # A full GC where the host knows the heap holds garbage V8 has not looked
       # for. The stat read is cheap (a counter snapshot every visit).
@@ -1186,10 +1187,10 @@ module Capybara
         # Rust walk lays the page out from it.
         V8Runtime.engine_call(c, 'enableStylo')
         # …and the check on the Rust walk's subtree reuse: every pass walked again without it, and any difference thrown.
-        V8Runtime.engine_call(c, 'verifyLayoutReuse') if ENV['CSIM_NL_REUSE_VERIFY'] == '1'
+        V8Runtime.engine_call(c, 'verifyLayoutReuse') if Simulated.env_flag?('CSIM_NL_REUSE_VERIFY')
         # …and the check on the arena: the whole JS tree held against it at every layout and cascade entry, what it finds
         # kept here — a page navigated away or a frame removed takes no record with it — for the harness to take.
-        if ENV['CSIM_ARENA_VERIFY'] == '1'
+        if Simulated.env_flag?('CSIM_ARENA_VERIFY')
           V8Runtime.engine_call(c, 'verifyArena')
           c.attach('@arenaVerifyFailed', ->(message) { (@arena_verify_failures ||= []) << message.to_s; nil })
         end
@@ -1754,7 +1755,7 @@ module Capybara
 
       def attach_run_script_with_cache(c)
         version_tag = self.class.cached_data_version_tag
-        debug = ENV['CSIM_SCRIPT_CACHE_DEBUG']
+        debug = Simulated.env_flag?('CSIM_SCRIPT_CACHE_DEBUG')
         # Big bodies → Ruby-side bytecode cache. The dispatcher below
         # runs small bodies in the engine (`runClassicScript`) so they
         # don't pay the rendezvous round-trip.

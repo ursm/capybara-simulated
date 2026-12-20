@@ -2,6 +2,7 @@
 
 require 'digest'
 require 'fileutils'
+require_relative 'env'
 
 module Capybara
   module Simulated
@@ -43,7 +44,7 @@ module Capybara
         # call (the var is fixed per process).
         def enabled?
           return @enabled unless @enabled.nil?
-          @enabled = !ENV['CSIM_SCRIPT_CACHE'].to_s.casecmp('off').zero?
+          @enabled = Simulated.env_flag?('CSIM_SCRIPT_CACHE', default: true)
         end
 
         def lookup(sha, version_tag, kind: :script)

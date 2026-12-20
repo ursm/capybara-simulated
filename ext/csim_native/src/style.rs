@@ -338,6 +338,12 @@ pub(crate) struct SheetFace {
     pub(crate) declared: Vec<(&'static str, String)>,
 }
 
+// A CSIM_* switch read as a boolean, as the driver reads every one (env.rb `env_flag?`): on for `1`, `true`, `on` or
+// `yes`, case and surrounding space ignored, off for anything else or unset.
+fn env_flag(name: &str) -> bool {
+    std::env::var(name).is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
+}
+
 // The `@font-face` rules `rules` yields, in order, each with the style resource base URL of the sheet it is in (CSS
 // Values 4): `base`, that of the sheet they are the rules of — an `@import`ed sheet's rules its own location's.
 fn sheet_font_faces<'a>(
@@ -676,7 +682,7 @@ impl StyleEngine {
             quirks_sheet: ua.quirks,
             quirks_sheet_in: false,
             hint_blocks: Default::default(),
-            verify: std::env::var_os("CSIM_STYLE_VERIFY").is_some_and(|v| v != "0"),
+            verify: env_flag("CSIM_STYLE_VERIFY"),
             verify_failures: Vec::new(),
             poisoned: false,
             clock: 0.0,

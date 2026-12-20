@@ -6,15 +6,34 @@ require 'capybara/simulated/driver'
 
 module Capybara
   module Simulated
-    # Host wrappers (csim_rspec / csim_minitest) set these just before
-    # `driven_by :simulated` to seed the next constructed driver's
-    # viewport + user-agent — used when the host's spec asked for a
-    # mobile-shape driver (Discourse's `mobile: true`-tagged
-    # describes). Discourse uses BOTH viewport breakpoints AND UA
-    # sniffing to pick mobile/desktop rendering, so both have to be
-    # set together. Read-and-cleared by the register_driver block.
+    # The device the NEXT `:simulated` driver Capybara builds is made with — its viewport (`[width, height]`) and its user
+    # agent — for a harness that registers no driver of its own but runs a host's `driven_by :simulated` (an app's own
+    # system test case), and wants a shape the host asked of its real browser: Discourse's `mobile: true` describes, which
+    # read both viewport breakpoints and the user agent, so both are set together. Set just before the session is built;
+    # read and cleared, both at once and under a lock, as the `:simulated` driver is (`take_next_driver_shape`), so the
+    # shape lands on one driver and no other. A suite that builds its drivers itself passes `Driver.new(app, viewport:,
+    # user_agent:)` instead.
+    NEXT_DRIVER_LOCK = Mutex.new
+
     class << self
-      attr_accessor :next_driver_viewport, :next_driver_user_agent
+      attr_reader :next_driver_viewport, :next_driver_user_agent
+
+      def next_driver_viewport=(size)
+        NEXT_DRIVER_LOCK.synchronize { @next_driver_viewport = size }
+      end
+
+      def next_driver_user_agent=(user_agent)
+        NEXT_DRIVER_LOCK.synchronize { @next_driver_user_agent = user_agent }
+      end
+
+      # `[viewport, user_agent]` for the driver being built, cleared for the one after it.
+      def take_next_driver_shape
+        NEXT_DRIVER_LOCK.synchronize do
+          shape = [@next_driver_viewport, @next_driver_user_agent]
+          @next_driver_viewport = @next_driver_user_agent = nil
+          shape
+        end
+      end
 
       # Empty every live session's HTTP cache (see `Driver#clear_http_cache`) — the
       # module-level form for a hook that holds no session.
@@ -24,11 +43,8 @@ module Capybara
 end
 
 Capybara.register_driver :simulated do |app|
-  vp = Capybara::Simulated.next_driver_viewport
-  ua = Capybara::Simulated.next_driver_user_agent
-  Capybara::Simulated.next_driver_viewport   = nil
-  Capybara::Simulated.next_driver_user_agent = nil
-  Capybara::Simulated::Driver.new(app, viewport: vp, user_agent: ua)
+  viewport, user_agent = Capybara::Simulated.take_next_driver_shape
+  Capybara::Simulated::Driver.new(app, viewport: viewport, user_agent: user_agent)
 end
 
 # Capybara raises what the app raised at `visit`, `refresh`, `reset!` and a failed `synchronize`, all by

@@ -19,6 +19,7 @@ require_relative 'stack_resolver'
 require_relative 'trace'
 require_relative 'v8_runtime'
 require_relative 'webauthn'
+require_relative 'env'
 
 module Capybara
   module Simulated
@@ -174,19 +175,18 @@ module Capybara
       # pending count hits 0; this caps a pathological self-injecting loader.
       BOOT_SCRIPT_DRAIN_MAX_ITER = 300
       # Post-user-action virtual-clock advance. Default 0 — the
-      # wall-sync model (each tick_real_time advances by the wall
-      # ms elapsed since the last tick) lets Capybara's outer poll
-      # loop drive the clock at the same rate a real browser sees,
-      # so debounced chains complete naturally during polling
-      # without being pre-emptively flushed past the transient
-      # window real-browser tests rely on.
+      # clock moves by the steps Capybara's outer poll loop and the
+      # page's own waits take (the fixed-step clock: `POLL_TICK_STEP_MS`,
+      # fast-forwarded across idle gaps), so debounced chains complete
+      # naturally during polling without being pre-emptively flushed
+      # past the transient window real-browser tests rely on.
       #
-      # `CSIM_USER_ACTION_DRAIN_MS=600` restores the pre-wall-sync
-      # burst behaviour: post-action, drain everything due in the next
-      # 600 ms of virtual time before returning. Costs the transient-
-      # state observability the wall-sync model preserves; recovers
-      # the ~5-10 % wall on action-heavy suites where Capybara would
-      # otherwise poll N times to catch a single debounce.
+      # `CSIM_USER_ACTION_DRAIN_MS=600` restores the old burst
+      # behaviour: post-action, drain everything due in the next
+      # 600 ms of virtual time before returning. Costs that transient-
+      # state observability; recovers the ~5-10 % wall on action-heavy
+      # suites where Capybara would otherwise poll N times to catch a
+      # single debounce.
       USER_ACTION_DRAIN_MS = (ENV['CSIM_USER_ACTION_DRAIN_MS'] || '0').to_i
       # Sent on every driver-originated Rack call — the engine's (navigator.rs `USER_AGENT`), the page's
       # `navigator.userAgent` too: it leads with `Mozilla/5.0` so server-side bot detectors (ahoy_matey's
@@ -232,7 +232,7 @@ module Capybara
         @runtime                      = V8Runtime.new(self)
         # The wall-sync escape hatch, cached at construction (CLAUDE.md rule 3 — the env is fixed
         # for the session).
-        @clock_wall                   = !ENV['CSIM_CLOCK_WALL'].nil?
+        @clock_wall                   = Simulated.env_flag?('CSIM_CLOCK_WALL')
         # Real browsers yield control between asynchronous URL
         # transitions (XHR-driven model loads, then `replaceWith` to a
         # child route), so Capybara polls catch the intermediate URL —
@@ -293,7 +293,7 @@ module Capybara
         # WPT runner has the env set) and passes it to EVERY window it builds, so an aux
         # window opened LATER — after the runner restored the env — still inherits it.
         # nil override (a stand-alone Browser) falls back to the live env check.
-        @all_hosts_local              = @all_hosts_local_override.nil? ? (ENV['CSIM_LOCAL_ALL_HOSTS'] == '1') : @all_hosts_local_override
+        @all_hosts_local              = @all_hosts_local_override.nil? ? Simulated.env_flag?('CSIM_LOCAL_ALL_HOSTS') : @all_hosts_local_override
         loopback_stand_in?
         # Handle IDs are per-Context integer sequences: a handle from
         # a pre-rebuild context could collide with a fresh node's id
@@ -2701,7 +2701,7 @@ module Capybara
 
       # Resolved once — log_console fires for every page console.* line
       # (CLAUDE.md rule 3: no per-call ENV reads on hot paths).
-      CONSOLE_STDERR = ENV['CSIM_CONSOLE_STDERR'] == '1'
+      CONSOLE_STDERR = Simulated.env_flag?('CSIM_CONSOLE_STDERR')
 
       def log_console(severity, message)
         # Diagnostic mirror: surface page console output on stderr regardless
@@ -3803,23 +3803,30 @@ module Capybara
       # Driver calls this on close_window / reset!). Releases what a bare GC of
       # the isolate would NOT: live background threads (worker / SSE / hijacked-
       # fetch / WebSocket readers). Runs while the runtime is still alive.
+      # Each step on its own (`disposing`): every one lets go of what no other does — an isolate, a registry's entries — so
+      # one that raises skips none after it.
       def dispose
         # (…its traversable closed — no window's familiarity goes through it after — and its blob URL registry first,
-        # process-global as a message carried out of its isolate is — blob_registry.rs — so a teardown step that raises leaves no entry another
-        # window of the session would find)
-        @session_history.close!
-        Native.blob_window_dispose(@blob_window)
+        # process-global as a message carried out of its isolate is — blob_registry.rs)
+        disposing { @session_history.close! }
+        disposing { Native.blob_window_dispose(@blob_window) }
         # (…and its number the driver's no more: nothing the engine's registries keep of it is delivered here)
-        @driver.window_gone(@window_number) if @driver.respond_to?(:window_gone)
+        disposing { @driver.window_gone(@window_number) if @driver.respond_to?(:window_gone) }
         # An aux window's background app requests are the same boundary hazard
         # reset! drains (Driver#reset! disposes aux windows BEFORE the primary's
         # reset, so without this they'd cross into the next test untouched).
-        drain_app_request_threads
-        reset_workers
-        reset_event_sources
-        reset_hijacked_fetches
-        reset_websockets
-        @mailbox.close
+        disposing { drain_app_request_threads }
+        disposing { reset_workers }
+        disposing { reset_event_sources }
+        disposing { reset_hijacked_fetches }
+        disposing { reset_websockets }
+        disposing { @mailbox.close }
+        # (…its service worker registrations where it hosts the session's — else its clients forgotten there — and its
+        # storage sheds: its sessionStorage's, and a localStorage one no driver gave it)
+        disposing { sw_host? ? Native.sw_clear(@sw_partition) : sw_window_gone }
+        disposing { Native.storage_clear(@session_storage) }
+        disposing { Native.storage_clear(@local_storage) if @local_storage_owned }
+        disposing { Native.cors_preflight_cache_drop(@cors_preflight_cache) }
         # Dispose the JS runtime/isolate itself — for an auxiliary window this
         # Browser is the isolate's last owner, but dropping the last reference
         # reclaims nothing: the engine roots every attached host fn, and they
@@ -3827,19 +3834,18 @@ module Capybara
         # closed window leaked a live V8 isolate (RSS climbed across a long
         # suite). Only reached on teardown, never on the per-test `reset!` path
         # (which keeps the runtime).
-        # (…its service worker registrations first where it hosts the session's — else its clients forgotten there:
-        # nothing below may skip them — and its storage sheds: its sessionStorage's, and a localStorage one no driver gave
-        # it)
-        sw_host? ? Native.sw_clear(@sw_partition) : sw_window_gone
-        Native.storage_clear(@session_storage)
-        Native.storage_clear(@local_storage) if @local_storage_owned
-        Native.cors_preflight_cache_drop(@cors_preflight_cache)
-        @runtime.dispose
+        disposing { @runtime.dispose }
         # …and the IndexedDB databases, caches and clipboard of a partition this window alone had (one a driver gave it is
         # the driver's).
-        Native.session_partition_clear(@session_partition) if @session_partition_owned
-      rescue StandardError
+        disposing { Native.session_partition_clear(@session_partition) if @session_partition_owned }
         nil
+      end
+
+      # One step of `dispose`: an error it raises warned of — a teardown that failed is a leak to explain — and swallowed.
+      private def disposing
+        yield
+      rescue StandardError => e
+        warn "capybara-simulated: a window's teardown step failed: #{e.class}: #{e.message}"
       end
 
       # ── Host-fn callbacks invoked by bridge.js ──────────────────

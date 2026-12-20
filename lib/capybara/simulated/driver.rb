@@ -6,6 +6,7 @@ require 'weakref'
 require_relative 'browser'
 require_relative 'realm_window'
 require_relative 'node'
+require_relative 'env'
 
 module Capybara
   module Simulated
@@ -132,7 +133,7 @@ module Capybara
         # runner sets CSIM_LOCAL_ALL_HOSTS only while building the session, then
         # restores it. Every window (incl. aux windows opened later) inherits this so
         # another host's request is served by the app consistently across the whole session.
-        @all_hosts_local = ENV['CSIM_LOCAL_ALL_HOSTS'] == '1'
+        @all_hosts_local = Simulated.env_flag?('CSIM_LOCAL_ALL_HOSTS')
         # …and the session's device, every window's: its viewport, its user agent and whether its pointer is a
         # touchscreen.
         @viewport        = viewport
@@ -145,6 +146,8 @@ module Capybara
         # …and how many windows it has opened, each one's handle its number: no handle names two windows, a browser
         # launched after a `quit` counting on.
         @next_window_seq = 0
+        # …and what the app raised under its requests, from any thread (`app_raised`).
+        @app_errors_lock = Mutex.new
         launch
       end
 
@@ -304,12 +307,17 @@ module Capybara
       # thread — a service worker's fetch is its worker's — for the session to raise the first of what its `server_errors`
       # names at its next `raise_server_error!` (capybara/simulated.rb): the first of each class, in order, so that a page
       # raising in a loop with no navigation holds no more than that.
-      def app_raised(error) = (@app_errors ||= {})[error.class] ||= error
+      # (…under a lock: a request's thread may raise as the test's takes them)
+      def app_raised(error)
+        @app_errors_lock.synchronize { (@app_errors ||= {})[error.class] ||= error }
+      end
 
       def take_app_errors
-        errors = @app_errors
-        @app_errors = nil
-        errors
+        @app_errors_lock.synchronize do
+          errors = @app_errors
+          @app_errors = nil
+          errors
+        end
       end
 
       # Playwright-driver compatibility shim. Discourse's system-spec
@@ -600,14 +608,18 @@ module Capybara
           @@live.select!(&:weakref_alive?)
           @@live.reject! {|ref| (ref.__getobj__ rescue nil).equal?(self) }
         }
-        reset_windows!
-        @browser.dispose rescue nil
-        # …and the session's IndexedDB databases, caches and localStorage, its cookies and its HTTP authentication entries,
-        # which outlive every window but not the session.
-        Native.session_partition_clear(@session_partition)
-        Native.storage_clear(@local_storage)
-        Native.cookie_jar_clear(@cookie_jar)
-        Native.http_auth_clear(@auth_cache)
+        begin
+          reset_windows!
+        ensure
+          # (…the primary's teardown and the session's whatever the other windows' raised: each lets go of what no other does)
+          @browser.dispose
+          # …and the session's IndexedDB databases, caches and localStorage, its cookies and its HTTP authentication
+          # entries, which outlive every window but not the session.
+          Native.session_partition_clear(@session_partition)
+          Native.storage_clear(@local_storage)
+          Native.cookie_jar_clear(@cookie_jar)
+          Native.http_auth_clear(@auth_cache)
+        end
       end
 
       # The browser closed — what Capybara's `Session#quit` asks of a driver that has one, and a suite's own

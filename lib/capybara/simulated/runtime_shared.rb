@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative 'env'
+
 module Capybara
   module Simulated
     # What the main runtime and a worker's share: the JS asset paths, the error-swallowing wrapper of a host function
@@ -25,7 +27,7 @@ module Capybara
         yield
       rescue StandardError => e
         warn "[capybara-simulated] host fn error: #{e.class}: #{e.message[0, 200]}"
-        warn "  at #{e.backtrace&.first(4)&.join("\n  at ")}" if ENV['CSIM_HOSTFN_TRACE'] == '1'
+        warn "  at #{e.backtrace&.first(4)&.join("\n  at ")}" if Simulated.env_flag?('CSIM_HOSTFN_TRACE')
         nil
       end
 
