@@ -1,6 +1,8 @@
 // V8 APIs rusty_v8 does not bind, for node_handle.rs, script.rs, legacy.rs and module_map.rs (build.rs compiles this
 // against the v8 crate's headers).
 
+#include <bit>
+
 #include "v8-context.h"
 #include "v8-embedder-heap.h"
 #include "v8-function.h"
@@ -13,10 +15,18 @@
 #include "v8-template.h"
 #include "v8-traced-handle.h"
 
+// rusty_v8 hands a `Local<T>` across as a `const T*`: the handle's slot address, as V8 is built without
+// V8_ENABLE_DIRECT_HANDLE. This takes it back, bit for bit (a cast through the pointer's own address would read a
+// `T*` as a `Local<T>`, which the aliasing rules don't allow).
+template <class T>
+v8::Local<T> local_of(const T* handle) {
+  return std::bit_cast<v8::Local<T>>(handle);
+}
+
 // Reset `self` to `other` as a DROPPABLE traced reference: a young, unmodified API object it holds may be dropped by a
 // scavenge rather than kept alive by it — and is then reset by the roots handler below.
 extern "C" void csim_traced_reset_droppable(v8::TracedReference<v8::Object>* self, v8::Isolate* isolate, const v8::Object* other) {
-  auto local = *reinterpret_cast<const v8::Local<v8::Object>*>(&other);
+  auto local = local_of(other);
   self->Reset(isolate, local, v8::TracedReference<v8::Object>::IsDroppable{});
 }
 
@@ -24,15 +34,15 @@ extern "C" void csim_traced_reset_droppable(v8::TracedReference<v8::Object>* sel
 // `construct`), the External `brand` — the same object, compared by identity — in one call and V8's inline paths, where
 // the bindings' are a call each (a node's tree accessors ask it of their `this` on every read).
 extern "C" bool csim_node_branded(const v8::Object* obj, const v8::Data* brand) {
-  auto object = *reinterpret_cast<const v8::Local<v8::Object>*>(&obj);
-  auto expected = *reinterpret_cast<const v8::Local<v8::Data>*>(&brand);
+  auto object = local_of(obj);
+  auto expected = local_of(brand);
   return object->InternalFieldCount() == 1 && object->GetInternalField(0) == expected;
 }
 
 // The id of the compiled script `script` (UnboundScript::GetId), which its code's stack frames name it by
 // (StackFrame::GetScriptId) — rusty_v8 binds none.
 extern "C" int csim_script_id(const v8::Script* script) {
-  auto local = *reinterpret_cast<const v8::Local<v8::Script>*>(&script);
+  auto local = local_of(script);
   return local->GetUnboundScript()->GetId();
 }
 
@@ -42,10 +52,10 @@ extern "C" void csim_traced_clear(v8::TracedReference<v8::Object>* self) {
 }
 
 // The function `f` calls: a bound function's target, a callable proxy's, through every bind and proxy
-// (Function::GetBoundFunction, Proxy::GetTarget), or `f` itself — a handle of the current scope. (Its `Local` an indirect
-// one, a slot's address, as V8 is built without V8_ENABLE_DIRECT_HANDLE — as `csim_traced_reset_droppable`'s.)
+// (Function::GetBoundFunction, Proxy::GetTarget), or `f` itself — a handle of the current scope, handed back as
+// `local_of` takes one.
 extern "C" const v8::Function* csim_bound_target(const v8::Function* f) {
-  v8::Local<v8::Value> fn = *reinterpret_cast<const v8::Local<v8::Function>*>(&f);
+  v8::Local<v8::Value> fn = local_of(f);
   for (;;) {
     v8::Local<v8::Value> target = fn->IsProxy() ? fn.As<v8::Proxy>()->GetTarget() : fn.As<v8::Function>()->GetBoundFunction();
     if (!target->IsFunction()) break;
@@ -81,7 +91,7 @@ void call_field(const v8::FunctionCallbackInfo<v8::Value>& info) {
 }
 }  // namespace
 extern "C" void csim_template_undetectable_callable(v8::ObjectTemplate* t) {
-  auto tpl = *reinterpret_cast<v8::Local<v8::ObjectTemplate>*>(&t);
+  auto tpl = local_of(t);
   tpl->MarkAsUndetectable();
   tpl->SetCallAsFunctionHandler(call_field);
 }
@@ -133,7 +143,7 @@ void checkpoint_done(v8::Isolate* isolate, void*) { csim_agent_checkpoint_done(i
 // Watch the checkpoints of `context`'s microtask queue — its own, or the isolate's default one — completing: once a queue
 // (V8 keeps no duplicate of a callback and its data).
 extern "C" void csim_watch_checkpoints(v8::Isolate* isolate, const v8::Context* context) {
-  auto ctx = *reinterpret_cast<const v8::Local<v8::Context>*>(&context);
+  auto ctx = local_of(context);
   v8::MicrotaskQueue* queue = ctx->GetMicrotaskQueue();
   if (queue != nullptr) {
     queue->RemoveMicrotasksCompletedCallback(checkpoint_done, nullptr);
@@ -194,7 +204,7 @@ bool wasm_code(v8::Local<v8::Context>, v8::Local<v8::String>) { return true; }
 // Key the code `context`'s scripts generate from strings by the script that makes it (`generated_code`): the isolate's
 // hook — set again per realm, the same one — and the context's flag that has V8 call it.
 extern "C" void csim_key_generated_code(v8::Isolate* isolate, const v8::Context* context) {
-  auto ctx = *reinterpret_cast<const v8::Local<v8::Context>*>(&context);
+  auto ctx = local_of(context);
   isolate->SetModifyCodeGenerationFromStringsCallback(generated_code);
   isolate->SetAllowWasmCodeGenerationCallback(wasm_code);
   ctx->AllowCodeGenerationFromStrings(false);
@@ -205,7 +215,7 @@ extern "C" void csim_key_generated_code(v8::Isolate* isolate, const v8::Context*
 // annex pointer is the field before, `annex`: where the context had no field that far, growing it to `index` leaves
 // that one undefined, which reads back as a pointer, so it is held null — none read where none was made.
 extern "C" void csim_context_set_realm(v8::Isolate* isolate, const v8::Context* context, int annex, int index, int realm) {
-  auto ctx = *reinterpret_cast<const v8::Local<v8::Context>*>(&context);
+  auto ctx = local_of(context);
   bool had_annex = static_cast<int>(ctx->GetNumberOfEmbedderDataFields()) > annex;
   ctx->SetEmbedderDataV2(index, v8::Integer::New(isolate, realm));
   if (!had_annex) ctx->SetAlignedPointerInEmbedderData(annex, nullptr, v8::kEmbedderDataTypeTagDefault);

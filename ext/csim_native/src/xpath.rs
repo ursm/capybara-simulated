@@ -1801,15 +1801,20 @@ pub(crate) enum Answer {
     Bool(bool),
 }
 
-// XPathResult's type codes: every one past BOOLEAN_TYPE wants a node-set.
+// XPathResult's type codes: every one past BOOLEAN_TYPE wants a node-set, so the engine names only those it tells
+// apart; the rest are the IDL's table, whole.
 pub(crate) const ANY_TYPE: u32 = 0; // IDL: XPathResult
 pub(crate) const NUMBER_TYPE: u32 = 1; // IDL: XPathResult
 pub(crate) const STRING_TYPE: u32 = 2; // IDL: XPathResult
 pub(crate) const BOOLEAN_TYPE: u32 = 3; // IDL: XPathResult
 pub(crate) const UNORDERED_NODE_ITERATOR_TYPE: u32 = 4; // IDL: XPathResult
+#[allow(dead_code)]
 pub(crate) const ORDERED_NODE_ITERATOR_TYPE: u32 = 5; // IDL: XPathResult
+#[allow(dead_code)]
 pub(crate) const UNORDERED_NODE_SNAPSHOT_TYPE: u32 = 6; // IDL: XPathResult
+#[allow(dead_code)]
 pub(crate) const ORDERED_NODE_SNAPSHOT_TYPE: u32 = 7; // IDL: XPathResult
+#[allow(dead_code)]
 pub(crate) const ANY_UNORDERED_NODE_TYPE: u32 = 8; // IDL: XPathResult
 pub(crate) const FIRST_ORDERED_NODE_TYPE: u32 = 9; // IDL: XPathResult
 

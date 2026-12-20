@@ -774,6 +774,7 @@ fn checks_of(method: u32) -> &'static [Check] {
         TRANSACTION_OBJECT_STORE => &[Unfinished],
         TRANSACTION_ABORT => &[Uncommitted],
         CREATE_OBJECT_STORE | DELETE_OBJECT_STORE => &[Upgrade, Active],
+        READ => &[Source, Active],
         WRITE => &[Source, Active, Writable],
         RENAME_STORE | CREATE_INDEX | DELETE_INDEX | RENAME_INDEX => &[Upgrade, Source, Active],
         GET_INDEX => &[Source, Unfinished],
