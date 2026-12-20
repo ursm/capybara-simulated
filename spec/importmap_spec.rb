@@ -5,17 +5,11 @@ require_relative 'support/session_teardown'
 # pins specifiers to URLs, `<script type="module">` `import`s from
 # those specifiers. The bridge routes module loads through Rack via
 # the runtime's native ESM loader, the same surface a real browser
-# would hit.
+# would hit. The bundles are vendored, unmodified, under
+# spec/fixtures/hotwire/ (versions and licenses in its LICENSE.md).
 RSpec.describe 'ESM via importmap' do
   STIMULUS_ESM = File.expand_path('fixtures/hotwire/stimulus.js',  __dir__)
   TURBO_ESM    = File.expand_path('fixtures/hotwire/turbo.esm.js', __dir__)
-
-  before(:all) do
-    [STIMULUS_ESM, TURBO_ESM].each do |path|
-      next if File.exist?(path)
-      skip "missing #{path} — run `bin/rake fixtures:hotwire` to download"
-    end
-  end
 
   let(:stimulus_src) { File.read(STIMULUS_ESM) }
   let(:turbo_src)    { File.read(TURBO_ESM) }

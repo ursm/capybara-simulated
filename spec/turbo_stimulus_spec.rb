@@ -2,23 +2,14 @@ require_relative 'spec_helper'
 require_relative 'support/session_teardown'
 
 # Hotwire smoke: Stimulus + Turbo loaded as UMD bundles via classic
-# `<script src="...">` tags. We don't support `<script type="module">`
-# / importmap-style ES modules, so apps using importmap-rails should pin
-# to the UMD distributions of these libraries.
+# `<script src="...">` tags. The ES-module distributions, loaded through
+# an importmap, are spec/importmap_spec.rb's.
 #
-# Bundles live under spec/fixtures/hotwire/ — fetch them with
-# `bin/rake fixtures:hotwire` (or just curl from unpkg). They're
-# .gitignored.
+# The bundles are vendored, unmodified, under spec/fixtures/hotwire/
+# (versions and licenses in its LICENSE.md).
 RSpec.describe 'Hotwire (Stimulus + Turbo) via UMD' do
   STIMULUS_UMD = File.expand_path('fixtures/hotwire/stimulus.umd.js', __dir__)
   TURBO_UMD    = File.expand_path('fixtures/hotwire/turbo.umd.js',    __dir__)
-
-  before(:all) do
-    [STIMULUS_UMD, TURBO_UMD].each do |path|
-      next if File.exist?(path)
-      skip "missing #{path} — run `bin/rake fixtures:hotwire` to download"
-    end
-  end
 
   let(:stimulus_src) { File.read(STIMULUS_UMD) }
   let(:turbo_src)    { File.read(TURBO_UMD) }
