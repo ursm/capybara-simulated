@@ -192,13 +192,18 @@ impl Sink {
             }
         }
     }
-    // The node `child` goes into for the tree builder's `parent`: that, or — `parent` past `MAX_PARSED_DEPTH` — the
-    // parent the parse gave it; `child` recorded as inserted there.
+    // The node `child` goes into for the tree builder's `parent`: that, or — a node into a `parent` past
+    // `MAX_PARSED_DEPTH` — the parent the parse gave it; `child` recorded as inserted there. Text stays where it is
+    // put, as in Chrome (whose cap is on the nodes it attaches, not the text it appends): the deepest element keeps
+    // its own text.
     fn insertion_parent(&self, parent: u32, child: &NodeOrText<u32>) -> u32 {
-        let parent = {
-            let nodes = self.nodes.borrow();
-            let at = &nodes[parent as usize];
-            at.parent.filter(|_| at.depth > MAX_PARSED_DEPTH).unwrap_or(parent)
+        let parent = match child {
+            NodeOrText::AppendNode(_) => {
+                let nodes = self.nodes.borrow();
+                let at = &nodes[parent as usize];
+                at.parent.filter(|_| at.depth > MAX_PARSED_DEPTH).unwrap_or(parent)
+            }
+            NodeOrText::AppendText(_) => parent,
         };
         self.inserted_into(parent, child);
         parent
