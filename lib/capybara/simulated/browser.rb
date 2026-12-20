@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require 'base64'
 require 'date'
 require 'digest'
 require 'fileutils'
@@ -4407,7 +4406,11 @@ module Capybara
         return tcp unless uri.is_a?(URI::HTTPS)
 
         begin
-          ssl = OpenSSL::SSL::SSLSocket.new(tcp, OpenSSL::SSL::SSLContext.new)
+          # (…its certificate verified, and the host it is for, as every other request's is by Net::HTTP: a bare context
+          # verifies nothing, and `hostname=` alone only names the host to the server)
+          context = OpenSSL::SSL::SSLContext.new
+          context.set_params
+          ssl = OpenSSL::SSL::SSLSocket.new(tcp, context)
           ssl.sync_close = true
           ssl.hostname   = uri.hostname
           ssl.connect
@@ -12813,7 +12816,7 @@ module Capybara
       def net_http_fetch(url, env, method: 'GET', body: nil)
         uri = uri_for(url)
         Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == 'https', open_timeout: 5, read_timeout: 30) do |http|
-          req = Net::HTTP.const_get(method.to_s.capitalize).new(uri.request_uri)
+          req = net_http_request(method.to_s, uri.request_uri)
           env_header_fields(env).each {|name, value| req[name] = value }
           req['Content-Type'] = env['CONTENT_TYPE'] if env['CONTENT_TYPE']
           req.body = body if body && !body.empty?
@@ -12833,6 +12836,21 @@ module Capybara
         :network_error
       rescue Exception  # WebMock::NetConnectNotAllowedError descends from Exception, not StandardError
         nil
+      end
+
+      # Net::HTTP's request classes by the method each sends (`Net::HTTP::Get` for `GET`, …), which know whether their
+      # response has a body: a HEAD's has none to read.
+      NET_HTTP_REQUESTS = Net::HTTP.constants(false).filter_map {|name|
+        request = Net::HTTP.const_get(name, false)
+        [request::METHOD, request] if request.is_a?(Class) && request < Net::HTTPRequest
+      }.to_h.freeze
+      private_constant :NET_HTTP_REQUESTS
+
+      # A request of `method` for `path`: Net::HTTP's class for it, or — any other token, which Fetch sends as the page
+      # wrote it (a `patch` too: only the six it normalizes are uppercased) — a generic request of that token. Never a
+      # constant the page names: a lookup by the token would find any class there is (`Logger`, `File`) and make one.
+      private def net_http_request(method, path)
+        NET_HTTP_REQUESTS[method]&.new(path) || Net::HTTPGenericRequest.new(method, true, true, path)
       end
 
       # The header fields a Rack env's request sends, by their names on the wire: its `HTTP_*` entries but `Host`, which the

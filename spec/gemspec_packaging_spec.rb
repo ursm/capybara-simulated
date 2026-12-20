@@ -50,4 +50,19 @@ RSpec.describe 'the gemspec' do
     expect(included).not_to be_empty
     expect(included - spec.files).to be_empty
   end
+
+  # A library Ruby has moved out of its default gems into its bundled ones loads under Bundler only for a bundle that
+  # lists it: a require of one the gem does not depend on works in a bundle that happens to pull it in (Rails' does
+  # `base64`) and raises LoadError in a leaner one. (minitest.rb is loaded by a suite that runs minitest.)
+  it 'requires no bundled gem it does not depend on' do
+    require 'bundled_gems'
+    bundled  = Gem::BUNDLED_GEMS::SINCE.keys.map {|name| name.tr('-', '/') }
+    required = Dir.chdir(root) do
+      (spec.files.grep(/\.rb\z/) - ['lib/capybara/simulated/minitest.rb'] + spec.executables.map {|e| "#{spec.bindir}/#{e}" }).flat_map {|file|
+        File.read(file).scan(/^\s*require\s+'([^']+)'/).flatten
+      }
+    end
+    expect(required).not_to be_empty
+    expect(required.uniq & bundled).to be_empty
+  end
 end

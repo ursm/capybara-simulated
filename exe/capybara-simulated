@@ -28,7 +28,7 @@ PROG = 'capybara-simulated'
 # `file://` URL for a local path, percent-encoding each segment so a
 # path with spaces / special chars stays a valid URI for launchy.
 def file_url(path)
-  require 'cgi'
+  require 'cgi/escape'
   'file://' + path.split('/').map {|seg| CGI.escapeURIComponent(seg) }.join('/')
 end
 

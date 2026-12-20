@@ -130,6 +130,22 @@ RSpec.describe 'a request of a host the app does not serve' do
       cookies = heads.pop.split("\r\n").filter_map {|line| line.split(': ', 2)[1] if line.downcase.start_with?('cookie:') }
       expect(cookies).to eq(['own=1'])
     end
+
+    # A method is a token the page chooses, sent as it wrote it (Fetch normalizes six, and uppercases nothing else): one
+    # Net::HTTP has no class for goes out all the same, and one naming a Ruby class is a method, not that class.
+    it 'sends every method token to that host as written' do
+      session.visit "http://127.0.0.1:#{port}/"
+      heads.pop
+      %w[PURGE patch Logger HEAD].each do |method|
+        session.evaluate_async_script("fetch('/#{method}', {method: '#{method}'}).then(() => arguments[0](1), () => arguments[0](0))")
+      end
+      expect(Array.new(4) { heads.pop.lines.first.chomp }).to eq([
+        'PURGE /PURGE HTTP/1.1',
+        'patch /patch HTTP/1.1',
+        'Logger /Logger HTTP/1.1',
+        'HEAD /HEAD HTTP/1.1'
+      ])
+    end
   end
 
   # The app's host as Capybara has it as each request is made: a test sets `Capybara.app_host` whenever it likes (a tenant's

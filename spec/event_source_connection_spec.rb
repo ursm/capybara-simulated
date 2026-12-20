@@ -73,6 +73,41 @@ RSpec.describe 'an EventSource connection', :external_network do
     end
   end
 
+  # A TLS stream's server proves who it is, as every https request's does: a certificate no trusted authority issued
+  # fails the connection — a network error — before a byte of the request is sent.
+  it 'fails a TLS stream whose certificate it cannot verify' do
+    key  = OpenSSL::PKey::RSA.new(2048)
+    cert = OpenSSL::X509::Certificate.new
+    cert.version    = 2
+    cert.serial     = 1
+    cert.subject    = cert.issuer = OpenSSL::X509::Name.parse('/CN=127.0.0.1')
+    cert.public_key = key.public_key
+    cert.not_before = Time.now - 60
+    cert.not_after  = Time.now + 3600
+    cert.sign(key, OpenSSL::Digest.new('SHA256'))
+    context = OpenSSL::SSL::SSLContext.new
+    context.cert = cert
+    context.key  = key
+    tcp    = TCPServer.new('127.0.0.1', 0)
+    server = OpenSSL::SSL::SSLServer.new(tcp, context)
+    heads  = Queue.new
+    Thread.new do
+      loop do
+        client = server.accept
+        heads << client.gets("\r\n\r\n")
+        client.write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nAccess-Control-Allow-Origin: *\r\n\r\ndata: 1\n\n")
+      rescue OpenSSL::SSL::SSLError
+        next
+      end
+    rescue StandardError
+      nil
+    end
+    expect(first_event("https://127.0.0.1:#{tcp.addr[1]}/")).to eq('error')
+    expect(heads).to be_empty
+  ensure
+    tcp&.close
+  end
+
   it 'follows a redirect to the stream' do
     port, = serve([302, {'Location' => '/next'}], [200, {'Content-Type' => 'text/event-stream'}])
     expect(first_event("http://127.0.0.1:#{port}/")).to eq(['200', "http://127.0.0.1:#{port}"])
