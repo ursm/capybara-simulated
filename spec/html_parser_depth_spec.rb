@@ -26,4 +26,20 @@ RSpec.describe 'the HTML parser' do
     expect(got).to eq([512, 30_000, 30_000 - 510, 'x'])
     expect(session).to have_text('x')
   end
+
+  it 'counts the elements around a template in its contents' do
+    body    = "<template id=t>#{'<div>' * 400}<template>#{'<div>' * 400}x</template></template>"
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=utf-8><body>#{body}"]] })
+    session.visit '/'
+    # (…Chrome's figures: the inner contents nest only as deep as the 512 that the elements around them leave)
+    got = session.evaluate_script(<<~'JS')
+      (() => {
+        const deepest = (root) => { let depth = 0, e = root; while (e.firstElementChild) { e = e.firstElementChild; depth++; } return [depth, e]; };
+        const [outer, inner] = deepest(document.getElementById('t').content);
+        const [depth, last]  = deepest(inner.content);
+        return [outer, depth, last.parentNode.children.length, inner.content.querySelectorAll('div').length];
+      })()
+    JS
+    expect(got).to eq([401, 109, 292, 400])
+  end
 end

@@ -93,7 +93,9 @@ impl ElemName for Name<'_> {
 
 // What the tree builder asks of a node it made: its name (boxed, so a reference to it outlives the list growing),
 // its template contents' handle, and whether it is a MathML `annotation-xml` integration point. And where the parse put
-// it — its parent and how deep that is, a document or a template's contents 0 (`Sink::insertion_parent`).
+// it — its parent and how deep that is: a document 0, a template's contents (or a declarative shadow root) as deep as
+// its template (or host), so nesting templates counts every element around them, as Chrome's open-element stack does
+// (`Sink::insertion_parent`).
 #[derive(Default)]
 struct Node {
     name: Option<Box<QualName>>,
@@ -213,15 +215,24 @@ impl Sink {
         if let NodeOrText::AppendNode(child) = *child {
             let mut nodes = self.nodes.borrow_mut();
             let depth = nodes[parent as usize].depth + 1;
-            (nodes[child as usize].parent, nodes[child as usize].depth) = (Some(parent), depth);
+            Self::place(&mut nodes, child, Some(parent), depth);
         }
     }
     // …and `child` recorded as inserted beside `sibling`, in its parent (foster parenting's).
     fn inserted_beside(&self, sibling: u32, child: &NodeOrText<u32>) {
         if let NodeOrText::AppendNode(child) = *child {
             let mut nodes = self.nodes.borrow_mut();
-            let at = (nodes[sibling as usize].parent, nodes[sibling as usize].depth);
-            (nodes[child as usize].parent, nodes[child as usize].depth) = at;
+            let (parent, depth) = (nodes[sibling as usize].parent, nodes[sibling as usize].depth);
+            Self::place(&mut nodes, child, parent, depth);
+        }
+    }
+    // …`child` recorded at `depth` under `parent`, and its template contents, if it is a template, as deep as it.
+    fn place(nodes: &mut [Node], child: u32, parent: Option<u32>, depth: u32) {
+        let node = &mut nodes[child as usize];
+        (node.parent, node.depth) = (parent, depth);
+        let contents = node.contents;
+        if contents != 0 {
+            nodes[contents as usize].depth = depth;
         }
     }
     fn new_handle(&self, node: Node) -> u32 {
@@ -362,6 +373,7 @@ impl TreeSink for Sink {
         let root = self.new_handle(Node::default());
         let mut nodes = self.nodes.borrow_mut();
         nodes[*template as usize].contents = root;
+        nodes[root as usize].depth = nodes[*host as usize].depth;
         let parent = match nodes[*host as usize].contents {
             0 => *host,
             contents => contents,
