@@ -85,6 +85,17 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "storageClear", clear_op);
     register(scope, ns, "storageKey", key_op);
     register(scope, ns, "storageLength", length_op);
+    register(scope, ns, "localStorageShed", local_storage_shed_op);
+}
+
+// __dom.localStorageShed() -> the session's localStorage shed: the one its window's mailbox names, as every window of the
+// session has it (window_mail.rs `Mail`) — 0 for none, a shed whose areas hold nothing (`area_key`): an isolate the host
+// has told of no window. The isolate's, not a realm's to ask its host for: a document no longer fully active — a frame
+// navigated, whose host functions went with it — still reads and writes its area through a Storage object a script
+// holds (HTML's Storage methods ask nothing of their document; Firefox's answer, measured).
+fn local_storage_shed_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let shed = crate::dom::dom(scope).arena.mail.as_ref().map_or(0, |mail| mail.local_storage);
+    rv.set_double(shed as f64);
 }
 
 // The storage key of realm `realm`'s document (realm_location.rs `storage_key`), the realm whose global's area it is,

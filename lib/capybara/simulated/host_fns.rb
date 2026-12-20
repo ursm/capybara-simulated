@@ -59,7 +59,6 @@ module Capybara
         'setDocumentCookie'            => ->(b, cookie, url, context) { b.write_document_cookie(cookie.to_s, url.to_s, context); nil },
         # (…testdriver's `delete_all_cookies`: spec/wpt/resources/testdriver.js)
         'deleteAllCookies'             => ->(b) { b.delete_all_cookies; nil },
-        'storagePartitions'            => ->(b) { b.storage_partitions },
         # A window `window.open` made in this isolate closing, or closed (window.js): its RealmWindow asks again.
         'windowRealmsChanged'          => ->(b) { b.window_realms_changed; nil },
         'modalDialog'                  => ->(b, type, message, default_value, realm) { b.handle_modal(type, message, default_value, realm) },
