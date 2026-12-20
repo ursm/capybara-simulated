@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0 (unreleased)
+## 1.0.0 (2026-12-20)
 
 The architecture has settled: the engine is native. Since 0.11.0 the DOM, the style engine, the box layout and almost
 every processing model the page runs on moved out of JavaScript into a Rust extension, with V8 linked into it. The
