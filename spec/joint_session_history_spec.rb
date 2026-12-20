@@ -449,6 +449,24 @@ RSpec.describe 'the joint session history' do
     expect(session.current_path).to eq('/top')
   end
 
+  # A pop-up still at its initial about:blank has no entry for its frame's to be nested in: its frame's navigations make
+  # no step, and a traversal finds none to go back to (session_history.rs `commit_frame_navigation`). Chrome 159 and
+  # Firefox 162, measured 2026-12-20 (a window `open('')` made, a frame appended to it and navigated twice): its
+  # `history.length` 1 throughout, its `history.back()` leaving the frame where it is.
+  it "makes no step of a frame's navigation in a pop-up at its initial about:blank" do
+    session.visit '/b'
+    probe = '[w.history.length, w.frames[0].location.pathname]'
+    expect {
+      session.execute_script("window.w = open(); w.document.body.appendChild(w.document.createElement('iframe')); w.frames[0].location = '/f1'")
+      expect(session.evaluate_script(probe)).to eq([1, '/f1'])
+      session.execute_script('w.frames[0].location = "/f2"')
+      expect(session.evaluate_script(probe)).to eq([1, '/f2'])
+      session.execute_script('w.history.back()')
+      session.evaluate_script('new Promise((resolve) => setTimeout(resolve, 200))')
+      expect(session.evaluate_script(probe)).to eq([1, '/f2'])
+    }.not_to output(/could not be made/).to_stderr_from_any_process
+  end
+
   # A pop-up — a window `window.open` made in its opener's isolate — has a joint history of its own, of it and its
   # frames, which its opener's is not (WPT joint_session_history/001.html, discard_iframe_history_3/_4.html).
   context 'of a pop-up' do
