@@ -8,6 +8,8 @@
 name = "csim_native"
 version = "0.1.0"
 edition = "2024"
+# The oldest toolchain that builds it (`if let` guards: 1.95), so an older one says so before compiling anything.
+rust-version = "1.95"
 publish = false
 
 [lib]
