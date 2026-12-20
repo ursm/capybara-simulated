@@ -278,8 +278,11 @@ fn make_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
     let mut bytes = Vec::new();
     for i in 0..parts.length() {
         let Some(part) = parts.get_index(scope, i) else { continue };
-        if part.is_string() {
-            bytes.extend(crate::blob_rules::blob_text(&crate::dom::utf16_arg(scope, part), native));
+        if let Ok(text) = v8::Local::<v8::String>::try_from(part) {
+            // (…its UTF-8 straight off the engine's string, a lone surrogate U+FFFD: the USVString's)
+            let text = crate::blob_rules::blob_text(text.to_rust_string_lossy(scope), native);
+            // (…a blob of one string, a worker's source, its bytes as they are)
+            if bytes.is_empty() { bytes = text } else { bytes.extend(text) }
         } else if handle(scope, part).is_some() || part.is_array_buffer_view() {
             // (…a picked file's that cannot be read: no blob is made of it)
             let Some(part) = bytes_arg(scope, part) else { return };
