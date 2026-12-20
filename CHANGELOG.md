@@ -101,7 +101,8 @@ frames).
   `user_agent:`).
 - `visible?` is **WebDriver element displayedness**, as Selenium's `isDisplayed` atom computes it.
 - `maximize` / `fullscreen` restore the window to the configured `viewport:`.
-- `page.driver.grant_permissions` / `clear_permissions` set what the Permissions API answers.
+- `page.driver.grant_permissions` / `clear_permissions` set the clipboard permissions (`clipboard-read` /
+  `clipboard-write`); `set_geolocation` sets what `navigator.geolocation` reports.
 - Errors your app raises — background requests' included — are re-raised in the test at `visit`, `refresh`, a failing
   `synchronize` and `reset!`, as Capybara does with its server (`Capybara.raise_server_errors`).
 - The README documents every user-facing environment variable, the on-disk V8 snapshot and bytecode caches under

@@ -143,7 +143,8 @@ expect(File.read('tmp/downloads/report.csv')).to include('id,name')  # with neit
 
 ### Permissions and geolocation
 
-What a browser's automation would grant a page, `page.driver` grants the session:
+What a browser's automation would grant a page, `page.driver` grants the session — of the permissions, the clipboard's
+(`clipboard-read`, `clipboard-write`; any other name raises `ArgumentError`):
 
 ```ruby
 page.driver.grant_permissions('clipboard-read', 'clipboard-write')  # back to the defaults with clear_permissions
