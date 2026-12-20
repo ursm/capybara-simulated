@@ -1657,8 +1657,12 @@ module Capybara
         m
       end
       # …an inline one's under its document's base URL: a script of its own each time, in no module map (HTML "create a
-      # JavaScript module script"), cached by its source alone.
+      # JavaScript module script"), cached by its source alone — one as big as a classic script the bytecode cache takes
+      # (`SCRIPT_CACHE_MIN_BYTES`): a small one parses faster than its blob deserializes, and one that carries a request's
+      # own data (a token, a timestamp, a record as JSON) is a source no other visit has, which would add a blob per visit.
       def compile_inline_module(body, url, target, host_defined)
+        return target.compile_module(body, filename: url, host_defined: host_defined) if body.bytesize < SCRIPT_CACHE_MIN_BYTES
+
         sha     = Digest::SHA256.hexdigest(body)
         version = self.class.cached_data_version_tag
         cached  = ScriptCache.lookup(sha, version, kind: :module)

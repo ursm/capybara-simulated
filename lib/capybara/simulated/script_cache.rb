@@ -27,6 +27,11 @@ module Capybara
     # bridge call returns.
     module ScriptCache
       DEFAULT_DIR = File.join(ENV['HOME'] || '/tmp', '.cache', 'capybara-simulated', 'script-cache')
+      # A blob no process has read or written for this long goes — a body an app no longer serves (each asset rebuild's
+      # digest is a new one), a version tag a V8 upgrade left behind — when a process next writes one (`prune`), as the
+      # snapshot cache's do (V8Runtime::SNAPSHOT_STALE_S). Age, not version: the directory is shared by every tree and
+      # every process on the machine, each of which may run another V8.
+      STALE_S = 7 * 24 * 3600
 
       @lock     = Mutex.new
       @mem      = {}
@@ -52,8 +57,11 @@ module Capybara
           key = cache_key(sha, version_tag, kind)
           mem_hit = @lock.synchronize { @mem[key] }
           return mem_hit if mem_hit
-          blob = File.binread(disk_path_for(sha, version_tag, kind)) rescue nil
+          path = disk_path_for(sha, version_tag, kind)
+          blob = File.binread(path) rescue nil
           return nil unless blob
+          # (…its use marked, once a process — `@mem` answers it after — so `prune` keeps a blob that is read and never written)
+          File.utime(nil, nil, path) rescue nil
           @lock.synchronize { @mem[key] ||= blob }
         end
 
@@ -132,11 +140,13 @@ module Capybara
 
         # Single background writer serialises disk I/O so the host-fn
         # callback returns immediately. Parallel-worker writes to the
-        # same path are made safe by the tempfile+rename pattern.
+        # same path are made safe by the tempfile+rename pattern. Its first
+        # job prunes the stale blobs, once a process, on its thread.
         def enqueue_disk_write(path, blob)
           q = @lock.synchronize {
             unless @writer_q
               @writer_q = Queue.new
+              @writer_q.push([:prune])
               @writer_t = Thread.new { writer_loop(@writer_q) }
               @writer_t.name = 'csim-script-cache-writer'
             end
@@ -151,9 +161,27 @@ module Capybara
             when :write
               _, path, blob = job
               write_atomically(path, blob) rescue nil
+            when :prune
+              prune
             when :sync
               job[1].push(:done)
             end
+          end
+        end
+
+        # The blobs not read or written for `STALE_S` deleted — a write a crashed process left half done too — and the
+        # version-tag directories that leaves empty. Another process reading one as it goes misses, and compiles from source.
+        def prune
+          cutoff = Time.now - STALE_S
+          Dir.glob(File.join(dir, '*', '*.{bin,tmp}')).each do |f|
+            File.delete(f) if File.mtime(f) < cutoff
+          rescue SystemCallError
+            next
+          end
+          Dir.glob(File.join(dir, '*/')).each do |d|
+            Dir.rmdir(d) if Dir.empty?(d)
+          rescue SystemCallError
+            next
           end
         end
 
