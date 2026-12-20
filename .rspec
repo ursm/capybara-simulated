@@ -2,3 +2,4 @@
 --require ./spec/support/constant_collisions
 --require ./spec/support/downloads_dir
 --require ./spec/support/fonts
+--require ./spec/support/example_trace

@@ -43,7 +43,11 @@ set -euo pipefail
 readonly RETRY_LIMIT=20
 
 run_log=$(mktemp) && retry_log=$(mktemp)
-trap 'rm -f "$run_log" "$retry_log"' EXIT
+# Each worker keeps the example it is in here, and deletes its file as its run ends
+# (spec/support/example_trace.rb): a file left over is a worker that died, and where.
+CSIM_SPEC_TRACE_DIR=$(mktemp -d)
+export CSIM_SPEC_TRACE_DIR
+trap 'rm -rf "$run_log" "$retry_log" "$CSIM_SPEC_TRACE_DIR"' EXIT
 
 set +e
 bin/flatware-rspec "$@" 2>&1 | tee "$run_log"
@@ -53,6 +57,9 @@ set -e
 
 if grep -qE "^A worker died!|weren.t run|error occurred outside of examples|^An error occurred (while loading|in a)" "$run_log"; then
   echo '--- the run failed OUTSIDE the example set, which re-running examples cannot re-check ---' >&2
+  for trace in "$CSIM_SPEC_TRACE_DIR"/*; do
+    [ -e "$trace" ] && echo "--- worker $(basename "$trace") never finished; its last example: $(cat "$trace")" >&2
+  done
   exit "$status"
 fi
 
