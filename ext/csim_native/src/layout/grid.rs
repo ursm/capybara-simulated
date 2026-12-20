@@ -229,7 +229,7 @@ impl Axis<'_> {
 // ── placement (§8) ───────────────────────────────────────────────────────────────────────────────────────────────
 
 // How far from the explicit grid's start a line may be (§6.5 lets an implementation clamp the implicit grid): Firefox's.
-const MAX_LINE: i32 = 10_000;
+pub(crate) const MAX_LINE: i32 = 10_000;
 
 // Where an item goes in one axis (§8.3): its start line and its span, or, placed automatically, its span alone.
 #[derive(Clone, Copy, Debug, PartialEq)]

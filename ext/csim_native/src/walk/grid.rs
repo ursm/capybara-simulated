@@ -94,7 +94,7 @@ impl Walk<'_> {
                 TrackListValue::TrackRepeat(repeat) => {
                     let body = repeat.track_sizes.iter().map(|size| self.track(size)).collect::<Result<Vec<_>, _>>()?;
                     let copies = match repeat.count {
-                        RepeatCount::Number(n) => n.max(1),
+                        RepeatCount::Number(n) => Self::repeat_copies(n, axis.tracks.len(), body.len()),
                         RepeatCount::AutoFill | RepeatCount::AutoFit => {
                             let kind = if matches!(repeat.count, RepeatCount::AutoFill) { grid::REPEAT_FILL } else { grid::REPEAT_FIT };
                             axis.repeat = [axis.tracks.len() as f64, body.len() as f64, kind];
@@ -106,6 +106,12 @@ impl Walk<'_> {
             }
         }
         Ok(())
+    }
+    // How many times a `repeat(<n>, …)` writes its `body` tracks out after `before` others: `n`, but no more than keep the
+    // explicit grid within the lines placement reaches (`grid::MAX_LINE`, Firefox's: §6.5 lets an implementation clamp
+    // the grid) — `repeat(1000000000, 1px)` is otherwise a billion tracks.
+    fn repeat_copies(n: i32, before: usize, body: usize) -> usize {
+        (n.max(1) as usize).min((grid::MAX_LINE as usize).saturating_sub(before) / body.max(1))
     }
     // The named lines of the grid `style` declares, columns' and rows': its templates', and its areas'.
     fn named_lines(style: &ComputedValues) -> [Vec<NamedLine>; 2] {
@@ -124,7 +130,7 @@ impl Walk<'_> {
                     continue;
                 };
                 let (copies, place) = match repeat.count {
-                    RepeatCount::Number(n) => (n.max(1), grid::NAME_IN_TEMPLATE),
+                    RepeatCount::Number(n) => (Self::repeat_copies(n, at, repeat.track_sizes.len()), grid::NAME_IN_TEMPLATE),
                     RepeatCount::AutoFill | RepeatCount::AutoFit => (1, grid::NAME_IN_REPEAT),
                 };
                 for _ in 0..copies {

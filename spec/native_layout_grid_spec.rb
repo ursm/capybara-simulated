@@ -1083,4 +1083,13 @@ RSpec.describe 'native layout grid' do
         [[0, 0, 10, 106], [0, 0, 106, 63], [0, 0, 106, 66]]
     )
   end
+
+  # A `repeat(<n>, …)` writes no more tracks than placement has lines for (10000, Firefox's: §6.5 lets an implementation
+  # clamp the grid), however large the count — a billion copies would be gigabytes of tracks.
+  it 'clamps a repeat count to the lines a grid has' do
+    %w[20000 1000000000].each do |count|
+      body = %(<div id="g" style="display:grid;width:max-content;grid-template-columns:repeat(#{count}, 1px) 7px"><div></div></div>)
+      expect(laid_out_session(body).evaluate_script("document.getElementById('g').getBoundingClientRect().width")).to eq(10_007), count
+    end
+  end
 end

@@ -1250,8 +1250,11 @@ struct GridCell {
     halves: Option<[f64; 4]>,
 }
 // A `span` / `colspan` / `rowspan` attribute (`spanAttr`): its integer, clamped to at least `min` (1 where `min` is 0 and
-// there is none) and at most 1000.
-fn span_attr(raw: Option<&str>, min: usize) -> usize {
+// there is none) and at most `max` — HTML's table processing model clamps a `colspan` and a `<col span>` to `SPAN_MAX`, a
+// `rowspan` to `ROWSPAN_MAX`.
+const SPAN_MAX: usize = 1000;
+const ROWSPAN_MAX: usize = 65534;
+fn span_attr(raw: Option<&str>, min: usize, max: usize) -> usize {
     let fallback = if min > 0 { min } else { 1 };
     let Some(raw) = raw else { return fallback };
     // (…JavaScript's `parseInt`: leading white space and a sign, then digits)
@@ -1265,13 +1268,13 @@ fn span_attr(raw: Option<&str>, min: usize) -> usize {
     if digits == 0 {
         return fallback;
     }
-    // (…past 1000 the count is 1000, however many digits say so)
+    // (…past `max` the count is `max`, however many digits say so)
     let significant = t[..digits].trim_start_matches('0');
-    let n = if significant.len() > 4 { usize::MAX } else { significant.parse::<usize>().unwrap_or(0) };
+    let n = if significant.len() > 5 { usize::MAX } else { significant.parse::<usize>().unwrap_or(0) };
     if neg && n > 0 {
         return fallback;
     }
-    n.max(min).min(1000)
+    n.max(min).min(max)
 }
 // A box's four sides as a collapsing table weighs them (`collapseSideW`), top right bottom left: the used width, 0 for
 // `none`, and -1 for `hidden`, which suppresses whatever edge it meets on.
@@ -3385,7 +3388,7 @@ impl<'a> Walk<'a> {
         let (mut spec, mut pct) = (vec![f64::NAN; n], vec![0.0f64; n]);
         let mut at = 0usize;
         for &col in &grid.columns {
-            let span = span_attr(self.node(col).get_attr("span"), 1);
+            let span = span_attr(self.node(col).get_attr("span"), 1, SPAN_MAX);
             let cs = self.style(col)?;
             let (frac, px) = match size_lp(&cs.get_position().width) {
                 Some(lp) => match plain_percentage(lp) {
@@ -3435,7 +3438,7 @@ impl<'a> Walk<'a> {
         let mut starts = rustc_hash::FxHashMap::default();
         let mut at = 0;
         for &col in &grid.columns {
-            let end = at + span_attr(self.node(col).get_attr("span"), 1);
+            let end = at + span_attr(self.node(col).get_attr("span"), 1, SPAN_MAX);
             starts.insert(col, (at, end));
             self.table_column(col, idx, at..end.min(n))?;
             at = end;
@@ -3513,7 +3516,7 @@ impl<'a> Walk<'a> {
         let mut at = 0usize;
         for &col in &grid.columns {
             col_start.insert(col, at);
-            let span = span_attr(self.node(col).get_attr("span"), 1);
+            let span = span_attr(self.node(col).get_attr("span"), 1, SPAN_MAX);
             let cs = self.style(col)?;
             // (…a `<col span=N>` is N column boxes, each with the whole border; a childless `<colgroup span=N>` ONE,
             // whose sides land only at its rim)
@@ -3537,7 +3540,7 @@ impl<'a> Walk<'a> {
         }
         for (cg, cols) in &grid.column_groups {
             let (Some(&first), Some(&last_col)) = (col_start.get(&cols[0]), cols.last()) else { continue };
-            let last = col_start[&last_col] + span_attr(self.node(last_col).get_attr("span"), 1) - 1;
+            let last = col_start[&last_col] + span_attr(self.node(last_col).get_attr("span"), 1, SPAN_MAX) - 1;
             if last >= n {
                 continue;
             }
@@ -3805,7 +3808,7 @@ impl<'a> Walk<'a> {
         }
         let mut col_defs = 0usize;
         for &col in &grid.columns {
-            col_defs += span_attr(self.node(col).get_attr("span"), 1);
+            col_defs += span_attr(self.node(col).get_attr("span"), 1, SPAN_MAX);
         }
         let spanned = self.place_cells(&mut grid, usize::MAX);
         // The columns the cells make — those a cell of one column starts in, under the AUTO layout, where Chrome and
@@ -3976,9 +3979,9 @@ impl<'a> Walk<'a> {
                     CellEl::El(e) => self.node(*e).get_attr(name).map(str::to_owned),
                     CellEl::Anon(_) => None,
                 };
-                let col_span = if spans { span_attr(attr("colspan").as_deref(), 1).min(limit.saturating_sub(c)).max(1) } else { 1 };
+                let col_span = if spans { span_attr(attr("colspan").as_deref(), 1, SPAN_MAX).min(limit.saturating_sub(c)).max(1) } else { 1 };
                 let room = ((last_row - r as i32 + 1).max(1)) as usize;
-                let declared = if spans { span_attr(attr("rowspan").as_deref(), 0) } else { 1 };
+                let declared = if spans { span_attr(attr("rowspan").as_deref(), 0, ROWSPAN_MAX) } else { 1 };
                 let row_span = if declared == 0 { room } else { declared.min(room) };
                 if col_span > 1 || row_span > 1 {
                     spanned = true;

@@ -77,6 +77,14 @@ RSpec.describe 'native layout table' do
     end
   end
 
+  # HTML's table processing model clamps a `rowspan` to 65534 — a `colspan` and a `<col span>` to 1000 — so a cell
+  # spans a tall report's 1050 rows, not 1000 of them.
+  it 'spans a rowspan past 1000 rows' do
+    row  = '<td style="height:2px;padding:0"></td>'
+    body = %(<table style="border-spacing:0"><tr><td id="m" rowspan="1050" style="padding:0"></td>#{row}</tr>#{"<tr>#{row}</tr>" * 1099}</table>)
+    expect(laid_out_rect(body)[3]).to eq(2100)
+  end
+
   it 'matches an empty table, and sizes it as Chrome does' do
     {
       'display:table'                         => [0, 0],
