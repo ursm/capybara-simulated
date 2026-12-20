@@ -145,7 +145,7 @@ fn head_for_ruby(ruby: &Ruby, bytes: RString) -> Result<Option<(u16, RHash, bool
             Some(had) => {
                 let list = match RArray::from_value(had) {
                     Some(list) => list,
-                    None => RArray::from_slice(&[had]),
+                    None => ruby.ary_new_from_values(&[had]),
                 };
                 list.push(value)?;
                 fields.aset(name, list)?;

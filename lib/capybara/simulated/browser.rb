@@ -702,10 +702,33 @@ module Capybara
         [base, fragment]
       end
 
-      # A Ruby URI for a URL a socket is opened to (EventSource, a real host's fetch): Ruby's parser takes only a
-      # URI-legal copy of what the URL Standard keeps.
+      # A URL's request target, split off it: [its scheme and host, its path, its query] — what a request line names,
+      # the path and query as the URL has them, its credentials and fragment no part of it (nil for a URL with no `//`
+      # authority).
+      REQUEST_TARGET = %r{\A([^:/?#]+://)(?:[^/?#]*@)?([^/?#]*)([^?#]*)(?:\?([^#]*))?}
+      def request_target(url)
+        m = REQUEST_TARGET.match(url.to_s) or return
+        ["#{m[1]}#{m[2]}", m[3].empty? ? '/' : m[3], m[4].to_s]
+      end
+
+      # …a Rack env's, as its request line sends it.
+      def env_request_target(env)
+        query = env['QUERY_STRING'].to_s
+        query.empty? ? env['PATH_INFO'] : "#{env['PATH_INFO']}?#{query}"
+      end
+
+      # A Ruby URI of a URL's scheme and host — what a socket is opened to (EventSource, a real host's fetch), the request
+      # target sent as `request_target` has it. Ruby's parser refuses some of what the URL Standard keeps (a `[` in a path,
+      # a `|`, a `{` in a host), and takes a URI-legal copy of the host alone.
       def uri_for(url)
-        URI.parse(url.to_s.sub(/#.*/m, '').b.gsub(RACK_URI_ILLEGAL) {|c| format('%%%02X', c.ord) })
+        URI.parse(uri_legal(request_target(url)&.first || url.to_s.sub(/#.*/m, '')))
+      end
+
+      # A URI-legal copy of a URL Ruby's URI parser would refuse: each byte outside its set escaped, and each `%` that begins
+      # no escape.
+      URI_ILLEGAL = %r{[^!*'();:@&=+$,/?\[\]A-Za-z0-9\-._~%]}n
+      def uri_legal(url)
+        url.b.gsub(URI_ILLEGAL) {|c| format('%%%02X', c.ord) }.gsub(/%(?![0-9A-Fa-f]{2})/n, '%25')
       end
 
       # Queued URLs older than this (real wall clock) are treated as
@@ -4346,9 +4369,8 @@ module Capybara
         socket = open_event_stream_socket(uri)
         # (…the hop's connection, which the reader closes however it ends: a redirect's goes with its body)
         Thread.current[:csim_event_stream_socket] = socket
-        query  = env['QUERY_STRING'].to_s
         lines  = [
-          "#{env['REQUEST_METHOD']} #{env['PATH_INFO']}#{query.empty? ? '' : "?#{query}"} HTTP/1.1",
+          "#{env['REQUEST_METHOD']} #{env_request_target(env)} HTTP/1.1",
           "Host: #{uri.port == uri.default_port ? uri.host : "#{uri.host}:#{uri.port}"}",
           *env_header_fields(env).map {|name, value| "#{name}: #{value}" }
         ]
@@ -12349,19 +12371,15 @@ module Capybara
       DEFAULT_HTTP_ACCEPT = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'.freeze
 
       # A Rack env for a request to `url`, a URL the URL Standard parsed. Its request target is what a server reads off
-      # the request line — the path and query as the URL has them, no fragment. Rack's builder parses the URL again with
-      # Ruby's URI, which refuses some of what the URL Standard keeps (`|` in a path, `{` in a fragment, a backtick in a
-      # query), so it is handed a URI-legal copy, and the env then takes the target as it is.
-      RACK_URI_ILLEGAL = %r{[^!*'();:@&=+$,/?\[\]A-Za-z0-9\-._~%]}n
+      # the request line — the path and query as the URL has them (`request_target`), as a browser sends them: a `[`, a
+      # `|`, a backtick unescaped. Rack's builder parses its URL again with Ruby's URI, which refuses some of what the URL
+      # Standard keeps, so it is handed the scheme and host alone (`uri_for`'s), and the env takes the target as it is.
       def rack_env_for(url, **opts)
-        target = url.to_s.sub(/#.*/m, '')
-        # (…what Rack's URI parser refuses escaped for it alone — a byte outside its set, a `%` that begins no escape — the
-        # path and query passed on as the page wrote them, as a browser sends them)
-        parseable = target.b.gsub(RACK_URI_ILLEGAL) {|c| format('%%%02X', c.ord) }.gsub(/%(?![0-9A-Fa-f]{2})/n, '%25')
-        env       = Rack::MockRequest.env_for(parseable, **opts)
-        if (m = target.match(%r{\A[^:/?#]+://[^/?#]*([^?#]*)(?:\?(.*))?\z}m))
-          env['PATH_INFO']    = m[1].empty? ? '/' : m[1]
-          env['QUERY_STRING'] = m[2].to_s
+        root, path, query = request_target(url)
+        env = Rack::MockRequest.env_for(uri_legal(root || url.to_s.sub(/#.*/m, '')), **opts)
+        if root
+          env['PATH_INFO']    = path
+          env['QUERY_STRING'] = query
         end
         env
       end
@@ -12819,7 +12837,7 @@ module Capybara
       def net_http_fetch(url, env, method: 'GET', body: nil)
         uri = uri_for(url)
         Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == 'https', open_timeout: 5, read_timeout: 30) do |http|
-          req = net_http_request(method.to_s, uri.request_uri)
+          req = net_http_request(method.to_s, env_request_target(env))
           env_header_fields(env).each {|name, value| req[name] = value }
           req['Content-Type'] = env['CONTENT_TYPE'] if env['CONTENT_TYPE']
           req.body = body if body && !body.empty?

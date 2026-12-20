@@ -2524,7 +2524,11 @@ fn line_layout(
                 let w = open[k].w;
                 if w != 0.0 {
                     let (at, to) = advance!(w);
-                    line_placed = true;
+                    // (…at the expansions whose caller sets it again before any read — a wrap or a placement of its own)
+                    #[allow(unused_assignments)]
+                    {
+                        line_placed = true;
+                    }
                     let ml = frags[open[k].frag].ib.ml;
                     for a in 0..=k {
                         note!(open[a].frag, at, to, false, if a == k { ml } else { 0.0 });
@@ -2579,9 +2583,14 @@ fn line_layout(
             line_asc = strut_asc;
             line_desc = strut_desc;
             line_outer_min = 0.0;
-            line_has_content = false;
-            line_placed = false;
-            shy_pending = None;
+            // (…at the expansions whose caller sets these again before any read — a float drop that places, a hyphen taken —
+            // the reset is for the line to come)
+            #[allow(unused_assignments)]
+            {
+                line_has_content = false;
+                line_placed = false;
+                shy_pending = None;
+            }
         }};
     }
     // …a wrap taken where a SOFT hyphen's piece still waits for its hyphen shows it first, on the line it ends
@@ -8409,7 +8418,11 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
         () => {{
             line += pending_indent;
             word += pending_indent;
-            pending_indent = 0.0;
+            // (…at the expansion `end_line!` follows, which arms it again before any read)
+            #[allow(unused_assignments)]
+            {
+                pending_indent = 0.0;
+            }
         }};
     }
     let mut inline_on_line = false; // content has landed on this line (a space after it is pending, not dropped)

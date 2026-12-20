@@ -771,7 +771,7 @@ pub(crate) fn step_for_ruby(ruby: &Ruby, step: Step) -> RArray {
 // `[referrer policy, CSP list]`, nil for none), `about_origin` (nil an opaque one), `replay`.
 pub(crate) fn made_for_ruby(ruby: &Ruby, made: crate::navigation_commit::Made, source: Option<(String, Option<String>)>) -> magnus::RHash {
     let hash = ruby.hash_new();
-    let mut set = |k: &str, v: Value| {
+    let set = |k: &str, v: Value| {
         let _ = hash.aset(ruby.to_symbol(k), v);
     };
     if made.inline {

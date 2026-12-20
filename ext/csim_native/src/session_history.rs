@@ -971,9 +971,18 @@ impl Traversable {
     }
     // …its document made: its entry committed (`commit`) — at the URL a redirect took it to, `redirect`, with no POST to
     // send again where that made its request a GET; of `reached` beside what it began with — where it is the frame's
-    // navigation under way, of number `token`.
+    // navigation under way, of number `token`. None where the top-level navigable is at its initial about:blank, which
+    // has no entry for the frame's to be nested in (`update`): HTML's navigation would push one into the initial
+    // about:blank's, which the top-level navigable's first navigation replaces and no traversal goes back to; Chrome 159
+    // and Firefox 162 make none — a window `open('')` made, a frame appended to it and navigated twice, its
+    // `history.length` stays 1 and its `history.back()` leaves the frame where it is (measured 2026-12-20). Its
+    // "must be a replace" list merely lacks the case (whatwg/html#546: initial about:blank's history unclear), so
+    // the engines' agreement is followed.
     fn commit_frame_navigation(&mut self, nav: u32, token: u64, redirect: Option<(&str, bool)>, reached: Data) -> Option<u64> {
         let FrameNavigation { parent, mut url, replace, mut data, ancestors, .. } = self.take_frame_navigation(nav, token)?;
+        if self.state.entries.is_empty() {
+            return None;
+        }
         data.reached_by(reached);
         if let Some((to, get)) = redirect {
             to.clone_into(&mut url);
@@ -2602,6 +2611,24 @@ mod tests {
         assert_eq!(h.commit_frame_navigation(1, gone, None, Data::default()), None);
     }
 
+    // …and none of a frame of a top-level navigable at its initial about:blank, which has no entry for it to be nested in
+    // — the navigation's number let go all the same, its next one's committed once the top-level navigable has one.
+    #[test]
+    fn a_frame_navigation_under_the_initial_about_blank_makes_no_entry() {
+        let h = history();
+        let begin = |url: &str| h.lock().begin_frame_entry(1, TOP, url.into(), false, Data::default(), Vec::new());
+        let early = begin("/f1");
+        assert_eq!(h.commit_frame_navigation(1, early, None, Data::default()), None);
+        assert_eq!((h.active(1), h.length()), (None, 1));
+        assert_eq!(h.commit_frame_navigation(1, early, None, Data::default()), None);
+
+        h.push(TOP, TOP, "/top".into(), false, Data::default());
+        let late = begin("/f2");
+        let f2 = h.commit_frame_navigation(1, late, None, Data::default());
+        assert!(f2.is_some());
+        assert_eq!(h.active(1), f2);
+    }
+
     // A navigation begun is the navigable's ongoing one until another is begun or a traversal applied.
     #[test]
     fn a_navigation_is_ongoing_until_another_or_a_traversal() {
@@ -3428,11 +3455,13 @@ fn begin_frame_entry_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     let initial = frame_entry(arena, realm, false).is_none()
         && arena.realm_tree(realm).3
         && arena.realm_state(realm).and_then(|s| ada_url::Url::parse(s.location.href(), None).ok()).is_some_and(|u| crate::url_ops::matches_about_blank(&u));
-    let replace = replace || initial;
     let Some((frame, mut seeds)) = entry_seeds(arena, realm) else { return rv.set_null() };
+    let mut t = lock(&frame.traversable);
+    // (…a replacement too under a top-level navigable at its initial about:blank, which makes the frame no entry at all
+    // (`commit_frame_navigation`), as Chrome's frame reports it: `navigation.activation.navigationType` "replace")
+    let replace = replace || initial || t.state.entries.is_empty();
     // (…the active entry made now only where the next comes after it, which the document it leaves is snapshotted into
     // (browser.rb `leave_frame_entry`); else its ancestors' as it commits: `FrameNavigation`)
-    let mut t = lock(&frame.traversable);
     if !replace {
         for seed in &seeds {
             t.seed_entry(seed);

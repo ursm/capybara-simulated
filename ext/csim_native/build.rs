@@ -71,7 +71,9 @@ fn main() {
     cc::Build::new()
         .cpp(true)
         .std("c++20")
-        .include(include)
+        // A system include: the warnings V8's own headers raise (-Wcomment, -Wcast-function-type) are V8's to fix.
+        .flag("-isystem")
+        .flag(&include)
         .file("src/v8_shim.cc")
         .flag_if_supported("-Wno-unused-parameter")
         .compile("csim_v8_shim");

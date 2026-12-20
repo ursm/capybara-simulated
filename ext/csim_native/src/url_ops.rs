@@ -22,13 +22,19 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 }
 
 // A URL's parts, each by its number in `parts`' order: what the bindings (url.js, location.js) and a realm's location
-// (realm_location.rs) read them by.
+// (realm_location.rs) read them by — the engine itself names only those it reads.
 pub(crate) const PART_HREF: usize = 0;
+#[allow(dead_code)]
 pub(crate) const PART_PROTOCOL: usize = 1;
+#[allow(dead_code)]
 pub(crate) const PART_USERNAME: usize = 2;
+#[allow(dead_code)]
 pub(crate) const PART_PASSWORD: usize = 3;
+#[allow(dead_code)]
 pub(crate) const PART_HOST: usize = 4;
+#[allow(dead_code)]
 pub(crate) const PART_HOSTNAME: usize = 5;
+#[allow(dead_code)]
 pub(crate) const PART_PORT: usize = 6;
 pub(crate) const PART_PATHNAME: usize = 7;
 pub(crate) const PART_SEARCH: usize = 8;
