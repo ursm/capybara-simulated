@@ -100,9 +100,14 @@ jobs:
         with:
           ruby-version: ${{ matrix.ruby }}
 
-      # Text is measured from the face fontconfig resolves (README "System libraries"), which macOS does not ship.
+      # Text is measured from the face fontconfig resolves (README "System libraries"), which macOS does not ship. The
+      # runner images carry one; upgrading it on Intel, which Homebrew no longer builds bottles for, compiles it and its
+      # dependencies (OpenSSL among them) from source, past the job's timeout.
       - name: fontconfig
         if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_INSTALL_UPGRADE: 1
+          HOMEBREW_NO_AUTO_UPDATE: 1
         run: brew install fontconfig
 
       - uses: actions/download-artifact@v8
