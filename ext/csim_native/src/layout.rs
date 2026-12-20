@@ -4345,10 +4345,14 @@ pub(crate) struct MeasureCache {
     pub(crate) laid_out: u64,
     // …and how many records the kept measures hold between them (see `MEASURED_RECORDS_PER_PASS_RECORD`).
     records: usize,
+    // …and the chunks whose last measure was REFUSED — it failed, or left floats in the context around it — which are
+    // laid out with nothing kept around them, so the chunks nested in them keep measures of their own.
+    refused: rustc_hash::FxHashSet<u32>,
 }
 impl MeasureCache {
     pub(crate) fn retain_chunks(&mut self, keep: impl Fn(u32) -> bool) {
         let records = &mut self.records;
+        self.refused.retain(|&id| keep(id));
         self.by_chunk.retain(|&id, list| {
             let kept = keep(id);
             if !kept {
@@ -4361,18 +4365,26 @@ impl MeasureCache {
         self.records
     }
     pub(crate) fn forget(&mut self, id: u32) {
+        self.refused.remove(&id);
         if let Some(list) = self.by_chunk.remove(&id) {
             self.records -= list.iter().map(|k| k.boxes.len()).sum::<usize>();
         }
     }
 }
 const MEASURED_PER_CHUNK: usize = 4;
-// A kept measure holds its chunk's WHOLE subtree, the chunks nested in it included, so one kept at every level of a
-// deep nest holds the records under it once per level. What the cache holds is capped at this many times the records
-// of the pass keeping one — and a chunk is not kept the pass it is first placed, since one packed afresh on every edit
-// (a wrapper on the edit's spine) never comes back: 40 wrappers over 3,000 rows held 3 GB of copies that way. At the
-// cap, the measures of the chunks the pass does not place go first, once a pass: refusing instead, a list walked afresh
-// filled it with the measures of chunks it had just replaced, and kept nothing new until they idled out.
+// A kept measure holds its chunk's WHOLE subtree, the chunks nested in it included — so a measure taken INSIDE one being
+// kept is not kept itself: putting the outer one back puts it back too, and one kept at every level of a nest held the
+// records under it once per level, copied on every pass that laid the nest out. (A cap on those copies kept the measures
+// of the outermost chunks a pass happened to meet first and refused the rest: on an Avo page most chunks a pass laid out
+// had none, and were laid out on the next pass again.) A chunk nested in a kept one gets a measure of its own the pass
+// the outer one changes, as the outer one is laid out then with no measure to put back — and with one being kept, but
+// none of the chunks in it the pass after; and every pass, in a chunk whose measure is REFUSED (one that leaves floats
+// in the context around it, a clearfix row), which is laid out with nothing kept from the pass after its first refusal
+// on, the chunks in it kept instead (`MeasureCache::refused`). What the cache holds is still
+// capped at this many times the records of the pass keeping one — and a chunk is not kept the pass it is first placed,
+// since one packed afresh on every edit (a wrapper on the edit's spine) never comes back. At the cap, the measures of
+// the chunks the pass does not place go first, once a pass: refusing instead, a list walked afresh filled it with the
+// measures of chunks it had just replaced, and kept nothing new until they idled out.
 const MEASURED_RECORDS_PER_PASS_RECORD: usize = 4;
 // Where a pass placed each chunk: the record of its root, the chunk, its records (the root's included), where its
 // runs, grid values and inline entries start, and whether the root's own run range and grid are among them.
@@ -4411,8 +4423,10 @@ struct MeasurePass {
     cache: MeasureCache,
     roots: rustc_hash::FxHashMap<usize, ChunkRoot>,
     check: bool,
-    // …and whether the pass has made room yet (see `MEASURED_RECORDS_PER_PASS_RECORD`).
+    // …and whether the pass has made room yet, and whether it is laying out a chunk whose measure it will keep (see
+    // `MEASURED_RECORDS_PER_PASS_RECORD`).
     evicted: bool,
+    keeping: bool,
     answers: Answers,
 }
 thread_local! {
@@ -4423,7 +4437,7 @@ struct MeasureCacheGuard<'a>(&'a mut MeasureCache);
 impl<'a> MeasureCacheGuard<'a> {
     fn install(cache: &'a mut MeasureCache, roots: rustc_hash::FxHashMap<usize, ChunkRoot>, check: bool, records: usize) -> Self {
         let taken = std::mem::take(cache);
-        MEASURE_PASS.with(|m| *m.borrow_mut() = Some(MeasurePass { cache: taken, roots, check, evicted: false, answers: Answers::of(records) }));
+        MEASURE_PASS.with(|m| *m.borrow_mut() = Some(MeasurePass { cache: taken, roots, check, evicted: false, keeping: false, answers: Answers::of(records) }));
         MeasureCacheGuard(cache)
     }
 }
@@ -4680,7 +4694,8 @@ fn measure_flowed(
 }
 
 // Lay node `i` out — put back where it is a chunk's root measured under these conditions before (see above), laid out
-// afresh (`measure_uncached`) otherwise, and kept — which one with a float of an outer context around it never is.
+// afresh (`measure_uncached`) otherwise, and kept — which one with a float of an outer context around it never is, nor
+// one laid out inside a chunk whose measure is being kept (see `MEASURED_RECORDS_PER_PASS_RECORD`).
 #[allow(clippy::too_many_arguments)]
 fn measure_chunk(
     i: usize,
@@ -4751,9 +4766,13 @@ fn measure_chunk(
         let Some(before) = before else { return info };
         // The CHECK (`CSIM_NL_REUSE_VERIFY`): the subtree laid out again from the state it was put back over, and
         // what the kept measure put back held against it — the first difference reported, the fresh answer used.
+        // (…inside one being kept, as the measure put back stands for one: what it keeps of the chunks in it is the pass's
+        // without the check)
         let kept = MeasureState::of(i, root.n, inputs, boxes);
         before.restore(i, inputs, boxes);
+        let outer = MEASURE_PASS.with(|m| m.borrow_mut().as_mut().map(|p| std::mem::replace(&mut p.keeping, true)));
         let fresh = measure_uncached(i, w, imposed_h, inputs, runs, run_texts, grids, children, boxes, failed, fc, bfc_x, bfc_y);
+        MEASURE_PASS.with(|m| m.borrow_mut().as_mut().zip(outer).map(|(p, outer)| p.keeping = outer));
         if let Some(why) = kept.differs_from(&MeasureState::of(i, root.n, inputs, boxes)) {
             MEASURE_PASS.with(|m| {
                 if let Some(p) = m.borrow_mut().as_mut() {
@@ -4763,20 +4782,34 @@ fn measure_chunk(
         }
         return fresh;
     }
-    let indef0 = INDEF_PCT_H_READS.with(|n| n.get());
-    let info = measure_uncached(i, w, imposed_h, inputs, runs, run_texts, grids, children, boxes, failed, fc, bfc_x, bfc_y);
-    let room = MEASURE_PASS.with(|m| {
+    // (…kept where it is not first placed, nor inside one being kept, nor refused the last time, and there is room for it)
+    let keeping = !root.fresh && MEASURE_PASS.with(|m| {
         let mut pass = m.borrow_mut();
-        let Some(p) = pass.as_mut() else { return false };
+        let Some(p) = pass.as_mut().filter(|p| !p.keeping && !p.cache.refused.contains(&root.id)) else { return false };
         let cap = MEASURED_RECORDS_PER_PASS_RECORD * inputs.len();
         if p.cache.records + root.n > cap && !p.evicted {
             let placed: rustc_hash::FxHashSet<u32> = p.roots.values().map(|r| r.id).collect();
             p.cache.retain_chunks(|id| placed.contains(&id));
             p.evicted = true;
         }
-        p.cache.records + root.n <= cap
+        p.keeping = p.cache.records + root.n <= cap;
+        p.keeping
     });
-    if failed.get() || !fc.items.is_empty() || root.fresh || !room {
+    let indef0 = INDEF_PCT_H_READS.with(|n| n.get());
+    let info = measure_uncached(i, w, imposed_h, inputs, runs, run_texts, grids, children, boxes, failed, fc, bfc_x, bfc_y);
+    // (…nor one that failed, or left floats in the context around it: refused, and noted so, until a measure of it is not)
+    let refused = failed.get() || !fc.items.is_empty();
+    MEASURE_PASS.with(|m| m.borrow_mut().as_mut().map(|p| {
+        if keeping {
+            p.keeping = false;
+        }
+        if refused {
+            p.cache.refused.insert(root.id);
+        } else {
+            p.cache.refused.remove(&root.id);
+        }
+    }));
+    if !keeping || refused {
         return info;
     }
     let kept = Measured {

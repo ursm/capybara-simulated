@@ -52,7 +52,7 @@ flex_row_shell:
     passes: 5
     rust_passes: 5
     rust_declines: 0
-    rust_measures_put_back: 262
+    rust_measures_put_back: 2
     rust_records_walked: 3015
     rust_records_spliced: 12000
   wall:

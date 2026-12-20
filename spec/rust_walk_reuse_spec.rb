@@ -43,6 +43,49 @@ RSpec.describe 'the Rust walk puts back what did not change', engine_global: tru
     expect(got[0]).to be >= 55
   end
 
+  # …each row nested deep as well: a measure taken inside one being kept is not kept itself (layout.rs
+  # `MEASURED_RECORDS_PER_PASS_RECORD`), so the cache holds each row's records once, not once per level it is nested
+  # in — which outgrew its cap, and left most rows with no measure to put back, laid out again on every pass.
+  it 'puts back the rows of a list nested deep that an edit did not touch' do
+    nested = (1..60).map {|i| "#{'<div>' * 10}<div class=\"r\"><span id=\"s#{i}\">row #{i}</span></div>#{'</div>' * 10}" }.join
+    s = session(%(<div id="top">top</div><div id="l">#{nested}</div>))
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const edit = (id) => { document.getElementById(id).firstChild.data += '!'; document.body.offsetHeight; };
+        document.body.offsetHeight;
+        for (const id of ['s3', 'top', 's4', 'top']) edit(id);
+        const [p0, , , , , l0] = __dom.layoutMeasureCounts();
+        edit('s5');
+        const [p1, , , , , l1] = __dom.layoutMeasureCounts();
+        return [p1 - p0, l1 - l0];
+      })()
+    JS
+    expect(got[0]).to be >= 55
+    expect(got[1]).to be < 150                # …the edited row's spine and the rows' roots, not every row's nest
+  end
+
+  # …and in a row whose own measure is refused, as it leaves its floats in the context around it (a clearfix row), the
+  # chunks nested in it keep measures of their own: it is laid out with nothing kept around them (layout.rs
+  # `MeasureCache::refused`).
+  it 'puts back the floats of a clearfix row an edit did not touch' do
+    nest = '<div><div><div><p>a</p><p>b</p></div></div></div>'
+    rows = (1..60).map {|i| %(<div class="r"><div style="float:left;width:40%">#{nest}<span id="s#{i}">row #{i}</span></div><div style="float:left;width:40%">#{nest}</div><div style="clear:both"></div></div>) }.join
+    s = session(%(<div id="top">top</div><div id="l">#{rows}</div>))
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const edit = (id) => { document.getElementById(id).firstChild.data += '!'; document.body.offsetHeight; };
+        document.body.offsetHeight;
+        for (const id of ['s3', 'top', 's4', 'top']) edit(id);
+        const [p0, , , , , l0] = __dom.layoutMeasureCounts();
+        edit('s5');
+        const [p1, , , , , l1] = __dom.layoutMeasureCounts();
+        return [p1 - p0, l1 - l0];
+      })()
+    JS
+    expect(got[0]).to be >= 200               # …both floats of every row an edit did not touch
+    expect(got[1]).to be < 600
+  end
+
   # …and what is put back is what laying it out again comes to, a stretched item's records included: the stretch is the
   # layout's own, not left in them (`height_from_outside`).
   it 'puts back a stretched item of a grid as it was' do
