@@ -320,16 +320,13 @@ module Capybara
         end
       end
 
-      # Playwright-driver compatibility shim. Discourse's system-spec
-      # `before(:each)` calls `page.driver.with_playwright_page` to
-      # install a JS-console logger, apply a CDP `setTimezoneOverride`,
-      # and (in dev_tools_spec) evaluate `window.enableDevTools()`.
-      # Yield a `FakePlaywrightPage` that delegates `evaluate(js)` to
-      # our JS engine and silently no-ops every other Playwright-only
-      # method via `method_missing → self`. Chained accessors like
-      # `pw.context.new_cdp_session(pw).send_message("…")` therefore
-      # propagate as a no-op rather than NoMethodError, while
-      # `pw.evaluate("…")` runs the JS where it matters.
+      # Playwright-driver compatibility: a suite written for capybara-playwright-driver reaches the browser through
+      # `page.driver.with_playwright_page { |pw_page| … }` — Discourse's system specs on every example (a console logger, a
+      # CDP timezone override, a fixed clock), Mastodon's to listen to the console. Yields a `FakePlaywrightPage`: the part
+      # of Playwright's Page this engine models, by name — what it can do, done (`evaluate`, `locator`, the viewport, a
+      # screenshot), and what a suite only arms or listens with and that has nothing to act on here, taken and ignored, each
+      # named below. Anything else raises Capybara::NotSupportedByDriverError, so a test never goes on believing an action
+      # ran that did not.
       def with_playwright_page
         yield FakePlaywrightPage.new(current_browser) if block_given?
       end
@@ -364,20 +361,29 @@ module Capybara
           def send_message(*, **) = {}
           def detach = nil
         end
+        # (…`pw_page.clock`, Playwright's fake timers: the page's clock is the driver's own virtual one, which nothing here
+        # sets — `install` and `set_fixed_time` are taken and ignored, the page's `Date` going on as it runs)
+        class FakeClock
+          def install(**) = nil
+          def set_fixed_time(*) = nil
+        end
 
         def context = FakeContext.new(@browser)
-        # Playwright's `page.evaluate` takes either a string expression
-        # or a function literal — when given a function it calls it
-        # and returns the result. The simulated driver's underlying
-        # `evaluate_script` just runs the source as an expression, so
-        # a function-literal payload would return the function object
-        # instead of its return value. Wrap arrow-function-shaped
-        # bodies in `(...)()` so the function is invoked and the test
-        # sees its result.
-        def evaluate(js, *)
+        def clock   = FakeClock.new
+        def url     = @browser.current_url
+
+        # Playwright's `page.evaluate(expression, arg)`: a string of a function literal is called, with `arg` where one is
+        # given; any other string is evaluated as an expression.
+        def evaluate(js, *arg)
           src = js.to_s.strip
-          src = "(#{src})()" if src.match?(/\A(\(?\s*(async\s+)?(\(.*?\)|\w+)\s*=>|\(?\s*(async\s+)?function\s*\*?\s*\()/m)
-          @browser.evaluate_script(src)
+          return @browser.evaluate_script(src) unless function_literal?(src)
+
+          @browser.evaluate_script("(#{src})(...arguments)", arg)
+        end
+        # …and `page.eval_on_selector(selector, function, arg)`: the function called with the selector's first match.
+        def eval_on_selector(selector, js, *arg)
+          element = Capybara.current_session.find(:css, selector)
+          Capybara.current_session.evaluate_script("(#{js.to_s.strip})(...arguments)", element, *arg)
         end
         # `pw_page.locator(selector)` returns a Locator that proxies
         # click / fill / count / etc. through Capybara's current
@@ -386,19 +392,56 @@ module Capybara
         # chains via `pw_page.locator(...).click` — without a real
         # locator the click is a no-op and the modal never advances.
         def locator(selector) = FakePlaywrightLocator.new(selector)
-        def respond_to_missing?(*) = true
-        # Yield to the block when one is given so Playwright methods
-        # whose semantics live entirely in their block (the canonical
-        # case is `pw_page.expect_download { click_link "…" }` —
-        # `expect_download` arms a download watcher, *then* runs the
-        # block, *then* awaits the watcher). Returning `self` from a
-        # block-taking method-missing would skip the block entirely
-        # and the download never triggers. Pass the receiver in as
-        # the block argument so chained `|d| d.suggested_filename`
-        # readers see a no-op object.
-        def method_missing(*)
-          yield self if block_given?
-          self
+
+        def viewport_size = {width: @browser.viewport_width, height: @browser.viewport_height}
+        def set_viewport_size(width:, height:)
+          @browser.set_viewport(width, height)
+          nil
+        end
+        def screenshot(path: nil, full_page: false, **)
+          data = @browser.screenshot_png(full: full_page)
+          raise Capybara::Simulated::ScreenshotFailed, 'screenshot: the page painted nothing' if data.nil?
+
+          File.binwrite(path, data) if path
+          data
+        end
+        def add_style_tag(content:)
+          @browser.execute_script(<<~JS, [content])
+            const style = document.createElement('style');
+            style.textContent = arguments[0];
+            document.head.append(style);
+          JS
+          nil
+        end
+        # (…a wait for a time: a test's sleep, which the page's clock lives through — `SleepHook`)
+        def wait_for_timeout(ms)
+          sleep(ms / 1000.0)
+          nil
+        end
+
+        # What a suite arms or listens with that has nothing to act on here, taken and ignored: an event listener — the
+        # console, a page error, a dialog — no event of this engine's reaches; a media emulation and a route, which no
+        # request of the page's passes through; a wait for a load state, which every command already settles. And a
+        # download's wait, whose block — the action that downloads — runs, with no Download to hand back.
+        def on(*) = nil
+        def emulate_media(**) = nil
+        def route(*) = nil
+        def wait_for_load_state(**) = nil
+        def expect_download(**)
+          yield if block_given?
+          nil
+        end
+
+        # Anything else of Playwright's Page — the mouse, the touchscreen, the keyboard, a selector's wait — is not
+        # modelled: raised, rather than answered with a stand-in a test would take for the action done.
+        def method_missing(name, *)
+          raise Capybara::NotSupportedByDriverError,
+                "capybara-simulated does not model Playwright's Page##{name} (with_playwright_page)"
+        end
+        def respond_to_missing?(*) = false
+
+        private def function_literal?(src)
+          src.match?(/\A(\(?\s*(async\s+)?(\(.*?\)|\w+)\s*=>|\(?\s*(async\s+)?function\s*\*?\s*\()/m)
         end
       end
 
@@ -996,11 +1039,13 @@ module Capybara
       end
       # Capybara `Window#close`: the window closed now, the driver's own act — its document unloaded first (HTML "close a
       # browsing context": the teardown events, pagehide+unload, this window and every nested frame, theirs first, fire
-      # while the VM still works — a nested iframe's unload keepalive beacon depends on it). The primary is the session's.
+      # while the VM still works — a nested iframe's unload keepalive beacon depends on it). The primary is the session's,
+      # every later command addresses it, and `reset!` resets it: refused, in the words Capybara's Selenium driver refuses
+      # it in. A handle that names no window of the session is no window to close (Selenium: no such window).
       def close_window(h)
-        return if h == PRIMARY_HANDLE
+        raise ArgumentError, 'Not allowed to close the primary window' if h == PRIMARY_HANDLE
 
-        w = @aux_windows.find {|win| win[:handle] == h } or return
+        w = @aux_windows.find {|win| win[:handle] == h } or raise no_such_window_error, "no window with handle #{h}"
         window = w[:window]
         # (…its page asked first, as a browser's tab closing asks it: none closed where the user declines — as the window
         # it is, its prompt answered by the block the close was asked in: `take_modal_handler`)

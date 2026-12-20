@@ -55,7 +55,10 @@ module Capybara
         browser.visible?(handle_id)
       end
 
-      def tag_name = browser.tag_name(handle_id)
+      def tag_name
+        check_realm
+        browser.tag_name(handle_id)
+      end
 
       # Convenience accessors mirroring real browser nodes — Discourse
       # tests reach for `.native.inner_html` (e.g. reviewables XSS
@@ -188,27 +191,33 @@ module Capybara
       end
 
       # (…in the document the node is of, through the browser it was found through — another window's block entered
-      # since or not — the nodes it finds of it too)
+      # since or not — the nodes it finds of it too; in the frame it is of, its handle no other realm's: `check_realm`)
       def find_xpath(query)
+        check_realm
         driver.nodes_of(browser.find_xpath(query, handle_id), browser)
       end
 
       def find_css(query)
+        check_realm
         driver.nodes_of(browser.find_css(query, handle_id), browser)
       end
 
       def shadow_root
         check_stale
         h = browser.shadow_root_handle(handle_id)
-        h && self.class.new(driver, h)
+        h && self.class.new(driver, h, browser: browser)
       end
+      # (…of the frame it is of — `check_realm` — and no more: a filter asks them of each result of a find, and a node's
+      # own state, detached or not, is still there to read)
       def disabled?
         browser.read_round_trip handle_id, :disabled
+        check_realm
         browser.disabled?(handle_id)
       end
 
       def selected?
         browser.read_round_trip handle_id, :selected
+        check_realm
         browser.option_selected?(handle_id)
       end
 
@@ -245,16 +254,21 @@ module Capybara
 
       def browser     = @browser
       def check_stale
-        # Handle integers are per-realm. If the browser is no longer switched
-        # to this node's frame (block exited, or a different frame entered),
-        # routing its handle through `dom_call` would hit the wrong realm's
-        # registry — so treat a cross-realm access as stale, matching how real
-        # browsers invalidate frame element references after `switch_to_frame`.
-        if @realm_id != browser.current_realm_id
-          raise Capybara::Simulated::StaleElement,
-            'element belongs to a different browsing context than the active frame'
-        end
+        check_realm
         browser.check_stale(handle_id, @initial_node, @context_gen)
+      end
+      # Handle integers are per-realm. If the browser is no longer switched
+      # to this node's frame (block exited, or a different frame entered),
+      # routing its handle through `dom_call` would hit the wrong realm's
+      # registry — so treat a cross-realm access as stale, matching how real
+      # browsers invalidate frame element references after `switch_to_frame`.
+      # An integer compare: all a find scoped to the node and a read of its own
+      # state check of it — detached or not, its node still answers them.
+      def check_realm
+        return if @realm_id == browser.current_realm_id
+
+        raise Capybara::Simulated::StaleElement,
+          'element belongs to a different browsing context than the active frame'
       end
 
       # A read of the node: where `check_stale` would pass without a step of the clock — this frame's node, found alive in

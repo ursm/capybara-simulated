@@ -1907,6 +1907,7 @@ module Capybara
         mark_action_baseline
         tick_real_time
         invalidate_find_cache
+        ensure_alive_after_tick(handle)
         dom_call('selectOption', handle)
         tick_real_time
         drain_after_user_action
@@ -1916,6 +1917,7 @@ module Capybara
         mark_action_baseline
         tick_real_time
         invalidate_find_cache
+        ensure_alive_after_tick(handle)
         # Single-select <select>s can't have a selection cleared per
         # HTML — Capybara surfaces this as `UnselectNotAllowed`. Ask
         # the JS side whether the option's parent select is `multiple`

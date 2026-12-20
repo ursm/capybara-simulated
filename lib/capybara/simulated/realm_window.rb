@@ -86,8 +86,12 @@ module Capybara
       # The top-level traversable its dialogs are of, by its session history's number (Browser#traversable_id).
       def traversable_id = (r = realm) ? host.traversable_id_of(r) : -1
 
-      # ── What it shares with its host: its isolate's busy-ness
+      # ── What it shares with its host: its isolate's busy-ness, the permissions its pages are granted, its cookie jar
       def window_busy? = host.window_busy?
+      def set_permission(...) = host.set_permission(...)
+      def clear_permissions   = host.clear_permissions
+      def add_cookies(...)    = host.add_cookies(...)
+      def cookies(...)        = host.cookies(...)
 
       private def realm! = realm || raise(Capybara::WindowError, "Window #{window_handle} is closed; switch to another window")
       private def state
