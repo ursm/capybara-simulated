@@ -38,10 +38,10 @@ RSpec.describe 'a request a service worker answers, on the clock', engine_global
         // (…the requests of one query answered at one timer, set as the first of them came: a page's fetch() and XHR made in
         // one task are two `fetch` events, one after the other, and a timer of the second's own was set later by the time
         // the worker's thread spent on the first — a loaded CI runner stopping it there for 60 ms timed the XHR out, the
-        // fetch answered at 1000. The 0 ms row still times each event's own dispatch: its timer has run as the second
+        // fetch answered at 1000. The 0 ms row times each event's own dispatch as a rule: its timer has run as the second
         // comes. A request behind another the worker is busy with is another example's. Made one after the other instead,
-        // the XHR's answer came a frame late under load: a worker timer due less than a frame ahead is run at the window's
-        // next frame — Browser#worker_due_within, FRAME_STEP_MS.)
+        // the XHR's answer came a frame late under load, by a known gap: a worker timer due less than a frame ahead runs at
+        // the window's next frame, 16 ms late — Browser#worker_due_within's FRAME_STEP_MS floor.)
         e.respondWith((due[u.search] ??= new Promise((res) => setTimeout(() => { delete due[u.search]; res(); }, ms))).then(answer));
       });
     JS
