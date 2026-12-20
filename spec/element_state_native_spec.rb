@@ -498,6 +498,10 @@ RSpec.describe 'element state in the native arena', engine_global: true do
       session.click_button('go')
       expect(native_ids(':user-invalid')).to eq(%w[ut un uu])
       expect(session.current_url).not_to include('?')
+      # …and a reset sets each input's user validity back to false (HTML: its reset algorithm; Chrome). A button has no
+      # reset algorithm, so the submission's mark on it stays (Chrome marks none on a button at all).
+      session.execute_script("document.getElementById('uf').reset()")
+      expect(native_ids(':user-invalid, :user-valid')).to eq(%w[ub])
     end
 
     it 'ignores a pattern V8 rejects, as the page does' do

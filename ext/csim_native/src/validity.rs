@@ -1124,9 +1124,10 @@ fn form_listed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 }
 
 // __dom.formReset(formNid) -> `[elements, files, followers, options]`, as `nodes_value` answers each: HTML "reset"
-// of a form (§4.10.21.6), its built-in controls' share — each listed element's reset algorithm: a text control's dirty
-// value and user edit forgotten (its value its default again), a checkbox's or a radio's dirty checkedness, a select's
-// options' selectedness their `selected` attributes', not dirty, and its selectedness setting algorithm run — and what
+// of a form (§4.10.21.6), its built-in controls' share — each listed element's reset algorithm: an input's, a textarea's
+// and a select's user validity false again; a text control's dirty value and user edit forgotten (its value its default
+// again), a checkbox's or a radio's dirty checkedness, a select's options' selectedness their `selected` attributes', not
+// dirty, and its selectedness setting algorithm run — and what
 // the bindings do after: the form-associated custom elements whose `formResetCallback` is owed, the file inputs whose
 // files are emptied, the outputs to reset and the selects whose `<selectedcontent>` follows — in tree order, together —
 // and the options whose selectedness changed.
@@ -1140,7 +1141,7 @@ fn form_reset(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         if n.state & STATE_FORM_ASSOCIATED != 0 {
             elements.push(id);
         } else if n.is_html_named("input") || n.is_html_named("textarea") {
-            let mut state = n.state & !STATE_DIRTY_BY_USER;
+            let mut state = n.state & !(STATE_DIRTY_BY_USER | STATE_USER_INTERACTED);
             match n.input_type() {
                 _ if n.is_html_named("textarea") => values.push(id),
                 "checkbox" | "radio" => state &= !(STATE_CHECKED_DIRTY | STATE_CHECKED),
@@ -1156,6 +1157,9 @@ fn form_reset(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
                 }
             }
         } else if n.is_html_named("select") {
+            if n.state & STATE_USER_INTERACTED != 0 {
+                arena.set_state(id, n.state & !STATE_USER_INTERACTED);
+            }
             let states = arena
                 .list_of_options(id)
                 .into_iter()
