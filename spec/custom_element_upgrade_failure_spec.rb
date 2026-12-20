@@ -29,6 +29,23 @@ RSpec.describe 'a custom element whose upgrade fails' do
     JS
   end
 
+  # A failed upgrade leaves the element undefined (HTML: `:defined` matches an element whose custom element state is
+  # "uncustomized" or "custom") — as matched, and as styled by a style read before the upgrade.
+  it 'leaves an element whose upgrade failed out of :defined' do
+    expect(session.evaluate_script(<<~JS)).to eq(['rgb(0, 0, 0)', 'rgb(0, 0, 0)', false])
+      (() => {
+        document.head.append(Object.assign(document.createElement('style'), {textContent: 'x-failed:defined { color: rgb(1, 2, 3) }'}));
+        host.innerHTML = '<x-failed></x-failed>';
+        const el = host.firstChild, before = getComputedStyle(el).color;
+        const onerror = (e) => e.preventDefault();
+        window.addEventListener('error', onerror);
+        customElements.define('x-failed', class extends HTMLElement { constructor() { super(); throw new RangeError('nope'); } });
+        window.removeEventListener('error', onerror);
+        return [before, getComputedStyle(el).color, el.matches(':defined')];
+      })()
+    JS
+  end
+
   it 'keeps the prototype a constructor that never reached `super()` left' do
     expect(session.evaluate_script(<<~JS)).to eq(['ReferenceError', true])
       (() => {

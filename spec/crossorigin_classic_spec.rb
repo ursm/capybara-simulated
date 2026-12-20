@@ -17,9 +17,11 @@ RSpec.describe 'a crossorigin classic script or style sheet', :https, :every_hos
   include PollUntil
 
   let(:modes) { {} }
+  let(:fetched) { Hash.new(0) }
   let(:session) do
     simulated_session(lambda {|env|
       modes[env['PATH_INFO']] = env['HTTP_SEC_FETCH_MODE']
+      fetched["#{env['SERVER_NAME']}#{env['PATH_INFO']}"] += 1
       allow = env['QUERY_STRING'] == 'allow' ? {'access-control-allow-origin' => '*'} : {}
       case env['PATH_INFO']
       when '/s.js' then [200, {'content-type' => 'text/javascript'}.merge(allow), ['']]
@@ -49,6 +51,7 @@ RSpec.describe 'a crossorigin classic script or style sheet', :https, :every_hos
       when '/frame' then [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><script src="https://other.example.com/u.js"></script>']]
       when '/t.js' then [200, {'content-type' => 'text/javascript'}.merge(allow), ["window.later = () => { throw new Error('later') }; throw new Error('now')"]]
       when '/c.css' then [200, {'content-type' => 'text/css'}.merge(allow), ['p{color:rgb(1,2,3)}']]
+      when '/away.css' then [302, {'location' => 'https://other.example.com/c.css'}, []]
       when '/missing.css' then [404, {'content-type' => 'text/css'}, ['']]
       when '/x.xhtml'
         pi = ->(href) { %(<?xml-stylesheet href="#{href}"?>) }
@@ -101,6 +104,27 @@ RSpec.describe 'a crossorigin classic script or style sheet', :https, :every_hos
     # (…and a missing one none: HTML creates a CSS style sheet only where its fetch succeeded)
     expect(links).to eq(%w[SecurityError 1 1 null])
     expect([read.('imported(0)'), read.('imported(1)')]).to eq(%w[SecurityError 1])
+  end
+
+  # …and so does one a same-origin URL redirected to it: its response is another origin's, which no-cors loads and
+  # applies (Chrome, Firefox) — once, where an error for it once fetched it again some 60 times in 100 ms.
+  it "applies, and hides the rules of, another origin's sheet a same-origin URL redirected to" do
+    session.visit '/'
+    session.execute_script(<<~JS)
+      document.body.append(Object.assign(document.createElement('p'), {id: 'p'}));
+      const l = Object.assign(document.createElement('link'), {id: 'l', rel: 'stylesheet', href: '/away.css'});
+      l.onload = l.onerror = (e) => { window.ev = e.type; };
+      document.head.append(l);
+    JS
+    expect(poll_until { session.evaluate_script('window.ev') }).to eq('load')
+    session.evaluate_async_script('setTimeout(arguments[0], 100)')
+    expect(session.evaluate_script(<<~JS)).to eq(['rgb(1, 2, 3)', 'SecurityError'])
+      (() => {
+        const rules = (() => { try { return document.getElementById('l').sheet.cssRules.length; } catch (e) { return e.name; } })();
+        return [getComputedStyle(document.getElementById('p')).color, rules];
+      })()
+    JS
+    expect(fetched.slice('www.example.com/away.css', 'other.example.com/c.css').values).to eq([1, 1])
   end
 
   it "mutes the errors of another origin's no-cors script" do

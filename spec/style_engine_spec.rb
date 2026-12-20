@@ -515,6 +515,68 @@ RSpec.describe 'style engine invalidation', engine_global: true do
     expect(color(s, '#t', 'document.getElementById("t").firstChild.data = "";')).to eq('rgb(4, 5, 6)')
   end
 
+  # Every writer of a state input restyles what reads it — the ones no state setter is involved in too: an attribute a
+  # clean control's state follows, a default value, a control inserted into or taken out of a form, one its `form`
+  # attribute gives to a form it is not in, a dialog's `open` attribute written or dropped. Each case reads before it
+  # writes, so a style kept from before the write is what it would see.
+  it 'restyles through a state input written behind its setter' do
+    [
+      ['<input type="checkbox" id="c"><div><p id="t">t</p></div>', 'input:checked ~ div p', "c.setAttribute('checked', '')"],
+      ['<input id="c" placeholder="p"><p id="t">t</p>', 'input:not(:placeholder-shown) + p', "c.setAttribute('value', 'v')"],
+      ['<input id="c" placeholder="p"><p id="t">t</p>', 'input:not(:placeholder-shown) + p', "c.defaultValue = 'v'"],
+      ['<input id="c"><p id="t">t</p>', 'input:invalid + p', "c.setAttribute('required', '')"],
+      ['<input id="c"><p id="t">t</p>', 'input:disabled + p', "c.setAttribute('disabled', '')"],
+      ['<form id="c"></form><p id="t">t</p>', 'form:invalid + p', "c.append(Object.assign(document.createElement('input'), {required: true}))"],
+      ['<form id="c"><input required></form><p id="t">t</p>', 'form:valid + p', 'c.firstChild.remove()'],
+      ['<form id="f"></form><input id="c" form="f"><p id="t">t</p>', 'form:invalid + input + p', 'c.required = true'],
+      ['<dialog id="c">d</dialog><p id="t">t</p>', 'dialog:open + p', "c.setAttribute('open', '')"],
+      ['<dialog id="c">d</dialog><p id="t">t</p>', 'body:has(dialog:modal) p', 'c.open = false', 'c.showModal()']
+    ].each do |body, selector, write, setup|
+      s = visit(body, css: "#{selector} { color: rgb(1, 2, 3) }")
+      got = s.evaluate_script(<<~JS)
+        (() => {
+          const c = document.getElementById('c'), read = () => getComputedStyle(document.getElementById('t')).color;
+          #{setup};
+          const before = read();
+          #{write};
+          return [before, read()];
+        })()
+      JS
+      expect(got).to eq(setup ? ['rgb(1, 2, 3)', 'rgb(0, 0, 0)'] : ['rgb(0, 0, 0)', 'rgb(1, 2, 3)']), "#{selector} after #{write}"
+    end
+  end
+
+  # A shadow host matches `:hover` and `:focus-within` by what its tree holds (Selectors 4: up the flat tree), and
+  # `:focus` while the focus is in its tree (HTML §4.16.3) — and is styled by the match, read before the move as after.
+  it 'restyles a shadow host by a state its tree holds' do
+    s = visit('<div id="h"></div>', css: '#h:hover { color: rgb(1, 2, 3) } #h:focus { background-color: rgb(4, 5, 6) } ' \
+                                        '#h:focus-within { border-top-color: rgb(7, 8, 9) }')
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const h = document.getElementById('h'), sr = h.attachShadow({mode: 'open'});
+        sr.innerHTML = '<span id="s">s</span><input id="i">';
+        const read = () => {
+          const cs = getComputedStyle(h);
+          return [h.matches(':hover'), h.matches(':focus'), cs.color, cs.backgroundColor, cs.borderTopColor];
+        };
+        const seen = [read()];
+        RustyRacer.steps.hoverElement(sr.getElementById('s'));
+        seen.push(read());
+        sr.getElementById('i').focus();
+        seen.push(read());
+        sr.getElementById('i').blur();
+        seen.push(read());
+        return seen;
+      })()
+    JS
+    expect(got).to eq([
+      [false, false, 'rgb(0, 0, 0)', 'rgba(0, 0, 0, 0)', 'rgb(0, 0, 0)'],
+      [true, false, 'rgb(1, 2, 3)', 'rgba(0, 0, 0, 0)', 'rgb(1, 2, 3)'],
+      [true, true, 'rgb(1, 2, 3)', 'rgb(4, 5, 6)', 'rgb(7, 8, 9)'],
+      [true, false, 'rgb(1, 2, 3)', 'rgba(0, 0, 0, 0)', 'rgb(1, 2, 3)']
+    ])
+  end
+
   it 'lets the light children of a host that gains a shadow root go' do
     s = visit('<div id="h" class="h"><span id="s">s</span></div>', head: '<style>.h span { color: rgb(1, 2, 3) }</style>')
     script = <<~JS
