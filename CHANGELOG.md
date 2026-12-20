@@ -1,0 +1,132 @@
+# Changelog
+
+## 1.0.0 (unreleased)
+
+The architecture has settled: the engine is native. Since 0.11.0 the DOM, the style engine, the box layout and almost
+every processing model the page runs on moved out of JavaScript into a Rust extension, with V8 linked into it. The
+JavaScript left in the gem is the bindings a page's scripts see. What follows is a summary by theme of more than 4,400
+commits; see "Upgrading from 0.11" at the end for what an existing suite has to change.
+
+### Installation
+
+- **The gem has a native extension** (`csim_native`, Rust): V8, through [rusty_racer](https://github.com/ursm/rusty_racer)
+  linked in as a library, plus the engine. Prebuilt platform gems ship it compiled for `x86_64-linux`,
+  `aarch64-linux`, `arm64-darwin` and `x86_64-darwin`. On any other platform `bundle install` builds it from source,
+  which needs a Rust toolchain (`cargo`), a C++20 compiler (GCC 12+ / Clang 14+) and libclang.
+- `rusty_racer` is now a dependency of the gem, pinned to the exact version the extension is built against — nothing to
+  add to your Gemfile.
+- **fontconfig** is the one system library needed at run time (text is measured from the font files it resolves).
+  libvips is no longer needed: images, video frames and canvases are decoded and encoded inside the extension. The
+  `ruby-vips`, `brotli` and `uri-idna` dependencies are gone.
+
+### Engine
+
+- **The DOM lives in a Rust arena**, with the JavaScript bindings as thin wrappers over its operations. Node identity,
+  attributes, mutation, ranges, selection, editing (`execCommand`, `beforeinput`, design mode), custom elements, shadow
+  trees and slots, focus, forms and their submission, dialogs and popovers, drag and drop, and the HTML and XML parsers
+  are the engine's.
+- **Servo's style engine (stylo) is the only style engine.** Selector matching, the cascade, at-rules, custom properties
+  and computed values are stylo's; CSSOM reads and writes the
+  sheets it styles with. CSS transitions and animations run on the virtual clock.
+- **Capybara's finds are native**: CSS through Servo's `selectors` crate, XPath through a native evaluator, both over
+  the arena.
+
+### Layout, text and painting
+
+- **A Rust box layout** (`walk.rs` → `layout.rs`) replaced the JS one: block flow with margin collapsing and floats,
+  inline runs, absolute / relative / fixed and shrink-to-fit, **flexbox including `flex-wrap`** and `align-content`,
+  grid track sizing, placement and alignment, CSS Tables 3 table layout with anonymous table objects, `display:
+  contents`, `aspect-ratio`, size containment, container queries and their units, overflow clipping and scrollable
+  overflow, scroll anchoring, and the flat tree across frames. `getBoundingClientRect`, `elementFromPoint`, `offset*` /
+  `client*` / `scroll*`, hit testing and `obscured?` all read the one layout, held fixture by fixture to headless
+  Chrome's figures.
+- **Text is measured, not estimated**: run widths from the font file's own advances and line boxes from its metrics,
+  for the face fontconfig resolves each CSS family to; web fonts are downloaded and matched by weight and slant as CSS
+  Fonts 4 orders them, with synthesized bold / oblique and `font-variant-caps`.
+- **Screenshots** paint the laid-out page natively: colours, rounded borders, images, canvases, video frames and
+  posters, text in its measured font, transforms, clipping (`overflow`, `clip`, `clip-path`), and stacking-context paint
+  order — the same order hit testing uses.
+
+### Event loop and clock
+
+- **A deterministic HTML event loop** on a **virtual clock**: task queues, microtask checkpoints and spec timer
+  ordering, one event loop per agent shared by its window realms, `requestAnimationFrame` and `requestIdleCallback` on
+  their own phases. `Date` and `performance.now()` read the virtual clock plus the script time actually spent. Capybara
+  polling steps the clock forward; an idle page waiting on a near timer is fast-forwarded to it.
+- Script, style sheet, module, font and worker fetches go on in parallel and land **as late as the app took to answer**,
+  as in a browser — so a test sees the same loading order a real page does.
+
+### Navigation, windows, frames and origins
+
+- Navigation, session history (one joint history per page and its frames), the document lifecycle (`DOMContentLoaded`, `load`,
+  `beforeunload`, `pagehide` / `unload`) and declarative refresh are the engine's.
+- **Multi-origin is modelled**: cross-origin frames and windows, the same-origin policy, `postMessage` origins,
+  `document.domain`, Origin-Agent-Cluster, cross-origin opener policy and browsing context groups, sandboxing flags,
+  storage and Blob URL partitioning by origin.
+- `window.open` and `target` follow HTML's window open steps; same-site pop-ups are windows of their opener's isolate.
+  An optional pop-up blocker (`popup_blocking: true`) needs transient activation, as browsers do.
+- A navigation whose response is not a document is a **download**, saved to `CSIM_DOWNLOADS_DIR` /
+  `Capybara.save_path` / `./tmp/downloads`; a PDF opens the built-in PDF viewer.
+
+### Network
+
+- Fetch, XHR, `EventSource`, WebSocket (frames read and written natively) and `importScripts` share one fetch
+  pipeline: CORS, Fetch Metadata (`Sec-Fetch-*`), referrer policy, subresource integrity, `zstd` / `br`
+  / `gzip` content codings, and an **RFC 9111 HTTP cache** kept across `reset!` like a browser profile's
+  (`page.driver.clear_http_cache` empties it). The cookie store follows RFC 6265bis.
+- **No request leaves the process by default.** A request to a host your app does not serve fails as a refused network
+  request would; `external_network:` allows all hosts or a list of them.
+
+### Workers and service workers
+
+- Dedicated, shared (by URL and name) and module workers run on their own isolates whose clocks follow their window's.
+- **Service workers**: registration, update, install / activate, clients and `Clients.claim()`, Handle Fetch for
+  navigations and subresources, Cache Storage, Soft Update, the static router, and a worker's lifetime across pages.
+- Structured clone and transfer between isolates use V8's serializer, so `undefined`, `Map`, `Set`, `BigInt`, typed
+  arrays, `WebAssembly.Module` and cyclic graphs all cross, and transferred buffers move without copying.
+
+### More of the platform
+
+Web Locks, IndexedDB, Geolocation and Permissions, WebAuthn, Web Crypto, URLPattern, CloseWatcher, Screen and
+VisualViewport, `document.all`, WebAssembly streaming compilation, canvas 2D (paths, images, text) and OffscreenCanvas,
+media element resource selection with decoded poster and video frames, and many generated Web IDL interfaces (SVG,
+navigator members, TextMetrics, …).
+
+### Driver
+
+- New `Driver.new` options: `touch:`, `autoplay:`, `popup_blocking:`, `external_network:` (alongside `viewport:` and
+  `user_agent:`).
+- `visible?` is **WebDriver element displayedness**, as Selenium's `isDisplayed` atom computes it.
+- `maximize` / `fullscreen` restore the window to the configured `viewport:`.
+- `page.driver.grant_permissions` / `clear_permissions` set what the Permissions API answers;
+  `Capybara::Simulated.clear_http_cache` empties every live session's HTTP cache from a hook that holds no session.
+- Errors your app raises during `visit`, `refresh` and a failing `synchronize` are re-raised in the test, as Capybara
+  does with its server (`Capybara.raise_server_errors`).
+- The README documents every user-facing environment variable, the on-disk V8 snapshot and bytecode caches under
+  `~/.cache/capybara-simulated` among them.
+
+### Conformance and performance
+
+- Held continuously to a vendored **web-platform-tests** gate, reference tests included, and to the system suites of
+  five real apps (Avo, Discourse, Forem, Mastodon, Redmine).
+- Measured 2026-12-18 against headless Chrome 159 on those suites, a whole run takes 0.4–0.5× the browser's wall time on
+  Avo, Forem and Redmine, about 0.6× on Discourse and about 0.9× on Mastodon (see the README for what the figures
+  include).
+
+### Upgrading from 0.11
+
+- **QuickJS support is removed.** V8 is the only engine: drop `gem 'quickjs'`, the `js_engine:` option of
+  `Capybara::Simulated::Driver.new` and `CSIM_JS_ENGINE`. Remove `gem 'rusty_racer'` from your Gemfile too (or let it
+  resolve to the version the gem pins).
+- **A native extension is built or downloaded at install** (see Installation). CI images for platforms without a
+  prebuilt gem need Rust and libclang.
+- **External hosts are refused by default.** A page that loaded a CDN script, an embed or a third-party API from the
+  network under 0.11 now gets a network error; pass `external_network: true` (or a list of hosts) to restore it.
+- **Visibility is WebDriver's.** An element of zero size, one whose `opacity` is 0, or one clipped away by an
+  ancestor's `overflow` is not visible to Capybara's finds, as with a real browser's driver. The `:hover` "candidate-chain" fallback is
+  gone: content revealed by `:hover` is visible only after `element.hover`.
+- **Every non-document response is a download**, not only a `Content-Disposition: attachment` one: following a link
+  to a `text/csv`, an `application/zip` or a binary body with no `Content-Type` saves a file and leaves the page where
+  it was, instead of showing the body as the page.
+- Resources load as late as the app took to answer them, and the virtual clock advances by the script time a page
+  spends. A test that read the page right after an action, without a Capybara matcher (which waits), may need one.

@@ -12,7 +12,7 @@ Gem::Specification.new do |spec|
 
   spec.metadata = {
     'bug_tracker_uri'       => "#{spec.homepage}/issues",
-    'changelog_uri'         => "#{spec.homepage}/releases",
+    'changelog_uri'         => "#{spec.homepage}/blob/main/CHANGELOG.md",
     'rubygems_mfa_required' => 'true'
   }
 
@@ -32,6 +32,7 @@ Gem::Specification.new do |spec|
     'ext/csim_native/extconf.rb',
     'exe/*',
     'README.md',
+    'CHANGELOG.md',
     'LICENSE'
   ]
   spec.bindir        = 'exe'
