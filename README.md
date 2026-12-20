@@ -39,17 +39,39 @@ gem 'capybara-simulated', group: :test
 **fontconfig** — text is MEASURED from the font file fontconfig resolves each CSS family to (the
 same face a browser gets on the same machine), so a box's height and a line's wrapping depend on
 the fonts installed; a canvas draws its text in that face too. The driver opens the library at
-`require` and says so if it is missing. Images, video frames and canvas files are decoded and
-encoded inside the driver: nothing else needs installing.
+`require` and says so if it is missing (Linux distributions ship it; on macOS, `brew install fontconfig`). Images, video
+frames and canvas files are decoded and encoded inside the driver: nothing else needs installing.
 
 ### JS engine
 
 JavaScript runs on V8, via [rusty_racer](https://github.com/ursm/rusty_racer) — a rusty_v8-based Ruby binding with the native ES Module API, `ScriptCompiler::CachedData` snapshots, and per-frame realm contexts the driver builds on. It is a dependency of the gem, so there is nothing to add to your Gemfile: the V8 engine is linked into the driver's native extension, and rusty_racer supplies the Ruby API around it.
 
-That extension (`csim_native` — the V8 engine plus the native DOM) is Rust. A prebuilt gem ships it
-compiled; a source install (a platform with no prebuilt gem) compiles it during `bundle install`,
-so that machine needs a Rust toolchain (`cargo`, e.g. via [rustup](https://rustup.rs)) and a C++20 compiler (GCC 12+ or
-Clang 14+: the URL parser, [Ada](https://github.com/ada-url/ada), is C++).
+### Native extension
+
+That extension (`csim_native` — the V8 engine, the native DOM and the layout) is Rust. **Platform gems** ship it
+precompiled for **x86_64-linux** and **aarch64-linux** (glibc 2.35 or newer), **arm64-darwin** and **x86_64-darwin**, on
+Ruby 3.3, 3.4 and 4.0: there `bundle install` compiles nothing.
+
+Anywhere else — another platform (musl, Windows), or a Ruby the platform gems carry no build for — Bundler installs the
+source gem, which compiles the extension during `bundle install`. That machine needs:
+
+- **Rust 1.95 or newer** (`cargo`, e.g. via [rustup](https://rustup.rs));
+- **libclang**, for the bindings to Ruby's headers (`libclang-dev` on Debian / Ubuntu, `clang` on Fedora; Xcode's on
+  macOS) — set `LIBCLANG_PATH` where it is not found;
+- a **C++20 compiler** (GCC 12+ or Clang 14+: the URL parser, [Ada](https://github.com/ada-url/ada), is C++);
+- **network access** during the build: crates.io, GitHub for rusty_racer and the pinned forks of stylo, html5ever and
+  rav1d, and the prebuilt V8 the `v8` crate downloads from rusty_v8's GitHub releases (`RUSTY_V8_ARCHIVE` /
+  `RUSTY_V8_MIRROR` point it at a local copy);
+- **time and disk**: a cold build compiles some 300 crates — 10 to 15 minutes on a CI runner, a few GB of build files.
+
+### Licenses
+
+The gem is MIT-licensed. A platform gem's extension statically links third-party code — V8 (BSD-3-Clause) and the
+libraries it is built with, the stylo style engine and its selector matcher (MPL-2.0), html5ever, the rav1d AV1 decoder
+(BSD-2-Clause), the OpenH264 decoder (BSD-2-Clause) and more: their notices are in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), which every gem carries. OpenH264 is compiled from its source, and
+Cisco's royalty-free H.264 patent license covers only the binaries Cisco itself distributes — so it does not cover this
+decoder; weigh that where H.264 patents matter to you.
 
 ## Use
 

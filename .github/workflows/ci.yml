@@ -91,6 +91,55 @@ jobs:
       # change to lock in.
       - run: bundle exec rspec spec/perf_gate
 
+  # The native extension's own unit tests (`#[cfg(test)]` across ext/csim_native/src), which no spec runs. ONE run:
+  # they ask nothing of Ruby but its headers to build against.
+  native-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '4.0'
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: native-tests
+      - run: cargo test --release --locked -p csim_native
+
+  # The gem as a user gets it: built, installed from the .gem — its extension compiled by RubyGems through
+  # extconf.rb, as a source install compiles it — and required from outside the checkout, where nothing of the tree is
+  # on the load path. `rake compile` (above) builds into the tree, which is how an extension installed where the
+  # require cannot find it went unnoticed. And the third-party notices the platform gems carry, held to Cargo.lock.
+  install:
+    runs-on: ubuntu-latest
+    # A cold build of the extension (no cache reaches RubyGems' build directory).
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '4.0'
+
+      - run: ruby script/third_party_notices.rb --check
+
+      - run: gem build capybara-simulated.gemspec --output "$RUNNER_TEMP/capybara-simulated.gem"
+
+      - run: gem install --no-document "$RUNNER_TEMP/capybara-simulated.gem"
+
+      - name: Require the installed gem and drive a page with it
+        working-directory: ${{ runner.temp }}
+        run: |
+          ruby -e '
+            require "capybara/simulated"
+            page = "<!DOCTYPE html><p id=p>hi</p><script>document.getElementById(\"p\").append(\" there\")</script>"
+            session = Capybara::Session.new(:simulated, ->(_env) { [200, {"content-type" => "text/html"}, [page]] })
+            session.visit "/"
+            abort "the page did not run: #{session.text.inspect}" unless session.has_text?("hi there")
+          '
+
   # The gem SHIPS the pre-built bundles and never runs npm, so nothing in the spec
   # run can notice a bundle that no longer matches `vendor/src` / `js/src` — or a
   # `patches/` edit that was committed without rebuilding. Rebuild and diff.

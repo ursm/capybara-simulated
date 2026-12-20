@@ -33,14 +33,18 @@ Gem::Specification.new do |spec|
     'exe/*',
     'README.md',
     'CHANGELOG.md',
-    'LICENSE'
+    'LICENSE',
+    'THIRD_PARTY_NOTICES.md'                        # what a platform gem's extension links in (script/third_party_notices.rb)
   ]
   spec.bindir        = 'exe'
   spec.executables   = ['capybara-simulated']
   spec.require_paths = ['lib']
 
   # The native extension (Rust): the V8 engine (rusty_racer, linked as a library) + the native DOM,
-  # built into one cdylib. Compiled at source-install; a prebuilt (fat) gem ships it precompiled.
+  # built into one cdylib. A platform gem (x86_64-linux, aarch64-linux, arm64-darwin, x86_64-darwin:
+  # .github/workflows/release.yml) ships it precompiled, `extensions` cleared; this, the source gem, compiles
+  # it at install — Rust (ext/csim_native/Cargo.toml `rust-version`), libclang, a C++20 compiler and the
+  # network (README "Install").
   #
   # `spec.files` above has to carry the crate this builds — extconf.rb alone (which RubyGems adds here for
   # free) would ship a build script with nothing to build. `spec/gemspec_packaging_spec.rb` asserts that, and
@@ -52,7 +56,7 @@ Gem::Specification.new do |spec|
   spec.add_dependency 'capybara', '>= 3.37'
   spec.add_dependency 'rack',     '>= 2.2'
   # rb-sys drives the native extension's build (ext/csim_native/extconf.rb). Needed
-  # only when compiling from source; a prebuilt (fat) gem carries the compiled extension already.
+  # only when compiling from source; a platform gem carries the compiled extension already.
   spec.add_dependency 'rb_sys', '~> 0.9'
   # The JS engine: V8 via rusty_v8. Its native engine is linked into csim_native (above); the gem
   # supplies the Ruby API around it — so the two are ONE version, the tag the crate is built from: a gem's

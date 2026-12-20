@@ -13,7 +13,17 @@ require 'weakref'
 # plus the native DOM, in one cdylib. Loading it defines RustyRacer::* and
 # installs the native DOM into every realm. Required BEFORE 'rusty_racer' so the
 # gem's Ruby file adds its API wrappers without loading a second V8 .so.
-require 'capybara/simulated/csim_native'
+#
+# A platform gem carries one build per Ruby minor version, under <major.minor>/
+# here (an extension is built against one Ruby's ABI); a source install and
+# `rake compile` build the one beside this file. Picked by existence rather than
+# by rescuing a LoadError, so a build that is there but fails to load says why.
+versioned = "#{RUBY_VERSION[/\A\d+\.\d+/]}/csim_native"
+if File.exist?(File.join(__dir__, "#{versioned}.#{RbConfig::CONFIG['DLEXT']}"))
+  require_relative versioned
+else
+  require_relative 'csim_native'
+end
 require 'rusty_racer'
 
 require_relative 'runtime_shared'

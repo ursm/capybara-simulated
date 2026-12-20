@@ -51,6 +51,19 @@ RSpec.describe 'the gemspec' do
     expect(included - spec.files).to be_empty
   end
 
+  # RubyGems installs an extension at the path its extconf.rb names, under the gem's lib — a bare name at lib/ itself —
+  # and a platform gem's build (cibuildgem) takes its directory from the same call; v8_runtime.rb loads the extension
+  # from its own directory. `rake compile` puts it there whatever extconf.rb says, so only an install would notice
+  # (ci.yml `install`).
+  it 'builds each extension where the gem loads it' do
+    spec.extensions.each do |extconf|
+      target = File.read(File.join(root, extconf))[/^create_rust_makefile\('([^']+)'\)/, 1]
+      expect(target).not_to be_nil, "#{extconf} no longer names its target literally — update this spec"
+      loader = File.join(root, 'lib', File.dirname(target), 'v8_runtime.rb')
+      expect(File.exist?(loader) && File.read(loader)).to include("require_relative '#{File.basename(target)}'")
+    end
+  end
+
   # A library Ruby has moved out of its default gems into its bundled ones loads under Bundler only for a bundle that
   # lists it: a require of one the gem does not depend on works in a bundle that happens to pull it in (Rails' does
   # `base64`) and raises LoadError in a leaner one. (minitest.rb is loaded by a suite that runs minitest.)

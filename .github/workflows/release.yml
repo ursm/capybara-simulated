@@ -1,23 +1,143 @@
 name: Release
 
+# Platform gems — the native extension (csim_native: V8, the native DOM, layout) precompiled, so `gem install` needs no
+# Rust toolchain — for the platforms the rusty_racer dependency ships (x86_64-linux, aarch64-linux, arm64-darwin,
+# x86_64-darwin), each carrying a build per Ruby ABI the gemspec supports (3.3, 3.4, 4.0: lib/capybara/simulated/<x.y>/,
+# which v8_runtime.rb picks), and the source gem as the fallback for every other platform (and Ruby), which compiles
+# the extension at install. Built as rusty_racer's are, by cibuildgem: NATIVELY on a runner of each platform, as the v8
+# crate links a prebuilt V8 of the target's — a cross-compile would take it and the C++ shim (build.rs) across a
+# toolchain boundary for nothing.
 on:
+  # A vX.Y.Z tag builds, verifies and publishes that version (verify_tag: the tag must be the gem's version).
   push:
     tags: ['v*']
+  # A manual run builds and verifies the gems WITHOUT publishing them (the artifacts stay a day): the way to test the
+  # matrix before tagging.
+  workflow_dispatch:
+
+env:
+  CIBUILDGEM: 1
 
 jobs:
-  push:
+  # Fail fast, before the build matrix, on a tag that is not the version the gems would carry: cibuildgem packages
+  # whatever version.rb says.
+  verify_tag:
+    name: Tag matches the gem version
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: On a tag push, the tag must equal lib/capybara/simulated/version.rb
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != "push" ]; then
+            echo "not a tag push: nothing to check"; exit 0
+          fi
+          version=$(ruby -Ilib -e 'require "capybara/simulated/version"; print Capybara::Simulated::VERSION')
+          tag="${GITHUB_REF_NAME#v}"
+          if [ "$version" != "$tag" ]; then
+            echo "::error::tag v$tag != gem version $version: bump lib/capybara/simulated/version.rb or retag"
+            exit 1
+          fi
 
-    permissions:
-      contents: write
-      id-token: write
-
+  compile:
+    name: Compile + package (${{ matrix.os }})
+    needs: verify_tag
+    # Three ABIs' builds of the extension, the dependencies' share reused across them.
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        # ubuntu-22.04 (glibc 2.35) for the widest glibc reach, as rusty_racer; its aarch64 twin runs natively.
+        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-latest, macos-26-intel]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
 
+      # Ada (the URL parser) is C++20, which wants GCC 12 — the image's default is 11 — and bindgen (rb-sys) libclang.
+      - name: The C++20 compiler and libclang
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-12 libclang-dev
+          echo "CC=gcc-12" >> "$GITHUB_ENV"
+          echo "CXX=g++-12" >> "$GITHUB_ENV"
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+          bundler-cache: true
+
+      # pkg/capybara-simulated-<version>-<platform>.gem (a build per Ruby ABI, `extensions` cleared) and the source gem,
+      # uploaded as the artifact stage-<os>-<arch>.
+      - uses: shopify/cibuildgem/.github/actions/cibuildgem@de87ca958db3bbd048a46c82def33c7b93ea1eab
+        with:
+          step: compile
+          version: 0.4.1
+
+  # Each platform gem installed by itself — no compiler involved — on each Ruby it carries a build for, required from
+  # outside the checkout and made to drive a page: the version dispatch, the extension's link and its runtime
+  # dependencies, as a user's install meets them. (The spec suite runs in ci.yml.)
+  install:
+    name: Install + drive (${{ matrix.os }}, Ruby ${{ matrix.ruby }})
+    needs: compile
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-latest, macos-26-intel]
+        ruby: ['3.3', '3.4', '4.0']
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby }}
+
+      # Text is measured from the face fontconfig resolves (README "System libraries"), which macOS does not ship.
+      - name: fontconfig
+        if: runner.os == 'macOS'
+        run: brew install fontconfig
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: stage-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install the platform gem alone, and drive a page with it
+        run: |
+          set -euo pipefail
+          gem install --no-document "$(ls pkg/*.gem | grep -E -- '-(x86_64|aarch64|arm64)-(linux|darwin)\.gem$')"
+          cd "$RUNNER_TEMP"
+          ruby -e '
+            require "capybara/simulated"
+            page = "<!DOCTYPE html><p id=p>hi</p><script>document.getElementById(\"p\").append(\" there\")</script>"
+            session = Capybara::Session.new(:simulated, ->(_env) { [200, {"content-type" => "text/html"}, [page]] })
+            session.visit "/"
+            abort "the page did not run: #{session.text.inspect}" unless session.has_text?("hi there")
+            puts "#{RUBY_VERSION} #{RUBY_PLATFORM}: the installed gem loads and drives a page"
+          '
+
+  release:
+    name: Publish to RubyGems
+    needs: install
+    # A tag push alone publishes; a manual run stops before this. The needs chain is all-or-nothing: one failed leg of
+    # any platform and nothing ships.
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: rubygems-release
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write  # trusted publishing (OIDC), as before
+    steps:
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: '4.0'
-          bundler-cache: true
 
-      - uses: rubygems/release-gem@v1
+      # Every platform's artifact merged into pkg/ — the platform gems and the source gem (which each leg builds alike) —
+      # and `gem push`ed, a version already there skipped.
+      - uses: shopify/cibuildgem/.github/actions/cibuildgem@de87ca958db3bbd048a46c82def33c7b93ea1eab
+        with:
+          step: release
+          version: 0.4.1
