@@ -212,7 +212,8 @@ end
 ### Environment variables
 
 Set them before the run starts: the V8 ones are read once, as the engine starts, and the rest as the driver first
-needs them.
+needs them. A switch (an "on" / "off" below) is on for `1`, `true`, `on` or `yes` and off for any other value — case
+and surrounding space ignored — and an unset or empty one keeps its default.
 
 | Variable | Default | Effect |
 | --- | --- | --- |
@@ -220,25 +221,39 @@ needs them.
 | `CSIM_TRACE_DIR` | unset | Where the RSpec / Minitest integration writes each test's trace (see [File output](#file-output)). |
 | `CSIM_DOWNLOADS_DIR` | `Capybara.save_path`, else `./tmp/downloads` | Where a download is saved (see [Downloads](#downloads)). |
 | `CSIM_SNAPSHOT_CACHE_DIR` | `~/.cache/capybara-simulated/snapshot` | Where the V8 startup snapshot of the bundled JavaScript is kept between runs. |
-| `CSIM_SNAPSHOT_CACHE` | on | `off` builds the snapshot afresh in every process and writes none. |
-| `CSIM_SCRIPT_CACHE_DIR` | `~/.cache/capybara-simulated/script-cache` | Where compiled bytecode of large page scripts (64 KiB and up) is kept between runs, keyed by the script's content and V8's version. |
-| `CSIM_SCRIPT_CACHE` | on | `off` compiles every script afresh and writes no bytecode. |
+| `CSIM_SNAPSHOT_CACHE` | on | Off builds the snapshot afresh in every process and writes none. |
+| `CSIM_SCRIPT_CACHE_DIR` | `~/.cache/capybara-simulated/script-cache` | Where compiled bytecode of large page scripts is kept between runs, keyed by the script's content and V8's version. |
+| `CSIM_SCRIPT_CACHE` | on | Off compiles every script afresh and writes no bytecode. |
 | `CSIM_V8_FLAGS` | unset | V8 flags, whitespace-separated, with or without the leading `--` (see [Memory](#memory-with-many-parallel-workers)). |
 | `CSIM_V8_MAX_OLD_SPACE_MB` | `4096` | V8's old-space limit. A script that exceeds it fails its test with `RustyRacer::V8OutOfMemoryError`; the run goes on. |
 | `CSIM_V8_STACK_KB` | `2000` | V8's stack size. |
 | `CSIM_V8_CALL_TIMEOUT_MS` | `0` (none) | Ends a single call into the engine that runs longer than this with `RustyRacer::ScriptTerminatedError`, whose message names the looping script frame — for a suite where a page's infinite loop would otherwise hang the run. |
-| `CSIM_CONSOLE_STDERR` | unset | `1` echoes every page `console` message to stderr as it is logged. |
+| `CSIM_CONSOLE_STDERR` | off | On echoes every page `console` message to stderr as it is logged. |
 
 Both caches are safe to share between processes and to delete at any time; each entry is checked against what it was
-made from, and a stale or damaged one is ignored. On CI, keep the directories between jobs to skip the snapshot build
-and the compiles; where they cannot be written, the driver goes on without them.
+made from, and a stale or damaged one is ignored. Neither grows without bound: an entry no process has read or written
+for 7 days is deleted (a read keeps it), so a V8 upgrade's or an old bundle's leftovers go by themselves. On CI, keep
+the directories between jobs to skip the snapshot build and the compiles; where they cannot be written, the driver
+goes on without them.
 
-A switch that takes `1` is on only when set to `1`. The other `CSIM_*` variables the source reads are diagnostics for
-working on the driver itself (`CSIM_V8_PROF`, `CSIM_HEAP_DIAG`, `CSIM_HOSTFN_TRACE`, `CSIM_SCRIPT_CACHE_DEBUG`, the
-`*_VERIFY` cross-checks), tuning of its event loop and memory model (`CSIM_POLL_TICK_STEP_MS`, `CSIM_FF_*`,
-`CSIM_USER_ACTION_DRAIN_MS`, `CSIM_CLOCK_WALL`, `CSIM_V8_GC_PRESSURE_MB`, `CSIM_V8_RESET_GC_MB`,
-`CSIM_SCRIPT_CACHE_MIN_BYTES`) and hooks for its own test harness (`CSIM_LOCAL_ALL_HOSTS`); they may change or go
-without notice.
+**Tuning knobs.** The defaults are what the driver is tested with; change one to diagnose a timing or memory problem,
+not as configuration to keep:
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `CSIM_POLL_TICK_STEP_MS` | `100` | How far each Capybara poll moves the page's virtual clock, in ms. |
+| `CSIM_FF_HORIZON_MS` | `600` | An idle page waiting on a timer due within this many ms has its clock moved straight to it; `0` turns the fast-forward off. |
+| `CSIM_FF_TRANSIENT_GUARD_POLLS` | `6` | How many idle polls the page is held before it is fast-forwarded, so a test can still see the state before a debounce fires. |
+| `CSIM_USER_ACTION_DRAIN_MS` | `0` | Runs everything due within this many ms of virtual time right after each user action, before Capybara looks — faster, but a transient state a test waits for can be skipped. |
+| `CSIM_CLOCK_WALL` | off | On restores the old clock that advanced with wall time instead of by fixed poll steps. |
+| `CSIM_V8_GC_PRESSURE_MB` | `1024` | Heap (external memory included) past which the driver asks V8 for a full collection; `0` never. |
+| `CSIM_V8_RESET_GC_MB` | `64` | Heap growth since the last such collection past which a session's reset collects; `0` never. |
+| `CSIM_SCRIPT_CACHE_MIN_BYTES` | `65536` | The smallest script whose bytecode goes to the on-disk cache. |
+
+The other `CSIM_*` variables the source reads are internal: diagnostics for working on the driver itself
+(`CSIM_V8_PROF`, `CSIM_HEAP_DIAG`, `CSIM_HOSTFN_TRACE`, `CSIM_SCRIPT_CACHE_DEBUG`, `CSIM_STYLE_VERIFY`,
+`CSIM_ARENA_VERIFY`, `CSIM_NL_REUSE_VERIFY`) and a hook for its own test harness (`CSIM_LOCAL_ALL_HOSTS`). They may
+change or go without notice.
 
 ## Trace
 
@@ -288,7 +303,7 @@ require 'capybara/simulated/rspec'     # RSpec
 require 'capybara/simulated/minitest'  # Minitest / Rails system tests
 ```
 
-With `CSIM_TRACE_DIR=/path/to/dir` set, each example that recorded a trace is written to `<dir>/<slug>.json` after it runs; both integrations are inert when the env var is unset.
+With `CSIM_TRACE_DIR=/path/to/dir` set, each example that recorded a trace is written to `<dir>/<slug>-<digest>.json` after it runs — the title made filename-safe, then 12 hex digits that tell apart examples whose titles slug alike; both integrations are inert when the env var is unset.
 
 ```sh
 CSIM_TRACE_DIR=tmp/csim-traces bundle exec rspec spec/system
@@ -301,8 +316,8 @@ The metadata block on each trace includes `title`, `file`, `outcome` (`passed` /
 The recorded JSON stays plain data; to look at one, render it into a self-contained HTML viewer with the bundled CLI:
 
 ```sh
-capybara-simulated trace tmp/csim-traces/checkout_flow.json
-# wrote /tmp/checkout_flow.html   (then opens it in your browser)
+capybara-simulated trace tmp/csim-traces/checkout_flow-3f2a9c1e7b04.json
+# wrote /tmp/checkout_flow-3f2a9c1e7b04.html   (then opens it in your browser)
 ```
 
 By default the HTML is written to a temp file and opened in your browser. The viewer works straight from `file://` — the trace JSON is embedded inline, and there is no webfont or CDN to reach for, so it opens offline from a CI download.

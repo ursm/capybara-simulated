@@ -99,6 +99,21 @@ frames).
 
 - New `Driver.new` options: `touch:`, `autoplay:`, `popup_blocking:`, `external_network:` (alongside `viewport:` and
   `user_agent:`).
+- Capybara's driver contract, answered as its other drivers answer it:
+  - An invalid CSS or XPath selector raises `Capybara::Simulated::InvalidSelector`, which Capybara retries as it
+    retries Selenium's `InvalidSelectorError`.
+  - `evaluate_async_script` raises what its script throws synchronously, as `evaluate_script` does, where it
+    returned `nil`.
+  - `close_window` on the primary window raises `ArgumentError`, as Capybara's Selenium driver does; an unknown handle
+    raises `Capybara::WindowError`.
+- The Minitest integration's failure screenshot is of the failing page (it was taken after the teardown reset it),
+  and trace files are named `<slug>-<digest>.json`, so examples whose titles slug alike keep a file each.
+- The Playwright compatibility shim (`page.driver.with_playwright_page`, for suites written against Playwright)
+  models `console`, `pageerror` and `dialog` events, `clock.install`, `evaluate` with an argument and
+  `expect_download`, and raises `Capybara::NotSupportedByDriverError` for what it does not model (`mouse`,
+  `keyboard`, `touchscreen`, …) instead of silently doing nothing.
+- Boolean `CSIM_*` switches all read one way: on for `1` / `true` / `on` / `yes`, off for anything else (`CSIM_X=0`
+  turns none on). The on-disk V8 snapshot and bytecode caches prune entries unused for 7 days.
 - `visible?` is **WebDriver element displayedness**, as Selenium's `isDisplayed` atom computes it.
 - `maximize` / `fullscreen` restore the window to the configured `viewport:`.
 - `page.driver.grant_permissions` / `clear_permissions` set the clipboard permissions (`clipboard-read` /
