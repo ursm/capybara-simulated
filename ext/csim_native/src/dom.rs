@@ -3022,12 +3022,12 @@ pub(crate) struct Dom {
     pub(crate) media_query_lists: crate::media_query_lists::MediaQueryLists,
     // The real time the agent's scripts have run for, beside the virtual clocks (agent_clock.rs).
     pub(crate) agent_time: crate::agent_clock::AgentTime,
-    // The classic scripts the host's bytecode cache compiled in this isolate, by label and length (script.rs
+    // The classic scripts compiled in this isolate from the host's bytecode cache, by label and length (script.rs
     // `scriptCompiledBefore`): every realm's, whichever document — the isolate's compilation cache has their code.
-    pub(crate) host_compiled_scripts: std::collections::HashSet<(String, u32)>,
+    pub(crate) compiled_scripts: std::collections::HashSet<(String, u32)>,
     // …as long as the isolate's compilation cache has stood since this many collections cleared one
     // (script.rs `compilation_cache_clears`)
-    pub(crate) host_compiled_clears: u64,
+    pub(crate) compiled_scripts_clears: u64,
     // …and the texts of classic scripts the host answers by number, by it — the order they were held in beside them, with
     // each one's length, and their code units all told (subresource_obtain.rs `held_text_in`).
     pub(crate) held_texts: rustc_hash::FxHashMap<u32, v8::Global<v8::String>>,

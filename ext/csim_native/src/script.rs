@@ -629,23 +629,23 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 }
 
 // __dom.scriptCompiledBefore(label, length) — whether the classic script `label` of `length` code units was compiled in
-// this isolate before, by the host's bytecode cache (engine.js `runScript`), which compiles it now where it was not: V8's
-// compilation cache, the isolate's, holds the code of every script it compiled, keyed by its source and origin, so the
-// same script run again — the same bundle on the next page — compiles in the engine at the cost of a lookup, its text
-// never copied out to the host and back. A label and a length is a guess at the source, which only the cache's own
+// this isolate before, from the code the host's bytecode cache keeps of it (engine.js `runScript`), which it is compiled
+// from now where it was not: V8's compilation cache, the isolate's, holds the code of every script it compiled, keyed by
+// its source and origin, so the same script run again — the same bundle on the next page — compiles at the cost of a
+// lookup, its text never copied out to the host. A label and a length is a guess at the source, which only the cache's own
 // lookup is sure of: a script of the same length under the same URL and of another text is compiled in full, never run
 // as the other. Nor does the record outlive the cache: a collection that cleared it (`compilation_cache_clears`) has
-// every script go the host's way again.
+// every script asking the host's cache again.
 fn script_compiled_before_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let label = args.get(0).to_rust_string_lossy(scope);
     let length = args.get(1).uint32_value(scope).unwrap_or(0);
     let clears = compilation_cache_clears();
     let dom = crate::dom::dom(scope);
-    if dom.host_compiled_clears != clears {
-        dom.host_compiled_scripts.clear();
-        dom.host_compiled_clears = clears;
+    if dom.compiled_scripts_clears != clears {
+        dom.compiled_scripts.clear();
+        dom.compiled_scripts_clears = clears;
     }
-    rv.set_bool(!dom.host_compiled_scripts.insert((label, length)));
+    rv.set_bool(!dom.compiled_scripts.insert((label, length)));
 }
 
 // How many collections have cleared an isolate's compilation cache — any isolate's: what the host's records of what an
@@ -656,7 +656,7 @@ fn script_compiled_before_op(scope: &mut v8::PinScope<'_, '_>, args: v8::Functio
 // heap's limit, and a heap snapshot's. (`MemoryPressureNotification`'s critical level clears it in no collection, and
 // tells no callback: nothing here sends one.) Counted for the process, not the isolate — a callback's data would outlive
 // the isolate's slots, which go before its teardown collection — so a worker's clears the window's records as well,
-// which then go the host's way once more, by its bytecode cache: a cost, never a script run as another.
+// which then ask the host's bytecode cache once more: a cost, never a script run as another.
 static COMPILATION_CACHE_CLEARS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub(crate) fn compilation_cache_clears() -> u64 {
@@ -674,13 +674,18 @@ pub(crate) fn count_compilation_cache_clears(isolate: &mut v8::Isolate) {
     isolate.add_gc_prologue_callback(count_compilation_cache_clear, std::ptr::null_mut(), v8::GCType::kGCTypeMarkSweepCompact);
 }
 
-// __dom.runClassicScript(label, source, referring) — HTML "run a classic script": `source` compiled as a Script of the
-// calling realm, named `label` (its URL, an inline one's `inline://…`: what its errors' stacks name), its record carrying
-// the referring script `referring` (`scriptEnter`; 0: none) for the `import()`s it makes, and run —
+// __dom.runClassicScript(label, source, referring, cache, stale) — HTML "run a classic script": `source` compiled as a
+// Script of the calling realm, named `label` (its URL, an inline one's `inline://…`: what its errors' stacks name), its
+// record carrying the referring script `referring` (`scriptEnter`; 0: none) for the `import()`s it makes, and run —
 // ECMA-262 ScriptEvaluation, so its top-level declarations are the realm's global ones, a `let` / `const` /
 // `class` in the global lexical environment every later script shares, a redeclaration of one a SyntaxError
 // GlobalDeclarationInstantiation throws before any of it runs. What it throws — its SyntaxError, its own throw — is
 // left pending, thrown at the caller as the op returns.
+// A script the host's bytecode cache keeps the code of (engine.js `runScript`) is compiled from `cache`, a Uint8Array,
+// and `stale()` called where the engine refused it — compiled here, from the very string the page has, so the isolate's
+// compilation cache keys the script by it: the same bundle run on the next page — the text the isolate holds of it
+// (subresource_obtain.rs `held_text_in`) — is found by that string's identity, where a copy of it made by the host
+// was compared with it in full on every page.
 fn run_classic_script_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(source) = v8::Local::<v8::String>::try_from(args.get(1)) else { return };
     let referring = args.get(2).number_value(scope).filter(|&n| n != 0.0).map(|n| {
@@ -691,7 +696,30 @@ fn run_classic_script_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
     });
     let number = args.get(2).number_value(scope).unwrap_or(0.0) as i64;
     let origin = v8::ScriptOrigin::new(scope, args.get(0), 0, 0, false, -1, None, false, false, false, referring);
-    if let Some(script) = v8::Script::compile(scope, source, Some(&origin)) {
+    let compiled = match v8::Local::<v8::Uint8Array>::try_from(args.get(3)) {
+        Ok(cache) => {
+            // (…read where the array keeps it, which `args` keeps alive through the compile: a host's blob is never on
+            // the engine's heap)
+            let mut storage = [0; v8::TYPED_ARRAY_MAX_SIZE_IN_HEAP];
+            let bytes = cache.get_contents(&mut storage);
+            let mut source = v8::script_compiler::Source::new_with_cached_data(source, Some(&origin), v8::script_compiler::CachedData::new(bytes));
+            let script = v8::script_compiler::compile(scope, &mut source, v8::script_compiler::CompileOptions::ConsumeCodeCache, v8::script_compiler::NoCacheReason::NoReason);
+            // (…a compile that failed after the refusal left its SyntaxError pending, and no code a fresh blob could be
+            // made of)
+            if script.is_some()
+                && source.get_cached_data().is_some_and(|data| data.rejected())
+                && let Ok(stale) = v8::Local::<v8::Function>::try_from(args.get(4))
+            {
+                // (…what the host's step throws no part of the script's run)
+                v8::tc_scope!(let tc, scope);
+                let undefined = v8::undefined(tc).into();
+                stale.call(tc, undefined, &[]);
+            }
+            script
+        }
+        Err(_) => v8::Script::compile(scope, source, Some(&origin)),
+    };
+    if let Some(script) = compiled {
         // (…its code's script id the referring script a frame of it is: module_map.rs `activeScript`)
         if number != 0 {
             let cid = crate::dom::realm_id(scope);
