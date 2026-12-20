@@ -342,18 +342,20 @@ pub(crate) struct Extent {
     pub(crate) saw_out: (bool, bool),
 }
 
-// What the walk of a block container's block child reads from outside the child's subtree — which splicing it back
-// from the last pass needs to be what it was (`Walk::splice`): the floats its formatting context had placed on each side
-// when it began (whether its `clear` separates it), the parent's `align` / `<center>` (`legacy_align`) and direction
-// (an inline-start float's side), whether it makes its children items, each of a context of its own, though it skips them
-// and lays them out as blocks (`establishes_bfc`), the viewport (a fixed box's containing block) and the flow it has, the
-// principal one, and the root font size (an `<svg>`'s em attributes).
+// What the walk of a container's child box — a block in its flow, or a flex item — reads from outside the child's subtree,
+// which splicing it back from the last pass needs to be what it was (`Walk::splice`): the floats its formatting context
+// had placed on each side when it began (whether its `clear` separates it), the parent's `align` / `<center>`
+// (`legacy_align`) and direction (an inline-start float's side), whether it makes its children items, each of a context
+// of its own, though it skips them and lays them out as blocks (`establishes_bfc`), and whether the child is walked as
+// one of them, the viewport (a fixed box's containing block) and the flow it has, the principal one, and the root font
+// size (an `<svg>`'s em attributes).
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Ctx {
     saw_in: (bool, bool),
     legacy_align: u8,
     parent_rtl: bool,
     items: bool,
+    flex_item: bool,
     basis: [u64; 2],
     principal: Flow,
     root_font_size: u64,
@@ -2382,7 +2384,7 @@ impl<'a> Walk<'a> {
                 Kid::OutOfFlow => {
                     self.out_of_flow(c, idx)?;
                 }
-                Kid::Block => self.block_child(c, idx, style)?,
+                Kid::Block => self.child_box(c, idx, style, false)?,
                 Kid::Float => self.record(c, idx)?,
                 Kid::Table(t) => self.anonymous_table(&tables[t], idx, style)?,
                 Kid::InTable => {}
@@ -2391,10 +2393,11 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
-    // A block child `c` of the block container at record `parent`: spliced back from the last pass where it can be
-    // (`splice`), walked otherwise — with what its walk read from outside it kept beside its record, for the next pass.
-    fn block_child(&mut self, c: NodeId, parent: i32, parent_style: &ComputedValues) -> Step {
-        let ctx = self.child_ctx(parent, parent_style)?;
+    // A child box `c` of the container at record `parent` — a block in its flow, or (`flex_item`) one of its flex items:
+    // spliced back from the last pass where it can be (`splice`), walked otherwise — with what its walk read from outside
+    // it kept beside its record, for the next pass.
+    fn child_box(&mut self, c: NodeId, parent: i32, parent_style: &ComputedValues, flex_item: bool) -> Step {
+        let ctx = self.child_ctx(parent, parent_style, flex_item)?;
         if self.splice(c, parent, ctx) {
             return Ok(());
         }
@@ -2405,7 +2408,7 @@ impl<'a> Walk<'a> {
         }
         Ok(())
     }
-    fn child_ctx(&mut self, parent: i32, parent_style: &ComputedValues) -> Result<Ctx, &'static str> {
+    fn child_ctx(&mut self, parent: i32, parent_style: &ComputedValues, flex_item: bool) -> Result<Ctx, &'static str> {
         let root_font_size = match self.root_font_size {
             Some(v) => v,
             None => *self.root_font_size.insert(self.root_font_size()?),
@@ -2416,13 +2419,14 @@ impl<'a> Walk<'a> {
             legacy_align: parent_node.map_or(0, |p| self.legacy_align(p)),
             parent_rtl: parent_style.get_inherited_box().direction == Direction::Rtl,
             items: parent_style.get_box().clone_display().is_item_container(),
+            flex_item,
             basis: [self.basis.w.to_bits(), self.basis.h.to_bits()],
             principal: self.principal,
             root_font_size: root_font_size.to_bits(),
         })
     }
 
-    // The block child `c` of the block container at record `parent` SPLICED back from the last kept pass instead of
+    // The child box `c` of the container at record `parent` (`child_box`) SPLICED back from the last kept pass instead of
     // walked, where nothing in its flat subtree has changed since that pass began (`NodeData::stamp`) and nothing its walk
     // read from outside it has either (`Ctx`): its records, runs, grid values and inline entries as they were, every
     // position moved to where they go now — its records' parents, run and grid starts and containing blocks inside it, its
@@ -2619,7 +2623,7 @@ impl<'a> Walk<'a> {
                 }
                 Some(_) => {
                     unspent = false;
-                    self.block_child(c, idx, style)?;
+                    self.child_box(c, idx, style, false)?;
                 }
                 None => {}
             }
@@ -3189,7 +3193,7 @@ impl<'a> Walk<'a> {
             let at = self.inputs.len() as i32;
             let (own_align, own_sides, basis, cross_auto, auto) = match item {
                 FlexItem::Element(c) => {
-                    self.record(c, idx)?;
+                    self.child_box(c, idx, style, true)?;
                     let cs = self.style(c)?;
                     let (_, auto) = edge_lps(&cs)?;
                     let cpos = cs.get_position();

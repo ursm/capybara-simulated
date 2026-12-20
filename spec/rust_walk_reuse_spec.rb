@@ -138,6 +138,27 @@ RSpec.describe 'the Rust walk puts back what did not change', engine_global: tru
     expect(got).to be >= 2 * 58
   end
 
+  # …and so are the items of a flex container: an item is spliced back as a block child is (`Walk::child_box`), what its
+  # container makes of it (its alignment, its basis) written anew over its record.
+  it 'splices back the items of a flex container an edit did not touch' do
+    items = (1..60).map {|i| %(<div class="r"><p><span id="s#{i}">item #{i}</span> <b>x</b></p></div>) }.join
+    s = session(%(<div id="top">top</div><div id="l" style="display:flex;flex-direction:column">#{items}</div>))
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const edit = (id) => { document.getElementById(id).firstChild.data += '!'; document.body.offsetHeight; };
+        document.body.offsetHeight;
+        for (const id of ['s3', 'top']) edit(id);
+        const counts = () => __dom.layoutMeasureCounts();
+        const [, , , s0, w0] = counts();
+        edit('s5');
+        const [, , , s1, w1] = counts();
+        return [s1 - s0, w1 - w0];
+      })()
+    JS
+    expect(got[0]).to be >= 2 * 58
+    expect(got[1]).to be <= 12
+  end
+
   # …and a row REMOVED is a change to the list, not to the rows after it: each moves up a place in its parent's children,
   # which the arena keeps an index of — rewritten as a change of each row, every row after the removed one was walked
   # again rather than spliced back. Taking one from the middle of the list or adding one before it walks the list, its
