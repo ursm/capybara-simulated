@@ -745,10 +745,11 @@ impl RealmArena {
     pub(crate) fn is_popover_open(&self, id: NodeId) -> bool {
         self.has_state(id, STATE_POPOVER_OPEN) && self.is_connected(id)
     }
-    // `:modal`: a dialog shown modally that is still open (any way of closing it drops the `open` attribute), in a
-    // document.
+    // `:modal`: a dialog whose is modal flag is set, in a document — which closing it or taking it out of the document
+    // clears, and removing its `open` attribute does not (HTML: that runs the dialog cleanup steps alone, and "the Document
+    // will still be blocked by a modal dialog"; Chrome).
     pub(crate) fn is_modal(&self, id: NodeId) -> bool {
-        self.get(id).is_some_and(|n| n.state & STATE_MODAL != 0 && n.plain_attr("open").is_some()) && self.is_connected(id)
+        self.has_state(id, STATE_MODAL) && self.is_connected(id)
     }
     // `:placeholder-shown`: a `<textarea>`, or an `<input>` of a type the `placeholder` applies to, with one and an
     // empty value — the SANITIZED value, as it is shown.

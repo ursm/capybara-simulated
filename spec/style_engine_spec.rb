@@ -557,8 +557,8 @@ RSpec.describe 'style engine invalidation', engine_global: true do
 
   # Every writer of a state input restyles what reads it — the ones no state setter is involved in too: an attribute a
   # clean control's state follows, a default value, a control inserted into or taken out of a form, one its `form`
-  # attribute gives to a form it is not in, a dialog's `open` attribute written or dropped. Each case reads before it
-  # writes, so a style kept from before the write is what it would see.
+  # attribute gives to a form it is not in, a dialog's `open` attribute written, a modal dialog taken out of the
+  # document. Each case reads before it writes, so a style kept from before the write is what it would see.
   it 'restyles through a state input written behind its setter' do
     [
       ['<input type="checkbox" id="c"><div><p id="t">t</p></div>', 'input:checked ~ div p', "c.setAttribute('checked', '')"],
@@ -570,7 +570,7 @@ RSpec.describe 'style engine invalidation', engine_global: true do
       ['<form id="c"><input required></form><p id="t">t</p>', 'form:valid + p', 'c.firstChild.remove()'],
       ['<form id="f"></form><input id="c" form="f"><p id="t">t</p>', 'form:invalid + input + p', 'c.required = true'],
       ['<dialog id="c">d</dialog><p id="t">t</p>', 'dialog:open + p', "c.setAttribute('open', '')"],
-      ['<dialog id="c">d</dialog><p id="t">t</p>', 'body:has(dialog:modal) p', 'c.open = false', 'c.showModal()']
+      ['<dialog id="c">d</dialog><p id="t">t</p>', 'body:has(dialog:modal) p', 'c.remove()', 'c.showModal()']
     ].each do |body, selector, write, setup|
       s = visit(body, css: "#{selector} { color: rgb(1, 2, 3) }")
       got = s.evaluate_script(<<~JS)

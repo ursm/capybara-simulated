@@ -122,6 +122,12 @@ RSpec.describe 'element state in the native arena', engine_global: true do
       document.getElementById('pop').hidePopover();
     JS
     expect(native_ids(':modal, :popover-open')).to eq([])
+    # Removing a modal dialog's `open` runs its cleanup steps alone, which leave it modal (HTML; Chrome): closing it or
+    # taking it out of the document is what ends that.
+    session.execute_script("document.getElementById('dlg').showModal(); document.getElementById('dlg').removeAttribute('open')")
+    expect([native_ids(':modal'), native_ids(':open')]).to eq([%w[dlg], %w[det]])
+    session.execute_script("document.getElementById('dlg').remove()")
+    expect(native_ids(':modal')).to eq([])
   end
 
   it 'follows focus and hover up the tree' do
