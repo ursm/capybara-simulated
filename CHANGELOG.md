@@ -71,26 +71,29 @@ commits; see "Upgrading from 0.11" at the end for what an existing suite has to 
 ### Network
 
 - Fetch, XHR, `EventSource`, WebSocket (frames read and written natively) and `importScripts` share one fetch
-  pipeline: CORS, Fetch Metadata (`Sec-Fetch-*`), referrer policy, subresource integrity, `zstd` / `br`
-  / `gzip` content codings, and an **RFC 9111 HTTP cache** kept across `reset!` like a browser profile's
-  (`page.driver.clear_http_cache` empties it). The cookie store follows RFC 6265bis.
+  pipeline in the engine: CORS, Fetch Metadata (`Sec-Fetch-*`), referrer policy, subresource integrity, the `zstd` /
+  `br` / `gzip` content codings, and the RFC 9111 HTTP cache — now one per session, kept across `reset!` as a browser
+  profile's is (`page.driver.clear_http_cache` empties it). The cookie store follows RFC 6265bis.
 - **No request leaves the process by default.** A request to a host your app does not serve fails as a refused network
   request would; `external_network:` allows all hosts or a list of them.
 
 ### Workers and service workers
 
-- Dedicated, shared (by URL and name) and module workers run on their own isolates whose clocks follow their window's.
-- **Service workers**: registration, update, install / activate, clients and `Clients.claim()`, Handle Fetch for
-  navigations and subresources, Cache Storage, Soft Update, the static router, and a worker's lifetime across pages.
+- Dedicated, shared and module workers run on their own isolates whose clocks follow their window's; a SharedWorker
+  connects to the one running at its URL and name.
+- **Service workers** moved into the engine: the registry, its jobs (register, update, unregister) and which clients a
+  worker controls, Handle Fetch for navigations and subresources, Soft Update, the static router, and a worker's
+  lifetime across pages.
 - Structured clone and transfer between isolates use V8's serializer, so `undefined`, `Map`, `Set`, `BigInt`, typed
   arrays, `WebAssembly.Module` and cyclic graphs all cross, and transferred buffers move without copying.
 
 ### More of the platform
 
-Web Locks, IndexedDB, Geolocation and Permissions, WebAuthn, Web Crypto, URLPattern, CloseWatcher, Screen and
-VisualViewport, `document.all`, WebAssembly streaming compilation, canvas 2D (paths, images, text) and OffscreenCanvas,
-media element resource selection with decoded poster and video frames, and many generated Web IDL interfaces (SVG,
-navigator members, TextMetrics, …).
+New: Web Locks, CloseWatcher, `document.all` as HTML's `[[IsHTMLDDA]]` object, WebAssembly streaming compilation, Screen
+and VisualViewport interfaces, and generated Web IDL interfaces for SVG, the navigator's members, TextMetrics and more.
+Moved into the engine and brought closer to their specs: IndexedDB, Geolocation and Permissions, WebAuthn, Web Crypto,
+URLPattern, canvas 2D and OffscreenCanvas, and media element resource selection (now with decoded poster and video
+frames).
 
 ### Driver
 
@@ -98,10 +101,9 @@ navigator members, TextMetrics, …).
   `user_agent:`).
 - `visible?` is **WebDriver element displayedness**, as Selenium's `isDisplayed` atom computes it.
 - `maximize` / `fullscreen` restore the window to the configured `viewport:`.
-- `page.driver.grant_permissions` / `clear_permissions` set what the Permissions API answers;
-  `Capybara::Simulated.clear_http_cache` empties every live session's HTTP cache from a hook that holds no session.
-- Errors your app raises during `visit`, `refresh` and a failing `synchronize` are re-raised in the test, as Capybara
-  does with its server (`Capybara.raise_server_errors`).
+- `page.driver.grant_permissions` / `clear_permissions` set what the Permissions API answers.
+- Errors your app raises — background requests' included — are re-raised in the test at `visit`, `refresh`, a failing
+  `synchronize` and `reset!`, as Capybara does with its server (`Capybara.raise_server_errors`).
 - The README documents every user-facing environment variable, the on-disk V8 snapshot and bytecode caches under
   `~/.cache/capybara-simulated` among them.
 
@@ -109,7 +111,7 @@ navigator members, TextMetrics, …).
 
 - Held continuously to a vendored **web-platform-tests** gate, reference tests included, and to the system suites of
   five real apps (Avo, Discourse, Forem, Mastodon, Redmine).
-- Measured 2026-12-18 against headless Chrome 159 on those suites, a whole run takes 0.4–0.5× the browser's wall time on
+- Measured 2026-12-18 against Chrome 159 on those suites, a whole run takes 0.4–0.5× the browser's wall time on
   Avo, Forem and Redmine, about 0.6× on Discourse and about 0.9× on Mastodon (see the README for what the figures
   include).
 
@@ -120,6 +122,11 @@ navigator members, TextMetrics, …).
   resolve to the version the gem pins).
 - **A native extension is built or downloaded at install** (see Installation). CI images for platforms without a
   prebuilt gem need Rust and libclang.
+- **fontconfig is required.** `require 'capybara/simulated'` raises where the library is missing, where 0.11 fell back
+  to estimating text widths: install it on slim CI images (`libfontconfig1` on Debian / Ubuntu).
+- **Errors your app raises now fail the test**, background requests' included, at the next `visit`, `refresh`, failing
+  `synchronize` or `reset!` — as Capybara does with a real server. `Capybara.raise_server_errors = false` (or a
+  narrower `Capybara.server_errors`) turns it off.
 - **External hosts are refused by default.** A page that loaded a CDN script, an embed or a third-party API from the
   network under 0.11 now gets a network error; pass `external_network: true` (or a list of hosts) to restore it.
 - **Visibility is WebDriver's.** An element of zero size, one whose `opacity` is 0, or one clipped away by an
@@ -128,5 +135,9 @@ navigator members, TextMetrics, …).
 - **Every non-document response is a download**, not only a `Content-Disposition: attachment` one: following a link
   to a `text/csv`, an `application/zip` or a binary body with no `Content-Type` saves a file and leaves the page where
   it was, instead of showing the body as the page.
+- **The HTTP cache is per session and keeps more across `reset!`**: any response still fresh by its own
+  `Cache-Control` / `Expires` is reused, where 0.11 kept only immutable responses, scripts, style sheets and fonts. A
+  test whose app serves new bytes at a URL it served as cacheable calls `page.driver.clear_http_cache` (or
+  `Capybara::Simulated.clear_http_cache` from a hook).
 - Resources load as late as the app took to answer them, and the virtual clock advances by the script time a page
   spends. A test that read the page right after an action, without a Capybara matcher (which waits), may need one.
