@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'digest'
 require 'fileutils'
 require 'capybara/simulated'
 
@@ -9,7 +10,7 @@ module Capybara
     # (`capybara/simulated/rspec`) and Minitest
     # (`capybara/simulated/minitest`) integrations. Each of those reads
     # `CSIM_TRACE_DIR` and feeds the per-example outcome here; this just
-    # stamps metadata and writes `<slug>.json`.
+    # stamps metadata and writes `<slug>-<digest>.json`.
     module TracePersistence
       module_function
 
@@ -19,9 +20,19 @@ module Capybara
         name.to_s.gsub(/[^A-Za-z0-9._-]+/, '_')[0, 200]
       end
 
+      # The trace file's name: the title's slug, to read, and a digest of `id` — what tells the example from every
+      # other — so two that slug alike keep a file each: one description shared by several examples (shared examples, a
+      # loop), titles past the slug's length that differ only after it, titles in a non-Latin script that slug to the
+      # same underscores. The same example names the same file run after run.
+      def file_name(title, id)
+        "#{slug(title)}-#{Digest::SHA256.hexdigest(id.to_s)[0, 12]}.json"
+      end
+
       # Stamp the outcome onto one driver's trace and write it. No-op
-      # unless the driver actually recorded something.
-      def persist(driver, dir, title:, file:, outcome:, exception:)
+      # unless the driver actually recorded something. `id` tells the
+      # example from every other (RSpec's example id); the title and the
+      # file by default.
+      def persist(driver, dir, title:, file:, outcome:, exception:, id: "#{file}\0#{title}")
         return unless driver.respond_to?(:tracing?) && driver.tracing?
         driver.current_trace.metadata.merge!(
           {title: title, file: file, outcome: outcome, exception: exception}.compact
@@ -46,7 +57,7 @@ module Capybara
             warn "capybara-simulated: trace screenshot failed: #{e.class}: #{e.message}"
           end
         end
-        driver.stop_tracing(path: File.join(dir, "#{slug(title)}.json"))
+        driver.stop_tracing(path: File.join(dir, file_name(title, id)))
       end
 
       # Persist every tracing simulated driver on the current thread

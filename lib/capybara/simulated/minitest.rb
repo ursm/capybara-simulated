@@ -9,7 +9,7 @@ require_relative 'trace_persistence'
 #   require 'capybara/simulated/minitest'
 #
 # With `CSIM_TRACE_DIR=/path/to/dir` set, each test that recorded a trace
-# is persisted to `<dir>/<Class_test_name>.json` after it runs. Inert
+# is persisted to `<dir>/<Class_test_name>-<digest>.json` after it runs. Inert
 # when the env var is unset. Whether a trace is recorded at all is
 # governed separately by `CSIM_TRACE` (off / on-failure / full) — see
 # Browser. Render a saved trace into an HTML viewer with
@@ -38,6 +38,45 @@ module Capybara
         end
       end
 
+      # The hooks that settle and persist each test's trace into `dir`, prepended to Minitest::Test so every test class
+      # reaches them through `super`; each no-ops for a test whose drivers recorded nothing (`tracing?`).
+      #
+      # - `before_teardown` settles the trace (`settle`: the failure's screenshot, the console's source maps) while the
+      #   page is still the one the test ended on. Minitest runs every `before_teardown` before any `teardown` or
+      #   `after_teardown`, and those are where hosts reset the session: a Rails system test's `after_teardown` calls
+      #   `Capybara.reset_sessions!` before its `super`, and a plain Minitest suite resets in `teardown`. A screenshot
+      #   taken after that is of no page at all, and a source map would be fetched from the reset session after the
+      #   app's data was rolled back. (RSpec's `prepend_after` already runs before the host's reset — `rspec.rb`.)
+      # - `after_teardown` WRITES the trace after the host's teardown, `super` first, so the outcome stamped on it counts
+      #   a failure the teardown itself raised.
+      def hooks(dir)
+        Module.new do
+          define_method(:before_teardown) do
+            Capybara::Simulated::MinitestTrace.settle(self)
+          ensure
+            super()
+          end
+
+          define_method(:after_teardown) do
+            super()
+          ensure
+            begin
+              fails = Capybara::Simulated::MinitestTrace.real_failures(self)
+              Capybara::Simulated::TracePersistence.persist_all(
+                dir,
+                title:     "#{self.class}##{name}",
+                file:      Capybara::Simulated::MinitestTrace.source_file(self),
+                outcome:   fails.empty? ? 'passed' : 'failed',
+                exception: fails.first&.message
+              )
+            rescue StandardError => e
+              # Trace output must never turn a test red.
+              warn "capybara-simulated: trace persist failed: #{e.message}"
+            end
+          end
+        end
+      end
+
       # Where the test method is defined, as `path:line` (best effort).
       def source_file(test)
         loc = test.class.instance_method(test.name).source_location
@@ -58,35 +97,5 @@ end
 
 if (dir = ENV['CSIM_TRACE_DIR']) && !dir.empty?
   FileUtils.mkdir_p(dir)
-  # Prepend so `after_teardown` chains via `super` and we run after the
-  # host's own teardown. Guarded by `tracing?` inside persist_all, so it
-  # no-ops for every non-Capybara test.
-  hook = Module.new do
-    define_method(:after_teardown) do
-      # BEFORE the host's teardown, because that is where `Capybara.reset_sessions!` lives and the
-      # page is rebuilt by it: a screenshot taken after `super()` is a picture of the blank page
-      # the reset installed, stored as "the state the failing example ended in" — and a console
-      # message read then would fetch its source map from the reset session, after the app's data
-      # was rolled back. (RSpec's `prepend_after` already runs first, so only this host needs the
-      # split.) The trace itself is still WRITTEN after teardown — that is what the `super()`
-      # ordering was for.
-      Capybara::Simulated::MinitestTrace.settle(self)
-      super()
-    ensure
-      begin
-        fails = Capybara::Simulated::MinitestTrace.real_failures(self)
-        Capybara::Simulated::TracePersistence.persist_all(
-          dir,
-          title:     "#{self.class}##{name}",
-          file:      Capybara::Simulated::MinitestTrace.source_file(self),
-          outcome:   fails.empty? ? 'passed' : 'failed',
-          exception: fails.first&.message
-        )
-      rescue StandardError => e
-        # Trace output must never turn a test red.
-        warn "capybara-simulated: trace persist failed: #{e.message}"
-      end
-    end
-  end
-  Minitest::Test.prepend(hook)
+  Minitest::Test.prepend(Capybara::Simulated::MinitestTrace.hooks(dir))
 end

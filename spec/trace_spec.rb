@@ -237,6 +237,13 @@ RSpec.describe Capybara::Simulated::TracePersistence do
     end
   end
 
+  # The one trace file written for a title of this slug.
+  def written(dir, slug)
+    files = Dir[File.join(dir, "#{slug}-*.json")]
+    expect(files.size).to eq(1)
+    files.first
+  end
+
   def traced
     Capybara::Simulated::Trace.new.tap do |t|
       t.begin_step(:visit, description: '/')
@@ -252,15 +259,35 @@ RSpec.describe Capybara::Simulated::TracePersistence do
     end
   end
 
+  describe '.file_name' do
+    it 'tells apart examples that slug alike, and names the same example the same file every run' do
+      a = described_class.file_name('User signs in', './spec/a_spec.rb[1:1]')
+      b = described_class.file_name('User signs in', './spec/b_spec.rb[1:1]')
+      expect(a).to start_with('User_signs_in-').and end_with('.json')
+      expect(a).not_to eq(b)
+      expect(described_class.file_name('User signs in', './spec/a_spec.rb[1:1]')).to eq(a)
+      # A title in a non-Latin script slugs to underscores alone; its id still tells it apart.
+      expect(described_class.file_name('ログインする', 'x[1:1]')).not_to eq(described_class.file_name('登録できる', 'x[1:2]'))
+    end
+
+    it 'keeps a trace per example of one description' do
+      Dir.mktmpdir do |dir|
+        described_class.persist(fake_driver.new(traced), dir, title: 'same', file: './a:1', outcome: 'failed', exception: 'k', id: 'a[1]')
+        described_class.persist(fake_driver.new(traced), dir, title: 'same', file: './b:1', outcome: 'passed', exception: nil, id: 'b[1]')
+        outcomes = Dir[File.join(dir, '*.json')].map {|f| JSON.parse(File.read(f))['metadata']['outcome'] }
+        expect(outcomes).to contain_exactly('failed', 'passed')
+      end
+    end
+  end
+
   describe '.persist' do
-    it 'stamps the supplied metadata and writes <slug-of-title>.json' do
+    it 'stamps the supplied metadata and writes <slug-of-title>-<digest>.json' do
       Dir.mktmpdir do |dir|
         described_class.persist(fake_driver.new(traced), dir,
                                 title: 'Widget does a thing', file: './spec/widget_spec.rb:9',
                                 outcome: 'passed', exception: nil)
 
-        path = File.join(dir, 'Widget_does_a_thing.json')
-        expect(File).to exist(path)
+        path = written(dir, 'Widget_does_a_thing')
         meta = JSON.parse(File.read(path))['metadata']
         expect(meta['outcome']).to eq('passed')
         expect(meta['title']).to eq('Widget does a thing')
@@ -272,7 +299,7 @@ RSpec.describe Capybara::Simulated::TracePersistence do
         described_class.persist(fake_driver.new(traced), dir,
                                 title: 'boom', file: './x:1', outcome: 'failed', exception: 'kaboom')
 
-        meta = JSON.parse(File.read(File.join(dir, 'boom.json')))['metadata']
+        meta = JSON.parse(File.read(written(dir, 'boom')))['metadata']
         expect(meta['outcome']).to eq('failed')
         expect(meta['exception']).to eq('kaboom')
       end
@@ -289,7 +316,7 @@ RSpec.describe Capybara::Simulated::TracePersistence do
                                              outcome: 'failed', exception: 'kaboom')
 
         expect(driver.shots).to eq(1)
-        meta = JSON.parse(File.read(File.join(dir, 'boom.json')))['metadata']
+        meta = JSON.parse(File.read(written(dir, 'boom')))['metadata']
         expect(meta['screenshot']).to eq('data:image/png;base64,AAA')
       end
     end
@@ -301,7 +328,7 @@ RSpec.describe Capybara::Simulated::TracePersistence do
                                              outcome: 'passed', exception: nil)
 
         expect(driver.shots).to eq(0)
-        expect(JSON.parse(File.read(File.join(dir, 'fine.json')))['metadata']).not_to have_key('screenshot')
+        expect(JSON.parse(File.read(written(dir, 'fine')))['metadata']).not_to have_key('screenshot')
       end
     end
 
@@ -314,7 +341,7 @@ RSpec.describe Capybara::Simulated::TracePersistence do
         described_class.persist(driver, dir, title: 'early', file: './x:1',
                                              outcome: 'failed', exception: 'k')
         expect(driver.shots).to eq(0)
-        expect(JSON.parse(File.read(File.join(dir, 'early.json')))['metadata']['screenshot'])
+        expect(JSON.parse(File.read(written(dir, 'early')))['metadata']['screenshot'])
           .to eq('data:image/png;base64,EARLY')
 
         # …and a paint that explodes loses the image, never the trace.
@@ -323,7 +350,7 @@ RSpec.describe Capybara::Simulated::TracePersistence do
         expect {
           described_class.persist(boom, dir, title: 'boom2', file: './x:1', outcome: 'failed', exception: 'k')
         }.to output(/trace screenshot failed/).to_stderr
-        expect(File).to exist(File.join(dir, 'boom2.json'))
+        written(dir, 'boom2')
       end
     end
 
@@ -338,6 +365,54 @@ RSpec.describe Capybara::Simulated::TracePersistence do
 end
 
 RSpec.describe Capybara::Simulated::MinitestTrace do
+  describe '.hooks' do
+    # A Rails system test resets the session in its `after_teardown`, before its `super` reaches the hooks prepended to
+    # Minitest::Test: the failure's screenshot is taken in `before_teardown`, of the page the test ended on, and the trace
+    # written after the reset.
+    it 'paints the failing page before a host teardown resets it, and writes the trace after' do
+      Dir.mktmpdir do |dir|
+        events = []
+        driver = Class.new {
+          attr_reader :current_trace
+
+          def initialize(events)
+            @events        = events
+            @current_trace = Capybara::Simulated::Trace.new.tap {|t| t.begin_step(:visit, description: '/'); t.finish_step }
+          end
+          def tracing?   = true
+          def reset!     = (@reset = true)
+          def trace_screenshot
+            @events << :shot
+            @reset ? nil : 'data:image/png;base64,LIVE'
+          end
+          def stop_tracing(path:)
+            @events << :write
+            @current_trace.write_json(path)
+          end
+        }.new(events)
+        allow(Capybara::Simulated::Driver).to receive(:each_live_on_thread) {|_, &block| block.call(driver) }
+        rails_like = Module.new do
+          define_method(:after_teardown) do
+            events << :reset
+            driver.reset!
+            super()
+          end
+        end
+        base = Class.new(Minitest::Test) { prepend Capybara::Simulated::MinitestTrace.hooks(dir) }
+        test_class = Class.new(base) {
+          include rails_like
+          define_method(:test_fails) { flunk 'boom' }
+        }
+
+        result = test_class.new('test_fails').run
+        expect(result.failures.map(&:message)).to eq(['boom'])
+        expect(events).to eq(%i[shot reset write])
+        written = JSON.parse(File.read(Dir[File.join(dir, '*.json')].first))['metadata']
+        expect(written).to include('screenshot' => 'data:image/png;base64,LIVE', 'outcome' => 'failed')
+      end
+    end
+  end
+
   describe '.real_failures' do
     it 'drops skips, keeping assertions and errors' do
       skip   = Minitest::Skip.new('later')

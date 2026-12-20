@@ -9,7 +9,7 @@ require_relative 'trace_persistence'
 #   require 'capybara/simulated/rspec'
 #
 # With `CSIM_TRACE_DIR=/path/to/dir` set, each example that recorded a
-# trace is persisted to `<dir>/<example slug>.json` after it runs. Inert
+# trace is persisted to `<dir>/<example slug>-<digest>.json` after it runs. Inert
 # when the env var is unset. Whether a trace is recorded at all is
 # governed separately by `CSIM_TRACE` (off / on-failure / full) — see
 # Browser. Render a saved trace into an HTML viewer with
@@ -24,6 +24,7 @@ if (dir = ENV['CSIM_TRACE_DIR']) && !dir.empty?
         dir,
         title:     example.full_description,
         file:      example.location,
+        id:        example.id,
         outcome:   example.exception ? 'failed' : 'passed',
         exception: example.exception&.message
       )
