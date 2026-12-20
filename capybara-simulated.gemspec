@@ -5,8 +5,8 @@ Gem::Specification.new do |spec|
   spec.version     = Capybara::Simulated::VERSION
   spec.authors     = ['Keita Urashima']
   spec.email       = ['ursm@ursm.jp']
-  spec.summary     = 'Lightweight Capybara driver with an in-process JS-resident DOM, Chrome-free'
-  spec.description = 'A Capybara driver that runs JavaScript against an in-process JS-resident DOM on V8 (via rusty_racer). No Chrome, no Node toolchain. Forms submit through Rack::MockRequest, inline <script> + event handlers run, Hotwire / Stimulus / Turbo work, and Capybara DSL is unchanged. Sits between rack-test and full headless browsers.'
+  spec.summary     = 'In-process Capybara driver: a native DOM, style engine and box layout, with JavaScript on V8 — no browser'
+  spec.description = "A Capybara driver that runs your pages in-process, with no browser to install or boot. A native extension (Rust) holds the DOM, styles the page with Servo's style engine and lays it out (block, inline, flex, grid, tables, text measured from the font files); the page's JavaScript runs on V8, linked in through rusty_racer. Requests go straight to your Rack app. Turbo, Stimulus, React and the rest run as they are, and the Capybara DSL is unchanged. Prebuilt gems ship the extension compiled; a source install builds it, which needs a Rust toolchain. Held to the web-platform-tests Chromium and Firefox use."
   spec.homepage    = 'https://github.com/ursm/capybara-simulated'
   spec.license     = 'MIT'
 

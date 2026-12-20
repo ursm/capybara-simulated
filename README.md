@@ -1,6 +1,6 @@
 # capybara-simulated
 
-*A simulated browser environment with DOM, JavaScript, and CSS cascade—without a rendering engine.*
+*A simulated browser environment with DOM, JavaScript, CSS and box layout—without a browser.*
 
 capybara-simulated is an in-process Capybara driver. You shouldn't have to drop a system test down to a lower layer just because a real browser is expensive — a test written from the user's point of view should describe what the user actually does, not the HTTP requests your test code assembles.
 
@@ -16,15 +16,15 @@ capybara-simulated is not a complete replacement for real-browser testing. But i
 
 **A good fit when** your tests are JavaScript-driven but don't depend on pixel-accurate rendering:
 
-- **No browser to install or boot** — no Chrome, no WebDriver, no Node toolchain; everything runs in-process. On a typical Turbo-based Rails app execution runs roughly **1.4×** faster than a headless browser (Turbo keeps the document — and the driver's cascade/layout memo — warm across fragment swaps); a JS-heavy SPA, bottlenecked on JavaScript that runs in V8 either way, comes out around **parity**; and a legacy full-page-reload app, cold on every click, can run slower. Either way the real win is skipping the browser's install, boot, and driver setup, not raw speed.
+- **No browser to install or boot** — no Chrome, no WebDriver, no Node toolchain; everything runs in-process. On the system suites of the five apps below (measured 2026-12-18 against headless Chrome 159, each app under its own browser driver), a whole run takes **0.4–0.5×** the browser's wall time on Avo, Forem and Redmine (Hotwire and server-rendered Rails apps), about **0.6×** on Discourse (a large single-page app) and about **0.9×** on Mastodon, whose few examples are mostly app boot. Part of the lead on Avo and Forem is the HTTP cache the driver keeps across tests, as Selenium's Chrome does, where Cuprite and Playwright start every test from a cold one (see [Other factors](#other-factors)); Redmine runs under Selenium, cache for cache. A single small spec file run from cold is about even: Rails' boot dominates it.
 - **Deterministic** — a virtual clock and synchronous in-process execution remove the wall-clock timing, network, and rendering races that make headless-browser suites flaky.
-- **Real front-end JS runs**: inline `<script>` + event handlers, MutationObserver, custom elements, `<template>`, Shadow DOM, ES modules importmap, **Hotwire (Stimulus + Turbo)**, Trix.
+- **Real front-end JS runs**: inline `<script>` + event handlers, MutationObserver, custom elements, `<template>`, Shadow DOM, ES modules and import maps, **Hotwire (Stimulus + Turbo)**, Trix.
 - **Drop-in**: the Capybara DSL is unchanged — register `:simulated` and go. Just this gem; its JS engine (V8) comes with it.
 - **Held to spec**: a vendored [web-platform-tests](https://github.com/web-platform-tests/wpt) conformance gate — the same DOM / HTML tests Chromium and Firefox hold themselves to, their reference tests included (the driver renders both the test and its reference and compares the two images) — plus the full system suites of five real apps — Redmine / Forem / Avo / Mastodon / Discourse — run against the driver in [capybara-simulated-vs-world](https://github.com/ursm/capybara-simulated-vs-world).
 
-**Reach for a real browser** (Selenium / Cuprite) **when** your tests need what this driver doesn't simulate **by design** — there's no rendering engine, so **pixel-accurate rendering** (glyph shaping — kerning, ligatures, bidi — the real line-breaking algorithm, multi-line `flex-wrap`) is out. `save_screenshot` does paint a real PNG, but it paints what the layout engine believes — enough to see what a test saw, not a visual-regression baseline. There *is* a coarse box-layout engine — enough that `getBoundingClientRect()`, `elementFromPoint()`, `obscured?`, the spatial selectors, scrolling, and drag-and-drop all work against real boxes — but it answers "where is this, roughly, and what's on top", not "how would this render".
+**Reach for a real browser** (Selenium / Cuprite) **when** your tests need what this driver doesn't simulate **by design** — there's no text shaping engine, so **pixel-accurate rendering** (glyph shaping — kerning, ligatures, bidi — and the real line-breaking algorithm) is out. There *is* a box layout — block and inline flow, floats, positioned boxes, flexbox, grid and tables, with text measured from the font files — so `getBoundingClientRect()`, `elementFromPoint()`, `obscured?`, the spatial selectors, scrolling and drag-and-drop all work against real boxes, and `save_screenshot` paints a real PNG of them. But where a line of text breaks can differ from a browser's, and everything below it moves with it: it answers "where is this, and what's on top", not "how exactly would this render". A screenshot shows what a test saw; it is not a visual-regression baseline.
 
-Most of the rest runs in-process — including the things that usually mean "you need a real browser": **`within_frame`**, **multiple windows / tabs**, **WebSocket + Action Cable**, **EventSource**, and **Web Workers** all work. Each has constraints (settle-timing, coarse layout); see [Capabilities & limits](#capabilities--limits).
+Most of the rest runs in-process — including the things that usually mean "you need a real browser": **`within_frame`**, **multiple windows / tabs**, **WebSocket + Action Cable**, **EventSource**, and **Web Workers** all work. Each has constraints (settle timing, the layout model); see [Capabilities & limits](#capabilities--limits).
 
 ## Install
 
@@ -198,9 +198,39 @@ end
   Anything else is another host — `localhost` at another port among them: a local streaming server, a Vite dev server.
   Name it in the Array to reach it.
 
+### Environment variables
+
+Read once, as the driver loads (the V8 ones as its engine starts, before the first page):
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `CSIM_TRACE` | `on-failure` | How much each test's trace records: `off`, `on-failure` or `full` (see [Trace](#trace)). |
+| `CSIM_TRACE_DIR` | unset | Where the RSpec / Minitest integration writes each test's trace (see [File output](#file-output)). |
+| `CSIM_DOWNLOADS_DIR` | `Capybara.save_path`, else `./tmp/downloads` | Where a download is saved (see [Downloads](#downloads)). |
+| `CSIM_SNAPSHOT_CACHE_DIR` | `~/.cache/capybara-simulated/snapshot` | Where the V8 startup snapshot of the bundled JavaScript is kept between runs. |
+| `CSIM_SNAPSHOT_CACHE` | on | `off` builds the snapshot afresh in every process and writes none. |
+| `CSIM_SCRIPT_CACHE_DIR` | `~/.cache/capybara-simulated/script-cache` | Where compiled bytecode of large page scripts (64 KiB and up) is kept between runs, keyed by the script's content and V8's version. |
+| `CSIM_SCRIPT_CACHE` | on | `off` compiles every script afresh and writes no bytecode. |
+| `CSIM_V8_FLAGS` | unset | V8 flags, whitespace-separated, with or without the leading `--` (see [Memory](#memory-with-many-parallel-workers)). |
+| `CSIM_V8_MAX_OLD_SPACE_MB` | `4096` | V8's old-space limit. A script that exceeds it fails its test with `RustyRacer::V8OutOfMemoryError`; the run goes on. |
+| `CSIM_V8_STACK_KB` | `2000` | V8's stack size. |
+| `CSIM_V8_CALL_TIMEOUT_MS` | `0` (none) | Ends a single call into the engine that runs longer than this with `RustyRacer::ScriptTerminatedError`, whose message names the looping script frame — for a suite where a page's infinite loop would otherwise hang the run. |
+| `CSIM_CONSOLE_STDERR` | unset | `1` echoes every page `console` message to stderr as it is logged. |
+
+Both caches are safe to share between processes and to delete at any time; each entry is checked against what it was
+made from, and a stale or damaged one is ignored. On CI, keep the directories between jobs to skip the snapshot build
+and the compiles; where they cannot be written, the driver goes on without them.
+
+A switch that takes `1` is on only when set to `1`. The other `CSIM_*` variables the source reads are diagnostics for
+working on the driver itself (`CSIM_V8_PROF`, `CSIM_HEAP_DIAG`, `CSIM_HOSTFN_TRACE`, `CSIM_SCRIPT_CACHE_DEBUG`, the
+`*_VERIFY` cross-checks), tuning of its event loop and memory model (`CSIM_POLL_TICK_STEP_MS`, `CSIM_FF_*`,
+`CSIM_USER_ACTION_DRAIN_MS`, `CSIM_CLOCK_WALL`, `CSIM_V8_GC_PRESSURE_MB`, `CSIM_V8_RESET_GC_MB`,
+`CSIM_SCRIPT_CACHE_MIN_BYTES`) and hooks for its own test harness (`CSIM_LOCAL_ALL_HOSTS`); they may change or go
+without notice.
+
 ## Trace
 
-Each Capybara action (`visit`, `click`, `set`, …) is recorded as a step in a per-test trace: URL before / after, console output and network requests during the step, plus elapsed and per-step durations. On action failure (and only then, by default) the post-action DOM is captured too, and a failing example gets one **screenshot** of the state it ended in.
+Each Capybara action (`visit`, `click`, `set`, …) is recorded as a step in a per-test trace: URL before / after, console output and network requests during the step, plus elapsed and per-step durations. Where the action itself raises (and only then, by default) the post-action DOM is captured too. With [file output](#file-output) on, a failing example's trace also gets one **screenshot** of the state it ended in.
 
 Recording is **on by default** — fully in-memory, no files written unless you opt in via `CSIM_TRACE_DIR`. Wall-time overhead is run-to-run-variance equivalent because the expensive parts fire only where they cannot cost a test anything: the DOM is serialized on an action error and only once per action however many times Capybara retries it, and the screenshot is painted after the example.
 
@@ -208,7 +238,7 @@ Recording is **on by default** — fully in-memory, no files written unless you 
 
 | value | recording | DOM snapshot | screenshot |
 |---|---|---|---|
-| (unset) / `on-failure` | yes (default) | per step on action error only | one, of the state a failing example ended in |
+| (unset) / `on-failure` | yes (default) | per step on action error only | one, of the state a failing example ended in (file output only) |
 | `full` | yes | after every action — debug-heavy | per action too — debug-heavy |
 | `off` | nothing recorded, `record_action` early-exits | — | — |
 
@@ -216,7 +246,7 @@ A screenshot is painted from the layout the driver already holds (see [Screensho
 
 **Where** it is taken matters more than it sounds. A paint is 33 ms for a small page and 236 ms for a 2000-row table, so painting an action's *failure* would put it inside Capybara's retry window. Capybara retries for the whole wait: one failing click records **183 attempts** in its 2 s window here, and photographing them turned a click waiting on an overlay to clear from 35 ms into 563 ms, which is enough to turn an action a retry would have rescued into a failure.
 
-So by default the trace paints exactly once, **after** the example and only if it failed, where no wait window is running. `CSIM_TRACE=full` adds a shot per action that *succeeded* — never a failing attempt, for the reason above, and the successful attempt is the interesting frame of a retried action anyway. Each shot is ~60-75 KB of inline base64, so a long trace in `full` mode is a multi-MB single-file HTML.
+So by default the trace paints exactly once, **after** the example and only if it failed, where no wait window is running. That paint is the [file output](#file-output) integration's: it is taken just before the trace is written, while the page is still the one the example ended on (in RSpec, in an `after` hook that runs before the rest; in Minitest, before the test's own teardown resets the session), and stored as the trace's `metadata[:screenshot]`. An in-memory trace read from your own hook carries no screenshot — call `page.save_screenshot` there for one. `CSIM_TRACE=full` adds a shot per action that *succeeded* — never a failing attempt, for the reason above, and the successful attempt is the interesting frame of a retried action anyway. Each shot is ~60-75 KB of inline base64, so a long trace in `full` mode is a multi-MB single-file HTML.
 
 ### Inspecting traces
 
@@ -224,13 +254,16 @@ In an after-hook:
 
 ```ruby
 after(:each) do |example|
-  if example.exception
-    trace = page.driver.current_trace
-    puts trace.steps.last.dom_after  # final-state HTML
-    puts trace.steps.flat_map(&:console).map {|c| "#{c[:severity]} #{c[:message]}" }
-  end
+  next unless example.exception && (trace = page.driver.current_trace)
+
+  trace.steps.each {|step| puts "#{step.description} -> #{step.url_after}" }
+  puts trace.steps.flat_map(&:console).map {|c| "#{c[:severity]} #{c[:message]}" }
+  puts page.html  # the state the example ended in
 end
 ```
+
+A step's `dom_after` holds the page as that action left it where the action itself raised (or after every action in
+`full` mode); a failure Capybara raises while *finding* an element, or an expectation's, leaves it `nil`.
 
 ### File output
 
@@ -272,17 +305,20 @@ For finer control, call `driver.start_tracing(...)` / `driver.stop_tracing(path:
 
 ```ruby
 RSpec.describe 'flaky payment flow', type: :system, js: true do
-  it 'completes a checkout' do
+  it 'completes a checkout' do |example|
     page.driver.start_tracing(case_id: 'PAY-1431')
     visit '/checkout'
     fill_in 'Card', with: '4242424242424242'
     click_button 'Pay'
     expect(page).to have_text 'Thank you'
   ensure
-    page.driver.stop_tracing(path: "tmp/traces/#{example.full_description}.json")
+    page.driver.stop_tracing(path: "tmp/traces/#{example.full_description.gsub(/[^\w.-]+/, '_')}.json")
   end
 end
 ```
+
+`start_tracing` takes any metadata to record with the trace; `stop_tracing` writes it as JSON to `path` (directories
+created as needed) and returns the path — or, with no `path`, returns the `Trace` itself.
 
 ### Trace JSON schema
 
@@ -293,7 +329,7 @@ end
   "steps": [
     {
       "index":       0,
-      "kind":        "visit",       // visit / click / set / send_keys / select / submit / refresh / go_back / go_forward
+      "kind":        "visit",       // visit / click / set / send_keys / select / unselect / submit / refresh / go_back / go_forward
       "description": "visit /checkout",
       "url_before":  null,
       "url_after":   "http://www.example.com/checkout",
@@ -322,11 +358,11 @@ Per visit, `<script src>`-referenced libraries (jQuery, Stimulus, …) re-evalua
 
 ### Other factors
 
-- **`<script src>` parsing** dominates `visit` on JS-heavy pages. Each external script is fetched through the in-process Rack app, compiled, and run in the JS engine with bytecode cache hits from the base snapshot warmup.
-- **CSS cascade resolution**: stylesheets are parsed once per distinct set of sources and cached content-addressably, so repeat visits and subsequent finds on the same page reuse the resolved cascade instead of re-parsing.
+- **`<script src>` parsing** dominates `visit` on JS-heavy pages. Each external script is fetched through the in-process Rack app, compiled, and run in V8 — a large one from bytecode the on-disk script cache kept from an earlier run (see [Environment variables](#environment-variables)).
+- **Style resolution** runs in Servo's style engine (stylo), natively: stylesheets are parsed once per distinct source and cached by content, so repeat visits reuse the parsed sheets, and a restyle after a mutation recomputes only what the mutation can have changed.
 - **HTTP cache**: in-process fetches go through an RFC 9111 cache, one per session, like a persistent browser profile's. `Capybara.reset_sessions!` keeps it, as Chrome and Firefox keep theirs across a Selenium session's reset: a response is reused for as long as its own `Cache-Control` / `Expires` / validators allow (fingerprinted bundles, still-fresh `<script src>` / `<link rel=stylesheet>` sources and `@font-face` files), and what the app serves with no freshness (Rails' `max-age=0, private, must-revalidate` pages and JSON) is asked of it again, so test-local server state reaches the page. Cuprite and Playwright start every test from a cold cache instead (a new browser context per reset). A test whose app serves *new* bytes at a cacheable URL it already served — a stylesheet digested from a DB row that a rolled-back example reuses — gets the cold cache a fresh Playwright / Cuprite context starts with via `page.driver.clear_http_cache` (or `Capybara::Simulated.clear_http_cache` from a hook). Parsed stylesheets, compiled bytecode and decoded images are memoized by content, so they never go stale and are not affected.
-- **DOM ops stay inside the JS engine** — find / has_? / event dispatch never cross the Ruby ↔ JS boundary for the actual tree walk; only the resulting handle ids do. Modify-heavy tests (SortableJS dragging thousands of items) run at JS-engine speed, not at host-call-IPC speed.
-- **Polling** (Capybara `default_max_wait_time`) advances a *virtual* JS clock — timers fire as polling steps the clock forward, not in real time. A page that schedules `setTimeout(2000, x)` doesn't block for 2 s; the callback fires once polling has advanced the clock past it.
+- **DOM ops stay native** — the document tree lives in the native extension, and a find (CSS or XPath), a `has_?` or an event dispatch walks it there in one call from Ruby; only the resulting handle ids come back. Modify-heavy tests (SortableJS dragging thousands of items) run at engine speed, not at the speed of a Ruby round trip per node.
+- **Polling** (Capybara `default_max_wait_time`) advances a *virtual* JS clock — timers fire as polling steps the clock forward, not in real time. A page that schedules `setTimeout(x, 2000)` doesn't block for 2 s; the callback fires once polling has advanced the clock past it, and an idle page waiting on a near timer has its clock moved straight to it.
 
 ### Memory with many parallel workers
 
@@ -365,25 +401,28 @@ Most features run in-process; the notes below are mostly "works, but…", follow
 
 ### Works, with constraints
 
-- **Layout-backed geometry** — a coarse box-layout engine (block flow, absolute / relative / fixed, flex and grid track sizing, percentage and viewport units, overflow clipping, the flat tree through shadow roots and slots, and cross-realm frames) backs the page-visible geometry, so there is *one* geometry that both the driver and the page's own JS read. That gives you `obscured?` (real occlusion, including out through nested iframes), the spatial selectors (`:above` / `:below` / `:left_of` / `:right_of` / `:near`), `scroll_to` / `scroll_by` clamped to the real scrollable range, geometry that follows `resize_to` (so a mobile-breakpoint test measures mobile boxes), and `drag_to` — which drives jQuery UI, SortableJS, Dragula and jsTree. Text runs are measured with the font's own advance widths, inline content shares a line, tables get real CSS Tables 3 column sizing, and a flex line resolves its items together (CSS Flexbox §9.7: bases, grow / shrink, the automatic minimum, gaps, `auto` margins, `justify-content` / `align-items`), so on the block, inline, absolute, flex and table shapes an app page is built from the boxes it reports match Chrome's to the sub-pixel (measured against headless Chrome, fixture by fixture). It is laid out once per mutation generation and only when something asks for geometry. What it does *not* do: glyph shaping (kerning / ligatures / bidi), the real line-breaking algorithm, multi-line flex (`flex-wrap`) — see [Out of scope](#out-of-scope-by-design--use-selenium--cuprite).
-- **Screenshots** — `save_screenshot` (and `full: true` for the whole document) rasters the laid-out page: backgrounds, borders, images, text runs, `overflow` clipping, scroll offsets and `z-index` order. It reads the same boxes every geometry query reads, so a screenshot shows what the driver believes — which makes it useful for seeing what a failing test saw, and unsuitable as a pixel baseline. Not painted: `background-image`, `border-radius`, `opacity`, dashed / dotted borders (drawn solid), SVG, and stacking CONTEXTS (`z-index` is compared globally, not within a parent context). Form controls carry the UA box a browser gives them — border, padding, background, and their own font — so a `<button>` paints as one; what they don't paint is the WIDGET a browser draws inside it (a checkbox's tick, a select's arrow, the value inside a text field).
+- **Layout-backed geometry** — a box layout (block flow with margin collapsing and floats, inline runs, absolute / relative / fixed and shrink-to-fit, flexbox, grid track sizing and placement, CSS Tables 3 table layout, percentage, viewport and container units, `display: contents`, overflow clipping, the flat tree through shadow roots and slots, and cross-realm frames) backs the page-visible geometry, so there is *one* geometry that both the driver and the page's own JS read. That gives you `obscured?` (real occlusion, including out through nested iframes), the spatial selectors (`:above` / `:below` / `:left_of` / `:right_of` / `:near`), `scroll_to` / `scroll_by` clamped to the real scrollable range, geometry that follows `resize_to` (so a mobile-breakpoint test measures mobile boxes), and `drag_to` — which drives jQuery UI, SortableJS, Dragula and jsTree. Text runs are measured with the font's own advance widths, inline content shares a line, tables get real CSS Tables 3 column sizing, and a flex container breaks its items into lines and resolves each line's items together (CSS Flexbox §9: `flex-wrap`, bases, grow / shrink, the automatic minimum, gaps, `auto` margins, `justify-content` / `align-items` / `align-content`), so on the block, inline, absolute, flex, grid and table shapes an app page is built from the boxes it reports match Chrome's to the sub-pixel (measured against headless Chrome, fixture by fixture). It is laid out only when something asks for geometry, and again only once something it reads has changed. What it does *not* do: glyph shaping (kerning / ligatures / bidi) and the real line-breaking algorithm — see [Out of scope](#out-of-scope-by-design--use-selenium--cuprite).
+- **Screenshots** — `save_screenshot` (and `full: true` for the whole document) rasters the laid-out page: background colours, borders (rounded by `border-radius`), images, canvases, a video's poster or first frame, text runs in the font they were measured in, transforms, `overflow`, `clip` and `clip-path` clipping, scroll offsets, and paint order by stacking context (CSS 2.1 appendix E — the order `elementFromPoint` hit-tests in, so what a screenshot shows on top is what a click lands on). It reads the same boxes every geometry query reads, so a screenshot shows what the driver believes — which makes it useful for seeing what a failing test saw, and unsuitable as a pixel baseline. Not painted: `background-image` (gradients included), `box-shadow`, `outline`, text decorations, `opacity`, dashed / dotted borders (drawn solid), and SVG graphics other than `<image>`. Form controls carry the UA box a browser gives them — border, padding, background, and their own font — so a `<button>` paints as one; what they don't paint is the WIDGET a browser draws inside it (a checkbox's tick, a select's arrow, the value inside a text field).
 - **`within_frame` / `switch_to_frame`** — each `<iframe>` runs its own scripts in its own per-frame realm; the DSL routes finds, reads, interactions, `evaluate_script`, and navigation into the active frame, nested frames included — the target frame's realm is rebuilt from the fetched document, the top page untouched.
-- **Multiple windows / tabs** — each window is its own Browser + JS VM (own DOM, sessionStorage, history; cookies + localStorage shared). `open_new_window` / `within_window` / `switch_to_window` / `window_opened_by` drive them; JS `window.open` opens a real window, `window.opener` links back, and `postMessage` crosses windows. Only the active window's event loop runs, so a message is delivered when you switch to its window. `target="_blank"` opens with no opener (modern-browser default). A link's or a form's new window (`target="_blank"`, or a name no window has) opens inside the click or the `submit()` that follows it, as `window.open` opens one — three clicked in one handler are three windows — and the document it was opened for loads as a task of the new window's, after what the handler queued for now. `postMessage` carries real structured data (not a lossy JSON hop) — `Map` / `Set` / `Date` / `BigInt` / typed arrays / cyclic graphs all round-trip — and a `transfer`-list buffer moves **zero-copy** (backing store by token, source detached); only bare `undefined` collapses to `null` (Ruby has no distinct `undefined`). `resize_to` moves the whole viewport: `innerWidth` / `innerHeight`, the `@media` cascade, `matchMedia` change + `resize` events, **and** the layout the geometry surface reports — so a mobile-breakpoint test measures mobile boxes. Each window has its own viewport. `maximize` / `fullscreen` restore the display size (a fixed 1024×768 — that part isn't configurable).
+- **Multiple windows / tabs** — each window has its own document, sessionStorage and history (cookies + localStorage shared). `open_new_window` / `within_window` / `switch_to_window` / `window_opened_by` drive them; JS `window.open` opens a real window, `window.opener` links back, and `postMessage` crosses windows. Only the active window's event loop runs, so a message is delivered when you switch to its window. `target="_blank"` opens with no opener (modern-browser default). A link's or a form's new window (`target="_blank"`, or a name no window has) opens inside the click or the `submit()` that follows it, as `window.open` opens one — three clicked in one handler are three windows — and the document it was opened for loads as a task of the new window's, after what the handler queued for now. `postMessage` carries real structured data (V8's own serializer, not a lossy JSON hop) — `undefined` / `Map` / `Set` / `Date` / `BigInt` / typed arrays / cyclic graphs all round-trip — and a `transfer`-list buffer moves **zero-copy** (backing store handed over, source detached). `resize_to` moves the whole viewport: `innerWidth` / `innerHeight`, the `@media` cascade, `matchMedia` change + `resize` events, **and** the layout the geometry surface reports — so a mobile-breakpoint test measures mobile boxes. Each window has its own viewport. `maximize` / `fullscreen` restore the window to the display's size: the driver's `viewport:` (1024×768 by default).
 - **WebSocket + Action Cable** — `new WebSocket(url)` works in-process over the `rack.hijack` socket the Rack app hijacks (hand-rolled RFC6455, including subprotocol negotiation). The real `@rails/actioncable` consumer connects, subscribes, and receives broadcasts, so `turbo_stream_from` live updates work. Constraints: server pushes land at settle (not instant); the Cable app must use the **async / in-process** adapter (a real Redis adapter needs real Redis). `EventSource` and Web Workers are likewise real (background reader threads draining at settle).
-- **`fetch` / XHR** — synchronous through Rack: HTML / JSON round-trips work, but there's no streaming, no `Request#body` ReadableStream, and no concurrent requests.
-- **`:hover` / `:focus-within`-gated content** — reachable two ways: call `element.hover` explicitly (we track the most-recently-hovered element and propagate `:hover` up its chain), or rely on the candidate-chain fallback (when the stateless cascade reports `display: none`, we re-evaluate with the candidate itself in the `:hover` set). Symmetric peers — N rows each with `tr:hover .icon` revealing `.icon`, queried as a bare `find('.icon')` — reveal all and Capybara raises `Capybara::Ambiguous`; scope the test (`find('tr', text: 'foo').hover` then `find('.icon')`), which is also more robust against real-browser flake.
+- **`fetch` / XHR** — answered in-process by your Rack app, whose whole response body is read before the page sees any of it: a response body streams to the page only as the chunks of an already complete body, so a server that pushes over time needs an `EventSource` or a WebSocket. A request's own body may be any `BodyInit`, a `ReadableStream` (`duplex: 'half'`) included.
+- **Visibility** — Capybara's `visible?`, and so every find's visibility filter, is WebDriver's element displayedness: the check Selenium's `isDisplayed` atom makes, as ChromeDriver, geckodriver and Capybara's own copy of it make it — computed natively from the element's computed style and its laid-out box (`display`, `visibility`, `opacity`, a zero size, and ancestors whose `overflow` clips it away). So content revealed by `:hover` (`tr:hover .icon`) is displayed only once the pointer is over it, as in a real browser: `find('tr', text: 'foo').hover` moves the pointer there, after which `find('.icon')` finds that row's icon. A bare `find('.icon')` before any hover finds none displayed. `:focus` / `:focus-within` follow the real focus, as Capybara's actions move it.
 
 ### Out of scope (by design — use Selenium / Cuprite)
 
-- **Pixel-accurate rendering.** The layout engine (above) is coarse by design: text is measured from the font's advance widths but not SHAPED (no kerning, ligatures or bidi), lines wrap on an estimate rather than the real line-breaking algorithm, and a wrapping flex line (`flex-wrap`) stays on one line. (`resize_to` *does* move the viewport — what's fixed is the display it sits on, 1024×768.) Anything asserting *rendered appearance* — exact text wrapping, a sticky header's pixel offset, whether two boxes overlap by 3px — needs a real browser. That includes comparing screenshots: `save_screenshot` paints from this same coarse layout, so it will differ from a browser's PNG wherever the layout does.
+- **Pixel-accurate rendering.** Text is measured from the font's advance widths but not SHAPED (no kerning, ligatures or bidi), and lines break by a simplified rule rather than the full line-breaking algorithm, so where a paragraph wraps — and so everything laid out after it — can differ from a browser's. Anything asserting *rendered appearance* — exact text wrapping, a sticky header's pixel offset, whether two boxes overlap by 3px — needs a real browser. That includes comparing screenshots: `save_screenshot` paints from this same layout, so it will differ from a browser's PNG wherever the layout does.
 
 ## Architecture
 
-- `lib/capybara/simulated/js/src/` — the entire DOM lives here, split across ~50 ES modules bundled into `bridge.bundle.js` (esbuild; no Node toolchain at consume time). `Document` / `Element` / `Text` / `DocumentFragment` / `ShadowRoot` classes; event dispatch (capture / target / bubble with shadow retargeting, via `dispatchEvent(target, event)`); a virtual `setTimeout` / `setInterval` / `requestAnimationFrame` clock; MutationObserver; custom-element registry; `Range` / `Selection`; the cascade resolver for `display` / `visibility` / `text-transform`; and `layout.js`, the coarse box-layout engine the geometry surface reads from. Capybara's finds are answered natively over the arena (the DOM mirror the style engine reads): CSS by Servo's `selectors` crate (`ext/csim_native/src/selector.rs`), XPath by `ext/csim_native/src/xpath.rs`.
-- `lib/capybara/simulated/browser.rb` — Rack client, history stack, modal handler queue, virtual-clock anchor, trace recorder. Owns the JS runtime via `V8Runtime`. The hot operations (`find_css` / `find_xpath` / DOM ops / event dispatch) are single-`Context#call` round-trips returning handle id arrays; per-result iteration stays Ruby-side.
-- `lib/capybara/simulated/v8_runtime.rb` — the V8 isolate / context wrapper, with the host-fn table in `runtime_shared.rb`. The base snapshot bakes in the bundled bridge + vendored deps, so a per-navigation context reset is sub-millisecond.
-- `lib/capybara/simulated/driver.rb` — Capybara `Driver::Base` surface (visit / find / execute_script / window handling / modal / tracing API).
-- `lib/capybara/simulated/node.rb` — `Driver::Node` over a `(handle_id, context_gen)` pair so a handle from a pre-rebuild Context can't ghost into the next one.
+Pages run in-process in V8, driven through [rusty_racer](https://github.com/ursm/rusty_racer), which the native extension links as a library. The engine is that extension, in Rust; JavaScript is the page's interface to it; Ruby is the Capybara-facing host.
+
+- `ext/csim_native/` — the native extension (`csim_native`): V8 (rusty_racer) plus the engine. The DOM's nodes live in an arena (`dom.rs`); the platform's processing models run over it — the HTML parser, the event loop and its virtual clock, navigation and session history, fetch with its HTTP cache and cookie store, workers and service workers, structured clone, and the rest. Servo's style engine (stylo, `style.rs`) styles the page; the box layout reads the computed styles — `walk.rs` builds the layout records, `layout.rs` lays them out (block, inline, floats, positioned, flex, grid, tables) — measuring text from the font files fontconfig resolves (`font.rs`), and the page-visible geometry, hit testing and the painter behind `save_screenshot` (`paint.rs`) all read the boxes it leaves. Capybara's finds are answered over the arena too: CSS by Servo's `selectors` crate (`selector.rs`), XPath by `xpath.rs`.
+- `lib/capybara/simulated/js/src/` — the JavaScript bindings: the Web IDL interfaces a page's scripts see (`Document`, `Element`, `fetch`, …), most of them thin wrappers over the engine's operations, bundled with esbuild into `js/bridge.bundle.js` (shipped in the gem, so there is no Node toolchain at install time). `vendor/js/` holds the vendored third-party polyfills (Web Streams, …).
+- `lib/capybara/simulated/browser.rb` — one window: its Rack client, the event-loop steps a Capybara command and its polling drive, the modal handler queue and the trace recorder. Owns the JS runtime via `V8Runtime`. The hot operations (`find_css` / `find_xpath` / DOM ops / event dispatch) are single round trips into the engine returning handle ids; per-result iteration stays Ruby-side.
+- `lib/capybara/simulated/v8_runtime.rb` — the V8 isolate / realm wrapper, with the host-fn table in `runtime_shared.rb`. The base snapshot bakes in the bundled bindings + vendored deps, so a per-navigation realm reset is sub-millisecond.
+- `lib/capybara/simulated/driver.rb` — the Capybara `Driver::Base` surface (visit / find / execute_script / windows / modals / tracing API), holding the session's state every window shares.
+- `lib/capybara/simulated/node.rb` — `Driver::Node` over a `(handle_id, context_gen)` pair, so a handle from a realm that has since been rebuilt can't ghost into the next one.
 
 ## License
 

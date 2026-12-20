@@ -13,10 +13,13 @@ module Capybara
     # the viewer's whole point is that it opens from `file://` with no server,
     # and a side-file image would need one (or a second artefact to lose).
     #
-    # Off by default. `CSIM_TRACE_DIR=/path/to/dir` enables auto-mode
-    # via `Browser#record_action`; the RSpec hook in `csim_rspec.rb`
-    # persists with a slugged filename. Programmatic activation is via
-    # `Driver#start_tracing` / `#stop_tracing`.
+    # Recorded by default, in memory (`Browser#record_action`): `CSIM_TRACE`
+    # says how much (`off` / `on-failure`, the default / `full`). Nothing is
+    # written unless asked: with `CSIM_TRACE_DIR=/path/to/dir` set, the
+    # integrations in `rspec.rb` / `minitest.rb` write each example's trace
+    # there under a slugged filename (`TracePersistence`), and
+    # `Driver#start_tracing` / `#stop_tracing(path:)` start and write one
+    # programmatically.
     class Trace
       Step = Struct.new(
         :index,
