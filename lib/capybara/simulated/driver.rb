@@ -623,10 +623,10 @@ module Capybara
       def reset_windows!
         @aux_windows.each do |w|
           window = w[:window]
-          window.is_a?(Browser) ? (window.dispose rescue nil) : window.discard!
+          tearing_down { window.is_a?(Browser) ? window.dispose : window.discard! }
         end
         @aux_windows.clear
-        @hosts.each {|b| b.dispose rescue nil }
+        @hosts.each {|b| tearing_down { b.dispose } }
         @hosts.clear
         @active_handle = nil
         sw_window_activated
@@ -651,18 +651,22 @@ module Capybara
           @@live.select!(&:weakref_alive?)
           @@live.reject! {|ref| (ref.__getobj__ rescue nil).equal?(self) }
         }
-        begin
-          reset_windows!
-        ensure
-          # (…the primary's teardown and the session's whatever the other windows' raised: each lets go of what no other does)
-          @browser.dispose
-          # …and the session's IndexedDB databases, caches and localStorage, its cookies and its HTTP authentication
-          # entries, which outlive every window but not the session.
-          Native.session_partition_clear(@session_partition)
-          Native.storage_clear(@local_storage)
-          Native.cookie_jar_clear(@cookie_jar)
-          Native.http_auth_clear(@auth_cache)
-        end
+        # (…each step whatever the one before raised: each lets go of what no other does)
+        tearing_down { reset_windows! }
+        tearing_down { @browser.dispose }
+        # …and the session's IndexedDB databases, caches and localStorage, its cookies and its HTTP authentication
+        # entries, which outlive every window but not the session.
+        tearing_down { Native.session_partition_clear(@session_partition) }
+        tearing_down { Native.storage_clear(@local_storage) }
+        tearing_down { Native.cookie_jar_clear(@cookie_jar) }
+        tearing_down { Native.http_auth_clear(@auth_cache) }
+      end
+      # (…one step of a teardown, run whatever an earlier one raised: what it raised warned of, not raised — as
+      # Browser#dispose's steps)
+      private def tearing_down
+        yield
+      rescue StandardError => e
+        warn "capybara-simulated: a session's teardown step failed: #{e.class}: #{e.message}"
       end
 
       # The browser closed — what Capybara's `Session#quit` asks of a driver that has one, and a suite's own
