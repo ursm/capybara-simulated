@@ -24,6 +24,7 @@ Gem::Specification.new do |spec|
     'lib/capybara/simulated/*.html',   # trace_viewer.html — the `trace` CLI's viewer template
     'vendor/js/*.js',
     'Cargo.toml', 'Cargo.lock',                     # the Rust workspace root (rb-sys builds from here)
+    '.cargo/config.toml',                           # Apple's linker: Ruby's symbols resolve at load (see the file)
     'ext/csim_native/src/**/*.rs',                  # the native extension's source (V8 engine + DOM + layout)
     'ext/csim_native/src/*.cc',                     # …and its C++ shim over V8 (build.rs compiles it)
     'ext/csim_native/src/*.css',                    # …and the UA style sheets it compiles in (`include_str!`)
