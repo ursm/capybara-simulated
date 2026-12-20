@@ -777,7 +777,7 @@ fn set_active(arena: &mut RealmArena, target: Option<NodeId>) {
 const FIRE_POINTER: u32 = 0;
 const FIRE_MOUSE: u32 = 1;
 const FOCUS: u32 = 3;
-// …`[CARET, host, focus]`: the text geometry made current (layout.js `ensureTextGeometry`) — the host focused first where
+// …`[CARET, host, focus]`: the text geometry made current (layout.js `ensureLayout`) — the host focused first where
 // it is not (`focus`), and any line-wise caret move forgotten — and the step answered; `[COLLAPSE, node, offset]`: the
 // selection collapsed there.
 const CARET: u32 = 4;
@@ -785,7 +785,7 @@ const COLLAPSE: u32 = 10;
 const WORD: u32 = 5;
 // …`[PICK, option]`: the option picked as the listbox's click picks it (form-fields.js `pickOption`).
 const PICK: u32 = 11;
-// …`[READ_TEXT, source]`: the text geometry made current (layout.js `ensureTextGeometry`), and the step answered.
+// …`[READ_TEXT, source]`: the text geometry made current (layout.js `ensureLayout`), and the step answered.
 const READ_TEXT: u32 = 9;
 // …`[DRAG_BEGIN, source]`, answered with a new DataTransfer and its drag data store; `[FIRE_DRAG, type, target,
 // relatedTarget, buttons, cancelable, dataTransfer]`; `[DRAG_END, dataTransfer]`.

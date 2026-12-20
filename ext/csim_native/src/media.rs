@@ -228,10 +228,13 @@ impl RealmArena {
         let m = self.media(id);
         (m.ready >= HAVE_METADATA && m.video_size[0] > 0 && m.video_size[1] > 0).then(|| m.video_size.map(f64::from))
     }
-    // …which moved: its box laid out again, in the realm whose tree it is in.
+    // …which moved: its box laid out again, in the realm whose tree it is in — stamped, as a write to it is, so the walk
+    // reads its size again rather than splice back the record of the last (walk.rs `splice`).
     fn video_resized(&mut self, id: NodeId) {
         if let Some(cid) = self.get(id).map(|n| n.realm) {
-            self.enter(cid).note_shown_changed(1);
+            let arena = self.enter(cid);
+            arena.stamp_change(id);
+            arena.note_shown_changed(1);
         }
     }
     // The poster `url` obtained `bytes` (media.rs `Posters`): every video it is the poster frame of laid out again.

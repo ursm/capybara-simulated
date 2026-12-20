@@ -614,6 +614,19 @@ RSpec.describe 'save_screenshot', engine_global: true do
     end
   end
 
+  # …and laid out by its poster frame's size while it shows that, by its video's once it seeks: walked again, not spliced
+  # back from the last pass with the poster's (media.rs `video_resized`).
+  it 'lays a video out by its frame once it seeks from its poster' do
+    s = page_with('<p>a</p><video src="/2x2-green.webm" poster="/poster.png"></video>', css: 'video{display:block}', media: ['2x2-green.webm', 'poster.png'])
+    s.evaluate_async_script(<<~JS)
+      const done = arguments[0], v = document.querySelector('video');
+      if (v.readyState >= 2) done(); else v.onloadeddata = () => done();
+    JS
+    expect(s.evaluate_script("document.querySelector('video').getBoundingClientRect().width")).to eq(102)
+    s.execute_script("document.querySelector('p').textContent = 'b'; document.body.offsetHeight; document.querySelector('video').currentTime = 0")
+    expect(s.evaluate_script("document.querySelector('video').getBoundingClientRect().width")).to eq(2)
+  end
+
   # A `border-radius` rounds the background inside the curve of the border edge, the borders between it and the curve
   # of the padding edge — each side's colour up to the line from one corner to the other, a transparent side's part
   # left unpainted (a spinner's gap) — and what an `overflow:

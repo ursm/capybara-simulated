@@ -397,7 +397,7 @@ fn reveal_caret_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let cid = realm_id(scope);
     let (Some(root), Some(node)) = (nid_arg(scope, &args, 0), nid_arg(scope, &args, 1)) else { return };
     let offset = args.get(2).uint32_value(scope).unwrap_or(0);
-    if crate::walk_ops::lay_out_text(scope, cid).is_err() {
+    if crate::walk_ops::lay_out(scope, cid).is_err() {
         return;
     }
     let Some(rect) = crate::text_geometry::caret_rect_of(scope, cid, node, offset, false, true) else { return };
