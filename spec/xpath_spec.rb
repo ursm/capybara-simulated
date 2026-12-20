@@ -236,4 +236,22 @@ RSpec.describe 'XPath' do
       })()
     JS
   end
+
+  # An expression as deep as a thousand levels evaluates — from a Ruby Fiber too, whose stack is 512 KB — and a deeper one
+  # is a SyntaxError, as past Chrome's parser stack, not a stack overflow that ends the process.
+  it 'evaluates a deeply nested expression, and refuses one nested deeper still' do
+    s = session_with('<p></p>')
+    got = Fiber.new {
+      s.evaluate_script(<<~'JS')
+        [1000, 1001].map((n) => {
+          try {
+            return document.evaluate('('.repeat(n - 1) + '1' + ')'.repeat(n - 1), document, null, XPathResult.NUMBER_TYPE, null).numberValue;
+          } catch (e) {
+            return e.name;
+          }
+        }).concat(document.evaluate('-'.repeat(999) + '1', document, null, XPathResult.NUMBER_TYPE, null).numberValue)
+      JS
+    }.resume
+    expect(got).to eq([1, 'SyntaxError', -1])
+  end
 end

@@ -3837,13 +3837,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
 // realm's install makes no more than the function itself. Every realm's function is the same op: it finds the realm it
 // works in by the context it runs in (`realm_id`). No constructor — an op is called, never `new`ed — so no `prototype`
 // object is made with each.
-pub(crate) fn register(
-    scope: &mut v8::PinScope<'_, '_>,
-    ns: v8::Local<'_, v8::Object>,
-    name: &'static str,
-    callback: impl v8::MapFnTo<v8::FunctionCallback>,
-) {
-    let callback = callback.map_fn_to();
+pub(crate) fn register<F: Op>(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, name: &'static str, _callback: F) {
+    let callback = v8::MapFnTo::<v8::FunctionCallback>::map_fn_to(guarded_op::<F>);
     let (key, template) = op_entry(scope, ns, name, callback, false, |scope| {
         let template = v8::FunctionTemplate::builder_raw(callback).constructor_behavior(v8::ConstructorBehavior::Throw).build(scope);
         Some(v8::Global::new(scope, template))
@@ -3857,20 +3852,42 @@ pub(crate) fn register(
 // arguments object — for an op a hot loop asks of plain numbers, answering a number. Its callback options give it the
 // isolate, and so the engine's state, but no context to find its realm by: the template carries `context_id` as its
 // data (`fast_dom_mut`), so each realm's is its own. Anything the fast signature does not take falls back to `callback`.
-pub(crate) fn register_fast(
+pub(crate) fn register_fast<F: Op>(
     scope: &mut v8::PinScope<'_, '_>,
     ns: v8::Local<'_, v8::Object>,
     name: &'static str,
-    callback: impl v8::MapFnTo<v8::FunctionCallback>,
+    _callback: F,
     fast: &'static [v8::fast_api::CFunction],
     context_id: i32,
 ) {
-    let callback = callback.map_fn_to();
+    let callback = v8::MapFnTo::<v8::FunctionCallback>::map_fn_to(guarded_op::<F>);
     let (key, _) = op_entry(scope, ns, name, callback, true, |_| None);
     let data: v8::Local<v8::Value> = v8::Integer::new(scope, context_id).into();
     let template = v8::FunctionTemplate::builder_raw(callback).data(data).build_fast(scope, fast);
     if let Some(f) = template.get_function(scope) {
         ns.set(scope, key.into(), f.into());
+    }
+}
+
+// An op's callback: a function item, of no size — the ops are what `register` and `register_fast` take.
+pub(crate) trait Op: Copy + for<'s, 'i> Fn(&mut v8::PinScope<'s, 'i>, v8::FunctionCallbackArguments<'s>, v8::ReturnValue<'s, v8::Value>) {}
+impl<F> Op for F where F: Copy + for<'s, 'i> Fn(&mut v8::PinScope<'s, 'i>, v8::FunctionCallbackArguments<'s>, v8::ReturnValue<'s, v8::Value>) {}
+
+// The op `F` run with a panic — a bug — caught, where it would otherwise unwind into V8's callback frame and abort the
+// process, and the whole suite run with it: thrown to the page as an Error instead, and told on stderr, so it fails the
+// one example it happened in. (The style engine's ops and the parser's also put their own state right: `style_op`,
+// html_parse.rs `guarded`.) Unwinding costs nothing until there is a panic to unwind.
+fn guarded_op<'s, 'i, F: Op>(scope: &mut v8::PinScope<'s, 'i>, args: v8::FunctionCallbackArguments<'s>, rv: v8::ReturnValue<'s, v8::Value>) {
+    const { assert!(std::mem::size_of::<F>() == 0, "an op is a function item") };
+    // SAFETY: `F` has no bytes for a value to be made of (above), as V8's own callback mapping makes one.
+    let op: F = unsafe { std::mem::zeroed() };
+    let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| op(scope, args, rv))) else { return };
+    let what = panic.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| panic.downcast_ref::<String>().cloned());
+    let message = format!("csim: {} panicked: {}", std::any::type_name::<F>(), what.unwrap_or_default());
+    eprintln!("{message}");
+    if let Some(m) = v8::String::new(scope, &message) {
+        let error = v8::Exception::error(scope, m);
+        scope.throw_exception(error);
     }
 }
 

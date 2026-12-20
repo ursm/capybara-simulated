@@ -379,7 +379,7 @@ struct Thrown;
 // "Convert a value to a key": a number but NaN, a string, a date of a time value, a buffer source's bytes (one over a
 // detached, a shared or a resizable buffer none — no buffer source type, Web IDL's, takes it: Firefox's DataError), an
 // Array exotic object's own items each converted — one missing, or the array among those it is
-// inside (`seen`), invalid; anything else invalid (None).
+// inside (`seen`), invalid, and so is one inside `KEY_MAX_DEPTH` others; anything else invalid (None).
 fn value_to_key<'s>(scope: &mut v8::PinScope<'s, '_>, input: v8::Local<'s, v8::Value>, seen: &mut Vec<v8::Local<'s, v8::Value>>) -> Result<Option<Key>, Thrown> {
     if input.is_number() {
         let n = input.number_value(scope).unwrap_or(f64::NAN);
@@ -416,6 +416,9 @@ fn value_to_key<'s>(scope: &mut v8::PinScope<'s, '_>, input: v8::Local<'s, v8::V
         return Ok(Some(Key::Binary(bytes)));
     }
     let Ok(array) = v8::Local::<v8::Array>::try_from(input) else { return Ok(None) };
+    if seen.len() == KEY_MAX_DEPTH {
+        return Ok(None);
+    }
     seen.push(input);
     // (…no room made for the length the page gave: a sparse one of 2^32 - 1 is invalid at its first hole)
     let mut keys = Vec::new();
@@ -430,6 +433,10 @@ fn value_to_key<'s>(scope: &mut v8::PinScope<'s, '_>, input: v8::Local<'s, v8::V
     seen.pop();
     Ok(Some(Key::Array(keys)))
 }
+// How deep a key's arrays may nest — Chrome's limit, `kMaximumDepth`: the conversion recurses once an array on the
+// caller's stack, which may be a Ruby Fiber's 512 KB, and so does everything a key is then put through (its comparison,
+// its value, its drop).
+const KEY_MAX_DEPTH: usize = 2000;
 // (…a buffer a buffer source type takes: not detached, not shared, not resizable)
 fn fixed_buffer(buffer: v8::Local<'_, v8::ArrayBuffer>) -> bool {
     !buffer.was_detached()

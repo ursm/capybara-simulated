@@ -264,4 +264,21 @@ RSpec.describe 'IndexedDB bindings' do
     spins = session.driver.peek_script('window.spins') - before
     expect(spins).to be_between(1, 2 * Capybara::Simulated::Browser::RUN_LOOP_MAX_ITER)
   end
+
+  # A key's arrays nest 2000 deep at most, Chrome's limit: one inside 2000 others is no valid key — a DataError, compared
+  # from a Ruby Fiber's 512 KB of stack as from any — where the conversion would otherwise recurse past the stack.
+  it 'takes a key nested 2000 deep, and refuses one nested deeper' do
+    session = simulated_session(app)
+    session.visit '/'
+    got = Fiber.new {
+      session.evaluate_script(<<~'JS')
+        [2000, 2001, 100000].map((n) => {
+          let key = 1;
+          for (let i = 0; i < n; i++) key = [key];
+          try { return indexedDB.cmp(key, 0); } catch (e) { return e.name; }
+        })
+      JS
+    }.resume
+    expect(got).to eq([1, 'DataError', 'DataError'])
+  end
 end

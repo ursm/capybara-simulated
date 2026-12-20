@@ -19,6 +19,7 @@ use std::collections::{HashMap, HashSet};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
 
+use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeId, NodeKind, RealmArena};
 use crate::selector::HTML_NS;
 
@@ -415,7 +416,15 @@ fn type_step(axis: Axis, test: NodeTest) -> Step {
 struct ParserState {
     toks: Vec<Tok>,
     pos: usize,
+    // How deep the expression being read nests (`deeper`).
+    depth: usize,
 }
+// How deep an expression may nest — a parenthesis, a predicate or a function's argument inside another, an operand of a
+// chain of operators, a negation of a negation. The parse and the evaluation recurse once a level, some 5 KB of stack a
+// parenthesis, so they run on a stack of their own (`on_deep_stack`: the caller's may be a Ruby Fiber's 512 KB), and
+// the tree is dropped wherever the cache lets it go; past this many levels the expression is a SyntaxError, as it is
+// past the parser stack of Chrome's (bison's YYMAXDEPTH).
+const MAX_DEPTH: usize = 1000;
 
 impl ParserState {
     fn peek(&self) -> &Tok {
@@ -437,7 +446,21 @@ impl ParserState {
     }
 
     fn expr(&mut self) -> Result<Expr, XError> {
-        self.binary(0)
+        let depth = self.deeper()?;
+        let e = self.binary(0)?;
+        self.depth = depth;
+        Ok(e)
+    }
+
+    // One level deeper than `self.depth`, which is handed back to restore once the level is read — a SyntaxError past
+    // `MAX_DEPTH`. (After an error no level is restored: the parse is over.)
+    fn deeper(&mut self) -> Result<usize, XError> {
+        let depth = self.depth;
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return syntax("the expression nests too deeply");
+        }
+        Ok(depth)
     }
 
     // The precedence levels, loosest first: or, and, equality, relational, additive, multiplicative.
@@ -446,6 +469,8 @@ impl ParserState {
             return self.unary();
         }
         let mut left = self.binary(level + 1)?;
+        // (…each operator of a chain another level of the tree it builds, `left` its first operand's operand)
+        let depth = self.depth;
         loop {
             let op = match (level, self.peek()) {
                 (0, Tok::Or) => Op::Or,
@@ -461,9 +486,13 @@ impl ParserState {
                 (5, Tok::Multiply) => Op::Mul,
                 (5, Tok::Div) => Op::Div,
                 (5, Tok::Mod) => Op::Mod,
-                _ => return Ok(left),
+                _ => {
+                    self.depth = depth;
+                    return Ok(left);
+                }
             };
             self.next();
+            self.deeper()?;
             let right = self.binary(level + 1)?;
             left = Expr::Binary(op, Box::new(left), Box::new(right));
         }
@@ -472,14 +501,20 @@ impl ParserState {
     fn unary(&mut self) -> Result<Expr, XError> {
         if *self.peek() == Tok::Minus {
             self.next();
-            return Ok(Expr::Neg(Box::new(self.unary()?)));
+            let depth = self.deeper()?;
+            let e = Expr::Neg(Box::new(self.unary()?));
+            self.depth = depth;
+            return Ok(e);
         }
         let mut left = self.path_expr()?;
+        let depth = self.depth;
         while *self.peek() == Tok::Pipe {
             self.next();
+            self.deeper()?;
             let right = self.path_expr()?;
             left = Expr::Binary(Op::Union, Box::new(left), Box::new(right));
         }
+        self.depth = depth;
         Ok(left)
     }
 
@@ -643,7 +678,7 @@ impl ParserState {
 // fused into `descendant::X[preds]` where no predicate observes position — the same nodes in the same order, without
 // materialising every node of the subtree first.
 fn parse(text: &[u16]) -> Result<Expr, XError> {
-    let mut p = ParserState { toks: tokenize(text)?, pos: 0 };
+    let mut p = ParserState { toks: tokenize(text)?, pos: 0, depth: 0 };
     let mut e = p.expr()?;
     if *p.peek() != Tok::Eof {
         return syntax(format!("unexpected trailing token {:?}", p.peek()));
@@ -795,7 +830,7 @@ fn parsed(text: &[u16]) -> Rc<Result<(Expr, Vec<String>), String>> {
 
 // The prefixes `text` names (to resolve before `evaluate`), or the SyntaxError's message.
 pub(crate) fn prefixes(text: &[u16]) -> Result<Vec<String>, String> {
-    match &*parsed(text) {
+    match &*on_deep_stack(|| parsed(text)) {
         Ok((_, p)) => Ok(p.clone()),
         Err(m) => Err(m.clone()),
     }
@@ -1788,6 +1823,16 @@ pub(crate) fn evaluate(
     namespaces: &HashMap<String, String>,
     result_type: u32,
 ) -> Result<Answer, XError> {
+    on_deep_stack(|| evaluate_here(arena, text, context, html, namespaces, result_type))
+}
+fn evaluate_here(
+    arena: &RealmArena,
+    text: &[u16],
+    context: XNode,
+    html: bool,
+    namespaces: &HashMap<String, String>,
+    result_type: u32,
+) -> Result<Answer, XError> {
     let entry = parsed(text);
     let (expr, _) = match &*entry {
         Ok(p) => p,
@@ -1847,6 +1892,30 @@ mod tests {
         assert!(matches!(parse(&utf16("concat('a')")), Err(XError::Syntax(_))));
         assert!(matches!(parse(&utf16("p:f(1)")), Err(XError::Syntax(_))));
         assert!(parse(&utf16("concat('a', 'b', 'c')")).is_ok());
+    }
+
+    // (…every shape an expression nests by, at `MAX_DEPTH` levels, read — and dropped by the cache as the thread ends —
+    // within half a Ruby Fiber's stack; one level more a SyntaxError, not the end of the process)
+    #[test]
+    fn nests_no_deeper_than_a_fibers_stack_holds() {
+        let shapes = |n: usize| {
+            [
+                format!("{}1{}", "(".repeat(n - 1), ")".repeat(n - 1)),
+                format!("{}1", "-".repeat(n - 1)),
+                format!("1{}", " + 1".repeat(n - 1)),
+                format!("a{}", " | a".repeat(n - 1)),
+                format!("{}1{}", "a[".repeat(n - 1), "]".repeat(n - 1)),
+                format!("{}1{}", "not(".repeat(n - 1), ")".repeat(n - 1)),
+            ]
+        };
+        let read = std::thread::Builder::new()
+            .stack_size(256 << 10)
+            .spawn(move || {
+                shapes(MAX_DEPTH).iter().all(|text| prefixes(&utf16(text)).is_ok())
+                    && shapes(MAX_DEPTH + 1).iter().all(|text| prefixes(&utf16(text)).is_err())
+            })
+            .unwrap();
+        assert!(read.join().unwrap());
     }
 
     #[test]

@@ -69,7 +69,8 @@ fn lenient_date(value: &str, now: f64) -> Option<f64> {
         ("pdt", -7)
     ];
     let number = |s: &str, n: std::ops::RangeInclusive<usize>| (n.contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.parse::<i64>().ok()).flatten();
-    let month = |s: &str| MONTHS.iter().position(|m| s.len() >= 3 && s[..3].eq_ignore_ascii_case(m) && s.bytes().all(|b| b.is_ascii_alphabetic())).map(|i| i as i64 + 1);
+    // (…its letters ASCII before its first three are sliced off: a byte past 0x7F is a character of two, `Ã©` for `é`)
+    let month = |s: &str| (s.len() >= 3 && s.bytes().all(|b| b.is_ascii_alphabetic())).then(|| MONTHS.iter().position(|m| s[..3].eq_ignore_ascii_case(m))).flatten().map(|i| i as i64 + 1);
     let (mut day, mut mon, mut year, mut clock, mut zone) = (None, None, None, None, None);
     for token in value.split(|c: char| c.is_ascii_whitespace() || c == ',').filter(|t| !t.is_empty()) {
         let lower = token.to_ascii_lowercase();
@@ -411,5 +412,9 @@ mod tests {
         assert_eq!(last_modified("Sun, 06 Nov 08:49:37 GMT"), None);
         assert_eq!(last_modified("yesterday"), None);
         assert_eq!(last_modified(""), None);
+        // (…nor a token of characters past ASCII, its third byte inside one: none, not a panic)
+        assert_eq!(last_modified("\u{e9}\u{e9}"), None);
+        assert_eq!(last_modified("\u{c3}\u{a9}\u{c3}\u{a9}"), None);
+        assert_eq!(last_modified("06-\u{e9}\u{e9}-94 08:49:37"), None);
     }
 }

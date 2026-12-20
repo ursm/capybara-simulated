@@ -92,13 +92,21 @@ impl ElemName for Name<'_> {
 }
 
 // What the tree builder asks of a node it made: its name (boxed, so a reference to it outlives the list growing),
-// its template contents' handle, and whether it is a MathML `annotation-xml` integration point.
+// its template contents' handle, and whether it is a MathML `annotation-xml` integration point. And where the parse put
+// it — its parent and how deep that is, a document or a template's contents 0 (`Sink::insertion_parent`).
 #[derive(Default)]
 struct Node {
     name: Option<Box<QualName>>,
     contents: u32,
     annotation_xml_integration_point: bool,
+    parent: Option<u32>,
+    depth: u32,
 }
+
+// How deep the parse nests the elements it inserts: one into an element this deep goes into that element's parent
+// instead — Chrome's `kMaximumHTMLParserDOMTreeDepth`, where HTML says nothing. Its tree is then as deep as everything
+// that walks it can follow (the layout, the painting, a node's rendered text), which `'<div>'.repeat(30000)` was not.
+const MAX_PARSED_DEPTH: u32 = 512;
 
 pub(crate) struct Sink {
     nodes: RefCell<Vec<Node>>,
@@ -184,6 +192,33 @@ impl Sink {
             }
         }
     }
+    // The node `child` goes into for the tree builder's `parent`: that, or — `parent` past `MAX_PARSED_DEPTH` — the
+    // parent the parse gave it; `child` recorded as inserted there.
+    fn insertion_parent(&self, parent: u32, child: &NodeOrText<u32>) -> u32 {
+        let parent = {
+            let nodes = self.nodes.borrow();
+            let at = &nodes[parent as usize];
+            at.parent.filter(|_| at.depth > MAX_PARSED_DEPTH).unwrap_or(parent)
+        };
+        self.inserted_into(parent, child);
+        parent
+    }
+    // …`child` recorded as inserted into `parent`.
+    fn inserted_into(&self, parent: u32, child: &NodeOrText<u32>) {
+        if let NodeOrText::AppendNode(child) = *child {
+            let mut nodes = self.nodes.borrow_mut();
+            let depth = nodes[parent as usize].depth + 1;
+            (nodes[child as usize].parent, nodes[child as usize].depth) = (Some(parent), depth);
+        }
+    }
+    // …and `child` recorded as inserted beside `sibling`, in its parent (foster parenting's).
+    fn inserted_beside(&self, sibling: u32, child: &NodeOrText<u32>) {
+        if let NodeOrText::AppendNode(child) = *child {
+            let mut nodes = self.nodes.borrow_mut();
+            let at = (nodes[sibling as usize].parent, nodes[sibling as usize].depth);
+            (nodes[child as usize].parent, nodes[child as usize].depth) = at;
+        }
+    }
     fn new_handle(&self, node: Node) -> u32 {
         let mut nodes = self.nodes.borrow_mut();
         nodes.push(node);
@@ -218,6 +253,7 @@ impl TreeSink for Sink {
             name: Some(Box::new(name.clone())),
             contents,
             annotation_xml_integration_point: flags.mathml_annotation_xml_integration_point,
+            ..Node::default()
         });
         self.created.set(Some(handle));
         self.int(OP_ELEMENT);
@@ -245,9 +281,16 @@ impl TreeSink for Sink {
         self.create_comment(data)
     }
     fn append(&self, parent: &u32, child: NodeOrText<u32>) {
-        self.node(child, OP_APPEND, OP_APPEND_TEXT, &[*parent]);
+        let parent = self.insertion_parent(*parent, &child);
+        self.node(child, OP_APPEND, OP_APPEND_TEXT, &[parent]);
     }
     fn append_based_on_parent_node(&self, element: &u32, prev_element: &u32, child: NodeOrText<u32>) {
+        // (…into `element`'s parent, where it has one — inserted before it — and else into `prev_element`)
+        if self.nodes.borrow()[*element as usize].parent.is_some() {
+            self.inserted_beside(*element, &child);
+        } else {
+            self.inserted_into(*prev_element, &child);
+        }
         self.node(child, OP_APPEND_BASED, OP_APPEND_BASED_TEXT, &[*element, *prev_element]);
     }
     fn append_doctype_to_document(&self, name: StrTendril, public_id: StrTendril, system_id: StrTendril) {
@@ -282,6 +325,7 @@ impl TreeSink for Sink {
         self.push([Operand::Int(OP_QUIRKS), Operand::Int(code)]);
     }
     fn append_before_sibling(&self, sibling: &u32, new_node: NodeOrText<u32>) {
+        self.inserted_beside(*sibling, &new_node);
         self.node(new_node, OP_INSERT_BEFORE, OP_INSERT_TEXT_BEFORE, &[*sibling]);
     }
     fn add_attrs_if_missing(&self, target: &u32, attrs: Vec<Attribute>) {
