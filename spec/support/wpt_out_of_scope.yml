@@ -1,6 +1,6 @@
 # WPT OUT-OF-SCOPE failures — subtests that fail because they need a subsystem we
 # deliberately do NOT model (per CLAUDE.md rule 1): a RENDERING engine (glyph shaping
-# — kerning / ligatures / bidi — and the line-breaking algorithm), a real async runtime,
+# — kerning / ligatures — and the line-breaking algorithm; bidi is IN scope), a real async runtime,
 # legacy-multibyte / Unicode-version-tied
 # encoding tables, or a spec edge no real library/app depends on. NOT "layout" wholesale:
 # box layout IS modeled (CLAUDE.md lists it as already in scope), so a failing geometry

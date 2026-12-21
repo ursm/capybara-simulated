@@ -41,7 +41,7 @@ satisfied**, never assumed because a fix looks like work. The default is
 driver bug) only when one of these holds:
 
 1. **It needs a subsystem we deliberately don't model.** A *rendering*
-   engine — glyph SHAPING (kerning, ligatures, bidi, the line-BREAKING
+   engine — glyph SHAPING (kerning, ligatures, the line-BREAKING
    algorithm) — a real async
    runtime, or legacy-multibyte / Unicode-version-tied
    encoding tables (ISO-2022-JP & friends; the *residual* IDNA cases where
@@ -110,8 +110,16 @@ earned-out before as "a subsystem we don't model", then reverted):
   font file's own `hmtx` advances and line boxes from its `hhea` metrics, for
   the face fontconfig resolves the CSS family to — the same face Chrome gets on
   the same machine. So a wrong text width is a bug to diagnose, not "we don't
-  have glyph metrics". What is still missing is SHAPING (kerning / ligatures /
-  bidi) and the real line-breaking algorithm.
+  have glyph metrics". What is still missing is SHAPING (kerning / ligatures)
+  and the real line-breaking algorithm.
+- **Bidi is IN SCOPE** (ruled 2026-12-21) — it used to sit in the SHAPING
+  parenthesis above, and it does not belong there: the Unicode Bidirectional
+  Algorithm (UAX #9) reorders RUNS by their characters' bidi classes and the
+  `direction` / `unicode-bidi` properties, reading no font table, as IDNA reads
+  none — the `unicode-bidi` crate, not a shaping engine. Mixed-direction text's
+  visual order moves gBCR / Range rects / `elementFromPoint` and the paint, so a
+  failing bidi geometry test is a backlog item, not an exclusion. Text with no
+  right-to-left character under no `direction: rtl` / `unicode-bidi` skips it.
 - **`display: contents` is MODELED** — the clause above listed it as an
   unmodelled *rendering* subsystem beside glyph shaping, and that was retired
   2026-09-20. It generates NO BOX: for layout the element is replaced by its
