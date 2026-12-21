@@ -35,7 +35,7 @@ pub(crate) struct SheetSource {
 }
 
 // A sheet of the realm's, and what the engine asks of its text without walking its rules: whether it reads a shadow
-// host's light descendants (`host_reads_descendants`). Its `version`
+// host's descendants (`host_reads_descendants`). Its `version`
 // moves when it is made of other text, so a CSSOM rule list of the one before is known for one of another sheet.
 pub(crate) struct StoredSheet {
     pub(crate) sheet: DocumentStyleSheet,
@@ -713,33 +713,81 @@ pub(crate) fn media_list(media: &str, url: &UrlExtraData, quirks: QuirksMode) ->
     MediaList::parse(&mut context, &mut Parser::new(&mut input))
 }
 
-// Whether `css` holds a `:has()` inside a `:host()` ARGUMENT — read off the text: between a `:host(` and the
-// parenthesis that closes it (ASCII case-insensitively).
+// Whether `css` holds a compound with both a `:host` and a `:has()` — read off the text, ASCII case-insensitively, a
+// compound running to the next whitespace, combinator, comma, brace or semicolon outside parentheses, and a nested
+// rule's `&` taken for a `:host` where its parent rule's selector names one (an at-rule's block passing its parent's
+// on), comments and strings passed over: a `:has()` inside a `:host()` argument reads the host's light descendants, and one beside a `:host` its shadow
+// tree's, as the featureless host's children there are (`:host:has()`). Either way the host's match moves with a
+// change under it that the relative selector invalidation, which collects neither, does not see.
 pub(crate) fn host_reads_descendants(css: &str) -> bool {
-    let lower = css.to_ascii_lowercase();
-    lower.match_indices(":host(").any(|(at, _)| {
-        let arg = &lower[at + ":host".len()..];
-        let mut depth = 0;
-        let end = arg
-            .bytes()
-            .position(|b| {
-                depth += match b {
-                    b'(' => 1,
-                    b')' => -1,
-                    _ => 0,
-                };
-                depth == 0
-            })
-            .unwrap_or(arg.len());
-        arg[..end].contains(":has(")
-    })
+    let lower = blank_comments_and_strings(css.to_ascii_lowercase());
+    // (…per open block, whether its rule's selector names a `:host`; and whether the prelude being read does so far)
+    let mut blocks: Vec<bool> = Vec::new();
+    let mut prelude = false;
+    let (mut depth, mut compound_start, mut prelude_start) = (0, 0, 0);
+    for (i, c) in lower.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = (depth - 1).max(0),
+            _ => {}
+        }
+        if depth > 0 || !(c.is_ascii_whitespace() || "<>+~,{};".contains(c)) {
+            continue;
+        }
+        let compound = &lower[compound_start..i];
+        compound_start = i + 1;
+        let parent = blocks.last().copied().unwrap_or(false);
+        let host = compound.contains(":host") || parent && compound.contains('&');
+        if host && compound.contains(":has(") {
+            return true;
+        }
+        prelude |= host;
+        match c {
+            '{' => blocks.push(prelude || parent && lower[prelude_start..i].trim_start().starts_with('@')),
+            '}' => drop(blocks.pop()),
+            ';' => {}
+            _ => continue,
+        }
+        prelude = false;
+        prelude_start = i + 1;
+    }
+    false
+}
+
+// `css` with each comment and quoted string, its delimiters included, turned to spaces — the rest where it was.
+fn blank_comments_and_strings(css: String) -> String {
+    let mut bytes = css.into_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let end = match bytes[i] {
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                (i + 2..bytes.len().saturating_sub(1)).find(|&j| bytes[j..].starts_with(b"*/")).map_or(bytes.len(), |j| j + 2)
+            }
+            quote @ (b'"' | b'\'') => {
+                let mut j = i + 1;
+                // (…a string token ends at a newline it holds unescaped, too — CSS Syntax §4.3.5)
+                while j < bytes.len() && bytes[j] != quote && bytes[j] != b'\n' {
+                    j += if bytes[j] == b'\\' { 2 } else { 1 };
+                }
+                (j + 1).min(bytes.len())
+            }
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        bytes[i..end].fill(b' ');
+        i = end;
+    }
+    // (…whole characters blanked, from one ASCII delimiter to the next)
+    String::from_utf8(bytes).expect("UTF-8 blanked between ASCII delimiters")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    // A `:has()` inside a `:host()` is found, and one beside it (or a `:host` with no argument) is not.
+    // A `:has()` inside a `:host()` is found, and one beside a `:host` in its compound; one in another compound is not.
     #[test]
     fn a_host_condition_reading_descendants_is_found_in_the_text() {
         assert!(host_reads_descendants(":host(:has(.f)) p { margin: 1px }"));
@@ -748,6 +796,18 @@ mod tests {
         assert!(!host_reads_descendants(":host p:has(b) { color: red }"));
         assert!(!host_reads_descendants(":host(.x) p:has(b) { color: red }"));
         assert!(host_reads_descendants(":host(:is(.a, .b):has(i)) p { color: red }"));
+        assert!(host_reads_descendants(":host:has(section h1) div { color: red }"));
+        assert!(host_reads_descendants("div {}\n:has(> b):HOST{color:red}"));
+        assert!(host_reads_descendants(":is(:host:has(i)) p { color: red }"));
+        assert!(!host_reads_descendants(":host > p:has(b), .x:has(:nth-child(2n+1)) { color: red }"));
+        assert!(host_reads_descendants(":host { color: red; &:has(.on) { color: blue } }"));
+        assert!(host_reads_descendants(":host(.x), div { @media screen { &:HAS(> i) { color: blue } } }"));
+        assert!(!host_reads_descendants(":host { color: red } p { &:has(.on) { color: blue } }"));
+        assert!(!host_reads_descendants(":host { & p:has(.on) { color: blue } }"));
+        assert!(host_reads_descendants(":host { content: \"}\"; /* { ) */ &:has(.on) { color: blue } }"));
+        assert!(!host_reads_descendants("p::after { content: ':host:has(i)' }"));
+        assert!(host_reads_descendants("p { content: ')' } :host:has(a b) { color: red }"));
+        assert!(host_reads_descendants("p { content: 'x\n} :host:has(i) { color: red }"));
     }
 
     fn link(css: &str) -> SheetSource {

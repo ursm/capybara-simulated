@@ -68,11 +68,14 @@ const TREES = [
   'dom', 'domparsing', 'url', 'encoding', 'shadow-dom',
   'domxpath',                          // document.evaluate / XPathResult / XPathExpression — the XPath 1.0
                                        // engine Capybara's finders run on
-  'css/css-shadow/part',               // `::part()` + `exportparts` — the one way an outer tree's
-                                       // rule reaches INTO a shadow tree. Vendored with the
-                                       // implementation: the feature was entirely unmatched until
-                                       // then, and nothing in the gate said so (one shadow-dom
-                                       // test used it incidentally, and passed by accident).
+  'css/css-shadow',                    // SELECTED files only (`SELECTED_FILES`): `part/`, `::part()` +
+                                       // `exportparts` — the one way an outer tree's rule reaches
+                                       // INTO a shadow tree, vendored with the implementation: the
+                                       // feature was entirely unmatched until then, and nothing in
+                                       // the gate said so (one shadow-dom test used it
+                                       // incidentally, and passed by accident) — and the
+                                       // `:host:has()` / `:host(:has())` tests, vendored with the
+                                       // first's matching (none matched, and the gate had none).
   'hr-time',                           // DOMHighResTimeStamp: performance.now() resolution +
   'resource-timing',                   // PerformanceResourceTiming — one entry per fetched resource (fetch /
   'css/css-font-loading',              // FontFace / FontFaceSet: CSS-connected faces, load(), ready, events
@@ -482,7 +485,8 @@ async function resolveSha(ref) {
 // backlog to vendor deliberately. `css/css-fonts` is 2500 files, most of them reftests of glyph rendering: the font
 // matching tests (`matching/`, and the ones of `variations/` and the top level that hold a family's faces against a
 // weight, a slant or a stretch) with the fonts they load, and the keyword lists css/cssom's font-family-serialization
-// test reads from its `support/`.
+// test reads from its `support/`. `css/css-shadow` (css-scoping's tests, renamed) is the rest of shadow-tree styling,
+// a backlog of its own: `::part()`'s tests and the `:host:has()` ones.
 const SELECTED_FILES = {
   'css/selectors': (path) => /^css\/selectors\/(focus-visible|focus-within)[^/]*$/.test(path)
     || /^css\/selectors\/invalidation\/has-[^/]*$/.test(path)
@@ -491,7 +495,8 @@ const SELECTED_FILES = {
     || /^css\/css-fonts\/variations\/(at-font-face-font-matching|at-font-face-descriptors|font-weight-matching)\.html$/.test(path)
     || /^css\/css-fonts\/variations\/resources\/csstest-weights-[^/]*\.ttf$/.test(path)
     || /^css\/css-fonts\/font-face-(range-order|style-normal)\.html$/.test(path)
-    || path === 'css/css-fonts/support/font-family-keywords.js'
+    || path === 'css/css-fonts/support/font-family-keywords.js',
+  'css/css-shadow': (path) => path.startsWith('css/css-shadow/part/') || /^css\/css-shadow\/host-has-[^/]*$/.test(path)
 };
 
 // Parts of a vendored tree left out for now, with what brings them back. html/cross-origin-opener-policy/reporting/ is

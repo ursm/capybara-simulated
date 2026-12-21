@@ -30144,6 +30144,11 @@ css/css-scroll-anchoring/ignore-adjustments-while-scrolling-to-anchor.tentative.
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+css/css-shadow/host-has-002.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square-only.html"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 css/css-sizing/aspect-ratio/replaced-element-047.tentative.html:
 - name: "== css/reference/ref-filled-green-100px-square.xht"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
