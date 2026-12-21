@@ -122,20 +122,19 @@ fn pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, paints: bool) -> Result<(), 
 }
 // The whole pass the Rust walk builds from the arena and the style engine — its records, runs and tables — laid out
 // against the realm's viewport (viewport.rs, the root placed natively): why it declined, or None for one built. The faces
-// it needs are told on the way (font_resolve.rs `teach`), the document styled with them before it is built again: a
-// fourth time is one too many — counted again from the pass laid out once more for the `unicode-range` faces its text
-// asked for, where one's file was there at once (font_resolve.rs `faces_wanted`), which is done once. A measure put back
-// that laid out differently, under the reuse check (`verifyLayoutReuse`), is thrown: a decline would hide it.
+// it needs are told on the way (`build_pass`), the document styled with them before it is built again: a fourth time is
+// one too many — counted again from the pass laid out once more for the `unicode-range` faces its text asked for, where
+// one's file was there at once (font_resolve.rs `faces_wanted`), which is done once. A measure put back that laid out
+// differently, under the reuse check (`verifyLayoutReuse`), is thrown: a decline would hide it.
 fn walk_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, paints: bool) -> Result<Option<String>, Terminated> {
     let [w, h] = crate::viewport::of(scope, cid);
     let check = realm(scope, cid).verify_layout_reuse;
     let (mut wanted, mut told) = (false, 0);
     loop {
-        match build_pass(scope, cid, root, Basis { w, h }, paints, check) {
+        match build_pass(scope, cid, root, Basis { w, h }, paints, check)? {
             Pass::Built if !wanted && crate::font_resolve::faces_wanted(scope, cid) => (wanted, told) = (true, 0),
             Pass::Built => return Ok(None),
-            Pass::NeedsFaces(faces) => {
-                crate::font_resolve::teach(scope, cid, &faces, true)?;
+            Pass::Told => {
                 if told == FACE_ROUNDS {
                     return Ok(Some("faces unresolved".to_owned()));
                 }
@@ -196,20 +195,20 @@ fn verify_layout_reuse(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     let cid = realm_id(scope);
     realm(scope, cid).verify_layout_reuse = args.get(0).is_true();
 }
-// What a build came to: built and kept, the faces it needs first, its decline, what reusing the last pass got wrong — or
-// nothing, the realm gone.
+// What a build came to: built and kept, the faces it needed told for it to be built again, its decline, what reusing the
+// last pass got wrong — or nothing, the realm gone.
 enum Pass {
     Built,
-    NeedsFaces(Vec<walk::FaceKey>),
+    Told,
     Declined(String),
     Mismatch(String),
     Gone,
 }
 const RECORD_PAINT: i64 = 2;
-fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: Basis, paints: bool, check: bool) -> Pass {
+fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: Basis, paints: bool, check: bool) -> Result<Pass, Terminated> {
     let generation = crate::font_resolve::generation(scope, cid);
     let d = dom(scope);
-    let Some(arena) = d.arena.enter_known(cid) else { return Pass::Gone };
+    let Some(arena) = d.arena.enter_known(cid) else { return Ok(Pass::Gone) };
     // (…a pass that paints keeps the pieces it placed, or none where it lays nothing out)
     if paints {
         arena.painted.replace(None);
@@ -239,13 +238,33 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
         _ => None,
     };
     if let Some(why) = mismatch {
-        return Pass::Mismatch(why);
+        return Ok(Pass::Mismatch(why));
+    }
+    // (…the faces the walk named told (font_resolve.rs `teach`): to be walked again with them — or, where it went on with
+    // a guess of each (`Faces::guessed`), to stand where every one was told as it was guessed and nothing it was walked
+    // from moved as they were told)
+    if matches!(built, Outcome::NeedsFaces) || arena.faces.with(|faces| faces.guessed()) {
+        let named = arena.faces.with(|faces| faces.missing.clone());
+        let walked_from = layout_state(arena);
+        crate::font_resolve::teach(scope, cid, &named, true)?;
+        if dom(scope).arena.enter_known(cid).is_none() {
+            return Ok(Pass::Gone);
+        }
+        let told_at = crate::font_resolve::generation(scope, cid);
+        let arena = realm(scope, cid);
+        let stands = !matches!(built, Outcome::NeedsFaces)
+            && told_at == generation
+            && layout_state(arena) == walked_from
+            && arena.faces.with(|faces| faces.told_as_guessed());
+        if !stands {
+            return Ok(Pass::Told);
+        }
     }
     let built = match built {
         Outcome::Built(built) => built,
-        Outcome::Declined(why) => return Pass::Declined(why.to_owned()),
+        Outcome::Declined(why) => return Ok(Pass::Declined(why.to_owned())),
         Outcome::NeedsBoxes(_) => unreachable!("the loop above made every generated box the walk asked for"),
-        Outcome::NeedsFaces => return Pass::NeedsFaces(arena.faces.with(|faces| faces.missing.clone())),
+        Outcome::NeedsFaces => unreachable!("a walk that needs faces is told them and walked again"),
     };
     let walk::Built { mut inputs, runs, run_texts, inlines, grids, anon, inline_nids, extents, spliced, walked, paint } = built;
     // The layout of every subtree built as the last pass built it is the measure cache's to put back (`walk_reuse`), its
@@ -288,9 +307,9 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
     };
     reuse.keep(kept, ends, ids);
     if let Some(why) = mismatch {
-        return Pass::Mismatch(why);
+        return Ok(Pass::Mismatch(why));
     }
-    let crate::layout::Outcome::LaidOut(mut laid) = out else { return Pass::Declined("native declined".to_owned()) };
+    let crate::layout::Outcome::LaidOut(mut laid) = out else { return Ok(Pass::Declined("native declined".to_owned())) };
     // (…and each box's `position`, which the walk read off the same style: the writer's own question of it, answered
     // by the style engine here — and the root and the viewport the geometry reads the boxes against)
     // (…each scroller's anchor held on the boxes this pass replaces, and the offsets it moved its scrollers to on them:
@@ -316,7 +335,7 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
     for (scroller, to) in anchored {
         crate::scroll_boxes::anchoring_move(scope, cid, scroller, to);
     }
-    Pass::Built
+    Ok(Pass::Built)
 }
 
 // A face learnt for a family and a styling, laid out by the metrics its file has (`FontMetrics::face`) or the
