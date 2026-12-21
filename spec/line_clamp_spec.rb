@@ -8,7 +8,7 @@ require_relative 'support/layout_golden'
 # N` — as CSS Overflow 4 defines it (§5.1.1, §5.3, §5.3.1). The shorthand sets `continue: -webkit-legacy`, which "behaves
 # identically to 'collapse', except that it only takes effect if the specified value of the 'display' property is
 # '-webkit-box' or '-webkit-inline-box' and the value of the '-webkit-box-orient' property is 'vertical'"; such a box
-# computes to `flow-root` / `inline-block` and is a LINE-LINE_CLAMP_STYLE CONTAINER: an independent block formatting context whose
+# computes to `flow-root` / `inline-block` and is a LINE-CLAMP CONTAINER: an independent block formatting context whose
 # clamp point is the first clamp opportunity after its Nth in-flow line box — the lines of a box establishing an
 # independent formatting context not counted — and whose content after that point is visually suppressed: laid out where it
 # would be, not painted, and left out of the automatic block size of the container and of every block container that holds
@@ -43,7 +43,7 @@ RSpec.describe 'line clamping' do
     wrap("#{LINE_CLAMP_STYLE};overflow:hidden"),
     wrap(LINE_CLAMP_STYLE),
     wrap("#{LINE_CLAMP_STYLE};overflow:hidden;padding:5px;border:2px solid"),
-    wrap("#{LINE_CLAMP_STYLE};overflow:hidden", '<div>aa</div><div id="b">' + LINE_CLAMP_TEXT + '</div><div id="c">tail</div>'),
+    wrap("#{LINE_CLAMP_STYLE};overflow:hidden", %(<div>aa</div><div id="b">#{LINE_CLAMP_TEXT}</div><div id="c">tail</div>)),
     wrap("#{LINE_CLAMP_STYLE};overflow:hidden", %(<p style="margin:10px 0">#{LINE_CLAMP_TEXT}</p>)),
     wrap("#{LINE_CLAMP_STYLE};overflow:hidden", '<span style="display:inline-block">aa<br>bb<br>cc</span> dd<br>ee<br>ff'),
     wrap("#{LINE_CLAMP_STYLE};overflow:hidden", '<div>aa<br>bb</div><div style="height:30px"></div>'),
@@ -52,7 +52,9 @@ RSpec.describe 'line clamping' do
     %(<div style="width:300px">xx <div id="m" style="display:-webkit-inline-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;width:100px">aa bb cc dd ee ff gg hh ii jj</div> yy</div>)
   ].freeze
   it 'lays each clamped shape out to its golden' do
-    LINE_CLAMP_SHAPES.each {|body| expect_layout_golden(body, app: page(body)) }
+    LINE_CLAMP_SHAPES.each do |body|
+      expect_layout_golden(body, app: page(body))
+    end
   end
 
   # The container's height ends at the clamp point, its content after it suppressed — Chrome's figures, and Firefox's in
@@ -97,7 +99,7 @@ RSpec.describe 'line clamping' do
   # A block holding the clamp point ends there too, and a box after it is laid out after the clamped one — Chrome and Firefox
   # alike: `#b`'s three lines are cut to its first, and `#c` sits right under it.
   it 'ends every block holding the clamp point there' do
-    body = self.class.wrap("#{LINE_CLAMP_STYLE};overflow:hidden", '<div>aa</div><div id="b">' + LINE_CLAMP_TEXT + '</div><div id="c">tail</div>')
+    body = self.class.wrap("#{LINE_CLAMP_STYLE};overflow:hidden", %(<div>aa</div><div id="b">#{LINE_CLAMP_TEXT}</div><div id="c">tail</div>))
     expect(figures(body, %w[b c])).to eq([[44, 44, 44], [22, 22], [44, 22]])
   end
 
@@ -123,6 +125,37 @@ RSpec.describe 'line clamping' do
   # "implementations of the legacy '-webkit-line-clamp' property have not behaved identically to what is specified here".
   it 'scrolls none of the suppressed content' do
     expect(figures(self.class.wrap("#{LINE_CLAMP_STYLE};overflow:auto")).first).to eq([44, 44, 44])
+  end
+
+  # A line-clamp container's baselines leave the suppressed boxes out (§5.3.1 "except that visually suppressed boxes are not
+  # taken into account"): a clamped `-webkit-inline-box` sits on the line by its SECOND line's baseline — of its own lines,
+  # of two block children's, of a block's lines before a block it suppresses — and a clamped flex item gives its line its
+  # first. Chrome's figures (`#x`'s top below the box's), all four; Firefox takes the third line of the block children.
+  it 'takes its baselines from the lines before the clamp point' do
+    inline = ->(n, inner) { %(<div style="width:300px"><span id="x#{n}">xx</span> <div id="m#{n}" style="display:-webkit-inline-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;width:100px">#{inner}</div> yy</div>) }
+    body = inline.call(1, 'aa bb cc dd ee ff gg hh ii jj') +
+           inline.call(2, '<div>aa</div><div>bb</div><div>cc</div>') +
+           inline.call(3, '<div>aa<br>bb<br>cc</div><div>dd</div>') +
+           %(<div style="display:flex;align-items:baseline;width:300px"><span id="x4">xx</span><div id="m4" style="#{LINE_CLAMP_STYLE};width:100px">aa bb cc dd ee ff gg hh ii jj</div></div>)
+    with_simulated_session(page(body)) do |s|
+      s.visit '/'
+      expect(s.evaluate_script(<<~JS)).to eq([22, 22, 22, 0])
+        [1, 2, 3, 4].map((n) => document.getElementById(`x${n}`).getBoundingClientRect().y - document.getElementById(`m${n}`).getBoundingClientRect().y)
+      JS
+    end
+  end
+
+  # Suppressed content takes no hit: §5.3 treats it "as content hidden by 'overflow: clip'". Past the clamp point of a
+  # container that does not clip, the point finds the box after it. Chrome and Firefox (Playwright's build) both still hit
+  # the suppressed span — the explicit text decides it.
+  it 'hits none of the suppressed content' do
+    body = %(<div id="m" style="#{LINE_CLAMP_STYLE};width:300px"><span id="s">#{LINE_CLAMP_TEXT}</span></div><div id="after" style="height:50px"></div>)
+    with_simulated_session(page(body)) do |s|
+      s.visit '/'
+      expect(s.evaluate_script(<<~JS)).to eq(%w[s after])
+        [10, 50].map((y) => document.elementFromPoint(10, document.getElementById('m').getBoundingClientRect().y + y).id)
+      JS
+    end
   end
 
   # The style engine's half (§5.3): a `-webkit-box` / `-webkit-inline-box` with a clamp and a vertical orient COMPUTES to

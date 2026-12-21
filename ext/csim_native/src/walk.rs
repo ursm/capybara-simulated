@@ -44,39 +44,6 @@ use style::values::specified::box_::{Display, DisplayInside, DisplayOutside};
 // …except on a `<button>`, laid out by HTML's button layout: an inline-level display is an inline-block there and any
 // other a flow-root, and an internal ruby display is no inline-level one — a flow-root block, as Chrome lays it out
 // (`button-layout/display-other`). `tag` is the element's `rendering_tag`.
-// The lines a box clamps its content to, 0 for none: CSS Overflow 4 §5.1.1's `-webkit-legacy`, which `-webkit-line-clamp`
-// sets, "only takes effect if the specified value of the 'display' property is '-webkit-box' or '-webkit-inline-box' and
-// the value of the '-webkit-box-orient' property is 'vertical'" — the box the style engine has computed a `flow-root` /
-// `inline-block` of for it (§5.3), its specified display kept as the ORIGINAL one. Such a box is a line-clamp container.
-fn line_clamp(style: &ComputedValues) -> u32 {
-    use style::computed_values::_webkit_box_orient::T as BoxOrient;
-    let b = style.get_box();
-    let lines = b.clone__webkit_line_clamp().0;
-    if lines > 0 && matches!(b.original_display.inside(), DisplayInside::WebkitBox) && b.clone__webkit_box_orient() == BoxOrient::Vertical {
-        lines as u32
-    } else {
-        0
-    }
-}
-
-// Whether a box of this style is a LEGACY `-webkit-box` / `-webkit-inline-box`, laid out as a flex container by the
-// `-webkit-box-*` properties in place of flexbox's own (`FlexPlan::of`, `Walk::flex`). The Compat Standard maps them onto
-// flexbox (§3.4.4, §3.4.5) and says itself that this "is known to not be web compatible"; Chrome and Firefox agree on
-// what is: the orient and direction for the axis, `-webkit-box-pack` / `-webkit-box-align` for the alignment (no item's
-// `align-self`), `-webkit-box-flex` for both factors over an automatic basis and no automatic minimum,
-// `-webkit-box-ordinal-group` for the order, one line, the gaps — and its INLINE-LEVEL children no items of their own:
-// they are not blockified, and each run of them is one anonymous item with the text around it.
-pub(crate) fn legacy_box(style: &ComputedValues) -> bool {
-    matches!(style.get_box().clone_display().inside(), DisplayInside::WebkitBox)
-}
-
-// …and whether a child of one, of this style, is inline content of an anonymous item rather than an item: inline-level
-// and in flow.
-pub(crate) fn legacy_inline_child(own: &ComputedValues) -> bool {
-    let b = own.get_box();
-    matches!(b.clone_display().outside(), DisplayOutside::Inline) && !matches!(b.clone_position(), Position::Absolute | Position::Fixed)
-}
-
 pub(crate) trait WalkDisplay {
     fn walk_display(&self, tag: &str) -> Display;
 }
@@ -103,6 +70,41 @@ impl WalkDisplay for style::properties::style_structs::Box {
             _ => d,
         }
     }
+}
+
+// The lines a box clamps its content to, 0 for none: CSS Overflow 4 §5.1.1's `-webkit-legacy`, which `-webkit-line-clamp`
+// sets, "only takes effect if the specified value of the 'display' property is '-webkit-box' or '-webkit-inline-box' and
+// the value of the '-webkit-box-orient' property is 'vertical'" — the box the style engine has computed a `flow-root` /
+// `inline-block` of for it (§5.3), its specified display kept as the ORIGINAL one. Such a box is a line-clamp container.
+fn line_clamp(style: &ComputedValues) -> u32 {
+    use style::computed_values::_webkit_box_orient::T as BoxOrient;
+    let b = style.get_box();
+    let lines = b.clone__webkit_line_clamp().0;
+    if lines > 0 && matches!(b.original_display.inside(), DisplayInside::WebkitBox) && b.clone__webkit_box_orient() == BoxOrient::Vertical {
+        lines as u32
+    } else {
+        0
+    }
+}
+
+// Whether a box of this style is a LEGACY `-webkit-box` / `-webkit-inline-box`, laid out as a flex container by the
+// `-webkit-box-*` properties in place of flexbox's own (`FlexPlan::of`, `Walk::flex`). The Compat Standard maps them onto
+// flexbox (§3.4.4, §3.4.5) and says itself that this "is known to not be web compatible"; Chrome and Firefox agree on
+// what is: the orient and direction for the axis, `-webkit-box-pack` / `-webkit-box-align` for the alignment (no item's
+// `align-self`), `-webkit-box-flex` for both factors and no automatic minimum, `-webkit-box-ordinal-group` for the
+// order, one line, the gaps — and its INLINE-LEVEL children no items of their own: they are not blockified, and each run
+// of them is one anonymous item with the text around it. Where they part, this is Firefox's: an item's `flex-basis` is
+// none (Chrome's sizes a `-webkit-box-flex` item from it), and the white space between two inline-blocks in a run is a
+// space on its line (Chrome's drops it).
+pub(crate) fn legacy_box(style: &ComputedValues) -> bool {
+    matches!(style.get_box().clone_display().inside(), DisplayInside::WebkitBox)
+}
+
+// …and whether a child of one, of this style, is inline content of an anonymous item rather than an item: inline-level
+// and in flow.
+pub(crate) fn legacy_inline_child(own: &ComputedValues) -> bool {
+    let b = own.get_box();
+    matches!(b.clone_display().outside(), DisplayOutside::Inline) && !matches!(b.clone_position(), Position::Absolute | Position::Fixed)
 }
 
 use crate::dom::{NaturalSize, NodeId, NodeKind, RealmArena, MARKER};

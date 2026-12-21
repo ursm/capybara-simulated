@@ -2106,10 +2106,10 @@ fn line_layout(
     // coordinate says where the hang began.
     let mut hang_gap: Option<usize> = None;
     let mut total = 0.0f64;
-    // …and where each line box ends, from the content top — a line only where something made one (`on_line`) — kept only
-    // where a line-clamp container counts them.
+    // …and each line box's baseline and bottom, from the content top — a line only where something made one (`on_line`) —
+    // kept only where a line-clamp container counts them.
     let counts_lines = line_clamping();
-    let mut line_bottoms: Vec<f64> = Vec::new();
+    let mut counted_lines: Vec<(f64, f64)> = Vec::new();
     // How many lines have CLOSED. A marker waiting on an opening edge recorded the cursor it stood at; that
     // cursor still means something only while its line is still open — a wrap since then starts it over.
     let mut line_no = 0usize;
@@ -2614,7 +2614,7 @@ fn line_layout(
             }
             tail_gaps.clear();
             if on_line && counts_lines {
-                line_bottoms.push(total + line_h);
+                counted_lines.push((total + line_asc, total + line_h));
             }
             total += line_h;
             line_no += 1;
@@ -3893,7 +3893,7 @@ fn line_layout(
         }
     }
     let reach = (reach[0] <= reach[1]).then_some(reach);
-    Some(LineLayout { height: total, line_bottoms, first: first_line, last: last_line, reach, atomics, oofs, floats: placed_floats, frags: inline_frags, texts })
+    Some(LineLayout { height: total, counted_lines, first: first_line, last: last_line, reach, atomics, oofs, floats: placed_floats, frags: inline_frags, texts })
 }
 // How far a line's alignment (`Input::text_align`) moves it along the `free` width its content leaves: `right` by all
 // of it and `center` by half — clamped at zero in ltr, where an overflowing line stays at the start edge; in rtl the
@@ -4032,8 +4032,8 @@ struct PlacedAtomic {
 // within the content box — the baselines a box hands its container.
 struct LineLayout {
     height: f64,
-    // Each line box's bottom, from the content top (a line-clamp container's count, `line_clamp_lines`).
-    line_bottoms: Vec<f64>,
+    // Each line box's baseline and bottom, from the content top (a line-clamp container's count, `line_clamp_lines`).
+    counted_lines: Vec<(f64, f64)>,
     first: Option<(f64, f64)>,
     last: Option<(f64, f64)>,
     // How far the lines' content reaches across, `[left, right]` from the content box's origin — none for no line.
@@ -4991,9 +4991,9 @@ impl Drop for LineClampScope {
         LINE_CLAMP.with(|l| l.replace(saved));
     }
 }
-// A text block's lines counted (`bottoms`, each line box's bottom from its content top): the line the point falls after,
-// where it falls inside this block — past which the block's content height does not reach.
-fn line_clamp_lines(i: usize, bottoms: &[f64]) -> Option<usize> {
+// A text block's `lines` counted: the line the point falls after, where it falls inside this block — past which the block's
+// content height does not reach, and from which its last baseline is taken.
+fn line_clamp_lines(i: usize, lines: usize) -> Option<usize> {
     if !line_clamp_passes() {
         return None;
     }
@@ -5004,7 +5004,7 @@ fn line_clamp_lines(i: usize, bottoms: &[f64]) -> Option<usize> {
             return None;
         }
         let left = pass.max.saturating_sub(pass.counted());
-        let lines = bottoms.len() as u32;
+        let lines = lines as u32;
         let clamps = lines > left;
         pass.marks.push(ClampMark { record: i, lines: lines.min(left), clamps, before: false });
         clamps.then_some(left as usize)
@@ -5597,16 +5597,21 @@ fn measure_uncached(
                         boxes[ci].y = y - bfc_y;
                     }
                     // (…and where a line-clamp container's clamp point falls after one of these lines, the content height ends
-                    // there, a float it holds left out with the rest: §5.3.1)
-                    let clamp = line_clamp_lines(i, &ll.line_bottoms);
+                    // there, a float it holds left out with the rest, and the last baseline is that line's, the suppressed
+                    // lines "not taken into account": §5.3.1)
+                    let clamp = line_clamp_lines(i, ll.counted_lines.len()).and_then(|k| ll.counted_lines.get(k.checked_sub(1)?).copied());
+                    if let Some((baseline, _)) = clamp {
+                        boxes[i].last_baseline = Some(content_top_rel + baseline);
+                        boxes[i].inline_block_baseline = boxes[i].last_baseline;
+                    }
                     if n.line_clamp > 0 {
-                        boxes[i].clamp_point = clamp.map(|k| content_top_rel + ll.line_bottoms[k - 1]);
+                        boxes[i].clamp_point = clamp.map(|(_, bottom)| content_top_rel + bottom);
                     }
                     if n.starts_bfc && fc.items.len() > floats_before {
                         let own = fc.items.split_off(floats_before);
-                        clamp.map_or_else(|| ll.height.max(floats_bottom(&own) - bfc_top), |k| ll.line_bottoms[k - 1])
+                        clamp.map_or_else(|| ll.height.max(floats_bottom(&own) - bfc_top), |(_, bottom)| bottom)
                     } else {
-                        clamp.map_or(ll.height, |k| ll.line_bottoms[k - 1])
+                        clamp.map_or(ll.height, |(_, bottom)| bottom)
                     }
                 }
                 None => {
@@ -5684,9 +5689,11 @@ fn measure_uncached(
         block_child_width(c, avail, inputs, runs, run_texts, grids, children, failed)
     };
     // Where the flow stood at a line-clamp container's clamp point (`LineClampPass`), where this block holds it: its
-    // automatic height ends there — the cursor, the margin open at it, and whether a child was in flow before it.
+    // automatic height ends there — the cursor, the margin open at it, and whether a child was in flow before it — and
+    // the child it stands before, from which on none gives the block a baseline.
     let clamp_entered = line_clamped();
     let mut clamp_at: Option<(f64, CMargin, bool)> = None;
+    let mut clamp_child: Option<usize> = None;
 
     for &c in &children[i] {
         let cn = inputs[c].get();
@@ -5728,6 +5735,7 @@ fn measure_uncached(
         }
         if clamp_at.is_none() && line_clamp_behind(Some(c), clamp_entered) {
             clamp_at = Some((cursor, pending, has_child));
+            clamp_child = Some(c);
         }
         // A box that starts its own context, placed at `$cy` beside the floats (§9.5): its whole border box goes in
         // the band they leave there, sized to it (an auto width narrows to it, a declared one keeps its size); a box
@@ -6094,8 +6102,9 @@ fn measure_uncached(
         boxes[i].clamp_point = clamp_at.map(|_| cursor + pending.value());
     }
 
-    // The block's baselines: the first / last in-flow, non-floated child that has one (`child_baselines`).
-    let (fb, lb, ib) = child_baselines(children[i].iter().copied(), inputs, boxes);
+    // The block's baselines: the first / last in-flow, non-floated child that has one (`child_baselines`) — before the clamp
+    // point, the boxes it suppresses "not taken into account" (CSS Overflow 4 §5.3.1).
+    let (fb, lb, ib) = child_baselines(children[i].iter().copied().take_while(|&c| Some(c) != clamp_child), inputs, boxes);
     boxes[i].first_baseline = fb;
     boxes[i].last_baseline = lb;
     boxes[i].inline_block_baseline = ib;

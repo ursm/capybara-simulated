@@ -136,12 +136,16 @@ impl<'a> Painting<'a> {
     // Grid §9).
     fn box_children_in(&self, id: NodeId, style: Option<&ComputedValues>) -> Vec<NodeId> {
         let mut out = crate::geometry::box_children(self.arena, id);
-        let ordered = style.is_some_and(|s| {
-            let d = s.get_box().clone_display();
-            matches!(d.inside(), DisplayInside::Flex | DisplayInside::Grid)
-        });
-        if ordered {
-            out.sort_by_key(|&c| box_style(self.arena, c).map_or(0, |s| s.get_position().order));
+        // (…a legacy box's in that of `-webkit-box-ordinal-group`, its items' `order` — an inline-level child's its anonymous
+        // item's, the initial 1: walk.rs `legacy_box`)
+        match style.map(|s| s.get_box().clone_display().inside()) {
+            Some(DisplayInside::Flex | DisplayInside::Grid) => {
+                out.sort_by_key(|&c| box_style(self.arena, c).map_or(0, |s| s.get_position().order));
+            }
+            Some(DisplayInside::WebkitBox) => {
+                out.sort_by_key(|&c| box_style(self.arena, c).map_or(1, |s| if crate::walk::legacy_inline_child(&s) { 1 } else { s.get_box().clone__webkit_box_ordinal_group() }));
+            }
+            _ => {}
         }
         out
     }
@@ -590,7 +594,32 @@ impl<'a> Painting<'a> {
             return false;
         }
         // (…and not inert: as if absent to a hit, HTML §6.6.2 — asked of a box around the point alone)
-        contains_point(self.arena, id, x, y) && !crate::clip_path::rounded_off(self.arena, id, &s, x, y) && !clipped_at(self.arena, id, x, y) && !clipped.from(self.arena, id) && !self.arena.is_inert(id)
+        contains_point(self.arena, id, x, y)
+            && !crate::clip_path::rounded_off(self.arena, id, &s, x, y)
+            && !clipped_at(self.arena, id, x, y)
+            && !clipped.from(self.arena, id)
+            && !self.arena.is_inert(id)
+            && !suppressed_at(self.arena, id, x, y)
+    }
+}
+
+// Is the viewport point past the clamp point of a line-clamp container whose flow holds `id` — content there "visually
+// suppressed" (CSS Overflow 4 §5.3), not painted and so not hit, as in Firefox (Chrome paints it)? Asked of the
+// containers up the chain, an inner one's flow being the outer's too, as far as an out-of-flow box, which is no flow's.
+fn suppressed_at(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> bool {
+    let mut at = id;
+    loop {
+        if arena.get(at).and_then(|n| laid(arena, n)).is_some_and(|b| b.out_of_flow != 0) {
+            return false;
+        }
+        let Some(p) = box_parent(arena, at) else { return false };
+        if let Some(clamp) = arena.get(p).and_then(|n| laid(arena, n)).and_then(|b| b.clamp_point) {
+            let (Some([_, py]), Some([_, top, _, _])) = (untransformed(arena, p, x, y), laid_out_box(arena, p)) else { return false };
+            if py >= top + clamp {
+                return true;
+            }
+        }
+        at = p;
     }
 }
 

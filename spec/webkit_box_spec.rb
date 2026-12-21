@@ -77,7 +77,7 @@ RSpec.describe 'the legacy -webkit-box' do
     )
   end
 
-  it 'flexbox\'s own properties do nothing on a legacy box — direction, justification, alignment, growth, order, wrapping — but the gap applies' do
+  it "flexbox's own properties do nothing on a legacy box — direction, justification, alignment, growth, order, wrapping — but the gap applies" do
     expect_boxes(
       '<div style="display:-webkit-box;flex-direction:column;justify-content:center;align-items:center;height:60px"><div class="m" style="flex-grow:1;align-self:end;order:-1">a</div><div class="m" style="order:-2">bb</div></div>' =>
         [[0, 0, 10, 60], [10, 0, 19, 60]],
@@ -98,5 +98,15 @@ RSpec.describe 'the legacy -webkit-box' do
       '<div>xx <span class="m" style="display:-webkit-inline-box"><i class="m">a</i><div class="m">b</div></span> yy</div>' =>
         [[29, 0, 19, 22], [29, 0, 10, 22], [38, 0, 10, 22]]
     )
+  end
+
+  # The boxes paint, and take a hit, in the order of `-webkit-box-ordinal-group` (an item's `order` in a flex container):
+  # `#a`, second in it, overlaps `#b` and is on top of it. Chrome and Firefox.
+  it 'paints its items in the order of their ordinal group' do
+    body = '<div style="display:-webkit-box;width:300px"><div id="a" style="-webkit-box-ordinal-group:2;width:50px;height:20px;margin-left:-30px"></div>' \
+           '<div id="b" style="width:50px;height:20px"></div></div>'
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, ["<!doctype html><meta charset=utf-8><body style=\"margin:0\">#{body}"]] })
+    session.visit '/'
+    expect(session.evaluate_script('document.elementFromPoint(35, 10).id')).to eq('a')
   end
 end

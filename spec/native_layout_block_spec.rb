@@ -199,16 +199,8 @@ RSpec.describe 'native layout L1 block-flow', engine_global: true do
   end
 
   # A display with no arm of its own — `ruby`, `math`, `flow`, an orphan `table-column` — is laid out as a plain block.
-  # The WebKit pair are no such displays any more: `-webkit-inline-box` is the inline-level legacy box Chrome lays out
-  # (x 28.81 on the first line), and the line-clamp idiom computes to `flow-root` and clamps three lines to two, 44 as in
-  # Chrome (spec/webkit_box_spec.rb, spec/line_clamp_spec.rb).
+  # (The WebKit pair are no such displays: spec/webkit_box_spec.rb, spec/line_clamp_spec.rb.)
   it 'lays out a display with no arm of its own as a plain block' do
-    clamp = '<div style="width:300px;font:16px monospace"><div id="m" style="display:-webkit-box;-webkit-line-clamp:2;' \
-            '-webkit-box-orient:vertical;overflow:hidden">aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz</div></div>'
-    inline = '<div style="width:300px;font:16px monospace">aa <span id="m" style="display:-webkit-inline-box">x</span> bb</div>'
-    [clamp, inline].each {|body| expect_layout(body) }
-    expect(laid_out_rect(clamp)[3]).to eq(44)
-    expect(laid_out_rect(inline)[0]).to be_within(0.05).of(28.81)
     %w[ruby math flow table-column].each do |display|
       expect_layout(%(<div style="width:200px;font:16px monospace">lead <div style="display:#{display};padding:0 5%">aa bb</div> tail</div>))
     end
