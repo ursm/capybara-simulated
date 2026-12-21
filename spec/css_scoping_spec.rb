@@ -142,6 +142,120 @@ RSpec.describe 'css-scoping selectors' do
     expect(got).to eq(['0px 0', '7px 0', '0px 0', '0px 23', '0px 0'])
   end
 
+  # A `:has()` beside `:host` is allowed to match the featureless host (Selectors 4 §3.2.1: a `:has()` may where its
+  # compound holds another simple selector that may), and there the host's children are its shadow tree's contents,
+  # with no sibling beside it (css-shadow-1 §3.2.2): `:host:has(section)` is a host whose shadow tree holds a section,
+  # `:host:has(> p)` one with a top-level `p`, and neither `:has(…)` alone, `:host:has(+ p)` nor a `:has()` the
+  # featureless host could only match through `:is()` / `:not()` reaches it. Chrome, but for `:not(:has(…))`, which it
+  # matches (the `:not()`'s argument is no selector allowed to match the host); Firefox 162 matches none of them.
+  it 'matches :host:has() against the shadow tree' do
+    html = '<!DOCTYPE html><body></body>'
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] })
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      [':host:has(section) p', ':host:has(section h1) p', ':has(section):host p', ':host:has(> p) p', ':host:has(> section) p',
+       ':has(section) p', ':host:has(+ p) p, :host:has(~ p) p', ':host:has(:host) p', ':host:is(:has(section)) p',
+       ':host:not(:has(article)) p', ':host(:has(section)) p'].map((sel) => {
+        const h = document.createElement('div');
+        document.body.appendChild(h);
+        const r = h.attachShadow({mode: 'open'});
+        r.innerHTML = '<style>' + sel + ' { margin-left: 5px }</style><p>x</p><div><section><h1></h1></section></div>';
+        return getComputedStyle(r.querySelector('p')).marginLeft;
+      })
+    JS
+    expect(got).to eq(%w[5px 5px 5px 5px 0px 0px 0px 0px 0px 0px 0px])
+  end
+
+  # …and follows what decides it, which no relative selector invalidation map records: a class, an attribute, an element
+  # inserted, moved and removed anywhere in the shadow tree restyle and relay out the tree, and the host itself under a
+  # `:host:has()` subject. Chrome, every figure.
+  it 'restyles a shadow tree when its host\'s :host:has() flips under it' do
+    html = <<~HTML
+      <!DOCTYPE html><body style="margin: 0"><div id="h"><template shadowrootmode="open"><style>
+        :host:has(.on) p { margin-left: 7px } :host:has(> i.top) p { padding-left: 3px } :host:has(b[data-x]) { margin-top: 5px }
+      </style><p>x</p><div><span><b>b</b></span></div></template></div></body>
+    HTML
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] })
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const h = document.getElementById('h'), r = h.shadowRoot, p = r.querySelector('p'), b = r.querySelector('b'), out = [];
+        const read = () => out.push([getComputedStyle(p).marginLeft, getComputedStyle(p).paddingLeft, getComputedStyle(h).marginTop, p.getBoundingClientRect().x].join(' '));
+        read();
+        b.className = 'on'; read();
+        b.className = ''; read();
+        const i = document.createElement('i'); i.className = 'top'; r.append(i); read();
+        r.querySelector('div').append(i); read();
+        b.setAttribute('data-x', ''); read();
+        b.remove(); read();
+        r.querySelector('span').innerHTML = '<em class="on">e</em>'; read();
+        return out;
+      })()
+    JS
+    expect(got).to eq(['0px 0px 0px 0', '7px 0px 0px 7', '0px 0px 0px 0', '0px 3px 0px 0', '0px 0px 0px 0', '0px 0px 5px 0',
+                       '0px 0px 0px 0', '7px 0px 0px 7'])
+  end
+
+  # Each host is matched against its own shadow tree, which nothing about it shared with another tells: four hosts of one
+  # shadow sheet, a `<section>` in every other one's tree (style sharing, revalidated against the host as the tree's
+  # rules are collected); one sheet the document and two shadow trees adopt, whose `:has()` anchored at a host is a
+  # different match from the document (its light children) and from its own tree (the shadow tree's contents) — the
+  # second figure Selectors 4's own (`:is(:host, …)` may match the featureless host), which Chrome and Firefox refuse
+  # (0px); and a state moved in the tree (`:checked`), which no relative selector invalidation map records. Chrome, every
+  # other figure; Firefox none of the first and last (it has no `:host:has()`).
+  it 'matches :host:has() against each host\'s own shadow tree and follows its state' do
+    hosts = Array.new(4) {|i|
+      "<div class=h><template shadowrootmode=open><style>:host:has(section) { margin-left: 5px }</style>#{i.even? ? '<section></section>' : '<p></p>'}</template></div>"
+    }.join
+    html = "<!DOCTYPE html><body style=\"margin: 0\">#{hosts}<div id=z1 class=z><section></section></div><div id=z2 class=z><p></p></div>" \
+           '<div id=c></div></body>'
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] })
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const out = [], ml = (el) => getComputedStyle(el).marginLeft;
+        out.push([...document.querySelectorAll('.h')].map(ml).join(' '));
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(':is(:host, div.z):has(section) { margin-left: 5px }');
+        document.adoptedStyleSheets = [sheet];
+        for (const [id, inner] of [['z1', '<p></p>'], ['z2', '<section></section>']]) {
+          const r = document.getElementById(id).attachShadow({mode: 'open'});
+          r.adoptedStyleSheets = [sheet];
+          r.innerHTML = inner + '<slot></slot>';
+        }
+        out.push(['z1', 'z2'].map((id) => ml(document.getElementById(id))).join(' '));
+        const r = document.getElementById('c').attachShadow({mode: 'open'});
+        r.innerHTML = '<style>:host:has(:checked) p { margin-left: 5px }</style><p></p><input type=checkbox>';
+        const p = r.querySelector('p'), input = r.querySelector('input'), got = [ml(p)];
+        input.checked = true; got.push(ml(p));
+        input.checked = false; got.push(ml(p));
+        out.push(got.join(' '));
+        return out;
+      })()
+    JS
+    expect(got).to eq(['5px 0px 5px 0px', '5px 5px', '0px 5px 0px'])
+  end
+
+  # A nested rule's `&` under a `:host` rule is `:is(:host)` (CSS Nesting), which may match the featureless host — so
+  # `&:has()` there is a `:host:has()`, and is followed as one: its host's match moves with a class written deep in the
+  # tree. Chrome and Firefox match none of it (0px throughout).
+  it 'follows a nested :host rule\'s &:has() as a :host:has()' do
+    html = '<!DOCTYPE html><body><div id=n><template shadowrootmode=open><style>' \
+           ':host { color: red; &:has(.on) p { margin-left: 5px } }</style><p></p><div><b></b></div></template></div></body>'
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] })
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const r = document.getElementById('n').shadowRoot, p = r.querySelector('p'), b = r.querySelector('b');
+        const got = [getComputedStyle(p).marginLeft];
+        b.className = 'on'; got.push(getComputedStyle(p).marginLeft);
+        b.className = ''; got.push(getComputedStyle(p).marginLeft);
+        return got;
+      })()
+    JS
+    expect(got).to eq(%w[0px 5px 0px])
+  end
+
   # A `:host()` reading the host's POSITION or `:empty` flips on a child-list change beside or under the host, with no
   # write to the host itself: a sibling prepended (`:first-child`), appended (`:last-child`), the only light child
   # removed (`:empty`). Chrome: 40, 40, 0, then 0, 0, 40.

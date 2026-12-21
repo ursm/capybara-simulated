@@ -34,6 +34,9 @@ pub(crate) struct ResponseFields {
     // Its Last-Modified time, in milliseconds since the epoch (`last_modified`): none for no header, or one that is no
     // HTTP-date.
     pub(crate) last_modified: Option<f64>,
+    // The one language its Content-Language header names (language.rs `language_of_header`): none for no header, or
+    // one naming none or more than one.
+    pub(crate) language: Option<String>,
 }
 
 // A Last-Modified header's time (HTML "initialize the document object": the document's last modified time is the one
@@ -221,7 +224,7 @@ impl ResponseFields {
         let Some(headers) = headers else { return Ok(out) };
         let headers = header_map(&Ruby::get_with(headers), headers)?;
         let (mut location, mut policy, mut disposition, mut coop, mut coep, mut content_type, mut refresh, mut cookie) = (false, false, false, false, false, false, false, false);
-        let (mut origin_agent_cluster, mut last_modified) = (false, false);
+        let (mut origin_agent_cluster, mut last_modified, mut language) = (false, false, false);
         let mut csp: Vec<String> = Vec::new();
         headers.foreach(|k: Value, v: Value| {
             let name = ruby_bytes(k.funcall("to_s", ())?);
@@ -264,6 +267,9 @@ impl ResponseFields {
             } else if is("last-modified") && !last_modified {
                 last_modified = true;
                 out.last_modified = text(v)?.as_deref().and_then(self::last_modified);
+            } else if is("content-language") && !language {
+                language = true;
+                out.language = text(v)?.as_deref().and_then(crate::language::language_of_header);
             } else if is("set-cookie") && !cookie {
                 cookie = true;
                 out.set_cookie = set_cookie_lines(v)?;
@@ -279,7 +285,7 @@ impl ResponseFields {
     }
 
     // …the fields a document is made of — its type, its policy container's CSP list and referrer policy, its Refresh,
-    // whether it asks for an origin-keyed agent cluster — of a response whose headers `header` reads by name, each its
+    // whether it asks for an origin-keyed agent cluster, its last modified time, its language — of a response whose headers `header` reads by name, each its
     // combined value: the one parse of them `read` makes too, for a frame's build that holds its response as a script
     // value (frame_response.rs) rather than the host's map.
     pub(crate) fn of_document(mut header: impl FnMut(&str) -> Option<String>) -> Self {
@@ -290,6 +296,7 @@ impl ResponseFields {
             origin_agent_cluster: header("origin-agent-cluster").is_some_and(|v| crate::structured_field::is_true(&v)),
             content_type: header("content-type").filter(|s| !s.is_empty()),
             last_modified: header("last-modified").as_deref().and_then(last_modified),
+            language: header("content-language").as_deref().and_then(crate::language::language_of_header),
             ..ResponseFields::default()
         }
     }
@@ -335,15 +342,16 @@ impl ResponseFields {
 }
 
 // Native.document_response(headers) -> [Content-Type, Content-Security-Policy, referrer policy, Refresh, origin-keyed,
-// Cross-Origin-Opener-Policy, Cross-Origin-Embedder-Policy, Last-Modified time]: the fields of a response of header map
-// `headers` (nil none) the document it makes is made of (HTML "create and initialize a Document object": its MIME type
-// and charset, its policy container's CSP list and referrer policy, its declarative refresh, whether it asks for an
-// origin-keyed agent cluster, its last modified time; "obtain an opener policy") — nil each it has none of — as the
+// Cross-Origin-Opener-Policy, Cross-Origin-Embedder-Policy, Last-Modified time, Content-Language]: the fields of a
+// response of header map `headers` (nil none) the document it makes is made of (HTML "create and initialize a Document
+// object": its MIME type and charset, its policy container's CSP list and referrer policy, its declarative refresh,
+// whether it asks for an origin-keyed agent cluster, its last modified time; "obtain an opener policy"; "the language of
+// a node": its language from the higher-level protocol) — nil each it has none of — as the
 // engine's decision of that reads them, in the isolate
 // (document_init.rs `documentInit`'s `response`).
 pub(crate) fn document_response(ruby: &Ruby, headers: Option<Value>) -> Result<RArray, Error> {
     let fields = ResponseFields::read(headers)?;
-    let out = ruby.ary_new_capa(8);
+    let out = ruby.ary_new_capa(9);
     out.push(fields.content_type.filter(|t| !t.is_empty()))?;
     out.push(fields.csp)?;
     out.push(fields.referrer_policy)?;
@@ -352,6 +360,7 @@ pub(crate) fn document_response(ruby: &Ruby, headers: Option<Value>) -> Result<R
     out.push(fields.coop)?;
     out.push(fields.coep)?;
     out.push(fields.last_modified)?;
+    out.push(fields.language)?;
     Ok(out)
 }
 

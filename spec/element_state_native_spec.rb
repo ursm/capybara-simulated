@@ -40,9 +40,13 @@ RSpec.describe 'element state in the native arena', engine_global: true do
 
   let(:session) { simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [STATE_PAGE]] }) }
 
-  # The ids `sel` matches natively, in document order.
+  # The ids `sel` matches natively, in document order — in `s`'s page.
+  def native_ids_in(s, sel)
+    s.evaluate_script("__dom.query(document, #{sel.to_json}, false).map((n) => n.id)")
+  end
+
   def native_ids(sel)
-    session.evaluate_script("__dom.query(document, #{sel.to_json}, false).map((n) => n.id)")
+    native_ids_in(session, sel)
   end
 
   before { session.visit '/' }
@@ -396,6 +400,114 @@ RSpec.describe 'element state in the native arena', engine_global: true do
       expect(native_ids(':lang(es)')).to eq(%w[xl xlp])       # the XML-namespace lang, whatever its prefix
       expect(native_ids('#unk:lang(\\*), #unkp:lang(\\*)')).to eq([])
       expect(session.evaluate_script("document.getElementById('host').shadowRoot.getElementById('sp').matches(':lang(de)')")).to be true
+    end
+
+    # A node no ancestor of which says a language has its document's default language: the pragma-set one a
+    # `<meta http-equiv="content-language">` inserted into it sets — its `content` up to the first whitespace after any
+    # leading one, none where it holds a comma; the last such meta inserted wins, and neither its removal nor an
+    # attribute changed afterwards undoes it — else its response's Content-Language, where that names one language
+    # (HTML "the language of a node", §4.2.5.3). A meta in a shadow tree is inserted into no document; a tree in no
+    # document takes no default (Chrome). Firefox: all of it but the comma (it takes `es,it` as two) and the detached
+    # element (its node document's); Chrome takes a header's first of two, the `content` raw, and runs the pragma again
+    # on either attribute changing.
+    it "answers :lang() from the document's default language" do
+      page = <<~HTML
+        <!DOCTYPE html><meta charset="utf-8"><meta http-equiv="Content-Language" content=" fr-CA de">
+        <style>:lang(ja) i { margin-left: 7px }</style><p id="p"><i id="i">i</i></p><div lang="" id="unk"></div><div id="host"></div>
+      HTML
+      langs = lambda do |s, sel|
+        s.evaluate_script(<<~JS)
+          (() => {
+            const el = #{sel};
+            return ['fr', 'fr-ca', 'de', 'ja', 'es', 'ko', 'pt'].filter((l) => el.matches(':lang(' + l + ')')).join(' ');
+          })()
+        JS
+      end
+      s = simulated_session(->(_env) { [200, {'content-type' => 'text/html', 'content-language' => 'de'}, [page]] })
+      s.visit '/'
+      expect(langs.call(s, 'document.getElementById("p")')).to eq('fr fr-ca')
+      expect(langs.call(s, 'document.documentElement')).to eq('fr fr-ca')
+      expect(langs.call(s, 'document.getElementById("unk")')).to eq('')
+      s.execute_script("document.getElementById('host').attachShadow({mode: 'open'}).innerHTML = '<b>s</b>'")
+      expect(langs.call(s, 'document.getElementById("host").shadowRoot.firstChild')).to eq('fr fr-ca')
+      expect(langs.call(s, 'document.createElement("span")')).to eq('')
+      got = s.evaluate_script(<<~JS)
+        (() => {
+          const i = document.getElementById('i'), out = [getComputedStyle(i).marginLeft];
+          const meta = (content) => { const m = document.createElement('meta'); m.httpEquiv = 'content-language'; m.content = content; return m; };
+          const ja = meta('ja'); document.head.append(ja); out.push(getComputedStyle(i).marginLeft);
+          ja.remove(); out.push(getComputedStyle(i).marginLeft);
+          document.head.append(meta('es,it')); out.push(getComputedStyle(i).marginLeft);
+          ja.content = 'ko'; document.head.append(ja); ja.content = 'pt'; ja.httpEquiv = 'refresh'; ja.httpEquiv = 'content-language';
+          document.getElementById('host').shadowRoot.append(meta('es'));
+          return out;
+        })()
+      JS
+      expect(got).to eq(%w[0px 7px 7px 7px])
+      expect(langs.call(s, 'document.getElementById("p")')).to eq('ko')
+      expect(native_ids_in(s, '[id]:lang(ko)')).to eq(%w[p i host])
+
+      header = lambda do |value|
+        page = '<!DOCTYPE html><p id="p">p</p><iframe id="f" src="/frame"></iframe>'
+        app = lambda do |env|
+          body = env['PATH_INFO'] == '/frame' ? '<!DOCTYPE html><p id="q">q</p>' : page
+          [200, {'content-type' => 'text/html', 'content-language' => value}, [body]]
+        end
+        h = simulated_session(app)
+        h.visit '/'
+        h.within_frame('f') { h.find('#q') }
+        [langs.call(h, 'document.getElementById("p")'), langs.call(h, 'document.getElementById("f").contentDocument.getElementById("q")')]
+      end
+      expect(header.call('de')).to eq(%w[de de])
+      expect(header.call(' ja, ')).to eq(%w[ja ja])
+      expect(header.call('de, fr')).to eq(['', ''])
+    end
+
+    # Nothing but the next scroll to a fragment moves the document's target element: removed, in a fragment, in a shadow
+    # tree, it is the target element still — and `:target`, which queries of the document, whose tree it is not in, do
+    # not reach. Adopted into another document — its tree, a fragment of it, a template's contents, or none — it is that
+    # one's, whose target element it is not, until it is adopted back (Selectors 4: "the document's target element";
+    # Chrome — Firefox matches it in another document too). Chrome, the figures below; Firefox `true` throughout but
+    # for `same-id`.
+    it 'keeps the target element where it goes but into another document' do
+      got = session.evaluate_script(<<~JS)
+        (() => {
+          document.body.innerHTML = '<p id=t>t</p><div id=sh></div>';
+          location.hash = '#t';
+          const t = document.getElementById('t'), out = [], m = (label) => out.push(label + ' ' + t.matches(':target'));
+          t.remove(); m('removed');
+          out.push('query ' + document.querySelectorAll(':target').length);
+          document.createElement('div').append(t); m('in-div');
+          document.getElementById('sh').attachShadow({ mode: 'open' }).append(t); m('in-shadow');
+          const other = document.createElement('p'); other.id = 't'; document.body.prepend(other);
+          out.push('same-id ' + other.matches(':target'));
+          const doc = document.implementation.createHTMLDocument('');
+          doc.body.append(t); m('other-document');
+          document.body.append(t); m('back');
+          doc.createDocumentFragment().append(t); m('other-fragment');
+          document.createDocumentFragment().append(t); m('own-fragment');
+          document.createElement('template').content.append(t); m('template');
+          document.body.append(t); m('back');
+          doc.adoptNode(t); m('adopted');
+          document.adoptNode(t); m('adopted-back');
+          return out;
+        })()
+      JS
+      expect(got).to eq([
+        'removed true',
+        'query 0',
+        'in-div true',
+        'in-shadow true',
+        'same-id false',
+        'other-document false',
+        'back true',
+        'other-fragment false',
+        'own-fragment true',
+        'template false',
+        'back true',
+        'adopted false',
+        'adopted-back true'
+      ])
     end
 
     it 'keeps the target through pushState, and tries the fragment raw before decoded' do

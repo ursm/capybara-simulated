@@ -1232,13 +1232,15 @@ impl PointerMarks {
 }
 
 // A document's target element (HTML "the target element"), as its fragment was last scrolled to: the element its
-// fragments indicated — and whether they are still being tried, as a parse of the document runs.
+// fragments indicated — whether they are still being tried, as a parse of the document runs, and whether the element was
+// adopted into another document since, whose node it is then (`target_adopted`).
 #[derive(PartialEq)]
 pub(crate) struct DocumentTarget {
     pub(crate) doc: NodeId,
     pub(crate) fragments: Vec<String>,
     pub(crate) element: Option<NodeId>,
     pub(crate) tries: bool,
+    pub(crate) adopted_out: bool,
 }
 
 // A realm's own state (`RealmArena`): its document's.
@@ -2393,7 +2395,7 @@ impl RealmArena {
         let target = (!fragments.is_empty()).then(|| {
             let element = self.indicated_part(doc, &fragments);
             let tries = element.is_none() && self.document_states.lifecycle(doc).is_parsing();
-            DocumentTarget { doc, fragments, element, tries }
+            DocumentTarget { doc, fragments, element, tries, adopted_out: false }
         });
         if self.target == target {
             return;
@@ -2402,6 +2404,18 @@ impl RealmArena {
         self.state_epoch += 1;
         self.generations.bump(GEN_STYLE_STATE);
         self.target = target;
+    }
+    // Realm `owner`'s target element `id` adopted into the document `into`: its node document is that one now.
+    pub(crate) fn target_adopted(&mut self, owner: i32, id: NodeId, into: Option<NodeId>) {
+        let Some(target) = self.realm_state_mut(owner).and_then(|s| s.target.as_mut()).filter(|t| t.element == Some(id)) else { return };
+        let adopted_out = into != Some(target.doc);
+        if target.adopted_out == adopted_out {
+            return;
+        }
+        target.adopted_out = adopted_out;
+        self.mutations += 1;
+        self.state_epoch += 1;
+        self.generations.bump(GEN_STYLE_STATE);
     }
     // `doc`'s parser stopped (its "the end" begun, or it was aborted): the fragment is tried no more, so the target element is
     // what it indicates now, and stays it.
@@ -3804,6 +3818,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::html_parse::install(scope, ns);
     crate::hyperlinks::install(scope, ns);
     crate::url_ops::install(scope, ns);
+    crate::language::install(scope, ns);
     crate::text_codec::install(scope, ns);
     crate::values::install(scope, ns);
     crate::clone::install(scope, ns);

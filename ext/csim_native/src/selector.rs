@@ -407,6 +407,15 @@ impl<'a> Element for NodeRef<'a> {
     fn first_element_child(&self) -> Option<Self> {
         self.arena.first_element_child(self.id).map(|c| self.at(c))
     }
+    // A host's children where it is featureless — in its own shadow tree, whose contents they are (`:host:has()`).
+    fn first_shadow_tree_element_child(&self) -> Option<Self> {
+        let root = self.node().shadow_root?;
+        self.arena.first_element_child(root).map(|c| self.at(c))
+    }
+    // …and what its `:has()` matches there are cached under: its shadow root, which is no element.
+    fn shadow_root_opaque(&self) -> Option<OpaqueElement> {
+        self.node().shadow_root.and_then(|root| self.arena.get(root)).map(OpaqueElement::new)
+    }
 
     fn is_html_element_in_html_document(&self) -> bool {
         self.html_doc && self.node().is_html()

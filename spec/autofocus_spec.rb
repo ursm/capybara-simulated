@@ -41,6 +41,27 @@ RSpec.describe 'Autofocus' do
     expect(session.evaluate_script('out.textContent')).to eq("dyn d\ndyn2 d")
   end
 
+  # …and none while the document has a target element ("flush autofocus candidates"), which a removal leaves it with:
+  # Chrome, the three figures below; Firefox focuses `d` where the target is removed.
+  it 'focuses none while the document has a target element, a removed one too' do
+    pages['/target'] = <<~'HTML'
+      <!doctype html><meta charset=utf-8><body><p id=t>t</p><pre id=out></pre><script>
+      addEventListener('load', () => setTimeout(() => {
+        if (location.search === '?remove') t.remove();
+        const d = document.createElement('input'); d.id = 'd'; d.autofocus = true; document.body.append(d);
+        requestAnimationFrame(() => requestAnimationFrame(() => { out.textContent = document.activeElement.id || document.activeElement.tagName; }));
+      }, 50));
+      </script>
+    HTML
+    # (…each a page of its own: from `/target` to `/target#t` would be a navigation to a fragment)
+    got = ['/target?remove#t', '/target#t', '/target'].map {|path|
+      session.visit path
+      expect(session).to have_css('#out', text: /\S/)
+      session.evaluate_script('out.textContent')
+    }
+    expect(got).to eq(%w[BODY BODY d])
+  end
+
   it "finds a candidate in a shadow tree — a declarative one, one set by innerHTML, one inside a host appended" do
     pages['/shadow'] = <<~'HTML'
       <!doctype html><meta charset=utf-8><body><x-h id=dsd><template shadowrootmode=open><input autofocus></template></x-h>

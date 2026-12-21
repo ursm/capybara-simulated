@@ -5,15 +5,13 @@
 // The ancestor walks here are SHADOW-INCLUDING — a shadow root's parent is its host — as the JS DOM's `_parent` chain
 // is, which every one of these rules is written against.
 
-use web_atoms::{local_name, ns};
+use web_atoms::local_name;
 use crate::dom::{
     NodeData, NodeId, NodeKind, RealmArena, STATE_CHECKED, STATE_CHECKED_DIRTY, STATE_CUSTOM, STATE_FILTERED,
     STATE_FOCUSED, STATE_FORM_ASSOCIATED, STATE_INDETERMINATE, STATE_IS_VALUE, STATE_MODAL, STATE_POPOVER_OPEN, STATE_TOP_LAYER,
     STATE_SELECTED,
 };
 use crate::reflect_keywords::{BUTTON_TYPE, TABLES};
-
-const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
 
 // The names no custom element may take: the hyphenated SVG and MathML ones.
 const RESERVED_CUSTOM_ELEMENT_NAMES: [&str; 8] = [
@@ -869,13 +867,16 @@ impl RealmArena {
 
     // `:target`: the realm document's target element (HTML "scroll to the fragment" sets it to the indicated part of its
     // fragment, and nothing else moves it: an id written later makes no other element the target, nor the target none —
-    // Chrome, Firefox), connected to that document — or, while the document's parser runs, the indicated part as it
-    // resolves now ("try to scroll to the fragment", tried again until it is found or the parser stops) — which only an
-    // element whose own id or name is one of the fragments can be, so every other answers without walking the tree.
+    // Chrome, Firefox) wherever it goes — removed, into a fragment, into a shadow tree — but into another document, a
+    // template's contents' inert one too, as `:target` matches the target element of the element's node document alone
+    // (Selectors 4 §8.2; Chrome — Firefox matches it there too) until it is adopted back; or, while the document's parser
+    // runs, the indicated part as it resolves now ("try to scroll to the fragment", tried again until it is found or the
+    // parser stops) — which only an element whose own id or name is one of the fragments can be, so every other answers
+    // without walking the tree.
     pub(crate) fn is_target(&self, id: NodeId) -> bool {
         let Some(target) = &self.target else { return false };
         if !(target.tries && self.document_states.lifecycle(target.doc).is_parsing()) {
-            return target.element == Some(id) && self.root_of(id) == target.doc;
+            return target.element == Some(id) && !target.adopted_out;
         }
         let Some(n) = self.get(id) else { return false };
         let named = |f: &str| n.is_html_named("a") && n.plain_attr("name") == Some(f);
@@ -883,13 +884,15 @@ impl RealmArena {
             && self.root_of(id) == target.doc
             && self.indicated_part(target.doc, &target.fragments) == Some(id)
     }
-    // The target element of the document `doc` in realm `cid`, or none.
+    // The target element of the document `doc` in realm `cid`, or none — removed from it or not: what makes it the
+    // target element is the scroll to the fragment, not where it is (HTML "flush autofocus candidates" runs none while
+    // there is one, connected or not — Chrome).
     pub(crate) fn target_element_of(&self, cid: i32, doc: NodeId) -> Option<NodeId> {
         let target = self.realm_state(cid)?.target.as_ref().filter(|t| t.doc == doc)?;
         if target.tries && self.document_states.lifecycle(doc).is_parsing() {
             return self.indicated_part(doc, &target.fragments);
         }
-        target.element.filter(|&e| self.root_of(e) == doc)
+        target.element
     }
     // …its indicated part for its target fragments: the first element of its tree with the id of one of them, tried in
     // turn, else the first HTML `<a>` with that name.
@@ -898,32 +901,6 @@ impl RealmArena {
         fragments.iter().find_map(|f| {
             self.find_in_tree(doc, |_, e| e.get_attr("id") == Some(f.as_str())).or_else(|| self.find_in_tree(doc, |_, e| named(e, f)))
         })
-    }
-    // `:lang(ranges)`: the element's language — the nearest shadow-including inclusive
-    // ancestor's `lang` in the XML namespace, or an HTML or SVG one's own `lang` — matches a range (comma-joined, lowercased)
-    // equal to it, extended by it at a subtag boundary, or `*`; an empty language (lang="") none.
-    pub(crate) fn matches_lang(&self, id: NodeId, ranges: &str) -> bool {
-        let Some(lang) = self.language_of(id).map(str::to_ascii_lowercase).filter(|l| !l.is_empty()) else { return false };
-        ranges.split(',').map(str::trim).filter(|r| !r.is_empty()).any(|r| {
-            r == "*" || r == lang || (lang.len() > r.len() && lang.starts_with(r) && lang.as_bytes()[r.len()] == b'-')
-        })
-    }
-    fn language_of(&self, id: NodeId) -> Option<&str> {
-        let mut cur = Some(id);
-        while let Some(c) = cur {
-            if let Some(n) = self.get(c).filter(|n| n.kind == NodeKind::Element) {
-                if let Some(v) = n.ns_attr(XML_NS, "lang") {
-                    return Some(v);
-                }
-                if n.is_html() || n.ns == ns!(svg) {
-                    if let Some(v) = n.plain_attr("lang") {
-                        return Some(v);
-                    }
-                }
-            }
-            cur = self.shadow_including_parent(c);
-        }
-        None
     }
     // HTML's DIRECTIONALITY (§3.2.6.4, dom-nodes.js `_directionality`) — what `:dir()` matches, true for rtl: the
     // nearest shadow-including inclusive ancestor that decides by ITSELF (`own_directionality`), the root's ltr where

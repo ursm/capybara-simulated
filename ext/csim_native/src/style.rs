@@ -269,8 +269,9 @@ pub(crate) struct StyleEngine {
     // their cascade data was built.
     shadow_styles: rustc_hash::FxHashMap<NodeId, ShadowStyles>,
     // Whether any sheet (a shadow root's included) has a `:has()`, as of the last flush — and whether one is a
-    // `:host(:has(…))`, or one's argument has an `:empty`, an edge or an `:nth-*()` (`ts_state_to_selector`): what the
-    // relative selector invalidation does not take up, so a change it would have to see restyles the whole document.
+    // `:host(:has(…))` or a `:host:has(…)`, or one's argument has an `:empty`, an edge or an `:nth-*()`
+    // (`ts_state_to_selector`): what the relative selector invalidation does not take up, so a change it would have to
+    // see restyles the whole document — under such a host (`under_host_has`) for the first, anywhere for the last.
     has_relative: bool,
     relative_host: bool,
     relative_structure: bool,
@@ -501,9 +502,9 @@ struct ShadowStyles {
     sheets: Vec<AuthorSheet>,
     styles: AuthorStyles<DocumentStyleSheet>,
     dirty: bool,
-    // Whether a sheet reads the host's light DESCENDANTS through `:host(:has(…))` (`host_reads_descendants`), which the
-    // relative-selector invalidation maps do not record: a `:has()` inside `:host()` is collected nowhere, so a class
-    // written under the host restyled nothing in its tree.
+    // Whether a sheet reads the host's DESCENDANTS — its light ones through `:host(:has(…))`, its shadow tree's through
+    // `:host:has(…)` (`host_reads_descendants`) — which the relative-selector invalidation maps do not record: such a
+    // `:has()` is collected nowhere, so a class written under the host restyled nothing in its tree.
     host_has: bool,
 }
 
@@ -991,6 +992,12 @@ impl StyleEngine {
         self.rules_moved();
     }
 
+    // Every element's language may have moved — its document's default language did (language.rs) — and `:lang()` is
+    // read through no attribute of theirs: everything is styled again.
+    pub(crate) fn languages_moved(&mut self) {
+        self.restyle_all = true;
+    }
+
     // The rules the engine cascades are other ones now: what they reach is styled again — what the sheets added and
     // removed reach (`invalidate_for_sheets`), or everything.
     fn rules_moved(&mut self) {
@@ -1138,8 +1145,7 @@ impl StyleEngine {
             let all = || self.stylist.iter_origins().map(|(data, _)| data).chain(self.shadow_styles.values().map(|s| &*s.styles.data));
             self.relative_host = self.shadow_styles.values().any(|s| s.host_has);
             self.has_relative = self.relative_host || all().any(relative);
-            self.relative_structure =
-                self.relative_host || all().any(|data| !data.relative_invalidation_map_attributes().ts_state_to_selector.is_empty());
+            self.relative_structure = all().any(|data| !data.relative_invalidation_map_attributes().ts_state_to_selector.is_empty());
             let page = self.stylist.iter_origins().filter(|(_, origin)| *origin == Origin::Author).map(|(data, _)| data);
             let data: Vec<&style::stylist::CascadeData> = page.chain(self.shadow_styles.values().map(|s| &*s.styles.data)).collect();
             self.lazy_ruled = STYLE_ANIMATED
@@ -1152,6 +1158,10 @@ impl StyleEngine {
             sheets_moved
         };
         self.snapshot_moved_states(arena);
+        // (…a state a `:host`'s `:has()` reads moved, which no map records either — as an attribute it reads is written,
+        // `relative_reads_attributes_unseen`)
+        self.restyle_all |= self.relative_host
+            && self.snapshots.iter().any(|(node, s)| s.state.is_some() && self.under_host_has(arena, node_of(node.0)));
         if self.has_relative && !self.restyle_all {
             let changed: Vec<NodeId> = self.snapshots.keys().map(|opaque| node_of(opaque.0)).collect();
             for id in changed {
@@ -1498,12 +1508,24 @@ impl StyleEngine {
 
     // Whether an attribute write in `names` to `id` can move a `:has()`'s match where the relative selector invalidation
     // cannot see it (`invalidate_relative_for_changes`): a `lang` / `dir` (`:lang()` and `:dir()` read them through no
-    // attribute selector, and reach every descendant), and anything under a `:host(:has(…))`, which no map records —
-    // in a tree the engine styles (`styles_tree_of`). Those restyle the whole document.
+    // attribute selector, and reach every descendant), and anything under a host a `:has()` reads the descendants of
+    // (`host_reads_descendants`), which no map records — in a tree the engine styles (`styles_tree_of`). Those restyle
+    // the whole document.
     fn relative_reads_attributes_unseen(&self, arena: &RealmArena, id: NodeId, names: &[&str]) -> bool {
         self.has_relative
-            && (self.relative_host || names.iter().any(|&n| matches!(n, "lang" | "xml:lang" | "dir")))
+            && (names.iter().any(|&n| matches!(n, "lang" | "xml:lang" | "dir")) || self.under_host_has(arena, id))
             && self.styles_tree_of(arena, id)
+    }
+
+    // Whether `id` is under a host whose shadow tree's sheets have a `:has()` reading its descendants
+    // (`host_reads_descendants`) — in that shadow tree (`:host:has()`) or its light tree (`:host(:has())`): its
+    // shadow-including inclusive ancestors pass the host, or its shadow root. (The host itself is taken too: a child
+    // list changed is the parent's.)
+    fn under_host_has(&self, arena: &RealmArena, id: NodeId) -> bool {
+        let reads = |root: NodeId| self.shadow_styles.get(&root).is_some_and(|s| s.host_has);
+        self.relative_host
+            && std::iter::successors(Some(id), |&n| arena.shadow_including_parent(n))
+                .any(|n| reads(n) || arena.get(n).and_then(|d| d.shadow_root).is_some_and(reads))
     }
 
     // Whether `node` is in a tree the engine styles — its document's, or a shadow tree in that. A change to a node of
@@ -1696,7 +1718,8 @@ impl StyleEngine {
     }
 
     // The elements `nodes` were inserted (those of them still where they landed): the `:has()` anchors that can see them
-    // invalidated, or everything restyled where an anchor can see a child list as such (`relative_structure`).
+    // invalidated, or everything restyled where an anchor can see a child list as such (`relative_structure`), or a
+    // host's `:has()` them (`under_host_has`).
     pub(crate) fn nodes_inserted(&mut self, arena: &RealmArena, nodes: &[NodeId]) {
         self.guarded(|engine| engine.nodes_inserted_unguarded(arena, nodes));
     }
@@ -1704,8 +1727,8 @@ impl StyleEngine {
         if !self.has_relative || self.restyle_all {
             return;
         }
-        if self.relative_structure {
-            self.restyle_all = nodes.iter().any(|&n| self.styles_tree_of(arena, n));
+        self.restyle_all = nodes.iter().any(|&n| (self.relative_structure || self.under_host_has(arena, n)) && self.styles_tree_of(arena, n));
+        if self.restyle_all || self.relative_structure {
             return;
         }
         for &n in nodes {
@@ -1786,7 +1809,8 @@ impl StyleEngine {
             }
         });
         // (…what a `:has()` sees of the elements that came or went is `nodes_inserted`'s and `node_left`'s)
-        self.restyle_all |= self.has_relative && self.relative_structure && self.styles_tree_of(arena, parent);
+        self.restyle_all |=
+            self.has_relative && (self.relative_structure || self.under_host_has(arena, parent)) && self.styles_tree_of(arena, parent);
     }
 
     // `id` leaves where it was — out of the document, out of its slot, or on its way somewhere else — and its subtree's
@@ -4173,6 +4197,16 @@ impl<'a> selectors::Element for StyleNode<'a> {
     }
     fn first_element_child(&self) -> Option<Self> {
         self.arena().first_element_child(self.id).map(|c| self.at(c))
+    }
+    // A host's children where it is featureless — in its own shadow tree, whose contents they are (`:host:has()`).
+    fn first_shadow_tree_element_child(&self) -> Option<Self> {
+        let root = self.node().shadow_root?;
+        self.arena().first_element_child(root).map(|c| self.at(c))
+    }
+    // …and what its `:has()` matches there are cached under: its shadow root, which is no element.
+    fn shadow_root_opaque(&self) -> Option<OpaqueElement> {
+        let root = self.node().shadow_root?;
+        Some(OpaqueElement::from_non_null_ptr(NonNull::new(opaque_bits(root) as *mut ()).unwrap()))
     }
     fn is_html_element_in_html_document(&self) -> bool {
         self.is_html() && self.engine().html_document
