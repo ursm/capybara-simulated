@@ -58,4 +58,49 @@ RSpec.describe 'input type-change value migration' do
     JS
     expect(result).to eq('')
   end
+
+  # …and a CLEAN value is the element's too, not its attribute read again: the attribute's value sanitized for the type it
+  # had, then for each type it takes (HTML "the value sanitization algorithm" of the type change steps), until the
+  # attribute itself changes or the form is reset — or a script writes it, the value it holds too, which makes it dirty.
+  # Chrome gives each figure here (measured 2026-12-21); Firefox reads the attribute again after every type change,
+  # where HTML keeps the value.
+  it 'keeps what a type change sanitized out of a clean value' do
+    result = session.evaluate_script(<<~JS)
+      (function () {
+        const form = document.body.appendChild(document.createElement('form'));
+        const make = (v) => { const i = form.appendChild(document.createElement('input')); i.setAttribute('value', v); return i; };
+        const out = {};
+        let i = make('hello'); i.type = 'number'; i.type = 'text'; out.text = i.value; out.default = i.defaultValue;
+        i = make('hello'); i.setAttribute('type', 'number'); i.setAttribute('type', 'text'); out.attribute = i.value;
+        i = make('5'); i.type = 'number'; i.type = 'text'; out.kept = i.value;
+        i = make(' a '); i.type = 'email'; i.type = 'text'; out.email = i.value;
+        i = make('hello'); i.type = 'color'; i.type = 'text'; out.color = i.value;
+        i = make('hello'); i.type = 'range'; i.type = 'text'; out.range = i.value;
+        i = make('hello'); i.type = 'number'; i.type = 'checkbox'; i.type = 'text'; out.via_checkbox = i.value;
+        i = make('hello'); i.type = 'number'; i.type = 'text'; i.defaultValue = 'q'; out.set_again = i.value;
+        i = make('hello'); i.type = 'number'; i.setAttribute('value', 'abc'); i.type = 'text'; out.set_while_number = i.value;
+        i = make('hello'); i.type = 'number'; i.type = 'text'; form.reset(); out.reset = i.value;
+        i = make('hello'); i.type = 'number'; const c = i.cloneNode(); c.type = 'text'; out.clone = c.value;
+        c.setAttribute('value', 'z'); out.clone_set = c.value;
+        i = make('hello'); i.type = 'number'; i.type = 'text'; i.value = ''; i.setAttribute('value', 'world'); out.written = i.value;
+        return out;
+      })()
+    JS
+    expect(result).to eq(
+      'text'             => '',
+      'default'          => 'hello',
+      'attribute'        => '',
+      'kept'             => '5',
+      'email'            => 'a',
+      'color'            => '#000000',
+      'range'            => '50',
+      'via_checkbox'     => 'hello',
+      'set_again'        => 'q',
+      'set_while_number' => '',
+      'reset'            => 'hello',
+      'clone'            => '',
+      'clone_set'        => 'z',
+      'written'          => ''
+    )
+  end
 end

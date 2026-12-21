@@ -54606,7 +54606,6 @@ html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-ch
 html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-009c.html:
 - "== html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/reference/dir-isolation-009b-ref.html"
 html/dom/elements/the-innertext-and-outertext-properties/getter.html:
-- ' ("<table><tfoot><tr><td>footer</tfoot><thead><tr><td style=''visibility:collapse''>thead</thead><tbody><tr><td>tbody</tbody></table>")'
 - '::first-letter styles applied ("<div class=''first-letter-uppercase'' style=''width:0''>abc
   def")'
 - '::first-line styles applied ("<div class=''first-line-uppercase'' style=''width:0''>abc
@@ -54620,32 +54619,10 @@ html/dom/elements/the-innertext-and-outertext-properties/getter.html:
 - <select> containing text node child ("<select class='poke'></select>")
 - <svg> non-rendered text ignored ("<div><svg><stop>abc</stop></svg></div>")
 - <textarea> contents ignored ("<textarea>abc")
-- Leading/trailing space removal at display:inline-block boundary ("<div>123<span
-  style='display:inline-block'> abc </span>def")
-- Leading/trailing space removal at display:inline-flex boundary ("<div>123<span style='display:inline-flex'>
-  abc </span>def")
-- Leading/trailing space removal at display:inline-grid boundary ("<div>123<span style='display:inline-grid'>
-  abc </span>def")
-- Newline-separated table rows ("<div><div class='itable'><span class='row'><span
-  class='cell'>abc</span></span>\n<span class='row'><span class='cell'>def</span></span></div>")
-- Newline-separated table rows ("<div><div class='table'><span class='row'><span class='cell'>abc</span></span>\n<span
-  class='row'><span class='cell'>def</span></span></div>")
 - Replaced element <canvas> with display:block should be treated as block-level ("<div>abc
   <canvas style='display:block'></canvas> def")
 - Replaced element <img> with display:block should be treated as block-level ("<div>abc
   <img style='display:block'> def")
-- Single newline in two-row inline-table ("<div>abc<div class='itable'><span class='row'><span
-  class='cell'>def</span></span>\n<span class='row'><span class='cell'>123</span></span></div>ghi")
-- Tab-separated table cells ("<div><div class='itable'><span class='cell'>abc</span>\n<span
-  class='cell'>def</span></div>")
-- Tab-separated table cells ("<div><div class='table'><span class='cell'>abc</span>\n<span
-  class='cell'>def</span></div>")
-- Whitespace around inline-block should not be collapsed ("<div>abc <span style='display:inline-block'></span>
-  def")
-- Whitespace around inline-flex should not be collapsed ("<div>abc <span style='display:inline-flex'></span>
-  def")
-- Whitespace around inline-grid should not be collapsed ("<div>abc <span style='display:inline-grid'></span>
-  def")
 - display:block <script> is rendered ("<div><script style='display:block'>abc")
 - display:block <style> is rendered ("<div><style style='display:block'>abc")
 - text-transform handles Turkish casing ("<div><div lang='tr' style='text-transform:uppercase'>i
@@ -55910,6 +55887,9 @@ html/semantics/forms/the-input-element/checkable-active-onblur.html:
 html/semantics/forms/the-input-element/color.window.js:
 - "[harness] ERROR"
 - "[harness] no subtests"
+html/semantics/forms/the-input-element/input-type-change-value.html:
+- With focus
+- Without focus
 html/semantics/forms/the-input-element/radio-focused-and-scrolled-into-view.html:
 - Focusing offscreen radio via keyboard should scroll it into view
 html/semantics/forms/the-input-element/range-list-added-repaint.html:

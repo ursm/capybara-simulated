@@ -18,21 +18,16 @@ const INVISIBLE_TAGS: [&str; 6] = ["head", "script", "style", "template", "noscr
 // or widget (the layout walk lays each out as a leaf: walk.rs `replaced_or_control`). `<object>` joins them only while it
 // is not showing its fallback (`renders_object_fallback`).
 const FALLBACK_ONLY_TAGS: [&str; 8] = ["canvas", "iframe", "frame", "embed", "video", "audio", "progress", "meter"];
-// Block-shaped tags put a required line break either side of their content. A `<td>` / `<th>` is not one: adjacent cells
-// are separated by a tab (`<td>A</td><td>B</td>` is "A\tB"), the breaks only where the cell's content holds a block.
+// Block-shaped tags, which the caret and the editing commands ask about (the rendered text asks an element's display).
 const BLOCK_TAGS: [&str; 32] = [
     "address", "article", "aside", "blockquote", "dd", "div", "dl", "dt", "figcaption", "figure", "footer", "form", "h1",
     "h2", "h3", "h4", "h5", "h6", "header", "hr", "li", "main", "nav", "ol", "p", "pre", "section", "table", "tbody",
     "tfoot", "thead", "tr",
 ];
 // …and "ul", which the array above has no room for in its fixed size: asked beside it.
-const CELL_TAGS: [&str; 2] = ["td", "th"];
-// The table structure holds no text: white space between a `<table>` and its rows generates no box, even under
-// `white-space: pre` (Chrome: `<table style="white-space:pre">  <td>abc</td>  ` is "abc").
-const TABLE_STRUCTURE_TAGS: [&str; 5] = ["table", "tbody", "thead", "tfoot", "tr"];
-// An ATOMIC inline is one box of its own, so it does not join the collapsible white space on either side of it into one
-// run: `abc <img> def` keeps both spaces (Chrome), where `abc <span></span> def` keeps one.
-const ATOMIC_INLINE_TAGS: [&str; 13] =
+// A REPLACED inline (or a control) is one box of its own, so it does not join the collapsible white space on either side
+// of it into one run: `abc <img> def` keeps both spaces (Chrome), where `abc <span></span> def` keeps one.
+const REPLACED_INLINE_TAGS: [&str; 13] =
     ["img", "video", "canvas", "iframe", "embed", "object", "input", "select", "textarea", "button", "audio", "svg", "math"];
 
 fn tag(n: &NodeData) -> &str {
@@ -470,9 +465,15 @@ impl Walk<'_> {
                 return out;
             }
         }
-        let flex_context = node.kind == NodeKind::Element && primary_style(arena, id).is_some_and(|s| {
-            matches!(s.get_box().clone_display().inside(), DisplayInside::Flex | DisplayInside::Grid)
-        });
+        let inside = inside_of(arena, id);
+        let flex_context = matches!(inside, Some(DisplayInside::Flex | DisplayInside::Grid));
+        // (…and the table structure holds no text: white space between a table and its rows, or a row's cells, generates
+        // no box, even under `white-space: pre` — Chrome: `<table style="white-space:pre">  <td>abc</td>  ` is "abc" —
+        // by its display: a `display: table` div's too)
+        let table_structure = matches!(
+            inside,
+            Some(DisplayInside::Table | DisplayInside::TableRowGroup | DisplayInside::TableHeaderGroup | DisplayInside::TableFooterGroup | DisplayInside::TableRow)
+        );
         // (…a copy's the flat tree: a host's shadow tree with what its slots take — Chrome, Firefox — where `innerText` reads
         // the node tree, a host's light children through the slots they are assigned to)
         let flat = self.copy;
@@ -485,6 +486,17 @@ impl Walk<'_> {
         // (…and those owed before anything is written here, which are the parent's to put in front of it)
         let mut leading = 0u32;
         let mut collapsible_only = true;
+        // (…the last cell and the last row among the children, each found as the first is met: the ones before it are
+        // followed by another)
+        let (mut last_cell, mut last_row): (Option<Option<NodeId>>, Option<Option<NodeId>>) = (None, None);
+        let last_of = |row: bool| {
+            kids.iter().rev().copied().find(|&k| match inside_of(arena, k) {
+                Some(DisplayInside::TableCell) => !row,
+                Some(DisplayInside::TableRow) => row,
+                // (…a row group's rows its table's, as a row is: one before it is followed by them)
+                inside => row && is_row_group(inside) && arena.get(k).is_some_and(|g| g.children.iter().any(|&r| inside_of(arena, r) == Some(DisplayInside::TableRow))),
+            })
+        };
         for &c in kids {
             let Some(cn) = arena.get(c) else { continue };
             if self.clip.is_some_and(|clip| !intersects(arena, c, clip, self.clip_root)) {
@@ -502,7 +514,7 @@ impl Walk<'_> {
             let ws_only = cn.kind == NodeKind::Text && cn.data.iter().all(|&u| is_js_space(u));
             // (…no anonymous flex item is made for white space between items, and the table structure holds none — text the
             // DOM put there that is not white space is wrapped in an anonymous cell and renders)
-            if ws_only && (flex_context || (node.kind == NodeKind::Element && TABLE_STRUCTURE_TAGS.contains(&tag(node)))) {
+            if ws_only && (flex_context || table_structure) {
                 continue;
             }
             let space_before = self.ends_collapsible;
@@ -513,44 +525,64 @@ impl Walk<'_> {
             }
             let is_element = cn.kind == NodeKind::Element;
             let c_hidden = if is_element { hides_by_visibility(arena, c, inherited) } else { inherited };
-            let part = self.collect(c, transform, ws, c_hidden);
+            let c_inside = inside_of(arena, c);
+            // (…a cell and a row by their used `display`, whatever their tags: HTML's innerText puts a tab after a
+            // `table-cell` and a line feed after a `table-row`, each but the last of its parent box or table)
+            let is_cell = c_inside == Some(DisplayInside::TableCell);
+            let is_row = c_inside == Some(DisplayInside::TableRow);
+            // (…an atomic inline — an inline-block, -flex, -grid or -table — and a cell lay their content out as a block of
+            // their own does: its leading and trailing collapsible white space renders nothing, Chrome = Firefox: `123<span
+            // style="display:inline-block"> abc </span>def` is "123abcdef", `<td> a </td><td> b </td>` "a\tb" — and a
+            // cell's edge is a block's to the text around it too, an anonymous cell's: `<span style="display:table-cell">
+            // a</span> x <span …>b</span>` is "a\txb")
+            let atomic = is_element && is_atomic_inline(arena, c);
+            if is_cell && self.ends_collapsible && out.last() == Some(&SPACE) {
+                out.pop();
+            }
+            if atomic || is_cell {
+                self.at_start = true;
+            }
+            let mut part = self.collect(c, transform, ws, c_hidden);
             let (part_leading, part_owed) = (self.last_leading, self.last_owed);
             let part_collapsible = self.last_collapsible_only;
-            let part_ends_collapsible = self.ends_collapsible;
-            let is_cell = is_element && CELL_TAGS.contains(&tag(cn));
-            // (…an atomic inline separates the white space around it, though it contributes no text)
-            // (…and ends a word: Chrome's `foo<img>bar` capitalized is "FooBar")
-            if is_element && ATOMIC_INLINE_TAGS.contains(&tag(cn)) && generates_text_box(self.engine, arena, c, cn, self.now) {
+            if (atomic || is_cell) && self.ends_collapsible && part.last() == Some(&SPACE) {
+                part.pop();
+            }
+            let part_ends_collapsible = self.ends_collapsible && !atomic;
+            // (…an atomic inline separates the white space around it, though it may contribute no text: `abc <span
+            // style="display:inline-block"></span> def` keeps both spaces, Chrome = Firefox)
+            // (…and a replaced one ends a word: Chrome's `foo<img>bar` capitalized is "FooBar", where the text after an
+            // inline-block goes on with the word its own text ended in, "FooXbar")
+            let replaced = is_element && REPLACED_INLINE_TAGS.contains(&tag(cn)) && generates_text_box(self.engine, arena, c, cn, self.now);
+            if atomic || replaced {
                 self.ends_collapsible = false;
                 self.at_start = false;
                 self.break_pending = false;
+            }
+            if replaced {
                 self.in_word = false;
             }
-            // (…a cell whose content holds a block acts as one at the row's level: breaks before AND after it)
-            let cell_with_block = is_cell && part_owed > 0;
             // (…a block by its used `display` — block-level or `table-caption`, HTML's innerText — whatever its tag: a
             // `<span style="display:block">` is, a `<div style="display:inline">` is not (Chrome); a `<p>` whatever its
-            // display (HTML: two breaks); the table's row groups and rows by their tags, their rows' line breaks this walk's
-            // approximation; and a `<br>` that is no line break — block-level, floated, absolutely positioned — is one)
+            // display (HTML: two breaks); and a `<br>` that is no line break — block-level, floated, absolutely
+            // positioned — is one)
             let is_block = is_element
                 && !c_hidden
-                && (block_display(arena, c)
-                    || matches!(tag(cn), "p" | "tbody" | "thead" | "tfoot" | "tr")
-                    || flex_context
-                    || cell_with_block
-                    || (tag(cn) == "br" && generates_box(arena, c) && !is_line_break(arena, c)));
+                && (block_display(arena, c) || tag(cn) == "p" || flex_context || (tag(cn) == "br" && generates_box(arena, c) && !is_line_break(arena, c)));
             // (…a block that renders contributes its breaks even with no text — `abc<div></div>def` — but a shadow HOST,
             // whose tree this walk does not descend, has nothing to put between them)
             // (…nor an inline whose content owes nothing either side: `abc<span><div></div></span>def` breaks)
-            let owes = !is_cell && (part_leading > 0 || part_owed > 0);
-            if part.is_empty() && !is_cell && !owes && !(is_block && cn.shadow_root.is_none() && generates_text_box(self.engine, arena, c, cn, self.now)) {
+            // (…and an empty cell or row its separator all the same)
+            let owes = part_leading > 0 || part_owed > 0;
+            if part.is_empty() && !is_cell && !is_row && !owes && !(is_block && cn.shadow_root.is_none() && generates_text_box(self.engine, arena, c, cn, self.now)) {
                 continue;
             }
-            // (…a `<p>` asks for TWO breaks whatever its display, and a cell passes on what its content asked for)
-            let breaks = if is_element && tag(cn) == "p" { 2 } else if is_cell { part_owed.max(1) } else { 1 };
-            // (…what the child owes before its content — its own block-ness, and a block starting it through an inline —
-            // goes in front of it here, or, nothing written here yet, before this node's content in its parent's)
-            let before = if is_block { breaks.max(part_leading) } else if is_cell { 0 } else { part_leading };
+            // (…a `<p>` asks for TWO breaks whatever its display)
+            let breaks = if is_element && tag(cn) == "p" { 2 } else { 1 };
+            // (…what the child owes before its content — its own block-ness, and a block starting it through an inline, a
+            // cell or a row — goes in front of it here, or, nothing written here yet, before this node's content in its
+            // parent's)
+            let before = if is_block { breaks.max(part_leading) } else { part_leading };
             if out.is_empty() {
                 leading = leading.max(before);
             } else {
@@ -587,34 +619,46 @@ impl Walk<'_> {
             if is_block {
                 pending = pending.max(breaks);
             }
-            if !is_cell {
-                pending = pending.max(part_owed);
-            }
-            // (…and cells are separated by a tab; a hidden one adds its children's items and no separator)
-            if is_cell && !c_hidden && has_next_cell(arena, node, c) {
+            pending = pending.max(part_owed);
+            // (…and a cell is followed by a tab, a row by a line feed — text, which the required breaks before it are
+            // written in front of and do not merge with: `<tr><td><div>x</div></td></tr><tr><td>y` is "x\n\ny", Chrome =
+            // Firefox; a hidden one adds its children's items and no separator)
+            let separator = if c_hidden {
+                None
+            } else if is_cell {
+                (*last_cell.get_or_insert_with(|| last_of(false)) != Some(c)).then_some(0x09)
+            } else if is_row {
+                (*last_row.get_or_insert_with(|| last_of(true)) != Some(c) || row_after(arena, id)).then_some(NEWLINE)
+            } else {
+                None
+            };
+            if let Some(separator) = separator {
+                // (…the breaks the child owes after its content — a block ending a cell — before it: nothing written here
+                // yet, before this node's content in its parent's)
+                // (…and the collapsible space before it none: `<tr><td>a </td></tr><tr>…` is "a\n…")
+                if self.ends_collapsible && out.last() == Some(&SPACE) {
+                    out.pop();
+                }
+                if out.is_empty() {
+                    leading = leading.max(pending);
+                } else if pending > 0 && self.any_rendered {
+                    out.extend(std::iter::repeat_n(NEWLINE, pending as usize));
+                }
                 if pending > 0 {
-                    if space_before && out.last() == Some(&SPACE) {
-                        out.pop();
-                    }
-                    if rendered_before {
-                        out.extend(std::iter::repeat_n(NEWLINE, pending as usize));
-                    }
                     pending = 0;
                     self.at_start = false;
                     self.break_pending = false;
                 }
-                out.push(0x09);
+                out.push(separator);
                 self.any_rendered = true;
-                self.ends_collapsible = false;
+                // (…what follows it starting a cell or a line: its leading collapsible space none)
+                self.ends_collapsible = true;
                 collapsible_only = false;
             }
         }
         self.last_collapsible_only = collapsible_only;
-        // (…a trailing required break is NOT written: this element's block-ness is the PARENT's business — but a table
-        // shown inline keeps its rows' separators inside it, no line of its own:
-        // `abc<table style="display:inline-table"><tr><td>x</td></tr></table>def` reads "abcxdef", Chrome = Firefox)
-        let inline_table = node.kind == NodeKind::Element && tag(node) == "table" && !block_display(arena, id);
-        (self.last_leading, self.last_owed) = if inline_table { (0, 0) } else { (leading, pending) };
+        // (…a trailing required break is NOT written: this element's block-ness is the PARENT's business)
+        (self.last_leading, self.last_owed) = (leading, pending);
         out
     }
 
@@ -758,8 +802,34 @@ pub(crate) fn is_line_break(arena: &RealmArena, id: NodeId) -> bool {
     }
     p.and_then(|p| primary_style(arena, p)).is_some_and(|s| matches!(s.get_box().clone_display().inside(), DisplayInside::Flex | DisplayInside::Grid))
 }
-fn has_next_cell(arena: &RealmArena, parent: &NodeData, cell: NodeId) -> bool {
-    parent.children.iter().skip_while(|&&c| c != cell).skip(1).any(|&c| arena.get(c).is_some_and(|n| n.kind == NodeKind::Element && CELL_TAGS.contains(&tag(n))))
+// Whether a row follows the last row of `id`'s children in their table: one of a later sibling row group's, or a
+// later sibling row, where `id` is a row group — the rows of a table's every row group in document order, as HTML's
+// innerText reads them (the WPT "footer\n\ntbody" case: a `<tfoot>` written first is not moved to the end).
+fn row_after(arena: &RealmArena, id: NodeId) -> bool {
+    let mut at = id;
+    while is_row_group(inside_of(arena, at)) {
+        let Some(parent) = arena.parent_of(at) else { return false };
+        let Some(p) = arena.get(parent) else { return false };
+        for &c in p.children.iter().skip_while(|&&c| c != at).skip(1) {
+            let inside = inside_of(arena, c);
+            if inside == Some(DisplayInside::TableRow) || (is_row_group(inside) && arena.get(c).is_some_and(|g| g.children.iter().any(|&r| inside_of(arena, r) == Some(DisplayInside::TableRow)))) {
+                return true;
+            }
+        }
+        at = parent;
+    }
+    false
+}
+// Whether a `display`'s inner type is a row group's (body, header or footer).
+fn is_row_group(inside: Option<DisplayInside>) -> bool {
+    matches!(inside, Some(DisplayInside::TableRowGroup | DisplayInside::TableHeaderGroup | DisplayInside::TableFooterGroup))
+}
+// An element's `display`'s inner type, none for any other node or one with no style (not rendered).
+fn inside_of(arena: &RealmArena, id: NodeId) -> Option<DisplayInside> {
+    if !arena.is_element(id) {
+        return None;
+    }
+    primary_style(arena, id).map(|s| s.get_box().clone_display().inside())
 }
 
 // The VISIBLE text of `id` a driver reads (WebDriver's getText): none for a node not rendered or skipped, a textarea's

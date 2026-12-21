@@ -7,7 +7,7 @@
 // change — a script prepared, a sheet renewed, a handler compiled, a frame navigated, an image fetched — the op answers
 // as `STEP_*` bits.
 
-use crate::dom::{realm, realm_id, NodeData, NodeId, RealmArena, Text, STATE_CUSTOM, STATE_SELECTED, STATE_SELECTED_DIRTY, STATE_SELECTED_INIT, STATE_XML_DOCUMENT};
+use crate::dom::{realm, realm_id, NodeData, NodeId, RealmArena, Text, STATE_CLEAN_VALUE, STATE_CUSTOM, STATE_SELECTED, STATE_SELECTED_DIRTY, STATE_SELECTED_INIT, STATE_XML_DOCUMENT};
 use crate::namespaces::{valid_attribute_local_name, validate_and_extract};
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
@@ -500,7 +500,7 @@ fn change(
     let plain = ns.is_empty();
     let tag: &str = &n.local_name;
     // (…an input's value mode and selectability under its old type, for its type change)
-    let input_type_change = (plain && local == "type" && n.is_html_named("input")).then(|| (value_mode(n.input_type()), arena.selection_applies(n, false)));
+    let input_type_change = (plain && local == "type" && n.is_html_named("input")).then(|| (n.input_type(), arena.selection_applies(n, false)));
     let steps = steps_of(arena, id, tag.to_owned().as_str(), &ns, &local, key, old.as_deref(), value);
     crate::dom::store_attribute(scope, cid, id, key, value, if old.is_none() { record.as_ref().map(|(u, l)| (&u[..], &l[..])) } else { None });
     let mut steps = steps | if value.is_none() { STEP_REMOVED } else { 0 };
@@ -577,8 +577,13 @@ fn change(
             n.script_flags |= crate::script::SCRIPT_NOT_FORCE_ASYNC;
         }
     }
-    if let Some((mode, selectable)) = input_type_change.filter(|_| old.as_deref() != value) {
-        steps |= type_change(scope, cid, caller, element, id, mode, selectable);
+    if let Some((ty, selectable)) = input_type_change.filter(|_| old.as_deref() != value) {
+        steps |= type_change(scope, cid, caller, element, id, ty, selectable);
+    }
+    // (…and a clean value a type change kept given its attribute's again: "when the value content attribute is added, set,
+    // or removed, if the control's dirty value flag is false", HTML §4.10.5.4)
+    if plain && local == "value" && realm(scope, cid).get(id).is_some_and(|n| n.state & STATE_CLEAN_VALUE != 0) {
+        clear_live_value(scope, cid, element, id);
     }
     Some((steps, old, local))
 }
@@ -671,19 +676,22 @@ fn steps_of(arena: &RealmArena, id: NodeId, tag: &str, ns: &str, local: &str, ke
 // HTML's "input type change" steps — run for the `type` IDL setter and every attribute path alike (Glimmer sets the
 // `value` property and then the `type` attribute): the value moved between the live value and the `value` attribute
 // as the value mode changes — into the attribute, the change that is, its own record and reaction behind the type's;
-// its dirty value sanitized for the new type; a type with a text selection now starting one at its start. `mode` and
-// `selectable` the input's under its old type.
-fn type_change(scope: &mut v8::PinScope<'_, '_>, cid: i32, caller: i32, element: v8::Local<'_, v8::Value>, id: NodeId, mode: ValueMode, selectable: bool) -> u32 {
+// its value sanitized for the new type; a type with a text selection now starting one at its start. `old` the input's
+// type and `selectable` its selectability before.
+fn type_change(scope: &mut v8::PinScope<'_, '_>, cid: i32, caller: i32, element: v8::Local<'_, v8::Value>, id: NodeId, old: &str, selectable: bool) -> u32 {
     let mut steps = 0;
+    let mode = value_mode(old);
     let Some(next) = realm(scope, cid).get(id).map(|n| value_mode(n.input_type())) else { return 0 };
-    let sanitized = |scope: &mut v8::PinScope<'_, '_>, units: &[u16]| -> Vec<u16> {
+    // (…`units` sanitized as type `ty`, the new one where none)
+    let sanitized_as = |scope: &mut v8::PinScope<'_, '_>, ty: Option<&str>, units: &[u16]| -> Vec<u16> {
         let d = crate::dom::dom(scope);
         let arena: &RealmArena = d.arena.enter(cid);
         let engine = d.styles.get(&cid);
         let colour = |v: &str| crate::input_value::colour_value(engine, arena, v);
         let Some(n) = arena.get(id) else { return units.to_vec() };
-        crate::input_value::sanitize_units(n.input_type(), units, &crate::input_value::Attrs::of(n), &colour)
+        crate::input_value::sanitize_units(ty.unwrap_or(n.input_type()), units, &crate::input_value::Attrs::of(n), &colour)
     };
+    let sanitized = |scope: &mut v8::PinScope<'_, '_>, units: &[u16]| sanitized_as(scope, None, units);
     let live = |scope: &mut v8::PinScope<'_, '_>| realm(scope, cid).get(id).and_then(|n| n.value.as_deref().map(<[u16]>::to_vec));
     if mode == ValueMode::Value && matches!(next, ValueMode::Default | ValueMode::DefaultOn) {
         // (…the value the user edits: a dirty one as it is, a clean one its attribute sanitized)
@@ -709,9 +717,26 @@ fn type_change(scope: &mut v8::PinScope<'_, '_>, cid: i32, caller: i32, element:
     }
     if let Some(units) = live(scope) {
         let value = sanitized(scope, &units);
+        let clean = realm(scope, cid).get(id).is_some_and(|n| n.state & STATE_CLEAN_VALUE != 0);
         if value != units && realm(scope, cid).write_live_value(id, Some(value.into_boxed_slice())) {
             crate::node_handle::forget_live_value(scope, element);
             realm(scope, cid).note_state_changed();
+        }
+        if clean {
+            keep_clean_value(scope, cid, id);
+        }
+    } else if mode == ValueMode::Value && next == ValueMode::Value {
+        // (…a clean one too, which is no attribute's to give again: the value its attribute gave it was sanitized for the
+        // old type, and what that sanitization dropped stays dropped — text "hello" made a number is '', and made text
+        // again '' still, Chrome; Firefox reads the attribute again, where HTML keeps the element's value)
+        let attr = realm(scope, cid).get(id).and_then(|n| n.plain_attr_units("value")).unwrap_or_default();
+        let before = sanitized_as(scope, Some(old), &attr);
+        let value = sanitized(scope, &before);
+        if value != sanitized(scope, &attr) {
+            realm(scope, cid).write_live_value(id, Some(value.into_boxed_slice()));
+            crate::node_handle::forget_live_value(scope, element);
+            realm(scope, cid).note_state_changed();
+            keep_clean_value(scope, cid, id);
         }
     }
     let arena = realm(scope, cid);
@@ -719,6 +744,12 @@ fn type_change(scope: &mut v8::PinScope<'_, '_>, cid: i32, caller: i32, element:
         arena.set_text_selection(id, 0, 0, crate::text_selection::Direction::None);
     }
     steps
+}
+// …the live value written last a clean one, its dirty value flag false (`STATE_CLEAN_VALUE`).
+fn keep_clean_value(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) {
+    if let Some(n) = realm(scope, cid).get_mut_quietly(id) {
+        n.state |= STATE_CLEAN_VALUE;
+    }
 }
 // …the dirty value flag cleared: the value the `value` attribute again.
 fn clear_live_value(scope: &mut v8::PinScope<'_, '_>, cid: i32, element: v8::Local<'_, v8::Value>, id: NodeId) {
