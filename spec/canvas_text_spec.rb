@@ -51,6 +51,28 @@ RSpec.describe 'canvas text' do
     expect(got).to eq([true, false])
   end
 
+  # A glyph drawn at the fraction of a pixel across its pen puts it, not snapped to a whole one: the alpha across a
+  # 20px Liberation Mono `l` at x 10, 10.25, 10.5 and 10.75 (row 12, columns 15-17), Chrome's
+  # `141,255,48 / 79,255,110 / 16,255,171 / 0,202,235`. So a line drawn in pieces — a bidi line's level runs, the
+  # painter's — rasterizes as the line drawn whole.
+  it 'draws a glyph at the fraction of a pixel its pen is at' do
+    s = simulated_session(app)
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const g = Object.assign(document.createElement('canvas'), { width: 60, height: 30 }).getContext('2d');
+        g.font = '20px Liberation Mono';
+        return [10, 10.25, 10.5, 10.75].map((x) => {
+          g.clearRect(0, 0, 60, 30);
+          g.fillText('l', x, 20);
+          const d = g.getImageData(15, 12, 3, 1).data;
+          return [d[3], d[7], d[11]];
+        });
+      })()
+    JS
+    expect(got).to eq([[143, 255, 48], [80, 255, 112], [16, 255, 175], [0, 207, 239]])
+  end
+
   # …and, where the state's `direction` inherits (its default), the canvas element's as it is at each text op: a class,
   # a `dir` attribute, a style sheet added and removed. Chrome: `0 26 0 26 0 26 0`.
   it "takes an inherited direction as the canvas element's is at each text op" do

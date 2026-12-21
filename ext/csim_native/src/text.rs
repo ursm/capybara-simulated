@@ -377,7 +377,7 @@ fn shape(text: &str, handle: i32, size: f64, kerning: bool, rtl: bool) -> (Vec<P
     let mut placed = Vec::new();
     let mut pen = 0.0;
     let base = if rtl { unicode_bidi::Level::rtl() } else { unicode_bidi::Level::ltr() };
-    let bidi = unicode_bidi::BidiInfo::new(text, Some(base));
+    let bidi = unicode_bidi::BidiInfo::new_with_data_source(&crate::bidi::Classes, text, Some(base));
     let mut ordered: Vec<(Run, bool)> = Vec::new();
     for para in &bidi.paragraphs {
         let (levels, visual) = bidi.visual_runs(para, para.range.clone());
@@ -665,11 +665,16 @@ impl Line {
         };
         let origin = (place.anchor.0 - self.advance * squeeze * place.align, place.anchor.1 + above);
         // (…the ink in whole pixels, its left edge squeezed with the line, then what of it falls in the window: output
-        // columns and rows, and the source columns those sample)
+        // columns and rows, and the source columns those sample — the glyphs at the fraction of a pixel across the pen puts
+        // them, as Chrome's canvas does (`fillText('l', 10.25, …)` is not the one at 10), so a line drawn in pieces — a
+        // bidi line's level runs — rasterizes as the one drawn whole; a condensed line, sampled column by column, at the
+        // nearest whole pixel)
         let (x0, y0) = (l.floor(), t.floor());
-        let (w, h) = ((r.ceil() - x0).max(1.0) as usize, (b.ceil() - y0).max(1.0) as usize);
+        let (w, h) = ((r.ceil() - x0 + 1.0).max(1.0) as usize, (b.ceil() - y0).max(1.0) as usize);
         let out_w = if squeeze == 1.0 { w } else { ((w as f64 * squeeze).round() as usize).max(1) };
-        let (ink_x, ink_y) = ((origin.0 + x0 * squeeze).round(), (origin.1 + y0).round());
+        let ink_left = origin.0 + x0 * squeeze;
+        let (ink_x, ink_y) = (if squeeze == 1.0 { ink_left.floor() } else { ink_left.round() }, (origin.1 + y0).round());
+        let frac = if squeeze == 1.0 { ink_left - ink_x } else { 0.0 };
         let span = |lo: f64, hi: f64, at: f64, n: usize| ((lo.floor() - at).clamp(0.0, n as f64) as usize, (hi.ceil() - at).clamp(0.0, n as f64) as usize);
         let [wl, wt, wr, wb] = place.window;
         let reach = crate::canvas::blur_reach(crate::canvas::blur_radius(place.shadow_blur), (wr - wl).max(0.0) as usize, (wb - wt).max(0.0) as usize) as f64;
@@ -683,7 +688,7 @@ impl Line {
         let (sw, rows) = (s1 - s0, i1 - i0);
         let (left, top) = (x0 + s0 as f64, y0 + i0 as f64);
         let mut bytes = vec![0u8; sw * rows];
-        let _ = crate::canvas::cover_rings(rings, false, sw, rows, (-left, -top), &mut |x, y, c| bytes[y * sw + x] = (c * 255.0).round() as u8);
+        let _ = crate::canvas::cover_rings(rings, false, sw, rows, (frac - left, -top), &mut |x, y, c| bytes[y * sw + x] = (c * 255.0).round() as u8);
         // (…a bitmap glyph's alpha, sampled at each pixel's centre, where it covers more)
         for s in sprites {
             let (iw, ih) = (s.image.width(), s.image.height());
@@ -693,7 +698,7 @@ impl Line {
                     continue;
                 }
                 for (px, cell) in row.iter_mut().enumerate() {
-                    let u = (left + px as f64 + 0.5 - s.left) / s.width;
+                    let u = (left + px as f64 + 0.5 - frac - s.left) / s.width;
                     if (0.0..1.0).contains(&u) {
                         let a = s.image.get_pixel((u * f64::from(iw)) as u32, (v * f64::from(ih)) as u32)[0];
                         *cell = (*cell).max(a);

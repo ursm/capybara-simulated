@@ -1126,15 +1126,21 @@ RSpec.describe 'native layout L2 text-block' do
       chrome_y: 13.5
     )
   end
-  # …and a held box follows a `position: relative` inline it waits in. In an rtl block with LTR text what differs is
-  # BIDI — Chrome reorders the trailing ` t` (the inline-block lands at 50 where native puts it at 30.8) and puts the
-  # marker before the LTR run `cc`, at 80.8 — which is the excluded subsystem, not a box rule.
-  it 'places a held marker in an rtl inline-block by native\'s bidi-less order (shared)' do
+  # …and a marker in an rtl block with LTR text, inside an rtl span whose `padding-left` is its END edge, so nothing holds
+  # the marker back for the word `cc` it is glued to, which wraps: the marker stays on the first line, after `bb` — its
+  # object replacement character, between two left-to-right words, is left-to-right too (UAX #9 N1) — its right edge at
+  # the static position (the containing block is rtl: CSS 2.1 §10.3.7), at the line's right end. Its ltr twin
+  # (`bb <span style="padding-right:4px"><i …></i>cc</span>`) stays on the first line too, at 28.8, on main as well.
+  # Chrome and Firefox carry it to the second line with `cc` (y 22), Firefox at x 77.8 (its right edge at the static
+  # position), Chrome at 80.796875 (its left edge, by the placeholder's own level); the ltr twin there at x 0. A marker
+  # no edge holds is settled where the pen is — the gap both share.
+  it 'places a marker in an rtl inline-block by its containing block\'s direction (shared)' do
     expect_layout(
       '<div style="position:relative;width:100px;font:16px monospace;direction:rtl"><span style="padding-left:6px">' \
       '<span style="display:inline-block;width:50px">bb <span style="padding-left:4px"><i id="m" style="position:absolute;width:3px;height:3px"></i>cc</span></span></span> t</div>',
-      chrome_y:        22,
-      shared_x:        73.8,
+      shared_y:        0,
+      shared_y_chrome: 22,
+      shared_x:        97,
       shared_x_chrome: 80.796875
     )
   end

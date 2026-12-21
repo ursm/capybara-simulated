@@ -74,6 +74,12 @@ impl TextView<'_> {
     }
 }
 
+// How far from a piece's LEFT edge a place `x` from its start is: as far, or — a piece that reads right to left, its bidi
+// level odd (`TextRow`) — that far back from its right edge.
+fn across(r: &TextRow, x: f64) -> f64 {
+    if r[13] % 2.0 == 1.0 { r[6] - x } else { x }
+}
+
 // The runs each node's text is in, by its marks' sources…
 fn by_node(marks: &[PaintMark]) -> FxHashMap<NodeId, Vec<usize>> {
     let mut out: FxHashMap<NodeId, Vec<usize>> = FxHashMap::with_capacity_and_hasher(marks.len(), Default::default());
@@ -221,11 +227,20 @@ impl RealmArena {
             let line = g.rows[k][4];
             let above = y < top;
             let held = |r: &TextRow| g.mark(r[0] as usize).and_then(|m| source_at(&m.sources, r[1] as u32)).is_some_and(|s| self.holds(hit, s.node));
-            let on_line = g.rows.iter().filter(|r| r[4] == line && r[1] != r[2] && held(r));
-            let edge = if above {
-                on_line.min_by(|a, b| a[3].total_cmp(&b[3]))
+            let on_line = || g.rows.iter().filter(|r| r[4] == line && r[1] != r[2] && held(r));
+            // (…the leftmost and the rightmost on a line all left to right — whose pieces include those of an
+            // inline-block's own lines, listed after its block's — and on a line with right-to-left text the first and
+            // the last in LOGICAL order, as a line's boundary is: `line_edge`)
+            let edge = if on_line().all(|r| r[13] as u8 % 2 == 0) {
+                if above {
+                    on_line().min_by(|a, b| a[3].total_cmp(&b[3]))
+                } else {
+                    on_line().max_by(|a, b| (a[3] + a[6]).total_cmp(&(b[3] + b[6])))
+                }
+            } else if above {
+                on_line().next()
             } else {
-                on_line.max_by(|a, b| (a[3] + a[6]).total_cmp(&(b[3] + b[6])))
+                on_line().last()
             };
             let r = edge.unwrap_or(&g.rows[k]);
             return self.run_place(g, r[0] as usize, if above { r[1] } else { r[2] } as u32).unwrap_or((hit, 0));
@@ -233,7 +248,7 @@ impl RealmArena {
         // (…the place in the piece's reach — its characters and the white space the line renders beside them — nearest
         // the point: before the first character whose middle is past it)
         let r = &g.rows[k];
-        let reach = self.reach(g, r);
+        let reach = self.reach(g, k);
         let mut at = reach.from;
         let mut nearest = f64::INFINITY;
         for p in reach.from..=reach.to {
@@ -274,6 +289,7 @@ impl RealmArena {
     // layout holds (white space a line collapsed, text not rendered).
     pub(crate) fn text_rects(&self, g: &TextView, node: NodeId, from: u32, to: u32) -> Vec<[f64; 4]> {
         let mut out = Vec::new();
+        let mut joined: Option<usize> = None;
         for i in g.pieces_of(node) {
             let r = &g.rows[i];
             let (start, end) = (r[1] as u32, r[2] as u32);
@@ -282,7 +298,7 @@ impl RealmArena {
             }
             let Some(mark) = g.mark(r[0] as usize) else { continue };
             let (Some(a), Some(b)) = (self.run_offset(mark, node, from), self.run_offset(mark, node, to)) else { continue };
-            let reach = self.reach(g, r);
+            let reach = self.reach(g, i);
             let (lo, hi) = (a.max(reach.from), b.min(reach.to));
             if lo > hi || (lo == hi && a != b) {
                 continue;
@@ -290,14 +306,18 @@ impl RealmArena {
             // (…its font's content box on the run's baseline — the line's, less the run's own shift — where its box's
             // scroll shift and transforms put it)
             let (x0, x1) = (self.place_x(g, r, &reach, lo), self.place_x(g, r, &reach, hi));
+            let (x0, x1) = (x0.min(x1), x0.max(x1));
             let top = r[5] - mark.shift - mark.content[0];
             let rect = self.row_frame(mark, start).rect([r[3] + x0, top, x1 - x0, mark.content[1]]);
             if a == b {
                 out.push(rect);
                 break;
             }
-            // (…the node's pieces on one line one rect, the white space between them in it: Chrome's line fragment)
-            match out.last_mut().filter(|last: &&mut [f64; 4]| last[1] == rect[1] && last[3] == rect[3]) {
+            // (…the node's pieces on one line one rect, the white space between them in it: Chrome's line fragment — one for each
+            // run of one bidi level, as the line put the runs where they are, in logical order: Firefox's, Chrome's left to
+            // right)
+            let one_run = joined.is_some_and(|k| g.rows[k..=i].iter().all(|q| q[13] == r[13]));
+            match out.last_mut().filter(|last: &&mut [f64; 4]| one_run && last[1] == rect[1] && last[3] == rect[3]) {
                 Some(last) => {
                     let right = (last[0] + last[2]).max(rect[0] + rect[2]);
                     last[0] = last[0].min(rect[0]);
@@ -305,6 +325,7 @@ impl RealmArena {
                 }
                 None => out.push(rect),
             }
+            joined = Some(i);
         }
         // (…a caret on an empty line where no piece holds it: zero wide at its start, the line's height)
         if out.is_empty() && from == to {
@@ -332,7 +353,7 @@ impl RealmArena {
                 let r = &g.rows[i];
                 let mark = g.mark(r[0] as usize)?;
                 let top = r[5] - mark.shift - mark.content[0];
-                return Some(self.row_frame(mark, r[1] as u32).rect([r[3] + self.pen_to(g, r, r[2] as u32) + x, top, 0.0, mark.content[1]]));
+                return Some(self.row_frame(mark, r[1] as u32).rect([r[3] + across(r, self.pen_to(g, r, r[2] as u32) + x), top, 0.0, mark.content[1]]));
             }
         }
         self.text_rects(g, node, offset, offset).first().copied()
@@ -356,7 +377,7 @@ impl RealmArena {
                     return Some(j);
                 }
             }
-            let reach = self.reach(g, r);
+            let reach = self.reach(g, i);
             if found.is_none() && reach.from <= at && at <= reach.to {
                 found = Some(i);
             }
@@ -387,7 +408,7 @@ impl RealmArena {
     fn line_end_place(&self, g: &TextView, i: usize) -> (usize, u32, f64) {
         let r = &g.rows[i];
         let (run, end) = (r[0] as usize, r[2] as u32);
-        let reach = self.reach(g, r);
+        let reach = self.reach(g, i);
         let text = g.texts.get(run).and_then(|t| t.as_deref()).unwrap_or(&[]);
         // (…none past a `break-spaces` line's own: its spaces wrap, they do not hang)
         if reach.preserve {
@@ -422,15 +443,19 @@ impl RealmArena {
     // before something it holds after (short of the line's end, `r[10]`): a collapsible run as one space, the first of
     // its characters (a space's width, whatever it collapsed from — a tab, a newline; none for one that only continues a
     // run collapsed before it), a preserved one whole (Chrome). A caret in it, and a range's rect over it, are there.
-    fn reach(&self, g: &TextView, r: &TextRow) -> Reach {
+    // Only white space at the piece's own bidi level, though (`TextRow`): white space the stream resolved to another level
+    // went with the run of that level, which is where the line drew it.
+    fn reach(&self, g: &TextView, i: usize) -> Reach {
+        let r = &g.rows[i];
         let (run, start, end) = (r[0] as usize, r[1] as u32, r[2] as u32);
+        let (other_before, other_after) = (r[14] != r[13], r[15] != r[13]);
         let text = g.texts.get(run).and_then(|t| t.as_deref()).unwrap_or(&[]);
         let mode = g.runs.get(run).map_or(0, |ri| ri.ws_mode);
         let preserve = crate::walk::preserving(mode);
         // (…a newline no space but where white space collapses whole: elsewhere the line break it forces)
         let ws = |i: u32| text.get(i as usize).is_some_and(|&u| crate::rendered::is_collapsible_ws(u) && !(u == 0x0A && (preserve || mode == crate::walk::WS_PRE_LINE)));
         let mut reach = Reach { from: start, to: end, before: 0.0, after: 0.0, preserve };
-        if r[8] > 0.01 {
+        if r[8] > 0.01 && !other_before {
             let mut from = start;
             while from > 0 && ws(from - 1) {
                 from -= 1;
@@ -440,7 +465,7 @@ impl RealmArena {
                 reach.before = if preserve { self.advance(g, r, from, start) } else { self.space(g, r) };
             }
         }
-        if r[8] + self.pen_to(g, r, end) < r[10] - 0.01 {
+        if r[8] + self.pen_to(g, r, end) < r[10] - 0.01 && !other_after {
             let mut to = end;
             while ws(to) {
                 to += 1;
@@ -452,18 +477,19 @@ impl RealmArena {
         }
         reach
     }
-    // …and where in the piece a place in that reach is, from its start — in a collapsed run, on its one space's far side
-    // but before its first character.
+    // …and where in the piece a place in that reach is, from its left edge (`across`): from its start — in a collapsed run,
+    // on its one space's far side but before its first character.
     fn place_x(&self, g: &TextView, r: &TextRow, reach: &Reach, at: u32) -> f64 {
         let (start, end) = (r[1] as u32, r[2] as u32);
-        if at < start {
-            return -if reach.preserve { self.advance(g, r, at, start) } else if at == reach.from { reach.before } else { 0.0 };
-        }
-        if at > end {
+        let from_start = if at < start {
+            -if reach.preserve { self.advance(g, r, at, start) } else if at == reach.from { reach.before } else { 0.0 }
+        } else if at > end {
             let past = self.pen_to(g, r, end);
-            return past + if reach.preserve { self.advance(g, r, end, at) } else { reach.after };
-        }
-        self.pen_to(g, r, at)
+            past + if reach.preserve { self.advance(g, r, end, at) } else { reach.after }
+        } else {
+            self.pen_to(g, r, at)
+        };
+        across(r, from_start)
     }
 
     // How far the piece `r` draws from its start to its run's offset `to` — past its end, over the run's text on — at its
@@ -583,18 +609,16 @@ impl RealmArena {
             let r = &g.rows[j];
             r[1] != r[2] && g.mark(r[0] as usize).and_then(|m| source_at(&m.sources, r[1] as u32)).is_some_and(|s| self.holds(root, s.node))
         };
-        let (rows, line) = (g.rows, g.line_of(i).filter(held));
-        let k = if end {
-            line.max_by(|&a, &b| (rows[a][3] + rows[a][6]).total_cmp(&(rows[b][3] + rows[b][6])))
-        } else {
-            line.min_by(|&a, &b| rows[a][3].total_cmp(&rows[b][3]))
-        }?;
+        // (…the line's first piece or its last in LOGICAL order, its rows' — the start of a line is where its text starts,
+        // wherever a reordering put that)
+        let (rows, mut line) = (g.rows, g.line_of(i).filter(held));
+        let k = if end { line.last() } else { line.next() }?;
         let r = &rows[k];
         let place = if end {
             let (run, to, _) = self.line_end_place(g, k);
             self.run_place(g, run, to)?
         } else {
-            let reach = self.reach(g, r);
+            let reach = self.reach(g, k);
             self.run_place(g, r[0] as usize, if reach.preserve { reach.from } else { r[1] as u32 })?
         };
         let wrapped = end && r[12] != 0.0;

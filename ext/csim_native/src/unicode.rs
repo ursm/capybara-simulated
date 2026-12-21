@@ -150,16 +150,6 @@ pub(crate) fn first_strong_direction(units: &[u16]) -> Option<bool> {
     })
 }
 
-// …and a PARAGRAPH's base direction by UAX #9 P2–P3 (`unicode-bidi: plaintext`): its first strong character's that is
-// not inside an isolate (LRI / RLI / FSI … PDI), none past its first paragraph separator.
-pub(crate) fn paragraph_direction(units: &[u16]) -> Option<bool> {
-    match unicode_bidi::get_base_direction(String::from_utf16_lossy(units).as_str()) {
-        unicode_bidi::Direction::Rtl => Some(true),
-        unicode_bidi::Direction::Ltr => Some(false),
-        unicode_bidi::Direction::Mixed => None,
-    }
-}
-
 fn in_ranges(table: &[(u32, u32)], cp: u32) -> bool {
     table
         .binary_search_by(|&(lo, hi)| {

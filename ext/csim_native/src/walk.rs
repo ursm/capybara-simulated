@@ -3071,7 +3071,7 @@ impl<'a> Walk<'a> {
         // (…and its paragraphs their own direction where its block's do: Chrome and Firefox right-align
         // a Hebrew line on either side of a block child of a `plaintext` block)
         r.text_align = align;
-        r.plaintext = plaintext(style);
+        r.unicode_bidi = unicode_bidi(style);
         r.anon_group = true;
         self.commit(anon, g);
         Ok(())
@@ -3492,7 +3492,7 @@ impl<'a> Walk<'a> {
         r.strut_asc = strut.asc;
         r.ws_mode = ws_mode;
         r.text_align = line_align(style);
-        r.plaintext = plaintext(style);
+        r.unicode_bidi = unicode_bidi(style);
         r.indent_px = indent.px;
         r.indent_frac = indent.frac;
         r.indent_math = indent_math;
@@ -4774,7 +4774,7 @@ impl<'a> Walk<'a> {
         rec.indent_hanging = indent_bits & 256 != 0;
         rec.indent_each_line = indent_bits & 512 != 0;
         rec.text_align = align;
-        rec.plaintext = plaintext(style);
+        rec.unicode_bidi = unicode_bidi(style);
         rec.ws_mode = ws_mode;
         // Only white space: an empty block — unless an inline box or a `<wbr>` occupies a line, where a first-line
         // indent is taken, or the block keeps a line for nothing (`keeps_line`).
@@ -5201,6 +5201,8 @@ impl<'a> Walk<'a> {
             rel_yf: rel.yf,
             rel_yi: rel.yi,
             rel_math,
+            unicode_bidi: unicode_bidi(cs),
+            rtl: cs.get_inherited_box().direction == Direction::Rtl,
         });
         Ok(self.entries.len() - 1)
     }
@@ -5671,7 +5673,7 @@ pub(crate) fn fresh_record() -> Input {
         caption_side: 0,
         rtl: 0,
         text_align: 0,
-        plaintext: false,
+        unicode_bidi: crate::bidi::BIDI_NORMAL,
         keeps_line: false,
         contained: false,
         line_clamp: 0,
@@ -6482,6 +6484,18 @@ fn line_align(style: &ComputedValues) -> u8 {
 // plaintext`, CSS Writing Modes 3 §2.4.2).
 fn plaintext(style: &ComputedValues) -> bool {
     style.get_text().unicode_bidi == style::computed_values::unicode_bidi::T::Plaintext
+}
+// A box's `unicode-bidi`, as the line layout reads it (bidi.rs `BIDI_*`): an inline box's, and a text block's.
+fn unicode_bidi(style: &ComputedValues) -> u8 {
+    use style::computed_values::unicode_bidi::T as UnicodeBidi;
+    match style.get_text().unicode_bidi {
+        UnicodeBidi::Normal => crate::bidi::BIDI_NORMAL,
+        UnicodeBidi::Embed => crate::bidi::BIDI_EMBED,
+        UnicodeBidi::Isolate => crate::bidi::BIDI_ISOLATE,
+        UnicodeBidi::BidiOverride => crate::bidi::BIDI_OVERRIDE,
+        UnicodeBidi::IsolateOverride => crate::bidi::BIDI_ISOLATE_OVERRIDE,
+        UnicodeBidi::Plaintext => crate::bidi::BIDI_PLAINTEXT,
+    }
 }
 // Whether an inline box isolates its content from the paragraph around it (`isolate`, `isolate-override`, `plaintext`):
 // a neutral to that paragraph's direction (`Run::isolated`).

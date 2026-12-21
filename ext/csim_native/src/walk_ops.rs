@@ -383,14 +383,17 @@ fn words(rows: &[crate::layout::TextRow], runs: &[crate::layout::Run], run_texts
             out.push(*r);
             continue;
         };
-        // (…walking its code points: a word from its first unit to the space after it, its width the steps over it)
+        // (…walking its code points: a word from its first unit to the space after it, its width the steps over it — from
+        // the piece's right edge in a right-to-left one)
+        let across = |x: f64, w: f64| r[3] + if r[13] % 2.0 == 1.0 { r[6] - x - w } else { x };
         let (mut pen, mut unit, mut word): (f64, usize, Option<(usize, f64, f64)>) = (0.0, 0, None);
         for (k, cp) in crate::font::code_points(piece).enumerate() {
             let step = per.get(k * 3 + 1).copied().unwrap_or(0.0);
             let len = if cp > 0xFFFF { 2 } else { 1 };
             if cp == 0x20 {
                 if let Some((ws, x, w)) = word.take() {
-                    out.push([r[0], (start + ws) as f64, (start + unit) as f64, r[3] + x, r[4], r[5], w, r[7], r[8] + x, r[9], r[10], r[11], r[12]]);
+                    let before = if ws == 0 { r[14] } else { r[13] };
+                    out.push([r[0], (start + ws) as f64, (start + unit) as f64, across(x, w), r[4], r[5], w, r[7], r[8] + x, r[9], r[10], r[11], r[12], r[13], before, r[13]]);
                 }
             } else {
                 let (_, _, w) = word.get_or_insert((unit, pen, 0.0));
@@ -400,7 +403,8 @@ fn words(rows: &[crate::layout::TextRow], runs: &[crate::layout::Run], run_texts
             unit += len;
         }
         if let Some((ws, x, w)) = word {
-            out.push([r[0], (start + ws) as f64, end as f64, r[3] + x, r[4], r[5], w, r[7], r[8] + x, r[9], r[10], r[11], r[12]]);
+            let before = if ws == 0 { r[14] } else { r[13] };
+            out.push([r[0], (start + ws) as f64, end as f64, across(x, w), r[4], r[5], w, r[7], r[8] + x, r[9], r[10], r[11], r[12], r[13], before, r[15]]);
         }
     }
     out
@@ -431,7 +435,7 @@ fn paint_rows(rows: &[crate::layout::TextRow], paint: &[walk::PaintMark], runs: 
             }
         }
         let placeholder = f64::from(u8::from(mark.is_some_and(|m| m.placeholder)));
-        out.extend([r[3], r[4], r[5] - mark.map_or(0.0, |m| m.shift), r[6], r[7], owner, placeholder, from as f64, ((steps.len() - from) / 3) as f64]);
+        out.extend([r[3], r[4], r[5] - mark.map_or(0.0, |m| m.shift), r[6], r[7], owner, placeholder, from as f64, ((steps.len() - from) / 3) as f64, r[13] % 2.0]);
         strings.push(piece);
     }
     (out, strings, steps)

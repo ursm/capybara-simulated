@@ -759,10 +759,13 @@ RSpec.describe 'save_screenshot', engine_global: true do
   end
 
   # `unicode-bidi: plaintext` takes a paragraph's direction from its first strong character outside any isolate (UAX #9
-  # P2), as CSS Writing Modes says: an RLI…PDI around Latin text, then Hebrew, is a right-to-left paragraph.
+  # P2), as CSS Writing Modes says: an RLI…PDI around Latin text, then Hebrew, is a right-to-left paragraph — the
+  # isolate first from the right, its Latin drawn left to right, the Hebrew left of it right to left.
   it "takes a plaintext paragraph's direction past its isolates" do
-    s = page_with('<p dir=ltr style="unicode-bidi:plaintext">&#x2067;abc&#x2069;&#x5e9;&#x5dc;</p>')
-    got = s.evaluate_script('RustyRacer.steps.paintTexts().map((t) => t.direction)').uniq
-    expect(got).to eq(['rtl'])
+    s = page_with('<p dir=ltr style="unicode-bidi:plaintext;width:300px">&#x2067;abc&#x2069;&#x5e9;&#x5dc;</p>')
+    latin, hebrew = s.evaluate_script('RustyRacer.steps.paintRuns().filter((r) => r.width > 0)')
+    expect([latin['rtl'], hebrew['rtl']]).to eq([false, true])
+    expect(latin['x'] + latin['width']).to be_within(0.01).of(300)
+    expect(hebrew['x'] + hebrew['width']).to be_within(0.01).of(latin['x'])
   end
 end

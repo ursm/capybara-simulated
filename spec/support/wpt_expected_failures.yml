@@ -9983,7 +9983,6 @@ css/css-scroll-anchoring/reading-scroll-forces-anchoring.html:
 - Reading scroll position forces scroll anchoring adjustment.
 - "[harness] ERROR"
 css/css-scroll-anchoring/start-edge-in-block-layout-direction.html:
-- Horizontal RTL.
 - Sideways-LR LTR.
 - Sideways-LR RTL.
 - Sideways-RL LTR.
@@ -63700,66 +63699,8 @@ html/dom/elements/global-attributes/dir-auto-dynamic-simple-replace.html:
 html/dom/elements/global-attributes/dir-auto-dynamic-simple-textContent.html:
 - "== html/dom/elements/global-attributes/dir-auto-dynamic-simple-ref.html (never
   ready to capture)"
-html/dom/elements/global-attributes/dir-shadow-37.html:
-- "== html/dom/elements/global-attributes/dir-shadow-37-ref.html"
 html/dom/elements/global-attributes/dir-shadow-39.html:
 - "== html/dom/elements/global-attributes/dir-shadow-39-ref.html"
-html/dom/elements/global-attributes/dir_auto-isolate.html:
-- "== html/dom/elements/global-attributes/dir_auto-isolate-ref.html"
-html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-001a.html:
-- "== html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/reference/dir-isolation-001-ref.html"
-html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-001b.html:
-- "== html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/reference/dir-isolation-001-ref.html"
-html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-001c.html:
-- "== html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/reference/dir-isolation-001-ref.html"
-html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-002a.html:
-- "== html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/reference/dir-isolation-002a-ref.html"
-html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-002b.html:
-- "== html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/reference/dir-isolation-002b-ref.html"
-html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-002c.html:
-- "== html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/reference/dir-isolation-002c-ref.html"
-html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-003a.html:
-- "== html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/reference/dir-isolation-003-ref.html"
-html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-003b.html:
-- "== html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/reference/dir-isolation-003-ref.html"
-html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-003c.html:
-- "== html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/reference/dir-isolation-003-ref.html"
-html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-004a.html:
-- "== html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/reference/dir-isolation-004-ref.html"
-html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-004b.html:
-- "== html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/reference/dir-isolation-004-ref.html"
-html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-004c.html:
-- "== html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/reference/dir-isolation-004-ref.html"
-html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-005a.html:
-- "== html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/reference/dir-isolation-005-ref.html"
-html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-005b.html:
-- "== html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/reference/dir-isolation-005-ref.html"
-html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-005c.html:
-- "== html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/reference/dir-isolation-005-ref.html"
-html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-006a.html:
-- "== html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/reference/dir-isolation-006-ref.html"
-html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-006b.html:
-- "== html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/reference/dir-isolation-006-ref.html"
-html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-006c.html:
-- "== html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/reference/dir-isolation-006c-ref.html"
-html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-007a.html:
-- "== html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/reference/dir-isolation-007-ref.html"
-html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-007b.html:
-- "== html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/reference/dir-isolation-007-ref.html"
-html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-007c.html:
-- "== html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/reference/dir-isolation-007-ref.html"
-html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-008a.html:
-- "== html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/reference/dir-isolation-008-ref.html"
-html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-008b.html:
-- "== html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/reference/dir-isolation-008-ref.html"
-html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-008c.html:
-- "== html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/reference/dir-isolation-008-ref.html"
-html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-009a.html:
-- "== html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/reference/dir-isolation-009-ref.html"
-html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-009b.html:
-- "== html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/reference/dir-isolation-009b-ref.html"
-html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-009c.html:
-- "== html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/reference/dir-isolation-009b-ref.html"
 html/dom/elements/the-innertext-and-outertext-properties/getter.html:
 - '::first-letter styles applied ("<div class=''first-letter-uppercase'' style=''width:0''>abc
   def")'
@@ -64574,8 +64515,6 @@ html/interaction/focus/document-level-focus-apis/document-has-system-focus.html:
 html/interaction/focus/sequential-focus-navigation-starting-point.html:
 - Focus navigation starting point should be maintained when slotted focused element
   is removed.
-html/rendering/bidi-rendering/slot-no-isolate-001.html:
-- "== html/rendering/bidi-rendering/slot-no-isolate-001-ref.html"
 html/rendering/bindings/the-select-element-0/option-label.html:
 - "== html/rendering/bindings/the-select-element-0/option-label-ref.html"
 html/rendering/non-replaced-elements/form-controls/input-line-height-computed.html:
@@ -64871,10 +64810,6 @@ html/rendering/the-details-element/details-pseudo-elements-005.html:
 - "== html/rendering/the-details-element/details-pseudo-elements-005-ref.html"
 html/rendering/the-details-element/details-pseudo-elements-006.html:
 - "::details-content matches :hover when mouse pointer is over it"
-html/rendering/the-details-element/summary-display-flex.html:
-- "== html/rendering/the-details-element/summary-display-flex-ref.html"
-html/rendering/the-details-element/summary-display-inline-flex.html:
-- "== html/rendering/the-details-element/summary-display-inline-flex-ref.html"
 html/rendering/widgets/appearance/appearance-animation-002.html:
 - "== html/rendering/widgets/appearance/appearance-animation-002-ref.html"
 html/rendering/widgets/appearance/appearance-transition-003.html:
@@ -65514,8 +65449,6 @@ html/semantics/interactive-elements/the-dialog-element/inertness-with-modal-dial
   of the outer iframe aren't marked as inert.
 - Modal dialogs in the main document and outer iframe mark outer nodes as inert. Contents
   of the outer iframe aren't marked as inert.
-html/semantics/interactive-elements/the-dialog-element/modal-dialog-display-contents.html:
-- "== html/semantics/interactive-elements/the-dialog-element/modal-dialog-display-contents-ref.html"
 html/semantics/interactive-elements/the-dialog-element/modal-dialog-generated-content.html:
 - "== html/semantics/interactive-elements/the-dialog-element/modal-dialog-generated-content-ref.html"
 html/semantics/interactive-elements/the-dialog-element/modal-dialog-in-iframe.html:

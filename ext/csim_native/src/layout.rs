@@ -280,10 +280,11 @@ pub(crate) struct Input {
     // 0 left, 1 right, 2 center, 3 justify — or, in a block whose paragraphs find their own direction
     // (`plaintext`), LOGICAL where it is `start` / `end`: 4 start, 5 end. It moves a line's content (`line_layout`).
     pub(crate) text_align: u8,
-    // `unicode-bidi: plaintext` on a text block (CSS Writing Modes 3 §2.4.2): each bidi paragraph of its lines — up to
-    // a forced break — takes the direction of its first strong character (`paragraph_rtl`), not the block's, and its
-    // lines start, align and indent from that side.
-    pub(crate) plaintext: bool,
+    // A text block's `unicode-bidi` (bidi.rs `BIDI_*`, CSS Writing Modes 3 §2.4.1): `plaintext`, where each bidi
+    // paragraph of its lines — up to a forced break — takes the direction of its first strong character
+    // (`paragraph_rtl`), not the block's, and its lines start, align and indent from that side; `bidi-override` and
+    // `isolate-override`, where its inline content is overridden to its direction.
+    pub(crate) unicode_bidi: u8,
     // Whether a text block that nothing makes a line of has one all the same, of its strut alone (walk.rs `keeps_line`).
     pub(crate) keeps_line: bool,
     // A box its contents give no baseline: layout containment's (CSS Contain 2 §3.3), and skipped contents' (walk.rs
@@ -624,7 +625,7 @@ impl InlineBox {
     pub(crate) fn same(&self, o: &InlineBox) -> bool {
         let InlineBox {
             ml, right, mr, top, bottom, own_h, own_asc, strut_asc, strut_lh, quirky, rel_x, rel_y, bt, br, bb, bl, f_ml,
-            f_left, f_right, f_mr, f_top, f_bottom, left, math, rel_xf, rel_yf, rel_yi, rel_math,
+            f_left, f_right, f_mr, f_top, f_bottom, left, math, rel_xf, rel_yf, rel_yi, rel_math, unicode_bidi, rtl,
         } = self;
         ml.bit_eq(&o.ml) && right.bit_eq(&o.right) && mr.bit_eq(&o.mr) && top.bit_eq(&o.top) && bottom.bit_eq(&o.bottom)
             && own_h.bit_eq(&o.own_h) && own_asc.bit_eq(&o.own_asc) && strut_asc.bit_eq(&o.strut_asc)
@@ -633,11 +634,12 @@ impl InlineBox {
             && f_left.bit_eq(&o.f_left) && f_right.bit_eq(&o.f_right) && f_mr.bit_eq(&o.f_mr) && f_top.bit_eq(&o.f_top)
             && f_bottom.bit_eq(&o.f_bottom) && left.bit_eq(&o.left) && math.bit_eq(&o.math) && rel_xf.bit_eq(&o.rel_xf)
             && rel_yf.bit_eq(&o.rel_yf) && rel_yi.bit_eq(&o.rel_yi) && rel_math.bit_eq(&o.rel_math)
+            && unicode_bidi.bit_eq(&o.unicode_bidi) && rtl.bit_eq(&o.rtl)
     }
 }
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, plaintext, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, block_axis_is_x, decl_edges_x, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch_x, grid_self, inset_self, grid_justify, grid_align, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, block_axis_is_x, decl_edges_x, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch_x, grid_self, inset_self, grid_justify, grid_align, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -703,7 +705,7 @@ impl Input {
             && caption_side.bit_eq(&o.caption_side)
             && rtl.bit_eq(&o.rtl)
             && text_align.bit_eq(&o.text_align)
-            && plaintext.bit_eq(&o.plaintext)
+            && unicode_bidi.bit_eq(&o.unicode_bidi)
             && keeps_line.bit_eq(&o.keeps_line)
             && contained.bit_eq(&o.contained)
             && line_clamp.bit_eq(&o.line_clamp)
@@ -1411,6 +1413,10 @@ pub(crate) struct InlineBox {
     // …and its comparison functions' share, a PROGRAM per axis: across, and down where the height is
     // definite.
     pub(crate) rel_math: [u32; 2],
+    // Its `unicode-bidi` (bidi.rs `BIDI_*`) and whether its `direction` is rtl: the explicit embedding it opens around its
+    // content, and that embedding's direction.
+    pub(crate) unicode_bidi: u8,
+    pub(crate) rtl: bool,
 }
 impl InlineBox {
     // Its edges resolved in a block `content_w` wide: the fractions folded into the lengths, between their bounds —
@@ -1429,6 +1435,17 @@ impl InlineBox {
         self.bottom = at(5, self.bottom, self.f_bottom);
         self
     }
+    // …and with its OPEN run's edges its physical RIGHT ones and its CLOSE run's its left ones, where its direction is rtl
+    // on a line that reorders — its START edge, which goes down on the first line it is on (CSS 2.1 §8.6): what the line
+    // has to fit before its content, and what after. (Where on its line each goes is the reordering's: bidi.rs
+    // `LineOrder`, which puts its left edge on its content's left.)
+    fn oriented(mut self, reorders: bool) -> InlineBox {
+        if reorders && self.rtl {
+            std::mem::swap(&mut self.ml, &mut self.mr);
+            std::mem::swap(&mut self.left, &mut self.right);
+        }
+        self
+    }
 }
 // …and what the pass answers for one: [inline index, x, y, w, h] per fragment, in document coordinates.
 pub(crate) type FragRow = [f64; 5];
@@ -1441,17 +1458,19 @@ pub(crate) type FragRow = [f64; 5];
 // from — its line's height, the band a point on the line falls in, and the pen its line's content ends at (its hanging
 // white space off), which says whether a space after the piece is on the line; then how many pieces of its line come
 // before it — a line's pieces are consecutive rows, so one line is the rows from a 0 to the next 0 — and 1 where a soft
-// wrap ended its line (not a `<br>`, a preserved newline, or its block's end), the white space it hangs a wrap's. In the
-// block's border-box frame until `place` moves it into the document's, as a fragment is. Only glyph-bearing pieces:
+// wrap ended its line (not a `<br>`, a preserved newline, or its block's end), the white space it hangs a wrap's; and its
+// bidi level (bidi.rs), its characters running from its right edge where that is odd — it reads right to left — and the
+// levels of the characters just before and after it, which the white space there is drawn at (`Levels::around`). In
+// the block's border-box frame until `place` moves it into the document's, as a fragment is. Only glyph-bearing pieces:
 // white space draws nothing.
-pub(crate) type TextRow = [f64; 13];
+pub(crate) type TextRow = [f64; 16];
 
 // A line layout's text pieces in its box's frame — moved `dx` across and `dy` down — their runs numbered in the pass's
 // stream from `rs`.
 fn pieces_in(rows: &[TextRow], rs: usize, dx: f64, dy: f64) -> Vec<TextRow> {
     rows.iter()
-        .map(|&[run, start, end, x, y, baseline, w, justify, pen, h, line_end, on_line, wrapped]| {
-            [run + rs as f64, start, end, x + dx, y + dy, baseline + dy, w, justify, pen, h, line_end, on_line, wrapped]
+        .map(|&[run, start, end, x, y, baseline, w, justify, pen, h, line_end, on_line, wrapped, level, before, after]| {
+            [run + rs as f64, start, end, x + dx, y + dy, baseline + dy, w, justify, pen, h, line_end, on_line, wrapped, level, before, after]
         })
         .collect()
 }
@@ -1468,6 +1487,9 @@ struct FragLine {
     hang_right: f64,
     hang_pending: bool,
     asc: f64,
+    // …and, on a line that reorders (bidi.rs `LineOrder`), the pieces the box's stretch of it lies in once it has, each a
+    // fragment of its own: one for each run of one bidi level it holds, in logical order (`LineOrder::interval`).
+    pieces: Vec<[f64; 2]>,
 }
 // …and the box itself as the line layout sees it: where it OPENED (`open_x` / `open_top` / `open_line`, which an
 // EMPTY box's fragment is read off), and — where the line it opened on became a line — that line's ascent (`on_line`),
@@ -1483,6 +1505,9 @@ struct Frag {
     // The last line (as `line_no + 1`, 0 none) text of its OWN went down on, or a `<br>` in it ended — what decides the
     // strut of a box the quirk spares only for its own text (`InlineBox::quirky`), line by line.
     direct_line: usize,
+    // …and, on a line that reorders, the items it holds of what the line noted for its reordering (`bidi::LineOrder`):
+    // from the first it noted on the line, to past the last — `usize::MAX` while it is still open.
+    segs: [usize; 2],
 }
 // One box still OPEN on the line layout's stack: its opening edge (margin + border + padding), whether that has gone
 // down on a line yet, its `Frag`, and its own `white-space` mode (`Run::ws_mode`).
@@ -1577,8 +1602,12 @@ fn inline_box(idx: usize) -> InlineBox {
         rel_x: 0.0, rel_y: 0.0, bt: 0.0, br: 0.0, bb: 0.0, bl: 0.0,
         f_ml: 0.0, f_left: 0.0, f_right: 0.0, f_mr: 0.0, f_top: 0.0, f_bottom: 0.0,
         left: 0.0, math: [NO_MATH; 6],
-        rel_xf: 0.0, rel_yf: 0.0, rel_yi: 0.0, rel_math: [NO_MATH; 2],
+        rel_xf: 0.0, rel_yf: 0.0, rel_yi: 0.0, rel_math: [NO_MATH; 2], unicode_bidi: crate::bidi::BIDI_NORMAL, rtl: false,
     })
+}
+// …and only its `unicode-bidi` and whether its direction is rtl (`bidi::needed`, which asks it of every box of a block).
+fn inline_bidi(idx: usize) -> (u8, bool) {
+    FRAG_PASS.with(|m| m.borrow().as_ref().and_then(|p| p.table.get(idx).map(|b| (b.unicode_bidi, b.rtl)))).unwrap_or((crate::bidi::BIDI_NORMAL, false))
 }
 fn store_frags(i: usize, rows: Vec<FragRow>) {
     FRAG_PASS.with(|m| {
@@ -1595,7 +1624,8 @@ fn store_frags(i: usize, rows: Vec<FragRow>) {
     });
 }
 // The PADDING box of an inline box as a containing block (CSS 2.1 §10.1): from its FIRST fragment's top-left to
-// its LAST one's bottom-right — not their union — less its borders; the first fragment of its entry `first` and the last
+// its LAST one's bottom-right — not their union — less its borders (an rtl one's from the first's top-right to the
+// last's bottom-left); the first fragment of its entry `first` and the last
 // of `last`, which are two where it is broken around a block-level box, each of the anonymous block its piece is on.
 // Asked by `place_out_of_flow` for out-of-flow box `c`, after `place` has moved the fragments of a record that is an
 // ancestor of `c` or before it into the document's frame; a later one, the anonymous block of a last piece after a
@@ -1617,12 +1647,9 @@ fn inline_padding_box(first: usize, last: usize, c: usize, inputs: &[Cell<Input>
             Some(r)
         };
         let (first, last, ib) = (frag(first, false)?, frag(last, true)?, p.table.get(first)?);
-        Some((
-            first[1] + ib.bl,
-            first[2] + ib.bt,
-            (last[1] + last[3] - first[1] - ib.bl - ib.br).max(0.0),
-            (last[2] + last[4] - first[2] - ib.bt - ib.bb).max(0.0),
-        ))
+        // (…an rtl one's from its first fragment's top-RIGHT to its last one's bottom-LEFT: its fragments run from the right)
+        let (l, r) = if ib.rtl { (last[1], first[1] + first[3]) } else { (first[1], last[1] + last[3]) };
+        Some((l + ib.bl, first[2] + ib.bt, (r - l - ib.bl - ib.br).max(0.0), (last[2] + last[4] - first[2] - ib.bt - ib.bb).max(0.0)))
     })
 }
 // …and moved with the box that holds them: by `place` into the document's frame, by a table cell's
@@ -1668,7 +1695,7 @@ fn control_lines(i: usize, n: &Input, w: f64, chrome: Option<f64>, runs: &[Run],
     let (rs, re) = (n.run_start.max(0) as usize, (n.run_start + n.run_count).max(0) as usize);
     let content_w = n.content_w(w);
     let indent = (bounded(n.indent_px + n.indent_frac * content_w, n.indent_math, content_w), n.indent_hanging, n.indent_each_line, n.indent_spent);
-    let style = LineStyle { ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), plaintext: n.plaintext, indent, pct_h: f64::NAN };
+    let style = LineStyle { ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), unicode_bidi: n.unicode_bidi, indent, pct_h: f64::NAN };
     let Some(ll) = line_layout(&runs[rs..re], &run_texts[rs..re], n.strut_lh, n.strut_asc, content_w, &mut Vec::new(), &[], 0.0, content_w, 0.0, style) else {
         failed.set(true);
         return;
@@ -1909,7 +1936,7 @@ fn paragraph_rtl(runs: &[Run], run_texts: &[RunText], ri: usize, at: usize) -> O
                     if c == '\n' && keeps_newlines {
                         return None;
                     }
-                    match unicode_bidi::bidi_class(c) {
+                    match crate::bidi::bidi_class(c) {
                         LRI | RLI | FSI => depth += 1,
                         PDI => depth = depth.saturating_sub(1),
                         L if depth == 0 => return Some(false),
@@ -1969,8 +1996,8 @@ struct LineStyle {
     ws_mode: u8,
     align:   u8,
     rtl:     bool,
-    // (…whether its paragraphs find their own direction: `Input::plaintext`)
-    plaintext: bool,
+    // (…its `unicode-bidi`: `Input::unicode_bidi`)
+    unicode_bidi: u8,
     indent:  (f64, bool, bool, bool), // `text-indent`: px, hanging, each-line, first-line-spent (Input::indent_px)
     // The block's content height where definite (NaN where not): what a relative inline box's — or an out-of-flow
     // marker's — vertical percentage offset resolves against.
@@ -2011,7 +2038,8 @@ fn line_layout(
     top: f64,
     style: LineStyle,
 ) -> Option<LineLayout> {
-    let LineStyle {ws_mode, align, rtl, plaintext, indent, pct_h} = style;
+    let LineStyle {ws_mode, align, rtl, unicode_bidi, indent, pct_h} = style;
+    let plaintext = unicode_bidi == crate::bidi::BIDI_PLAINTEXT;
     // The direction of the bidi paragraph the line is in: the block's — or, where its paragraphs find their own
     // (`plaintext`), the first strong character's of each, left-to-right where it has none (UAX #9 P3, whatever the
     // block's `direction`: Chrome and Firefox), set again at every forced break (`break_line!`). Its lines start, align
@@ -2020,6 +2048,13 @@ fn line_layout(
     // Chrome starts it there); a Cell for the reason `indent_now` is one.
     let paragraph_dir = |ri: usize, at: usize| if plaintext { paragraph_rtl(runs, run_texts, ri, at).unwrap_or(false) } else { rtl };
     let line_rtl = std::cell::Cell::new(paragraph_dir(0, 0));
+    // The bidi levels of the stream (bidi.rs `Levels`), where its lines need reordering — none where every level is 0 and
+    // the lines are in visual order as they are placed, which is every block of a page with no right-to-left text in
+    // it (`bidi::needed`). Each line is then broken in LOGICAL order, as ever, and put in visual order as it closes.
+    let bidi = crate::bidi::needed(runs, run_texts, rtl, unicode_bidi, &inline_bidi).then(|| crate::bidi::Levels::new(runs, run_texts, rtl, unicode_bidi, &inline_bidi));
+    // …what the current line placed, at its level, in the order it placed it — its text's stretches, its atomics, its
+    // inline boxes' edges — which its close reorders (`bidi::LineOrder`). Nothing is noted where the lines do not reorder.
+    let mut line_segs: Vec<crate::bidi::Placed> = Vec::new();
     // (A Cell for the same reason `indent_now` is one: the band closures read the context the float arm writes.)
     let floats = std::cell::RefCell::new(floats);
     // The three orthogonal `white-space` behaviours (see Input::ws_mode), as ONE closed table rather than
@@ -2139,6 +2174,19 @@ fn line_layout(
     // §9.4.2): every box in open order, and the boxes this line holds pieces of (`line_frags`), left empty
     // (`line_empties`) or has a hanging space in (`line_hangs`), for the close to shift and settle.
     let mut frags: Vec<Frag> = Vec::new();
+    // (…an edge of the inline box `$fi`, its opening one or its closing one, whichever physical side that is: its margin, or
+    // its border and padding, each where it is non-zero)
+    macro_rules! note_edge {
+        ($at:expr, $to:expr, $fi:expr, $opening:expr, $margin:expr) => {{
+            let (at, to): (f64, f64) = ($at, $to);
+            if bidi.is_some() && to != at {
+                let (frag, opening, margin): (usize, bool, bool) = ($fi, $opening, $margin);
+                let left = opening != frags[frag].ib.rtl;
+                let kind = crate::bidi::Kind::Edge { frag, opening, left, margin };
+                line_segs.push(crate::bidi::Placed { at, to, level: 0, kind, before: 0, after: 0 });
+            }
+        }};
+    }
     // …and the ones still OPEN, innermost last, each with its opening edge and whether that has gone down yet —
     // the unplaced ones' sum is reserved in the fit test until the first content flushes it onto the line.
     let mut open: Vec<OpenBox> = Vec::new();
@@ -2162,6 +2210,7 @@ fn line_layout(
                     hang_right: f64::NEG_INFINITY,
                     hang_pending: false,
                     asc: 0.0,
+                    pieces: Vec::new(),
                 });
                 line_frags.push(fi);
             }
@@ -2197,19 +2246,40 @@ fn line_layout(
     // content edge, advance, the relative offset of the inlines around it) — settled at close against the line's
     // alignment and baseline, and the pieces every closed line settled. Nothing is recorded otherwise.
     let recording = records_texts();
-    let mut line_pieces: Vec<(usize, f64, f64, f64, f64, f64, f64)> = Vec::new();
+    let mut line_pieces: Vec<(usize, f64, f64, f64, f64, f64, f64, [u8; 3], usize)> = Vec::new();
     let mut texts: Vec<TextRow> = Vec::new();
     // A piece of text that DRAWS went down at `$at`, `$w` wide: text `$start..$end` of run `$ri` (empty for a soft
     // hyphen's hyphen), inside the inline box `$inner` — whose `position: relative` offset moves its glyphs. That offset
-    // is the whole CHAIN's — every relative inline around the run — where a fragment takes only its own.
+    // is the whole CHAIN's — every relative inline around the run — where a fragment takes only its own. On a line that
+    // reorders, a piece is as many pieces as it has stretches of one bidi level, each measured where it starts (a hyphen
+    // at the level of the soft hyphen it shows for).
     macro_rules! note_text {
         ($ri:expr, $start:expr, $end:expr, $at:expr, $w:expr, $inner:expr) => {{
-            if let Some(fi) = $inner {
+            let (ri, start, end, at, w): (usize, usize, usize, f64, f64) = ($ri, $start, $end, $at, $w);
+            let inner: Option<usize> = $inner;
+            if let Some(fi) = inner {
                 frags[fi].direct_line = line_no + 1;
             }
-            if recording {
-                let (rx, ry) = $inner.map_or((0.0, 0.0), |fi: usize| (frags[fi].ib.rel_x, frags[fi].ib.rel_y));
-                line_pieces.push(($ri, $start as f64, $end as f64, $at, $w, rx, ry));
+            let (rx, ry) = inner.map_or((0.0, 0.0), |fi| (frags[fi].ib.rel_x, frags[fi].ib.rel_y));
+            match &bidi {
+                None => {
+                    if recording {
+                        line_pieces.push((ri, start as f64, end as f64, at, w, rx, ry, [0; 3], 0));
+                    }
+                }
+                Some(levels) => {
+                    let stretches = if start == end { vec![(start, end, levels.of(ri, start.saturating_sub(1)))] } else { levels.stretches(ri, start, end) };
+                    let mut x = at;
+                    for (k, &(s, e, level)) in stretches.iter().enumerate() {
+                        let sw = if k + 1 == stretches.len() { at + w - x } else { measure_at(&runs[ri], &run_texts[ri].as_deref()?[s..e], x)? };
+                        let (before, after) = levels.around(ri, s, e.max(s + 1));
+                        if recording {
+                            line_pieces.push((ri, s as f64, e as f64, x, sw, rx, ry, [level, before, after], line_segs.len()));
+                        }
+                        line_segs.push(crate::bidi::Placed { at: x, to: x + sw, level, kind: crate::bidi::Kind::Text, before, after });
+                        x += sw;
+                    }
+                }
             }
         }};
     }
@@ -2246,10 +2316,22 @@ fn line_layout(
         };
         ($ri:expr, $after_atomic:expr) => {{
             let wraps_at = |d: usize| -> Option<bool> { Some(if d == 0 { outer_wraps } else { !ws_modes(open[d - 1].ws)?.0 }) };
-            glued_width(&runs[$ri + 1..], &run_texts[$ri + 1..], &ws_modes, content_w, pct_h, Glue { wraps_at: &wraps_at, depth: open.len(), after_atomic: $after_atomic })?
+            glued_width(&runs[$ri + 1..], &run_texts[$ri + 1..], &ws_modes, content_w, pct_h, Glue { wraps_at: &wraps_at, depth: open.len(), after_atomic: $after_atomic, reorders: bidi.is_some() })?
         }};
     }
     let mut pending_space: Option<PendingSpace> = None;
+    // (…an isolating box's isolate initiator or PDI, by the box's OPEN or CLOSE run: nothing on the line, but a neutral
+    // character at the level it resolved to — never above the level around the box, so it ends every run of a higher
+    // level there and what the box holds reorders apart from what is beside it. Past a collapsible space still pending,
+    // which comes before it in the text: inside the box that closes, outside the one that opens.)
+    macro_rules! note_isolate {
+        ($ri:expr) => {{
+            if let Some(level) = bidi.as_ref().and_then(|b| b.of_isolate($ri)) {
+                let at = band_l(total) + line_x + pending_space.filter(|p| !p.placed).map_or(0.0, |p| p.w);
+                line_segs.push(crate::bidi::Placed { at, to: at, level, kind: crate::bidi::Kind::Isolate, before: level, after: level });
+            }
+        }};
+    }
     // An inline box OPENING where the flow stands — past a collapsed space still pending, which counts as placed
     // where the flow met it: that is where an EMPTY one sits.
     macro_rules! frag_here {
@@ -2257,13 +2339,14 @@ fn line_layout(
             let idx: usize = $idx;
             Frag {
                 idx,
-                ib: inline_box(idx).resolved(content_w, pct_h),
+                ib: inline_box(idx).resolved(content_w, pct_h).oriented(bidi.is_some()),
                 lines: Vec::new(),
                 open_x: band_l(total) + line_x + pending_space.map_or(0.0, |p| p.w),
                 open_top: total,
                 open_line: line_no,
                 on_line: None,
                 direct_line: 0,
+                segs: [line_segs.len(), usize::MAX],
             }
         }};
     }
@@ -2395,7 +2478,7 @@ fn line_layout(
             }
         }};
     }
-    let mut line_atomics: Vec<(usize, f64, usize)> = Vec::new();
+    let mut line_atomics: Vec<(usize, f64, usize, usize)> = Vec::new();
     let mut atomics: Vec<PlacedAtomic> = Vec::new();
     // …and the same for the OUT-OF-FLOW markers on the line (record index, x from the content edge, the relative
     // offset of the inlines around it, y): an inline-level box's static position is the inline offset the flow had
@@ -2403,7 +2486,7 @@ fn line_layout(
     // atomics — by the gaps before the FLOW's x, which the relative offset is no part of (it moves the content at paint
     // time, after the line is laid out): counted with it, a `left: 3px` inline gave a marker glued to a word the
     // justification gap right after that word (64.2 where Chrome says 57.6).
-    let mut line_oofs: Vec<(usize, f64, f64, f64)> = Vec::new();
+    let mut line_oofs: Vec<(usize, f64, f64, f64, u8, usize, bool)> = Vec::new();
     // …a BLOCK-LEVEL box's written after something on the line (record index, the relative offset across and down): the
     // line ends before a block, so its static position is the content's start edge UNDER the line, which its close knows.
     let mut under_line: Vec<(usize, f64, f64)> = Vec::new();
@@ -2537,21 +2620,37 @@ fn line_layout(
             // rule is wrong — a marker whose x a margin or offset carried across a gap — see the campaign note.)
             let spread_at = |x: f64| gaps.iter().filter(|&&g| g < x).count() as f64 * extra;
             let shift_at = |x: f64| if extra > 0.0 { lead + spread_at(x) } else { dx };
-            for (run, x, before) in line_atomics.drain(..) {
-                atomics.push(PlacedAtomic { run, x: x + shift_box(before), line_top: total, line_asc, line_h });
+            // On a line that reorders, every position goes through its VISUAL order first (bidi.rs `LineOrder`) — read in the
+            // line's justified extent, as the spread is a question about logical order — and then moves by the lead, and by the
+            // alignment where nothing was justified. In an rtl paragraph that turns the whole line round: the pen ran from its
+            // left end, and its first piece is at its right.
+            let justified = |x: f64| if extra > 0.0 { x + spread_at(x) } else { x };
+            let n_items = line_segs.len();
+            let order = bidi.as_ref().map(|_| {
+                let items: Vec<crate::bidi::Placed> = line_segs.drain(..).map(|p| crate::bidi::Placed { at: justified(p.at), to: justified(p.to), ..p }).collect();
+                let mut boxes: Vec<(usize, usize, usize)> = line_frags.iter().map(|&fi| (fi, frags[fi].segs[0].min(n_items), frags[fi].segs[1].min(n_items))).collect();
+                boxes.sort_unstable_by_key(|b| b.0);
+                let origin = band_l(total);
+                crate::bidi::LineOrder::new(&items, boxes, origin, origin + end + gaps.len() as f64 * extra, line_rtl.get())
+            });
+            let base = if extra > 0.0 { lead } else { dx };
+            for (run, x, before, item) in line_atomics.drain(..) {
+                let x = match &order {
+                    Some(o) => o.place(item) + base,
+                    None => x + shift_box(before),
+                };
+                atomics.push(PlacedAtomic { run, x, line_top: total, line_asc, line_h });
             }
             // A marker's Y was frozen where it was recorded (its static position is read as one corner, and only
             // its x is ever shifted afterwards): a line that later DROPS below a float moves `total`, and the box
-            // does not go with it. Only the alignment reaches it here.
-            // …and in an rtl paragraph the pen runs from the line's right end, so the corner it names is as far from there.
-            for (ci, x, rx, y) in line_oofs.drain(..) {
-                let at = if line_rtl.get() {
-                    let left = band_l(total);
-                    left + dx + end + extra * gaps.len() as f64 - (x - left + if extra > 0.0 { spread_at(x) } else { 0.0 })
-                } else {
-                    x + shift_at(x)
-                };
-                oofs.push((ci, at + rx, y));
+            // does not go with it. Only the alignment reaches it here — and the reordering, which in an rtl paragraph puts
+            // the corner it names as far from the line's right end as the pen was from its left.
+            match &order {
+                Some(o) => {
+                    let at = o.markers(&line_oofs.iter().map(|&(_, x, _, _, level, item, waited)| (item, waited, justified(x), level)).collect::<Vec<_>>());
+                    oofs.extend(line_oofs.drain(..).zip(at).map(|((ci, _, rx, y, ..), at)| (ci, at + base + rx, y)));
+                }
+                None => oofs.extend(line_oofs.drain(..).map(|(ci, x, rx, y, ..)| (ci, x + shift_at(x) + rx, y))),
             }
             for (ci, rx, ry) in under_line.drain(..) {
                 oofs.push((ci, start_edge + rx, total + line_h + ry));
@@ -2563,17 +2662,24 @@ fn line_layout(
             // one piece with it: the pen over the run's text puts each character where the line did, and a painter draws
             // the space as the line laid it — a row a word otherwise, which every pass that records copies)
             let (line_end, line_rows) = (end, texts.len());
-            for (ri, start, end, x, w, rx, ry) in line_pieces.drain(..) {
+            for (ri, start, end, x, w, rx, ry, [level, before, after], item) in line_pieces.drain(..) {
                 let inside = if extra > 0.0 { gaps.iter().filter(|&&g| g >= x && g < x + w).count() } else { 0 };
                 let justify = if inside > 0 { extra } else { 0.0 };
                 let this_line = texts.len() > line_rows;
                 let (on_line, wrapped) = ((texts.len() - line_rows) as f64, if $wrap { 1.0 } else { 0.0 });
-                let row = [ri as f64, start, end, x + shift_at(x) + rx, total + ry, total + line_asc + ry, w + inside as f64 * extra, justify, x, line_h, line_end, on_line, wrapped];
+                let width = w + inside as f64 * extra;
+                let left = match &order {
+                    Some(o) => o.place(item) + base,
+                    None => x + shift_at(x),
+                };
+                let row = [ri as f64, start, end, left + rx, total + ry, total + line_asc + ry, width, justify, x, line_h, line_end, on_line, wrapped, f64::from(level), f64::from(before), f64::from(after)];
                 let spaced = |at: f64| run_texts.get(ri).and_then(|t| t.as_deref()).and_then(|t| t.get(at as usize)) == Some(&0x20);
-                match texts.last_mut().filter(|l| this_line && extra == 0.0 && l[0] == row[0] && l[2] + 1.0 == start && l[5] == row[5] && spaced(l[2])) {
+                // (…of one level, and never a right-to-left one, whose next piece is on its left)
+                match texts.last_mut().filter(|l| this_line && extra == 0.0 && l[0] == row[0] && l[2] + 1.0 == start && l[5] == row[5] && l[13] == row[13] && level % 2 == 0 && spaced(l[2])) {
                     Some(last) => {
                         last[2] = end;
                         last[6] = row[3] + row[6] - last[3];
+                        last[15] = row[15];
                     }
                     None => texts.push(row),
                 }
@@ -2582,15 +2688,33 @@ fn line_layout(
             // piece's `min_x` and right edges, not how many gaps precede it), then stamped with the line's ascent —
             // which is what puts each piece on the line's baseline. A box with no piece yet that opened here (this
             // line, this top) moves with it too.
+            // On a line that reorders, the box's stretch of the line is the pieces it lies in once reordered (`FragLine::pieces`).
             if line_placed {
                 for &fi in &line_frags {
+                    let [from, to] = frags[fi].segs;
                     if let Some(l) = frags[fi].lines.last_mut().filter(|l| l.line_no == line_no) {
-                        l.min_x += shift_at(l.min_x);
-                        if l.max_right.is_finite() {
-                            l.max_right += shift_at(l.max_right);
-                        }
-                        if l.hang_right.is_finite() {
-                            l.hang_right += shift_at(l.hang_right);
+                        match &order {
+                            Some(o) => {
+                                let right = l.max_right.max(l.hang_right);
+                                if right.is_finite() {
+                                    let reach = [justified(l.min_x), justified(right)];
+                                    l.pieces = o.interval(fi, from.min(n_items), to.min(n_items), reach).into_iter().map(|[a, b]| [a + base, b + base]).collect();
+                                }
+                                l.min_x = l.pieces.first().map_or_else(|| o.point(justified(l.min_x)) + base, |p| p[0]);
+                                if right.is_finite() {
+                                    l.max_right = l.pieces.last().map_or(l.min_x, |p| p[1]);
+                                }
+                                l.hang_right = f64::NEG_INFINITY;
+                            }
+                            None => {
+                                l.min_x += shift_at(l.min_x);
+                                if l.max_right.is_finite() {
+                                    l.max_right += shift_at(l.max_right);
+                                }
+                                if l.hang_right.is_finite() {
+                                    l.hang_right += shift_at(l.hang_right);
+                                }
+                            }
                         }
                     }
                 }
@@ -2601,7 +2725,10 @@ fn line_layout(
                 for fi in line_empties.iter().copied().chain(open.iter().map(|o| o.frag)) {
                     let f = &mut frags[fi];
                     if f.lines.is_empty() && f.open_line == line_no && f.open_top == total {
-                        f.open_x += shift_at(f.open_x);
+                        f.open_x = match &order {
+                            Some(o) => o.point(justified(f.open_x)) + base,
+                            None => f.open_x + shift_at(f.open_x),
+                        };
                     }
                 }
             }
@@ -2611,6 +2738,10 @@ fn line_layout(
                 }
             }
             line_frags.clear();
+            // (…and a box still open holds the next line's items from its first)
+            for o in &open {
+                frags[o.frag].segs[0] = 0;
+            }
             line_empties.clear();
             line_gaps.clear();
             // (…where the macro closes the last line, nothing reads it after: the reset is for the line to come)
@@ -2654,15 +2785,23 @@ fn line_layout(
                 if open[k].placed {
                     continue;
                 }
+                // (…its items from its own edge, past those of the boxes around it that go down with it — where it holds
+                // nothing on the line yet: a box whose edge is nothing may have, as no sum of edges flushed it)
+                let from = frags[open[k].frag].segs[0];
+                if line_segs.get(from..).is_some_and(|after| after.iter().all(|p| p.kind != crate::bidi::Kind::Text)) {
+                    frags[open[k].frag].segs[0] = line_segs.len();
+                }
                 let w = open[k].w;
                 if w != 0.0 {
                     let (at, to) = advance!(w);
+                    let ml = frags[open[k].frag].ib.ml;
+                    note_edge!(at, at + ml, open[k].frag, true, true);
+                    note_edge!(at + ml, to, open[k].frag, true, false);
                     // (…at the expansions whose caller sets it again before any read — a wrap or a placement of its own)
                     #[allow(unused_assignments)]
                     {
                         line_placed = true;
                     }
-                    let ml = frags[open[k].frag].ib.ml;
                     for a in 0..=k {
                         note!(open[a].frag, at, to, false, if a == k { ml } else { 0.0 });
                     }
@@ -2703,7 +2842,7 @@ fn line_layout(
                     // in the wider band it landed in. Only the offset along the line survives the drop.
                     let base = band_l(total) + if m.line_no == line_no { m.pen } else { 0.0 };
                     let edges: f64 = open.iter().take(m.depth).filter(|o| !o.placed).map(|o| o.w).sum();
-                    line_oofs.push((m.ci, base + edges, m.rx, total + m.ry));
+                    line_oofs.push((m.ci, base + edges, m.rx, total + m.ry, m.level, line_segs.len(), edges != 0.0));
                 }
             }
         }};
@@ -2764,7 +2903,15 @@ fn line_layout(
                     let fy = top + total;
                     let at = float_fit_y(&floats.borrow(), fy, w + indent_now.get(), cl, cr, strut_lh);
                     if at > fy {
+                        // (…and what the line noted for its reordering — its isolates and edges, none of them content —
+                        // with the band it moves to)
+                        let was = band_l(total);
                         total += at - fy;
+                        let shift = band_l(total) - was;
+                        for p in &mut line_segs {
+                            p.at += shift;
+                            p.to += shift;
+                        }
                     }
                 }
             }
@@ -2794,6 +2941,7 @@ fn line_layout(
         match run.kind {
             RUN_OPEN => {
                 let f = frag_here!(run.font as usize);
+                note_isolate!(ri);
                 // (…the opening edge: margin and border + padding, each resolved in the table — and clamped apart.)
                 let w = f.ib.ml + f.ib.left;
                 frags.push(f);
@@ -2815,8 +2963,9 @@ fn line_layout(
                 // the gap — would miss the spread (48 where Chrome says 60.4).
                 // …and whether the close LANDS: a half the walk saw a length or a percentage in, still there once it is
                 // resolved (a `calc()` cancelling to nothing in this block lands nothing).
+                // (…an rtl box's closing halves on a line that reorders are its LEFT ones, which the walk's flag is not about)
                 let closing = &frags[open.last()?.frag].ib;
-                let lands = run.lands && (closing.right != 0.0 || closing.mr != 0.0);
+                let lands = (run.lands || bidi.is_some()) && (closing.right != 0.0 || closing.mr != 0.0);
                 if flushes || lands {
                     if let Some(p) = place_pending_space!() {
                         pending_space = Some(PendingSpace { w: 0.0, placed: true, ..p });
@@ -2834,13 +2983,17 @@ fn line_layout(
                 let (right, mr) = (frags[own].ib.right, frags[own].ib.mr);
                 if right != 0.0 {
                     let (at, to) = advance!(right);
+                    note_edge!(at, to, own, false, false);
                     note!(own, at, to, false, 0.0);
                     note_open!(at, to, false);
                 }
                 if mr != 0.0 {
                     let (at, to) = advance!(mr);
+                    note_edge!(at, to, own, false, true);
                     note_open!(at, to, false);
                 }
+                note_isolate!(ri);
+                frags[own].segs[1] = line_segs.len();
                 // (…an empty one that opened on an earlier line already has its answer, from that line's close.)
                 if frags[own].lines.is_empty() && frags[own].open_line == line_no {
                     line_empties.push(own);
@@ -3717,7 +3870,11 @@ fn line_layout(
                 // them, so they are flushed BEFORE the count is taken: they precede it in flow order.
                 flush_tail_gaps!();
                 let (at, to) = advance!(width);
-                line_atomics.push((ri, at, line_gaps.len())); // its margin box starts here on this line
+                line_atomics.push((ri, at, line_gaps.len(), line_segs.len())); // its margin box starts here on this line
+                if let Some(levels) = &bidi {
+                    let (before, after) = levels.around(ri, 0, 1);
+                    line_segs.push(crate::bidi::Placed { at, to, level: levels.of(ri, 0), kind: crate::bidi::Kind::Text, before, after });
+                }
                 line_x += run.size; // …and a grown flex container's growth moves the pen, not the break
                 // (…which the boxes around it do not hold: they note the reserved width, and the growth moves
                 // only the pen.)
@@ -3776,11 +3933,12 @@ fn line_layout(
                 // edge goes down when the box's first content does, which may be a later line than this one. Wait for
                 // it, keeping the cursor as the fallback for an edge that never lands.
                 let pen = line_x + pending_space.map_or(0.0, |p| p.w);
+                let level = bidi.as_ref().map_or(0, |b| b.of(ri, 0));
                 if open.iter().any(|o| !o.placed && o.w != 0.0) {
                     // (`open.len()` is its own inline's depth.)
-                    pending_oofs.push(PendingMarker { ci, rx, ry, depth: open.len(), pen, line_no, block_level: run.block_level });
+                    pending_oofs.push(PendingMarker { ci, rx, ry, depth: open.len(), pen, line_no, block_level: run.block_level, level });
                 } else if !run.block_level {
-                    line_oofs.push((ci, band_l(total) + pen, rx, total + ry));
+                    line_oofs.push((ci, band_l(total) + pen, rx, total + ry, level, line_segs.len(), false));
                 } else if line_placed {
                     under_line.push((ci, rx, ry));
                 } else {
@@ -3853,7 +4011,7 @@ fn line_layout(
         if m.block_level {
             oofs.push((m.ci, start_edge + m.rx, total + m.ry));
         } else {
-            line_oofs.push((m.ci, band_l(total) + if m.line_no == line_no { m.pen } else { 0.0 }, m.rx, total + m.ry));
+            line_oofs.push((m.ci, band_l(total) + if m.line_no == line_no { m.pen } else { 0.0 }, m.rx, total + m.ry, m.level, 0, false));
         }
     }
     // …and a line that never OPENED never closed, so the markers on it are still waiting: a block whose only
@@ -3861,7 +4019,7 @@ fn line_layout(
     // an empty line starts at — the indent, the band a float leaves, and where the alignment puts a line of nothing
     // (Chrome and Firefox: the middle of a centred block).
     let empty = align_shift(align, line_rtl.get(), band_w(total));
-    for (ci, x, rx, y) in line_oofs.drain(..) {
+    for (ci, x, rx, y, ..) in line_oofs.drain(..) {
         oofs.push((ci, x + empty + rx, y));
     }
     // The inline boxes' fragments: a rect per line the box's content
@@ -3877,6 +4035,10 @@ fn line_layout(
         let top_of = |l: &FragLine| l.top + l.asc - ib.own_asc - ib.top;
         let at = inline_frags.len();
         for l in &f.lines {
+            if !l.pieces.is_empty() {
+                inline_frags.extend(l.pieces.iter().map(|&[a, b]| (f.idx, [a, top_of(l), (b - a).max(0.0), h])));
+                continue;
+            }
             let right = l.max_right.max(l.hang_right);
             if right == f64::NEG_INFINITY {
                 continue;
@@ -3920,6 +4082,8 @@ struct Glue<'a> {
     wraps_at: &'a dyn Fn(usize) -> Option<bool>,
     depth: usize,
     after_atomic: bool,
+    // (…and whether the line reorders, where an rtl box's opening edges are its right ones: `InlineBox::oriented`)
+    reorders: bool,
 }
 // How far the runs after a word, `runs` on, go on with no break opportunity: the rest of a word an inline box, a comment or
 // another font splits — `body text<!-- -->more` wraps before `text` — with the edges of the inline boxes between, a run that
@@ -3939,13 +4103,13 @@ fn glued_width(runs: &[Run], run_texts: &[RunText], ws_modes: &impl Fn(u8) -> Op
     for (run, text) in runs.iter().zip(run_texts) {
         match run.kind {
             RUN_OPEN => {
-                let ib = inline_box(run.font as usize).resolved(content_w, pct_h);
+                let ib = inline_box(run.font as usize).resolved(content_w, pct_h).oriented(glue.reorders);
                 width += ib.ml + ib.left;
                 opened.push(run.ws_mode);
                 depth += 1;
             }
             RUN_CLOSE => {
-                let ib = inline_box(run.font as usize).resolved(content_w, pct_h);
+                let ib = inline_box(run.font as usize).resolved(content_w, pct_h).oriented(glue.reorders);
                 width += ib.right + ib.mr;
                 if opened.pop().is_none() {
                     base = base.saturating_sub(1);
@@ -4021,6 +4185,8 @@ struct PendingMarker {
     pen: f64,
     line_no: usize,
     block_level: bool,
+    // (…the bidi level of the object replacement character it stands in the line's text as: bidi.rs `Levels`)
+    level: u8,
 }
 // Where one ATOMIC run landed on its line, in the frame the text arm places boxes in. `x` is its margin box
 // from the content edge, with its float band and the line's alignment already applied. The three line figures
@@ -5556,7 +5722,7 @@ fn measure_uncached(
                 .map(|r| measure_float(r.font as usize, content_w, inputs, runs, run_texts, grids, children, boxes, failed))
                 .collect();
             let floats_before = fc.items.len();
-            match line_layout(local, &run_texts[rs..re], n.strut_lh, n.strut_asc, content_w, &mut fc.items, &inline_floats, cl, cr, bfc_top, LineStyle {ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), plaintext: n.plaintext, indent: (bounded(n.indent_px + n.indent_frac * content_w, n.indent_math, content_w), n.indent_hanging, n.indent_each_line, n.indent_spent), pct_h: pct_h_basis}) {
+            match line_layout(local, &run_texts[rs..re], n.strut_lh, n.strut_asc, content_w, &mut fc.items, &inline_floats, cl, cr, bfc_top, LineStyle {ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), unicode_bidi: n.unicode_bidi, indent: (bounded(n.indent_px + n.indent_frac * content_w, n.indent_math, content_w), n.indent_hanging, n.indent_each_line, n.indent_spent), pct_h: pct_h_basis}) {
                 Some(mut ll) => {
                     if n.keeps_line && ll.last.is_none() {
                         ll.height = n.strut_lh;
@@ -10231,7 +10397,7 @@ mod tests {
             caption_side: 0,
             rtl: 0,
             text_align: 0,
-            plaintext: false,
+            unicode_bidi: crate::bidi::BIDI_NORMAL,
             keeps_line: false,
             contained: false,
             line_clamp: 0,
