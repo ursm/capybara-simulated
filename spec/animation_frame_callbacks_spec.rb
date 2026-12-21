@@ -28,6 +28,26 @@ RSpec.describe 'animation frame callbacks', engine_global: true do
     expect(session.evaluate_script('log')).to eq(%w[a c d next])
   end
 
+  # "Run the animation frame callbacks" invokes each "If this throws an exception, report the exception": a throwing
+  # callback reaches the window's `error` event and `onerror`, on the realm of the callback — a frame's function handed to
+  # the parent's requestAnimationFrame reports on the frame's window — and the callbacks after it still run.
+  it 'reports what a callback throws on its own realm\'s window, the rest of the frame running' do
+    session.visit '/'
+    session.execute_script(<<~JS)
+      window.log = [];
+      const frame = document.body.appendChild(document.createElement('iframe'));
+      const w = frame.contentWindow;
+      addEventListener('error', (e) => log.push('error ' + e.message.replace(/^Uncaught /, '')));
+      onerror = (m) => { log.push('onerror'); return true; };
+      w.onerror = (m) => { log.push('frame onerror ' + m.replace(/^Uncaught /, '')); return true; };
+      requestAnimationFrame(() => { throw new Error('a'); });
+      requestAnimationFrame(new w.Function('throw new Error("b")'));
+      requestAnimationFrame(() => log.push('c'));
+    JS
+    3.times { session.execute_script('RustyRacer.steps.drainTimers(20)') }
+    expect(session.evaluate_script('log')).to eq(['error Error: a', 'onerror', 'frame onerror Error: b', 'c'])
+  end
+
   # HTML's event loop takes a rendering opportunity between tasks: a step whose budget reaches a timer due later runs the
   # frame a task asked for first — an animation frame callback, and a callback that frame's own callbacks ask for a
   # frame's interval on — never the later timer ahead of it, as one step with a single rendering update at its end did.
