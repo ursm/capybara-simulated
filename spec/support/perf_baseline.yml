@@ -5,8 +5,8 @@ grid_table:
     rust_passes: 3
     rust_declines: 0
     rust_measures_put_back: 1200
-    rust_records_walked: 6015
-    rust_records_spliced: 0
+    rust_records_walked: 4015
+    rust_records_spliced: 2000
   wall:
     workload_ms: 90.347
     calib_ms: 2.713
@@ -17,8 +17,8 @@ shadow_host:
     rust_passes: 3
     rust_declines: 0
     rust_measures_put_back: 1201
-    rust_records_walked: 6017
-    rust_records_spliced: 4
+    rust_records_walked: 4017
+    rust_records_spliced: 2004
   wall:
     workload_ms: 87.465
     calib_ms: 2.704
@@ -29,8 +29,8 @@ layout_walk:
     rust_passes: 3
     rust_declines: 0
     rust_measures_put_back: 1209
-    rust_records_walked: 6340
-    rust_records_spliced: 650
+    rust_records_walked: 4340
+    rust_records_spliced: 2650
   wall:
     workload_ms: 125.308
     calib_ms: 2.782
