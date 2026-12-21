@@ -120,6 +120,14 @@ IN_SCOPE_NOTES = {
     'runs nothing. The text is not withdrawn (whatwg/html#2590 and #12120, "Browsers only cancel pending js url navigations ' \
     'in form submission", are open); the user ruled for the text over Chrome and ' \
     'Firefox. Re-check when the test or the text changes.',
+  'html/semantics/forms/form-submission-0/form-double-submit-requestsubmit.html' =>
+    'IN SCOPE, against the test: its four runTest2 cases with callSubmit and passSubmitter call `form.submit()` inside ' \
+    'the `submit` event a `form.requestSubmit(submitter)` fired, and assert that the inner submission is the one that ' \
+    'navigates (`assert_equals(getParamValue(iframe, \'n2\'), null)`). Current HTML has the outer one replace it: the ' \
+    'inner `submit()` plans its navigation first, then the outer submission goes on past "Set form\'s firing submission ' \
+    'events to false" to construct its entry list with the submitter and plan its own, and "plan to navigate" says "If ' \
+    'the form has a non-null planned navigation, remove it from its task queue." — so n2 is "v3". Chrome 159 and Firefox ' \
+    '162 both give "v3" (measured 2026-12-21). The text is not withdrawn. Re-check when the test or the text changes.',
   'html/browsers/the-window-object/close-method.window.js' => PAGEHIDE_OF_INITIAL_ABOUT_BLANK,
   'html/browsers/the-window-object/self-et-al.window.js' => PAGEHIDE_OF_INITIAL_ABOUT_BLANK
 }.freeze

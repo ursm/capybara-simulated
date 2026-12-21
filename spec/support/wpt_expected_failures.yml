@@ -14351,6 +14351,7 @@ custom-elements/registries/Element-innerHTML.html:
 custom-elements/registries/initial-about-blank.window.js:
 - Each navigable document has its own registry
 dom/events/EventListener-invoke-legacy.html:
+- Legacy listener of animationend
 - Legacy listener of animationstart
 - Legacy listener of transitionend
 - "[harness] TIMEOUT"
@@ -14519,6 +14520,8 @@ dom/nodes/insertion-removing-steps/insertion-removing-steps-iframe.window.js:
 dom/nodes/moveBefore/css-transition-trigger.html:
 - Node.moveBefore should trigger CSS transition state (left) if needed
 - "[harness] TIMEOUT"
+dom/nodes/moveBefore/fullscreen-preserve.html:
+- Document#fullscreenElement
 dom/nodes/moveBefore/hover-style-update.html:
 - Element loses hover when moved to different position
 dom/nodes/moveBefore/iframe-document-preserve.window.js:
@@ -68309,6 +68312,22 @@ html/semantics/forms/customizable-combobox/customizable-combobox-appearance.html
 - "== html/semantics/forms/customizable-combobox/customizable-combobox-appearance-ref.html"
 html/semantics/forms/customizable-combobox/customizable-combobox-option-attributes.html:
 - Choosing options with value and label attributes.
+# IN SCOPE, against the test: its four runTest2 cases with callSubmit and passSubmitter call `form.submit()` inside
+# the `submit` event a `form.requestSubmit(submitter)` fired, and assert that the inner submission is the one that
+# navigates (`assert_equals(getParamValue(iframe, 'n2'), null)`). Current HTML has the outer one replace it: the
+# inner `submit()` plans its navigation first, then the outer submission goes on past "Set form's firing submission
+# events to false" to construct its entry list with the submitter and plan its own, and "plan to navigate" says "If
+# the form has a non-null planned navigation, remove it from its task queue." — so n2 is "v3". Chrome 159 and Firefox
+# 162 both give "v3" (measured 2026-12-21). The text is not withdrawn. Re-check when the test or the text changes.
+html/semantics/forms/form-submission-0/form-double-submit-requestsubmit.html:
+- 'test runTest2 with submitterType: button, callRequestSubmit: false, callSubmit:
+  true, preventDefault: false, passSubmitter: true'
+- 'test runTest2 with submitterType: button, callRequestSubmit: true, callSubmit:
+  true, preventDefault: false, passSubmitter: true'
+- 'test runTest2 with submitterType: input, callRequestSubmit: false, callSubmit:
+  true, preventDefault: false, passSubmitter: true'
+- 'test runTest2 with submitterType: input, callRequestSubmit: true, callSubmit: true,
+  preventDefault: false, passSubmitter: true'
 html/semantics/forms/the-button-element/active-onblur.html:
 - Buttons should clear :active when the user tabs away from them while holding spacebar.
 html/semantics/forms/the-input-element/checkable-active-onblur-with-click.html:

@@ -35098,10 +35098,6 @@ dom/events/EventListener-incumbent-global-2.sub.html:
     (this variant gets the bound postMessage via frames[0].getTheListener() instead
     of binding it directly, the incumbent still to be the addEventListener caller,
     not the dispatching realm). Still failing (2026-11-07) for the same reason.
-dom/events/EventListener-invoke-legacy.html:
-- name: Legacy listener of animationend
-  reason: Requires real CSS animation/transition timeline to fire animationend; we
-    don't model animations firing.
 dom/events/scrolling/scrollend-event-fired-after-sequence-of-scrolls.tentative.html:
 - name: Move down, up and down again, receive scrollend event only once
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -35163,10 +35159,6 @@ dom/nodes/Document-createEvent.https.html:
     APIs is the UA''s choice, which a desktop with no touch screen — headless Chrome
     and Firefox, measured — makes as this driver does (no ontouch* anywhere, createEvent(''touchevent'')
     NotSupportedError).'
-dom/nodes/moveBefore/fullscreen-preserve.html:
-- name: Document#fullscreenElement
-  reason: Needs requestFullscreen()/fullscreenElement fullscreen subsystem + trusted_click
-    testdriver; fullscreen is a deliberately unmodeled rendering surface.
 dom/nodes/moveBefore/relevant-mutations.html:
 - name: Moving <img> into a <picture> triggers a relevant mutation on the <img>, loading
     <source>
@@ -65525,35 +65517,6 @@ html/semantics/forms/customizable-combobox/customizable-combobox-pointer-behavio
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-html/semantics/forms/form-submission-0/form-double-submit-requestsubmit.html:
-- name: 'test runTest2 with submitterType: button, callRequestSubmit: false, callSubmit:
-    true, preventDefault: false, passSubmitter: true'
-  reason: 'Chrome-divergent: the driver produces n2="v3" (last-wins — the requestSubmit
-    submitter replaces the inner form.submit()), which is exactly what real Chrome
-    produces. The test''s spec-ideal `expected` is null, so Chrome itself fails these
-    4 combos (callSubmit + passSubmitter). Earned out per CLAUDE.md "spec-correct
-    = what browsers actually do"; see memory form-submission-planned-nav.'
-- name: 'test runTest2 with submitterType: button, callRequestSubmit: true, callSubmit:
-    true, preventDefault: false, passSubmitter: true'
-  reason: 'Chrome-divergent: the driver produces n2="v3" (last-wins — the requestSubmit
-    submitter replaces the inner form.submit()), which is exactly what real Chrome
-    produces. The test''s spec-ideal `expected` is null, so Chrome itself fails these
-    4 combos (callSubmit + passSubmitter). Earned out per CLAUDE.md "spec-correct
-    = what browsers actually do"; see memory form-submission-planned-nav.'
-- name: 'test runTest2 with submitterType: input, callRequestSubmit: false, callSubmit:
-    true, preventDefault: false, passSubmitter: true'
-  reason: 'Chrome-divergent: the driver produces n2="v3" (last-wins — the requestSubmit
-    submitter replaces the inner form.submit()), which is exactly what real Chrome
-    produces. The test''s spec-ideal `expected` is null, so Chrome itself fails these
-    4 combos (callSubmit + passSubmitter). Earned out per CLAUDE.md "spec-correct
-    = what browsers actually do"; see memory form-submission-planned-nav.'
-- name: 'test runTest2 with submitterType: input, callRequestSubmit: true, callSubmit:
-    true, preventDefault: false, passSubmitter: true'
-  reason: 'Chrome-divergent: the driver produces n2="v3" (last-wins — the requestSubmit
-    submitter replaces the inner form.submit()), which is exactly what real Chrome
-    produces. The test''s spec-ideal `expected` is null, so Chrome itself fails these
-    4 combos (callSubmit + passSubmitter). Earned out per CLAUDE.md "spec-correct
-    = what browsers actually do"; see memory form-submission-planned-nav.'
 html/semantics/forms/the-fieldset-element/disabled-003.html:
 - name: Disable deep-nested fieldsets should not hang
   reason: 'Asserts the focus fixup SYNCHRONOUSLY as a fieldset is disabled (a Chromium
