@@ -1,7 +1,7 @@
 // The document's `@font-face`s (CSS Fonts 4 §4) and the face a family takes from them (§5.2, font matching): each
 // face's descriptors parsed by the engine — its sources in order, its weight, stretch and slant ranges, its
 // `unicode-range`, its `size-adjust` and metric overrides — and, for a family stack and the weight, slant and stretch a
-// style asks for (`Styling`), the face (or the ordered faces a `unicode-range` split picks from) that matches. Which of a
+// style asks for (`Styling`), the faces of each family that match (`family_match`). Which of a
 // face's sources loads is the page side's to find out (it fetches); everything about WHICH face is native's.
 
 use crate::dom::RealmArena;
@@ -152,7 +152,7 @@ impl FaceRecord {
         styling.distance(self.stretch, self.slant, self.weight)
     }
     // Whether its `unicode-range` covers `c`.
-    fn covers(&self, c: u32) -> bool {
+    pub(crate) fn covers(&self, c: u32) -> bool {
         self.ranges.as_ref().is_none_or(|r| r.iter().any(|&(lo, hi)| (lo..=hi).contains(&c)))
     }
 }
@@ -263,19 +263,23 @@ fn unreadable_format(u: &style::font_face::UrlSource) -> bool {
     }
 }
 
-// The faces of a family stack (a computed `font-family`, as its value serializes) for a `styling`, as indices into
-// `faces`: every face of every family of the stack in the order a character picks from them — family by family, each
-// family's best match first (a tie to the later rule). CSS Fonts 4 §5.2: the nearest stretch first, then the nearest
-// slant, then the nearest weight.
-pub(crate) fn pick(faces: &[FaceRecord], stack: &str, styling: Styling) -> Vec<usize> {
-    families(stack).iter().flat_map(|family| family_pick(faces, family, styling)).collect()
-}
-// …one family's (lowercased) faces, best first.
+// The faces of one family of a stack (a computed `font-family`, lowercased) for a `styling`, as indices into `faces`, in
+// the order a character picks from them: best match first (a tie to the later rule). CSS Fonts 4 §5.2: the nearest
+// stretch first, then the nearest slant, then the nearest weight.
 fn family_pick(faces: &[FaceRecord], family: &str, styling: Styling) -> Vec<usize> {
     let mut scored: Vec<(Distance, usize)> = faces.iter().enumerate().filter(|(_, f)| f.family == family).map(|(i, f)| (f.distance(styling), i)).collect();
     // (…best first, and of equal ones the LATER rule)
     scored.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
     scored.into_iter().map(|(_, i)| i).collect()
+}
+// …the faces of one family (as written) font matching takes for a character: those of its best match (CSS Fonts 4 §5.2), the
+// faces of a `unicode-range` composite among them, the later rule first — "glyphs from other faces in the family are not
+// considered" (§5) — and `own` too where it is one of the family's: the stack's first available font, which may be a worse
+// match of it (`first_available`).
+pub(crate) fn family_match(faces: &[FaceRecord], family: &str, styling: Styling, own: Option<usize>) -> Vec<usize> {
+    let picked = family_pick(faces, &family.to_ascii_lowercase(), styling);
+    let best = picked.first().map(|&i| faces[i].distance(styling));
+    picked.into_iter().filter(|&i| Some(faces[i].distance(styling)) == best || Some(i) == own).collect()
 }
 // The stack's first available font where it is one of `faces` (CSS Fonts 4 §5.2: "the first font for which the
 // character U+0020 (space) is not excluded by a unicode-range, given the font families in the font-family list"): family
@@ -340,12 +344,9 @@ pub(crate) fn matching(faces: &[FaceRecord], font: &str, text: &str) -> Option<V
     }
     Some(out)
 }
-// The families of a `font-family` value, unquoted and ASCII-lowercased.
-fn families(stack: &str) -> Vec<String> {
-    family_list(stack).into_iter().map(|(f, _)| f.to_ascii_lowercase()).collect()
-}
-// …as written: CSS Fonts 4 §2.1's `<family-name>#` — each a string, or identifiers joined by single spaces (a comma inside
-// a string no separator: `"Foo, Bar"` is one family), and whether it was the string — a family that is neither skipped.
+// The families of a `font-family` value as written: CSS Fonts 4 §2.1's `<family-name>#` — each a string, or identifiers
+// joined by single spaces (a comma inside a string no separator: `"Foo, Bar"` is one family), and whether it was the
+// string — a family that is neither skipped.
 pub(crate) fn family_list(stack: &str) -> Vec<(String, bool)> {
     let mut input = cssparser::ParserInput::new(stack);
     let mut parser = cssparser::Parser::new(&mut input);
@@ -790,7 +791,10 @@ mod tests {
         assert_eq!(first(&faces, "\"A\"", bold), Some(1));
         assert_eq!(first(&faces, "a", italic), Some(2));
         assert_eq!(first(&faces, "x, B", bold), Some(3));
-        assert_eq!(pick(&faces, "a, b", regular), vec![0, 1, 2, 3]);
+        // (…a family's best match alone, and the first available font beside it where it is a worse one)
+        assert_eq!(family_match(&faces, "A", regular, None), vec![0]);
+        assert_eq!(family_match(&faces, "a", bold, Some(0)), vec![1, 0]);
+        assert_eq!(family_match(&faces, "b", regular, Some(0)), vec![3]);
         // (…the first available font is one whose range does not exclude the space: the later rule scoped away from it
         // is no primary, the earlier one is — a family every face of which excludes it is passed over, to the next
         // family's — and a generic family or an installed one before any is the first available font itself, a missing

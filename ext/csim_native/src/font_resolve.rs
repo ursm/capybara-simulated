@@ -1,8 +1,8 @@
-// The face a family stack is measured with, at a weight, a slant and a stretch (font_faces.rs `Styling`) — what the layout measures a run with and a canvas
-// shapes its text with: the document's `@font-face` the stack takes (font_faces.rs `pick`) under its `size-adjust`, read
-// from the first of its sources that gives a file (font_files.rs `face_file`), else the family's system face — or,
-// where the document's faces split a run's characters by `unicode-range`, the stack of them registered as one face
-// (`font::register_stack`). Kept per (stack, styling) until the document's face list moves (font_faces.rs `hand`) or a
+// The face a family stack is measured with, at a weight, a slant and a stretch (font_faces.rs `Styling`) — what the layout
+// measures a run with and a canvas shapes its text with: the document's `@font-face` the stack takes (font_faces.rs
+// `first_available`) under its `size-adjust`, read from the first of its sources that gives a file (font_files.rs
+// `face_file`), else the family's system face — or, where its families split a run's characters (by `unicode-range`, by
+// the glyphs each face has), the faces of every family registered as one face (`font::register_stack`). Kept per (stack, styling) until the document's face list moves (font_faces.rs `hand`) or a
 // download lands (`fontFetchLand`). A face whose download is under way has no file yet: the stack falls back past it, as text is
 // laid out with the fallback through a face's block and swap periods (CSS Fonts 4 §4.9). The page side fetches what a
 // source names and takes a face through its FontFaceSet's loading cycle; a family's system face is fontconfig's
@@ -145,10 +145,6 @@ pub(crate) fn family_face(scope: &mut v8::PinScope<'_, '_>, cid: i32, family: &s
     let Some(host) = page_host(scope) else { return Ok((-1, [None; 3])) };
     let host = &Host { in_pass, ..host };
     let faces = realm(scope, cid).font_faces.clone();
-    // (…a face whose `unicode-range` restricts it, which no character has asked for yet: loaded only once one does —
-    // CSS Fonts 4 §4.5, "if the unicode-range of a font face does not cover any of the characters … it is not
-    // downloaded", Chrome and Firefox csim-bench font7 `f10`, `u2` — a member of the split that asks as it is measured)
-    let unasked = |arena: &crate::dom::RealmArena, k: usize| faces[k].ranges.is_some() && arena.face_files.get(k).is_none_or(Option::is_none);
     // (…a face no character has asked for yet whose file is there already — the host's font cache's — which is measured
     // with as soon as a character asks for it, its ask settling it after the pass: `known`)
     let known = |scope: &mut v8::PinScope<'_, '_>, k: usize| {
@@ -163,9 +159,10 @@ pub(crate) fn family_face(scope: &mut v8::PinScope<'_, '_>, cid: i32, family: &s
     // of no pass's — the style engine's metrics, a canvas's text — asks for it outright (`Host::in_pass`).)
     // (…a family of no faces before its own face answered by whether it is installed: `installed_before`)
     let installed = installed_before(&faces, family, styling);
+    let unasked = |arena: &crate::dom::RealmArena, k: usize| arena.face_files.get(k).is_none_or(Option::is_none);
     let mut tentative = false;
     let own = match crate::font_faces::first_available(&faces, family, styling, |f, quoted| installed.iter().any(|(i, q)| i == f && *q == quoted)) {
-        Some(k) if !host.in_pass || !unasked(realm(scope, cid), k) => indexed_file(scope, cid, k, host)?.file().map(|path| (k, path)),
+        Some(k) if !host.in_pass || faces[k].ranges.is_none() || !unasked(realm(scope, cid), k) => indexed_file(scope, cid, k, host)?.file().map(|path| (k, path)),
         Some(k) if !realm(scope, cid).own_refused.contains(&k) => {
             let path = known(scope, k)?;
             tentative = path.is_some();
@@ -176,41 +173,56 @@ pub(crate) fn family_face(scope: &mut v8::PinScope<'_, '_>, cid: i32, family: &s
         }
         _ => None,
     };
-    let overrides = own.as_ref().map_or([None; 3], |&(k, _)| faces[k].overrides);
-    let mut handle = None;
-    if faces.iter().any(|f| f.ranges.is_some()) {
-        // The candidates a run's characters pick from — each character the FIRST whose range covers it, so a
-        // `size-adjust` face scoped to A–Z reshapes only those glyphs — in pick order, the family's SYSTEM face the last
-        // resort: Chrome never renders a code point through a face that excludes it.
-        let mut candidates: Vec<Candidate> = Vec::new();
-        let mut restricted = false;
-        for k in crate::font_faces::pick(&faces, family, styling) {
-            if unasked(realm(scope, cid), k) {
-                restricted = true;
+    let own_face = own.as_ref().map(|&(k, _)| k);
+    // The faces a run's characters pick from, family by family of the list (CSS Fonts 4 §5): each `@font-face` of a family
+    // that has some, best match first, each character the FIRST whose range covers it and that has a glyph for it — so a
+    // `size-adjust` face scoped to A–Z reshapes only those glyphs, and a face that lacks one passes it to the next family —
+    // and the installed face of a family of none; the standard font the last resort where none is installed: Chrome
+    // never renders a code point through a face that excludes it. A face other than the stack's own that no character has
+    // asked for yet is loaded only once one does: one whose `unicode-range` covers none of the text ("if the
+    // unicode-range of a font face does not cover any of the characters … it is not downloaded", Chrome and Firefox
+    // csim-bench font7 `f10`, `u2`), and one of a family after the first available font's that no character falls back
+    // to (§4.8.1, fonts "only downloaded when used"; Chrome and Firefox leave `Arial, W` `unloaded` under ASCII text and
+    // load it for a character Arial lacks, csim-bench hv12 `p2`) — a member of the split that asks as it is measured.
+    let mut candidates: Vec<Candidate> = Vec::new();
+    for (name, quoted) in crate::font_faces::family_list(family) {
+        let picked = crate::font_faces::family_match(&faces, &name, styling, own_face);
+        if picked.is_empty() {
+            let face = crate::system_fonts::family(&name, quoted, styling).filter(|p| crate::font::register_path(p) >= 0);
+            if let Some(path) = face.filter(|p| !candidates.iter().any(|(k, c, _)| k.is_none() && c.as_ref() == Some(p))) {
+                candidates.push((None, Some(path), false));
+            }
+            continue;
+        }
+        for k in picked {
+            if (Some(k) != own_face && unasked(realm(scope, cid), k)) || (Some(k) == own_face && tentative) {
                 candidates.push((Some(k), known(scope, k)?, true));
                 continue;
             }
             let Some(path) = indexed_file(scope, cid, k, host)?.file() else { continue };
-            restricted |= faces[k].ranges.is_some();
             candidates.push((Some(k), Some(path), false));
         }
-        if restricted {
-            if let Some(path) = crate::system_fonts::stack(family, styling).filter(|p| crate::font::register_path(p) >= 0) {
-                candidates.push((None, Some(path), false));
-            }
-            let wanted = (cid, realm(scope, cid).face_list_gen);
-            handle = Some(stack_handle(wanted, &faces, own.as_ref().map(|&(k, _)| k), &candidates));
+    }
+    if !candidates.iter().any(|(k, _, _)| k.is_none()) {
+        if let Some(path) = crate::system_fonts::standard(styling).filter(|p| crate::font::register_path(p) >= 0) {
+            candidates.push((None, Some(path), false));
         }
     }
-    let handle = match handle {
-        Some(h) => h,
-        None => {
-            let path = match &own {
-                Some((_, path)) => Some(path.clone()),
-                None => crate::system_fonts::stack(family, styling),
-            };
-            let h = path.map_or(-1, |p| crate::font::register_path(&p));
-            own.as_ref().map_or(h, |&(k, _)| faces[k].set(h))
+    // (…the stack's own face: its first available font — else, while that one's download is under way or where it has
+    // none, the first face of the list there to lay a line out by, as text is laid out with the fallback through a face's
+    // block and swap periods)
+    let own_at = candidates.iter().position(|&(k, ref path, asks)| match own_face {
+        Some(own) => k == Some(own),
+        None => path.is_some() && !asks && k.is_none_or(|k| faces[k].covers(0x20)),
+    });
+    let own_face = own_at.and_then(|at| candidates[at].0);
+    let overrides = own_face.map_or([None; 3], |k| faces[k].overrides);
+    let handle = match own_at {
+        None => -1,
+        Some(at) if candidates.len() > 1 => stack_handle((cid, realm(scope, cid).face_list_gen), &faces, at, &candidates),
+        Some(at) => {
+            let h = candidates[at].1.as_deref().map_or(-1, crate::font::register_path);
+            own_face.map_or(h, |k| faces[k].set(h))
         }
     };
     let resolved = (handle, overrides);
@@ -227,18 +239,17 @@ fn installed_before(faces: &[crate::font_faces::FaceRecord], family: &str, styli
     crate::font_faces::unknown_families(faces, family, styling).into_iter().filter(|(name, quoted)| crate::font_files::installed(name, *quoted, styling)).collect()
 }
 
-// A `unicode-range` split registered as one face: each candidate its own registered face — a downloaded one under its
-// `size-adjust` — in pick order with its `@font-face` metric overrides (its vertical metrics raise the line a run's
-// characters select it on, font.rs `run_vmax`) and its ranges. The stack's own face is the stack's primary — what a
-// character no candidate covers is measured by, and what a `ch` is (style_fonts.rs) — or the system face, the candidate
-// of no face, where it has none. -1 where any candidate has no file native reads, or none is the stack's own. A candidate
-// one no character has asked for (`asks`) is a member that asks as one does (`StackMember::wanted`, of the realm and the
-// generation of its face list `list`), measured past where it has no file yet (`None`).
+// A split registered as one face: each candidate its own registered face — a downloaded one under its `size-adjust` — in
+// pick order with its `@font-face` metric overrides (its vertical metrics raise the line a run's characters select it on,
+// font.rs `run_vmax`) and its ranges. The candidate at `own` is the stack's primary — what a character no candidate sets
+// is measured by, and what a `ch` is (style_fonts.rs). -1 where any candidate has no file native reads. A candidate one no character has
+// asked for (`asks`) is a member that asks as one does (`StackMember::wanted`, of the realm and the generation of its face
+// list `list`), measured past where it has no file yet (`None`).
 type Candidate = (Option<usize>, Option<String>, bool);
-fn stack_handle(list: (i32, u32), faces: &[crate::font_faces::FaceRecord], own: Option<usize>, candidates: &[Candidate]) -> i32 {
+fn stack_handle(list: (i32, u32), faces: &[crate::font_faces::FaceRecord], own: usize, candidates: &[Candidate]) -> i32 {
     let mut primary = -1;
     let mut members = Vec::new();
-    for (k, path, asks) in candidates {
+    for (at, (k, path, asks)) in candidates.iter().enumerate() {
         let face = k.map(|k| &faces[k]);
         let ranges = face.and_then(|f| f.ranges.clone());
         let wanted = k.filter(|_| *asks).map(|k| (list.0, list.1, k));
@@ -251,40 +262,45 @@ fn stack_handle(list: (i32, u32), faces: &[crate::font_faces::FaceRecord], own: 
         if h < 0 {
             return -1;
         }
-        if *k == own && primary < 0 {
+        if at == own {
             primary = h;
         }
         let overrides = face.map_or([None; 3], |f| f.overrides);
         let vertical = crate::font::with_font(h, |fm| fm.vertical(overrides)).flatten();
         members.push(crate::font::StackMember { ranges, handle: h, vertical, wanted });
     }
-    crate::font::register_stack(primary, members)
+    crate::font::register_stack(primary, own, members)
 }
 
 // The faces native asked for — the Rust walk's (`in_pass`), or the style engine's font metrics' — each resolved
 // (`family_face`) and learnt (walk_ops.rs `learn_face`). A face that sets no letters — a colour emoji font
-// (`font-family: emoji`) — sets what it maps and FALLS BACK for the rest to the next family of the stack that does
-// measure, else the user agent's default font, serif (font.rs `register_fallback`: Chrome and Firefox set `emoji, monospace`
-// in monospace, `emoji` alone in serif, around the emoji face's space and on its line box). One no native file
+// (`font-family: emoji`) — sets what it maps and FALLS BACK for the rest to the rest of the stack from its next family that
+// does measure, else the user agent's default font, serif (font.rs `register_fallback`: Chrome and Firefox set `emoji,
+// monospace` in monospace, `emoji` alone in serif, around the emoji face's space and on its line box). One no native file
 // can read is learnt as that fallback outright. The walk lays it out with either rather than declining the page.
 pub(crate) fn teach(scope: &mut v8::PinScope<'_, '_>, cid: i32, wanted: &[crate::walk::FaceKey], in_pass: bool) -> Result<(), Terminated> {
     for &(ref family, styling) in wanted {
-        let mut face = family_face(scope, cid, family, styling, in_pass)?;
-        if !measures(face) {
-            let own = face.0;
-            let fallbacks = crate::font_faces::serialized_family_list(family).into_iter().skip(1).chain(std::iter::once("serif".to_owned()));
-            for next in fallbacks {
-                let fallback = family_face(scope, cid, &next, styling, in_pass)?;
-                if measures(fallback) {
-                    let composite = crate::font::register_fallback(own, fallback.0);
-                    face = if measures((composite, face.1)) { (composite, face.1) } else { fallback };
-                    break;
-                }
-            }
-        }
+        let face = measured(scope, cid, family, styling, in_pass)?;
         crate::walk_ops::learn_face(scope, cid, family.clone(), styling, face);
     }
     Ok(())
+}
+// …the face the stack `family` is measured with: its own where that measures, else that one setting what it maps and the
+// rest of the stack's (itself so measured, `serif` past the last family) the rest — or the rest's outright, where its
+// own reads no file.
+fn measured(scope: &mut v8::PinScope<'_, '_>, cid: i32, family: &str, styling: Styling, in_pass: bool) -> Result<Resolved, Terminated> {
+    let face = family_face(scope, cid, family, styling, in_pass)?;
+    if measures(face) || family == "serif" {
+        return Ok(face);
+    }
+    let families = crate::font_faces::serialized_family_list(family);
+    let rest = if families.len() > 1 { families[1..].join(", ") } else { "serif".to_owned() };
+    let fallback = measured(scope, cid, &rest, styling, in_pass)?;
+    if !measures(fallback) {
+        return Ok(face);
+    }
+    let composite = crate::font::register_fallback(face.0, fallback.0);
+    Ok(if measures((composite, face.1)) { (composite, face.1) } else { fallback })
 }
 // …whether native can lay a run out with it (`FontMetrics::face`).
 fn measures((handle, overrides): Resolved) -> bool {

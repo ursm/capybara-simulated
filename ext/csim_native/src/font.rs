@@ -32,11 +32,21 @@ pub(crate) struct FontMetrics {
     // `glyph_metrics` plus one, 0 for a character this face sets — found as a line box asks for it.
     glyph_faces: [ByChar<u8>; 3],
     glyph_metrics: RefCell<Vec<VerticalMetrics>>,
-    // Whether it maps every printable ASCII character: a run of those alone is set in it whole.
-    ascii_complete: bool,
-    // A `unicode-range` SPLIT (font_resolve.rs `stack_handle`): the faces a run's characters pick from, in order — the first that
-    // covers a character measures it, and one none covers is this face's own (`member_for`). None for a single face.
+    // The ASCII characters it sets itself, by bit — a glyph of its own, or a control — and, of a split, that no member
+    // before its own takes (`member_for`): a run of those alone is set in it whole.
+    ascii_own: u128,
+    // A SPLIT (font_resolve.rs `stack_handle`): the faces a run's characters pick from, in order — the `@font-face`s of
+    // the families of its `font-family` list, each scoped by its `unicode-range`, and the installed face of each family
+    // of none — the first that covers a character and sets it measures it, and one none sets is this face's own
+    // (`member_for`). None for a single face. Which of them is this face's own, and the member each character picks
+    // (`chosen`, an index into them plus one, 0 for this face's own — `PASSED_WANTED` on it where it passed a face no
+    // character had asked for yet).
     split: Option<Vec<StackMember>>,
+    own_member: Option<usize>,
+    chosen: ByChar<u16>,
+    // …and, of a split, each character's advance in the member it picks, where neither it nor what is around it is part of
+    // an emoji sequence (`measured`).
+    split_units: ByChar<f64>,
     // The `size-adjust` its advances are scaled by (`register_scaled`), which a painter draws its glyphs at too — 1 for
     // a face as its file has it.
     scale: f64,
@@ -124,12 +134,12 @@ impl Caps {
     }
 }
 
-// One face of a `unicode-range` split: its registered handle, the ranges it covers (None: every code point), and its
-// vertical metrics in ems — None where its table carries none. Or a face no character has asked for yet (`wanted`: its
-// realm, the generation of that realm's face list and its place in it), whose file is not loaded until one does (CSS Fonts 4 §4.5: a face
-// whose range covers none of the text is not downloaded): a character it covers asks for it (`take_wanted`), and is
-// measured by it where its file is there already (`handle` one — the host's font cache's: font_resolve.rs), else past it,
-// by the next member that covers it.
+// One face of a split: its registered handle, the ranges it covers (None: every code point), and its vertical metrics in
+// ems — None where its table carries none. Or a face no character has asked for yet (`wanted`: its realm, the generation
+// of that realm's face list and its place in it), whose file is not loaded until one does (CSS Fonts 4 §4.5: a face whose
+// range covers none of the text is not downloaded; §4.8.1, a later family's that no character falls back to): a
+// character it covers asks for it (`take_wanted`), and is measured by it where its file is there already (`handle` one —
+// the host's font cache's: font_resolve.rs), else past it, by the next member that covers and sets it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct StackMember {
     pub(crate) ranges: Option<Vec<(u32, u32)>>,
@@ -138,6 +148,9 @@ pub(crate) struct StackMember {
     pub(crate) wanted: Option<Wanted>,
 }
 pub(crate) type Wanted = (i32, u32, usize);
+// What a character's member found (`FontMetrics::chosen`) has on it where it passed a member no character had asked for yet
+// — and, with every index under it, short of the one value `ByChar` keeps as not asked yet (`u16::MAX`).
+const PASSED_WANTED: u16 = 0x8000;
 
 // A face's ascent, descent and line gap, in ems.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -189,6 +202,12 @@ impl Unasked for f64 {
         self.is_nan()
     }
 }
+impl Unasked for u16 {
+    const UNASKED: u16 = u16::MAX;
+    fn unasked(self) -> bool {
+        self == u16::MAX
+    }
+}
 impl Unasked for u8 {
     const UNASKED: u8 = u8::MAX;
     fn unasked(self) -> bool {
@@ -237,8 +256,8 @@ impl FontMetrics {
         let (presentation, kept) = crate::text::presentation_index(next);
         self.glyph_faces[kept].of(cp, || {
             let fallback = |path: &str| char::from_u32(cp).and_then(|c| crate::text::fallback_vertical(path, c, presentation));
-            let found = match self.member_for(cp) {
-                Some(m) => with_font(m.handle, |fm| fallback(&fm.path)).flatten().or(m.vertical),
+            let found = match self.member_for(cp, next) {
+                Some(m) => m.vertical,
                 None => fallback(&self.path),
             };
             let Some(v) = found else { return 0 };
@@ -276,35 +295,104 @@ impl FontMetrics {
     pub(crate) fn asks_for_its_realm(&self) -> bool {
         self.split.iter().flatten().any(|m| m.wanted.is_some())
     }
-    // The face of a split that a character takes — the first member covering it — or None, where it takes this face's
-    // own (no split, or no member covers it).
-    fn member_for(&self, cp: u32) -> Option<&StackMember> {
-        for m in self.split.as_ref()? {
+    // The face of a split that a character takes — the first member covering it that sets it (CSS Fonts 4 §5: "if no
+    // matching face exists or the matched face does not contain a glyph for the character to be rendered, the next
+    // family name is selected"; §4.5: a face's "effective character map is the intersection of the codepoints defined by
+    // unicode-range" and its own) — in the presentation the character `next` after it asks for, or None, where it takes
+    // this face's own: no split, its own member, or none that sets it. A pictograph in its emoji presentation takes the
+    // first member that has a COLOUR glyph for it, else the colour emoji face fontconfig finds, as it does whatever this
+    // face maps (text.rs `sets_presented`; Chrome: `⚓\u{FE0F}` in `Arial, 'Noto Sans Symbols'` is the system's emoji face's,
+    // in `Arial, E` — E a colour emoji `@font-face` — E's). Found once per character (`chosen`), but every time where a face
+    // no character had asked for yet covers it, which a character it covers asks for, and in an emoji presentation, which
+    // few characters are in (`choose`).
+    fn member_for(&self, cp: u32, next: Option<u32>) -> Option<&StackMember> {
+        let split = self.split.as_ref()?;
+        if cp < 0x80 && self.ascii_own >> cp & 1 == 1 {
+            return None;
+        }
+        let presentation = crate::text::presentation(next);
+        let kept = if crate::text::emoji_presented(cp, presentation) {
+            self.choose(cp, presentation, true)
+        } else {
+            let kept = self.chosen.of(cp, || self.choose(cp, "", false));
+            if kept & PASSED_WANTED != 0 { self.choose(cp, "", true) } else { kept }
+        };
+        split.get(usize::from(kept & !PASSED_WANTED).checked_sub(1)?)
+    }
+    // …as found: the member's index plus one — 0 for this face's own — `PASSED_WANTED` on it where it covers a face no
+    // character had asked for yet, which it asks for where `ask` says to.
+    fn choose(&self, cp: u32, presentation: &str, ask: bool) -> u16 {
+        let Some(split) = &self.split else { return 0 };
+        let mut passed = 0;
+        for (at, m) in split.iter().enumerate() {
             if !m.covers(cp) {
                 continue;
             }
-            if let Some(face) = m.wanted.filter(|_| !PROBING.get()) {
-                WANTED.with(|w| {
-                    let mut w = w.borrow_mut();
-                    if !w.iter().any(|&(f, _)| f == face) {
-                        w.push((face, m.handle >= 0));
-                    }
-                });
+            if let Some(face) = m.wanted {
+                passed = PASSED_WANTED;
+                if ask && !PROBING.get() {
+                    WANTED.with(|w| {
+                        let mut w = w.borrow_mut();
+                        if !w.iter().any(|&(f, _)| f == face) {
+                            w.push((face, m.handle >= 0));
+                        }
+                    });
+                }
             }
-            if m.handle >= 0 {
-                return Some(m);
+            if m.handle >= 0 && with_font(m.handle, |fm| fm.sets(cp, presentation)).unwrap_or(false) {
+                // (…its own member as this face's own)
+                return passed | if Some(at) == self.own_member { 0 } else { u16::try_from(at + 1).ok().filter(|&i| i < PASSED_WANTED).unwrap_or(0) };
             }
         }
-        None
+        passed
+    }
+    // Whether it sets `cp` itself in `presentation` (text.rs `sets_presented`).
+    fn sets(&self, cp: u32, presentation: &str) -> bool {
+        match cp {
+            0..0x80 if presentation.is_empty() => self.ascii_own >> cp & 1 == 1 || self.ascii[cp as usize].is_some(),
+            _ => char::from_u32(cp).is_some_and(|c| crate::text::sets_presented(&self.path, c, presentation)),
+        }
+    }
+    // The ASCII characters it sets itself (`ascii_own`): those it has a glyph for and the controls, which a split's member
+    // before its own does not take — nor passes a face no character has asked for yet, which only a character asks for.
+    fn own_ascii(&self) -> u128 {
+        let mut own = 0u128;
+        for cp in 0..0x80u32 {
+            let set = cp < 0x20 || cp == 0x7F || self.ascii[cp as usize].is_some();
+            if set && (self.split.is_none() || self.choose(cp, "", false) == 0) {
+                own |= 1 << cp;
+            }
+        }
+        own
     }
     // The registered face a character takes in a split — its covering member's handle — or None for this face's own.
-    pub(crate) fn member_handle(&self, cp: u32) -> Option<i32> {
-        self.member_for(cp).map(|m| m.handle)
+    pub(crate) fn member_handle(&self, cp: u32, next: Option<u32>) -> Option<i32> {
+        self.member_for(cp, next).map(|m| m.handle)
+    }
+    // The member of its split each character of `text` is set in (`member_for`), None for this face's own, with the
+    // character: a variation selector or an emoji modifier after a pictograph in the one the pictograph is, what it adds
+    // to that one's glyph being measured there (`unit_of`).
+    fn picks<'a>(&'a self, text: &'a [u16]) -> impl Iterator<Item = (u32, Option<&'a StackMember>)> + 'a {
+        let mut cps = code_points(text).peekable();
+        let (mut prev, mut last) = (-1i64, None);
+        std::iter::from_fn(move || {
+            let cp = cps.next()?;
+            let pick = match () {
+                _ if self.split.is_none() => None,
+                _ if rides(cp, prev) => last,
+                _ => self.member_for(cp, cps.peek().copied()),
+            };
+            (prev, last) = (i64::from(cp), pick);
+            Some((cp, pick))
+        })
     }
     // Whether the characters of `text` actually select more than one face of the split — a piece the painter then
     // draws a character at a time, each in its own face; one that keeps to one face is drawn whole, kerned as it is.
     pub(crate) fn splits(&self, text: &[u16]) -> bool {
-        let mut faces = code_points(text).map(|cp| self.member_handle(cp));
+        if self.split.is_none() || self.sets_whole(text) {
+            return false;
+        }
+        let mut faces = self.picks(text).map(|(_, m)| m.map(|m| m.handle));
         faces.next().is_some_and(|first| faces.any(|f| f != first))
     }
     // The line box the glyphs of a run of `text` need (CSS Inline 3 §5.3: "When its computed line-height is normal, the
@@ -313,22 +401,23 @@ impl FontMetrics {
     // line does not already hold — the members of a split they select (its own among them), and the faces a character no
     // face of it maps falls back to — every one laid out as a face of its own would be, its box centred in its own box and
     // line gap. A keycap's enclosing mark after the character it encloses is that one's (Chrome: `1\u{20E3}` raises nothing
-    // in Arial, where the mark alone is the colour emoji face's), as the variation selectors and joiners of a sequence draw
-    // no glyph of their own (text.rs `fallback_for`); a combining mark is asked for itself, which a face that lacks it falls
-    // back for (Chrome raises `-\u{093E}` to Noto Sans Devanagari). None where a face that is no split sets every
-    // character itself.
+    // in Arial, where the mark alone is the colour emoji face's), as a variation selector or an emoji modifier after a
+    // pictograph is that one's (`rides`) and the joiners of a sequence draw no glyph of their own (text.rs `fallback_for`); a
+    // combining mark is asked for itself, which a face that lacks it falls back for (Chrome raises `-\u{093E}` to Noto Sans
+    // Devanagari). None where the face sets every character itself.
     pub(crate) fn run_vmax(&self, text: &[u16], size: f64) -> Option<(f64, f64)> {
-        if self.split.is_none() && self.ascii_complete && text.iter().all(|&u| u < 0x80) {
+        if self.sets_whole(text) {
             return None;
         }
         let round = crate::walk::js_round;
         let mut most: Option<(f64, f64)> = None;
         let mut cps = code_points(text).peekable();
-        let (mut first, mut last) = (true, 0);
+        let (mut first, mut last, mut prev) = (true, 0, -1i64);
         while let Some(cp) = cps.next() {
             let keycap = cp == 0x20E3 && !std::mem::replace(&mut first, false);
             first = false;
-            if (self.split.is_none() && cp < 0x80 && self.ascii[cp as usize].is_some()) || keycap {
+            let riding = rides(cp, std::mem::replace(&mut prev, i64::from(cp)));
+            if (cp < 0x80 && self.ascii_own >> cp & 1 == 1) || keycap || riding {
                 continue;
             }
             // (…each face once in a row: a run of one face's characters is one face's box)
@@ -396,8 +485,11 @@ impl FontMetrics {
             advances: ByChar::default(),
             glyph_faces: Default::default(),
             glyph_metrics: RefCell::default(),
-            ascii_complete: count == 95,
+            ascii_own: 0,
             split: None,
+            own_member: None,
+            chosen: ByChar::default(),
+            split_units: ByChar::default(),
             scale: 1.0,
             vertical,
             x_height,
@@ -423,7 +515,7 @@ impl FontMetrics {
         }
         Some((self.vertical(overrides)?, self.ascii[b' ' as usize].unwrap_or(self.avg), self.x_height))
     }
-    // …its vertical metrics alone, which a face that sets no letters has too: what a `unicode-range` split's member raises
+    // …its vertical metrics alone, which a face that sets no letters has too: what a split's member raises
     // the line its characters land on by (`run_vmax`), whether or not it could be a first available font.
     pub(crate) fn vertical(&self, [asc, desc, gap]: [Option<f64>; 3]) -> Option<VerticalMetrics> {
         let file = self.vertical;
@@ -442,11 +534,54 @@ impl FontMetrics {
     // `from` is the pen's distance from the block's content edge and `tab_px` / `tab_min` the stop pair a TAB
     // advances to (see `Run::tab_px`); every other character ignores all three.
     pub(crate) fn measure_run(&self, text: &[u16], size: f64, ls: f64, ws: f64, from: f64, tab_px: f64, tab_min: f64) -> f64 {
+        // (…a face that is no split, or a run its own face sets whole, measured with no member asked for: what nearly every
+        // run is)
+        if self.split.is_none() || self.sets_whole(text) {
+            self.measure_units(code_points(text).map(|cp| (cp, None)), size, ls, ws, from, tab_px, tab_min)
+        } else {
+            self.measure_units(self.measured(text), size, ls, ws, from, tab_px, tab_min)
+        }
+    }
+    // Each character of `text` with its advance in ems in the member of its split it picks (`picks`) — kept per character
+    // (`split_units`) where it and the characters either side are no part of an emoji sequence, whose presentation and
+    // joins decide the face and the glyph, and where no member of the split loads only as a character asks for it, which
+    // each character asking must ask for (`choose`). `in_sequence` must hold every character `rides`, `joined` and
+    // `text::presentation` answer to: a kept advance is the one the character has with nothing before or after it.
+    fn measured<'a>(&'a self, text: &'a [u16]) -> impl Iterator<Item = (u32, Option<f64>)> + 'a {
+        let kept = !self.asks_for_its_realm();
+        let in_sequence = |cp: i64| matches!(cp, 0x200D | 0x20E3 | 0xFE0E | 0xFE0F | 0x1F1E6..=0x1F1FF | 0x1F3FB..=0x1F3FF);
+        let unit = move |cp: u32, prev: i64, pick: Option<&StackMember>| {
+            pick.and_then(|m| with_font(m.handle, |fm| unit_of(cp, prev, fm))).unwrap_or_else(|| unit_of(cp, prev, self))
+        };
+        let mut cps = code_points(text).peekable();
+        let (mut prev, mut raw, mut last) = (-1i64, -1i64, None);
+        std::iter::from_fn(move || {
+            let cp = cps.next()?;
+            let next = cps.peek().copied();
+            let alone = !in_sequence(i64::from(cp)) && !in_sequence(raw) && !next.is_some_and(|n| in_sequence(i64::from(n)));
+            let advance = if kept && alone {
+                self.split_units.of(cp, || unit(cp, -1, self.member_for(cp, None)))
+            } else {
+                last = if rides(cp, raw) { last } else { self.member_for(cp, next) };
+                unit(cp, prev, last)
+            };
+            (prev, raw) = (after(cp, prev), i64::from(cp));
+            Some((cp, Some(advance)))
+        })
+    }
+    // Whether its own face sets every character of `text` itself, ASCII all of them (`ascii_own`).
+    fn sets_whole(&self, text: &[u16]) -> bool {
+        let own = self.ascii_own;
+        text.iter().all(|&u| u < 0x80) && (own == u128::MAX || text.iter().all(|&u| own >> u & 1 == 1))
+    }
+    // …its characters each by the advance it has (`measured`), or as this face sets it.
+    #[allow(clippy::too_many_arguments)]
+    fn measure_units(&self, units_of: impl Iterator<Item = (u32, Option<f64>)>, size: f64, ls: f64, ws: f64, from: f64, tab_px: f64, tab_min: f64) -> f64 {
         let spaced = ls != 0.0 || ws != 0.0;
         let mut units = 0.0f64;
         let mut spacing = 0.0f64;
         let mut prev: i64 = -1;
-        for cp in code_points(text) {
+        for (cp, known) in units_of {
             if cp == 0x09 {
                 // A tab's advance (`tab_advance`), on the pen this measure has reached: the distance to the
                 // next stop, or to the one AFTER it where that is nearer than half a space (Blink's `Font::TabWidth`
@@ -460,10 +595,7 @@ impl FontMetrics {
                 prev = cp as i64;
                 continue;
             }
-            units += match self.member_for(cp) {
-                Some(m) => with_font(m.handle, |fm| unit_of(cp, prev, fm)).unwrap_or_else(|| unit_of(cp, prev, self)),
-                None => unit_of(cp, prev, self),
-            };
+            units += known.unwrap_or_else(|| unit_of(cp, prev, self));
             if spaced && takes_spacing(cp, prev) {
                 spacing += ls + if cp == 0x20 || cp == 0x00A0 { ws } else { 0.0 };
             }
@@ -483,12 +615,12 @@ impl FontMetrics {
         let mut out = Vec::new();
         let mut pen = from;
         let mut prev: i64 = -1;
-        for cp in code_points(text) {
+        for (cp, member) in self.picks(text) {
             let space = cp == 0x20 || cp == 0x00A0;
             let (advance, glyph) = if cp == 0x09 {
                 (tab_advance(pen, tab_px, tab_min), size)
             } else {
-                match self.member_for(cp).and_then(|m| with_font(m.handle, |fm| (unit_of(cp, prev, fm), fm.scale))) {
+                match member.and_then(|m| with_font(m.handle, |fm| (unit_of(cp, prev, fm), fm.scale))) {
                     Some((units, scale)) => (units * size, size * scale),
                     None => (unit_of(cp, prev, self) * size, size),
                 }
@@ -581,7 +713,7 @@ fn unit_of(cp: u32, prev: i64, fm: &FontMetrics) -> f64 {
         return a;
     }
     match cp {
-        0xFE0E | 0xFE0F | 0x1F3FB..=0x1F3FF if prev >= 0 && crate::unicode::is_emoji_base(prev as u32) => {
+        _ if rides(cp, prev) => {
             let own = unit_of(prev as u32, -1, fm);
             fm.set(prev as u32, crate::text::presentation(Some(cp))).map_or(0.0, |presented| presented - own)
         }
@@ -589,6 +721,11 @@ fn unit_of(cp: u32, prev: i64, fm: &FontMetrics) -> f64 {
         0xA0 | 0x2028 | 0x2029 => fm.ascii[0x20].unwrap_or(fm.avg),
         _ => fm.advance(cp),
     }
+}
+
+// Whether `cp` is a variation selector or an emoji modifier after a pictograph, which adds to the pictograph's glyph.
+fn rides(cp: u32, prev: i64) -> bool {
+    matches!(cp, 0xFE0E | 0xFE0F | 0x1F3FB..=0x1F3FF) && prev >= 0 && crate::unicode::is_emoji_base(prev as u32)
 }
 
 // Does `cp` take a letter-spacing: once per grapheme, never on a pictograph a ZWJ joins, never on a zero-width character.
@@ -753,7 +890,10 @@ pub(crate) fn register_path(name: &str) -> i32 {
     let (path, index) = face_file(name);
     let h = match file_bytes(path) {
         Some(bytes) => {
-            let metrics = FontMetrics::from_bytes(&bytes, index).map(|fm| FontMetrics { path: name.into(), ..fm });
+            let metrics = FontMetrics::from_bytes(&bytes, index).map(|fm| {
+                let fm = FontMetrics { path: name.into(), ..fm };
+                FontMetrics { ascii_own: fm.own_ascii(), ..fm }
+            });
             let ok = metrics.is_some();
             let handle = FONTS.with(|f| {
                 let mut v = f.borrow_mut();
@@ -800,21 +940,18 @@ pub(crate) fn register_scaled(handle: i32, scale: f64) -> i32 {
     keep(key, scaled)
 }
 
-// A family stack whose `@font-face`s restrict their `unicode-range`s (font_resolve.rs `stack_handle`): the face
-// `primary`'s own metrics — what a character no member covers is measured by, and what a `ch` is — and `members`, in
-// pick order.
-// Its own handle, shared per (primary, members); -1 for an unregistered primary.
-pub(crate) fn register_stack(primary: i32, members: Vec<StackMember>) -> i32 {
+// A family stack split over faces (font_resolve.rs `stack_handle`): the face `primary`'s own metrics — what a character no
+// member sets is measured by, and what a `ch` is — and `members`, in pick order, the one at `own` its own. Its own
+// handle, shared per (primary, members); -1 for an unregistered primary.
+pub(crate) fn register_stack(primary: i32, own: usize, members: Vec<StackMember>) -> i32 {
     if primary < 0 {
         return -1;
     }
-    let key = format!("t:{primary}:{members:?}");
+    let key = format!("t:{primary}:{own}:{members:?}");
     if let Some(h) = FONT_IDX.with(|m| m.borrow().get(&key).copied()) {
         return h;
     }
-    let stacked = FONTS.with(|f| {
-        f.borrow().get(primary as usize).and_then(Option::as_ref).map(|fm| FontMetrics { split: Some(members.clone()), ..fm.clone() })
-    });
+    let stacked = with_font(primary, |fm| FontMetrics { split: Some(members), own_member: Some(own), ..fm.clone() });
     keep(key, stacked)
 }
 
@@ -831,10 +968,10 @@ pub(crate) fn register_fallback(primary: i32, fallback: i32) -> i32 {
     // (…a fallback that is a split itself handing its members over first, each character the face it picks, and the
     // rest to the split's own face)
     let composite = with_font(primary, FontMetrics::clone).and_then(|fm| {
-        let own = StackMember { ranges: Some(crate::text::coverage(&fm.path)?), handle: primary, vertical: fm.vertical, wanted: None };
+        let own = StackMember { ranges: None, handle: primary, vertical: fm.vertical, wanted: None };
         let (vertical, members) = with_font(fallback, |f| (f.vertical, f.split.clone().unwrap_or_default()))?;
         let rest = StackMember { ranges: None, handle: fallback, vertical, wanted: None };
-        Some(FontMetrics { split: Some([vec![own], members, vec![rest]].concat()), letters: true, ..fm })
+        Some(FontMetrics { split: Some([vec![own], members, vec![rest]].concat()), own_member: Some(0), letters: true, ..fm })
     });
     keep(key, composite)
 }
@@ -917,7 +1054,7 @@ pub(crate) fn register_setting(handle: i32, caps: Caps, wanted: Synthesis) -> i3
 
 // `metrics` registered under `key` — none kept as -1 — and its handle.
 fn keep(key: String, metrics: Option<FontMetrics>) -> i32 {
-    let h = match metrics {
+    let h = match metrics.map(|fm| FontMetrics { ascii_own: fm.own_ascii(), ..fm }) {
         Some(metrics) => FONTS.with(|f| {
             let mut v = f.borrow_mut();
             v.push(Some(metrics));
