@@ -9,20 +9,22 @@
 // `prototype`, as an accessor function has none). Each answers by the realm's steps (`cssAttributeGet` /
 // `cssAttributeSet`) of its receiver and the property its spelling names — the template's data, alike in every realm.
 
-use crate::dom::{call_host_step, dom, register};
+use crate::dom::{call_host_step, dom, guarded_op, register, Op};
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     register(scope, ns, "defineCssAttributes", define_css_attributes);
 }
 
-// The templates of each spelling's getter and setter, in the order the realms name them (every realm is made from the
-// one snapshot, so it names the same spellings in the same order) — made as the first realm asks.
+// The templates of each spelling's getter and setter, in the order the realms name them — made as the first realm asks,
+// and an index into them all a later realm's call is taken as: every realm names the spellings from the list its
+// snapshot holds (style-proxy.js `reservePropertyAttributes`), so the same ones in the same order.
 pub(crate) type Templates = Vec<[v8::Global<v8::FunctionTemplate>; 2]>;
 
 // __dom.defineCssAttributes(proto, names, properties): `proto` given an enumerable, configurable accessor pair for each of
 // `names`, which answers for the property of `properties` at the same index — each the property `proto` has under that
-// name already, a dictionary entry replaced in place.
-fn define_css_attributes(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+// name already, a dictionary entry replaced in place. True once every one is: anything short of that is left for a later
+// call to finish, each pair defined again as it was.
+fn define_css_attributes(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (Ok(proto), Ok(names), Ok(properties)) = (
         v8::Local::<v8::Object>::try_from(args.get(0)),
         v8::Local::<v8::Array>::try_from(args.get(1)),
@@ -50,21 +52,25 @@ fn define_css_attributes(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
         let mut attribute = v8::PropertyDescriptor::new_from_get_set(getter.into(), setter.into());
         attribute.set_enumerable(true);
         attribute.set_configurable(true);
-        proto.define_property(scope, name.into(), &attribute);
+        if proto.define_property(scope, name.into(), &attribute) != Some(true) {
+            return;
+        }
     }
+    rv.set_bool(true);
 }
 fn string_at<'s>(scope: &mut v8::PinScope<'s, '_>, list: v8::Local<'_, v8::Array>, i: u32) -> Option<v8::Local<'s, v8::String>> {
     list.get_index(scope, i).and_then(|v| v8::Local::<v8::String>::try_from(v).ok())
 }
-// …one of them: `callback` with the property as its data, named `name`, of `length`, no constructor.
-fn template(
+// …one of them: `callback` with the property as its data, named `name`, of `length`, no constructor — and a panic of
+// its thrown to the page, as an op's is (`guarded_op`).
+fn template<F: Op>(
     scope: &mut v8::PinScope<'_, '_>,
-    callback: impl v8::MapFnTo<v8::FunctionCallback>,
+    _callback: F,
     property: v8::Local<'_, v8::String>,
     name: &str,
     length: i32,
 ) -> v8::Global<v8::FunctionTemplate> {
-    let template = v8::FunctionTemplate::builder(callback)
+    let template = v8::FunctionTemplate::builder_raw(v8::MapFnTo::<v8::FunctionCallback>::map_fn_to(guarded_op::<F>))
         .data(property.into())
         .length(length)
         .constructor_behavior(v8::ConstructorBehavior::Throw)
