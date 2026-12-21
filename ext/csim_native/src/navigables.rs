@@ -111,6 +111,10 @@ pub(crate) struct Navigables {
     // page's, whose `defaultView` reads ask nothing more.
     discarded: FxHashSet<i32>,
     discarded_count: crate::dom::SharedWord,
+    // How many realms' contexts were retired (dom.rs `retire_context`) since this realm was the only one: read with no
+    // call by every realm's bindings (`__dom.retiredRealms`) before a callback is asked whether its realm is one of them —
+    // none, the common page's, keeps a listener's call a load of a word.
+    pub(crate) retired: crate::dom::SharedWord,
     // The realms whose documents are being unloaded now — their beforeunload / pagehide / unload firing (HTML's
     // "unload counter" above 0): a navigation of their navigable is ignored meanwhile ("navigate" step 13), so a
     // teardown handler re-navigating its own frame neither tears it down again nor wins over the navigation unloading it.
@@ -1090,6 +1094,21 @@ impl RealmArena {
     fn navigable_active_realm(&self, id: u32) -> Option<i32> {
         self.navigables.children.values().find(|c| c.id == id).and_then(|c| c.realm)
     }
+    // The realm of the active document of the browsing context realm `realm`'s window is of: its own while its document
+    // is fully active, the one a navigation of its frame (`navigable_ids`) or its window (`window_keys`) went on to after
+    // — what its Location reads (HTML: a Location's relevant Document is "this Location object's relevant global
+    // object's browsing context's active document"). Its own where there is none: a removed frame's.
+    pub(crate) fn browsing_context_realm(&self, realm: i32) -> i32 {
+        let nav = &self.navigables;
+        if nav.fully_active(realm) {
+            return realm;
+        }
+        let next = match nav.navigable_ids.get(&realm) {
+            Some(&id) => self.navigable_active_realm(id),
+            None => nav.window_keys.get(&realm).and_then(|key| nav.window_realms.get(key)).copied(),
+        };
+        next.filter(|&r| r != realm && !self.is_dropped(r) && self.realm_state(r).is_some()).unwrap_or(realm)
+    }
     // HTML "has focus steps" for `doc` (`document.hasFocus()`): a fully active document on the focus chain — its
     // top-level traversable's system focus taken as had, there being no window manager to give it to another.
     pub(crate) fn has_focus(&self, doc: NodeId) -> bool {
@@ -1713,6 +1732,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::view_word(scope, ns, "childFrames", linked);
     let discarded = crate::dom::dom(scope).arena.navigables.discarded_count.store();
     crate::dom::view_word(scope, ns, "discardedRealms", discarded);
+    let retired = crate::dom::dom(scope).arena.navigables.retired.store();
+    crate::dom::view_word(scope, ns, "retiredRealms", retired);
     let parked = crate::dom::dom(scope).arena.navigables.parked_count.store();
     crate::dom::view_word(scope, ns, "parkedNavigables", parked);
 }
@@ -2486,9 +2507,11 @@ fn document_fully_active(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
 
 // __dom.neuterRealm(realm): realm `realm`'s context is being disposed — its frame removed, or a navigation replacing it —
 // its document fully active no more from now on, before anything of its own runs again on the way (its backup custom
-// element reactions; `discard_realm` marks it so too, after them).
+// element reactions; `discard_realm` marks it so too, after them), and its context retired: no callback of it runs
+// (dom.rs `retire_context`).
 fn neuter_realm(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(cid) = args.get(0).int32_value(scope) else { return };
+    crate::dom::retire_context(scope, cid);
     let arena = &mut crate::dom::dom(scope).arena;
     arena.navigables.discarded.insert(cid);
     arena.note_discarded();

@@ -715,11 +715,16 @@ fn browsing_context_group(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionC
 }
 
 // __dom.locationPart(part) -> the realm's URL's part number `part` (url_ops.rs `parts`' order) — its origin the one a
-// frame's opaque URL reports, where one is set.
+// frame's opaque URL reports, where one is set. The URL of its browsing context's active document, which a navigation of
+// it since has made another realm's (navigables.rs `browsing_context_realm`): a function of the document it left reads
+// the next one's, as Chrome's and Firefox's do (measured 2026-12-21).
 fn location_part(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let part = args.get(0).int32_value(scope).unwrap_or(0) as usize;
     let cid = realm_id(scope);
-    let location = &realm(scope, cid).location;
+    let arena = realm(scope, cid);
+    let active = arena.browsing_context_realm(cid);
+    let Some(state) = arena.realm_state(active) else { return };
+    let location = &state.location;
     let text = match &location.origin_override {
         Some(origin) if part == ORIGIN => origin.clone(),
         _ => location.parts.get(part).cloned().unwrap_or_default(),
