@@ -94,7 +94,7 @@ impl Walk<'_> {
                 TrackListValue::TrackRepeat(repeat) => {
                     let body = repeat.track_sizes.iter().map(|size| self.track(size)).collect::<Result<Vec<_>, _>>()?;
                     let copies = match repeat.count {
-                        RepeatCount::Number(n) => Self::repeat_copies(n, axis.tracks.len(), body.len()),
+                        RepeatCount::Number(n) => grid::repeat_copies(n, axis.tracks.len(), body.len()),
                         RepeatCount::AutoFill | RepeatCount::AutoFit => {
                             let kind = if matches!(repeat.count, RepeatCount::AutoFill) { grid::REPEAT_FILL } else { grid::REPEAT_FIT };
                             axis.repeat = [axis.tracks.len() as f64, body.len() as f64, kind];
@@ -106,14 +106,6 @@ impl Walk<'_> {
             }
         }
         Ok(())
-    }
-    // How many times a `repeat(<n>, …)` writes its `body` tracks out after `before` others: `n`, but no more than keep the
-    // explicit grid within the lines placement reaches (`grid::MAX_LINE`, Firefox's: §6.5 lets an implementation clamp
-    // the grid) — `repeat(1000000000, 1px)` is otherwise a billion tracks. None at all once `before` has reached it. The
-    // tracks written after a repeat are not counted: there are no more of them than the declaration spells out, so
-    // they cannot multiply, and the explicit grid can pass the clamp by that many (Firefox clamps it whole).
-    fn repeat_copies(n: i32, before: usize, body: usize) -> usize {
-        (n.max(1) as usize).min((grid::MAX_LINE as usize).saturating_sub(before) / body.max(1))
     }
     // The named lines of the grid `style` declares, columns' and rows': its templates', and its areas'.
     fn named_lines(style: &ComputedValues) -> [Vec<NamedLine>; 2] {
@@ -132,7 +124,7 @@ impl Walk<'_> {
                     continue;
                 };
                 let (copies, place) = match repeat.count {
-                    RepeatCount::Number(n) => (Self::repeat_copies(n, at, repeat.track_sizes.len()), grid::NAME_IN_TEMPLATE),
+                    RepeatCount::Number(n) => (grid::repeat_copies(n, at, repeat.track_sizes.len()), grid::NAME_IN_TEMPLATE),
                     RepeatCount::AutoFill | RepeatCount::AutoFit => (1, grid::NAME_IN_REPEAT),
                 };
                 for _ in 0..copies {
@@ -157,15 +149,16 @@ impl Walk<'_> {
     }
 
     // The columns of a `grid-template-columns: subgrid`: the ones it spans where the grid it is an item of places it (CSS
-    // Grid 2 §9), with that grid's column gap where its own is `normal`. None for any other template, and for a subgrid
-    // with no grid to join, or one whose tracks repeat `auto-fill` / `auto-fit` (counted only when laid out), which lays
-    // out as `none`.
+    // Grid 2 §9), with that grid's column gap where its own is `normal`. None for any other template, for a box under
+    // layout or paint containment, which is no subgrid (§9: "forced to establish an independent formatting context"), and for a
+    // subgrid with no grid to join, or one whose tracks repeat `auto-fill` / `auto-fit` (counted only when laid out),
+    // which lays out as `none`.
     // (…gaps: the parent sizes its tracks without the subgrid's items, and the subgrid's own padding and border are
     // not added to the margins of the items at its edges; its named lines, and the parent's, are none)
     fn subgrid_columns(&mut self, id: NodeId, style: &ComputedValues) -> Result<Option<(Vec<[Side; 2]>, [f64; 3])>, &'static str> {
         use style::values::generics::length::GenericLengthPercentageOrNormal as OrNormal;
         let pos = style.get_position();
-        if !matches!(pos.grid_template_columns, Template::Subgrid(_)) {
+        if !matches!(pos.grid_template_columns, Template::Subgrid(_)) || self.contained(id, style) {
             return Ok(None);
         }
         let (Some(parent), Some(parent_style)) = (self.layout_parent(id), self.items_container(id, DisplayInside::Grid)) else { return Ok(None) };
@@ -203,6 +196,11 @@ impl Walk<'_> {
         };
         Ok(Some((taken, gap)))
     }
+    // Whether a box is under LAYOUT or PAINT containment, either of which makes it an independent formatting context (CSS
+    // Contain 2 §3.2, §3.4) — and so no subgrid (CSS Grid 2 §9).
+    fn contained(&self, id: NodeId, style: &ComputedValues) -> bool {
+        self.takes_layout_containment(id, style) || style.get_box().contain.contains(style::values::computed::Contain::PAINT)
+    }
     fn grid_gap(&mut self, v: &style::values::computed::length::NonNegativeLengthPercentageOrNormal) -> Result<[f64; 3], &'static str> {
         let g = gap(v)?;
         Ok([g.px, g.frac, g.prog.as_deref().map_or(f64::NAN, |prog| self.math(Some(prog)) as f64)])
@@ -231,6 +229,11 @@ impl Walk<'_> {
             ..Default::default()
         };
         let subgrid = self.subgrid_columns(id, style)?;
+        // (…and which axes would be a subgrid's in a grid it is an item of, which tells it how many lines it spans there
+        // (`layout::grid::measure_grid`): `subgrid` in a box not forced to be an independent formatting context — the rows
+        // too, though not laid out as a subgrid's, its own as `none`)
+        let joins = !self.contained(id, style);
+        spec.subgrid = [&pos.grid_template_columns, &pos.grid_template_rows].map(|template| joins && matches!(template, Template::Subgrid(_)));
         for (a, (axis, (template, autos, gap))) in spec.axes.iter_mut().zip([
             (&pos.grid_template_columns, &pos.grid_auto_columns, &pos.column_gap),
             (&pos.grid_template_rows, &pos.grid_auto_rows, &pos.row_gap),
