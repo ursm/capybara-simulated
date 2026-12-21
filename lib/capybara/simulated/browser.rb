@@ -3380,13 +3380,18 @@ module Capybara
       # nil once the budget is spent, so the caller falls through to a normal frame (advancing the
       # clock) and a genuinely stuck fetch can't wedge the drain. Reports the REAL nearest timer —
       # holding the clock doesn't hide a parked timer, we simply haven't advanced to it yet.
+      # (…and holds nothing while every worker is parked on its empty inbox: the answer then comes only as the window's time
+      # moves — a `respondWith` waiting on a timer of the worker's own, which a held clock never brings due, the whole
+      # budget waited out for it, and none of it begun — asked again after the wait, as a worker may park while it runs, and
+      # before the outbox is looked at, as one posts its answer before it parks: `settle`'s rule)
       private def hold_for_sw_fetch(turns)
-        park_worker_reply(hold_deadline(ClockHolds::FETCH))
+        park_worker_reply(hold_deadline(ClockHolds::FETCH)) unless workers_parked?
+        parked      = workers_parked?
         reply_ready = !@worker_host.outbox_empty?
         # A delivered reply refreshes the budget so the NEXT fetch in a sequence waits afresh instead
         # of inheriting a spent deadline (which would abandon it to a premature timeout).
         @clock_holds.reset(ClockHolds::FETCH) if reply_ready
-        return nil unless reply_ready || hold_left?(ClockHolds::FETCH)
+        return nil unless reply_ready || (!parked && hold_left?(ClockHolds::FETCH))
 
         held_progressed = reply_ready && step_and_drain_progressed(@runtime.run_loop_step(0))
         probe = dom_call('eventLoopProbe')
@@ -6225,10 +6230,14 @@ module Capybara
       # …and every live worker of any kind.
       private def workers_parked? = @worker_host.workers_parked?(reading_workers)
       private def worker_reading?(handle) = reading_workers.include?(handle)
-      # …the workers a socket's or an event stream's reader reads for, off their threads.
+      # …the workers something reads for off their threads: a socket's or an event stream's reader, or a keepalive fetch's
+      # request, whose answer the app gives on a thread of its own (`keepalive_start`) — each worker's fetch group its
+      # handle, negated. (Read under the lock its answer is put in the worker's inbox under, so a worker is either still
+      # read for or has the answer queued.)
       private def reading_workers
         sources = @event_source_lock.synchronize { @event_source_workers.filter_map {|id, h| h if @event_source_threads[id]&.alive? } }
-        sources | @websocket_lock.synchronize { @websocket_workers.values }
+        keepalives = @keepalive_lock.synchronize { Native.keepalive_groups(@keepalive_session) }.filter_map {|group| -group if group.negative? }
+        sources | @websocket_lock.synchronize { @websocket_workers.values } | keepalives
       end
       private def sw_next_timer_at = @worker_host.sw_next_timer_at
 
@@ -7801,6 +7810,14 @@ module Capybara
           worker_reply_pending? ||
           @worker_host.owed?(OWED_WORK) ||
           (!@workers.empty? && @worker_host.inbox_pending?)
+      end
+      # …and whether that work is under way on a worker's thread, or posted for the window to take — not where every worker
+      # is parked on its empty inbox, nothing posted: what one owes then comes only as the window's time moves (a timer of
+      # its own, a message a step sends), which a caller holding the window's clock for it would wait out its whole budget
+      # for (the wpt_runner's hold; `hold_for_sw_fetch`'s rule).
+      def worker_drive_under_way?
+        parked = workers_parked?
+        worker_outbox_pending? || controller_changes_held? || (!parked && worker_drive_pending?)
       end
 
       # ── Windows: window.open, hyperlink and form targets ──

@@ -615,6 +615,8 @@ module Capybara
       # (the wpt_runner's clock-hold) sees a popup-hosted worker/SW round trip too,
       # not just the active window's.
       def worker_drive_pending? = window_browsers.any?(&:worker_drive_pending?)
+      # …and that work under way on a worker's thread, in any window (`Browser#worker_drive_under_way?`).
+      def worker_drive_under_way? = window_browsers.any?(&:worker_drive_under_way?)
 
       # Fold an aux window's frame state into the running aggregate: any window that
       # progressed / has a queued rAF / has an async channel in flight keeps the
