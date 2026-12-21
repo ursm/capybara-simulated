@@ -191,10 +191,13 @@ RSpec.describe 'native layout inline box fragments' do
   # and native places none. One that is not `display: inline` is no inline box: an inline-block `<wbr>` is an atomic.
   # A `<br>` is an inline box with nothing in it, like a `<wbr>`: an EMPTY fragment where it ends its line — and that
   # line's ALIGNMENT moves it with the content before it, not left at the unaligned pen (19.2 for a centred
-  # `aa<br>`): native and Chrome follow the line; an rtl line is a shared gap.
+  # `aa<br>`): native and Chrome follow the line; an rtl line is a shared gap. A line holding nothing but EMPTY boxes
+  # and the `<br>` is a line all the same, and aligned as one (Chrome and Firefox: the middle of a centred block).
   it 'gives a <br> the box where its line ends, moved with the line' do
     {
       '<div style="width:300px;text-align:center;font:16px monospace">aa<br id="m">bb</div>' => [[159.59375, 0, 0, 22]],
+      '<div style="width:100px;text-align:center;font:16px monospace"><br id="m"></div>' => [[50, 0, 0, 22]],
+      '<div style="width:100px;text-align:center;font:16px monospace"><span id="m"></span><br></div>' => [[50, 0, 0, 22]],
       '<div style="position:relative;font:16px monospace;width:100px;text-align:right">a <span style="padding-right:5px;margin-right:-5px">x<br id="m">y</span> b</div>' => [[100, 0, 0, 22]]
     }.each do |body, chrome|
       expect_fragments(body, chrome: chrome)
@@ -281,11 +284,10 @@ RSpec.describe 'native layout inline box fragments' do
       '<div style="font:16px monospace;width:400px;line-height:0;white-space:pre-line">x<span id="m"> &#10; </span></div>',
       chrome: [[9.609375, -11, 0, 22]]
     )
-    # …where one with no placement at all still sits at the line's TOP (Chrome hangs it from the
-    # baseline too).
+    # …and so does one with no placement at all, which hangs from the baseline of the line it opened on.
     expect_fragments(
       '<div style="font:16px monospace;width:400px;line-height:0">x<span id="m"></span></div>',
-      shared: [[9.6, 0, 0, 22]], shared_chrome: [[9.609375, -11, 0, 22]]
+      chrome: [[9.609375, -11, 0, 22]]
     )
   end
 

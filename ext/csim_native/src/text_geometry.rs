@@ -103,15 +103,17 @@ fn by_run(rows: &[TextRow], runs: usize) -> Vec<std::ops::Range<usize>> {
 
 // The empty lines (`Blank`): each `<br>` on a line no piece is on, and each line a preserved newline opens with nothing on
 // it — between two pieces of a run, and, in a form control's value (whose last line is its own even empty), after the
-// last.
+// last. A `<br>`'s box is its font's content box hung from the line's baseline, not the line's box, so "on a line" is
+// its middle inside a piece's line, not the same top.
 fn blanks(arena: &RealmArena, g: &TextView, inline_nids: &[f64]) -> Vec<Blank> {
     let mut out = Vec::new();
-    let mut lines: Option<rustc_hash::FxHashSet<u64>> = None;
+    let mut lines: Option<Vec<(f64, f64)>> = None;
     for br in inline_nids.iter().filter_map(|&n| NodeId::from_i64(n as i64)) {
         let Some(n) = arena.get(br).filter(|n| n.is_html_named("br")) else { continue };
         let (Some(parent), Some(&[x, y, _, h])) = (n.parent, crate::geometry::laid_frags(arena, n).and_then(|f| f.first())) else { continue };
-        let lines = lines.get_or_insert_with(|| g.rows.iter().filter(|r| r[1] != r[2]).map(|r| r[4].to_bits()).collect());
-        if !lines.contains(&y.to_bits()) {
+        let lines = lines.get_or_insert_with(|| g.rows.iter().filter(|r| r[1] != r[2]).map(|r| (r[4], r[4] + r[9])).collect());
+        let middle = y + h / 2.0;
+        if !lines.iter().any(|&(top, bottom)| top <= middle && middle < bottom) {
             out.push(Blank { x, top: y, h, place: (parent, arena.child_index(br) as u32), holder: br, owner: parent });
         }
     }

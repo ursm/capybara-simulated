@@ -66,9 +66,7 @@ RSpec.describe 'block-in-inline', engine_global: true do
       {
         p: {box: [0, 0, 400, 60]},
         d: {box: [0, 20, 400, 20]},
-        # (…an empty inline box at the start of a line sits a pixel low, 20 where Chrome says 19: the same gap as an
-        # unbroken `<div>b</div><span></span> ee`'s, which is the empty inline's and not the break's)
-        t: {rects: gap.([[28.81, -1, 19.2, 22], [0, 20, 400, 20], [0, 40, 0, 22]], [[28.81, -1, 19.2, 22], [0, 20, 400, 20], [0, 39, 0, 22]])}
+        t: {rects: [[28.81, -1, 19.2, 22], [0, 20, 400, 20], [0, 39, 0, 22]]}
       }
     ],
     'puts the pieces of a display: block child on the lines too' => [
@@ -93,11 +91,8 @@ RSpec.describe 'block-in-inline', engine_global: true do
       '<div id="p" style="width:400px"><a id="a" href="#" style="padding:10px 6px;margin:5px 9px">t1<div id="d" style="height:20px">card</div>t2</a></div>',
       {
         d: {box: [0, 20, 400, 20]},
-        # (…the last line is 22 tall where Chrome's is 20, and the piece on it a pixel lower: a closing edge that lands
-        # grows the line by its inline box's font box (layout.rs `RUN_CLOSE`) — 22 for an unbroken `<a style="padding:0
-        # 6px">t2</a>` too)
-        p: {box: gap.([0, 0, 400, 62], [0, 0, 400, 60])},
-        a: {rects: gap.([[9, -11, 25.2, 42], [0, 20, 400, 20], [0, 30, 25.2, 42]], [[9, -11, 25.2, 42], [0, 20, 400, 20], [0, 29, 25.2, 42]])}
+        p: {box: [0, 0, 400, 60]},
+        a: {rects: [[9, -11, 25.2, 42], [0, 20, 400, 20], [0, 29, 25.2, 42]]}
       }
     ],
     # …and its `width` and `height` are none: they do not apply to a non-replaced inline box.
@@ -139,10 +134,9 @@ RSpec.describe 'block-in-inline', engine_global: true do
       '<div id="p" style="width:400px"><span id="o" style="padding:0 2px"><span id="s" style="padding:0 5px">x<div id="d">blk</div>y</span></span></div>',
       {
         d: {box: [0, 20, 400, 20]},
-        # (…the same closing-edge line height as above: 62 tall, each last piece a pixel low)
-        p: {box: gap.([0, 0, 400, 62], [0, 0, 400, 60])},
-        o: {rects: gap.([[0, -1, 16.61, 22], [0, 20, 400, 20], [0, 40, 16.61, 22]], [[0, -1, 16.61, 22], [0, 20, 400, 20], [0, 39, 16.61, 22]])},
-        s: {rects: gap.([[2, -1, 14.61, 22], [0, 20, 400, 20], [0, 40, 14.61, 22]], [[2, -1, 14.61, 22], [0, 20, 400, 20], [0, 39, 14.61, 22]])}
+        p: {box: [0, 0, 400, 60]},
+        o: {rects: [[0, -1, 16.61, 22], [0, 20, 400, 20], [0, 39, 16.61, 22]]},
+        s: {rects: [[2, -1, 14.61, 22], [0, 20, 400, 20], [0, 39, 14.61, 22]]}
       }
     ],
     # …a run of blocks with only white space between them is one rect of it.

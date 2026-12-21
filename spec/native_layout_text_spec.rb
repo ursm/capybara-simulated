@@ -1032,25 +1032,22 @@ RSpec.describe 'native layout L2 text-block' do
       chrome_y: 6
     )
   end
-  # Where native keeps a rule Chrome does not. What Chrome grows the line to for an inline is its
-  # LINE-HEIGHT box (§10.8.1, the metrics its own text uses), where the layout's close grows it to the font's
-  # CONTENT box and its opening edge grows nothing. The two boxes coincide at `line-height: normal` on a font
-  # with no line gap — monospace here, which is why the shapes above agree with Chrome — and nowhere else: at a
-  # line-height below the font box Chrome keeps the line there (the marker at 6; native 13 — the case the
-  # refusal was written about, whose comment said 22 was MEASURED: it was read with a `font` shorthand after the
-  # `line-height`, which resets it to `normal`), an opening edge grows an empty larger-font inline's line in
-  # Chrome (28; native 13), and a serif or sans face's line gap makes a `normal` line a pixel or three
-  # taller in Chrome than the content box (an empty 60px span: 69 against 67). ONE rule, recorded, not fixed.
+  # What an inline grows its line to is its LINE-HEIGHT box (§10.8.1, the metrics its own text uses — its strut,
+  # `InlineBox::strut_asc`), never its font's CONTENT box, whether its edges land or not. The two boxes coincide at
+  # `line-height: normal` on a font with no line gap — monospace here — and nowhere else: at a line-height below the
+  # font box Chrome keeps the line there (the marker at 6, where growing to the content box gave 13), and an empty
+  # larger-font inline grows its line by its strut whether an edge opens it or not (28, where only a landing close
+  # used to grow anything, and so 13).
   {
     'a close at a tiny line-height, padding' =>
-      ['<div style="width:200px;font:16px monospace;line-height:8px">a<span style="padding:0 5px">x</span>b', 38.828125, 13, 6],
+      ['<div style="width:200px;font:16px monospace;line-height:8px">a<span style="padding:0 5px">x</span>b', 38.828125, 6],
     'a close at a tiny line-height, border'  =>
-      ['<div style="width:200px;font:16px monospace;line-height:8px">a<span style="border-right:2px solid">x</span>b', 30.828125, 13, 6],
+      ['<div style="width:200px;font:16px monospace;line-height:8px">a<span style="border-right:2px solid">x</span>b', 30.828125, 6],
     'an empty larger-font OPENING edge'      =>
-      ['<div style="width:100px;font:16px monospace"><span style="font-size:30px;padding-left:5px"></span>', 5, 13, 28]
-  }.each do |name, (head, chrome_x, shared_y, chrome_y)|
-    it "grows the line by the font-box edge rule, not Chrome's line-height rule (shared): #{name}" do
-      expect_layout(%(#{head}<i id="m" style="display:inline-block;width:4px;height:4px"></i></div>), chrome_x, shared_y: shared_y, shared_y_chrome: chrome_y)
+      ['<div style="width:100px;font:16px monospace"><span style="font-size:30px;padding-left:5px"></span>', 5, 28]
+  }.each do |name, (head, chrome_x, chrome_y)|
+    it "grows the line by an inline's line-height box, not its font box: #{name}" do
+      expect_layout(%(#{head}<i id="m" style="display:inline-block;width:4px;height:4px"></i></div>), chrome_x, chrome_y: chrome_y)
     end
   end
   # Two more the refusal was hiding — it declined every edged inline at a line-height below its font box, and
@@ -1347,12 +1344,9 @@ RSpec.describe 'native layout L2 text-block' do
     expect_layout('<div style="width:300px">a <sup><b>1</b></sup> b</div>')
   end
   # A whitespace-only inline in a larger font is a fragment on the line it sits on and grows the line box
-  # (Chrome: 47 for `a<span style="font-size:40px"> </span>b` in a 16px block); native never grew a line for a
-  # placed collapsed space (review finding). It grows it only where the space stays — a space the wrap drops
-  # grows nothing, where Chrome grows a line for ANY inline fragment on it (CSS 2.1 §10.8: an empty inline, a
-  # dropped space, a <br> inside a larger inline). That is a gap tracked as a backlog item; these cases pin the
-  # golden, not Chrome.
-  it 'grows a line for a placed whitespace-only inline of a larger font (not for a space the wrap drops)' do
+  # (Chrome: 47 for `a<span style="font-size:40px"> </span>b` in a 16px block) — and so it does where its space
+  # collapses away, or a wrap drops it: a line grows for ANY inline fragment on it (CSS 2.1 §10.8).
+  it 'grows a line for a whitespace-only inline of a larger font, its space kept or not' do
     expect_layout('<div style="width:300px"><div>a<span style="font-size:40px"> </span>b</div></div>')
     expect_layout('<div style="width:300px"><div>a <span style="font-size:40px"> </span> b</div></div>')
     expect_layout('<div style="width:60px"><div>aaaa<span style="font-size:40px"> </span>bbbb cccc</div></div>')
@@ -1360,6 +1354,49 @@ RSpec.describe 'native layout L2 text-block' do
     expect_layout('<div style="width:300px;white-space:pre"><div>a<span style="font-size:40px"> </span>b</div></div>')
     expect_layout('<div style="width:60px;white-space:pre-wrap"><div>aaaa<span style="font-size:40px"> </span>bbbb</div></div>')
     expect_layout('<div style="width:60px"><div>aaaa<span style="font-size:40px"> </span><span style="display:inline-block;width:30px;height:5px"></span></div></div>')
+  end
+
+  # CSS 2.1 §10.8: "empty inline elements … still have a line height, and thus influence these calculations" — every
+  # inline box grows each line it has a fragment on to its STRUT, its own font and `line-height`'s layout box: an
+  # empty one, one whose only space collapses away or a wrap eats, one around an inline that holds the text, and one
+  # a `<br>` leaves empty on the line it ends. Not one whose first content a wrap carried to the next line, which has
+  # no fragment on this one, and not a `<br>`'s own style. In a quirks-mode document the line height calculation quirk
+  # (Quirks §3.3) gives a box with no border or padding at either end of the line and no text of its own but collapsed
+  # white space a line-height of zero — "its own" as Chrome and Firefox read it: the box around the `<b>` below is one.
+  # Read line by line, too: a box open across lines a `<br>` inside an inline in it ends holds no text of its own on
+  # those (both: 40 + 10 + 10). And every box open across a line a `<br>` ends is on that line (three 40px lines).
+  # Each block's height, Chrome's; Firefox agrees in standards mode, and in quirks mode keeps the strut of a box whose
+  # space collapsed away, or with vertical padding or a margin, which the quirk's text does not.
+  it 'grows each line to the strut of every inline box on it, an empty one included (§10.8)' do
+    shapes = {
+      'a<span style="line-height:40px"></span>'                                              => [40, 6],
+      'a<span style="line-height:40px"> </span>'                                             => [40, 6],
+      'a<span style="line-height:40px"><b style="line-height:10px">x</b></span>'             => [40, 10],
+      '<span style="width:60px;display:block">aaaa <span style="line-height:40px">bbbbbbbbbb</span></span>' => [46, 46],
+      '<span style="line-height:40px"><br>b</span>'                                          => [80, 80],
+      'a<br style="line-height:40px">b'                                                      => [12, 12],
+      '<span style="width:45px;display:block">aaaa<span style="line-height:40px"> </span>bbbb</span>' => [46, 12],
+      'a<span style="line-height:40px;padding-left:1px"></span>'                             => [40, 40],
+      'a<span style="line-height:40px;padding-top:1px;margin-left:3px"></span>'              => [40, 6],
+      'a<span style="line-height:40px"><span style="padding-right:2px"></span></span>'      => [40, 40],
+      '<span style="line-height:40px">a<br><br>b</span>'                                    => [120, 120],
+      '<span style="line-height:40px">a<span style="line-height:10px"><br><br>b</span></span>' => [120, 60]
+    }
+    body = shapes.keys.map {|shape| %(<div style="display:flow-root;font:16px monospace;line-height:6px">#{shape}</div>) }.join
+    heights = "[...document.body.children].map((d) => d.getBoundingClientRect().height)"
+    [[true, 0], [false, 1]].each do |standards, k|
+      html = %(#{standards ? '<!doctype html>' : ''}<html><head><meta charset="utf-8"></head><body style="margin:0">#{body}</body></html>)
+      app = Rack::Builder.new { run ->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [html]] } }.to_app
+      got = with_simulated_session(app) do |session|
+        session.visit '/'
+        session.evaluate_script(heights)
+      end
+      shapes.each_with_index do |(shape, chrome), i|
+        expect(got[i]).to be_within(0.05).of(chrome[k]), "#{standards ? 'standards' : 'quirks'} #{shape}: #{got[i]}, Chrome #{chrome[k]}"
+      end
+    end
+    # …and an empty one hangs from the baseline of the line it is on, like any fragment.
+    expect_layout('<div style="font:16px monospace;line-height:6px">a<span id="m" style="line-height:40px"></span></div>', 9.609375, chrome_y: 9)
   end
 
   # A WIDE character — CJK, fullwidth, Hangul — is its own break unit, which is what makes a Japanese paragraph
@@ -1835,8 +1872,9 @@ b</span><span style="white-space:normal"> c</span></div>))
       expect_layout(%(<div style="width:400px;display:flow-root"><div style="float:left;font:16px monospace">#{inner}</div></div>))
       expect_layout(%(<div style="width:400px"><div style="writing-mode:vertical-lr;font:16px monospace">aa <span style="white-space:nowrap">bb <span style="white-space:pre">cc  dd</span></span> ee</div></div>))
     end
-    # An opportunity belongs to what PRECEDES the box, not to the box: a space or a `<wbr>` from a wrapping run
-    # opens the line before an atomic even inside a `nowrap` block, and a non-wrapping run's space closes it
+    # An opportunity belongs to what PRECEDES the box, not to the box: a space from a wrapping run opens the line
+    # before an atomic even inside a `nowrap` block — a `<wbr>` only where its own mode wraps (below) — and a
+    # non-wrapping run's space closes it
     # even inside a wrapping one. One `barrier`, which every space overwrites — an atomic's and a `<wbr>`'s
     # included, and which a `<wbr>` then overwrites back. And a `pre` run's preserved spaces are CONTENT on
     # the line, never hanging off its end.
@@ -1850,6 +1888,88 @@ b</span><span style="white-space:normal"> c</span></div>))
       expect_layout(%(<div style="width:80px;font:16px monospace;white-space:nowrap"><span style="white-space:pre">aaaa </span><wbr><span style="#{ib}"></span></div>))
       expect_layout(%(<div style="width:80px;font:16px monospace;white-space:nowrap">aaaa <wbr><span style="#{ib}"></span></div>))
     end
+    # …and where no space stands before or after an atomic, the boundary itself is a soft wrap opportunity only where
+    # the `white-space` of the NEAREST COMMON ANCESTOR of the atomic and its neighbour lets one fall (CSS Text 3 §5.1)
+    # — not the atomic's own mode, nor the block's alone. Each block's height and the marker's x, Chrome's and
+    # Firefox's, except where they part: a `normal` span's text then an image in a `nowrap` block (the common ancestor
+    # is the block: Firefox keeps one line, Chrome asks the text's span and breaks), and a `nowrap` span's image then
+    # text in a `normal` block (the block again: Chrome breaks, Firefox does not). Each follows the spec.
+    it "breaks beside an atomic only where the common ancestor's white-space lets it" do
+      ib = ->(w, extra = '') { %(<span id="m" style="display:inline-block;width:#{w}px;height:9px;#{extra}"></span>) }
+      {
+        ['nowrap', "xxxxaaaaab#{ib[10]}"]                                                        => [22, 96.015625],
+        ['normal', %(<span style="white-space:nowrap">xxxxaaaaab#{ib[10]}</span>)]               => [22, 96.015625],
+        ['normal', %(<span style="white-space:nowrap">xxxxaaaaab</span>#{ib[10]})]               => [44, 0],
+        ['nowrap', %(<span style="white-space:normal">xxxxaaaaab</span>#{ib[10]})]               => [22, 96.015625],
+        ['nowrap', "xxxxaaaaab#{ib[10, 'white-space:normal']}"]                                  => [22, 96.015625],
+        ['normal', "xxxxaaaaab#{ib[10, 'white-space:nowrap']}"]                                  => [44, 0],
+        ['nowrap', %(<span style="white-space:normal">xxxxaaaaab#{ib[10]}</span>)]               => [44, 0],
+        ['nowrap', %(<span style="display:inline-block;width:50px;height:9px"></span>#{ib[50]})] => [22, 50],
+        ['normal', %(<span style="white-space:nowrap">#{ib[75]}</span>xxxx)]                     => [44, 0],
+        ['normal', %(<span style="white-space:nowrap">#{ib[75]}xxxx</span>)]                     => [22, 0],
+        ['pre', "xxxxaaaaab#{ib[10]}"]                                                           => [22, 96.015625]
+      }.each do |(ws, shape), (height, x)|
+        body = %(<div style="width:80px;font:16px monospace;white-space:#{ws}">#{shape}</div>)
+        got = with_page(body) {|session| session.evaluate_script("[document.body.firstChild.getBoundingClientRect().height, m.getBoundingClientRect().x]") }
+        expect(got[0]).to be_within(0.05).of(height), "#{body}: #{got[0]} tall, Chrome #{height}"
+        expect(got[1]).to be_within(0.05).of(x), "#{body}: #m at #{got[1]}, Chrome #{x}"
+        expect_layout_golden(body)
+      end
+    end
+    # …and what such a boundary glues together goes onto a line WHOLE: `aa <span style="white-space:nowrap"><img>Label`
+    # wraps after `aa`, the icon and its label together, as a word does — not the label alone, nor the pair overflowing
+    # the line — and the min-content of a block is as wide as the widest such unit, an atomic and the text glued to it
+    # included. Each block's height and the marker's place, Chrome's and Firefox's, except where they part: two
+    # `nowrap` spans side by side meet in the block, whose `white-space` wraps (Chrome breaks between them, as here;
+    # Firefox does not).
+    it 'puts what an atomic glues to on its line whole, and measures it whole' do
+      ib = ->(w, id = nil) { %(<span#{%( id="#{id}") if id} style="display:inline-block;width:#{w}px;height:9px"></span>) }
+      nw = ->(content) { %(<span style="white-space:nowrap">#{content}</span>) }
+      {
+        ['width:70px', "aa #{nw["#{ib[20, 'm']}Label"]}"]             => [44, 0, 30],
+        ['width:70px', "aa #{nw["#{ib[20, 'm']} Label"]}"]            => [44, 0, 30],
+        ['width:70px', "aa #{nw[ib[30] + ib[30, 'm']]}"]              => [44, 30, 30],
+        ['width:70px', "aa #{nw["xxx#{ib[30, 'm']}"]}"]               => [44, 28.8, 30],
+        ['width:70px', "aa #{nw['xx']}#{nw[ib[30, 'm']]}"]            => [44, 0, 30],
+        ['width:min-content', nw[ib[40] + ib[40, 'm']]]                => [22, 40, 8],
+        ['width:min-content', nw["xxxx#{ib[40, 'm']}"]]               => [22, 38.4, 8],
+        ['display:inline-block', nw["#{ib[40]}<span id=\"m\">xxxx</span>"]] => [22, 40, 0],
+        ['width:min-content', "xxxx #{nw[ib[40, 'm']]} yy"]           => [66, 0, 30]
+      }.each do |(style, shape), (height, x, y)|
+        body = %(<div style="font:16px monospace;#{style}">#{shape}</div>)
+        got = with_page(body) {|session| session.evaluate_script("[document.body.firstChild.getBoundingClientRect().height, m.getBoundingClientRect().x, m.getBoundingClientRect().y]") }
+        expect(got).to match([be_within(0.05).of(height), be_within(0.05).of(x), be_within(0.05).of(y)]), "#{body}: #{got}, Chrome #{[height, x, y]}"
+        expect_layout_golden(body)
+      end
+    end
+
+    # A `<wbr>` gives a soft wrap opportunity only where its own `white-space` wraps: under `nowrap` lines "may not
+    # break" (CSS Text 3 §3.1, `text-wrap-mode`), and Firefox keeps every one of these on one line. Chrome breaks
+    # at the `<wbr>` in all four; the text arm here never did, and now the atomic arm and the boundary after one agree.
+    it 'gives a <wbr> no opportunity where its own white-space does not wrap' do
+      ib = '<span id="m" style="display:inline-block;width:40px;height:9px"></span>'
+      {
+        %(<div style="width:60px;font:16px monospace;white-space:nowrap">xxxx<wbr>#{ib}</div>)                                             => 38.4,
+        %(<div style="width:60px;font:16px monospace;white-space:nowrap">xxxx<wbr><span id="m">yyyy</span></div>)                         => 38.4,
+        %(<div style="width:60px;font:16px monospace"><span style="white-space:nowrap">xxxx<wbr>#{ib}</span></div>)                        => 38.4,
+        %(<div style="width:60px;font:16px monospace"><span style="white-space:nowrap">#{ib.sub('id="m" ', '')}<wbr><span id="m">yyyy</span></span></div>) => 40
+      }.each do |body, x|
+        got = with_page(body) {|session| session.evaluate_script('[document.body.firstChild.getBoundingClientRect().height, m.getBoundingClientRect().x]') }
+        expect(got).to match([be_within(0.05).of(22), be_within(0.05).of(x)]), "#{body}: #{got}, Firefox [22, #{x}]"
+        expect_layout_golden(body)
+      end
+      # …which leaves what it stands in glued, and onto the next line whole: `aa <nowrap>xxxx<wbr>yyyy` (Chrome breaks at
+      # the `<wbr>` instead).
+      body = %(<div style="width:70px;font:16px monospace">aa <span style="white-space:nowrap">xxxx<wbr><span id="m">yyyy</span></span></div>)
+      got = with_page(body) {|session| session.evaluate_script('[document.body.firstChild.getBoundingClientRect().height, m.getBoundingClientRect().x]') }
+      expect(got).to match([be_within(0.05).of(44), be_within(0.05).of(38.4)]), "#{body}: #{got}, Firefox [44, 38.4]"
+      expect_layout_golden(body)
+      # …and one that wraps still breaks before an atomic, as before.
+      body = %(<div style="width:60px;font:16px monospace">xxxx<wbr>#{ib}</div>)
+      got = with_page(body) {|session| session.evaluate_script('[document.body.firstChild.getBoundingClientRect().height, m.getBoundingClientRect().x]') }
+      expect(got).to match([be_within(0.05).of(44), be_within(0.05).of(0)]), "#{body}: #{got}, Chrome [44, 0]"
+    end
+
     # A space that COLLAPSES AWAY against one already on the line decides nothing: it cannot take back the
     # opportunity the space before it gave. Source indentation between two inline elements is exactly this
     # shape, and a `nowrap` block's own newline between them was cancelling a wrapping inline's break.
@@ -1892,7 +2012,7 @@ cc</span> ddd</div>))
       expect_layout('<div style="width:120px;font:16px monospace"><div style="float:left;width:60px;height:60px"></div><div>xxxx <span style="white-space:nowrap">a bbbbbbbb</span></div></div>')
       expect_layout(%(<div style="width:100px;font:16px monospace"><div style="float:left;width:60px;height:60px"></div><div><span style="white-space:pre">a
 bbbbbbbbbb</span></div></div>))
-      # …and an ATOMIC asks the same question for its break AND its drop, which is one question
+      # …and an ATOMIC on a line that may not wrap neither breaks nor DROPS below the float — no no-wrap line drops
       expect_layout('<div style="width:120px;font:16px monospace"><div style="float:left;width:60px;height:60px"></div><div style="white-space:nowrap"><span style="display:inline-block;width:80px;height:20px"></span></div></div>')
       # …and it does NOT drop where a non-wrapping run's space left a hard barrier — which it does even at a
       # LINE START, where the space itself collapses away and only the barrier survives.
@@ -1918,7 +2038,8 @@ bbbbbbbbbb</span></div></div>))
     # carries no width and no line-box metrics of its own: a whitespace-only run in a font taller than the
     # line's would otherwise grow a line box with nothing of that height on it. It survives only as
     # far as the next run, too — a WRAPPING one replaces it with the ordinary opportunity its own leading space
-    # queues, which is what still lets the line drop past a float.
+    # queues, which is what still lets the line drop past a float where the block's lines wrap at all (Chrome keeps
+    # the `nowrap` block's beside it).
     it 'leaves a line-start barrier that carries nothing, and lets a wrapping run replace it' do
       expect_layout('<div style="width:80px;font:16px monospace;white-space:nowrap"><span style="white-space:nowrap;font-size:40px"> </span><span style="white-space:pre"> b</span></div>')
       expect_layout('<div style="width:80px;font:16px monospace"><span style="white-space:nowrap;font-size:40px"> </span><span style="white-space:pre"> b</span></div>')
