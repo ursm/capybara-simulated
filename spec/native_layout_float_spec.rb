@@ -611,19 +611,22 @@ RSpec.describe 'native layout float' do
   end
 
   # A `nowrap` / `pre` block's line never drops below a float: it stays beside the float, and overflows (Chrome: 22 for
-  # the block) — an ATOMIC on it, and a word of a `white-space: normal` span in it (Chrome and Firefox), which is the
-  # block's line all the same.
+  # the block) — an ATOMIC on it, and a word of a `white-space: normal` span in it, a wide character's included
+  # (Chrome and Firefox), which is the block's line all the same.
   it 'keeps a nowrap line beside a float, an atomic or a wrapping span on it' do
-    [['5px', ''], ['20px', ''], ['0', 'text-indent:9px;'], ['0', ''], [nil, '']].each do |w, indent|
+    [['5px', ''], ['20px', ''], ['0', 'text-indent:9px;'], ['0', ''], ['w', ''], ['あ', '']].each do |w, indent|
       %w[nowrap pre].each do |ws|
-        content = w ? %(<span style="display:inline-block;width:#{w};height:5px"></span>) : '<span style="white-space:normal">w</span>'
+        content = w.end_with?('px') || w == '0' ? %(<span style="display:inline-block;width:#{w};height:5px"></span>) : %(<span style="white-space:normal">#{w}</span>)
         body = %(<div style="width:80px;font:16px monospace;white-space:#{ws};#{indent}"><div style="float:left;width:90px;height:60px"></div>) +
                %(<div id="t">#{content}</div></div>)
         expect_layout(body)
         session = simulated_session(page(body))
         session.visit '/'
-        h = session.evaluate_script("document.getElementById('t').getBoundingClientRect().height")
-        expect(h).to be_within(0.05).of(22), "#{body}: #t height #{h}, Chrome 22"
+        # (…the line's first box at the float's edge, not under it — the line's height the CJK fallback face's,
+        # 24 in Chrome and a gap of its own here, so the height asked only of the others)
+        h, x = session.evaluate_script("[document.getElementById('t').getBoundingClientRect().height, document.getElementById('t').firstChild.getBoundingClientRect().x]")
+        expect(h).to be_within(0.05).of(22), "#{body}: #t height #{h}, Chrome 22" unless w == 'あ'
+        expect(x).to be_within(0.05).of(90), "#{body}: the content at x #{x}, Chrome 90" unless w == '0'
       end
     end
   end

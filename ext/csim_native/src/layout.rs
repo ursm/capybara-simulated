@@ -3497,13 +3497,17 @@ fn line_layout(
                                         } else {
                                             0.0
                                         };
-                                        drop_below_floats!(cw + ow_now);
+                                        if outer_wraps {
+                                            drop_below_floats!(cw + ow_now);
+                                        }
                                         let mut ow_at = open.iter().filter(|o| !o.placed).map(|o| o.w).sum::<f64>();
                                         let mut room = band_w(total) - line_x - ow_at;
                                         let broke = line_has_content && may_break && cw + next_w > room && cw + hy > room;
                                         if broke {
                                             take_break!();
-                                            drop_below_floats!(cw + ow_at);
+                                            if outer_wraps {
+                                                drop_below_floats!(cw + ow_at);
+                                            }
                                             ow_at = open.iter().filter(|o| !o.placed).map(|o| o.w).sum::<f64>();
                                             room = band_w(total) - line_x - ow_at;
                                         }
@@ -3528,8 +3532,11 @@ fn line_layout(
                                         }
                                         space_pending = false;
                                     }
-                                    // An empty line still too narrow for even one character drops below the float.
-                                    drop_below_floats!(cw + glued + ow_now);
+                                    // An empty line still too narrow for even one character drops below the float — where the block's lines
+                                    // wrap at all (`outer_wraps`): a `nowrap` block's never drops, a wrapping run in it included.
+                                    if outer_wraps {
+                                        drop_below_floats!(cw + glued + ow_now);
+                                    }
                                     settle_pending_oofs!();
                                     flush_open_edges!();
                                     flush_tail_gaps!();
@@ -3918,6 +3925,9 @@ fn glued_width(runs: &[Run], run_texts: &[RunText], ws_modes: &impl Fn(u8) -> Op
                 boundary = boundary.min(depth);
             }
             RUN_OOF | RUN_FLOAT => {}
+            // (…a `<wbr>` an opportunity where its own `white-space` wraps, and nothing where it does not)
+            RUN_WBR if ws_modes(run.ws_mode)?.0 => {}
+            RUN_WBR => break,
             RUN_ATOMIC => {
                 if wraps(&opened, base, boundary)? {
                     break;

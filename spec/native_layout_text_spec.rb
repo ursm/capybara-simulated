@@ -1958,6 +1958,12 @@ b</span><span style="white-space:normal"> c</span></div>))
         expect(got).to match([be_within(0.05).of(22), be_within(0.05).of(x)]), "#{body}: #{got}, Firefox [22, #{x}]"
         expect_layout_golden(body)
       end
+      # …which leaves what it stands in glued, and onto the next line whole: `aa <nowrap>xxxx<wbr>yyyy` (Chrome breaks at
+      # the `<wbr>` instead).
+      body = %(<div style="width:70px;font:16px monospace">aa <span style="white-space:nowrap">xxxx<wbr><span id="m">yyyy</span></span></div>)
+      got = with_page(body) {|session| session.evaluate_script('[document.body.firstChild.getBoundingClientRect().height, m.getBoundingClientRect().x]') }
+      expect(got).to match([be_within(0.05).of(44), be_within(0.05).of(38.4)]), "#{body}: #{got}, Firefox [44, 38.4]"
+      expect_layout_golden(body)
       # …and one that wraps still breaks before an atomic, as before.
       body = %(<div style="width:60px;font:16px monospace">xxxx<wbr>#{ib}</div>)
       got = with_page(body) {|session| session.evaluate_script('[document.body.firstChild.getBoundingClientRect().height, m.getBoundingClientRect().x]') }
