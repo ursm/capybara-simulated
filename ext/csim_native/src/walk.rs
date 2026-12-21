@@ -36,13 +36,29 @@ use style::values::specified::box_::{Display, DisplayInside, DisplayOutside};
 
 // The display the walk lays a box out by: the style engine's, with a `-webkit-box` / `-webkit-inline-box` a plain
 // BLOCK, its children in its flow rather than items — and a RUBY display an inline box, its annotation on the line
-// beside its base (a `block ruby` is a block). Chrome lays the first out as a legacy flex box, clamping lines by
-// `-webkit-line-clamp`, and a ruby with its annotation above its base: divergences recorded. (A ruby display an AUTHOR
+// beside its base (a `block ruby` is a block). Chrome lays the first out as a legacy flex box, and a ruby with its
+// annotation above its base: divergences recorded. (One that clamps its lines is no `-webkit-box` by now: the style
+// engine has computed a `flow-root` / `inline-block` of it, `line_clamp`.) (A ruby display an AUTHOR
 // gives any other element is inline-level too: that is what the spec and Chrome say, and which origin a display came
 // from is no computed value.)
 // …except on a `<button>`, laid out by HTML's button layout: an inline-level display is an inline-block there and any
 // other a flow-root, and an internal ruby display is no inline-level one — a flow-root block, as Chrome lays it out
 // (`button-layout/display-other`). `tag` is the element's `rendering_tag`.
+// The lines a box clamps its content to, 0 for none: CSS Overflow 4 §5.1.1's `-webkit-legacy`, which `-webkit-line-clamp`
+// sets, "only takes effect if the specified value of the 'display' property is '-webkit-box' or '-webkit-inline-box' and
+// the value of the '-webkit-box-orient' property is 'vertical'" — the box the style engine has computed a `flow-root` /
+// `inline-block` of for it (§5.3), its specified display kept as the ORIGINAL one. Such a box is a line-clamp container.
+fn line_clamp(style: &ComputedValues) -> u32 {
+    use style::computed_values::_webkit_box_orient::T as BoxOrient;
+    let b = style.get_box();
+    let lines = b.clone__webkit_line_clamp().0;
+    if lines > 0 && matches!(b.original_display.inside(), DisplayInside::WebkitBox) && b.clone__webkit_box_orient() == BoxOrient::Vertical {
+        lines as u32
+    } else {
+        0
+    }
+}
+
 pub(crate) trait WalkDisplay {
     fn walk_display(&self, tag: &str) -> Display;
 }
@@ -2509,6 +2525,7 @@ impl<'a> Walk<'a> {
         [rec.scrolls_x, rec.scrolls_y] = used_overflow(&style).map(scrolls);
         rec.clip = self.clip_flags(id, &style);
         rec.contained = self.takes_layout_containment(id, &style);
+        rec.line_clamp = line_clamp(&style);
         // (…and its preferred aspect ratio, which a non-replaced box's automatic height goes through: a replaced one's is in
         // its intrinsic size, `intrinsic`)
         // (…a grid item's self-alignment in its area)
@@ -5582,6 +5599,7 @@ pub(crate) fn fresh_record() -> Input {
         plaintext: false,
         keeps_line: false,
         contained: false,
+        line_clamp: 0,
         ws_mode: 0,
         item_auto_height: false,
         grid_start: 0,

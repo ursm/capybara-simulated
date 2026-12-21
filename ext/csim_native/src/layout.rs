@@ -289,6 +289,11 @@ pub(crate) struct Input {
     // A box its contents give no baseline: layout containment's (CSS Contain 2 §3.3), and skipped contents' (walk.rs
     // `contents_block`).
     pub(crate) contained: bool,
+    // A LINE-CLAMP CONTAINER's line count (CSS Overflow 4 §5.3.1: `-webkit-line-clamp` on a `-webkit-box` whose
+    // `-webkit-box-orient` is `vertical`, walk.rs `line_clamp`), 0 on every other box: the content after its Nth line is
+    // laid out where it would be, and left out of its automatic height and of every block's around that line
+    // (`LineClampPass`).
+    pub(crate) line_clamp: u32,
     // A block's OWN `white-space` mode — a text block's, and a block container's too, whose
     // intrinsic measure PINS min to max under 1 / 2 (`content_intrinsic`): 0 normal, 1 nowrap, 2 pre, 3 pre-wrap, 4 pre-line,
     // 5 break-spaces. The three orthogonal behaviours it names — COLLAPSE whitespace (0/1/4) vs PRESERVE it
@@ -632,7 +637,7 @@ impl InlineBox {
 }
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, plaintext, keeps_line, contained, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, block_axis_is_x, decl_edges_x, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch_x, grid_self, inset_self, grid_justify, grid_align, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, plaintext, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, block_axis_is_x, decl_edges_x, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch_x, grid_self, inset_self, grid_justify, grid_align, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -701,6 +706,7 @@ impl Input {
             && plaintext.bit_eq(&o.plaintext)
             && keeps_line.bit_eq(&o.keeps_line)
             && contained.bit_eq(&o.contained)
+            && line_clamp.bit_eq(&o.line_clamp)
             && ws_mode.bit_eq(&o.ws_mode)
             && item_auto_height.bit_eq(&o.item_auto_height)
             && grid_start.bit_eq(&o.grid_start)
@@ -1279,6 +1285,9 @@ pub(crate) struct Box {
     // The rectangle its LINES' content covers, `[left, top, right, bottom]` from its border box's origin — what of it
     // overflows the box is scrollable overflow (geometry.rs `extent`) — none for a box that lays out no lines.
     pub(crate) line_rect: Option<[f64; 4]>,
+    // A line-clamp container's CLAMP POINT, from its border box's top, where it has one (`LineClampPass`): its content
+    // after it is visually suppressed — no scrollable overflow of the box (geometry.rs `extent`).
+    pub(crate) clamp_point: Option<f64>,
     // …and, an out-of-flow box in the area of a grid that is its containing block, that area — `[left, top, width, height]`
     // from the grid's padding box — which its insets are of (CSS Grid 2 §10.1).
     pub(crate) area: Option<[f64; 4]>,
@@ -1286,7 +1295,7 @@ pub(crate) struct Box {
 impl Box {
     // The box of node `nid` at `[x, y, w, h]`, and nothing else about it.
     pub(crate) fn at(nid: f64, [x, y, w, h]: [f64; 4]) -> Box {
-        Box { nid, x, y, w, h, first_baseline: None, last_baseline: None, inline_block_baseline: None, natural_h: None, clamped_h: false, cb_w: None, used_margins: None, rel: [0.0; 2], edges: None, out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, area: None }
+        Box { nid, x, y, w, h, first_baseline: None, last_baseline: None, inline_block_baseline: None, natural_h: None, clamped_h: false, cb_w: None, used_margins: None, rel: [0.0; 2], edges: None, out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, clamp_point: None, area: None }
     }
 }
 pub(crate) const CLIP_X: u8 = 1;
@@ -2097,6 +2106,8 @@ fn line_layout(
     // coordinate says where the hang began.
     let mut hang_gap: Option<usize> = None;
     let mut total = 0.0f64;
+    // …and where each line box ends, from the content top — a line only where something made one (`on_line`).
+    let mut line_bottoms: Vec<f64> = Vec::new();
     // How many lines have CLOSED. A marker waiting on an opening edge recorded the cursor it stood at; that
     // cursor still means something only while its line is still open — a wrap since then starts it over.
     let mut line_no = 0usize;
@@ -2600,6 +2611,9 @@ fn line_layout(
                 hang_gap = None;
             }
             tail_gaps.clear();
+            if on_line {
+                line_bottoms.push(total + line_h);
+            }
             total += line_h;
             line_no += 1;
             next_line_indent(!$wrap); // a soft wrap is not a forced break
@@ -3877,7 +3891,7 @@ fn line_layout(
         }
     }
     let reach = (reach[0] <= reach[1]).then_some(reach);
-    Some(LineLayout { height: total, first: first_line, last: last_line, reach, atomics, oofs, floats: placed_floats, frags: inline_frags, texts })
+    Some(LineLayout { height: total, line_bottoms, first: first_line, last: last_line, reach, atomics, oofs, floats: placed_floats, frags: inline_frags, texts })
 }
 // How far a line's alignment (`Input::text_align`) moves it along the `free` width its content leaves: `right` by all
 // of it and `center` by half — clamped at zero in ltr, where an overflowing line stays at the start edge; in rtl the
@@ -4016,6 +4030,8 @@ struct PlacedAtomic {
 // within the content box — the baselines a box hands its container.
 struct LineLayout {
     height: f64,
+    // Each line box's bottom, from the content top (a line-clamp container's count, `line_clamp_lines`).
+    line_bottoms: Vec<f64>,
     first: Option<(f64, f64)>,
     last: Option<(f64, f64)>,
     // How far the lines' content reaches across, `[left, right]` from the content box's origin — none for no line.
@@ -4882,6 +4898,120 @@ fn answered(i: usize, asked: Asked, record: &Input, contents: bool, boxes: &mut 
     .flatten()
 }
 
+// A LINE-CLAMP CONTAINER being laid out (CSS Overflow 4 §5.3.1, `Input::line_clamp`): the in-flow line boxes of its block
+// formatting context counted in tree order — those of a box establishing an independent one skipped — to the CLAMP POINT,
+// the first clamp opportunity after the Nth: between that line and the next one in its inline formatting context, or between
+// the block-level box it ends and the in-flow one after it. A block container holding that point leaves everything after it
+// out of its automatic height, the container included; the content after it is laid out where it would be all the same,
+// and is visually suppressed (not painted, no scrollable overflow). One mark per box that counted lines or put the point
+// before itself, by record — so a box measured again first takes its own and later records' marks back (`rewind`), and the
+// count stays the one of the boxes laid out last, whatever order the measures asked them in.
+struct LineClampPass {
+    max: u32,
+    marks: Vec<ClampMark>,
+}
+#[derive(Clone, Copy)]
+struct ClampMark {
+    record: usize,
+    lines: u32,
+    // …whether the point is in this box: after its `lines`th line (a text block's), or right BEFORE it (`before`, the box
+    // after the one the Nth line ended).
+    clamps: bool,
+    before: bool,
+}
+impl LineClampPass {
+    fn counted(&self) -> u32 {
+        self.marks.iter().map(|m| m.lines).sum()
+    }
+    fn clamped(&self) -> bool {
+        self.marks.iter().any(|m| m.clamps)
+    }
+    // (…the marks of records from `record` on — but where `own` is false, a mark that puts the point before `record`
+    // itself, which its parent's flow made and its own measure must not take back)
+    fn rewind(&mut self, record: usize, own: bool) {
+        self.marks.retain(|m| m.record < record || (m.record == record && m.before && !own));
+    }
+}
+thread_local! {
+    static LINE_CLAMP: std::cell::RefCell<Option<LineClampPass>> = const { std::cell::RefCell::new(None) };
+}
+fn line_clamping() -> bool {
+    LINE_CLAMP.with(|l| l.borrow().is_some())
+}
+// The count, for the measure of record `i` (`n`), and what it was before, restored when the measure ends: a line-clamp
+// container counts afresh, a box establishing an independent formatting context inside one counts nothing (its lines are
+// not the container's: §5.2 "the contents of descendants that establish independent formatting contexts are skipped over"),
+// and any other box takes its own marks back to count again.
+struct LineClampScope(Option<Option<LineClampPass>>);
+impl LineClampScope {
+    fn enter(i: usize, n: &Input) -> Self {
+        if n.line_clamp > 0 {
+            return LineClampScope(Some(LINE_CLAMP.with(|l| l.replace(Some(LineClampPass { max: n.line_clamp, marks: Vec::new() })))));
+        }
+        LINE_CLAMP.with(|l| {
+            let mut l = l.borrow_mut();
+            let Some(pass) = l.as_mut() else {
+                return LineClampScope(None);
+            };
+            if n.starts_bfc || n.replaced || !matches!(n.display, DISPLAY_BLOCK | DISPLAY_TEXT_BLOCK) {
+                return LineClampScope(Some(l.take()));
+            }
+            pass.rewind(i, false);
+            LineClampScope(None)
+        })
+    }
+}
+impl Drop for LineClampScope {
+    fn drop(&mut self) {
+        if let Some(saved) = self.0.take() {
+            LINE_CLAMP.with(|l| l.replace(saved));
+        }
+    }
+}
+// A text block's lines counted (`bottoms`, each line box's bottom from its content top): the line the point falls after,
+// where it falls inside this block — past which the block's content height does not reach.
+fn line_clamp_lines(i: usize, bottoms: &[f64]) -> Option<usize> {
+    LINE_CLAMP.with(|l| {
+        let mut l = l.borrow_mut();
+        let pass = l.as_mut()?;
+        if pass.clamped() {
+            return None;
+        }
+        let left = pass.max.saturating_sub(pass.counted());
+        let lines = bottoms.len() as u32;
+        let clamps = lines > left;
+        pass.marks.push(ClampMark { record: i, lines: lines.min(left), clamps, before: false });
+        clamps.then_some(left as usize)
+    })
+}
+// Where a block's flow stands before its in-flow child `c` (None after the last): whether the clamp point is behind it — in
+// an earlier child of this block, or right here, before `c`, the Nth line having ended the child before it — where the block
+// did not enter clamped (`entered`: a box after the point is laid out as it would be).
+fn line_clamp_behind(c: Option<usize>, entered: bool) -> bool {
+    LINE_CLAMP.with(|l| {
+        let mut l = l.borrow_mut();
+        let Some(pass) = l.as_mut().filter(|_| !entered) else {
+            return false;
+        };
+        if let Some(c) = c {
+            pass.rewind(c, true);
+        }
+        if pass.clamped() {
+            return true;
+        }
+        match c {
+            Some(c) if pass.counted() >= pass.max => {
+                pass.marks.push(ClampMark { record: c, lines: 0, clamps: true, before: true });
+                true
+            }
+            _ => false,
+        }
+    })
+}
+fn line_clamped() -> bool {
+    LINE_CLAMP.with(|l| l.borrow().as_ref().is_some_and(LineClampPass::clamped))
+}
+
 // Measure node `i`: its box, and its contents laid out in it.
 #[allow(clippy::too_many_arguments)]
 fn measure(
@@ -4936,7 +5066,8 @@ fn measure_as(
     bfc_y: f64,
 ) -> (MInfo, bool) {
     // (…a box with no children has nothing in it to lay out over and over)
-    let answerable = fc.items.is_empty() && !children[i].is_empty();
+    // (…nor one counting a line-clamp container's lines, which no answer holds: `LineClampPass`)
+    let answerable = fc.items.is_empty() && !children[i].is_empty() && !line_clamping();
     if !answerable {
         laying_out(i);
         return (measure_chunk(i, w, imposed_h, inputs, runs, run_texts, grids, children, boxes, failed, fc, bfc_x, bfc_y), true);
@@ -4992,7 +5123,8 @@ fn measure_chunk(
     bfc_x: f64,
     bfc_y: f64,
 ) -> MInfo {
-    let root = MEASURE_PASS.with(|m| m.borrow().as_ref().and_then(|p| p.roots.get(&i).copied()));
+    // (…and no chunk inside a line-clamp container is put back or kept: its layout depends on the lines counted before it)
+    let root = MEASURE_PASS.with(|m| m.borrow().as_ref().and_then(|p| p.roots.get(&i).copied())).filter(|_| !line_clamping());
     let Some(root) = root else {
         return measure_uncached(i, w, imposed_h, inputs, runs, run_texts, grids, children, boxes, failed, fc, bfc_x, bfc_y);
     };
@@ -5191,7 +5323,9 @@ fn measure_uncached(
         (w, imposed_h)
     };
     let n = inputs[i].get().with_imposed_height(imposed_h).with_ratio_height(w);
+    let _line_clamp = LineClampScope::enter(i, &n);
     boxes[i].clamped_h = false; // (set by the arms below, where an auto height's clamp moves it)
+    boxes[i].clamp_point = None; // (…and by a line-clamp container's, where it clamps)
     let content_top_rel = n.bt + n.pt;
     let content_w = n.content_w(w);
     // This box is its in-flow children's containing block: their percentage sizes resolve against its content
@@ -5433,11 +5567,17 @@ fn measure_uncached(
                         boxes[ci].x = x - bfc_x;
                         boxes[ci].y = y - bfc_y;
                     }
+                    // (…and where a line-clamp container's clamp point falls after one of these lines, the content height ends
+                    // there, a float it holds left out with the rest: §5.3.1)
+                    let clamp = line_clamp_lines(i, &ll.line_bottoms);
+                    if n.line_clamp > 0 {
+                        boxes[i].clamp_point = clamp.map(|k| content_top_rel + ll.line_bottoms[k - 1]);
+                    }
                     if n.starts_bfc && fc.items.len() > floats_before {
                         let own = fc.items.split_off(floats_before);
-                        ll.height.max(floats_bottom(&own) - bfc_top)
+                        clamp.map_or_else(|| ll.height.max(floats_bottom(&own) - bfc_top), |k| ll.line_bottoms[k - 1])
                     } else {
-                        ll.height
+                        clamp.map_or(ll.height, |k| ll.line_bottoms[k - 1])
                     }
                 }
                 None => {
@@ -5514,6 +5654,10 @@ fn measure_uncached(
     let width_in = |c: usize, avail: f64| {
         block_child_width(c, avail, inputs, runs, run_texts, grids, children, failed)
     };
+    // Where the flow stood at a line-clamp container's clamp point (`LineClampPass`), where this block holds it: its
+    // automatic height ends there — the cursor, the margin open at it, and whether a child was in flow before it.
+    let clamp_entered = line_clamped();
+    let mut clamp_at: Option<(f64, CMargin, bool)> = None;
 
     for &c in &children[i] {
         let cn = inputs[c].get();
@@ -5552,6 +5696,9 @@ fn measure_uncached(
             boxes[c].x = x;
             boxes[c].y = y;
             continue; // the flow cursor / first / has_child are untouched
+        }
+        if clamp_at.is_none() && line_clamp_behind(Some(c), clamp_entered) {
+            clamp_at = Some((cursor, pending, has_child));
         }
         // A box that starts its own context, placed at `$cy` beside the floats (§9.5): its whole border box goes in
         // the band they leave there, sized to it (an auto width narrows to it, a declared one keeps its size); a box
@@ -5910,6 +6057,14 @@ fn measure_uncached(
         }
     }
 
+    if clamp_at.is_none() && line_clamp_behind(None, clamp_entered) {
+        clamp_at = Some((cursor, pending, has_child));
+    }
+    let (cursor, pending, has_child) = clamp_at.unwrap_or((cursor, pending, has_child));
+    if n.line_clamp > 0 {
+        boxes[i].clamp_point = clamp_at.map(|_| cursor + pending.value());
+    }
+
     // The block's baselines: the first / last in-flow, non-floated child that has one (`child_baselines`).
     let (fb, lb, ib) = child_baselines(children[i].iter().copied(), inputs, boxes);
     boxes[i].first_baseline = fb;
@@ -5932,7 +6087,8 @@ fn measure_uncached(
         };
         // A block that OWNS a float context CONTAINS its floats: its auto height grows to the lowest of
         // them (§9.5 — the `overflow:hidden` / `flow-root` clearfix). Only the owner grows; -inf else.
-        let floats_to = if n.starts_bfc { floats_bottom(&ctx.items) } else { f64::NEG_INFINITY };
+        // (…but for a clamp point it holds: a float before it is clipped at the content edge, one after it suppressed, §5.3.1)
+        let floats_to = if n.starts_bfc && clamp_at.is_none() { floats_bottom(&ctx.items) } else { f64::NEG_INFINITY };
         // The CONTENT height is what floors at zero — a net-negative run of collapse-through children can
         // leave the flow ABOVE the content top, and the block is then zero-content-tall, not zero-tall: its
         // own padding and borders still take their room.
@@ -10010,6 +10166,7 @@ mod tests {
             plaintext: false,
             keeps_line: false,
             contained: false,
+            line_clamp: 0,
             ws_mode: 0,
             item_auto_height: false,
             height_from_outside: false,
@@ -10122,8 +10279,8 @@ mod tests {
         b.height = 30.0;
         let inputs = vec![blk(0.0, -1), a, b];
         let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
-        assert_eq!(bx[1], Box { nid: 1.0, x: 0.0, y: 0.0, w: 800.0, h: 50.0, first_baseline: None, last_baseline: None, inline_block_baseline: None, natural_h: None, clamped_h: false, cb_w: Some(800.0), used_margins: None, rel: [0.0; 2], edges: Some([0.0; 12]), out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, area: None });
-        assert_eq!(bx[2], Box { nid: 2.0, x: 0.0, y: 50.0, w: 800.0, h: 30.0, first_baseline: None, last_baseline: None, inline_block_baseline: None, natural_h: None, clamped_h: false, cb_w: Some(800.0), used_margins: None, rel: [0.0; 2], edges: Some([0.0; 12]), out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, area: None });
+        assert_eq!(bx[1], Box { nid: 1.0, x: 0.0, y: 0.0, w: 800.0, h: 50.0, first_baseline: None, last_baseline: None, inline_block_baseline: None, natural_h: None, clamped_h: false, cb_w: Some(800.0), used_margins: None, rel: [0.0; 2], edges: Some([0.0; 12]), out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, clamp_point: None, area: None });
+        assert_eq!(bx[2], Box { nid: 2.0, x: 0.0, y: 50.0, w: 800.0, h: 30.0, first_baseline: None, last_baseline: None, inline_block_baseline: None, natural_h: None, clamped_h: false, cb_w: Some(800.0), used_margins: None, rel: [0.0; 2], edges: Some([0.0; 12]), out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, clamp_point: None, area: None });
         assert_eq!(bx[0].h, 80.0); // root auto height = 50 + 30
     }
 
@@ -10296,7 +10453,7 @@ mod tests {
         let inputs = vec![blk(0.0, -1), owner, f];
         let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
         assert_eq!(bx[1].h, 120.0); // owner contains the float
-        assert_eq!(bx[2], Box { nid: 2.0, x: 0.0, y: 0.0, w: 80.0, h: 120.0, first_baseline: None, last_baseline: None, inline_block_baseline: None, natural_h: None, clamped_h: false, cb_w: Some(800.0), used_margins: None, rel: [0.0; 2], edges: Some([0.0; 12]), out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, area: None });
+        assert_eq!(bx[2], Box { nid: 2.0, x: 0.0, y: 0.0, w: 80.0, h: 120.0, first_baseline: None, last_baseline: None, inline_block_baseline: None, natural_h: None, clamped_h: false, cb_w: Some(800.0), used_margins: None, rel: [0.0; 2], edges: Some([0.0; 12]), out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, clamp_point: None, area: None });
     }
 
     #[test]

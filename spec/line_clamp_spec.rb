@@ -1,0 +1,177 @@
+# frozen_string_literal: true
+require 'capybara/simulated'
+require 'rack'
+require_relative 'support/session_teardown'
+require_relative 'support/layout_golden'
+
+# `-webkit-line-clamp` — the card text-clamp idiom `display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp:
+# N` — as CSS Overflow 4 defines it (§5.1.1, §5.3, §5.3.1). The shorthand sets `continue: -webkit-legacy`, which "behaves
+# identically to 'collapse', except that it only takes effect if the specified value of the 'display' property is
+# '-webkit-box' or '-webkit-inline-box' and the value of the '-webkit-box-orient' property is 'vertical'"; such a box
+# computes to `flow-root` / `inline-block` and is a LINE-LINE_CLAMP_STYLE CONTAINER: an independent block formatting context whose
+# clamp point is the first clamp opportunity after its Nth in-flow line box — the lines of a box establishing an
+# independent formatting context not counted — and whose content after that point is visually suppressed: laid out where it
+# would be, not painted, and left out of the automatic block size of the container and of every block container that holds
+# the point, and out of the scrollable overflow area. Every page is laid out in 300px of 16px monospace, Chrome's lines 22
+# tall; Firefox's figures are its own fonts' (17px lines) and quoted in LINES where they are compared.
+RSpec.describe 'line clamping' do
+  LINE_CLAMP_TEXT = 'aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz' # three lines in 300px
+  LINE_CLAMP_STYLE = 'display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2'
+
+  def page(body)
+    html = %(<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0;font:16px monospace">#{body}</body></html>)
+    Rack::Builder.new { run ->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [html]] } }.to_app
+  end
+
+  def self.wrap(style, inner = LINE_CLAMP_TEXT) = %(<div style="width:300px"><div id="m" style="#{style}">#{inner}</div></div>)
+
+  # [height, scrollHeight, clientHeight] of `#m`, and of the boxes `ids` name their [y, height] from `#m`'s top.
+  def figures(body, ids = [])
+    with_simulated_session(page(body)) do |s|
+      s.visit '/'
+      s.evaluate_script(<<~JS)
+        (() => { const m = document.getElementById('m'), top = m.getBoundingClientRect().y;
+                 const at = (id) => { const r = document.getElementById(id).getBoundingClientRect(); return [r.y - top, r.height]; };
+                 return [[m.getBoundingClientRect().height, m.scrollHeight, m.clientHeight], ...#{ids.to_json}.map(at)]; })()
+      JS
+    end
+  end
+
+  # Each shape held to its golden — every box and line box on the page, the suppressed ones included, which are laid out
+  # where they would be (a range over the clamped text still has its three lines, Chrome and Firefox).
+  LINE_CLAMP_SHAPES = [
+    wrap("#{LINE_CLAMP_STYLE};overflow:hidden"),
+    wrap(LINE_CLAMP_STYLE),
+    wrap("#{LINE_CLAMP_STYLE};overflow:hidden;padding:5px;border:2px solid"),
+    wrap("#{LINE_CLAMP_STYLE};overflow:hidden", '<div>aa</div><div id="b">' + LINE_CLAMP_TEXT + '</div><div id="c">tail</div>'),
+    wrap("#{LINE_CLAMP_STYLE};overflow:hidden", %(<p style="margin:10px 0">#{LINE_CLAMP_TEXT}</p>)),
+    wrap("#{LINE_CLAMP_STYLE};overflow:hidden", '<span style="display:inline-block">aa<br>bb<br>cc</span> dd<br>ee<br>ff'),
+    wrap("#{LINE_CLAMP_STYLE};overflow:hidden", '<div>aa<br>bb</div><div style="height:30px"></div>'),
+    wrap("#{LINE_CLAMP_STYLE};-webkit-line-clamp:3", '<div style="height:30px"></div>aa<br>bb<br>cc<br>dd'),
+    wrap("#{LINE_CLAMP_STYLE};overflow:hidden", 'aa<br>bb<div style="float:left;height:100px;width:20px"></div><br>cc'),
+    %(<div style="width:300px">xx <div id="m" style="display:-webkit-inline-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;width:100px">aa bb cc dd ee ff gg hh ii jj</div> yy</div>)
+  ].freeze
+  it 'lays each clamped shape out to its golden' do
+    LINE_CLAMP_SHAPES.each {|body| expect_layout_golden(body, app: page(body)) }
+  end
+
+  # The container's height ends at the clamp point, its content after it suppressed — Chrome's figures, and Firefox's in
+  # its own lines but where noted.
+  {
+    # (Firefox 2 lines, 34)
+    'clamps three lines to two' => [wrap("#{LINE_CLAMP_STYLE};overflow:hidden"), [44, 44, 44]],
+    # …whatever its `overflow`: suppressed content is "treated as content hidden by 'overflow: clip'" (Firefox 34)
+    'clamps whether or not it clips' => [wrap(LINE_CLAMP_STYLE), [44, 44, 44]],
+    # …its padding and border around the two lines (Chrome 58)
+    'keeps its own edges round the clamped lines' => [wrap("#{LINE_CLAMP_STYLE};overflow:hidden;padding:5px;border:2px solid"), [58, 54, 54]],
+    'counts in its own line height' => [wrap("#{LINE_CLAMP_STYLE};overflow:hidden;line-height:20px"), [40, 40, 40]],
+    'clamps to one line' => [wrap("#{LINE_CLAMP_STYLE};overflow:hidden;-webkit-line-clamp:1"), [22, 22, 22]],
+    # …and no clamp point for content with fewer lines, nor with exactly N and nothing after them (§5.2: "there are no clamp
+    # opportunities after it")
+    'leaves fewer lines be' => [wrap("#{LINE_CLAMP_STYLE};-webkit-line-clamp:5", 'aa bb cc dd'), [22, 22, 22]],
+    'leaves exactly N lines be' => [wrap(LINE_CLAMP_STYLE, '<div>aa<br>bb</div>'), [44, 44, 44]],
+    # …a declared height is no automatic one (Chrome and Firefox 100)
+    'leaves a declared height be' => [wrap("#{LINE_CLAMP_STYLE};overflow:hidden;height:100px"), [100, 100, 100]],
+    # …and it is the DISPLAY the clamp asks for: `-webkit-box` with no `vertical` orient is a box of the legacy layout,
+    # and a block — or a `flow-root` written as such — no line-clamp container at all (Chrome 66, Firefox three lines)
+    'needs the vertical orient' => [wrap('display:-webkit-box;-webkit-line-clamp:2;overflow:hidden'), [66, 66, 66]],
+    'needs the -webkit-box display' => [wrap('display:block;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden'), [66, 66, 66]],
+    'does not take a flow-root' => [wrap('display:flow-root;-webkit-box-orient:vertical;-webkit-line-clamp:1;overflow:hidden', 'aa<br>bb'), [44, 44, 44]],
+    # …nor does the inline one: an `inline-block` that clamps (Chrome 44 at x 28.81)
+    'clamps a -webkit-inline-box' => [%(<div style="width:300px">xx <div id="m" style="display:-webkit-inline-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;width:100px">aa bb cc dd ee ff gg hh ii jj</div> yy</div>), [44, 44, 44]],
+    # The lines of an independent formatting context are not the container's (§5.2): an inline-block's three are one line
+    # of the container, and a flex child's are none (Chrome 88 and 110; Firefox likewise in its lines)
+    "skips an inline-block's lines" => [wrap("#{LINE_CLAMP_STYLE};overflow:hidden", '<span style="display:inline-block">aa<br>bb<br>cc</span> dd<br>ee<br>ff'), [88, 88, 88]],
+    "skips a flex child's lines" => [wrap("#{LINE_CLAMP_STYLE};overflow:hidden", '<div style="display:flex">aa<br>bb<br>cc</div>dd<br>ee<br>ff'), [110, 110, 110]],
+    'counts lines after a block' => [wrap("#{LINE_CLAMP_STYLE};-webkit-line-clamp:3", '<div style="height:30px"></div>aa<br>bb<br>cc<br>dd'), [96, 96, 96]],
+    # A float after the clamp point is suppressed with the rest, and no float makes a line-clamp container taller (§5.3.1:
+    # it is "visually clipped to the … block-end content edge" and does "not contribute to the scrollable overflow area"):
+    # Chrome 44 tall but 122 to scroll, Firefox likewise (117).
+    'leaves a float out' => [wrap("#{LINE_CLAMP_STYLE};overflow:hidden", 'aa<br>bb<div style="float:left;height:100px;width:20px"></div><br>cc'), [44, 44, 44]]
+  }.each do |name, (body, want)|
+    it name do
+      expect(figures(body).first).to eq(want)
+    end
+  end
+
+  # A block holding the clamp point ends there too, and a box after it is laid out after the clamped one — Chrome and Firefox
+  # alike: `#b`'s three lines are cut to its first, and `#c` sits right under it.
+  it 'ends every block holding the clamp point there' do
+    body = self.class.wrap("#{LINE_CLAMP_STYLE};overflow:hidden", '<div>aa</div><div id="b">' + LINE_CLAMP_TEXT + '</div><div id="c">tail</div>')
+    expect(figures(body, %w[b c])).to eq([[44, 44, 44], [22, 22], [44, 22]])
+  end
+
+  # The clamp opportunity between two block siblings counts (§5.3.1 "A point between two in-flow block-level sibling boxes"):
+  # two lines then a 30px block is clamped to the two lines. Chrome 44; Firefox clamps only between line boxes and stays at
+  # 64 (34 + 30) — the spec, and Chrome, decide it.
+  it 'clamps between two blocks' do
+    body = self.class.wrap("#{LINE_CLAMP_STYLE};overflow:hidden", '<div>aa<br>bb</div><div id="b" style="height:30px"></div>')
+    expect(figures(body, %w[b])).to eq([[44, 44, 44], [44, 30]])
+  end
+
+  # The block holding the clamp point keeps its end margin: it is no suppressed box (§5.3.1 suppresses boxes and line boxes
+  # AFTER the point), and the margin is inside the container, an independent formatting context. Firefox, 10 + 2 lines + 10;
+  # Chrome drops the margin (54). The spec does not name a margin either way: a question recorded for the user.
+  it "keeps the clamped block's end margin" do
+    body = self.class.wrap("#{LINE_CLAMP_STYLE};overflow:hidden", %(<p id="b" style="margin:10px 0">#{LINE_CLAMP_TEXT}</p>))
+    expect(figures(body, %w[b])).to eq([[64, 64, 64], [10, 44]])
+  end
+
+  # The suppressed content extends no scrollable overflow area (§5.3: visually suppressed content "does not affect layout or
+  # otherwise extend the scrollable overflow area"): `scrollHeight` is the clamped height. Chrome and Firefox both still
+  # scroll the whole text (66, and Firefox's 85 for its five lines) — the spec says otherwise, and its note says why:
+  # "implementations of the legacy '-webkit-line-clamp' property have not behaved identically to what is specified here".
+  it 'scrolls none of the suppressed content' do
+    expect(figures(self.class.wrap("#{LINE_CLAMP_STYLE};overflow:auto")).first).to eq([44, 44, 44])
+  end
+
+  # The style engine's half (§5.3): a `-webkit-box` / `-webkit-inline-box` with a clamp and a vertical orient COMPUTES to
+  # `flow-root` / `inline-block` — a float, blockified, too — and keeps its display without either. Chrome's and Firefox's
+  # answers, every one.
+  it 'computes the display of a line-clamp container' do
+    with_simulated_session(page('')) do |s|
+      s.visit '/'
+      expect(s.evaluate_script(<<~JS)).to eq(%w[-webkit-box -webkit-inline-box -webkit-box -webkit-box flow-root inline-block -webkit-box block flow-root flow-root])
+        ['display:-webkit-box', 'display:-webkit-inline-box', 'display:-webkit-box;-webkit-box-orient:vertical',
+         'display:-webkit-box;-webkit-line-clamp:2', 'display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2',
+         'display:-webkit-inline-box;-webkit-box-orient:vertical;-webkit-line-clamp:2',
+         'display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:none',
+         'display:block;-webkit-box-orient:vertical;-webkit-line-clamp:2',
+         'display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;float:left',
+         'display:-webkit-box;-webkit-box-orient:block-axis;-webkit-line-clamp:2'].map((css) => {
+          const d = document.createElement('div'); d.style.cssText = css; document.body.append(d);
+          const v = getComputedStyle(d).display; d.remove(); return v; })
+      JS
+    end
+  end
+
+  # The legacy box properties are properties of their own, under the `-webkit-` names the Compat Standard gives them (§3.4.4)
+  # and Chrome serializes — not mappings onto the flexbox properties ("known to not be web compatible", and CSS Overflow 4
+  # reads `-webkit-box-orient`'s own value). Their grammar is Firefox's where the engines part: `inline-axis` /
+  # `block-axis` are parse-time spellings of `horizontal` / `vertical` (Chrome keeps the specified keyword), a negative
+  # `-webkit-box-flex` is invalid (Chrome takes it) and a `-webkit-box-ordinal-group` of 0 valid (Chrome refuses it).
+  it 'parses the legacy box properties' do
+    with_simulated_session(page('')) do |s|
+      s.visit '/'
+      got = s.evaluate_script(<<~JS)
+        (() => { const V = (p, v) => { const d = document.createElement('div'); d.style.setProperty(p, v); document.body.append(d);
+                                       const r = [d.style.getPropertyValue(p), getComputedStyle(d).getPropertyValue(p)]; d.remove(); return r; };
+                 const s = document.createElement('div').style;
+                 return [V('-webkit-box-orient', 'inline-axis'), V('-webkit-box-orient', 'block-axis'), V('-webkit-box-orient', 'vertical'),
+                         V('-webkit-box-flex', '1.5'), V('-webkit-box-flex', '-1'), V('-webkit-box-ordinal-group', '0'),
+                         V('-webkit-box-ordinal-group', '3'), V('-webkit-box-pack', 'justify'), V('-webkit-box-align', 'baseline'),
+                         V('-webkit-box-direction', 'reverse'), V('-webkit-line-clamp', '0'), V('-webkit-line-clamp', '3'),
+                         ['webkitBoxOrient' in s, 'MozBoxOrient' in s, CSS.supports('-moz-box-orient', 'vertical'), CSS.supports('-webkit-box-orient', 'vertical')],
+                         (() => { const d = document.createElement('div'); d.style.cssText = '-webkit-box-orient:vertical;-webkit-box-flex:1;-webkit-line-clamp:2'; return d.style.cssText; })()]; })()
+      JS
+      expect(got).to eq([
+        %w[horizontal horizontal], %w[vertical vertical], %w[vertical vertical],
+        %w[1.5 1.5], ['', '0'], %w[0 0],
+        %w[3 3], %w[justify justify], %w[baseline baseline],
+        %w[reverse reverse], ['', 'none'], %w[3 3],
+        [true, false, false, true],
+        '-webkit-box-orient: vertical; -webkit-box-flex: 1; -webkit-line-clamp: 2;'
+      ])
+    end
+  end
+end
