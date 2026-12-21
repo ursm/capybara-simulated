@@ -282,15 +282,6 @@ css/css-conditional/container-queries/inner-first-line-non-matching.html:
 - "== css/css-conditional/container-queries/inner-first-line-non-matching-ref.html"
 css/css-conditional/container-queries/multicol-inside-container.html:
 - "== css/reference/ref-filled-green-100px-square-only.html"
-css/css-conditional/container-queries/nested-query-containers.html:
-- test1 - inline - 0b000
-- test2 - inline - 0b001
-- test3 - inline - 0b010
-- test4 - inline - 0b011
-- test5 - inline - 0b100
-- test6 - inline - 0b101
-- test7 - inline - 0b110
-- test8 - inline - 0b111
 css/css-conditional/container-queries/orthogonal-wm-container-query.html:
 - Orthogonal width
 css/css-conditional/container-queries/percentage-padding-orthogonal.html:
@@ -997,9 +988,6 @@ css/css-scroll-anchoring/nested-overflow-subtree-layout-vertical.html:
 css/css-scroll-anchoring/reading-scroll-forces-anchoring.html:
 - Reading scroll position forces scroll anchoring adjustment.
 - "[harness] ERROR"
-css/css-scroll-anchoring/shadow-dom-subscroller.html:
-- Ensure there is no scroll anchoring adjustment in the main frame.
-- "[harness] TIMEOUT"
 css/css-scroll-anchoring/start-edge-in-block-layout-direction.html:
 - Horizontal RTL.
 - Sideways-LR LTR.
@@ -55707,8 +55695,6 @@ html/rendering/the-details-element/details-pseudo-elements-005.html:
 - "== html/rendering/the-details-element/details-pseudo-elements-005-ref.html"
 html/rendering/the-details-element/details-pseudo-elements-006.html:
 - "::details-content matches :hover when mouse pointer is over it"
-html/rendering/the-details-element/details-summary-display-inline-002.html:
-- "== html/rendering/the-details-element/details-summary-display-inline-002-ref.html"
 html/rendering/the-details-element/summary-display-flex.html:
 - "== html/rendering/the-details-element/summary-display-flex-ref.html"
 html/rendering/the-details-element/summary-display-inline-flex.html:
@@ -55722,8 +55708,6 @@ html/rendering/widgets/appearance/default-styles.html:
 - "<progress>"
 html/rendering/widgets/button-layout/anonymous-button-content-box.html:
 - "== html/rendering/widgets/button-layout/anonymous-button-content-box-ref.html"
-html/rendering/widgets/button-layout/block-in-inline.html:
-- "== html/rendering/widgets/button-layout/block-in-inline-ref.html"
 html/rendering/widgets/button-layout/computed-style.html:
 - 'computed display of <input type=button> with display: contents'
 - 'computed display of <input type=color> with display: contents'

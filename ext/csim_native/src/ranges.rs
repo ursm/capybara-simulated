@@ -664,7 +664,7 @@ fn range_rects(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 }
 // The smallest rect around those of `rects` (`[x, y, width, height, …]`) neither zero wide nor zero tall, or where every
 // one is, the first — a collapsed range's caret — or, for none, the empty one at the origin (CSSOM View §6.1).
-fn bounding_rect(rects: &[f64]) -> [f64; 4] {
+pub(crate) fn bounding_rect(rects: &[f64]) -> [f64; 4] {
     let mut sized = rects.chunks_exact(4).filter(|r| r[2] != 0.0 && r[3] != 0.0).peekable();
     if sized.peek().is_none() {
         return rects.first_chunk::<4>().copied().unwrap_or_default();

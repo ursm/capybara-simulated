@@ -718,14 +718,14 @@ RSpec.describe 'native layout inline-atomic' do
   end
   # An `inline-flex` / `inline-grid` is an atomic whose OWN container native lays out: an atomic's width is its
   # line's SHRINK-TO-FIT, and the walk has an intrinsic measure for both.
-  # A `display: inline` box holding a BLOCK child is laid out as a BLOCK (`holdsBlockLevel`). CSS 2.1 §9.2.1.1 SPLITS
-  # it around the block — the block alone at full width, the inline content before and after it in anonymous blocks,
-  # the inline box's fragments around them — which native does not model; a block holding the same content is what
-  # comes nearest. It was an ATOMIC until 2026-09-30, one shrink-to-fit rectangle on the line (the block 9.6 wide at
-  # x 48, where Chrome has it 200 wide at x 0), and every custom element that wraps blocks became one once an element
-  # the UA sheet does not name was the inline box it is.
+  # A `display: inline` box holding a BLOCK child is SPLIT around it (CSS 2.1 §9.2.1.1, the walk's `mixed_block`): the
+  # block alone at full width, the inline content before and after it pieces of the inline box on the lines around it.
+  # It was an ATOMIC until 2026-09-30, one shrink-to-fit rectangle on the line (the block 9.6 wide at x 48, where Chrome
+  # has it 200 wide at x 0), and every custom element that wraps blocks became one once an element the UA sheet does not
+  # name was the inline box it is; then a BLOCK of its own until 2026-12-21, its pieces on lines of their own
+  # (spec/block_in_inline_spec.rb holds the split's figures).
   describe 'an inline holding a block child' do
-    it 'is laid out as a block, its block child at full width' do
+    it 'is split around it, its block child at full width' do
       body = '<div style="width:200px;font:16px monospace">text <span><div id="b" style="height:5px">b</div></span> after</div>'
       expect_layout(body)
       rect = rendered_rect(body, '#b')
@@ -740,9 +740,10 @@ RSpec.describe 'native layout inline-atomic' do
       expect_layout(body)
       expect(rendered_rect(body, '#b')['width']).to eq(200)
     end
-    # …and an INLINE box to everything but the flow (`isSplitInline`): Chrome gives it no client box and no scrolling
-    # area, reports a percentage inset as specified, and applies no transform (a fixed box inside is the viewport's) and
-    # no overflow clip to it — each of which the block it is laid out as leaked into until the review of fef80d36.
+    # …and an INLINE box to the CSSOM and the properties that apply to one: Chrome gives it no client box and no
+    # scrolling area, reports a percentage inset as specified, and applies no transform (a fixed box inside is the
+    # viewport's) and no overflow clip to it — each of which the block it was laid out as leaked into until the review of
+    # fef80d36.
     it 'is an inline box to the CSSOM, and to the properties that apply to one' do
       s = simulated_session(page(<<~HTML))
         <p>a <span id="s" style="position:relative;top:10%;border:3px solid">x<div>blk</div></span></p>
