@@ -311,6 +311,7 @@ impl RbSwChain {
                 bytes: render.unwrap_or_default(),
                 status: render_status,
                 content_type: field("render_ct")?.map(String::try_convert).transpose()?,
+                nosniff: field("render_nosniff")?.map(String::try_convert).transpose()?,
             }),
             _ => None,
         };
@@ -333,9 +334,10 @@ impl RbSwChain {
     // (HTTP fetch step 5.5); `{blocked: true}` with the facts of a response that is one but its consumer cannot use —
     // one of a status a classic script or a style sheet takes as a failure, an opaque one's by the status it hides (which
     // a Resource Timing entry reports: fetch_rules.rs `sw_subresource_usable`); else the response's facts — its type, its
-    // status (an opaque one's 0), its Content-Type (which a module script's MIME check reads, and a sheet's is
-    // deliberately not judged by: a `new Response(text)` serving a sheet is load-bearing for green static-router
-    // subtests) and its headers — with its bytes `bytes` for a binary consumer (a classic script, a font, an image, a
+    // status (an opaque one's 0), its Content-Type (which a module script's MIME check reads, and a style sheet's) and its
+    // headers — an opaque one's Content-Type and `X-Content-Type-Options` those of the response it hides, which Fetch's
+    // `nosniff` check and a style sheet's type check read as the network's (HTML "process the linked resource": its
+    // Content-Type metadata) — with its bytes `bytes` for a binary consumer (a classic script, a font, an image, a
     // video: the UTF-8 text funnel would mangle what is no UTF-8), else its text `body`, UTF-8 decoded, and under
     // integrity metadata `body_bytes`, the bytes a digest is of, and its `Referrer-Policy`, a style sheet's policy; its
     // URL ('' for a constructed one's), a style sheet's location. An opaque one's bytes those of the private render
@@ -356,11 +358,7 @@ impl RbSwChain {
         out.aset("type", answer.response_type.as_str())?;
         if self.consumer == Consumer::Import {
             let (headers, bytes) = match answer.render {
-                Some(render) if opaque => {
-                    let headers = ruby.hash_new();
-                    headers.aset("content-type", render.content_type.unwrap_or_default())?;
-                    (headers, render.bytes)
-                }
+                Some(render) if opaque => (hidden_headers(ruby, &render)?, render.bytes),
                 _ => (answer.headers, answer.body),
             };
             out.aset("status", unsafe_status)?;
@@ -369,8 +367,12 @@ impl RbSwChain {
             return Ok(out);
         }
         out.aset("status", status)?;
-        out.aset("contentType", header_text(answer.headers, "content-type")?.unwrap_or_default())?;
-        out.aset("headers", answer.headers)?;
+        let headers = match answer.render.as_ref() {
+            Some(render) if opaque => hidden_headers(ruby, render)?,
+            _ => answer.headers,
+        };
+        out.aset("contentType", header_text(headers, "content-type")?.unwrap_or_default())?;
+        out.aset("headers", headers)?;
         if !crate::fetch_rules::sw_subresource_usable(destination, mode, response_type, answer.redirected, unsafe_status) {
             out.aset("blocked", true)?;
             return Ok(out);
@@ -394,6 +396,16 @@ impl RbSwChain {
     fn fallthrough(&self) -> Option<String> {
         self.chain.borrow().network_request()
     }
+}
+// The headers of the response an opaque answer hides that its consumer's checks read: its Content-Type and
+// `X-Content-Type-Options`.
+fn hidden_headers(ruby: &Ruby, render: &Render) -> Result<RHash, Error> {
+    let headers = ruby.hash_new();
+    headers.aset("content-type", render.content_type.clone().unwrap_or_default())?;
+    if let Some(nosniff) = render.nosniff.as_deref().filter(|n| !n.is_empty()) {
+        headers.aset("x-content-type-options", nosniff)?;
+    }
+    Ok(headers)
 }
 // `{blocked: true}`: none that is a response its consumer may use.
 fn blocked(ruby: &Ruby) -> Result<RHash, Error> {
@@ -507,11 +519,12 @@ struct WorkerAnswer {
     body: Vec<u8>,
     render: Option<Render>,
 }
-// …an opaque response's real bytes, status and Content-Type.
+// …an opaque response's real bytes, status, Content-Type and `X-Content-Type-Options`.
 struct Render {
     bytes: Vec<u8>,
     status: Option<u32>,
     content_type: Option<String>,
+    nosniff: Option<String>,
 }
 impl WorkerAnswer {
     fn of_reply(ruby: &Ruby, reply: &WireReply) -> Result<Self, Error> {
@@ -536,6 +549,7 @@ impl WorkerAnswer {
                 bytes: reply.bytes("render_b64").unwrap_or_default(),
                 status: reply.number("render_status"),
                 content_type: Some(reply.text("render_ct").to_owned()),
+                nosniff: Some(reply.text("render_nosniff").to_owned()),
             }),
         })
     }

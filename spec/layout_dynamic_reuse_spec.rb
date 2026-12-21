@@ -898,6 +898,30 @@ RSpec.describe 'layout reuse across dynamic style state', engine_global: true do
       expect(got[2]).to be > 0                               # …while the rows' own are put back
     end
 
+    # …counted in what they hold, a text piece as a record: counted by its records alone, a measure of one block of many
+    # lines weighed one, so the measures of the long paragraphs a page has replaced by short ones stayed, every line of
+    # them, under a cap the short ones' records were far from reaching.
+    it 'keeps no more of measuring long text than a few times the page' do
+      long = (1..4).map {|i| %(<p style="width: 50%">#{'word ' * 400}#{i}</p>) }.join
+      s = walk_session_for(%(<div id="box" style="width: 300px">#{long}</div>), verify: false)
+      got = s.evaluate_script(<<~JS)
+        (() => {
+          const box = document.getElementById('box');
+          const widen = (n) => { for (let i = 0; i < n; i++) { box.style.width = (300 + i) + 'px'; document.body.offsetHeight; } };
+          widen(4);
+          const longHeld = __dom.layoutMeasureCounts()[2];
+          box.innerHTML = '<p style="width: 50%">a</p>'.repeat(4);
+          widen(3);
+          const range = document.createRange();
+          let pieces = 0;
+          for (const p of box.children) { range.selectNodeContents(p); pieces += range.getClientRects().length; }
+          return [longHeld, __dom.layoutMeasureCounts()[2], document.querySelectorAll('*').length + pieces];
+        })()
+      JS
+      expect(got[0]).to be > 1000                            # …the long paragraphs' lines were kept
+      expect(got[1]).to be <= 4 * got[2]
+    end
+
     # …and a full cache makes room rather than keeping nothing: a list walked afresh again and again fills it with the
     # measures of chunks it has just replaced, and refused past the cap, the rows' own were not kept until those idled
     # out — no measure put back for five cycles in twelve.

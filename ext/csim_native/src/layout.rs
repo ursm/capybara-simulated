@@ -1817,6 +1817,7 @@ pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_text
     // text block answered for is left out: every tabled box belongs to a committed stream, so an absent one is a
     // bug to see, not a box to guess at.
     let (frags, texts) = FragStore::take();
+    MEASURE_PASS.with(|m| m.borrow_mut().as_mut().map(|p| p.cache.pass_pieces = frags.len() + texts.len()));
     Outcome::LaidOut(Laid { boxes, frags, texts })
 }
 
@@ -4340,6 +4341,13 @@ pub(crate) struct Measured {
     runs_at: usize,
     indef: u64,
 }
+impl Measured {
+    // What it holds, in ROWS: a record (its box, and its input but for the root's), a fragment and a text piece each one
+    // — what the cache's cap counts (see `MEASURED_ROWS_PER_PASS_ROW`).
+    fn rows(&self) -> usize {
+        self.boxes.len() + self.frags.iter().map(|(_, r)| r.len()).sum::<usize>() + self.texts.iter().map(|(_, r)| r.len()).sum::<usize>()
+    }
+}
 #[derive(Default)]
 pub(crate) struct MeasureCache {
     by_chunk: rustc_hash::FxHashMap<u32, Vec<Measured>>,
@@ -4352,31 +4360,34 @@ pub(crate) struct MeasureCache {
     // …how many times the passes laid a box out, its contents with it, rather than answering for it: what a nesting that
     // doubles with its depth shows in, whatever its time.
     pub(crate) laid_out: u64,
-    // …and how many records the kept measures hold between them (see `MEASURED_RECORDS_PER_PASS_RECORD`).
-    records: usize,
+    // …and how many rows the kept measures hold between them (`Measured::rows`), and how many fragments and text pieces the
+    // last pass laid out — what the cap is counted against beside the records of the pass keeping one (see
+    // `MEASURED_ROWS_PER_PASS_ROW`).
+    rows: usize,
+    pass_pieces: usize,
     // …and the chunks whose last measure was REFUSED — it failed, or left floats in the context around it — which are
     // laid out with nothing kept around them, so the chunks nested in them keep measures of their own.
     refused: rustc_hash::FxHashSet<u32>,
 }
 impl MeasureCache {
     pub(crate) fn retain_chunks(&mut self, keep: impl Fn(u32) -> bool) {
-        let records = &mut self.records;
+        let rows = &mut self.rows;
         self.refused.retain(|&id| keep(id));
         self.by_chunk.retain(|&id, list| {
             let kept = keep(id);
             if !kept {
-                *records -= list.iter().map(|k| k.boxes.len()).sum::<usize>();
+                *rows -= list.iter().map(Measured::rows).sum::<usize>();
             }
             kept
         });
     }
-    pub(crate) fn records(&self) -> usize {
-        self.records
+    pub(crate) fn rows(&self) -> usize {
+        self.rows
     }
     pub(crate) fn forget(&mut self, id: u32) {
         self.refused.remove(&id);
         if let Some(list) = self.by_chunk.remove(&id) {
-            self.records -= list.iter().map(|k| k.boxes.len()).sum::<usize>();
+            self.rows -= list.iter().map(Measured::rows).sum::<usize>();
         }
     }
 }
@@ -4390,11 +4401,16 @@ const MEASURED_PER_CHUNK: usize = 4;
 // none of the chunks in it the pass after; and every pass, in a chunk whose measure is REFUSED (one that leaves floats
 // in the context around it, a clearfix row), which is laid out with nothing kept from the pass after its first refusal
 // on, the chunks in it kept instead (`MeasureCache::refused`). What the cache holds is still
-// capped at this many times the records of the pass keeping one — and a chunk is not kept the pass it is first placed,
-// since one packed afresh on every edit (a wrapper on the edit's spine) never comes back. At the cap, the measures of
-// the chunks the pass does not place go first, once a pass: refusing instead, a list walked afresh filled it with the
-// measures of chunks it had just replaced, and kept nothing new until they idled out.
-const MEASURED_RECORDS_PER_PASS_RECORD: usize = 4;
+// capped at this many times what the pass keeping one lays out, both counted in ROWS — a record, a fragment and a text
+// piece each one (`Measured::rows`): counted by its records alone, a text-heavy page's few blocks of many lines each held
+// their lines without limit — and a chunk is not kept the pass it is first placed, since one packed afresh on every
+// edit (a wrapper on the edit's spine) never comes back. At the cap, the measures of the chunks the pass does not place
+// go first, once a pass: refusing instead, a list walked afresh filled it with the measures of chunks it had just
+// replaced, and kept nothing new until they idled out. The pieces counted are the LAST laid-out pass's (this one's are
+// known only at its end), so a page that shrank keeps the larger cap a pass longer; and the cap is met only by a pass
+// that would keep a measure — one that puts every measure back holds what it holds until its chunks idle out
+// (walk_reuse.rs `IDLE_PASSES`).
+const MEASURED_ROWS_PER_PASS_ROW: usize = 4;
 // Where a pass placed each chunk: the record of its root, the chunk, its records (the root's included), where its
 // runs, grid values and inline entries start, and whether the root's own run range and grid are among them.
 #[derive(Clone, Copy)]
@@ -4406,7 +4422,7 @@ pub(crate) struct ChunkRoot {
     pub(crate) inl_at: usize,
     pub(crate) root_runs: bool,
     pub(crate) root_grid: bool,
-    // …and whether this is the first pass that places it (see `MEASURED_RECORDS_PER_PASS_RECORD`).
+    // …and whether this is the first pass that places it (see `MEASURED_ROWS_PER_PASS_ROW`).
     pub(crate) fresh: bool,
 }
 impl Input {
@@ -4433,10 +4449,23 @@ struct MeasurePass {
     roots: rustc_hash::FxHashMap<usize, ChunkRoot>,
     check: bool,
     // …and whether the pass has made room yet, and whether it is laying out a chunk whose measure it will keep (see
-    // `MEASURED_RECORDS_PER_PASS_RECORD`).
+    // `MEASURED_ROWS_PER_PASS_ROW`).
     evicted: bool,
     keeping: bool,
     answers: Answers,
+}
+impl MeasurePass {
+    // Whether a measure of `rows` more fits under the cap of a pass of `records` (see `MEASURED_ROWS_PER_PASS_ROW`) — room
+    // made first where it does not, once a pass, by forgetting the measures of the chunks the pass does not place.
+    fn room_for(&mut self, rows: usize, records: usize) -> bool {
+        let cap = MEASURED_ROWS_PER_PASS_ROW * (records + self.cache.pass_pieces);
+        if self.cache.rows + rows > cap && !self.evicted {
+            let placed: rustc_hash::FxHashSet<u32> = self.roots.values().map(|r| r.id).collect();
+            self.cache.retain_chunks(|id| placed.contains(&id));
+            self.evicted = true;
+        }
+        self.cache.rows + rows <= cap
+    }
 }
 thread_local! {
     static MEASURE_PASS: std::cell::RefCell<Option<MeasurePass>> = const { std::cell::RefCell::new(None) };
@@ -4704,7 +4733,7 @@ fn measure_flowed(
 
 // Lay node `i` out — put back where it is a chunk's root measured under these conditions before (see above), laid out
 // afresh (`measure_uncached`) otherwise, and kept — which one with a float of an outer context around it never is, nor
-// one laid out inside a chunk whose measure is being kept (see `MEASURED_RECORDS_PER_PASS_RECORD`).
+// one laid out inside a chunk whose measure is being kept (see `MEASURED_ROWS_PER_PASS_ROW`).
 #[allow(clippy::too_many_arguments)]
 fn measure_chunk(
     i: usize,
@@ -4788,17 +4817,14 @@ fn measure_chunk(
         }
         return fresh;
     }
-    // (…kept where it is not first placed, nor inside one being kept, nor refused the last time, and there is room for it)
+    // (…kept where it is not first placed, nor inside one being kept, nor refused the last time, and there is room for it —
+    // for what its last measure held, or its records where it has none, before it is laid out, so one laid out as kept,
+    // nothing in it kept, is seldom thrown away after; and for all it holds after)
     let keeping = !root.fresh && MEASURE_PASS.with(|m| {
         let mut pass = m.borrow_mut();
         let Some(p) = pass.as_mut().filter(|p| !p.keeping && !p.cache.refused.contains(&root.id)) else { return false };
-        let cap = MEASURED_RECORDS_PER_PASS_RECORD * inputs.len();
-        if p.cache.records + root.n > cap && !p.evicted {
-            let placed: rustc_hash::FxHashSet<u32> = p.roots.values().map(|r| r.id).collect();
-            p.cache.retain_chunks(|id| placed.contains(&id));
-            p.evicted = true;
-        }
-        p.keeping = p.cache.records + root.n <= cap;
+        let expected = p.cache.by_chunk.get(&root.id).and_then(|list| list.last()).map_or(root.n, Measured::rows);
+        p.keeping = p.room_for(expected, inputs.len());
         p.keeping
     });
     let indef0 = INDEF_PCT_H_READS.with(|n| n.get());
@@ -4840,11 +4866,18 @@ fn measure_chunk(
     };
     MEASURE_PASS.with(|m| {
         if let Some(p) = m.borrow_mut().as_mut() {
+            // (…less what the measure it replaces held, a chunk holding as many as it keeps: one that holds no more always
+            // fits)
+            let rows = kept.rows();
+            let replaced = p.cache.by_chunk.get(&root.id).filter(|list| list.len() >= MEASURED_PER_CHUNK).map_or(0, |list| list[0].rows());
+            if rows > replaced && !p.room_for(rows - replaced, inputs.len()) {
+                return;
+            }
             p.cache.kept += 1;
-            p.cache.records += root.n;
+            p.cache.rows += rows;
             let list = p.cache.by_chunk.entry(root.id).or_default();
             if list.len() >= MEASURED_PER_CHUNK {
-                p.cache.records -= list.remove(0).boxes.len();
+                p.cache.rows -= list.remove(0).rows();
             }
             list.push(kept);
         }

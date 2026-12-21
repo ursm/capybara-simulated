@@ -89,13 +89,11 @@ pub(crate) fn link_plan(arena: &mut RealmArena, id: NodeId, media_matches: impl 
     Plan { verdict, obtains, module_destination, preload_destination }
 }
 
-// Whether a link's fetched response is what it obtains (HTML "process the linked resource", by its link types): a
-// style sheet's — `sheet_owners.rs` `sheet_response_accepted`, but for one a service worker answered (`worker`), taken
-// as the sheet it answers (static-router's `new Response(text)`); a module preload's — a module of its destination's
-// kind (`script.rs` `module_content`), whoever answered; a preload's — none `nosniff` refuses its destination
-// (`fetch_rules.rs` `blocked_by_nosniff`). The fetch's own failure — a network error, a non-ok status — is the
-// caller's.
-#[allow(clippy::too_many_arguments)]
+// Whether a link's fetched response is what it obtains (HTML "process the linked resource", by its link types),
+// whoever answered it, the network or a service worker: a style sheet's — `sheet_owners.rs` `sheet_response_accepted`;
+// a module preload's — a module of its destination's kind (`script.rs` `module_content`); a preload's — none `nosniff`
+// refuses its destination (`fetch_rules.rs` `blocked_by_nosniff`). The fetch's own failure — a network error, a non-ok
+// status — is the caller's.
 pub(crate) fn link_response_accepted(
     obtains: u32,
     module_destination: &str,
@@ -103,11 +101,10 @@ pub(crate) fn link_response_accepted(
     content_type: &str,
     nosniff: &str,
     quirks: bool,
-    worker: bool,
     same_origin: impl FnOnce() -> bool,
 ) -> bool {
     let stylesheet = obtains & OBTAINS_STYLESHEET != 0;
-    if stylesheet && !worker && !crate::sheet_owners::sheet_response_accepted(content_type, nosniff, quirks, same_origin) {
+    if stylesheet && !crate::sheet_owners::sheet_response_accepted(content_type, nosniff, quirks, same_origin) {
         return false;
     }
     if obtains & OBTAINS_MODULEPRELOAD != 0 && !stylesheet && !crate::script::module_content(content_type, module_destination) {
@@ -154,16 +151,15 @@ fn link_media_skipped_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
 mod tests {
     use super::*;
 
-    // A style sheet by its type — a worker's answer taken as it is — a module preload by its module's kind, a preload by
-    // `nosniff` against its destination; a link of several types by each.
+    // A style sheet by its type, a module preload by its module's kind, a preload by `nosniff` against its destination;
+    // a link of several types by each.
     #[test]
     fn a_links_response_is_judged_by_what_it_obtains() {
-        let ok = |obtains, module, preload, ct, nosniff, worker| link_response_accepted(obtains, module, preload, ct, nosniff, false, worker, || false);
-        assert!(ok(OBTAINS_STYLESHEET, "", "", "text/css", "", false) && !ok(OBTAINS_STYLESHEET, "", "", "text/plain", "", false));
-        assert!(ok(OBTAINS_STYLESHEET, "", "", "text/plain", "", true));
-        assert!(ok(OBTAINS_MODULEPRELOAD, "script", "", "text/javascript", "", true) && !ok(OBTAINS_MODULEPRELOAD, "style", "", "text/javascript", "", false));
-        assert!(!ok(OBTAINS_PRELOAD, "", "style", "text/plain", "nosniff", false) && ok(OBTAINS_PRELOAD, "", "font", "text/plain", "nosniff", false));
-        assert!(ok(OBTAINS_STYLESHEET | OBTAINS_MODULEPRELOAD, "script", "", "text/css", "", false));
-        assert!(ok(OBTAINS_PREFETCH, "", "", "text/html", "nosniff", false));
+        let ok = |obtains, module, preload, ct, nosniff| link_response_accepted(obtains, module, preload, ct, nosniff, false, || false);
+        assert!(ok(OBTAINS_STYLESHEET, "", "", "text/css", "") && !ok(OBTAINS_STYLESHEET, "", "", "text/plain", ""));
+        assert!(ok(OBTAINS_MODULEPRELOAD, "script", "", "text/javascript", "") && !ok(OBTAINS_MODULEPRELOAD, "style", "", "text/javascript", ""));
+        assert!(!ok(OBTAINS_PRELOAD, "", "style", "text/plain", "nosniff") && ok(OBTAINS_PRELOAD, "", "font", "text/plain", "nosniff"));
+        assert!(ok(OBTAINS_STYLESHEET | OBTAINS_MODULEPRELOAD, "script", "", "text/css", ""));
+        assert!(ok(OBTAINS_PREFETCH, "", "", "text/html", "nosniff"));
     }
 }

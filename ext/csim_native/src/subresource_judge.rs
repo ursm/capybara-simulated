@@ -94,13 +94,13 @@ pub(crate) struct Facts {
 //   `nosniff`); a worker-imported script's from the network must be of a
 //   JavaScript MIME type; a style sheet's must be one
 //   (sheet_owners.rs `sheet_response_accepted`, a quirks document's CORS-same-origin one of any type) — a service
-//   worker's answer whatever its type; a CSS module script's must be `text/css`; a link's what it obtains
-//   (link_resource.rs `link_response_accepted`, `nosniff` read off a network response's alone) — one whose facts were
-//   not kept judged as one of no type;
+//   worker's answer no less than the network's: the check is the response's, whoever made it (Chrome and Firefox
+//   refuse a worker's `text/plain` sheet in a standards-mode document); a CSS module script's must be `text/css`; a
+//   link's what it obtains (link_resource.rs `link_response_accepted`) — one whose facts were not kept judged as one of
+//   no type;
 // and it is CORS-cross-origin where it is opaque, or tainted.
 pub(crate) fn judge(consumer: &Consumer<'_>, source: u32, facts: &Facts) -> u32 {
     let (kind, from) = (consumer.kind, source & SRC_MASK);
-    let worker = matches!(from, SRC_SW_SYNC | SRC_SW_EVENT);
     let cross = facts.tainted || matches!(facts.response_type.as_str(), "opaque" | "opaqueredirect");
     let cross_bit = if cross { V_CROSS_ORIGIN } else { 0 };
     // (…a response the host refused for its status — a service worker's answer, an asset — one all the same)
@@ -143,12 +143,11 @@ pub(crate) fn judge(consumer: &Consumer<'_>, source: u32, facts: &Facts) -> u32 
     let content = match kind {
         J_CLASSIC_SCRIPT => !crate::script::script_response_refused(&facts.content_type, &facts.nosniff),
         J_WORKER_IMPORT => from == SRC_SCHEME || essence().as_deref().is_some_and(crate::script::is_javascript_mime),
-        J_SHEET => worker || crate::sheet_owners::sheet_response_accepted(&facts.content_type, &facts.nosniff, consumer.quirks, || !cross),
+        J_SHEET => crate::sheet_owners::sheet_response_accepted(&facts.content_type, &facts.nosniff, consumer.quirks, || !cross),
         J_CSS_MODULE => essence().as_deref() == Some("text/css"),
         J_LINK => {
-            let nosniff = if matches!(from, SRC_NETWORK | SRC_ASSET) { facts.nosniff.as_str() } else { "" };
             let (module, preload) = (consumer.module_destination, consumer.preload_destination);
-            crate::link_resource::link_response_accepted(consumer.obtains, module, preload, &facts.content_type, nosniff, consumer.quirks, worker, || !cross)
+            crate::link_resource::link_response_accepted(consumer.obtains, module, preload, &facts.content_type, &facts.nosniff, consumer.quirks, || !cross)
         }
         _ => true,
     };
@@ -278,9 +277,11 @@ mod tests {
         // (…as a no-cors one is whose chain left the document's origin and came back)
         let back = Facts { content_type: "text/html".to_owned(), tainted: true, ..resp("basic", Some(200)) };
         assert_eq!(judge(&Consumer { quirks: true, ..Consumer::of(J_SHEET) }, SRC_ASSET, &back), V_FETCHED | V_CROSS_ORIGIN);
-        // (…a service worker's answer whatever its type; one the host refused for its status still a response; an asset
-        // with no body none, one with no facts kept one to use)
-        assert_eq!(sheet("text/html", "basic", SRC_SW_SYNC, false), OK);
+        // (…a service worker's answer judged by its type as the network's is; one the host refused for its status still a
+        // response; an asset with no body none, one with no facts kept one to use)
+        assert_eq!(sheet("text/html", "basic", SRC_SW_SYNC, false), V_FETCHED);
+        assert_eq!(sheet("text/html", "basic", SRC_SW_SYNC, true), OK);
+        assert_eq!(sheet("", "basic", SRC_SW_SYNC, false), OK);
         assert_eq!(judge(&Consumer::of(J_SHEET), SRC_SW_SYNC, &Facts { network_error: true, ..resp("basic", Some(404)) }), V_FETCHED);
         assert_eq!(judge(&Consumer::of(J_SHEET), SRC_SW_SYNC, &Facts { network_error: true, ..resp("opaque", Some(404)) }), V_FETCHED | V_CROSS_ORIGIN);
         assert_eq!(judge(&Consumer::of(J_SHEET), SRC_SW_SYNC, &Facts { network_error: true, ..resp("basic", None) }), 0);
@@ -304,11 +305,11 @@ mod tests {
         };
         assert_eq!(link(OBTAINS_STYLESHEET, "", "", "text/css", "", SRC_NETWORK), OK);
         assert_eq!(link(OBTAINS_STYLESHEET, "", "", "text/plain", "", SRC_NETWORK), V_FETCHED);
-        // (…a worker's answer taken as the sheet it answers; a module's kind whoever answered; `nosniff` the network's)
-        assert_eq!(link(OBTAINS_STYLESHEET, "", "", "text/plain", "", SRC_SW_SYNC), OK);
+        // (…whoever answered: a worker's sheet by its type, a module by its kind, a preload by its `nosniff`)
+        assert_eq!(link(OBTAINS_STYLESHEET, "", "", "text/plain", "", SRC_SW_SYNC), V_FETCHED);
         assert_eq!(link(OBTAINS_MODULEPRELOAD, "script", "", "text/plain", "", SRC_SW_SYNC), V_FETCHED);
         assert_eq!(link(OBTAINS_PRELOAD, "", "script", "text/plain", "nosniff", SRC_NETWORK), V_FETCHED);
-        assert_eq!(link(OBTAINS_PRELOAD, "", "script", "text/plain", "nosniff", SRC_SW_SYNC), OK);
+        assert_eq!(link(OBTAINS_PRELOAD, "", "script", "text/plain", "nosniff", SRC_SW_SYNC), V_FETCHED);
         // (…a network response that is no ok one none to use)
         let missing = Facts { content_type: "text/css".to_owned(), ..resp("basic", Some(404)) };
         assert_eq!(judge(&Consumer { obtains: OBTAINS_STYLESHEET, ..Consumer::of(J_LINK) }, SRC_NETWORK, &missing), 0);
