@@ -4911,9 +4911,10 @@ fn answered(i: usize, asked: Asked, record: &Input, contents: bool, boxes: &mut 
 // the first clamp opportunity after the Nth: between that line and the next one in its inline formatting context, or between
 // the block-level box it ends and the in-flow one after it. A block container holding that point leaves everything after it
 // out of its automatic height, the container included; the content after it is laid out where it would be all the same,
-// and is visually suppressed (not painted, no scrollable overflow). One mark per box that counted lines or put the point
-// before itself, by record — so a box measured again first takes its own and later records' marks back (`rewind`), and the
-// count stays the one of the boxes laid out last, whatever order the measures asked them in.
+// and is visually suppressed: not painted and not hit, though still scrollable overflow, as Chrome and Firefox scroll it.
+// One mark per box that counted lines or put the point before itself, by record — so a box measured again first takes its
+// own and later records' marks back (`rewind`), and the count stays the one of the boxes laid out last, whatever order the
+// measures asked them in.
 struct LineClampPass {
     max: u32,
     marks: Vec<ClampMark>,

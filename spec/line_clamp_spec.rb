@@ -13,8 +13,9 @@ require_relative 'support/layout_golden'
 # independent formatting context not counted — and whose content after that point is visually suppressed: laid out where it
 # would be, not painted, and left out of the automatic block size of the container and of every block container that holds
 # the point. (Not out of the scrollable overflow area, which the spec says too: Chrome and Firefox both scroll the whole
-# content, and a page's "Read more" asks `scrollHeight > clientHeight` of the clamped box.) Every page is laid out in 300px of 16px monospace, Chrome's lines 22
-# tall; Firefox's figures are its own fonts' (17px lines) and quoted in LINES where they are compared.
+# content, and a page's "Read more" asks `scrollHeight > clientHeight` of the clamped box.) Every page is laid out in
+# 300px of 16px monospace, Chrome's lines 22 tall; Firefox's figures are its own fonts' (17px lines) and quoted in LINES
+# where they are compared.
 RSpec.describe 'line clamping' do
   LINE_CLAMP_TEXT = 'aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz' # three lines in 300px
   LINE_CLAMP_STYLE = 'display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2'
