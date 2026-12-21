@@ -325,7 +325,8 @@ pub(crate) fn content_box(b: &Box) -> [f64; 4] {
 // box's fragments in place of one, off its fragment rows `[inline index, x, y, w, h]` and the node each inline entry is
 // (`inline_nids`, `NodeData::layout_frags`), each out-of-flow box's containing block, which its record names by its own
 // index (`NodeData::containing_block`), and each container's anonymous boxes, named in `anon` as `[record, kind,
-// container nid, ordinal]` (`NodeData::anon_boxes`) — all of it the current layout's (`laid_at`).
+// container nid, ordinal]` (`NodeData::anon_boxes`) — all of it the current layout's (`laid_at`) — and each grid
+// container's tracks (`RealmState::grid_tracks`).
 pub(crate) fn store_layout(arena: &mut RealmArena, laid: &crate::layout::Laid, inline_nids: &[f64], anon: &[[f64; 4]]) {
     let pass = arena.layout_pass;
     let nid = |v: f64| NodeId::from_i64(v as i64).filter(|_| v >= 0.0);
@@ -377,6 +378,7 @@ pub(crate) fn store_layout(arena: &mut RealmArena, laid: &crate::layout::Laid, i
             node.anon_boxes = Some(boxes.into_boxed_slice());
         }
     }
+    arena.grid_tracks = laid.tracks.iter().filter_map(|(record, tracks)| Some((nid(laid.boxes.get(*record)?.nid)?, tracks.clone()))).collect();
     reclamp_scrolls(arena);
 }
 

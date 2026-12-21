@@ -94,7 +94,7 @@ impl Walk<'_> {
                 TrackListValue::TrackRepeat(repeat) => {
                     let body = repeat.track_sizes.iter().map(|size| self.track(size)).collect::<Result<Vec<_>, _>>()?;
                     let copies = match repeat.count {
-                        RepeatCount::Number(n) => Self::repeat_copies(n, axis.tracks.len(), body.len()),
+                        RepeatCount::Number(n) => grid::repeat_copies(n, axis.tracks.len(), body.len()),
                         RepeatCount::AutoFill | RepeatCount::AutoFit => {
                             let kind = if matches!(repeat.count, RepeatCount::AutoFill) { grid::REPEAT_FILL } else { grid::REPEAT_FIT };
                             axis.repeat = [axis.tracks.len() as f64, body.len() as f64, kind];
@@ -106,14 +106,6 @@ impl Walk<'_> {
             }
         }
         Ok(())
-    }
-    // How many times a `repeat(<n>, …)` writes its `body` tracks out after `before` others: `n`, but no more than keep the
-    // explicit grid within the lines placement reaches (`grid::MAX_LINE`, Firefox's: §6.5 lets an implementation clamp
-    // the grid) — `repeat(1000000000, 1px)` is otherwise a billion tracks. None at all once `before` has reached it. The
-    // tracks written after a repeat are not counted: there are no more of them than the declaration spells out, so
-    // they cannot multiply, and the explicit grid can pass the clamp by that many (Firefox clamps it whole).
-    fn repeat_copies(n: i32, before: usize, body: usize) -> usize {
-        (n.max(1) as usize).min((grid::MAX_LINE as usize).saturating_sub(before) / body.max(1))
     }
     // The named lines of the grid `style` declares, columns' and rows': its templates', and its areas'.
     fn named_lines(style: &ComputedValues) -> [Vec<NamedLine>; 2] {
@@ -132,7 +124,7 @@ impl Walk<'_> {
                     continue;
                 };
                 let (copies, place) = match repeat.count {
-                    RepeatCount::Number(n) => (Self::repeat_copies(n, at, repeat.track_sizes.len()), grid::NAME_IN_TEMPLATE),
+                    RepeatCount::Number(n) => (grid::repeat_copies(n, at, repeat.track_sizes.len()), grid::NAME_IN_TEMPLATE),
                     RepeatCount::AutoFill | RepeatCount::AutoFit => (1, grid::NAME_IN_REPEAT),
                 };
                 for _ in 0..copies {
@@ -203,6 +195,12 @@ impl Walk<'_> {
         };
         Ok(Some((taken, gap)))
     }
+    // Whether `id` is an item of a grid container.
+    fn grid_item(&mut self, id: NodeId) -> Result<bool, &'static str> {
+        let Some(parent) = self.layout_parent(id).filter(|_| self.items_container(id, DisplayInside::Grid).is_some()) else { return Ok(false) };
+        let (items, _) = self.box_items(parent, false)?;
+        Ok(items.iter().any(|(_, item)| matches!(item, FlexItem::Element(c) if *c == id)))
+    }
     fn grid_gap(&mut self, v: &style::values::computed::length::NonNegativeLengthPercentageOrNormal) -> Result<[f64; 3], &'static str> {
         let g = gap(v)?;
         Ok([g.px, g.frac, g.prog.as_deref().map_or(f64::NAN, |prog| self.math(Some(prog)) as f64)])
@@ -231,6 +229,10 @@ impl Walk<'_> {
             ..Default::default()
         };
         let subgrid = self.subgrid_columns(id, style)?;
+        // (…its rows a subgrid's where it is an item: not laid out as one, whose rows are its own — `none` — but what its
+        // resolved value says, as its columns are)
+        let subgrid_rows = matches!(pos.grid_template_rows, Template::Subgrid(_)) && self.grid_item(id)?;
+        spec.subgrid = [subgrid.is_some(), subgrid_rows];
         for (a, (axis, (template, autos, gap))) in spec.axes.iter_mut().zip([
             (&pos.grid_template_columns, &pos.grid_auto_columns, &pos.column_gap),
             (&pos.grid_template_rows, &pos.grid_auto_rows, &pos.row_gap),

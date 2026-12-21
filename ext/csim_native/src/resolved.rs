@@ -1,7 +1,8 @@
 // What `getComputedStyle` reports: a property's RESOLVED value (CSSOM §9). For most properties that is the computed
 // value the style engine serializes; for the ones whose resolved value is a USED value it is the box the last layout
 // placed — a size, a margin, a padding, an inset, in px — and an origin resolves against that box's border box, and
-// `transform` is the matrix the function list comes to on it. A shorthand of any of those is its longhands' resolved
+// `transform` is the matrix the function list comes to on it, and a grid container's track listing is the tracks it is
+// laid out with. A shorthand of any of those is its longhands' resolved
 // values, serialized as the shorthand. One geometry: `getComputedStyle(el).width` and `getBoundingClientRect()` are two
 // views of the same box.
 
@@ -20,10 +21,11 @@ pub(crate) enum Resolved {
 }
 
 // The longhands whose resolved value layout gives: the box's size, margins, padding and insets, in either spelling, the
-// origins, and `transform`. (A border's width is its computed value, which is the width the box is laid out with.)
+// origins, `transform`, and the track listings. (A border's width is its computed value, which is the width the box is
+// laid out with.)
 fn layouts(longhand: LonghandId) -> bool {
     use LonghandId::*;
-    used(longhand) || matches!(longhand, TransformOrigin | PerspectiveOrigin | Transform)
+    used(longhand) || matches!(longhand, TransformOrigin | PerspectiveOrigin | Transform | GridTemplateColumns | GridTemplateRows)
 }
 // …of which these are the box's own used figures (geometry.rs `used_value`).
 fn used(longhand: LonghandId) -> bool {
@@ -167,6 +169,7 @@ impl Reader<'_> {
         match longhand {
             LonghandId::TransformOrigin | LonghandId::PerspectiveOrigin => return Some(self.origin(longhand, computed)),
             LonghandId::Transform => return Some(self.transform(computed)),
+            LonghandId::GridTemplateColumns | LonghandId::GridTemplateRows => return Some(self.track_listing(longhand, computed)),
             _ => {}
         }
         if used(longhand) && !self.skips_used(longhand) {
@@ -194,6 +197,9 @@ impl Reader<'_> {
                     && self.engine.longhand_value(self.arena, self.id, self.style, PropertyDeclarationId::Longhand(longhand)).contains('%')
             }
             LonghandId::TransformOrigin | LonghandId::PerspectiveOrigin => self.boxed.is_some_and(|b| matches!(self.origin_box_free(b), Some(None))),
+            LonghandId::GridTemplateColumns | LonghandId::GridTemplateRows => {
+                self.boxed.is_some() && self.style.get_box().clone_display().inside() == style::values::specified::box_::DisplayInside::Grid
+            }
             _ if inset(longhand) => self.style.get_box().clone_position() != style::computed_values::position::T::Static,
             _ => used(longhand) && !self.skips_used(longhand),
         }
@@ -336,6 +342,114 @@ impl Reader<'_> {
             Err(_) => computed,
         }
     }
+}
+
+impl Reader<'_> {
+    // `grid-template-columns` / `grid-template-rows` of an element that generates a grid container box (CSS Grid 2
+    // §7.2.6): every track it is laid out with, the implicit ones too, as its used size in px, with the template's line
+    // names at the lines of the explicit grid — its repeats written out, a collapsed `auto-fit` track 0px — and `none`
+    // where the axis has no track at all; a subgrid's axis `subgrid` and its own line names at each of its lines. Any
+    // other element's — one with no box, or a box that is no grid container — is its computed value.
+    fn track_listing(&self, longhand: LonghandId, computed: String) -> String {
+        let Some((b, tracks)) = self.boxed.and_then(|b| Some((b, self.arena.grid_tracks.get(&b)?))) else { return computed };
+        let pos = self.style.get_position();
+        let (axis, template) = match longhand {
+            LonghandId::GridTemplateRows => (&tracks.axes[1], &pos.grid_template_rows),
+            _ => (&tracks.axes[0], &pos.grid_template_columns),
+        };
+        if axis.subgrid {
+            return subgrid_listing(template, axis.sizes.len() + 1).unwrap_or(computed);
+        }
+        if axis.sizes.is_empty() {
+            return "none".to_owned();
+        }
+        let last = axis.origin + axis.sizes.len() as i32;
+        let lines = template_lines(template, axis.copies, usize::try_from(last).unwrap_or(0));
+        let zoom = crate::geometry::zoom_of(self.arena, b);
+        let mut out = Vec::with_capacity(axis.sizes.len() * 2 + 1);
+        for line in axis.origin..=last {
+            let names = usize::try_from(line).ok().and_then(|at| lines.get(at)).filter(|names| !names.is_empty());
+            if let Some(names) = names {
+                out.push(line_names(names));
+            }
+            if let Some(&size) = axis.sizes.get((line - axis.origin) as usize) {
+                out.push(px_text(size / zoom));
+            }
+        }
+        out.join(" ")
+    }
+}
+// The names of each line of the explicit grid `template` declares, its auto repeat `copies` times, up to line `until` at
+// least: each line's names the template writes before it and the ones every repeat writes there, in that order (CSS Grid
+// 2 §7.2.6: "Adjacent line names collapsed into a single bracketed set"). Empty for a template with no track list.
+fn template_lines(template: &style::values::computed::GridTemplateComponent, copies: usize, until: usize) -> Vec<Vec<&style::values::CustomIdent>> {
+    use style::values::generics::grid::{GenericGridTemplateComponent as Template, RepeatCount, TrackListValue};
+    let Template::TrackList(list) = template else { return Vec::new() };
+    // (…the lines before the one being named, and its names so far)
+    let mut lines = Vec::new();
+    let mut line = Vec::new();
+    for (k, names) in list.line_names.iter().enumerate() {
+        line.extend(names.iter());
+        if lines.len() > until {
+            break;
+        }
+        match list.values.get(k) {
+            None => break,
+            Some(TrackListValue::TrackSize(_)) => lines.push(std::mem::take(&mut line)),
+            Some(TrackListValue::TrackRepeat(repeat)) => {
+                let body = repeat.track_sizes.len();
+                let n = match repeat.count {
+                    RepeatCount::Number(n) => crate::layout::grid::repeat_copies(n, lines.len(), body),
+                    RepeatCount::AutoFill | RepeatCount::AutoFit => copies,
+                };
+                // (…as many copies as reach the line asked: `repeat(10000, 1px)` names no more lines than the grid has)
+                for _ in 0..n.min(until.saturating_sub(lines.len()) / body.max(1) + 1) {
+                    for at in 0..body {
+                        line.extend(repeat.line_names.get(at).map_or(&[][..], |names| &names[..]));
+                        lines.push(std::mem::take(&mut line));
+                    }
+                    line.extend(repeat.line_names.get(body).map_or(&[][..], |names| &names[..]));
+                }
+            }
+        }
+    }
+    lines.push(line);
+    lines
+}
+// `[a b]`.
+fn line_names(names: &[&style::values::CustomIdent]) -> String {
+    use style_traits::ToCss;
+    let idents: Vec<String> = names.iter().map(|name| name.to_css_string()).collect();
+    format!("[{}]", idents.join(" "))
+}
+// A subgrid's axis of `lines` lines (§7.2.6.2): `subgrid`, then each line's names as its template gives them — its
+// `repeat(auto-fill, …)` as many times as fit the lines its other names leave — an empty set for a line it names none,
+// the trailing ones too. None for a template that is no `subgrid`.
+fn subgrid_listing(template: &style::values::computed::GridTemplateComponent, lines: usize) -> Option<String> {
+    use style::values::generics::grid::{GenericGridTemplateComponent as Template, GenericLineNameListValue as Value, RepeatCount};
+    let Template::Subgrid(list) = template else { return None };
+    let mut sets: Vec<&[style::values::CustomIdent]> = Vec::with_capacity(lines);
+    for value in list.line_names.iter() {
+        match value {
+            Value::LineNames(names) => sets.push(names),
+            Value::Repeat(repeat) => {
+                let body = repeat.line_names.len().max(1);
+                let n = match repeat.count {
+                    RepeatCount::Number(n) => usize::try_from(n).unwrap_or(0),
+                    RepeatCount::AutoFill | RepeatCount::AutoFit => lines.saturating_sub(list.expanded_line_names_length) / body,
+                };
+                for _ in 0..n.min(lines / body + 1) {
+                    sets.extend(repeat.line_names.iter().map(|names| &names[..]));
+                }
+            }
+        }
+        if sets.len() >= lines {
+            break;
+        }
+    }
+    sets.resize(lines, &[]);
+    let names = sets.iter().map(|names| line_names(&names.iter().collect::<Vec<_>>()));
+    Some(std::iter::once("subgrid".to_owned()).chain(names).collect::<Vec<_>>().join(" "))
 }
 
 // A px figure as a resolved value writes it: four decimal places at most, no trailing zeros (`10.5px`, `0.3333px`) —

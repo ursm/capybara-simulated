@@ -24,7 +24,7 @@
 use std::cell::Cell;
 
 pub(crate) mod grid;
-use grid::{GridMemo, align_frac, grid_intrinsic_widths, item_place, measure_grid};
+use grid::{GridMemo, TrackStore, align_frac, grid_intrinsic_widths, item_place, measure_grid, store_tracks, tracks_in};
 
 // Sentinels in the input record: a used value that is `auto` / `none` arrives as f64::NAN (the walk writes
 // NaN for auto width/height/margin and for absent min/max), distinguished from a real 0.
@@ -1346,7 +1346,10 @@ impl Outcome {
         if let Some(k) = (0..a.boxes.len()).find(|&k| a.boxes[k] != b.boxes[k]) {
             return Some(format!("record {k} box {:?}, laid out afresh {:?}", a.boxes[k], b.boxes[k]));
         }
-        (a.frags != b.frags).then(|| "fragments laid out otherwise afresh".to_owned())
+        if a.frags != b.frags {
+            return Some("fragments laid out otherwise afresh".to_owned());
+        }
+        (a.tracks != b.tracks).then(|| "grid tracks laid out otherwise afresh".to_owned())
     }
 }
 pub(crate) struct Laid {
@@ -1354,6 +1357,8 @@ pub(crate) struct Laid {
     pub(crate) frags: Vec<FragRow>,
     // …and the text pieces, where the pass was asked for them (`TextRow`).
     pub(crate) texts: Vec<TextRow>,
+    // …and the tracks each grid container was laid out with, by its record (`grid::UsedTracks`).
+    pub(crate) tracks: Vec<(usize, grid::UsedTracks)>,
 }
 
 // An inline box the run stream opens — its entry in the walk's inline table, which the OPEN / CLOSE / WBR runs
@@ -1734,7 +1739,7 @@ pub(crate) fn layout_block(inputs: &[Input], runs: &[Run], run_texts: &[RunText]
 pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_texts: &[RunText], grids: &[f64], inlines: &[InlineBox], maths: &[f64], root_x: f64, root_y: f64, root_cb_w: f64, root_from_right: bool, kept: Option<(&mut MeasureCache, rustc_hash::FxHashMap<usize, ChunkRoot>, bool)>, texts: bool) -> Outcome {
     let _measure_guard = kept.map(|(cache, roots, check)| MeasureCacheGuard::install(cache, roots, check, inputs.len()));
     if inputs.is_empty() {
-        return Outcome::LaidOut(Laid { boxes: Vec::new(), frags: Vec::new(), texts: Vec::new() });
+        return Outcome::LaidOut(Laid { boxes: Vec::new(), frags: Vec::new(), texts: Vec::new(), tracks: Vec::new() });
     }
     // Precompute each node's in-flow child boxes (input indices), in document order. A text block has no
     // child records (its text is in `texts`); a block-container's children are block-level boxes.
@@ -1772,6 +1777,7 @@ pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_text
     let _math_guard = MathStore::install(maths);
     let _iw_guard = IwMemo::install(inputs.len());
     let _grid_guard = GridMemo::install();
+    let _track_guard = TrackStore::install();
     let _frag_guard = FragStore::install(inlines, inputs.len(), texts);
     // Each record in a CELL: a parent resolves its children's percentages against the box it lays them out in
     // (`Input::with_percent_sizes`) and writes the resolved copy back before they are measured.
@@ -1900,7 +1906,7 @@ pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_text
     // bug to see, not a box to guess at.
     let (frags, texts) = FragStore::take();
     MEASURE_PASS.with(|m| m.borrow_mut().as_mut().map(|p| p.cache.pass_pieces = frags.len() + texts.len()));
-    Outcome::LaidOut(Laid { boxes, frags, texts })
+    Outcome::LaidOut(Laid { boxes, frags, texts, tracks: TrackStore::take() })
 }
 
 // Measure text in a run's font (px), at a pen standing `from` px from the BLOCK's content edge. Only a TAB
@@ -4756,6 +4762,8 @@ pub(crate) struct Measured {
     // …and its text pieces — run indices counted from `runs_at`.
     texts: Vec<(usize, Vec<TextRow>)>,
     runs_at: usize,
+    // …and the tracks of the grids in it (`grid::UsedTracks`).
+    tracks: Vec<(usize, grid::UsedTracks)>,
     indef: u64,
     // …and the pass that last kept it or put it back (`MeasureCache::pass`).
     used: std::cell::Cell<u64>,
@@ -4769,6 +4777,7 @@ impl Measured {
             + self.texts.iter().map(|(_, r)| r.len()).sum::<usize>()
             + self.floats.len()
             + self.left.len()
+            + self.tracks.len()
     }
 }
 #[derive(Default)]
@@ -4919,11 +4928,13 @@ impl Drop for MeasureCacheGuard<'_> {
         }
     }
 }
-// A subtree's layout state, for the check: its records, boxes, fragments and the indefinite-percentage count.
+// A subtree's layout state, for the check: its records, boxes, fragments, grid tracks and the indefinite-percentage
+// count.
 struct MeasureState {
     inputs: Vec<Input>,
     boxes: Vec<Box>,
     frags: Vec<Vec<FragRow>>,
+    tracks: Vec<(usize, grid::UsedTracks)>,
     indef: u64,
 }
 impl MeasureState {
@@ -4932,6 +4943,7 @@ impl MeasureState {
             inputs: (i..i + n).map(|c| inputs[c].get()).collect(),
             boxes: boxes[i..i + n].to_vec(),
             frags: (i..i + n).map(frags_of).collect(),
+            tracks: tracks_in(i..i + n),
             indef: INDEF_PCT_H_READS.with(|c| c.get()),
         }
     }
@@ -4943,6 +4955,7 @@ impl MeasureState {
         for (k, rows) in self.frags.iter().enumerate() {
             store_frags(i + k, rows.clone());
         }
+        put_back_tracks(i, self.boxes.len(), &self.tracks);
         INDEF_PCT_H_READS.with(|c| c.set(self.indef));
     }
     // (…the root's box by its SIZE only: its position is its caller's.)
@@ -4960,9 +4973,21 @@ impl MeasureState {
                 return Some(format!("record +{k} fragments {:?}, laid out {:?}", self.frags[k], o.frags[k]));
             }
         }
+        if self.tracks != o.tracks {
+            return Some(format!("grid tracks {:?}, laid out {:?}", self.tracks, o.tracks));
+        }
         // (…WHETHER one was read, which is all the layout around it asks: a grid counts what its items' first measures read
         // once)
         ((self.indef > 0) != (o.indef > 0)).then(|| format!("indefinite percentage reads {} against {}", self.indef, o.indef))
+    }
+}
+// Records `i..i + n` holding the grid tracks `tracks` (`(offset, tracks)`) and no others.
+fn put_back_tracks(i: usize, n: usize, tracks: &[(usize, grid::UsedTracks)]) {
+    for (off, _) in tracks_in(i..i + n) {
+        store_tracks(i + off, None);
+    }
+    for (off, held) in tracks {
+        store_tracks(i + off, Some(held.clone()));
     }
 }
 fn frags_of(i: usize) -> Vec<FragRow> {
@@ -5376,6 +5401,7 @@ fn measure_chunk(
         for (off, rows) in &k.texts {
             store_texts(i + off, rows.iter().map(|r| { let mut r = *r; r[0] += shift; r }).collect());
         }
+        put_back_tracks(i, root.n, &k.tracks);
         INDEF_PCT_H_READS.with(|n| n.set(n.get() + k.indef));
         Some(k.info)
     });
@@ -5463,6 +5489,7 @@ fn measure_chunk(
             (!rows.is_empty()).then_some((off, rows))
         }).collect(),
         runs_at: root.runs_at,
+        tracks: tracks_in(i..i + root.n),
         indef: INDEF_PCT_H_READS.with(|n| n.get()) - indef0,
         used: std::cell::Cell::new(MEASURE_PASS.with(|m| m.borrow().as_ref().map_or(0, |p| p.cache.pass))),
     };
