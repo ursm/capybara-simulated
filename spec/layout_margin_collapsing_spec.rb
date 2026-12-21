@@ -273,17 +273,35 @@ RSpec.describe 'margin collapsing' do
     expect(zero).to eq([[0, 0], [0, 0]])
   end
 
-  # KNOWN DIVERGENCE: the same rule's `min-height` half, which this engine does not model at all. Chrome 153
-  # gives the bottom margin to the box only while `min-height` does NOT raise it above its content: a
-  # `min-height: 5px` box over a 5px child with a 12px bottom margin is 5 tall and the block around it 17,
-  # while `min-height: 6px` makes it 6 and the block 6 — the margin reaches NEITHER, consumed by the clamp.
-  # This engine lets it escape either way; fixing it means deciding the margin's fate AFTER the min clamp.
-  it 'does not model the min-height half of the bottom rule' do
-    [['5px', 17], ['6px', 18], ['20px', 32]].each do |mh, outer|
-      (wrap,) = boxes_for(%(<div id="w" style="overflow:hidden"><div style="min-height:#{mh}">) +
+  # …and its `min-height` half, with `max-height` beside it: the last child's bottom margin passes out of the box only
+  # while neither MOVES the box's auto height off its content. Moved, the margin stays inside and takes no room there
+  # — consumed by the clamp. Chrome 153 and Firefox: a `min-height: 5px` box over a 5px child with a 12px bottom margin
+  # is 5 tall and the block around it 17, while `min-height: 6px` makes it 6 and the block 6; `max-height: 3px` makes it
+  # 3 and the block 3. (CSS 2.1 §8.3.1 asks a `min-height` of zero, and both engines read that as one that changes
+  # nothing; it names no `max-height`, and both engines treat one as they treat a `min-height`.)
+  it 'keeps the last margin inside a box whose min-height or max-height moved its height' do
+    [['min-height:5px', 17], ['min-height:6px', 6], ['min-height:20px', 20], ['max-height:5px', 17], ['max-height:3px', 3]].each do |bound, outer|
+      (wrap,) = boxes_for(%(<div id="w" style="overflow:hidden"><div style="#{bound}">) +
                           '<div id="c" style="margin-bottom:12px;height:5px"></div></div></div>', ['#w', '#c'])
-      expect([mh, wrap]).to eq([mh, [0, outer]])   # Chrome: 17, 6, 20
+      expect([bound, wrap]).to eq([bound, [0, outer]])
     end
+    # …the body's included, whose margin would have reached the root's height (Chrome and Firefox: a 50px child with a
+    # 20px bottom margin in a body of `min-height: 100vh` leaves the root 8 + 768 + 8 tall — the driver had 796 — and one
+    # of `max-height: 10px` 26, where it had 38)
+    root_height = lambda {|css|
+      html = %(<!DOCTYPE html><html><head><style>#{css}</style></head><body><div style="height:50px;margin-bottom:20px">x</div></body></html>)
+      s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] })
+      s.visit '/'
+      s.evaluate_script('document.documentElement.getBoundingClientRect().height')
+    }
+    shapes = {
+      'body{min-height:100vh}' => 784,
+      'body{min-height:60px}'  => 76,
+      'body{min-height:10px}'  => 78,
+      'body{max-height:10px}'  => 26,
+      'body{max-height:50px}'  => 78
+    }
+    expect(shapes.to_h {|css, _| [css, root_height.call(css)] }).to eq(shapes)
   end
 
   # An intrinsic height keyword is no height at all for this purpose.

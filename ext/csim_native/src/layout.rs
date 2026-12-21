@@ -5686,11 +5686,20 @@ fn measure_uncached(
     let flowed = box_h;
     let [least, most] = n.height_bounds(if n.height_is_floor { box_h } else { flow_h });
     let box_h = clamp_min_max(box_h, least, most).max(0.0);
+    // …and a `min-height` or `max-height` that MOVED that auto height keeps the last child's trailing margin from the
+    // bottom edge after all: it stays inside, and takes no room there (Chrome and Firefox: a body of `min-height: 60px`
+    // around a 50px child with a 20px bottom margin is 60 tall, and the root 76 — 78 had the margin passed out). CSS 2.1
+    // §8.3.1 asks a `min-height` of zero, which the engines read as one that leaves the height be; `max-height` it does
+    // not name.
+    let clamped_h = is_auto(n.height) && box_h != flowed;
+    if clamped_h && bottom_open && has_child {
+        bottom_m = CMargin::of(Input::m(n.mb));
+    }
 
     boxes[i].nid = n.nid;
     boxes[i].w = w;
     boxes[i].h = box_h;
-    boxes[i].clamped_h = is_auto(n.height) && box_h != flowed;
+    boxes[i].clamped_h = clamped_h;
     boxes[i].natural_h = n.height_is_floor.then_some(flow_h);
 
     // §8.3.1: a block collapses THROUGH — its top and bottom margins are one adjoining set that passes
