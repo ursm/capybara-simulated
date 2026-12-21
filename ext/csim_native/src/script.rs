@@ -420,14 +420,6 @@ unsafe extern "C" {
     fn csim_bound_target(f: *const v8::Function) -> *const v8::Function;
     fn csim_script_id(script: *const v8::Script) -> i32;
 }
-// The id of the script the function `obj` calls was compiled in — a bound one's or a callable proxy's target's — none for
-// an object that is no function.
-pub(crate) fn callee_script(obj: v8::Local<'_, v8::Object>) -> Option<i32> {
-    let f = v8::Local::<v8::Function>::try_from(obj).ok()?;
-    // SAFETY: the shim answers a handle of this callback's scope (a `Local`'s representation), never a null one.
-    let f: v8::Local<v8::Function> = unsafe { std::mem::transmute(csim_bound_target(&*f)) };
-    Some(f.script_id())
-}
 // The name of the script the function `f` was compiled in — a bound one's or a callable proxy's target's — where it is a
 // page script's of a URL (`page_script`).
 fn function_script(scope: &mut v8::PinScope<'_, '_>, f: v8::Local<'_, v8::Value>) -> Option<String> {

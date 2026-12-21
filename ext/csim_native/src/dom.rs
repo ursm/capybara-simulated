@@ -3218,14 +3218,12 @@ fn mark_retired(scope: &mut v8::PinScope<'_, '_>, context: &v8::Global<v8::Conte
 }
 // __dom.callbackRetired(callback) -> whether `callback`'s realm (a function's through its binds and proxies) is retired
 // (`retire_context`): its document not fully active, whose callbacks Chrome and Firefox run none of — a listener, a
-// timer's handler, a microtask, an observer's or an animation frame's callback (webidl.js `callbackRetired`). Never a
-// function of the bindings' own (`is_platform_function`), whatever realm made it: one of a page's realm closed that
-// another realm's event loop still runs is the driver's, finishing that realm's work there.
+// timer's handler, a microtask, an observer's or an animation frame's callback (webidl.js `callbackRetired`) — the
+// bindings ask it of what a page handed them, never of their own steps.
 fn callback_retired(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(callback) = v8::Local::<v8::Object>::try_from(args.get(0)) else { return rv.set_bool(false) };
     // SAFETY: `callback` is a handle of this callback's scope, on the isolate's thread.
-    let retired = unsafe { csim_realm_field_set(scope.as_raw_isolate_ptr(), &*callback, RETIRED_FIELD) };
-    rv.set_bool(retired && !crate::script::callee_script(callback).is_some_and(|script| dom(scope).snapshot_scripts.contains(&script)));
+    rv.set_bool(unsafe { csim_realm_field_set(scope.as_raw_isolate_ptr(), &*callback, RETIRED_FIELD) });
 }
 
 // The arena, holding realm `cid`'s state (`RealmArena::enter`) — the realm whose `__dom` an op was called through.
