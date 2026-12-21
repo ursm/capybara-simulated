@@ -32,6 +32,7 @@ RSpec.describe 'a request a service worker answers, on the clock', engine_global
           return;
         }
         if (u.searchParams.has('date')) return e.respondWith(new Response(String(Date.now())));
+        if (u.searchParams.has('keepalive')) return e.respondWith(fetch('/slow.txt', { keepalive: true }));
         if (!u.searchParams.has('ms')) return;
         const ms = Number(u.searchParams.get('ms')), hops = Number(u.searchParams.get('hops') || 0);
         const answer = () => hops > 0 ? Response.redirect(`/d.txt?ms=${ms}&hops=${hops - 1}`, 302) : new Response('sw');
@@ -62,6 +63,10 @@ RSpec.describe 'a request a service worker answers, on the clock', engine_global
       when '/sw.js' then [200, {'content-type' => 'text/javascript'}, [sw]]
       when '/w.js'  then [200, {'content-type' => 'text/javascript'}, [worker]]
       when '/d.txt' then [200, {'content-type' => 'text/plain'}, ['network']]
+      # (…an answer the app takes real time over without sleeping — waiting on I/O, which no counted sleep excuses)
+      when '/slow.txt'
+        IO.select(nil, nil, nil, 0.3)
+        [200, {'content-type' => 'text/plain'}, ['slow']]
       else [200, {'content-type' => 'text/html'}, ['<!doctype html><meta charset="utf-8"><body>page']]
       end
     }
@@ -540,6 +545,41 @@ RSpec.describe 'a request a service worker answers, on the clock', engine_global
     got = poll_until(timeout: 20) { s.evaluate_script('got') }
     expect(got[0].round(1)).to be_between(0, 30), got.inspect
     expect((got[1] - got[0]).round(1)).to be_between(100, 130), got.inspect
+  end
+
+  # Stepped a frame at a time, as the WPT runner steps a page (Browser#run_event_loop_frame), a step holds the clock for
+  # the service worker's answer only while the worker is at work on it: one parked on its inbox until a timer of its own
+  # answers only as the clock moves, which a held clock never did until the hold's second of real time ran out
+  # (`hold_for_sw_fetch`).
+  # (…the outcome of a fetch of `query` stepped a frame at a time, its virtual time, and the real seconds it took)
+  def frame_stepped_request(s, query)
+    s.execute_script(<<~JS)
+      window.got = null;
+      const v0 = RustyRacer.steps.virtualNow();
+      fetch('/d.txt?#{query}').then((r) => r.text()).then((t) => { got = [t, RustyRacer.steps.virtualNow() - v0]; });
+    JS
+    began = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    got = nil
+    100.times do
+      s.driver.run_event_loop_frame(16)
+      break if (got = s.driver.peek_script('got'))
+    end
+    [got, Process.clock_gettime(Process::CLOCK_MONOTONIC) - began]
+  end
+
+  it 'steps the clock frame by frame to an answer due at a timer of the worker' do
+    got, took = frame_stepped_request(controlled_session, 'ms=200')
+    expect(got&.first).to eq('sw')
+    expect(got[1]).to be_between(200, 200 + 16), got.inspect
+    expect(took).to be < 0.8
+  end
+
+  # …but a worker parked on its inbox while the app answers its keepalive fetch, on a thread of its own, is still at work
+  # on the answer: the clock held for it, the answer lands at the time it was asked.
+  it "holds the clock for a worker's keepalive fetch the app answers off its thread" do
+    got, = frame_stepped_request(controlled_session, 'keepalive')
+    expect(got&.first).to eq('slow')
+    expect(got[1]).to be_between(0, 16), got.inspect
   end
 
   it "resolves a dedicated worker's XHR when the service worker answers, before its timeout" do

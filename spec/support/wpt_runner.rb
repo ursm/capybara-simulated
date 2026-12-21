@@ -1551,12 +1551,15 @@ module WptRunner
           advance      = true
           wait_started = nil
           hold_last    = nil
-        elsif s.driver.worker_drive_pending? || s.driver.browser.image_fetches_pending?
+        elsif s.driver.worker_drive_under_way? || s.driver.browser.image_fetches_pending?
           # Async-only frame with worker cross-thread work in flight (an SW
           # round-trip, a worker mid-boot / mid-message — in ANY window; the
           # driver aggregate matches the merged `async` above): the page is
-          # WAITING on another thread's wall time, not on virtual time. HOLD the
-          # clock — run 0-advance frames that still pump deliveries at the
+          # WAITING on another thread's wall time, not on virtual time. (Not
+          # where every worker is parked on its empty inbox: a `respondWith`
+          # waiting on a timer of the worker's own, or never settling, comes
+          # only as the clock moves — held, it waited out the whole stretch.)
+          # HOLD the clock — run 0-advance frames that still pump deliveries at the
           # current instant — until the work surfaces as real progress.
           # Advancing here charges virtual time for OS scheduling: on a loaded
           # runner (CI) the worker threads run slower while the clock races
