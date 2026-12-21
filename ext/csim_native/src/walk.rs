@@ -113,12 +113,20 @@ pub(crate) type FaceKey = (String, crate::font_faces::Styling);
 
 // The faces a realm has been told of — ONE table, which the walk and the style engine's font metrics (`ex`, `ch`, `lh`) both
 // read — and the ones asked for and not told: the walk's, which it names by declining with `Outcome::NeedsFaces` for the
-// caller to resolve and walk again, and the style engine's, which a walk names as well and whose styles are computed
-// again once they are told (`learn`). None is a face the family does not resolve to.
+// caller to resolve and walk again (or, its guess of each told as guessed, stands: `guesses`), and the style engine's,
+// which a walk names as well and whose styles are computed again once they are told (`learn`). None is a face the
+// family does not resolve to.
 #[derive(Default, Debug)]
 pub(crate) struct Faces {
     known: HashMap<FaceKey, Option<Face>>,
     pub(crate) missing: Vec<FaceKey>,
+    // …and of those the walk named, the ones it went on with a GUESS of (`for_walk`): the face another realm of the thread
+    // was told for the key last as far into its font loads (`TOLD_LAST`). A guess is never a face the realm was told — it
+    // is told every key it named all the same, as one it did not guess is — but a walk that guessed every face it named,
+    // each told as it was guessed, is the walk it would have been told first: what a new document of a page whose faces
+    // a document before it resolved is spared walking twice (each document is a realm of its own, and learns its faces
+    // afresh).
+    guesses: Vec<(FaceKey, Face)>,
     metrics_missing: Vec<FaceKey>,
     // …and the faces it DID compute a metric from: what has to be asked for again, and its styles computed again, once
     // what they resolve by moves (`at_generation`).
@@ -169,6 +177,19 @@ pub(crate) fn face_key(f: &style::properties::style_structs::Font) -> FaceKey {
     (f.font_family.to_css_string(), Styling::of(f64::from(f.font_weight.value()), Slant::of(f.font_style), stretch))
 }
 
+// The face each key was told last in any realm of the thread — whose face handles (font.rs) its realms share — as far
+// into the realm's font loads (font_resolve.rs `loads`): what a walk guesses a face not told yet by (`Faces::for_walk`).
+// A document's first pass is told the fallback of a face whose download is under way, its passes after the download
+// landed the face itself, and a document of the same page after it is told the same at the same point. None that loads a
+// member as a character asks for it (font.rs `asks_for_its_realm`): measuring with it asks THAT realm for the member, so
+// a walk of another realm's that guessed it would have one realm load a face for the text of another (CSS Fonts 4 §4.5).
+// (…each key's last only, and no more of them than `TOLD_KEPT`: a thread that runs page after page of fonts of their
+// own starts again past that, as a guess is only ever what spares a walk)
+thread_local! {
+    static TOLD_LAST: RefCell<HashMap<(FaceKey, u32), Face>> = RefCell::new(HashMap::new());
+}
+const TOLD_KEPT: usize = 4096;
+
 impl Faces {
     // A face resolved (font_resolve.rs `teach`) — and whether the style engine had asked for it and computed with a stand-in, for
     // its styles to be computed again.
@@ -177,6 +198,15 @@ impl Faces {
         let unchanged = self.prior.remove(&key).is_some_and(|was| same_face(was, face));
         // (…no stand-in from here on: the caller computes the line height again with it, unless the root declares one by now)
         let root_line = self.root_line.as_mut().filter(|(k, _)| *k == key).map(|(_, stood_in)| *stood_in = false).is_some();
+        let realm_bound = |f: &Face| crate::font::with_font(f.handle, crate::font::FontMetrics::asks_for_its_realm).unwrap_or(false);
+        if let Some(face) = face.filter(|f| !realm_bound(f)) {
+            TOLD_LAST.with_borrow_mut(|told| {
+                if told.len() >= TOLD_KEPT {
+                    told.clear();
+                }
+                told.insert((key.clone(), crate::font_resolve::loads(self.generation)), face);
+            });
+        }
         self.known.insert(key, face);
         Told { restyle: asked && !unchanged, root_line }
     }
@@ -203,13 +233,42 @@ impl Faces {
     pub(crate) fn laid_out(&self, key: &FaceKey) -> Option<Face> {
         self.known.get(key).copied().flatten()
     }
-    // The face the walk measures with — None, noted for it to name, where it has not been told (`Walk::face`).
+    // The face the walk measures with (`Walk::face`) — where it has not been told, noted for the walk to name, and guessed
+    // where another realm of the thread was told it (`guesses`), else None.
     fn for_walk(&mut self, key: FaceKey) -> Option<Option<Face>> {
-        let face = self.known.get(&key).copied();
-        if face.is_none() && !self.missing.contains(&key) {
-            self.missing.push(key);
+        if let Some(&face) = self.known.get(&key) {
+            return Some(face);
         }
-        face
+        if let Some((_, guess)) = self.guesses.iter().find(|(k, _)| *k == key) {
+            return Some(Some(*guess));
+        }
+        if self.missing.contains(&key) {
+            return None;
+        }
+        self.missing.push(key.clone());
+        let at = (key.clone(), crate::font_resolve::loads(self.generation));
+        let guess = TOLD_LAST.with_borrow(|told| told.get(&at).copied())?;
+        self.guesses.push((key, guess));
+        Some(Some(guess))
+    }
+    // A walk begins: nothing named, nothing guessed.
+    fn walking(&mut self) {
+        self.missing.clear();
+        self.guesses.clear();
+    }
+    // Whether the walk went on with a guess of a face (`for_walk`)…
+    pub(crate) fn guessed(&self) -> bool {
+        !self.guesses.is_empty()
+    }
+    // …and, those faces told, whether every one was told as it was guessed: the walk the one it would have been told first.
+    pub(crate) fn told_as_guessed(&self) -> bool {
+        self.guesses.iter().all(|(key, guess)| self.known.get(key).is_some_and(|&told| same_face(told, Some(*guess))))
+    }
+    // Whether the walk has to be walked again once what it named is told: a face it named that it had no guess of, or one
+    // the style engine computed a font metric with a stand-in for — told, whatever its guess was, what the styles were
+    // computed from moves.
+    fn walk_again(&self) -> bool {
+        !self.metrics_missing.is_empty() || self.missing.len() > self.guesses.len()
     }
     // The face a `normal` line height is read from (style_fonts.rs): as `for_metrics`, but while the root element is
     // restyled, when it is put by until the restyle is done (`styled_root`).
@@ -458,7 +517,7 @@ pub(crate) fn position_code(position: Position) -> u8 {
 // (…`faces` locked for no longer than a look at them: a style the walk has the engine compute — a `::placeholder`'s —
 // asks them for its `ex` or `lh` as it is computed)
 pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: NodeId, basis: Basis, faces: &SharedFaces, maths: &mut MathTable, prior: Option<&Prior>) -> Outcome {
-    faces.with(|faces| faces.missing.clear());
+    faces.with(Faces::walking);
     let walked = arena.begin_layout_walk();
     let texts = typed_arena::Arena::new();
     let generated = Generated { arena, texts: &texts, state: Default::default() };
@@ -504,12 +563,13 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
         engine.note_root_line_read(arena);
     }
     let needs_faces = faces.with(|faces| {
+        let again = faces.walk_again();
         for key in faces.metrics_missing.clone() {
             if !faces.missing.contains(&key) {
                 faces.missing.push(key);
             }
         }
-        !faces.missing.is_empty()
+        again
     });
     if needs_faces {
         return Outcome::NeedsFaces;
@@ -4720,7 +4780,7 @@ impl<'a> Walk<'a> {
             Some(Some(face)) => Ok(face.setting(font)),
             Some(None) => Err("run-font-not-system"),
             // (…one not asked yet is noted, and the walk goes on with a stand-in, so ONE walk names every face the pass
-            // needs: `build` answers NeedsFaces rather than records built with it)
+            // needs: `build` answers NeedsFaces rather than records built with it — or with its guess, `Faces::for_walk`)
             None => Ok(Face { handle: -1, asc: 0.0, desc: 0.0, gap: 0.0, space: 0.0, xh: 0.5 }),
         }
     }
@@ -6032,5 +6092,56 @@ mod tests {
         assert!(faces.for_line_height(key()).is_none());
         assert_eq!(faces.metrics_missing(), [key()]);
         assert!(!faces.learn(key(), Some(face)).root_line);
+    }
+
+    // A realm's walk guesses a face it was not told by the one another realm of the thread was told as far into its font
+    // loads — and names it all the same, to be told: the walk stands where it was told as guessed, and is walked again
+    // where it was told another, where it had no guess of a face it named, or where a font metric was computed without
+    // one.
+    #[test]
+    fn a_walk_guesses_a_face_another_realm_was_told() {
+        use super::{Face, Faces};
+        let key = |family: &str| (family.to_string(), crate::font_faces::Styling::REGULAR);
+        let face = Face { handle: 1, asc: 0.9, desc: 0.2, gap: 0.0, space: 0.25, xh: 0.5 };
+        let fallback = Face { handle: 2, ..face };
+
+        let mut first = Faces::default();
+        first.walking();
+        assert!(first.for_walk(key("Inter")).is_none());
+        assert!(first.walk_again());
+        first.learn(key("Inter"), Some(face));
+
+        let mut next = Faces::default();
+        next.walking();
+        assert!(next.for_walk(key("Inter")).is_some_and(|f| f.is_some_and(|f| f.handle == 1)));
+        assert_eq!(next.missing, [key("Inter")]);
+        assert!(next.guessed() && !next.walk_again());
+        next.learn(key("Inter"), Some(face));
+        assert!(next.told_as_guessed());
+
+        // …told another face: walked again
+        let mut other = Faces::default();
+        other.walking();
+        other.for_walk(key("Inter"));
+        other.learn(key("Inter"), Some(fallback));
+        assert!(!other.told_as_guessed());
+
+        // …a face it had no guess of beside one it had, or a font metric computed with a stand-in: walked again
+        let mut more = Faces::default();
+        more.walking();
+        more.for_walk(key("Inter"));
+        assert!(more.for_walk(key("Roboto")).is_none());
+        assert!(more.walk_again());
+        let mut metric = Faces::default();
+        metric.walking();
+        metric.for_walk(key("Inter"));
+        assert!(metric.for_metrics(key("Inter")).is_none());
+        assert!(metric.walk_again());
+
+        // …and none at another point of the realm's font loads (a download of it landed since)
+        let mut later = Faces::default();
+        later.at_generation(1);
+        later.walking();
+        assert!(later.for_walk(key("Inter")).is_none());
     }
 }

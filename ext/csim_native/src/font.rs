@@ -214,6 +214,11 @@ impl FontMetrics {
     pub(crate) fn ideographic_advance(&self) -> Option<f64> {
         self.ideographic
     }
+    // Whether a member of its split loads only once a character asks for it (`StackMember::wanted`): a face of ONE realm's
+    // face list, which names that realm and the face's place in it.
+    pub(crate) fn asks_for_its_realm(&self) -> bool {
+        self.split.iter().flatten().any(|m| m.wanted.is_some())
+    }
     // The face of a split that a character takes — the first member covering it — or None, where it takes this face's
     // own (no split, or no member covers it).
     fn member_for(&self, cp: u32) -> Option<&StackMember> {

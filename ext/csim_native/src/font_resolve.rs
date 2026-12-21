@@ -63,6 +63,12 @@ pub(crate) fn generation(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> u64 {
     (u64::from(arena.generations.get(crate::dom::GEN_CASCADE)) << 32) | u64::from(fonts)
 }
 
+// …its low half: how far the realm's font loads are — what its downloads gave and its FontFaceSet holds — whatever its
+// rules.
+pub(crate) fn loads(generation: u64) -> u32 {
+    generation as u32
+}
+
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     register(scope, ns, "fontFaceFile", font_face_file);
     register(scope, ns, "fontFetchLand", font_fetch_land);
