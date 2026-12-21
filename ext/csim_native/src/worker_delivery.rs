@@ -3,8 +3,9 @@
 // - the ORDER a delivery takes a drain of the outbox in — by kind, a fixed order, each kind's in the order the workers
 //   posted them: what changes routing first (a port's end taken or given up, so a port message in the same drain routes;
 //   a client navigation only queued), then what changes a client's control (a claim, a lifecycle phase — held for the
-//   window's next step), the lifecycle's wakeups, and then what reaches script: port and client messages, fetch answers,
-//   stream frames, the replies that let go of what was owed, and the messages to the workers' owners;
+//   window's next step), the lifecycle's wakeups, and then what reaches script: port messages — and the ports closed
+//   after them, as a message posted before its port's `close()` is delivered all the same — client messages, fetch
+//   answers, stream frames, the replies that let go of what was owed, and the messages to the workers' owners;
 // - which of those messages to a client come causally AFTER a claim — posted behind one in the outbox, or behind one held
 //   from an earlier drain: `clients.claim()` sets each client's active worker before its promise resolves, so a message
 //   sent after `await clients.claim()` finds its client controlled — the claims taken effect before it is delivered;
@@ -24,8 +25,10 @@ use crate::worker_host::{WorkerHost, BROADCAST, FETCH, MESSAGE, POSTED};
 // A delivery's stages, in its order: the posts of some kinds (each kind's in the order posted, its own command), or a
 // command of the host's made of the drain. What changes routing comes first — a port's end taken or given up, so a port
 // message in the same drain routes; a client navigation only queued — then what changes a client's control and the
-// lifecycle's wakeups, and then what reaches script: port and client messages, fetch answers, stream frames, the replies
-// that let go of what was owed, and the messages to the workers' owners.
+// lifecycle's wakeups, and then what reaches script: port messages and then the ends closed (HTML: a message posted
+// before `close()` is in its target's queue already — Chrome 159 and Firefox 162 deliver it; a closed port posts no
+// more, so none in the drain comes after its close), client messages, fetch answers, stream frames, the replies that let
+// go of what was owed, and the messages to the workers' owners.
 enum Stage {
     Posts(&'static [&'static str]),
     // the jobs the workers left, run (browser.rb `run_sw_job_events`): one a worker made while evaluating queues behind
@@ -45,7 +48,7 @@ enum Stage {
 }
 const STAGES: &[Stage] = &[
     Stage::Posts(&["broadcast"]),
-    Stage::Posts(&["port_here", "port_gone", "port_closed", "port_redeliver"]),
+    Stage::Posts(&["port_here", "port_gone", "port_redeliver"]),
     Stage::Posts(&["sw_client_navigate"]),
     Stage::RunJobs,
     Stage::Hold,
@@ -53,6 +56,7 @@ const STAGES: &[Stage] = &[
     Stage::Posts(&["sw_skip_waiting"]),
     Stage::TryActivate,
     Stage::Posts(&[PORT_MESSAGE]),
+    Stage::Posts(&["port_closed"]),
     Stage::Posts(&[CLIENT_MESSAGE]),
     Stage::Posts(&["ports_forget"]),
     Stage::Posts(&[FETCH_RESPONSE]),
@@ -526,6 +530,13 @@ mod tests {
         assert_eq!(p, vec![Step::RunJobs, Step::Hold(vec![1], vec![4]), Step::TryActivate, Step::Post(3, true), Step::Post(0, false), Step::Post(2, true)]);
         // (…and a drain of a message alone samples what is held from an earlier one, which comes before it)
         assert_eq!(plan(&["sw_client_msg", "swack"]), vec![Step::RunJobs, Step::Hold(vec![], vec![]), Step::Post(0, false), Step::Released(0, 0, 1, vec![])]);
+    }
+
+    #[test]
+    fn a_port_closed_comes_after_the_messages_posted_before_it() {
+        let p = plan(&["port_here", "port_msg", "port_closed", "port_msg"]);
+        assert_eq!(p[0], Step::Post(0, false));
+        assert_eq!(&p[p.len() - 3..], &[Step::Post(1, false), Step::Post(3, false), Step::Post(2, false)]);
     }
 
     #[test]
