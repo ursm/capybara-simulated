@@ -8,7 +8,7 @@
 use web_atoms::{local_name, ns};
 use crate::dom::{
     NodeData, NodeId, NodeKind, RealmArena, STATE_CHECKED, STATE_CHECKED_DIRTY, STATE_CUSTOM, STATE_FILTERED,
-    STATE_FOCUSED, STATE_FORM_ASSOCIATED, STATE_INDETERMINATE, STATE_IS_VALUE, STATE_MODAL, STATE_POPOVER_OPEN,
+    STATE_FOCUSED, STATE_FORM_ASSOCIATED, STATE_INDETERMINATE, STATE_IS_VALUE, STATE_MODAL, STATE_POPOVER_OPEN, STATE_TOP_LAYER,
     STATE_SELECTED,
 };
 use crate::reflect_keywords::{BUTTON_TYPE, TABLES};
@@ -231,7 +231,7 @@ impl RealmArena {
             if n == a {
                 return true;
             }
-            if self.get(n).is_some_and(|d| d.state & (STATE_MODAL | STATE_POPOVER_OPEN) != 0) {
+            if self.in_top_layer(n) {
                 return false;
             }
             at = crate::geometry::flat_parent(self, n);
@@ -750,6 +750,21 @@ impl RealmArena {
     // will still be blocked by a modal dialog"; Chrome).
     pub(crate) fn is_modal(&self, id: NodeId) -> bool {
         self.has_state(id, STATE_MODAL) && self.is_connected(id)
+    }
+    // Is `id` in its document's TOP LAYER (CSS Position 4 §3.3) — a modal dialog, a showing popover: rendered as the
+    // root's sibling, so none of its ancestors is its containing block, clips it, transforms it or stacks it, whatever
+    // it sits in. Its state bits alone: what `:modal` and `:popover-open` match besides — being connected — they hold
+    // too, as an element's removing steps close it or hide it.
+    pub(crate) fn in_top_layer(&self, id: NodeId) -> bool {
+        self.has_state(id, STATE_TOP_LAYER)
+    }
+    // …its place there, the bottom one 0 — None for one not in it.
+    pub(crate) fn top_layer_place(&self, id: NodeId) -> Option<usize> {
+        self.top_layer.iter().position(|&e| e == id)
+    }
+    // …and the topmost modal dialog of its top layers, which blocks its document (`is_inert`).
+    pub(crate) fn topmost_modal(&self) -> Option<NodeId> {
+        self.top_layer.iter().rev().copied().find(|&m| self.has_state(m, STATE_MODAL))
     }
     // `:placeholder-shown`: a `<textarea>`, or an `<input>` of a type the `placeholder` applies to, with one and an
     // empty value — the SANITIZED value, as it is shown.
@@ -1347,7 +1362,7 @@ impl RealmArena {
     // "blocked by a modal dialog". An inert node is as if absent to the hit test and focus.
     pub(crate) fn is_inert(&self, id: NodeId) -> bool {
         let up = |c: &NodeId| self.get(*c).and_then(|n| n.assigned_slot.filter(|&s| self.get(s).is_some()).or(n.parent).or(n.host));
-        let modal = self.modals.iter().rev().copied().find(|&m| self.get(m).is_some());
+        let modal = self.topmost_modal();
         if modal.is_none() && !self.inert_sources {
             return false;
         }

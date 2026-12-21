@@ -4,13 +4,13 @@
 //
 // A box is placed in its stacking context by a KEY compared entry by entry, a key that runs out first painting first:
 // the stacking chain it lives in (each enclosing context or painting unit's phase and place in the tree), then its own
-// phase and place. A layer is a box, or the CONTENT a box owns (its text runs and a replaced element's image), which
-// paints in the inline phase of whatever the box paints inside.
+// phase and place. A layer is a box, the CONTENT a box owns (its text runs and a replaced element's image), which
+// paints in the inline phase of whatever the box paints inside, or a top layer element's `::backdrop`.
 
 use crate::dom::{NodeId, NodeKind, RealmArena};
 use crate::style::StyleEngine;
 use crate::clip_path::ClippedOff;
-use crate::geometry::{box_style, flat_parent, laid, laid_frags, laid_out_box, transform_chain, M4};
+use crate::geometry::{box_style, flat_parent, laid, laid_frags, laid_out_box, render_parent, transform_chain, M4};
 use crate::walk::WalkDisplay;
 use rustc_hash::FxHashMap;
 use style::properties::ComputedValues;
@@ -23,10 +23,36 @@ const PAINT_BLOCK: f64 = 0.0;
 const PAINT_FLOAT: f64 = 0.2;
 const PAINT_INLINE: f64 = 0.3;
 const PAINT_POSITIONED: f64 = 0.5;
+// …and over the whole of the root's context — whatever `z-index` anything in it declares — the TOP LAYER: each element
+// in it a context of its own, in the order they went in, its `::backdrop` just under it (CSS Position 4 §4).
+const PAINT_TOP_LAYER: f64 = 4_294_967_296.0;
 
 // The properties whose CURRENT animation makes an element a stacking context while it runs, its delay included (Chrome:
 // a `@keyframes` in its delay makes one for `clip-path`, none for `mask-image`, `mix-blend-mode` or `isolation`).
 pub(crate) const STACKING_ANIMATED: [&str; 8] = ["transform", "translate", "rotate", "scale", "opacity", "filter", "backdrop-filter", "clip-path"];
+
+// What paints as one in the painting order: an element's box, the content it owns, or — of an element in the top layer
+// — its `::backdrop`, a box no other box is inside, which no DOM API answers for and the walk lays no box out for.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Layer {
+    Box(NodeId),
+    Content(NodeId),
+    Backdrop(NodeId),
+}
+impl Layer {
+    // The element it is of, whose box it is, owns it or originates it.
+    pub(crate) fn node(self) -> NodeId {
+        match self {
+            Layer::Box(id) | Layer::Content(id) | Layer::Backdrop(id) => id,
+        }
+    }
+}
+
+// …and what a backdrop does: take a hit, paint anything (`Painting::backdrop`).
+struct Backdrop {
+    hit: bool,
+    inked: bool,
+}
 
 // A paint key and how much of its chain the enclosing stacking contexts make up (`real`).
 #[derive(Clone)]
@@ -70,10 +96,17 @@ impl<'a> Painting<'a> {
         p
     }
 
-    // Whether the modal dialog `id`'s `::backdrop` generates a box: not `display: none` (none asked of a realm without
-    // a style engine, where it is taken to).
-    fn has_backdrop(&self, id: NodeId) -> bool {
-        self.engine.is_none_or(|e| e.pseudo_generates_box(self.arena, id, "backdrop"))
+    // What the top layer element `id`'s `::backdrop` is: whether it generates a box — not `display: none` — that is
+    // visible, takes a hit — not `pointer-events: none`, as a popover's is by the UA sheet — and paints anything: a
+    // background, which a popover's is not by the UA sheet (all of which is taken to of a realm without a style engine).
+    fn backdrop(&self, id: NodeId) -> Backdrop {
+        use style::computed_values::{pointer_events::T as PointerEvents, visibility::T as Visibility};
+        let Some(engine) = self.engine else { return Backdrop { hit: true, inked: true } };
+        let Some(s) = engine.backdrop_style(self.arena, id) else { return Backdrop { hit: false, inked: false } };
+        let shows = s.get_box().clone_display() != style::values::computed::Display::None && s.get_inherited_box().visibility == Visibility::Visible;
+        let bg = s.get_background();
+        let inked = s.resolve_color(&bg.background_color).alpha > 0.0 || bg.background_image.0.iter().any(|i| !matches!(i, style::values::computed::Image::None));
+        Backdrop { hit: shows && s.get_inherited_ui().pointer_events != PointerEvents::None, inked: shows && inked }
     }
     fn has_box(&self, id: NodeId) -> bool {
         self.arena.get(id).is_some_and(|n| laid(self.arena, n).is_some() || laid_frags(self.arena, n).is_some())
@@ -163,15 +196,16 @@ impl<'a> Painting<'a> {
         }
     }
 
-    // Does the box establish a STACKING CONTEXT: `fixed` and `sticky` whatever their `z-index`, a positioned box or an
-    // item with an integer one (or a `will-change: z-index`), a box that contains fixed descendants (a transform, a
-    // filter, containment), one that composites its subtree as one image — or one with a current animation of a
-    // property that would, even one still waiting out its delay.
+    // Does the box establish a STACKING CONTEXT: `fixed` and `sticky` whatever their `z-index`, one in the top layer, a
+    // positioned box or an item with an integer one (or a `will-change: z-index`), a box that contains fixed
+    // descendants (a transform, a filter, containment), one that composites its subtree as one image — or one with a
+    // current animation of a property that would, even one still waiting out its delay.
     fn establishes(&self, id: NodeId, s: &ComputedValues) -> bool {
         use style::computed_values::position::T as Position;
         let Some(node) = self.arena.get(id) else { return false };
         let b = s.get_box();
         matches!(b.clone_position(), Position::Fixed | Position::Sticky)
+            || self.arena.in_top_layer(id)
             || ((self.positioned(s) || self.item(id, s)) && (self.z_index(s).is_some() || b.will_change.bits.contains(style::values::specified::box_::WillChangeBits::Z_INDEX)))
             || crate::walk::contains_out_of_flow(s, self.arena, id, node)
             || self.composites_as_group(id, s)
@@ -232,24 +266,35 @@ impl<'a> Painting<'a> {
         }
     }
 
-    // The levels ABOVE this box, each contributing its phase and its place in the tree: a context or a painting unit the
-    // box is inside. A POSITIONED box (or one that makes a context) leaves the units, so a relative child of one
-    // dropdown is not lifted over the dropdown declared after it; a box-less parent is no level of any kind.
+    // Where a box that makes a context or paints as a unit sits in the one it is in: its phase, then its place in the
+    // tree — or, for an element in the top layer, over everything the root's context holds, in top-layer order, its
+    // `::backdrop` just under it (`key`).
+    fn place(&self, id: NodeId, s: &ComputedValues) -> [f64; 2] {
+        match self.arena.top_layer_place(id) {
+            Some(i) => [PAINT_TOP_LAYER, (2 * i + 1) as f64],
+            None => [self.rank(id, s), self.order_of(id)],
+        }
+    }
+
+    // The levels ABOVE this box, each contributing its phase and its place in the tree: a context or a painting unit
+    // the box is inside. A POSITIONED box (or one that makes a context) leaves the units, so a relative child of one
+    // dropdown is not lifted over the dropdown declared after it; a box-less parent is no level of any kind. An element
+    // in the top layer is in none: it is the root's sibling.
     fn chain(&mut self, id: NodeId) -> Chain {
         if let Some(c) = self.chains.get(&id) {
             return c.clone();
         }
-        let parent = flat_parent(self.arena, id).filter(|&p| self.arena.get(p).is_some_and(|n| n.kind == NodeKind::Element));
+        let parent = render_parent(self.arena, id).filter(|&p| self.arena.get(p).is_some_and(|n| n.kind == NodeKind::Element));
         let mut chain = Chain { key: Vec::new(), real: 0 };
         if let Some(parent) = parent {
             let up = self.chain(parent);
             chain = up.clone();
             if let Some(ps) = self.style(parent).filter(|_| !self.boxless(parent)) {
                 if self.establishes(parent, &ps) {
-                    chain.key.extend([self.rank(parent, &ps), self.order_of(parent)]);
+                    chain.key.extend(self.place(parent, &ps));
                     chain.real = chain.key.len();
                 } else if self.paints_as_unit(parent, &ps) {
-                    chain.key.extend([self.rank(parent, &ps), self.order_of(parent)]);
+                    chain.key.extend(self.place(parent, &ps));
                 }
             }
             if chain.key.len() > chain.real && self.style(id).is_some_and(|s| self.positioned(&s) || self.establishes(id, &s)) {
@@ -259,13 +304,19 @@ impl<'a> Painting<'a> {
         self.chains.insert(id, chain.clone());
         chain
     }
-    // Where a LAYER sits in the painting order: a box, or the content it owns (`content`), which paints in the inline
-    // phase of whatever the box paints inside — its own context or unit if it is one — just after the box itself.
-    fn key(&mut self, id: NodeId, content: bool) -> Vec<f64> {
+    // Where a LAYER sits in the painting order: a box; the content it owns, which paints in the inline phase of
+    // whatever the box paints inside — its own context or unit if it is one — just after the box itself; or a backdrop,
+    // just under its element in the top layer.
+    fn key(&mut self, layer: Layer) -> Vec<f64> {
+        let (id, content) = match layer {
+            Layer::Box(id) => (id, false),
+            Layer::Content(id) => (id, true),
+            Layer::Backdrop(id) => return self.arena.top_layer_place(id).map_or_else(Vec::new, |i| vec![PAINT_TOP_LAYER, (2 * i) as f64]),
+        };
         let Some(s) = self.style(id) else { return Vec::new() };
         let mut key = self.chain(id).key;
         if !content || self.establishes(id, &s) || self.paints_as_unit(id, &s) {
-            key.extend([self.rank(id, &s), self.order_of(id)]);
+            key.extend(self.place(id, &s));
         }
         if content {
             key.extend([PAINT_INLINE, self.order_of(id), 0.0]);
@@ -277,13 +328,13 @@ impl<'a> Painting<'a> {
     // (`descendant_above`). Not transitive in every shape — a block inside an inline under a float is above the inline,
     // the inline above the float and the float above the block — so a sort by it is exact only where no such cycle
     // overlaps.
-    fn above(&self, cand: (NodeId, bool), kc: &[f64], best: (NodeId, bool), kb: &[f64]) -> bool {
-        if !cand.1 && !best.1 {
-            if self.is_ancestor(best.0, cand.0) {
-                return self.descendant_above(best.0, kb, kc);
+    fn above(&self, cand: Layer, kc: &[f64], best: Layer, kb: &[f64]) -> bool {
+        if let (Layer::Box(c), Layer::Box(b)) = (cand, best) {
+            if self.is_ancestor(b, c) {
+                return self.descendant_above(b, kb, kc);
             }
-            if self.is_ancestor(cand.0, best.0) {
-                return !self.descendant_above(cand.0, kc, kb);
+            if self.is_ancestor(c, b) {
+                return !self.descendant_above(c, kc, kb);
             }
         }
         let n = kc.len().min(kb.len());
@@ -307,20 +358,22 @@ impl<'a> Painting<'a> {
         }
         !(d == Some(PAINT_FLOAT) && ka[i] == PAINT_INLINE && inline_box)
     }
+    // (…what is INSIDE a box being what is drawn inside it: an element in the top layer is inside none of its
+    // ancestors)
     fn is_ancestor(&self, a: NodeId, b: NodeId) -> bool {
-        let mut p = flat_parent(self.arena, b);
+        let mut p = render_parent(self.arena, b);
         while let Some(at) = p {
             if at == a {
                 return true;
             }
-            p = flat_parent(self.arena, at);
+            p = render_parent(self.arena, at);
         }
         false
     }
 
-    // The painter's order of `layers` — each a box, or the content a box owns — bottom first.
-    pub(crate) fn sort(&mut self, layers: &[(NodeId, bool)]) -> Vec<usize> {
-        let keys: Vec<Vec<f64>> = layers.iter().map(|&(id, content)| self.key(id, content)).collect();
+    // The painter's order of `layers`, bottom first.
+    pub(crate) fn sort(&mut self, layers: &[Layer]) -> Vec<usize> {
+        let keys: Vec<Vec<f64>> = layers.iter().map(|&layer| self.key(layer)).collect();
         let mut idx: Vec<usize> = (0..layers.len()).collect();
         merge_sort(&mut idx, &|&a: &usize, &b: &usize| self.above(layers[b], &keys[b], layers[a], &keys[a]));
         idx
@@ -346,7 +399,7 @@ impl<'a> Painting<'a> {
     }
     fn hit_styled(&mut self, x: f64, y: f64, all: bool) -> Vec<NodeId> {
         let Some(root) = self.arena.layout_root else { return Vec::new() };
-        let mut found: Vec<((NodeId, bool), Vec<f64>)> = Vec::new();
+        let mut found: Vec<(Layer, Vec<f64>)> = Vec::new();
         let mut clipped = ClippedOff::at(x, y);
         if let Some(body) = self.body(root) {
             let at = self.preorder.iter().position(|&n| n == body);
@@ -356,19 +409,26 @@ impl<'a> Painting<'a> {
                     if self.skipped[k] || !self.hits(id, x, y, &mut clipped) {
                         continue;
                     }
-                    let layer = (id, self.paints_replaced(id));
-                    let key = self.key(id, layer.1);
-                    if all {
-                        found.push((layer, key));
-                    } else if found.first().is_none_or(|(best, kb)| self.above(layer, &key, *best, kb)) {
-                        found = vec![(layer, key)];
-                    }
+                    let layer = if self.paints_replaced(id) { Layer::Content(id) } else { Layer::Box(id) };
+                    let key = self.key(layer);
+                    self.offer(&mut found, layer, key, all);
                 }
             }
         }
-        merge_sort(&mut found, &|a: &((NodeId, bool), Vec<f64>), b: &((NodeId, bool), Vec<f64>)| self.above(a.0, &a.1, b.0, &b.1));
+        let [w, h] = self.arena.viewport;
+        let in_viewport = x >= 0.0 && y >= 0.0 && x <= w && y <= h;
+        // (…and each top layer element's `::backdrop`, over the whole viewport — the UA sheet's `inset: 0`; a
+        // backdrop's own sizes are not modelled — answering as its element, where that has a box and is not inert)
+        for e in self.backdrops() {
+            if in_viewport && !self.arena.is_inert(e) && self.backdrop(e).hit {
+                let key = self.key(Layer::Backdrop(e));
+                self.offer(&mut found, Layer::Backdrop(e), key, all);
+            }
+        }
+        merge_sort(&mut found, &|a: &(Layer, Vec<f64>), b: &(Layer, Vec<f64>)| self.above(a.0, &a.1, b.0, &b.1));
         let mut out: Vec<NodeId> = Vec::new();
-        for ((id, _), _) in found {
+        for (layer, _) in found {
+            let id = layer.node();
             let el = self.arena.get(id).and_then(|n| n.generated_of).map_or(id, |(origin, _)| origin);
             if !out.contains(&el) {
                 out.push(el);
@@ -391,21 +451,24 @@ impl<'a> Painting<'a> {
                 }
             }
         }
-        let [w, h] = self.arena.viewport;
-        let in_viewport = x >= 0.0 && y >= 0.0 && x <= w && y <= h;
-        // (…and where a modal dialog is shown, its `::backdrop` under it in the top layer, over the whole viewport and
-        // answering as the dialog: what the rest of the document — inert, so hit nowhere — would have been; none where
-        // the dialog is inert itself, or its backdrop generates no box. The root under it all: Chrome answers `html` for
-        // `elementsFromPoint` past the backdrop, and for a point with no backdrop over it.)
-        if let Some(modal) = self.arena.modals.iter().rev().copied().find(|&m| self.has_box(m)) {
-            if in_viewport && !out.contains(&modal) && (all || out.is_empty()) && !self.arena.is_inert(modal) && self.has_backdrop(modal) {
-                out.push(modal);
-            }
-        }
+        // (…the root under it all: Chrome answers `html` for `elementsFromPoint` past a modal dialog's backdrop, and
+        // for a point with no backdrop over it)
         if in_viewport && self.has_box(root) && !out.contains(&root) && (all || out.is_empty()) {
             out.push(root);
         }
         out
+    }
+    // The elements in the top layer that have a box, whose `::backdrop` is a layer of the page, bottom first.
+    pub(crate) fn backdrops(&self) -> Vec<NodeId> {
+        self.arena.top_layer.iter().copied().filter(|&e| self.has_box(e)).collect()
+    }
+    // A layer the point hits, with its key: one more of them where `all`, else the topmost so far.
+    fn offer(&self, found: &mut Vec<(Layer, Vec<f64>)>, layer: Layer, key: Vec<f64>, all: bool) {
+        if all {
+            found.push((layer, key));
+        } else if found.first().is_none_or(|(best, kb)| self.above(layer, &key, *best, kb)) {
+            *found = vec![(layer, key)];
+        }
     }
     // Intersection Observer v2's "compute the visibility" of a target that tracks it: false where its effective
     // transformation matrix (unflattened: any z in it counts) is more than a 2D translation or a proportional upscaling,
@@ -423,7 +486,7 @@ impl<'a> Painting<'a> {
             if self.drawn_through(n).is_some_and(|s| s.get_effects().opacity < 1.0 || !s.get_effects().filter.0.is_empty()) {
                 return false;
             }
-            at = flat_parent(self.arena, n);
+            at = render_parent(self.arena, n);
         }
         !self.overlapped(target)
     }
@@ -435,16 +498,19 @@ impl<'a> Painting<'a> {
     // Whether anything painted over `target` may cover any part of its box — Intersection Observer v2's "cannot
     // guarantee that the target is completely unoccluded", answered conservatively: some box — visible, not drawn wholly
     // transparent, as the clips above it leave it (one under a transform kept whole), neither `target`'s own content nor
-    // an ancestor it is drawn on — that overlaps its rendered box and paints above it. A box with no ink counts too, as
-    // it may (Chrome measures ink); ink outside a box — overflowing text — is not seen. True where it has no box.
+    // an ancestor it is drawn on — that overlaps its rendered box and paints above it, or a top layer element's
+    // `::backdrop` painted above it with any ink. A box with no ink counts too, as it may (Chrome measures ink); ink outside a box —
+    // overflowing text — is not seen. True where it has no box.
     pub(crate) fn overlapped(&mut self, target: NodeId) -> bool {
         let Some([tx, ty, tw, th]) = crate::geometry::rendered_box(self.arena, target) else { return true };
         // (…the root at 0, whatever order the painting gives it)
         let Some(at) = self.preorder.iter().position(|&n| n == target) else { return true };
-        let tkey = self.key(target, false);
+        let tkey = self.key(Layer::Box(target));
         for k in 0..self.preorder.len() {
-            // (…its own subtree, and the boxes whose subtree it is in)
-            if (at..self.ends[at]).contains(&k) || (k < at && at < self.ends[k]) {
+            // (…its own subtree — but what is in the top layer in it, rendered as the root's sibling — and the boxes whose
+            // subtree it is in)
+            let inside = (at..self.ends[at]).contains(&k) && (self.arena.top_layer.is_empty() || self.is_ancestor(target, self.preorder[k]));
+            if inside || (k < at && at < self.ends[k]) {
                 continue;
             }
             let id = self.preorder[k];
@@ -456,12 +522,17 @@ impl<'a> Painting<'a> {
             if s.get_inherited_box().visibility != style::computed_values::visibility::T::Visible || self.transparent(id) || self.skipped[k] {
                 continue;
             }
-            let key = self.key(id, false);
-            if self.above((id, false), &key, (target, false), &tkey) {
+            let key = self.key(Layer::Box(id));
+            if self.above(Layer::Box(id), &key, Layer::Box(target), &tkey) {
                 return true;
             }
         }
-        false
+        // (…and the `::backdrop` of an element in the top layer above it, over the whole viewport, where it paints anything
+        // — a popover's, transparent, does not)
+        self.backdrops().into_iter().any(|e| {
+            let key = self.key(Layer::Backdrop(e));
+            self.backdrop(e).inked && self.above(Layer::Backdrop(e), &key, Layer::Box(target), &tkey)
+        })
     }
     // A box's rendered rect as the clips above it leave it, `[x0, y0, x1, y1]` — None where they leave nothing — once
     // per painting, however many targets ask.
@@ -490,7 +561,7 @@ impl<'a> Painting<'a> {
             if self.drawn_through(n).is_some_and(|s| s.get_effects().opacity == 0.0) {
                 return true;
             }
-            at = flat_parent(self.arena, n);
+            at = render_parent(self.arena, n);
         }
         false
     }

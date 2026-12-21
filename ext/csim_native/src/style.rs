@@ -2949,14 +2949,6 @@ impl StyleEngine {
         });
     }
 
-    // Whether `id`'s pseudo-element `pseudo` generates a box as the document is styled now: its `display` other than
-    // `none`.
-    pub(crate) fn pseudo_generates_box(&self, arena: &RealmArena, id: NodeId, pseudo: &str) -> bool {
-        primary_style(arena, id)
-            .and_then(|originating| self.pseudo_style(arena, id, pseudo_named(pseudo), &originating))
-            .is_some_and(|values| values.get_box().clone_display() != style::values::computed::Display::None)
-    }
-
     // `id`'s `::placeholder` as the walk lays its text out (walk.rs `control_text`), the style its originating element has
     // now.
     pub(crate) fn placeholder_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
@@ -2973,6 +2965,10 @@ impl StyleEngine {
     // …and a `<details>`'s `::details-content`.
     pub(crate) fn details_content_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
         self.pseudo_style(arena, id, PseudoElement::DetailsContent, &*primary_style(arena, id)?)
+    }
+    // …and a top layer element's `::backdrop` (hit_test.rs).
+    pub(crate) fn backdrop_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
+        self.pseudo_style(arena, id, PseudoElement::Backdrop, &*primary_style(arena, id)?)
     }
 
     // Whether `id` is SHOWN, as the engine styled it: 0 where no box is — it has no style (an ancestor is `display:

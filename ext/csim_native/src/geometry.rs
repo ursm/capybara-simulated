@@ -33,6 +33,12 @@ pub(crate) fn flat_parent(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
         _ => Some(p),
     }
 }
+// …and in the RENDERING, the element whose box `id`'s is drawn inside: that parent — none for an element in the top
+// layer, rendered as the root's sibling (CSS Position 4 §3.1: "Ancestor elements with overflow, opacity, mask, etc.
+// cannot affect it"), which none of its ancestors transforms, clips, fades or stacks.
+pub(crate) fn render_parent(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
+    if arena.in_top_layer(id) { None } else { flat_parent(arena, id) }
+}
 // Whether `a` is `b` or one of its flat-tree ancestors.
 pub(crate) fn flat_inclusive_ancestor(arena: &RealmArena, a: NodeId, b: NodeId) -> bool {
     std::iter::successors(Some(b), |&n| flat_parent(arena, n)).any(|n| n == a)
@@ -158,7 +164,7 @@ pub(crate) fn scroll_shift(arena: &RealmArena, id: NodeId) -> [f64; 2] {
 // root's, where it names none — so a scroll container between an absolutely positioned box and the block it is placed
 // in moves it no more than it clips it (Chrome: an `absolute` box at `top: 4px` inside an unpositioned scroller stays
 // at 4 however far that scroller scrolls).
-fn scrolled_by(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
+pub(crate) fn scrolled_by(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
     let node = arena.get(id)?;
     match laid(arena, node) {
         Some(b) if b.out_of_flow != 0 => node.containing_block.or(arena.layout_root),
@@ -290,21 +296,20 @@ fn containing_rect(arena: &RealmArena, cb: NodeId) -> Option<[f64; 4]> {
 // nearest scroll container's padding box inset by its padding (Chrome pins a sticky child of a `border: 10px; padding:
 // 20px` scroller 30px in), or the viewport — each from where its own scroll has moved it to.
 fn scrollport(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
-    let root = arena.layout_root;
-    let mut at = flat_parent(arena, id);
-    while let Some(p) = at {
+    let root = arena.layout_root?;
+    let mut at = render_parent(arena, id);
+    while let Some(p) = at.filter(|&p| p != root) {
         let pn = arena.get(p)?;
-        if Some(p) == root {
-            let [w, h] = arena.viewport;
-            return Some([pn.scroll[0], pn.scroll[1], w, h]);
-        }
         if let Some(b) = laid(arena, pn).filter(|b| b.clip & CLIP_SCROLLS != 0) {
             let [x, y, w, h] = content_box(b);
             return Some([x + pn.scroll[0], y + pn.scroll[1], w, h]);
         }
-        at = flat_parent(arena, p);
+        at = render_parent(arena, p);
     }
-    None
+    // (…the viewport, past the root or past an element in the top layer, the root's sibling)
+    let [w, h] = arena.viewport;
+    let scroll = arena.get(root)?.scroll;
+    Some([scroll[0], scroll[1], w, h])
 }
 
 // A box's CONTENT box, `[x, y, width, height]`: its border box less the borders and padding the pass laid it out with.
@@ -490,7 +495,8 @@ fn offset_origin(arena: &RealmArena, id: NodeId) -> Option<[f64; 2]> {
 // it, whatever positioned ones lie between. A positioned shadow HOST is one, its shadow content its descendants; a box
 // in a shadow tree its slotted content is not in is passed — hidden from it whether the tree is open or closed, as
 // `offsetParent-across-shadow-boundaries.html` holds both engines to (the spec's text says closed only) — and a FIXED
-// one there that nothing contains ends the walk with none.
+// one there that nothing contains ends the walk with none. An element in the top layer is the root's sibling: nothing
+// contains a fixed box in it, nor one inside it past it, and an absolute one's is the body.
 fn offset_parent(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
     use style::computed_values::position::T as Position;
     let node = arena.get(id)?;
@@ -502,11 +508,17 @@ fn offset_parent(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
         let (Some(pn), Some(ps)) = (arena.get(p), box_style(arena, p)) else { return false };
         !is_boxless(arena, p, &ps) && crate::walk::contains_out_of_flow(&ps, arena, p, pn)
     };
-    // (…whether some flat-tree ancestor of `from` is the containing block of fixed boxes)
-    let contained = |from: NodeId| std::iter::successors(flat_parent(arena, from), |&q| flat_parent(arena, q)).any(contains);
+    // (…whether some flat-tree ancestor of `from` is the containing block of fixed boxes — none past the top layer)
+    let contained = |from: NodeId| std::iter::successors(render_parent(arena, from), |&q| render_parent(arena, q)).any(contains);
     let fixed = style.get_box().clone_position() == Position::Fixed;
     if fixed && !contained(id) {
         return None;
+    }
+    // (…and for an absolute box in the top layer the body, the walk's last answer once none of its ancestors is its
+    // containing block: CSSOM View has no word for the top layer, and the engines part — Firefox answers the body,
+    // Chrome none, as for a fixed box)
+    if arena.in_top_layer(id) {
+        return std::iter::successors(flat_parent(arena, id), |&p| flat_parent(arena, p)).find(|&p| is_body(arena, p));
     }
     let static_id = style.get_box().clone_position() == Position::Static;
     let mut at = flat_parent(arena, id);
@@ -527,7 +539,7 @@ fn offset_parent(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
         if !hidden && qualifies {
             return Some(p);
         }
-        at = flat_parent(arena, p);
+        at = render_parent(arena, p);
     }
     None
 }
@@ -603,7 +615,7 @@ pub(crate) fn transform_chain(arena: &RealmArena, id: NodeId) -> Option<M4> {
         let mut m = transform_step(arena, of);
         let mut at = of;
         let flattened = loop {
-            let Some(up) = flat_parent(arena, at).filter(|&n| arena.get(n).is_some_and(|n| n.kind == NodeKind::Element)) else { break None };
+            let Some(up) = render_parent(arena, at).filter(|&n| arena.get(n).is_some_and(|n| n.kind == NodeKind::Element)) else { break None };
             let crossed = cross_into(arena, up, m);
             if m.is_none() || !shares_context(arena, up) {
                 break Some((up, crossed));
@@ -633,7 +645,7 @@ pub(crate) fn unflattened_chain(arena: &RealmArena, id: NodeId) -> Option<M4> {
     let mut m = transform_step(arena, id);
     let mut transformed = declares_transform(arena, id);
     let mut at = id;
-    while let Some(up) = flat_parent(arena, at).filter(|&n| arena.get(n).is_some_and(|n| n.kind == NodeKind::Element)) {
+    while let Some(up) = render_parent(arena, at).filter(|&n| arena.get(n).is_some_and(|n| n.kind == NodeKind::Element)) {
         let perspective = if transformed { perspective_step(arena, up) } else { None };
         for step in [perspective, transform_step(arena, up)].into_iter().flatten() {
             m = Some(m.map_or(step, |inner| multiply(&step, &inner)));
@@ -1112,21 +1124,12 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
         }
         let b = laid(arena, cn);
         // (…a FIXED box is anchored to the viewport, no scrollable content of anything: Chrome reports a page holding
-        // one at `top: 900px` exactly one viewport tall)
-        if b.is_some_and(is_fixed) {
+        // one at `top: 900px` exactly one viewport tall — and an element in the top layer is the root's content, not its
+        // ancestors')
+        if b.is_some_and(is_fixed) || arena.in_top_layer(c) {
             continue;
         }
-        let Some(mut reach) = extent(arena, c).map(|ce| ce.outer) else { continue };
-        // (…content that overflows a CLIPPING box is scrollable within it, in the axes it clips, and no content of what
-        // is around it: Chrome, a 200px `overflow: auto` box over 2400px of rows gives html / body / box 681 / 200 / 2400)
-        if let Some(b) = b.filter(|b| b.clip & (crate::layout::CLIP_X | crate::layout::CLIP_Y) != 0) {
-            if b.clip & crate::layout::CLIP_X != 0 {
-                [reach[0], reach[2]] = [b.x, b.x + b.w];
-            }
-            if b.clip & crate::layout::CLIP_Y != 0 {
-                [reach[1], reach[3]] = [b.y, b.y + b.h];
-            }
-        }
+        let Some(reach) = clipped_reach(arena, c, b) else { continue };
         union(&mut e.outer, reach);
         union(&mut e.kids, reach);
         let Some(b) = b.filter(|b| b.out_of_flow == 0) else { continue };
@@ -1135,6 +1138,17 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
         let m = if margin_box_applies(arena, c) { b.edges.map_or([0.0; 4], |e| [e[8], e[9], e[10], e[11]]) } else { [0.0; 4] };
         let [fx, fy] = [b.x - b.rel[0], b.y - b.rel[1]];
         union(&mut e.inflow, [fx - m[3], fy - m[0], fx + b.w + m[1], fy + b.h + m[2]]);
+    }
+    // (…the root's content the absolute elements in the top layer too, its siblings as they are rendered: Chrome, a popover
+    // at `top: 2000px` in a 1000px `overflow: auto` box leaves the box 1000 tall and makes the page 2034)
+    if Some(id) == arena.layout_root {
+        for &t in &arena.top_layer {
+            let b = arena.get(t).and_then(|n| laid(arena, n));
+            if let Some(reach) = b.filter(|b| !is_fixed(b)).and_then(|_| clipped_reach(arena, t, b)) {
+                union(&mut e.outer, reach);
+                union(&mut e.kids, reach);
+            }
+        }
     }
     // (…and the anonymous boxes the pass made of its content, which reach as far as their boxes)
     for &[ax, ay, aw, ah] in node.anon_boxes.as_deref().unwrap_or(&[]) {
@@ -1145,6 +1159,21 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
     }
     memo(arena).extents.insert(id, e);
     Some(e)
+}
+// How far a child `c` (laid out as `b`) reaches as the content of the box around it: what it holds — but content that
+// overflows a CLIPPING box is scrollable within it, in the axes it clips, and no content of what is around it (Chrome, a
+// 200px `overflow: auto` box over 2400px of rows gives html / body / box 681 / 200 / 2400).
+fn clipped_reach(arena: &RealmArena, c: NodeId, b: Option<&Box>) -> Option<[f64; 4]> {
+    let mut reach = extent(arena, c)?.outer;
+    if let Some(b) = b.filter(|b| b.clip & (crate::layout::CLIP_X | crate::layout::CLIP_Y) != 0) {
+        if b.clip & crate::layout::CLIP_X != 0 {
+            [reach[0], reach[2]] = [b.x, b.x + b.w];
+        }
+        if b.clip & crate::layout::CLIP_Y != 0 {
+            [reach[1], reach[3]] = [b.y, b.y + b.h];
+        }
+    }
+    Some(reach)
 }
 // How far `id`'s box and what it holds reach, `[left, top, right, bottom]` in document coordinates: its border box unioned
 // with its children's reach, a clipping child's taken at its box in the axes it clips (`extent`) — measured from its
@@ -1423,12 +1452,12 @@ fn inset_containing_block(arena: &RealmArena, id: NodeId, position: style::compu
             })
         }
         Position::Sticky => {
-            let mut at = flat_parent(arena, id);
+            let mut at = render_parent(arena, id);
             while let Some(p) = at {
                 if arena.get(p).and_then(|n| laid(arena, n)).is_some_and(|b| b.clip & CLIP_SCROLLS != 0) {
                     return content_rect(arena, p);
                 }
-                at = flat_parent(arena, p);
+                at = render_parent(arena, p);
             }
             Some([0.0, 0.0, vw, vh])
         }

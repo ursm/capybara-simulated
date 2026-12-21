@@ -257,8 +257,6 @@ css/css-conditional/container-queries/custom-property-style-query-multiline-var.
 - multi-line var() fallback
 - newline before closing parentheses in var() fallback
 - newline before var() and around fallback
-css/css-conditional/container-queries/dialog-backdrop-create.html:
-- "== css/css-conditional/container-queries/top-layer-dialog-backdrop-ref.html"
 css/css-conditional/container-queries/display-none.html:
 - getComputedStyle when display:none inner container has forced style
 - getComputedStyle when intermediate ancestor is display:none
@@ -56359,20 +56357,12 @@ html/semantics/interactive-elements/the-dialog-element/dialog-light-dismiss-poin
 - Light dismiss on dialog with touch input with pointer capture.
 html/semantics/interactive-elements/the-dialog-element/dialog-light-dismiss-touch.html:
 - Dialog light dismiss should work with touch and not trigger a click event.
-html/semantics/interactive-elements/the-dialog-element/dialog-overlay-re-add-during-transition.html:
-- "== html/semantics/interactive-elements/the-dialog-element/pass-dialog-ref.html"
 html/semantics/interactive-elements/the-dialog-element/dialog-overlay.html:
 - Opening and closing a modal dialog changes computed overlay to 'auto' and back to
   'none'
 - dialog computed overlay initially 'none'
-html/semantics/interactive-elements/the-dialog-element/dialog-popover-overlay.html:
-- "== html/semantics/interactive-elements/the-dialog-element/dialog-popover-overlay-ref.html"
 html/semantics/interactive-elements/the-dialog-element/dialog-showModal.html:
 - when opening multiple dialogs, the most recently opened is rendered on top
-html/semantics/interactive-elements/the-dialog-element/dont-share-style-to-top-layer.html:
-- "== html/semantics/interactive-elements/the-dialog-element/dont-share-style-to-top-layer-ref.html"
-html/semantics/interactive-elements/the-dialog-element/fixed-position-child-with-contain-ancestor.html:
-- "== html/semantics/interactive-elements/the-dialog-element/fixed-position-child-with-fixed-position-cb-ref.html"
 html/semantics/interactive-elements/the-dialog-element/fixed-position-child-with-fo-ancestor.html:
 - "== html/semantics/interactive-elements/the-dialog-element/fixed-position-child-with-fixed-position-cb-ref.html"
 html/semantics/interactive-elements/the-dialog-element/inert-node-is-unselectable.html:
@@ -56390,10 +56380,6 @@ html/semantics/interactive-elements/the-dialog-element/inertness-with-modal-dial
   of the outer iframe aren't marked as inert.
 - Modal dialogs in the main document and outer iframe mark outer nodes as inert. Contents
   of the outer iframe aren't marked as inert.
-html/semantics/interactive-elements/the-dialog-element/modal-dialog-backdrop-opacity.html:
-- "== html/semantics/interactive-elements/the-dialog-element/modal-dialog-backdrop-opacity-ref.html"
-html/semantics/interactive-elements/the-dialog-element/modal-dialog-backdrop.html:
-- "== html/semantics/interactive-elements/the-dialog-element/modal-dialog-backdrop-ref.html"
 html/semantics/interactive-elements/the-dialog-element/modal-dialog-display-contents.html:
 - "== html/semantics/interactive-elements/the-dialog-element/modal-dialog-display-contents-ref.html"
 html/semantics/interactive-elements/the-dialog-element/modal-dialog-generated-content.html:
@@ -56410,39 +56396,6 @@ html/semantics/interactive-elements/the-dialog-element/modal-dialog-in-visibilit
 - 'Modal dialog should have visibility: visible by default in UA sheet'
 html/semantics/interactive-elements/the-dialog-element/modal-dialog-selection.html:
 - By default, text inside a modal dialog can be selected
-html/semantics/interactive-elements/the-dialog-element/removed-element-is-removed-from-top-layer.html:
-- "== html/semantics/interactive-elements/the-dialog-element/removed-element-is-removed-from-top-layer-ref.html"
-html/semantics/interactive-elements/the-dialog-element/top-layer-containing-block.html:
-- "== html/semantics/interactive-elements/the-dialog-element/top-layer-containing-block-ref.html"
-html/semantics/interactive-elements/the-dialog-element/top-layer-nesting.html:
-- "== html/semantics/interactive-elements/the-dialog-element/top-layer-nesting-ref.html"
-html/semantics/interactive-elements/the-dialog-element/top-layer-parent-clip.html:
-- "== html/semantics/interactive-elements/the-dialog-element/green-dialog-and-backdrop.html"
-html/semantics/interactive-elements/the-dialog-element/top-layer-parent-filter.html:
-- "== html/semantics/interactive-elements/the-dialog-element/green-dialog-and-backdrop.html"
-html/semantics/interactive-elements/the-dialog-element/top-layer-parent-mask.html:
-- "== html/semantics/interactive-elements/the-dialog-element/green-dialog-and-backdrop.html"
-html/semantics/interactive-elements/the-dialog-element/top-layer-parent-opacity.html:
-- "== html/semantics/interactive-elements/the-dialog-element/green-dialog-and-backdrop.html"
-html/semantics/interactive-elements/the-dialog-element/top-layer-parent-overflow-clip.html:
-- "== html/semantics/interactive-elements/the-dialog-element/green-dialog-and-backdrop.html"
-html/semantics/interactive-elements/the-dialog-element/top-layer-parent-overflow-hidden.html:
-- "== html/semantics/interactive-elements/the-dialog-element/green-dialog-and-backdrop.html"
-html/semantics/interactive-elements/the-dialog-element/top-layer-parent-overflow-scroll.html:
-- "== html/semantics/interactive-elements/the-dialog-element/green-dialog-and-backdrop.html"
-html/semantics/interactive-elements/the-dialog-element/top-layer-parent-transform.html:
-- "== html/semantics/interactive-elements/the-dialog-element/green-dialog-and-backdrop.html"
-html/semantics/interactive-elements/the-dialog-element/top-layer-position-relative.html:
-- "== html/semantics/interactive-elements/the-dialog-element/top-layer-position-ref.html"
-html/semantics/interactive-elements/the-dialog-element/top-layer-position-static.html:
-- "== html/semantics/interactive-elements/the-dialog-element/top-layer-position-ref.html"
-html/semantics/interactive-elements/the-dialog-element/top-layer-position.html:
-- Verifies that position:static and position:relative computed to position:absolute
-  in the top layer.
-html/semantics/interactive-elements/the-dialog-element/top-layer-stacking-correct-order-remove-readd.html:
-- "== html/semantics/interactive-elements/the-dialog-element/top-layer-stacking-correct-order-remove-readd-ref.html"
-html/semantics/interactive-elements/the-dialog-element/top-layer-stacking-dynamic.html:
-- "== html/semantics/interactive-elements/the-dialog-element/top-layer-stacking-dynamic-ref.html"
 html/semantics/popovers/light-dismiss-event-ordering.html:
 - Tests the order of pointer/mouse events during popover light dismiss.
 html/semantics/popovers/light-dismiss-remove-target.html:
@@ -56453,8 +56406,6 @@ html/semantics/popovers/popover-anchor-multicol-display.html:
 - ".target 1"
 html/semantics/popovers/popover-backdrop-appearance.html:
 - "== html/semantics/popovers/popover-backdrop-appearance-ref.html"
-html/semantics/popovers/popover-checkbox-backdrop.html:
-- "== html/semantics/popovers/popover-img-backdrop-ref.html"
 html/semantics/popovers/popover-events.html:
 - The toggle event is still fired if the popover is removed during focus/blur
 html/semantics/popovers/popover-focus-5.html:
@@ -56473,9 +56424,8 @@ html/semantics/popovers/popover-focus-slotted.html:
 html/semantics/popovers/popover-hidden-appearance.html:
 - "== compat/green-ref.html (reference not vendored)"
 html/semantics/popovers/popover-iframe-backdrop.html:
-- "== html/semantics/popovers/popover-img-backdrop-ref.html"
-html/semantics/popovers/popover-img-backdrop.html:
-- "== html/semantics/popovers/popover-img-backdrop-ref.html"
+- "== html/semantics/popovers/popover-img-backdrop-ref.html (a frame the painter never
+  enters)"
 html/semantics/popovers/popover-light-dismiss-contextmenu.html:
 - Popovers should not be light dismissed during contextmenu event.
 html/semantics/popovers/popover-light-dismiss-scroll-within.html:
@@ -56486,21 +56436,15 @@ html/semantics/popovers/popover-minimum-role.html:
 - Dynamic changes to popover attribute should change the role.
 - The popover attribute, on an element with no implicit role, then the element's role
   instead maps to group.
-html/semantics/popovers/popover-open-display.html:
-- "== html/semantics/popovers/popover-open-display-ref.html"
 html/semantics/popovers/popover-overlay.html:
 - dialog.show() should not put popover dialog in top layer
 - dialog.showModal() should put popover dialog in top layer
 - dialog.showPopover() should put popover dialog in top layer
 - div.showPopover() should put popover div in top layer
-html/semantics/popovers/popover-progress-backdrop.html:
-- "== html/semantics/popovers/popover-img-backdrop-ref.html"
 html/semantics/popovers/popover-remove-attribute-during-focusing-steps.html:
 - Remove popover attribute during the popover focusing steps
 html/semantics/popovers/popover-self-invoke.html:
 - touch on a popover button that is its own target should open it.
-html/semantics/popovers/popover-textarea-backdrop.html:
-- "== html/semantics/popovers/popover-img-backdrop-ref.html"
 html/semantics/popovers/popover-top-layer-combinations.html:
 - 'Popover combination: Fullscreen Open Non-modal Popover Dialog'
 - 'Popover combination: Fullscreen Popover'

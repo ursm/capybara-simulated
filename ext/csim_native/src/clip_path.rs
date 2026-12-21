@@ -9,8 +9,8 @@ use rustc_hash::FxHashMap;
 
 use crate::canvas::Region;
 use crate::canvas_path::Ring;
-use crate::dom::{NodeId, RealmArena, STATE_MODAL, STATE_POPOVER_OPEN};
-use crate::geometry::{box_style, edges, flat_parent, is_boxless, laid_frags, laid_out_box};
+use crate::dom::{NodeId, RealmArena};
+use crate::geometry::{box_style, edges, is_boxless, laid_frags, laid_out_box, render_parent};
 use crate::svg_geometry::Shape;
 use style::properties::ComputedValues;
 use style::values::computed::basic_shape::{BasicShape, ClipPath, ShapeCommand, ShapeRadius};
@@ -40,21 +40,15 @@ impl ClippedOff {
         if let Some(&off) = self.boxes.get(&id) {
             return off;
         }
-        let off = clips_away(arena, id, self.at) || group_parent(arena, id).is_some_and(|p| self.from(arena, p));
+        let off = clips_away(arena, id, self.at) || render_parent(arena, id).is_some_and(|p| self.from(arena, p));
         self.boxes.insert(id, off);
         off
     }
 }
-// The element whose group `id`'s is part of, which clips it with its own: its flat tree parent — none for a top layer
-// element, which is rendered as the root's sibling.
-fn group_parent(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
-    let top_layer = arena.get(id).is_some_and(|n| n.state & (STATE_MODAL | STATE_POPOVER_OPEN) != 0);
-    if top_layer { None } else { flat_parent(arena, id) }
-}
 // What clips what `id` paints: each region its own `clip` and `clip-path` and its groups' leave (`own_region`), outermost
 // first, with the element whose box it is laid out with — the clip of a box's group as the hit test asks it of a point.
 pub(crate) fn group_regions(arena: &RealmArena, id: NodeId) -> Vec<(NodeId, Region)> {
-    let mut out: Vec<(NodeId, Region)> = std::iter::successors(Some(id), |&at| group_parent(arena, at)).filter_map(|at| Some((at, own_region(arena, at)?))).collect();
+    let mut out: Vec<(NodeId, Region)> = std::iter::successors(Some(id), |&at| render_parent(arena, at)).filter_map(|at| Some((at, own_region(arena, at)?))).collect();
     out.reverse();
     out
 }

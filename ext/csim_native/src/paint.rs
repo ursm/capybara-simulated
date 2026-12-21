@@ -22,6 +22,7 @@ use crate::canvas::Region;
 use crate::canvas_path::Ring;
 use crate::canvas_state::{CanvasStateHandle, Color};
 use crate::dom::{NodeId, RealmArena};
+use crate::hit_test::Layer;
 use crate::style::StyleEngine;
 
 // The text pieces the last pass that paints placed (walk_ops.rs `paint_rows`): `[x, y, baseline, width, justify, owner,
@@ -254,15 +255,15 @@ impl Painter<'_> {
     }
     // A colour the canvas can take, or None for "paint nothing". `transparent` and a zero alpha are the same answer, and
     // both are the common case for a background — most boxes paint none.
-    fn paint_color(&mut self, el: NodeId, name: &str) -> Option<String> {
-        let raw = self.value(el, name, None)?;
+    fn paint_color(&mut self, el: NodeId, name: &str, pseudo: Option<&str>) -> Option<String> {
+        let raw = self.value(el, name, pseudo)?;
         let v = raw.trim();
         if v.is_empty() || v == "transparent" || v == "none" {
             return None;
         }
         if v.eq_ignore_ascii_case("currentcolor") {
             // (…a keyword the canvas cannot take)
-            let color = self.value(el, "color", None)?;
+            let color = self.value(el, "color", pseudo)?;
             return opaque(color);
         }
         opaque(v.to_owned())
@@ -307,7 +308,7 @@ impl Painter<'_> {
         }
         // (…a transparent one paints nothing; one with no colour of its own the text's)
         let color = match self.value(el, &format!("border-{side}-color"), None) {
-            Some(_) => self.paint_color(el, &format!("border-{side}-color"))?,
+            Some(_) => self.paint_color(el, &format!("border-{side}-color"), None)?,
             None => self.value(el, "color", None).unwrap_or_else(|| "rgb(0, 0, 0)".to_owned()),
         };
         Some((width, color))
@@ -419,7 +420,7 @@ impl Painter<'_> {
             (shift(border), shift(padding))
         });
         self.clipped(el, m, false, |p| {
-            let background = p.paint_color(el, "background-color").and_then(|bg| p.color(&bg));
+            let background = p.paint_color(el, "background-color", None).and_then(|bg| p.color(&bg));
             // (…each side of some width, and the colour it paints in — none for a transparent one, which still has its
             // part of the ring)
             let sides: Vec<_> = SIDES
@@ -481,6 +482,19 @@ impl Painter<'_> {
                 }
             }
         });
+    }
+
+    // A top layer element's `::backdrop`: its background over the whole viewport — the UA sheet's `inset: 0`, as the
+    // hit test takes it; a backdrop's own sizes and borders are not modelled.
+    fn paint_backdrop(&mut self, el: NodeId) {
+        const PSEUDO: Option<&str> = Some("backdrop");
+        if !self.visible(el, PSEUDO) || self.value(el, "display", PSEUDO).is_none_or(|d| d == "none") {
+            return;
+        }
+        let Some(c) = self.paint_color(el, "background-color", PSEUDO).and_then(|bg| self.color(&bg)) else { return };
+        let [w, h] = self.arena.viewport;
+        self.list.clips(Vec::new());
+        self.list.cmds.push(Cmd::FillRect(c, [self.dx, self.dy, w, h]));
     }
 
     // A replaced element's bitmap, which fills its CONTENT box — the border box less its own borders and padding, where
@@ -732,8 +746,8 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
     let mut p = Painter { arena, engine, now, dx, dy, width, height, list, skipped: Default::default() };
     // A page with no background of its own is white, as a browser's canvas is.
     let background = root
-        .and_then(|r| p.paint_color(r, "background-color"))
-        .or_else(|| body.and_then(|b| p.paint_color(b, "background-color")))
+        .and_then(|r| p.paint_color(r, "background-color", None))
+        .or_else(|| body.and_then(|b| p.paint_color(b, "background-color", None)))
         .unwrap_or_else(|| "#ffffff".to_owned());
     if let Some(c) = p.color(&background) {
         p.list.cmds.push(Cmd::FillRect(c, [0.0, 0.0, width, height]));
@@ -745,11 +759,11 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
         rows: Vec<(usize, Owner)>,
         bitmap: bool,
     }
-    let mut layers: Vec<(NodeId, bool)> = Vec::new();
+    let mut layers: Vec<Layer> = Vec::new();
     let mut contents: FxHashMap<NodeId, Content> = FxHashMap::default();
-    fn content<'c>(layers: &mut Vec<(NodeId, bool)>, contents: &'c mut FxHashMap<NodeId, Content>, el: NodeId) -> &'c mut Content {
+    fn content<'c>(layers: &mut Vec<Layer>, contents: &'c mut FxHashMap<NodeId, Content>, el: NodeId) -> &'c mut Content {
         contents.entry(el).or_insert_with(|| {
-            layers.push((el, true));
+            layers.push(Layer::Content(el));
             Content { rows: Vec::new(), bitmap: false }
         })
     }
@@ -768,7 +782,7 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
         let mut stack = vec![root];
         while let Some(n) = stack.pop() {
             if n != root && crate::geometry::laid_out_box(arena, n).is_some() {
-                layers.push((n, false));
+                layers.push(Layer::Box(n));
                 if bitmap_element(arena, n) {
                     content(&mut layers, &mut contents, n).bitmap = true;
                 }
@@ -780,13 +794,24 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
             stack.extend(shadow.into_iter().rev());
         }
     }
-    let order = crate::hit_test::Painting::new(arena, Some(&*p.engine)).sort(&layers);
+    let order = {
+        let mut painting = crate::hit_test::Painting::new(arena, Some(&*p.engine));
+        // (…and the `::backdrop` of each element in the top layer)
+        layers.extend(painting.backdrops().into_iter().map(Layer::Backdrop));
+        painting.sort(&layers)
+    };
     for i in order {
-        let (el, is_content) = layers[i];
-        if !is_content {
-            p.paint_box(el);
-            continue;
-        }
+        let el = match layers[i] {
+            Layer::Box(el) => {
+                p.paint_box(el);
+                continue;
+            }
+            Layer::Backdrop(el) => {
+                p.paint_backdrop(el);
+                continue;
+            }
+            Layer::Content(el) => el,
+        };
         let Some(c) = contents.get(&el) else { continue };
         if c.bitmap {
             p.paint_bitmap(el);
