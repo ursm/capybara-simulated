@@ -10,9 +10,9 @@ require_relative 'support/every_host_local'
 # global object is a Window object whose associated Document is not fully active, then return"). Called DIRECTLY it
 # runs, in all three, reading its own document — and, as its Location's relevant Document is its browsing context's
 # active one, the URL of the document its frame or pop-up went on to (a page's realm reads an empty document there, a
-# gap CLAUDE.md lists), a SecurityError where that is another origin's, and about:blank where its frame was removed
-# (HTML: "about:blank otherwise", its browsing context null — Chrome reads the old URL there, Firefox ''). A promise
-# reaction of a removed frame's runs, of a navigated one's not, as in both browsers.
+# gap CLAUDE.md lists), and a SecurityError where that is another origin's; a removed frame's its own URL, as Chrome's
+# (Firefox reads '', HTML "about:blank otherwise"). A promise reaction of a removed frame's runs, of a navigated one's
+# not, as in both browsers.
 #
 # Chrome 159 and Firefox 162, measured 2026-12-21 (`label:document title:location.pathname`):
 #   frame   — C, F: direct:old:/f2, forEach:old:/f2
@@ -98,7 +98,7 @@ RSpec.describe 'a callback of a document no longer fully active' do
   it "runs a removed frame's promise reaction alone" do
     frame_at_f1
     run('f.remove(); window.log = exercise(w0)')
-    expect(log_after).to eq(['direct:old:blank', 'forEach:old:blank', 'then:old:blank'])
+    expect(log_after).to eq(['direct:old:/f1', 'forEach:old:/f1', 'then:old:/f1'])
   end
 
   it "throws a SecurityError for a Location held of a frame gone on to another origin", :every_host_local do
