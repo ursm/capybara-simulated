@@ -2185,7 +2185,7 @@ impl<'a> Walk<'a> {
     // `justify-self` / `align-self`, `auto` its container's `justify-items` / `align-items` (CSS Box Alignment 3 §6) —
     // `normal` STRETCH but on a replaced box, which keeps its own size at the start, and in the block axis of one with
     // a preferred aspect ratio, whose height its width gives it (Chrome: an `aspect-ratio: 1` item fills its 100px
-    // column and is 100 tall); a baseline coarsely `start`.
+    // column and is 100 tall); a baseline the side it falls back to, flagged (`GRID_BASELINE`).
     fn grid_self(&self, id: NodeId, style: &ComputedValues) -> [u8; 2] {
         use style::values::specified::align::AlignFlags;
         let Some(ps) = self.items_container(id, DisplayInside::Grid) else { return [crate::layout::GRID_STRETCH; 2] };
