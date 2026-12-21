@@ -212,6 +212,12 @@ RSpec.describe 'bidi layout', engine_global: true do
       '<span style="padding-left:3px">שלום</span></span></div>',
       {'m' => [[43.406, 3]]}
     ],
+    # …but one written before a box opens stays before it, though the box's negative margin pulls its edges back past it.
+    'keeps a static position before a box whose negative margin pulls back past it' => [
+      '<div style="position:relative">abc <i id=m style="position:absolute;width:3px;height:3px"></i>' \
+      '<span style="margin-left:-10px;padding-left:5px">שלום</span></div>',
+      {'m' => [[38.406, 3]]}
+    ],
     # …and in an rtl paragraph, after an rtl box's opening edge on its right.
     'puts a static position after the opening edge it waited on in an rtl paragraph' => [
       '<div style="position:relative" dir=rtl>אב <span style="padding-right:5px"><i id=m style="position:absolute;width:3px;height:3px"></i>abc</span></div>',

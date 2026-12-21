@@ -583,23 +583,25 @@ impl LineOrder {
     }
 
     // …and where each zero-width thing at its level that stands before the item it does is once reordered (`markers`: that
-    // item's index — the items' count at the line's end —, where it is along the line, its level): an out-of-flow box's
+    // item's index — the items' count at the line's end —, whether it waited on the opening edges that item starts, where
+    // it is along the line, its level): an out-of-flow box's
     // static position, the object replacement character it is in the line's text. Wherever its own level puts it — before
     // the white space ahead of that item or after it, by where it is — every one of a line in one arrangement, each a
     // character of no width.
-    pub(crate) fn markers(&self, markers: &[(usize, f64, u8)]) -> Vec<f64> {
+    pub(crate) fn markers(&self, markers: &[(usize, bool, f64, u8)]) -> Vec<f64> {
         if markers.is_empty() {
             return Vec::new();
         }
         let n = self.segs.len();
         let before: Vec<(usize, u8)> = markers
             .iter()
-            .map(|&(item, x, level)| {
-                // (…past the opening edges after it that its place along the line is past too: a marker settled as the first
-                // content after a box's opening edge is noted before the edge goes down)
+            .map(|&(item, waited, x, level)| {
+                // (…past the opening edges after it that its place along the line is past too, where it waited on them: a
+                // marker settled as the first content after a box's opening edge is noted before the edge goes down — and
+                // one written before a box opens stands before its edges, though a negative margin takes them back past it)
                 let lo = item.checked_sub(1).map_or(0, |i| self.item_seg[i] + 1);
                 let mut hi = self.item_seg.get(item).copied().unwrap_or(n);
-                while hi < n && matches!(self.segs[hi].p.kind, Kind::Edge { opening: true, .. }) && self.segs[hi].p.to <= x + SEG_EPS {
+                while waited && hi < n && matches!(self.segs[hi].p.kind, Kind::Edge { opening: true, .. }) && self.segs[hi].p.to <= x + SEG_EPS {
                     hi += 1;
                 }
                 (lo + self.segs[lo..hi].iter().take_while(|s| s.p.to <= x + SEG_EPS).count(), level)
@@ -720,7 +722,7 @@ mod tests {
         // (…and a box around the last two words a piece each — its two runs — in logical order)
         assert_eq!(order.interval(0, 1, 3, [f64::INFINITY, f64::NEG_INFINITY]), vec![[5.0, 8.0], [0.0, 5.0]]);
         // (…and a zero-width thing at level 1 between the first two words goes between them, past the space it follows)
-        assert_eq!(order.markers(&[(1, 5.0, 1)]), vec![8.0]);
+        assert_eq!(order.markers(&[(1, false, 5.0, 1)]), vec![8.0]);
     }
 
     #[test]

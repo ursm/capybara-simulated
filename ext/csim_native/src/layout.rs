@@ -2486,7 +2486,7 @@ fn line_layout(
     // atomics — by the gaps before the FLOW's x, which the relative offset is no part of (it moves the content at paint
     // time, after the line is laid out): counted with it, a `left: 3px` inline gave a marker glued to a word the
     // justification gap right after that word (64.2 where Chrome says 57.6).
-    let mut line_oofs: Vec<(usize, f64, f64, f64, u8, usize)> = Vec::new();
+    let mut line_oofs: Vec<(usize, f64, f64, f64, u8, usize, bool)> = Vec::new();
     // …a BLOCK-LEVEL box's written after something on the line (record index, the relative offset across and down): the
     // line ends before a block, so its static position is the content's start edge UNDER the line, which its close knows.
     let mut under_line: Vec<(usize, f64, f64)> = Vec::new();
@@ -2647,7 +2647,7 @@ fn line_layout(
             // the corner it names as far from the line's right end as the pen was from its left.
             match &order {
                 Some(o) => {
-                    let at = o.markers(&line_oofs.iter().map(|&(_, x, _, _, level, item)| (item, justified(x), level)).collect::<Vec<_>>());
+                    let at = o.markers(&line_oofs.iter().map(|&(_, x, _, _, level, item, waited)| (item, waited, justified(x), level)).collect::<Vec<_>>());
                     oofs.extend(line_oofs.drain(..).zip(at).map(|((ci, _, rx, y, ..), at)| (ci, at + base + rx, y)));
                 }
                 None => oofs.extend(line_oofs.drain(..).map(|(ci, x, rx, y, ..)| (ci, x + shift_at(x) + rx, y))),
@@ -2842,7 +2842,7 @@ fn line_layout(
                     // in the wider band it landed in. Only the offset along the line survives the drop.
                     let base = band_l(total) + if m.line_no == line_no { m.pen } else { 0.0 };
                     let edges: f64 = open.iter().take(m.depth).filter(|o| !o.placed).map(|o| o.w).sum();
-                    line_oofs.push((m.ci, base + edges, m.rx, total + m.ry, m.level, line_segs.len()));
+                    line_oofs.push((m.ci, base + edges, m.rx, total + m.ry, m.level, line_segs.len(), edges != 0.0));
                 }
             }
         }};
@@ -3938,7 +3938,7 @@ fn line_layout(
                     // (`open.len()` is its own inline's depth.)
                     pending_oofs.push(PendingMarker { ci, rx, ry, depth: open.len(), pen, line_no, block_level: run.block_level, level });
                 } else if !run.block_level {
-                    line_oofs.push((ci, band_l(total) + pen, rx, total + ry, level, line_segs.len()));
+                    line_oofs.push((ci, band_l(total) + pen, rx, total + ry, level, line_segs.len(), false));
                 } else if line_placed {
                     under_line.push((ci, rx, ry));
                 } else {
@@ -4011,7 +4011,7 @@ fn line_layout(
         if m.block_level {
             oofs.push((m.ci, start_edge + m.rx, total + m.ry));
         } else {
-            line_oofs.push((m.ci, band_l(total) + if m.line_no == line_no { m.pen } else { 0.0 }, m.rx, total + m.ry, m.level, 0));
+            line_oofs.push((m.ci, band_l(total) + if m.line_no == line_no { m.pen } else { 0.0 }, m.rx, total + m.ry, m.level, 0, false));
         }
     }
     // …and a line that never OPENED never closed, so the markers on it are still waiting: a block whose only
