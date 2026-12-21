@@ -826,7 +826,8 @@ RSpec.describe 'native layout L1 block-flow', engine_global: true do
       end
       # `justify` widens the spaces between the words, and native spreads them itself (`line_gaps`): a box whose
       # static position comes off a justified line takes the offset that line's own gaps give it, however deep
-      # the box sits: a `<span>`'s content is that line's.
+      # the box sits: a `<span>`'s content is that line's. (The rtl one's right edge at the static position, its
+      # containing block being rtl (CSS 2.1 §10.3.7): 190 as Firefox has it, where Chrome puts its left edge there, 200.)
       it 'takes a static position off a justified line' do
         expect_layout(%(<div style="#{tb};text-align:justify">a long stretch of words that must wrap onto a second line #{mark} tail</div>))
         expect_layout(%(<div style="#{tb};text-align:justify">a long stretch of words that must wrap onto a second line <span>#{mark}</span> tail here</div>))
@@ -889,7 +890,9 @@ x</div>))
       # A COLLAPSED space inside the marker's own inline puts that inline's edge down where the space is
       # placed — so a marker written after it is waiting on nothing. And edges that CANCEL (a negative margin outside
       # a padding) are never placed at all, because the flush is asked of their sum: the fragment then starts where its
-      # content does.
+      # content does. (The rtl one's marker, whose containing block is the relative span, has its right edge at the
+      # static position, 190.4 (CSS 2.1 §10.3.7): 180.4; Chrome puts its left edge there, 190.39, and Firefox has it at
+      # 208.6, 0.)
       it 'is not waiting once a collapsed space has put the edge down, and not fooled by cancelling edges' do
         expect_layout(%(<div style="#{tb}">zz<span style="padding-left:9px;position:relative;left:2px"> #{mark}a</span></div>))
         expect_layout(%(<div style="#{tb}">zz<span style="padding-left:9px;position:relative;top:3px"> #{mark}a</span></div>))

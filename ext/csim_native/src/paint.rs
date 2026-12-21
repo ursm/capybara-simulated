@@ -26,15 +26,16 @@ use crate::hit_test::Layer;
 use crate::style::StyleEngine;
 
 // The text pieces the last pass that paints placed (walk_ops.rs `paint_rows`): `[x, y, baseline, width, justify, owner,
-// placeholder, steps at, steps]` a piece — its owner the nid of the element (or generated box) it was written in, -1 for
-// none — its text, and the pen steps of a piece drawn a character at a time, `[advance, step, size]` per character.
+// placeholder, steps at, steps, rtl]` a piece — its owner the nid of the element (or generated box) it was written in, -1
+// for none; `rtl` 1 where its bidi level is odd (layout.rs `TextRow`) — its text, and the pen steps of a piece drawn a
+// character at a time, `[advance, step, size]` per character.
 #[derive(Default)]
 pub(crate) struct Painted {
     pub(crate) rows: Vec<f64>,
     pub(crate) texts: Vec<Vec<u16>>,
     pub(crate) steps: Vec<f64>,
 }
-pub(crate) const ROW: usize = 9;
+pub(crate) const ROW: usize = 10;
 
 // The commands a display list is made of.
 #[derive(Clone, PartialEq)]
@@ -162,10 +163,20 @@ impl List {
             }
             // (…its characters asking for no `unicode-range` face: the pass that laid them out asked for what they use, and a
             // screenshot is no page action — it paints with what is there, as a browser's paint loads no font)
+            // (…a piece in the one direction its bidi level gives it, which the canvas's own bidi pass would otherwise
+            // reorder again: a right-to-left one reversed whole, its Latin letters too under an override, and a left-to-right
+            // one kept in order, its Hebrew letters too — an RLO or an LRO before it says so)
             Cmd::Text { color, font, rtl, text, at, max } => {
                 g.set_fill(scope, self.colors[*color].clone());
                 let setting = |_: &mut v8::PinScope<'_, '_>| crate::canvas_text::Setting::painted(font.face, font.size, *rtl);
-                crate::font::probing(|| crate::canvas_text::draw_text(scope, g, crate::canvas_state::FILL, text, *at, *max, setting));
+                let text = if *rtl {
+                    std::borrow::Cow::Owned(format!("\u{202E}{text}"))
+                } else if crate::bidi::rtl_text(&text.encode_utf16().collect::<Vec<u16>>()) {
+                    std::borrow::Cow::Owned(format!("\u{202D}{text}"))
+                } else {
+                    std::borrow::Cow::Borrowed(text.as_str())
+                };
+                crate::font::probing(|| crate::canvas_text::draw_text(scope, g, crate::canvas_state::FILL, &text, *at, *max, setting));
             }
         }
     }
@@ -604,31 +615,27 @@ impl Painter<'_> {
         if culled {
             return;
         }
-        let units = &painted.texts[row];
-        let text = String::from_utf16_lossy(units);
+        let text = String::from_utf16_lossy(&painted.texts[row]);
         let steps = (r[8] > 0.0).then(|| &painted.steps[r[7] as usize..r[7] as usize + 3 * r[8] as usize]);
         self.clipped(box_owner, m, true, |p| {
             let color = p.text_color(owner);
             let Some(color) = p.color(&color) else { return };
             let Some(font) = p.font(owner) else { return };
-            // The piece's text in visual order on its paragraph's base direction (its element's, or — `unicode-bidi:
-            // plaintext` — its own first strong character's, left-to-right where it has none: UAX #9 P3), drawn from its
-            // left edge whichever that is.
-            let rtl = match p.value(owner.element, "unicode-bidi", owner.pseudo).as_deref() {
-                Some("plaintext") => crate::unicode::paragraph_direction(units).unwrap_or(false),
-                _ => p.value(owner.element, "direction", owner.pseudo).as_deref() == Some("rtl"),
-            };
+            // The piece's text in the direction its bidi level gives it (the line put the pieces themselves in visual order),
+            // drawn from its left edge whichever that is.
+            let rtl = r[9] != 0.0;
             // A piece the flow placed a character at a time — spaced, justified, tabbed, or split across faces — is
             // drawn the same way, each glyph at the pen step native measured it by, so it lands where the box says it
-            // does.
+            // does: from its right edge leftwards where it reads right to left.
             if let Some(steps) = steps {
-                let mut pen = x;
+                let mut pen = if rtl { x + width } else { x };
                 for (k, ch) in text.chars().enumerate() {
                     let (adv, step) = (steps.get(3 * k).copied().unwrap_or(0.0), steps.get(3 * k + 1).copied().unwrap_or(0.0));
+                    let at = if rtl { pen - step } else { pen };
                     if adv > 0.0 && !matches!(ch, ' ' | '\u{a0}' | '\t') {
-                        p.list.cmds.push(Cmd::Text { color, font, rtl, text: ch.to_string(), at: [pen, y], max: Some(adv) });
+                        p.list.cmds.push(Cmd::Text { color, font, rtl, text: ch.to_string(), at: [at, y], max: Some(adv) });
                     }
-                    pen += step;
+                    pen = if rtl { pen - step } else { pen + step };
                 }
                 return;
             }

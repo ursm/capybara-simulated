@@ -17,6 +17,7 @@ mod animations;
 mod audio;
 mod autofocus;
 mod av1;
+mod bidi;
 mod blob_data;
 mod blob_registry;
 mod blob_rules;

@@ -1,0 +1,179 @@
+# frozen_string_literal: true
+
+# The Unicode Bidirectional Algorithm (UAX #9) in inline layout (bidi.rs, layout.rs `line_layout`): a block's paragraph
+# level from its `direction` (or, `unicode-bidi: plaintext`, its first strong character), the embeddings and isolates
+# its inline boxes open (CSS Writing Modes 3 §2.2-2.4, `dir` / `<bdi>` / `<bdo>` through the UA sheet), each line
+# reordered after it is broken (UAX #9 L1-L2), and an inline box's fragments where its content went (§2.4.3).
+#
+# The figures are Chrome's, measured headless in the specs' fonts (FONTCONFIG_FILE=spec/fonts/fonts.conf), the text
+# in Liberation Mono — `monospace` itself falls back differently for Hebrew there (Chrome to a proportional face, the
+# layout to Liberation Mono). Where Chrome and Firefox part, the figure is Firefox's and both are in the comment:
+# Chrome splits an embedding's fragment at every child box and lists the fragments of a box in visual order, Firefox
+# keeps one fragment per run of one level and lists them in content order, as CSSOM View's `getClientRects` says
+# ("in content order").
+require 'capybara/simulated'
+require_relative 'support/session_teardown'
+require_relative 'support/engine_global'
+
+RSpec.describe 'bidi layout', engine_global: true do
+  def page(body)
+    html = %(<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0;font:16px Liberation Mono">#{body}</body></html>)
+    ->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [html]] }
+  end
+
+  def visit(body)
+    session = simulated_session(page(body))
+    session.visit '/'
+    session
+  end
+
+  # [x, width] per client rect of each element with an id.
+  def rects(session)
+    session.evaluate_script(<<~JS)
+      (() => {
+        const o = {};
+        for (const e of document.querySelectorAll('[id]')) o[e.id] = [...e.getClientRects()].map((r) => [r.x, r.width]);
+        return o;
+      })()
+    JS
+  end
+
+  def expect_rects(got, want)
+    want.each do |id, rects|
+      expect(got[id].size).to eq(rects.size), "##{id}: #{got[id].inspect}"
+      got[id].zip(rects).each do |(x, w), (wx, ww)|
+        expect(x).to be_within(0.05).of(wx), "##{id} x: #{got[id].inspect}"
+        expect(w).to be_within(0.05).of(ww), "##{id} width: #{got[id].inspect}"
+      end
+    end
+  end
+
+  # Each shape in a 300px block; [x, width] per client rect of each marked element.
+  {
+    'reverses the words of a right-to-left line, its Latin one too' => [
+      '<div dir=rtl><span id=a>שלום</span> <span id=b>abc</span> <span id=c>עולם</span></div>',
+      {'a' => [[261.594, 38.406]], 'b' => [[223.172, 28.813]], 'c' => [[175.156, 38.406]]}
+    ],
+    'reverses two Hebrew words of a left-to-right line, and only them' => [
+      '<div><span id=a>abc</span> <span id=b>שלום</span> <span id=c>עולם</span> <span id=d>def</span></div>',
+      {'a' => [[0, 28.813]], 'b' => [[86.438, 38.406]], 'c' => [[38.422, 38.406]], 'd' => [[134.453, 28.813]]}
+    ],
+    'splits a box whose content is in two level runs' => [
+      '<div>abc <span id=s>de אב</span>גד</div>',
+      {'s' => [[38.406, 28.813], [86.422, 19.203]]}
+    ],
+    'puts a right-to-left isolate’s padding on its left' => [
+      '<div>x <span dir=rtl id=p style="padding-left:10px">שלום <span id=q>עולם</span></span> y</div>',
+      {'p' => [[19.203, 96.422]], 'q' => [[29.203, 38.406]]}
+    ],
+    'keeps the digits of a number in order on a right-to-left line' => [
+      '<div dir=rtl><span id=a>שלום</span> <span id=n>123</span> <span id=c>עולם</span></div>',
+      {'a' => [[261.594, 38.406]], 'n' => [[223.172, 28.813]], 'c' => [[175.156, 38.406]]}
+    ],
+    'reorders an inline-block as a neutral' => [
+      '<div dir=rtl><span id=a>שלום</span> <span id=ib style="display:inline-block;width:20px;height:10px"></span> <span id=c>עולם</span></div>',
+      {'a' => [[261.594, 38.406]], 'ib' => [[231.984, 20]], 'c' => [[183.969, 38.406]]}
+    ],
+    # Chrome: #b [[184.766, 38.406], [223.172, 28.813]], split at #c.
+    'keeps a left-to-right embedding in one piece on a right-to-left line' => [
+      '<div dir=rtl><span id=a>שלום</span> <span dir=ltr id=b>abc <span id=c>def</span></span> <span id=d>עולם</span></div>',
+      {'a' => [[261.594, 38.406]], 'b' => [[184.8, 67.2]], 'c' => [[223.172, 28.813]], 'd' => [[136.75, 38.406]]}
+    ],
+    'puts a normal box’s edges with the content beside them' => [
+      '<div dir=rtl><span id=p style="padding-left:10px;padding-right:3px">abc</span> <span id=q>אב</span></div>',
+      {'p' => [[258.188, 41.813]], 'q' => [[229.375, 19.203]]}
+    ],
+    # Chrome: #o [[9.609, 19.203], [0, 9.609]], split at #b.
+    'reverses an override whole, its child box too' => [
+      '<div><span style="unicode-bidi:bidi-override;direction:rtl" id=o>ab<span id=b>c</span></span></div>',
+      {'o' => [[0, 28.8]], 'b' => [[0, 9.609]]}
+    ],
+    'takes a plaintext paragraph’s direction from its first strong character' => [
+      '<div style="unicode-bidi:plaintext"><span id=a>שלום</span> <span id=b>abc</span></div>',
+      {'a' => [[261.594, 38.406]], 'b' => [[223.172, 28.813]]}
+    ],
+    'breaks lines in logical order and reorders each' => [
+      '<div dir=rtl style="width:120px"><span id=a>abc def</span> <span id=b>אבג דהו</span> <span id=c>ghi</span></div>',
+      {'a' => [[52.781, 67.219]], 'b' => [[14.359, 28.813], [91.188, 28.813]], 'c' => [[52.766, 28.813]]}
+    ],
+    'justifies a reordered line' => [
+      '<div dir=rtl style="width:100px;text-align:justify"><span id=a>אבג</span> <span id=b>abc</span> <span id=c>דהו</span> <span id=d>זחט</span></div>',
+      {'a' => [[71.188, 28.813]], 'b' => [[0, 28.813]], 'c' => [[71.188, 28.813]], 'd' => [[32.766, 28.813]]}
+    ],
+    # The isolate keeps `a` out of the `b...` run, so the dots stay with `b` (dir-isolation-003's line 3). Chrome lists
+    # #b's two fragments the other way round: [[251.969, 28.813], [280.781, 9.609]].
+    'isolates a box from the text after it' => [
+      '<div dir=rtl><span dir=ltr id=a>a</span><span id=b>b...</span></div>',
+      {'a' => [[290.391, 9.609]], 'b' => [[280.8, 9.6], [252, 28.8]]}
+    ],
+    # A `dir=auto` isolate resolves its initiator to R by W2 when its first strong character is Hebrew…, and to L here:
+    # the number after it follows the Hebrew before it.
+    'resolves a number after an auto isolate by the strong character before it' => [
+      '<div><span id=h>א</span> <span dir=auto id=a>a!</span> <span id=n>1</span></div>',
+      {'h' => [[48.031, 9.609]], 'a' => [[19.219, 19.203]], 'n' => [[0, 9.609]]}
+    ]
+  }.each do |title, (body, want)|
+    it title do
+      session = visit(%(<div style="width:300px">#{body}</div>))
+      expect_rects(rects(session), want)
+    end
+  end
+
+  # A range's rects across a level boundary: one per level run, in content order, and the space between `אבגד` and
+  # `abc` on the right-to-left line is the Hebrew run's, beside its letters (Firefox: `252+38.4, 223.2+19.2` and
+  # `9.6+28.8, 48+28.8`; Chrome the first two the other way round). Its carets go where Chrome and Firefox both put
+  # them; a point at a level boundary goes to Firefox's place (Chrome: 10,9 → 8 and 40,27 → 4).
+  it 'places range rects, carets and caret points across level runs' do
+    session = visit('<div style="width:300px"><div id=r dir=rtl>אבגד abc</div><div id=l>abc אבגד xyz</div></div>')
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const rects = (id, a, b) => {
+          const q = document.createRange();
+          q.setStart(document.getElementById(id).firstChild, a);
+          q.setEnd(document.getElementById(id).firstChild, b);
+          return [...q.getClientRects()].map((x) => [x.x, x.width]);
+        };
+        const t = document.getElementById('r').firstChild;
+        const carets = [0, 2, 4, 6, 8].map((i) => {
+          const q = document.createRange();
+          q.setStart(t, i);
+          return q.getBoundingClientRect().x;
+        });
+        const points = [[296, 9], [285, 9], [266, 9], [230, 9], [10, 9], [40, 27], [50, 27], [70, 27]].map(([x, y]) => {
+          const p = document.caretPositionFromPoint(x, y);
+          return p.offsetNode.parentNode.id + p.offset;
+        });
+        return [rects('r', 1, 7), rects('l', 1, 7), carets, points];
+      })()
+    JS
+    expect_rects({'r' => got[0], 'l' => got[1]}, {'r' => [[252, 38.4], [223.2, 19.2]], 'l' => [[9.6, 28.8], [48, 28.8]]})
+    got[2].zip([300, 280.8, 261.6, 232.8, 252]).each {|x, want| expect(x).to be_within(0.05).of(want) }
+    expect(got[3]).to eq(%w[r0 r2 r4 r6 r5 l8 l7 l5])
+  end
+
+  # `Selection.modify` to a line's boundary goes to its logical start or end, wherever the reordering put that: Chrome
+  # and Firefox both `7 0 0 7 7 0` here (selection/bidi/modify.tentative.html's contract).
+  it 'extends a selection to the logical boundary of a mixed line' do
+    session = visit('<div id=r dir=rtl>אבג abc</div><div id=l>abc אבג</div><div id=r2 dir=rtl>abc אבג</div>')
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const sel = getSelection();
+        return ['r', 'l', 'r2'].flatMap((id) => ['left', 'right'].map((d) => {
+          sel.collapse(document.getElementById(id), 0);
+          sel.modify('extend', d, 'lineboundary');
+          return sel.focusOffset;
+        }));
+      })()
+    JS
+    expect(got).to eq([7, 0, 0, 7, 7, 0])
+  end
+
+  # The painter draws each piece in its level's direction, where the line put it: an outside marker of a right-to-left
+  # list item reads `1.` from the right — Firefox shows `ff .1`, the period left of the digit.
+  it 'paints a right-to-left marker in visual order' do
+    session = visit('<ol dir=rtl style="margin:0;padding:0 40px;width:200px"><li>ff</li></ol>')
+    runs = session.evaluate_script('RustyRacer.steps.paintRuns()')
+    expect(runs.map {|r| [r['text'], r['rtl']] }).to eq([['ff', false], ['1', false], ['.', true]])
+    runs.map {|r| r['x'] }.zip([220.8, 259.2, 249.6]).each {|x, want| expect(x).to be_within(0.05).of(want) }
+  end
+end

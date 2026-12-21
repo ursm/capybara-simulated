@@ -1126,15 +1126,16 @@ RSpec.describe 'native layout L2 text-block' do
       chrome_y: 13.5
     )
   end
-  # …and a held box follows a `position: relative` inline it waits in. In an rtl block with LTR text what differs is
-  # BIDI — Chrome reorders the trailing ` t` (the inline-block lands at 50 where native puts it at 30.8) and puts the
-  # marker before the LTR run `cc`, at 80.8 — which is the excluded subsystem, not a box rule.
-  it 'places a held marker in an rtl inline-block by native\'s bidi-less order (shared)' do
+  # …and a held box follows a `position: relative` inline it waits in, in an rtl block with LTR text: the marker
+  # before the LTR run `cc`, its right edge — the containing block's direction is rtl (CSS 2.1 §10.3.7) — at the
+  # static position, 77.8 as Firefox has it, where Chrome puts its LEFT edge there, by the placeholder's own level
+  # (80.796875).
+  it 'places a held marker in an rtl inline-block by its containing block\'s direction (shared)' do
     expect_layout(
       '<div style="position:relative;width:100px;font:16px monospace;direction:rtl"><span style="padding-left:6px">' \
       '<span style="display:inline-block;width:50px">bb <span style="padding-left:4px"><i id="m" style="position:absolute;width:3px;height:3px"></i>cc</span></span></span> t</div>',
       chrome_y:        22,
-      shared_x:        73.8,
+      shared_x:        77.8,
       shared_x_chrome: 80.796875
     )
   end

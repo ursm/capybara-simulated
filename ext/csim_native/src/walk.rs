@@ -5201,6 +5201,8 @@ impl<'a> Walk<'a> {
             rel_yf: rel.yf,
             rel_yi: rel.yi,
             rel_math,
+            unicode_bidi: unicode_bidi(cs),
+            rtl: cs.get_inherited_box().direction == Direction::Rtl,
         });
         Ok(self.entries.len() - 1)
     }
@@ -6482,6 +6484,18 @@ fn line_align(style: &ComputedValues) -> u8 {
 // plaintext`, CSS Writing Modes 3 §2.4.2).
 fn plaintext(style: &ComputedValues) -> bool {
     style.get_text().unicode_bidi == style::computed_values::unicode_bidi::T::Plaintext
+}
+// An inline box's `unicode-bidi`, as the line layout reads it (bidi.rs `BIDI_*`).
+fn unicode_bidi(style: &ComputedValues) -> u8 {
+    use style::computed_values::unicode_bidi::T as UnicodeBidi;
+    match style.get_text().unicode_bidi {
+        UnicodeBidi::Normal => crate::bidi::BIDI_NORMAL,
+        UnicodeBidi::Embed => crate::bidi::BIDI_EMBED,
+        UnicodeBidi::Isolate => crate::bidi::BIDI_ISOLATE,
+        UnicodeBidi::BidiOverride => crate::bidi::BIDI_OVERRIDE,
+        UnicodeBidi::IsolateOverride => crate::bidi::BIDI_ISOLATE_OVERRIDE,
+        UnicodeBidi::Plaintext => crate::bidi::BIDI_PLAINTEXT,
+    }
 }
 // Whether an inline box isolates its content from the paragraph around it (`isolate`, `isolate-override`, `plaintext`):
 // a neutral to that paragraph's direction (`Run::isolated`).
