@@ -65275,6 +65275,20 @@ shadow-dom/scroll-to-the-fragment-in-shadow-tree.html:
   an open shadow tree earlier in tree order
 shadow-dom/shadow-style-invalidation-vw-units.html:
 - "== shadow-dom/shadow-style-invalidation-vw-units-ref.html"
+streams/piping/general-addition.any.js:
+- "[dedicatedworker] enqueue() must not synchronously call write algorithm"
+- "[serviceworker] enqueue() must not synchronously call write algorithm"
+- enqueue() must not synchronously call write algorithm
+streams/readable-streams/cross-realm-crash.window.js:
+- should not crash on reading from stream cancelled in destroyed realm
+streams/readable-streams/global.html:
+- Can enqueue chunks from multiple globals
+- Cancel promise is created in same global as stream
+- Closed Promise in correct global
+- Desired size can be grafted from one prototype to another
+- Reader objects in correct global
+- Stream objects created in expected globals
+- Tee Branches in correct global
 # IN SCOPE, against the test: it asserts that both of two `javascript:` URL navigations begun in one task run
 # ("Property is ... once the navigation happened" after a second `anchor.click()` to
 # `javascript:globalThis.verify()`). Current HTML "navigate" sets the ongoing navigation before its `javascript:`

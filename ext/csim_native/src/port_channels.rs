@@ -102,9 +102,9 @@ pub(crate) fn closed(partition: u64, end: String) {
     gone.into_iter().flat_map(|e| e.pending).for_each(|data| crate::clone::drop_wire(partition, &data));
 }
 
-// A message posted at end `from` (none where that end is closed, or unknown: a worker's post and its close in one turn
-// reach here after the close, its signals about ends handled ahead of its messages): `[the other end, its holder]` to
-// deliver it to, nil where it waits for one.
+// A message posted at end `from` (none where that end is closed, or unknown — a worker's post and its close in one turn
+// reach here before the close, worker_delivery.rs): `[the other end, its holder]` to deliver it to, nil where it waits
+// for one.
 pub(crate) fn post(partition: u64, from: String, data: String) -> Option<(String, Holder)> {
     let mut reg = lock();
     if reg.get(&(partition, from.clone())).is_none_or(|e| e.closed) {

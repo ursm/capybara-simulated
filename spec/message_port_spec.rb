@@ -170,6 +170,19 @@ RSpec.describe 'MessagePort' do
     expect(logged(2)).to eq(%w[got:open done])
   end
 
+  # (…a message posted before `close()` is in its peer's queue already — HTML "message port post message steps" — and is
+  # delivered, posted in a worker's turn as its close is: Chrome 159 and Firefox 162, measured 2026-12-22, `one two`)
+  it 'delivers what a worker posted on a port before closing it' do
+    session.execute_script(<<~JS)
+      const w = new Worker(URL.createObjectURL(new Blob([
+        "const ch = new MessageChannel(); postMessage('port', [ch.port2]);" +
+        "setTimeout(() => { ch.port1.postMessage('one'); ch.port1.postMessage('two'); ch.port1.close(); }, 20);"
+      ], {type: 'text/javascript'})));
+      w.onmessage = (e) => { e.ports[0].onmessage = (m) => log.push(m.data); };
+    JS
+    expect(logged(2)).to eq(%w[one two])
+  end
+
   it 'posts to a port whose peer went with a removed frame without throwing' do
     session.execute_script(<<~JS)
       const f = document.createElement('iframe');

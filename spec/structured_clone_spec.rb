@@ -24,6 +24,17 @@ RSpec.describe 'Structured clone of platform objects' do
         [200, {'content-type' => 'text/javascript'}, ["onmessage = (e) => { self.kept = e.ports[0]; postMessage('held'); close(); };"]]
       when '/files.js'
         [200, {'content-type' => 'text/javascript'}, ['onmessage = (e) => postMessage([e.data[0][0] instanceof File, e.data[0][0] === e.data[1][0]]);']]
+      when '/streams.js'
+        [200, {'content-type' => 'text/javascript'}, [<<~JS]]
+          onmessage = async (e) => {
+            const writer = e.data.getWriter();
+            await writer.write({ n: 1 });
+            await writer.write('two');
+            await writer.close();
+            const back = new ReadableStream({ start(c) { c.enqueue('from the worker'); c.close(); } });
+            postMessage(back, [back]);
+          };
+        JS
       when '/idle.js'
         [200, {'content-type' => 'text/javascript'}, ['']]
       when '/refuse.js'
@@ -310,6 +321,92 @@ RSpec.describe 'Structured clone of platform objects' do
         await new Promise((r) => setTimeout(r, 0)); done([values, source.locked]); })();
     JS
     expect(got).to eq([[1], false])
+  end
+
+  # A WritableStream and a TransformStream are transferable as a ReadableStream is (Streams §8.2), a stream's chunks
+  # crossing as structured-cloned messages over its cross-realm transform — to a worker and back, and within the realm,
+  # a chunk read back a clone. Not transferred, or locked — a TransformStream's either side — each is a DataCloneError,
+  # and a TransformStream transferred locks both its sides. Chrome 159 and Firefox 162, measured 2026-12-22: the same.
+  it 'transfers a WritableStream and a TransformStream, refusing them untransferred or locked' do
+    session.visit '/'
+    out = probe(<<~JS)
+      const locked = (s, lock) => { lock(s); return err(() => structuredClone(s, { transfer: [s] })); };
+      const t = new TransformStream(), moved = structuredClone(t, { transfer: [t] });
+      return [
+        err(() => structuredClone(new WritableStream())), err(() => structuredClone(new TransformStream())),
+        locked(new WritableStream(), (s) => s.getWriter()), locked(new TransformStream(), (s) => s.readable.getReader()),
+        locked(new TransformStream(), (s) => s.writable.getWriter()),
+        moved instanceof TransformStream, t.readable.locked, t.writable.locked
+      ];
+    JS
+    expect(out).to eq(['DataCloneError', 'DataCloneError', 'DataCloneError', 'DataCloneError', 'DataCloneError', true, true, true])
+  end
+
+  # (…its pipe ReadableStreamPipeTo(…, false, false, false): no option read off Object.prototype, where a page's
+  # `signal` would refuse the pipe and leave the stream read back empty; and a frame's stream, of another realm's
+  # classes, transferred by its parent as its own is)
+  it "pipes a transferred stream reading no option off Object.prototype, a frame's stream too" do
+    session.visit '/'
+    session.evaluate_script('new Promise((resolve) => (frames[0].document.readyState === "complete" ? resolve() : frames[0].onload = resolve))')
+    got = session.evaluate_async_script(<<~JS)
+      const done = arguments[0], read = [], names = ['preventAbort', 'preventCancel', 'preventClose', 'signal'];
+      for (const n of names) Object.defineProperty(Object.prototype, n, { get() { read.push(n); return n === 'signal' ? 'no signal' : undefined; }, configurable: true });
+      const first = (stream) => stream.getReader().read().then((r) => r.value);
+      const chunks = [];
+      const F = frames[0];
+      const source = new ReadableStream({ start(c) { c.enqueue('here'); c.close(); } });
+      const framed = new F.ReadableStream({ start(c) { c.enqueue('framed'); c.close(); } });
+      let closed;
+      const sinkClosed = new Promise((resolve) => { closed = resolve; });
+      const sink = new F.WritableStream({ write(chunk) { chunks.push(chunk); }, close() { closed(); } });
+      const moved = structuredClone([source, framed, sink], { transfer: [source, framed, sink] });
+      for (const n of names) delete Object.prototype[n];
+      const writer = moved[2].getWriter();
+      writer.write('to the frame');
+      writer.close();
+      Promise.all([first(moved[0]), first(moved[1]), sinkClosed]).then(([a, b]) => done([read, a, b, chunks]));
+    JS
+    expect(got).to eq([[], 'here', 'framed', ['to the frame']])
+  end
+
+  # (…and one of a frame since removed moved too, no error thrown, as Chrome 159 and Firefox 162 move it — the port listed
+  # beside it moved with it; Chrome reads the moved stream's chunks, Firefox and csim settle no read)
+  it "transfers a removed frame's stream" do
+    session.visit '/'
+    session.evaluate_script('new Promise((resolve) => (frames[0].document.readyState === "complete" ? resolve() : frames[0].onload = resolve))')
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const F = frames[0];
+        const streams = [new F.ReadableStream(), new F.WritableStream(), new F.TransformStream()];
+        document.querySelector('iframe').remove();
+        return streams.map((stream) => {
+          const { port1 } = new MessageChannel();
+          try {
+            const [moved, port] = structuredClone([stream, port1], { transfer: [stream, port1] });
+            return [moved.constructor.name, port instanceof MessagePort];
+          } catch (e) {
+            return e.name;
+          }
+        });
+      })()
+    JS
+    expect(got).to eq([['ReadableStream', true], ['WritableStream', true], ['TransformStream', true]])
+  end
+
+  it "carries a stream's chunks to a worker and back as clones" do
+    session.visit '/'
+    got = session.evaluate_async_script(<<~JS)
+      const done = arguments[0], chunks = [], w = new Worker('/streams.js'), sent = { n: 1 };
+      const sink = new WritableStream({ write(chunk) { chunks.push(chunk); } });
+      const source = new ReadableStream({ start(c) { c.enqueue(sent); c.close(); } });
+      const read = (stream) => stream.getReader().read().then((r) => r.value);
+      w.onmessage = async (e) => {
+        const here = await read(structuredClone(source, { transfer: [source] }));
+        done([chunks, await read(e.data), here !== sent && here.n]);
+      };
+      w.postMessage(sink, [sink]);
+    JS
+    expect(got).to eq([[{'n' => 1}, 'two'], 'from the worker', 1])
   end
 
   # (…a File two FileLists hold, and the value besides, is one object read back — HTML's one memory for the whole

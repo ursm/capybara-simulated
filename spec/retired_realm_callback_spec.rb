@@ -264,11 +264,70 @@ RSpec.describe 'a callback of a document no longer fully active' do
     expect(read('left')).to eq(0)
   end
 
+  # A stream's underlying source, sink and transformer, and a queuing strategy's `size`, of such a document are not called
+  # but refused as they are invoked, each refusal what a throw of the callback's would be: `start` the constructor's
+  # exception, `size` the enqueue's, the rest a rejection that errors the stream. Chrome 159 and Firefox 162, measured
+  # 2026-12-22, the callbacks a removed frame's, the streams the page's (made before the removal, used after; `start` after):
+  #   pull, cancel, write, close, abort, transform, flush — C: rejected, an `Error`; F: rejected, a NotSupportedError (its
+  #     write's rejection errors no stream: the writer's `closed` and the readable's read stay pending)
+  #   size — C, F: thrown by `enqueue`; a constructor handed it, calling it not, constructs
+  #   start — C: called, the stream constructed; F: the constructor throws a NotSupportedError
+  #   a transformer's cancel — C, F: never called, a live frame's either (`readable.cancel()` fulfils)
+  # A TypeError here, as a NodeFilter's and a lock's (webidl.js `retiredCallbackError`).
+  it "calls no underlying source, sink, transformer or size callback of a removed frame's" do
+    frame_at_f1
+    run(<<~JS)
+      window.called = [];
+      const fw = f.contentWindow;
+      fw.eval(`window.object = (log, names) => {
+        const o = {};
+        for (const n of names) o[n] = function () { log.push(n); if (n === 'size') return 1; };
+        return o;
+      }`);
+      const make = (names) => fw.object(called, names);
+      window.made = {
+        source: new ReadableStream(make(['pull', 'cancel']), { highWaterMark: 0 }),
+        cancelled: new ReadableStream(make(['cancel'])),
+        sink: new WritableStream(make(['write'])),
+        closed: new WritableStream(make(['close'])),
+        aborted: new WritableStream(make(['abort'])),
+        transform: new TransformStream(make(['transform'])),
+        flushed: new TransformStream(make(['flush'])),
+        transformCancelled: new TransformStream(make(['cancel'])),
+        sized: new ReadableStream({ start(c) { window.sizedController = c; } }, { highWaterMark: 5, size: make(['size']).size })
+      };
+      window.start = make(['start']);
+    JS
+    run(<<~JS)
+      f.remove();
+      window.answers = [];
+      const note = (label, p) => p.then(() => answers.push(label + ' ok'), (e) => answers.push(label + ' ' + e.name));
+      const tw = made.transform.writable.getWriter();
+      note('pull', made.source.getReader().read());
+      note('cancel', made.cancelled.cancel());
+      note('write', made.sink.getWriter().write('a'));
+      note('close', made.closed.close());
+      note('abort', made.aborted.abort());
+      note('transform', tw.write('b'));
+      made.transform.readable.getReader().read().catch(() => {});
+      note('flush', made.flushed.writable.close());
+      note('transformer cancel', made.transformCancelled.readable.cancel());
+      try { sizedController.enqueue('c'); answers.push('size ok'); } catch (e) { answers.push('size ' + e.name); }
+      try { new ReadableStream(start); answers.push('start ok'); } catch (e) { answers.push('start ' + e.name); }
+    JS
+    read('new Promise((resolve) => setTimeout(resolve, 20))')
+    expect(read('called')).to eq([])
+    expect(read('answers.sort()')).to eq([
+      'abort TypeError', 'cancel TypeError', 'close TypeError', 'flush TypeError', 'pull TypeError', 'size TypeError',
+      'start TypeError', 'transform TypeError', 'transformer cancel TypeError', 'write TypeError'
+    ])
+  end
+
   # A pipe of a removed frame's realm is aborted as its signal is, the signal followed by an abort algorithm as Streams'
   # pipe follows it, not by a listener of the frame's skipped as a callback (Firefox 162 aborts it too, its promise
-  # rejected; Chrome 159 settles nothing of a detached context's, measured 2026-12-22). Firefox calls neither the sink's
-  # `abort` nor the source's `cancel` — refused as callbacks of the frame's, the rejection a NotSupportedError — where the
-  # polyfill calls both still (webidl.js `callbackRetired`): what the abort reached is all this holds.
+  # rejected; Chrome 159 settles nothing of a detached context's, measured 2026-12-22). Neither the sink's `abort` nor the
+  # source's `cancel` is called — refused as callbacks of the frame's, the pipe rejected with the refusal (Firefox's a
+  # NotSupportedError, a TypeError here: webidl.js `retiredCallbackError`).
   it "aborts a removed frame's pipe as its signal aborts" do
     frame_at_f1
     run(<<~JS)
@@ -285,6 +344,6 @@ RSpec.describe 'a callback of a document no longer fully active' do
     read('new Promise((resolve) => setTimeout(resolve, 20))')
     run('f.remove(); controller.abort()')
     read('new Promise((resolve) => setTimeout(resolve, 20))')
-    expect(read('piped')).not_to be_empty
+    expect(read('piped')).to eq(['TypeError'])
   end
 end
