@@ -243,4 +243,27 @@ RSpec.describe 'a callback of a document no longer fully active' do
     run('navigator.locks.query().then((q) => { window.left = q.held.length + q.pending.length; })')
     expect(read('left')).to eq(0)
   end
+
+  # A pipe of a removed frame's realm is aborted as its signal is, the signal followed by an abort algorithm as Streams'
+  # pipe follows it, not by a listener of the frame's skipped as a callback: its sink aborted, its source cancelled, its
+  # promise rejected (Firefox 162 aborts it — its callbacks refused, a NotSupportedError; Chrome 159 settles nothing of a
+  # detached context's, measured 2026-12-22).
+  it "aborts a removed frame's pipe as its signal aborts" do
+    frame_at_f1
+    run(<<~JS)
+      window.piped = [];
+      const fw = f.contentWindow;
+      fw.eval(`window.pipe = (signal, log) => {
+        const source = new ReadableStream({ pull() {}, cancel() { log.push('cancel'); } });
+        const sink = new WritableStream({ abort() { log.push('abort'); } });
+        source.pipeTo(sink, { signal }).catch((e) => log.push(e.name));
+      }`);
+      window.controller = new AbortController();
+      fw.pipe(controller.signal, piped);
+    JS
+    read('new Promise((resolve) => setTimeout(resolve, 20))')
+    run('f.remove(); controller.abort()')
+    read('new Promise((resolve) => setTimeout(resolve, 20))')
+    expect(read('piped')).to contain_exactly('abort', 'cancel', 'AbortError')
+  end
 end
