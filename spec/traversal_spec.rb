@@ -115,8 +115,8 @@ RSpec.describe 'traversal' do
   end
 end
 
-# A filter of the page's runs over a frame's document too (it was refused as no longer runnable: the frame's realm looked
-# for the page's among its own child realms).
+# A filter of the page's runs over a frame's document too: a live document's filter is runnable whichever realm's
+# traverser calls it.
 RSpec.describe 'traversal filters across frames' do
   let(:session) { simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><body><iframe srcdoc="<p>x<b>y</b>"></iframe>']] }) }
 

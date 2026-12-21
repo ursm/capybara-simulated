@@ -62,7 +62,8 @@ RSpec.describe "a pipe's signal" do
   it 'refuses what is no AbortSignal' do
     got = pipe(<<~JS)
       const fake = { aborted: false, reason: undefined, addEventListener() {}, removeEventListener() {} };
-      const to = await new ReadableStream().pipeTo(new WritableStream(), { signal: fake }).then(() => 'piped', (e) => e.name);
+      const piped = new ReadableStream().pipeTo(new WritableStream(), { signal: fake }).then(() => 'piped', (e) => e.name);
+      const to = await Promise.race([piped, new Promise((resolve) => setTimeout(() => resolve('followed'), 50))]);
       let through;
       try { new ReadableStream().pipeThrough(new TransformStream(), { signal: fake }); through = 'piped'; } catch (e) { through = e.name; }
       return [to, through];

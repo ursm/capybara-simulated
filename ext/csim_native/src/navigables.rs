@@ -1111,17 +1111,32 @@ impl RealmArena {
         next.filter(|&r| r != realm && !self.is_dropped(r) && self.realm_state(r).is_some()).unwrap_or(realm)
     }
     // Whether realm `realm`'s window has no browsing context any more (HTML: "set document's browsing context to null", as
-    // a document is destroyed): its frame removed, or a frame above it, or its pop-up closed — a navigable lost
-    // (`lost_navigable`) whose container is in no live navigable's document, or in that of another realm's that has none
-    // either. Not a frame whose container stays in a document its parent's NAVIGATION left, which keeps its URL: WPT
-    // opening-the-input-stream/url.window.js reads its Location as its own ("active but not fully active document"),
-    // as Chrome and Firefox do (measured 2026-12-22), though HTML destroys that document too, not being kept in a bfcache.
+    // a document is destroyed): its frame removed, or a frame above it, or its pop-up closed. Walked up from its own: a
+    // navigable lost (`lost_navigable`) to its container's document, while that is in a live navigable's; a document a
+    // navigation of its frame left to that navigable's container, while there is one (`navigable_ids`), and a pop-up's
+    // to the document its window is at now. Not a frame whose container stays in a document its parent's NAVIGATION left,
+    // whose navigable goes on: WPT opening-the-input-stream/url.window.js reads its Location as its own ("active but not
+    // fully active document"), as Chrome and Firefox do (measured 2026-12-22), though HTML destroys that document too,
+    // not being kept in a bfcache.
     pub(crate) fn browsing_context_gone(&self, mut realm: i32) -> bool {
+        let nav = &self.navigables;
         for _ in 0..MAX_NESTING {
-            if !self.navigables.lost_navigable(realm) {
+            let up = if nav.lost_navigable(realm) {
+                self.live_container(realm)
+            } else if nav.fully_active(realm) {
                 return false;
-            }
-            match self.live_container(realm).and_then(|c| self.get(c)) {
+            } else if let Some(&id) = nav.navigable_ids.get(&realm) {
+                nav.children.iter().find(|(_, child)| child.id == id).map(|(&container, _)| container)
+            } else {
+                match nav.window_keys.get(&realm).and_then(|key| nav.window_realms.get(key)) {
+                    Some(&now) if now != realm => {
+                        realm = now;
+                        continue;
+                    }
+                    _ => return false,
+                }
+            };
+            match up.and_then(|c| self.get(c)) {
                 Some(container) => realm = container.realm,
                 None => return true,
             }
