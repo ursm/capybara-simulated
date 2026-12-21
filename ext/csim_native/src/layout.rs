@@ -1288,6 +1288,10 @@ pub(crate) struct Box {
     // A line-clamp container's CLAMP POINT, from its border box's top, where it has one (`LineClampPass`): its content
     // after it is visually suppressed — no scrollable overflow of the box (geometry.rs `extent`).
     pub(crate) clamp_point: Option<f64>,
+    // Whether the box is VISUALLY SUPPRESSED (§5.3.1): one a line-clamp container's flow holds after its clamp point — an
+    // in-flow child of a block from the box the point stands before on, or an atomic of a line after it — and so painted
+    // and hit as nothing (hit_test.rs `suppressed_at`), its own content with it.
+    pub(crate) suppressed: bool,
     // …and, an out-of-flow box in the area of a grid that is its containing block, that area — `[left, top, width, height]`
     // from the grid's padding box — which its insets are of (CSS Grid 2 §10.1).
     pub(crate) area: Option<[f64; 4]>,
@@ -1295,7 +1299,7 @@ pub(crate) struct Box {
 impl Box {
     // The box of node `nid` at `[x, y, w, h]`, and nothing else about it.
     pub(crate) fn at(nid: f64, [x, y, w, h]: [f64; 4]) -> Box {
-        Box { nid, x, y, w, h, first_baseline: None, last_baseline: None, inline_block_baseline: None, natural_h: None, clamped_h: false, cb_w: None, used_margins: None, rel: [0.0; 2], edges: None, out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, clamp_point: None, area: None }
+        Box { nid, x, y, w, h, first_baseline: None, last_baseline: None, inline_block_baseline: None, natural_h: None, clamped_h: false, cb_w: None, used_margins: None, rel: [0.0; 2], edges: None, out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None }
     }
 }
 pub(crate) const CLIP_X: u8 = 1;
@@ -5564,6 +5568,17 @@ fn measure_uncached(
                     boxes[i].first_baseline = ll.first.map(|(top, asc)| content_top_rel + top + asc);
                     boxes[i].last_baseline = ll.last.map(|(top, asc)| content_top_rel + top + asc);
                     boxes[i].inline_block_baseline = boxes[i].last_baseline;
+                    // Where a line-clamp container's clamp point falls after one of these lines, the content height ends there,
+                    // a float it holds left out with the rest, the last baseline is that line's, the suppressed lines "not
+                    // taken into account", and an atomic of a later line is suppressed (§5.3.1).
+                    let clamp = line_clamp_lines(i, ll.counted_lines.len()).and_then(|k| ll.counted_lines.get(k.checked_sub(1)?).copied());
+                    if let Some((baseline, _)) = clamp {
+                        boxes[i].last_baseline = Some(content_top_rel + baseline);
+                        boxes[i].inline_block_baseline = boxes[i].last_baseline;
+                    }
+                    if n.line_clamp > 0 {
+                        boxes[i].clamp_point = clamp.map(|(_, bottom)| content_top_rel + bottom);
+                    }
                     // Each native atomic drops from its line's top to where its own baseline meets the line's.
                     for a in ll.atomics {
                         let r = local[a.run];
@@ -5581,6 +5596,7 @@ fn measure_uncached(
                         };
                         boxes[c].x = n.bl + n.pl + a.x + Input::m(k.ml);
                         boxes[c].y = content_top_rel + a.line_top + dy + Input::m(k.mt);
+                        boxes[c].suppressed = clamp.is_some_and(|(_, bottom)| a.line_top >= bottom);
                     }
                     // …and each OUT-OF-FLOW child records its STATIC POSITION, which is what the flow would
                     // have given it: the inline offset it interrupted and the top of that line (after
@@ -5595,17 +5611,6 @@ fn measure_uncached(
                     for (ci, x, y) in ll.floats {
                         boxes[ci].x = x - bfc_x;
                         boxes[ci].y = y - bfc_y;
-                    }
-                    // (…and where a line-clamp container's clamp point falls after one of these lines, the content height ends
-                    // there, a float it holds left out with the rest, and the last baseline is that line's, the suppressed
-                    // lines "not taken into account": §5.3.1)
-                    let clamp = line_clamp_lines(i, ll.counted_lines.len()).and_then(|k| ll.counted_lines.get(k.checked_sub(1)?).copied());
-                    if let Some((baseline, _)) = clamp {
-                        boxes[i].last_baseline = Some(content_top_rel + baseline);
-                        boxes[i].inline_block_baseline = boxes[i].last_baseline;
-                    }
-                    if n.line_clamp > 0 {
-                        boxes[i].clamp_point = clamp.map(|(_, bottom)| content_top_rel + bottom);
                     }
                     if n.starts_bfc && fc.items.len() > floats_before {
                         let own = fc.items.split_off(floats_before);
@@ -6100,6 +6105,16 @@ fn measure_uncached(
     let (cursor, pending, has_child) = clamp_at.unwrap_or((cursor, pending, has_child));
     if n.line_clamp > 0 {
         boxes[i].clamp_point = clamp_at.map(|_| cursor + pending.value());
+    }
+    // (…and the boxes in flow from the one it stands before on are suppressed — a float too, not an out-of-flow box, whose
+    // containing block decides it. Asked only where a line-clamp container counts, as every box in its flow is measured
+    // afresh; a flag a container that no longer clamps leaves behind is read as none, hit_test.rs `suppressed_at`)
+    if line_clamping() {
+        let mut after = false;
+        for &c in &children[i] {
+            after |= Some(c) == clamp_child;
+            boxes[c].suppressed = after && inputs[c].get().out_of_flow == 0;
+        }
     }
 
     // The block's baselines: the first / last in-flow, non-floated child that has one (`child_baselines`) — before the clamp
@@ -10317,8 +10332,8 @@ mod tests {
         b.height = 30.0;
         let inputs = vec![blk(0.0, -1), a, b];
         let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
-        assert_eq!(bx[1], Box { nid: 1.0, x: 0.0, y: 0.0, w: 800.0, h: 50.0, first_baseline: None, last_baseline: None, inline_block_baseline: None, natural_h: None, clamped_h: false, cb_w: Some(800.0), used_margins: None, rel: [0.0; 2], edges: Some([0.0; 12]), out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, clamp_point: None, area: None });
-        assert_eq!(bx[2], Box { nid: 2.0, x: 0.0, y: 50.0, w: 800.0, h: 30.0, first_baseline: None, last_baseline: None, inline_block_baseline: None, natural_h: None, clamped_h: false, cb_w: Some(800.0), used_margins: None, rel: [0.0; 2], edges: Some([0.0; 12]), out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, clamp_point: None, area: None });
+        assert_eq!(bx[1], Box { nid: 1.0, x: 0.0, y: 0.0, w: 800.0, h: 50.0, first_baseline: None, last_baseline: None, inline_block_baseline: None, natural_h: None, clamped_h: false, cb_w: Some(800.0), used_margins: None, rel: [0.0; 2], edges: Some([0.0; 12]), out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None });
+        assert_eq!(bx[2], Box { nid: 2.0, x: 0.0, y: 50.0, w: 800.0, h: 30.0, first_baseline: None, last_baseline: None, inline_block_baseline: None, natural_h: None, clamped_h: false, cb_w: Some(800.0), used_margins: None, rel: [0.0; 2], edges: Some([0.0; 12]), out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None });
         assert_eq!(bx[0].h, 80.0); // root auto height = 50 + 30
     }
 
@@ -10491,7 +10506,7 @@ mod tests {
         let inputs = vec![blk(0.0, -1), owner, f];
         let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
         assert_eq!(bx[1].h, 120.0); // owner contains the float
-        assert_eq!(bx[2], Box { nid: 2.0, x: 0.0, y: 0.0, w: 80.0, h: 120.0, first_baseline: None, last_baseline: None, inline_block_baseline: None, natural_h: None, clamped_h: false, cb_w: Some(800.0), used_margins: None, rel: [0.0; 2], edges: Some([0.0; 12]), out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, clamp_point: None, area: None });
+        assert_eq!(bx[2], Box { nid: 2.0, x: 0.0, y: 0.0, w: 80.0, h: 120.0, first_baseline: None, last_baseline: None, inline_block_baseline: None, natural_h: None, clamped_h: false, cb_w: Some(800.0), used_margins: None, rel: [0.0; 2], edges: Some([0.0; 12]), out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None });
     }
 
     #[test]

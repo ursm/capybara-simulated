@@ -603,19 +603,53 @@ impl<'a> Painting<'a> {
     }
 }
 
-// Is the viewport point past the clamp point of a line-clamp container whose flow holds `id` — content there "visually
-// suppressed" (CSS Overflow 4 §5.3), not painted and so not hit, as in Firefox (Chrome paints it)? Asked of the
-// containers up the chain, an inner one's flow being the outer's too, as far as an out-of-flow box, which is no flow's.
+// Is `id`'s box under the viewport point VISUALLY SUPPRESSED (CSS Overflow 4 §5.3) — "treated as content hidden by
+// 'overflow: clip'", and so not hit? Chrome and Firefox still hit it; the explicit text decides. It is where it, or a box
+// it is in, is one the layout suppressed (`Box::suppressed`), or where the fragment of an inline box under the point is
+// on a line after the clamp point — of the container's own flow, through plain blocks alone, not the lines of an
+// inline-block or another formatting context of their own — short of a line-clamp container that has one (an inner
+// container's flow being the outer's too) and of an out-of-flow box, which is no flow's. A box of an earlier line or
+// block keeps its hit however far below the clamp point it reaches.
 fn suppressed_at(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> bool {
+    let Some(node) = arena.get(id) else { return false };
+    // (…the fragment's top in layout coordinates, unscrolled, as the clamp point is)
+    let fragment_top = || -> Option<f64> {
+        let frags = laid_frags(arena, node)?;
+        let [px, py] = untransformed(arena, id, x, y)?;
+        let [sx, sy] = crate::geometry::scroll_shift(arena, id);
+        let (px, py) = (px + sx, py + sy);
+        frags.iter().find(|&&[fx, fy, fw, fh]| px >= fx && px < fx + fw && py >= fy && py < fy + fh).map(|f| f[1])
+    };
+    let plain_block = |at: NodeId| {
+        let d = arena.get(at).zip(box_style(arena, at)).map(|(n, s)| s.get_box().walk_display(n.rendering_tag()));
+        d.is_some_and(|d| matches!(d.outside(), DisplayOutside::Block) && matches!(d.inside(), DisplayInside::Flow))
+    };
+    // (…through plain blocks alone from `id` up to the container `p`, asked only where there is one)
+    let in_flow = |p: NodeId| {
+        let mut at = box_parent(arena, id);
+        while let Some(b) = at.filter(|&b| b != p) {
+            if !plain_block(b) {
+                return false;
+            }
+            at = box_parent(arena, b);
+        }
+        true
+    };
+    let mut flagged = false;
     let mut at = id;
     loop {
-        if arena.get(at).and_then(|n| laid(arena, n)).is_some_and(|b| b.out_of_flow != 0) {
+        let b = arena.get(at).and_then(|n| laid(arena, n));
+        if b.is_some_and(|b| b.out_of_flow != 0) {
             return false;
         }
+        flagged |= b.is_some_and(|b| b.suppressed);
         let Some(p) = box_parent(arena, at) else { return false };
         if let Some(clamp) = arena.get(p).and_then(|n| laid(arena, n)).and_then(|b| b.clamp_point) {
-            let (Some([_, py]), Some([_, top, _, _])) = (untransformed(arena, p, x, y), laid_out_box(arena, p)) else { return false };
-            if py >= top + clamp {
+            if flagged {
+                return true;
+            }
+            let line = crate::geometry::placed_box(arena, p).map(|b| b[1] + clamp);
+            if line.zip(fragment_top()).is_some_and(|(line, top)| top >= line) && in_flow(p) {
                 return true;
             }
         }

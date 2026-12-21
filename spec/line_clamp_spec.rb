@@ -147,13 +147,34 @@ RSpec.describe 'line clamping' do
 
   # Suppressed content takes no hit: §5.3 treats it "as content hidden by 'overflow: clip'". Past the clamp point of a
   # container that does not clip, the point finds the box after it. Chrome and Firefox (Playwright's build) both still hit
-  # the suppressed span — the explicit text decides it.
+  # the suppressed span — the explicit text decides it. What is NOT suppressed keeps its hit below the point: an
+  # inline-block of the last line hanging past it, and a float before it (Chrome alike).
   it 'hits none of the suppressed content' do
-    body = %(<div id="m" style="#{LINE_CLAMP_STYLE};width:300px"><span id="s">#{LINE_CLAMP_TEXT}</span></div><div id="after" style="height:50px"></div>)
+    body = %(<div id="m" style="#{LINE_CLAMP_STYLE};width:300px"><span id="s">#{LINE_CLAMP_TEXT}</span></div><div id="after" style="height:50px"></div>) +
+           %(<div id="n" style="#{LINE_CLAMP_STYLE};width:300px">aa<br>bb <span id="ib" style="display:inline-block;width:40px;height:20px;margin-bottom:-30px"></span><br>cc</div><div style="height:40px"></div>) +
+           %(<div id="f" style="#{LINE_CLAMP_STYLE};width:300px;height:100px"><div id="fl" style="float:left;width:20px;height:80px"></div>aa bb cc<br>dd<br>ee</div>)
     with_simulated_session(page(body)) do |s|
       s.visit '/'
-      expect(s.evaluate_script(<<~JS)).to eq(%w[s after])
-        [10, 50].map((y) => document.elementFromPoint(10, document.getElementById('m').getBoundingClientRect().y + y).id)
+      expect(s.evaluate_script(<<~JS)).to eq(%w[s after ib fl])
+        (() => { const at = (id, dx, dy) => { const r = document.getElementById(id).getBoundingClientRect(); return document.elementFromPoint(r.x + dx, r.y + dy).id; };
+                 const ib = document.getElementById('ib').getBoundingClientRect();
+                 return [at('m', 10, 10), at('m', 10, 50), document.elementFromPoint(ib.x + 5, ib.bottom - 3).id, at('f', 5, 60)]; })()
+      JS
+    end
+  end
+
+  # …and through the blocks of its flow: the lines of the block holding the clamp point are suppressed past it and a block
+  # after it is, whole; the lines of an inline-block on a line before it are no lines of the container's flow, and keep
+  # their hit below it. (Chrome hits all three; Firefox, Playwright's build, the first two.)
+  it 'hits none of the suppressed content of its blocks' do
+    body = %(<div id="a" style="#{LINE_CLAMP_STYLE};width:300px"><div>aa</div><div><span id="as">bb<br>cc<br>dd</span></div></div><div style="height:60px"></div>) +
+           %(<div id="b" style="#{LINE_CLAMP_STYLE};width:300px">aa<br>bb <span style="display:inline-block;width:60px;vertical-align:top"><span id="bs">xx<br>yy<br>zz</span></span><br>cc</div><div style="height:60px"></div>) +
+           %(<div id="c" style="#{LINE_CLAMP_STYLE};width:300px"><div>aa</div><div>bb</div><div id="cb">cc</div></div><div style="height:60px"></div>)
+    with_simulated_session(page(body)) do |s|
+      s.visit '/'
+      expect(s.evaluate_script(<<~JS)).to eq(['as', '', 'bs', 'bs', ''])
+        (() => { const at = (id, dx, dy) => { const r = document.getElementById(id).getBoundingClientRect(); return document.elementFromPoint(r.x + dx, r.y + dy).id; };
+                 return [at('a', 5, 30), at('a', 5, 50), at('b', 40, 30), at('b', 40, 50), at('c', 5, 50)]; })()
       JS
     end
   end
