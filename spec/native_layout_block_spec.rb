@@ -198,17 +198,17 @@ RSpec.describe 'native layout L1 block-flow', engine_global: true do
     HTML
   end
 
-  # A display with no arm of its own — `-webkit-inline-box`, `ruby`, `math`, `flow`, an orphan `table-column` — is laid out
-  # as a plain block. Chrome does otherwise for the WebKit one: `-webkit-inline-box` is inline-level (x 28.8 on the first
-  # line, where native puts it at 0 on the next). The line-clamp idiom is no such display any more: a `-webkit-box` that
-  # clamps computes to `flow-root` and clamps three lines to two, 44 as in Chrome (spec/line_clamp_spec.rb).
+  # A display with no arm of its own — `ruby`, `math`, `flow`, an orphan `table-column` — is laid out as a plain block.
+  # The WebKit pair are no such displays any more: `-webkit-inline-box` is the inline-level legacy box Chrome lays out
+  # (x 28.81 on the first line), and the line-clamp idiom computes to `flow-root` and clamps three lines to two, 44 as in
+  # Chrome (spec/webkit_box_spec.rb, spec/line_clamp_spec.rb).
   it 'lays out a display with no arm of its own as a plain block' do
     clamp = '<div style="width:300px;font:16px monospace"><div id="m" style="display:-webkit-box;-webkit-line-clamp:2;' \
             '-webkit-box-orient:vertical;overflow:hidden">aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz</div></div>'
     inline = '<div style="width:300px;font:16px monospace">aa <span id="m" style="display:-webkit-inline-box">x</span> bb</div>'
     [clamp, inline].each {|body| expect_layout(body) }
     expect(laid_out_rect(clamp)[3]).to eq(44)
-    expect_shared_gap(laid_out_rect(inline)[0], shared: 0, chrome: 28.81, what: "#{inline}: #m x")
+    expect(laid_out_rect(inline)[0]).to be_within(0.05).of(28.81)
     %w[ruby math flow table-column].each do |display|
       expect_layout(%(<div style="width:200px;font:16px monospace">lead <div style="display:#{display};padding:0 5%">aa bb</div> tail</div>))
     end

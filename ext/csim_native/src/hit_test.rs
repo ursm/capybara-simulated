@@ -171,7 +171,9 @@ impl<'a> Painting<'a> {
         while let Some(at) = p.filter(|&at| self.boxless(at) && self.arena.get(at).is_some_and(|n| n.kind == NodeKind::Element)) {
             p = flat_parent(self.arena, at);
         }
-        p.and_then(|p| self.style(p).map(|ps| self.display(p, &ps))).is_some_and(|d| d.is_item_container())
+        // (…but not a legacy box's inline-level child, which is inline content of an anonymous item: walk.rs `legacy_box`)
+        p.and_then(|p| self.style(p).map(|ps| (self.display(p, &ps), crate::walk::legacy_box(&ps))))
+            .is_some_and(|(d, legacy)| d.is_item_container() && !(legacy && crate::walk::legacy_inline_child(s)))
     }
     fn floated(&self, id: NodeId, s: &ComputedValues) -> bool {
         use style::computed_values::position::T as Position;
