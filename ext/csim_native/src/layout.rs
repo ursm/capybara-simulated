@@ -4406,7 +4406,10 @@ const MEASURED_PER_CHUNK: usize = 4;
 // their lines without limit — and a chunk is not kept the pass it is first placed, since one packed afresh on every
 // edit (a wrapper on the edit's spine) never comes back. At the cap, the measures of the chunks the pass does not place
 // go first, once a pass: refusing instead, a list walked afresh filled it with the measures of chunks it had just
-// replaced, and kept nothing new until they idled out.
+// replaced, and kept nothing new until they idled out. The pieces counted are the LAST laid-out pass's (this one's are
+// known only at its end), so a page that shrank keeps the larger cap a pass longer; and the cap is met only by a pass
+// that would keep a measure — one that puts every measure back holds what it holds until its chunks idle out
+// (walk_reuse.rs `IDLE_PASSES`).
 const MEASURED_ROWS_PER_PASS_ROW: usize = 4;
 // Where a pass placed each chunk: the record of its root, the chunk, its records (the root's included), where its
 // runs, grid values and inline entries start, and whether the root's own run range and grid are among them.
@@ -4815,11 +4818,13 @@ fn measure_chunk(
         return fresh;
     }
     // (…kept where it is not first placed, nor inside one being kept, nor refused the last time, and there is room for it —
-    // for its records before it is laid out, and for all it holds after)
+    // for what its last measure held, or its records where it has none, before it is laid out, so one laid out as kept,
+    // nothing in it kept, is seldom thrown away after; and for all it holds after)
     let keeping = !root.fresh && MEASURE_PASS.with(|m| {
         let mut pass = m.borrow_mut();
         let Some(p) = pass.as_mut().filter(|p| !p.keeping && !p.cache.refused.contains(&root.id)) else { return false };
-        p.keeping = p.room_for(root.n, inputs.len());
+        let expected = p.cache.by_chunk.get(&root.id).and_then(|list| list.last()).map_or(root.n, Measured::rows);
+        p.keeping = p.room_for(expected, inputs.len());
         p.keeping
     });
     let indef0 = INDEF_PCT_H_READS.with(|n| n.get());
@@ -4861,10 +4866,11 @@ fn measure_chunk(
     };
     MEASURE_PASS.with(|m| {
         if let Some(p) = m.borrow_mut().as_mut() {
-            // (…less what the measure it replaces held, a chunk holding as many as it keeps)
+            // (…less what the measure it replaces held, a chunk holding as many as it keeps: one that holds no more always
+            // fits)
             let rows = kept.rows();
             let replaced = p.cache.by_chunk.get(&root.id).filter(|list| list.len() >= MEASURED_PER_CHUNK).map_or(0, |list| list[0].rows());
-            if !p.room_for(rows.saturating_sub(replaced), inputs.len()) {
+            if rows > replaced && !p.room_for(rows - replaced, inputs.len()) {
                 return;
             }
             p.cache.kept += 1;
