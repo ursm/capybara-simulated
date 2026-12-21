@@ -459,6 +459,17 @@ const SUPPORT_FILES = [
   'css/reference/pass_if_square_96px_black.html',
   'css/reference/pass_if_pass_below.html',
   'css/support/60x60-green.png',
+  // The class libraries css/css-grid's harness tests are written in: `grid.css` (`.grid` is `display: grid`, the
+  // `firstRowFirstColumn` / `sizedToGridArea` placements, `directionRTL`), `alignment.css` (`alignSelfCenter`,
+  // `justifyContentEnd`, …) and the keyword-size classes. Without them 165 grid tests lay out a stack of BLOCKS and
+  // fail against the grid's figures, which reads as a grid gap when it is a manifest gap — and a few PASS by accident.
+  // The two images are ones its `<img>` items load.
+  'css/support/grid.css',
+  'css/support/alignment.css',
+  'css/support/width-keyword-classes.css',
+  'css/support/height-keyword-classes.css',
+  'css/support/1x1-lime.png',
+  'css/support/blue-100.png',
   // html/rendering pulls these two by absolute path: an image one of its replaced-element
   // reftests renders, and the cross-document stash the details/text-fragment test posts through.
   'css/css-sizing/aspect-ratio/support/100x100-green.png',
