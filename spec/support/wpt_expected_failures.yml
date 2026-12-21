@@ -64515,8 +64515,6 @@ html/interaction/focus/document-level-focus-apis/document-has-system-focus.html:
 html/interaction/focus/sequential-focus-navigation-starting-point.html:
 - Focus navigation starting point should be maintained when slotted focused element
   is removed.
-html/rendering/bidi-rendering/slot-no-isolate-001.html:
-- "== html/rendering/bidi-rendering/slot-no-isolate-001-ref.html"
 html/rendering/bindings/the-select-element-0/option-label.html:
 - "== html/rendering/bindings/the-select-element-0/option-label-ref.html"
 html/rendering/non-replaced-elements/form-controls/input-line-height-computed.html:
