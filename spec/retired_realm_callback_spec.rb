@@ -195,4 +195,27 @@ RSpec.describe 'a callback of a document no longer fully active' do
       'bound:old:/f1', 'proxy:old:/f1', 'requestIdleCallback:old:/f1', 'dispatchEvent', 'push', 'pushMicrotask', 'pushObserver'
     )
   end
+
+  # A NodeFilter of such a document is not called but thrown at — the traverser of its own realm too, which a removed
+  # frame's iterator is, read by the page (Chrome 159 an `Error`, Firefox 162 a NotSupportedError; Web IDL says nothing
+  # yet, whatwg/webidl#993: a TypeError here). Measured 2026-12-22: removed / navigated / the frame's own iterator — C:
+  # Error, F: NotSupportedError, the filter called in neither.
+  it "throws at a NodeFilter of a removed or navigated frame's, the frame's own iterator too" do
+    frame_at_f1
+    run(<<~JS)
+      window.traverse = (it) => { try { it.nextNode(); return 'none'; } catch (e) { return e.name; } };
+      window.fw = f.contentWindow;
+      fw.eval('window.filter = () => { window.called = true; return 1; }');
+      window.own = fw.document.createNodeIterator(fw.document, NodeFilter.SHOW_ALL, fw.filter);
+      window.held = fw.filter;
+      f.remove();
+      window.got = [traverse(own), traverse(document.createNodeIterator(document.body, NodeFilter.SHOW_ALL, held)), !!fw.called];
+    JS
+    expect(read('got')).to eq(['TypeError', 'TypeError', false])
+    run("window.f = document.body.appendChild(Object.assign(document.createElement('iframe'), { src: '/f1' }))")
+    expect(read('f.contentDocument.title')).to eq('old')
+    run("window.held = f.contentWindow.mk('x', []); f.src = '/f2'")
+    expect(read('f.contentDocument.title')).to eq('new')
+    expect(read('traverse(document.createNodeIterator(document.body, NodeFilter.SHOW_ALL, held))')).to eq('TypeError')
+  end
 end

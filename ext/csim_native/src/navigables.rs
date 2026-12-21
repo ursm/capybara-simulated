@@ -1720,7 +1720,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "childNavigables", child_navigables);
     crate::dom::register(scope, ns, "childRealms", child_realms);
     crate::dom::register(scope, ns, "steppedRealms", stepped_realms);
-    crate::dom::register(scope, ns, "realmInTree", realm_in_tree);
     crate::dom::register(scope, ns, "setSteppedWindow", set_stepped_window);
     crate::dom::register(scope, ns, "isSteppedWindow", is_stepped_window_op);
     crate::dom::register(scope, ns, "closeWindow", close_window_op);
@@ -2189,13 +2188,6 @@ fn stepped_realms(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackA
     let cid = realm_id(scope);
     let realms = crate::dom::realm(scope, cid).stepped_realms(cid);
     rv.set(realm_array(scope, &realms));
-}
-
-// __dom.realmInTree(realm) -> whether the realm's document is in the page's browsing-context tree (`realm_in_tree`).
-fn realm_in_tree(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let realm = args.get(0).int32_value(scope).unwrap_or(-1);
-    let cid = realm_id(scope);
-    rv.set_bool(crate::dom::realm(scope, cid).realm_in_tree(realm));
 }
 
 // __dom.setSteppedWindow(realm, on, opener, key) — a window `window.open` made in this isolate stepped by the page's event
