@@ -80,11 +80,72 @@ RSpec.describe 'innerText line breaks' do
     expect(inner_text('x<span style="display:contents"><div>c</div></span>y')).to           eq("x\nc\ny")
   end
 
-  # …but a table shown inline keeps its rows' separators inside it: it is no line of its own (Chrome = Firefox).
+  # …but a table shown inline is no line of its own: its rows' separators stay inside it, and the breaks a block in a cell
+  # or its caption owes go either side of that block, as through any inline (Chrome = Firefox).
   it 'keeps the breaks of a table shown inline inside it' do
     expect(inner_text('abc<table style="display:inline-table"><tr><td>x</td><td>y</td></tr></table>def')).to eq("abcx\tydef")
     expect(inner_text('abc<table style="display:inline-table"><tr><td>x</td></tr><tr><td>z</td></tr></table>def')).to eq("abcx\nzdef")
     expect(inner_text('<table style="display:inline"><tr><td>a</td></tr></table>b')).to eq('ab')
+    expect(inner_text('abc<table style="display:inline-table"><tr><td><div>x</div></td></tr></table>def')).to eq("abc\nx\ndef")
+    expect(inner_text('abc<table style="display:inline-table"><caption>cap</caption><tr><td>x</td></tr></table>def')).to eq("abc\ncap\nxdef")
+  end
+
+  # HTML's innerText puts a line feed after a `table-row` and a tab after a `table-cell` — each but the last of its table
+  # or row — by its used display, whatever its tag: a div shown as a row is one, a `<tr>` shown inline is not, one shown
+  # as a block is a block, and the rows of every row group are the table's (Chrome = Firefox, measured 2026-12-21).
+  it 'separates rows and cells by their display' do
+    expect(inner_text('<div style="display:table-row">a</div><div style="display:table-row">b</div>')).to eq("a\nb")
+    expect(inner_text(%(<div style="display:table"><span style="display:table-row"><span style="display:table-cell">abc</span></span>\n<span style="display:table-row"><span style="display:table-cell">def</span></span></div>))).to eq("abc\ndef")
+    expect(inner_text('a<div style="display:table-cell">b</div><div style="display:table-cell">c</div>d')).to eq("ab\tcd")
+    expect(inner_text('<table><tr style="display:inline"><td>a</td></tr><tr><td>b</td></tr></table>')).to eq('ab')
+    expect(inner_text('<table><tr style="display:block"><td>a</td></tr><tr><td>b</td></tr></table>')).to eq("a\nb")
+    expect(inner_text('<table><tr><td style="display:block">a</td><td>b</td></tr></table>')).to eq("a\nb")
+    expect(inner_text('<table><tbody><tr><td>a</td></tr></tbody><tbody><tr><td>b</td></tr></tbody></table>')).to eq("a\nb")
+    expect(inner_text('<table><tr><td>a</td></tr><tr style="display:none"><td>b</td></tr></table>')).to eq('a')
+    expect(inner_text('<span style="display:table-row">a</span>b')).to eq('ab')
+  end
+
+  # …a row written straight in its table, a row group after it, is followed by that group's rows too (Chrome = Firefox).
+  it 'separates a row from the rows of a row group after it' do
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><body><table><tr><td>b</td></tr></table>']] })
+    session.visit '/'
+    text = session.evaluate_script(<<~JS)
+      (() => {
+        const table = document.querySelector('table');
+        const row = document.createElement('tr');
+        row.innerHTML = '<td>a</td>';
+        table.insertBefore(row, table.tBodies[0]);
+        return table.innerText;
+      })()
+    JS
+    expect(text).to eq("a\nb")
+  end
+
+  # A cell lays its content out as a block of its own does: the collapsible white space at either end of it renders
+  # nothing — before its tab, before its row's line feed — and text beside it is an anonymous cell's (Chrome = Firefox).
+  it 'collapses the white space at the edges of a cell' do
+    expect(inner_text('<table><tr><td> a </td><td> b </td></tr></table>')).to eq("a\tb")
+    expect(inner_text("<table><tr><td>a </td></tr><tr><td>\n  b\n</td></tr></table>")).to eq("a\nb")
+    expect(inner_text('<div style="display:table"><span style="display:table-cell">a</span> x <span style="display:table-cell">b</span></div>')).to eq("a\txb")
+  end
+
+  # …but a PRESERVED space at the end of one stays, before its tab and its row's line feed alike (Chrome).
+  it 'keeps a preserved space at the end of a cell' do
+    expect(inner_text('<table><tr><td style="white-space:pre-wrap">a </td><td>b</td></tr></table>')).to eq("a \tb")
+    expect(inner_text('<table><tr><td style="white-space:pre-wrap">a </td></tr><tr><td>b</td></tr></table>')).to eq("a \nb")
+    expect(inner_text('<table><tr><td><pre>code  </pre></td><td>b</td></tr></table>')).to eq("code  \n\tb")
+    expect(inner_text('<table><tr><td>x</td><td style="white-space:pre-wrap">a </td></tr></table>z')).to eq("x\ta \nz")
+  end
+
+  # …and the line feed and the tab are TEXT, which the required breaks of a block in a cell are written in front of, not
+  # merged with: a block ending a row's last cell is a line, its row's line feed another (Chrome = Firefox).
+  it 'writes the breaks a block in a cell owes besides its row\'s line feed' do
+    expect(inner_text('<table><tr><td><div>x</div></td></tr><tr><td>y</td></tr></table>')).to eq("x\n\ny")
+    expect(inner_text('<table><tr><td>a</td></tr><tr><td><div>b</div></td></tr></table>')).to eq("a\n\nb")
+    expect(inner_text('<table><tr><td><p>a</p></td></tr><tr><td>b</td></tr></table>')).to eq("a\n\n\nb")
+    expect(inner_text('<table><tr><td>a</td><td><div>b</div></td></tr></table>')).to eq("a\t\nb")
+    expect(inner_text('<table><tr><td><div>a</div></td><td>b</td></tr></table>')).to eq("a\n\tb")
+    expect(inner_text('<table><tr><td><table><tr><td>a</td></tr><tr><td>b</td></tr></table></td></tr><tr><td>c</td></tr></table>')).to eq("a\nb\n\nc")
   end
 
   # A `<p>` asks for TWO — a blank line either side — and keeps asking however it is displayed.
@@ -125,6 +186,17 @@ RSpec.describe 'innerText line breaks' do
   it 'separates the white space around an atomic inline' do
     expect(inner_text('abc <img> def')).to  eq('abc  def')
     expect(inner_text('abc <span></span> def')).to eq('abc def')
+    expect(inner_text("abc <span style='display:inline-block'></span> def")).to eq('abc  def')
+  end
+
+  # …and an inline-block, -flex or -table lays its content out as a block does: its own leading and trailing collapsible
+  # white space renders nothing (Chrome = Firefox).
+  it 'drops the white space at either end of an atomic inline\'s content' do
+    expect(inner_text("123<span style='display:inline-block'> abc </span>def")).to eq('123abcdef')
+    expect(inner_text("a <span style='display:inline-block'> b </span> c")).to eq('a b c')
+    expect(inner_text("a<span style='display:inline-block'>&nbsp;b </span>c")).to eq("a\u00a0bc")
+    expect(inner_text("<span style='display:inline-block'>a </span><span style='display:inline-block'> b</span>")).to eq('ab')
+    expect(inner_text("x <span style='display:inline-flex'> abc </span> y")).to eq('x abc y')
   end
 
   # …and a required break SEPARATES: with nothing left before it — the input renders but
