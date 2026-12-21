@@ -171,6 +171,7 @@ mod language;
 mod layout;
 mod legacy;
 mod link_loads;
+mod css_attributes;
 mod link_resource;
 mod media;
 mod media_query_lists;
