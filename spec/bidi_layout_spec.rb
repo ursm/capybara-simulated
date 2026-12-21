@@ -317,6 +317,45 @@ RSpec.describe 'bidi layout', engine_global: true do
 
   # The painter draws each piece in its level's direction, where the line put it: an outside marker of a right-to-left
   # list item reads `1.` from the right — Firefox shows `ff .1`, the period left of the digit.
+  # [x, width, y, height] of each element with an id — for the shapes where the line's height is the question too.
+  def boxes(session)
+    session.evaluate_script(<<~JS)
+      (() => {
+        const o = {};
+        for (const e of document.querySelectorAll('[id]')) o[e.id] = [...e.getClientRects()].map((r) => [r.x, r.width, r.y, r.height]);
+        return o;
+      })()
+    JS
+  end
+
+  def expect_boxes(got, want)
+    want.each do |id, rects|
+      expect(got[id].size).to eq(rects.size), "##{id}: #{got[id].inspect}"
+      got[id].flatten.zip(rects.flatten).each do |v, w|
+        expect(v).to be_within(0.05).of(w), "##{id}: #{got[id].inspect}"
+      end
+    end
+  end
+
+  # A line-clamp container of an rtl paragraph: its lines reorder, and it clamps after the second (the third laid out
+  # where it would be, its boxes still answering) — Chrome's figures.
+  it 'clamps a right-to-left paragraph at its Nth line' do
+    session = visit(
+      '<div style="width:300px"><div id=m dir=rtl style="display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden">' \
+      'אבג דהו זחט abc יכל מנס עפצ קרש תאב גדה וזח <span id=a>טיכ</span> למנ <span id=b>xyz</span> סעפ צקר שתא</div><div id=after>z</div></div>'
+    )
+    expect_boxes(boxes(session), 'm' => [[0, 300, 0, 36]], 'a' => [[155.969, 28.813, 18, 18]], 'b' => [[79.141, 28.813, 18, 18]], 'after' => [[0, 300, 36, 18]])
+  end
+
+  # A reordered line holding a character set in a fallback face is raised to that face's ascent and descent, as any line
+  # is (Noto Sans CJK: 24 where Arial's is 18) — Chrome's figures.
+  it 'raises a reordered line to the face a character falls back to' do
+    session = visit(
+      '<div style="width:300px;font:16px Arial"><div id=d>abc <span id=h>שלום</span> <span id=j>日本</span> def</div><div id=after>z</div></div>'
+    )
+    expect_boxes(boxes(session), 'd' => [[0, 300, 0, 24]], 'h' => [[30.25, 35.172, 5, 17]], 'j' => [[69.875, 32.016, 5, 17]], 'after' => [[0, 300, 24, 18]])
+  end
+
   it 'paints a right-to-left marker in visual order' do
     session = visit('<ol dir=rtl style="margin:0;padding:0 40px;width:200px"><li>ff</li></ol>')
     runs = session.evaluate_script('RustyRacer.steps.paintRuns()')
