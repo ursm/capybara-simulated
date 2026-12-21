@@ -175,6 +175,40 @@ RSpec.describe 'bidi layout', engine_global: true do
     'resolves a number after an auto isolate by the strong character before it' => [
       '<div><span id=h>א</span> <span dir=auto id=a>a!</span> <span id=n>1</span></div>',
       {'h' => [[48.031, 9.609]], 'a' => [[19.219, 19.203]], 'n' => [[0, 9.609]]}
+    ],
+    # A negative margin pulls what follows it back, over the space before it — the box one fragment from there, though
+    # the space and its content share a stretch of the line (Chrome and Firefox).
+    'pulls a box back over the space before it by a negative start margin' => [
+      'abc <span id=s style="margin-left:-5px;padding-right:3px">שלום</span> def',
+      {'s' => [[33.406, 41.406]]}
+    ],
+    'pulls the box after one back by a negative end margin' => [
+      'abc <span id=s style="margin-right:-12px">שלום</span><b id=b>xyz</b> def',
+      {'s' => [[38.406, 38.406]], 'b' => [[64.813, 28.813]]}
+    ],
+    'pulls a box back past the word before it' => [
+      'abc <span id=s style="margin-left:-30px">ש</span><span id=t> def</span> <b id=b>xyz</b>',
+      {'s' => [[8.406, 9.609]], 't' => [[18.016, 38.406]], 'b' => [[66.031, 28.813]]}
+    ],
+    # …on a line that wraps, its Hebrew on the next one, which reorders.
+    'pulls a box back on a line whose paragraph reorders' => [
+      '<div style="width:200px">abc <span id=s style="margin-left:-12px">xyz</span> def ghi jkl mno pqr stu <span id=h>שלום</span></div>',
+      {'s' => [[26.406, 28.813]], 'h' => [[115.219, 38.406]]}
+    ],
+    # …and in an rtl paragraph, the box's end margin on its right (Firefox, and Chrome in visual order).
+    'pulls what follows an rtl paragraph’s box back by its negative margin' => [
+      '<div dir=rtl>אב abc <span id=s style="margin-right:-5px;padding-left:3px">שלום</span><span id=t> def גד</span></div>',
+      {'s' => [[196.359, 41.406]], 't' => [[186.75, 9.609], [157.938, 28.813], [129.125, 28.813]]}
+    ],
+    # The space a box's content ends with hangs at the line's end; its end edge, after the space, goes beside its content.
+    'puts an end edge after a hanging space beside its box’s content' => [
+      '<div dir=rtl><span id=a>אב</span> <span id=s style="padding-left:4px;border-left:2px solid">גד </span></div>',
+      {'a' => [[280.797, 19.203]], 's' => [[245.984, 25.203]]}
+    ],
+    # …and an out-of-flow box's static position after it, past the end edge of the box it is in.
+    'puts a static position after an end edge after a hanging space' => [
+      '<div style="position:relative;width:100px;direction:rtl">bb <span style="padding-left:4px"><i id=m style="position:absolute;width:3px;height:3px"></i></span></div>',
+      {'m' => [[77.797, 3]]}
     ]
   }.each do |title, (body, want)|
     it title do

@@ -305,10 +305,10 @@ pub(crate) enum Kind {
     // The isolate initiator or PDI an isolating box's edge stands as: nothing on the line, but a character at its own level,
     // which ends every run of a higher level there.
     Isolate,
-    // An inline box's margin, border and padding on one side — `frag` its fragment table index, `opening` whether its
-    // OPENING edge (its start side), `left` whether its physical left one. It is no character: it goes beside the box's
-    // content, wherever the reordering puts that (`LineOrder::new`).
-    Edge { frag: usize, opening: bool, left: bool },
+    // An inline box's margin, or its border and padding, on one side — `frag` its fragment table index, `opening` whether
+    // its OPENING edge (its start side), `left` whether its physical left one, `margin` which of the two. It is no
+    // character: it goes beside the box's content, wherever the reordering puts that (`LineOrder::new`).
+    Edge { frag: usize, opening: bool, left: bool, margin: bool },
 }
 
 // One LINE in visual order (UAX #9 L1–L2). What the line placed, in the order it placed it (`Placed`), and what lies between
@@ -319,84 +319,112 @@ pub(crate) enum Kind {
 // too. An inline box's edges are no part of that: each goes on its own side of the box's content as reordered — its left
 // one before the leftmost piece of it, its right one after the rightmost — as Chrome and Firefox put them, outside the
 // edges of the boxes it holds (CSS 2.1 §8.6, §9.10: a box's left padding is on its left).
+//
+// What the line placed is asked about by its place in the line's order — the index of the item, of the item a marker
+// stands before, the items a box holds — not by where it is along the line: a negative margin moves the pen back over
+// what is already placed, so a position can be two things' at once.
 pub(crate) struct LineOrder {
-    // Every stretch, white space included, in logical order — whether it is white space between two placed things — and
-    // where it starts once reordered.
-    segs: Vec<(Placed, bool, f64)>,
-    // …and the extent in logical order of each box with content on the line: (its fragment table index, from, to), by index.
-    boxes: Vec<(usize, f64, f64)>,
+    // Every stretch in logical order: what the line placed, and the white space between two of those.
+    segs: Vec<Seg>,
+    // …the seg each placed item is…
+    item_seg: Vec<usize>,
+    // …and the items of each box with any on the line: (its fragment table index, its first item, past its last), by index.
+    boxes: Vec<(usize, usize, usize)>,
     origin: f64,
     end: f64,
     rtl: bool,
+}
+#[derive(Clone, Copy)]
+struct Seg {
+    p: Placed,
+    // Whether it is white space between two placed things.
+    neutral: bool,
+    // How far it moves the pen once reordered: its extent, the negative one a negative margin's edge pulls what follows it
+    // back by, and nothing for white space that hangs at the line's end.
+    w: f64,
+    // …and where it starts once reordered.
+    start: f64,
 }
 
 const SEG_EPS: f64 = 1e-6;
 
 impl LineOrder {
-    // The line from `origin` to `end`, its paragraph right-to-left where `rtl` says, what it placed (`items`), and the extent
-    // of each box with content on it (`boxes`).
-    pub(crate) fn new(items: &[Placed], boxes: Vec<(usize, f64, f64)>, origin: f64, end: f64, rtl: bool) -> LineOrder {
+    // The line from `origin` to `end`, its paragraph right-to-left where `rtl` says, what it placed (`items`), and the items
+    // of each box with any on it (`boxes`).
+    pub(crate) fn new(items: &[Placed], mut boxes: Vec<(usize, usize, usize)>, origin: f64, end: f64, rtl: bool) -> LineOrder {
         let para = u8::from(rtl);
-        let mut segs: Vec<(Placed, bool)> = Vec::with_capacity(items.len() * 2 + 1);
-        let neutral = |at: f64, to: f64| (Placed { at, to, level: para, kind: Kind::Text, before: para, after: para }, true);
+        let neutral = |at: f64, to: f64| Seg { p: Placed { at, to, level: para, kind: Kind::Text, before: para, after: para }, neutral: true, w: to - at, start: 0.0 };
+        let mut segs: Vec<Seg> = Vec::with_capacity(items.len() * 2 + 1);
+        let mut item_seg = Vec::with_capacity(items.len());
         let mut pen = origin;
         for p in items {
-            let (at, to) = (p.at.max(origin).min(end), p.to.max(origin).min(end));
-            if at > pen + SEG_EPS {
-                segs.push(neutral(pen, at));
+            if p.at > pen + SEG_EPS {
+                segs.push(neutral(pen, p.at));
             }
-            // (…a zero-width isolate kept: it places nothing but ends a run)
-            if to > at || p.kind == Kind::Isolate {
-                segs.push((Placed { at: at.max(pen), to: to.max(pen), ..*p }, false));
-            }
-            pen = pen.max(to);
+            item_seg.push(segs.len());
+            segs.push(Seg { p: *p, neutral: false, w: p.to - p.at, start: 0.0 });
+            pen = p.to;
         }
         if end > pen + SEG_EPS {
             segs.push(neutral(pen, end));
         }
+        // (…the white space after the last thing the line placed that holds anything is what hangs off its end, where the
+        // line has less room than everything on it takes — collapsible white space at a line's end, which takes none)
+        let last = segs.iter().rposition(|s| !s.neutral && s.p.kind == Kind::Text && s.w > SEG_EPS);
+        let taken: f64 = segs.iter().map(|s| s.w).sum();
+        if taken > end - origin + SEG_EPS {
+            for s in segs.iter_mut().skip(last.map_or(0, |k| k + 1)).filter(|s| s.neutral) {
+                s.w = 0.0;
+            }
+        }
         // (…the white space between two placed things at the level the stream gave it)
-        let placed = |s: &&(Placed, bool)| !s.1 && s.0.kind == Kind::Text;
+        let placed = |s: &&Seg| !s.neutral && s.p.kind == Kind::Text;
         let levels: Vec<u8> = (0..segs.len())
             .map(|k| {
-                if !segs[k].1 {
-                    return segs[k].0.level;
+                if !segs[k].neutral {
+                    return segs[k].p.level;
                 }
                 match (segs[..k].iter().rev().find(placed), segs[k + 1..].iter().find(placed)) {
                     (_, None) => para,
-                    (Some(before), Some(_)) => before.0.after,
-                    (None, Some(after)) => after.0.before,
+                    (Some(before), Some(_)) => before.p.after,
+                    (None, Some(after)) => after.p.before,
                 }
             })
             .collect();
         for (s, &level) in segs.iter_mut().zip(&levels) {
-            s.0.level = level;
+            s.p.level = level;
         }
-        let mut order = LineOrder { segs: segs.into_iter().map(|(p, n)| (p, n, 0.0)).collect(), boxes, origin, end, rtl };
+        boxes.retain(|b| b.1 < b.2);
+        let mut order = LineOrder { segs, item_seg, boxes, origin, end, rtl };
         let mut x = origin;
         for k in order.arrange(&[]) {
-            order.segs[k].2 = x;
-            x += order.segs[k].0.to - order.segs[k].0.at;
+            order.segs[k].start = x;
+            x += order.segs[k].w;
         }
         order
     }
 
-    // The visual order of the segs, by index — with zero-width characters at level `markers[m].1` standing at
-    // `markers[m].0` in logical order, where they are asked about (`LineOrder::markers`, sorted by where they stand), as
-    // the indices `segs.len() + m`.
-    fn arrange(&self, markers: &[(f64, u8)]) -> Vec<usize> {
+    // The visual order of the segs, by index — with zero-width characters at level `markers[m].1` standing before the seg
+    // `markers[m].0`, where they are asked about (`LineOrder::markers`, in that order), as the indices `segs.len() + m`.
+    fn arrange(&self, markers: &[(usize, u8)]) -> Vec<usize> {
         let n = self.segs.len();
-        // The characters (white space and isolates among them), in logical order, the markers among them where they stand…
+        // The characters (white space and isolates among them), in logical order, the markers among them where they stand,
+        // each with where that is: `2 k + 1` the seg `k`, `2 k` a marker before it…
         let mut chars: Vec<usize> = Vec::with_capacity(n + markers.len());
+        let mut keys: Vec<usize> = Vec::with_capacity(n + markers.len());
         let mut m = 0;
-        for k in (0..n).filter(|&k| !matches!(self.segs[k].0.kind, Kind::Edge { .. })) {
-            while m < markers.len() && self.segs[k].0.to > markers[m].0 + SEG_EPS {
+        for k in 0..=n {
+            while m < markers.len() && markers[m].0 <= k {
                 chars.push(n + m);
+                keys.push(2 * k);
                 m += 1;
             }
-            chars.push(k);
+            if k < n && !matches!(self.segs[k].p.kind, Kind::Edge { .. }) {
+                chars.push(k);
+                keys.push(2 * k + 1);
+            }
         }
-        chars.extend((m..markers.len()).map(|m| n + m));
-        let level = |k: usize| if k >= n { markers[k - n].1 } else { self.segs[k].0.level };
+        let level = |k: usize| if k >= n { markers[k - n].1 } else { self.segs[k].p.level };
         let levels: Vec<Level> = chars.iter().map(|&k| Level::new(level(k)).unwrap_or_else(|_| Level::ltr())).collect();
         let order = BidiInfo::reorder_visual(&levels);
         // …and where each is once reordered (its rank), and the least and greatest rank among the ones of any extent of
@@ -411,30 +439,32 @@ impl LineOrder {
                 RangeTable::new((0..chars.len()).map(|j| if chars[j] >= n { rank[j] } else { 0 }).collect(), usize::max),
             )
         });
-        let wide = |j: usize| chars[j] < n && self.segs[chars[j]].0.to > self.segs[chars[j]].0.at + SEG_EPS;
+        let wide = |j: usize| chars[j] < n && self.segs[chars[j]].w > SEG_EPS;
         let lows = RangeTable::new((0..chars.len()).map(|j| if wide(j) { rank[j] } else { usize::MAX }).collect(), usize::min);
         let highs = RangeTable::new((0..chars.len()).map(|j| if wide(j) { rank[j] } else { 0 }).collect(), usize::max);
+        // (…the characters from the seg `a` to the seg `b`, both included)
+        let span = |a: usize, b: usize| (keys.partition_point(|&k| k < 2 * a + 1), keys.partition_point(|&k| k < 2 * b + 2));
         // Each edge then goes beside the rank of the character it sides with: (rank, before 0 / after 2 it, an order among the
         // edges there), the characters themselves at 1. Outer boxes' left edges before inner ones', inner boxes' right
         // edges before outer ones' — and, of one box's side, its margin outside its padding.
-        let mut keys: Vec<((usize, u8, i64, u8, u8), usize)> = (0..chars.len()).map(|j| ((rank[j], 1, 0, 0, 0), chars[j])).collect();
-        let mut edges: Vec<usize> = (0..n).filter(|&k| matches!(self.segs[k].0.kind, Kind::Edge { .. })).collect();
-        edges.sort_by_key(|&k| (frag_of(&self.segs[k].0), k));
-        let starts: Vec<f64> = chars.iter().map(|&k| if k < n { self.segs[k].0.at } else { markers[k - n].0 }).collect();
-        let ends: Vec<f64> = chars.iter().map(|&k| if k < n { self.segs[k].0.to } else { markers[k - n].0 }).collect();
-        for group in edges.chunk_by(|&a, &b| frag_of(&self.segs[a].0) == frag_of(&self.segs[b].0)) {
-            let frag = frag_of(&self.segs[group[0]].0);
-            let (a, b) = self.boxes.binary_search_by_key(&frag, |bx| bx.0).ok().map(|i| self.boxes[i]).map_or((self.segs[group[0]].0.at, self.segs[group[group.len() - 1]].0.to), |bx| (bx.1, bx.2));
-            let (from, to) = (starts.partition_point(|&s| s < a - SEG_EPS), ends.partition_point(|&e| e <= b + SEG_EPS));
+        let mut sorted: Vec<((usize, u8, i64, u8, u8), usize)> = (0..chars.len()).map(|j| ((rank[j], 1, 0, 0, 0), chars[j])).collect();
+        let mut edges: Vec<usize> = (0..n).filter(|&k| matches!(self.segs[k].p.kind, Kind::Edge { .. })).collect();
+        edges.sort_by_key(|&k| (frag_of(&self.segs[k].p), k));
+        for group in edges.chunk_by(|&a, &b| frag_of(&self.segs[a].p) == frag_of(&self.segs[b].p)) {
+            let frag = frag_of(&self.segs[group[0]].p);
+            let (a, b) = match self.boxes.binary_search_by_key(&frag, |bx| bx.0) {
+                Ok(i) => (self.item_seg[self.boxes[i].1], self.item_seg[self.boxes[i].2 - 1]),
+                Err(_) => (group[0], group[group.len() - 1]),
+            };
+            let (from, to) = span(a, b);
             let (mut lo, mut hi) = if from < to { (lows.query(from, to), highs.query(from, to)) } else { (usize::MAX, 0) };
-            // (…the markers among what it holds that stand between the box's opening and closing edges: past what the line
-            // put down of the one and before the other, which is where a box's content goes — with an edge of no width on
-            // a side, nothing a marker beside the box could be put on the wrong side of)
+            // (…the markers among what it holds that stand between the box's opening and closing edges, which is where a
+            // box's content goes)
             if let Some((mlows, mhighs)) = &marked {
-                let edge = |opening: bool| group.iter().map(|&k| &self.segs[k].0).filter(move |p| matches!(p.kind, Kind::Edge { opening: o, .. } if o == opening));
-                let past = edge(true).map(|p| p.to).fold(a, f64::max);
-                let before = edge(false).map(|p| p.at).fold(b, f64::min);
-                let (from, to) = (starts.partition_point(|&s| s < past - SEG_EPS), ends.partition_point(|&e| e <= before + SEG_EPS));
+                let edge = |opening: bool| group.iter().copied().filter(move |&k| matches!(self.segs[k].p.kind, Kind::Edge { opening: o, .. } if o == opening));
+                let past = edge(true).max().map_or(a, |k| k + 1);
+                let before = edge(false).min().unwrap_or(b + 1);
+                let (from, to) = (keys.partition_point(|&k| k < 2 * past), keys.partition_point(|&k| k < 2 * before + 1));
                 if from < to {
                     (lo, hi) = (lo.min(mlows.query(from, to)), hi.max(mhighs.query(from, to)));
                 }
@@ -442,7 +472,7 @@ impl LineOrder {
             // (…a box with nothing on the line, beside the text after it — before it where that reads left to right, after
             // it where it reads right to left — or else the text before it, or the line's start)
             let beside = (lo == usize::MAX).then(|| {
-                let text = |j: &usize| chars[*j] < n && !self.segs[chars[*j]].1 && self.segs[chars[*j]].0.kind == Kind::Text && wide(*j);
+                let text = |j: &usize| chars[*j] < n && !self.segs[chars[*j]].neutral && self.segs[chars[*j]].p.kind == Kind::Text && wide(*j);
                 match ((to..chars.len()).find(text), (0..from).rev().find(text)) {
                     (Some(j), _) => (rank[j], if level(chars[j]) % 2 == 0 { 0 } else { 2 }),
                     (None, Some(j)) => (rank[j], if level(chars[j]) % 2 == 0 { 2 } else { 0 }),
@@ -451,7 +481,7 @@ impl LineOrder {
             });
             let (mut out, mut inner) = (0u8, 0u8);
             for &k in group {
-                let Kind::Edge { opening, left, .. } = self.segs[k].0.kind else { continue };
+                let Kind::Edge { opening, left, .. } = self.segs[k].p.kind else { continue };
                 // (…how far out from the content it is: a closing edge's halves in the order they were placed, padding
                 // first, an opening edge's the other way round)
                 let rank_out = if opening { inner += 1; u8::MAX - inner } else { out += 1; out };
@@ -460,26 +490,18 @@ impl LineOrder {
                     None if left => (lo, 0, frag as i64, 0, u8::MAX - rank_out),
                     None => (hi, 2, -(frag as i64), 0, rank_out),
                 };
-                keys.push((key, k));
+                sorted.push((key, k));
             }
         }
-        keys.sort_by_key(|&(key, _)| key);
-        keys.into_iter().map(|(_, k)| k).collect()
+        sorted.sort_by_key(|&(key, _)| key);
+        sorted.into_iter().map(|(_, k)| k).collect()
     }
 
-    // Where the stretch `[lo, hi)` of the seg `p` that starts at `start` lies once reordered — read from its far side where
-    // it reads right to left, and so is an opening edge on a box's right, its margin (first in the line's order) outside
-    // its border and padding.
-    fn mapped(p: &Placed, start: f64, lo: f64, hi: f64) -> [f64; 2] {
-        let reversed = match p.kind {
-            Kind::Edge { opening, left, .. } => opening && !left,
-            _ => p.level % 2 == 1,
-        };
-        if reversed {
-            [start + (p.to - hi), start + (p.to - lo)]
-        } else {
-            [start + (lo - p.at), start + (hi - p.at)]
-        }
+    // Where the stretch `[lo, hi)` of the seg `s` lies once reordered — read from its far side where it reads right to left.
+    fn mapped(s: &Seg, lo: f64, hi: f64) -> [f64; 2] {
+        let reversed = !matches!(s.p.kind, Kind::Edge { .. }) && s.p.level % 2 == 1;
+        let (lo, hi) = ((lo - s.p.at).clamp(0.0, s.w.max(0.0)), (hi - s.p.at).clamp(0.0, s.w.max(0.0)));
+        if reversed { [s.start + s.w - hi, s.start + s.w - lo] } else { [s.start + lo, s.start + hi] }
     }
     // …and what lies off the line — its hanging white space — where it is in an ltr paragraph, turned round the line in an
     // rtl one, so it hangs off the left.
@@ -487,49 +509,57 @@ impl LineOrder {
         if self.rtl { [self.origin + self.end - hi, self.origin + self.end - lo] } else { [lo, hi] }
     }
 
-    // Where the point `x` along the line in logical order is once it is reordered: in the stretch it starts (or the one it
-    // ends, at the line's end).
+    // Where the point `x` along the line in logical order is once it is reordered — of a box with nothing on the line, which
+    // has no item to ask by: in the last stretch that holds it.
     pub(crate) fn point(&self, x: f64) -> f64 {
-        let k = self.segs.partition_point(|s| s.0.to - SEG_EPS <= x);
-        let seg = self.segs.get(k).filter(|s| x >= s.0.at - SEG_EPS).or(self.segs.last());
-        match seg {
-            Some((p, _, start)) if x >= self.origin - SEG_EPS && x <= self.end + SEG_EPS => {
-                let x = x.clamp(p.at, p.to);
-                Self::mapped(p, *start, x, x)[0]
-            }
-            _ => self.off(x, x)[0],
+        if x < self.origin - SEG_EPS || x > self.end + SEG_EPS {
+            return self.off(x, x)[0];
+        }
+        let holds = |s: &&Seg| x >= s.p.at - SEG_EPS && x <= s.p.to + SEG_EPS;
+        match self.segs.iter().rev().filter(holds).find(|s| s.w > SEG_EPS).or_else(|| self.segs.iter().rev().find(holds)) {
+            Some(s) => Self::mapped(s, x, x)[0],
+            None => self.off(x, x)[0],
         }
     }
 
-    // …and the stretch `[a, b)` of it, as the pieces it lies in once reordered: one for each run of one level it crosses, in
-    // logical order — what an inline box holding it is a fragment for each of (CSS Writing Modes 3 §2.4.3; CSSOM View
-    // lists a box's fragments in content order, as Firefox does: Chrome lists them left to right, and breaks a box at each
-    // box inside it too). A run reads as one piece, its stretches adjacent in visual order, whichever way it reads; an
-    // inline box's edge is part of the piece it went beside.
-    pub(crate) fn interval(&self, a: f64, b: f64) -> Vec<[f64; 2]> {
+    // …and the box `frag`, which holds the items `from..to` and reaches `[a, b)` along the line, as the pieces it lies in once
+    // reordered: one for each run of one level it crosses, in logical order — what it is a fragment for each of (CSS Writing
+    // Modes 3 §2.4.3; CSSOM View lists a box's fragments in content order, as Firefox does: Chrome lists them left to right,
+    // and breaks a box at each box inside it too) — its own margins no part of it, the white space either side of its items
+    // as far as it reaches, and what of that hangs off the line's end past its last item. A run reads as one piece, its
+    // stretches adjacent in visual order, whichever way it reads; an inline box's edge is part of the piece it went beside.
+    pub(crate) fn interval(&self, frag: usize, from: usize, to: usize, [a, b]: [f64; 2]) -> Vec<[f64; 2]> {
         let mut out: Vec<([f64; 2], Option<u8>)> = Vec::new();
         let touches = |p: &[f64; 2], q: &[f64; 2]| (p[1] - q[0]).abs() < SEG_EPS || (q[1] - p[0]).abs() < SEG_EPS;
-        if b.min(self.origin) > a + SEG_EPS {
-            out.push((self.off(a, b.min(self.origin)), None));
-        }
-        let first = self.segs.partition_point(|s| s.0.to <= a + SEG_EPS);
-        for (p, _, start) in self.segs[first..].iter().take_while(|s| s.0.at < b - SEG_EPS) {
-            let (lo, hi) = (a.max(p.at), b.min(p.to));
-            if hi <= lo + SEG_EPS {
-                continue;
-            }
-            let piece = Self::mapped(p, *start, lo, hi);
-            let level = (!matches!(p.kind, Kind::Edge { .. })).then_some(p.level);
-            match out.last_mut() {
-                Some((last, run)) if (level.is_some() && *run == level) || ((level.is_none() || run.is_none()) && touches(last, &piece)) => {
-                    *last = [last[0].min(piece[0]), last[1].max(piece[1])];
-                    *run = run.or(level);
+        let mut tail = a.max(self.end);
+        if from < to {
+            let (first, last) = (self.item_seg[from], self.item_seg[to - 1]);
+            tail = tail.max(self.segs[last].p.to);
+            // (…the white space before its first item only where that is no edge of its own, which would be past it, and
+            // after its last likewise)
+            let own = |k: usize, opening: bool| matches!(self.segs[k].p.kind, Kind::Edge { frag: f, opening: o, .. } if f == frag && o == opening);
+            let gap = |k: Option<usize>| k.and_then(|k| self.segs.get(k)).filter(|s| s.neutral);
+            let lead = gap(first.checked_sub(1)).filter(|s| !own(first, true) && s.p.to > a + SEG_EPS).map(|s| Self::mapped(s, a.max(s.p.at), s.p.to));
+            let trail = gap(Some(last + 1)).filter(|s| !own(last, false) && s.p.at < b - SEG_EPS).map(|s| Self::mapped(s, s.p.at, b.min(s.p.to)));
+            let own_margin = |s: &Seg| matches!(s.p.kind, Kind::Edge { frag: f, margin: true, .. } if f == frag);
+            let segs = self.segs[first..=last].iter().filter(|s| !own_margin(s)).map(|s| (s, [s.start, s.start + s.w]));
+            let pieces = lead.map(|p| (&self.segs[first - 1], p)).into_iter().chain(segs).chain(trail.map(|p| (&self.segs[last + 1], p)));
+            for (s, piece) in pieces {
+                if piece[1] <= piece[0] + SEG_EPS {
+                    continue;
                 }
-                _ => out.push((piece, level)),
+                let level = (!matches!(s.p.kind, Kind::Edge { .. })).then_some(s.p.level);
+                match out.last_mut() {
+                    Some((last, run)) if (level.is_some() && *run == level) || ((level.is_none() || run.is_none()) && touches(last, &piece)) => {
+                        *last = [last[0].min(piece[0]), last[1].max(piece[1])];
+                        *run = run.or(level);
+                    }
+                    _ => out.push((piece, level)),
+                }
             }
         }
-        if b > a.max(self.end) + SEG_EPS {
-            out.push((self.off(a.max(self.end), b), None));
+        if b > tail + SEG_EPS {
+            out.push((self.off(tail, b), None));
         }
         // (…an edge that went beside a piece other than the one before it in the line's order — its box's last word, on the
         // side the box reads from, or a box's inside it — with the piece it touches or lies in)
@@ -548,44 +578,41 @@ impl LineOrder {
         out.into_iter().map(|(p, _)| p).collect()
     }
 
-    // …and where each zero-width thing at its level that stands where it does in logical order is once reordered (`markers`):
-    // an out-of-flow box's static position, the object replacement character it is in the line's text. Inside a stretch,
-    // where the stretch puts it; between two, or at the line's end, wherever its own level puts it among them — every one
-    // of a line in one arrangement, each a character of no width.
-    pub(crate) fn markers(&self, markers: &[(f64, u8)]) -> Vec<f64> {
-        let mut out = vec![0.0; markers.len()];
-        let mut between: Vec<(f64, u8)> = Vec::new();
-        let mut asked: Vec<usize> = Vec::new();
-        for (m, &(x, level)) in markers.iter().enumerate() {
-            let k = self.segs.partition_point(|s| s.0.to <= x + SEG_EPS);
-            if self.segs.get(k).is_some_and(|s| x > s.0.at + SEG_EPS) {
-                out[m] = self.point(x);
-            } else {
-                between.push((x, level));
-                asked.push(m);
-            }
+    // …and where each zero-width thing at its level that stands before the item it does is once reordered (`markers`: that
+    // item's index — the items' count at the line's end —, where it is along the line, its level): an out-of-flow box's
+    // static position, the object replacement character it is in the line's text. Wherever its own level puts it — before
+    // the white space ahead of that item or after it, by where it is — every one of a line in one arrangement, each a
+    // character of no width.
+    pub(crate) fn markers(&self, markers: &[(usize, f64, u8)]) -> Vec<f64> {
+        if markers.is_empty() {
+            return Vec::new();
         }
-        if between.is_empty() {
-            return out;
-        }
-        let mut by_x: Vec<usize> = (0..between.len()).collect();
-        by_x.sort_by(|&a, &b| between[a].0.total_cmp(&between[b].0));
-        let sorted: Vec<(f64, u8)> = by_x.iter().map(|&i| between[i]).collect();
         let n = self.segs.len();
+        let before: Vec<(usize, u8)> = markers
+            .iter()
+            .map(|&(item, x, level)| {
+                let (lo, hi) = (item.checked_sub(1).map_or(0, |i| self.item_seg[i] + 1), self.item_seg.get(item).copied().unwrap_or(n));
+                (lo + self.segs[lo..hi].iter().take_while(|s| s.p.to <= x + SEG_EPS).count(), level)
+            })
+            .collect();
+        let mut by_place: Vec<usize> = (0..markers.len()).collect();
+        by_place.sort_by_key(|&m| (before[m].0, m));
+        let sorted: Vec<(usize, u8)> = by_place.iter().map(|&m| before[m]).collect();
+        let mut out = vec![0.0; markers.len()];
         let mut x = self.origin;
         for k in self.arrange(&sorted) {
             if k >= n {
-                out[asked[by_x[k - n]]] = x;
+                out[by_place[k - n]] = x;
             } else {
-                x += self.segs[k].0.to - self.segs[k].0.at;
+                x += self.segs[k].w;
             }
         }
         out
     }
 
-    // …and where a piece `[a, b)` of one stretch starts: its left edge once reordered.
-    pub(crate) fn place(&self, a: f64, b: f64) -> f64 {
-        self.interval(a, b).first().map_or_else(|| self.point(a), |p| p[0])
+    // …and where the item `i` starts: its left edge once reordered.
+    pub(crate) fn place(&self, i: usize) -> f64 {
+        self.segs[self.item_seg[i]].start
     }
 }
 
@@ -632,16 +659,16 @@ mod tests {
     }
     // …and an edge of box `frag`.
     fn edge(at: f64, to: f64, frag: usize, opening: bool, left: bool) -> Placed {
-        Placed { at, to, level: 0, kind: Kind::Edge { frag, opening, left }, before: 0, after: 0 }
+        Placed { at, to, level: 0, kind: Kind::Edge { frag, opening, left, margin: false }, before: 0, after: 0 }
     }
 
     #[test]
     fn keeps_an_edge_beside_its_content() {
         // An rtl box's edges — its opening one its right, 3 wide, its closing one its left, 10 — around the ltr text it
         // holds (level 2), in an rtl paragraph: one piece, its left edge on the left.
-        let order = LineOrder::new(&[edge(0.0, 3.0, 0, true, false), text(3.0, 6.0, 2, 1), edge(6.0, 16.0, 0, false, true)], vec![(0, 0.0, 16.0)], 0.0, 16.0, true);
-        assert_eq!(order.interval(0.0, 16.0), vec![[0.0, 16.0]]);
-        assert_eq!(order.place(3.0, 6.0), 10.0);
+        let order = LineOrder::new(&[edge(0.0, 3.0, 0, true, false), text(3.0, 6.0, 2, 1), edge(6.0, 16.0, 0, false, true)], vec![(0, 0, 3)], 0.0, 16.0, true);
+        assert_eq!(order.interval(0, 0, 3, [f64::INFINITY, f64::NEG_INFINITY]), vec![[0.0, 16.0]]);
+        assert_eq!(order.place(1), 10.0);
     }
 
     #[test]
@@ -649,29 +676,27 @@ mod tests {
         // x [שלום abc] y in an ltr paragraph, the box ltr with a right padding 2 wide: the padding after `abc`, the box's
         // rightmost content, not after the Hebrew it opens with.
         let items = [text(0.0, 1.0, 0, 0), text(2.0, 6.0, 1, 0), text(7.0, 10.0, 0, 0), edge(10.0, 12.0, 0, false, false), text(13.0, 14.0, 0, 0)];
-        let order = LineOrder::new(&items, vec![(0, 2.0, 12.0)], 0.0, 14.0, false);
-        assert_eq!(order.place(2.0, 6.0), 2.0);
-        assert_eq!(order.place(7.0, 10.0), 7.0);
-        assert_eq!(order.interval(10.0, 12.0), vec![[10.0, 12.0]]);
+        let order = LineOrder::new(&items, vec![(0, 1, 4)], 0.0, 14.0, false);
+        assert_eq!([order.place(1), order.place(2), order.place(3)], [2.0, 7.0, 10.0]);
         // (…the box a fragment for each of its runs, in logical order, the padding with the run it went beside)
-        assert_eq!(order.interval(2.0, 12.0), vec![[2.0, 6.0], [6.0, 12.0]]);
+        assert_eq!(order.interval(0, 1, 4, [f64::INFINITY, f64::NEG_INFINITY]), vec![[2.0, 6.0], [6.0, 12.0]]);
     }
 
     #[test]
     fn puts_an_outer_edge_outside_an_inner_one() {
         // [[אב]] in an ltr paragraph, both boxes ltr with a left padding (1 the outer, 2 the inner) and a right one (3, 4).
         let items = [edge(0.0, 1.0, 0, true, true), edge(1.0, 3.0, 1, true, true), text(3.0, 5.0, 1, 0), edge(5.0, 9.0, 1, false, false), edge(9.0, 12.0, 0, false, false)];
-        let order = LineOrder::new(&items, vec![(0, 0.0, 12.0), (1, 1.0, 9.0)], 0.0, 12.0, false);
-        assert_eq!([order.point(0.0), order.point(1.0), order.place(3.0, 5.0), order.point(5.0), order.point(9.0)], [0.0, 1.0, 3.0, 5.0, 9.0]);
+        let order = LineOrder::new(&items, vec![(0, 0, 5), (1, 1, 4)], 0.0, 12.0, false);
+        assert_eq!((0..5).map(|i| order.place(i)).collect::<Vec<_>>(), [0.0, 1.0, 3.0, 5.0, 9.0]);
     }
 
     #[test]
     fn puts_an_empty_box_beside_the_text_after_it() {
         // אב [] abc in an rtl paragraph, the empty box's padding 7 wide: left of `abc`, which it is logically before.
         let items = [text(0.0, 2.0, 1, 1), edge(3.0, 10.0, 0, false, true), text(11.0, 14.0, 2, 1)];
-        let order = LineOrder::new(&items, Vec::new(), 0.0, 14.0, true);
-        assert_eq!(order.place(11.0, 14.0), 7.0);
-        assert_eq!(order.interval(3.0, 10.0), vec![[0.0, 7.0]]);
+        let order = LineOrder::new(&items, vec![(0, 1, 2)], 0.0, 14.0, true);
+        assert_eq!(order.place(2), 7.0);
+        assert_eq!(order.interval(0, 1, 2, [f64::INFINITY, f64::NEG_INFINITY]), vec![[0.0, 7.0]]);
     }
 
     #[test]
@@ -679,23 +704,41 @@ mod tests {
         // שלום abc עולם in an rtl paragraph: words at 0..4, 5..8, 9..13 (a unit each), the spaces between — neutrals between
         // R and L, at the paragraph's level.
         let order = LineOrder::new(&[text(0.0, 4.0, 1, 1), text(5.0, 8.0, 2, 1), text(9.0, 13.0, 1, 1)], Vec::new(), 0.0, 13.0, true);
-        assert_eq!(order.place(0.0, 4.0), 9.0);
-        assert_eq!(order.place(5.0, 8.0), 5.0);
-        assert_eq!(order.place(9.0, 13.0), 0.0);
+        assert_eq!([order.place(0), order.place(1), order.place(2)], [9.0, 5.0, 0.0]);
         // (…the point at the start of the first word is its right edge)
         assert_eq!(order.point(0.0), 13.0);
         // (…and a box around the last two words a piece each — its two runs — in logical order)
-        assert_eq!(order.interval(5.0, 13.0), vec![[5.0, 8.0], [0.0, 5.0]]);
-        // (…and a zero-width thing at level 1 between the first two words goes between them)
-        assert_eq!(order.markers(&[(4.5, 1)]), vec![8.5]);
+        assert_eq!(order.interval(0, 1, 3, [f64::INFINITY, f64::NEG_INFINITY]), vec![[5.0, 8.0], [0.0, 5.0]]);
+        // (…and a zero-width thing at level 1 between the first two words goes between them, past the space it follows)
+        assert_eq!(order.markers(&[(1, 5.0, 1)]), vec![8.0]);
+    }
+
+    #[test]
+    fn pulls_what_follows_a_negative_margin_back() {
+        // abc [שלום] def in an ltr paragraph, the box's opening margin -5: the Hebrew 5 back over the space before it, and the
+        // box's fragment from there — though the space and the Hebrew are both at 4..5 along the line.
+        let items = [text(0.0, 3.0, 0, 0), edge(4.0, -1.0, 0, true, true), text(-1.0, 3.0, 1, 0), text(4.0, 7.0, 0, 0)];
+        let order = LineOrder::new(&items, vec![(0, 1, 3)], 0.0, 7.0, false);
+        assert_eq!([order.place(0), order.place(2), order.place(3)], [0.0, -1.0, 4.0]);
+        assert_eq!(order.interval(0, 1, 3, [f64::INFINITY, f64::NEG_INFINITY]), vec![[-1.0, 3.0]]);
+    }
+
+    #[test]
+    fn hangs_the_white_space_before_a_closing_edge_at_the_lines_end() {
+        // אב [] in an rtl paragraph, an rtl box's closing (left) padding 4 wide after a space that hangs: the line is 2 + 4
+        // wide, the padding beside the Hebrew.
+        let items = [text(0.0, 2.0, 1, 1), edge(3.0, 7.0, 0, false, true)];
+        let order = LineOrder::new(&items, vec![(0, 1, 2)], 0.0, 6.0, true);
+        assert_eq!([order.place(0), order.place(1)], [4.0, 0.0]);
     }
 
     #[test]
     fn splits_a_box_the_reordering_separates() {
-        // abc DEF ghi in an ltr paragraph, where DEF is right-to-left and a box holds "c DE": once DEF reads right
-        // to left, the box is "c " on the left and "DE" at the far end of DEF.
-        let order = LineOrder::new(&[text(0.0, 3.0, 0, 0), text(4.0, 7.0, 1, 0), text(8.0, 11.0, 0, 0)], Vec::new(), 0.0, 11.0, false);
-        assert_eq!(order.interval(2.0, 6.0), vec![[2.0, 4.0], [5.0, 7.0]]);
+        // ab c DE F gh in an ltr paragraph, where DE F is right-to-left and a box holds "c DE": once the Hebrew reads right
+        // to left, the box is "c " on the left and "DE" at the far end of it.
+        let items = [text(0.0, 2.0, 0, 0), text(2.0, 3.0, 0, 0), text(4.0, 6.0, 1, 1), text(6.0, 7.0, 1, 0), text(8.0, 11.0, 0, 0)];
+        let order = LineOrder::new(&items, vec![(0, 1, 3)], 0.0, 11.0, false);
+        assert_eq!(order.interval(0, 1, 3, [f64::INFINITY, f64::NEG_INFINITY]), vec![[2.0, 4.0], [5.0, 7.0]]);
     }
 
     fn levels_of(text: &str, ws_mode: u8, rtl: bool, code: u8) -> Levels {
