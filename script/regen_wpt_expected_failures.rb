@@ -70,11 +70,30 @@ WICG_OUT = {
 
 # Unratified proposals that are morally `.tentative` (an in-flux spec no browser ships and
 # no app depends on) but carry NEITHER a `tentative` path NOR a WICG `<link rel=help>` — a
-# whatwg proposal still under discussion. Listed explicitly with a reason; routes ALL of the
-# file's failing subtests out-of-scope. Unlike WICG_OUT there's no `<link>` drift signal, so
-# a re-audit is manual — revisit when the feature lands in the published spec. CLAUDE.md
-# rule 1 ("Unratified specs default OUT"). Map: rel => reason.
-PROPOSAL_OUT = {}.freeze
+# whatwg proposal still under discussion, an Editor's Draft only one engine ships. Listed
+# explicitly with a reason; routes ALL of the file's failing subtests out-of-scope. A key
+# ending in `/` names a directory, every file under it. Unlike WICG_OUT there's no `<link>`
+# drift signal, so a re-audit is manual — revisit when the feature lands in the published
+# spec, or a second engine ships it. CLAUDE.md rule 1 ("Unratified specs default OUT"),
+# ruled per entry by the user (2026-12-21 for the three below). Map: rel or dir/ => reason.
+PROPOSAL_OUT = {
+  'content-security-policy/embedded-enforcement/' =>
+    'Unratified: CSP Embedded Enforcement (w3c.github.io/webappsec-cspee, a Working Draft untouched since 2018 that only ' \
+    'Chromium ships — Firefox and Safari never implemented `<iframe csp>` / `Sec-Required-CSP`). Out of scope per ' \
+    'CLAUDE.md rule 1 ("Unratified specs default OUT"); re-audit if a second engine ships it.',
+  'css/css-grid/grid-lanes/' =>
+    "Unratified: grid-lanes (masonry) layout, CSS Grid Layout 3, an Editor's Draft whose syntax is still moving (the " \
+    '`display: grid-lanes` form replaced `grid-template-*: masonry` in 2025). Out of scope per CLAUDE.md rule 1 ' \
+    '("Unratified specs default OUT"); re-audit when Grid 3 reaches a stable draft both engines ship.',
+  'intersection-observer/v2/' =>
+    "Unratified: IntersectionObserver v2 (`trackVisibility` / `delay` / `isVisible`, occlusion), an Editor's Draft " \
+    'from 2019 that only Chromium ships. Out of scope per CLAUDE.md rule 1 ("Unratified specs default OUT"); ' \
+    're-audit if a second engine ships it.'
+}.freeze
+# …and the reason of the entry naming `rel` or a directory holding it, if one does.
+def proposal_reason(rel)
+  PROPOSAL_OUT[rel] || PROPOSAL_OUT.find {|key, _| key.end_with?('/') && rel.start_with?(key) }&.last
+end
 
 # …a `pagehide` an initial about:blank never fires: what close-method.window.js and self-et-al.window.js wait for.
 PAGEHIDE_OF_INITIAL_ABOUT_BLANK =
@@ -120,6 +139,14 @@ IN_SCOPE_NOTES = {
     'runs nothing. The text is not withdrawn (whatwg/html#2590 and #12120, "Browsers only cancel pending js url navigations ' \
     'in form submission", are open); the user ruled for the text over Chrome and ' \
     'Firefox. Re-check when the test or the text changes.',
+  'html/semantics/forms/form-submission-0/form-double-submit-requestsubmit.html' =>
+    'IN SCOPE, against the test: its four runTest2 cases with callSubmit and passSubmitter call `form.submit()` inside ' \
+    'the `submit` event a `form.requestSubmit(submitter)` fired, and assert that the inner submission is the one that ' \
+    'navigates (`assert_equals(getParamValue(iframe, \'n2\'), null)`). Current HTML has the outer one replace it: the ' \
+    'inner `submit()` plans its navigation first, then the outer submission goes on past "Set form\'s firing submission ' \
+    'events to false" to construct its entry list with the submitter and plan its own, and "plan to navigate" says "If ' \
+    'the form has a non-null planned navigation, remove it from its task queue." — so n2 is "v3". Chrome 159 and Firefox ' \
+    '162 both give "v3" (measured 2026-12-21). The text is not withdrawn. Re-check when the test or the text changes.',
   'html/browsers/the-window-object/close-method.window.js' => PAGEHIDE_OF_INITIAL_ABOUT_BLANK,
   'html/browsers/the-window-object/self-et-al.window.js' => PAGEHIDE_OF_INITIAL_ABOUT_BLANK
 }.freeze
@@ -289,7 +316,7 @@ def record_harness_error(rel, out_existing, in_map, out_map)
   kept   = out_existing.dig(rel, WptRunner::HARNESS_ERROR)
   reason = if kept && !kept.empty? then kept.shift.to_s
            elsif tentative_path?(rel) then TENTATIVE_REASON
-           else WICG_OUT[rel] || PROPOSAL_OUT[rel]
+           else WICG_OUT[rel] || proposal_reason(rel)
            end
   if reason
     out_map[rel] = [{ 'name' => WptRunner::HARNESS_ERROR, 'reason' => reason }]
@@ -327,8 +354,8 @@ files.each do |rel|
         out_list << { 'name' => name, 'reason' => TENTATIVE_REASON }
       elsif WICG_OUT.key?(rel)
         out_list << { 'name' => name, 'reason' => WICG_OUT[rel] }
-      elsif PROPOSAL_OUT.key?(rel)
-        out_list << { 'name' => name, 'reason' => PROPOSAL_OUT[rel] }
+      elsif (reason = proposal_reason(rel))
+        out_list << { 'name' => name, 'reason' => reason }
       else
         in_list << name
       end
@@ -339,7 +366,7 @@ files.each do |rel|
     # on the machine where it fails. Re-emit the prior entries the failing-loop above did not
     # consume. Only a reftest's: a testharness subtest passes or fails the same everywhere, and
     # keeping one that now passes reds the gate here (`allowlisted subtests now PASS`).
-    if in_list.empty? && WptRunner.reftest?(rel) && (tentative_path?(rel) || WICG_OUT.key?(rel) || PROPOSAL_OUT.key?(rel))
+    if in_list.empty? && WptRunner.reftest?(rel) && (tentative_path?(rel) || WICG_OUT.key?(rel) || proposal_reason(rel))
       leftover = (out_existing[rel] || {}).flat_map {|name, reasons| reasons.map {|r| { 'name' => name, 'reason' => r.to_s } } }
       leftover.each {|e| out_list << e unless out_list.any? {|o| o['name'] == e['name'] && o['reason'] == e['reason'] } }
       (out_existing[rel] || {}).each_value(&:clear)

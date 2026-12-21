@@ -179,3 +179,18 @@
   Its "fetching a new module" tests reuse the previous test's `Date.now()` specifier where the virtual clock has not moved:
   window and dedicated worker fail by turns. Measured alone, 2026-11-27: 3 of 10 runs failed one subtest ("import()
   should drain the microtask queue when fetching a new module": "expected 1000000 but got 4", its import a map hit).
+# A timing flake of TWO clocks, not a crash: http-cache.js's `pause_after` waits 3 s with `step_timeout`, on the page's
+# virtual clock, which runs it at once, while the HTTP cache ages its entries by the wall clock (http_cache.rs `now`).
+# So a `max-age=1` response is stale on the second request only where a second of real time passed between the two —
+# whether it did is the machine's load. Which clock the cache should age by is an open question (a page's virtual
+# time, which the test's pause assumes, or the wall clock the server's `Date` is written by); until it is settled
+# these two cannot be held to one result. Their other subtests are measured by nothing meanwhile.
+"fetch/http-cache/freshness.any.js": >-
+  "HTTP cache does not prefer Cache-Control: s-maxage over Cache-Control: max-age" (`max-age=1`, then a 3 s virtual
+  pause) passed in 1 of 4 runs, 2026-12-21: the entry is stale only where a wall-clock second went by.
+"fetch/http-cache/cc-request.any.js": >-
+  "HTTP cache does use aged stale response when request contains Cache-Control: max-stale that permits its use"
+  (`max-age=1`, a 3 s virtual pause, then `max-stale=1000`) failed in 1 of 4 runs, 2026-12-21: the entry is reused
+  as a FRESH one where no wall-clock second went by, and where one did it is stale and the request's `max-stale`,
+  which the cache does not read (nor any request Cache-Control directive: 9 subtests per global fail on that
+  alone), cannot let it be reused.

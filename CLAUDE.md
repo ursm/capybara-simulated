@@ -104,8 +104,9 @@ earned-out before as "a subsystem we don't model", then reverted):
   free space over `flex-grow` / `flex-shrink` today; the css-flexbox allowlist earns out exactly
   six `.tentative` files and nothing for sizing, and the ~1000 remaining
   subtests are coarse-model gaps (e.g. the scrollable overflow region), not a
-  missing algorithm. css-grid is simply not vendored — un-measured, not
-  excluded. (See the `flex-sizing-in-scope` memory.)
+  missing algorithm. css-grid is vendored since 2026-12-21 (its testharness
+  files), its failures in scope — only `grid-lanes/` (masonry, an unratified
+  Grid 3 draft) is earned out. (See the `flex-sizing-in-scope` memory.)
 - **Text is MEASURED, not estimated** (since v0.8.x): run widths come from the
   font file's own `hmtx` advances and line boxes from its `hhea` metrics, for
   the face fontconfig resolves the CSS family to — the same face Chrome gets on
