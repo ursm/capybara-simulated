@@ -3973,16 +3973,23 @@ pub(crate) fn register<F: Op>(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_
         op_function,
         index.into(),
         v8::PropertyAttribute::NONE,
-        v8::SideEffectType::HasNoSideEffect,
+        v8::SideEffectType::HasSideEffect,
         v8::SideEffectType::HasSideEffect,
     );
 }
 // …the function of the op `__dom` holds the place of under its number, of the realm whose `__dom` it is — which another
-// realm's bindings may be the first to read (`engine_of`).
-fn op_function<'s>(scope: &mut v8::PinScope<'s, '_>, _name: v8::Local<'s, v8::Name>, args: v8::PropertyCallbackArguments<'s>, mut rv: v8::ReturnValue<v8::Value>) {
-    let Ok(index) = v8::Local::<v8::Int32>::try_from(args.data()) else { return };
-    let Some(context) = args.holder().get_creation_context(scope) else { return };
-    let Some(template) = scope.get_slot::<Dom>().and_then(|d| d.op_templates.get(index.value() as usize)).map(|t| v8::Local::new(scope, t)) else {
+// realm's bindings may be the first to read (`engine_of`). (…an error thrown where there is none to make: V8 replaces
+// the place with whatever the getter answers, and an op read as undefined would be undefined for good)
+fn op_function<'s>(scope: &mut v8::PinScope<'s, '_>, name: v8::Local<'s, v8::Name>, args: v8::PropertyCallbackArguments<'s>, mut rv: v8::ReturnValue<v8::Value>) {
+    let index = v8::Local::<v8::Int32>::try_from(args.data()).ok();
+    let context = args.holder().get_creation_context(scope);
+    let template = index.and_then(|i| scope.get_slot::<Dom>().and_then(|d| d.op_templates.get(i.value() as usize)).map(|t| v8::Local::new(scope, t)));
+    let (Some(context), Some(template)) = (context, template) else {
+        let message = format!("csim: __dom.{} has no function to make", name.to_rust_string_lossy(scope));
+        if let Some(m) = v8::String::new(scope, &message) {
+            let error = v8::Exception::error(scope, m);
+            scope.throw_exception(error);
+        }
         return;
     };
     let scope = &mut v8::ContextScope::new(scope, context);
@@ -4023,8 +4030,8 @@ impl<F> Op for F where F: Copy + for<'s, 'i> Fn(&mut v8::PinScope<'s, 'i>, v8::F
 // example is not certain to fail: the stderr line is the report that always survives. (The style engine's ops and the
 // parser's do put their own state right: `style_op`, html_parse.rs `guarded`.) Unwinding costs nothing until there is a
 // panic to unwind: the op inlines into the wrapper, its landing pad out of line. Ops registered otherwise — the fast
-// API's C functions, the classes' constructors, `Function::builder` callbacks, the indexed property handlers — are not
-// wrapped.
+// API's C functions, the classes' constructors, `Function::builder` callbacks, the indexed property handlers, the getters
+// of a lazy data property (`op_function`, `lazy_data`) — are not wrapped.
 pub(crate) fn guarded_op<'s, 'i, F: Op>(scope: &mut v8::PinScope<'s, 'i>, args: v8::FunctionCallbackArguments<'s>, rv: v8::ReturnValue<'s, v8::Value>) {
     const { assert!(std::mem::size_of::<F>() == 0, "an op is a function item") };
     // SAFETY: `F` has no bytes for a value to be made of (above), as V8's own callback mapping makes one.
@@ -4046,7 +4053,7 @@ pub(crate) struct OpEntry {
     callback: v8::FunctionCallback,
     fast: bool,
     key: v8::Global<v8::String>,
-    template: Option<i32>,
+    template_index: Option<i32>,
 }
 // …op `name`'s key and the number of its template, made (`template`) as the isolate's first realm registers it. (…one op
 // to a name: a second module registering a name it shares replaced the first's silently — `rangeText`, Range's
@@ -4063,14 +4070,14 @@ fn op_entry<'s>(
 ) -> (v8::Local<'s, v8::String>, Option<i32>) {
     let held = scope.get_slot::<Dom>().and_then(|d| d.op_entries.get(name)).map(|op| {
         assert!(std::ptr::fn_addr_eq(op.callback, callback) && op.fast == fast, "__dom.{name} registered twice");
-        (v8::Local::new(scope, &op.key), op.template)
+        (v8::Local::new(scope, &op.key), op.template_index)
     });
     let (key, index) = match held {
         Some(held) => held,
         None => {
             let key = v8::String::new_from_utf8(scope, name.as_bytes(), v8::NewStringType::Internalized).expect("a short string");
             let index = template(scope);
-            let entry = OpEntry { callback, fast, key: v8::Global::new(scope, key), template: index };
+            let entry = OpEntry { callback, fast, key: v8::Global::new(scope, key), template_index: index };
             dom(scope).op_entries.insert(name, entry);
             (key, index)
         }
