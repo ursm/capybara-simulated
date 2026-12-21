@@ -127,11 +127,12 @@ RSpec.describe 'the resolved value of a grid track listing', engine_global: true
     expect(listings(body, %w[fill], %w[grid-template-columns])).to eq([['subgrid [] [] []']])
   end
 
-  # §9: layout containment forces an independent formatting context, and the box is no subgrid — a grid of `none`
+  # §9: layout or paint containment forces an independent formatting context, and the box is no subgrid — a grid of `none`
   # columns and rows, here with no item to make any.
-  it 'reports a subgrid under layout containment as the grid it is' do
+  it 'reports a subgrid under layout or paint containment as the grid it is' do
     body = '<div class="g" style="grid-template-columns: 100px 100px"><div id="t" style="display: grid; contain: layout; grid-column: 1 / 3; grid-template-columns: subgrid; grid-template-rows: subgrid"></div></div>'
     expect(listing(body)).to eq(%w[none none])
+    expect(listing(body.sub('contain: layout', 'contain: paint'))).to eq(%w[none none])
   end
 
   it 'serializes the shorthands from the longhands\' resolved values' do
