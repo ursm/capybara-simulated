@@ -610,12 +610,9 @@ RSpec.describe 'native layout float' do
     end
   end
 
-  # A `nowrap` / `pre` block's ATOMIC drops its line below a float — native's atomic arm tests the band with no
-  # mode check — where Chrome never drops a no-wrap line: 82 here, 22 there for the block. A known gap, and
-  # older than anything else in this file.
-  # A ZERO-width atomic drops only where the INDENT does not fit (a band is clamped at zero, so a zero-width
-  # run fits any band on its own) — and with no indent native and Chrome agree, which is the control.
-  it 'drops a nowrap line holding an atomic below a float (Chrome: it does not)' do
+  # A `nowrap` / `pre` block's ATOMIC never drops its line below a float, as its text never does: a no-wrap line stays
+  # beside the float, and overflows (Chrome: 22 for the block).
+  it 'keeps a nowrap line holding an atomic beside a float' do
     [['5px', ''], ['20px', ''], ['0', 'text-indent:9px;'], ['0', '']].each do |w, indent|
       %w[nowrap pre].each do |ws|
         body = %(<div style="width:80px;font:16px monospace;white-space:#{ws};#{indent}"><div style="float:left;width:90px;height:60px"></div>) +
@@ -624,8 +621,7 @@ RSpec.describe 'native layout float' do
         session = simulated_session(page(body))
         session.visit '/'
         h = session.evaluate_script("document.getElementById('t').getBoundingClientRect().height")
-        shared = w == '0' && indent.empty? ? 22 : 82
-        expect_shared_gap(h, shared: shared, chrome: 22, what: "#{body}: #t height")
+        expect(h).to be_within(0.05).of(22), "#{body}: #t height #{h}, Chrome 22"
       end
     end
   end

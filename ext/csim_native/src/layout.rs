@@ -1458,11 +1458,12 @@ struct Frag {
     on_line: Option<f64>,
 }
 // One box still OPEN on the line layout's stack: its opening edge (margin + border + padding), whether that has gone
-// down on a line yet, and its `Frag`.
+// down on a line yet, its `Frag`, and its own `white-space` mode (`Run::ws_mode`).
 struct OpenBox {
     w: f64,
     placed: bool,
     frag: usize,
+    ws: u8,
 }
 // A soft hyphen's piece placed WITHOUT its hyphen: the hyphen's width, in the piece's own font, and the boxes that were
 // open at the piece — the ones that hold the hyphen where a break shows it, though they may have closed since and
@@ -2226,11 +2227,25 @@ fn line_layout(
             }
         }};
     }
-    // An atomic inline is a break opportunity on BOTH sides regardless of whitespace: this flag carries the
-    // AFTER-side break (a zero-width break opportunity) to the next box, so a word glued to an atomic can still
-    // wrap before it. (The BEFORE-side break is unconditional in the RUN_ATOMIC arm itself.) Reset on any word
-    // placement and at a line break.
+    // An atomic inline is a break opportunity on BOTH sides: this flag carries the AFTER-side break (a zero-width
+    // break opportunity) to the next box, so a word glued to an atomic can still wrap before it. (The BEFORE-side
+    // break is the RUN_ATOMIC arm's own.) Reset on any word placement and at a line break. A `<wbr>` sets it too
+    // (`after_atomic` false).
     let mut atomic_break = false;
+    let mut after_atomic = false;
+    // Whether a soft wrap may fall at an atomic's side is up to the NEAREST COMMON ANCESTOR of the atomic and what
+    // stands beside it — its `white-space` (CSS Text 3 §5.1: "the white-space property on the nearest common ancestor
+    // of the two characters controls breaking"), not the atomic's own nor the block's alone. `boundary_depth` is how
+    // deep in the open boxes that ancestor is: the depth of the last content, and no deeper than any box closed since
+    // (0, the block itself). Firefox agrees for `<span style="white-space:normal">text</span><img>` in a `nowrap` block
+    // (no break), where Chrome asks the text's mode and breaks.
+    let mut boundary_depth = 0usize;
+    macro_rules! boundary_wraps {
+        () => {{
+            let d = boundary_depth.min(open.len());
+            if d == 0 { outer_wraps } else { !ws_modes(open[d - 1].ws)?.0 }
+        }};
+    }
     // …and the same for a text run that ENDS OPEN: a WIDE character may break on both sides, and so may a
     // trailing hyphen or dash, so either leaves an opportunity for whatever the next run starts with — where a
     // word STARTING with a wide character may break before it however the previous run ended, which the unit
@@ -2733,7 +2748,7 @@ fn line_layout(
                 // (…the opening edge: margin and border + padding, each resolved in the table — and clamped apart.)
                 let w = f.ib.ml + f.ib.left;
                 frags.push(f);
-                open.push(OpenBox { w, placed: false, frag: frags.len() - 1 });
+                open.push(OpenBox { w, placed: false, frag: frags.len() - 1, ws: run.ws_mode });
             }
             RUN_CLOSE => {
                 // Nothing landed inside it, so the box shows its edges where it OPENED: the close of a box whose
@@ -2763,6 +2778,7 @@ fn line_layout(
                     flush_each_open_edge!();
                 }
                 let own = open.pop()?.frag; // LIFO (a CLOSE with nothing open is no stream the walk makes)
+                boundary_depth = boundary_depth.min(open.len());
                 // The closing edge goes down as its two halves, each only where it is non-zero: the border and
                 // padding inside the box, which the box itself holds, then the margin outside it, which only the
                 // boxes around it do.
@@ -2831,6 +2847,11 @@ fn line_layout(
                 }
             }
             RUN_TEXT => {
+                // (…an atomic's after-side opportunity is the common ancestor's to give — `boundary_wraps!`)
+                if after_atomic && !boundary_wraps!() {
+                    atomic_break = false;
+                }
+                boundary_depth = open.len();
                 // This TEXT's own `white-space`: whether ITS spaces are real advances, whether a break may
                 // fall at one of them, whether ITS newlines force a break. All three are the run's, not the
                 // block's — an inline declaring `nowrap` holds its own words together inside a wrapping
@@ -3602,13 +3623,12 @@ fn line_layout(
                     hang_space!(space_sep && !space_placed, sw); // …an OPPORTUNITY is no gap (see `PendingSpace`)
                 }
                 let ow: f64 = open.iter().filter(|o| !o.placed).map(|o| o.w).sum();
-                // An atomic is a break opportunity before it (§ line breaking) — but not under `white-space:
-                // nowrap`, which never soft-wraps.
-                // …and whether one may fall here is ONE question, and no `white-space` mode is part of it: an
-                // atomic is a break opportunity on both sides, and the only thing that takes that away is a HARD
-                // barrier, which is what a non-wrapping run's trailing space leaves. Neither the atomic's own
-                // mode nor the block's is asked.
-                let may_break_here = !space_is_hard;
+                // A soft wrap may fall before an atomic at a space before it, whose own box's `white-space` gives
+                // that opportunity (CSS Text 3 §5.1), or else at the boundary itself — where the `white-space` of the
+                // atomic's nearest common ancestor with what precedes it lets one fall (`boundary_wraps!`: Chrome and
+                // Firefox keep `xxxx<img>` on one overflowing line in a `nowrap` block, and two images). A HARD
+                // barrier, which is what a non-wrapping run's trailing space leaves, gives none.
+                let may_break_here = !space_is_hard && (space_breaks || boundary_wraps!());
                 if may_break_here && line_has_content && line_x + ow + width > band_w(total) + LINE_FIT_EPS {
                     take_break!(); // break before the atomic (drop any hanging space)
                     broke = true;
@@ -3617,11 +3637,10 @@ fn line_layout(
                     line_asc = line_asc.max(sasc); // the space stayed: its run's metrics grow the line
                     line_desc = line_desc.max(sdesc);
                 }
-                // An ATOMIC drops the line below a float here WHATEVER the block's mode — including a `nowrap` /
-                // `pre` block, whose TEXT arm above never drops (`!no_wrap`). KNOWN GAP: Chrome never drops a
-                // no-wrap line below a float, so a `nowrap` block with a 5px inline-block beside a 90px float of 80
-                // is 60 tall there and 82 here.
-                if may_break_here {
+                // An ATOMIC drops the line below a float where the block's lines may wrap at all, as the TEXT arm
+                // above does: a no-wrap line never drops (Chrome: a `nowrap` block with a 5px inline-block beside a
+                // 90px float of 80 is 60 tall).
+                if !space_is_hard && outer_wraps {
                     drop_below_floats!(width + ow);
                 }
                 settle_pending_oofs!();
@@ -3650,6 +3669,8 @@ fn line_layout(
                 line_has_content = true;
                 line_placed = true;
                 atomic_break = true; // a break opportunity follows this atomic
+                after_atomic = true;
+                boundary_depth = open.len();
                 shy_pending = None; // …the one opportunity: it replaces a soft hyphen's
             }
             RUN_OOF => {
@@ -3730,6 +3751,7 @@ fn line_layout(
                 // space that immediately FOLLOWS still installs its own advance (a phantom width-0 pending space
                 // would suppress that space's width). Under `nowrap` the break-before tests ignore the flag.
                 atomic_break = true;
+                after_atomic = false;
                 shy_pending = None;
                 // …and it OVERWRITES what stood there, a non-wrapping run's hard space included: there is ONE
                 // pending opportunity, and a `<wbr>` makes it a break outright. Without this the atomic arm's

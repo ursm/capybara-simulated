@@ -1883,6 +1883,34 @@ b</span><span style="white-space:normal"> c</span></div>))
       expect_layout(%(<div style="width:80px;font:16px monospace;white-space:nowrap"><span style="white-space:pre">aaaa </span><wbr><span style="#{ib}"></span></div>))
       expect_layout(%(<div style="width:80px;font:16px monospace;white-space:nowrap">aaaa <wbr><span style="#{ib}"></span></div>))
     end
+    # …and where no space stands before or after an atomic, the boundary itself is a soft wrap opportunity only where
+    # the `white-space` of the NEAREST COMMON ANCESTOR of the atomic and its neighbour lets one fall (CSS Text 3 §5.1)
+    # — not the atomic's own mode, nor the block's alone. Each block's height and the marker's x, Chrome's and
+    # Firefox's, except where they part: a `normal` span's text then an image in a `nowrap` block (the common ancestor
+    # is the block: Firefox keeps one line, Chrome asks the text's span and breaks), and a `nowrap` span's image then
+    # text in a `normal` block (the block again: Chrome breaks, Firefox does not). Each follows the spec.
+    it "breaks beside an atomic only where the common ancestor's white-space lets it" do
+      ib = ->(w, extra = '') { %(<span id="m" style="display:inline-block;width:#{w}px;height:9px;#{extra}"></span>) }
+      {
+        ['nowrap', "xxxxaaaaab#{ib[10]}"]                                                        => [22, 96.015625],
+        ['normal', %(<span style="white-space:nowrap">xxxxaaaaab#{ib[10]}</span>)]               => [22, 96.015625],
+        ['normal', %(<span style="white-space:nowrap">xxxxaaaaab</span>#{ib[10]})]               => [44, 0],
+        ['nowrap', %(<span style="white-space:normal">xxxxaaaaab</span>#{ib[10]})]               => [22, 96.015625],
+        ['nowrap', "xxxxaaaaab#{ib[10, 'white-space:normal']}"]                                  => [22, 96.015625],
+        ['normal', "xxxxaaaaab#{ib[10, 'white-space:nowrap']}"]                                  => [44, 0],
+        ['nowrap', %(<span style="white-space:normal">xxxxaaaaab#{ib[10]}</span>)]               => [44, 0],
+        ['nowrap', %(<span style="display:inline-block;width:50px;height:9px"></span>#{ib[50]})] => [22, 50],
+        ['normal', %(<span style="white-space:nowrap">#{ib[75]}</span>xxxx)]                     => [44, 0],
+        ['normal', %(<span style="white-space:nowrap">#{ib[75]}xxxx</span>)]                     => [22, 0],
+        ['pre', "xxxxaaaaab#{ib[10]}"]                                                           => [22, 96.015625]
+      }.each do |(ws, shape), (height, x)|
+        body = %(<div style="width:80px;font:16px monospace;white-space:#{ws}">#{shape}</div>)
+        got = with_page(body) {|session| session.evaluate_script("[document.body.firstChild.getBoundingClientRect().height, m.getBoundingClientRect().x]") }
+        expect(got[0]).to be_within(0.05).of(height), "#{body}: #{got[0]} tall, Chrome #{height}"
+        expect(got[1]).to be_within(0.05).of(x), "#{body}: #m at #{got[1]}, Chrome #{x}"
+        expect_layout_golden(body)
+      end
+    end
     # A space that COLLAPSES AWAY against one already on the line decides nothing: it cannot take back the
     # opportunity the space before it gave. Source indentation between two inline elements is exactly this
     # shape, and a `nowrap` block's own newline between them was cancelling a wrapping inline's break.
@@ -1925,7 +1953,7 @@ cc</span> ddd</div>))
       expect_layout('<div style="width:120px;font:16px monospace"><div style="float:left;width:60px;height:60px"></div><div>xxxx <span style="white-space:nowrap">a bbbbbbbb</span></div></div>')
       expect_layout(%(<div style="width:100px;font:16px monospace"><div style="float:left;width:60px;height:60px"></div><div><span style="white-space:pre">a
 bbbbbbbbbb</span></div></div>))
-      # …and an ATOMIC asks the same question for its break AND its drop, which is one question
+      # …and an ATOMIC on a line that may not wrap neither breaks nor DROPS below the float — no no-wrap line drops
       expect_layout('<div style="width:120px;font:16px monospace"><div style="float:left;width:60px;height:60px"></div><div style="white-space:nowrap"><span style="display:inline-block;width:80px;height:20px"></span></div></div>')
       # …and it does NOT drop where a non-wrapping run's space left a hard barrier — which it does even at a
       # LINE START, where the space itself collapses away and only the barrier survives.
@@ -1951,7 +1979,8 @@ bbbbbbbbbb</span></div></div>))
     # carries no width and no line-box metrics of its own: a whitespace-only run in a font taller than the
     # line's would otherwise grow a line box with nothing of that height on it. It survives only as
     # far as the next run, too — a WRAPPING one replaces it with the ordinary opportunity its own leading space
-    # queues, which is what still lets the line drop past a float.
+    # queues, which is what still lets the line drop past a float where the block's lines wrap at all (Chrome keeps
+    # the `nowrap` block's beside it).
     it 'leaves a line-start barrier that carries nothing, and lets a wrapping run replace it' do
       expect_layout('<div style="width:80px;font:16px monospace;white-space:nowrap"><span style="white-space:nowrap;font-size:40px"> </span><span style="white-space:pre"> b</span></div>')
       expect_layout('<div style="width:80px;font:16px monospace"><span style="white-space:nowrap;font-size:40px"> </span><span style="white-space:pre"> b</span></div>')
