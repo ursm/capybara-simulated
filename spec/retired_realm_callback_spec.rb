@@ -10,10 +10,11 @@ require_relative 'support/every_host_local'
 # global object is a Window object whose associated Document is not fully active, then return"). Called DIRECTLY it
 # runs, in all three, reading its own document — and, as its Location's relevant Document is its browsing context's
 # active one, the URL of the document its frame or pop-up went on to (a page's realm reads an empty document there, a
-# gap CLAUDE.md lists), and a SecurityError where that is another origin's; a removed frame's its own URL, as Chrome's
-# (Firefox reads '', HTML "about:blank otherwise"). A promise reaction of a removed frame's runs, of a navigated one's
-# not, as in both browsers. So is a PLATFORM operation of such a document's handed over — one of its interfaces' (a
-# `dispatchEvent`) or of its JavaScript built-ins' (an `Array.prototype.push`), bound — skipped as a callback in both.
+# gap CLAUDE.md lists), and a SecurityError where that is another origin's; a removed frame's about:blank, its browsing
+# context null (HTML: "about:blank otherwise", whatwg/html#3959 — Chrome reads the old URL, Firefox ''). A promise
+# reaction of a removed frame's runs, of a navigated one's not, as in both browsers. So is a PLATFORM operation of such
+# a document's handed over — one of its interfaces' (a `dispatchEvent`) or of its JavaScript built-ins' (an
+# `Array.prototype.push`), bound — skipped as a callback in both.
 #
 # Chrome 159 and Firefox 162, measured 2026-12-21 (`label:document title:location.pathname`):
 #   frame   — C, F: direct:old:/f2, forEach:old:/f2
@@ -72,6 +73,7 @@ RSpec.describe 'a callback of a document no longer fully active' do
       '/f1'  => "<title>old</title><script>#{old_document_helpers}</script>",
       '/f2'  => '<title>new</title>',
       '/top' => "<title>old</title><script>#{old_document_helpers}</script>",
+      '/nest' => "<title>nest</title><iframe src='/f1'></iframe>",
       '/'    => "<title>main</title><script>#{exercise}</script>"
     }
   }
@@ -109,7 +111,41 @@ RSpec.describe 'a callback of a document no longer fully active' do
   it "runs a removed frame's promise reaction alone" do
     frame_at_f1
     run('f.remove(); window.log = exercise(w0)')
-    expect(log_after).to eq(['direct:old:/f1', 'forEach:old:/f1', 'then:old:/f1'])
+    expect(log_after).to eq(['direct:old:blank', 'forEach:old:blank', 'then:old:blank'])
+  end
+
+  # A Location whose browsing context is gone reads about:blank, its origin opaque, its navigations doing nothing (HTML:
+  # its relevant Document null, its url "about:blank otherwise"; WPT the-location-interface/no-browsing-context.window.js)
+  # — a removed frame's, a frame's inside it, a closed pop-up's. Not a frame's inside a document its parent's navigation
+  # left, whose own URL WPT opening-the-input-stream/url.window.js reads. Chrome 159 and Firefox 162, measured 2026-12-22:
+  #   removed, inside a removed one, closed — C: the old URL; F: ''
+  #   inside a document its parent's navigation left — C, F: its own URL
+  it 'reads about:blank through a Location whose browsing context is gone' do
+    gone = "[loc.href, loc.origin, loc.pathname, (loc.assign('/f2'), loc.href)]"
+    frame_at_f1
+    run('window.loc = f.contentWindow.location; f.remove()')
+    expect(read(gone)).to eq(%w[about:blank null blank about:blank])
+    run("window.f = document.body.appendChild(Object.assign(document.createElement('iframe'), { src: '/nest' }))")
+    expect(read('f.contentWindow.frames[0]?.document.title')).to eq('old')
+    run('window.loc = f.contentWindow.frames[0].location; f.remove()')
+    expect(read(gone)).to eq(%w[about:blank null blank about:blank])
+    run("window.p = open('/f1', 'pw')")
+    expect(read('p.document.title')).to eq('old')
+    run('window.loc = p.location; p.close()')
+    read('new Promise((resolve) => setTimeout(resolve, 50))')
+    expect(read(gone)).to eq(%w[about:blank null blank about:blank])
+  end
+
+  # (…until that navigable goes too: its frame removed, the browsing context is null)
+  it 'reads its own URL through the Location of a frame inside a document its parent navigated away from' do
+    session.visit '/'
+    run("window.f = document.body.appendChild(Object.assign(document.createElement('iframe'), { src: '/nest' }))")
+    expect(read('f.contentWindow.frames[0]?.document.title')).to eq('old')
+    run("window.loc = f.contentWindow.frames[0].location; f.src = '/f2'")
+    expect(read('f.contentDocument.title')).to eq('new')
+    expect(read('loc.pathname')).to eq('/f1')
+    run('f.remove()')
+    expect(read('loc.pathname')).to eq('blank')
   end
 
   it "throws a SecurityError for a Location held of a frame gone on to another origin", :every_host_local do
@@ -162,5 +198,93 @@ RSpec.describe 'a callback of a document no longer fully active' do
       'queueMicrotask:old:/f1', 'requestAnimationFrame:old:/f1', 'MutationObserver:old:/f1', 'then:old:/f1', 'forEach:old:/f1',
       'bound:old:/f1', 'proxy:old:/f1', 'requestIdleCallback:old:/f1', 'dispatchEvent', 'push', 'pushMicrotask', 'pushObserver'
     )
+  end
+
+  # A NodeFilter of such a document is not called but thrown at — the traverser of its own realm too, which a removed
+  # frame's iterator is, read by the page (Chrome 159 an `Error`, Firefox 162 a NotSupportedError; Web IDL says nothing
+  # yet, whatwg/webidl#993: a TypeError here). Measured 2026-12-22: removed / navigated / the frame's own iterator — C:
+  # Error, F: NotSupportedError, the filter called in neither.
+  it "throws at a NodeFilter of a removed or navigated frame's, the frame's own iterator too" do
+    frame_at_f1
+    run(<<~JS)
+      window.traverse = (it) => { try { it.nextNode(); return 'none'; } catch (e) { return e.name; } };
+      window.fw = f.contentWindow;
+      fw.eval('window.filter = () => { window.called = true; return 1; }');
+      window.own = fw.document.createNodeIterator(fw.document, NodeFilter.SHOW_ALL, fw.filter);
+      window.held = fw.filter;
+      f.remove();
+      window.got = [traverse(own), traverse(document.createNodeIterator(document.body, NodeFilter.SHOW_ALL, held)), !!fw.called];
+    JS
+    expect(read('got')).to eq(['TypeError', 'TypeError', false])
+    run("window.f = document.body.appendChild(Object.assign(document.createElement('iframe'), { src: '/f1' }))")
+    expect(read('f.contentDocument.title')).to eq('old')
+    run("window.held = f.contentWindow.mk('x', []); f.src = '/f2'")
+    expect(read('f.contentDocument.title')).to eq('new')
+    expect(read('traverse(document.createNodeIterator(document.body, NodeFilter.SHOW_ALL, held))')).to eq('TypeError')
+  end
+
+  # (…its active flag asked first, DOM "filter" step 1: a filter that removes its own frame and traverses again)
+  it 'refuses a filter that traverses again before asking whether its realm is retired' do
+    frame_at_f1
+    run(<<~JS)
+      const fw = f.contentWindow;
+      fw.eval(`window.filter = (() => {
+        const top = parent;
+        return () => { top.f.remove(); try { top.own.nextNode(); } catch (e) { top.again = e.name; } return 1; };
+      })()`);
+      window.own = document.createNodeIterator(document.body, NodeFilter.SHOW_ALL, fw.filter);
+      own.nextNode();
+    JS
+    expect(read('again')).to eq('InvalidStateError')
+  end
+
+  # A lock's callback of such a document is not called: the request rejected and its lock let go (Chrome 159 an `Error`,
+  # Firefox 162 a NotSupportedError — measured 2026-12-22, the lock granted at once and after a wait, of a removed frame's
+  # and of a navigated one's; a TypeError here, as a NodeFilter's).
+  it "calls no lock callback of a removed frame's, and lets its lock go" do
+    frame_at_f1
+    run(<<~JS)
+      window.locked = [];
+      window.cb = f.contentWindow.mk('lock', locked);
+      navigator.locks.request('held', () => new Promise((resolve) => { window.release = resolve; }));
+    JS
+    expect(read('typeof release')).to eq('function')
+    run(<<~JS)
+      window.answers = [];
+      const note = (p) => p.then(() => answers.push('ok'), (e) => answers.push(e.name));
+      note(navigator.locks.request('held', cb));
+      f.remove();
+      note(navigator.locks.request('free', cb));
+      note(navigator.locks.request('held', { ifAvailable: true }, cb));
+      release();
+    JS
+    read('new Promise((resolve) => setTimeout(resolve, 20))')
+    expect(read('[locked, answers]')).to eq([[], %w[TypeError TypeError TypeError]])
+    run('navigator.locks.query().then((q) => { window.left = q.held.length + q.pending.length; })')
+    expect(read('left')).to eq(0)
+  end
+
+  # A pipe of a removed frame's realm is aborted as its signal is, the signal followed by an abort algorithm as Streams'
+  # pipe follows it, not by a listener of the frame's skipped as a callback (Firefox 162 aborts it too, its promise
+  # rejected; Chrome 159 settles nothing of a detached context's, measured 2026-12-22). Firefox calls neither the sink's
+  # `abort` nor the source's `cancel` — refused as callbacks of the frame's, the rejection a NotSupportedError — where the
+  # polyfill calls both still (webidl.js `callbackRetired`): what the abort reached is all this holds.
+  it "aborts a removed frame's pipe as its signal aborts" do
+    frame_at_f1
+    run(<<~JS)
+      window.piped = [];
+      const fw = f.contentWindow;
+      fw.eval(`window.pipe = (signal, log) => {
+        const source = new ReadableStream({ pull() {}, cancel() { log.push('cancel'); } });
+        const sink = new WritableStream({ abort() { log.push('abort'); } });
+        source.pipeTo(sink, { signal }).catch((e) => log.push(e.name));
+      }`);
+      window.controller = new AbortController();
+      fw.pipe(controller.signal, piped);
+    JS
+    read('new Promise((resolve) => setTimeout(resolve, 20))')
+    run('f.remove(); controller.abort()')
+    read('new Promise((resolve) => setTimeout(resolve, 20))')
+    expect(read('piped')).not_to be_empty
   end
 end

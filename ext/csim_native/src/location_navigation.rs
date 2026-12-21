@@ -57,11 +57,12 @@ fn allowed_navigation<'s>(
 }
 
 // Whether a Location of realm `cid` has a relevant Document (HTML §7.2.4): its window's browsing context's active document,
-// none where that context is gone — a removed frame's window held on to — whose every navigation is a no-op, before its
-// URL is parsed (the `href` setter's, `assign()`'s and `replace()`'s step 1).
+// none where that context is gone (navigables.rs `browsing_context_gone`: a removed frame's window held on to, a closed
+// pop-up's) — whose every navigation is a no-op, before its URL is parsed (the `href` setter's, `assign()`'s and
+// `replace()`'s step 1).
 fn has_relevant_document(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
     let arena = &dom(scope).arena;
-    !arena.is_dropped(cid) && !arena.navigables.lost_navigable(cid)
+    !arena.is_dropped(cid) && !arena.browsing_context_gone(cid)
 }
 
 // __dom.locationNavigation(targetRealm, input, words, incumbentRealm) -> `[url, initiatorRealm]` of the navigation a write of

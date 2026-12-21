@@ -719,14 +719,22 @@ fn browsing_context_group(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionC
 // browsing context's active document (HTML: a Location's relevant Document is "this Location object's relevant global
 // object's browsing context's active document"), which a navigation of it since has made another realm's
 // (navigables.rs `browsing_context_realm`) — a function of the document it left reads the next one's, as Chrome's and
-// Firefox's do (measured 2026-12-21). Its own where there is none — a removed frame's, as Chrome's reads (Firefox ''; HTML
-// "about:blank otherwise"), and one in a document its parent's navigation discarded, whose URL WPT
-// opening-the-input-stream/url.window.js asks for.
+// Firefox's do (measured 2026-12-21). And about:blank where its browsing context is gone, its relevant Document null
+// (`browsing_context_gone`: its frame removed, a frame above it, its pop-up closed): HTML's url is "this Location
+// object's relevant Document's URL, if this Location object's relevant Document is non-null, and about:blank otherwise"
+// (whatwg/html#3959; WPT the-location-interface/no-browsing-context.window.js) — Chrome reads the old URL there, Firefox
+// '' (measured 2026-12-22). Its own in a document its parent's navigation left, whose URL WPT
+// opening-the-input-stream/url.window.js asks for, as both browsers read it.
 fn location_part(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let part = args.get(0).int32_value(scope).unwrap_or(0) as usize;
     let of_location = args.get(1).is_true();
     let cid = realm_id(scope);
     let arena = realm(scope, cid);
+    if of_location && arena.browsing_context_gone(cid) {
+        let blank = ada_url::Url::parse("about:blank", None).map(|url| crate::url_ops::texts(&url)).ok();
+        let text = blank.and_then(|parts| parts.into_iter().nth(part)).unwrap_or_default();
+        return rv.set(v8::String::new(scope, &text).unwrap().into());
+    }
     let active = if of_location { arena.browsing_context_realm(cid) } else { cid };
     let Some(state) = arena.realm_state(active) else { return };
     let location = &state.location;

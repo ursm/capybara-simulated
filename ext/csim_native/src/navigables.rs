@@ -1097,7 +1097,8 @@ impl RealmArena {
     // The realm of the active document of the browsing context realm `realm`'s window is of: its own while its document
     // is fully active, the one a navigation of its frame (`navigable_ids`) or its window (`window_keys`) went on to after
     // — what its Location reads (HTML: a Location's relevant Document is "this Location object's relevant global
-    // object's browsing context's active document"). Its own where there is none: a removed frame's.
+    // object's browsing context's active document"). Its own where there is none (`browsing_context_gone` tells a
+    // removed frame's from one a navigation above it left).
     pub(crate) fn browsing_context_realm(&self, realm: i32) -> i32 {
         let nav = &self.navigables;
         if nav.fully_active(realm) {
@@ -1108,6 +1109,41 @@ impl RealmArena {
             None => nav.window_keys.get(&realm).and_then(|key| nav.window_realms.get(key)).copied(),
         };
         next.filter(|&r| r != realm && !self.is_dropped(r) && self.realm_state(r).is_some()).unwrap_or(realm)
+    }
+    // Whether realm `realm`'s window has no browsing context any more (HTML: "set document's browsing context to null", as
+    // a document is destroyed): its frame removed, or a frame above it, or its pop-up closed. Walked up from its own: a
+    // navigable lost (`lost_navigable`) to its container's document, while that is in a live navigable's; a document a
+    // navigation of its frame left to that navigable's container, while there is one (`navigable_ids`), and a pop-up's
+    // to the document its window is at now. Not a frame whose container stays in a document its parent's NAVIGATION left,
+    // whose navigable goes on: WPT opening-the-input-stream/url.window.js reads its Location as its own ("active but not
+    // fully active document"), as Chrome and Firefox do (measured 2026-12-22), though HTML destroys that document too,
+    // not being kept in a bfcache. Except below the PAGE's navigation, whose next document takes realm 0 and drops the
+    // last one's nodes with its child navigables (one document per realm, CLAUDE.md): a frame of the page's left reads
+    // about:blank through a Location a pop-up held of it, as HTML has it.
+    pub(crate) fn browsing_context_gone(&self, mut realm: i32) -> bool {
+        let nav = &self.navigables;
+        for _ in 0..MAX_NESTING {
+            let up = if nav.lost_navigable(realm) {
+                self.live_container(realm)
+            } else if nav.fully_active(realm) {
+                return false;
+            } else if let Some(&id) = nav.navigable_ids.get(&realm) {
+                nav.children.iter().find(|(_, child)| child.id == id).map(|(&container, _)| container)
+            } else {
+                match nav.window_keys.get(&realm).and_then(|key| nav.window_realms.get(key)) {
+                    Some(&now) if now != realm => {
+                        realm = now;
+                        continue;
+                    }
+                    _ => return false,
+                }
+            };
+            match up.and_then(|c| self.get(c)) {
+                Some(container) => realm = container.realm,
+                None => return true,
+            }
+        }
+        true
     }
     // HTML "has focus steps" for `doc` (`document.hasFocus()`): a fully active document on the focus chain — its
     // top-level traversable's system focus taken as had, there being no window manager to give it to another.
@@ -1701,7 +1737,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "childNavigables", child_navigables);
     crate::dom::register(scope, ns, "childRealms", child_realms);
     crate::dom::register(scope, ns, "steppedRealms", stepped_realms);
-    crate::dom::register(scope, ns, "realmInTree", realm_in_tree);
     crate::dom::register(scope, ns, "setSteppedWindow", set_stepped_window);
     crate::dom::register(scope, ns, "isSteppedWindow", is_stepped_window_op);
     crate::dom::register(scope, ns, "closeWindow", close_window_op);
@@ -2172,13 +2207,6 @@ fn stepped_realms(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackA
     rv.set(realm_array(scope, &realms));
 }
 
-// __dom.realmInTree(realm) -> whether the realm's document is in the page's browsing-context tree (`realm_in_tree`).
-fn realm_in_tree(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let realm = args.get(0).int32_value(scope).unwrap_or(-1);
-    let cid = realm_id(scope);
-    rv.set_bool(crate::dom::realm(scope, cid).realm_in_tree(realm));
-}
-
 // __dom.setSteppedWindow(realm, on, opener, key) — a window `window.open` made in this isolate stepped by the page's event
 // loop (`on`), the realm `opener` its maker (none where undefined), the window `key` (the realm's own where undefined),
 // or no more (`RealmArena::set_stepped_window`).
@@ -2375,7 +2403,7 @@ fn check_location_access(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCa
     let arena = &crate::dom::dom(scope).arena;
     // (…its relevant Document its browsing context's active one: the next document's where a navigation replaced its own)
     let active = arena.browsing_context_realm(cid);
-    let allowed = arena.navigables.lost_navigable(cid) || entry.is_some_and(|e| e == active || arena.realms_same_origin_domain(active, e));
+    let allowed = arena.browsing_context_gone(cid) || entry.is_some_and(|e| e == active || arena.realms_same_origin_domain(active, e));
     if !allowed {
         crate::clone::throw_named(scope, "SecurityError", "Blocked a frame from accessing a cross-origin frame.");
     }
