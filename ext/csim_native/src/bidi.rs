@@ -536,8 +536,12 @@ impl LineOrder {
             let (first, last) = (self.item_seg[from], self.item_seg[to - 1]);
             tail = tail.max(self.segs[last].p.to);
             // (…the white space before its first item only where that is no edge of its own, which would be past it, and
-            // after its last likewise)
-            let own = |k: usize, opening: bool| matches!(self.segs[k].p.kind, Kind::Edge { frag: f, opening: o, .. } if f == frag && o == opening);
+            // after its last likewise — inside the isolate it opens and closes, if it is one)
+            let own = |k: usize, opening: bool| {
+                let inward = |k: &usize| self.segs[*k].p.kind != Kind::Isolate;
+                let k = if opening { (k..=last).find(inward) } else { (first..=k).rev().find(inward) };
+                k.is_some_and(|k| matches!(self.segs[k].p.kind, Kind::Edge { frag: f, opening: o, .. } if f == frag && o == opening))
+            };
             let gap = |k: Option<usize>| k.and_then(|k| self.segs.get(k)).filter(|s| s.neutral);
             let lead = gap(first.checked_sub(1)).filter(|s| !own(first, true) && s.p.to > a + SEG_EPS).map(|s| Self::mapped(s, a.max(s.p.at), s.p.to));
             let trail = gap(Some(last + 1)).filter(|s| !own(last, false) && s.p.at < b - SEG_EPS).map(|s| Self::mapped(s, s.p.at, b.min(s.p.to)));
@@ -591,7 +595,13 @@ impl LineOrder {
         let before: Vec<(usize, u8)> = markers
             .iter()
             .map(|&(item, x, level)| {
-                let (lo, hi) = (item.checked_sub(1).map_or(0, |i| self.item_seg[i] + 1), self.item_seg.get(item).copied().unwrap_or(n));
+                // (…past the opening edges after it that its place along the line is past too: a marker settled as the first
+                // content after a box's opening edge is noted before the edge goes down)
+                let lo = item.checked_sub(1).map_or(0, |i| self.item_seg[i] + 1);
+                let mut hi = self.item_seg.get(item).copied().unwrap_or(n);
+                while hi < n && matches!(self.segs[hi].p.kind, Kind::Edge { opening: true, .. }) && self.segs[hi].p.to <= x + SEG_EPS {
+                    hi += 1;
+                }
                 (lo + self.segs[lo..hi].iter().take_while(|s| s.p.to <= x + SEG_EPS).count(), level)
             })
             .collect();

@@ -200,6 +200,23 @@ RSpec.describe 'bidi layout', engine_global: true do
       '<div dir=rtl>אב abc <span id=s style="margin-right:-5px;padding-left:3px">שלום</span><span id=t> def גד</span></div>',
       {'s' => [[196.359, 41.406]], 't' => [[186.75, 9.609], [157.938, 28.813], [129.125, 28.813]]}
     ],
+    # …and an isolating box's, whose end edge lies inside the isolate it closes: the space after it is not the box's.
+    'pulls what follows an isolating box back by its negative end margin' => [
+      'abc <span id=s dir=rtl style="margin-left:-12px">שלום</span> def',
+      {'s' => [[26.406, 38.406]]}
+    ],
+    # A static position the line notes before a box's opening edge goes down is still after the edge: after the outer
+    # box's padding and before the inner one's, whose own content it does not stand in (Chrome and Firefox)…
+    'puts a static position after the opening edge it waited on' => [
+      '<div style="position:relative">abc <span style="padding-left:5px"><i id=m style="position:absolute;width:3px;height:3px"></i>' \
+      '<span style="padding-left:3px">שלום</span></span></div>',
+      {'m' => [[43.406, 3]]}
+    ],
+    # …and in an rtl paragraph, after an rtl box's opening edge on its right.
+    'puts a static position after the opening edge it waited on in an rtl paragraph' => [
+      '<div style="position:relative" dir=rtl>אב <span style="padding-right:5px"><i id=m style="position:absolute;width:3px;height:3px"></i>abc</span></div>',
+      {'m' => [[263.188, 3]]}
+    ],
     # The space a box's content ends with hangs at the line's end; its end edge, after the space, goes beside its content.
     'puts an end edge after a hanging space beside its box’s content' => [
       '<div dir=rtl><span id=a>אב</span> <span id=s style="padding-left:4px;border-left:2px solid">גד </span></div>',
