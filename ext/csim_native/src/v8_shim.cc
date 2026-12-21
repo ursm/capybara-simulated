@@ -210,16 +210,26 @@ extern "C" void csim_key_generated_code(v8::Isolate* isolate, const v8::Context*
   ctx->AllowCodeGenerationFromStrings(false);
 }
 
-// The realm `context` is made for, as its embedder data field `index` holds it (dom.rs `install`) — V8's own field, which
-// rusty_v8's context slots are not: theirs give each context an annex, and with it a finalizer to run at teardown. Its
-// annex pointer is the field before, `annex`: where the context had no field that far, growing it to `index` leaves
-// that one undefined, which reads back as a pointer, so it is held null — none read where none was made.
-extern "C" void csim_context_set_realm(v8::Isolate* isolate, const v8::Context* context, int annex, int index, int realm) {
+// What `context`'s embedder data field `index` holds, an integer: the realm it is made for, whether it is retired
+// (dom.rs `install`, `retire_context`) — V8's own fields, which rusty_v8's context slots are not: theirs give each context
+// an annex, and with it a finalizer to run at teardown. Its annex pointer is the field `annex`, before them: where the
+// context had no field that far, growing it to `index` leaves that one undefined, which reads back as a pointer, so it
+// is held null — none read where none was made.
+extern "C" void csim_context_set_field(v8::Isolate* isolate, const v8::Context* context, int annex, int index, int value) {
   auto ctx = local_of(context);
   bool had_annex = static_cast<int>(ctx->GetNumberOfEmbedderDataFields()) > annex;
-  ctx->SetEmbedderDataV2(index, v8::Integer::New(isolate, realm));
+  ctx->SetEmbedderDataV2(index, v8::Integer::New(isolate, value));
   if (!had_annex) ctx->SetAlignedPointerInEmbedderData(annex, nullptr, v8::kEmbedderDataTypeTagDefault);
 }
+
+namespace {
+// …read back: `fallback` where the context has none.
+int context_field(v8::Local<v8::Context> ctx, int index, int fallback) {
+  if (static_cast<int>(ctx->GetNumberOfEmbedderDataFields()) <= index) return fallback;
+  v8::Local<v8::Data> value = ctx->GetEmbedderDataV2(index);
+  return value->IsValue() && value.As<v8::Value>()->IsInt32() ? value.As<v8::Int32>()->Value() : fallback;
+}
+}  // namespace
 
 // …and the realm of the context running: an op's own, `fallback` where that context holds none. Calling an API function
 // enters the context it was made in (execution.cc `Invoke`'s `SaveAndSwitchContext`; CallFunction loads the callee's
@@ -228,9 +238,24 @@ extern "C" void csim_context_set_realm(v8::Isolate* isolate, const v8::Context* 
 // `TryBuildCallKnownJSFunction`, builtins-x64.cc `Generate_CallApiCallbackImpl`): a V8 that did would misroute ops.
 extern "C" int csim_current_realm(v8::Isolate* isolate, int index, int fallback) {
   v8::Local<v8::Context> ctx = isolate->GetCurrentContext();
-  if (ctx.IsEmpty() || static_cast<int>(ctx->GetNumberOfEmbedderDataFields()) <= index) return fallback;
-  v8::Local<v8::Data> realm = ctx->GetEmbedderDataV2(index);
-  return realm->IsValue() && realm.As<v8::Value>()->IsInt32() ? realm.As<v8::Int32>()->Value() : fallback;
+  return ctx.IsEmpty() ? fallback : context_field(ctx, index, fallback);
+}
+
+// …and whether the realm of `obj` has field `index` set: a function's the realm of the function it calls, through every
+// bind and proxy (ECMAScript GetFunctionRealm), any other object's the one it was made in, a proxy's its target's — none
+// where V8 knows of no creation context (a revoked proxy's).
+extern "C" bool csim_realm_field_set(v8::Isolate* isolate, const v8::Object* obj, int index) {
+  v8::Local<v8::Value> value = local_of(obj);
+  for (;;) {
+    v8::Local<v8::Value> next;
+    if (value->IsProxy()) next = value.As<v8::Proxy>()->GetTarget();
+    else if (value->IsFunction()) next = value.As<v8::Function>()->GetBoundFunction();
+    if (next.IsEmpty() || !next->IsObject()) break;
+    value = next;
+  }
+  v8::Local<v8::Context> ctx;
+  if (!value->IsObject() || !value.As<v8::Object>()->GetCreationContext(isolate).ToLocal(&ctx)) return false;
+  return context_field(ctx, index, 0) != 0;
 }
 
 #include "cppgc/testing.h"

@@ -1,0 +1,166 @@
+require 'capybara/simulated'
+require_relative 'support/session_teardown'
+require_relative 'support/engine_global'
+require_relative 'support/every_host_local'
+
+# A function of a document that is no longer fully active — its frame navigated away from or removed, its pop-up
+# navigated, its page navigated away from — handed as a CALLBACK to a document that is: Chrome and Firefox run none of
+# them (a listener, a callback interface's `handleEvent`, an event handler, a timer's handler, a microtask, a mutation
+# observer's and an animation frame's callback), as HTML says of an event handler ("If callback's associated realm's
+# global object is a Window object whose associated Document is not fully active, then return"). Called DIRECTLY it
+# runs, in all three, reading its own document — and, as its Location's relevant Document is its browsing context's
+# active one, the URL of the document its frame or pop-up went on to (a page's realm reads an empty document there, a
+# gap CLAUDE.md lists), and a SecurityError where that is another origin's; a removed frame's its own URL, as Chrome's
+# (Firefox reads '', HTML "about:blank otherwise"). A promise reaction of a removed frame's runs, of a navigated one's
+# not, as in both browsers. So is a PLATFORM operation of such a document's handed over — one of its interfaces' (a
+# `dispatchEvent`) or of its JavaScript built-ins' (an `Array.prototype.push`), bound — skipped as a callback in both.
+#
+# Chrome 159 and Firefox 162, measured 2026-12-21 (`label:document title:location.pathname`):
+#   frame   — C, F: direct:old:/f2, forEach:old:/f2
+#   popup   — C, F: direct:old:/f2, forEach:old:/f2
+#   removed — C: direct:old:/f1, forEach:old:/f1, then:old:/f1; F the same, its location '' and its title ''
+#   page    — C, F: direct:old:/f2, forEach:old:/f2
+#   none of the platform operations in any of the four (a live frame's: all of them, `dispatchEvent`, `push`,
+#   `pushMicrotask`, `pushObserver`)
+#   a Location held of a frame gone on to another origin — F: SecurityError; C reads the old URL (but a function of the
+#   old document reading `location` throws SecurityError in C too)
+RSpec.describe 'a callback of a document no longer fully active' do
+  let(:old_document_helpers) {
+    <<~JS
+    var mk = (name, log) => function () { log.push(name + ':' + document.title + ':' + location.pathname); return true; };
+    var obj = (name, log) => ({ handleEvent: mk(name, log) });
+    var ops = { dispatch: EventTarget.prototype.dispatchEvent, push: Array.prototype.push };
+    JS
+  }
+
+  # `w` the old document's helpers, run as callbacks of the document this runs in: the log they keep.
+  let(:exercise) {
+    <<~JS
+    function exercise(w) {
+      const log = [], m = (n) => w.mk(n, log);
+      const el = document.body.appendChild(document.createElement('div'));
+      m('direct')();
+      el.addEventListener('x', m('listener'));
+      el.addEventListener('x', w.obj('handleEvent', log));
+      el.addEventListener('x', m('once'), { once: true });
+      el.onclick = m('onclick');
+      el.dispatchEvent(new Event('x'));
+      el.click();
+      setTimeout(m('setTimeout'), 0);
+      queueMicrotask(m('queueMicrotask'));
+      requestAnimationFrame(m('requestAnimationFrame'));
+      new MutationObserver(m('MutationObserver')).observe(el, { attributes: true });
+      el.setAttribute('a', '1');
+      Promise.resolve().then(m('then'));
+      setTimeout(m('bound').bind(null), 0);
+      setTimeout(new Proxy(m('proxy'), {}), 0);
+      requestIdleCallback(m('requestIdleCallback'));
+      el.addEventListener('y', () => log.push('dispatchEvent'));
+      setTimeout(w.ops.dispatch.bind(el, new Event('y')), 0);
+      setTimeout(w.ops.push.bind(log, 'push'), 0);
+      queueMicrotask(w.ops.push.bind(log, 'pushMicrotask'));
+      new MutationObserver(w.ops.push.bind(log, 'pushObserver')).observe(el, { childList: true });
+      el.append('');
+      [1].forEach(m('forEach'));
+      return log;
+    }
+    JS
+  }
+
+  let(:pages) {
+    {
+      '/f1'  => "<title>old</title><script>#{old_document_helpers}</script>",
+      '/f2'  => '<title>new</title>',
+      '/top' => "<title>old</title><script>#{old_document_helpers}</script>",
+      '/'    => "<title>main</title><script>#{exercise}</script>"
+    }
+  }
+  let(:session) {
+    pages = self.pages
+    simulated_session(lambda {|env|
+      [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=utf-8>#{pages.fetch(env['PATH_INFO'], '')}"]]
+    })
+  }
+
+  def run(script) = session.execute_script(script)
+  def read(expr) = session.evaluate_script(expr)
+  # The log `exercise` kept, once its timers and its animation frame are past — its labels: a bound `push` an observer
+  # calls pushes the records and the observer after its own.
+  def log_after
+    read('new Promise((resolve) => setTimeout(() => requestAnimationFrame(() => setTimeout(resolve, 20)), 20))')
+    read("window.log.filter((entry) => typeof entry === 'string')")
+  end
+
+  def frame_at_f1
+    session.visit '/'
+    run("window.f = document.body.appendChild(Object.assign(document.createElement('iframe'), { src: '/f1' }))")
+    expect(read('f.contentDocument.title')).to eq('old')
+    run('window.w0 = { mk: f.contentWindow.mk, obj: f.contentWindow.obj, ops: f.contentWindow.ops }')
+  end
+
+  it "runs none of a navigated frame's as a callback, and reads the URL its frame went on to" do
+    frame_at_f1
+    run("f.src = '/f2'")
+    expect(read('f.contentDocument.title')).to eq('new')
+    run('window.log = exercise(w0)')
+    expect(log_after).to eq(['direct:old:/f2', 'forEach:old:/f2'])
+  end
+
+  it "runs a removed frame's promise reaction alone" do
+    frame_at_f1
+    run('f.remove(); window.log = exercise(w0)')
+    expect(log_after).to eq(['direct:old:/f1', 'forEach:old:/f1', 'then:old:/f1'])
+  end
+
+  it "throws a SecurityError for a Location held of a frame gone on to another origin", :every_host_local do
+    session.visit 'http://a.test/'
+    run("window.f = document.body.appendChild(Object.assign(document.createElement('iframe'), { src: '/f1' }))")
+    expect(read('f.contentDocument.title')).to eq('old')
+    run("window.loc = f.contentWindow.location; f.src = 'http://b.test/f2'")
+    read('new Promise((resolve) => setTimeout(resolve, 50))')
+    expect(read('f.contentDocument')).to be_nil
+    expect(read("(() => { try { return loc.href; } catch (e) { return e.name; } })()")).to eq('SecurityError')
+  end
+
+  # (…and the gate the bindings ask before a callback's realm goes back to none at a page of no frame: no word stays set)
+  it 'asks nothing of a later page once the realms retired are gone', :engine_global do
+    frame_at_f1
+    run('f.remove()')
+    expect(read('__dom.retiredRealms[0]')).to be > 0
+    session.visit '/f2'
+    expect(read('__dom.retiredRealms[0]')).to eq(0)
+  end
+
+  it "runs none of a navigated pop-up's as a callback, and reads the URL it went on to" do
+    session.visit '/'
+    run("window.p = open('/f1', 'pw')")
+    expect(read('p.document.title')).to eq('old')
+    run("window.w0 = { mk: p.mk, obj: p.obj, ops: p.ops }; p.location = '/f2'")
+    expect(read('p.document.title')).to eq('new')
+    run('window.log = exercise(w0)')
+    expect(log_after).to eq(['direct:old:/f2', 'forEach:old:/f2'])
+  end
+
+  # (…the page's realm number its next document's too: its old function reads an empty document, CLAUDE.md's gap)
+  it "runs none of a page's it navigated away from as a callback of a pop-up's" do
+    session.visit '/top'
+    run("window.p = open('/', 'holder'); p.addEventListener('load', () => { p.w0 = { mk, obj, ops }; })")
+    holder = session.windows.last
+    expect(session.within_window(holder) { read('typeof w0.mk') }).to eq('function')
+    session.visit '/f2'
+    session.within_window(holder) do
+      run('window.log = exercise(w0)')
+      expect(log_after).to eq(['direct::/f2', 'forEach::/f2'])
+    end
+  end
+
+  it "runs a live frame's as a callback, reading its own URL" do
+    frame_at_f1
+    run('window.log = exercise(w0)')
+    expect(log_after).to contain_exactly(
+      'direct:old:/f1', 'listener:old:/f1', 'handleEvent:old:/f1', 'once:old:/f1', 'onclick:old:/f1', 'setTimeout:old:/f1',
+      'queueMicrotask:old:/f1', 'requestAnimationFrame:old:/f1', 'MutationObserver:old:/f1', 'then:old:/f1', 'forEach:old:/f1',
+      'bound:old:/f1', 'proxy:old:/f1', 'requestIdleCallback:old:/f1', 'dispatchEvent', 'push', 'pushMicrotask', 'pushObserver'
+    )
+  end
+end

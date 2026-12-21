@@ -5,7 +5,11 @@
 // Array.prototype's index, and hand it a stream's internal record — so each of its empty array literals is made an
 // internal list as it is bundled (vendor/src/internal-list.js), its code otherwise untouched. A build that finds no file
 // of the polyfill's to rewrite, or no literal in one, fails: a version that moved its files would otherwise go out with
-// its lists the page's again.
+// its lists the page's again. Its microtasks are the driver's own steps, queued through the realm's own `Promise`: the
+// function's `queueMicrotask` is a parameter it is given nothing for, so the polyfill, finding none, falls back on a
+// promise reaction — not the page's `queueMicrotask`, which a fake-timer library replaces (the first one the polyfill met
+// it would keep for good) and whose callbacks are asked whether their realm's document is still fully active
+// (webidl.js `callbackRetired`).
 import * as esbuild from 'esbuild';
 import { parse } from 'acorn';
 import { readFile } from 'node:fs/promises';
@@ -48,7 +52,7 @@ await esbuild.build({
   keepNames:   true,
   minify:      true,
   globalName:  '__csimVendor',
-  banner:      { js: `globalThis.__csimVendor = ((${INTRINSICS.join(', ')}) => {` },
+  banner:      { js: `globalThis.__csimVendor = ((${INTRINSICS.join(', ')}, queueMicrotask) => {` },
   footer:      { js: `return __csimVendor; })(${intrinsicArguments()});` },
   outfile:     'vendor/js/vendor.bundle.js',
   plugins:     [internalLists],

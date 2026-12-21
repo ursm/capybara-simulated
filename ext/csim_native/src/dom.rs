@@ -1574,6 +1574,8 @@ impl RealmArena {
         self.forget_dead_focus_records();
         // (…and what the isolate latched for any realm's page, where this is the only realm left)
         if self.parked.is_empty() {
+            // (…the contexts retired before: none of them is reachable from this one, the only realm left)
+            self.navigables.retired.set(0);
             self.has_shadow_hosts = false;
             self.direction_sources = false;
             self.inert_sources = false;
@@ -2361,12 +2363,14 @@ impl RealmArena {
     // A form control's live value written — `units`, or none back to its default — and whether it changed (the state
     // its pseudo-classes read with it: `:placeholder-shown`, `:valid`, …). (…its dirty value flag set by a value,
     // whatever it was: `keep_clean_value` the one write that leaves it false)
+    // (…the flag alone a write of the value it holds: nothing a memo or the layout reads)
     pub(crate) fn write_live_value(&mut self, id: NodeId, units: Option<Box<[u16]>>) -> bool {
-        let Some(node) = self.get_mut(id) else { return false };
+        let Some(node) = self.get_mut_quietly(id) else { return false };
         node.state &= !STATE_CLEAN_VALUE;
         if node.value == units {
             return false;
         }
+        let Some(node) = self.get_mut(id) else { return false };
         node.value = units;
         self.state_epoch += 1;
         self.generations.bump(GEN_STYLE_STATE);
@@ -2988,12 +2992,14 @@ pub(crate) struct Dom {
     // (Its context carries it too, for its ops, in V8's own embedder data — `realm_id` — never in a rusty_v8 context slot:
     // that gives V8 a finalizer to run at teardown, as rusty_racer's `id_of_context` says.)
     realm_key: Option<v8::Global<v8::Private>>,
+    // Each live realm's context, by its id, as it was installed: what `retire_context` marks as its document goes.
+    realm_contexts: rustc_hash::FxHashMap<i32, v8::Global<v8::Context>>,
     // …and the one it carries its engine ops under (`engine_of`): another realm's code holding the window reaches them so.
     engine_key: Option<v8::Global<v8::Private>>,
     // The ids of the snapshot's script as each realm's deserialized it — the bindings' and the vendor bundle's one script,
     // taken off the bindings' `__csimTakeEngine` as the realm is installed — which a platform function is one of
     // (`is_platform_function`).
-    snapshot_scripts: Vec<i32>,
+    snapshot_scripts: rustc_hash::FxHashSet<i32>,
     // The ops every realm's `__dom` holds, by name: each one's function template, made once an isolate (`register`).
     op_entries: std::collections::HashMap<&'static str, OpEntry>,
     // The template a legacy platform object with an indexed getter is made from (legacy.rs).
@@ -3182,14 +3188,42 @@ pub(crate) fn realm_id(scope: &mut v8::PinScope<'_, '_>) -> i32 {
     unsafe { csim_current_realm(scope.as_raw_isolate_ptr(), REALM_FIELD, 0) }
 }
 // The embedder data field of a realm's context its id is in (`realm_id`), past rusty_v8's own two: index 1 its context
-// slots' annex, which a field past it has the shim hold null (`csim_context_set_realm`). rusty_v8's
+// slots' annex, which a field past it has the shim hold null (`csim_context_set_field`). rusty_v8's
 // `Context::set_embedder_data(0, …)` writes this very field, and its context slots make an annex: neither is used.
 const REALM_FIELD: i32 = 2;
 const ANNEX_FIELD: i32 = 1;
-// src/v8_shim.cc: a context's realm, set and read.
+// …and the one that says the context is retired (`retire_context`), set on none of a live realm's.
+const RETIRED_FIELD: i32 = 3;
+// src/v8_shim.cc: a context's realm, set and read; and whether an object's realm is retired.
 unsafe extern "C" {
-    fn csim_context_set_realm(isolate: v8::UnsafeRawIsolatePtr, context: *const v8::Context, annex: i32, index: i32, realm: i32);
+    fn csim_context_set_field(isolate: v8::UnsafeRawIsolatePtr, context: *const v8::Context, annex: i32, index: i32, value: i32);
     fn csim_current_realm(isolate: v8::UnsafeRawIsolatePtr, index: i32, fallback: i32) -> i32;
+    fn csim_realm_field_set(isolate: v8::UnsafeRawIsolatePtr, obj: *const v8::Object, index: i32) -> bool;
+}
+
+// Realm `cid`'s context retired — its document fully active no more: its frame removed, a navigation replacing it, its
+// window closed, the page's realm made anew for the next document — marked so in its own embedder data
+// (`RETIRED_FIELD`), which a callback of it, wherever it is held, is told by from then on (`callbackRetired`); and the
+// isolate's count of them moved on, which the bindings ask before that (navigables.rs `retired`).
+pub(crate) fn retire_context(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
+    if let Some(context) = dom(scope).realm_contexts.remove(&cid) {
+        mark_retired(scope, &context);
+    }
+}
+fn mark_retired(scope: &mut v8::PinScope<'_, '_>, context: &v8::Global<v8::Context>) {
+    let context = v8::Local::new(scope, context);
+    // SAFETY: `context` is a context of this isolate, on its thread.
+    unsafe { csim_context_set_field(scope.as_raw_isolate_ptr(), &*context, ANNEX_FIELD, RETIRED_FIELD, 1) };
+    dom(scope).arena.navigables.retired.bump();
+}
+// __dom.callbackRetired(callback) -> whether `callback`'s realm (a function's through its binds and proxies) is retired
+// (`retire_context`): its document not fully active, whose callbacks Chrome and Firefox run none of — a listener, a
+// timer's handler, a microtask, an observer's or an animation frame's callback (webidl.js `callbackRetired`) — the
+// bindings ask it of what a page handed them, never of their own steps.
+fn callback_retired(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Ok(callback) = v8::Local::<v8::Object>::try_from(args.get(0)) else { return rv.set_bool(false) };
+    // SAFETY: `callback` is a handle of this callback's scope, on the isolate's thread.
+    rv.set_bool(unsafe { csim_realm_field_set(scope.as_raw_isolate_ptr(), &*callback, RETIRED_FIELD) });
 }
 
 // The arena, holding realm `cid`'s state (`RealmArena::enter`) — the realm whose `__dom` an op was called through.
@@ -3518,7 +3552,11 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     global.set_private(scope, key, id.into());
     // (…and its context, the one its ops run in: `realm_id`)
     // SAFETY: `context` is a live context of this isolate, entered on its thread.
-    unsafe { csim_context_set_realm(scope.as_raw_isolate_ptr(), &*context, ANNEX_FIELD, REALM_FIELD, context_id) };
+    unsafe { csim_context_set_field(scope.as_raw_isolate_ptr(), &*context, ANNEX_FIELD, REALM_FIELD, context_id) };
+    // (…the context it replaces, a realm id's last — main's, at every warm reset — retired)
+    if let Some(old) = dom(scope).realm_contexts.insert(context_id, ctx.clone()).filter(|old| old != ctx) {
+        mark_retired(scope, &old);
+    }
     // A new context for a realm id the arena has seen (main's, at every warm reset): nothing of the old context is
     // reachable from it any more, so its nodes go now, as they would one by one as V8 collected them.
     crate::pointer::realm_gone(scope, context_id);
@@ -3862,6 +3900,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     // reuses id 0). Takes an explicit id (the realm being dropped), not the caller's own.
     register(scope, ns, "dropRealm", drop_realm);
     register(scope, ns, "discardRealm", discard_realm_op);
+    register(scope, ns, "callbackRetired", callback_retired);
     register(scope, ns, "forgetRealmObjects", forget_realm_objects);
     // The layout walk's reuse counts (the pass itself, `ensureLayout`, is walk_ops.rs's).
     register(scope, ns, "layoutMeasureCounts", layout_measure_counts);
@@ -3884,9 +3923,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     let take = v8::String::new(scope, "__csimTakeEngine").expect("a short string");
     if let Some(take) = global.get(scope, take.into()).and_then(|f| v8::Local::<v8::Function>::try_from(f).ok()) {
         let script = take.script_id();
-        if !dom(scope).snapshot_scripts.contains(&script) {
-            dom(scope).snapshot_scripts.push(script);
-        }
+        dom(scope).snapshot_scripts.insert(script);
         let host = rusty_racer::host_object(scope);
         let exposed = v8::Boolean::new(scope, ENGINE_GLOBAL.load(std::sync::atomic::Ordering::Relaxed));
         v8::tc_scope!(let tc, scope);
@@ -6333,6 +6370,7 @@ fn discard_realm_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 }
 pub(crate) fn discard_realm(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
     crate::pointer::realm_gone(scope, cid);
+    retire_context(scope, cid);
     dom(scope).arena.discard_realm(cid);
     // (…its channels and ports, which a document no longer fully active delivers nothing to — its signals stay: a
     // removed frame's script, which its parent may still call, aborts what it made as before)
@@ -6348,6 +6386,7 @@ fn drop_realm(
     if let Some(id) = args.get(0).integer_value(scope) {
         let id = id as i32;
         crate::pointer::realm_gone(scope, id);
+        retire_context(scope, id);
         let d = dom(scope);
         d.arena.drop_realm(id);
         d.styles.remove(&id);          // (…and its style engine)

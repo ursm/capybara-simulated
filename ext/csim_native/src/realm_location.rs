@@ -714,12 +714,22 @@ fn browsing_context_group(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionC
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
-// __dom.locationPart(part) -> the realm's URL's part number `part` (url_ops.rs `parts`' order) — its origin the one a
-// frame's opaque URL reports, where one is set.
+// __dom.locationPart(part[, location]) -> the realm's URL's part number `part` (url_ops.rs `parts`' order) — its origin
+// the one a frame's opaque URL reports, where one is set. Or, `location`, what its Location reads: the URL of its
+// browsing context's active document (HTML: a Location's relevant Document is "this Location object's relevant global
+// object's browsing context's active document"), which a navigation of it since has made another realm's
+// (navigables.rs `browsing_context_realm`) — a function of the document it left reads the next one's, as Chrome's and
+// Firefox's do (measured 2026-12-21). Its own where there is none — a removed frame's, as Chrome's reads (Firefox ''; HTML
+// "about:blank otherwise"), and one in a document its parent's navigation discarded, whose URL WPT
+// opening-the-input-stream/url.window.js asks for.
 fn location_part(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let part = args.get(0).int32_value(scope).unwrap_or(0) as usize;
+    let of_location = args.get(1).is_true();
     let cid = realm_id(scope);
-    let location = &realm(scope, cid).location;
+    let arena = realm(scope, cid);
+    let active = if of_location { arena.browsing_context_realm(cid) } else { cid };
+    let Some(state) = arena.realm_state(active) else { return };
+    let location = &state.location;
     let text = match &location.origin_override {
         Some(origin) if part == ORIGIN => origin.clone(),
         _ => location.parts.get(part).cloned().unwrap_or_default(),

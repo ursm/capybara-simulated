@@ -48,7 +48,8 @@ RSpec.describe 'collecting at a session reset' do
   # …a collection that leaves the isolate's compilation cache: the next page's scripts are compiled against it, where
   # one that clears it first — the collection V8's public API makes (`low_memory_notification`) — has every script of the
   # page compiled anew, from source where no bytecode cache has it — several times the visit, held here as twice (the
-  # least of three visits each, so a pause in one is none in the figure).
+  # least of three visits each, in the CPU time of the thread that compiles and runs the page: a wall clock read a loaded
+  # machine's preemption into a visit, and the parallel collector's helpers into a process's CPU time).
   describe 'the code the next page runs again' do
     let(:app) {
       functions = Array.new(20_000) {|i| "(function f#{i}(a, b) { var c = a + b * #{i}; return c > 0 ? c : -c; })(#{i}, 2);" }.join("\n")
@@ -69,9 +70,9 @@ RSpec.describe 'collecting at a session reset' do
     end
 
     def visit_time(session)
-      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      started = Process.clock_gettime(Process::CLOCK_THREAD_CPUTIME_ID)
       session.visit '/'
-      Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+      Process.clock_gettime(Process::CLOCK_THREAD_CPUTIME_ID) - started
     end
 
     # The least of three visits after `between`, the least of three after a collection that cleared the cache, with no

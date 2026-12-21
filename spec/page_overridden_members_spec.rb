@@ -238,6 +238,26 @@ RSpec.describe 'members a page overrides', engine_global: true do
     expect(s.evaluate_script('got')).to eq(['mutations:1', 'message:hi'])
   end
 
+  # …nor a stream's steps (the polyfill's, build_vendor.mjs): a fake `queueMicrotask` in place while a stream is first
+  # read — which the polyfill once took up and kept — leaves its reads going on after the page puts the real one back.
+  it "reads a stream whatever a page made of queueMicrotask while it began" do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><body>']] })
+    s.visit '/'
+    s.execute_script(<<~JS)
+      window.got = [];
+      let source;
+      const stream = new ReadableStream({ start(c) { source = c; } });
+      const real = queueMicrotask;
+      window.queueMicrotask = () => got.push('faked');
+      (async () => { for await (const chunk of stream) got.push(chunk); })();
+      source.enqueue('A');
+      window.queueMicrotask = real;
+      setTimeout(() => source.enqueue('B'), 0);
+    JS
+    s.evaluate_async_script('setTimeout(arguments[0], 20)')
+    expect(s.evaluate_script('got')).to eq(%w[A B])
+  end
+
   # …nor what a page made of the realm's own promises: resolving one with a thenable reads no `constructor` off it, so a
   # page's getter there (a species hook) stops neither a microtask nor a mutation record.
   it "queues its microtasks whatever a page made of Promise.prototype.constructor" do
