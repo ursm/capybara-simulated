@@ -26,7 +26,13 @@ pub(crate) struct FontMetrics {
     ascii: [Option<f64>; 128],
     avg: f64,
     // …and every other character's (`advance`), found as text asks for it.
-    advances: Advances,
+    advances: ByChar<f64>,
+    // The face each character it does not map is set in instead (`fallback_vertical`), as its vertical metrics: an index
+    // into `fallback_faces` plus one, 0 for a character it sets itself — found as a line box asks for it.
+    fallbacks: ByChar<u8>,
+    fallback_faces: RefCell<Vec<VerticalMetrics>>,
+    // Whether it maps every printable ASCII character: a run of those alone is set in it whole.
+    ascii_complete: bool,
     // A `unicode-range` SPLIT (font_resolve.rs `stack_handle`): the faces a run's characters pick from, in order — the first that
     // covers a character measures it, and one none covers is this face's own (`member_for`). None for a single face.
     split: Option<Vec<StackMember>>,
@@ -140,6 +146,17 @@ pub(crate) struct VerticalMetrics {
     pub(crate) gap: f64,
 }
 
+// A face's vertical metrics, in ems: its OS/2 typographic ones where it asks for them — fsSelection's USE_TYPO_METRICS,
+// bit 7 — as Skia reads a face for Chrome, else its hhea's. None where it has no positive ascent.
+pub(crate) fn vertical_metrics(font: &FontRef) -> Option<VerticalMetrics> {
+    use skrifa::raw::TableProvider;
+    let upem = f64::from(font.head().ok()?.units_per_em());
+    let typo = font.os2().ok().filter(|os2| os2.fs_selection().bits() & 0x80 != 0).map(|os2| (os2.s_typo_ascender(), os2.s_typo_descender(), os2.s_typo_line_gap()));
+    let lines = typo.or_else(|| font.hhea().ok().map(|h| (h.ascender().to_i16(), h.descender().to_i16(), h.line_gap().to_i16())))?;
+    let (asc, desc, gap) = lines;
+    (asc > 0 && upem > 0.0).then(|| VerticalMetrics { asc: f64::from(asc) / upem, desc: -f64::from(desc) / upem, gap: f64::from(gap) / upem })
+}
+
 impl StackMember {
     fn covers(&self, cp: u32) -> bool {
         self.ranges.as_ref().is_none_or(|r| r.iter().any(|&(lo, hi)| (lo..=hi).contains(&cp)))
@@ -151,29 +168,45 @@ pub(crate) fn code_points(text: &[u16]) -> impl Iterator<Item = u32> + '_ {
     char::decode_utf16(text.iter().copied()).map(|r| r.map_or_else(|e| e.unpaired_surrogate() as u32, |c| c as u32))
 }
 
-// Characters' advances in ems, by blocks of 256 code points: where in `blocks` each block's are (0 where it has none yet),
-// NAN one not asked for.
+// What a face answers per character, by blocks of 256 code points: where in `blocks` each block's are (0 where it has none
+// yet), `Unasked::UNASKED` one not asked for.
 #[derive(Default)]
-struct Advances(RefCell<(Vec<u16>, Vec<[f64; 256]>)>);
-impl Clone for Advances {
+struct ByChar<T>(RefCell<(Vec<u16>, Vec<[T; 256]>)>);
+impl<T> Clone for ByChar<T> {
     // (…a face made of another sets its characters by its own scale and capitals)
     fn clone(&self) -> Self {
-        Advances::default()
+        ByChar(RefCell::new((Vec::new(), Vec::new())))
     }
 }
-impl Advances {
-    fn of(&self, cp: u32, find: impl FnOnce() -> f64) -> f64 {
+trait Unasked: Copy {
+    const UNASKED: Self;
+    fn unasked(self) -> bool;
+}
+impl Unasked for f64 {
+    const UNASKED: f64 = f64::NAN;
+    fn unasked(self) -> bool {
+        self.is_nan()
+    }
+}
+impl Unasked for u8 {
+    const UNASKED: u8 = u8::MAX;
+    fn unasked(self) -> bool {
+        self == u8::MAX
+    }
+}
+impl<T: Unasked> ByChar<T> {
+    fn of(&self, cp: u32, find: impl FnOnce() -> T) -> T {
         let (block, at) = ((cp >> 8) as usize, (cp & 0xFF) as usize);
         let (index, blocks) = &mut *self.0.borrow_mut();
         if index.is_empty() {
             index.resize(0x1100, 0);
         }
         if index[block] == 0 {
-            blocks.push([f64::NAN; 256]);
+            blocks.push([T::UNASKED; 256]);
             index[block] = blocks.len() as u16;
         }
         let kept = &mut blocks[index[block] as usize - 1][at];
-        if kept.is_nan() {
+        if kept.unasked() {
             *kept = find();
         }
         *kept
@@ -193,6 +226,26 @@ impl FontMetrics {
     }
     fn set(&self, cp: u32, presentation: &str) -> Option<f64> {
         crate::text::advance(&self.path, self.scale, self.caps, char::from_u32(cp)?, presentation)
+    }
+    // The vertical metrics of the face a character it does not map is set in (text.rs `fallback_for`) — in the presentation
+    // the character after it asks for — or None where it sets the character itself.
+    fn fallback_vertical(&self, cp: u32, next: Option<u32>) -> Option<VerticalMetrics> {
+        let presentation = crate::text::presentation(next);
+        let find = || char::from_u32(cp).and_then(|c| crate::text::fallback_vertical(&self.path, c, presentation));
+        if !presentation.is_empty() {
+            return find();
+        }
+        // (…which, in the presentation the character has of its own, is asked once per character)
+        let at = self.fallbacks.of(cp, || {
+            let Some(v) = find() else { return 0 };
+            let mut faces = self.fallback_faces.borrow_mut();
+            let at = faces.iter().position(|&f| f == v).unwrap_or_else(|| {
+                faces.push(v);
+                faces.len() - 1
+            });
+            u8::try_from(at + 1).unwrap_or(0)
+        });
+        (at > 0).then(|| self.fallback_faces.borrow()[at as usize - 1])
     }
     // The advance of its `0`, in ems — what a `ch` is — else its mean advance, as a run's measure falls back (`unit_of`).
     pub(crate) fn zero_advance(&self) -> f64 {
@@ -244,34 +297,41 @@ impl FontMetrics {
     pub(crate) fn member_handle(&self, cp: u32) -> Option<i32> {
         self.member_for(cp).map(|m| m.handle)
     }
-    // Whether this face splits a run's characters across faces (font_resolve.rs `stack_handle`).
-    pub(crate) fn is_split(&self) -> bool {
-        self.split.is_some()
-    }
     // Whether the characters of `text` actually select more than one face of the split — a piece the painter then
     // draws a character at a time, each in its own face; one that keeps to one face is drawn whole, kerned as it is.
     pub(crate) fn splits(&self, text: &[u16]) -> bool {
         let mut faces = code_points(text).map(|cp| self.member_handle(cp));
         faces.next().is_some_and(|first| faces.any(|f| f != first))
     }
-    // The line box a run of `text` needs in a split face, as the ascent and descent around its baseline: the deepest of
-    // each among the faces its characters select, every one laid out as a face of its own would be — its box centred in
-    // `fixed_lh` (a `line-height` that is not `normal`), else in its own box and line gap. A
-    // character no member covers takes `primary`, the face the run's style resolves to. None when nothing on the run
-    // has vertical metrics, or the face does not split.
-    pub(crate) fn run_vmax(&self, text: &[u16], size: f64, fixed_lh: Option<f64>, primary: Option<VerticalMetrics>) -> Option<(f64, f64)> {
-        self.split.as_ref()?;
+    // The line box a run of `text` needs beyond the one its own face gives it (CSS Inline 3 §5.3: "When its computed
+    // line-height is normal, the layout bounds of an inline box encloses all its glyphs, going from the highest A to the
+    // deepest D"), as the ascent and descent around its baseline: the deepest of each among the OTHER faces its
+    // characters are set in — the members of a split they select, and the faces a character no face of it maps falls back
+    // to — every one laid out as a face of its own would be, its box centred in its own box and line gap. None where its
+    // own face sets every character.
+    pub(crate) fn run_vmax(&self, text: &[u16], size: f64) -> Option<(f64, f64)> {
+        if self.split.is_none() && self.ascii_complete && text.iter().all(|&u| u < 0x80) {
+            return None;
+        }
         let round = crate::walk::js_round;
         let mut seen: Vec<VerticalMetrics> = Vec::new();
         let mut most: Option<(f64, f64)> = None;
-        for cp in code_points(text) {
-            let Some(v) = self.member_for(cp).map_or(primary, |m| m.vertical) else { continue };
-            if seen.contains(&v) {
+        let mut cps = code_points(text).peekable();
+        while let Some(cp) = cps.next() {
+            // (…a character it sets itself none, where it is no split: a split's members are asked of every character, a
+            // carriage return the line never lays out included)
+            if self.split.is_none() && cp < 0x80 && self.ascii[cp as usize].is_some() {
                 continue;
             }
+            let next = cps.peek().copied();
+            let v = match self.member_for(cp) {
+                Some(m) => with_font(m.handle, |fm| fm.fallback_vertical(cp, next)).flatten().or(m.vertical),
+                None => self.fallback_vertical(cp, next),
+            };
+            let Some(v) = v.filter(|v| !seen.contains(v)) else { continue };
             seen.push(v);
             let bx = round(v.asc * size) + round(v.desc * size);
-            let lh = fixed_lh.unwrap_or_else(|| bx + round(v.gap * size));
+            let lh = bx + round(v.gap * size);
             let asc = ((lh - bx) / 2.0).floor() + round(v.asc * size);
             let (a, d) = most.unwrap_or((0.0, 0.0));
             most = Some((a.max(asc), d.max(lh - asc)));
@@ -308,13 +368,7 @@ impl FontMetrics {
             return None;
         }
         use skrifa::raw::TableProvider;
-        // (…its OS/2 typographic metrics where it asks for them — fsSelection's USE_TYPO_METRICS, bit 7 — as Skia reads
-        // a face for Chrome; else its hhea)
-        let typo = font.os2().ok().filter(|os2| os2.fs_selection().bits() & 0x80 != 0).map(|os2| (os2.s_typo_ascender(), os2.s_typo_descender(), os2.s_typo_line_gap()));
-        let lines = typo.or_else(|| font.hhea().ok().map(|h| (h.ascender().to_i16(), h.descender().to_i16(), h.line_gap().to_i16())));
-        let vertical = lines.and_then(|(asc, desc, gap)| {
-            (asc > 0).then(|| VerticalMetrics { asc: f64::from(asc) / upem, desc: -f64::from(desc) / upem, gap: f64::from(gap) / upem })
-        });
+        let vertical = vertical_metrics(&font);
         let os2 = font.os2().ok().filter(|os2| os2.version() >= 2);
         let x_height = os2.as_ref().and_then(|os2| os2.sx_height()).map_or(0.0, |x| f64::from(x) / upem);
         let cap_height = os2.as_ref().and_then(|os2| os2.s_cap_height()).map_or(0.0, |c| f64::from(c) / upem);
@@ -332,7 +386,10 @@ impl FontMetrics {
         Some(FontMetrics {
             ascii,
             avg,
-            advances: Advances::default(),
+            advances: ByChar::default(),
+            fallbacks: ByChar::default(),
+            fallback_faces: RefCell::default(),
+            ascii_complete: count == 95,
             split: None,
             scale: 1.0,
             vertical,
@@ -353,17 +410,21 @@ impl FontMetrics {
     // `@font-face`'s `ascent-override` / `descent-override` / `line-gap-override` (`overrides`, of the unadjusted face)
     // in its file's place, scaled by its `size-adjust` as the file's are — the advance of a space (its mean where it has
     // none) and its x-height. None where it sets no text (`letters`) or has no ascent and descent to lay a line by.
-    pub(crate) fn face(&self, [asc, desc, gap]: [Option<f64>; 3]) -> Option<(VerticalMetrics, f64, f64)> {
+    pub(crate) fn face(&self, overrides: [Option<f64>; 3]) -> Option<(VerticalMetrics, f64, f64)> {
         if !self.letters {
             return None;
         }
+        Some((self.vertical(overrides)?, self.ascii[b' ' as usize].unwrap_or(self.avg), self.x_height))
+    }
+    // …its vertical metrics alone, which a face that sets no letters has too: what a `unicode-range` split's member raises
+    // the line its characters land on by (`run_vmax`), whether or not it could be a first available font.
+    pub(crate) fn vertical(&self, [asc, desc, gap]: [Option<f64>; 3]) -> Option<VerticalMetrics> {
         let file = self.vertical;
-        let vertical = VerticalMetrics {
+        Some(VerticalMetrics {
             asc: asc.map(|a| a * self.scale).or(file.map(|v| v.asc))?,
             desc: desc.map(|d| d * self.scale).or(file.map(|v| v.desc))?,
             gap: gap.map(|g| g * self.scale).or(file.map(|v| v.gap)).unwrap_or(0.0),
-        };
-        Some((vertical, self.ascii[b' ' as usize].unwrap_or(self.avg), self.x_height))
+        })
     }
 
     // Width (px) of a UTF-16 run at `size` px with letter/word spacing.

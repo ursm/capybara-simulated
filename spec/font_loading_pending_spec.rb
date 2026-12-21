@@ -140,13 +140,14 @@ RSpec.describe 'web fonts loading in parallel' do
         <div style="font-family: U, NoSuchFont, B">ab cd</div><div style="font-family: U, B">ab cd</div>
       HTML
       # A split's first available font whose file the host has from an earlier page, no character of this one selecting it:
-      # still no line's font, nor loaded — its file there makes it no use (§4.5).
+      # still no line's font, nor loaded — its file there makes it no use (§4.5). The line is monospace's own: `m`, of a
+      # letter it sets itself, as the Ahem the character selects is shorter than it.
       '/cached-first.html' => head + %(<style>@font-face { font-family: L; src: url(#{cached_font}); unicode-range: U+0-FF }</style><span id="s" style="font: 20px L, monospace">abcd</span>),
       '/cached-unused.html' => head + <<~HTML,
         <style>
           @font-face { font-family: L; src: url(#{cached_font}); unicode-range: U+0-FF }
           @font-face { font-family: L; src: url(#{font(0)}); unicode-range: U+4E00-4FFF }
-        </style><span id="s" style="font: 20px L, monospace">\u4e00</span><div id="m" style="font: 20px monospace">\u4e00</div>
+        </style><span id="s" style="font: 20px L, monospace">\u4e00</span><div id="m" style="font: 20px monospace">x</div>
       HTML
       # A style's `ch` and a canvas measuring, before any layout, by a stack whose first available font the host has a file
       # of from an earlier page: they ask for it — read with it at once where the host has it, with the fallback while it

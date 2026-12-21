@@ -26,6 +26,8 @@ struct Face {
     shaper: ShaperData,
     // The features its GSUB has (a feature record of any script).
     features: Vec<[u8; 4]>,
+    // …and its vertical metrics (font.rs `vertical_metrics`), which a line it sets a character of is laid out by.
+    vertical: Option<crate::font::VerticalMetrics>,
 }
 
 impl Face {
@@ -69,11 +71,11 @@ fn face(name: &str) -> Option<Arc<Face>> {
         .or_insert_with(|| {
             let (path, index) = crate::font::face_file(name);
             let data = crate::font::file_bytes(path)?;
-            let (shaper, features) = {
+            let (shaper, features, vertical) = {
                 let font = FontRef::from_index(&data, index).ok()?;
-                (ShaperData::new(&font), gsub_features(&font))
+                (ShaperData::new(&font), gsub_features(&font), crate::font::vertical_metrics(&font))
             };
-            Some(Arc::new(Face { data, index, shaper, features }))
+            Some(Arc::new(Face { data, index, shaper, features, vertical }))
         })
         .clone()
 }
@@ -129,6 +131,12 @@ pub(crate) fn advance(name: &str, scale: f64, caps: crate::font::Caps, c: char, 
     }
     let (text, size, features) = set_as(&caps_plan(&face, caps), c);
     Some(face.shaped(&text, features) * size * scale)
+}
+
+// The vertical metrics of the face the one character `c` is set in where the face `name` does not map it, in the
+// `presentation` what is after it asks for (`fallback_for`) — None where `name` sets it itself, or the face has none.
+pub(crate) fn fallback_vertical(name: &str, c: char, presentation: &str) -> Option<crate::font::VerticalMetrics> {
+    fallback_for(&*face(name)?, c, presentation)?.vertical
 }
 
 // A run of the line in one face at one size: its text, the face, its size as a multiple of the font's (its face's

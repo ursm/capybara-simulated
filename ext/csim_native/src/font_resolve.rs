@@ -255,7 +255,7 @@ fn stack_handle(list: (i32, u32), faces: &[crate::font_faces::FaceRecord], own: 
             primary = h;
         }
         let overrides = face.map_or([None; 3], |f| f.overrides);
-        let vertical = crate::font::with_font(h, |fm| fm.face(overrides).map(|(v, _, _)| v)).flatten();
+        let vertical = crate::font::with_font(h, |fm| fm.vertical(overrides)).flatten();
         members.push(crate::font::StackMember { ranges, handle: h, vertical, wanted });
     }
     crate::font::register_stack(primary, members)
