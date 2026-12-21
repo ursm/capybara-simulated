@@ -28,6 +28,8 @@ struct Face {
     features: Vec<[u8; 4]>,
     // …and its vertical metrics (font.rs `vertical_metrics`), which a line it sets a character of is laid out by.
     vertical: Option<crate::font::VerticalMetrics>,
+    // Whether it draws colour glyphs (a `COLR`, `CBDT`, `sbix` or `SVG ` table): an emoji presentation's face.
+    colour: bool,
 }
 
 impl Face {
@@ -66,16 +68,21 @@ impl Face {
 fn face(name: &str) -> Option<Arc<Face>> {
     static FACES: OnceLock<Mutex<HashMap<String, Option<Arc<Face>>>>> = OnceLock::new();
     let mut faces = FACES.get_or_init(Default::default).lock().ok()?;
+    // (…one asked for before found without a key made for it: asked once per character a split takes)
+    if let Some(known) = faces.get(name) {
+        return known.clone();
+    }
     faces
         .entry(name.to_owned())
         .or_insert_with(|| {
             let (path, index) = crate::font::face_file(name);
             let data = crate::font::file_bytes(path)?;
-            let (shaper, features, vertical) = {
+            let (shaper, features, vertical, colour) = {
                 let font = FontRef::from_index(&data, index).ok()?;
-                (ShaperData::new(&font), gsub_features(&font), crate::font::vertical_metrics(&font))
+                let colour = [b"COLR", b"CBDT", b"sbix", b"SVG "].iter().any(|tag| font.table_data(skrifa::Tag::new(tag)).is_some());
+                (ShaperData::new(&font), gsub_features(&font), crate::font::vertical_metrics(&font), colour)
             };
-            Some(Arc::new(Face { data, index, shaper, features, vertical }))
+            Some(Arc::new(Face { data, index, shaper, features, vertical, colour }))
         })
         .clone()
 }
@@ -98,11 +105,7 @@ fn fallback(pattern: String) -> Option<Arc<Face>> {
 // Japanese text has a thousand, of one face)
 fn fallback_for(own: &Face, c: char, presentation: &str) -> Option<Arc<Face>> {
     static WIDE: OnceLock<Mutex<FxHashMap<u32, Arc<Face>>>> = OnceLock::new();
-    // (…what the shaper sets by another character the face has: a space of some width, a NON-BREAKING HYPHEN)
-    let shaped = c.is_whitespace() || (c == '\u{2011}' && own.maps('\u{2010}'));
-    // (…a pictograph in its emoji presentation is the colour emoji face's, whatever the text's own maps: Chrome and Firefox)
-    let emoji = presentation == EMOJI && crate::unicode::is_emoji_base(u32::from(c));
-    if (own.maps(c) && !emoji) || shaped || c.is_control() || ignorable(c) {
+    if presents(own, c, presentation) {
         return None;
     }
     let cp = u32::from(c);
@@ -117,6 +120,27 @@ fn fallback_for(own: &Face, c: char, presentation: &str) -> Option<Arc<Face>> {
         WIDE.get_or_init(Default::default).lock().ok()?.insert(cp >> 8, found.clone());
     }
     Some(found)
+}
+// Whether `own` sets `c` itself: a glyph of its own, or what the shaper sets by another character the face has — a space of
+// some width, a NON-BREAKING HYPHEN — or hides (a control, a default-ignorable code point).
+fn sets_itself(own: &Face, c: char) -> bool {
+    own.maps(c) || c.is_whitespace() || (c == '\u{2011}' && own.maps('\u{2010}')) || c.is_control() || ignorable(c)
+}
+// …in the `presentation` what is after it asks for: a pictograph in its emoji presentation only by a colour glyph of its
+// own (Chrome: `⚓\u{FE0F}` in `Arial, 'Noto Sans Symbols'` is the system's colour emoji face's, `⚓` and `⚓\u{FE0E}` the
+// symbols face's; in `Arial, E`, E a colour emoji `@font-face`, E's).
+fn presents(own: &Face, c: char, presentation: &str) -> bool {
+    if emoji_presented(u32::from(c), presentation) { own.colour && own.maps(c) } else { sets_itself(own, c) }
+}
+// …of the face `name` (`font::face_name`): whether a family of a `font-family` list that names it takes `c` (CSS Fonts 4
+// §5, "if … the matched face does not contain a glyph for the character to be rendered, the next family name is
+// selected", font.rs `member_for`). False for a face not read.
+pub(crate) fn sets_presented(name: &str, c: char, presentation: &str) -> bool {
+    face(name).is_some_and(|own| presents(&own, c, presentation))
+}
+// Whether `cp` in the `presentation` what is after it asks for is a pictograph in its emoji presentation.
+pub(crate) fn emoji_presented(cp: u32, presentation: &str) -> bool {
+    presentation == EMOJI && crate::unicode::is_emoji_base(cp)
 }
 
 // The advance in ems of the one character `c` set in the face `name` (`font::face_name`) at the `size-adjust` `scale`,
@@ -252,10 +276,11 @@ pub(crate) fn caps_advances(name: &str, caps: crate::font::Caps) -> Option<[Opti
     Some(ascii)
 }
 
-// The line's own face: the one `handle` (font.rs) names, or — where its `@font-face`s split by `unicode-range` — the
-// member a character's code point picks; its `size-adjust`, and the bold and slant it synthesizes.
-fn face_of_handle(handle: i32, c: char) -> Option<(Arc<Face>, f64, Synthesis)> {
-    let handle = crate::font::with_font(handle, |fm| fm.member_handle(u32::from(c)))?.unwrap_or(handle);
+// The line's own face: the one `handle` (font.rs) names, or — where it is a split, of `unicode-range`s or of the families of
+// its list — the member a character picks, in the presentation the character `next` after it asks for; its
+// `size-adjust`, and the bold and slant it synthesizes.
+fn face_of_handle(handle: i32, c: char, next: Option<u32>) -> Option<(Arc<Face>, f64, Synthesis)> {
+    let handle = crate::font::with_font(handle, |fm| fm.member_handle(u32::from(c), next))?.unwrap_or(handle);
     let ((name, scale, _), synthesis) = crate::font::with_font(handle, |fm| (fm.source(), fm.synthesis()))?;
     Some((face(&name)?, scale, synthesis))
 }
@@ -315,10 +340,11 @@ fn runs(text: &str, handle: i32) -> Vec<Run> {
     let mut plan: Option<(Arc<Face>, CapsPlan)> = None;
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
-        let Some((own, scale, synthesis)) = face_of_handle(handle, c) else { continue };
         // (…with what is after it and drawn as one with it, which picks its presentation, as Chrome picks the face by it)
         let sequence = sequence_after(c, &mut chars);
-        let (face, scale) = fallback_for(&own, c, presentation(sequence.chars().next().map(u32::from))).map_or((own, scale), |f| (f, 1.0));
+        let next = sequence.chars().next().map(u32::from);
+        let Some((own, scale, synthesis)) = face_of_handle(handle, c, next) else { continue };
+        let (face, scale) = fallback_for(&own, c, presentation(next)).map_or((own, scale), |f| (f, 1.0));
         if !plan.as_ref().is_some_and(|(f, _)| Arc::ptr_eq(f, &face)) {
             plan = Some((face.clone(), caps_plan(&face, caps)));
         }
@@ -337,18 +363,6 @@ fn runs(text: &str, handle: i32) -> Vec<Run> {
 fn ignorable(c: char) -> bool {
     matches!(u32::from(c), 0xAD | 0x34F | 0x61C | 0x115F | 0x1160 | 0x17B4 | 0x17B5 | 0x180B..=0x180F | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x206F | 0x3164 | 0xFE00..=0xFE0F | 0xFEFF | 0xFFA0 | 0xFFF0..=0xFFF8 | 0x1BCA0..=0x1BCA3 | 0x1D173..=0x1D17A | 0xE0000..=0xE0FFF)
 }
-// The code points the face fontconfig named (`font::face_name`) maps, as ascending ranges — None for a face not read.
-pub(crate) fn coverage(name: &str) -> Option<Vec<(u32, u32)>> {
-    let mut ranges: Vec<(u32, u32)> = Vec::new();
-    for (cp, _) in face(name)?.font().charmap().mappings() {
-        match ranges.last_mut() {
-            Some((_, hi)) if *hi + 1 == cp => *hi = cp,
-            _ => ranges.push((cp, cp)),
-        }
-    }
-    Some(ranges)
-}
-
 // The features a face's GSUB has (a feature record of any script).
 fn gsub_features(font: &FontRef) -> Vec<[u8; 4]> {
     use skrifa::raw::TableProvider;

@@ -5242,10 +5242,6 @@ css/css-font-loading/idlharness.https.html:
 - 'FontFaceVariations interface: setlike<FontFaceVariationAxis>'
 css/css-fonts/matching/fixed-stretch-style-over-weight.html:
 - "== css/css-fonts/matching/fixed-stretch-style-over-weight-ref.html"
-css/css-fonts/matching/font-unicode-PUA.html:
-- PUA character U+F000 is rendered with a non-generic font.
-- PUA character U+F001 is rendered with a non-generic font.
-- PUA character U+F002 is rendered with a non-generic font.
 css/css-fonts/matching/range-descriptor-reversed.html:
 - "== css/css-fonts/matching/range-descriptor-reversed-ref.html"
 css/css-fonts/matching/stretch-distance-over-weight-distance.html:

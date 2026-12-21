@@ -235,20 +235,11 @@ pub(crate) fn standard(styling: Styling) -> Option<String> {
     answered(STANDARD, styling)
 }
 
-// The face a family stack (a `font-family` value) is set in for `styling`: its first family that resolves, the standard
-// font's where none does — an empty stack's too.
-pub(crate) fn stack(stack: &str, styling: Styling) -> Option<String> {
-    kept(&STACKS, (stack.to_owned(), styling), || {
-        crate::font_faces::family_list(stack).iter().find_map(|(name, quoted)| family(name, *quoted, styling)).or_else(|| standard(styling))
-    })
-}
-
 // What was asked before, by name and styling — a miss kept as a hit is, so fontconfig is asked once for each.
 // The tables are the process's: the machine's fonts are the same for every session, so a `reset!` asks nothing again.
 type Kept<T = String, K = (String, Styling)> = OnceLock<Mutex<HashMap<K, Option<T>>>>;
 static MATCHED: Kept<(String, Vec<String>), String> = OnceLock::new();
 static INSTALLED: Kept = OnceLock::new();
-static STACKS: Kept = OnceLock::new();
 static LOCAL: Kept<String, String> = OnceLock::new();
 static FAMILIES: Kept<std::sync::Arc<(Vec<Listed>, Vec<String>)>, String> = OnceLock::new();
 static FACE_FAMILIES: Kept<std::sync::Arc<[String]>, String> = OnceLock::new();
@@ -268,6 +259,12 @@ fn kept<T: Clone, K: Clone + Eq + std::hash::Hash>(table: &'static Kept<T, K>, k
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The face a family stack (a `font-family` value) is set in for `styling` where it has no `@font-face`: its first family
+    // that resolves, the standard font's where none does — an empty stack's too (font_resolve.rs `family_face`).
+    fn stack(stack: &str, styling: Styling) -> Option<String> {
+        crate::font_faces::family_list(stack).iter().find_map(|(name, quoted)| family(name, *quoted, styling)).or_else(|| standard(styling))
+    }
 
     fn bold() -> Styling {
         Styling::of(700.0, Slant::NORMAL, 100.0)

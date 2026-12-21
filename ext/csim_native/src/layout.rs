@@ -877,7 +877,7 @@ pub(crate) struct Run {
     pub(crate) line_height: f64,
     // An ascent above the line's baseline: a TEXT run's, or an ATOMIC's (its own baseline plus any shift).
     pub(crate) asc: f64,
-    // A TEXT run some of whose characters are set in faces other than its own face — a `unicode-range` split's other
+    // A TEXT run some of whose characters are set in faces other than its own face — a split's other
     // members, a face a character its font does not map falls back to — under a `line-height` of `normal`: the
     // `vertical-align` shift that raises its glyphs, which the line each piece of it lands on is raised to the deepest
     // face of (`text_extent`). None on every other run, whose own face is all the line needs of it.

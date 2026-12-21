@@ -6520,7 +6520,7 @@ fn wrap_mode(style: &ComputedValues) -> u8 {
         _ => 2,
     }
 }
-// Whether some characters of a text node are set in faces other than its font's own — a `unicode-range` split's other
+// Whether some characters of a text node are set in faces other than its font's own — a split's other
 // members, a face a character none of them maps falls back to — that need more of the line than its own face gives it,
 // which raise the lines they land on (`Run::other_faces`). Under a `line-height` of `normal` only: under any other, "its
 // layout bounds are derived solely from metrics of its first available font (ignoring glyphs from other fonts)" (CSS
