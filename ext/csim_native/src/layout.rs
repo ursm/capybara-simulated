@@ -4258,6 +4258,29 @@ impl FloatItem {
         FloatItem { side: self.side, left: self.left + dx, right: self.right + dx,
                     top: self.top + dy, bottom: self.bottom + dy }
     }
+    // …and whether it is `o`, to the bit.
+    fn same(&self, o: &FloatItem) -> bool {
+        self.side == o.side
+            && [self.left, self.right, self.top, self.bottom].map(f64::to_bits) == [o.left, o.right, o.top, o.bottom].map(f64::to_bits)
+    }
+}
+// Whether two lists of floats are the same, one by one.
+fn same_floats<'a>(a: impl IntoIterator<Item = &'a FloatItem>, b: impl IntoIterator<Item = &'a FloatItem>) -> bool {
+    let (mut a, mut b) = (a.into_iter(), b.into_iter());
+    loop {
+        match (a.next(), b.next()) {
+            (None, None) => return true,
+            (Some(x), Some(y)) if x.same(y) => {}
+            _ => return false,
+        }
+    }
+}
+// The floats of a context that the layout of a box whose top is at `top` in its frame can meet: those reaching below that
+// top — a band, a place for a float and a clearance line are each asked at a height, and none of them reads a float that
+// ends above it (`float_band`, `float_fit_y`, `clearance_y`), and nothing in a box is asked above its top — but every one
+// where a negative margin in it (`reaches_up`) can take a box or a line above that top.
+fn floats_met(items: &[FloatItem], top: f64, reaches_up: bool) -> impl Iterator<Item = &FloatItem> {
+    items.iter().filter(move |f| reaches_up || f.bottom > top)
 }
 struct FloatCtx {
     items: Vec<FloatItem>,
@@ -4475,12 +4498,12 @@ struct MInfo {
 // ── The measure cache ────────────────────────────────────────────────────────────────────────────────────────────── A
 // KEPT subtree — one the walk spliced back whole from the last kept pass (`walk.rs` `Prior`), not one of whose records
 // changed — measured under the same record for its root (where it stands in the pass aside: `Input::at_rest`), at the
-// same width and imposed height and at the same place in its formatting context's frame, with no float of an outer
-// context to meet and none of its own leaving, lays out exactly as it did last time: the same boxes relative to its
-// root, the same writes into its records (the percentages its boxes resolve for their children), the same fragments on
-// its lines and the same count of indefinite percentage heights read. So the first such measure of a chunk is KEPT and
-// a later one under the same conditions PUT BACK (`measure`), instead of laying the subtree out again: a text edit
-// relaid every row of a 1,500-row list to change one. Kept per chunk (a few conditions each: a flex item is measured at
+// same width and imposed height, at the same place in its formatting context's frame and among the same floats of that
+// context, lays out exactly as it did last time: the same boxes relative to its root, the same writes into its records
+// (the percentages its boxes resolve for their children), the same fragments on its lines, the same count of indefinite
+// percentage heights read and the same floats of its own left in the context. So the first such measure of a chunk is
+// KEPT and a later one under the same conditions PUT BACK (`measure`), instead of laying the subtree out again: a text
+// edit relaid every row of a 1,500-row list to change one. Kept per chunk (a few conditions each: a flex item is measured at
 // more than one size in a pass) and dropped with the chunk. What a put-back measure does NOT reproduce, on purpose: the
 // intrinsic-width memo (`IW_MEMO`, pass-local — a later question asks again), and in the records it writes back, every
 // field that names a POSITION in this pass — a record's parent, its run and grid start (the chunk may sit elsewhere
@@ -4493,6 +4516,13 @@ pub(crate) struct Measured {
     // …and where the root stands in its formatting context's frame, which a box placed by the lines reads even with no
     // float to place it around (an out-of-flow box's static position is taken in that frame).
     bfc: [u64; 2],
+    // …and the floats of that context it was laid out among, in that frame — a box beside them is laid out in the band
+    // they leave, and a line around them: whether there were any, whether a margin in it is negative, and those of them
+    // it met (`floats_met`) — and the floats it left there: put back with it, as a clearfix row's columns.
+    beside: bool,
+    reaches_up: bool,
+    floats: Vec<FloatItem>,
+    left: Vec<FloatItem>,
     info: MInfo,
     boxes: Vec<Box>,
     inputs: Vec<Input>,
@@ -4504,10 +4534,14 @@ pub(crate) struct Measured {
     indef: u64,
 }
 impl Measured {
-    // What it holds, in ROWS: a record (its box, and its input but for the root's), a fragment and a text piece each one
-    // — what the cache's cap counts (see `MEASURED_ROWS_PER_PASS_ROW`).
+    // What it holds, in ROWS: a record (its box, and its input but for the root's), a fragment, a text piece and a float
+    // each one — what the cache's cap counts (see `MEASURED_ROWS_PER_PASS_ROW`).
     fn rows(&self) -> usize {
-        self.boxes.len() + self.frags.iter().map(|(_, r)| r.len()).sum::<usize>() + self.texts.iter().map(|(_, r)| r.len()).sum::<usize>()
+        self.boxes.len()
+            + self.frags.iter().map(|(_, r)| r.len()).sum::<usize>()
+            + self.texts.iter().map(|(_, r)| r.len()).sum::<usize>()
+            + self.floats.len()
+            + self.left.len()
     }
 }
 #[derive(Default)]
@@ -4527,14 +4561,10 @@ pub(crate) struct MeasureCache {
     // `MEASURED_ROWS_PER_PASS_ROW`).
     rows: usize,
     pass_pieces: usize,
-    // …and the chunks whose last measure was REFUSED — it failed, or left floats in the context around it — which are
-    // laid out with nothing kept around them, so the chunks nested in them keep measures of their own.
-    refused: rustc_hash::FxHashSet<u32>,
 }
 impl MeasureCache {
     pub(crate) fn retain_chunks(&mut self, keep: impl Fn(u32) -> bool) {
         let rows = &mut self.rows;
-        self.refused.retain(|&id| keep(id));
         self.by_chunk.retain(|&id, list| {
             let kept = keep(id);
             if !kept {
@@ -4547,7 +4577,6 @@ impl MeasureCache {
         self.rows
     }
     pub(crate) fn forget(&mut self, id: u32) {
-        self.refused.remove(&id);
         if let Some(list) = self.by_chunk.remove(&id) {
             self.rows -= list.iter().map(Measured::rows).sum::<usize>();
         }
@@ -4560,13 +4589,11 @@ const MEASURED_PER_CHUNK: usize = 4;
 // of the outermost chunks a pass happened to meet first and refused the rest: on an Avo page most chunks a pass laid out
 // had none, and were laid out on the next pass again.) A chunk nested in a kept one gets a measure of its own the pass
 // the outer one changes, as the outer one is laid out then with no measure to put back — and with one being kept, but
-// none of the chunks in it the pass after; and every pass, in a chunk whose measure is REFUSED (one that leaves floats
-// in the context around it, a clearfix row), which is laid out with nothing kept from the pass after its first refusal
-// on, the chunks in it kept instead (`MeasureCache::refused`). What the cache holds is still
-// capped at this many times what the pass keeping one lays out, both counted in ROWS — a record, a fragment and a text
-// piece each one (`Measured::rows`): counted by its records alone, a text-heavy page's few blocks of many lines each held
-// their lines without limit — and a chunk is not kept the pass it is first placed, since one packed afresh on every
-// edit (a wrapper on the edit's spine) never comes back. At the cap, the measures of the chunks the pass does not place
+// none of the chunks in it the pass after. What the cache holds is still capped at this many times what the pass keeping
+// one lays out, both counted in ROWS — a record, a fragment, a text piece and a float each one (`Measured::rows`):
+// counted by its records alone, a text-heavy page's few blocks of many lines each held their lines without limit — and a
+// chunk is not kept the pass it is first placed, since one packed afresh on every edit (a wrapper on the edit's spine)
+// never comes back. At the cap, the measures of the chunks the pass does not place
 // go first, once a pass: refusing instead, a list walked afresh filled it with the measures of chunks it had just
 // replaced, and kept nothing new until they idled out. The pieces counted are the LAST laid-out pass's (this one's are
 // known only at its end), so a page that shrank keeps the larger cap a pass longer; and the cap is met only by a pass
@@ -4894,8 +4921,8 @@ fn measure_flowed(
 }
 
 // Lay node `i` out — put back where it is a chunk's root measured under these conditions before (see above), laid out
-// afresh (`measure_uncached`) otherwise, and kept — which one with a float of an outer context around it never is, nor
-// one laid out inside a chunk whose measure is being kept (see `MEASURED_ROWS_PER_PASS_ROW`).
+// afresh (`measure_uncached`) otherwise, and kept — which one laid out inside a chunk whose measure is being kept never
+// is (see `MEASURED_ROWS_PER_PASS_ROW`).
 #[allow(clippy::too_many_arguments)]
 fn measure_chunk(
     i: usize,
@@ -4912,7 +4939,7 @@ fn measure_chunk(
     bfc_x: f64,
     bfc_y: f64,
 ) -> MInfo {
-    let root = if fc.items.is_empty() { MEASURE_PASS.with(|m| m.borrow().as_ref().and_then(|p| p.roots.get(&i).copied())) } else { None };
+    let root = MEASURE_PASS.with(|m| m.borrow().as_ref().and_then(|p| p.roots.get(&i).copied()));
     let Some(root) = root else {
         return measure_uncached(i, w, imposed_h, inputs, runs, run_texts, grids, children, boxes, failed, fc, bfc_x, bfc_y);
     };
@@ -4921,10 +4948,19 @@ fn measure_chunk(
     let check = MEASURE_PASS.with(|m| m.borrow().as_ref().is_some_and(|p| p.check));
     let before = check.then(|| MeasureState::of(i, root.n, inputs, boxes));
     let (wb, hb, bfc) = (w.to_bits(), imposed_h.to_bits(), [bfc_x.to_bits(), bfc_y.to_bits()]);
+    let floats_at = fc.items.len();
     let hit = MEASURE_PASS.with(|m| {
         let pass = m.borrow();
         let kept = pass.as_ref()?.cache.by_chunk.get(&root.id)?;
-        let k = kept.iter().find(|k| k.w == wb && k.imposed_h == hb && k.bfc == bfc && k.root.same(&at_rest))?;
+        let k = kept.iter().find(|k| {
+            k.w == wb
+                && k.imposed_h == hb
+                && k.bfc == bfc
+                && k.beside == !fc.items.is_empty()
+                && same_floats(&k.floats, floats_met(&fc.items, bfc_y, k.reaches_up))
+                && k.root.same(&at_rest)
+        })?;
+        fc.items.extend_from_slice(&k.left);
         let (x, y) = (boxes[i].x, boxes[i].y);
         boxes[i..i + root.n].copy_from_slice(&k.boxes);
         boxes[i].x = x;
@@ -4966,11 +5002,14 @@ fn measure_chunk(
         // (…inside one being kept, as the measure put back stands for one: what it keeps of the chunks in it is the pass's
         // without the check)
         let kept = MeasureState::of(i, root.n, inputs, boxes);
+        let kept_left = fc.items.split_off(floats_at);
         before.restore(i, inputs, boxes);
         let outer = MEASURE_PASS.with(|m| m.borrow_mut().as_mut().map(|p| std::mem::replace(&mut p.keeping, true)));
         let fresh = measure_uncached(i, w, imposed_h, inputs, runs, run_texts, grids, children, boxes, failed, fc, bfc_x, bfc_y);
         MEASURE_PASS.with(|m| m.borrow_mut().as_mut().zip(outer).map(|(p, outer)| p.keeping = outer));
-        if let Some(why) = kept.differs_from(&MeasureState::of(i, root.n, inputs, boxes)) {
+        let left = &fc.items[floats_at..];
+        let floats_differ = (!same_floats(left, &kept_left)).then(|| format!("floats left {} against {}", kept_left.len(), left.len()));
+        if let Some(why) = kept.differs_from(&MeasureState::of(i, root.n, inputs, boxes)).or(floats_differ) {
             MEASURE_PASS.with(|m| {
                 if let Some(p) = m.borrow_mut().as_mut() {
                     p.cache.mismatch.get_or_insert_with(|| format!("[csim] kept measure of chunk {} at record {}: {}", root.id, i, why));
@@ -4979,41 +5018,39 @@ fn measure_chunk(
         }
         return fresh;
     }
-    // (…kept where it is not first placed, nor inside one being kept, nor refused the last time, and there is room for it —
-    // for what its last measure held, or its records where it has none, before it is laid out, so one laid out as kept,
-    // nothing in it kept, is seldom thrown away after; and for all it holds after)
+    // (…kept where it is not first placed, nor inside one being kept, and there is room for it — for what its last measure
+    // held, or its records where it has none, before it is laid out, so one laid out as kept, nothing in it kept, is
+    // seldom thrown away after; and for all it holds after)
     let keeping = !root.fresh && MEASURE_PASS.with(|m| {
         let mut pass = m.borrow_mut();
-        let Some(p) = pass.as_mut().filter(|p| !p.keeping && !p.cache.refused.contains(&root.id)) else { return false };
+        let Some(p) = pass.as_mut().filter(|p| !p.keeping) else { return false };
         let expected = p.cache.by_chunk.get(&root.id).and_then(|list| list.last()).map_or(root.n, Measured::rows);
         p.keeping = p.room_for(expected, inputs.len());
         p.keeping
     });
     let indef0 = INDEF_PCT_H_READS.with(|n| n.get());
     let info = measure_uncached(i, w, imposed_h, inputs, runs, run_texts, grids, children, boxes, failed, fc, bfc_x, bfc_y);
-    // (…nor one that failed, or left floats in the context around it: refused, and noted so, until a measure of it is not)
-    let refused = failed.get() || !fc.items.is_empty();
-    MEASURE_PASS.with(|m| m.borrow_mut().as_mut().map(|p| {
-        if keeping {
-            p.keeping = false;
-        }
-        if refused {
-            p.cache.refused.insert(root.id);
-        } else {
-            p.cache.refused.remove(&root.id);
-        }
-    }));
-    if !keeping || refused {
+    if keeping {
+        MEASURE_PASS.with(|m| m.borrow_mut().as_mut().map(|p| p.keeping = false));
+    }
+    // (…nor one that failed, which the pass declines)
+    if !keeping || failed.get() {
         return info;
     }
+    let inputs_kept: Vec<Input> = (i + 1..i + root.n).map(|c| inputs[c].get()).collect();
+    let reaches_up = inputs_kept.iter().any(|c| c.mt < 0.0 || c.mb < 0.0);
     let kept = Measured {
         root: at_rest,
         w: wb,
         imposed_h: hb,
         bfc,
+        beside: floats_at > 0,
+        reaches_up,
+        floats: floats_met(&fc.items[..floats_at], bfc_y, reaches_up).copied().collect(),
+        left: fc.items[floats_at..].to_vec(),
         info,
         boxes: boxes[i..i + root.n].to_vec(),
-        inputs: (i + 1..i + root.n).map(|c| inputs[c].get()).collect(),
+        inputs: inputs_kept,
         frags: (0..root.n).filter_map(|off| {
             let rows = frags_of(i + off);
             (!rows.is_empty()).then_some((off, rows))

@@ -64,10 +64,11 @@ RSpec.describe 'the Rust walk puts back what did not change', engine_global: tru
     expect(got[1]).to be < 150                # …the edited row's spine and the rows' roots, not every row's nest
   end
 
-  # …and in a row whose own measure is refused, as it leaves its floats in the context around it (a clearfix row), the
-  # chunks nested in it keep measures of their own: it is laid out with nothing kept around them (layout.rs
-  # `MeasureCache::refused`).
-  it 'puts back the floats of a clearfix row an edit did not touch' do
+  # …and a row that leaves its floats in the context around it (a clearfix row) is put back whole, the floats it left
+  # with it (layout.rs `Measured::left`) — each row among the floats of the rows above it, which end above it: met by
+  # nothing in it (`floats_met`), they key no measure of it. (A box counts as laid out where its measure is put back,
+  # too: the difference is what was laid out afresh.)
+  it 'puts back a clearfix row an edit did not touch' do
     nest = '<div><div><div><p>a</p><p>b</p></div></div></div>'
     rows = (1..60).map {|i| %(<div class="r"><div style="float:left;width:40%">#{nest}<span id="s#{i}">row #{i}</span></div><div style="float:left;width:40%">#{nest}</div><div style="clear:both"></div></div>) }.join
     s = session(%(<div id="top">top</div><div id="l">#{rows}</div>))
@@ -82,8 +83,26 @@ RSpec.describe 'the Rust walk puts back what did not change', engine_global: tru
         return [p1 - p0, l1 - l0];
       })()
     JS
-    expect(got[0]).to be >= 200               # …both floats of every row an edit did not touch
-    expect(got[1]).to be < 600
+    expect(got[0]).to be >= 2 * 58           # …each row, as a box beside the floats and as one asked for its margins alone
+    expect(got[1] - got[0]).to be < 50       # …the edited row and its spine
+  end
+
+  # …and so is a box laid out beside a float of its formatting context — a page's content beside its sidebar — where
+  # the floats it meets are where they were around it (`Measured::floats`).
+  it 'puts back the rows beside a float an edit did not touch' do
+    s = session(%(<div style="float:right;width:30%;height:5000px">sidebar</div><div id="top">top</div><div id="l">#{ROWS}</div>))
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const edit = (id) => { document.getElementById(id).firstChild.data += '!'; document.body.offsetHeight; };
+        document.body.offsetHeight;
+        for (const id of ['s3', 's40', 's4', 's40']) edit(id);
+        const [p0, , , , , l0] = __dom.layoutMeasureCounts();
+        edit('s5');
+        const [p1, , , , , l1] = __dom.layoutMeasureCounts();
+        return [p1 - p0, l1 - l0];
+      })()
+    JS
+    expect(got[1] - got[0]).to be < 30
   end
 
   # …and where the text landed is read off the pass that laid it out (walk_ops.rs `lay_out`): a range's rects after an
@@ -128,7 +147,9 @@ RSpec.describe 'the Rust walk puts back what did not change', engine_global: tru
       %(<div style="display:flex"><div style="display:grid;flex:1"><div style="height:100%"><div class="t" style="float:left;height:30px">a</div></div></div><div>b<br>c</div></div>),
       %(<table style="height:90px"><tr><td><div style="display:flex;height:100%"><div class="t">a</div></div><td>b<br>c</table>),
       %(<div><div style="float:left;height:30px">f</div><p>a</p><div style="display:flow-root"><p class="t">b</p></div><div style="clear:both">c</div></div>),
-      %(<div style="display:flex;align-items:baseline"><div style="display:inline-grid;min-height:40px"><div class="t" style="aspect-ratio:2">a</div></div><div style="font-size:30px">b</div></div>)
+      %(<div style="display:flex;align-items:baseline"><div style="display:inline-grid;min-height:40px"><div class="t" style="aspect-ratio:2">a</div></div><div style="font-size:30px">b</div></div>),
+      %(<div style="float:right;width:40px;height:60px">f</div><div><p>a a a a a a</p><div class="t">b b b b b b b</div><p>c c c c c c c</p></div>),
+      %(<div><div style="float:left;width:30%"><p class="t">a</p></div><div style="float:left;width:30%">b</div><div style="clear:both"></div></div><p>after</p>)
     ]
     s = session(shapes.map {|shape| "<div>#{shape}</div>" }.join)
     got = s.evaluate_script(<<~JS)
