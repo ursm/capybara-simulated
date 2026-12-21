@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require 'date'
-require 'digest'
 require 'fileutils'
 require 'json'
 require 'net/http'
@@ -8705,7 +8704,7 @@ module Capybara
         bytes = image_source_bytes(key, cors, credentials, client: client)
         return bytes if bytes == :unsupported
         return nil unless bytes
-        cache_key = Digest::SHA256.digest(bytes)
+        cache_key = OpenSSL::Digest::SHA256.digest(bytes)
         cached = @@image_cache_lock.synchronize { @@image_cache[cache_key] }
         return cached if cached
         # The decode (csim_native's image_decode.rs, off the GVL): {'width', 'height', 'natural', 'colorSpace',
@@ -8827,7 +8826,7 @@ module Capybara
       # Tempfile kept for the process (http_cache.rs `FontFiles`) — collected, it would unlink the file
       # under a document still shaping text with it.
       private def font_file_of(bytes, extension)
-        digest = Digest::SHA256.digest(bytes)
+        digest = OpenSSL::Digest::SHA256.digest(bytes)
         @@font_files[digest] || begin
           sfnt = Native.font_sfnt(bytes)
           sfnt && sfnt.bytesize >= 12 ? @@font_files.keep(digest, font_tempfile(sfnt, extension)) : nil

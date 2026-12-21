@@ -4,8 +4,8 @@
 # V8 isolate/context pair, the warm snapshot, the host-fn callbacks the
 # bridge reaches back through, and the per-visit `rebuild_ctx` dance.
 
-require 'digest'
 require 'fileutils'
+require 'openssl'
 require 'uri'
 require 'weakref'
 
@@ -301,7 +301,7 @@ module Capybara
         return nil unless File.exist?(path)
         bytes = File.binread(path)
         sha   = File.read("#{path}.sha256").strip
-        Digest::SHA256.hexdigest(bytes) == sha ? bytes : nil
+        OpenSSL::Digest::SHA256.hexdigest(bytes) == sha ? bytes : nil
       rescue StandardError
         nil
       end
@@ -310,7 +310,7 @@ module Capybara
         return nil unless Simulated.env_flag?('CSIM_SNAPSHOT_CACHE', default: true)
         dir = ENV['CSIM_SNAPSHOT_CACHE_DIR'] ||
               File.join(ENV['HOME'] || '/tmp', '.cache', 'capybara-simulated', 'snapshot')
-        sha = Digest::SHA256.hexdigest(RuntimeShared.snapshot_src)
+        sha = OpenSSL::Digest::SHA256.hexdigest(RuntimeShared.snapshot_src)
         tag = cached_data_version_tag
         File.join(dir, "#{tag}-#{sha[0, 16]}.bin")
       end
@@ -318,7 +318,7 @@ module Capybara
       def self.persist_snapshot_bytes(bytes, path)
         tmp = "#{path}.#{Process.pid}.tmp"
         File.binwrite(tmp, bytes)
-        File.write("#{path}.sha256", Digest::SHA256.hexdigest(bytes))
+        File.write("#{path}.sha256", OpenSSL::Digest::SHA256.hexdigest(bytes))
         File.rename(tmp, path)
         prune_snapshot_cache(path)
       rescue StandardError
@@ -1661,7 +1661,7 @@ module Capybara
         end
         return target.compile_module(body, filename: url, host_defined: host_defined) if @compiled_module_urls.key?(url)
 
-        sha     = Digest::SHA256.hexdigest(body)
+        sha     = OpenSSL::Digest::SHA256.hexdigest(body)
         version = self.class.cached_data_version_tag
         cached  = ScriptCache.lookup(sha, version, kind: :module)
         m       = target.compile_module(body, filename: url, cached_data: cached, host_defined: host_defined)
@@ -1676,7 +1676,7 @@ module Capybara
       def compile_inline_module(body, url, target, host_defined)
         return target.compile_module(body, filename: url, host_defined: host_defined) if body.bytesize < SCRIPT_CACHE_MIN_BYTES
 
-        sha     = Digest::SHA256.hexdigest(body)
+        sha     = OpenSSL::Digest::SHA256.hexdigest(body)
         version = self.class.cached_data_version_tag
         cached  = ScriptCache.lookup(sha, version, kind: :module)
         m       = target.compile_module(body, filename: url, cached_data: cached, host_defined: host_defined)
@@ -1785,7 +1785,7 @@ module Capybara
         # `V8Runtime#call` returns.
         c.attach('@scriptCodeCache', ->(label, body) {
           src    = body.to_s
-          sha    = Digest::SHA256.hexdigest(src)
+          sha    = OpenSSL::Digest::SHA256.hexdigest(src)
           cached = ScriptCache.lookup(sha, version_tag)
           $stderr.puts "[runScript] label=#{label.to_s[0, 60]} hit=#{!cached.nil?}" if debug
           ScriptCache.queue_warm(c, sha, label, src, version_tag) if cached.nil?
@@ -1794,7 +1794,7 @@ module Capybara
         c.attach('@scriptCodeCacheStale', ->(label, body) {
           src = body.to_s
           $stderr.puts "[runScript] label=#{label.to_s[0, 60]} rejected" if debug
-          ScriptCache.queue_warm(c, Digest::SHA256.hexdigest(src), label, src, version_tag, stale: true)
+          ScriptCache.queue_warm(c, OpenSSL::Digest::SHA256.hexdigest(src), label, src, version_tag, stale: true)
           nil
         })
         # A javascript: URL's source (url-parse.js `evaluateJavascriptSource`), run as a top-level Script, as HTML runs it — its
