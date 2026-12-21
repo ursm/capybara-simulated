@@ -6384,7 +6384,7 @@ fn child_entries_moved(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCall
     rv.set_double(realm(scope, cid).child_entries_moved as f64);
 }
 
-// __dom.layoutMeasureCounts() -> [put back, kept, records held, records spliced, records walked, boxes laid out]: the Rust
+// __dom.layoutMeasureCounts() -> [put back, kept, rows held, records spliced, records walked, boxes laid out]: the Rust
 // walk's kept measures (`layout::MeasureCache` in `walk_reuse`), the records it spliced back from its last pass rather
 // than built (`Walk::splice`) and those it built, and how many times its passes laid a box out, for a spec and the perf
 // gate.
@@ -6399,7 +6399,7 @@ fn layout_measure_counts(
     if let Some(m) = d.walk_reuse.get(&cid).map(|r| &r.measure) {
         counts[0] = m.put_back as f64;
         counts[1] = m.kept as f64;
-        counts[2] = m.records() as f64;
+        counts[2] = m.rows() as f64;
         counts[5] = m.laid_out as f64;
     }
     counts[3] = d.walk_reuse.get(&cid).map_or(0.0, |r| r.spliced_records as f64);
