@@ -2106,7 +2106,9 @@ fn line_layout(
     // coordinate says where the hang began.
     let mut hang_gap: Option<usize> = None;
     let mut total = 0.0f64;
-    // …and where each line box ends, from the content top — a line only where something made one (`on_line`).
+    // …and where each line box ends, from the content top — a line only where something made one (`on_line`) — kept only
+    // where a line-clamp container counts them.
+    let counts_lines = line_clamping();
     let mut line_bottoms: Vec<f64> = Vec::new();
     // How many lines have CLOSED. A marker waiting on an opening edge recorded the cursor it stood at; that
     // cursor still means something only while its line is still open — a wrap since then starts it over.
@@ -2611,7 +2613,7 @@ fn line_layout(
                 hang_gap = None;
             }
             tail_gaps.clear();
-            if on_line {
+            if on_line && counts_lines {
                 line_bottoms.push(total + line_h);
             }
             total += line_h;
@@ -4935,42 +4937,66 @@ impl LineClampPass {
 thread_local! {
     static LINE_CLAMP: std::cell::RefCell<Option<LineClampPass>> = const { std::cell::RefCell::new(None) };
 }
+// How many line-clamp containers are being laid out, on any thread: the gate in front of the thread's count, so a page with
+// none — nearly every one — pays a plain load per ask rather than a thread-local lookup.
+static LINE_CLAMP_PASSES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+fn line_clamp_passes() -> bool {
+    LINE_CLAMP_PASSES.load(std::sync::atomic::Ordering::Relaxed) > 0
+}
 fn line_clamping() -> bool {
-    LINE_CLAMP.with(|l| l.borrow().is_some())
+    line_clamp_passes() && LINE_CLAMP.with(|l| l.borrow().is_some())
 }
 // The count, for the measure of record `i` (`n`), and what it was before, restored when the measure ends: a line-clamp
 // container counts afresh, a box establishing an independent formatting context inside one counts nothing (its lines are
 // not the container's: §5.2 "the contents of descendants that establish independent formatting contexts are skipped over"),
 // and any other box takes its own marks back to count again.
-struct LineClampScope(Option<Option<LineClampPass>>);
+enum LineClampScope {
+    Within,
+    Suspended(Option<LineClampPass>),
+    Container(Option<LineClampPass>),
+}
 impl LineClampScope {
     fn enter(i: usize, n: &Input) -> Self {
+        use std::sync::atomic::Ordering;
         if n.line_clamp > 0 {
-            return LineClampScope(Some(LINE_CLAMP.with(|l| l.replace(Some(LineClampPass { max: n.line_clamp, marks: Vec::new() })))));
+            LINE_CLAMP_PASSES.fetch_add(1, Ordering::Relaxed);
+            return LineClampScope::Container(LINE_CLAMP.with(|l| l.replace(Some(LineClampPass { max: n.line_clamp, marks: Vec::new() }))));
+        }
+        if !line_clamp_passes() {
+            return LineClampScope::Within;
         }
         LINE_CLAMP.with(|l| {
             let mut l = l.borrow_mut();
             let Some(pass) = l.as_mut() else {
-                return LineClampScope(None);
+                return LineClampScope::Within;
             };
             if n.starts_bfc || n.replaced || !matches!(n.display, DISPLAY_BLOCK | DISPLAY_TEXT_BLOCK) {
-                return LineClampScope(Some(l.take()));
+                return LineClampScope::Suspended(l.take());
             }
             pass.rewind(i, false);
-            LineClampScope(None)
+            LineClampScope::Within
         })
     }
 }
 impl Drop for LineClampScope {
     fn drop(&mut self) {
-        if let Some(saved) = self.0.take() {
-            LINE_CLAMP.with(|l| l.replace(saved));
-        }
+        let saved = match self {
+            LineClampScope::Within => return,
+            LineClampScope::Suspended(saved) => saved.take(),
+            LineClampScope::Container(saved) => {
+                LINE_CLAMP_PASSES.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+                saved.take()
+            }
+        };
+        LINE_CLAMP.with(|l| l.replace(saved));
     }
 }
 // A text block's lines counted (`bottoms`, each line box's bottom from its content top): the line the point falls after,
 // where it falls inside this block — past which the block's content height does not reach.
 fn line_clamp_lines(i: usize, bottoms: &[f64]) -> Option<usize> {
+    if !line_clamp_passes() {
+        return None;
+    }
     LINE_CLAMP.with(|l| {
         let mut l = l.borrow_mut();
         let pass = l.as_mut()?;
@@ -4988,9 +5014,12 @@ fn line_clamp_lines(i: usize, bottoms: &[f64]) -> Option<usize> {
 // an earlier child of this block, or right here, before `c`, the Nth line having ended the child before it — where the block
 // did not enter clamped (`entered`: a box after the point is laid out as it would be).
 fn line_clamp_behind(c: Option<usize>, entered: bool) -> bool {
+    if entered || !line_clamp_passes() {
+        return false;
+    }
     LINE_CLAMP.with(|l| {
         let mut l = l.borrow_mut();
-        let Some(pass) = l.as_mut().filter(|_| !entered) else {
+        let Some(pass) = l.as_mut() else {
             return false;
         };
         if let Some(c) = c {
@@ -5009,7 +5038,7 @@ fn line_clamp_behind(c: Option<usize>, entered: bool) -> bool {
     })
 }
 fn line_clamped() -> bool {
-    LINE_CLAMP.with(|l| l.borrow().as_ref().is_some_and(LineClampPass::clamped))
+    line_clamp_passes() && LINE_CLAMP.with(|l| l.borrow().as_ref().is_some_and(LineClampPass::clamped))
 }
 
 // Measure node `i`: its box, and its contents laid out in it.
