@@ -272,6 +272,14 @@ pub(crate) fn presentation(next: Option<u32>) -> &'static str {
         _ => "",
     }
 }
+// …and its place among the three (none, the emoji one, the text one), what a face keeps a character's answers by.
+pub(crate) fn presentation_index(next: Option<u32>) -> (&'static str, usize) {
+    match presentation(next) {
+        EMOJI => (EMOJI, 1),
+        TEXT => (TEXT, 2),
+        _ => ("", 0),
+    }
+}
 // …what `rest` starts with that is drawn as one with `c`, taken off it (UTS #51's emoji sequences): a variation selector,
 // a modifier, a keycap's enclosing mark, and each pictograph a ZERO WIDTH JOINER joins, with its own.
 fn sequence_after(c: char, rest: &mut std::iter::Peekable<std::str::Chars>) -> String {

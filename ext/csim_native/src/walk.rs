@@ -1826,6 +1826,8 @@ struct FontInfo {
     ls: f64,
     ws: f64,
     lh: f64,
+    // (…and whether that line-height is `normal`: only then do the faces other than its own raise a line, `other_faces`)
+    lh_normal: bool,
     asc: f64,
     // …its CONTENT box's ascent and height (the face's ascent and descent at its size, each rounded): where its text's
     // glyphs are, which a range's rects of it report.
@@ -3415,7 +3417,7 @@ impl<'a> Walk<'a> {
         let text = crate::rendered::case_transformed(&text, owner.get_inherited_text().text_transform, true).unwrap_or(text);
         let textarea = self.node(id).rendering_tag() == "textarea";
         let ws_mode = if textarea { ws_mode_of(owner)? } else { WS_PRE };
-        let faces = other_faces(owner, &font, &text, ws_mode);
+        let faces = other_faces(&font, &text, ws_mode);
         let (owners, sources) = (vec![(0, id.to_f64())], vec![Source { offset: 0, node: id, flags: CONTROL_VALUE }]);
         let run = Pending::Text { font, text, wrap: wrap_mode(owner), ws: ws_mode, shift: 0.0, faces, owners, sources, isolated: false };
         let g = Gather { block: style, idx, runs: vec![run], makes_line: true, floats: Vec::new(), rel: None, isolated: false, pieces: Vec::new() };
@@ -4878,7 +4880,7 @@ impl<'a> Walk<'a> {
                     // (…written in the element it is a child of in the flat tree: a box-less one's, where it was spliced
                     // through one, a generated box's for its text)
                     let written_in = self.parent_of(c).map_or(-1.0, |p| p.to_f64());
-                    let faces = other_faces(owner, font, raw, ws_mode);
+                    let faces = other_faces(font, &td, ws_mode);
                     // (…and what of the node's data the run holds: all of it, but what was taken out above)
                     let flags = if stripped.len() < raw.len() { STRIPPED_CR_FF } else { 0 } | if td.len() < stripped.len() { STRIPPED_SHY } else { 0 };
                     if let Some(Pending::Text { font: lf, text, wrap: lw, ws: lws, shift: ls, faces: lfaces, owners, sources, isolated }) = g.runs.last_mut() {
@@ -5137,7 +5139,7 @@ impl<'a> Walk<'a> {
         };
         let tab = if raw.is_finite() { if raw > 0.0 { raw } else { bls } } else { 8.0 * unit_space };
         let (content_asc, content_desc) = (js_round(face.asc * size), js_round(face.desc * size));
-        Ok(FontInfo { face: face.handle, size, ls, ws, lh, asc, content_asc, content_h: content_asc + content_desc, tab_px: tab.max(0.0), tab_min: bare / 2.0 })
+        Ok(FontInfo { face: face.handle, size, ls, ws, lh, lh_normal: matches!(f.line_height, LineHeight::Normal), asc, content_asc, content_h: content_asc + content_desc, tab_px: tab.max(0.0), tab_min: bare / 2.0 })
     }
 
     // The face `style`'s font resolves to, as the JS side resolved it for its family and styling.
@@ -5742,7 +5744,7 @@ fn edge_run(kind: u8, inline: usize, plain: f64, ws: u8) -> Run {
 }
 // Two runs' fonts one run can hold.
 fn same_font(a: &FontInfo, b: &FontInfo) -> bool {
-    a.face == b.face && a.size == b.size && a.ls == b.ls && a.ws == b.ws && a.lh == b.lh && a.tab_px == b.tab_px && a.tab_min == b.tab_min
+    a.face == b.face && a.size == b.size && a.ls == b.ls && a.ws == b.ws && a.lh == b.lh && a.lh_normal == b.lh_normal && a.tab_px == b.tab_px && a.tab_min == b.tab_min
 }
 // The face's content box at the element's size (ascent + descent, each rounded) and its ascent (what `inline_ascent`
 // answers of a box on the baseline).
@@ -6411,19 +6413,19 @@ fn wrap_mode(style: &ComputedValues) -> u8 {
         _ => 2,
     }
 }
-// JavaScript's `Math.round`: halves go UP, toward +∞.
 // Whether some characters of a text node are set in faces other than its font's own — a `unicode-range` split's other
-// members, a face a character none of them maps falls back to — which raise the lines they land on (`Run::other_faces`).
-// Under a `line-height` of `normal` only: under any other, "its layout bounds are derived solely from metrics of its
-// first available font (ignoring glyphs from other fonts)" (CSS Inline 3 §5.3). Asked of its data as written. A node of
-// white space that collapses is no run there — at most the one space of a gap, set in the owner's own face.
-fn other_faces(owner: &ComputedValues, font: &FontInfo, text: &[u16], ws_mode: u8) -> bool {
-    use style::values::generics::font::GenericLineHeight as LineHeight;
-    matches!(owner.get_font().line_height, LineHeight::Normal)
+// members, a face a character none of them maps falls back to — that need more of the line than its own face gives it,
+// which raise the lines they land on (`Run::other_faces`). Under a `line-height` of `normal` only: under any other, "its
+// layout bounds are derived solely from metrics of its first available font (ignoring glyphs from other fonts)" (CSS
+// Inline 3 §5.3). A node of white space that collapses is no run there — at most the one space of a gap, set in the
+// owner's own face.
+fn other_faces(font: &FontInfo, text: &[u16], ws_mode: u8) -> bool {
+    font.lh_normal
         && (has_content(text) || white_space_only_is_content(text, ws_mode))
-        && crate::font::with_font(font.face, |m| m.run_vmax(text, font.size).is_some()).unwrap_or(false)
+        && crate::font::with_font(font.face, |m| m.run_vmax(text, font.size)).flatten().is_some_and(|(asc, desc)| asc > font.asc || desc > font.lh - font.asc)
 }
 
+// JavaScript's `Math.round`: halves go UP, toward +∞.
 pub(crate) fn js_round(x: f64) -> f64 {
     (x + 0.5).floor()
 }

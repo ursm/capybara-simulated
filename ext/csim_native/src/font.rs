@@ -27,9 +27,10 @@ pub(crate) struct FontMetrics {
     avg: f64,
     // …and every other character's (`advance`), found as text asks for it.
     advances: ByChar<f64>,
-    // The face each character it does not map is set in instead (`fallback_vertical`), as its vertical metrics: an index
-    // into `fallback_faces` plus one, 0 for a character it sets itself — found as a line box asks for it.
-    fallbacks: ByChar<u8>,
+    // The face each character it does not map is set in instead (`fallback_vertical`), in its own presentation, the
+    // emoji one and the text one, as its vertical metrics: an index into `fallback_faces` plus one, 0 for a character it
+    // sets itself — found as a line box asks for it.
+    fallbacks: [ByChar<u8>; 3],
     fallback_faces: RefCell<Vec<VerticalMetrics>>,
     // Whether it maps every printable ASCII character: a run of those alone is set in it whole.
     ascii_complete: bool,
@@ -229,21 +230,18 @@ impl FontMetrics {
     }
     // The vertical metrics of the face a character it does not map is set in (text.rs `fallback_for`) — in the presentation
     // the character after it asks for — or None where it sets the character itself.
+    // (…asked once per character and presentation)
     fn fallback_vertical(&self, cp: u32, next: Option<u32>) -> Option<VerticalMetrics> {
-        let presentation = crate::text::presentation(next);
-        let find = || char::from_u32(cp).and_then(|c| crate::text::fallback_vertical(&self.path, c, presentation));
-        if !presentation.is_empty() {
-            return find();
-        }
-        // (…which, in the presentation the character has of its own, is asked once per character)
-        let at = self.fallbacks.of(cp, || {
-            let Some(v) = find() else { return 0 };
+        let (presentation, kept) = crate::text::presentation_index(next);
+        let at = self.fallbacks[kept].of(cp, || {
+            let Some(v) = char::from_u32(cp).and_then(|c| crate::text::fallback_vertical(&self.path, c, presentation)) else { return 0 };
             let mut faces = self.fallback_faces.borrow_mut();
             let at = faces.iter().position(|&f| f == v).unwrap_or_else(|| {
                 faces.push(v);
                 faces.len() - 1
             });
-            u8::try_from(at + 1).unwrap_or(0)
+            // (…a face past the 254th answered as the face's own, the last index being the unasked one)
+            u8::try_from(at + 1).ok().filter(|&i| i < u8::MAX).unwrap_or(0)
         });
         (at > 0).then(|| self.fallback_faces.borrow()[at as usize - 1])
     }
@@ -303,24 +301,28 @@ impl FontMetrics {
         let mut faces = code_points(text).map(|cp| self.member_handle(cp));
         faces.next().is_some_and(|first| faces.any(|f| f != first))
     }
-    // The line box a run of `text` needs beyond the one its own face gives it (CSS Inline 3 §5.3: "When its computed
-    // line-height is normal, the layout bounds of an inline box encloses all its glyphs, going from the highest A to the
-    // deepest D"), as the ascent and descent around its baseline: the deepest of each among the OTHER faces its
-    // characters are set in — the members of a split they select, and the faces a character no face of it maps falls back
-    // to — every one laid out as a face of its own would be, its box centred in its own box and line gap. None where its
-    // own face sets every character.
+    // The line box the glyphs of a run of `text` need (CSS Inline 3 §5.3: "When its computed line-height is normal, the
+    // layout bounds of an inline box encloses all its glyphs, going from the highest A to the deepest D"), as the ascent
+    // and descent around its baseline: the deepest of each among the faces its characters are set in that the face's own
+    // line does not already hold — the members of a split they select (its own among them), and the faces a character no
+    // face of it maps falls back to — every one laid out as a face of its own would be, its box centred in its own box and
+    // line gap. A keycap's enclosing mark after the character it encloses is that one's (Chrome: `1\u{20E3}` raises nothing
+    // in Arial, where the mark alone is the colour emoji face's), as the variation selectors and joiners of a sequence draw
+    // no glyph of their own (text.rs `fallback_for`); a combining mark is asked for itself, which a face that lacks it falls
+    // back for (Chrome raises `-\u{093E}` to Noto Sans Devanagari). None where a face that is no split sets every
+    // character itself.
     pub(crate) fn run_vmax(&self, text: &[u16], size: f64) -> Option<(f64, f64)> {
         if self.split.is_none() && self.ascii_complete && text.iter().all(|&u| u < 0x80) {
             return None;
         }
         let round = crate::walk::js_round;
-        let mut seen: Vec<VerticalMetrics> = Vec::new();
         let mut most: Option<(f64, f64)> = None;
         let mut cps = code_points(text).peekable();
+        let mut first = true;
         while let Some(cp) = cps.next() {
-            // (…a character it sets itself none, where it is no split: a split's members are asked of every character, a
-            // carriage return the line never lays out included)
-            if self.split.is_none() && cp < 0x80 && self.ascii[cp as usize].is_some() {
+            let keycap = cp == 0x20E3 && !std::mem::replace(&mut first, false);
+            first = false;
+            if (self.split.is_none() && cp < 0x80 && self.ascii[cp as usize].is_some()) || keycap {
                 continue;
             }
             let next = cps.peek().copied();
@@ -328,8 +330,7 @@ impl FontMetrics {
                 Some(m) => with_font(m.handle, |fm| fm.fallback_vertical(cp, next)).flatten().or(m.vertical),
                 None => self.fallback_vertical(cp, next),
             };
-            let Some(v) = v.filter(|v| !seen.contains(v)) else { continue };
-            seen.push(v);
+            let Some(v) = v else { continue };
             let bx = round(v.asc * size) + round(v.desc * size);
             let lh = bx + round(v.gap * size);
             let asc = ((lh - bx) / 2.0).floor() + round(v.asc * size);
@@ -387,7 +388,7 @@ impl FontMetrics {
             ascii,
             avg,
             advances: ByChar::default(),
-            fallbacks: ByChar::default(),
+            fallbacks: Default::default(),
             fallback_faces: RefCell::default(),
             ascii_complete: count == 95,
             split: None,

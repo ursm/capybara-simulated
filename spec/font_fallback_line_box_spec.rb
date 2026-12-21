@@ -75,6 +75,28 @@ RSpec.describe 'font fallback line box' do
     expect(got).to eq([[20, 1, 17], [8, -5, 17], [16, -1, 17], [20, 1, 17], [20, 1, 17], [8, -5, 17]])
   end
 
+  # A text node under a fixed `line-height` that joins a run with one under `normal` — 18px, Arial's own normal line — is
+  # still laid out by its first available font alone: 日本 on an 18px line, 中文 on a 24px one (Chrome 42, Firefox 43).
+  it "keeps a fixed line-height's text off the faces of the normal text it runs into" do
+    expect(heights('<div style="width: 40px"><span style="line-height: 18px">日本</span> <span>中文</span></div>')).to eq([[42, 0, 17]])
+  end
+
+  # A keycap's enclosing mark after the character it encloses is drawn with it, and a variation selector draws nothing of
+  # its own: neither raises the line (nor do the accents, which Arial sets); alone, the keycap mark is the colour emoji
+  # face's (Chrome; Firefox the same in its 19px lines).
+  it "sets a character drawn with the one before it in that one's face" do
+    got = heights(<<~HTML)
+      <div>1&#x20E3; x</div>
+      <div>1&#xFE0F;&#x20E3; x</div>
+      <div>#&#xFE0F;</div>
+      <div>e&#x0301; a&#x0308;</div>
+      <div>&#x20E3;</div>
+      <div>&#x2764;&#xFE0F;</div>
+      <div>&#x2764;&#xFE0E;</div>
+    HTML
+    expect(got).to eq([18, 18, 18, 18, 19, 19, 19])
+  end
+
   # Only the line a fallback character lands on: a paragraph of Latin words with one CJK word, or one emoji, wrapped
   # over four lines and three (Chrome: 18 + 24 + 24 + 18, 日本 broken over the second line and the third, and 18 + 19 +
   # 18; Firefox the same in its 19px lines), and three lines of CJK of 24 each.

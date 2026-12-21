@@ -4141,8 +4141,6 @@ fn hyphen_piece_end(text: &[u16], u: usize, end: usize) -> usize {
         None => end,
     }
 }
-// How many soft hyphens `text` ENDS in — the zero-wide tail a piece's last unit carries (`cut_end`) and a gap test
-// leaves out (`note_nbsp_gaps`).
 // The ascent and descent a piece `text` of the TEXT run `run` needs on its line: its own face's, raised — its shift on
 // them — to the deepest of the other faces its characters are set in (`Run::other_faces`, font.rs `run_vmax`). Asked of
 // each piece as it lands, so only the line a character of another face is on is raised by it, as in Chrome and Firefox.
@@ -4155,6 +4153,8 @@ fn text_extent(run: &Run, text: &[u16]) -> (f64, f64) {
     }
 }
 
+// How many soft hyphens `text` ENDS in — the zero-wide tail a piece's last unit carries (`cut_end`) and a gap test
+// leaves out (`note_nbsp_gaps`).
 fn trailing_shys(text: &[u16]) -> usize {
     text.iter().rev().take_while(|&&c| c == SOFT_HYPHEN).count()
 }
