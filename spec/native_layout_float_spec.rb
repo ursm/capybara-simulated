@@ -494,9 +494,7 @@ RSpec.describe 'native layout float' do
 
   # A float written in INLINE content — beside bare text, inside a `<span>`, mid-paragraph — is a marker in the run
   # stream: native places it where the flow reaches it (the top of the line it interrupts, beside the floats
-  # already there) and the rest of that line, and every line after it, routes around it. The pen already on the
-  # line does not move for a LEFT float placed beside it: native keeps it where it stood, where Chrome moves
-  # the placed content past the float (a shared divergence, recorded rather than fixed during the port).
+  # already there) and the rest of that line, and every line after it, routes around it.
   it 'matches a float written in inline content' do
     [
       '<div style="overflow:hidden"><div style="float:left;width:50px;height:50px"></div>text after</div>',
@@ -515,6 +513,42 @@ RSpec.describe 'native layout float' do
       # …and an out-of-flow box waiting on an inline's opening edge steps back with the pen a left float moved
       '<div style="width:300px;position:relative">aa <span style="padding-left:10px"><span style="position:absolute">abs</span><span style="float:left;width:30px;height:20px"></span>bbb</span></div>'
     ].each {|body| expect_layout(body) }
+  end
+
+  # §9.5.1 rule 8 puts a float as high as it goes, and §9.5 says what then happens to its line: "a float can be placed
+  # on the current line if there's room", the line box is shortened, and what the line already holds moves past a LEFT
+  # float — "aaa" goes to 50 beside a 50px float written after it. A float with no room beside what its line holds goes
+  # under the line, which keeps the content it had and goes on beside the floats it had; every float after it goes
+  # under too (rule 5). The line's alignment, indent and direction work in the shortened line. Chrome's figures (x, y),
+  # which Firefox shares.
+  it 'moves what a line holds past a left float written on it, or puts the float under the line' do
+    f = ->(id, side, w) { %(<span id="#{id}" style="float:#{side};width:#{w}px;height:20px"></span>) }
+    {
+      %(aaa #{f['f', :left, 50]}<span id="b">bbb</span>)                                        => {f: [0, 0], b: [81.14, 0]},
+      %(<span id="a">aaa</span>#{f['f', :left, 24]}<span id="b">bbb</span>)                      => {a: [24, 0], f: [0, 0], b: [50.7, 0]},
+      %(<span id="ib" style="display:inline-block;width:40px;height:10px"></span>#{f['f', :left, 50]}<span id="c">ccc</span>) => {ib: [50, 4], c: [90, 0]},
+      %(<span style="display:block;width:100px">aaaa bbbb #{f['f', :left, 60]}<span id="c">cc</span></span>) => {f: [0, 18], c: [80.08, 0]},
+      %(<span style="display:block;width:100px">aaaa bbbb #{f['f', :right, 60]}<span id="c">cc</span></span>) => {f: [40, 18], c: [80.08, 0]},
+      %(<span style="display:block;width:100px;white-space:nowrap">aaaa bbbb #{f['f', :left, 60]}<span id="c">cc</span></span>) => {f: [0, 18], c: [80.08, 0]},
+      %(<span style="display:block;width:120px">aaaa #{f['f', :left, 60]}<span id="b">bbbb cccc dddd eeee</span></span>) => {f: [0, 0], b: [0, 18]},
+      %(<span style="display:block;text-align:center"><span id="a">aaa</span> #{f['f', :left, 50]}<span id="b">bbb</span></span>) => {a: [146.06, 0], b: [177.22, 0]},
+      %(<span style="display:block;direction:rtl"><span id="a">aaa</span> #{f['f', :left, 50]}<span id="b">bbb</span></span>) => {a: [242.14, 0], b: [273.3, 0]},
+      %(<span style="display:block;text-indent:20px"><span id="a">aaa</span> #{f['f', :left, 50]}bbb</span>) => {a: [70, 0]},
+      %(aaa #{f['f', :left, 50]}#{f['g', :left, 30]}<span id="b">bbb</span>)                     => {g: [50, 0], b: [111.14, 0]},
+      %(aaa <span id="s" style="padding-left:5px">bb#{f['f', :left, 50]}cc</span>)              => {s: [81.14, 0]},
+      %(<span style="display:block;position:relative">aaa #{f['f', :left, 50]}<span id="o" style="position:absolute">x</span>bbb</span>) => {o: [81.14, 0]}
+    }.each do |shape, chrome|
+      body = %(<div style="display:flow-root;width:300px;font:16px sans-serif">#{shape}</div>)
+      got = with_simulated_session(page(body)) do |session|
+        session.visit '/'
+        session.evaluate_script("Object.fromEntries([...document.querySelectorAll('[id]')].map((e) => [e.id, [e.getBoundingClientRect().x, e.getBoundingClientRect().y]]))")
+      end
+      chrome.each do |id, (x, y)|
+        expect(got[id.to_s][0]).to be_within(0.05).of(x), "#{shape}: ##{id} x #{got[id.to_s][0]}, Chrome #{x}"
+        expect(got[id.to_s][1]).to be_within(0.05).of(y), "#{shape}: ##{id} y #{got[id.to_s][1]}, Chrome #{y}"
+      end
+      expect_layout(body)
+    end
   end
 
   # …and a RELATIVE one in inline content lays out through the same hook, which is a second gate from the block

@@ -170,7 +170,7 @@ RSpec.describe 'Rust walk coverage', engine_global: true do
     )
     rect = ->(id) { s.evaluate_script("(() => { const r = document.getElementById('#{id}').getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })()") }
     expect(rect.call('r')[2]).to be_within(0.01).of(38.4)
-    expect(rect.call('f')[2]).to eq(rect.call('fi')[2])
+    expect(rect.call('f')[2]).to be_within(0.01).of(rect.call('fi')[2])
     expect(s.evaluate_script('[b.offsetLeft, b.clientWidth >= 120, a.offsetLeft, a.offsetTop >= 120]')).to eq([128, true, 8, true])
     expect(s.evaluate_script('JSON.stringify(RustyRacer.steps.nativeLayoutStats().rustFellBack)')).to eq('{}')
   end

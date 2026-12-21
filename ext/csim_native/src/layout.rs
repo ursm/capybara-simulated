@@ -2056,7 +2056,12 @@ fn line_layout(
         }
     };
     let band_w = |t: f64| raw_band_w(t) - indent_now.get();
-    let band_l = |t: f64| raw_band_l(t) + if line_rtl.get() { 0.0 } else { indent_now.get() };
+    // A left float placed beside the content already on the line moves that content past it (§9.5: the line box is
+    // shortened, and its content starts after the float) — `line_lead`, how far. What the line places is read in
+    // the frame the line STARTED in, the band's left edge before those floats, and the close moves all of it by the
+    // lead at once, as it moves it by the alignment: what the line holds stays where it was put, relative to itself.
+    let line_lead = std::cell::Cell::new(0.0f64);
+    let band_l = |t: f64| raw_band_l(t) - line_lead.get() + if line_rtl.get() { 0.0 } else { indent_now.get() };
     // A line has closed: the next one takes the indent only under `each-line`, and only after a FORCED break.
     let next_line_indent = |forced: bool| {
         let takes = if indent_each_line && forced { !indent_hanging } else { indent_hanging };
@@ -2355,6 +2360,9 @@ fn line_layout(
     // Where each inline FLOAT landed: (record index, border-box x, border-box y), in the float context's frame.
     let mut placed_floats: Vec<(usize, f64, f64)> = Vec::new();
     let mut next_float = 0usize;
+    // …and the floats that did not fit beside what their line holds, which go down under it once it closes (§9.5.1
+    // rules 5 and 6), by record index and box — every float after one of them too, as none may be placed higher.
+    let mut floats_under_line: Vec<(usize, &FloatBox)> = Vec::new();
     // Close the current line: `$wrap` says a soft wrap closed it (its hanging white space is not part of the
     // line's extent; a hard break keeps preserved spaces before it), and `$forced` that a `<br>` or a preserved
     // newline did. The line's atomics move by the alignment: `right` takes the free width, `center` half —
@@ -2452,7 +2460,10 @@ fn line_layout(
                 Vec::new()
             };
             let extra = if gaps.is_empty() { 0.0 } else { free / gaps.len() as f64 };
-            let dx = if extra > 0.0 { 0.0 } else { align_shift(align, line_rtl.get(), free) };
+            // (…and every placement moves by the lead its left floats gave the line, the alignment's or the justification's
+            // shift on top)
+            let lead = line_lead.get();
+            let dx = lead + if extra > 0.0 { 0.0 } else { align_shift(align, line_rtl.get(), free) };
             // What moves an item on a justified line is how many gaps lie BEFORE it, each widened by `extra` —
             // counted when it was placed, because nothing later can recover it from a coordinate: the box's own
             // horizontal margin and its `position: relative` offset both carry its x across gap boundaries
@@ -2462,12 +2473,13 @@ fn line_layout(
                 let left = band_l(total) + dx;
                 reach = [reach[0].min(left), reach[1].max(left + end + gaps.len() as f64 * extra)];
             }
-            let shift_box = |before: usize| if extra > 0.0 { before.min(gaps.len()) as f64 * extra } else { dx };
+            let shift_box = |before: usize| if extra > 0.0 { lead + before.min(gaps.len()) as f64 * extra } else { dx };
             // An out-of-flow MARKER is not a box on the line — it records a static position, which may sit
             // after a space the line has not placed yet (`pending_w`), so its gap count is not the one taken
             // when it was recorded. It keeps the coordinate rule: the gaps before its x. (KNOWN GAP: where that
             // rule is wrong — a marker whose x a margin or offset carried across a gap — see the campaign note.)
-            let shift_at = |x: f64| if extra > 0.0 { gaps.iter().filter(|&&g| g < x).count() as f64 * extra } else { dx };
+            let spread_at = |x: f64| gaps.iter().filter(|&&g| g < x).count() as f64 * extra;
+            let shift_at = |x: f64| if extra > 0.0 { lead + spread_at(x) } else { dx };
             for (run, x, before) in line_atomics.drain(..) {
                 atomics.push(PlacedAtomic { run, x: x + shift_box(before), line_top: total, line_asc, line_h });
             }
@@ -2478,7 +2490,7 @@ fn line_layout(
             for (ci, x, rx, y) in line_oofs.drain(..) {
                 let at = if line_rtl.get() {
                     let left = band_l(total);
-                    left + dx + end + extra * gaps.len() as f64 - (x - left + if extra > 0.0 { shift_at(x) } else { 0.0 })
+                    left + dx + end + extra * gaps.len() as f64 - (x - left + if extra > 0.0 { spread_at(x) } else { 0.0 })
                 } else {
                     x + shift_at(x)
                 };
@@ -2549,6 +2561,11 @@ fn line_layout(
             total += line_h;
             line_no += 1;
             next_line_indent(!$wrap); // a soft wrap is not a forced break
+            line_lead.set(0.0);
+            for (ci, f) in floats_under_line.drain(..) {
+                let (x, y) = place_float(&mut floats.borrow_mut(), f, top + total, cl, cr);
+                placed_floats.push((ci, x, y));
+            }
         }};
     }
     // The opening edges just went onto the line, so every marker waiting on them now knows where the flow had
@@ -3683,26 +3700,23 @@ fn line_layout(
             }
             RUN_FLOAT => {
                 // Placed as block flow places a float (`place_float`), from the top of the line the flow is on,
-                // beside the floats already there, whatever this line holds so far. The line then takes the band
-                // the float leaves, which moves only its LEFT edge and never the content already on it: the pen
-                // stays where it stood, so in the band's frame it steps back by however far the band's left edge
-                // moved. (KNOWN GAP: Chrome instead moves the placed content past a left float, or drops a float
-                // that does not fit beside it to the next line.)
+                // beside the floats already there — where it fits beside what this line holds so far (§9.5.1 rule
+                // 8: as high as possible, and a float "can be placed on the current line if there's room"). The line
+                // then takes the band the float leaves, and what it holds moves past a left one (`line_lead`):
+                // Chrome and Firefox put `aaa <float 50px>bbb` at x 0 and "aaa" at 50. One that does not fit goes
+                // under the line, when it closes, and the rest of the line goes on beside the floats it had.
                 let f = inline_floats.get(next_float)?;
                 next_float += 1;
+                let used = if line_placed { line_x - hang } else { 0.0 };
+                if !floats_under_line.is_empty() || used + f.w + f.ml + f.mr > band_w(total) + LINE_FIT_EPS && line_placed {
+                    floats_under_line.push((run.font as usize, f));
+                    continue;
+                }
                 let left_before = raw_band_l(total);
                 let (x, y) = place_float(&mut floats.borrow_mut(), f, top + total, cl, cr);
                 placed_floats.push((run.font as usize, x, y));
                 if line_placed {
-                    let shift = raw_band_l(total) - left_before;
-                    line_x -= shift;
-                    // …and a marker waiting on an opening edge stood at a cursor in that same frame, so it steps
-                    // back with the pen (one recorded on an earlier line is not read against this band at all).
-                    for p in pending_oofs.iter_mut() {
-                        if p.line_no == line_no {
-                            p.pen -= shift;
-                        }
-                    }
+                    line_lead.set(line_lead.get() + raw_band_l(total) - left_before);
                 }
             }
             RUN_WBR => {
@@ -3730,6 +3744,11 @@ fn line_layout(
 
     if line_placed {
         close_line!(false, false); // close the final line (a trailing <br>'s fresh empty line is NOT closed)
+    }
+    // (…and a float the last line had no room for, where no line closed after it, goes down where the flow ends)
+    for (ci, f) in floats_under_line.drain(..) {
+        let (x, y) = place_float(&mut floats.borrow_mut(), f, top + total, cl, cr);
+        placed_floats.push((ci, x, y));
     }
     // An opening edge that never landed (its inline closed holding nothing the flow placed) leaves the cursor
     // read at the marker standing, the fallback for an inline that has no fragment. Believed UNREACHABLE: an
