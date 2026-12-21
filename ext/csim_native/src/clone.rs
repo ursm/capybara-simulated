@@ -50,9 +50,8 @@ enum Mode {
     // SharedArrayBuffers shared where the agent cluster is cross-origin isolated (else a DataCloneError), its
     // WebAssembly.Modules shared.
     Agent,
-    // A message to another agent, a worker's or another window's isolate: no SharedArrayBuffer, nor a ReadableStream
-    // transferred (the bindings' `transferCheck`); its WebAssembly.Modules shared, read back in the agent cluster it was
-    // serialized in alone.
+    // A message to another agent, a worker's or another window's isolate: no SharedArrayBuffer; its WebAssembly.Modules
+    // shared, read back in the agent cluster it was serialized in alone.
     //
     // (…no SharedArrayBuffer, though HTML shares one with a dedicated worker of a cross-origin isolated agent cluster:
     // a deliberate gap for now. Its memory could ride the registry as a transferred buffer's does, but a worker here is
@@ -853,7 +852,6 @@ const PORT: u32 = 1;
 fn listed<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     list: v8::Local<'_, v8::Value>,
-    across: bool,
     check: &Step,
 ) -> Option<Vec<Listed<'s>>> {
     let Ok(list) = v8::Local::<v8::Array>::try_from(list) else { return Some(Vec::new()) };
@@ -879,8 +877,7 @@ fn listed<'s>(
             }
             checked.push(Listed::Buffer(buffer));
         } else {
-            let across = v8::Boolean::new(scope, across).into();
-            let kind = check.call(scope, &[item, across])?;
+            let kind = check.call(scope, &[item])?;
             checked.push(Listed::Object { object, port: kind.uint32_value(scope) == Some(PORT) });
         }
     }
@@ -891,7 +888,7 @@ fn listed<'s>(
 // or detached one — and moved, in the list's order: an ArrayBuffer's memory taken and the buffer detached (DetachArray-
 // Buffer's TypeError for one that cannot be, a WebAssembly.Memory's), any other moved by the bindings onto its
 // counterpart. One that fails leaves those before it moved, and those after it not.
-fn transfer(scope: &mut v8::PinScope<'_, '_>, list: Vec<Listed<'_>>, across: bool, check: &Step) -> Option<Vec<Held>> {
+fn transfer(scope: &mut v8::PinScope<'_, '_>, list: Vec<Listed<'_>>, check: &Step) -> Option<Vec<Held>> {
     let moving = Step::named("transferMove");
     let mut held = Vec::with_capacity(list.len());
     for listed in list {
@@ -912,8 +909,7 @@ fn transfer(scope: &mut v8::PinScope<'_, '_>, list: Vec<Listed<'_>>, across: boo
                 held.push(Held::Buffer(store));
             }
             Listed::Object { object, port } => {
-                let across = v8::Boolean::new(scope, across).into();
-                check.call(scope, &[object.into(), across])?;
+                check.call(scope, &[object.into()])?;
                 let moved = moving.call(scope, &[object.into()])?;
                 held.push(Held::Moved { object: v8::Global::new(scope, moved), port });
             }
@@ -929,9 +925,8 @@ fn transfer(scope: &mut v8::PinScope<'_, '_>, list: Vec<Listed<'_>>, across: boo
 fn structured_serialize(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
     let mode = Mode::numbered(args.get(2).uint32_value(scope).unwrap_or(WITHIN_AGENT));
-    let across = mode == Mode::Across;
     let check = Step::named("transferCheck");
-    let Some(list) = listed(scope, args.get(1), across, &check) else { return };
+    let Some(list) = listed(scope, args.get(1), &check) else { return };
     let buffers: Vec<(u32, v8::Local<v8::ArrayBuffer>)> = list
         .iter()
         .enumerate()
@@ -952,7 +947,7 @@ fn structured_serialize(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     let modules = Modules::default();
     let rule = if mode == Mode::Storage { ModuleRule::Refuse } else { ModuleRule::Share(&modules) };
     let Some(written) = write(scope, args.get(0), &buffers, &objects, shared.as_ref(), rule) else { return };
-    let Some(held) = transfer(scope, list, across, &check) else { return };
+    let Some(held) = transfer(scope, list, &check) else { return };
     let shared = shared.map(RefCell::into_inner).unwrap_or_default();
     let modules = modules.into_inner();
     let cluster = (!modules.is_empty() || !shared.is_empty()).then(|| crate::realm_location::agent_cluster_key(scope, cid));

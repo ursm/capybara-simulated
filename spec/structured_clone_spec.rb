@@ -24,6 +24,17 @@ RSpec.describe 'Structured clone of platform objects' do
         [200, {'content-type' => 'text/javascript'}, ["onmessage = (e) => { self.kept = e.ports[0]; postMessage('held'); close(); };"]]
       when '/files.js'
         [200, {'content-type' => 'text/javascript'}, ['onmessage = (e) => postMessage([e.data[0][0] instanceof File, e.data[0][0] === e.data[1][0]]);']]
+      when '/streams.js'
+        [200, {'content-type' => 'text/javascript'}, [<<~JS]]
+          onmessage = async (e) => {
+            const writer = e.data.getWriter();
+            await writer.write({ n: 1 });
+            await writer.write('two');
+            await writer.close();
+            const back = new ReadableStream({ start(c) { c.enqueue('from the worker'); c.close(); } });
+            postMessage(back, [back]);
+          };
+        JS
       when '/idle.js'
         [200, {'content-type' => 'text/javascript'}, ['']]
       when '/refuse.js'
@@ -310,6 +321,41 @@ RSpec.describe 'Structured clone of platform objects' do
         await new Promise((r) => setTimeout(r, 0)); done([values, source.locked]); })();
     JS
     expect(got).to eq([[1], false])
+  end
+
+  # A WritableStream and a TransformStream are transferable as a ReadableStream is (Streams §8.2), a stream's chunks
+  # crossing as structured-cloned messages over its cross-realm transform — to a worker and back, and within the realm,
+  # a chunk read back a clone. Not transferred, or locked — a TransformStream's either side — each is a DataCloneError,
+  # and a TransformStream transferred locks both its sides. Chrome 159 and Firefox 162, measured 2026-12-22: the same.
+  it 'transfers a WritableStream and a TransformStream, refusing them untransferred or locked' do
+    session.visit '/'
+    out = probe(<<~JS)
+      const locked = (s, lock) => { lock(s); return err(() => structuredClone(s, { transfer: [s] })); };
+      const t = new TransformStream(), moved = structuredClone(t, { transfer: [t] });
+      return [
+        err(() => structuredClone(new WritableStream())), err(() => structuredClone(new TransformStream())),
+        locked(new WritableStream(), (s) => s.getWriter()), locked(new TransformStream(), (s) => s.readable.getReader()),
+        locked(new TransformStream(), (s) => s.writable.getWriter()),
+        moved instanceof TransformStream, t.readable.locked, t.writable.locked
+      ];
+    JS
+    expect(out).to eq(['DataCloneError', 'DataCloneError', 'DataCloneError', 'DataCloneError', 'DataCloneError', true, true, true])
+  end
+
+  it "carries a stream's chunks to a worker and back as clones" do
+    session.visit '/'
+    got = session.evaluate_async_script(<<~JS)
+      const done = arguments[0], chunks = [], w = new Worker('/streams.js'), sent = { n: 1 };
+      const sink = new WritableStream({ write(chunk) { chunks.push(chunk); } });
+      const source = new ReadableStream({ start(c) { c.enqueue(sent); c.close(); } });
+      const read = (stream) => stream.getReader().read().then((r) => r.value);
+      w.onmessage = async (e) => {
+        const here = await read(structuredClone(source, { transfer: [source] }));
+        done([chunks, await read(e.data), here !== sent && here.n]);
+      };
+      w.postMessage(sink, [sink]);
+    JS
+    expect(got).to eq([[{'n' => 1}, 'two'], 'from the worker', 1])
   end
 
   # (…a File two FileLists hold, and the value besides, is one object read back — HTML's one memory for the whole
