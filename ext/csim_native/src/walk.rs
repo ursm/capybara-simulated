@@ -562,6 +562,10 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
         root_font_size: None,
         holds_block: RefCell::new(FxHashMap::default()),
         counted_moved: None,
+        quirky_lines: {
+            let doc = arena.shadow_including_root(root);
+            arena.is_document(doc) && arena.document_states.mode(doc) != 0
+        },
     };
     let done = walk.root(root).and_then(|()| walk.resolve_inline_cbs());
     // (…the generated boxes it met that render with no node to name them by: made, and the pass walked again)
@@ -878,6 +882,9 @@ struct Walk<'a> {
     holds_block: RefCell<FxHashMap<NodeId, bool>>,
     // The elements a tree-order text has moved under since the last kept pass (`counted_moved`), once asked.
     counted_moved: Option<rustc_hash::FxHashSet<NodeId>>,
+    // Whether the document is in quirks or limited-quirks mode, where the line height calculation quirk takes the strut
+    // of an inline box with no edges and no text of its own (Quirks §3.3; `inline_child`).
+    quirky_lines: bool,
 }
 
 // An alignment keyword as the walk reads it: `safe` / `unsafe` dropped, `first baseline` the baseline.
@@ -1688,7 +1695,7 @@ enum Pending {
     // (…and whether an inline box around it isolates it: `Run::isolated`)
     Text { font: FontInfo, text: Vec<u16>, wrap: u8, ws: u8, shift: f64, vmax: Option<(f64, f64)>, owners: Vec<(u32, f64)>, sources: Vec<Source>, isolated: bool },
     Open { plain: f64, ws: u8, entry: usize },
-    Close { plain: f64, ws: u8, entry: usize, lands: bool, own_h: f64, own_asc: f64 },
+    Close { plain: f64, ws: u8, entry: usize, lands: bool },
     Br { ws: u8, clear: u8, entry: usize },
     Wbr { ws: u8, entry: usize },
     // An out-of-flow box's static position: where the flow reached it, on this line.
@@ -4715,10 +4722,10 @@ impl<'a> Walk<'a> {
                     let at = self.inline(entry, &mut table);
                     edge_run(RUN_OPEN, at, plain, ws)
                 }
-                Pending::Close { plain, ws, entry, lands, own_h, own_asc } => {
+                Pending::Close { plain, ws, entry, lands } => {
                     self.run_texts.push(None);
                     let at = table[entry].expect("a CLOSE follows its OPEN");
-                    Run { lands, line_height: own_h, asc: own_asc, ..edge_run(RUN_CLOSE, at, plain, ws) }
+                    Run { lands, ..edge_run(RUN_CLOSE, at, plain, ws) }
                 }
                 Pending::Br { ws, clear, entry } => {
                     self.run_texts.push(None);
@@ -5003,6 +5010,7 @@ impl<'a> Walk<'a> {
             || plain_open != 0.0
             || plain_close != 0.0;
         let entry = self.entry(c, cs, &edges, rel.as_ref())?;
+        let opened = g.runs.len();
         g.runs.push(Pending::Open { plain: if edged { plain_open } else { 0.0 }, ws: c_ws, entry });
         let outer = g.makes_line;
         g.makes_line = false;
@@ -5025,20 +5033,31 @@ impl<'a> Walk<'a> {
         g.rel = outer_rel;
         g.isolated = outer_isolated;
         gathered?;
+        // Its strut is the layout box its own text takes — unless the line height calculation quirk gives it a
+        // line-height of zero, in a quirks-mode or limited-quirks-mode document: no border or padding at either end of
+        // the line, and no text but collapsed white space (Quirks §3.3). Text of its OWN, as Chrome and Firefox read
+        // "contains": a box whose text is all in an inline inside it is such a box (both:
+        // `<span style="font-size:40px"><b style="font-size:10px">x</b></span>` is a 10px font's line tall), and a
+        // `<br>` it holds is text (both keep the 40px line it ends). Its text then grows the line by its own runs.
+        let quirk = self.quirky_lines
+            && edges.left == 0.0
+            && edges.f_left == 0.0
+            && edges.right == 0.0
+            && edges.f_right == 0.0
+            && !varies(1)
+            && !varies(2)
+            && !owns_text(&g.runs[opened + 1..]);
+        if !quirk {
+            let strut = &mut self.entries[entry];
+            strut.strut_asc = cf.asc + c_shift;
+            strut.strut_lh = cf.lh;
+        }
         g.makes_line = outer || g.makes_line || edged;
-        let (own_h, own_asc) = if edged && close_lands {
-            let face = self.face(cs)?;
-            (content_height(cs, &face), self.inline_ascent(c, cs, va, content_ascent(cs, &face))?)
-        } else {
-            (0.0, 0.0)
-        };
         g.runs.push(Pending::Close {
             plain: if edged { plain_close } else { 0.0 },
             ws: c_ws,
             entry,
             lands: edged && close_lands,
-            own_h,
-            own_asc,
         });
         Ok(())
     }
@@ -5062,6 +5081,8 @@ impl<'a> Walk<'a> {
             bottom: e.bottom,
             own_h: content_height(cs, &face),
             own_asc,
+            strut_asc: 0.0,
+            strut_lh: 0.0,
             rel_x: rel.x,
             rel_y: rel.y,
             bt: e.bt,
@@ -6316,6 +6337,24 @@ fn has_content(text: &[u16]) -> bool {
 }
 fn is_css_ws(u: u16) -> bool {
     matches!(u, 0x20 | 0x09 | 0x0A | 0x0D | 0x0C)
+}
+// Whether the runs an inline box gathered hold text of the box's OWN — not inside an inline box within it — that is more
+// than collapsed white space, or a `<br>` (`inline_child`'s line height calculation quirk).
+fn owns_text(runs: &[Pending]) -> bool {
+    let mut depth = 0u32;
+    runs.iter().any(|r| match r {
+        Pending::Open { .. } => {
+            depth += 1;
+            false
+        }
+        Pending::Close { .. } => {
+            depth = depth.saturating_sub(1);
+            false
+        }
+        Pending::Text { text, ws, .. } => depth == 0 && (has_content(text) || white_space_only_is_content(text, *ws)),
+        Pending::Br { .. } => depth == 0,
+        _ => false,
+    })
 }
 // Does white space alone make a line under `mode`?
 fn white_space_only_is_content(text: &[u16], mode: u8) -> bool {

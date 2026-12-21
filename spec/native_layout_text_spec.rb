@@ -1032,25 +1032,22 @@ RSpec.describe 'native layout L2 text-block' do
       chrome_y: 6
     )
   end
-  # Where native keeps a rule Chrome does not. What Chrome grows the line to for an inline is its
-  # LINE-HEIGHT box (§10.8.1, the metrics its own text uses), where the layout's close grows it to the font's
-  # CONTENT box and its opening edge grows nothing. The two boxes coincide at `line-height: normal` on a font
-  # with no line gap — monospace here, which is why the shapes above agree with Chrome — and nowhere else: at a
-  # line-height below the font box Chrome keeps the line there (the marker at 6; native 13 — the case the
-  # refusal was written about, whose comment said 22 was MEASURED: it was read with a `font` shorthand after the
-  # `line-height`, which resets it to `normal`), an opening edge grows an empty larger-font inline's line in
-  # Chrome (28; native 13), and a serif or sans face's line gap makes a `normal` line a pixel or three
-  # taller in Chrome than the content box (an empty 60px span: 69 against 67). ONE rule, recorded, not fixed.
+  # What an inline grows its line to is its LINE-HEIGHT box (§10.8.1, the metrics its own text uses — its strut,
+  # `InlineBox::strut_asc`), never its font's CONTENT box, whether its edges land or not. The two boxes coincide at
+  # `line-height: normal` on a font with no line gap — monospace here — and nowhere else: at a line-height below the
+  # font box Chrome keeps the line there (the marker at 6, where growing to the content box gave 13), and an empty
+  # larger-font inline grows its line by its strut whether an edge opens it or not (28, where only a landing close
+  # used to grow anything, and so 13).
   {
     'a close at a tiny line-height, padding' =>
-      ['<div style="width:200px;font:16px monospace;line-height:8px">a<span style="padding:0 5px">x</span>b', 38.828125, 13, 6],
+      ['<div style="width:200px;font:16px monospace;line-height:8px">a<span style="padding:0 5px">x</span>b', 38.828125, 6],
     'a close at a tiny line-height, border'  =>
-      ['<div style="width:200px;font:16px monospace;line-height:8px">a<span style="border-right:2px solid">x</span>b', 30.828125, 13, 6],
+      ['<div style="width:200px;font:16px monospace;line-height:8px">a<span style="border-right:2px solid">x</span>b', 30.828125, 6],
     'an empty larger-font OPENING edge'      =>
-      ['<div style="width:100px;font:16px monospace"><span style="font-size:30px;padding-left:5px"></span>', 5, 13, 28]
-  }.each do |name, (head, chrome_x, shared_y, chrome_y)|
-    it "grows the line by the font-box edge rule, not Chrome's line-height rule (shared): #{name}" do
-      expect_layout(%(#{head}<i id="m" style="display:inline-block;width:4px;height:4px"></i></div>), chrome_x, shared_y: shared_y, shared_y_chrome: chrome_y)
+      ['<div style="width:100px;font:16px monospace"><span style="font-size:30px;padding-left:5px"></span>', 5, 28]
+  }.each do |name, (head, chrome_x, chrome_y)|
+    it "grows the line by an inline's line-height box, not its font box: #{name}" do
+      expect_layout(%(#{head}<i id="m" style="display:inline-block;width:4px;height:4px"></i></div>), chrome_x, chrome_y: chrome_y)
     end
   end
   # Two more the refusal was hiding — it declined every edged inline at a line-height below its font box, and
@@ -1347,12 +1344,9 @@ RSpec.describe 'native layout L2 text-block' do
     expect_layout('<div style="width:300px">a <sup><b>1</b></sup> b</div>')
   end
   # A whitespace-only inline in a larger font is a fragment on the line it sits on and grows the line box
-  # (Chrome: 47 for `a<span style="font-size:40px"> </span>b` in a 16px block); native never grew a line for a
-  # placed collapsed space (review finding). It grows it only where the space stays — a space the wrap drops
-  # grows nothing, where Chrome grows a line for ANY inline fragment on it (CSS 2.1 §10.8: an empty inline, a
-  # dropped space, a <br> inside a larger inline). That is a gap tracked as a backlog item; these cases pin the
-  # golden, not Chrome.
-  it 'grows a line for a placed whitespace-only inline of a larger font (not for a space the wrap drops)' do
+  # (Chrome: 47 for `a<span style="font-size:40px"> </span>b` in a 16px block) — and so it does where its space
+  # collapses away, or a wrap drops it: a line grows for ANY inline fragment on it (CSS 2.1 §10.8).
+  it 'grows a line for a whitespace-only inline of a larger font, its space kept or not' do
     expect_layout('<div style="width:300px"><div>a<span style="font-size:40px"> </span>b</div></div>')
     expect_layout('<div style="width:300px"><div>a <span style="font-size:40px"> </span> b</div></div>')
     expect_layout('<div style="width:60px"><div>aaaa<span style="font-size:40px"> </span>bbbb cccc</div></div>')
@@ -1360,6 +1354,45 @@ RSpec.describe 'native layout L2 text-block' do
     expect_layout('<div style="width:300px;white-space:pre"><div>a<span style="font-size:40px"> </span>b</div></div>')
     expect_layout('<div style="width:60px;white-space:pre-wrap"><div>aaaa<span style="font-size:40px"> </span>bbbb</div></div>')
     expect_layout('<div style="width:60px"><div>aaaa<span style="font-size:40px"> </span><span style="display:inline-block;width:30px;height:5px"></span></div></div>')
+  end
+
+  # CSS 2.1 §10.8: "empty inline elements … still have a line height, and thus influence these calculations" — every
+  # inline box grows each line it has a fragment on to its STRUT, its own font and `line-height`'s layout box: an
+  # empty one, one whose only space collapses away or a wrap eats, one around an inline that holds the text, and one
+  # a `<br>` leaves empty on the line it ends. Not one whose first content a wrap carried to the next line, which has
+  # no fragment on this one, and not a `<br>`'s own style. In a quirks-mode document the line height calculation quirk
+  # (Quirks §3.3) gives a box with no border or padding at either end of the line and no text of its own but collapsed
+  # white space a line-height of zero — "its own" as Chrome and Firefox read it: the box around the `<b>` below is one.
+  # Each block's height, Chrome's; Firefox agrees in standards mode, and in quirks mode keeps the strut of a box whose
+  # space collapsed away, or with vertical padding or a margin, which the quirk's text does not.
+  it 'grows each line to the strut of every inline box on it, an empty one included (§10.8)' do
+    shapes = {
+      'a<span style="line-height:40px"></span>'                                              => [40, 6],
+      'a<span style="line-height:40px"> </span>'                                             => [40, 6],
+      'a<span style="line-height:40px"><b style="line-height:10px">x</b></span>'             => [40, 10],
+      '<span style="width:60px;display:block">aaaa <span style="line-height:40px">bbbbbbbbbb</span></span>' => [46, 46],
+      '<span style="line-height:40px"><br>b</span>'                                          => [80, 80],
+      'a<br style="line-height:40px">b'                                                      => [12, 12],
+      '<span style="width:45px;display:block">aaaa<span style="line-height:40px"> </span>bbbb</span>' => [46, 12],
+      'a<span style="line-height:40px;padding-left:1px"></span>'                             => [40, 40],
+      'a<span style="line-height:40px;padding-top:1px;margin-left:3px"></span>'              => [40, 6],
+      'a<span style="line-height:40px"><span style="padding-right:2px"></span></span>'      => [40, 40]
+    }
+    body = shapes.keys.map {|shape| %(<div style="display:flow-root;font:16px monospace;line-height:6px">#{shape}</div>) }.join
+    heights = "[...document.body.children].map((d) => d.getBoundingClientRect().height)"
+    [[true, 0], [false, 1]].each do |standards, k|
+      html = %(#{standards ? '<!doctype html>' : ''}<html><head><meta charset="utf-8"></head><body style="margin:0">#{body}</body></html>)
+      app = Rack::Builder.new { run ->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [html]] } }.to_app
+      got = with_simulated_session(app) do |session|
+        session.visit '/'
+        session.evaluate_script(heights)
+      end
+      shapes.each_with_index do |(shape, chrome), i|
+        expect(got[i]).to be_within(0.05).of(chrome[k]), "#{standards ? 'standards' : 'quirks'} #{shape}: #{got[i]}, Chrome #{chrome[k]}"
+      end
+    end
+    # …and an empty one hangs from the baseline of the line it is on, like any fragment.
+    expect_layout('<div style="font:16px monospace;line-height:6px">a<span id="m" style="line-height:40px"></span></div>', 9.609375, chrome_y: 9)
   end
 
   # A WIDE character — CJK, fullwidth, Hangul — is its own break unit, which is what makes a Japanese paragraph

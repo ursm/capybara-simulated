@@ -618,11 +618,12 @@ impl Run {
 impl InlineBox {
     pub(crate) fn same(&self, o: &InlineBox) -> bool {
         let InlineBox {
-            ml, right, mr, top, bottom, own_h, own_asc, rel_x, rel_y, bt, br, bb, bl, f_ml, f_left, f_right, f_mr, f_top,
-            f_bottom, left, math, rel_xf, rel_yf, rel_yi, rel_math,
+            ml, right, mr, top, bottom, own_h, own_asc, strut_asc, strut_lh, rel_x, rel_y, bt, br, bb, bl, f_ml, f_left,
+            f_right, f_mr, f_top, f_bottom, left, math, rel_xf, rel_yf, rel_yi, rel_math,
         } = self;
         ml.bit_eq(&o.ml) && right.bit_eq(&o.right) && mr.bit_eq(&o.mr) && top.bit_eq(&o.top) && bottom.bit_eq(&o.bottom)
-            && own_h.bit_eq(&o.own_h) && own_asc.bit_eq(&o.own_asc) && rel_x.bit_eq(&o.rel_x) && rel_y.bit_eq(&o.rel_y)
+            && own_h.bit_eq(&o.own_h) && own_asc.bit_eq(&o.own_asc) && strut_asc.bit_eq(&o.strut_asc)
+            && strut_lh.bit_eq(&o.strut_lh) && rel_x.bit_eq(&o.rel_x) && rel_y.bit_eq(&o.rel_y)
             && bt.bit_eq(&o.bt) && br.bit_eq(&o.br) && bb.bit_eq(&o.bb) && bl.bit_eq(&o.bl) && f_ml.bit_eq(&o.f_ml)
             && f_left.bit_eq(&o.f_left) && f_right.bit_eq(&o.f_right) && f_mr.bit_eq(&o.f_mr) && f_top.bit_eq(&o.f_top)
             && f_bottom.bit_eq(&o.f_bottom) && left.bit_eq(&o.left) && math.bit_eq(&o.math) && rel_xf.bit_eq(&o.rel_xf)
@@ -864,12 +865,9 @@ pub(crate) struct Run {
     pub(crate) size: f64,
     pub(crate) ls: f64,
     pub(crate) ws: f64,
-    // A TEXT run's line-height; on a CLOSE edge, the inline's font CONTENT height, the
-    // box a landing close grows the line to — a content box, not a line-height, whatever the name says.
+    // A TEXT run's line-height (an ATOMIC's outer height, `RUN_ATOMIC`).
     pub(crate) line_height: f64,
-    // An ascent above the line's baseline, whatever the kind: a TEXT run's, an ATOMIC's (its own baseline plus
-    // any shift), and a CLOSE edge's — the inline's own FONT box, `vertical-align` shift included, which a
-    // landing close grows the line to (with `line_height` its height; see `RUN_CLOSE`).
+    // An ascent above the line's baseline: a TEXT run's, or an ATOMIC's (its own baseline plus any shift).
     pub(crate) asc: f64,
     pub(crate) metric: f64,
     // The `white-space` mode of the element this run belongs to — not the block's. An inline may declare its
@@ -1351,6 +1349,13 @@ pub(crate) struct InlineBox {
     // The box's own font CONTENT height and its ascent above the line's baseline.
     pub(crate) own_h: f64,
     pub(crate) own_asc: f64,
+    // …and its STRUT: the layout box its font and `line-height` make it, as its ascent above the line's baseline
+    // (`vertical-align` included) and its height — what every line it has a fragment on grows to hold, whether
+    // anything is in that fragment or not (CSS 2.1 §10.8: "empty inline elements … still have a line height").
+    // Both 0 for a box with none: a `<br>`'s or a `<wbr>`'s, and one the quirks-mode line height calculation quirk
+    // gives a line-height of zero (`Walk::quirky_lines`).
+    pub(crate) strut_asc: f64,
+    pub(crate) strut_lh: f64,
     // The `position: relative` offset accumulated down the inline chain, which moves the fragments at paint time.
     pub(crate) rel_x: f64,
     pub(crate) rel_y: f64,
@@ -1441,7 +1446,8 @@ struct FragLine {
     asc: f64,
 }
 // …and the box itself as the line layout sees it: where it OPENED (`open_x` / `open_top` / `open_line`, which an
-// EMPTY box's fragment is read off), and whether the line it opened on became a line (`on_line`).
+// EMPTY box's fragment is read off), and — where the line it opened on became a line — that line's ascent (`on_line`),
+// which hangs it from the baseline like any fragment.
 struct Frag {
     idx: usize,
     ib: InlineBox,
@@ -1449,7 +1455,7 @@ struct Frag {
     open_x: f64,
     open_top: f64,
     open_line: usize,
-    on_line: bool,
+    on_line: Option<f64>,
 }
 // One box still OPEN on the line layout's stack: its opening edge (margin + border + padding), whether that has gone
 // down on a line yet, and its `Frag`.
@@ -1539,7 +1545,7 @@ impl Drop for FragStore {
 // An inline box's entry — the default where no pass installed a table (a unit test's bare `line_layout`).
 fn inline_box(idx: usize) -> InlineBox {
     FRAG_PASS.with(|m| m.borrow().as_ref().and_then(|p| p.table.get(idx).copied())).unwrap_or(InlineBox {
-        ml: 0.0, right: 0.0, mr: 0.0, top: 0.0, bottom: 0.0, own_h: 0.0, own_asc: 0.0,
+        ml: 0.0, right: 0.0, mr: 0.0, top: 0.0, bottom: 0.0, own_h: 0.0, own_asc: 0.0, strut_asc: 0.0, strut_lh: 0.0,
         rel_x: 0.0, rel_y: 0.0, bt: 0.0, br: 0.0, bb: 0.0, bl: 0.0,
         f_ml: 0.0, f_left: 0.0, f_right: 0.0, f_mr: 0.0, f_top: 0.0, f_bottom: 0.0,
         left: 0.0, math: [NO_MATH; 6],
@@ -2211,7 +2217,7 @@ fn line_layout(
                 open_x: band_l(total) + line_x + pending_space.map_or(0.0, |p| p.w),
                 open_top: total,
                 open_line: line_no,
-                on_line: false,
+                on_line: None,
             }
         }};
     }
@@ -2356,18 +2362,23 @@ fn line_layout(
     // overflowing line stays at the start edge; in rtl the overflow hangs off the LEFT, so the shift goes negative.
     macro_rules! close_line {
         ($wrap:expr, $forced:expr) => {{
-            // The inline boxes' pieces first: a space still hanging at the end
-            // is eaten, and a box left EMPTY that OPENED on this line — closed or not — learns whether the line is
-            // one (`on_line`), which a forced break makes it even with nothing on it (Chrome).
+            // The inline boxes' pieces first: a space still hanging at the end is eaten. Whether the line is one — which
+            // a forced break makes it even with nothing on it (Chrome) — a box left EMPTY that OPENED on it, closed or
+            // not, learns below (`on_line`), with the line's ascent.
             drop_hangs!(true);
             let on_line = line_placed || $forced;
-            for &fi in &line_empties {
-                frags[fi].on_line = on_line;
-            }
-            for o in &open {
-                let f = &mut frags[o.frag];
-                if f.lines.is_empty() && f.open_line == line_no {
-                    f.on_line = on_line;
+            // Every inline box with a fragment on the line grows it to its STRUT (§10.8) — what it placed on the line,
+            // a space a wrap then ate included, an empty one, and one still open that a forced break leaves empty here.
+            // Not a box whose first content a WRAP carried to the next line: it has no fragment on this one (Chrome
+            // and Firefox: `aaaa <span style="font-size:40px">bbbbbbbbbb</span>` wrapped keeps the first line 18 tall).
+            if on_line {
+                let forced_open = open.iter().map(|o| o.frag).filter(|&fi| $forced && frags[fi].lines.is_empty() && frags[fi].open_line == line_no);
+                for fi in line_frags.iter().chain(&line_empties).copied().chain(forced_open) {
+                    let ib = &frags[fi].ib;
+                    if ib.strut_lh != 0.0 || ib.strut_asc != 0.0 {
+                        line_asc = line_asc.max(ib.strut_asc);
+                        line_desc = line_desc.max(ib.strut_lh - ib.strut_asc);
+                    }
                 }
             }
             // The line-relative boxes are settled FIRST, because they can move the line's own ascent — which
@@ -2400,6 +2411,15 @@ fn line_layout(
                 }
             }
             let line_h = line_asc + line_desc;
+            for &fi in &line_empties {
+                frags[fi].on_line = on_line.then_some(line_asc);
+            }
+            for o in &open {
+                let f = &mut frags[o.frag];
+                if f.lines.is_empty() && f.open_line == line_no {
+                    f.on_line = on_line.then_some(line_asc);
+                }
+            }
             if first_line.is_none() {
                 first_line = Some((total, line_asc));
             }
@@ -2746,19 +2766,15 @@ fn line_layout(
                 // Neither `hang` nor `hang_pre` is cleared: an edge is not content, and leaves the spaces before
                 // it hanging — only a real placement ends their run.
                 // A close that LANDS is an edge PLACEMENT, and it grows the line like any other non-hanging
-                // placement: first by the metrics of the collapsible space hanging at the line's end — banked
-                // here, so a wrap that drops the space still leaves the line as tall — then by the inline's own
-                // FONT box (the run's `asc` / `line_height`), which is taller than its line-height contribution
-                // wherever the font's content area is (Chrome: an empty `font-size:30px; padding-right:5px` span
-                // makes a 16px line 41 tall, not 22).
+                // placement by the metrics of the collapsible space hanging at the line's end — banked here, so a
+                // wrap that drops the space still leaves the line as tall. (The box itself grows it by its strut, as
+                // every box on the line does, at the close.)
                 if lands {
                     line_placed = true;
                     if let Some(p) = pending_space.filter(|p| p.sep) {
                         line_asc = line_asc.max(p.asc);
                         line_desc = line_desc.max(p.desc);
                     }
-                    line_asc = line_asc.max(run.asc);
-                    line_desc = line_desc.max(run.line_height - run.asc);
                 }
             }
             RUN_BR => {
@@ -3756,8 +3772,10 @@ fn line_layout(
         if inline_frags.len() == at {
             let r = match f.lines.first() {
                 Some(l) => [l.min_x, top_of(l), 0.0, h],
-                None if f.on_line => [f.open_x, f.open_top - ib.top, 0.0, h],
-                None => [f.open_x + empty, f.open_top, 0.0, 0.0],
+                None => match f.on_line {
+                    Some(asc) => [f.open_x, f.open_top + asc - ib.own_asc - ib.top, 0.0, h],
+                    None => [f.open_x + empty, f.open_top, 0.0, 0.0],
+                },
             };
             inline_frags.push((f.idx, r));
         }

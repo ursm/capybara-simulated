@@ -281,11 +281,10 @@ RSpec.describe 'native layout inline box fragments' do
       '<div style="font:16px monospace;width:400px;line-height:0;white-space:pre-line">x<span id="m"> &#10; </span></div>',
       chrome: [[9.609375, -11, 0, 22]]
     )
-    # …where one with no placement at all still sits at the line's TOP (Chrome hangs it from the
-    # baseline too).
+    # …and so does one with no placement at all, which hangs from the baseline of the line it opened on.
     expect_fragments(
       '<div style="font:16px monospace;width:400px;line-height:0">x<span id="m"></span></div>',
-      shared: [[9.6, 0, 0, 22]], shared_chrome: [[9.609375, -11, 0, 22]]
+      chrome: [[9.609375, -11, 0, 22]]
     )
   end
 
