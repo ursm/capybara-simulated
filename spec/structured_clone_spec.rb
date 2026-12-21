@@ -342,6 +342,33 @@ RSpec.describe 'Structured clone of platform objects' do
     expect(out).to eq(['DataCloneError', 'DataCloneError', 'DataCloneError', 'DataCloneError', 'DataCloneError', true, true, true])
   end
 
+  # (…its pipe ReadableStreamPipeTo(…, false, false, false): no option read off Object.prototype, where a page's
+  # `signal` would refuse the pipe and leave the stream read back empty; and a frame's stream, of another realm's
+  # classes, transferred by its parent as its own is)
+  it "pipes a transferred stream reading no option off Object.prototype, a frame's stream too" do
+    session.visit '/'
+    session.evaluate_script('new Promise((resolve) => (frames[0].document.readyState === "complete" ? resolve() : frames[0].onload = resolve))')
+    got = session.evaluate_async_script(<<~JS)
+      const done = arguments[0], read = [], names = ['preventAbort', 'preventCancel', 'preventClose', 'signal'];
+      for (const n of names) Object.defineProperty(Object.prototype, n, { get() { read.push(n); return n === 'signal' ? 'no signal' : undefined; }, configurable: true });
+      const first = (stream) => stream.getReader().read().then((r) => r.value);
+      const chunks = [];
+      const F = frames[0];
+      const source = new ReadableStream({ start(c) { c.enqueue('here'); c.close(); } });
+      const framed = new F.ReadableStream({ start(c) { c.enqueue('framed'); c.close(); } });
+      let closed;
+      const sinkClosed = new Promise((resolve) => { closed = resolve; });
+      const sink = new F.WritableStream({ write(chunk) { chunks.push(chunk); }, close() { closed(); } });
+      const moved = structuredClone([source, framed, sink], { transfer: [source, framed, sink] });
+      for (const n of names) delete Object.prototype[n];
+      const writer = moved[2].getWriter();
+      writer.write('to the frame');
+      writer.close();
+      Promise.all([first(moved[0]), first(moved[1]), sinkClosed]).then(([a, b]) => done([read, a, b, chunks]));
+    JS
+    expect(got).to eq([[], 'here', 'framed', ['to the frame']])
+  end
+
   it "carries a stream's chunks to a worker and back as clones" do
     session.visit '/'
     got = session.evaluate_async_script(<<~JS)

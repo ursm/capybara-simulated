@@ -172,7 +172,7 @@ RSpec.describe 'MessagePort' do
 
   # (…a message posted before `close()` is in its peer's queue already — HTML "message port post message steps" — and is
   # delivered, posted in a worker's turn as its close is: Chrome 159 and Firefox 162, measured 2026-12-22, `one two`)
-  it "delivers what a worker posted on a port before closing it" do
+  it 'delivers what a worker posted on a port before closing it' do
     session.execute_script(<<~JS)
       const w = new Worker(URL.createObjectURL(new Blob([
         "const ch = new MessageChannel(); postMessage('port', [ch.port2]);" +

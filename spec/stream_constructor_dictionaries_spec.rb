@@ -113,9 +113,14 @@ RSpec.describe "a stream constructor's dictionaries" do
       return [
         sub instanceof Sub, sub instanceof ReadableStream, (await sub.getReader().read()).done,
         new ReadableStream().constructor === ReadableStream, new WritableStream().constructor === WritableStream,
-        new TransformStream().constructor === TransformStream, ReadableStream.name, ReadableStream.length, called
+        new TransformStream().constructor === TransformStream, ReadableStream.name, ReadableStream.length, called,
+        Function.prototype.toString.call(ReadableStream), typeof ReadableStream.from,
+        Object.getPrototypeOf(ReadableStream) === Function.prototype
       ];
     JS
-    expect(got).to eq([true, true, true, true, true, true, 'ReadableStream', 0, 'TypeError'])
+    expect(got).to eq([
+      true, true, true, true, true, true, 'ReadableStream', 0, 'TypeError', 'function ReadableStream() { [native code] }',
+      'function', true
+    ])
   end
 end
