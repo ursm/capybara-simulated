@@ -80975,6 +80975,60 @@ shadow-dom/wheel-event-related-target.html:
   reason: Drives test_driver.Actions().scroll over an overflow:scroll container; depends
     on the test_driver wheel input driver, which the runner does not drive (the scroll
     geometry beside it IS modelled).
+streams/readable-streams/owning-type-message-port.tentative.any.js:
+- name: Second branch of owning ReadableStream tee should end up into errors with
+    transfer only values
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: Transferred MessageChannel works as expected
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+streams/readable-streams/owning-type-video-frame.tentative.any.js:
+- name: ReadableStream of type owning should clone JS Objects with serializables when
+    teeing
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: ReadableStream of type owning should clone serializable objects when teeing
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: ReadableStream of type owning should close serialized chunks
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: ReadableStream of type owning should error when trying to enqueue not serializable
+    values
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: ReadableStream of type owning should transfer JS chunks with transferred values
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+streams/readable-streams/owning-type.tentative.any.js:
+- name: ReadableStream can be constructed with owning type
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: ReadableStream of type owning should call start with a ReadableStreamDefaultController
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: ReadableStream of type owning should transfer enqueued chunks
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: ReadableStream should be able to call enqueue with an empty transfer list
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: ReadableStream should check transfer parameter
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 urlpattern/urlpattern-compare.tentative.any.js:
 - name: 'Component: hash Left: {"hash":"a"} Right: {"hash":"b"}'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux

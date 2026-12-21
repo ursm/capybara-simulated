@@ -296,6 +296,11 @@ const TREES = [
                                        // nothing due (their deadline the next timer's, the next frame's, 50 ms
                                        // at most), and a callback's timeout: what a scheduler (React's, an
                                        // analytics batcher) defers its work to. No layout.
+  'streams',                           // WHATWG Streams — ReadableStream / WritableStream / TransformStream, their
+                                       // readers, writers, controllers, pipes, tees and queuing strategies: the
+                                       // web-streams-polyfill the bindings wrap (streams.js), the body of every
+                                       // fetch Response and Blob.stream(). Pure promise + microtask machinery, no
+                                       // layout; `.any.js` throughout, run via the synthesized wrapper (JS_TREES).
   'web-locks',                         // Web Locks — navigator.locks: named shared / exclusive locks every realm
                                        // and worker of an origin contends for, held across their event loops
                                        // (the engine's lock managers, web_locks.rs) — the coordination tabs of
