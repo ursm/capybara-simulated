@@ -218,4 +218,29 @@ RSpec.describe 'a callback of a document no longer fully active' do
     expect(read('f.contentDocument.title')).to eq('new')
     expect(read('traverse(document.createNodeIterator(document.body, NodeFilter.SHOW_ALL, held))')).to eq('TypeError')
   end
+
+  # A lock's callback of such a document is not called: the request rejected and its lock let go (Chrome 159 an `Error`,
+  # Firefox 162 a NotSupportedError — measured 2026-12-22, the lock granted at once and after a wait, of a removed frame's
+  # and of a navigated one's; a TypeError here, as a NodeFilter's).
+  it "calls no lock callback of a removed frame's, and lets its lock go" do
+    frame_at_f1
+    run(<<~JS)
+      window.locked = [];
+      window.cb = f.contentWindow.mk('lock', locked);
+      navigator.locks.request('held', () => new Promise((resolve) => { window.release = resolve; }));
+    JS
+    expect(read('typeof release')).to eq('function')
+    run(<<~JS)
+      window.answers = [];
+      const note = (p) => p.then(() => answers.push('ok'), (e) => answers.push(e.name));
+      note(navigator.locks.request('held', cb));
+      f.remove();
+      note(navigator.locks.request('free', cb));
+      release();
+    JS
+    read('new Promise((resolve) => setTimeout(resolve, 20))')
+    expect(read('[locked, answers]')).to eq([[], %w[TypeError TypeError]])
+    run('navigator.locks.query().then((q) => { window.left = q.held.length + q.pending.length; })')
+    expect(read('left')).to eq(0)
+  end
 end
