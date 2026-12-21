@@ -27,11 +27,11 @@ pub(crate) struct FontMetrics {
     avg: f64,
     // …and every other character's (`advance`), found as text asks for it.
     advances: ByChar<f64>,
-    // The face each character it does not map is set in instead (`fallback_vertical`), in its own presentation, the
-    // emoji one and the text one, as its vertical metrics: an index into `fallback_faces` plus one, 0 for a character it
-    // sets itself — found as a line box asks for it.
-    fallbacks: [ByChar<u8>; 3],
-    fallback_faces: RefCell<Vec<VerticalMetrics>>,
+    // The face each character is set in (`glyph_face`) — in its own presentation, the emoji one and the text one — where
+    // that is not this face itself: a split's member, a face it falls back to. As its vertical metrics: an index into
+    // `glyph_metrics` plus one, 0 for a character this face sets — found as a line box asks for it.
+    glyph_faces: [ByChar<u8>; 3],
+    glyph_metrics: RefCell<Vec<VerticalMetrics>>,
     // Whether it maps every printable ASCII character: a run of those alone is set in it whole.
     ascii_complete: bool,
     // A `unicode-range` SPLIT (font_resolve.rs `stack_handle`): the faces a run's characters pick from, in order — the first that
@@ -228,22 +228,28 @@ impl FontMetrics {
     fn set(&self, cp: u32, presentation: &str) -> Option<f64> {
         crate::text::advance(&self.path, self.scale, self.caps, char::from_u32(cp)?, presentation)
     }
-    // The vertical metrics of the face a character it does not map is set in (text.rs `fallback_for`) — in the presentation
-    // the character after it asks for — or None where it sets the character itself.
-    // (…asked once per character and presentation)
-    fn fallback_vertical(&self, cp: u32, next: Option<u32>) -> Option<VerticalMetrics> {
+    // The face a character is set in, where that is not this face itself — the member of a split it selects, the face it
+    // falls back to where the face that sets it does not map it (text.rs `fallback_for`), in the presentation the
+    // character after it asks for — as an index into `glyph_metrics` plus one; 0 where this face sets it. Asked once per
+    // character and presentation: the members of a split are this face's for good (a member loaded is a new face,
+    // `register_stack`).
+    fn glyph_face(&self, cp: u32, next: Option<u32>) -> u8 {
         let (presentation, kept) = crate::text::presentation_index(next);
-        let at = self.fallbacks[kept].of(cp, || {
-            let Some(v) = char::from_u32(cp).and_then(|c| crate::text::fallback_vertical(&self.path, c, presentation)) else { return 0 };
-            let mut faces = self.fallback_faces.borrow_mut();
+        self.glyph_faces[kept].of(cp, || {
+            let fallback = |path: &str| char::from_u32(cp).and_then(|c| crate::text::fallback_vertical(path, c, presentation));
+            let found = match self.member_for(cp) {
+                Some(m) => with_font(m.handle, |fm| fallback(&fm.path)).flatten().or(m.vertical),
+                None => fallback(&self.path),
+            };
+            let Some(v) = found else { return 0 };
+            let mut faces = self.glyph_metrics.borrow_mut();
             let at = faces.iter().position(|&f| f == v).unwrap_or_else(|| {
                 faces.push(v);
                 faces.len() - 1
             });
-            // (…a face past the 254th answered as the face's own, the last index being the unasked one)
+            // (…a face past the 254th answered as this face, the last index being the unasked one)
             u8::try_from(at + 1).ok().filter(|&i| i < u8::MAX).unwrap_or(0)
-        });
-        (at > 0).then(|| self.fallback_faces.borrow()[at as usize - 1])
+        })
     }
     // The advance of its `0`, in ems — what a `ch` is — else its mean advance, as a run's measure falls back (`unit_of`).
     pub(crate) fn zero_advance(&self) -> f64 {
@@ -318,19 +324,19 @@ impl FontMetrics {
         let round = crate::walk::js_round;
         let mut most: Option<(f64, f64)> = None;
         let mut cps = code_points(text).peekable();
-        let mut first = true;
+        let (mut first, mut last) = (true, 0);
         while let Some(cp) = cps.next() {
             let keycap = cp == 0x20E3 && !std::mem::replace(&mut first, false);
             first = false;
             if (self.split.is_none() && cp < 0x80 && self.ascii[cp as usize].is_some()) || keycap {
                 continue;
             }
-            let next = cps.peek().copied();
-            let v = match self.member_for(cp) {
-                Some(m) => with_font(m.handle, |fm| fm.fallback_vertical(cp, next)).flatten().or(m.vertical),
-                None => self.fallback_vertical(cp, next),
-            };
-            let Some(v) = v else { continue };
+            // (…each face once in a row: a run of one face's characters is one face's box)
+            let at = self.glyph_face(cp, cps.peek().copied());
+            if at == 0 || at == std::mem::replace(&mut last, at) {
+                continue;
+            }
+            let v = self.glyph_metrics.borrow()[at as usize - 1];
             let bx = round(v.asc * size) + round(v.desc * size);
             let lh = bx + round(v.gap * size);
             let asc = ((lh - bx) / 2.0).floor() + round(v.asc * size);
@@ -388,8 +394,8 @@ impl FontMetrics {
             ascii,
             avg,
             advances: ByChar::default(),
-            fallbacks: Default::default(),
-            fallback_faces: RefCell::default(),
+            glyph_faces: Default::default(),
+            glyph_metrics: RefCell::default(),
             ascii_complete: count == 95,
             split: None,
             scale: 1.0,
