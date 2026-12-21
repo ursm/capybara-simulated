@@ -1621,7 +1621,8 @@ fn store_frags(i: usize, rows: Vec<FragRow>) {
     });
 }
 // The PADDING box of an inline box as a containing block (CSS 2.1 §10.1): from its FIRST fragment's top-left to
-// its LAST one's bottom-right — not their union — less its borders; the first fragment of its entry `first` and the last
+// its LAST one's bottom-right — not their union — less its borders (an rtl one's from the first's top-right to the
+// last's bottom-left); the first fragment of its entry `first` and the last
 // of `last`, which are two where it is broken around a block-level box, each of the anonymous block its piece is on.
 // Asked by `place_out_of_flow` for out-of-flow box `c`, after `place` has moved the fragments of a record that is an
 // ancestor of `c` or before it into the document's frame; a later one, the anonymous block of a last piece after a
@@ -1643,12 +1644,9 @@ fn inline_padding_box(first: usize, last: usize, c: usize, inputs: &[Cell<Input>
             Some(r)
         };
         let (first, last, ib) = (frag(first, false)?, frag(last, true)?, p.table.get(first)?);
-        Some((
-            first[1] + ib.bl,
-            first[2] + ib.bt,
-            (last[1] + last[3] - first[1] - ib.bl - ib.br).max(0.0),
-            (last[2] + last[4] - first[2] - ib.bt - ib.bb).max(0.0),
-        ))
+        // (…an rtl one's from its first fragment's top-RIGHT to its last one's bottom-LEFT: its fragments run from the right)
+        let (l, r) = if ib.rtl { (last[1], first[1] + first[3]) } else { (first[1], last[1] + last[3]) };
+        Some((l + ib.bl, first[2] + ib.bt, (r - l - ib.bl - ib.br).max(0.0), (last[2] + last[4] - first[2] - ib.bt - ib.bb).max(0.0)))
     })
 }
 // …and moved with the box that holds them: by `place` into the document's frame, by a table cell's
@@ -2623,7 +2621,7 @@ fn line_layout(
             let justified = |x: f64| if extra > 0.0 { x + spread_at(x) } else { x };
             let order = bidi.as_ref().map(|_| {
                 let items: Vec<crate::bidi::Placed> = line_segs.drain(..).map(|p| crate::bidi::Placed { at: justified(p.at), to: justified(p.to), ..p }).collect();
-                let boxes = line_frags
+                let mut boxes: Vec<(usize, f64, f64)> = line_frags
                     .iter()
                     .filter_map(|&fi| {
                         let l = frags[fi].lines.last().filter(|l| l.line_no == line_no)?;
@@ -2631,6 +2629,7 @@ fn line_layout(
                         right.is_finite().then(|| (fi, justified(l.min_x), justified(right)))
                     })
                     .collect();
+                boxes.sort_unstable_by_key(|b| b.0);
                 let origin = band_l(total);
                 crate::bidi::LineOrder::new(&items, boxes, origin, origin + end + gaps.len() as f64 * extra, line_rtl.get())
             });
@@ -2646,12 +2645,12 @@ fn line_layout(
             // its x is ever shifted afterwards): a line that later DROPS below a float moves `total`, and the box
             // does not go with it. Only the alignment reaches it here — and the reordering, which in an rtl paragraph puts
             // the corner it names as far from the line's right end as the pen was from its left.
-            for (ci, x, rx, y, level) in line_oofs.drain(..) {
-                let at = match &order {
-                    Some(o) => o.marker(justified(x), level) + base,
-                    None => x + shift_at(x),
-                };
-                oofs.push((ci, at + rx, y));
+            match &order {
+                Some(o) => {
+                    let at = o.markers(&line_oofs.iter().map(|&(_, x, _, _, level)| (justified(x), level)).collect::<Vec<_>>());
+                    oofs.extend(line_oofs.drain(..).zip(at).map(|((ci, _, rx, y, _), at)| (ci, at + base + rx, y)));
+                }
+                None => oofs.extend(line_oofs.drain(..).map(|(ci, x, rx, y, _)| (ci, x + shift_at(x) + rx, y))),
             }
             for (ci, rx, ry) in under_line.drain(..) {
                 oofs.push((ci, start_edge + rx, total + line_h + ry));

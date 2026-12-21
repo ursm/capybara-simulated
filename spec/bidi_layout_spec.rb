@@ -133,7 +133,7 @@ RSpec.describe 'bidi layout', engine_global: true do
     # A tab is a segment separator, at the paragraph's level (UAX #9 L1), so it keeps the two Hebrew words on either side
     # of it in their logical order (Firefox: #a 76.8, #b 0).
     'puts a tab at its paragraph’s level' => [
-      '<div style="white-space:pre"><span id=a>אב</span>	<span id=b>גד</span></div>',
+      "<div style=\"white-space:pre\"><span id=a>אב</span>\t<span id=b>גד</span></div>",
       {'a' => [[0, 19.2]], 'b' => [[76.813, 19.2]]}
     ],
     # A block's own `bidi-override` overrides its inline content to its direction (CSS Writing Modes 3 §2.4.1).
@@ -151,6 +151,25 @@ RSpec.describe 'bidi layout', engine_global: true do
       '<div dir=rtl>אב <span id=e style="padding-left:7px"></span> <span id=x>abc</span></div>',
       {'e' => [[235.375, 7]], 'x' => [[242.375, 28.813]]}
     ],
+    # …and a tab that white space collapses is a space, not a segment separator: between two Hebrew words, at their level.
+    'reorders a collapsed tab as the space it is' => [
+      "<div><span id=a>אב</span>\t<span id=b>גד</span></div>",
+      {'a' => [[28.813, 19.2]], 'b' => [[0, 19.2]]}
+    ],
+    # An rtl box's start edge is its right one, its margin outside its border and padding.
+    'puts an rtl box’s start margin outside its padding' => [
+      '<div dir=rtl>אב <span id=s style="margin-right:6px;padding-right:3px;border-right:1px solid">גד</span> הו</div>',
+      {'s' => [[241.984, 23.2]]}
+    ],
+    # A box's edge that went beside its last word, not its first, is part of the box's one fragment (Chrome and Firefox).
+    'keeps a box one fragment where its edge went beside its last word' => [
+      '<div>Name: <span id=s style="padding:0 5px 0 2px;margin:0 3px">דוד כהן</span>, 42</div>',
+      {'s' => [[99.016, 74.219]]}
+    ],
+    'keeps an rtl box with Latin text one fragment' => [
+      '<div dir=rtl><span id=s style="padding:0 4px;border:1px solid">Sign in now</span></div>',
+      {'s' => [[184.375, 115.625]]}
+    ],
     # A `dir=auto` isolate resolves its initiator to R by W2 when its first strong character is Hebrew…, and to L here:
     # the number after it follows the Hebrew before it.
     'resolves a number after an auto isolate by the strong character before it' => [
@@ -162,6 +181,32 @@ RSpec.describe 'bidi layout', engine_global: true do
       session = visit(%(<div style="width:300px">#{body}</div>))
       expect_rects(rects(session), want)
     end
+  end
+
+  # An rtl inline box as a containing block runs from its first fragment's right edge to its last one's left (CSS 2.1
+  # §10.1): here its content, `ipsum dolor` and the space the isolate ends with, is two fragments, the space's on the
+  # left. Chrome (one fragment, [57.609, 115.234]) and Firefox (these two) put the boxes alike —
+  # css/cssom/getComputedStyle-insets-relpos-inline.html's mixed-directions shape.
+  it 'takes an rtl inline box\'s containing block from its first fragment\'s right to its last one\'s left' do
+    session = visit(
+      '<div style="position:relative;width:max-content">Lorem <span id=s style="position:relative" dir=rtl>ipsum dolor ' \
+      '<div id=a dir=ltr style="position:absolute;width:5em;height:1em;inset-inline-start:0"></div>' \
+      '<div id=b dir=ltr style="position:absolute;width:5em;height:1em;inset-inline-end:0"></div></span> sit amet</div>'
+    )
+    expect_rects(rects(session), 's' => [[67.219, 105.625], [57.609, 9.609]], 'a' => [[57.609, 80]], 'b' => [[92.844, 80]])
+    # …and so do their resolved insets (Chrome: `right` 35.2344px, `left` 35.2344px).
+    insets = session.evaluate_script("['a', 'b'].map((id) => { const c = getComputedStyle(document.getElementById(id)); return [c.left, c.right].map(parseFloat); })")
+    expect(insets.flatten).to match([0, be_within(0.05).of(35.234), be_within(0.05).of(35.234), 0])
+  end
+
+  # A point below a line all left to right goes to the end of its rightmost text, not to the end of an inline-block's,
+  # whose pieces come after its block's (Chrome: `def` 4).
+  it 'puts a point below a line at the end of its rightmost text' do
+    session = visit('<div style="padding:20px 0;width:300px">abc <span style="display:inline-block">xyz</span> def</div>')
+    got = session.evaluate_script(<<~JS)
+      (() => { const c = document.caretPositionFromPoint(100, 50); return [c.offsetNode.textContent, c.offset]; })()
+    JS
+    expect(got).to eq([' def', 4])
   end
 
   # A range's rects across a level boundary: one per level run, in content order, and the space between `אבגד` and

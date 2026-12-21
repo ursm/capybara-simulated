@@ -170,7 +170,10 @@ impl Levels {
             match run.kind {
                 RUN_TEXT => {
                     let Some(text) = texts[ri].as_deref() else { continue };
+                    // (…white space as the run's `white-space` leaves it: a newline it collapses a space, and a tab too —
+                    // only a preserved tab is a segment separator, UAX #9 L1)
                     let keeps_newlines = matches!(run.ws_mode, 2..=5);
+                    let keeps_tabs = matches!(run.ws_mode, 2 | 3 | 5);
                     let mut units = Vec::with_capacity(text.len());
                     for c in char::decode_utf16(text.iter().copied()).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)) {
                         units.push(s.len() as u32);
@@ -180,6 +183,7 @@ impl Levels {
                         match c {
                             '\n' if keeps_newlines => separate(&mut s, &open, '\n'),
                             '\n' => s.push(' '),
+                            '\t' if !keeps_tabs => s.push(' '),
                             c => s.push(c),
                         }
                     }
@@ -319,7 +323,7 @@ pub(crate) struct LineOrder {
     // Every stretch, white space included, in logical order — whether it is white space between two placed things — and
     // where it starts once reordered.
     segs: Vec<(Placed, bool, f64)>,
-    // …and the extent in logical order of each box with content on the line: (its fragment table index, from, to).
+    // …and the extent in logical order of each box with content on the line: (its fragment table index, from, to), by index.
     boxes: Vec<(usize, f64, f64)>,
     origin: f64,
     end: f64,
@@ -369,24 +373,30 @@ impl LineOrder {
         }
         let mut order = LineOrder { segs: segs.into_iter().map(|(p, n)| (p, n, 0.0)).collect(), boxes, origin, end, rtl };
         let mut x = origin;
-        for k in order.arrange(None) {
+        for k in order.arrange(&[]) {
             order.segs[k].2 = x;
             x += order.segs[k].0.to - order.segs[k].0.at;
         }
         order
     }
 
-    // The visual order of the segs, by index — with a zero-width character at level `marker.1` standing at `marker.0` in
-    // logical order, where one is asked about (`LineOrder::marker`), as the index `segs.len()`.
-    fn arrange(&self, marker: Option<(f64, u8)>) -> Vec<usize> {
+    // The visual order of the segs, by index — with zero-width characters at level `markers[m].1` standing at
+    // `markers[m].0` in logical order, where they are asked about (`LineOrder::markers`, sorted by where they stand), as
+    // the indices `segs.len() + m`.
+    fn arrange(&self, markers: &[(f64, u8)]) -> Vec<usize> {
         let n = self.segs.len();
-        // The characters (white space and isolates among them), in logical order, the marker among them where it stands…
-        let mut chars: Vec<usize> = (0..n).filter(|&k| !matches!(self.segs[k].0.kind, Kind::Edge { .. })).collect();
-        if let Some((x, _)) = marker {
-            let at = chars.partition_point(|&k| self.segs[k].0.to <= x + SEG_EPS);
-            chars.insert(at, n);
+        // The characters (white space and isolates among them), in logical order, the markers among them where they stand…
+        let mut chars: Vec<usize> = Vec::with_capacity(n + markers.len());
+        let mut m = 0;
+        for k in (0..n).filter(|&k| !matches!(self.segs[k].0.kind, Kind::Edge { .. })) {
+            while m < markers.len() && self.segs[k].0.to > markers[m].0 + SEG_EPS {
+                chars.push(n + m);
+                m += 1;
+            }
+            chars.push(k);
         }
-        let level = |k: usize| if k == n { marker.map_or(0, |m| m.1) } else { self.segs[k].0.level };
+        chars.extend((m..markers.len()).map(|m| n + m));
+        let level = |k: usize| if k >= n { markers[k - n].1 } else { self.segs[k].0.level };
         let levels: Vec<Level> = chars.iter().map(|&k| Level::new(level(k)).unwrap_or_else(|_| Level::ltr())).collect();
         let order = BidiInfo::reorder_visual(&levels);
         // …and where each is once reordered (its rank), and the least and greatest rank among the ones of any extent of
@@ -395,7 +405,12 @@ impl LineOrder {
         for (r, &j) in order.iter().enumerate() {
             rank[j] = r;
         }
-        let marker_rank = chars.iter().position(|&k| k == n).map(|j| rank[j]);
+        let marked = (!markers.is_empty()).then(|| {
+            (
+                RangeTable::new((0..chars.len()).map(|j| if chars[j] >= n { rank[j] } else { usize::MAX }).collect(), usize::min),
+                RangeTable::new((0..chars.len()).map(|j| if chars[j] >= n { rank[j] } else { 0 }).collect(), usize::max),
+            )
+        });
         let wide = |j: usize| chars[j] < n && self.segs[chars[j]].0.to > self.segs[chars[j]].0.at + SEG_EPS;
         let lows = RangeTable::new((0..chars.len()).map(|j| if wide(j) { rank[j] } else { usize::MAX }).collect(), usize::min);
         let highs = RangeTable::new((0..chars.len()).map(|j| if wide(j) { rank[j] } else { 0 }).collect(), usize::max);
@@ -405,22 +420,23 @@ impl LineOrder {
         let mut keys: Vec<((usize, u8, i64, u8, u8), usize)> = (0..chars.len()).map(|j| ((rank[j], 1, 0, 0, 0), chars[j])).collect();
         let mut edges: Vec<usize> = (0..n).filter(|&k| matches!(self.segs[k].0.kind, Kind::Edge { .. })).collect();
         edges.sort_by_key(|&k| (frag_of(&self.segs[k].0), k));
-        let starts: Vec<f64> = chars.iter().map(|&k| if k < n { self.segs[k].0.at } else { marker.map_or(0.0, |m| m.0) }).collect();
-        let ends: Vec<f64> = chars.iter().map(|&k| if k < n { self.segs[k].0.to } else { marker.map_or(0.0, |m| m.0) }).collect();
+        let starts: Vec<f64> = chars.iter().map(|&k| if k < n { self.segs[k].0.at } else { markers[k - n].0 }).collect();
+        let ends: Vec<f64> = chars.iter().map(|&k| if k < n { self.segs[k].0.to } else { markers[k - n].0 }).collect();
         for group in edges.chunk_by(|&a, &b| frag_of(&self.segs[a].0) == frag_of(&self.segs[b].0)) {
             let frag = frag_of(&self.segs[group[0]].0);
-            let (a, b) = self.boxes.iter().find(|bx| bx.0 == frag).map_or((self.segs[group[0]].0.at, self.segs[group[group.len() - 1]].0.to), |bx| (bx.1, bx.2));
+            let (a, b) = self.boxes.binary_search_by_key(&frag, |bx| bx.0).ok().map(|i| self.boxes[i]).map_or((self.segs[group[0]].0.at, self.segs[group[group.len() - 1]].0.to), |bx| (bx.1, bx.2));
             let (from, to) = (starts.partition_point(|&s| s < a - SEG_EPS), ends.partition_point(|&e| e <= b + SEG_EPS));
             let (mut lo, mut hi) = if from < to { (lows.query(from, to), highs.query(from, to)) } else { (usize::MAX, 0) };
-            // (…the marker among what it holds where it stands between the box's opening and closing edges: past what
-            // the line put down of the one and before the other, which is where a box's content goes — with an edge of
-            // no width on a side, nothing a marker beside the box could be put on the wrong side of)
-            if let (Some((x, _)), Some(r)) = (marker, marker_rank) {
+            // (…the markers among what it holds that stand between the box's opening and closing edges: past what the line
+            // put down of the one and before the other, which is where a box's content goes — with an edge of no width on
+            // a side, nothing a marker beside the box could be put on the wrong side of)
+            if let Some((mlows, mhighs)) = &marked {
                 let edge = |opening: bool| group.iter().map(|&k| &self.segs[k].0).filter(move |p| matches!(p.kind, Kind::Edge { opening: o, .. } if o == opening));
                 let past = edge(true).map(|p| p.to).fold(a, f64::max);
                 let before = edge(false).map(|p| p.at).fold(b, f64::min);
-                if x >= past - SEG_EPS && x <= before + SEG_EPS {
-                    (lo, hi) = (lo.min(r), hi.max(r));
+                let (from, to) = (starts.partition_point(|&s| s < past - SEG_EPS), ends.partition_point(|&e| e <= before + SEG_EPS));
+                if from < to {
+                    (lo, hi) = (lo.min(mlows.query(from, to)), hi.max(mhighs.query(from, to)));
                 }
             }
             // (…a box with nothing on the line, beside the text after it — before it where that reads left to right, after
@@ -452,9 +468,14 @@ impl LineOrder {
     }
 
     // Where the stretch `[lo, hi)` of the seg `p` that starts at `start` lies once reordered — read from its far side where
-    // it reads right to left.
+    // it reads right to left, and so is an opening edge on a box's right, its margin (first in the line's order) outside
+    // its border and padding.
     fn mapped(p: &Placed, start: f64, lo: f64, hi: f64) -> [f64; 2] {
-        if p.level % 2 == 1 && !matches!(p.kind, Kind::Edge { .. }) {
+        let reversed = match p.kind {
+            Kind::Edge { opening, left, .. } => opening && !left,
+            _ => p.level % 2 == 1,
+        };
+        if reversed {
             [start + (p.to - hi), start + (p.to - lo)]
         } else {
             [start + (lo - p.at), start + (hi - p.at)]
@@ -510,20 +531,56 @@ impl LineOrder {
         if b > a.max(self.end) + SEG_EPS {
             out.push((self.off(a.max(self.end), b), None));
         }
+        // (…an edge that went beside a piece other than the one before it in the line's order — its box's last word, on the
+        // side the box reads from, or a box's inside it — with the piece it touches or lies in)
+        let meets = |p: &[f64; 2], q: &[f64; 2]| p[0] <= q[1] + SEG_EPS && q[0] <= p[1] + SEG_EPS;
+        let mut k = 0;
+        while k < out.len() {
+            match (out[k].1, (0..out.len()).find(|&j| j != k && out[j].1.is_some() && meets(&out[j].0, &out[k].0))) {
+                (None, Some(j)) => {
+                    let edge = out.remove(k).0;
+                    let j = if j > k { j - 1 } else { j };
+                    out[j].0 = [out[j].0[0].min(edge[0]), out[j].0[1].max(edge[1])];
+                }
+                _ => k += 1,
+            }
+        }
         out.into_iter().map(|(p, _)| p).collect()
     }
 
-    // …and where a zero-width thing at `level` that stands at `x` in logical order is once reordered: an out-of-flow box's
-    // static position, the object replacement character it is in the line's text. Inside a stretch, where the stretch
-    // puts it; between two, or at the line's end, wherever its own level puts it among them.
-    pub(crate) fn marker(&self, x: f64, level: u8) -> f64 {
-        let k = self.segs.partition_point(|s| s.0.to <= x + SEG_EPS);
-        if self.segs.get(k).is_some_and(|s| x > s.0.at + SEG_EPS) {
-            return self.point(x);
+    // …and where each zero-width thing at its level that stands where it does in logical order is once reordered (`markers`):
+    // an out-of-flow box's static position, the object replacement character it is in the line's text. Inside a stretch,
+    // where the stretch puts it; between two, or at the line's end, wherever its own level puts it among them — every one
+    // of a line in one arrangement, each a character of no width.
+    pub(crate) fn markers(&self, markers: &[(f64, u8)]) -> Vec<f64> {
+        let mut out = vec![0.0; markers.len()];
+        let mut between: Vec<(f64, u8)> = Vec::new();
+        let mut asked: Vec<usize> = Vec::new();
+        for (m, &(x, level)) in markers.iter().enumerate() {
+            let k = self.segs.partition_point(|s| s.0.to <= x + SEG_EPS);
+            if self.segs.get(k).is_some_and(|s| x > s.0.at + SEG_EPS) {
+                out[m] = self.point(x);
+            } else {
+                between.push((x, level));
+                asked.push(m);
+            }
         }
+        if between.is_empty() {
+            return out;
+        }
+        let mut by_x: Vec<usize> = (0..between.len()).collect();
+        by_x.sort_by(|&a, &b| between[a].0.total_cmp(&between[b].0));
+        let sorted: Vec<(f64, u8)> = by_x.iter().map(|&i| between[i]).collect();
         let n = self.segs.len();
-        let width = |k: usize| if k < n { self.segs[k].0.to - self.segs[k].0.at } else { 0.0 };
-        self.origin + self.arrange(Some((x, level))).into_iter().take_while(|&k| k != n).map(width).sum::<f64>()
+        let mut x = self.origin;
+        for k in self.arrange(&sorted) {
+            if k >= n {
+                out[asked[by_x[k - n]]] = x;
+            } else {
+                x += self.segs[k].0.to - self.segs[k].0.at;
+            }
+        }
+        out
     }
 
     // …and where a piece `[a, b)` of one stretch starts: its left edge once reordered.
@@ -579,7 +636,7 @@ mod tests {
     }
 
     #[test]
-    fn keeps_an_edge_with_the_run_it_touches() {
+    fn keeps_an_edge_beside_its_content() {
         // An rtl box's edges — its opening one its right, 3 wide, its closing one its left, 10 — around the ltr text it
         // holds (level 2), in an rtl paragraph: one piece, its left edge on the left.
         let order = LineOrder::new(&[edge(0.0, 3.0, 0, true, false), text(3.0, 6.0, 2, 1), edge(6.0, 16.0, 0, false, true)], vec![(0, 0.0, 16.0)], 0.0, 16.0, true);
@@ -630,7 +687,7 @@ mod tests {
         // (…and a box around the last two words a piece each — its two runs — in logical order)
         assert_eq!(order.interval(5.0, 13.0), vec![[5.0, 8.0], [0.0, 5.0]]);
         // (…and a zero-width thing at level 1 between the first two words goes between them)
-        assert_eq!(order.marker(4.5, 1), 8.5);
+        assert_eq!(order.markers(&[(4.5, 1)]), vec![8.5]);
     }
 
     #[test]
@@ -658,8 +715,10 @@ mod tests {
 
     #[test]
     fn puts_a_tab_at_its_paragraphs_level() {
-        // L1: אב⇥גד in an ltr paragraph — the tab between two R at level 0, not 1.
-        assert_eq!(levels_of("\u{5d0}\u{5d1}\t\u{5d2}\u{5d3}", 1, false, BIDI_NORMAL).stretches(0, 0, 5), vec![(0, 2, 1), (2, 3, 0), (3, 5, 1)]);
+        // L1: אב⇥גד in an ltr paragraph, `white-space: pre` — the tab between two R at level 0, not 1…
+        assert_eq!(levels_of("\u{5d0}\u{5d1}\t\u{5d2}\u{5d3}", 2, false, BIDI_NORMAL).stretches(0, 0, 5), vec![(0, 2, 1), (2, 3, 0), (3, 5, 1)]);
+        // …and, `white-space: nowrap`, which collapses it to a space, between the two at their level.
+        assert_eq!(levels_of("\u{5d0}\u{5d1}\t\u{5d2}\u{5d3}", 1, false, BIDI_NORMAL).stretches(0, 0, 5), vec![(0, 5, 1)]);
     }
 
     #[test]

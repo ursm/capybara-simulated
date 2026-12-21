@@ -1496,7 +1496,8 @@ fn inset_containing_block(arena: &RealmArena, id: NodeId, position: style::compu
     }
 }
 // A box's padding box and content box, `[x, y, w, h]` — an inline box's from where its first fragment starts to where
-// its last one ends (a dropdown hung off a wrapping link opens under where the link STARTS: Chrome).
+// its last one ends (a dropdown hung off a wrapping link opens under where the link STARTS: Chrome), an rtl one's
+// fragments running from the right (CSS 2.1 §10.1; layout.rs `inline_padding_box`).
 fn padding_rect(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
     let [x, y, w, h] = containing_extent(arena, id)?;
     let e = edges(arena, id).unwrap_or([0.0; 12]);
@@ -1511,8 +1512,11 @@ fn content_rect(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
 fn containing_extent(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
     let node = arena.get(id)?;
     if let Some(frags) = laid_frags(arena, node).filter(|f| f.len() > 1) {
+        use style::computed_values::direction::T as Direction;
         let (first, last) = (frags[0], frags[frags.len() - 1]);
-        return Some([first[0], first[1], last[0] + last[2] - first[0], last[1] + last[3] - first[1]]);
+        let rtl = box_style(arena, id).is_some_and(|s| s.get_inherited_box().direction == Direction::Rtl);
+        let (l, r) = if rtl { (last[0], first[0] + first[2]) } else { (first[0], last[0] + last[2]) };
+        return Some([l, first[1], r - l, last[1] + last[3] - first[1]]);
     }
     placed_box(arena, id)
 }

@@ -227,9 +227,21 @@ impl RealmArena {
             let line = g.rows[k][4];
             let above = y < top;
             let held = |r: &TextRow| g.mark(r[0] as usize).and_then(|m| source_at(&m.sources, r[1] as u32)).is_some_and(|s| self.holds(hit, s.node));
-            let mut on_line = g.rows.iter().filter(|r| r[4] == line && r[1] != r[2] && held(r));
-            // (…first and last in LOGICAL order, as a line's boundary is: `line_edge`)
-            let edge = if above { on_line.next() } else { on_line.last() };
+            let on_line = || g.rows.iter().filter(|r| r[4] == line && r[1] != r[2] && held(r));
+            // (…the leftmost and the rightmost on a line all left to right — whose pieces include those of an
+            // inline-block's own lines, listed after its block's — and on a line with right-to-left text the first and
+            // the last in LOGICAL order, as a line's boundary is: `line_edge`)
+            let edge = if on_line().all(|r| r[13] as u8 % 2 == 0) {
+                if above {
+                    on_line().min_by(|a, b| a[3].total_cmp(&b[3]))
+                } else {
+                    on_line().max_by(|a, b| (a[3] + a[6]).total_cmp(&(b[3] + b[6])))
+                }
+            } else if above {
+                on_line().next()
+            } else {
+                on_line().last()
+            };
             let r = edge.unwrap_or(&g.rows[k]);
             return self.run_place(g, r[0] as usize, if above { r[1] } else { r[2] } as u32).unwrap_or((hit, 0));
         }
