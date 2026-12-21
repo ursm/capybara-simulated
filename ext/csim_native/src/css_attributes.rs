@@ -9,7 +9,7 @@
 // `prototype`, as an accessor function has none). Each answers by the realm's steps (`cssAttributeGet` /
 // `cssAttributeSet`) of its receiver and the property its spelling names — the template's data, alike in every realm.
 
-use crate::dom::{call_host_step, dom, guarded_op, register, Op};
+use crate::dom::{call_host_step, dom, guarded_op, register, Dom, Op};
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     register(scope, ns, "defineCssAttributes", define_css_attributes);
@@ -47,7 +47,9 @@ fn define_css_attributes(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
     assert_eq!(dom(scope).css_attribute_templates.len(), count as usize, "every realm names the same CSS attributes");
     for i in 0..count {
         let Some(name) = string_at(scope, names, i) else { return };
-        let [getter, setter] = dom(scope).css_attribute_templates[i as usize].clone().map(|t| v8::Local::new(scope, t));
+        // (…each a handle of the template the isolate holds, none of its own made and dropped per pair)
+        let templates = scope.get_slot::<Dom>().map(|d| d.css_attribute_templates[i as usize].each_ref().map(|t| v8::Local::new(scope, t)));
+        let Some([getter, setter]) = templates else { return };
         let (Some(getter), Some(setter)) = (getter.get_function(scope), setter.get_function(scope)) else { return };
         let mut attribute = v8::PropertyDescriptor::new_from_get_set(getter.into(), setter.into());
         attribute.set_enumerable(true);
