@@ -610,13 +610,15 @@ RSpec.describe 'native layout float' do
     end
   end
 
-  # A `nowrap` / `pre` block's ATOMIC never drops its line below a float, as its text never does: a no-wrap line stays
-  # beside the float, and overflows (Chrome: 22 for the block).
-  it 'keeps a nowrap line holding an atomic beside a float' do
-    [['5px', ''], ['20px', ''], ['0', 'text-indent:9px;'], ['0', '']].each do |w, indent|
+  # A `nowrap` / `pre` block's line never drops below a float: it stays beside the float, and overflows (Chrome: 22 for
+  # the block) — an ATOMIC on it, and a word of a `white-space: normal` span in it (Chrome and Firefox), which is the
+  # block's line all the same.
+  it 'keeps a nowrap line beside a float, an atomic or a wrapping span on it' do
+    [['5px', ''], ['20px', ''], ['0', 'text-indent:9px;'], ['0', ''], [nil, '']].each do |w, indent|
       %w[nowrap pre].each do |ws|
+        content = w ? %(<span style="display:inline-block;width:#{w};height:5px"></span>) : '<span style="white-space:normal">w</span>'
         body = %(<div style="width:80px;font:16px monospace;white-space:#{ws};#{indent}"><div style="float:left;width:90px;height:60px"></div>) +
-               %(<div id="t"><span style="display:inline-block;width:#{w};height:5px"></span></div></div>)
+               %(<div id="t">#{content}</div></div>)
         expect_layout(body)
         session = simulated_session(page(body))
         session.visit '/'

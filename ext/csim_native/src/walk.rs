@@ -5039,18 +5039,12 @@ impl<'a> Walk<'a> {
         // "contains": a box whose text is all in an inline inside it is such a box (both:
         // `<span style="font-size:40px"><b style="font-size:10px">x</b></span>` is a 10px font's line tall), and a
         // `<br>` it holds is text (both keep the 40px line it ends). Its text then grows the line by its own runs.
-        let quirk = self.quirky_lines
-            && edges.left == 0.0
-            && edges.f_left == 0.0
-            && edges.right == 0.0
-            && edges.f_right == 0.0
-            && !varies(1)
-            && !varies(2)
-            && !owns_text(&g.runs[opened + 1..]);
-        if !quirk {
+        let quirky = self.quirky_lines && edges.left == 0.0 && edges.f_left == 0.0 && edges.right == 0.0 && edges.f_right == 0.0 && !varies(1) && !varies(2);
+        if !quirky || owns_text(&g.runs[opened + 1..]) {
             let strut = &mut self.entries[entry];
             strut.strut_asc = cf.asc + c_shift;
             strut.strut_lh = cf.lh;
+            strut.quirky = quirky;
         }
         g.makes_line = outer || g.makes_line || edged;
         g.runs.push(Pending::Close {
@@ -5083,6 +5077,7 @@ impl<'a> Walk<'a> {
             own_asc,
             strut_asc: 0.0,
             strut_lh: 0.0,
+            quirky: false,
             rel_x: rel.x,
             rel_y: rel.y,
             bt: e.bt,

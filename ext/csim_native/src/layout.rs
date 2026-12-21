@@ -618,12 +618,12 @@ impl Run {
 impl InlineBox {
     pub(crate) fn same(&self, o: &InlineBox) -> bool {
         let InlineBox {
-            ml, right, mr, top, bottom, own_h, own_asc, strut_asc, strut_lh, rel_x, rel_y, bt, br, bb, bl, f_ml, f_left,
-            f_right, f_mr, f_top, f_bottom, left, math, rel_xf, rel_yf, rel_yi, rel_math,
+            ml, right, mr, top, bottom, own_h, own_asc, strut_asc, strut_lh, quirky, rel_x, rel_y, bt, br, bb, bl, f_ml,
+            f_left, f_right, f_mr, f_top, f_bottom, left, math, rel_xf, rel_yf, rel_yi, rel_math,
         } = self;
         ml.bit_eq(&o.ml) && right.bit_eq(&o.right) && mr.bit_eq(&o.mr) && top.bit_eq(&o.top) && bottom.bit_eq(&o.bottom)
             && own_h.bit_eq(&o.own_h) && own_asc.bit_eq(&o.own_asc) && strut_asc.bit_eq(&o.strut_asc)
-            && strut_lh.bit_eq(&o.strut_lh) && rel_x.bit_eq(&o.rel_x) && rel_y.bit_eq(&o.rel_y)
+            && strut_lh.bit_eq(&o.strut_lh) && *quirky == o.quirky && rel_x.bit_eq(&o.rel_x) && rel_y.bit_eq(&o.rel_y)
             && bt.bit_eq(&o.bt) && br.bit_eq(&o.br) && bb.bit_eq(&o.bb) && bl.bit_eq(&o.bl) && f_ml.bit_eq(&o.f_ml)
             && f_left.bit_eq(&o.f_left) && f_right.bit_eq(&o.f_right) && f_mr.bit_eq(&o.f_mr) && f_top.bit_eq(&o.f_top)
             && f_bottom.bit_eq(&o.f_bottom) && left.bit_eq(&o.left) && math.bit_eq(&o.math) && rel_xf.bit_eq(&o.rel_xf)
@@ -1356,6 +1356,10 @@ pub(crate) struct InlineBox {
     // gives a line-height of zero (`Walk::quirky_lines`).
     pub(crate) strut_asc: f64,
     pub(crate) strut_lh: f64,
+    // …and whether the quirk would give it none but for text of its own: a line it is open across with nothing of its
+    // own on it — only a box inside it ending the line with a `<br>` — takes no strut from it (Chrome and Firefox:
+    // `<span style="line-height:40px">a<span style="line-height:10px"><br><br>b</span></span>` is 40 + 10 + 10).
+    pub(crate) quirky: bool,
     // The `position: relative` offset accumulated down the inline chain, which moves the fragments at paint time.
     pub(crate) rel_x: f64,
     pub(crate) rel_y: f64,
@@ -1456,6 +1460,9 @@ struct Frag {
     open_top: f64,
     open_line: usize,
     on_line: Option<f64>,
+    // The last line (as `line_no + 1`, 0 none) text of its OWN went down on, or a `<br>` in it ended — what decides the
+    // strut of a box the quirk spares only for its own text (`InlineBox::quirky`), line by line.
+    direct_line: usize,
 }
 // One box still OPEN on the line layout's stack: its opening edge (margin + border + padding), whether that has gone
 // down on a line yet, its `Frag`, and its own `white-space` mode (`Run::ws_mode`).
@@ -1546,7 +1553,7 @@ impl Drop for FragStore {
 // An inline box's entry — the default where no pass installed a table (a unit test's bare `line_layout`).
 fn inline_box(idx: usize) -> InlineBox {
     FRAG_PASS.with(|m| m.borrow().as_ref().and_then(|p| p.table.get(idx).copied())).unwrap_or(InlineBox {
-        ml: 0.0, right: 0.0, mr: 0.0, top: 0.0, bottom: 0.0, own_h: 0.0, own_asc: 0.0, strut_asc: 0.0, strut_lh: 0.0,
+        ml: 0.0, right: 0.0, mr: 0.0, top: 0.0, bottom: 0.0, own_h: 0.0, own_asc: 0.0, strut_asc: 0.0, strut_lh: 0.0, quirky: false,
         rel_x: 0.0, rel_y: 0.0, bt: 0.0, br: 0.0, bb: 0.0, bl: 0.0,
         f_ml: 0.0, f_left: 0.0, f_right: 0.0, f_mr: 0.0, f_top: 0.0, f_bottom: 0.0,
         left: 0.0, math: [NO_MATH; 6],
@@ -2173,6 +2180,9 @@ fn line_layout(
     // is the whole CHAIN's — every relative inline around the run — where a fragment takes only its own.
     macro_rules! note_text {
         ($ri:expr, $start:expr, $end:expr, $at:expr, $w:expr, $inner:expr) => {{
+            if let Some(fi) = $inner {
+                frags[fi].direct_line = line_no + 1;
+            }
             if recording {
                 let (rx, ry) = $inner.map_or((0.0, 0.0), |fi: usize| (frags[fi].ib.rel_x, frags[fi].ib.rel_y));
                 line_pieces.push(($ri, $start as f64, $end as f64, $at, $w, rx, ry));
@@ -2204,11 +2214,16 @@ fn line_layout(
             }
         }};
     }
-    // What follows the word ending run `$ri` with no break opportunity between (`glued_width`): what has to fit beside it.
+    // What follows the word ending run `$ri` — or the atomic it is, `after_atomic` — with no break opportunity between
+    // (`glued_width`): what has to fit beside it.
     macro_rules! glued {
         ($ri:expr) => {
-            glued_width(&runs[$ri + 1..], &run_texts[$ri + 1..], &ws_modes, content_w, pct_h)?
+            glued!($ri, false)
         };
+        ($ri:expr, $after_atomic:expr) => {{
+            let wraps_at = |d: usize| -> Option<bool> { Some(if d == 0 { outer_wraps } else { !ws_modes(open[d - 1].ws)?.0 }) };
+            glued_width(&runs[$ri + 1..], &run_texts[$ri + 1..], &ws_modes, content_w, pct_h, Glue { wraps_at: &wraps_at, depth: open.len(), after_atomic: $after_atomic })?
+        }};
     }
     let mut pending_space: Option<PendingSpace> = None;
     // An inline box OPENING where the flow stands — past a collapsed space still pending, which counts as placed
@@ -2224,13 +2239,14 @@ fn line_layout(
                 open_top: total,
                 open_line: line_no,
                 on_line: None,
+                direct_line: 0,
             }
         }};
     }
-    // An atomic inline is a break opportunity on BOTH sides: this flag carries the AFTER-side break (a zero-width
-    // break opportunity) to the next box, so a word glued to an atomic can still wrap before it. (The BEFORE-side
-    // break is the RUN_ATOMIC arm's own.) Reset on any word placement and at a line break. A `<wbr>` sets it too
-    // (`after_atomic` false).
+    // An atomic inline may be a break opportunity on both sides: this flag carries the AFTER-side break (a zero-width
+    // break opportunity) to the next box, so a word glued to an atomic can still wrap before it — where the boundary's
+    // `white-space` lets it (`boundary_wraps!`, which clears it). (The BEFORE-side break is the RUN_ATOMIC arm's own.)
+    // Reset on any word placement and at a line break. A wrapping `<wbr>` sets it too (`after_atomic` false).
     let mut atomic_break = false;
     let mut after_atomic = false;
     // Whether a soft wrap may fall at an atomic's side is up to the NEAREST COMMON ANCESTOR of the atomic and what
@@ -2391,14 +2407,16 @@ fn line_layout(
             drop_hangs!(true);
             let on_line = line_placed || $forced;
             // Every inline box with a fragment on the line grows it to its STRUT (§10.8) — what it placed on the line,
-            // a space a wrap then ate included, an empty one, and one still open that a forced break leaves empty here.
+            // a space a wrap then ate included, an empty one, and every one still open across a line a forced break
+            // ends (Chrome and Firefox: `<span style="font-size:40px">a<br><br>b</span>` has three 40px lines) — but
+            // one the quirk spares only for its own text only on a line it has text of its own on (`InlineBox::quirky`).
             // Not a box whose first content a WRAP carried to the next line: it has no fragment on this one (Chrome
             // and Firefox: `aaaa <span style="font-size:40px">bbbbbbbbbb</span>` wrapped keeps the first line 18 tall).
             if on_line {
-                let forced_open = open.iter().map(|o| o.frag).filter(|&fi| $forced && frags[fi].lines.is_empty() && frags[fi].open_line == line_no);
+                let forced_open = open.iter().map(|o| o.frag).filter(|_| $forced);
                 for fi in line_frags.iter().chain(&line_empties).copied().chain(forced_open) {
                     let ib = &frags[fi].ib;
-                    if ib.strut_lh != 0.0 || ib.strut_asc != 0.0 {
+                    if (ib.strut_lh != 0.0 || ib.strut_asc != 0.0) && (!ib.quirky || frags[fi].direct_line == line_no + 1) {
                         line_asc = line_asc.max(ib.strut_asc);
                         line_desc = line_desc.max(ib.strut_lh - ib.strut_asc);
                     }
@@ -2821,6 +2839,9 @@ fn line_layout(
                 // edges, flush them DIRECT, break. The inline then continues on the next line with its edge
                 // already down, and its CLOSE lands there.
                 settle_pending_oofs!();
+                if let Some(o) = open.last() {
+                    frags[o.frag].direct_line = line_no + 1;
+                }
                 // …the edges this break puts down landing after a collapsed space still pending, as at a close.
                 place_pending_space!();
                 flush_each_open_edge!();
@@ -3210,6 +3231,9 @@ fn line_layout(
                                         let (at, to) = advance!(adv);
                                         drop_hangs!(false);
                                         note_open!(at, to, false);
+                                        if let Some(o) = open.last() {
+                                            frags[o.frag].direct_line = line_no + 1; // (…preserved white space is text)
+                                        }
                                         hang = 0.0;
                                         hang_gap = None;              // …and it is not a COLLAPSED hang any more
                                         if no_wrap {
@@ -3570,8 +3594,9 @@ fn line_layout(
                             // An empty line whose first word won't fit the band drops below the float squeezing
                             // it (§9.5, "if a shortened line box is too small…"), growing the block by the gap. A
                             // `nowrap` line is NOT shortened by a float and never drops — it overlaps it on one line,
-                            // so skip this too.
-                            if !no_wrap {
+                            // so skip this too: a run that does not wrap, or any in a block whose lines do not (Chrome
+                            // and Firefox keep a `white-space: normal` span's word in a `nowrap` block beside the float).
+                            if !no_wrap && outer_wraps {
                                 drop_below_floats!(width_glued + ow);
                             }
                             // Flush the still-open edges onto this line (once), then place the word.
@@ -3609,13 +3634,12 @@ fn line_layout(
             }
             RUN_ATOMIC => {
                 // A single box on the line — placed like an unbreakable word of width `metric`, growing the
-                // line box by its own ascent / descent. An atomic is a break opportunity on BOTH sides
-                // regardless of whitespace: it may break BEFORE it here (unconditional, on overflow), and it
-                // sets `atomic_break` so the NEXT box may break before itself too.
-                let width = run.metric;
-                // An atomic is a break opportunity on both sides — but a space that is NOT one does not
+                // line box by its own ascent / descent. It may break BEFORE it here, and it sets `atomic_break` so
+                // the NEXT box may break before itself too — each where the `white-space` that governs that side
+                // lets it (below, and the text arm's `after_atomic`). A space that is NOT an opportunity does not
                 // become one by having an atomic after it: a non-wrapping run's trailing space leaves a HARD
                 // barrier (`breaks: false`), and the atomic honours it.
+                let width = run.metric;
                 let (space_before, sw, sasc, sdesc, space_breaks, space_sep, space_placed) = match pending_space.take() {
                     Some(p) => (true, p.w, p.asc, p.desc, p.breaks, p.sep, p.placed),
                     None => (false, 0.0, 0.0, 0.0, false, false, false),
@@ -3628,12 +3652,16 @@ fn line_layout(
                 }
                 let ow: f64 = open.iter().filter(|o| !o.placed).map(|o| o.w).sum();
                 // A soft wrap may fall before an atomic at a space before it, whose own box's `white-space` gives
-                // that opportunity (CSS Text 3 §5.1), or else at the boundary itself — where the `white-space` of the
-                // atomic's nearest common ancestor with what precedes it lets one fall (`boundary_wraps!`: Chrome and
-                // Firefox keep `xxxx<img>` on one overflowing line in a `nowrap` block, and two images). A HARD
-                // barrier, which is what a non-wrapping run's trailing space leaves, gives none.
-                let may_break_here = !space_is_hard && (space_breaks || boundary_wraps!());
-                if may_break_here && line_has_content && line_x + ow + width > band_w(total) + LINE_FIT_EPS {
+                // that opportunity (CSS Text 3 §5.1), at a `<wbr>` that gave one (`atomic_break` with no atomic
+                // before), or else at the boundary itself — where the `white-space` of the atomic's nearest common
+                // ancestor with what precedes it lets one fall (`boundary_wraps!`: Chrome and Firefox keep
+                // `xxxx<img>` on one overflowing line in a `nowrap` block, and two images). A HARD barrier, which is
+                // what a non-wrapping run's trailing space leaves, gives none.
+                let may_break_here = !space_is_hard && (space_breaks || (atomic_break && !after_atomic) || boundary_wraps!());
+                // …and what follows it with no opportunity between — `<span style="white-space:nowrap"><img>Label`
+                // — has to fit beside it, and goes with it where it does not.
+                let glued = if may_break_here && line_has_content || !space_is_hard && outer_wraps { glued!(ri, true) } else { 0.0 };
+                if may_break_here && line_has_content && line_x + ow + width + glued > band_w(total) + LINE_FIT_EPS {
                     take_break!(); // break before the atomic (drop any hanging space)
                     broke = true;
                 }
@@ -3645,7 +3673,7 @@ fn line_layout(
                 // above does: a no-wrap line never drops (Chrome: a `nowrap` block with a 5px inline-block beside a
                 // 90px float of 80 is 60 tall).
                 if !space_is_hard && outer_wraps {
-                    drop_below_floats!(width + ow);
+                    drop_below_floats!(width + ow + glued);
                 }
                 settle_pending_oofs!();
                 flush_open_edges!();
@@ -3726,8 +3754,9 @@ fn line_layout(
             RUN_FLOAT => {
                 // Placed as block flow places a float (`place_float`), from the top of the line the flow is on,
                 // beside the floats already there — where it fits beside what this line holds so far (§9.5.1 rule
-                // 8: as high as possible, and a float "can be placed on the current line if there's room"). The line
-                // then takes the band the float leaves, and what it holds moves past a left one (`line_lead`):
+                // 8: "as high as possible"; §9.5: "Any content in the current line before a floated box is reflowed
+                // in the same line on the other side of the float"). The line then takes the band the float leaves,
+                // and what it holds moves past a left one (`line_lead`):
                 // Chrome and Firefox put `aaa <float 50px>bbb` at x 0 and "aaa" at 50. One that does not fit goes
                 // under the line, when it closes, and the rest of the line goes on beside the floats it had.
                 let f = inline_floats.get(next_float)?;
@@ -3753,15 +3782,19 @@ fn line_layout(
                 // itself. So carry it on `atomic_break` (the after-atomic break
                 // flag) rather than the `pending_space` slot: the next box may break before it, yet a collapsible
                 // space that immediately FOLLOWS still installs its own advance (a phantom width-0 pending space
-                // would suppress that space's width). Under `nowrap` the break-before tests ignore the flag.
-                atomic_break = true;
-                after_atomic = false;
+                // would suppress that space's width). Where its own `white-space` does not wrap it gives none, as
+                // a nowrap run's text arm never breaks before itself on it either (Firefox; Chrome breaks at a
+                // `<wbr>` under `nowrap`) — and it leaves an opportunity an atomic before it left as it was.
                 shy_pending = None;
-                // …and it OVERWRITES what stood there, a non-wrapping run's hard space included: there is ONE
-                // pending opportunity, and a `<wbr>` makes it a break outright. Without this the atomic arm's
-                // `!space_is_hard` veto would cancel the opportunity the `<wbr>` had just installed.
-                if let Some(ps) = pending_space {
-                    pending_space = Some(PendingSpace { breaks: true, ..ps });
+                if !ws_modes(run.ws_mode)?.0 {
+                    atomic_break = true;
+                    after_atomic = false;
+                    // …and it OVERWRITES what stood there, a non-wrapping run's hard space included: there is ONE
+                    // pending opportunity, and a `<wbr>` makes it a break outright. Without this the atomic arm's
+                    // `!space_is_hard` veto would cancel the opportunity the `<wbr>` had just installed.
+                    if let Some(ps) = pending_space {
+                        pending_space = Some(PendingSpace { breaks: true, ..ps });
+                    }
                 }
             }
             _ => return None, // unknown run kind
@@ -3845,41 +3878,75 @@ fn align_shift(align: u8, rtl: bool, free: f64) -> f64 {
         _ => 0.0,
     }
 }
+// Where a `glued_width` lookahead starts: how deep in the line's open inline boxes (`depth`), whether the `white-space` of
+// the box at a depth up to that lets a soft wrap fall (`wraps_at`, 0 the block), and whether what it follows is an atomic.
+struct Glue<'a> {
+    wraps_at: &'a dyn Fn(usize) -> Option<bool>,
+    depth: usize,
+    after_atomic: bool,
+}
 // How far the runs after a word, `runs` on, go on with no break opportunity: the rest of a word an inline box, a comment or
 // another font splits — `body text<!-- -->more` wraps before `text` — with the edges of the inline boxes between, a run that
-// does not wrap (`ws_modes`) whole.
-fn glued_width(runs: &[Run], run_texts: &[RunText], ws_modes: &impl Fn(u8) -> Option<(bool, bool, bool)>, content_w: f64, pct_h: f64) -> Option<f64> {
+// does not wrap (`ws_modes`) whole, and an atomic beside it where their nearest common ancestor's `white-space` gives the
+// boundary no opportunity (CSS Text 3 §5.1: `<span style="white-space:nowrap"><img>Label</span>` is one unit).
+fn glued_width(runs: &[Run], run_texts: &[RunText], ws_modes: &impl Fn(u8) -> Option<(bool, bool, bool)>, content_w: f64, pct_h: f64, glue: Glue) -> Option<f64> {
     let mut width = 0.0;
+    // (…how many of the line's open boxes are still open (`base`), the modes of the boxes the lookahead opened past them,
+    // and how deep the last content's nearest common ancestor with the next is — no deeper than any box closed since)
+    let mut opened: Vec<u8> = Vec::new();
+    let (mut base, mut depth, mut boundary, mut after_atomic) = (glue.depth, glue.depth, glue.depth, glue.after_atomic);
+    // (…and the collapsible space a non-wrapping run ended in, no opportunity, which goes down before what follows)
+    let mut gap = 0.0;
+    let wraps = |opened: &[u8], base: usize, d: usize| -> Option<bool> {
+        if d <= base { (glue.wraps_at)(d) } else { Some(!ws_modes(opened[d - base - 1])?.0) }
+    };
     for (run, text) in runs.iter().zip(run_texts) {
         match run.kind {
             RUN_OPEN => {
                 let ib = inline_box(run.font as usize).resolved(content_w, pct_h);
                 width += ib.ml + ib.left;
+                opened.push(run.ws_mode);
+                depth += 1;
             }
             RUN_CLOSE => {
                 let ib = inline_box(run.font as usize).resolved(content_w, pct_h);
                 width += ib.right + ib.mr;
+                if opened.pop().is_none() {
+                    base = base.saturating_sub(1);
+                }
+                depth = depth.saturating_sub(1);
+                boundary = boundary.min(depth);
             }
             RUN_OOF | RUN_FLOAT => {}
+            RUN_ATOMIC => {
+                if wraps(&opened, base, boundary)? {
+                    break;
+                }
+                width += std::mem::take(&mut gap) + run.metric;
+                (boundary, after_atomic) = (depth, true);
+            }
             RUN_TEXT => {
                 let text: &[u16] = text.as_ref()?;
+                if std::mem::take(&mut after_atomic) && wraps(&opened, base, boundary)? {
+                    break;
+                }
+                boundary = depth;
                 let (no_wrap, preserve, break_nl) = ws_modes(run.ws_mode)?;
                 if no_wrap {
                     let end = if break_nl { text.iter().position(|&u| u == 0x0A).unwrap_or(text.len()) } else { text.len() };
                     if preserve {
-                        width += measure_at(run, &text[..end], 0.0)?;
+                        width += std::mem::take(&mut gap) + measure_at(run, &text[..end], 0.0)?;
                     } else {
                         let space_w = measure_word(run, &[0x20])?;
-                        let mut spaced = false;
                         for piece in text[..end].chunk_by(|&a, &b| is_ws_u16(a) == is_ws_u16(b)) {
                             if is_ws_u16(piece[0]) {
-                                spaced = true;
+                                gap = space_w;
                             } else {
-                                width += if std::mem::take(&mut spaced) { space_w } else { 0.0 } + measure_word(run, piece)?;
+                                width += std::mem::take(&mut gap) + measure_word(run, piece)?;
                             }
                         }
                     }
-                    if end < text.len() || text.last().is_some_and(|&u| is_ws_u16(u)) {
+                    if end < text.len() {
                         break;
                     }
                     continue;
@@ -3894,7 +3961,7 @@ fn glued_width(runs: &[Run], run_texts: &[RunText], ws_modes: &impl Fn(u8) -> Op
                     break;
                 }
                 let end = hyphen_piece_end(text, 0, end);
-                width += measure_word(run, &text[..end])?;
+                width += std::mem::take(&mut gap) + measure_word(run, &text[..end])?;
                 if end < text.len() || ends_word(text[end - 1]) {
                     break;
                 }
@@ -8603,6 +8670,17 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
     // sit in a wrapping box).
     let mut pending_space = 0.0f64;
     let mut pending_joins = false;
+    // Whether an atomic's side is an opportunity is its nearest common ancestor's `white-space` to say, as the line
+    // layout asks it (`boundary_wraps!` there): the modes of the open inline boxes, and how deep the last content's
+    // common ancestor with the next is — no deeper than any box closed since (0, the block).
+    let mut open_ws: smallvec::SmallVec<[u8; 8]> = smallvec::SmallVec::new();
+    let (mut boundary, mut after_atomic) = (0usize, false);
+    macro_rules! boundary_wraps {
+        () => {{
+            let d = boundary.min(open_ws.len());
+            if d == 0 { !pin } else { modes(open_ws[d - 1])?.0 }
+        }};
+    }
     macro_rules! opportunity {
         () => {{
             min = min.max(word);
@@ -8652,7 +8730,10 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
             }
             RUN_WBR => {
                 take_indent!();
-                opportunity!();
+                // (…where its own `white-space` wraps, as the line layout gives it)
+                if wraps {
+                    opportunity!();
+                }
             }
             // An OUT-OF-FLOW box is not in the flow's inline stream: it contributes no advance to either
             // intrinsic width and brings no break opportunity — it is only a marker of where the flow reached,
@@ -8692,13 +8773,20 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
                 }
                 line += run.plain;
                 word += run.plain;
+                open_ws.push(run.ws_mode);
             }
             RUN_CLOSE => {
                 line += run.plain;
                 word += run.plain;
+                open_ws.pop();
+                boundary = boundary.min(open_ws.len());
             }
             RUN_TEXT => {
                 let text = run_texts.get(ri).and_then(|t| t.as_ref())?;
+                if std::mem::take(&mut after_atomic) && !text.is_empty() && boundary_wraps!() {
+                    opportunity!();
+                }
+                boundary = open_ws.len();
                 // Per-character breaking is the OWNER's mode (the run's `metric`), never conditioned on what the run
                 // holds — a single CJK character in a paragraph must not stop its Latin words from breaking. Whether a
                 // WORD holds a wide character is asked per word below. (A ZWJ binds what follows it into its unit:
@@ -8852,19 +8940,24 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
                 }
             }
             RUN_ATOMIC if run.font >= 0 => {
-                // An atomic inline: one unbreakable unit the line may break on either side of, its own
-                // intrinsic widths plus its margins.
+                // An atomic inline: one unbreakable unit, its own intrinsic widths plus its margins, the line breaking
+                // on either side of it where the boundary's `white-space` lets it — and where it does not, part of
+                // the word beside it (Chrome and Firefox: `<span style="white-space:nowrap">xxxx<img></span>` is
+                // min-content as wide as both).
                 let c = run.font as usize;
                 let k = inputs[c].get();
                 let (imin, imax) = intrinsic_widths(c, inputs, all_runs, all_texts, grids, children)?;
                 let m = k.decl_margin_x;
                 take_indent!();
-                take_pending!();
-                opportunity!();
+                take_pending!(); // (…a space a wrapping run queued was its opportunity already: `pend!`)
+                if boundary_wraps!() {
+                    opportunity!();
+                }
                 line += imax + m;
-                min = min.max(imin + m);
+                word += imin + m;
+                min = min.max(word);
                 inline_on_line = true;
-                opportunity!();
+                (boundary, after_atomic) = (open_ws.len(), true);
             }
             _ => return None, // a run this measure does not model
         }
