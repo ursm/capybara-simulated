@@ -136,11 +136,11 @@ fn box_of(arena: &RealmArena, id: NodeId, pseudo: Option<&str>) -> Option<NodeId
         Some(_) => arena.get(id)?.pseudo_boxes[generated_index(pseudo)?].filter(|&b| arena.get(b).is_some()),
     }
 }
-// Which generated box a pseudo-element is: 0 `::before`, 1 `::after` — none for any other.
+// Which generated box a pseudo-element is: `::before`, `::after` — none for any other.
 fn generated_index(pseudo: Option<&str>) -> Option<usize> {
     match pseudo.map(str::to_ascii_lowercase).as_deref() {
-        Some("before") => Some(0),
-        Some("after") => Some(1),
+        Some("before") => Some(crate::dom::BEFORE),
+        Some("after") => Some(crate::dom::AFTER),
         _ => None,
     }
 }

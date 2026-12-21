@@ -181,6 +181,13 @@ pub(crate) struct Attribute {
     pub(crate) value: Vec<u16>,
 }
 
+// Which generated box of its element a slot is (`NodeData::pseudo_boxes`, `generated_of`), and the pseudo-element each
+// is: `::before`, `::after`, `::marker`.
+pub(crate) const BEFORE: usize = 0;
+pub(crate) const AFTER: usize = 1;
+pub(crate) const MARKER: usize = 2;
+pub(crate) const GENERATED_NAMES: [&str; 3] = ["before", "after", "marker"];
+
 // One arena node's data: what the native readers see. Attributes are the source of truth
 // (ordered, as the DOM keeps them); for a non-element, `local_name` / `ns` / the attributes are empty.
 pub(crate) struct NodeData {
@@ -285,10 +292,11 @@ pub(crate) struct NodeData {
     // An `<img>`'s natural size once its image has decoded, which the layout sizes it from; None while it has not —
     // no source, still loading, broken.
     pub(crate) natural_size: Option<NaturalSize>,
-    // An element's generated-content boxes, `::before` and `::after` — slots of their own, made the first time one renders
-    // (`link_generated`), which no tree holds — for the walk to lay out as its first and last children.
-    pub(crate) pseudo_boxes: [Option<NodeId>; 2],
-    // …and such a box's element and which of the two it is: its parent in the flat tree, and whose style it has.
+    // An element's generated-content boxes, `::before`, `::after` and `::marker` (`BEFORE`, `AFTER`, `MARKER`) — slots of
+    // their own, made the first time one renders (`link_generated`), which no tree holds — for the walk to lay out as its
+    // first and last children, and a list item's marker beside or before its content.
+    pub(crate) pseudo_boxes: [Option<NodeId>; 3],
+    // …and such a box's element and which of them it is: its parent in the flat tree, and whose style it has.
     pub(crate) generated_of: Option<(NodeId, u8)>,
     // What the style engine keeps on a node (an element's id atom, parsed `style` attribute and computed style; a
     // parent's selector flags): made the first time the engine asks, so a realm with no style engine pays a pointer.
@@ -443,7 +451,7 @@ impl NodeData {
             is_value: None,
             value: None,
             natural_size: None,
-            pseudo_boxes: [None; 2],
+            pseudo_boxes: [None; 3],
             generated_of: None,
             style: std::cell::OnceCell::new(),
             written_style: None,
@@ -1417,6 +1425,13 @@ pub(crate) struct RealmState {
     pub(crate) text_geometry: std::cell::RefCell<Option<crate::text_geometry::TextGeometry>>,
     // …and the text pieces of the last pass that painted, as the painter draws them (paint.rs).
     pub(crate) painted: std::cell::RefCell<Option<crate::paint::Painted>>,
+    // The texts of generated content that read the tree — counters, quote depth — as the last pass that needed them made
+    // them (counters.rs), standing until a change is stamped after it.
+    pub(crate) counted: std::cell::RefCell<Option<std::rc::Rc<crate::counters::Counted>>>,
+    // Each list item's `::marker` style, by the item, as a layout walk computed it, and the walk's epoch — standing until the
+    // item is stamped later (`NodeData::stamp`): the style engine keeps no style of a marker, and computing one is a cascade
+    // of its own. What the geometry's readers take a marker box's style from too (`geometry::box_style`).
+    pub(crate) marker_styles: std::cell::RefCell<rustc_hash::FxHashMap<NodeId, (u64, Option<style::servo_arc::Arc<style::properties::ComputedValues>>)>>,
     // The nodes holding a scroll offset (`NodeData::scroll`), which every layout clamps to the range its box has then
     // (`geometry::reclamp_scrolls`) and a removal from the tree drops (`detach`).
     pub(crate) scrolled_nodes: Vec<NodeId>,
@@ -1998,7 +2013,7 @@ impl RealmArena {
         }
         self.unlist(id.idx);
         let slot = &mut self.slots[id.idx as usize];
-        let (assigned_slot, pseudo_boxes) = slot.data.as_ref().map_or((None, [None; 2]), |n| (n.assigned_slot, n.pseudo_boxes));
+        let (assigned_slot, pseudo_boxes) = slot.data.as_ref().map_or((None, [None; 3]), |n| (n.assigned_slot, n.pseudo_boxes));
         slot.data = None;
         self.external -= NODE_WEIGHT;
         if slot.generation < GEN_MAX {
@@ -2201,18 +2216,18 @@ impl RealmArena {
         id
     }
 
-    // The slot of `el`'s generated box `which` (0 `::before`, 1 `::after`), made the first time it renders and kept for
-    // the element's life, in its realm: no part of the DOM, and no object holds it — it is freed with its element
-    // (`free_node`), and adopted with it — but a box like any other, which the walk names its record by and the geometry
-    // keeps.
+    // The slot of `el`'s generated box `which` (0 `::before`, 1 `::after`, 2 `::marker`), made the first time it renders
+    // and kept for the element's life, in its realm: no part of the DOM, and no object holds it — it is freed with its
+    // element (`free_node`), and adopted with it — but a box like any other, which the walk names its record by and the
+    // geometry keeps.
     pub(crate) fn link_generated(&mut self, el: NodeId, which: usize) -> NodeId {
         if let Some(at) = self.get(el).and_then(|n| n.pseudo_boxes[which]).filter(|&b| self.get(b).is_some()) {
             return at;
         }
-        let name = if which == 0 { "::before" } else { "::after" };
+        let name = format!("::{}", GENERATED_NAMES[which]);
         let realm = self.get(el).map_or(self.cur, |n| n.realm);
         let at = self.alloc(NodeData {
-            local_name: LocalName::from(name),
+            local_name: LocalName::from(name.as_str()),
             ns: ns!(html),
             realm,
             generated_of: Some((el, which as u8)),

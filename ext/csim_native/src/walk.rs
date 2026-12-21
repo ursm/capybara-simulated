@@ -19,6 +19,7 @@
 mod grid;
 
 use std::cell::RefCell;
+use std::rc::Rc;
 use std::collections::HashMap;
 use rustc_hash::FxHashMap;
 
@@ -27,10 +28,9 @@ use style::computed_values::{
     overflow_wrap::T as OverflowWrap, position::T as Position, text_align::T as TextAlign,
     white_space_collapse::T as WhiteSpaceCollapse, word_break::T as WordBreak,
 };
-use style::counter_style::CounterStyle;
 use style::properties::ComputedValues;
 use style::servo_arc::Arc;
-use style::values::computed::{Image, Length, LengthPercentage};
+use style::values::computed::{Length, LengthPercentage};
 use style::values::specified::box_::Overflow;
 use style::values::specified::box_::{Display, DisplayInside, DisplayOutside};
 
@@ -60,12 +60,17 @@ impl WalkDisplay for style::properties::style_structs::Box {
                 if matches!(d.outside(), DisplayOutside::Block) || (internal && tag == "button") { Display::Block } else { Display::Inline }
             }
             DisplayInside::Flow if tag == "button" && matches!(d.outside(), DisplayOutside::Inline) => Display::InlineBlock,
+            // (…and a `<fieldset>` a list item behaves as an inline-block or a flow-root, as its outer type says, and so no
+            // list item: HTML §15.3.13)
+            DisplayInside::Flow if tag == "fieldset" && d.is_list_item() => {
+                if matches!(d.outside(), DisplayOutside::Inline) { Display::InlineBlock } else { Display::FlowRoot }
+            }
             _ => d,
         }
     }
 }
 
-use crate::dom::{NaturalSize, NodeId, NodeKind, RealmArena};
+use crate::dom::{NaturalSize, NodeId, NodeKind, RealmArena, MARKER};
 use crate::style::StyleEngine;
 use crate::geometry::flat_children;
 use crate::rendered::Skips;
@@ -362,6 +367,9 @@ pub(crate) struct Built {
     // …and what a painter and the text geometry need of each TEXT run, beside its text (`PaintMark`), in run order — a
     // run spliced back from the last pass with the mark it had there.
     pub(crate) paint: Vec<PaintMark>,
+    // …and the tree-order texts it drew (counters.rs), where it drew any: what a subtree it splices back next time is held
+    // to (`Walk::splice`).
+    pub(crate) counted: Option<Rc<crate::counters::Counted>>,
 }
 // A text run as a painter draws it: its run index, its baseline shift, its font's content box (its ascent and height,
 // `FontInfo`), and the element each part of it was written in (`[(offset, nid)]`) — or whose `::placeholder` it is, for
@@ -446,8 +454,9 @@ pub(crate) struct Prior {
     pub(crate) ids: Vec<u32>,
     pub(crate) reach: Vec<crate::walk_reuse::Reach>,
     pub(crate) walked: u64,
-    // …and the marks of its text runs (`PaintMark`, in run order).
+    // …and the marks of its text runs (`PaintMark`, in run order), and the tree-order texts it drew (`Built::counted`).
     pub(crate) paint: Vec<PaintMark>,
+    pub(crate) counted: Option<Rc<crate::counters::Counted>>,
 }
 
 // The pass root's containing block, which a percentage in the ROOT's own record resolves against: the viewport, for the
@@ -520,7 +529,7 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
     faces.with(Faces::walking);
     let walked = arena.begin_layout_walk();
     let texts = typed_arena::Arena::new();
-    let generated = Generated { arena, texts: &texts, state: Default::default() };
+    let generated = Generated { arena, engine, root, walked, texts: &texts, state: Default::default() };
     let mut walk = Walk {
         arena,
         engine,
@@ -551,6 +560,7 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
         spliced: Vec::new(),
         root_font_size: None,
         holds_block: RefCell::new(FxHashMap::default()),
+        counted_moved: None,
     };
     let done = walk.root(root).and_then(|()| walk.resolve_inline_cbs());
     // (…the generated boxes it met that render with no node to name them by: made, and the pass walked again)
@@ -574,6 +584,8 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
     if needs_faces {
         return Outcome::NeedsFaces;
     }
+    // (…and the marker styles of the items no longer in a document forgotten)
+    arena.marker_styles.borrow_mut().retain(|&item, _| arena.is_connected(item));
     let mut inline_nids = vec![-1.0; walk.inlines.len()];
     for (el, &at) in &walk.inline_of {
         inline_nids[at] = el.to_f64();
@@ -591,6 +603,7 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
             extents: walk.extents,
             spliced: walk.spliced,
             walked,
+            counted: generated.state.borrow().counted.clone(),
         }),
         Err(why) => Outcome::Declined(why),
     }
@@ -598,35 +611,48 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
 
 type Step = Result<(), &'static str>;
 
-// A pass's GENERATED CONTENT: each `::before` / `::after` box that renders, the element it is of, and the text its
-// `content` makes of the style engine's value. The box is a slot of its own, made the first time it renders
-// (`RealmArena::link_generated`), so the record names a node the geometry keeps; its text is the one node the walk
-// makes itself, since no tree holds one — an id of its own generation, which no arena node has.
+// A pass's GENERATED CONTENT: each `::before` / `::after` box that renders, and each list item's `::marker` box, the
+// element it is of, and the text its `content` (a marker's `list-style-type`) makes of the style engine's value. The
+// box is a slot of its own, made the first time it renders (`RealmArena::link_generated`), so the record names a node
+// the geometry keeps; its text is the one node the walk makes itself, since no tree holds one — an id of its own
+// generation, which no arena node has. A text that reads the tree around it — a counter, the quote depth — is the
+// tree-order pass's (counters.rs), asked of once per walk and only by a walk that meets one.
 //
 // An element's boxes are resolved the first time the walk asks for its children (`boxes_of`, from `push_children`) —
 // never for a subtree the walk does not enter — and a box that renders with no slot made for it is noted then, for the
 // pass to make once the walk is done and walk again (`Outcome::NeedsBoxes`).
 struct Generated<'a> {
     arena: &'a RealmArena,
+    engine: Option<&'a StyleEngine>,
+    // (…the pass root, and the epoch the walk began at: what the tree-order texts are made over, and stand for)
+    root: NodeId,
+    walked: u64,
     // (…the texts' home, which hands out references for as long as the walk runs)
     texts: &'a typed_arena::Arena<crate::dom::NodeData>,
     state: std::cell::RefCell<GeneratedState<'a>>,
 }
 #[derive(Default)]
 struct GeneratedState<'a> {
-    // Each element resolved so far, with its rendering boxes, `::before` and `::after`…
-    of: FxHashMap<NodeId, [Option<NodeId>; 2]>,
-    // …and each box's element, which of the two it is, and its text (none for an empty one).
+    // Each element resolved so far, with its rendering boxes, `::before`, `::after` and `::marker`…
+    of: FxHashMap<NodeId, [Option<NodeId>; 3]>,
+    // …and each box's element, which of them it is, and its text (none for an empty one).
     boxes: FxHashMap<NodeId, (NodeId, usize, Option<NodeId>)>,
     texts: Vec<&'a crate::dom::NodeData>,
+    // …and the markers placed OUTSIDE their item's box (`list-style-position: outside`), which no line holds: a record of
+    // their own beside the item's content (`Walk::marker_record`).
+    outside: rustc_hash::FxHashSet<NodeId>,
     // The boxes that render with no slot made for them yet — none to name the record by — each its element and which
-    // (0 before, 1 after).
+    // (0 before, 1 after, 2 marker).
     unlinked: Vec<(NodeId, usize)>,
     // Each `<img>` and image button resolved so far, with the node of the text it renders instead of an image
     // (`fallback_text`) — its one child, as no tree says — or none where it renders no such text.
     alts: FxHashMap<NodeId, Option<NodeId>>,
+    // The tree-order texts, once asked for.
+    counted: Option<Rc<crate::counters::Counted>>,
 }
 const GENERATED_TEXT: u32 = u32::MAX;
+// The pseudo-elements the traversal styles, by the generated box each is (`dom::BEFORE`, `dom::AFTER`) — a marker's is
+// the engine's to compute when asked (`counters::marker_style`).
 pub(crate) const PSEUDOS: [style::selector_parser::PseudoElement; 2] =
     [style::selector_parser::PseudoElement::Before, style::selector_parser::PseudoElement::After];
 // The HTML elements whose `display: contents` computes to `none` (CSS Display 3 Appendix B, "Unusual elements"): those
@@ -644,15 +670,17 @@ const NO_GENERATED_CONTENT: [&str; 16] = [
 ];
 
 impl<'a> Generated<'a> {
-    // An element's rendering boxes, `::before` and `::after`, resolved the first time it is asked.
-    fn boxes_of(&self, id: NodeId) -> [Option<NodeId>; 2] {
+    // An element's rendering boxes, `::before`, `::after` and `::marker`, resolved the first time it is asked.
+    fn boxes_of(&self, id: NodeId) -> [Option<NodeId>; 3] {
         if let Some(&boxes) = self.state.borrow().of.get(&id) {
             return boxes;
         }
-        let mut boxes = [None, None];
+        let mut boxes = [None; 3];
         if let Some(node) = self.arena.get(id) {
-            for which in 0..PSEUDOS.len() {
-                let Some(text) = generated_text_of(self.arena, id, which) else { continue };
+            for which in 0..boxes.len() {
+                let text = if which == MARKER { self.marker_text(id) } else { self.pseudo_text(id, which) };
+                let Some(text) = text else { continue };
+                let outside = which == MARKER && self.marker_outside(id);
                 let mut st = self.state.borrow_mut();
                 let Some(at) = node.pseudo_boxes[which].filter(|&b| self.arena.get(b).is_some()) else {
                     st.unlinked.push((id, which));
@@ -665,10 +693,68 @@ impl<'a> Generated<'a> {
                 });
                 boxes[which] = Some(at);
                 st.boxes.insert(at, (id, which, text));
+                if outside {
+                    st.outside.insert(at);
+                }
             }
         }
         self.state.borrow_mut().of.insert(id, boxes);
         boxes
+    }
+    // What `id`'s `::before` (0) or `::after` (1) renders (`generated_text_of`), a counter's or a quote's from the tree.
+    fn pseudo_text(&self, id: NodeId, which: usize) -> Option<Vec<u16>> {
+        let style = pseudo_rendered(self.arena, id, which)?;
+        if crate::counters::reads_tree(&style.get_counters().content) {
+            return Some(self.counted_text(id, which));
+        }
+        generated_text(&style, self.arena.get(id)?)
+    }
+    // …and what a list item's `::marker` renders (`counters::marker_of`): its `content`, else its `list-style-type`'s
+    // representation of the item's `list-item` counter — or nothing, where it generates no box.
+    fn marker_text(&self, id: NodeId) -> Option<Vec<u16>> {
+        use crate::counters::Marker;
+        let item = crate::style::primary_style(self.arena, id)?;
+        if !is_list_item(self.arena, id, &item) || !generates_content(self.arena, id) {
+            return None;
+        }
+        let marker = crate::counters::marker_of(self.arena, self.engine, id, &item, self.walked);
+        match marker {
+            Marker::None => None,
+            _ if marker.reads_tree() => Some(self.counted_text(id, MARKER)),
+            Marker::Content(m) => generated_text(&m, self.arena.get(id)?),
+            Marker::Type(style) => Some(crate::counters::type_text(style, &item, 0)),
+        }
+    }
+    // Whether a list item's marker goes OUTSIDE its box: `list-style-position: outside` on a block-level item — on an
+    // inline one it is `inside` (CSS Lists 3 §3.5).
+    fn marker_outside(&self, id: NodeId) -> bool {
+        crate::style::primary_style(self.arena, id).is_some_and(|item| {
+            item.get_list().list_style_position == style::computed_values::list_style_position::T::Outside
+                && !matches!(item.get_box().clone_display().outside(), DisplayOutside::Inline)
+        })
+    }
+    // …and its `::marker` style (`counters::marker_style`).
+    fn marker_style(&self, id: NodeId) -> Option<Arc<ComputedValues>> {
+        crate::counters::marker_style(self.arena, self.engine, id, self.walked)
+    }
+    // The tree-order text of `id`'s generated box `which` — the pass over the tree made the first time a walk asks, or
+    // the one made before it, where nothing in the tree has been stamped since (`Counted::walked`).
+    fn counted_text(&self, id: NodeId, which: usize) -> Vec<u16> {
+        self.counted().texts.get(&(id, which)).cloned().unwrap_or_default()
+    }
+    fn counted(&self) -> Rc<crate::counters::Counted> {
+        if let Some(counted) = &self.state.borrow().counted {
+            return counted.clone();
+        }
+        let stamp = self.arena.get(self.root).map_or(u64::MAX, |n| n.stamp.get());
+        let kept = self.arena.counted.borrow().clone().filter(|c| stamp <= c.walked);
+        let counted = kept.unwrap_or_else(|| {
+            let made = crate::counters::count(self.arena, self.engine, self.root, self.walked);
+            *self.arena.counted.borrow_mut() = Some(made.clone());
+            made
+        });
+        self.state.borrow_mut().counted = Some(counted.clone());
+        counted
     }
     // The node of the text an `<img>` or an image button renders instead of an image (`fallback_text`), made the first
     // time it is asked for.
@@ -700,36 +786,40 @@ impl<'a> Generated<'a> {
     }
 }
 // What `id`'s `::before` (0) or `::after` (1) renders as the style engine styled it: its text (empty for a box that
-// holds none), or None where it generates no box.
+// holds none), or None where it generates no box. (A text that reads the tree is the walk's to resolve — `Generated`:
+// empty here.)
 // (…an `<img>` rendering its alt text, a non-replaced element, among those that do: Chrome draws both, Firefox `::after`;
 // an image button rendering its is a control still, and neither draws one)
 pub(crate) fn generated_text_of(arena: &RealmArena, id: NodeId, which: usize) -> Option<Vec<u16>> {
-    let generates = |n: &crate::dom::NodeData| !NO_GENERATED_CONTENT.contains(&n.rendering_tag()) || (n.rendering_tag() == "img" && fallback_text(arena, id, n).is_some());
-    let node = arena.get(id).filter(|n| n.kind == NodeKind::Element && generates(n))?;
-    crate::style::eager_pseudo(arena, id, &PSEUDOS[which]).and_then(|style| generated_text(&style, node))
+    let style = pseudo_rendered(arena, id, which)?;
+    generated_text(&style, arena.get(id)?)
 }
-// What a generated box's `content` renders, or None for none: its strings, an `attr()` of its element (its fallback
-// where the element has none), the quote marks `quotes` gives — and nothing for a counter or an image, nor for the
-// alternative text past `/`.
+// Whether an element is a LIST ITEM as the walk lays it out (`walk_display`): one that has a `::marker` and increments
+// the `list-item` counter (CSS Lists 3 §3, §4.6).
+pub(crate) fn is_list_item(arena: &RealmArena, id: NodeId, style: &ComputedValues) -> bool {
+    arena.get(id).is_some_and(|n| style.get_box().walk_display(n.rendering_tag()).is_list_item())
+}
+// The style of `id`'s `::before` / `::after` where the element generates content and the pseudo-element is given some.
+fn pseudo_rendered(arena: &RealmArena, id: NodeId, which: usize) -> Option<Arc<ComputedValues>> {
+    if !generates_content(arena, id) {
+        return None;
+    }
+    crate::style::eager_pseudo(arena, id, &PSEUDOS[which]).filter(|style| matches!(style.get_counters().content, style::values::generics::counters::GenericContent::Items(_)))
+}
+// Whether an element generates content at all — not one of `NO_GENERATED_CONTENT`, but for an `<img>` rendering its alt
+// text.
+pub(crate) fn generates_content(arena: &RealmArena, id: NodeId) -> bool {
+    arena.get(id).is_some_and(|n| n.kind == NodeKind::Element && (!NO_GENERATED_CONTENT.contains(&n.rendering_tag()) || (n.rendering_tag() == "img" && fallback_text(arena, id, n).is_some())))
+}
+// What a generated box's `content` renders where it reads nothing of the tree, or None for none: its strings and an
+// `attr()` of its element (its fallback where the element has none) — and nothing for an image, nor for the alternative
+// text past `/`.
 fn generated_text(style: &ComputedValues, element: &crate::dom::NodeData) -> Option<Vec<u16>> {
-    use style::values::generics::counters::{GenericContent, GenericContentItem as Item};
-    use style::values::specified::list::Quotes;
+    use style::values::generics::counters::GenericContent;
     let GenericContent::Items(items) = &style.get_counters().content else { return None };
-    let quote = |open: bool| -> String {
-        match &style.get_list().quotes {
-            Quotes::Auto => (if open { "\u{201C}" } else { "\u{201D}" }).to_owned(),
-            Quotes::QuoteList(list) => list.0.first().map_or_else(String::new, |q| (if open { &q.opening } else { &q.closing }).to_string()),
-        }
-    };
     let mut out = String::new();
     for item in &items.items[..items.alt_start.min(items.items.len())] {
-        match item {
-            Item::String(s) => out.push_str(s),
-            Item::Attr(attr) => out.push_str(element.get_attr(&attr.attribute).unwrap_or(&attr.fallback)),
-            Item::OpenQuote => out.push_str(&quote(true)),
-            Item::CloseQuote => out.push_str(&quote(false)),
-            _ => {}
-        }
+        crate::counters::plain_text(item, Some(element), &mut out);
     }
     Some(out.encode_utf16().collect())
 }
@@ -786,6 +876,8 @@ struct Walk<'a> {
     root_font_size: Option<f64>,
     // Which inline boxes hold a block-level one (`holds_block_level`), asked of each by every box up and down from it.
     holds_block: RefCell<FxHashMap<NodeId, bool>>,
+    // The elements a tree-order text has moved under since the last kept pass (`counted_moved`), once asked.
+    counted_moved: Option<rustc_hash::FxHashSet<NodeId>>,
 }
 
 // An alignment keyword as the walk reads it: `safe` / `unsafe` dropped, `first baseline` the baseline.
@@ -1817,9 +1909,10 @@ impl<'a> Walk<'a> {
         at
     }
 
-    // A node's style: an element's, or a generated box's — its element's `::before` / `::after`.
+    // A node's style: an element's, or a generated box's — its element's `::before` / `::after` / `::marker`.
     fn style(&self, id: NodeId) -> Result<Arc<ComputedValues>, &'static str> {
         match self.generated.box_info(id) {
+            Some((origin, MARKER, _)) => self.generated.marker_style(origin).ok_or("unstyled"),
             Some((origin, which, _)) => crate::style::eager_pseudo(self.arena, origin, &PSEUDOS[which]).ok_or("unstyled"),
             None => crate::style::primary_style(self.arena, id).ok_or("unstyled"),
         }
@@ -1861,10 +1954,12 @@ impl<'a> Walk<'a> {
     }
     fn push_children(&self, id: NodeId, out: &mut Vec<NodeId>) {
         let (first, kids, last) = match self.generated.box_info(id) {
-            Some((.., text)) => (text, &[][..], None),
+            Some((.., text)) => ([text, None], &[][..], None),
             None => {
-                let [before, after] = self.generated.boxes_of(id);
-                (before, flat_children(self.arena, self.node(id)), after)
+                let [before, after, marker] = self.generated.boxes_of(id);
+                // (…an INSIDE marker first, an inline box at the start of the item's content: CSS Lists 3 §3.5)
+                let inside = marker.filter(|m| !self.generated.state.borrow().outside.contains(m));
+                ([inside, before], flat_children(self.arena, self.node(id)), after)
             }
         };
         // (…an image's alt text, its content where it renders it)
@@ -1872,7 +1967,7 @@ impl<'a> Walk<'a> {
         // (…a `<details>`'s summary before the rest, wherever it is: HTML's UA shadow tree slots it first)
         let summary = kids.iter().copied().find(|&c| self.arena.is_details_summary(c)).filter(|&c| kids[0] != c);
         let kids = summary.into_iter().chain(kids.iter().copied().filter(|&c| Some(c) != summary));
-        for c in first.into_iter().chain(alt).chain(kids.filter(|&c| self.arena.get(c).is_some())).chain(last) {
+        for c in first.into_iter().flatten().chain(alt).chain(kids.filter(|&c| self.arena.get(c).is_some())).chain(last) {
             if self.not_rendered(c) {
                 continue;
             }
@@ -2000,6 +2095,11 @@ impl<'a> Walk<'a> {
     // `<img style="display: table-cell">` on the line, 20 x 20), and a `<button>` or a `<fieldset>` the flow-root
     // block HTML lays one out as whatever display is not inline-level.
     fn laid_display(&self, id: NodeId, b: &style::properties::style_structs::Box) -> Display {
+        // (…an OUTSIDE marker is a block container of its own beside its item's lines, sized to its content: CSS Lists 3
+        // §3.5 — Chrome's and Firefox's an inline-block's box)
+        if self.generated.state.borrow().outside.contains(&id) {
+            return Display::InlineBlock;
+        }
         let node = self.node(id);
         let d = b.walk_display(node.rendering_tag());
         // (…a table display included: no anonymous table takes a rendered legend in)
@@ -2018,6 +2118,28 @@ impl<'a> Walk<'a> {
             }
         }
         d
+    }
+
+    // An item's OUTSIDE marker (`Generated::marker_outside`): a record of its own under the item's, out of its flow, which
+    // the layout places on the item's start side, against its content edge, on its first baseline — or its content's
+    // top, where it has none (`STATIC_CORNER_MARKER`). CSS Lists 3 §3.5 leaves where to the UA; Chrome and Firefox put it
+    // there whatever the item's `text-indent` and `text-align`, and however deep the line its first baseline is on — a
+    // block's, a flex item's, a cell's.
+    fn marker_record(&mut self, item: NodeId, idx: i32) -> Step {
+        if self.generated.box_info(item).is_some() {
+            return Ok(());
+        }
+        let marker = self.generated.boxes_of(item)[MARKER];
+        let Some(marker) = marker.filter(|m| self.generated.state.borrow().outside.contains(m)) else { return Ok(()) };
+        let at = self.inputs.len();
+        self.record(marker, idx)?;
+        let r = &mut self.inputs[at];
+        r.out_of_flow = 1;
+        r.static_corner = crate::layout::STATIC_CORNER_MARKER;
+        r.cb_index = idx;
+        r.block_level = false;
+        r.item_auto_height = false;
+        Ok(())
     }
 
     // One element's record, and its subtree's — an in-flow box's, or an out-of-flow one's that `oof`
@@ -2298,6 +2420,9 @@ impl<'a> Walk<'a> {
         }
         self.push_record(rec);
         self.rec_index.insert(id, idx);
+        if display.is_list_item() {
+            self.marker_record(id, idx)?;
+        }
         if let Some(intrinsic) = intrinsic {
             return self.replaced(id, idx, &style, intrinsic);
         }
@@ -2317,38 +2442,20 @@ impl<'a> Walk<'a> {
             return self.table(id, idx, &style, role, parent);
         }
         let kids: Vec<NodeId> = self.children(id).collect();
-        self.inputs[idx as usize].keeps_line = self.keeps_line(id, &kids, &style)?;
+        self.inputs[idx as usize].keeps_line = self.keeps_line(id);
         self.block_contents(&kids, idx, &style)
     }
 
     // Whether a block of inline content has a line with nothing on it: an editing host, whose caret is there, and a list item,
     // whose marker is (Chrome and Firefox).
-    fn keeps_line(&self, id: NodeId, kids: &[NodeId], style: &ComputedValues) -> Result<bool, &'static str> {
+    // (…a marker box the walk has resolved by now, with the block's children: an inside one that writes nothing is no
+    // content of a line)
+    fn keeps_line(&self, id: NodeId) -> bool {
         if self.node(id).contenteditable_state() == Some(true) {
-            return Ok(true);
+            return true;
         }
-        if !style.get_box().clone_display().is_list_item() {
-            return Ok(false);
-        }
-        let list = style.get_list();
-        let inside = list.list_style_position == style::computed_values::list_style_position::T::Inside;
-        let drawn = match &list.list_style_type.0 {
-            CounterStyle::None => false,
-            // (…an `inside` marker that is an empty string is a line's content, and none)
-            CounterStyle::String(text) => !inside || !text.is_empty(),
-            _ => true,
-        } || !matches!(list.list_style_image, Image::None);
-        // (…its `::marker`'s own `content`, computed for an item that may have nothing else on its line alone)
-        if kids.iter().any(|&c| self.node(c).kind != NodeKind::Text || has_content(&self.node(c).data)) {
-            return Ok(drawn);
-        }
-        use style::values::generics::counters::GenericContent;
-        let marker = self.engine.and_then(|engine| engine.marker_style(self.arena, id));
-        Ok(match marker.as_deref().map(|m| &m.get_counters().content) {
-            Some(GenericContent::None) => false,
-            Some(GenericContent::Items(_)) => true,
-            _ => drawn,
-        })
+        let Some(marker) = self.generated.boxes_of(id)[MARKER] else { return false };
+        self.generated.state.borrow().outside.contains(&marker) || self.generated.box_info(marker).is_some_and(|(.., text)| text.is_some())
     }
 
     // A block container's children: block-level boxes, floats, out-of-flow boxes, or inline content.
@@ -2499,6 +2606,10 @@ impl<'a> Walk<'a> {
             return false;
         }
         let Some(&j) = prior.by_nid.get(&c.to_f64().to_bits()) else { return false };
+        // (…nor one holding a generated text that reads the tree, which a change outside it has moved: a counter, a quote)
+        if prior.counted.is_some() && self.counted_moved(prior).contains(&c) {
+            return false;
+        }
         let was = prior.extents[j];
         let (Some(end), Some(was_ctx)) = (was.end, was.ctx) else { return false };
         if was_ctx != ctx || prior.reach[j].outside {
@@ -2576,6 +2687,27 @@ impl<'a> Walk<'a> {
         self.saw_float = was.saw_out;
         self.spliced.push(Splice { at, was: j, n: end - j });
         true
+    }
+
+    // The elements whose subtrees hold a tree-order text (counters.rs) that is not what the last kept pass drew — each such
+    // text's element and every flat ancestor of it — made once, the first time a splice asks.
+    fn counted_moved(&mut self, prior: &Prior) -> &rustc_hash::FxHashSet<NodeId> {
+        if self.counted_moved.is_none() {
+            let mut moved = rustc_hash::FxHashSet::default();
+            let now = self.generated.counted();
+            if let Some(was) = prior.counted.as_ref().filter(|was| !Rc::ptr_eq(was, &now)) {
+                let differs = |(k, v): (&(NodeId, usize), &Vec<u16>), other: &crate::counters::Counted| other.texts.get(k) != Some(v);
+                let changed = now.texts.iter().filter(|e| differs(*e, was)).chain(was.texts.iter().filter(|e| differs(*e, &now)));
+                for (&(el, _), _) in changed {
+                    let mut at = Some(el);
+                    while let Some(n) = at.filter(|&n| moved.insert(n)) {
+                        at = crate::geometry::flat_parent(self.arena, n);
+                    }
+                }
+            }
+            self.counted_moved = Some(moved);
+        }
+        self.counted_moved.as_ref().expect("made above")
     }
 
     // A block holding BOTH block-level boxes and inline content (§9.2.1.1): each maximal run of inline content is an

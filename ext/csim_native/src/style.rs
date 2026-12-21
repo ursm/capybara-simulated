@@ -2910,8 +2910,13 @@ impl StyleEngine {
                         _ => self.lazy_pseudo_style(arena, node, &pseudo, &originating, true),
                     })
                     .flatten();
-                // (…a control's placeholder is laid out in it: walk.rs `control_text`)
-                if pseudo == PseudoElement::Placeholder && (old.is_some() || new.is_some()) {
+                // (…a control's placeholder is laid out in it, walk.rs `control_text`, and a list item's marker beside its
+                // content, `Generated::marker_text`)
+                // (…a marker given a rule's style for the first time — the first rule a page has for one — was laid out with
+                // none: its item is stamped whatever the rule says)
+                if pseudo == PseudoElement::Marker && old.is_none() && new.is_some() {
+                    arena.note_restyled(node);
+                } else if matches!(pseudo, PseudoElement::Placeholder | PseudoElement::Marker) && (old.is_some() || new.is_some()) {
                     let was = old.clone().or_else(|| self.lazy_pseudo_style(arena, node, &pseudo, &originating, false));
                     let is = new.clone().or_else(|| self.lazy_pseudo_style(arena, node, &pseudo, &originating, false));
                     if was.zip(is).is_some_and(|(was, is)| layout_relevant_change(&was, &is)) {
@@ -2981,6 +2986,11 @@ impl StyleEngine {
     // …and a list item's `::marker`.
     pub(crate) fn marker_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
         self.pseudo_style(arena, id, PseudoElement::Marker, &*primary_style(arena, id)?)
+    }
+    // Whether a page's rule styles a `::marker` — where none does, a marker's `content` is `normal`, and what it writes
+    // is its item's `list-style-type`'s (`counters::marker_of`).
+    pub(crate) fn marker_ruled(&self) -> bool {
+        self.lazy_ruled.contains(&PseudoElement::Marker)
     }
     // …and a file `<input>`'s `::file-selector-button`.
     pub(crate) fn file_button_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {

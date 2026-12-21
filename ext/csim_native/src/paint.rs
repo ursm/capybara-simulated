@@ -214,13 +214,13 @@ fn parse_float(s: &str) -> f64 {
     longest.and_then(|n| s[..n].parse().ok()).unwrap_or(f64::NAN)
 }
 
-// Where a piece's style comes from: the element it was written in — or that element's `::before` / `::after` box — and
-// for a control's placeholder the element whose `::placeholder` it is drawn in.
+// Where a piece's style comes from: the element it was written in — or that element's `::before` / `::after` / `::marker`
+// box — and for a control's placeholder the element whose `::placeholder` it is drawn in.
 #[derive(Clone, Copy)]
 struct Owner {
     // The node whose box it paints with first: the element, or the generated box.
     node: NodeId,
-    // …the element, and the pseudo-element its values are read off (`before`, `after`, `placeholder`).
+    // …the element, and the pseudo-element its values are read off (`before`, `after`, `marker`, `placeholder`).
     element: NodeId,
     pseudo: Option<&'static str>,
 }
@@ -644,7 +644,7 @@ impl Painter<'_> {
         let node = NodeId::from_i64(r[5] as i64).filter(|_| r[5] >= 0.0)?;
         let n = self.arena.get(node)?;
         let (element, pseudo) = match n.generated_of {
-            Some((origin, which)) => (origin, Some(if which == 1 { "after" } else { "before" })),
+            Some((origin, which)) => (origin, Some(crate::dom::GENERATED_NAMES[usize::from(which)])),
             None => (node, None),
         };
         // (…a control's placeholder drawn in its `::placeholder`)
