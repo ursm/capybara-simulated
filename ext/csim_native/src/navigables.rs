@@ -1117,7 +1117,9 @@ impl RealmArena {
     // to the document its window is at now. Not a frame whose container stays in a document its parent's NAVIGATION left,
     // whose navigable goes on: WPT opening-the-input-stream/url.window.js reads its Location as its own ("active but not
     // fully active document"), as Chrome and Firefox do (measured 2026-12-22), though HTML destroys that document too,
-    // not being kept in a bfcache.
+    // not being kept in a bfcache. Except below the PAGE's navigation, whose next document takes realm 0 and drops the
+    // last one's nodes with its child navigables (one document per realm, CLAUDE.md): a frame of the page's left reads
+    // about:blank through a Location a pop-up held of it, as HTML has it.
     pub(crate) fn browsing_context_gone(&self, mut realm: i32) -> bool {
         let nav = &self.navigables;
         for _ in 0..MAX_NESTING {
