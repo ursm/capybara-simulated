@@ -377,7 +377,7 @@ fn shape(text: &str, handle: i32, size: f64, kerning: bool, rtl: bool) -> (Vec<P
     let mut placed = Vec::new();
     let mut pen = 0.0;
     let base = if rtl { unicode_bidi::Level::rtl() } else { unicode_bidi::Level::ltr() };
-    let bidi = unicode_bidi::BidiInfo::new(text, Some(base));
+    let bidi = unicode_bidi::BidiInfo::new_with_data_source(&crate::bidi::Classes, text, Some(base));
     let mut ordered: Vec<(Run, bool)> = Vec::new();
     for para in &bidi.paragraphs {
         let (levels, visual) = bidi.visual_runs(para, para.range.clone());

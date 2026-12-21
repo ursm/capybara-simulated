@@ -171,7 +171,7 @@ impl List {
                 let setting = |_: &mut v8::PinScope<'_, '_>| crate::canvas_text::Setting::painted(font.face, font.size, *rtl);
                 let text = if *rtl {
                     std::borrow::Cow::Owned(format!("\u{202E}{text}"))
-                } else if crate::bidi::rtl_text(&text.encode_utf16().collect::<Vec<u16>>()) {
+                } else if text.chars().any(crate::bidi::rtl_char) {
                     std::borrow::Cow::Owned(format!("\u{202D}{text}"))
                 } else {
                     std::borrow::Cow::Borrowed(text.as_str())
@@ -833,7 +833,6 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     crate::dom::register(scope, ns, "paintPage", paint_page);
-    crate::dom::register(scope, ns, "paintTexts", paint_texts);
     crate::dom::register(scope, ns, "paintRuns", paint_runs);
 }
 
@@ -865,24 +864,6 @@ fn paint_page_unguarded(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCal
     list.draw(scope, g);
     let pixels = g.readable_bitmap(scope);
     if pixels.is_undefined() { rv.set_null() } else { rv.set(pixels) }
-}
-
-// __dom.paintTexts(root, body, width, height, dx, dy) -> `[text, rtl, …]`: the texts the page's paint draws, in the order
-// it draws them, each with whether it is drawn right to left — for the specs that ask which way a piece was told to go.
-fn paint_texts(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope);
-    crate::dom::style_op(scope, cid, |scope| paint_texts_unguarded(scope, &args, rv));
-}
-fn paint_texts_unguarded(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some((list, _)) = list_of(scope, args) else { return };
-    let mut items: Vec<v8::Local<v8::Value>> = Vec::new();
-    for cmd in &list.cmds {
-        if let Cmd::Text { text, rtl, .. } = cmd {
-            items.push(v8::String::new(scope, text).map_or_else(|| v8::undefined(scope).into(), Into::into));
-            items.push(v8::Boolean::new(scope, *rtl).into());
-        }
-    }
-    rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
 // __dom.paintRuns() -> [rows, texts]: the text pieces the last pass that paints placed (`Painted`), taken — for the specs

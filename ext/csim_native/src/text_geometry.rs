@@ -227,12 +227,9 @@ impl RealmArena {
             let line = g.rows[k][4];
             let above = y < top;
             let held = |r: &TextRow| g.mark(r[0] as usize).and_then(|m| source_at(&m.sources, r[1] as u32)).is_some_and(|s| self.holds(hit, s.node));
-            let on_line = g.rows.iter().filter(|r| r[4] == line && r[1] != r[2] && held(r));
-            let edge = if above {
-                on_line.min_by(|a, b| a[3].total_cmp(&b[3]))
-            } else {
-                on_line.max_by(|a, b| (a[3] + a[6]).total_cmp(&(b[3] + b[6])))
-            };
+            let mut on_line = g.rows.iter().filter(|r| r[4] == line && r[1] != r[2] && held(r));
+            // (…first and last in LOGICAL order, as a line's boundary is: `line_edge`)
+            let edge = if above { on_line.next() } else { on_line.last() };
             let r = edge.unwrap_or(&g.rows[k]);
             return self.run_place(g, r[0] as usize, if above { r[1] } else { r[2] } as u32).unwrap_or((hit, 0));
         }
@@ -434,22 +431,19 @@ impl RealmArena {
     // before something it holds after (short of the line's end, `r[10]`): a collapsible run as one space, the first of
     // its characters (a space's width, whatever it collapsed from — a tab, a newline; none for one that only continues a
     // run collapsed before it), a preserved one whole (Chrome). A caret in it, and a range's rect over it, are there.
-    // Not white space the piece beside it on the line has at a LOWER bidi level, though: the line put that white space
-    // beside the piece of the lower level (a neutral between two levels resolves to the lower — the paragraph's
-    // direction, or the one both sides share — UAX #9 N1–N2), which is where it is drawn.
+    // Only white space at the piece's own bidi level, though (`TextRow`): white space the stream resolved to another level
+    // went with the run of that level, which is where the line drew it.
     fn reach(&self, g: &TextView, i: usize) -> Reach {
         let r = &g.rows[i];
         let (run, start, end) = (r[0] as usize, r[1] as u32, r[2] as u32);
-        let below = |q: Option<&TextRow>| q.is_some_and(|q| q[13] < r[13]);
-        let before_lower = r[11] > 0.0 && below(i.checked_sub(1).and_then(|k| g.rows.get(k)));
-        let after_lower = below(g.rows.get(i + 1).filter(|q| q[11] > 0.0));
+        let (other_before, other_after) = (r[14] != r[13], r[15] != r[13]);
         let text = g.texts.get(run).and_then(|t| t.as_deref()).unwrap_or(&[]);
         let mode = g.runs.get(run).map_or(0, |ri| ri.ws_mode);
         let preserve = crate::walk::preserving(mode);
         // (…a newline no space but where white space collapses whole: elsewhere the line break it forces)
         let ws = |i: u32| text.get(i as usize).is_some_and(|&u| crate::rendered::is_collapsible_ws(u) && !(u == 0x0A && (preserve || mode == crate::walk::WS_PRE_LINE)));
         let mut reach = Reach { from: start, to: end, before: 0.0, after: 0.0, preserve };
-        if r[8] > 0.01 && !before_lower {
+        if r[8] > 0.01 && !other_before {
             let mut from = start;
             while from > 0 && ws(from - 1) {
                 from -= 1;
@@ -459,7 +453,7 @@ impl RealmArena {
                 reach.before = if preserve { self.advance(g, r, from, start) } else { self.space(g, r) };
             }
         }
-        if r[8] + self.pen_to(g, r, end) < r[10] - 0.01 && !after_lower {
+        if r[8] + self.pen_to(g, r, end) < r[10] - 0.01 && !other_after {
             let mut to = end;
             while ws(to) {
                 to += 1;

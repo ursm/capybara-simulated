@@ -106,6 +106,51 @@ RSpec.describe 'bidi layout', engine_global: true do
       '<div dir=rtl><span dir=ltr id=a>a</span><span id=b>b...</span></div>',
       {'a' => [[290.391, 9.609]], 'b' => [[280.8, 9.6], [252, 28.8]]}
     ],
+    # An inline box's edges go beside its content as the line reordered it, its left edge on its leftmost piece and its
+    # right on its rightmost — wherever its padding is in the logical order. A normal box whose content is two level runs
+    # is two fragments, its `padding-right` on the Latin one at the right (Firefox; Chrome keeps #s one fragment,
+    # [[19.203, 86.828]]).
+    'puts a normal box’s edge on the side of its content it is on' => [
+      '<div>x <span id=s style="padding-right:10px">שלום <i id=a>abc</i></span> y</div>',
+      {'s' => [[19.2, 38.4], [57.6, 48.4]], 'a' => [[67.2, 28.8]]}
+    ],
+    # …and on a right-to-left line, its left edge left of the Hebrew run (Firefox; Chrome #s [[193.969, 86.828]]).
+    'puts a normal box’s edges beside its content on a right-to-left line' => [
+      '<div dir=rtl>א <span id=s style="padding-left:10px">abc <i id=h>שלום</i></span> ב</div>',
+      {'s' => [[252, 28.8], [194, 58]], 'h' => [[204, 38.4]]}
+    ],
+    # A collapsible space at an isolate's start is the isolate's, and stays inside it (Chrome #s
+    # [[67.219, 9.609], [28.813, 38.406]], a fragment for the space).
+    'keeps a space at an isolate’s start inside it' => [
+      '<div>abc<span id=s dir=rtl> <i id=h>שלום</i></span>x</div>',
+      {'s' => [[28.8, 48]], 'h' => [[28.8, 38.4]]}
+    ],
+    # …and one at its end (Chrome #s [[38.422, 38.406], [28.813, 9.609]]).
+    'keeps a space at an isolate’s end inside it' => [
+      '<div>abc<span id=s dir=rtl><i id=h>שלום</i> </span>x</div>',
+      {'s' => [[28.8, 48]], 'h' => [[38.4, 38.4]]}
+    ],
+    # A tab is a segment separator, at the paragraph's level (UAX #9 L1), so it keeps the two Hebrew words on either side
+    # of it in their logical order (Firefox: #a 76.8, #b 0).
+    'puts a tab at its paragraph’s level' => [
+      '<div style="white-space:pre"><span id=a>אב</span>	<span id=b>גד</span></div>',
+      {'a' => [[0, 19.2]], 'b' => [[76.813, 19.2]]}
+    ],
+    # A block's own `bidi-override` overrides its inline content to its direction (CSS Writing Modes 3 §2.4.1).
+    'overrides a block’s inline content' => [
+      '<div style="unicode-bidi:bidi-override;direction:rtl"><span id=a>ab</span><span id=b>cd</span></div>',
+      {'a' => [[280.8, 19.2]], 'b' => [[261.594, 19.2]]}
+    ],
+    # A line that drops below a float takes what it noted for its reordering with it: the isolate stays one piece.
+    'reorders a line that dropped below a float in the band it dropped to' => [
+      '<div style="width:100px"><div style="float:left;width:70px;height:20px"></div><bdi id=b>abcdefgh</bdi> <span id=h>אב</span></div>',
+      {'b' => [[0, 76.813]], 'h' => [[0, 19.2]]}
+    ],
+    # An empty box goes beside the text after it, on the side that text reads from (Firefox: #e 264.2).
+    'puts an empty box beside the text after it' => [
+      '<div dir=rtl>אב <span id=e style="padding-left:7px"></span> <span id=x>abc</span></div>',
+      {'e' => [[235.375, 7]], 'x' => [[242.375, 28.813]]}
+    ],
     # A `dir=auto` isolate resolves its initiator to R by W2 when its first strong character is Hebrew…, and to L here:
     # the number after it follows the Hebrew before it.
     'resolves a number after an auto isolate by the strong character before it' => [
