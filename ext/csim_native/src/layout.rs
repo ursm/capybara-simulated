@@ -571,10 +571,17 @@ pub(crate) struct Input {
     // `cb_index` is CB_RECT and these four are x / y / width / height. `place_out_of_flow` reads one or the other
     // and does the same arithmetic either way, so the only difference between a viewport-positioned box and an
     // in-pass one is where the rectangle came from. A relatively-positioned INLINE of the pass is neither: it has
-    // no record, but the line layout lays its fragments out, so `cb_index` is CB_INLINE and `cb_rect[0]` its index in the
-    // pass's inline table (`inline_padding_box`). And where it is an area of a grid (`area_start`), these are its left, top,
+    // no record, but the line layout lays its fragments out, so `cb_index` is CB_INLINE and `cb_rect[0]` / `cb_rect[1]`
+    // its first and last entries in the pass's inline table (`inline_padding_box`) — two where it is broken around a
+    // block-level box. And where it is an area of a grid (`area_start`), these are its left, top,
     // right and bottom edges from the corner of that grid's padding box, NaN for one that is that box's own.
     pub(crate) cb_rect: [f64; 4],
+    // A block-level box an inline box is BROKEN around (CSS 2.1 §9.2.1.1, the walk's `mixed_block`): the inline boxes it is
+    // inside, as their entries in the pass's inline table — the first and how many, consecutive, the outermost first —
+    // each of which has a fragment around the run of such boxes it is in (`block_part_frags`). `[-1, 0]` for none.
+    pub(crate) block_part: [i32; 2],
+    // …and whether one of its children is such a box, which only then are asked.
+    pub(crate) holds_block_parts: bool,
 }
 
 // Whether two records are the same to the BIT — NaN is itself and -0 is not 0 — as a layout cache has to ask of the
@@ -624,7 +631,7 @@ impl InlineBox {
 }
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, plaintext, keeps_line, contained, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, block_axis_is_x, decl_edges_x, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch_x, grid_self, inset_self, grid_justify, grid_align, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, plaintext, keeps_line, contained, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, block_axis_is_x, decl_edges_x, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch_x, grid_self, inset_self, grid_justify, grid_align, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -784,6 +791,8 @@ impl Input {
             && bound_kw.bit_eq(&o.bound_kw)
             && cb_rect.bit_eq(&o.cb_rect)
             && fits_content.bit_eq(&o.fits_content)
+            && block_part.bit_eq(&o.block_part)
+            && holds_block_parts.bit_eq(&o.holds_block_parts)
     }
 }
 // `cb_index` for a box that has no containing block of this kind — an in-flow one.
@@ -1551,19 +1560,29 @@ fn store_frags(i: usize, rows: Vec<FragRow>) {
         }
     });
 }
-// The PADDING box of inline box `k` as a containing block (CSS 2.1 §10.1): from its FIRST fragment's top-left to
-// its LAST one's bottom-right — not their union — less its borders. Asked by `place_out_of_flow`, after `place`
-// has moved the fragments into the document's
-// frame: the record that laid them out is an ancestor of every box inside the inline.
-fn inline_padding_box(k: usize) -> Option<(f64, f64, f64, f64)> {
+// The PADDING box of an inline box as a containing block (CSS 2.1 §10.1): from its FIRST fragment's top-left to
+// its LAST one's bottom-right — not their union — less its borders; the first fragment of its entry `first` and the last
+// of `last`, which are two where it is broken around a block-level box, each of the anonymous block its piece is on.
+// Asked by `place_out_of_flow` for out-of-flow box `c`, after `place` has moved the fragments of a record that is an
+// ancestor of `c` or before it into the document's frame; a later one, the anonymous block of a last piece after a
+// box `c` is in, is still at its place in the block holding both, which is.
+fn inline_padding_box(first: usize, last: usize, c: usize, inputs: &[Cell<Input>], boxes: &[Box]) -> Option<(f64, f64, f64, f64)> {
     FRAG_PASS.with(|m| {
         let pass = m.borrow();
         let p = pass.as_ref()?;
-        let rows = p.rows.get(*p.owner.get(k)?)?;
-        let mut own = rows.iter().filter(|r| r[0] as usize == k);
-        let first = *own.next()?;
-        let last = own.last().copied().unwrap_or(first);
-        let ib = p.table.get(k)?;
+        let frag = |k: usize, end: bool| -> Option<FragRow> {
+            let owner = *p.owner.get(k)?;
+            let mut own = p.rows.get(owner)?.iter().filter(|r| r[0] as usize == k);
+            let mut r = if end { *own.last()? } else { *own.next()? };
+            if owner > c {
+                let o = inputs[owner].get();
+                let holder = &boxes[o.parent as usize];
+                r[1] += holder.x + boxes[owner].x + o.rel_x;
+                r[2] += holder.y + boxes[owner].y + o.rel_y;
+            }
+            Some(r)
+        };
+        let (first, last, ib) = (frag(first, false)?, frag(last, true)?, p.table.get(first)?);
         Some((
             first[1] + ib.bl,
             first[2] + ib.bt,
@@ -3719,7 +3738,8 @@ fn line_layout(
     // reached — from its leftmost extent to the furthest of what it placed and what still hangs there, hung from the
     // line's baseline by the box's own ascent and grown by its vertical edges — skipping a line whose only
     // placement a break ate; an EMPTY box a zero-width rect on the first line it reached, or where it opened (on
-    // the line, if that line became one), and then its relative offset.
+    // the line, if that line became one, else where the alignment puts a line of nothing, as the markers above), and
+    // then its relative offset.
     let mut inline_frags: Vec<(usize, [f64; 4])> = Vec::new();
     for f in &frags {
         let ib = f.ib;
@@ -3737,7 +3757,7 @@ fn line_layout(
             let r = match f.lines.first() {
                 Some(l) => [l.min_x, top_of(l), 0.0, h],
                 None if f.on_line => [f.open_x, f.open_top - ib.top, 0.0, h],
-                None => [f.open_x, f.open_top, 0.0, 0.0],
+                None => [f.open_x + empty, f.open_top, 0.0, 0.0],
             };
             inline_frags.push((f.idx, r));
         }
@@ -9006,6 +9026,47 @@ fn place(
             place(c, bx, by, inputs, runs, run_texts, grids, children, boxes, failed);
         }
     }
+    if n.holds_block_parts {
+        block_part_frags(i, &n, inputs, children, boxes);
+    }
+}
+
+// The fragment an inline box broken around block-level boxes (CSS 2.1 §9.2.1.1) has where they are, once they are
+// placed: each run of consecutive children of `i` (`n`) broken out of the same inline boxes is one, in each of them,
+// between the fragments of their pieces before and after it in the inline table's order. It is the ANONYMOUS block box
+// around the run, Chrome's: across the content box of `i`, from the first box's border edge to the last one's where the
+// flow put them, moved by the relative offsets of that inline box and those around it and not by the boxes' own nor by
+// an inline box's inside it — what `getClientRects()` lists and a hit there lands on, as in Chrome and Firefox (which
+// lists the run's own boxes instead: 100 wide where Chrome says 400 for a 100px block).
+fn block_part_frags(i: usize, n: &Input, inputs: &[Cell<Input>], children: &[Vec<usize>], boxes: &[Box]) {
+    let kids = &children[i];
+    let (x, w, pct_h) = (boxes[i].x + n.bl + n.pl, (boxes[i].w - n.bl - n.pl - n.br - n.pr).max(0.0), n.percentage_h());
+    let mut rows: Vec<FragRow> = Vec::new();
+    let mut k = 0;
+    while k < kids.len() {
+        let [first_entry, count] = inputs[kids[k]].get().block_part;
+        let mut end = k;
+        while end + 1 < kids.len() && inputs[kids[end + 1]].get().block_part == [first_entry, count] {
+            end += 1;
+        }
+        if count > 0 {
+            let (first, last) = (kids[k], kids[end]);
+            let top = boxes[first].y - inputs[first].get().rel_y;
+            let bottom = boxes[last].y - inputs[last].get().rel_y + boxes[last].h;
+            rows.extend((first_entry..first_entry + count).map(|e| {
+                let ib = inline_box(e as usize).resolved(w, pct_h);
+                [e as f64, x + ib.rel_x, top + ib.rel_y, w, bottom - top]
+            }));
+        }
+        k = end + 1;
+    }
+    if !rows.is_empty() {
+        FRAG_PASS.with(|m| {
+            if let Some(held) = m.borrow_mut().as_mut().and_then(|p| p.rows.get_mut(i)) {
+                held.extend(rows);
+            }
+        });
+    }
 }
 
 // Where an in-flow BLOCK-LEVEL child sits across its band, CSS 2.1 §10.3.3 applied: the leftover width goes to
@@ -9163,7 +9224,7 @@ fn place_out_of_flow(
     let (cb_x, cb_y, cb_w, cb_h) = if declared.cb_index == CB_RECT {
         (declared.cb_rect[0], declared.cb_rect[1], declared.cb_rect[2], declared.cb_rect[3])
     } else if declared.cb_index == CB_INLINE {
-        match inline_padding_box(declared.cb_rect[0] as usize) {
+        match inline_padding_box(declared.cb_rect[0] as usize, declared.cb_rect[1] as usize, c, inputs, boxes) {
             Some(b) => b,
             None => {
                 failed.set(true);
@@ -9375,6 +9436,9 @@ fn place_out_of_flow(
             place(cc, x, y, inputs, runs, run_texts, grids, children, boxes, failed);
         }
     }
+    if n.holds_block_parts {
+        block_part_frags(c, &inputs[c].get(), inputs, children, boxes);
+    }
 }
 
 // Resolve a block's BORDER-BOX width against containing-block content width `cb_w`. auto → fill the CB
@@ -9447,12 +9511,10 @@ fn block_child_width(
     // …and the exemption is the TEXT BLOCK specifically, not "anonymous". The other three anonymous kinds take
     // their width from somewhere else entirely — a cell from its COLUMN, a grid item from its AREA — and none
     // of them reaches block flow today (`measure` routes on `display` with no fallback, and an instrumented run
-    // over ~90k corpus shapes saw only `DISPLAY_TEXT_BLOCK` arrive here). What makes the narrow test worth
-    // writing anyway is the kind that does NOT exist yet: block-in-inline's split, which a real browser makes into
-    // anonymous BLOCKS and this engine does not — it lays a block-holding inline out as an ordinary block record of
-    // its element. The split's pieces would arrive here as anonymous `DISPLAY_BLOCK`s,
-    // and a blanket `is_anonymous()` would hand each one its parent's width without anyone deciding that it should
-    // get one.
+    // over ~90k corpus shapes saw only `DISPLAY_TEXT_BLOCK` arrive here) — block-in-inline's split included, whose
+    // pieces are text blocks of this kind and whose blocks are the block's own children (walk.rs `mixed_block`). A
+    // blanket `is_anonymous()` would hand any anonymous box a later kind makes its parent's width without anyone
+    // deciding that it should get one.
     let anon_group = cn.is_anonymous() && cn.display == DISPLAY_TEXT_BLOCK;
     let content_sized = cn.width_kw != 0 || (is_auto(cn.width) && ((cn.block_axis_is_x && !anon_group) || cn.is_button));
     if !content_sized {
@@ -9756,6 +9818,8 @@ mod tests {
             inset_bottom: f64::NAN,
             inset_left: f64::NAN,
             fits_content: 0,
+            block_part: [-1, 0],
+            holds_block_parts: false,
             auto_margins: 0,
             legacy_align: 0,
             legend_align: 0,

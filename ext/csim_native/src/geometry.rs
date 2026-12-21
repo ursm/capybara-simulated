@@ -335,11 +335,17 @@ pub(crate) fn store_layout(arena: &mut RealmArena, laid: &crate::layout::Laid, i
             list.push([x, y, w, h]);
         }
     }
+    // (…an element tabled more than once — an inline box broken around block-level boxes, its pieces and the runs of
+    // blocks between them — has its fragments in table order: walk.rs `mixed_block`)
     for (at, frags) in inline_nids.iter().zip(by_inline) {
         let Some(node) = nid(*at).and_then(|id| arena.get_mut_quietly(id)) else { continue };
         if frags.is_empty() {
             continue;
         }
+        let frags = match node.layout_frags.take().filter(|_| node.laid_at == pass) {
+            Some(held) => [&held[..], &frags[..]].concat(),
+            None => frags,
+        };
         node.layout_box = None;
         node.layout_frags = Some(frags.into_boxed_slice());
         node.laid_at = pass;
@@ -801,8 +807,8 @@ fn resolve(lp: &style::values::computed::LengthPercentage, basis: f64) -> f64 {
 pub(crate) fn is_boxless(arena: &RealmArena, node: NodeId, style: &ComputedValues) -> bool {
     arena.get(node).is_some_and(|n| style.get_box().walk_display(n.rendering_tag()).is_contents())
 }
-// …or is it a non-replaced INLINE box: one the lines broke into fragments, or one laid out as a BLOCK for the block it
-// holds among them (a used display, no computed one — a rendered `<legend>` is a block whatever it declares).
+// …or is it a non-replaced INLINE box: one the lines broke into fragments — around the block it holds among them, too
+// — or one by its display (a used display, no computed one — a rendered `<legend>` is a block whatever it declares).
 pub(crate) fn non_replaced_inline(arena: &RealmArena, node: NodeId, style: &ComputedValues) -> bool {
     arena.get(node).is_some_and(|n| laid_frags(arena, n).is_some() && !atomic(arena, node, n)) || inline_by_display(arena, node, style)
 }
@@ -873,6 +879,12 @@ pub(crate) fn rendered_box(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
     let style = box_style(arena, id)?;
     if is_boxless(arena, id, &style) {
         return None;
+    }
+    // (…an inline box's fragments' bounding rect as `getBoundingClientRect` makes it of its client rects, passing over one
+    // of no area (CSSOM View §6.1) — the empty first piece of a link broken around a card, as Chrome and Firefox do —
+    // where its offsets and its containing block keep all of them)
+    if arena.get(id).and_then(|n| laid_frags(arena, n)).is_some_and(|f| f.len() > 1) {
+        return Some(crate::ranges::bounding_rect(&client_rects(arena, id)?.concat()));
     }
     let b = laid_out_box(arena, id)?;
     Some(match transform_chain(arena, id) {
@@ -964,7 +976,10 @@ pub(crate) fn client_rects(arena: &RealmArena, id: NodeId) -> Option<Vec<[f64; 4
 // (in the axes it clips, `clipping_ancestors`), and to the viewport as the in-view centre point is. A button half
 // hidden by an `overflow: hidden` ancestor is clicked in the half that shows, where the centre of the whole would
 // land on the ancestor; a first fragment scrolled half off the top would otherwise put the pointer at a negative
-// clientY, which reads as obscured and is not where a browser would click. All 0 for an element not laid out
+// clientY, which reads as obscured and is not where a browser would click. The first rect WITH AN AREA, where the first
+// has none, as ChromeDriver takes it (`getFirstNonZeroWidthHeightRect`): a link broken around a block — `<a><div>card
+// </div></a>`, whose first piece is an empty one at the card's top-left — is clicked on the card, where WebDriver's first
+// rect would aim at a point of no size (geckodriver's "could not be scrolled into view"). All 0 for an element not laid out
 // (`rendered`, ignoring `visibility`). Its fifth answer is whether the boxes that clip it hid all of it that the viewport
 // shows, as they stand once it was scrolled into view: one fully clipped, which no pointer can reach (WebDriver Element
 // Click's "element not interactable" — Capybara + Selenium on Chrome 158 and Firefox 162 alike for a button in a
@@ -972,7 +987,11 @@ pub(crate) fn client_rects(arena: &RealmArena, id: NodeId) -> Option<Vec<[f64; 4
 pub(crate) fn pointer_rect(engine: &mut crate::style::StyleEngine, arena: &RealmArena, id: NodeId, viewport: [f64; 2], now: f64) -> [f64; 5] {
     use crate::layout::{CLIP_X, CLIP_Y};
     let laid_out = crate::rendered::rendered(engine, arena, id, true, false, None, now);
-    let first = laid_out.then(|| client_rects(arena, id).and_then(|rects| rects.first().copied()).or_else(|| rendered_box(arena, id)));
+    let first = laid_out.then(|| {
+        client_rects(arena, id)
+            .and_then(|rects| rects.iter().find(|&&[_, _, w, h]| w > 0.0 && h > 0.0).or(rects.first()).copied())
+            .or_else(|| rendered_box(arena, id))
+    });
     let [x, y, w, h] = first.flatten().unwrap_or([0.0; 4]);
     // (…as edges, `[left, top, right, bottom]`, each cut in turn)
     let mut seen = [x.max(0.0), y.max(0.0), (x + w).min(viewport[0]), (y + h).min(viewport[1])];
@@ -1498,7 +1517,7 @@ fn containing_extent(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
     placed_box(arena, id)
 }
 // Does `id`'s containing block run right to left — the nearest block around it, an inline box being no containing
-// block (and one laid out as a block for the block it holds still an inline box here)?
+// block (and one broken around the block it holds still an inline box here)?
 fn flow_relative_rtl(arena: &RealmArena, id: NodeId) -> bool {
     use style::computed_values::direction::T as Direction;
     let mut at = flat_parent(arena, id);

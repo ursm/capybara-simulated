@@ -550,6 +550,7 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
         root,
         saw_float: (false, false),
         entry_el: Vec::new(),
+        inline_nids: Vec::new(),
         inline_of: FxHashMap::default(),
         inline_cbs: Vec::new(),
         collapse: FxHashMap::default(),
@@ -586,10 +587,6 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
     }
     // (…and the marker styles of the items no longer in a document forgotten)
     arena.marker_styles.borrow_mut().retain(|&item, _| arena.is_connected(item));
-    let mut inline_nids = vec![-1.0; walk.inlines.len()];
-    for (el, &at) in &walk.inline_of {
-        inline_nids[at] = el.to_f64();
-    }
     match done {
         Ok(()) => Outcome::Built(Built {
             inputs: walk.inputs,
@@ -598,7 +595,7 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
             paint: walk.paint,
             inlines: walk.inlines,
             grids: walk.grids,
-            inline_nids,
+            inline_nids: walk.inline_nids,
             anon: walk.anon,
             extents: walk.extents,
             spliced: walk.spliced,
@@ -852,10 +849,13 @@ struct Walk<'a> {
     // The pass root, and whether a float has been placed on the left / right in the formatting context the walk is in.
     root: NodeId,
     saw_float: (bool, bool),
-    // The element each gathered entry is of, each tabled inline box's entry by element, and the out-of-flow records whose
-    // containing block is an inline box (`layout::CB_INLINE`), named by its entry once the pass has tabled it.
+    // The element each gathered entry is of, the element each tabled one is of (`Built::inline_nids`) — an inline box
+    // broken around a block-level box is tabled once for each piece and once for each run of blocks it is broken
+    // around (`mixed_block`) — each element's first and last tabled entries, and the out-of-flow records whose
+    // containing block is an inline box (`layout::CB_INLINE`), named by those once the pass has tabled it.
     entry_el: Vec<NodeId>,
-    inline_of: FxHashMap<NodeId, usize>,
+    inline_nids: Vec<f64>,
+    inline_of: FxHashMap<NodeId, [usize; 2]>,
     inline_cbs: Vec<(i32, NodeId)>,
     // A collapsing table's cells, each with the half-borders the grid resolved for it (`ensureCollapseBorders`), top
     // right bottom left: what its record carries in place of its own borders.
@@ -1535,6 +1535,87 @@ enum Kid {
     // one of the rest of it)
     Table(usize),
     InTable,
+    // (…an inline box holding a block-level box, which is broken around it: CSS 2.1 §9.2.1.1, `mixed_block`)
+    Split,
+}
+
+// What a block's child is to its flow (`flow_part`): nothing, white space that collapses away, inline content, or a box
+// of its own there.
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    Nothing,
+    Space,
+    Inline,
+    Kid(Kid),
+}
+
+// One PIECE of an inline box broken around block-level boxes (CSS 2.1 §9.2.1.1): the children it holds — some of them
+// pieces themselves — and whether it is the first piece and the last, which hold the box's start and end edges.
+struct Piece {
+    kids: Vec<NodeId>,
+    first: bool,
+    last: bool,
+}
+
+// What a mixed block's runs of inline content take from it (`mixed_block`): its font, its white space and wrap modes,
+// its first-line indent and its line alignment.
+struct RunLines {
+    font: FontInfo,
+    ws_mode: u8,
+    wrap: u8,
+    indent: Spec,
+    indent_bits: u32,
+    align: u8,
+}
+
+// A mixed block's content as `mixed_block` breaks it up: runs of inline content, each with the pieces of broken inline
+// boxes it holds, and the block-level boxes between them, each with the inline boxes it is broken out of, the outermost
+// first.
+enum Seg {
+    Inline(Vec<NodeId>, Vec<(NodeId, Piece)>),
+    Box(NodeId, Kid, Vec<NodeId>),
+}
+
+// …as it goes: the segments so far, the run of inline content it is in — whether there is anything in it to lay out —
+// the inline boxes it is inside, and the block's runs of table boxes with no table around them.
+#[derive(Default)]
+struct Splitting {
+    segs: Vec<Seg>,
+    run: Vec<NodeId>,
+    pieces: Vec<(NodeId, Piece)>,
+    solid: bool,
+    path: Vec<NodeId>,
+    tables: Vec<Vec<NodeId>>,
+    open_table: bool,
+}
+
+impl Splitting {
+    fn piece(&mut self, el: NodeId) -> &mut Piece {
+        &mut self.pieces.iter_mut().rev().find(|(p, _)| *p == el).expect("an open piece").1
+    }
+    // A child in the run, in the piece of the innermost inline box it is in.
+    fn place(&mut self, c: NodeId) {
+        match self.path.last().copied() {
+            Some(el) => self.piece(el).kids.push(c),
+            None => self.run.push(c),
+        }
+    }
+    // The run ended by a block-level box: a segment, unless nothing in it is laid out — white space that collapses in
+    // the middle pieces of the boxes it is inside — and the next run opened in the next pieces of those boxes.
+    fn break_run(&mut self) {
+        let run = std::mem::take(&mut self.run);
+        let pieces = std::mem::take(&mut self.pieces);
+        if self.solid {
+            self.segs.push(Seg::Inline(run, pieces));
+        }
+        self.solid = false;
+        for (k, &el) in self.path.iter().enumerate() {
+            if k == 0 {
+                self.run.push(el);
+            }
+            self.pieces.push((el, Piece { kids: self.path.get(k + 1).copied().into_iter().collect(), first: false, last: false }));
+        }
+    }
 }
 
 // Where the streams stood, for an attempt to be taken back to.
@@ -1564,6 +1645,8 @@ struct Gather<'s> {
     rel: Option<Rel>,
     // …and whether one of them isolates its content (`isolates`).
     isolated: bool,
+    // The pieces of the inline boxes broken around block-level boxes (`mixed_block`) the run holds, by element.
+    pieces: Vec<(NodeId, Piece)>,
 }
 
 // A chain of relative offsets as the layout resolves it against the block laying the lines out: `x + xf × W` across, and
@@ -1694,6 +1777,20 @@ impl Edges {
             plain_right: bare(5)? + br,
             plain_mr: bare(1)?,
         })
+    }
+    // …those of one piece of a box broken in pieces: its start edges on the first and its end edges on the last, by its
+    // own direction (CSS Break 3 `box-decoration-break: slice`, the initial value).
+    fn slice(mut self, first: bool, last: bool, rtl: bool) -> Edges {
+        let (keep_left, keep_right) = if rtl { (last, first) } else { (first, last) };
+        if !keep_left {
+            (self.ml, self.left, self.bl, self.f_ml, self.f_left, self.plain_ml, self.plain_left) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+            (self.math[0], self.math[1]) = (None, None);
+        }
+        if !keep_right {
+            (self.mr, self.right, self.br, self.f_mr, self.f_right, self.plain_mr, self.plain_right) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+            (self.math[2], self.math[3]) = (None, None);
+        }
+        self
     }
 }
 
@@ -2208,8 +2305,8 @@ impl<'a> Walk<'a> {
             (Role::Caption, _) => matches!(display.outside(), DisplayOutside::TableCaption),
             (_, DisplayOutside::Block) => matches!(display.inside(), DisplayInside::Flow | DisplayInside::FlowRoot | DisplayInside::Flex | DisplayInside::Grid | DisplayInside::Table),
             (_, DisplayOutside::Inline) => match display.inside() {
+                // (…and an inline box holding a block-level box is none: it is broken around it, `mixed_block`)
                 DisplayInside::FlowRoot | DisplayInside::Flex | DisplayInside::Grid | DisplayInside::Table => true,
-                DisplayInside::Flow => self.holds_block_level(id)?,
                 _ => false,
             },
             _ => false,
@@ -2472,57 +2569,38 @@ impl<'a> Walk<'a> {
         let mut tables: Vec<Vec<NodeId>> = Vec::new();
         let mut open_table = false;
         for &c in kids {
-            let cn = self.node(c);
-            match cn.kind {
-                NodeKind::Text => {
-                    let child_mode = self.text_ws_mode(c, ws_mode)?;
-                    if has_content(&cn.data) || white_space_only_is_content(&cn.data, child_mode) {
-                        inline = true;
-                        open_table = false;
-                    }
-                }
-                NodeKind::Element => {
-                    let cs = self.style(c)?;
-                    let cb = cs.get_box();
-                    let cd = self.laid_display(c, cb);
-                    if cd.is_none() {
-                        continue;
-                    }
-                    if matches!(cb.clone_position(), Position::Absolute | Position::Fixed) {
-                        blocks.push((c, Kid::OutOfFlow));
-                        open_table = false;
-                        continue;
-                    }
-                    if cb.clone_float() != Float::None {
-                        blocks.push((c, Kid::Float));
-                        open_table = false;
-                        continue;
-                    }
-                    if matches!(cd.outside(), DisplayOutside::InternalTable | DisplayOutside::TableCaption) {
-                        if open_table {
-                            tables.last_mut().expect("an open run").push(c);
-                            blocks.push((c, Kid::InTable));
-                        } else {
-                            tables.push(vec![c]);
-                            blocks.push((c, Kid::Table(tables.len() - 1)));
-                            open_table = true;
-                        }
-                        in_flow = true;
-                        continue;
-                    }
+            match self.flow_part(c, ws_mode)? {
+                Part::Nothing | Part::Space => {}
+                Part::Inline => {
+                    inline = true;
                     open_table = false;
-                    if matches!(cd.outside(), DisplayOutside::Inline) && !(matches!(cd.inside(), DisplayInside::Flow) && self.holds_block_level(c)?) {
-                        inline = true;
-                        continue;
+                }
+                Part::Kid(Kid::Table(_)) => {
+                    if open_table {
+                        tables.last_mut().expect("an open run").push(c);
+                        blocks.push((c, Kid::InTable));
+                    } else {
+                        tables.push(vec![c]);
+                        blocks.push((c, Kid::Table(tables.len() - 1)));
+                        open_table = true;
                     }
-                    blocks.push((c, Kid::Block));
                     in_flow = true;
                 }
-                _ => {}
+                // (…a broken inline box is both: the pieces of it on lines, the boxes it is broken around between them)
+                Part::Kid(Kid::Split) => {
+                    inline = true;
+                    in_flow = true;
+                    open_table = false;
+                }
+                Part::Kid(kid) => {
+                    blocks.push((c, kid));
+                    in_flow |= kid == Kid::Block;
+                    open_table = false;
+                }
             }
         }
         if inline && in_flow {
-            return self.mixed_block(kids, idx, style, ws_mode, &blocks, &tables);
+            return self.mixed_block(kids, idx, style, ws_mode);
         }
         if inline || (self.inputs[idx as usize].keeps_line && !in_flow) {
             return self.text_block(kids, idx, style, ws_mode);
@@ -2552,7 +2630,8 @@ impl<'a> Walk<'a> {
                 Kid::Block => self.child_box(c, idx, style, false)?,
                 Kid::Float => self.record(c, idx)?,
                 Kid::Table(t) => self.anonymous_table(&tables[t], idx, style)?,
-                Kid::InTable => {}
+                // (…a broken inline box is inline content as well: `mixed_block` takes the block)
+                Kid::InTable | Kid::Split => {}
             }
         }
         Ok(())
@@ -2650,6 +2729,13 @@ impl<'a> Walk<'a> {
                 x.cb_index += d_rec;
             } else if x.cb_index == crate::layout::CB_INLINE {
                 x.cb_rect[0] += d_inl as f64;
+                x.cb_rect[1] += d_inl as f64;
+            }
+            // (…the inline boxes its parent broke around it are its parent's to name again, `mixed_block`)
+            if k == j {
+                x.block_part = [-1, 0];
+            } else if x.block_part[1] > 0 {
+                x.block_part[0] += d_inl;
             }
             let e = prior.extents[k];
             let shift3 = |p: [usize; 3]| [(p[0] as i32 + d_run) as usize, (p[1] as i32 + d_grid) as usize, (p[2] as i32 + d_inl) as usize];
@@ -2675,9 +2761,10 @@ impl<'a> Walk<'a> {
         }
         self.grids.extend_from_slice(&prior.grids[grids_at..grids_end]);
         self.inlines.extend_from_slice(&prior.inlines[inls_at..inls_end]);
+        self.inline_nids.extend_from_slice(&prior.inline_nids[inls_at..inls_end]);
         for l in inls_at..inls_end {
             if let Some(el) = NodeId::from_i64(prior.inline_nids[l] as i64).filter(|_| prior.inline_nids[l] >= 0.0) {
-                self.inline_of.insert(el, (l as i32 + d_inl) as usize);
+                self.note_tabled(el, (l as i32 + d_inl) as usize);
             }
         }
         for row in prior.anon.iter().filter(|r| (j..end).contains(&(r[0] as usize))) {
@@ -2710,113 +2797,201 @@ impl<'a> Walk<'a> {
         self.counted_moved.as_ref().expect("made above")
     }
 
+    // What a block's child `c` is to its flow (`ws_mode` the white space mode of the box it is in): text, which is inline
+    // content unless it is white space that collapses away; or an element — nothing at `display: none`, else an
+    // out-of-flow box, a float, a table box with no table around it, inline content, an inline box holding a block-level
+    // box (`holds_block_level`), or a block-level box.
+    fn flow_part(&self, c: NodeId, ws_mode: u8) -> Result<Part, &'static str> {
+        let cn = self.node(c);
+        match cn.kind {
+            NodeKind::Text => {
+                let child_mode = self.text_ws_mode(c, ws_mode)?;
+                Ok(if has_content(&cn.data) || white_space_only_is_content(&cn.data, child_mode) { Part::Inline } else { Part::Space })
+            }
+            NodeKind::Element => {
+                let cs = self.style(c)?;
+                let cb = cs.get_box();
+                let cd = self.laid_display(c, cb);
+                Ok(if cd.is_none() {
+                    Part::Nothing
+                } else if matches!(cb.clone_position(), Position::Absolute | Position::Fixed) {
+                    Part::Kid(Kid::OutOfFlow)
+                } else if cb.clone_float() != Float::None {
+                    Part::Kid(Kid::Float)
+                } else if matches!(cd.outside(), DisplayOutside::InternalTable | DisplayOutside::TableCaption) {
+                    Part::Kid(Kid::Table(0))
+                } else if !matches!(cd.outside(), DisplayOutside::Inline) {
+                    Part::Kid(Kid::Block)
+                } else if matches!(cd.inside(), DisplayInside::Flow) && self.holds_block_level(c)? {
+                    Part::Kid(Kid::Split)
+                } else {
+                    Part::Inline
+                })
+            }
+            _ => Ok(Part::Nothing),
+        }
+    }
+
     // A block holding BOTH block-level boxes and inline content (§9.2.1.1): each maximal run of inline content is an
     // ANONYMOUS block of lines — a record of no element (nid −1) — among the block children in document order. Floats
     // and out-of-flow boxes join the run they are written in, as markers on its lines. A run that makes no line is
     // no box: its records are taken back, and its floats go where the next line would have started — among the
     // block's own children.
-    #[allow(clippy::too_many_arguments)]
-    fn mixed_block(&mut self, kids: &[NodeId], idx: i32, style: &ComputedValues, ws_mode: u8, blocks: &[(NodeId, Kid)], tables: &[Vec<NodeId>]) -> Step {
-        let font = self.font_info(style, style)?;
-        let (indent, bits) = indent(style)?;
-        let bites = indent.px != 0.0 || indent.frac != 0.0 || indent.prog.is_some();
-        let align = line_align(style);
-        let wrap = wrap_mode(style);
+    // An inline box holding a block-level box is BROKEN around it (CSS 2.1 §9.2.1.1, CSS Display 3 §2.5): its content
+    // up to the block is a piece of it on the run's lines, the block a child of this block like any other, and what
+    // follows the next piece, on the next run's lines — the box's start edges on its first piece and its end edges on its
+    // last, the blocks moved with its relative offset. Its pieces are inline boxes of their own, each tabled for its
+    // run, and the blocks of each run of them are a fragment of it as well (layout.rs `block_part_frags`), so that the
+    // element's fragments in table order are its pieces and those runs, as `getClientRects()` lists them.
+    fn mixed_block(&mut self, kids: &[NodeId], idx: i32, style: &ComputedValues, ws_mode: u8) -> Step {
+        let (indent, indent_bits) = indent(style)?;
+        let lines = RunLines { font: self.font_info(style, style)?, ws_mode, wrap: wrap_mode(style), indent, indent_bits, align: line_align(style) };
         self.inputs[idx as usize].display = DISPLAY_BLOCK;
         self.inputs[idx as usize].ws_mode = ws_mode;
-        // (…an anonymous table among them where its run starts, and the rest of its run nowhere: it is in the table)
-        let block_kids: Vec<(NodeId, Kid)> = blocks.iter().filter(|&&(_, kid)| matches!(kid, Kid::Block | Kid::Table(_) | Kid::InTable)).copied().collect();
+        let mut split = Splitting::default();
+        self.split_flow(kids, ws_mode, &mut split)?;
+        split.path.clear();
+        split.break_run();
+        let Splitting { segs, tables, .. } = split;
         let mut unspent = true;
-        let mut group: Vec<NodeId> = Vec::new();
-        for c in kids.iter().copied().map(Some).chain(std::iter::once(None)) {
-            let end = c.is_none();
-            let c = c.unwrap_or(NodeId::from_i64(0).expect("a placeholder"));
-            let kid = if end { None } else { block_kids.iter().find(|&&(b, _)| b == c).map(|&(_, kid)| kid) };
-            if kid == Some(Kid::InTable) {
-                continue;
-            }
-            let is_block = kid.is_some();
-            if !end && !is_block {
-                let n = self.node(c);
-                if n.kind == NodeKind::Element && self.laid_display(c, self.style(c)?.get_box()).is_none() {
+        // (…the run of blocks the boxes they are broken out of are broken around, their entries and relative chain)
+        let mut part: Option<(Vec<NodeId>, [i32; 2], Option<Rel>)> = None;
+        for seg in segs {
+            let (c, kid, within) = match seg {
+                Seg::Inline(kids, pieces) => {
+                    part = None;
+                    self.anonymous_run(&kids, pieces, idx, style, &lines, &mut unspent)?;
                     continue;
                 }
-                if matches!(n.kind, NodeKind::Text | NodeKind::Element) {
-                    group.push(c);
+                Seg::Box(c, kid, within) => (c, kid, within),
+            };
+            unspent = false;
+            if within.is_empty() {
+                part = None;
+            } else if part.as_ref().is_none_or(|(els, ..)| *els != within) {
+                let first = self.inlines.len() as i32;
+                let mut rel: Option<Rel> = None;
+                for &el in &within {
+                    let es = self.style(el)?;
+                    rel = self.chain_rel(el, &es, rel.as_ref())?;
+                    let entry = self.entry(el, &es, &Edges::default(), rel.as_ref())?;
+                    self.table_inline(entry);
                 }
-                continue;
+                part = Some((within, [first, (self.inlines.len() as i32) - first], rel));
             }
-            // (…the white space between block children, the commonest run there is, is none without an attempt)
-            let kids = std::mem::take(&mut group);
-            let mut only_space = true;
-            for &k in &kids {
-                let n = self.node(k);
-                if n.kind != NodeKind::Text || has_content(&n.data) || white_space_only_is_content(&n.data, self.text_ws_mode(k, ws_mode)?) {
-                    only_space = false;
-                    break;
-                }
-            }
-            if !kids.is_empty() && !only_space {
-                let mark = self.mark();
-                let anon = self.inputs.len() as i32;
-                let mut rec = fresh_record();
-                rec.nid = -1.0;
-                rec.parent = idx;
-                rec.display = DISPLAY_TEXT_BLOCK;
-                self.push_record(rec);
-                let mut g = Gather { block: style, idx: anon, runs: Vec::new(), makes_line: false, floats: Vec::new(), rel: None, isolated: false };
-                self.attempts += 1;
-                let gathered = self.gather(&kids, style, &font, ws_mode, wrap, 0.0, &mut g);
-                self.attempts -= 1;
-                gathered?;
-                let holds_oof = g.runs.iter().any(|r| matches!(r, Pending::Oof { .. }));
-                let occupies = g.runs.iter().any(|r| matches!(r, Pending::Open { .. } | Pending::Wbr { .. }));
-                if !g.makes_line && !occupies && !holds_oof {
-                    let floats: Vec<NodeId> = g.floats.clone();
-                    self.rollback(mark);
-                    for f in floats {
-                        self.record(f, idx)?;
-                    }
-                } else {
-                    let math = self.math(indent.prog.as_deref());
-                    let parent = self.inputs[idx as usize];
-                    let r = &mut self.inputs[anon as usize];
-                    [r.width, r.height, r.min_w, r.max_w, r.min_h, r.max_h] = [f64::NAN; 6];
-                    r.height_adjoins = true;
-                    r.minh_adjoins = true;
-                    r.strut_lh = font.lh;
-                    r.strut_asc = font.asc;
-                    r.ws_mode = ws_mode;
-                    r.indent_px = indent.px;
-                    r.indent_frac = indent.frac;
-                    r.indent_math = math;
-                    r.indent_hanging = bits & 256 != 0;
-                    r.indent_each_line = bits & 512 != 0;
-                    // (…a block with no indent writes none of it, the `spent` bit included)
-                    r.indent_spent = !unspent && (bites || bits != 0);
-                    unspent = false;
-                    r.rtl = parent.rtl;
-                    r.block_axis_is_x = parent.block_axis_is_x;
-                    // (…and its paragraphs their own direction where its block's do: Chrome and Firefox right-align
-                    // a Hebrew line on either side of a block child of a `plaintext` block)
-                    r.text_align = align;
-                    r.plaintext = plaintext(style);
-                    r.anon_group = true;
-                    self.commit(anon, g);
-                }
-            }
+            let at = self.inputs.len() as i32;
+            let rel = part.as_ref().and_then(|(_, _, rel)| rel.as_ref());
             match kid {
-                Some(Kid::Table(t)) => {
-                    unspent = false;
-                    self.anonymous_table(&tables[t], idx, style)?;
-                }
-                Some(_) => {
-                    unspent = false;
-                    self.child_box(c, idx, style, false)?;
-                }
-                None => {}
+                Kid::Table(t) => self.anonymous_table(&tables[t], idx, style)?,
+                // (…one moved with a relative inline box walked afresh: a splice brings its record back as its last chain
+                // left it, and this one adds the chain again)
+                _ if rel.is_some() => self.record(c, idx)?,
+                _ => self.child_box(c, idx, style, false)?,
+            }
+            if let Some((_, block_part, rel)) = &part {
+                self.inputs[at as usize].block_part = *block_part;
+                self.inputs[idx as usize].holds_block_parts = true;
+                self.add_chain_rel(at, rel.as_ref());
             }
         }
+        Ok(())
+    }
+    // …its content broken up, `ws_mode` the white space mode of the box it is in: into runs of inline content and the
+    // block-level boxes between them — those of a broken inline box among them, at any depth — each run of table boxes an
+    // anonymous table where it starts.
+    fn split_flow(&self, kids: &[NodeId], ws_mode: u8, s: &mut Splitting) -> Step {
+        for &c in kids {
+            match self.flow_part(c, ws_mode)? {
+                Part::Nothing => {}
+                // (…white space between the boxes of a run of table boxes is no break in it)
+                Part::Space => s.place(c),
+                Part::Kid(Kid::Table(_)) if s.open_table => s.tables.last_mut().expect("an open run").push(c),
+                Part::Kid(Kid::Table(_)) => {
+                    s.break_run();
+                    s.tables.push(vec![c]);
+                    s.segs.push(Seg::Box(c, Kid::Table(s.tables.len() - 1), s.path.clone()));
+                    s.open_table = true;
+                }
+                Part::Kid(Kid::Block) => {
+                    s.open_table = false;
+                    s.break_run();
+                    s.segs.push(Seg::Box(c, Kid::Block, s.path.clone()));
+                }
+                Part::Kid(Kid::Split) => {
+                    s.open_table = false;
+                    s.place(c);
+                    s.pieces.push((c, Piece { kids: Vec::new(), first: true, last: false }));
+                    s.solid = true;
+                    s.path.push(c);
+                    let kids: Vec<NodeId> = self.children(c).collect();
+                    self.split_flow(&kids, ws_mode_of(&*self.style(c)?)?, s)?;
+                    s.path.pop();
+                    s.piece(c).last = true;
+                    s.solid = true;
+                    // (…and a run of table boxes inside it ends with it: an anonymous table is of one parent's children)
+                    s.open_table = false;
+                }
+                Part::Inline | Part::Kid(_) => {
+                    s.open_table = false;
+                    s.place(c);
+                    s.solid = true;
+                }
+            }
+        }
+        Ok(())
+    }
+    // …and one run of its inline content: an anonymous block of lines, or nothing where it makes no line (`unspent`: no
+    // line has taken the block's first-line indent yet).
+    fn anonymous_run(&mut self, kids: &[NodeId], pieces: Vec<(NodeId, Piece)>, idx: i32, style: &ComputedValues, lines: &RunLines, unspent: &mut bool) -> Step {
+        let RunLines { ref font, ws_mode, wrap, ref indent, indent_bits: bits, align } = *lines;
+        let bites = indent.px != 0.0 || indent.frac != 0.0 || indent.prog.is_some();
+        let mark = self.mark();
+        let anon = self.inputs.len() as i32;
+        let mut rec = fresh_record();
+        rec.nid = -1.0;
+        rec.parent = idx;
+        rec.display = DISPLAY_TEXT_BLOCK;
+        self.push_record(rec);
+        let mut g = Gather { block: style, idx: anon, runs: Vec::new(), makes_line: false, floats: Vec::new(), rel: None, isolated: false, pieces };
+        self.attempts += 1;
+        let gathered = self.gather(kids, style, font, ws_mode, wrap, 0.0, &mut g);
+        self.attempts -= 1;
+        gathered?;
+        let holds_oof = g.runs.iter().any(|r| matches!(r, Pending::Oof { .. }));
+        let occupies = g.runs.iter().any(|r| matches!(r, Pending::Open { .. } | Pending::Wbr { .. }));
+        if !g.makes_line && !occupies && !holds_oof {
+            let floats: Vec<NodeId> = g.floats.clone();
+            self.rollback(mark);
+            for f in floats {
+                self.record(f, idx)?;
+            }
+            return Ok(());
+        }
+        let math = self.math(indent.prog.as_deref());
+        let parent = self.inputs[idx as usize];
+        let r = &mut self.inputs[anon as usize];
+        [r.width, r.height, r.min_w, r.max_w, r.min_h, r.max_h] = [f64::NAN; 6];
+        r.height_adjoins = true;
+        r.minh_adjoins = true;
+        r.strut_lh = font.lh;
+        r.strut_asc = font.asc;
+        r.ws_mode = ws_mode;
+        r.indent_px = indent.px;
+        r.indent_frac = indent.frac;
+        r.indent_math = math;
+        r.indent_hanging = bits & 256 != 0;
+        r.indent_each_line = bits & 512 != 0;
+        // (…a block with no indent writes none of it, the `spent` bit included)
+        r.indent_spent = !*unspent && (bites || bits != 0);
+        *unspent = false;
+        r.rtl = parent.rtl;
+        r.block_axis_is_x = parent.block_axis_is_x;
+        // (…and its paragraphs their own direction where its block's do: Chrome and Firefox right-align
+        // a Hebrew line on either side of a block child of a `plaintext` block)
+        r.text_align = align;
+        r.plaintext = plaintext(style);
+        r.anon_group = true;
+        self.commit(anon, g);
         Ok(())
     }
 
@@ -3226,7 +3401,7 @@ impl<'a> Walk<'a> {
         let vmax = self.split_vmax(owner, &font, &text, ws_mode)?;
         let (owners, sources) = (vec![(0, id.to_f64())], vec![Source { offset: 0, node: id, flags: CONTROL_VALUE }]);
         let run = Pending::Text { font, text, wrap: wrap_mode(owner), ws: ws_mode, shift: 0.0, vmax, owners, sources, isolated: false };
-        let g = Gather { block: style, idx, runs: vec![run], makes_line: true, floats: Vec::new(), rel: None, isolated: false };
+        let g = Gather { block: style, idx, runs: vec![run], makes_line: true, floats: Vec::new(), rel: None, isolated: false, pieces: Vec::new() };
         let strut = self.font_info(style, style)?;
         let (indent, indent_bits) = indent(style)?;
         let indent_math = self.math(indent.prog.as_deref());
@@ -4262,8 +4437,15 @@ impl<'a> Walk<'a> {
         self.entries.truncate(m.entries);
         self.entry_el.truncate(m.entries);
         self.inlines.truncate(m.inlines);
+        self.inline_nids.truncate(m.inlines);
         let inlines = m.inlines;
-        self.inline_of.retain(|_, &mut at| at < inlines);
+        self.inline_of.retain(|_, at| at[0] < inlines);
+        // (…an element tabled again past the mark is last tabled where it was before it)
+        let nids = &self.inline_nids;
+        for (el, at) in self.inline_of.iter_mut().filter(|(_, at)| at[1] >= inlines) {
+            let el = el.to_f64();
+            at[1] = (at[0]..inlines).rev().find(|&l| nids[l] == el).unwrap_or(at[0]);
+        }
         let inputs = m.inputs as i32;
         self.inline_cbs.retain(|&(at, _)| at < inputs);
         self.rec_index.retain(|_, &mut at| (at as usize) < m.inputs);
@@ -4275,12 +4457,16 @@ impl<'a> Walk<'a> {
         self.saw_float = m.saw_float;
     }
 
-    // Each out-of-flow box whose containing block is an inline box, named by that box's entry in the inline table —
-    // one the pass tabled, or the box is declined (`containingBlockBox`): its containing block is no box of this pass.
+    // Each out-of-flow box whose containing block is an inline box, named by that box's first and last entries in the
+    // inline table — two where it is broken around a block-level box, its block from the first piece's start to the last
+    // one's end — ones the pass tabled, or the box is declined (`containingBlockBox`): its containing block is no box
+    // of this pass.
     fn resolve_inline_cbs(&mut self) -> Step {
         for &(at, cb) in &self.inline_cbs {
-            let entry = *self.inline_of.get(&cb).ok_or("containingBlockBox")?;
-            self.inputs[at as usize].cb_rect[0] = entry as f64;
+            let [first, last] = *self.inline_of.get(&cb).ok_or("containingBlockBox")?;
+            let r = &mut self.inputs[at as usize];
+            r.cb_rect[0] = first as f64;
+            r.cb_rect[1] = last as f64;
         }
         Ok(())
     }
@@ -4385,11 +4571,10 @@ impl<'a> Walk<'a> {
             }
             let ps = self.style(p)?;
             let pd = self.laid_display(p, ps.get_box());
-            let inline_flow = matches!(pd.outside(), DisplayOutside::Inline) && matches!(pd.inside(), DisplayInside::Flow);
-            let block = inline_flow && self.holds_block_level(p)?;
+            let inline = matches!(pd.outside(), DisplayOutside::Inline) && matches!(pd.inside(), DisplayInside::Flow);
             if !pd.is_none() && !pd.is_contents() && ((!fixed && ps.get_box().clone_position() != Position::Static) || contains_out_of_flow(&ps, self.arena, p, node)) {
-                // (…an inline box is no record: the layout lays its fragments out, and names it by its inline table entry)
-                let inline = inline_flow && !block;
+                // (…an inline box is no record: the layout lays its fragments out, and names it by its inline table
+                // entries, its first and last — a broken one's first piece's and last piece's, `resolve_inline_cbs`)
                 return if inline || self.rec_index.contains_key(&p) { Ok(Some(p)) } else { Err("containingBlockBox") };
             }
             // (…and none past an element in the top layer, which none of its own ancestors contains either)
@@ -4460,7 +4645,7 @@ impl<'a> Walk<'a> {
         let indent_math = self.math(indent.prog.as_deref());
         let font = self.font_info(style, style)?;
         let align = line_align(style);
-        let mut g = Gather { block: style, idx, runs: Vec::new(), makes_line: false, floats: Vec::new(), rel: None, isolated: false };
+        let mut g = Gather { block: style, idx, runs: Vec::new(), makes_line: false, floats: Vec::new(), rel: None, isolated: false, pieces: Vec::new() };
         self.gather(kids, style, &font, ws_mode, wrap_mode(style), 0.0, &mut g)?;
         // (…the indent and the alignment written before the gather: a block whose content makes no line keeps them
         // too.)
@@ -4584,11 +4769,24 @@ impl<'a> Walk<'a> {
         if table.len() <= entry {
             table.resize(entry + 1, None);
         }
-        *table[entry].get_or_insert_with(|| {
-            self.inlines.push(self.entries[entry]);
-            self.inline_of.insert(self.entry_el[entry], self.inlines.len() - 1);
-            self.inlines.len() - 1
-        })
+        if let Some(at) = table[entry] {
+            return at;
+        }
+        let at = self.table_inline(entry);
+        table[entry] = Some(at);
+        at
+    }
+    // …tabled.
+    fn table_inline(&mut self, entry: usize) -> usize {
+        let el = self.entry_el[entry];
+        self.inlines.push(self.entries[entry]);
+        self.inline_nids.push(el.to_f64());
+        let at = self.inlines.len() - 1;
+        self.note_tabled(el, at);
+        at
+    }
+    fn note_tabled(&mut self, el: NodeId, at: usize) {
+        self.inline_of.entry(el).and_modify(|e| e[1] = at).or_insert([at, at]);
     }
 
     // The runs of `parent`'s children in the inline formatting context `g` builds: `owner` the
@@ -4778,14 +4976,21 @@ impl<'a> Walk<'a> {
             }
             return Ok(());
         }
-        // (…an inline box holding a block-level box is laid out as a block, which its block's classification took)
-        if self.holds_block_level(c)? {
-            return Err("block-level-box-in-inline-content");
-        }
+        // (…an inline box holding a block-level box is broken around it, a piece of it in each run of lines its block
+        // made: `mixed_block`, which hands the run the piece — the children it holds, and which of the box's edges)
+        let piece = if self.holds_block_level(c)? {
+            let at = g.pieces.iter().position(|&(el, _)| el == c).ok_or("block-level-box-in-inline-content")?;
+            Some(g.pieces.swap_remove(at).1)
+        } else {
+            None
+        };
         let c_ws = ws_mode_of(cs)?;
         let c_wrap = wrap_mode(cs);
         // Its edges, and the same with NO basis, which an intrinsic measure reads (`edgeInsets(c, null)`).
-        let edges = Edges::of(cs)?;
+        let edges = match &piece {
+            Some(p) => Edges::of(cs)?.slice(p.first, p.last, cs.get_inherited_box().direction == Direction::Rtl),
+            None => Edges::of(cs)?,
+        };
         let plain_open = edges.plain_ml + edges.plain_left;
         let plain_close = edges.plain_right + edges.plain_mr;
         let varies = |k: usize| edges.math[k].is_some();
@@ -4809,7 +5014,10 @@ impl<'a> Walk<'a> {
             Some(Va { mode: VaMode::Shift, px }) => px,
             Some(va) => self.inline_ascent(c, cs, Some(va), cf.asc)? - cf.asc,
         };
-        let kids: Vec<NodeId> = self.children(c).collect();
+        let kids: Vec<NodeId> = match piece {
+            Some(p) => p.kids,
+            None => self.children(c).collect(),
+        };
         let outer_rel = std::mem::replace(&mut g.rel, rel);
         let outer_isolated = g.isolated;
         g.isolated |= isolates(cs);
@@ -4986,7 +5194,8 @@ impl<'a> Walk<'a> {
             _ => None,
         })
     }
-    // The shift the inline box a box sits in carries: a BLOCK ends the walk.
+    // The shift the inline box a box sits in carries — one broken around a block-level box too, in each of its pieces: a
+    // BLOCK ends the walk.
     fn inline_parent_shift(&mut self, id: NodeId) -> Result<f64, &'static str> {
         let Some(p) = self.parent_of(id) else { return Ok(0.0) };
         if self.node(p).kind != NodeKind::Element {
@@ -4996,7 +5205,6 @@ impl<'a> Walk<'a> {
         let d = self.laid_display(p, ps.get_box());
         if !(matches!(d.outside(), DisplayOutside::Inline) && matches!(d.inside(), DisplayInside::Flow))
             || replaced_or_control(self.arena, p, self.node(p))
-            || self.holds_block_level(p)?
         {
             return Ok(0.0);
         }
@@ -5085,8 +5293,8 @@ impl<'a> Walk<'a> {
         self.math(Some(&prog))
     }
 
-    // Does a non-replaced `display: inline` box hold a block-level box among its in-flow children — and so lay out as
-    // a BLOCK (the nearest this model comes to CSS 2.1 §9.2.1.1's split)?
+    // Does a non-replaced `display: inline` box hold a block-level box among its in-flow children — and so is BROKEN
+    // around it (CSS 2.1 §9.2.1.1, `mixed_block`)?
     fn holds_block_level(&self, id: NodeId) -> Result<bool, &'static str> {
         if replaced_or_control(self.arena, id, self.node(id)) {
             return Ok(false);
@@ -5222,7 +5430,7 @@ impl<'a> Walk<'a> {
     fn clip_flags(&self, id: NodeId, style: &ComputedValues) -> u8 {
         use crate::layout::{CLIP_SCROLLS, CLIP_X, CLIP_Y};
         let node = self.node(id);
-        // (…`overflow` applies to no inline box — one laid out as a block for the block it holds among them)
+        // (…`overflow` applies to no inline box — one broken around the block it holds among them)
         let d = self.laid_display(id, style.get_box());
         if matches!(d.outside(), DisplayOutside::Inline) && matches!(d.inside(), DisplayInside::Flow) {
             return 0;
@@ -5432,6 +5640,8 @@ pub(crate) fn fresh_record() -> Input {
         inset_bottom: nan,
         inset_left: nan,
         fits_content: 0,
+        block_part: [-1, 0],
+        holds_block_parts: false,
         auto_margins: 0,
         legacy_align: 0,
         legend_align: 0,
@@ -5632,8 +5842,7 @@ pub(crate) fn contains_out_of_flow(style: &ComputedValues, arena: &RealmArena, i
     }
     let b = style.get_box();
     let d = b.walk_display(node.rendering_tag());
-    // (…a block-holding inline among the inline boxes it does not apply to: it is laid out as a block, and is an
-    // inline box to everything but the flow — `isSplitInline`)
+    // (…a block-holding inline among the inline boxes they do not apply to: it is one, broken around the block)
     let transformable = !(matches!(d.outside(), DisplayOutside::Inline) && matches!(d.inside(), DisplayInside::Flow) && !replaced_or_control(arena, id, node))
         && !matches!(d.inside(), DisplayInside::TableColumn | DisplayInside::TableColumnGroup);
     // (…the rest only of a box they apply to: not a non-replaced inline, not a table column — `isTransformable`)
