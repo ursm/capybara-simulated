@@ -212,12 +212,14 @@ the Capybara session's own — is never script-closable, where HTML makes a
 window whose session history has one entry closable by its script
 (`Driver#primary_window?`, `Browser#script_close`): closing it would end the session under the
 test that every later command addresses, for a page that merely called
-`close()` on itself; and a function of a document that has since navigated
-away still runs, in its own realm, as a browser runs it, but reads an empty
-document there, where a browser's reads the document it was made with: each
-document is a realm, whose arena the engine drops as its navigable goes on to
-the next (one document per realm, as below) — a page's realm number, 0, the
-next document's too, whose `location` it then reads; and, of the same one
+`close()` on itself; and a function of a top-level page that has since
+navigated away, called directly, still runs in its own realm, as a browser
+runs it, but reads an empty document there, where a browser's reads the
+document it was made with: each document is a realm, whose arena the engine
+drops as its navigable goes on to the next (one document per realm, as below)
+— a page's realm number, 0, the next document's too, whose `location` it then
+reads (a navigated frame's or pop-up's reads its own old document, as a
+browser's does); and, of the same one
 document per realm, a WindowProxy a pop-up holds of a page that left its
 browsing context group (a cross-origin opener policy's switch) reads that
 window's members but its CrossOriginProperties as undefined, where HTML would
