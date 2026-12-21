@@ -198,10 +198,12 @@ RSpec.describe 'a navigation the document a navigation made plans as it loads' d
   end
 
   # (…several passes a poll: a chain of documents each redirecting the next is followed as a browser follows it, at once,
-  # not a hop a poll — and a `<meta>` refresh of 0 that never ends goes on at the next poll, never without end)
-  it 'follows a long chain within one wait' do
+  # not a hop a poll — and a `<meta>` refresh of 0 that never ends goes on at the next poll, never without end. Counted in
+  # the reads a wait re-calls, not in a wait's seconds: forty documents loaded take a loaded machine over two, and a hop a
+  # poll took well under them at rest — the reads are 5 at eight passes a poll, 40 at one.)
+  it 'follows a long chain within a few polls' do
     session.visit '/top'
     session.execute_script("location = '/chain?40'")
-    expect(session).to have_title('chain0', wait: 2)
+    expect((1..40).find { session.title == 'chain0' }).to be_between(1, 6)
   end
 end
