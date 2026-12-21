@@ -5570,7 +5570,9 @@ fn measure_uncached(
                     boxes[i].inline_block_baseline = boxes[i].last_baseline;
                     // Where a line-clamp container's clamp point falls after one of these lines, the content height ends there,
                     // a float it holds left out with the rest, the last baseline is that line's, the suppressed lines "not
-                    // taken into account", and an atomic of a later line is suppressed (§5.3.1).
+                    // taken into account", and an atomic of a later line is suppressed (§5.3.1) — every one of a block
+                    // entered past the point, whose own record has no node for the hit test to find (an anonymous one).
+                    let entered = line_clamped();
                     let clamp = line_clamp_lines(i, ll.counted_lines.len()).and_then(|k| ll.counted_lines.get(k.checked_sub(1)?).copied());
                     if let Some((baseline, _)) = clamp {
                         boxes[i].last_baseline = Some(content_top_rel + baseline);
@@ -5596,7 +5598,7 @@ fn measure_uncached(
                         };
                         boxes[c].x = n.bl + n.pl + a.x + Input::m(k.ml);
                         boxes[c].y = content_top_rel + a.line_top + dy + Input::m(k.mt);
-                        boxes[c].suppressed = clamp.is_some_and(|(_, bottom)| a.line_top >= bottom);
+                        boxes[c].suppressed = entered || clamp.is_some_and(|(_, bottom)| a.line_top >= bottom);
                     }
                     // …and each OUT-OF-FLOW child records its STATIC POSITION, which is what the flow would
                     // have given it: the inline offset it interrupted and the top of that line (after
@@ -5612,7 +5614,7 @@ fn measure_uncached(
                         boxes[ci].x = x - bfc_x;
                         boxes[ci].y = y - bfc_y;
                         // (…a float of a later line suppressed with it, as one placed below the point is taken for)
-                        boxes[ci].suppressed = clamp.is_some_and(|(_, bottom)| y - bfc_top >= bottom);
+                        boxes[ci].suppressed = entered || clamp.is_some_and(|(_, bottom)| y - bfc_top >= bottom);
                     }
                     if n.starts_bfc && fc.items.len() > floats_before {
                         let own = fc.items.split_off(floats_before);
