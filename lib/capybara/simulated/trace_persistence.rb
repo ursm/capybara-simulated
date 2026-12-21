@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
-require 'digest'
 require 'fileutils'
+require 'openssl'
 require 'capybara/simulated'
 
 module Capybara
@@ -25,7 +25,7 @@ module Capybara
       # loop), titles past the slug's length that differ only after it, titles in a non-Latin script that slug to the
       # same underscores. The same example names the same file run after run.
       def file_name(title, id)
-        "#{slug(title)}-#{Digest::SHA256.hexdigest(id.to_s)[0, 12]}.json"
+        "#{slug(title)}-#{OpenSSL::Digest::SHA256.hexdigest(id.to_s)[0, 12]}.json"
       end
 
       # Stamp the outcome onto one driver's trace and write it. No-op
