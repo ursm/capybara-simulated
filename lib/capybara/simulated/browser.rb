@@ -5978,16 +5978,23 @@ module Capybara
       private def sw_update_worker_state(handle, state)
         changed = Native.sw_set_worker_state(@sw_partition, handle.to_i, state.to_s)
         versions = changed && sw_registration_versions(handle)
-        if changed
-          sw_tell_workers('swRegistrationVersions', *versions) if versions
-          sw_tell_workers('swWorkerStateChanged', handle.to_i, state.to_s)
-        end
-        yield if block_given?
-        if changed
-          sw_tell_realms('swRegistrationVersions', *versions) if versions
-          sw_tell_realms('swWorkerStateChanged', handle.to_i, state.to_s)
-        end
-        nil
+        # (…each part whatever an earlier one raised: the state is the registry's already, and a worker never asked for its
+        # activate event would leave its registration activating for good)
+        each_regardless([
+          lambda {
+            next unless changed
+
+            sw_tell_workers('swRegistrationVersions', *versions) if versions
+            sw_tell_workers('swWorkerStateChanged', handle.to_i, state.to_s)
+          },
+          -> { yield if block_given? },
+          lambda {
+            next unless changed
+
+            sw_tell_realms('swRegistrationVersions', *versions) if versions
+            sw_tell_realms('swWorkerStateChanged', handle.to_i, state.to_s)
+          }
+        ], &:call)
       end
       # …`[registration, installing, waiting, active]` of worker `handle`'s registration, nil for none.
       private def sw_registration_versions(handle)
@@ -6090,7 +6097,18 @@ module Capybara
         scope, script_url, update_via_cache, script_type, creator_key, site, client_referrer, client_policy = Native.sw_job(@sw_partition, id)
         return unless scope
 
-        fetched = sw_update_fetch(Native::ServiceWorkerUpdate.new(@sw_partition, id, cookie_now), script_url, script_type, client_referrer, client_policy)
+        fetched = begin
+          sw_update_fetch(Native::ServiceWorkerUpdate.new(@sw_partition, id, cookie_now), script_url, script_type, client_referrer, client_policy)
+        rescue Exception => e # rubocop:disable Lint/RescueException
+          # (…a fetch that raised fetched nothing: the job fails as one the network failed does, its promises rejected and its
+          # scope's queue let go, before the raise goes on — as a spawn that raised does, below — that raise, whatever
+          # failing the job raises)
+          begin
+            sw_run(Native.sw_job_fetched(@sw_partition, id, 'raised', false, nil).last)
+          ensure
+            raise e
+          end
+        end
         registration, cmds = Native.sw_job_fetched(@sw_partition, id, fetched['error'], !!fetched['changed'], (cookie_now if fetched['checked']))
         sw_run(cmds)
         return unless registration
@@ -6110,11 +6128,14 @@ module Capybara
             sw_policy:        fetched['referrer_policy'],
             policy:           client_policy
           ).to_i
-        rescue Exception # rubocop:disable Lint/RescueException
+        rescue Exception => e # rubocop:disable Lint/RescueException
           # (…a spawn that raised made no worker — none of it is left: `worker_spawn` — so the job fails as Run Service
           # Worker's failure does, its promise rejected and its scope's queue let go, before the raise goes on)
-          sw_run(Native.sw_job_spawned(@sw_partition, id, nil))
-          raise
+          begin
+            sw_run(Native.sw_job_spawned(@sw_partition, id, nil))
+          ensure
+            raise e
+          end
         end
         sw_run(Native.sw_job_spawned(@sw_partition, id, (handle if handle.positive?)))
       end
@@ -6154,15 +6175,20 @@ module Capybara
 
       # What a job's or a lifecycle's step has the host do (sw_registry.rs `Cmd`), in order — each a task's effect the
       # registry's state is committed for already, so a page a broadcast runs may take another step in between.
+      # (…every one of them, and every part of one, whatever one raised — the next job's run queued, a job's promises settled,
+      # a worker asked for its install event: one passed by would hold its scope's queue for good, every later job there
+      # waiting on it — the first raise going on after)
       private def sw_run(cmds)
-        cmds.each do |kind, n, *args|
+        each_regardless(cmds) do |kind, n, *args|
           case kind
           when 'state'         then sw_update_worker_state(n, *args)
           when 'terminate'     then worker_terminate(n)
           when 'update_found'
-            sw_tell_workers('swRegistrationUpdateFound', n)
-            ask_worker(args[0], {kind: 'sw_install'})
-            sw_tell_realms('swRegistrationUpdateFound', n)
+            each_regardless([
+              -> { sw_tell_workers('swRegistrationUpdateFound', n) },
+              -> { ask_worker(args[0], {kind: 'sw_install'}) },
+              -> { sw_tell_realms('swRegistrationUpdateFound', n) }
+            ], &:call)
           when 'activate'      then sw_update_worker_state(n, 'activating') { ask_worker(n, {kind: 'sw_activate'}) }
           when 'soft_update'   then sw_soft_update_later(n)
           when 'controller'    then sw_controller_told(n, *args)
@@ -6172,8 +6198,10 @@ module Capybara
           when 'try_activate'  then sw_try_activate
           when 'activated'     then sw_worker_activated(n)
           when 'retry_navs'
-            sw_tell_realms('swRetryDeferredNavs')
-            sw_with_realms { sw_browsers.each(&:sw_navigations_due!) }
+            each_regardless([
+              -> { sw_tell_realms('swRetryDeferredNavs') },
+              -> { sw_with_realms { sw_browsers.each(&:sw_navigations_due!) } }
+            ], &:call)
           when 'queue_job'     then @runtime.call('swQueueJob', n)
           when 'fetch'         then sw_fetch_job(n)
           # (…with its registration's versions as this step leaves them, which an object of it a realm makes as the promise
@@ -6181,6 +6209,20 @@ module Capybara
           when 'settled'       then sw_broadcast('swJobSettled', n, *args, *(args[0].to_i.positive? ? sw_versions_now(args[0].to_i) : []))
           end
         end
+      end
+      # Each of `items` taken by the block, whatever an earlier one raised: the first raise goes on once they all were.
+      # (…but a signal, an exit or no memory goes on at once: what is left is not to be done after an interrupt)
+      private def each_regardless(items)
+        raised = nil
+        items.each do |item|
+          yield item
+        rescue SignalException, SystemExit, NoMemoryError
+          raise
+        rescue Exception => e # rubocop:disable Lint/RescueException
+          raised ||= e
+        end
+        raise raised if raised
+
         nil
       end
 
