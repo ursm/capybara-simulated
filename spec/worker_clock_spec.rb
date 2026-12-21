@@ -262,16 +262,20 @@ RSpec.describe 'Worker clock', engine_global: true do
   end
 
   # A worker's clock is its window's: one whose script set a timer reads the window's `Date` (it read 50 ms ahead for good:
-  # the drain that ran its first timers moved its clock on by a step of its own).
+  # the drain that ran its first timers moved its clock on by a step of its own). What it reads is held to the window's
+  # turn that posted to it, from its first read of `Date` to its last: the window's clock goes on through that turn's real
+  # time — the post's own work among it — and the worker's catches up with where the turn left it, so a turn a loaded
+  # machine preempted for a few milliseconds is that much later on both clocks, none of it the worker's lead.
   it "reads its window's Date after setting a timer as it began" do
     session = visit_page(<<~JS)
       setTimeout(() => {}, 0);
-      onmessage = (e) => postMessage(Date.now() - e.data);
+      onmessage = () => postMessage(Date.now());
       postMessage('ready');
     JS
-    session.execute_script("setTimeout(() => w.postMessage(Date.now()), 500)")
+    session.execute_script('setTimeout(() => { const from = Date.now(); w.postMessage(null); window.turn = [from, Date.now()]; }, 500)')
     poll_until { session.evaluate_script('window.log.length') >= 2 }
-    expect(session.evaluate_script('window.log[1][0]')).to be_between(-1, 5)
+    from, to = session.evaluate_script('window.turn')
+    expect(session.evaluate_script('window.log[1][0]') - from).to be_between(-1, to - from + 5)
   end
 
   # A worker's clock is its window's as it last caught up with it, and its own time since — not its scripts' time from
