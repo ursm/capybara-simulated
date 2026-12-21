@@ -10,9 +10,9 @@ require_relative 'support/every_host_local'
 # global object is a Window object whose associated Document is not fully active, then return"). Called DIRECTLY it
 # runs, in all three, reading its own document — and, as its Location's relevant Document is its browsing context's
 # active one, the URL of the document its frame or pop-up went on to (a page's realm reads an empty document there, a
-# gap CLAUDE.md lists), and a SecurityError where that is another origin's; a removed frame's its own URL, as Chrome's
-# (Firefox reads '', HTML "about:blank otherwise"). A promise reaction of a removed frame's runs, of a navigated one's
-# not, as in both browsers. So is a PLATFORM operation of such a document's handed over — one of its interfaces' (a
+# gap CLAUDE.md lists), and a SecurityError where that is another origin's; a removed frame's about:blank, its browsing
+# context null (HTML: "about:blank otherwise", whatwg/html#3959 — Chrome reads the old URL, Firefox ''). A promise
+# reaction of a removed frame's runs, of a navigated one's not, as in both browsers. So is a PLATFORM operation of such a document's handed over — one of its interfaces' (a
 # `dispatchEvent`) or of its JavaScript built-ins' (an `Array.prototype.push`), bound — skipped as a callback in both.
 #
 # Chrome 159 and Firefox 162, measured 2026-12-21 (`label:document title:location.pathname`):
@@ -72,6 +72,7 @@ RSpec.describe 'a callback of a document no longer fully active' do
       '/f1'  => "<title>old</title><script>#{old_document_helpers}</script>",
       '/f2'  => '<title>new</title>',
       '/top' => "<title>old</title><script>#{old_document_helpers}</script>",
+      '/nest' => "<title>nest</title><iframe src='/f1'></iframe>",
       '/'    => "<title>main</title><script>#{exercise}</script>"
     }
   }
@@ -109,7 +110,38 @@ RSpec.describe 'a callback of a document no longer fully active' do
   it "runs a removed frame's promise reaction alone" do
     frame_at_f1
     run('f.remove(); window.log = exercise(w0)')
-    expect(log_after).to eq(['direct:old:/f1', 'forEach:old:/f1', 'then:old:/f1'])
+    expect(log_after).to eq(['direct:old:blank', 'forEach:old:blank', 'then:old:blank'])
+  end
+
+  # A Location whose browsing context is gone reads about:blank, its origin opaque, its navigations doing nothing (HTML:
+  # its relevant Document null, its url "about:blank otherwise"; WPT the-location-interface/no-browsing-context.window.js)
+  # — a removed frame's, a frame's inside it, a closed pop-up's. Not a frame's inside a document its parent's navigation
+  # left, whose own URL WPT opening-the-input-stream/url.window.js reads. Chrome 159 and Firefox 162, measured 2026-12-22:
+  #   removed, inside a removed one, closed — C: the old URL; F: ''
+  #   inside a document its parent's navigation left — C, F: its own URL
+  it 'reads about:blank through a Location whose browsing context is gone' do
+    gone = "[loc.href, loc.origin, loc.pathname, (loc.assign('/f2'), loc.href)]"
+    frame_at_f1
+    run('window.loc = f.contentWindow.location; f.remove()')
+    expect(read(gone)).to eq(%w[about:blank null blank about:blank])
+    run("window.f = document.body.appendChild(Object.assign(document.createElement('iframe'), { src: '/nest' }))")
+    expect(read('f.contentWindow.frames[0]?.document.title')).to eq('old')
+    run('window.loc = f.contentWindow.frames[0].location; f.remove()')
+    expect(read(gone)).to eq(%w[about:blank null blank about:blank])
+    run("window.p = open('/f1', 'pw')")
+    expect(read('p.document.title')).to eq('old')
+    run('window.loc = p.location; p.close()')
+    read('new Promise((resolve) => setTimeout(resolve, 50))')
+    expect(read(gone)).to eq(%w[about:blank null blank about:blank])
+  end
+
+  it 'reads its own URL through the Location of a frame inside a document its parent navigated away from' do
+    session.visit '/'
+    run("window.f = document.body.appendChild(Object.assign(document.createElement('iframe'), { src: '/nest' }))")
+    expect(read('f.contentWindow.frames[0]?.document.title')).to eq('old')
+    run("window.loc = f.contentWindow.frames[0].location; f.src = '/f2'")
+    expect(read('f.contentDocument.title')).to eq('new')
+    expect(read('loc.pathname')).to eq('/f1')
   end
 
   it "throws a SecurityError for a Location held of a frame gone on to another origin", :every_host_local do
