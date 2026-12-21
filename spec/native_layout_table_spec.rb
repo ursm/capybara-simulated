@@ -22,7 +22,7 @@
 # captions — their MARGINS included: the vertical pair is height the rows do not get, the
 # LEADING horizontal one insets it from the wrapper's inline-start edge (the right edge in rtl), an `auto` pair
 # centres it, and the basis-less pair floors the table's width beside the caption's min-content —
-# a position:relative cell (offset ignored), an imposed table height TALLER than the grid (declared /
+# a position:relative cell, row or row group (shifted by its offsets), an imposed table height TALLER than the grid (declared /
 # attribute / min, shared out over the rows so the tracks fill the box), ANONYMOUS ROWS (a table-cell with
 # no table-row parent), an OUT-OF-FLOW child of the table / a row group / a row (§9.7 takes it out of the
 # table's structure: every one is placed at the grid's top-left corner), an EMPTY table (no rows and no
@@ -206,8 +206,26 @@ RSpec.describe 'native layout table' do
     expect_layout('<table style="border-spacing:4px"><tr><td style="padding:6px;border:2px solid;width:40px">a</td></tr></table>')
   end
 
-  it 'matches a position:relative cell (the offset is ignored, grid-positioned)' do
+  # A relative cell, row or row group is SHIFTED from where the table put it (CSS Position 3 §3.3): a row or a group with
+  # the cells that start in it — a cell spanning down from it included, one below it reaching up into it not — and a
+  # column not at all. A cell's or a row's percentages are of the ROW's width — the columns and the spacing between
+  # them — a group's of the table's content box, and none of a height. Chrome and Firefox both: the cell, the row and the
+  # group at (30, 20) for `left: 20px; top: 10px` from (10, 10), the spanning cell at (28, 18) and the cell below at
+  # (17.11, 28) as if nothing moved, `left: 10%; top: 50%` in a 200 x 100 table 20px across and nothing down, and
+  # `left: 10%` over two 60px columns 10px apart in a 150px content box 13px across on a cell or a row, 15px on a group.
+  it 'matches a position:relative cell, row and row group (each shifted by its offsets)' do
     expect_layout('<table style="border-spacing:4px"><tr><td style="position:relative;left:10px;top:5px;width:50px;height:30px">a</td><td style="width:60px">b</td></tr></table>')
+    expect_layout('<table><tbody><tr style="position:relative;top:10px;left:20px"><td>x</td><td>y</td></tr></tbody></table>')
+    expect_layout('<table><tbody style="position:relative;top:10px;left:20px"><tr><td>x</td><td>y</td></tr></tbody></table>')
+    expect_layout('<table><thead style="position:relative;top:10px;left:20px"><tr><td>x</td></tr></thead><tbody><tr><td>z</td></tr></tbody></table>')
+    expect_layout('<table style="border-spacing:0"><tr style="position:relative;top:10px;left:20px"><td rowspan="2">a</td><td>b</td></tr><tr><td>c</td></tr></table>')
+    expect_layout('<table style="border-spacing:0"><col style="position:relative;left:20px;top:10px"><tr><td>a</td></tr></table>')
+    expect_layout('<table style="width:200px;height:100px;border-spacing:0"><tr><td style="position:relative;left:10%;top:50%">x</td></tr></table>')
+    expect_layout('<table style="width:200px;height:100px;border-spacing:0"><tr style="position:relative;left:10%;top:50%"><td>x</td></tr></table>')
+    expect_layout('<table style="width:200px;border-spacing:10px;padding:20px;border:5px solid"><tr><td style="position:relative;left:10%;padding:0">x</td><td style="padding:0">y</td></tr><tr style="position:relative;left:10%"><td style="padding:0">c</td><td style="padding:0">d</td></tr></table>')
+    expect_layout('<table style="width:200px;border-spacing:10px;padding:20px;border:5px solid"><tbody style="position:relative;left:10%"><tr><td style="padding:0">x</td><td style="padding:0">y</td></tr></tbody></table>')
+    expect_layout('<table><tr><td style="position:relative;top:10px;left:20px;height:40px">x<div style="position:absolute;bottom:0;left:0;width:5px;height:5px"></div></td></tr></table>')
+    expect_layout('<table style="border-spacing:0"><tr style="position:relative;top:10px;left:20px"><td style="height:40px">x<div style="position:absolute;bottom:0;left:0;width:5px;height:5px"></div></td></tr></table>')
   end
 
   # t2 — spans.

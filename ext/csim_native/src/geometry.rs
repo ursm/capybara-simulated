@@ -452,10 +452,18 @@ pub(crate) fn offsets(arena: &RealmArena, id: NodeId) -> Option<[f64; 5]> {
         return Some([-1.0, 0.0, 0.0, round(w), round(h)]);
     }
     let parent = offset_parent(arena, id);
+    let static_body = |p: NodeId| is_body(arena, p) && !positioned(arena, p);
     let [px, py] = match parent {
-        // (…from the offsetParent's PADDING edge — but a static `<body>`'s offsets are the document's, its margin NOT
-        // subtracted: a body-level element is at 8, not 0)
-        Some(p) if !(is_body(arena, p) && !positioned(arena, p)) => {
+        // (…from the offsetParent's PADDING edge — but a static `<body>`'s offsets are the ROOT's border box's, its
+        // margin NOT subtracted, where CSSOM View would: a body-level element is at 8, not 0, in Chrome and Firefox, and 11
+        // under a root moved 30 down by its margin and a relative offset — not 41, its distance from the viewport's top —
+        // and the initial containing block's for a box placed against that, which no root moves: an absolute box at
+        // `top: 0` under a root 20 down by its margin is at 0 in both)
+        Some(p) if static_body(p) => match arena.layout_root.and_then(|root| placed_box(arena, root)) {
+            Some([x, y, _, _]) if !arena.get(id).and_then(|n| laid(arena, n)).is_some_and(|b| b.out_of_flow != 0 && b.cb == CB_RECT) => [x, y],
+            _ => [0.0, 0.0],
+        },
+        Some(p) => {
             let [bx, by] = offset_origin(arena, p)?;
             // (…and a NON-ATOMIC inline offsetParent's BORDER edge: a positioned `<span style="border: 5px">` puts a child
             // at its own border edge 5 from it, where an `inline-block` in the same shape says 0)
@@ -1431,7 +1439,7 @@ pub(crate) fn used_insets(arena: &RealmArena, id: NodeId) -> Option<[f64; 8]> {
 // absolutely positioned box's containing block's PADDING box, or the grid area in it whose lines it names (the viewport
 // where it was placed against that), a sticky one's nearest scroller's content box (the viewport's, with none —
 // css-position §sticky-pos: Chrome resolves `top: 10%` in a 100px block in a 200px `overflow: hidden` scroller to 20px),
-// and a relative one's parent box's content box.
+// and a relative one's parent box's content box — the initial containing block, the root's.
 fn inset_containing_block(arena: &RealmArena, id: NodeId, position: style::computed_values::position::T) -> Option<[f64; 4]> {
     use style::computed_values::position::T as Position;
     let [vw, vh] = arena.viewport;
@@ -1461,6 +1469,8 @@ fn inset_containing_block(arena: &RealmArena, id: NodeId, position: style::compu
             }
             Some([0.0, 0.0, vw, vh])
         }
+        // (…the root's, the initial containing block: Chrome resolves `top: 10%` on a relative `<html>` to 76.8px)
+        _ if Some(id) == arena.layout_root => Some([0.0, 0.0, vw, vh]),
         _ => content_rect(arena, crate::hit_test::box_parent_or_inline(arena, id)?),
     }
 }
@@ -1491,6 +1501,10 @@ fn flow_relative_rtl(arena: &RealmArena, id: NodeId) -> bool {
     use style::computed_values::direction::T as Direction;
     let mut at = flat_parent(arena, id);
     while let Some(p) = at.filter(|&p| arena.get(p).is_some_and(|n| n.kind == NodeKind::Element)) {
+        // (…the root's the direction it uses, the principal writing mode's: walk.rs `flow_relative_rtl`)
+        if Some(p) == arena.layout_root {
+            return crate::walk::principal_rtl(arena, p);
+        }
         let Some(style) = box_style(arena, p) else { return false };
         let d = style.get_box().walk_display(arena.get(p).map_or("", |n| n.rendering_tag()));
         if !(matches!(d.outside(), DisplayOutside::Inline) && matches!(d.inside(), DisplayInside::Flow)) {
@@ -1498,7 +1512,8 @@ fn flow_relative_rtl(arena: &RealmArena, id: NodeId) -> bool {
         }
         at = flat_parent(arena, p);
     }
-    false
+    // (…and the initial containing block's, the root's own)
+    arena.layout_root.is_some_and(|root| root == id && crate::walk::principal_rtl(arena, root))
 }
 // Is this axis of an INLINE box's insets — its start side's where that is given, else its end side's — a percentage?
 fn inline_percentage_axis(

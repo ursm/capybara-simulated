@@ -2290,10 +2290,11 @@ impl<'a> Walk<'a> {
         }
         rec.legacy_align = self.legacy_align(id);
         rec.legend_align = self.legend_align(id, &style);
-        // `position: relative` is a shift applied after the flow (§9.4.3) — not the pass root's, which is folded into
-        // the origin it is handed.
-        if parent >= 0 && position == Position::Relative && role != Role::Cell {
-            self.relative(id, &style, &mut rec)?;
+        // `position: relative` is a shift applied after the flow (§9.4.3), the root's included (Chrome and Firefox:
+        // `html { position: relative; top: 10px }` moves the page down 10px), and a table cell's from where the table put
+        // it (CSS Position 3 §3.3).
+        if position == Position::Relative {
+            self.relative(id, parent < 0, &style, &mut rec)?;
         }
         self.push_record(rec);
         self.rec_index.insert(id, idx);
@@ -2503,8 +2504,13 @@ impl<'a> Walk<'a> {
         if was_ctx != ctx || prior.reach[j].outside {
             return false;
         }
-        // (…nor where a box in it placed against the viewport has an ancestor that contains it now)
-        if [false, true].into_iter().any(|fixed| prior.reach[j].viewport[usize::from(fixed)] && !matches!(self.containing_block(c, fixed), Ok(None))) {
+        // (…nor where a box in it placed against the viewport or the root has another containing block now)
+        let above = |fixed: bool| match self.containing_block(c, fixed) {
+            Ok(None) => Some(crate::walk_reuse::Above::Viewport),
+            Ok(Some(cb)) if cb == self.root => Some(crate::walk_reuse::Above::Root),
+            _ => None,
+        };
+        if [false, true].into_iter().any(|fixed| prior.reach[j].above[usize::from(fixed)].is_some_and(|was| above(fixed) != Some(was))) {
             return false;
         }
         let [end, runs_end, grids_end, inls_end] = end;
@@ -2528,7 +2534,8 @@ impl<'a> Walk<'a> {
             if x.area_start >= 0 {
                 x.area_start += d_grid;
             }
-            if x.cb_index >= 0 {
+            // (…but the root's, which is first in every pass)
+            if x.cb_index > 0 {
                 x.cb_index += d_rec;
             } else if x.cb_index == crate::layout::CB_INLINE {
                 x.cb_rect[0] += d_inl as f64;
@@ -3691,6 +3698,10 @@ impl<'a> Walk<'a> {
         r.display = display;
         r.run_start = -1;
         r.scrolls_y = scrolls(style.get_box().overflow_y);
+        // (…a relative row or row group moves with the cells that start in it, a column with nothing: CSS Position 3 §3.3)
+        if display != crate::layout::DISPLAY_TABLE_COLUMN && style.get_box().clone_position() == Position::Relative {
+            self.relative(el, false, &style, &mut r)?;
+        }
         self.push_record(r);
         // (…indexed as any element's record: a transformed row or group is an out-of-flow descendant's containing block)
         self.rec_index.insert(el, at);
@@ -4196,7 +4207,12 @@ impl<'a> Walk<'a> {
         // (…in the containing block's axes, where its own alignment is not `auto`, which is `normal` there: CSS Box Alignment 3
         // §6.1.1, §6.2.1 — `justify-self` along its lines, `align-self` across them, whichever way those run)
         // (…and `normal` fits a table to its content, §6.1.2 there)
-        let flow = cb.and_then(|cb| self.style(cb).ok()).map_or(self.principal, |cb| Flow::of(&cb));
+        // (…the ROOT's the principal writing mode, the body's, which it uses — CSS Writing Modes 3 §8 — and not its own
+        // computed one: Chrome and Firefox drop `left` for `right` in a relative root with an `rtl` body)
+        let flow = match cb {
+            Some(cb) if cb != self.root => self.style(cb).map_or(self.principal, |cb| Flow::of(&cb)),
+            _ => self.principal,
+        };
         let own_starts = axis_starts(&style);
         let table = self.inputs[at as usize].display == crate::layout::DISPLAY_TABLE;
         let code = |axis: usize| {
@@ -4218,7 +4234,9 @@ impl<'a> Walk<'a> {
     }
 
     // The element an out-of-flow box's insets measure against: the nearest positioned ancestor — a fixed one's only
-    // where a transform, a filter or containment makes one its containing block — the root element never; None for the
+    // where a transform, a filter or containment makes one its containing block — the root element too, which is a box
+    // like any other there (CSS Position 3 §2.1; Bootstrap's sticky footer is `html { position: relative }` and a
+    // `bottom: 0` footer, at the foot of the root's box in Chrome and Firefox, not the viewport's); None for the
     // viewport (or the initial containing block, which a page's scroll moves). One outside this pass's records is
     // declined. None of them for a box in the TOP LAYER, laid out as the root's sibling — the viewport for a fixed one,
     // the initial containing block for an absolute one (CSS Position 4 §3.1) — nor any of ITS ancestors for a box
@@ -4231,10 +4249,6 @@ impl<'a> Walk<'a> {
         while let Some(p) = cur {
             let node = self.node(p);
             if node.kind != NodeKind::Element {
-                break;
-            }
-            let is_root = self.parent_of(p).and_then(|d| self.get(d)).is_some_and(|d| d.kind == NodeKind::Document);
-            if is_root {
                 break;
             }
             let ps = self.style(p)?;
@@ -4257,17 +4271,23 @@ impl<'a> Walk<'a> {
 
     // A relative box's offset, or — where a percentage is in an inset — the pairs and programs the layout resolves
     // against the containing block: `left`, else `right` negated (both set, the containing block's direction drops one),
-    // and `top` beside `bottom`, which the layout chooses between once it knows whether the height is definite.
-    fn relative(&mut self, id: NodeId, style: &ComputedValues, rec: &mut Input) -> Step {
+    // and `top` beside `bottom`, which the layout chooses between once it knows whether the height is definite. The
+    // ROOT's resolve here: its containing block is the initial one, the walk's basis, and the layout lays it out in none.
+    fn relative(&mut self, id: NodeId, root: bool, style: &ComputedValues, rec: &mut Input) -> Step {
         let pos = style.get_position();
         let [top, right, bottom, left] = [inset_lp(&pos.top)?, inset_lp(&pos.right)?, inset_lp(&pos.bottom)?, inset_lp(&pos.left)?];
         // (…the CONTAINING BLOCK's direction drops one of an over-constrained pair, §9.4.3)
         let rtl = self.flow_relative_rtl(id)?;
         let keep_right = right.is_some() && (left.is_none() || rtl);
-        if ![top, right, bottom, left].iter().flatten().any(|lp| lp.has_percentage()) {
-            let px = |lp: Option<&LengthPercentage>| lp.map_or(Ok(0.0), length);
-            rec.rel_x = if keep_right { -px(right)? } else { px(left)? };
-            rec.rel_y = if top.is_some() { px(top)? } else { -px(bottom)? };
+        if root || ![top, right, bottom, left].iter().flatten().any(|lp| lp.has_percentage()) {
+            let (w, h) = (self.basis.w, self.basis.h);
+            let px = |lp: Option<&LengthPercentage>, basis: f64| match lp {
+                None => Ok(0.0),
+                Some(lp) if root => Ok(lp.resolve(Length::new(basis as f32)).px() as f64),
+                Some(lp) => length(lp),
+            };
+            rec.rel_x = if keep_right { -px(right, w)? } else { px(left, w)? };
+            rec.rel_y = if top.is_some() { px(top, h)? } else { -px(bottom, h)? };
             // (…which the record also carries in `rel_pct[5..6]`, as the base the pairs resolve onto)
             rec.rel_pct[5] = rec.rel_x;
             rec.rel_pct[6] = rec.rel_y;
@@ -4984,13 +5004,17 @@ impl<'a> Walk<'a> {
         })
     }
     // The direction a flow-relative float or clear is read in: the nearest ancestor's that is not an inline box
-    // (`flowRelativeRtl`).
+    // (`flowRelativeRtl`) — the ROOT's the one it uses, the principal writing mode's (CSS Writing Modes 3 §8), as is
+    // the initial containing block's, the root's own.
     fn flow_relative_rtl(&self, id: NodeId) -> Result<bool, &'static str> {
         let mut cur = self.parent_of(id);
         while let Some(p) = cur {
             let node = self.node(p);
             if node.kind != NodeKind::Element {
-                return Ok(false);
+                return Ok(principal_rtl(self.arena, self.root));
+            }
+            if p == self.root {
+                return Ok(principal_rtl(self.arena, p));
             }
             let ps = self.style(p)?;
             let d = self.laid_display(p, ps.get_box());
@@ -5462,10 +5486,16 @@ pub(crate) fn inset_lp(v: &style::values::computed::position::Inset) -> Result<O
 // Does the box contain its out-of-flow descendants, fixed ones included (`containsOutOfFlow`): a filter, a transform
 // on a box it applies to, layout or paint containment, `content-visibility` other than visible, or a `will-change` that
 // promises one.
+// (…a filter on any box but the ROOT, declared or promised: "unless the element it applies to is document root element in
+// the current browsing context", Filter Effects 1 §5 and 2 §2 for `backdrop-filter` — Chrome places a fixed child of a
+// filtered `<html>` against the viewport; Firefox, against the root, departs from the text, but not for a `will-change:
+// filter` one. A transform or containment has no such exception, and both engines contain there.)
 pub(crate) fn contains_out_of_flow(style: &ComputedValues, arena: &RealmArena, id: NodeId, node: &crate::dom::NodeData) -> bool {
     use style::values::computed::Contain;
+    use style::values::specified::box_::WillChangeBits;
+    let root = node.parent.and_then(|p| arena.get(p)).is_some_and(|p| p.kind == crate::dom::NodeKind::Document);
     let effects = style.get_effects();
-    if !effects.filter.0.is_empty() || !effects.backdrop_filter.0.is_empty() {
+    if !root && (!effects.filter.0.is_empty() || !effects.backdrop_filter.0.is_empty()) {
         return true;
     }
     let b = style.get_box();
@@ -5493,8 +5523,9 @@ pub(crate) fn contains_out_of_flow(style: &ComputedValues, arena: &RealmArena, i
     if b.content_visibility != ContentVisibility::Visible {
         return true;
     }
-    use style::values::specified::box_::WillChangeBits;
-    b.will_change.bits.intersects(WillChangeBits::FIXPOS_CB_NON_SVG | WillChangeBits::TRANSFORM | WillChangeBits::PERSPECTIVE | WillChangeBits::CONTAIN)
+    // (…`FIXPOS_CB_NON_SVG` is the filters' promise alone, stylo's `change_bits_for_longhand`)
+    let filters = if root { WillChangeBits::empty() } else { WillChangeBits::FIXPOS_CB_NON_SVG };
+    b.will_change.bits.intersects(filters | WillChangeBits::TRANSFORM | WillChangeBits::PERSPECTIVE | WillChangeBits::CONTAIN)
 }
 
 // The content size SIZE CONTAINMENT gives a box of `style` that takes it, `[width, height]`: its

@@ -5686,11 +5686,20 @@ fn measure_uncached(
     let flowed = box_h;
     let [least, most] = n.height_bounds(if n.height_is_floor { box_h } else { flow_h });
     let box_h = clamp_min_max(box_h, least, most).max(0.0);
+    // …and a `min-height` or `max-height` that MOVED that auto height keeps the last child's trailing margin from the
+    // bottom edge after all: it stays inside, and takes no room there (Chrome and Firefox: a body of `min-height: 60px`
+    // around a 50px child with a 20px bottom margin is 60 tall, and the root 76 — 78 had the margin passed out). CSS 2.1
+    // §8.3.1 asks a `min-height` of zero, which the engines read as one that leaves the height be; `max-height` it does
+    // not name.
+    let clamped_h = is_auto(n.height) && box_h != flowed;
+    if clamped_h && bottom_open && has_child {
+        bottom_m = CMargin::of(Input::m(n.mb));
+    }
 
     boxes[i].nid = n.nid;
     boxes[i].w = w;
     boxes[i].h = box_h;
-    boxes[i].clamped_h = is_auto(n.height) && box_h != flowed;
+    boxes[i].clamped_h = clamped_h;
     boxes[i].natural_h = n.height_is_floor.then_some(flow_h);
 
     // §8.3.1: a block collapses THROUGH — its top and bottom margins are one adjoining set that passes
@@ -7405,12 +7414,23 @@ fn measure_table(
     // have grown the table past a declared width they overflow — so they are resolved here, before any cell is laid
     // out. (Its column contribution is read off the
     // basis-less `decl_edges_x`, so the columns never asked for it.)
+    // …and a relative cell's or row's percentage offsets against the ROW's width — the columns and the spacing between
+    // them, not the spacing outside them — a row group's against the table's content box, which holds that too, and a
+    // height that is none (Chrome and Firefox: `left: 10%` on a cell or a row of two 60px columns 10px apart in a 150px
+    // content box moves it 13px, on its row group 15px; `top: 50%` nothing).
     let cells_w = n.content_w(table_w);
-    for &r in rows {
+    // (…with NO column the row spans the table's content box: an empty `<tbody>` alone in a table is that wide.)
+    let row_w = if c_count == 0 { cells_w } else { sum_col + (c_count - 1) as f64 * sx };
+    for (ri, &r) in rows.iter().enumerate() {
+        inputs[r].set(inputs[r].get().with_relative_insets(row_w, f64::NAN));
+        if let Some(g) = row_group[ri] {
+            inputs[g].set(inputs[g].get().with_relative_insets(cells_w, f64::NAN));
+        }
         for &c in &children[r] {
             let k = inputs[c].get();
             if k.out_of_flow == 0 {
-                inputs[c].set(if k.has_percent_edges() { k.with_percent_sizes(cells_w, f64::NAN) } else { Input { basis_w: cells_w, ..k } });
+                let k = if k.has_percent_edges() { k.with_percent_sizes(cells_w, f64::NAN) } else { Input { basis_w: cells_w, ..k } };
+                inputs[c].set(k.with_relative_insets(row_w, f64::NAN));
             }
         }
     }
@@ -7636,12 +7656,7 @@ fn measure_table(
         row_top[ri] = accy;
         accy += row_h[ri] + sy;
     }
-    let (row_x, row_w) = match c_count {
-        // (…with NO column the row spans the table's content box: an empty `<tbody>` alone in a table is that
-        // wide.)
-        0 => (content_left, cells_w),
-        _ => (col_x[0], col_x[c_count - 1] + col_w[c_count - 1] - col_x[0]),
-    };
+    let row_x = if c_count == 0 { content_left } else { col_x[0] };
 
     boxes[i].nid = n.nid;
     boxes[i].w = table_w;

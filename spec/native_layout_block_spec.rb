@@ -1093,11 +1093,11 @@ x</div>))
     it 'places one shrink-to-fitting around a positioned atomic' do
       expect_layout(%{<div style="width:400px;height:200px"><div style="position:absolute;left:30px">a #{STICKY_ATOMIC}</div></div>})
     end
-    # The ROOT element is never an out-of-flow box's containing block here: the walk's search stops below it,
-    # so the viewport is, on every pass. The root's box, once assigned only at the end of a pass, was unseen by
-    # a first layout and last pass's to every later one, so each shape is laid out TWICE, a mutation between. A
-    # divergence: Chrome positions against a positioned `<html>`'s box.
-    it 'places against the viewport, not a positioned root, on every pass' do
+    # A positioned, transformed or contained ROOT element is an out-of-flow box's containing block like any other box —
+    # a filtered one is not (Filter Effects 1 §5) — and it is the same one on every pass: the root's box, once assigned
+    # only at the end of a pass, was unseen by a first layout and last pass's to every later one, so each shape is laid
+    # out TWICE, a mutation between.
+    it 'places against a positioned root on every pass' do
       [
         '<style>html{position:relative}</style><div id="p" style="height:200px"><div style="position:absolute;bottom:0;left:0;width:40px;height:20px"></div></div>',
         '<style>html{position:relative;padding:20px;height:400px}</style><div id="p" style="height:200px"><div style="position:absolute;top:50%;left:0;width:40px;height:20px"></div></div>',

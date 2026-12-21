@@ -199,8 +199,14 @@ pub(crate) struct Reach {
     // A box outside it — a record named by index, or an inline box's entry — which a splice would name where it no longer
     // is.
     pub(crate) outside: bool,
-    // The viewport, for an absolute and for a fixed one: none of its ancestors contains one.
-    pub(crate) viewport: [bool; 2],
+    // What an absolute and a fixed one is placed against that no splice moves, where it is: the viewport (`Above::Viewport`,
+    // none of its ancestors contains one) or the root's record, always the first.
+    pub(crate) above: [Option<Above>; 2],
+}
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Above {
+    Viewport,
+    Root,
 }
 
 // …each subtree's: an out-of-flow box reaches out of the ones it is in up to the first that holds its containing block
@@ -222,13 +228,21 @@ fn reaches(inputs: &[Input], extents: &[Extent], ends: &[usize]) -> Vec<Reach> {
         } else {
             continue;
         };
-        let viewport = (x.cb_index == crate::layout::CB_RECT).then_some(usize::from(x.out_of_flow == crate::layout::OOF_FIXED));
+        let above = match x.cb_index {
+            crate::layout::CB_RECT => Some(Above::Viewport),
+            0 => Some(Above::Root),
+            _ => None,
+        };
+        let fixed = usize::from(x.out_of_flow == crate::layout::OOF_FIXED);
         let mut up = inputs[k].parent;
         while up >= 0 && !holds(up as usize) {
             let r = &mut reach[up as usize];
-            match viewport {
-                Some(fixed) => r.viewport[fixed] = true,
-                None => r.outside = true,
+            // (…the two of them in one subtree — an absolute box against the root and one in the top layer, against the
+            // viewport whatever contains it — is no one answer a splice can hold its ancestors to: it walks it again)
+            match (above, r.above[fixed]) {
+                (Some(_), None) => r.above[fixed] = above,
+                (Some(this), Some(held)) if this == held => {}
+                _ => r.outside = true,
             }
             up = inputs[up as usize].parent;
         }
