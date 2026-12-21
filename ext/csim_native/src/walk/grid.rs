@@ -149,15 +149,16 @@ impl Walk<'_> {
     }
 
     // The columns of a `grid-template-columns: subgrid`: the ones it spans where the grid it is an item of places it (CSS
-    // Grid 2 §9), with that grid's column gap where its own is `normal`. None for any other template, and for a subgrid
-    // with no grid to join, or one whose tracks repeat `auto-fill` / `auto-fit` (counted only when laid out), which lays
-    // out as `none`.
+    // Grid 2 §9), with that grid's column gap where its own is `normal`. None for any other template, for a box under
+    // layout containment, which is no subgrid (§9: "forced to establish an independent formatting context"), and for a
+    // subgrid with no grid to join, or one whose tracks repeat `auto-fill` / `auto-fit` (counted only when laid out),
+    // which lays out as `none`.
     // (…gaps: the parent sizes its tracks without the subgrid's items, and the subgrid's own padding and border are
     // not added to the margins of the items at its edges; its named lines, and the parent's, are none)
     fn subgrid_columns(&mut self, id: NodeId, style: &ComputedValues) -> Result<Option<(Vec<[Side; 2]>, [f64; 3])>, &'static str> {
         use style::values::generics::length::GenericLengthPercentageOrNormal as OrNormal;
         let pos = style.get_position();
-        if !matches!(pos.grid_template_columns, Template::Subgrid(_)) {
+        if !matches!(pos.grid_template_columns, Template::Subgrid(_)) || self.takes_layout_containment(id, style) {
             return Ok(None);
         }
         let (Some(parent), Some(parent_style)) = (self.layout_parent(id), self.items_container(id, DisplayInside::Grid)) else { return Ok(None) };
@@ -195,12 +196,6 @@ impl Walk<'_> {
         };
         Ok(Some((taken, gap)))
     }
-    // Whether `id` is an item of a grid container.
-    fn grid_item(&mut self, id: NodeId) -> Result<bool, &'static str> {
-        let Some(parent) = self.layout_parent(id).filter(|_| self.items_container(id, DisplayInside::Grid).is_some()) else { return Ok(false) };
-        let (items, _) = self.box_items(parent, false)?;
-        Ok(items.iter().any(|(_, item)| matches!(item, FlexItem::Element(c) if *c == id)))
-    }
     fn grid_gap(&mut self, v: &style::values::computed::length::NonNegativeLengthPercentageOrNormal) -> Result<[f64; 3], &'static str> {
         let g = gap(v)?;
         Ok([g.px, g.frac, g.prog.as_deref().map_or(f64::NAN, |prog| self.math(Some(prog)) as f64)])
@@ -229,10 +224,11 @@ impl Walk<'_> {
             ..Default::default()
         };
         let subgrid = self.subgrid_columns(id, style)?;
-        // (…its rows a subgrid's where it is an item: not laid out as one, whose rows are its own — `none` — but what its
-        // resolved value says, as its columns are)
-        let subgrid_rows = matches!(pos.grid_template_rows, Template::Subgrid(_)) && self.grid_item(id)?;
-        spec.subgrid = [subgrid.is_some(), subgrid_rows];
+        // (…and which axes would be a subgrid's in a grid it is an item of, which tells it how many lines it spans there
+        // (`layout::grid::measure_grid`): `subgrid` in a box with no layout containment, which makes it an independent
+        // formatting context — the rows too, though not laid out as a subgrid's, its own as `none`)
+        let joins = !self.takes_layout_containment(id, style);
+        spec.subgrid = [&pos.grid_template_columns, &pos.grid_template_rows].map(|template| joins && matches!(template, Template::Subgrid(_)));
         for (a, (axis, (template, autos, gap))) in spec.axes.iter_mut().zip([
             (&pos.grid_template_columns, &pos.grid_auto_columns, &pos.column_gap),
             (&pos.grid_template_rows, &pos.grid_auto_rows, &pos.row_gap),

@@ -2,9 +2,8 @@
 // value the style engine serializes; for the ones whose resolved value is a USED value it is the box the last layout
 // placed — a size, a margin, a padding, an inset, in px — and an origin resolves against that box's border box, and
 // `transform` is the matrix the function list comes to on it, and a grid container's track listing is the tracks it is
-// laid out with. A shorthand of any of those is its longhands' resolved
-// values, serialized as the shorthand. One geometry: `getComputedStyle(el).width` and `getBoundingClientRect()` are two
-// views of the same box.
+// laid out with. A shorthand of any of those is its longhands' resolved values, serialized as the shorthand. One
+// geometry: `getComputedStyle(el).width` and `getBoundingClientRect()` are two views of the same box.
 
 use crate::dom::{NodeId, RealmArena};
 use crate::geometry::{box_style, inline_by_display, is_boxless, placed_box, used_value};
@@ -351,14 +350,16 @@ impl Reader<'_> {
     // where the axis has no track at all; a subgrid's axis `subgrid` and its own line names at each of its lines. Any
     // other element's — one with no box, or a box that is no grid container — is its computed value.
     fn track_listing(&self, longhand: LonghandId, computed: String) -> String {
-        let Some((b, tracks)) = self.boxed.and_then(|b| Some((b, self.arena.grid_tracks.get(&b)?))) else { return computed };
+        // (…a grid container now: the last layout's tracks are none of an element that has stopped being one since)
+        let grid = self.style.get_box().clone_display().inside() == style::values::specified::box_::DisplayInside::Grid;
+        let Some((b, tracks)) = self.boxed.filter(|_| grid).and_then(|b| Some((b, self.arena.grid_tracks.get(&b)?))) else { return computed };
         let pos = self.style.get_position();
         let (axis, template) = match longhand {
             LonghandId::GridTemplateRows => (&tracks.axes[1], &pos.grid_template_rows),
             _ => (&tracks.axes[0], &pos.grid_template_columns),
         };
-        if axis.subgrid {
-            return subgrid_listing(template, axis.sizes.len() + 1).unwrap_or(computed);
+        if let Some(lines) = axis.subgrid {
+            return subgrid_listing(template, lines).unwrap_or(computed);
         }
         if axis.sizes.is_empty() {
             return "none".to_owned();
@@ -388,6 +389,8 @@ fn template_lines(template: &style::values::computed::GridTemplateComponent, cop
     // (…the lines before the one being named, and its names so far)
     let mut lines = Vec::new();
     let mut line = Vec::new();
+    // (…and the tracks before the next value as the layout counts them, its auto repeat as one copy: walk/grid.rs `template`)
+    let mut tracks = 0;
     for (k, names) in list.line_names.iter().enumerate() {
         line.extend(names.iter());
         if lines.len() > until {
@@ -395,13 +398,17 @@ fn template_lines(template: &style::values::computed::GridTemplateComponent, cop
         }
         match list.values.get(k) {
             None => break,
-            Some(TrackListValue::TrackSize(_)) => lines.push(std::mem::take(&mut line)),
+            Some(TrackListValue::TrackSize(_)) => {
+                lines.push(std::mem::take(&mut line));
+                tracks += 1;
+            }
             Some(TrackListValue::TrackRepeat(repeat)) => {
                 let body = repeat.track_sizes.len();
                 let n = match repeat.count {
-                    RepeatCount::Number(n) => crate::layout::grid::repeat_copies(n, lines.len(), body),
+                    RepeatCount::Number(n) => crate::layout::grid::repeat_copies(n, tracks, body),
                     RepeatCount::AutoFill | RepeatCount::AutoFit => copies,
                 };
+                tracks += if matches!(repeat.count, RepeatCount::Number(_)) { n * body } else { body };
                 // (…as many copies as reach the line asked: `repeat(10000, 1px)` names no more lines than the grid has)
                 for _ in 0..n.min(until.saturating_sub(lines.len()) / body.max(1) + 1) {
                     for at in 0..body {

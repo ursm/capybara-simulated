@@ -59,8 +59,8 @@ pub(crate) struct GridSpec {
     // `grid-auto-flow`: whether it fills column by column, and whether it goes back for the holes it left.
     pub(crate) by_column: bool,
     pub(crate) dense: bool,
-    // Whether each axis is a SUBGRID's — its columns, or its rows, `subgrid` in a grid it is an item of (§9) — which only
-    // the resolved value its layout leaves tells (`UsedAxis::subgrid`).
+    // Whether each axis is a SUBGRID's where the container is an item of a grid (§9) — which the grid it is in tells the
+    // lines it spans (`UsedAxis::subgrid`, `measure_grid`).
     pub(crate) subgrid: [bool; 2],
     // Columns, then rows.
     pub(crate) axes: [AxisSpec; 2],
@@ -119,7 +119,6 @@ struct Grid<'a> {
     by_column: bool,
     dense: bool,
     holds_areas: bool,
-    subgrid: [bool; 2],
     axes: [Axis<'a>; 2],
     items: &'a [f64],
 }
@@ -138,15 +137,7 @@ impl<'a> Grid<'a> {
             Some(Axis { head, tracks: take(head[0] as usize * TRACK_STRIDE)?, auto: take(head[1] as usize * TRACK_STRIDE)?, names: take(head[2] as usize * NAME_STRIDE)? })
         };
         let axes = [axis()?, axis()?];
-        let subgrid = flow[GRID_SUBGRID] as u8;
-        Some(Grid {
-            by_column: flow[0] != 0.0,
-            dense: flow[1] != 0.0,
-            holds_areas: flow[GRID_HOLDS_AREAS] != 0.0,
-            subgrid: [subgrid & 1 != 0, subgrid & 2 != 0],
-            axes,
-            items: take(items * ITEM_STRIDE)?,
-        })
+        Some(Grid { by_column: flow[0] != 0.0, dense: flow[1] != 0.0, holds_areas: flow[GRID_HOLDS_AREAS] != 0.0, axes, items: take(items * ITEM_STRIDE)? })
     }
     fn line(&self, item: usize, axis: usize, end: usize) -> Line {
         let at = item * ITEM_STRIDE + (axis * 2 + end) * 3;
@@ -951,8 +942,8 @@ pub(crate) struct UsedAxis {
     // before it), and how many copies of the template's auto repeat the explicit grid holds.
     pub(crate) origin: i32,
     pub(crate) copies: usize,
-    // Whether it is a subgrid's axis (`GridSpec::subgrid`).
-    pub(crate) subgrid: bool,
+    // …and, a subgrid's axis, how many lines of the grid it is an item of it spans (`GridSpec::subgrid`).
+    pub(crate) subgrid: Option<usize>,
     // Every track's size, in px, from `origin` on — a collapsed one's 0 (§7.2.3.2).
     pub(crate) sizes: std::boxed::Box<[f64]>,
 }
@@ -966,26 +957,25 @@ impl Laid<'_> {
                 for (&at, &size) in lines.at.iter().zip(&sized[a].tracks) {
                     sizes[(at - lines.range[0]) as usize] = size;
                 }
-                UsedAxis { origin: lines.range[0], copies: lines.copies, subgrid: self.subgrid[a], sizes: sizes.into_boxed_slice() }
+                UsedAxis { origin: lines.range[0], copies: lines.copies, subgrid: None, sizes: sizes.into_boxed_slice() }
             }),
         }
     }
 }
 // What the pass's grids were laid out with, by record: only a grid's LAST layout is its layout, as with its items' boxes
 // (installed by `layout_block`, as `GridMemo` is). A pass that lays out no grid allocates nothing.
+type Tracked = std::collections::BTreeMap<usize, UsedTracks>;
 thread_local! {
-    static USED_TRACKS: std::cell::RefCell<Option<rustc_hash::FxHashMap<usize, UsedTracks>>> = const { std::cell::RefCell::new(None) };
+    static USED_TRACKS: std::cell::RefCell<Option<Tracked>> = const { std::cell::RefCell::new(None) };
 }
-pub(super) struct TrackStore(Option<rustc_hash::FxHashMap<usize, UsedTracks>>);
+pub(super) struct TrackStore(Option<Tracked>);
 impl TrackStore {
     pub(super) fn install() -> Self {
-        TrackStore(USED_TRACKS.with(|m| m.borrow_mut().replace(rustc_hash::FxHashMap::default())))
+        TrackStore(USED_TRACKS.with(|m| m.borrow_mut().replace(Tracked::new())))
     }
     // What the pass laid its grids out with, in record order.
     pub(super) fn take() -> Vec<(usize, UsedTracks)> {
-        let mut all: Vec<_> = USED_TRACKS.with(|m| m.borrow_mut().as_mut().map(std::mem::take)).unwrap_or_default().into_iter().collect();
-        all.sort_unstable_by_key(|&(i, _)| i);
-        all
+        USED_TRACKS.with(|m| m.borrow_mut().as_mut().map(std::mem::take)).unwrap_or_default().into_iter().collect()
     }
 }
 impl Drop for TrackStore {
@@ -1007,13 +997,8 @@ pub(super) fn store_tracks(i: usize, tracks: Option<UsedTracks>) {
 }
 // …and the ones the records `range` hold now, as `(offset into it, tracks)`, in record order.
 pub(super) fn tracks_in(range: std::ops::Range<usize>) -> Vec<(usize, UsedTracks)> {
-    let mut held: Vec<_> = USED_TRACKS.with(|m| {
-        let store = m.borrow();
-        let Some(store) = store.as_ref() else { return Vec::new() };
-        store.iter().filter(|(i, _)| range.contains(i)).map(|(&i, tracks)| (i - range.start, tracks.clone())).collect()
-    });
-    held.sort_unstable_by_key(|&(off, _)| off);
-    held
+    let from = range.start;
+    USED_TRACKS.with(|m| m.borrow().as_ref().map_or_else(Vec::new, |store| store.range(range).map(|(&i, tracks)| (i - from, tracks.clone())).collect()))
 }
 
 // Which records of a pass have a percentage height, or a width a ratio makes of a height they are stretched to, in them or
@@ -1224,7 +1209,6 @@ struct Laid<'a> {
     tracks: [Vec<Track>; 2],
     lines: [Lines<'a>; 2],
     holds_areas: bool,
-    subgrid: [bool; 2],
     gaps: [f64; 2],
     rows_room: Room,
     // …and how each item is aligned in its row by a baseline, where it is (`by_baseline`) — empty where none is.
@@ -1259,7 +1243,7 @@ impl<'a> Laid<'a> {
         let lines = [0, 1].map(|a| Lines::of(&mut placed, a, &grid.axes[a], copies[a]));
         let tracks = [lines[0].tracks(content_w), lines[1].tracks(height)];
         let baselines = by_baseline(&kids, &placed.cells, &tracks[1], !is_auto(height), pass.inputs);
-        Some(Laid { kids, cells: placed.cells, tracks, lines, holds_areas: grid.holds_areas, subgrid: grid.subgrid, gaps, rows_room, baselines, pass })
+        Some(Laid { kids, cells: placed.cells, tracks, lines, holds_areas: grid.holds_areas, gaps, rows_room, baselines, pass })
     }
     // The rows' percentages, and their gap's, of `height`, the one they came to as `auto` (§7.2.1; CSS Box Alignment 3
     // §8.3): whether there are any.
@@ -1578,6 +1562,22 @@ pub(super) fn measure_grid(
         laid.place_areas(i, &n, content_w, [&columns, &rows]);
     }
     store_tracks(i, Some(laid.used([&columns, &rows])));
+    // …and each item that is a subgrid told how many lines of it it spans in each of its subgridded axes (§9), which its
+    // own layout cannot tell — a subgrid's rows are laid out as its own
+    for (k, &c) in laid.kids.iter().enumerate() {
+        let item = inputs[c].get();
+        let flags = usize::try_from(item.grid_start).ok().filter(|_| item.display == DISPLAY_GRID).and_then(|at| grids.get(at + GRID_SUBGRID));
+        let Some(&flags) = flags.filter(|&&flags| flags != 0.0) else { continue };
+        USED_TRACKS.with(|m| {
+            let mut store = m.borrow_mut();
+            let Some(tracks) = store.as_mut().and_then(|store| store.get_mut(&c)) else { return };
+            for (a, axis) in tracks.axes.iter_mut().enumerate() {
+                if flags as u8 >> a & 1 != 0 {
+                    axis.subgrid = Some(laid.cells[k][a].len + 1);
+                }
+            }
+        });
+    }
 
     // …its baselines its first and its last row's, by the items aligned by theirs in it, else by the first and the last
     // item, row by row (§10.6). One across more rows than one is aligned in its first by its first baseline and in its

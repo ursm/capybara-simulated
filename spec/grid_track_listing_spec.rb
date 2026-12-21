@@ -109,6 +109,31 @@ RSpec.describe 'the resolved value of a grid track listing', engine_global: true
     expect(listing(body)).to eq(['subgrid [x] [y] []', '16px'])
   end
 
+  # …its span in the grid it is an item of, whatever tracks its own layout made: its rows are laid out as its own
+  it 'counts a subgrid\'s lines by its span in its grid' do
+    body = <<~HTML
+      <div class="g" style="grid-template-rows: 10px 10px 10px">
+        <div id="rows" style="display: grid; grid-row: 1 / 4; grid-template-rows: subgrid"><div>s</div></div>
+      </div>
+      <div class="g" style="grid-template-rows: 10px 10px 10px">
+        <div id="named" style="display: grid; grid-row: 1 / 4; grid-template-rows: subgrid [a] [b]"></div>
+      </div>
+      <div class="g" style="grid-template-columns: repeat(auto-fill, 100px)">
+        <div id="fill" style="display: grid; grid-column: span 2; grid-template-columns: subgrid"></div>
+      </div>
+    HTML
+    expect(listings(body, %w[rows named fill], %w[grid-template-rows grid-template-columns]).map(&:first))
+      .to eq(['subgrid [] [] [] []', 'subgrid [a] [b] [] []', 'none'])
+    expect(listings(body, %w[fill], %w[grid-template-columns])).to eq([['subgrid [] [] []']])
+  end
+
+  # §9: layout containment forces an independent formatting context, and the box is no subgrid — a grid of `none`
+  # columns and rows, here with no item to make any.
+  it 'reports a subgrid under layout containment as the grid it is' do
+    body = '<div class="g" style="grid-template-columns: 100px 100px"><div id="t" style="display: grid; contain: layout; grid-column: 1 / 3; grid-template-columns: subgrid; grid-template-rows: subgrid"></div></div>'
+    expect(listing(body)).to eq(%w[none none])
+  end
+
   it 'serializes the shorthands from the longhands\' resolved values' do
     body = <<~HTML
       <div id="a" class="g" style="grid-template-columns: 1fr 2fr"><div>a</div></div>
@@ -122,11 +147,39 @@ RSpec.describe 'the resolved value of a grid track listing', engine_global: true
     )
   end
 
+  def reads(body, script)
+    html = '<!DOCTYPE html><html><head><meta charset="utf-8"><style>body { margin: 0; font: 16px/1 monospace } ' \
+           ".g { display: grid; width: 300px }</style></head><body>#{body}</body></html>"
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [html]] })
+    s.visit '/'
+    s.evaluate_script(script)
+  end
+
+  # …in the same script that changes it: a read lays the page out first
   it 'follows the layout as it changes' do
-    expect(listing(<<~HTML).first).to eq('50px 100px')
-      <div id="t" class="g" style="grid-template-columns: 1fr 2fr"></div>
-      <script>getComputedStyle(t).gridTemplateColumns; t.style.width = '150px';</script>
-    HTML
+    got = reads('<div id="t" class="g" style="grid-template-columns: 1fr 2fr"></div>', <<~JS)
+      (() => {
+        const t = document.getElementById('t'), read = () => getComputedStyle(t).gridTemplateColumns;
+        const was = read();
+        t.style.width = '150px';
+        return [was, read()];
+      })()
+    JS
+    expect(got).to eq(['100px 200px', '50px 100px'])
+  end
+
+  # Chrome and Firefox: the computed value as soon as `display` says so, laid out or not.
+  it 'reports the computed value as soon as the element stops being a grid container' do
+    got = reads('<div id="t" class="g" style="grid-template-columns: 1fr 2fr"></div>', <<~JS)
+      ['block', 'contents', 'flex', 'inline'].map((display) => {
+        const t = document.getElementById('t');
+        t.style.display = '';
+        getComputedStyle(t).gridTemplateColumns;
+        t.style.display = display;
+        return getComputedStyle(t).gridTemplateColumns;
+      })
+    JS
+    expect(got).to eq(['1fr 2fr'] * 4)
   end
 
   # A grid in a chunk whose measure the incremental layout puts back has the tracks it was kept with (layout.rs
@@ -139,17 +192,18 @@ RSpec.describe 'the resolved value of a grid track listing', engine_global: true
     got = s.evaluate_script(<<~JS)
       (() => {
         const edit = (id) => { document.getElementById(id).firstChild.data += '!'; document.body.offsetHeight; };
-        document.body.offsetHeight;
+        const fresh = getComputedStyle(g1).gridTemplateColumns;
         for (const id of ['s3', 'top', 's4', 'top']) edit(id);
         const [p0] = __dom.layoutMeasureCounts();
         edit('s5');
         const put = __dom.layoutMeasureCounts()[0] - p0;
-        return [put, getComputedStyle(g1).gridTemplateColumns, getComputedStyle(g5).gridTemplateColumns];
+        return [put, fresh, getComputedStyle(g1).gridTemplateColumns, getComputedStyle(g5).gridTemplateColumns];
       })()
     JS
     expect(got[0]).to be >= 25
     expect(got[1]).to match(/\A\d+(\.\d+)?px \d+(\.\d+)?px\z/)
-    expect(got[2]).to match(/\A\d+(\.\d+)?px \d+(\.\d+)?px\z/)
-    expect(got[2]).not_to eq(got[1])
+    expect(got[2]).to eq(got[1])
+    expect(got[3]).to match(/\A\d+(\.\d+)?px \d+(\.\d+)?px\z/)
+    expect(got[3]).not_to eq(got[1])
   end
 end
