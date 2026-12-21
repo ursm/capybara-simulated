@@ -92,7 +92,8 @@ content-security-policy/base-uri/base-uri_iframe_sandbox.sub.html:
 content-security-policy/base-uri/report-uri-does-not-respect-base-uri.sub.html:
 - Event is fired
 - Test that image does not load
-- "[harness] ERROR"
+- Violation report status OK.
+- "[harness] TIMEOUT"
 content-security-policy/blob/blob-urls-do-not-match-self.sub.html:
 - 'Expecting logs: ["violated-directive=script-src-elem"]'
 - blob-urls-do-not-match-self
@@ -3238,7 +3239,7 @@ content-security-policy/generic/invalid-characters-in-policy.html:
 - Should not load image with 'none' CSP - HTTP header
 - Should not load image with 'none' CSP - meta tag
 content-security-policy/generic/no-default-src.sub.html:
-- "[harness] ERROR"
+- Violation report status OK.
 content-security-policy/generic/only-valid-whitespaces-are-allowed.html:
 - Should not load image with 'none' CSP - HTTP header
 - Should not load image with 'none' CSP - meta tag
@@ -3259,7 +3260,8 @@ content-security-policy/generic/only-valid-whitespaces-are-allowed.html:
 - U+0020 SPACE should be properly parsed inside directive value - HTTP header
 - U+0020 SPACE should be properly parsed inside directive value - meta tag
 content-security-policy/generic/policy-inherited-correctly-by-plznavigate.html:
-- "[harness] ERROR"
+- Violation report status OK.
+- "[harness] TIMEOUT"
 - iframe still inherits correct CSP
 content-security-policy/generic/wildcard-host-part.sub.window.js:
 - Host wildcard doesn't affect scheme matching.
@@ -3396,17 +3398,13 @@ content-security-policy/inheritance/location-reload.html:
 - location.reload() of empty iframe.
 - location.reload() of srcdoc iframe.
 content-security-policy/inheritance/sandboxed-blob-scheme.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Violation report status OK.
 content-security-policy/inheritance/sandboxed-data-scheme.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Violation report status OK.
 content-security-policy/inheritance/unsandboxed-blob-scheme.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Violation report status OK.
 content-security-policy/inheritance/unsandboxed-data-scheme.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Violation report status OK.
 content-security-policy/inheritance/window-open-local-after-network-scheme.sub.html:
 - Popup being navigated to about:blank was cross-origin.
 - Popup being navigated to about:blank was same-origin.
@@ -3416,14 +3414,14 @@ content-security-policy/inheritance/window.html:
 - window.open('javascript:...') inherits policy.
 - window.open() inherits policy.
 content-security-policy/inside-worker/dedicatedworker-connect-src.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- "[harness] TIMEOUT"
+- dedicatedworker-connect-src
 content-security-policy/inside-worker/dedicatedworker-report-only.html:
-- "[harness] ERROR"
+- "[harness] TIMEOUT"
 - "[harness] no subtests"
 content-security-policy/inside-worker/dedicatedworker-script-src.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- "[harness] TIMEOUT"
+- dedicatedworker-script-src
 content-security-policy/inside-worker/dedicatedworker-worker-src.html:
 - "[harness] TIMEOUT"
 - "[harness] no subtests"
@@ -3495,8 +3493,7 @@ content-security-policy/meta/meta-img-src.html:
 content-security-policy/meta/meta-modified.html:
 - 'Expecting logs: ["PASS", "PASS","TEST COMPLETE"]'
 content-security-policy/navigation/javascript-url-navigation-evaluated-to-string-inherits-csp.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Violation report status OK.
 content-security-policy/navigation/to-javascript-parent-initiated-check-csp-order.html:
 - |-
   Executing the javascript URL should violate the parent's CSP for
@@ -3589,8 +3586,7 @@ content-security-policy/nonce-hiding/svgscript-nonces-hidden-meta.sub.html:
 - Reading 'nonce' content attribute and IDL attribute.
 - createElement.setAttribute.
 content-security-policy/object-src/object-src-no-url-allowed.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Violation report status OK.
 content-security-policy/object-src/object-src-no-url-blocked.html:
 - Should block the object and fire a spv
 - "[harness] TIMEOUT"
@@ -3604,25 +3600,20 @@ content-security-policy/object-src/object-src-no-url-empty-source-list-embed-blo
 - Empty object-src source list should block the embed and fire a spv
 - "[harness] TIMEOUT"
 content-security-policy/object-src/object-src-url-allowed-img-src-none.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Violation report status OK.
 content-security-policy/object-src/object-src-url-allowed.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Violation report status OK.
 content-security-policy/object-src/object-src-url-blocked.html:
 - Should block the object and fire a spv
 content-security-policy/object-src/object-src-url-embed-allowed-img-src-none.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Violation report status OK.
 content-security-policy/object-src/object-src-url-embed-allowed.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Violation report status OK.
 content-security-policy/object-src/object-src-url-embed-blocked.html:
 - Should block the object and fire a spv
 - "[harness] TIMEOUT"
 content-security-policy/object-src/object-src-url-redirect-allowed.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Violation report status OK.
 content-security-policy/object-src/object-src-url-redirect-blocked.sub.html:
 - Should block the object and fire a spv
 - "[harness] TIMEOUT"
@@ -3636,11 +3627,9 @@ content-security-policy/parsing/invalid-bytes.html:
 content-security-policy/parsing/invalid-directive.html:
 - Even if an unknown directive is specified, img-src is honored.
 content-security-policy/plugin-types/plugin-types-does-not-block-pdf-embed.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Violation report status OK.
 content-security-policy/plugin-types/plugin-types-ignored.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Violation report status OK.
 content-security-policy/report-hash/default-src.https.window.js:
 - "[harness] ERROR"
 - "[harness] no subtests"
@@ -3676,65 +3665,68 @@ content-security-policy/reporting-api/report-to-directive-allowed-in-meta.https.
 - Event is fired
 - Report is observable to ReportingObserver
 - Test that image does not load
-- "[harness] ERROR"
+- Violation report status OK.
+- "[harness] TIMEOUT"
 content-security-policy/reporting-api/reporting-api-doesnt-send-reports-without-violation.https.sub.html:
-- "[harness] ERROR"
+- Violation report status OK.
 content-security-policy/reporting-api/reporting-api-report-only-sends-reports-on-violation.https.sub.html:
 - Event is fired
-- "[harness] ERROR"
+- Violation report status OK.
+- "[harness] TIMEOUT"
 content-security-policy/reporting-api/reporting-api-report-to-only-sends-reports-to-first-endpoint.https.sub.html:
 - Event is fired
 - Test that image does not load
-- "[harness] ERROR"
+- Violation report status OK.
+- "[harness] TIMEOUT"
 content-security-policy/reporting-api/reporting-api-report-to-overrides-report-uri-1.https.sub.html:
 - Event is fired
 - Test that image does not load
-- "[harness] ERROR"
+- Violation report status OK.
+- "[harness] TIMEOUT"
 content-security-policy/reporting-api/reporting-api-report-to-overrides-report-uri-2.https.sub.html:
 - Event is fired
 - Test that image does not load
-- "[harness] ERROR"
+- Violation report status OK.
+- "[harness] TIMEOUT"
 content-security-policy/reporting-api/reporting-api-sends-reports-on-violation-2.https.sub.html:
 - Event is fired
 - Report is observable to ReportingObserver
 - Test that image does not load
-- "[harness] ERROR"
+- Violation report status OK.
+- "[harness] TIMEOUT"
 content-security-policy/reporting-api/reporting-api-sends-reports-on-violation.https.sub.html:
 - Event is fired
 - Report is observable to ReportingObserver
 - Test that image does not load
-- "[harness] ERROR"
-content-security-policy/reporting-api/reporting-api-works-on-frame-ancestors.https.sub.html:
 - Violation report status OK.
-- "[harness] ERROR"
+- "[harness] TIMEOUT"
+content-security-policy/reporting-api/reporting-api-works-on-frame-ancestors.https.sub.html:
+- No report to parent.
+- Violation report status OK.
 content-security-policy/reporting-api/reporting-api-works-on-frame-src.https.sub.html:
 - Event is fired
-- "[harness] ERROR"
+- Violation report status OK.
+- "[harness] TIMEOUT"
 content-security-policy/reporting/link-preload-from-header-report-only-nonce.sub.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Report should not be sent for an allowed link preload
 content-security-policy/reporting/link-preload-report-only-nonce.sub.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Report should not be sent for an allowed link preload
 content-security-policy/reporting/multiple-report-policies.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- 1-Violation report status OK
+- 2-Violation report status OK
 content-security-policy/reporting/post-redirect-stacktrace.https.html:
 - CSP report do not leak cross-origin post-redirect URL
 - CSP report do not leak cross-site post-redirect URL
 - "[harness] ERROR"
 content-security-policy/reporting/report-and-enforce.html:
 - The image should be blocked
-- "[harness] ERROR"
+- Violation report status OK.
 content-security-policy/reporting/report-blocked-data-uri.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Violation report status OK.
 content-security-policy/reporting/report-blocked-uri-cross-origin.sub.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Violation report status OK.
 content-security-policy/reporting/report-blocked-uri.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Violation report status OK.
 content-security-policy/reporting/report-clips-sample.https.html:
 - Async Function constructor is also clipped.
 - AsyncGenerator Function constructor is also clipped.
@@ -3744,7 +3736,8 @@ content-security-policy/reporting/report-clips-sample.https.html:
 - Unsafe eval violation sample is clipped to 40 characters.
 - Unsafe indirect eval violation sample is clipped to 40 characters.
 content-security-policy/reporting/report-cross-origin-no-cookies.sub.html:
-- "[harness] ERROR"
+- Test report cookies.
+- Violation report status OK.
 content-security-policy/reporting/report-frame-ancestors-no-parent-cookies.sub.html:
 - Test report cookies.
 - Violation report status OK.
@@ -3753,33 +3746,35 @@ content-security-policy/reporting/report-frame-ancestors-with-x-frame-options.su
 content-security-policy/reporting/report-frame-ancestors.sub.html:
 - Violation report status OK.
 content-security-policy/reporting/report-multiple-violations-01.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Test number of sent reports.
+- Violation report status OK.
 content-security-policy/reporting/report-multiple-violations-02.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Test number of sent reports.
+- Violation report status OK.
 content-security-policy/reporting/report-only-cross-origin-frame.sub.html:
 - The securitypolicyviolation is triggered.
-- "[harness] ERROR"
+- Violation report status OK.
+- "[harness] TIMEOUT"
 content-security-policy/reporting/report-only-in-meta.sub.html:
 - Violation report status OK.
 content-security-policy/reporting/report-only-unsafe-eval.html:
 - SPV event is still raised
-- "[harness] ERROR"
+- Violation report status OK.
 content-security-policy/reporting/report-original-url-on-mixed-content-frame.https.sub.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Violation report status OK.
 content-security-policy/reporting/report-original-url.sub.html:
 - Block after redirect, cross-origin = original URL in report
 - Block after redirect, same-origin = original URL in report
 - Direct block, cross-origin = full URL in report
 - Direct block, same-origin = full URL in report
-- "[harness] ERROR"
+- Violation report status OK.
+- "[harness] TIMEOUT"
 content-security-policy/reporting/report-preload-and-consume.https.html:
 - Reporting endpoints received credentials.
 content-security-policy/reporting/report-same-origin-with-cookies.html:
 - Image should not load
-- "[harness] ERROR"
+- Test report cookies.
+- Violation report status OK.
 content-security-policy/reporting/report-strips-fragment.html:
 - Reported document URI does not contain fragments.
 - "[harness] TIMEOUT"
@@ -3787,26 +3782,19 @@ content-security-policy/reporting/report-strips-username-password.html:
 - Reported blockedURI does not contain username or password.
 - "[harness] TIMEOUT"
 content-security-policy/reporting/report-uri-effective-directive.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Violation report status OK.
 content-security-policy/reporting/report-uri-from-child-frame.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Violation report status OK.
 content-security-policy/reporting/report-uri-from-inline-javascript.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Violation report status OK.
 content-security-policy/reporting/report-uri-from-javascript.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Violation report status OK.
 content-security-policy/reporting/report-uri-multiple-reversed.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Violation report status OK.
 content-security-policy/reporting/report-uri-multiple.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Violation report status OK.
 content-security-policy/reporting/report-uri-scheme-relative.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
+- Violation report status OK.
 content-security-policy/resource-hints/prefetch-allowed-by-any-directive.sub.html:
 - Prefetch should fail when restricted by default-src and different origin allowed
   by other directive
@@ -3826,10 +3814,6 @@ content-security-policy/sandbox/autoplay-disabled-by-csp.html:
 content-security-policy/sandbox/iframe-self-blocks-cross-origin.sub.html:
 - 'Expecting logs: ["PASS same-origin script allowed in sandboxed iframe", "PASS cross-origin
   script blocked in sandboxed iframe"]'
-content-security-policy/sandbox/sandbox-empty-subframe.sub.html:
-- 'Expecting logs: ["PASS2"]'
-content-security-policy/sandbox/window-reuse-sandboxed.html:
-- Window object should not be reused
 content-security-policy/script-src-attr-elem/script-src-attr-blocked-src-allowed.html:
 - Should fire a security policy violation event
 - "[harness] TIMEOUT"
@@ -3849,7 +3833,7 @@ content-security-policy/script-src/audioworklet-eval-blocked.https.html:
 content-security-policy/script-src/audioworklet-trusted-types-eval-blocked.https.html:
 - eval() in an AudioWorklet should be blocked by CSP
 content-security-policy/script-src/eval-allowed-in-report-only-mode-and-sends-report.html:
-- "[harness] ERROR"
+- Violation report status OK.
 content-security-policy/script-src/injected-inline-script-blocked.sub.html:
 - 'Expecting logs: ["violated-directive=script-src-elem","blocked-uri=inline"]'
 content-security-policy/script-src/javascript-window-open-blocked.html:
@@ -4227,7 +4211,7 @@ content-security-policy/style-src/style-src-inline-style-nonce-blocked.html:
 - Should not load inline style element with invalid nonce
 - "[harness] TIMEOUT"
 content-security-policy/style-src/style-src-multiple-policies-multiple-hashing-algorithms.html:
-- "[harness] ERROR"
+- Violation report status OK.
 content-security-policy/style-src/style-src-none-blocked.html:
 - Should fire a securitypolicyviolation event
 - Should not stylesheet when style-src is 'none'
@@ -4404,20 +4388,8 @@ cookies/attributes/domain.sub.html:
   (after redirect to same-origin page).
 - Empty domain treated as host cookie 1
 - Empty domain treated as host cookie 2
-cookies/domain/domain-attribute-host-with-and-without-leading-period.sub.https.html:
-- Domain=.web-platform.test => Second value available via `document.cookie`
-- Domain=.web-platform.test => Second value sent with same-origin requests.
-- Domain=.web-platform.test => Second value sent with subdomain requests.
-cookies/domain/domain-attribute-host-with-leading-period.sub.https.html:
-- Domain=.web-platform.test => available via `document.cookie`
-- Domain=.web-platform.test => sent with same-origin requests.
-- Domain=.web-platform.test => sent with subdomain requests.
 cookies/domain/domain-attribute-idn-host.sub.https.html:
 - IDN with invalid UTF-8 bytes in domain attribute
-cookies/domain/domain-attribute-matches-host.sub.https.html:
-- Domain=web-platform.test => available via `document.cookie`
-- Domain=web-platform.test => sent with same-origin requests.
-- Domain=web-platform.test => sent with subdomain requests.
 cookies/name/name-ctl.html:
 - Cookie with %xa in name is rejected or modified (HTTP).
 - Cookie with %xd in name is rejected or modified (HTTP).

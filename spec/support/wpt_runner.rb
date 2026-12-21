@@ -416,6 +416,28 @@ module WptRunner
     [code, hdrs, [body]]
   end
 
+  # The response headers wptserve adds from files beside `file` (handlers.py `load_headers`), `path` the requested URL's
+  # path: its directory's `__dir__.headers` and a sibling `<file>.headers` (e.g. Last-Modified for document.lastModified;
+  # import-maps/bare's Content-Type for its extensionless modules) — the file's own after its directory's, a name it
+  # declares replacing the directory's. A `.sub.headers` one is taken in place of the plain one, its tokens substituted:
+  # the CSP tests' policies and Set-Cookie headers, a preload resource's Cache-Control. A generated wrapper (a `.any.js`
+  # test's page, its worker script) carries its JS source's, as serve.py's WrapperHandler gives it them.
+  def declared_headers(file, path, req)
+    ["#{File.dirname(file)}/__dir__", file].each_with_object({}) do |base, resp_headers|
+      hdr_file = ["#{base}.sub.headers", "#{base}.headers"].find {|f| File.file?(f) } or next
+      text = File.read(hdr_file)
+      text = substitute(text, path, req.GET, host: req.host, scheme: req.scheme, headers: req.env, escape: 'none') if hdr_file.end_with?('.sub.headers')
+
+      declared = Hash.new {|fields, name| fields[name] = [] }
+      text.each_line do |line|
+        name, val = line.split(':', 2)
+        declared[name.strip.downcase] << val.strip if name && val
+      end
+      # (…one declared more than once sent more than once)
+      declared.each {|name, values| resp_headers[name] = values.size == 1 ? values.first : values }
+    end
+  end
+
   # Emulate wptserve's server-side `{{…}}` substitution for `.sub.` files (the
   # subset our vendored corpus references). `req_path` feeds the `location[...]`
   # tokens. Unknown tokens are left verbatim so a new, unhandled pattern shows
@@ -440,8 +462,9 @@ module WptRunner
     end
   end
 
-  # (…`headers` the request's Rack env, whose headers `{{headers[name]}}` names)
-  def substitute(body, req_path, query = {}, host: nil, scheme: 'http', headers: {})
+  # (…`headers` the request's Rack env, whose headers `{{headers[name]}}` names; `escape` the escape type where it is not
+  # the requested file's own — `none` for the headers a `.sub.headers` file declares)
+  def substitute(body, req_path, query = {}, host: nil, scheme: 'http', headers: {}, escape: substitution_escape(req_path, query))
     # The `{{host}}` / `{{ports}}` / `{{domains}}` / `{{location}}` tokens resolve to the
     # ORIGIN OF THE DOCUMENT fetching this `.sub.` resource — get-host-info.sub.js builds
     # HTTP_ORIGIN from them and a test compares it to its own document origin. So derive
@@ -476,12 +499,19 @@ module WptRunner
     # web-platform.test its SECURE_ORIGIN). A NON-family host (www.example.com) keeps the
     # request host: its own document origin is the family root there.
     host = SUB_HOST if sub_family
-    escape = substitution_escape(req_path, query) == 'html' ? CGI.method(:escapeHTML) : :itself.to_proc
+    escape = escape == 'html' ? CGI.method(:escapeHTML) : :itself.to_proc
     # File.binread gives ASCII-8BIT; splicing the UTF-8 replacement strings below
     # would raise Encoding::CompatibilityError the moment the body carries any
     # non-ASCII byte. `.sub.` templates are UTF-8 source, so reinterpret as such.
-    body.dup.force_encoding('UTF-8').gsub(/\{\{([^}]+)\}\}/) do |whole|
-      case Regexp.last_match(1)
+    # (…`{{$name:expr}}` writes what `expr` gives and keeps it as `name`, for a later `{{$name}}` of the same file to write
+    # again — wptserve pipes.py `template`'s variables, one table per substituted file: a `.sub.headers` Set-Cookie and
+    # the CSP report URL beside it naming one id)
+    variables = {}
+    body.dup.force_encoding('UTF-8').gsub(/\{\{(?:\$(\w+)(?::([^}]+))?|([^}$][^}]*))\}\}/) do |whole|
+      var, var_expr, expr = Regexp.last_match.captures
+      next variables.fetch(var, whole) if var && !var_expr
+
+      value = case var_expr || expr
       when 'host'                      then host
       when 'ports[http][0]'            then http_port
       when 'ports[http][1]'            then http_port2
@@ -517,8 +547,11 @@ module WptRunner
       # written, as wptserve's are (fetch/metadata keys each subtest's recorded headers by one)
       when /\Aheaders\[([^\]]+)\]\z/    then escape.(headers["HTTP_#{Regexp.last_match(1).upcase.tr('-', '_')}"].to_s)
       when 'uuid()'                    then SecureRandom.uuid
-      else whole
       end
+      next whole unless value
+
+      variables[var] = value if var
+      value
     end
   end
 
@@ -948,20 +981,20 @@ module WptRunner
         # generates the per-global HTML wrapper at serve time. Synthesize the
         # window-variant wrapper (`X.any.html` ← `X.any.js`) on request: testharness
         # + report + each `// META: script=` dep + the test source.
-        if (m = path.match(%r{\A(/.+\.(?:any|window))\.html\z})) && File.file?(File.expand_path(File.join(WptRunner::ROOT, "#{m[1]}.js")))
-          next [200, {'content-type' => 'text/html'}, [WptRunner.any_js_wrapper("#{m[1].sub(%r{\A/}, '')}.js")]]
+        if (m = path.match(%r{\A(/.+\.(?:any|window))\.html\z})) && File.file?(js = File.expand_path(File.join(WptRunner::ROOT, "#{m[1]}.js")))
+          next [200, {'content-type' => 'text/html', **WptRunner.declared_headers(js, path, req)}, [WptRunner.any_js_wrapper("#{m[1].sub(%r{\A/}, '')}.js")]]
         end
         # …and a worker variant's: its page, the worker script it runs, and the GLOBAL probe a module worker imports.
-        if (m = path.match(%r{\A(/.+\.any)\.(worker|serviceworker|serviceworker-module)\.html\z})) && File.file?(File.expand_path(File.join(WptRunner::ROOT, "#{m[1]}.js")))
+        if (m = path.match(%r{\A(/.+\.any)\.(worker|serviceworker|serviceworker-module)\.html\z})) && File.file?(js = File.expand_path(File.join(WptRunner::ROOT, "#{m[1]}.js")))
           global = m[2] == 'worker' ? 'dedicatedworker' : m[2]
-          next [200, {'content-type' => 'text/html'}, [WptRunner.any_js_worker_page("#{m[1].sub(%r{\A/}, '')}.js", global)]]
+          next [200, {'content-type' => 'text/html', **WptRunner.declared_headers(js, path, req)}, [WptRunner.any_js_worker_page("#{m[1].sub(%r{\A/}, '')}.js", global)]]
         end
         # …and a `.worker.js` test's page, which runs the test file itself in a dedicated worker.
-        if (m = path.match(%r{\A(/.+\.worker)\.html\z})) && !m[1].end_with?('.any.worker') && File.file?(File.expand_path(File.join(WptRunner::ROOT, "#{m[1]}.js")))
-          next [200, {'content-type' => 'text/html'}, [WptRunner.worker_js_page("#{m[1].sub(%r{\A/}, '')}.js")]]
+        if (m = path.match(%r{\A(/.+\.worker)\.html\z})) && !m[1].end_with?('.any.worker') && File.file?(js = File.expand_path(File.join(WptRunner::ROOT, "#{m[1]}.js")))
+          next [200, {'content-type' => 'text/html', **WptRunner.declared_headers(js, path, req)}, [WptRunner.worker_js_page("#{m[1].sub(%r{\A/}, '')}.js")]]
         end
-        if (m = path.match(%r{\A(/.+\.any)\.worker(-module)?\.js\z})) && File.file?(File.expand_path(File.join(WptRunner::ROOT, "#{m[1]}.js")))
-          next [200, {'content-type' => 'text/javascript'}, [WptRunner.any_js_worker_script("#{m[1].sub(%r{\A/}, '')}.js", as_module: !m[2].nil?)]]
+        if (m = path.match(%r{\A(/.+\.any)\.worker(-module)?\.js\z})) && File.file?(js = File.expand_path(File.join(WptRunner::ROOT, "#{m[1]}.js")))
+          next [200, {'content-type' => 'text/javascript', **WptRunner.declared_headers(js, path, req)}, [WptRunner.any_js_worker_script("#{m[1].sub(%r{\A/}, '')}.js", as_module: !m[2].nil?)]]
         end
         if path == WptRunner::WORKER_GLOBAL_PROBE
           next [200, {'content-type' => 'text/javascript'}, [WptRunner.global_probe(false)]]
@@ -998,21 +1031,7 @@ module WptRunner
         # (…a `.sub.` file's tokens substituted, as a file a `pipe=sub` asks it of is: eventsource accept.event_stream)
         sub  = File.basename(path).include?('.sub.') || req.GET['pipe'].to_s.split('|').any? {|fn| fn.strip.match?(/\Asub(\(|\z)/) }
         body = WptRunner.substitute(body, path, req.GET, host: req.host, scheme: req.scheme, headers: req.env) if sub
-        resp_headers = {'content-type' => ct}
-        # wptserve serves its directory's `__dir__.headers` and a sibling `<file>.headers` as extra response headers
-        # (e.g. Last-Modified for document.lastModified; import-maps/bare's Content-Type for its extensionless
-        # modules) — the file's own after its directory's, a name it declares replacing the directory's.
-        ["#{File.dirname(file)}/__dir__.headers", "#{file}.headers"].each do |hdr_file|
-          next unless File.file?(hdr_file)
-
-          declared = Hash.new {|fields, name| fields[name] = [] }
-          File.read(hdr_file).each_line do |line|
-            name, val = line.split(':', 2)
-            declared[name.strip.downcase] << val.strip if name && val
-          end
-          # (…one declared more than once sent more than once)
-          declared.each {|name, values| resp_headers[name] = values.size == 1 ? values.first : values }
-        end
+        resp_headers = {'content-type' => ct, **WptRunner.declared_headers(file, path, req)}
         # wptserve `?pipe=` response transforms: support the ones the corpus uses on a static
         # file — `header(name,value[,append])` (set a response header; the CORS tests inject
         # Access-Control-Allow-Origin this way), `status(code)`, and `trickle(...)`'s `d<seconds>`
@@ -1111,6 +1130,12 @@ module WptRunner
   JS_TREES[1..-2].split(',').each do |tree|
     raise "JS_TREES names #{tree}, which is not vendored" unless VENDORED_TREES.any? {|v| tree == v || tree.start_with?("#{v}/") || v.start_with?("#{tree}/") }
   end
+  # (…and each single test file a markup page outside every vendored tree: a `.any.js` one would be scanned as markup and
+  # dropped without a word, one inside a tree run twice)
+  VENDORED_TEST_FILES.each do |rel|
+    raise "WPT_VERSION's test files name #{rel}, which is no markup page" unless rel.match?(/\.(html|htm|xhtml|xht)\z/)
+    raise "WPT_VERSION's test files name #{rel}, which a vendored tree holds" if VENDORED_TREES.any? {|v| rel.start_with?("#{v}/") }
+  end
 
   def test_files
     @test_files ||= (harness_files + js_files + reftest_files).sort
@@ -1144,7 +1169,8 @@ module WptRunner
 
   # Harness tests: they pull in testharness.js and report subtests of their own. WPT's manifest asks for a
   # `<script src="/resources/testharness.js">` ELEMENT (sourcefile.py `testharness_nodes`), not the text: a page
-  # that only shows the tag (content-security-policy/README.html, as `&lt;script src=…`) is no test.
+  # that only shows the tag (content-security-policy/README.html, as `&lt;script src=…`) is no test. The pattern
+  # script/vendor_wpt.mjs keeps a harness-only tree's tests by is this one: keep the two alike.
   TESTHARNESS_SCRIPT = %r{<script\b[^>]*\ssrc\s*=\s*["']?/resources/testharness\.js["'\s>]}in
   def harness_files
     @harness_files ||= candidate_files.select {|rel|

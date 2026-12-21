@@ -342,7 +342,8 @@ const TREES = [
 
 // Single test FILES the gate runs out of a directory not vendored whole — the rest of the directory is a
 // tree of its own above (editing/run, editing/other, …) or not wanted. Each is vendored as it is and scanned
-// as a test exactly as a tree's file is: the list goes to spec/wpt/WPT_VERSION beside the trees.
+// as a test exactly as a tree's file is: the list goes to spec/wpt/WPT_VERSION beside the trees (a markup page, outside
+// every tree — WptRunner checks both). One taken off the list is not deleted: remove its file by hand.
 //   - editing/event.html: the `beforeinput` / `input` events execCommand fires, and which element they fire at.
 const TEST_FILES = ['editing/event.html'];
 
@@ -594,7 +595,8 @@ function keepInHarnessOnlyTree(path, buf) {
   // (…its type flag what comes after the last `-` up to the first `.`, as sourcefile.py reads it: `-manual.https.html`)
   if (/-(ref|notref|manual)(\.[^/.]+)*\.(html|htm|xht|xhtml)$/i.test(path)) return false;
   // A `<script src="/resources/testharness.js">` element, as WPT's manifest and `WptRunner#harness_files` ask — not
-  // the text, which a page about the harness shows too.
+  // the text, which a page about the harness shows too. The same pattern as WptRunner::TESTHARNESS_SCRIPT: keep the two
+  // alike.
   return /<script\b[^>]*\ssrc\s*=\s*["']?\/resources\/testharness\.js["'\s>]/i.test(buf.toString('latin1'));
 }
 

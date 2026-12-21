@@ -190,4 +190,7 @@
   pause) passed in 1 of 4 runs, 2026-12-21: the entry is stale only where a wall-clock second went by.
 "fetch/http-cache/cc-request.any.js": >-
   "HTTP cache does use aged stale response when request contains Cache-Control: max-stale that permits its use"
-  (`max-age=1`, a 3 s virtual pause, then `max-stale=1000`) failed in 1 of 4 runs, 2026-12-21, for the same two clocks.
+  (`max-age=1`, a 3 s virtual pause, then `max-stale=1000`) failed in 1 of 4 runs, 2026-12-21: the entry is reused
+  as a FRESH one where no wall-clock second went by, and where one did it is stale and the request's `max-stale`,
+  which the cache does not read (nor any request Cache-Control directive: 9 subtests per global fail on that
+  alone), cannot let it be reused.
