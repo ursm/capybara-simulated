@@ -333,6 +333,10 @@ pub(crate) const STATE_IS_VALUE: u32 = 1 << 11;
 pub(crate) const STATE_DIRTY_BY_USER: u32 = 1 << 12;
 pub(crate) const STATE_USER_INTERACTED: u32 = 1 << 14;
 pub(crate) const STATE_HAS_FILES: u32 = 1 << 15;
+// …and a value-mode input's live value its own with its dirty value flag false: one a type change sanitized out of the
+// value its attribute gave it, which the attribute's next change sets again (HTML §4.10.5.4) — where no live value at all
+// is the clean value its attribute gives.
+pub(crate) const STATE_CLEAN_VALUE: u32 = 1 << 26;
 // …and an option's selectedness flags (HTML §4.10.10): dirty — set by script or the user, after which its `selected`
 // attribute no longer drives it — and initialised from that attribute once.
 pub(crate) const STATE_SELECTED_DIRTY: u32 = 1 << 16;
@@ -2340,9 +2344,11 @@ impl RealmArena {
     }
 
     // A form control's live value written — `units`, or none back to its default — and whether it changed (the state
-    // its pseudo-classes read with it: `:placeholder-shown`, `:valid`, …).
+    // its pseudo-classes read with it: `:placeholder-shown`, `:valid`, …). (…its dirty value flag set by a value,
+    // whatever it was: `keep_clean_value` the one write that leaves it false)
     pub(crate) fn write_live_value(&mut self, id: NodeId, units: Option<Box<[u16]>>) -> bool {
         let Some(node) = self.get_mut(id) else { return false };
+        node.state &= !STATE_CLEAN_VALUE;
         if node.value == units {
             return false;
         }

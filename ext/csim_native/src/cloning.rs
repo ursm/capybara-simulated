@@ -7,7 +7,7 @@
 // `<dialog>`'s.
 
 use web_atoms::ns;
-use crate::dom::{NodeData, NodeId, NodeKind, RealmArena, STATE_CHECKED, STATE_CHECKED_DIRTY, STATE_INDETERMINATE, STATE_IS_VALUE};
+use crate::dom::{NodeData, NodeId, NodeKind, RealmArena, STATE_CHECKED, STATE_CLEAN_VALUE, STATE_CHECKED_DIRTY, STATE_INDETERMINATE, STATE_IS_VALUE};
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     crate::dom::register(scope, ns, "cloneTree", clone_tree_op);
@@ -317,7 +317,7 @@ fn set_clone_shadow_root_hook(scope: &mut v8::PinScope<'_, '_>, args: v8::Functi
 // steps of their own for it (`bindings_steps`, an image, a select, a namespaced attribute's names).
 fn copy_of(n: &NodeData) -> (NodeData, u32, Option<Box<[u16]>>, bool) {
     let control = n.is_html_named("input") || n.is_html_named("textarea");
-    let state = n.state & if control { STATE_IS_VALUE | STATE_CHECKED_DIRTY | STATE_CHECKED | STATE_INDETERMINATE } else { STATE_IS_VALUE };
+    let state = n.state & if control { STATE_IS_VALUE | STATE_CHECKED_DIRTY | STATE_CHECKED | STATE_INDETERMINATE | STATE_CLEAN_VALUE } else { STATE_IS_VALUE };
     let data = NodeData {
         local_name: n.local_name.clone(),
         ns: n.ns.clone(),

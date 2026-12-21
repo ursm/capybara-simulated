@@ -55887,6 +55887,9 @@ html/semantics/forms/the-input-element/checkable-active-onblur.html:
 html/semantics/forms/the-input-element/color.window.js:
 - "[harness] ERROR"
 - "[harness] no subtests"
+html/semantics/forms/the-input-element/input-type-change-value.html:
+- With focus
+- Without focus
 html/semantics/forms/the-input-element/radio-focused-and-scrolled-into-view.html:
 - Focusing offscreen radio via keyboard should scroll it into view
 html/semantics/forms/the-input-element/range-list-added-repaint.html:
