@@ -184,7 +184,9 @@ RSpec.describe 'a navigation the document a navigation made plans as it loads' d
     end
   end
 
-  # (…by a read that waits for nothing: the page it reads is the one a browser would show, its match or not)
+  # (…by a read that waits for nothing: the page it reads is the one a browser would show, its match or not — three hops
+  # in one read, so these hold the several passes a poll as the long chain below does: at one pass a poll a read takes a
+  # hop, and they read `chain2`, `chain1`)
   {
     'find'        => ->(s) { s.find('p', wait: 0).text },
     'title'       => ->(s) { s.title },
