@@ -5611,6 +5611,8 @@ fn measure_uncached(
                     for (ci, x, y) in ll.floats {
                         boxes[ci].x = x - bfc_x;
                         boxes[ci].y = y - bfc_y;
+                        // (…a float of a later line suppressed with it, as one placed below the point is taken for)
+                        boxes[ci].suppressed = clamp.is_some_and(|(_, bottom)| y - bfc_top >= bottom);
                     }
                     if n.starts_bfc && fc.items.len() > floats_before {
                         let own = fc.items.split_off(floats_before);
@@ -5695,10 +5697,12 @@ fn measure_uncached(
     };
     // Where the flow stood at a line-clamp container's clamp point (`LineClampPass`), where this block holds it: its
     // automatic height ends there — the cursor, the margin open at it, and whether a child was in flow before it — and
-    // the child it stands before, from which on none gives the block a baseline.
+    // the in-flow child it is in or right after (`clamp_holder`), past which every child is suppressed and none gives the
+    // block a baseline.
     let clamp_entered = line_clamped();
     let mut clamp_at: Option<(f64, CMargin, bool)> = None;
-    let mut clamp_child: Option<usize> = None;
+    let mut last_in_flow: Option<usize> = None;
+    let mut clamp_holder: Option<usize> = None;
 
     for &c in &children[i] {
         let cn = inputs[c].get();
@@ -5740,8 +5744,9 @@ fn measure_uncached(
         }
         if clamp_at.is_none() && line_clamp_behind(Some(c), clamp_entered) {
             clamp_at = Some((cursor, pending, has_child));
-            clamp_child = Some(c);
+            clamp_holder = last_in_flow;
         }
+        last_in_flow = Some(c);
         // A box that starts its own context, placed at `$cy` beside the floats (§9.5): its whole border box goes in
         // the band they leave there, sized to it (an auto width narrows to it, a declared one keeps its size); a box
         // too WIDE for the band drops below the float instead and re-places in the widened band below it.
@@ -6101,25 +6106,30 @@ fn measure_uncached(
 
     if clamp_at.is_none() && line_clamp_behind(None, clamp_entered) {
         clamp_at = Some((cursor, pending, has_child));
+        clamp_holder = last_in_flow;
     }
     let (cursor, pending, has_child) = clamp_at.unwrap_or((cursor, pending, has_child));
     if n.line_clamp > 0 {
         boxes[i].clamp_point = clamp_at.map(|_| cursor + pending.value());
     }
-    // (…and the boxes in flow from the one it stands before on are suppressed — a float too, not an out-of-flow box, whose
-    // containing block decides it. Asked only where a line-clamp container counts, as every box in its flow is measured
-    // afresh; a flag a container that no longer clamps leaves behind is read as none, hit_test.rs `suppressed_at`)
+    // (…and the boxes past its holder are suppressed — "any in-flow or floating boxes that follow the clamp point", not an
+    // out-of-flow box, whose containing block decides it. Asked only where a line-clamp container counts, as every box in
+    // its flow is measured afresh; a flag a container that no longer clamps leaves behind is read as none, hit_test.rs
+    // `suppressed_at`)
+    let kept = match (clamp_at, clamp_holder) {
+        (None, _) => children[i].len(),
+        (Some(_), Some(h)) => children[i].iter().position(|&c| c == h).map_or(0, |at| at + 1),
+        (Some(_), None) => 0,
+    };
     if line_clamping() {
-        let mut after = false;
-        for &c in &children[i] {
-            after |= Some(c) == clamp_child;
-            boxes[c].suppressed = after && inputs[c].get().out_of_flow == 0;
+        for (at, &c) in children[i].iter().enumerate() {
+            boxes[c].suppressed = at >= kept && inputs[c].get().out_of_flow == 0;
         }
     }
 
-    // The block's baselines: the first / last in-flow, non-floated child that has one (`child_baselines`) — before the clamp
-    // point, the boxes it suppresses "not taken into account" (CSS Overflow 4 §5.3.1).
-    let (fb, lb, ib) = child_baselines(children[i].iter().copied().take_while(|&c| Some(c) != clamp_child), inputs, boxes);
+    // The block's baselines: the first / last in-flow, non-floated child that has one (`child_baselines`) — of the
+    // children before the clamp point, the boxes it suppresses "not taken into account" (CSS Overflow 4 §5.3.1).
+    let (fb, lb, ib) = child_baselines(children[i][..kept].iter().copied(), inputs, boxes);
     boxes[i].first_baseline = fb;
     boxes[i].last_baseline = lb;
     boxes[i].inline_block_baseline = ib;

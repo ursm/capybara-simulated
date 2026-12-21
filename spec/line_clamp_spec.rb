@@ -163,18 +163,24 @@ RSpec.describe 'line clamping' do
     end
   end
 
-  # …and through the blocks of its flow: the lines of the block holding the clamp point are suppressed past it and a block
-  # after it is, whole; the lines of an inline-block on a line before it are no lines of the container's flow, and keep
-  # their hit below it. (Chrome hits all three; Firefox, Playwright's build, the first two.)
+  # …and through the blocks of its flow: the lines of the block holding the clamp point are suppressed past it, a block
+  # after it is, whole, and so is a float after it — of a later line, or after the block holding it (§5.3.1 "any in-flow
+  # or floating boxes that follow the clamp point"); the lines of an inline-block on a line before it are no lines of the
+  # container's flow, and keep their hit below it. Chrome hits all but the floats after a block, which neither engine
+  # hits; Firefox (Playwright's build) hits the same but the inline-block's lines.
   it 'hits none of the suppressed content of its blocks' do
+    float = ->(id) { %(<div id="#{id}" style="float:left;width:40px;height:40px"></div>) }
     body = %(<div id="a" style="#{LINE_CLAMP_STYLE};width:300px"><div>aa</div><div><span id="as">bb<br>cc<br>dd</span></div></div><div style="height:60px"></div>) +
+           %(<div id="f1" style="#{LINE_CLAMP_STYLE};width:300px">aa<br>bb<br>cc#{float.call('g1')}</div><div style="height:60px"></div>) +
+           %(<div id="f2" style="#{LINE_CLAMP_STYLE};width:300px"><div>aa<br>bb<br>cc</div>#{float.call('g2')}<div>dd</div></div><div style="height:60px"></div>) +
+           %(<div id="f3" style="#{LINE_CLAMP_STYLE};width:300px"><div>aa<br>bb<br>cc</div>#{float.call('g3')}</div><div style="height:60px"></div>) +
            %(<div id="b" style="#{LINE_CLAMP_STYLE};width:300px">aa<br>bb <span style="display:inline-block;width:60px;vertical-align:top"><span id="bs">xx<br>yy<br>zz</span></span><br>cc</div><div style="height:60px"></div>) +
            %(<div id="c" style="#{LINE_CLAMP_STYLE};width:300px"><div>aa</div><div>bb</div><div id="cb">cc</div></div><div style="height:60px"></div>)
     with_simulated_session(page(body)) do |s|
       s.visit '/'
-      expect(s.evaluate_script(<<~JS)).to eq(['as', '', 'bs', 'bs', ''])
+      expect(s.evaluate_script(<<~JS)).to eq(['as', '', 'bs', 'bs', '', '', '', ''])
         (() => { const at = (id, dx, dy) => { const r = document.getElementById(id).getBoundingClientRect(); return document.elementFromPoint(r.x + dx, r.y + dy).id; };
-                 return [at('a', 5, 30), at('a', 5, 50), at('b', 40, 30), at('b', 40, 50), at('c', 5, 50)]; })()
+                 return [at('a', 5, 30), at('a', 5, 50), at('b', 40, 30), at('b', 40, 50), at('c', 5, 50), at('g1', 5, 5), at('g2', 5, 5), at('g3', 5, 5)]; })()
       JS
     end
   end
