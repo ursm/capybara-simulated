@@ -1286,7 +1286,9 @@ pub(crate) struct Box {
     // overflows the box is scrollable overflow (geometry.rs `extent`) — none for a box that lays out no lines.
     pub(crate) line_rect: Option<[f64; 4]>,
     // A line-clamp container's CLAMP POINT, from its border box's top, where it has one (`LineClampPass`): its content
-    // after it is visually suppressed — no scrollable overflow of the box (geometry.rs `extent`).
+    // after it is visually suppressed — no hit (hit_test.rs `suppressed_at`). It is scrollable overflow all the same, where
+    // CSS Overflow 4 §5.3 says it does not "extend the scrollable overflow area": Chrome and Firefox both scroll the whole
+    // content, and a page's "Read more" asks `scrollHeight > clientHeight` of the clamped box (geometry.rs `extent`).
     pub(crate) clamp_point: Option<f64>,
     // Whether the box is VISUALLY SUPPRESSED (§5.3.1): one a line-clamp container's flow holds after its clamp point — an
     // in-flow child of a block from the box the point stands before on, or an atomic of a line after it — and so painted

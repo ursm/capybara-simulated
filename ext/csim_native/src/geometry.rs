@@ -1135,19 +1135,10 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
     let [x, y, w, h] = if Some(id) == arena.layout_root { root_scroll_seed(arena, id)? } else { placed_box(arena, id)? };
     let mut e = Extent { outer: [x, y, x + w, y + h], inflow: NO_REACH, kids: NO_REACH };
     let node = arena.get(id)?;
-    // (…but none of what a line-clamp container's flow holds after its clamp point, which is visually suppressed and "does
-    // not … extend the scrollable overflow area" (CSS Overflow 4 §5.3): a box or a line starting past it not at all, one
-    // before it only down to it — what of it reaches further goes with the rest, as the flow does not say which that is)
-    let clamp = laid(arena, node).and_then(|b| b.clamp_point.map(|p| b.y + p));
-    let short = |reach: [f64; 4]| match clamp {
-        Some(at) if reach[1] >= at => NO_REACH,
-        Some(at) => [reach[0], reach[1], reach[2], reach[3].min(at)],
-        None => reach,
-    };
     // (…its LINE BOXES' content, which the scrollable overflow holds as it holds boxes — a `nowrap` line, an unbreakable
     // word — and which the end padding follows as an in-flow child's margin box does)
     if let Some((bx, [l, t, r, b])) = laid(arena, node).and_then(|b| Some(((b.x, b.y), b.line_rect?))) {
-        let reach = short([bx.0 + l, bx.1 + t, bx.0 + r, bx.1 + b]);
+        let reach = [bx.0 + l, bx.1 + t, bx.0 + r, bx.1 + b];
         union(&mut e.outer, reach);
         union(&mut e.kids, reach);
         union(&mut e.inflow, reach);
@@ -1168,7 +1159,6 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
             continue;
         }
         let Some(reach) = clipped_reach(arena, c, b) else { continue };
-        let reach = if b.is_some_and(|b| b.out_of_flow != 0) { reach } else { short(reach) };
         union(&mut e.outer, reach);
         union(&mut e.kids, reach);
         let Some(b) = b.filter(|b| b.out_of_flow == 0) else { continue };
@@ -1176,7 +1166,7 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
         // place the flow gave it, its own relative shift taken back off)
         let m = if margin_box_applies(arena, c) { b.edges.map_or([0.0; 4], |e| [e[8], e[9], e[10], e[11]]) } else { [0.0; 4] };
         let [fx, fy] = [b.x - b.rel[0], b.y - b.rel[1]];
-        union(&mut e.inflow, short([fx - m[3], fy - m[0], fx + b.w + m[1], fy + b.h + m[2]]));
+        union(&mut e.inflow, [fx - m[3], fy - m[0], fx + b.w + m[1], fy + b.h + m[2]]);
     }
     // (…the root's content the absolute elements in the top layer too, its siblings as they are rendered: Chrome, a popover
     // at `top: 2000px` in a 1000px `overflow: auto` box leaves the box 1000 tall and makes the page 2034)
@@ -1191,7 +1181,7 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
     }
     // (…and the anonymous boxes the pass made of its content, which reach as far as their boxes)
     for &[ax, ay, aw, ah] in node.anon_boxes.as_deref().unwrap_or(&[]) {
-        let reach = short([ax, ay, ax + aw, ay + ah]);
+        let reach = [ax, ay, ax + aw, ay + ah];
         union(&mut e.outer, reach);
         union(&mut e.kids, reach);
         union(&mut e.inflow, reach);

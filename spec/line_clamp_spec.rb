@@ -12,7 +12,8 @@ require_relative 'support/layout_golden'
 # clamp point is the first clamp opportunity after its Nth in-flow line box — the lines of a box establishing an
 # independent formatting context not counted — and whose content after that point is visually suppressed: laid out where it
 # would be, not painted, and left out of the automatic block size of the container and of every block container that holds
-# the point, and out of the scrollable overflow area. Every page is laid out in 300px of 16px monospace, Chrome's lines 22
+# the point. (Not out of the scrollable overflow area, which the spec says too: Chrome and Firefox both scroll the whole
+# content, and a page's "Read more" asks `scrollHeight > clientHeight` of the clamped box.) Every page is laid out in 300px of 16px monospace, Chrome's lines 22
 # tall; Firefox's figures are its own fonts' (17px lines) and quoted in LINES where they are compared.
 RSpec.describe 'line clamping' do
   LINE_CLAMP_TEXT = 'aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz' # three lines in 300px
@@ -57,17 +58,19 @@ RSpec.describe 'line clamping' do
     end
   end
 
-  # The container's height ends at the clamp point, its content after it suppressed — Chrome's figures, and Firefox's in
-  # its own lines but where noted.
+  # The container's height ends at the clamp point, its content after it suppressed but still scrolled — [height,
+  # scrollHeight, clientHeight], Chrome's figures, and Firefox's in its own lines but where noted.
   {
     # (Firefox 2 lines, 34)
-    'clamps three lines to two' => [wrap("#{LINE_CLAMP_STYLE};overflow:hidden"), [44, 44, 44]],
+    'clamps three lines to two' => [wrap("#{LINE_CLAMP_STYLE};overflow:hidden"), [44, 66, 44]],
     # …whatever its `overflow`: suppressed content is "treated as content hidden by 'overflow: clip'" (Firefox 34)
-    'clamps whether or not it clips' => [wrap(LINE_CLAMP_STYLE), [44, 44, 44]],
+    'clamps whether or not it clips' => [wrap(LINE_CLAMP_STYLE), [44, 66, 44]],
     # …its padding and border around the two lines (Chrome 58)
-    'keeps its own edges round the clamped lines' => [wrap("#{LINE_CLAMP_STYLE};overflow:hidden;padding:5px;border:2px solid"), [58, 54, 54]],
-    'counts in its own line height' => [wrap("#{LINE_CLAMP_STYLE};overflow:hidden;line-height:20px"), [40, 40, 40]],
-    'clamps to one line' => [wrap("#{LINE_CLAMP_STYLE};overflow:hidden;-webkit-line-clamp:1"), [22, 22, 22]],
+    'keeps its own edges round the clamped lines' => [wrap("#{LINE_CLAMP_STYLE};overflow:hidden;padding:5px;border:2px solid"), [58, 76, 54]],
+    # (Chrome scrolls 61: its last line's glyphs reach 1px past the 20px line box, a gap of the line model that is no
+    # clamp's — a 40px box of the same lines without one scrolls 61 too)
+    'counts in its own line height' => [wrap("#{LINE_CLAMP_STYLE};overflow:hidden;line-height:20px"), [40, 60, 40]],
+    'clamps to one line' => [wrap("#{LINE_CLAMP_STYLE};overflow:hidden;-webkit-line-clamp:1"), [22, 66, 22]],
     # …and no clamp point for content with fewer lines, nor with exactly N and nothing after them (§5.2: "there are no clamp
     # opportunities after it")
     'leaves fewer lines be' => [wrap("#{LINE_CLAMP_STYLE};-webkit-line-clamp:5", 'aa bb cc dd'), [22, 22, 22]],
@@ -80,16 +83,15 @@ RSpec.describe 'line clamping' do
     'needs the -webkit-box display' => [wrap('display:block;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden'), [66, 66, 66]],
     'does not take a flow-root' => [wrap('display:flow-root;-webkit-box-orient:vertical;-webkit-line-clamp:1;overflow:hidden', 'aa<br>bb'), [44, 44, 44]],
     # …nor does the inline one: an `inline-block` that clamps (Chrome 44 at x 28.81)
-    'clamps a -webkit-inline-box' => [%(<div style="width:300px">xx <div id="m" style="display:-webkit-inline-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;width:100px">aa bb cc dd ee ff gg hh ii jj</div> yy</div>), [44, 44, 44]],
+    'clamps a -webkit-inline-box' => [%(<div style="width:300px">xx <div id="m" style="display:-webkit-inline-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;width:100px">aa bb cc dd ee ff gg hh ii jj</div> yy</div>), [44, 88, 44]],
     # The lines of an independent formatting context are not the container's (§5.2): an inline-block's three are one line
     # of the container, and a flex child's are none (Chrome 88 and 110; Firefox likewise in its lines)
-    "skips an inline-block's lines" => [wrap("#{LINE_CLAMP_STYLE};overflow:hidden", '<span style="display:inline-block">aa<br>bb<br>cc</span> dd<br>ee<br>ff'), [88, 88, 88]],
+    "skips an inline-block's lines" => [wrap("#{LINE_CLAMP_STYLE};overflow:hidden", '<span style="display:inline-block">aa<br>bb<br>cc</span> dd<br>ee<br>ff'), [88, 110, 88]],
     "skips a flex child's lines" => [wrap("#{LINE_CLAMP_STYLE};overflow:hidden", '<div style="display:flex">aa<br>bb<br>cc</div>dd<br>ee<br>ff'), [110, 110, 110]],
     'counts lines after a block' => [wrap("#{LINE_CLAMP_STYLE};-webkit-line-clamp:3", '<div style="height:30px"></div>aa<br>bb<br>cc<br>dd'), [96, 96, 96]],
-    # A float after the clamp point is suppressed with the rest, and no float makes a line-clamp container taller (§5.3.1:
-    # it is "visually clipped to the … block-end content edge" and does "not contribute to the scrollable overflow area"):
-    # Chrome 44 tall but 122 to scroll, Firefox likewise (117).
-    'leaves a float out' => [wrap("#{LINE_CLAMP_STYLE};overflow:hidden", 'aa<br>bb<div style="float:left;height:100px;width:20px"></div><br>cc'), [44, 44, 44]]
+    # A float after the clamp point is suppressed with the rest, and no float makes a line-clamp container taller (§5.3.1
+    # "visually clipped to the … block-end content edge"), though it scrolls: Chrome 122, Firefox likewise (117).
+    'leaves a float out' => [wrap("#{LINE_CLAMP_STYLE};overflow:hidden", 'aa<br>bb<div style="float:left;height:100px;width:20px"></div><br>cc'), [44, 122, 44]]
   }.each do |name, (body, want)|
     it name do
       expect(figures(body).first).to eq(want)
@@ -100,7 +102,7 @@ RSpec.describe 'line clamping' do
   # alike: `#b`'s three lines are cut to its first, and `#c` sits right under it.
   it 'ends every block holding the clamp point there' do
     body = self.class.wrap("#{LINE_CLAMP_STYLE};overflow:hidden", %(<div>aa</div><div id="b">#{LINE_CLAMP_TEXT}</div><div id="c">tail</div>))
-    expect(figures(body, %w[b c])).to eq([[44, 44, 44], [22, 22], [44, 22]])
+    expect(figures(body, %w[b c])).to eq([[44, 88, 44], [22, 22], [44, 22]])
   end
 
   # The clamp opportunity between two block siblings counts (§5.3.1 "A point between two in-flow block-level sibling boxes"):
@@ -108,7 +110,7 @@ RSpec.describe 'line clamping' do
   # 64 (34 + 30) — the spec, and Chrome, decide it.
   it 'clamps between two blocks' do
     body = self.class.wrap("#{LINE_CLAMP_STYLE};overflow:hidden", '<div>aa<br>bb</div><div id="b" style="height:30px"></div>')
-    expect(figures(body, %w[b])).to eq([[44, 44, 44], [44, 30]])
+    expect(figures(body, %w[b])).to eq([[44, 74, 44], [44, 30]])
   end
 
   # The block holding the clamp point keeps its end margin: it is no suppressed box (§5.3.1 suppresses boxes and line boxes
@@ -116,15 +118,28 @@ RSpec.describe 'line clamping' do
   # Chrome drops the margin (54). The spec does not name a margin either way: a question recorded for the user.
   it "keeps the clamped block's end margin" do
     body = self.class.wrap("#{LINE_CLAMP_STYLE};overflow:hidden", %(<p id="b" style="margin:10px 0">#{LINE_CLAMP_TEXT}</p>))
-    expect(figures(body, %w[b])).to eq([[64, 64, 64], [10, 44]])
+    expect(figures(body, %w[b])).to eq([[64, 76, 64], [10, 44]])
   end
 
-  # The suppressed content extends no scrollable overflow area (§5.3: visually suppressed content "does not affect layout or
-  # otherwise extend the scrollable overflow area"): `scrollHeight` is the clamped height. Chrome and Firefox both still
-  # scroll the whole text (66, and Firefox's 85 for its five lines) — the spec says otherwise, and its note says why:
-  # "implementations of the legacy '-webkit-line-clamp' property have not behaved identically to what is specified here".
-  it 'scrolls none of the suppressed content' do
-    expect(figures(self.class.wrap("#{LINE_CLAMP_STYLE};overflow:auto")).first).to eq([44, 44, 44])
+  # The suppressed content is scrollable overflow all the same — where §5.3 says it does "not … extend the scrollable
+  # overflow area", Chrome and Firefox agree it does, and a page's "Read more" asks `scrollHeight > clientHeight`: a
+  # clamped box scrolls the suppressed lines into view, down and across (a `nowrap` line and a wide block after the point),
+  # and a suppressed box answers its place in the flow. [scrollHeight, scrollWidth, scrollTop scrolled to the end] of each,
+  # and the suppressed span's top once scrolled — Chrome's figures; Firefox's alike in its own lines and advances.
+  it 'scrolls all of the suppressed content' do
+    style = "#{LINE_CLAMP_STYLE};width:300px;overflow:hidden"
+    body = %(<div class="m" style="#{style}">aa<br>bb<br><span id="s">cc</span></div>) +
+           %(<div class="m" style="#{style}">aa<br>bb<br><span style="white-space:nowrap">#{'c' * 50}</span></div>) +
+           %(<div class="m" style="#{style}"><div>aa<br>bb</div><div style="width:500px;height:10px"></div></div>) +
+           %(<div class="m" style="#{LINE_CLAMP_STYLE};width:300px;overflow:auto;height:30px">#{LINE_CLAMP_TEXT}</div>)
+    with_simulated_session(page(body)) do |s|
+      s.visit '/'
+      expect(s.evaluate_script(<<~JS)).to eq([[66, 300, 22], [66, 480, 22], [54, 500, 10], [66, 300, 36], 22])
+        (() => { const ms = [...document.querySelectorAll('.m')];
+                 const got = ms.map((m) => { m.scrollTop = 1000; return [m.scrollHeight, m.scrollWidth, m.scrollTop]; });
+                 return [...got, document.getElementById('s').getBoundingClientRect().y - ms[0].getBoundingClientRect().y]; })()
+      JS
+    end
   end
 
   # A line-clamp container's baselines leave the suppressed boxes out (§5.3.1 "except that visually suppressed boxes are not
