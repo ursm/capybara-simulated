@@ -409,23 +409,33 @@ pub(crate) struct Extent {
     pub(crate) saw_out: (bool, bool),
 }
 
-// What the walk of a container's child box — a block in its flow, or a flex item — reads from outside the child's subtree,
-// which splicing it back from the last pass needs to be what it was (`Walk::splice`): the floats its formatting context
-// had placed on each side when it began (whether its `clear` separates it), the parent's `align` / `<center>`
-// (`legacy_align`) and direction (an inline-start float's side), whether it makes its children items, each of a context
-// of its own, though it skips them and lays them out as blocks (`establishes_bfc`), and whether the child is walked as
-// one of them, the viewport (a fixed box's containing block) and the flow it has, the principal one, and the root font
-// size (an `<svg>`'s em attributes).
+// What the walk of a container's child box (`Part`) reads from outside the child's subtree, which splicing it back from
+// the last pass needs to be what it was (`Walk::splice`): the floats its formatting context had placed on each side when
+// it began (whether its `clear` separates it), its ancestors' `align` / `<center>` (`legacy_align`), the parent's
+// direction (an inline-start float's side), whether it makes its children items, each of a context of its own, though it
+// skips them and lays them out as blocks (`establishes_bfc`), what the child is to it, the viewport (a fixed box's
+// containing block) and the flow it has, the principal one, and the root font size (an `<svg>`'s em attributes).
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Ctx {
     saw_in: (bool, bool),
     legacy_align: u8,
     parent_rtl: bool,
     items: bool,
-    flex_item: bool,
+    part: Part,
     basis: [u64; 2],
     principal: Flow,
     root_font_size: u64,
+}
+// What a child box is to its container, and what its walk reads of the container as that: a block in its flow, a float,
+// or an atomic inline on its lines; a flex item; a grid item, with its container's `justify-items` and `align-items` and
+// whether the container's inline axis starts at the right (`grid_self`); or a table cell, with the borders it collapses to
+// with its neighbours, where it does (`Walk::collapse`).
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Part {
+    Flow,
+    FlexItem,
+    GridItem([u8; 3]),
+    Cell(Option<[u64; 4]>),
 }
 
 // A subtree spliced back: the record it went in at, the record it was at in the last pass, and how many records it holds.
@@ -557,7 +567,6 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
         anon: Vec::new(),
         extents: Vec::new(),
         prior,
-        attempts: 0,
         spliced: Vec::new(),
         root_font_size: None,
         holds_block: RefCell::new(FxHashMap::default()),
@@ -873,9 +882,6 @@ struct Walk<'a> {
     // The last kept pass, which an unchanged subtree is spliced back from (`splice`) — None where there is none, or
     // where the pass has to be walked whole (a pass that paints, the reuse check's second walk).
     prior: Option<&'a Prior>,
-    // How deep in an ATTEMPT the walk is — `mixed_block`'s group, taken back if it makes no line: nothing is spliced in
-    // one, whose taking back would have to take the splice back too.
-    attempts: u32,
     spliced: Vec<Splice>,
     root_font_size: Option<f64>,
     // Which inline boxes hold a block-level one (`holds_block_level`), asked of each by every box up and down from it.
@@ -1549,7 +1555,7 @@ enum Kid {
 // What a block's child is to its flow (`flow_part`): nothing, white space that collapses away, inline content, or a box
 // of its own there.
 #[derive(Clone, Copy, PartialEq)]
-enum Part {
+enum FlowPart {
     Nothing,
     Space,
     Inline,
@@ -1631,6 +1637,8 @@ struct Mark {
     inputs: usize,
     anon: usize,
     runs: usize,
+    grids: usize,
+    spliced: usize,
     entries: usize,
     inlines: usize,
     maths: usize,
@@ -2577,12 +2585,12 @@ impl<'a> Walk<'a> {
         let mut open_table = false;
         for &c in kids {
             match self.flow_part(c, ws_mode)? {
-                Part::Nothing | Part::Space => {}
-                Part::Inline => {
+                FlowPart::Nothing | FlowPart::Space => {}
+                FlowPart::Inline => {
                     inline = true;
                     open_table = false;
                 }
-                Part::Kid(Kid::Table(_)) => {
+                FlowPart::Kid(Kid::Table(_)) => {
                     if open_table {
                         tables.last_mut().expect("an open run").push(c);
                         blocks.push((c, Kid::InTable));
@@ -2594,12 +2602,12 @@ impl<'a> Walk<'a> {
                     in_flow = true;
                 }
                 // (…a broken inline box is both: the pieces of it on lines, the boxes it is broken around between them)
-                Part::Kid(Kid::Split) => {
+                FlowPart::Kid(Kid::Split) => {
                     inline = true;
                     in_flow = true;
                     open_table = false;
                 }
-                Part::Kid(kid) => {
+                FlowPart::Kid(kid) => {
                     blocks.push((c, kid));
                     in_flow |= kid == Kid::Block;
                     open_table = false;
@@ -2634,8 +2642,7 @@ impl<'a> Walk<'a> {
                 Kid::OutOfFlow => {
                     self.out_of_flow(c, idx)?;
                 }
-                Kid::Block => self.child_box(c, idx, style, false)?,
-                Kid::Float => self.record(c, idx)?,
+                Kid::Block | Kid::Float => self.child_box(c, idx, style, Part::Flow)?,
                 Kid::Table(t) => self.anonymous_table(&tables[t], idx, style)?,
                 // (…a broken inline box is inline content as well: `mixed_block` takes the block)
                 Kid::InTable | Kid::Split => {}
@@ -2644,33 +2651,31 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
-    // A child box `c` of the container at record `parent` — a block in its flow, or (`flex_item`) one of its flex items:
-    // spliced back from the last pass where it can be (`splice`), walked otherwise — with what its walk read from outside
-    // it kept beside its record, for the next pass.
-    fn child_box(&mut self, c: NodeId, parent: i32, parent_style: &ComputedValues, flex_item: bool) -> Step {
-        let ctx = self.child_ctx(parent, parent_style, flex_item)?;
+    // A child box `c` of the container at record `parent` (`Part`): spliced back from the last pass where it can be
+    // (`splice`), walked otherwise — with what its walk read from outside it kept beside its record, for the next pass.
+    fn child_box(&mut self, c: NodeId, parent: i32, parent_style: &ComputedValues, part: Part) -> Step {
+        let ctx = self.child_ctx(c, parent_style, part)?;
         if self.splice(c, parent, ctx) {
             return Ok(());
         }
         let at = self.inputs.len();
-        self.record(c, parent)?;
+        self.record_as(c, parent, if matches!(part, Part::Cell(_)) { Role::Cell } else { Role::Flow })?;
         if at < self.inputs.len() {
             self.extents[at].ctx = Some(ctx);
         }
         Ok(())
     }
-    fn child_ctx(&mut self, parent: i32, parent_style: &ComputedValues, flex_item: bool) -> Result<Ctx, &'static str> {
+    fn child_ctx(&mut self, c: NodeId, parent_style: &ComputedValues, part: Part) -> Result<Ctx, &'static str> {
         let root_font_size = match self.root_font_size {
             Some(v) => v,
             None => *self.root_font_size.insert(self.root_font_size()?),
         };
-        let parent_node = NodeId::from_i64(self.inputs[parent as usize].nid as i64);
         Ok(Ctx {
             saw_in: self.saw_float,
-            legacy_align: parent_node.map_or(0, |p| self.legacy_align(p)),
+            legacy_align: self.parent_of(c).map_or(0, |p| self.legacy_align(p)),
             parent_rtl: parent_style.get_inherited_box().direction == Direction::Rtl,
             items: parent_style.get_box().clone_display().is_item_container(),
-            flex_item,
+            part,
             basis: [self.basis.w.to_bits(), self.basis.h.to_bits()],
             principal: self.principal,
             root_font_size: root_font_size.to_bits(),
@@ -2683,12 +2688,12 @@ impl<'a> Walk<'a> {
     // position moved to where they go now — its records' parents, run and grid starts and containing blocks inside it, its
     // runs' records and inline entries — the anonymous boxes and inline boxes it holds named to the JS side again, and the
     // floats its formatting context had placed when it was done. False where it cannot be, for the caller to walk it.
-    // (Never in an attempt, never the `<body>`, whose formatting context reads the root's `overflow`, and never a
-    // `<legend>`, which its SIBLINGS make its fieldset's rendered legend or not — a change no stamp of its own records.)
+    // (Never the `<body>`, whose formatting context reads the root's `overflow`, and never a `<legend>`, which its
+    // SIBLINGS make its fieldset's rendered legend or not — a change no stamp of its own records.)
     fn splice(&mut self, c: NodeId, parent: i32, ctx: Ctx) -> bool {
         let Some(prior) = self.prior else { return false };
         let Some(node) = self.arena.get(c) else { return false };
-        if self.attempts > 0 || node.stamp.get() > prior.walked || node.rendering_tag() == "body" || node.is_html_named("legend") {
+        if node.stamp.get() > prior.walked || node.rendering_tag() == "body" || node.is_html_named("legend") {
             return false;
         }
         let Some(&j) = prior.by_nid.get(&c.to_f64().to_bits()) else { return false };
@@ -2808,34 +2813,34 @@ impl<'a> Walk<'a> {
     // content unless it is white space that collapses away; or an element — nothing at `display: none`, else an
     // out-of-flow box, a float, a table box with no table around it, inline content, an inline box holding a block-level
     // box (`holds_block_level`), or a block-level box.
-    fn flow_part(&self, c: NodeId, ws_mode: u8) -> Result<Part, &'static str> {
+    fn flow_part(&self, c: NodeId, ws_mode: u8) -> Result<FlowPart, &'static str> {
         let cn = self.node(c);
         match cn.kind {
             NodeKind::Text => {
                 let child_mode = self.text_ws_mode(c, ws_mode)?;
-                Ok(if has_content(&cn.data) || white_space_only_is_content(&cn.data, child_mode) { Part::Inline } else { Part::Space })
+                Ok(if has_content(&cn.data) || white_space_only_is_content(&cn.data, child_mode) { FlowPart::Inline } else { FlowPart::Space })
             }
             NodeKind::Element => {
                 let cs = self.style(c)?;
                 let cb = cs.get_box();
                 let cd = self.laid_display(c, cb);
                 Ok(if cd.is_none() {
-                    Part::Nothing
+                    FlowPart::Nothing
                 } else if matches!(cb.clone_position(), Position::Absolute | Position::Fixed) {
-                    Part::Kid(Kid::OutOfFlow)
+                    FlowPart::Kid(Kid::OutOfFlow)
                 } else if cb.clone_float() != Float::None {
-                    Part::Kid(Kid::Float)
+                    FlowPart::Kid(Kid::Float)
                 } else if matches!(cd.outside(), DisplayOutside::InternalTable | DisplayOutside::TableCaption) {
-                    Part::Kid(Kid::Table(0))
+                    FlowPart::Kid(Kid::Table(0))
                 } else if !matches!(cd.outside(), DisplayOutside::Inline) {
-                    Part::Kid(Kid::Block)
+                    FlowPart::Kid(Kid::Block)
                 } else if matches!(cd.inside(), DisplayInside::Flow) && self.holds_block_level(c)? {
-                    Part::Kid(Kid::Split)
+                    FlowPart::Kid(Kid::Split)
                 } else {
-                    Part::Inline
+                    FlowPart::Inline
                 })
             }
-            _ => Ok(Part::Nothing),
+            _ => Ok(FlowPart::Nothing),
         }
     }
 
@@ -2893,7 +2898,7 @@ impl<'a> Walk<'a> {
                 // (…one moved with a relative inline box walked afresh: a splice brings its record back as its last chain
                 // left it, and this one adds the chain again)
                 _ if rel.is_some() => self.record(c, idx)?,
-                _ => self.child_box(c, idx, style, false)?,
+                _ => self.child_box(c, idx, style, Part::Flow)?,
             }
             if let Some((_, block_part, rel)) = &part {
                 self.inputs[at as usize].block_part = *block_part;
@@ -2909,22 +2914,22 @@ impl<'a> Walk<'a> {
     fn split_flow(&self, kids: &[NodeId], ws_mode: u8, s: &mut Splitting) -> Step {
         for &c in kids {
             match self.flow_part(c, ws_mode)? {
-                Part::Nothing => {}
+                FlowPart::Nothing => {}
                 // (…white space between the boxes of a run of table boxes is no break in it)
-                Part::Space => s.place(c),
-                Part::Kid(Kid::Table(_)) if s.open_table => s.tables.last_mut().expect("an open run").push(c),
-                Part::Kid(Kid::Table(_)) => {
+                FlowPart::Space => s.place(c),
+                FlowPart::Kid(Kid::Table(_)) if s.open_table => s.tables.last_mut().expect("an open run").push(c),
+                FlowPart::Kid(Kid::Table(_)) => {
                     s.break_run();
                     s.tables.push(vec![c]);
                     s.segs.push(Seg::Box(c, Kid::Table(s.tables.len() - 1), s.path.clone()));
                     s.open_table = true;
                 }
-                Part::Kid(Kid::Block) => {
+                FlowPart::Kid(Kid::Block) => {
                     s.open_table = false;
                     s.break_run();
                     s.segs.push(Seg::Box(c, Kid::Block, s.path.clone()));
                 }
-                Part::Kid(Kid::Split) => {
+                FlowPart::Kid(Kid::Split) => {
                     s.open_table = false;
                     s.place(c);
                     s.pieces.push((c, Piece { kids: Vec::new(), first: true, last: false }));
@@ -2938,7 +2943,7 @@ impl<'a> Walk<'a> {
                     // (…and a run of table boxes inside it ends with it: an anonymous table is of one parent's children)
                     s.open_table = false;
                 }
-                Part::Inline | Part::Kid(_) => {
+                FlowPart::Inline | FlowPart::Kid(_) => {
                     s.open_table = false;
                     s.place(c);
                     s.solid = true;
@@ -2960,10 +2965,7 @@ impl<'a> Walk<'a> {
         rec.display = DISPLAY_TEXT_BLOCK;
         self.push_record(rec);
         let mut g = Gather { block: style, idx: anon, runs: Vec::new(), makes_line: false, floats: Vec::new(), rel: None, isolated: false, pieces };
-        self.attempts += 1;
-        let gathered = self.gather(kids, style, font, ws_mode, wrap, 0.0, &mut g);
-        self.attempts -= 1;
-        gathered?;
+        self.gather(kids, style, font, ws_mode, wrap, 0.0, &mut g)?;
         let holds_oof = g.runs.iter().any(|r| matches!(r, Pending::Oof { .. }));
         let occupies = g.runs.iter().any(|r| matches!(r, Pending::Open { .. } | Pending::Wbr { .. }));
         if !g.makes_line && !occupies && !holds_oof {
@@ -3560,7 +3562,7 @@ impl<'a> Walk<'a> {
             let at = self.inputs.len() as i32;
             let (own_align, own_sides, basis, cross_auto, auto) = match item {
                 FlexItem::Element(c) => {
-                    self.child_box(c, idx, style, true)?;
+                    self.child_box(c, idx, style, Part::FlexItem)?;
                     let cs = self.style(c)?;
                     let (_, auto) = edge_lps(&cs)?;
                     let cpos = cs.get_position();
@@ -4068,10 +4070,11 @@ impl<'a> Walk<'a> {
                 CellEl::El(c) => {
                     // (…a cell collapses by its OWN `border-collapse`, which it inherits but may declare apart)
                     use style::computed_values::border_collapse::T as BorderCollapse;
-                    if let Some(halves) = cell.halves.filter(|_| self.style(*c).is_ok_and(|cs| cs.get_inherited_table().border_collapse == BorderCollapse::Collapse)) {
+                    let halves = cell.halves.filter(|_| self.style(*c).is_ok_and(|cs| cs.get_inherited_table().border_collapse == BorderCollapse::Collapse));
+                    if let Some(halves) = halves {
                         self.collapse.insert(*c, halves);
                     }
-                    self.record_as(*c, at, Role::Cell)?;
+                    self.child_box(*c, at, table_style, Part::Cell(halves.map(|h| h.map(f64::to_bits))))?;
                     let cs = self.style(*c)?;
                     (cell_valign(&cs), size_lp(&cs.get_position().width).and_then(plain_percentage).unwrap_or(f64::NAN), self.pct_height_child(*c)?)
                 }
@@ -4423,6 +4426,8 @@ impl<'a> Walk<'a> {
             inputs: self.inputs.len(),
             anon: self.anon.len(),
             runs: self.runs.len(),
+            grids: self.grids.len(),
+            spliced: self.spliced.len(),
             entries: self.entries.len(),
             inlines: self.inlines.len(),
             maths: self.maths.len(),
@@ -4430,14 +4435,16 @@ impl<'a> Walk<'a> {
             saw_float: self.saw_float,
         }
     }
-    // …every stream, and the float state the attempt's floats marked: a float walked again sees only
-    // the floats before it.
+    // …every stream, the subtrees spliced back in it with theirs, and the float state the attempt's floats marked: a float
+    // walked again sees only the floats before it.
     fn rollback(&mut self, m: Mark) {
         self.inputs.truncate(m.inputs);
         self.extents.truncate(m.inputs);
         self.anon.truncate(m.anon);
         self.runs.truncate(m.runs);
         self.run_texts.truncate(m.runs);
+        self.grids.truncate(m.grids);
+        self.spliced.truncate(m.spliced);
         while self.paint.last().is_some_and(|p| p.run >= m.runs) {
             self.paint.pop();
         }
@@ -4906,8 +4913,7 @@ impl<'a> Walk<'a> {
                     }
                     if b.clone_float() != Float::None {
                         let rec = self.inputs.len() as i32;
-                        self.record(c, g.idx)?;
-                        self.add_chain_rel(rec, g.rel.as_ref());
+                        self.inline_level_box(c, g)?;
                         g.runs.push(Pending::Float { ws: ws_mode, rec });
                         g.floats.push(c);
                         continue;
@@ -4960,8 +4966,7 @@ impl<'a> Walk<'a> {
             };
             let shift = if line_mode != 0 { 0.0 } else { va.map_or(0.0, |va| va.px) };
             let rec = self.inputs.len() as i32;
-            self.record(c, g.idx)?;
-            self.add_chain_rel(rec, g.rel.as_ref());
+            self.inline_level_box(c, g)?;
             let replaced = replaced_or_control(self.arena, c, node);
             g.runs.push(Pending::Atomic { ws: ws_mode, rec, shift, code, figure, line_mode, replaced });
             g.makes_line = true;
@@ -5274,6 +5279,16 @@ impl<'a> Walk<'a> {
             None => base.cloned(),
             Some(own) => Some(base.cloned().unwrap_or_default().plus(&own)),
         })
+    }
+    // An ATOMIC or a FLOAT among the inline content `g` gathers: a child box of its block of lines (`child_box`) — but under
+    // an inline box offset by `position: relative`, walked, the chain of offsets added to its record (`add_chain_rel`),
+    // which one spliced back would hold already.
+    fn inline_level_box(&mut self, c: NodeId, g: &Gather) -> Step {
+        let Some(rel) = g.rel.as_ref() else { return self.child_box(c, g.idx, g.block, Part::Flow) };
+        let rec = self.inputs.len() as i32;
+        self.record(c, g.idx)?;
+        self.add_chain_rel(rec, Some(rel));
+        Ok(())
     }
     // …onto an ATOMIC's or a FLOAT's record, whose containing block is the same block: its lengths
     // into the base its own offset is added to and beside it, its fractions and programs beside them.

@@ -200,6 +200,38 @@ RSpec.describe 'the Rust walk puts back what did not change', engine_global: tru
     expect(got[1]).to be <= 12
   end
 
+  # …and so are a grid's items, a table's cells, the floats of a block and the atomic inlines and floats on its lines — the
+  # last in a block of lines beside a block child too, which is taken back where it makes no line (`Walk::rollback`):
+  # each a child box of its container (`Part`), what its walk reads of the container as that kept beside its record. (A
+  # table's rows are walked again, a record apiece.)
+  {
+    'the items of a grid' => ->(cells) { %(<div style="display:grid;grid-template-columns:1fr 1fr">#{cells.join}</div>) },
+    'the cells of a table' => ->(cells) { %(<table>#{cells.each_slice(2).map {|row| "<tr>#{row.map {|c| "<td>#{c}</td>" }.join}</tr>" }.join}</table>) },
+    'the floats of a block' => ->(cells) { cells.map {|c| %(<div style="float:left;width:40%">#{c}</div>) }.join },
+    'the atomic inlines on its lines' => ->(cells) { %(<p>#{cells.map {|c| %(<span style="display:inline-block">#{c}</span>) }.join(' ')}</p>) },
+    'the floats on its lines beside a block child' => ->(cells) { %(<div>#{cells.map {|c| %(<span style="float:left">#{c}</span>) }.join(' ')}<div>block</div></div>) }
+  }.each do |what, page|
+    it "splices back #{what} an edit did not touch" do
+      walked = what.include?('table') ? 12 + 30 : 12
+      cells = (1..60).map {|i| %(<div class="r"><p><span id="s#{i}">cell #{i}</span> <b>x</b></p></div>) }
+      s = session(%(<div id="top">top</div><div id="l">#{page.(cells)}</div>))
+      got = s.evaluate_script(<<~JS)
+        (() => {
+          const edit = (id) => { document.getElementById(id).firstChild.data += '!'; document.body.offsetHeight; };
+          document.body.offsetHeight;
+          for (const id of ['s3', 'top']) edit(id);
+          const counts = () => __dom.layoutMeasureCounts();
+          const [, , , s0, w0] = counts();
+          edit('s5');
+          const [, , , s1, w1] = counts();
+          return [s1 - s0, w1 - w0];
+        })()
+      JS
+      expect(got[0]).to be >= 2 * 58
+      expect(got[1]).to be <= walked
+    end
+  end
+
   # …and a row REMOVED is a change to the list, not to the rows after it: each moves up a place in its parent's children,
   # which the arena keeps an index of — rewritten as a change of each row, every row after the removed one was walked
   # again rather than spliced back. Taking one from the middle of the list or adding one before it walks the list, its
