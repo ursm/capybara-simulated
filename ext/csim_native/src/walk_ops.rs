@@ -266,7 +266,7 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
         Outcome::NeedsBoxes(_) => unreachable!("the loop above made every generated box the walk asked for"),
         Outcome::NeedsFaces => unreachable!("a walk that needs faces is told them and walked again"),
     };
-    let walk::Built { mut inputs, runs, run_texts, inlines, grids, anon, inline_nids, extents, spliced, walked, paint } = built;
+    let walk::Built { mut inputs, runs, run_texts, inlines, grids, anon, inline_nids, extents, spliced, walked, paint, counted } = built;
     // The layout of every subtree built as the last pass built it is the measure cache's to put back (`walk_reuse`), its
     // text pieces with it (`layout::Measured::texts`).
     let reuse = dom(scope).walk_reuse.entry(cid).or_default();
@@ -304,6 +304,7 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
         inline_nids: inline_nids.clone(),
         walked,
         paint,
+        counted,
     };
     reuse.keep(kept, ends, ids);
     if let Some(why) = mismatch {

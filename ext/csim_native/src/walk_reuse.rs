@@ -173,8 +173,8 @@ impl WalkReuse {
         }
         let by_nid = built.inputs.iter().enumerate().filter(|(_, r)| r.nid >= 0.0).map(|(i, r)| (r.nid.to_bits(), i)).collect();
         let reach = reaches(&built.inputs, &built.extents, &ends);
-        let KeptPass { inputs, runs, run_texts, grids, inlines, extents, anon, inline_nids, walked, paint } = built;
-        self.last = Some(Prior { inputs, runs, run_texts, grids, inlines, extents, anon, inline_nids, by_nid, ends, ids, reach, walked, paint });
+        let KeptPass { inputs, runs, run_texts, grids, inlines, extents, anon, inline_nids, walked, paint, counted } = built;
+        self.last = Some(Prior { inputs, runs, run_texts, grids, inlines, extents, anon, inline_nids, by_nid, ends, ids, reach, walked, paint, counted });
     }
 }
 
@@ -191,6 +191,7 @@ pub(crate) struct KeptPass {
     pub(crate) inline_nids: Vec<f64>,
     pub(crate) walked: u64,
     pub(crate) paint: Vec<crate::walk::PaintMark>,
+    pub(crate) counted: Option<std::rc::Rc<crate::counters::Counted>>,
 }
 
 // What the out-of-flow boxes in a subtree are placed against outside it (`Walk::splice`).

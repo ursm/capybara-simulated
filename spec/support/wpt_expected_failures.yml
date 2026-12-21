@@ -247,10 +247,6 @@ css/css-conditional/container-queries/container-units-typed-om.html:
 - Set value with cqmin unit (string)
 - Set value with cqw unit (CSS.cqw)
 - Set value with cqw unit (string)
-css/css-conditional/container-queries/counters-in-container-dynamic.html:
-- "== css/css-conditional/container-queries/counters-ref.html"
-css/css-conditional/container-queries/counters-in-container.html:
-- "== css/css-conditional/container-queries/counters-ref.html"
 css/css-conditional/container-queries/custom-layout-container-001.https.html:
 - "== css/reference/ref-filled-green-100px-square-only.html"
 css/css-conditional/container-queries/custom-property-style-query-multiline-var.html:
@@ -1067,11 +1063,6 @@ css/css-shadow/part/pseudo-elements-after-part.html:
   ::part styles with ::part(mypart)::details-content {
                     height: 371px;
                   } and <details part='mypart'><summary style="height:47px">summary</summary>details</details>
-- |-
-  ::part styles with ::part(mypart)::marker {
-                    font: 63px/1.0 Ahem;
-                    content: "X";
-                  } and <li style="list-style-position: inside" part="mypart"></li>
 - computed style for ::part()::grammar-error
 - computed style for ::part()::highlight(myhighlight)
 - computed style for ::part()::search-text

@@ -91,10 +91,12 @@ pub(crate) fn rendered_legend(arena: &RealmArena, id: NodeId) -> bool {
     false
 }
 
-// The style a box was laid out with: an element's, or a generated box's — its element's `::before` / `::after`.
+// The style a box was laid out with: an element's, or a generated box's — its element's `::before` / `::after`, or the
+// `::marker` the walk read.
 pub(crate) fn box_style(arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
     match arena.get(id)?.generated_of {
-        Some((origin, which)) => crate::style::eager_pseudo(arena, origin, &crate::walk::PSEUDOS[which as usize]),
+        Some((origin, which)) if usize::from(which) == crate::dom::MARKER => arena.marker_styles.borrow().get(&origin).and_then(|(_, style)| style.clone()),
+        Some((origin, which)) => crate::style::eager_pseudo(arena, origin, &crate::walk::PSEUDOS[usize::from(which)]),
         None => crate::style::primary_style(arena, id),
     }
 }
@@ -1189,8 +1191,8 @@ fn clipped_reach(arena: &RealmArena, c: NodeId, b: Option<&Box>) -> Option<[f64;
 pub(crate) fn reach(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
     extent(arena, id).map(|e| e.outer)
 }
-// The boxes an element's box holds: its `::before`, its flat-tree children — a box-less one replaced by its own — and
-// its `::after`, each one the current layout gave a box or fragments.
+// The boxes an element's box holds: its `::marker`, its `::before`, its flat-tree children — a box-less one replaced by
+// its own — and its `::after`, each one the current layout gave a box or fragments.
 pub(crate) fn box_children(arena: &RealmArena, id: NodeId) -> Vec<NodeId> {
     let mut out = Vec::new();
     push_box_children(arena, id, &mut out);
@@ -1198,8 +1200,8 @@ pub(crate) fn box_children(arena: &RealmArena, id: NodeId) -> Vec<NodeId> {
 }
 fn push_box_children(arena: &RealmArena, id: NodeId, out: &mut Vec<NodeId>) {
     let Some(node) = arena.get(id) else { return };
-    let [before, after] = node.pseudo_boxes;
-    for c in before.into_iter().chain(flat_children(arena, node).iter().copied()).chain(after) {
+    let [before, after, marker] = node.pseudo_boxes;
+    for c in marker.into_iter().chain(before).chain(flat_children(arena, node).iter().copied()).chain(after) {
         let Some(cn) = arena.get(c) else { continue };
         if cn.kind != NodeKind::Element {
             continue;

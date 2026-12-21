@@ -800,6 +800,8 @@ pub(crate) const STATIC_INLINE: u8 = 2;
 // …and the corner of its containing block a box takes its static position at (`Input::static_corner`).
 pub(crate) const STATIC_CORNER_LEFT: u8 = 1;
 pub(crate) const STATIC_CORNER_RIGHT: u8 = 2;
+// …or, for a list item's OUTSIDE marker, the item's first baseline on its start side (`place_out_of_flow`).
+pub(crate) const STATIC_CORNER_MARKER: u8 = 3;
 
 pub(crate) const CROSS_BASELINE: u8 = 3;
 pub(crate) const CROSS_BASELINE_LAST: u8 = 4;
@@ -9273,7 +9275,18 @@ fn place_out_of_flow(
     // align-self across, its MARGIN box being what is aligned).
     let pn = inputs[parent].get();
     let (px, py) = (boxes[parent].x, boxes[parent].y);
-    let (static_x, static_y) = if n.static_corner == STATIC_CORNER_LEFT {
+    let (static_x, static_y) = if n.static_corner == STATIC_CORNER_MARKER {
+        // An OUTSIDE marker, its containing block its item (walk.rs `marker_record`): its end margin edge against the item's
+        // content edge on the start side, its first baseline on the item's — its top on the content's, where the item has
+        // none (Chrome and Firefox). Horizontal writing modes only, so far: a vertical item's start side is its top.
+        let item = inputs[declared.cb_index as usize].get();
+        let x = if item.from_right() { cb_x + cb_w - item.pr + mx_lead } else { cb_x + item.pl - w - mx_trail };
+        let y = match boxes[declared.cb_index as usize].first_baseline {
+            Some(b) => boxes[declared.cb_index as usize].y + b - boxes[c].first_baseline.unwrap_or(h),
+            None => cb_y + item.pt + my_lead,
+        };
+        (x, y)
+    } else if n.static_corner == STATIC_CORNER_LEFT {
         (cb_x + mx_lead, cb_y + my_lead)
     } else if n.static_corner == STATIC_CORNER_RIGHT {
         (cb_x + cb_w - w - mx_trail, cb_y + my_lead)
