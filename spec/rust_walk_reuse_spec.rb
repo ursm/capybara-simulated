@@ -44,7 +44,7 @@ RSpec.describe 'the Rust walk puts back what did not change', engine_global: tru
   end
 
   # …each row nested deep as well: a measure taken inside one being kept is not kept itself (layout.rs
-  # `MEASURED_RECORDS_PER_PASS_RECORD`), so the cache holds each row's records once, not once per level it is nested
+  # `MEASURED_ROWS_PER_PASS_ROW`), so the cache holds each row's records once, not once per level it is nested
   # in — which outgrew its cap, and left most rows with no measure to put back, laid out again on every pass.
   it 'puts back the rows of a list nested deep that an edit did not touch' do
     nested = (1..60).map {|i| "#{'<div>' * 10}<div class=\"r\"><span id=\"s#{i}\">row #{i}</span></div>#{'</div>' * 10}" }.join
@@ -103,6 +103,80 @@ RSpec.describe 'the Rust walk puts back what did not change', engine_global: tru
       })()
     JS
     expect(got[1] - got[0]).to be < 30
+  end
+
+  # …and where an edit grows a row, every row below it moves among the floats of the rows above: met by nothing in them
+  # still, those floats key none of their measures — not even through a negative margin in a float of theirs, which is a
+  # context of its own (`reaches_up`). And beside a float they DO meet, rows that move are laid out with nothing kept
+  # around the chunks in them, which keep measures of their own (`moved_floats`) — until the floats stay where they went.
+  {
+    'the clearfix rows below a row that grows' => [
+      ->(nest) { (1..60).map {|i| %(<div class="r"><div style="float:left;width:40%">#{nest}<span id="s#{i}">row #{i}</span></div><div style="float:left;width:40%">#{nest}</div><div style="clear:both"></div></div>) }.join },
+      %(<div><div><div style="margin-bottom:-1px"><p>a</p><p>b</p></div></div></div>),
+      150
+    ],
+    'the rows beside a float below a row that grows' => [
+      ->(nest) { %(<div style="float:right;width:30%;height:5000px">sidebar</div>) + (1..60).map {|i| %(<div class="r"><span id="s#{i}">row #{i}</span>#{nest}</div>) }.join },
+      %(<div style="display:flex"><div><div><p>a</p><p>b</p></div></div><div><p>c</p></div></div>),
+      240
+    ]
+  }.each do |what, (page, nest, most)|
+    it "puts back what it can of #{what}" do
+      s = session(%(<div id="l">#{page.(nest)}</div>))
+      got = s.evaluate_script(<<~JS)
+        (() => {
+          const grow = () => { document.getElementById('s5').innerHTML += '<br>x'; document.body.offsetHeight; };
+          document.body.offsetHeight;
+          for (let k = 0; k < 3; k++) grow();
+          const [p0, , , , , l0] = __dom.layoutMeasureCounts();
+          grow();
+          const [p1, , , , , l1] = __dom.layoutMeasureCounts();
+          return l1 - l0 - (p1 - p0);
+        })()
+      JS
+      expect(got).to be < most
+    end
+  end
+
+  it 'puts back a block beside a float again once it has moved' do
+    inner = (1..20).map {|i| "<div><div><p>p#{i}</p></div></div>" }.join
+    s = session(%(<div style="width:400px"><div style="float:left;width:100px;height:3000px"></div><div id="top">top</div><div id="b">#{inner}</div><div id="u">u</div></div>))
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const edit = () => { document.getElementById('u').firstChild.data += 'u'; document.body.offsetHeight; };
+        document.body.offsetHeight;
+        document.getElementById('top').innerHTML += '<br>x';
+        for (let k = 0; k < 3; k++) edit();
+        const l0 = __dom.layoutMeasureCounts()[5];
+        edit();
+        return __dom.layoutMeasureCounts()[5] - l0;
+      })()
+    JS
+    # (…laid out, not laid out less put back: the block laid out with the chunks in it put back is the regression)
+    expect(got).to be < 20
+  end
+
+  # …and one pass meets a block beside floats twice where its container is not first in its flow: among the container's
+  # own floats in the container's probe, and among its context's too where the container is placed. Each finds its own
+  # measure, and neither throws away the other's as one among floats that have moved.
+  it 'puts back a block its container probes among fewer floats than it is placed among' do
+    inner = (1..20).map {|i| "<div><div><p>p#{i}</p></div></div>" }.join
+    s = session(%(<div style="width:400px"><div style="float:left;width:100px;height:3000px"></div><div>top</div><div><div style="float:right;width:50px;height:3000px"></div><div id="u">u</div><div>#{inner}</div></div></div>))
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const edit = () => { document.getElementById('u').firstChild.data += 'u'; document.body.offsetHeight; };
+        document.body.offsetHeight;
+        for (let k = 0; k < 3; k++) edit();
+        const [, k0, , , , l0] = __dom.layoutMeasureCounts();
+        edit();
+        const [, k1, , , , l1] = __dom.layoutMeasureCounts();
+        return [k1 - k0, l1 - l0];
+      })()
+    JS
+    # (…54 laid out: the probe's measure of the block put back, the block laid out where it is placed, the rows in it put
+    # back; 154 at the base, which kept nothing among floats, and 192 when each threw the other's away)
+    expect(got[0]).to eq(0)
+    expect(got[1]).to be < 80
   end
 
   # …and where the text landed is read off the pass that laid it out (walk_ops.rs `lay_out`): a range's rects after an
@@ -230,6 +304,21 @@ RSpec.describe 'the Rust walk puts back what did not change', engine_global: tru
       expect(got[0]).to be >= 2 * 58
       expect(got[1]).to be <= walked
     end
+  end
+
+  # …and what is spliced back is what walking it again comes to: a floated table sizes itself only in a block's flow, not
+  # on its lines (`self_sizes`), which a sibling moves it between; and an `inline-start` float reads its containing
+  # block's direction, which a `display: contents` element between is not, and an anonymous cell's is its row's.
+  it 'splices back a child box as walking it again does' do
+    ENV['CSIM_NL_REUSE_VERIFY'] = '1'
+    s = session(<<~HTML)
+      <div style="width:300px"><table style="float:left;width:50%"><tr><td>x</td></tr></table><span id="t">text</span></div>
+      <div style="width:300px"><div id="c" style="display:contents"><div style="float:inline-start;direction:ltr;width:50px">f</div></div>text</div>
+      <table style="width:300px"><tr id="r"></tr></table>
+    HTML
+    # (…a float the parser would have put before the table: in a row, only a script puts it)
+    s.execute_script "r.insertAdjacentHTML('beforeend', '<div style=\"float:inline-start;direction:ltr;width:50px\">f</div>')"
+    expect(s.evaluate_script("(document.body.offsetHeight, t.remove(), c.style.direction = r.style.direction = 'rtl', document.body.offsetHeight)")).to eq(s.evaluate_script('document.body.offsetHeight'))
   end
 
   # …and a row REMOVED is a change to the list, not to the rows after it: each moves up a place in its parent's children,

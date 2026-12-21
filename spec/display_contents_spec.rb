@@ -250,6 +250,22 @@ RSpec.describe 'display: contents', engine_global: true do
     expect(session.evaluate_script("document.getElementById('m').getBoundingClientRect().y")).to eq(30)
   end
 
+  # …and its `direction` is no containing block's: an `inline-start` float or clear inside an rtl one of an ltr block
+  # takes the block's left (CSS Logical 1 §2.3). Chrome and Firefox put the float at 0 and the cleared box below the
+  # 20px left float, not the 40px right one (measured 2026-12-21).
+  it 'gives a flow-relative float and clear through one its containing block\'s direction' do
+    body = '<div style="width:300px"><div style="display:contents;direction:rtl">' \
+           '<div id="f" style="float:inline-start;direction:ltr;width:50px">f</div></div>text</div>' \
+           '<div id="p" style="width:300px"><div style="float:left;width:50px;height:20px"></div>' \
+           '<div style="float:right;width:50px;height:40px"></div><div style="display:contents;direction:rtl">' \
+           '<div id="k" style="clear:inline-start;direction:ltr">c</div></div></div>'
+    session = simulated_session(page(body))
+    session.visit '/'
+    expect_rust_walk(session, body)
+    got = session.evaluate_script('[f.getBoundingClientRect().x, k.getBoundingClientRect().y - p.getBoundingClientRect().y]')
+    expect(got).to eq([0, 20])
+  end
+
   # …and the SCROLLABLE OVERFLOW through one, which is the site that would have failed silently. The extent
   # walk reads each child's `_lbExt` and skips a child that has none (`if (!ce) continue`) — so the moment the
   # flow stopped giving a box-less element a box, an overflowing subtree behind one simply stopped counting

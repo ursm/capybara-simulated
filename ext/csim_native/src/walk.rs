@@ -412,15 +412,19 @@ pub(crate) struct Extent {
 // What the walk of a container's child box (`Part`) reads from outside the child's subtree, which splicing it back from
 // the last pass needs to be what it was (`Walk::splice`): the floats its formatting context had placed on each side when
 // it began (whether its `clear` separates it), its ancestors' `align` / `<center>` (`legacy_align`), the parent's
-// direction (an inline-start float's side), whether it makes its children items, each of a context of its own, though it
-// skips them and lays them out as blocks (`establishes_bfc`), what the child is to it, the viewport (a fixed box's
-// containing block) and the flow it has, the principal one, and the root font size (an `<svg>`'s em attributes).
+// direction, and the one a flow-relative `float` / `clear` of its own is read in (`flow_relative_rtl`: no box between is
+// its parent — an anonymous cell's is the row's, a `display: contents` element's is none), whether it makes its children items, each of a context of its own, though it
+// skips them and lays them out as blocks (`establishes_bfc`), the kind of box its record is (whether a table sizes itself,
+// `self_sizes`), what the child is to it, the viewport (a fixed box's containing block) and the flow it has, the principal
+// one, and the root font size (an `<svg>`'s em attributes).
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Ctx {
     saw_in: (bool, bool),
     legacy_align: u8,
     parent_rtl: bool,
+    flow_rtl: bool,
     items: bool,
+    parent_display: u8,
     part: Part,
     basis: [u64; 2],
     principal: Flow,
@@ -1033,6 +1037,10 @@ fn line_left(style: &ComputedValues) -> Side {
 }
 // Does the element's inline axis start at the RIGHT — what moves a line's alignment: `rtl` in a
 // horizontal writing mode, never in a vertical one, whose lines run down.
+// Whether a box floats or clears to a flow-relative side (`flow_relative_rtl`).
+fn flow_relative(b: &style::properties::style_structs::Box) -> bool {
+    matches!(b.clone_float(), Float::InlineStart | Float::InlineEnd) || matches!(b.clone_clear(), Clear::InlineStart | Clear::InlineEnd)
+}
 fn starts_at_right(style: &ComputedValues) -> bool {
     matches!(flow_sides(style)[2], Side::Right)
 }
@@ -2654,7 +2662,7 @@ impl<'a> Walk<'a> {
     // A child box `c` of the container at record `parent` (`Part`): spliced back from the last pass where it can be
     // (`splice`), walked otherwise — with what its walk read from outside it kept beside its record, for the next pass.
     fn child_box(&mut self, c: NodeId, parent: i32, parent_style: &ComputedValues, part: Part) -> Step {
-        let ctx = self.child_ctx(c, parent_style, part)?;
+        let ctx = self.child_ctx(c, parent, parent_style, part)?;
         if self.splice(c, parent, ctx) {
             return Ok(());
         }
@@ -2665,7 +2673,7 @@ impl<'a> Walk<'a> {
         }
         Ok(())
     }
-    fn child_ctx(&mut self, c: NodeId, parent_style: &ComputedValues, part: Part) -> Result<Ctx, &'static str> {
+    fn child_ctx(&mut self, c: NodeId, parent: i32, parent_style: &ComputedValues, part: Part) -> Result<Ctx, &'static str> {
         let root_font_size = match self.root_font_size {
             Some(v) => v,
             None => *self.root_font_size.insert(self.root_font_size()?),
@@ -2674,7 +2682,9 @@ impl<'a> Walk<'a> {
             saw_in: self.saw_float,
             legacy_align: self.parent_of(c).map_or(0, |p| self.legacy_align(p)),
             parent_rtl: parent_style.get_inherited_box().direction == Direction::Rtl,
+            flow_rtl: self.style(c).is_ok_and(|s| flow_relative(s.get_box())) && self.flow_relative_rtl(c)?,
             items: parent_style.get_box().clone_display().is_item_container(),
+            parent_display: self.inputs[parent as usize].display,
             part,
             basis: [self.basis.w.to_bits(), self.basis.h.to_bits()],
             principal: self.principal,
@@ -5374,9 +5384,10 @@ impl<'a> Walk<'a> {
             Clear::InlineEnd => if self.flow_relative_rtl(id)? { 1 } else { 2 },
         })
     }
-    // The direction a flow-relative float or clear is read in: the nearest ancestor's that is not an inline box
-    // (`flowRelativeRtl`) — the ROOT's the one it uses, the principal writing mode's (CSS Writing Modes 3 §8), as is
-    // the initial containing block's, the root's own.
+    // The direction a flow-relative float or clear is read in: its containing block's (CSS Logical 1 §2.3) — the nearest
+    // ancestor's that is a box and not an inline one (`flowRelativeRtl`): a `display: contents` element's is none (Chrome
+    // puts an `inline-start` float in an rtl `contents` element of an ltr block at the left); the ROOT's the one it uses,
+    // the principal writing mode's (CSS Writing Modes 3 §8), as is the initial containing block's, the root's own.
     fn flow_relative_rtl(&self, id: NodeId) -> Result<bool, &'static str> {
         let mut cur = self.parent_of(id);
         while let Some(p) = cur {
@@ -5389,7 +5400,7 @@ impl<'a> Walk<'a> {
             }
             let ps = self.style(p)?;
             let d = self.laid_display(p, ps.get_box());
-            if !(matches!(d.outside(), DisplayOutside::Inline) && matches!(d.inside(), DisplayInside::Flow)) {
+            if !self.boxless(p) && !(matches!(d.outside(), DisplayOutside::Inline) && matches!(d.inside(), DisplayInside::Flow)) {
                 return Ok(ps.get_inherited_box().direction == Direction::Rtl);
             }
             cur = self.parent_of(p);

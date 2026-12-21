@@ -303,7 +303,7 @@ impl Walk<'_> {
         r.grid_align = content(pos.align_content.primary());
         // (…an item spliced back from the last pass where it can be, as a block child is (`child_box`) — but a subgrid, whose
         // columns are where its container places it among its siblings)
-        let part = Part::GridItem([pos.justify_items.computed.0.0.bits(), pos.align_items.0.bits(), starts_at_right(style) as u8]);
+        let part = Part::GridItem([pos.justify_items.computed.0.0.bits(), pos.align_items.0.bits(), reversed as u8]);
         for (_, item) in &items {
             match item {
                 FlexItem::Element(c) if matches!(self.style(*c)?.get_position().grid_template_columns, Template::Subgrid(_)) => self.record(*c, idx)?,

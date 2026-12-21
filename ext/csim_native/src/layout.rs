@@ -4282,6 +4282,22 @@ fn same_floats<'a>(a: impl IntoIterator<Item = &'a FloatItem>, b: impl IntoItera
 fn floats_met(items: &[FloatItem], top: f64, reaches_up: bool) -> impl Iterator<Item = &FloatItem> {
     items.iter().filter(move |f| reaches_up || f.bottom > top)
 }
+// Whether a negative margin in box `i`'s formatting context can take a box or a line in it above its top: one on a box in
+// it — but not in a box that starts a context of its own, a float or an out-of-flow box, whose contents meet none of its
+// floats (a Bootstrap list group's `margin-bottom: -1px` items in a column floated beside a sidebar).
+fn reaches_up(i: usize, inputs: &[Cell<Input>], children: &[Vec<usize>]) -> bool {
+    let mut stack: Vec<usize> = children[i].clone();
+    while let Some(c) = stack.pop() {
+        let n = inputs[c].get();
+        if n.mt < 0.0 || n.mb < 0.0 {
+            return true;
+        }
+        if !n.starts_bfc && n.float_kind == 0 && n.out_of_flow == 0 {
+            stack.extend_from_slice(&children[c]);
+        }
+    }
+    false
+}
 struct FloatCtx {
     items: Vec<FloatItem>,
 }
@@ -4517,8 +4533,8 @@ pub(crate) struct Measured {
     // float to place it around (an out-of-flow box's static position is taken in that frame).
     bfc: [u64; 2],
     // …and the floats of that context it was laid out among, in that frame — a box beside them is laid out in the band
-    // they leave, and a line around them: whether there were any, whether a margin in it is negative, and those of them
-    // it met (`floats_met`) — and the floats it left there: put back with it, as a clearfix row's columns.
+    // they leave, and a line around them: whether there were any, whether a margin in it can reach above it (`reaches_up`),
+    // and those of them it met (`floats_met`) — and the floats it left there: put back with it, as a clearfix row's columns.
     beside: bool,
     reaches_up: bool,
     floats: Vec<FloatItem>,
@@ -4532,6 +4548,8 @@ pub(crate) struct Measured {
     texts: Vec<(usize, Vec<TextRow>)>,
     runs_at: usize,
     indef: u64,
+    // …and the pass that last kept it or put it back (`MeasureCache::pass`).
+    used: std::cell::Cell<u64>,
 }
 impl Measured {
     // What it holds, in ROWS: a record (its box, and its input but for the root's), a fragment, a text piece and a float
@@ -4561,6 +4579,8 @@ pub(crate) struct MeasureCache {
     // `MEASURED_ROWS_PER_PASS_ROW`).
     rows: usize,
     pass_pieces: usize,
+    // …and how many passes it has been installed for, the current one's number (`Measured::used`).
+    pass: u64,
 }
 impl MeasureCache {
     pub(crate) fn retain_chunks(&mut self, keep: impl Fn(u32) -> bool) {
@@ -4575,6 +4595,19 @@ impl MeasureCache {
     }
     pub(crate) fn rows(&self) -> usize {
         self.rows
+    }
+    // …and those of chunk `id`'s measures `stale` picks.
+    fn drop_where(&mut self, id: u32, stale: impl Fn(&Measured) -> bool) {
+        if let Some(list) = self.by_chunk.get_mut(&id) {
+            let rows = &mut self.rows;
+            list.retain(|k| {
+                let gone = stale(k);
+                if gone {
+                    *rows -= k.rows();
+                }
+                !gone
+            });
+        }
     }
     pub(crate) fn forget(&mut self, id: u32) {
         if let Some(list) = self.by_chunk.remove(&id) {
@@ -4663,7 +4696,8 @@ thread_local! {
 struct MeasureCacheGuard<'a>(&'a mut MeasureCache);
 impl<'a> MeasureCacheGuard<'a> {
     fn install(cache: &'a mut MeasureCache, roots: rustc_hash::FxHashMap<usize, ChunkRoot>, check: bool, records: usize) -> Self {
-        let taken = std::mem::take(cache);
+        let mut taken = std::mem::take(cache);
+        taken.pass += 1;
         MEASURE_PASS.with(|m| *m.borrow_mut() = Some(MeasurePass { cache: taken, roots, check, evicted: false, keeping: false, answers: Answers::of(records) }));
         MeasureCacheGuard(cache)
     }
@@ -4949,17 +4983,20 @@ fn measure_chunk(
     let before = check.then(|| MeasureState::of(i, root.n, inputs, boxes));
     let (wb, hb, bfc) = (w.to_bits(), imposed_h.to_bits(), [bfc_x.to_bits(), bfc_y.to_bits()]);
     let floats_at = fc.items.len();
+    // (…and whether one was kept under these conditions but among other floats: see `keeping` below)
+    let beside = !fc.items.is_empty();
+    let here = |k: &Measured| k.w == wb && k.imposed_h == hb && k.bfc == bfc && k.beside == beside && k.root.same(&at_rest);
+    let mut moved_floats = false;
     let hit = MEASURE_PASS.with(|m| {
         let pass = m.borrow();
-        let kept = pass.as_ref()?.cache.by_chunk.get(&root.id)?;
-        let k = kept.iter().find(|k| {
-            k.w == wb
-                && k.imposed_h == hb
-                && k.bfc == bfc
-                && k.beside == !fc.items.is_empty()
-                && same_floats(&k.floats, floats_met(&fc.items, bfc_y, k.reaches_up))
-                && k.root.same(&at_rest)
+        let cache = &pass.as_ref()?.cache;
+        let k = cache.by_chunk.get(&root.id)?.iter().find(|k| {
+            let here = here(k);
+            let met = here && same_floats(&k.floats, floats_met(&fc.items, bfc_y, k.reaches_up));
+            moved_floats |= here && !met;
+            met
         })?;
+        k.used.set(cache.pass);
         fc.items.extend_from_slice(&k.left);
         let (x, y) = (boxes[i].x, boxes[i].y);
         boxes[i..i + root.n].copy_from_slice(&k.boxes);
@@ -5020,8 +5057,21 @@ fn measure_chunk(
     }
     // (…kept where it is not first placed, nor inside one being kept, and there is room for it — for what its last measure
     // held, or its records where it has none, before it is laid out, so one laid out as kept, nothing in it kept, is
-    // seldom thrown away after; and for all it holds after)
-    let keeping = !root.fresh && MEASURE_PASS.with(|m| {
+    // seldom thrown away after; and for all it holds after. Nor where it was kept under these conditions among floats
+    // that have since moved — a row below a block that grows, beside a sidebar that does not: such a one is laid out with
+    // nothing kept around the chunks in it, which keep measures of their own, as a measure of it would move again. Its
+    // measures among the old floats go, so it is kept again the pass after, if they have stayed where they went — those
+    // this pass has not used: one pass meets a block beside floats twice, among its own in its container's probe
+    // (`measure_box`) and among its context's too where the container is placed, and each finds its own measure.)
+    if moved_floats {
+        MEASURE_PASS.with(|m| {
+            let mut pass = m.borrow_mut();
+            let Some(p) = pass.as_mut() else { return };
+            let now = p.cache.pass;
+            p.cache.drop_where(root.id, |k| here(k) && k.used.get() != now);
+        });
+    }
+    let keeping = !root.fresh && !moved_floats && MEASURE_PASS.with(|m| {
         let mut pass = m.borrow_mut();
         let Some(p) = pass.as_mut().filter(|p| !p.keeping) else { return false };
         let expected = p.cache.by_chunk.get(&root.id).and_then(|list| list.last()).map_or(root.n, Measured::rows);
@@ -5037,8 +5087,7 @@ fn measure_chunk(
     if !keeping || failed.get() {
         return info;
     }
-    let inputs_kept: Vec<Input> = (i + 1..i + root.n).map(|c| inputs[c].get()).collect();
-    let reaches_up = inputs_kept.iter().any(|c| c.mt < 0.0 || c.mb < 0.0);
+    let reaches_up = reaches_up(i, inputs, children);
     let kept = Measured {
         root: at_rest,
         w: wb,
@@ -5050,7 +5099,7 @@ fn measure_chunk(
         left: fc.items[floats_at..].to_vec(),
         info,
         boxes: boxes[i..i + root.n].to_vec(),
-        inputs: inputs_kept,
+        inputs: (i + 1..i + root.n).map(|c| inputs[c].get()).collect(),
         frags: (0..root.n).filter_map(|off| {
             let rows = frags_of(i + off);
             (!rows.is_empty()).then_some((off, rows))
@@ -5062,6 +5111,7 @@ fn measure_chunk(
         }).collect(),
         runs_at: root.runs_at,
         indef: INDEF_PCT_H_READS.with(|n| n.get()) - indef0,
+        used: std::cell::Cell::new(MEASURE_PASS.with(|m| m.borrow().as_ref().map_or(0, |p| p.cache.pass))),
     };
     MEASURE_PASS.with(|m| {
         if let Some(p) = m.borrow_mut().as_mut() {
