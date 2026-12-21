@@ -605,9 +605,9 @@ RSpec.describe 'Rust walk coverage', engine_global: true do
   end
 
   # …and a split's faces RAISE the line a run's characters select them on, each laid out as a face of its own would be,
-  # where the walk took the line box from the primary face alone: Ahem at 150% for A–Z, under a Lato primary for a–z,
-  # puts "ab ABC cd ef gh ij kl" on two 30px lines (Chrome 55: it raises only the LINE the tall face is on, where this
-  # driver raises every line of the text node — a divergence recorded). A `ch`
+  # where the walk took the line box from the primary face alone — only the LINE the face's characters land on: Ahem at
+  # 150% for A–Z, under a Lato primary for a–z, puts "ab ABC cd ef gh ij kl" on a 30px line and a 25px one, 55 in all; and
+  # the CJK face `漢字` falls back to raises its line to 30 (Chrome 159, csim-bench hv8 `p5`; Firefox 57 and 30). A `ch`
   # is the primary face's — Lato at 120%, the face covering `0` — not the system font a character no face covers falls to
   # (Chrome: 139.19 for 10ch, where the system font's `0` gave 120).
   it "raises a split's line box to the faces its characters select", :aggregate_failures do
@@ -626,12 +626,13 @@ RSpec.describe 'Rust walk coverage', engine_global: true do
     s.visit '/'
     s.execute_script("document.body.style.color = 'red'")
     sizes = s.evaluate_script("[...document.querySelectorAll('div')].map((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.width * 100) / 100, r.height]; })")
-    expect(sizes).to eq([[120, 60], [300, 29], [139.2, 0]])
+    expect(sizes).to eq([[120, 55], [300, 30], [139.2, 0]])
     expect(s.evaluate_script('JSON.stringify(RustyRacer.steps.nativeLayoutStats().rustFellBack)')).to eq('{}')
   end
 
-  # …asked of each text node of its data as WRITTEN (a preserved CR, a soft hyphen under `hyphens:
-  # none` — characters the line never lays out — still select their face), and never of white space that collapses to a
+  # …asked of what the line lays out: a preserved CR and a soft hyphen under `hyphens: none` — characters it never lays
+  # out — raise nothing though a face of their own covers them (Chrome 159: 24 and 23, csim-bench hv8 `p5`, where this
+  # driver raised the text node's every line to 60 and 48; Firefox 25 and 27, its own sans), nor does white space that collapses to a
   # gap between two boxes (one space on the owner's own line box). A stack none of whose faces covers U+0020 has no
   # first available font among them (CSS Fonts 4 §5.2): its lines are the next family's, `sans-serif`, raised to the
   # Lato its letters select — 25, as Chrome lays it out (csim-bench font7 `sp1`: 25 there, 23 for `sans-serif` alone, 24
@@ -659,7 +660,7 @@ RSpec.describe 'Rust walk coverage', engine_global: true do
     s.visit '/'
     s.execute_script("document.body.style.color = 'red'")
     sizes = s.evaluate_script("[...document.body.children].map((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.width * 100) / 100, r.height]; })")
-    expect(sizes.map(&:last)[0, 3]).to eq([25, 60, 48])
+    expect(sizes.map(&:last)[0, 3]).to eq([25, 24, 23])
     expect(sizes.last.first).to eq(150)
     expect(s.evaluate_script('JSON.stringify(RustyRacer.steps.nativeLayoutStats().rustFellBack)')).to eq('{}')
   end

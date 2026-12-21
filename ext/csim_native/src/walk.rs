@@ -1707,9 +1707,10 @@ impl Rel {
 enum Pending {
     // (…with the element each part of it was written in, as `[(offset, nid)]` — the painter's colour and font — and
     // where each part came from: `Source`)
-    // (…and, in a `unicode-range` split, the ascent and descent its characters' faces need: `split_vmax`)
+    // (…and whether some of its characters are set in faces other than its own, which raise the lines they are on:
+    // `other_faces`)
     // (…and whether an inline box around it isolates it: `Run::isolated`)
-    Text { font: FontInfo, text: Vec<u16>, wrap: u8, ws: u8, shift: f64, vmax: Option<(f64, f64)>, owners: Vec<(u32, f64)>, sources: Vec<Source>, isolated: bool },
+    Text { font: FontInfo, text: Vec<u16>, wrap: u8, ws: u8, shift: f64, faces: bool, owners: Vec<(u32, f64)>, sources: Vec<Source>, isolated: bool },
     Open { plain: f64, ws: u8, entry: usize },
     Close { plain: f64, ws: u8, entry: usize, lands: bool },
     Br { ws: u8, clear: u8, entry: usize },
@@ -1825,6 +1826,8 @@ struct FontInfo {
     ls: f64,
     ws: f64,
     lh: f64,
+    // (…and whether that line-height is `normal`: only then do the faces other than its own raise a line, `other_faces`)
+    lh_normal: bool,
     asc: f64,
     // …its CONTENT box's ascent and height (the face's ascent and descent at its size, each rounded): where its text's
     // glyphs are, which a range's rects of it report.
@@ -1832,9 +1835,6 @@ struct FontInfo {
     content_h: f64,
     tab_px: f64,
     tab_min: f64,
-    // Whether `face` splits a run's characters across faces by `unicode-range` — then a run's line box is the deepest
-    // its characters select (`split_vmax`).
-    split: bool,
 }
 
 // The white-space modes a record and a run carry.
@@ -3417,9 +3417,9 @@ impl<'a> Walk<'a> {
         let text = crate::rendered::case_transformed(&text, owner.get_inherited_text().text_transform, true).unwrap_or(text);
         let textarea = self.node(id).rendering_tag() == "textarea";
         let ws_mode = if textarea { ws_mode_of(owner)? } else { WS_PRE };
-        let vmax = self.split_vmax(owner, &font, &text, ws_mode)?;
+        let faces = other_faces(&font, &text, ws_mode);
         let (owners, sources) = (vec![(0, id.to_f64())], vec![Source { offset: 0, node: id, flags: CONTROL_VALUE }]);
-        let run = Pending::Text { font, text, wrap: wrap_mode(owner), ws: ws_mode, shift: 0.0, vmax, owners, sources, isolated: false };
+        let run = Pending::Text { font, text, wrap: wrap_mode(owner), ws: ws_mode, shift: 0.0, faces, owners, sources, isolated: false };
         let g = Gather { block: style, idx, runs: vec![run], makes_line: true, floats: Vec::new(), rel: None, isolated: false, pieces: Vec::new() };
         let strut = self.font_info(style, style)?;
         let (indent, indent_bits) = indent(style)?;
@@ -4705,24 +4705,20 @@ impl<'a> Walk<'a> {
         let mut table: Vec<Option<usize>> = Vec::new();
         for r in g.runs {
             let run = match r {
-                Pending::Text { font, text, wrap, ws, shift, vmax, owners, sources, isolated } => {
+                Pending::Text { font, text, wrap, ws, shift, faces, owners, sources, isolated } => {
                     self.paint.push(PaintMark { run: self.runs.len(), shift, content: [font.content_asc, font.content_h], owners: owners.into(), sources: sources.into(), placeholder: false });
                     self.run_texts.push(Some(text.into()));
                     // The run's place on its line: its ascent, `vertical-align` included, and its line-height below
-                    // that — each raised to the deepest a split's faces need, so the line never shrinks.
-                    let asc = font.asc + shift;
-                    let (asc, line_height) = match vmax {
-                        Some((va, vd)) => (asc.max(va), asc.max(va) + (font.lh - asc).max(vd)),
-                        None => (asc, font.lh),
-                    };
+                    // that — raised, where the line holds a character of another face, to the deepest that face needs.
                     Run {
                         kind: RUN_TEXT,
                         font: font.face,
                         size: font.size,
                         ls: font.ls,
                         ws: font.ws,
-                        line_height,
-                        asc,
+                        line_height: font.lh,
+                        asc: font.asc + shift,
+                        other_faces: faces.then_some(shift),
                         metric: wrap as f64,
                         ws_mode: ws,
                         tab_px: font.tab_px,
@@ -4884,20 +4880,20 @@ impl<'a> Walk<'a> {
                     // (…written in the element it is a child of in the flat tree: a box-less one's, where it was spliced
                     // through one, a generated box's for its text)
                     let written_in = self.parent_of(c).map_or(-1.0, |p| p.to_f64());
-                    let vmax = self.split_vmax(owner, font, raw, ws_mode)?;
+                    let faces = other_faces(font, &td, ws_mode);
                     // (…and what of the node's data the run holds: all of it, but what was taken out above)
                     let flags = if stripped.len() < raw.len() { STRIPPED_CR_FF } else { 0 } | if td.len() < stripped.len() { STRIPPED_SHY } else { 0 };
-                    if let Some(Pending::Text { font: lf, text, wrap: lw, ws: lws, shift: ls, vmax: lv, owners, sources, isolated }) = g.runs.last_mut() {
+                    if let Some(Pending::Text { font: lf, text, wrap: lw, ws: lws, shift: ls, faces: lfaces, owners, sources, isolated }) = g.runs.last_mut() {
                         let joinable = *lw == wrap
                             && *isolated == g.isolated
                             && *ls == shift
-                            && *lv == vmax
                             && *lws == ws_mode
                             && owner_wraps
                             && same_font(lf, font)
                             && (is_css_ws(*text.last().unwrap()) || is_css_ws(td[0]))
                             && !(ws_mode == WS_PRE_LINE && has_content(text) != has_content(&td));
                         if joinable {
+                            *lfaces |= faces;
                             if owners.last().is_none_or(|&(_, o)| o != written_in) {
                                 owners.push((text.len() as u32, written_in));
                             }
@@ -4907,7 +4903,7 @@ impl<'a> Walk<'a> {
                         }
                     }
                     let (owners, sources) = (vec![(0, written_in)], vec![Source { offset: 0, node: c, flags }]);
-                    g.runs.push(Pending::Text { font: *font, text: td.into_owned(), wrap, ws: ws_mode, shift, vmax, owners, sources, isolated: g.isolated });
+                    g.runs.push(Pending::Text { font: *font, text: td.into_owned(), wrap, ws: ws_mode, shift, faces, owners, sources, isolated: g.isolated });
                 }
                 NodeKind::Element => {
                     let cs = self.style(c)?;
@@ -5142,26 +5138,8 @@ impl<'a> Walk<'a> {
             LengthOrNumber::Length(l) => f32_exact(l.0.px()),
         };
         let tab = if raw.is_finite() { if raw > 0.0 { raw } else { bls } } else { 8.0 * unit_space };
-        let split = crate::font::with_font(face.handle, |m| m.is_split()).unwrap_or(false);
         let (content_asc, content_desc) = (js_round(face.asc * size), js_round(face.desc * size));
-        Ok(FontInfo { face: face.handle, size, ls, ws, lh, asc, content_asc, content_h: content_asc + content_desc, tab_px: tab.max(0.0), tab_min: bare / 2.0, split })
-    }
-
-    // The line box a text node needs where its font splits its characters across faces by `unicode-range`: the deepest
-    // ascent and descent among the faces they select, each laid out as a face of its own would be
-    // (`font::FontMetrics::run_vmax`) — a size-adjusted face that is not the primary still raises the line. None outside
-    // a split. Asked per text NODE, of its data as written: two nodes merge into one run only where it is the same. A
-    // node of white space that collapses is no run there — at most the one space of a gap, which sits on the owner's own
-    // line box — so it raises nothing.
-    fn split_vmax(&mut self, owner: &ComputedValues, font: &FontInfo, text: &[u16], ws_mode: u8) -> Result<Option<(f64, f64)>, &'static str> {
-        if !font.split || !(has_content(text) || white_space_only_is_content(text, ws_mode)) {
-            return Ok(None);
-        }
-        let face = self.face(owner)?;
-        let primary = (!face.asc.is_nan()).then_some(crate::font::VerticalMetrics { asc: face.asc, desc: face.desc, gap: face.gap });
-        use style::values::generics::font::GenericLineHeight as LineHeight;
-        let fixed = (!matches!(owner.get_font().line_height, LineHeight::Normal)).then_some(font.lh);
-        Ok(crate::font::with_font(font.face, |m| m.run_vmax(text, font.size, fixed, primary)).flatten())
+        Ok(FontInfo { face: face.handle, size, ls, ws, lh, lh_normal: matches!(f.line_height, LineHeight::Normal), asc, content_asc, content_h: content_asc + content_desc, tab_px: tab.max(0.0), tab_min: bare / 2.0 })
     }
 
     // The face `style`'s font resolves to, as the JS side resolved it for its family and styling.
@@ -5752,6 +5730,7 @@ fn edge_run(kind: u8, inline: usize, plain: f64, ws: u8) -> Run {
         ws: 0.0,
         line_height: 0.0,
         asc: 0.0,
+        other_faces: None,
         metric: 0.0,
         ws_mode: ws,
         tab_px: 0.0,
@@ -5765,7 +5744,7 @@ fn edge_run(kind: u8, inline: usize, plain: f64, ws: u8) -> Run {
 }
 // Two runs' fonts one run can hold.
 fn same_font(a: &FontInfo, b: &FontInfo) -> bool {
-    a.face == b.face && a.size == b.size && a.ls == b.ls && a.ws == b.ws && a.lh == b.lh && a.tab_px == b.tab_px && a.tab_min == b.tab_min
+    a.face == b.face && a.size == b.size && a.ls == b.ls && a.ws == b.ws && a.lh == b.lh && a.lh_normal == b.lh_normal && a.tab_px == b.tab_px && a.tab_min == b.tab_min
 }
 // The face's content box at the element's size (ascent + descent, each rounded) and its ascent (what `inline_ascent`
 // answers of a box on the baseline).
@@ -6434,6 +6413,18 @@ fn wrap_mode(style: &ComputedValues) -> u8 {
         _ => 2,
     }
 }
+// Whether some characters of a text node are set in faces other than its font's own — a `unicode-range` split's other
+// members, a face a character none of them maps falls back to — that need more of the line than its own face gives it,
+// which raise the lines they land on (`Run::other_faces`). Under a `line-height` of `normal` only: under any other, "its
+// layout bounds are derived solely from metrics of its first available font (ignoring glyphs from other fonts)" (CSS
+// Inline 3 §5.3). A node of white space that collapses is no run there — at most the one space of a gap, set in the
+// owner's own face.
+fn other_faces(font: &FontInfo, text: &[u16], ws_mode: u8) -> bool {
+    font.lh_normal
+        && (has_content(text) || white_space_only_is_content(text, ws_mode))
+        && crate::font::with_font(font.face, |m| m.run_vmax(text, font.size)).flatten().is_some_and(|(asc, desc)| asc > font.asc || desc > font.lh - font.asc)
+}
+
 // JavaScript's `Math.round`: halves go UP, toward +∞.
 pub(crate) fn js_round(x: f64) -> f64 {
     (x + 0.5).floor()

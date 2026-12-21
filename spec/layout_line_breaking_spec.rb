@@ -71,12 +71,12 @@ RSpec.describe 'line breaking' do
   end
 
   # CJK has no spaces at all: the break opportunity is between the characters, which
-  # is the same classifier the advance table already uses. (The LINE HEIGHT of a CJK
-  # run comes from the fallback font's metrics, which we don't model — Chrome's box
-  # is 24 per line to our 18 — so this pins the line COUNT.)
+  # is the same classifier the advance table already uses. Each line is as tall as the
+  # face the characters fall back to makes it (Noto Sans CJK's 24 at 16px, where the
+  # primary face's own line is 18).
   it 'breaks between wide characters' do
-    boxes, _w, line = measure('<div id="d" style="width:100px">日本語のテキストは空白がありません</div>', ['#d'])
-    expect(boxes[0][3]).to eq(line * 3)                # Chrome: three lines, of 24 each
+    boxes, = measure('<div id="d" style="width:100px">日本語のテキストは空白がありません</div>', ['#d'])
+    expect(boxes[0][3]).to eq(72)                      # Chrome and Firefox: three lines, of 24 each
   end
 
   it 'never breaks a nowrap block' do

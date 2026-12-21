@@ -607,9 +607,9 @@ impl<T: BitEq, const N: usize> BitEq for [T; N] {
 impl Run {
     // Bit for bit, the NaNs a run carries included (`walk_reuse` holds a pass's runs against the last pass's).
     pub(crate) fn same(&self, o: &Run) -> bool {
-        let Run { kind, font, size, ls, ws, line_height, asc, metric, ws_mode, tab_px, tab_min, line_mode, lands, plain, isolated, block_level } = self;
+        let Run { kind, font, size, ls, ws, line_height, asc, other_faces, metric, ws_mode, tab_px, tab_min, line_mode, lands, plain, isolated, block_level } = self;
         kind.bit_eq(&o.kind) && font.bit_eq(&o.font) && size.bit_eq(&o.size) && ls.bit_eq(&o.ls) && ws.bit_eq(&o.ws)
-            && line_height.bit_eq(&o.line_height) && asc.bit_eq(&o.asc) && metric.bit_eq(&o.metric)
+            && line_height.bit_eq(&o.line_height) && asc.bit_eq(&o.asc) && other_faces.map(f64::to_bits) == o.other_faces.map(f64::to_bits) && metric.bit_eq(&o.metric)
             && ws_mode.bit_eq(&o.ws_mode) && tab_px.bit_eq(&o.tab_px) && tab_min.bit_eq(&o.tab_min)
             && line_mode.bit_eq(&o.line_mode) && lands.bit_eq(&o.lands) && plain.bit_eq(&o.plain) && isolated.bit_eq(&o.isolated)
             && block_level.bit_eq(&o.block_level)
@@ -869,6 +869,11 @@ pub(crate) struct Run {
     pub(crate) line_height: f64,
     // An ascent above the line's baseline: a TEXT run's, or an ATOMIC's (its own baseline plus any shift).
     pub(crate) asc: f64,
+    // A TEXT run some of whose characters are set in faces other than its own face — a `unicode-range` split's other
+    // members, a face a character its font does not map falls back to — under a `line-height` of `normal`: the
+    // `vertical-align` shift that raises its glyphs, which the line each piece of it lands on is raised to the deepest
+    // face of (`text_extent`). None on every other run, whose own face is all the line needs of it.
+    pub(crate) other_faces: Option<f64>,
     pub(crate) metric: f64,
     // The `white-space` mode of the element this run belongs to — not the block's. An inline may declare its
     // own, and each of the three behaviours the property controls is asked of the run that behaviour is about:
@@ -3553,8 +3558,9 @@ fn line_layout(
                                     hang = 0.0;
                                     hang_gap = None;
                                     hang_pre = 0.0;
-                                    line_asc = line_asc.max(run.asc);
-                                    line_desc = line_desc.max(run.line_height - run.asc);
+                                    let (asc, desc) = text_extent(run, &text[u..gap_end]);
+                                    line_asc = line_asc.max(asc);
+                                    line_desc = line_desc.max(desc);
                                     line_has_content = true;
                                     line_placed = true;
                                     first = false;
@@ -3622,8 +3628,9 @@ fn line_layout(
                             hang = 0.0;
                             hang_gap = None;
                             hang_pre = 0.0;
-                            line_asc = line_asc.max(run.asc);
-                            line_desc = line_desc.max(run.line_height - run.asc);
+                            let (asc, desc) = text_extent(run, &text[start..i]);
+                            line_asc = line_asc.max(asc);
+                            line_desc = line_desc.max(desc);
                             line_has_content = true;
                             line_placed = true;
                             atomic_break = false; // consumed the after-atomic break opportunity
@@ -4134,6 +4141,18 @@ fn hyphen_piece_end(text: &[u16], u: usize, end: usize) -> usize {
         None => end,
     }
 }
+// The ascent and descent a piece `text` of the TEXT run `run` needs on its line: its own face's, raised — its shift on
+// them — to the deepest of the other faces its characters are set in (`Run::other_faces`, font.rs `run_vmax`). Asked of
+// each piece as it lands, so only the line a character of another face is on is raised by it, as in Chrome and Firefox.
+fn text_extent(run: &Run, text: &[u16]) -> (f64, f64) {
+    let own = (run.asc, run.line_height - run.asc);
+    let Some(shift) = run.other_faces else { return own };
+    match crate::font::with_font(run.font, |m| m.run_vmax(text, run.size)).flatten() {
+        Some((asc, desc)) => (own.0.max(asc + shift), own.1.max(desc - shift)),
+        None => own,
+    }
+}
+
 // How many soft hyphens `text` ENDS in — the zero-wide tail a piece's last unit carries (`cut_end`) and a gap test
 // leaves out (`note_nbsp_gaps`).
 fn trailing_shys(text: &[u16]) -> usize {
