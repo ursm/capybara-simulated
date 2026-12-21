@@ -260,10 +260,10 @@ fn hidden(ruby: &Ruby, kind: &str, url: Value, encoded: Option<u64>) -> Result<R
     Ok(out.expect("a response of no headers is no network error"))
 }
 // The response's Content-Type as script would read it, empty for none.
-fn content_type(headers: RHash) -> Result<String, Error> {
+fn header_named(headers: RHash, wanted: &[u8]) -> Result<String, Error> {
     let mut found = None;
     headers.foreach(|name: Value, value: Value| {
-        if found.is_none() && ruby_bytes(name.funcall("to_s", ())?).eq_ignore_ascii_case(b"content-type") {
+        if found.is_none() && ruby_bytes(name.funcall("to_s", ())?).eq_ignore_ascii_case(wanted) {
             found = Some(header_text(value)?);
         }
         Ok(ForEach::Continue)
@@ -278,7 +278,8 @@ fn content_type(headers: RHash) -> Result<String, Error> {
 // every opaque response: a fetch has no say in who consumes it (a service worker's own no-cors `fetch()` does not know
 // its response ends up an image's). With them the status and MIME type it hides, for a consumer that checks them — a
 // worker's imported script's — and, for a host-side consumer of the bytes (`host_reads`: a download's, which saves them),
-// its headers and the URL its redirects led to.
+// its headers and the URL its redirects led to — and its `X-Content-Type-Options`, which Fetch's `nosniff` check reads
+// of the response an opaque one hides (a style sheet's, a classic script's).
 pub(crate) fn opaque_response_wire(ruby: &Ruby, status: i64, headers: Value, body: RString, url: Value, encoded: u64, host_reads: bool) -> Result<RHash, Error> {
     let headers = crate::response_headers::header_map(ruby, headers)?;
     let out = hidden(ruby, "opaque", ruby.str_new("").as_value(), Some(encoded))?;
@@ -287,7 +288,8 @@ pub(crate) fn opaque_response_wire(ruby: &Ruby, status: i64, headers: Value, bod
         out.aset("opaque_render", ruby.str_from_slice(unsafe { body.as_slice() }))?;
     }
     out.aset("render_status", status)?;
-    out.aset("render_ct", content_type(headers)?)?;
+    out.aset("render_ct", header_named(headers, b"content-type")?)?;
+    out.aset("render_nosniff", header_named(headers, b"x-content-type-options")?)?;
     if host_reads {
         let shown = ruby.hash_new();
         headers.foreach(|name: Value, value: Value| {
@@ -438,7 +440,7 @@ fn fetched_module(ruby: &Ruby, wire: Option<RHash>, requested: String) -> Result
     }
     let body = field("body").map_or_else(|| ruby.str_new("").as_value(), |v| v);
     let url = field("url").and_then(|v| String::try_convert(v).ok()).filter(|u| !u.is_empty()).unwrap_or(requested);
-    let headers = field("headers").and_then(RHash::from_value).map_or(Ok(String::new()), content_type)?;
+    let headers = field("headers").and_then(RHash::from_value).map_or(Ok(String::new()), |h| header_named(h, b"content-type"))?;
     Ok(Some(ruby.ary_new_from_values(&[body, ruby.into_value(url), ruby.into_value(headers)])))
 }
 

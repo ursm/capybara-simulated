@@ -77,24 +77,32 @@ RSpec.describe 'a stylesheet served as something other than CSS' do
   end
 
   # (…the sheets answered by a service worker the page registered, its answer typed by `headers` — a string body with no
-  # Content-Type is `text/plain;charset=UTF-8`, a byte body none)
-  def outcome_from_worker(doctype:, headers:, bytes: false)
+  # Content-Type is `text/plain;charset=UTF-8`, a byte body none — or, `opaque`, the opaque response of a no-cors fetch of
+  # another origin's, served with `headers`)
+  def outcome_from_worker(doctype:, headers:, bytes: false, opaque: false)
+    answer = if opaque
+               "fetch('http://other.test' + path, { mode: 'no-cors' })"
+             else
+               "new Response(#{bytes ? 'new TextEncoder().encode(text)' : 'text'}, { headers: #{headers.to_json} })"
+             end
     worker = <<~JS
       self.addEventListener('install', () => self.skipWaiting());
       self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
       self.addEventListener('fetch', (e) => {
         const path = new URL(e.request.url).pathname;
-        if (!path.endsWith('.css')) return;
+        if (!path.endsWith('.css') || e.request.url.startsWith('http://other.test')) return;
         const text = path === '/x.css' ? 'p { display: none }' : 'q { display: none }';
-        e.respondWith(new Response(#{bytes ? 'new TextEncoder().encode(text)' : 'text'}, { headers: #{headers.to_json} }));
+        e.respondWith(#{answer});
       });
     JS
     register = '<!DOCTYPE html><meta charset=utf-8><body><script>navigator.serviceWorker.register("/sw.js");</script>'
     app = lambda {|env|
-      case env['PATH_INFO']
-      when '/sw.js' then [200, {'content-type' => 'text/javascript'}, [worker]]
-      when '/' then [200, {'content-type' => 'text/html'}, [register]]
-      when '/page' then outcome_page(doctype)
+      case [env['SERVER_NAME'], env['PATH_INFO']]
+      in ['other.test', '/x.css'] then [200, headers, ['p { display: none }']]
+      in ['other.test', '/i.css'] then [200, headers, ['q { display: none }']]
+      in [_, '/sw.js'] then [200, {'content-type' => 'text/javascript'}, [worker]]
+      in [_, '/'] then [200, {'content-type' => 'text/html'}, [register]]
+      in [_, '/page'] then outcome_page(doctype)
       else [404, {}, []]
       end
     }
@@ -112,5 +120,16 @@ RSpec.describe 'a stylesheet served as something other than CSS' do
     expect(outcome_from_worker(doctype: standards, headers: {'Content-Type' => 'text/css'})).to eq(['load', 'none', 'none', 1, 1])
     expect(outcome_from_worker(doctype: standards, headers: {}, bytes: true)).to eq(['load', 'none', 'none', 1, 1])
     expect(outcome_from_worker(doctype: '', headers: {})).to eq(['load', 'none', 'none', 1, 1])
+  end
+
+  # (…an opaque one by the type of the response it hides, and its `nosniff`, as the network's: neither is any header of
+  # the filtered response the worker hands over; a `text/css` one is applied, cross-origin as it is, its rules hidden)
+  # (…the other origin the app's to answer)
+  it "judges a service worker's opaque answer by the response it hides", :app_answers_every_host do
+    standards = '<!DOCTYPE html>'
+    expect(outcome_from_worker(doctype: standards, headers: {'content-type' => 'text/html'}, opaque: true)).to eq(['error', 'block', 'inline', nil, nil])
+    expect(outcome_from_worker(doctype: '', headers: {'content-type' => 'text/html'}, opaque: true)).to eq(['error', 'block', 'inline', nil, nil])
+    expect(outcome_from_worker(doctype: standards, headers: {'x-content-type-options' => 'nosniff'}, opaque: true)).to eq(['error', 'block', 'inline', nil, nil])
+    expect(outcome_from_worker(doctype: standards, headers: {'content-type' => 'text/css'}, opaque: true)).to eq(['load', 'none', 'none', 'SecurityError', 'SecurityError'])
   end
 end

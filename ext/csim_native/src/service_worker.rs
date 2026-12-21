@@ -765,8 +765,8 @@ fn response_filter_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
 // __dom.swFilterAnswer(wire, filter, credentialed): a handler's answer — `wire`, the wire form of a Response
 // (response-wire.js) — the filtered response of `filter` (`response_filter`; '' none) a request, `credentialed` or not, is
 // handed over, in place: its `type` the filter's and its headers those it keeps (`kept_headers`); an opaque one's status,
-// headers, body and URL none, its status, Content-Type and bytes riding apart (`render_*`) as an opaque network
-// response's do, for what renders it.
+// headers, body and URL none, its status, Content-Type, `X-Content-Type-Options` and bytes riding apart (`render_*`) as an
+// opaque network response's do, for what renders it.
 fn filter_answer_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(wire) = v8::Local::<v8::Object>::try_from(args.get(0)) else { return };
     let filter = args.get(1).to_rust_string_lossy(scope);
@@ -792,16 +792,18 @@ fn filter_answer_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
         headers.and_then(|h| h.get(scope, names[i])).filter(|v| !v.is_null_or_undefined()).map(|v| v.to_rust_string_lossy(scope))
     };
     if filter == "opaque" {
-        let content_type = header(scope, b"content-type");
+        let hidden = [("render_ct", header(scope, b"content-type")), ("render_nosniff", header(scope, b"x-content-type-options"))];
         for (from, to) in [("status", "render_status"), ("body_b64", "render_b64")] {
             let value = crate::dom::member(scope, wire, from).unwrap_or_else(|| v8::undefined(scope).into());
             set(scope, to, value);
         }
-        let content_type = match content_type.and_then(|c| v8::String::new(scope, &c)) {
-            Some(c) => c.into(),
-            None => v8::undefined(scope).into(),
-        };
-        set(scope, "render_ct", content_type);
+        for (key, text) in hidden {
+            let value = match text.and_then(|t| v8::String::new(scope, &t)) {
+                Some(t) => t.into(),
+                None => v8::undefined(scope).into(),
+            };
+            set(scope, key, value);
+        }
         let empty: v8::Local<'_, v8::Value> = v8::String::empty(scope).into();
         for key in ["body_b64", "statusText", "url"] {
             set(scope, key, empty);
