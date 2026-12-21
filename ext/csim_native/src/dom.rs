@@ -2999,7 +2999,7 @@ pub(crate) struct Dom {
     // The ids of the snapshot's script as each realm's deserialized it — the bindings' and the vendor bundle's one script,
     // taken off the bindings' `__csimTakeEngine` as the realm is installed — which a platform function is one of
     // (`is_platform_function`).
-    snapshot_scripts: Vec<i32>,
+    snapshot_scripts: rustc_hash::FxHashSet<i32>,
     // The ops every realm's `__dom` holds, by name: each one's function template, made once an isolate (`register`).
     op_entries: std::collections::HashMap<&'static str, OpEntry>,
     // The template a legacy platform object with an indexed getter is made from (legacy.rs).
@@ -3223,11 +3223,9 @@ fn mark_retired(scope: &mut v8::PinScope<'_, '_>, context: &v8::Global<v8::Conte
 // another realm's event loop still runs is the driver's, finishing that realm's work there.
 fn callback_retired(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(callback) = v8::Local::<v8::Object>::try_from(args.get(0)) else { return rv.set_bool(false) };
-    if crate::script::callee_script(callback).is_some_and(|script| dom(scope).snapshot_scripts.contains(&script)) {
-        return rv.set_bool(false);
-    }
     // SAFETY: `callback` is a handle of this callback's scope, on the isolate's thread.
-    rv.set_bool(unsafe { csim_realm_field_set(scope.as_raw_isolate_ptr(), &*callback, RETIRED_FIELD) });
+    let retired = unsafe { csim_realm_field_set(scope.as_raw_isolate_ptr(), &*callback, RETIRED_FIELD) };
+    rv.set_bool(retired && !crate::script::callee_script(callback).is_some_and(|script| dom(scope).snapshot_scripts.contains(&script)));
 }
 
 // The arena, holding realm `cid`'s state (`RealmArena::enter`) — the realm whose `__dom` an op was called through.
@@ -3927,9 +3925,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     let take = v8::String::new(scope, "__csimTakeEngine").expect("a short string");
     if let Some(take) = global.get(scope, take.into()).and_then(|f| v8::Local::<v8::Function>::try_from(f).ok()) {
         let script = take.script_id();
-        if !dom(scope).snapshot_scripts.contains(&script) {
-            dom(scope).snapshot_scripts.push(script);
-        }
+        dom(scope).snapshot_scripts.insert(script);
         let host = rusty_racer::host_object(scope);
         let exposed = v8::Boolean::new(scope, ENGINE_GLOBAL.load(std::sync::atomic::Ordering::Relaxed));
         v8::tc_scope!(let tc, scope);

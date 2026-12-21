@@ -2366,13 +2366,16 @@ fn listener_realm_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallba
 // __dom.checkLocationAccess(): a SecurityError where the entry settings object's script may not use the members of the calling
 // realm's Location (HTML: "If this's relevant Document is non-null and its origin is not same origin-domain with the entry
 // settings object's origin, then throw"): it may where its browsing context is gone, its relevant Document null; where
-// the entry realm (`entry_realm`) is this one; and where it is same origin-domain with this one (realm_location.rs
+// the entry realm (`entry_realm`) is that Document's — this one's, or the next one's where a navigation replaced this
+// one's (`browsing_context_realm`); and where it is same origin-domain with that one (realm_location.rs
 // `same_origin_domain`). An entered context of no realm's may not: fail CLOSED.
 fn check_location_access(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
     let entry = entry_realm(scope, cid);
     let arena = &crate::dom::dom(scope).arena;
-    let allowed = arena.navigables.lost_navigable(cid) || entry.is_some_and(|e| e == cid || arena.realms_same_origin_domain(cid, e));
+    // (…its relevant Document its browsing context's active one: the next document's where a navigation replaced its own)
+    let active = arena.browsing_context_realm(cid);
+    let allowed = arena.navigables.lost_navigable(cid) || entry.is_some_and(|e| e == active || arena.realms_same_origin_domain(active, e));
     if !allowed {
         crate::clone::throw_named(scope, "SecurityError", "Blocked a frame from accessing a cross-origin frame.");
     }

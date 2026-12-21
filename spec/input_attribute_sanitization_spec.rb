@@ -40,6 +40,16 @@ RSpec.describe 'an input value sanitized again as its attributes change' do
         i.step = '5'; i.step = '1'; out.step_back = i.value;
         i = range((i) => { i.max = '30'; i.setAttribute('value', '40'); });
         const clone = i.cloneNode(); clone.max = '60'; out.clone_max_back = clone.value;
+        const form = document.body.appendChild(document.createElement('form'));
+        i = form.appendChild(range((i) => { i.max = '50'; i.setAttribute('value', '40'); }));
+        i.max = '30'; form.reset(); out.reset = i.value;
+        i.max = '60'; out.reset_max_back = i.value;
+        i = range((i) => { i.max = '50'; i.setAttribute('value', '80'); });
+        i.removeAttribute('max'); out.max_removed = i.value;
+        i = range((i) => { i.setAttribute('value', '500'); });
+        i.setAttribute('max', '1000'); out.value_then_max = i.value;
+        i = document.createElement('input'); i.type = 'number'; i.setAttribute('value', '150');
+        i.max = '100'; i.max = '200'; out.number = i.value;
         i = document.createElement('input'); i.type = 'email'; i.setAttribute('value', ' a@b.c , d@e.f ');
         out.email = i.value;
         i.multiple = true; out.email_multiple = i.value;
@@ -58,6 +68,11 @@ RSpec.describe 'an input value sanitized again as its attributes change' do
       'min_back'        => '20',
       'step_back'       => '5',
       'clone_max_back'  => '30',
+      'reset'           => '30',
+      'reset_max_back'  => '30',
+      'max_removed'     => '50',
+      'value_then_max'  => '100',
+      'number'          => '150',
       'email'           => 'a@b.c , d@e.f',
       'email_multiple'  => 'a@b.c,d@e.f',
       'email_single'    => 'a@b.c,d@e.f'

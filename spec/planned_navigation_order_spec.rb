@@ -204,6 +204,8 @@ RSpec.describe 'a navigation the document a navigation made plans as it loads' d
   it 'follows a long chain within a few polls' do
     session.visit '/top'
     session.execute_script("location = '/chain?40'")
-    expect((1..40).find { session.title == 'chain0' }).to be_between(1, 6)
+    polls = (1..40).find { session.title == 'chain0' }
+    expect(polls).not_to be_nil
+    expect(polls).to be_between(1, 6)
   end
 end

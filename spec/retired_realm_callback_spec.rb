@@ -1,5 +1,7 @@
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
+require_relative 'support/engine_global'
+require_relative 'support/every_host_local'
 
 # A function of a document that is no longer fully active — its frame navigated away from or removed, its pop-up
 # navigated, its page navigated away from — handed as a CALLBACK to a document that is: Chrome and Firefox run none of
@@ -8,13 +10,17 @@ require_relative 'support/session_teardown'
 # global object is a Window object whose associated Document is not fully active, then return"). Called DIRECTLY it
 # runs, in all three, reading its own document — and, as its Location's relevant Document is its browsing context's
 # active one, the URL of the document its frame or pop-up went on to (a page's realm reads an empty document there, a
-# gap CLAUDE.md lists). A promise reaction of a removed frame's runs, of a navigated one's not, as in both browsers.
+# gap CLAUDE.md lists), a SecurityError where that is another origin's, and about:blank where its frame was removed
+# (HTML: "about:blank otherwise", its browsing context null — Chrome reads the old URL there, Firefox ''). A promise
+# reaction of a removed frame's runs, of a navigated one's not, as in both browsers.
 #
 # Chrome 159 and Firefox 162, measured 2026-12-21 (`label:document title:location.pathname`):
 #   frame   — C, F: direct:old:/f2, forEach:old:/f2
 #   popup   — C, F: direct:old:/f2, forEach:old:/f2
 #   removed — C: direct:old:/f1, forEach:old:/f1, then:old:/f1; F the same, its location '' and its title ''
 #   page    — C, F: direct:old:/f2, forEach:old:/f2
+#   a Location held of a frame gone on to another origin — F: SecurityError; C reads the old URL (but a function of the
+#   old document reading `location` throws SecurityError in C too)
 RSpec.describe 'a callback of a document no longer fully active' do
   let(:old_document_helpers) {
     <<~JS
@@ -42,6 +48,9 @@ RSpec.describe 'a callback of a document no longer fully active' do
       new MutationObserver(m('MutationObserver')).observe(el, { attributes: true });
       el.setAttribute('a', '1');
       Promise.resolve().then(m('then'));
+      setTimeout(m('bound').bind(null), 0);
+      setTimeout(new Proxy(m('proxy'), {}), 0);
+      requestIdleCallback(m('requestIdleCallback'));
       [1].forEach(m('forEach'));
       return log;
     }
@@ -89,7 +98,26 @@ RSpec.describe 'a callback of a document no longer fully active' do
   it "runs a removed frame's promise reaction alone" do
     frame_at_f1
     run('f.remove(); window.log = exercise(w0)')
-    expect(log_after).to eq(['direct:old:/f1', 'forEach:old:/f1', 'then:old:/f1'])
+    expect(log_after).to eq(['direct:old:blank', 'forEach:old:blank', 'then:old:blank'])
+  end
+
+  it "throws a SecurityError for a Location held of a frame gone on to another origin", :every_host_local do
+    session.visit 'http://a.test/'
+    run("window.f = document.body.appendChild(Object.assign(document.createElement('iframe'), { src: '/f1' }))")
+    expect(read('f.contentDocument.title')).to eq('old')
+    run("window.loc = f.contentWindow.location; f.src = 'http://b.test/f2'")
+    read('new Promise((resolve) => setTimeout(resolve, 50))')
+    expect(read('f.contentDocument')).to be_nil
+    expect(read("(() => { try { return loc.href; } catch (e) { return e.name; } })()")).to eq('SecurityError')
+  end
+
+  # (…and the gate the bindings ask before a callback's realm goes back to none at a page of no frame: no word stays set)
+  it 'asks nothing of a later page once the realms retired are gone', :engine_global do
+    frame_at_f1
+    run('f.remove()')
+    expect(read('__dom.retiredRealms[0]')).to be > 0
+    session.visit '/f2'
+    expect(read('__dom.retiredRealms[0]')).to eq(0)
   end
 
   it "runs none of a navigated pop-up's as a callback, and reads the URL it went on to" do
@@ -120,7 +148,8 @@ RSpec.describe 'a callback of a document no longer fully active' do
     run('window.log = exercise(w0)')
     expect(log_after).to contain_exactly(
       'direct:old:/f1', 'listener:old:/f1', 'handleEvent:old:/f1', 'once:old:/f1', 'onclick:old:/f1', 'setTimeout:old:/f1',
-      'queueMicrotask:old:/f1', 'requestAnimationFrame:old:/f1', 'MutationObserver:old:/f1', 'then:old:/f1', 'forEach:old:/f1'
+      'queueMicrotask:old:/f1', 'requestAnimationFrame:old:/f1', 'MutationObserver:old:/f1', 'then:old:/f1', 'forEach:old:/f1',
+      'bound:old:/f1', 'proxy:old:/f1', 'requestIdleCallback:old:/f1'
     )
   end
 end
