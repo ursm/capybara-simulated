@@ -44,6 +44,9 @@ pub(crate) struct FontMetrics {
     split: Option<Vec<StackMember>>,
     own_member: Option<usize>,
     chosen: ByChar<u16>,
+    // …and, of a split, each character's advance in the member it picks, where neither it nor what is around it is part of
+    // an emoji sequence (`measured`).
+    split_units: ByChar<f64>,
     // The `size-adjust` its advances are scaled by (`register_scaled`), which a painter draws its glyphs at too — 1 for
     // a face as its file has it.
     scale: f64,
@@ -386,7 +389,7 @@ impl FontMetrics {
     // Whether the characters of `text` actually select more than one face of the split — a piece the painter then
     // draws a character at a time, each in its own face; one that keeps to one face is drawn whole, kerned as it is.
     pub(crate) fn splits(&self, text: &[u16]) -> bool {
-        if self.split.is_none() {
+        if self.split.is_none() || self.sets_whole(text) {
             return false;
         }
         let mut faces = self.picks(text).map(|(_, m)| m.map(|m| m.handle));
@@ -403,7 +406,7 @@ impl FontMetrics {
     // combining mark is asked for itself, which a face that lacks it falls back for (Chrome raises `-\u{093E}` to Noto Sans
     // Devanagari). None where the face sets every character itself.
     pub(crate) fn run_vmax(&self, text: &[u16], size: f64) -> Option<(f64, f64)> {
-        if text.iter().all(|&u| u < 0x80 && self.ascii_own >> u & 1 == 1) {
+        if self.sets_whole(text) {
             return None;
         }
         let round = crate::walk::js_round;
@@ -486,6 +489,7 @@ impl FontMetrics {
             split: None,
             own_member: None,
             chosen: ByChar::default(),
+            split_units: ByChar::default(),
             scale: 1.0,
             vertical,
             x_height,
@@ -530,11 +534,54 @@ impl FontMetrics {
     // `from` is the pen's distance from the block's content edge and `tab_px` / `tab_min` the stop pair a TAB
     // advances to (see `Run::tab_px`); every other character ignores all three.
     pub(crate) fn measure_run(&self, text: &[u16], size: f64, ls: f64, ws: f64, from: f64, tab_px: f64, tab_min: f64) -> f64 {
+        // (…a face that is no split, or a run its own face sets whole, measured with no member asked for: what nearly every
+        // run is)
+        if self.split.is_none() || self.sets_whole(text) {
+            self.measure_units(code_points(text).map(|cp| (cp, None)), size, ls, ws, from, tab_px, tab_min)
+        } else {
+            self.measure_units(self.measured(text), size, ls, ws, from, tab_px, tab_min)
+        }
+    }
+    // Each character of `text` with its advance in ems in the member of its split it picks (`picks`) — kept per character
+    // (`split_units`) where it and the characters either side are no part of an emoji sequence, whose presentation and
+    // joins decide the face and the glyph, and where no member of the split loads only as a character asks for it, which
+    // each character asking must ask for (`choose`). `in_sequence` must hold every character `rides`, `joined` and
+    // `text::presentation` answer to: a kept advance is the one the character has with nothing before or after it.
+    fn measured<'a>(&'a self, text: &'a [u16]) -> impl Iterator<Item = (u32, Option<f64>)> + 'a {
+        let kept = !self.asks_for_its_realm();
+        let in_sequence = |cp: i64| matches!(cp, 0x200D | 0x20E3 | 0xFE0E | 0xFE0F | 0x1F1E6..=0x1F1FF | 0x1F3FB..=0x1F3FF);
+        let unit = move |cp: u32, prev: i64, pick: Option<&StackMember>| {
+            pick.and_then(|m| with_font(m.handle, |fm| unit_of(cp, prev, fm))).unwrap_or_else(|| unit_of(cp, prev, self))
+        };
+        let mut cps = code_points(text).peekable();
+        let (mut prev, mut raw, mut last) = (-1i64, -1i64, None);
+        std::iter::from_fn(move || {
+            let cp = cps.next()?;
+            let next = cps.peek().copied();
+            let alone = !in_sequence(i64::from(cp)) && !in_sequence(raw) && !next.is_some_and(|n| in_sequence(i64::from(n)));
+            let advance = if kept && alone {
+                self.split_units.of(cp, || unit(cp, -1, self.member_for(cp, None)))
+            } else {
+                last = if rides(cp, raw) { last } else { self.member_for(cp, next) };
+                unit(cp, prev, last)
+            };
+            (prev, raw) = (after(cp, prev), i64::from(cp));
+            Some((cp, Some(advance)))
+        })
+    }
+    // Whether its own face sets every character of `text` itself, ASCII all of them (`ascii_own`).
+    fn sets_whole(&self, text: &[u16]) -> bool {
+        let own = self.ascii_own;
+        text.iter().all(|&u| u < 0x80) && (own == u128::MAX || text.iter().all(|&u| own >> u & 1 == 1))
+    }
+    // …its characters each by the advance it has (`measured`), or as this face sets it.
+    #[allow(clippy::too_many_arguments)]
+    fn measure_units(&self, units_of: impl Iterator<Item = (u32, Option<f64>)>, size: f64, ls: f64, ws: f64, from: f64, tab_px: f64, tab_min: f64) -> f64 {
         let spaced = ls != 0.0 || ws != 0.0;
         let mut units = 0.0f64;
         let mut spacing = 0.0f64;
         let mut prev: i64 = -1;
-        for (cp, member) in self.picks(text) {
+        for (cp, known) in units_of {
             if cp == 0x09 {
                 // A tab's advance (`tab_advance`), on the pen this measure has reached: the distance to the
                 // next stop, or to the one AFTER it where that is nearer than half a space (Blink's `Font::TabWidth`
@@ -548,7 +595,7 @@ impl FontMetrics {
                 prev = cp as i64;
                 continue;
             }
-            units += member.and_then(|m| with_font(m.handle, |fm| unit_of(cp, prev, fm))).unwrap_or_else(|| unit_of(cp, prev, self));
+            units += known.unwrap_or_else(|| unit_of(cp, prev, self));
             if spaced && takes_spacing(cp, prev) {
                 spacing += ls + if cp == 0x20 || cp == 0x00A0 { ws } else { 0.0 };
             }
