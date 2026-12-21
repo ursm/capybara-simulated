@@ -991,6 +991,12 @@ impl StyleEngine {
         self.rules_moved();
     }
 
+    // Every element's language may have moved — its document's default language did (language.rs) — and `:lang()` is
+    // read through no attribute of theirs: everything is styled again.
+    pub(crate) fn languages_moved(&mut self) {
+        self.restyle_all = true;
+    }
+
     // The rules the engine cascades are other ones now: what they reach is styled again — what the sheets added and
     // removed reach (`invalidate_for_sheets`), or everything.
     fn rules_moved(&mut self) {

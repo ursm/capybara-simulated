@@ -188,15 +188,17 @@ pub(crate) struct PendingDocument {
     referrer: Option<String>,
     referrer_policy: String,
     last_modified: Option<f64>,
+    language: Option<String>,
 }
 
 // What the document about to load into realm `cid` begins with, told so as it is created (document_init.rs
 // `documentCreate`) — an empty text none, a time that is no number none.
-pub(crate) fn pend_document(arena: &mut crate::dom::RealmArena, cid: i32, referrer: Option<String>, policy: Option<String>, last_modified: Option<f64>) {
+pub(crate) fn pend_document(arena: &mut crate::dom::RealmArena, cid: i32, referrer: Option<String>, policy: Option<String>, last_modified: Option<f64>, language: Option<String>) {
     let pending = PendingDocument {
         referrer: referrer.filter(|t| !t.is_empty()),
         referrer_policy: policy.unwrap_or_default(),
         last_modified: last_modified.filter(|t| t.is_finite()),
+        language: language.filter(|t| !t.is_empty()),
     };
     if let Some(state) = arena.realm_state_mut(cid) {
         state.pending_document = pending;
@@ -254,6 +256,7 @@ fn load_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         crate::geometry::unscroll(arena, root);
     }
     arena.document_states.set_text(doc, crate::document_state::TEXT_REFERRER, pending.referrer);
+    arena.document_states.set_text(doc, crate::document_state::TEXT_LANGUAGE, pending.language);
     crate::url_ops::inherit_referrer_policy(arena, doc, &pending.referrer_policy);
     crate::pointer::set_hovered(arena, doc, None);
     crate::sheet_owners::forget_cascade_key(arena, cid);

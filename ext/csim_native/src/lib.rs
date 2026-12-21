@@ -167,6 +167,7 @@ mod import_map;
 mod image_source;
 // Layout: the records the walk builds (mod walk) laid out, driven by the `ensureLayout` op (mod walk_ops).
 mod keyframes;
+mod language;
 mod layout;
 mod legacy;
 mod link_loads;

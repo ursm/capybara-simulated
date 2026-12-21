@@ -5,15 +5,13 @@
 // The ancestor walks here are SHADOW-INCLUDING — a shadow root's parent is its host — as the JS DOM's `_parent` chain
 // is, which every one of these rules is written against.
 
-use web_atoms::{local_name, ns};
+use web_atoms::local_name;
 use crate::dom::{
     NodeData, NodeId, NodeKind, RealmArena, STATE_CHECKED, STATE_CHECKED_DIRTY, STATE_CUSTOM, STATE_FILTERED,
     STATE_FOCUSED, STATE_FORM_ASSOCIATED, STATE_INDETERMINATE, STATE_IS_VALUE, STATE_MODAL, STATE_POPOVER_OPEN, STATE_TOP_LAYER,
     STATE_SELECTED,
 };
 use crate::reflect_keywords::{BUTTON_TYPE, TABLES};
-
-const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
 
 // The names no custom element may take: the hyphenated SVG and MathML ones.
 const RESERVED_CUSTOM_ELEMENT_NAMES: [&str; 8] = [
@@ -903,32 +901,6 @@ impl RealmArena {
         fragments.iter().find_map(|f| {
             self.find_in_tree(doc, |_, e| e.get_attr("id") == Some(f.as_str())).or_else(|| self.find_in_tree(doc, |_, e| named(e, f)))
         })
-    }
-    // `:lang(ranges)`: the element's language — the nearest shadow-including inclusive
-    // ancestor's `lang` in the XML namespace, or an HTML or SVG one's own `lang` — matches a range (comma-joined, lowercased)
-    // equal to it, extended by it at a subtag boundary, or `*`; an empty language (lang="") none.
-    pub(crate) fn matches_lang(&self, id: NodeId, ranges: &str) -> bool {
-        let Some(lang) = self.language_of(id).map(str::to_ascii_lowercase).filter(|l| !l.is_empty()) else { return false };
-        ranges.split(',').map(str::trim).filter(|r| !r.is_empty()).any(|r| {
-            r == "*" || r == lang || (lang.len() > r.len() && lang.starts_with(r) && lang.as_bytes()[r.len()] == b'-')
-        })
-    }
-    fn language_of(&self, id: NodeId) -> Option<&str> {
-        let mut cur = Some(id);
-        while let Some(c) = cur {
-            if let Some(n) = self.get(c).filter(|n| n.kind == NodeKind::Element) {
-                if let Some(v) = n.ns_attr(XML_NS, "lang") {
-                    return Some(v);
-                }
-                if n.is_html() || n.ns == ns!(svg) {
-                    if let Some(v) = n.plain_attr("lang") {
-                        return Some(v);
-                    }
-                }
-            }
-            cur = self.shadow_including_parent(c);
-        }
-        None
     }
     // HTML's DIRECTIONALITY (§3.2.6.4, dom-nodes.js `_directionality`) — what `:dir()` matches, true for rtl: the
     // nearest shadow-including inclusive ancestor that decides by ITSELF (`own_directionality`), the root's ltr where

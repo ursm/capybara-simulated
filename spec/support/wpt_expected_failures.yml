@@ -54551,17 +54551,6 @@ html/dom/elements/global-attributes/dir-shadow-39.html:
 - "== html/dom/elements/global-attributes/dir-shadow-39-ref.html"
 html/dom/elements/global-attributes/dir_auto-isolate.html:
 - "== html/dom/elements/global-attributes/dir_auto-isolate-ref.html"
-html/dom/elements/global-attributes/the-lang-attribute-003.html:
-- The browser will recognize a language declared in the HTTP header, when there is
-  no internal language declaration.
-html/dom/elements/global-attributes/the-lang-attribute-004.html:
-- The browser will recognize a language declared in a meta element in the head using
-  http-equiv='Content-Language' content='..' (with a single language tag value), when
-  there is no other language declaration inside the document.
-html/dom/elements/global-attributes/the-lang-attribute-006.html:
-- If there is a conflict between the language declarations in the HTTP header and
-  the Content-Language meta element, the UA will recognize the language declared in
-  the meta element.
 html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-001a.html:
 - "== html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/reference/dir-isolation-001-ref.html"
 html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/dir-isolation-001b.html:
@@ -55893,8 +55882,6 @@ html/semantics/document-metadata/the-meta-element/color-scheme/meta-color-scheme
 - Meta color-scheme in head applies.
 html/semantics/document-metadata/the-meta-element/http-equiv-and-name-1.html:
 - "<meta> set the color-scheme to dark"
-html/semantics/document-metadata/the-meta-element/http-equiv-and-name-2.html:
-- "<meta> set the content-language to de-DE"
 html/semantics/document-metadata/the-meta-element/pragma-directives/http-equiv-enumerated-ascii-case-insensitive.html:
 - keyword content-security-policy
 html/semantics/forms/customizable-combobox/customizable-combobox-appearance.html:

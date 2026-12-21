@@ -69,7 +69,8 @@ pub(crate) const TEMPLATE_CONTENTS: u32 = 16;
 
 // …its texts, as the bindings number them (`DOC_TEXT_*`): none until set — a document's URL then its realm's, its
 // encoding UTF-8, its content type text/html, its referrer (HTML §3.1.2: the URL of the document that navigated to it,
-// as its navigation's request sent it) the empty string — and its last modification time (ms since the epoch: none,
+// as its navigation's request sent it) the empty string, its default language (language.rs: its pragma-set default
+// language, else its response's Content-Language) unknown — and its last modification time (ms since the epoch: none,
 // now).
 #[derive(Default)]
 struct DocumentTexts {
@@ -82,7 +83,7 @@ struct DocumentTexts {
     // computed against — none once a text is set.
     base_url: Option<(u64, String, String)>,
 }
-const TEXTS: usize = 6;
+const TEXTS: usize = 7;
 pub(crate) const TEXT_URL: usize = 0;
 pub(crate) const TEXT_ENCODING: usize = 1;
 pub(crate) const TEXT_CONTENT_TYPE: usize = 2;
@@ -90,6 +91,7 @@ pub(crate) const TEXT_ABOUT_BASE: usize = 3;
 pub(crate) const TEXT_REFERRER: usize = 4;
 // (…and the base URL that overrides its fallback one: DOM "base URL override", a clone's)
 pub(crate) const TEXT_BASE_OVERRIDE: usize = 5;
+pub(crate) const TEXT_LANGUAGE: usize = 6;
 
 // …its active parser, its throw-on-dynamic-markup-insertion and ignore-destructive-writes counters, and whether its
 // active parser was aborted.

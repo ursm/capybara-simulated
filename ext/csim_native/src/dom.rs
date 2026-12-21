@@ -3818,6 +3818,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::html_parse::install(scope, ns);
     crate::hyperlinks::install(scope, ns);
     crate::url_ops::install(scope, ns);
+    crate::language::install(scope, ns);
     crate::text_codec::install(scope, ns);
     crate::values::install(scope, ns);
     crate::clone::install(scope, ns);
