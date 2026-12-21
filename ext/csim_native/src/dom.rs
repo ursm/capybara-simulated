@@ -3064,6 +3064,8 @@ pub(crate) struct Dom {
     pub(crate) font_face_set_template: Option<v8::Global<v8::FunctionTemplate>>,
     // …and a URLPattern's (url_pattern.rs).
     pub(crate) url_pattern_template: Option<v8::Global<v8::FunctionTemplate>>,
+    // …and the accessors of CSSStyleProperties' attribute for every supported CSS property (css_attributes.rs).
+    pub(crate) css_attribute_templates: crate::css_attributes::Templates,
     // A service worker realm's static router rules (sw_router.rs), by realm.
     pub(crate) sw_router_rules: rustc_hash::FxHashMap<i32, Vec<crate::sw_router::Rule>>,
     pub(crate) iterators: crate::node_iterators::Iterators,
@@ -3429,18 +3431,24 @@ fn function_realm(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     let context = v8::Local::<v8::Function>::try_from(f).ok().and_then(|f| f.get_creation_context(scope)).unwrap_or_else(|| scope.get_current_context());
     rv.set(context.global(scope).into());
 }
-// __dom.defineLazyGlobals(names, make): each of `names` a property of this realm's global as an interface object is one
-// (writable, configurable, not enumerable), its value `make(name)`'s, asked the first time it is read — a data property
-// all along, as V8 makes it (`SetLazyDataProperty`): what a realm need not be made with until a page reads it.
-fn define_lazy_globals(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let (Ok(names), Ok(make)) = (v8::Local::<v8::Array>::try_from(args.get(0)), v8::Local::<v8::Function>::try_from(args.get(1))) else { return };
-    let global = scope.get_current_context().global(scope);
+// __dom.defineLazyData(o, names, make): each of `names` a property of `o` as an interface object is one of the global, or
+// an interface prototype's `constructor` (writable, configurable, not enumerable), its value `make(name)`'s, asked the
+// first time it is read — a data property all along, as V8 makes it (`SetLazyDataProperty`), keeping the place among
+// `o`'s properties of one it replaces: what a realm need not be made with until a page reads it.
+fn define_lazy_data(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let (Ok(o), Ok(names), Ok(make)) = (
+        v8::Local::<v8::Object>::try_from(args.get(0)),
+        v8::Local::<v8::Array>::try_from(args.get(1)),
+        v8::Local::<v8::Function>::try_from(args.get(2)),
+    ) else {
+        return;
+    };
     for i in 0..names.length() {
         let Some(name) = names.get_index(scope, i).and_then(|n| v8::Local::<v8::Name>::try_from(n).ok()) else { continue };
-        global.set_lazy_data_property_with_data(
+        o.set_lazy_data_property_with_data(
             scope,
             name,
-            lazy_global,
+            lazy_data,
             make.into(),
             v8::PropertyAttribute::DONT_ENUM,
             v8::SideEffectType::HasSideEffect,
@@ -3448,7 +3456,7 @@ fn define_lazy_globals(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
         );
     }
 }
-fn lazy_global<'s>(scope: &mut v8::PinScope<'s, '_>, name: v8::Local<'s, v8::Name>, args: v8::PropertyCallbackArguments<'s>, mut rv: v8::ReturnValue<v8::Value>) {
+fn lazy_data<'s>(scope: &mut v8::PinScope<'s, '_>, name: v8::Local<'s, v8::Name>, args: v8::PropertyCallbackArguments<'s>, mut rv: v8::ReturnValue<v8::Value>) {
     let Ok(make) = v8::Local::<v8::Function>::try_from(args.data()) else { return };
     let undefined = v8::undefined(scope).into();
     if let Some(value) = make.call(scope, undefined, &[name.into()]) {
@@ -3751,6 +3759,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::sheet_owners::install(scope, ns);
     crate::link_resource::install(scope, ns);
     crate::link_loads::install(scope, ns);
+    crate::css_attributes::install(scope, ns);
     crate::blob_urls::install(scope, ns);
     crate::blob_rules::install(scope, ns);
     let edges = dom(scope).arena.edge_gen.store();
@@ -3907,7 +3916,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     register(scope, ns, "childEntriesMoved", child_entries_moved);
     register(scope, ns, "engineOf", engine_of);
     register(scope, ns, "functionRealm", function_realm);
-    register(scope, ns, "defineLazyGlobals", define_lazy_globals);
+    register(scope, ns, "defineLazyData", define_lazy_data);
     register(scope, ns, "realmOfGlobal", realm_of_global_op);
     register(scope, ns, "isProxy", is_proxy);
     register(scope, ns, "proxyTarget", proxy_target);
@@ -3985,7 +3994,7 @@ impl<F> Op for F where F: Copy + for<'s, 'i> Fn(&mut v8::PinScope<'s, 'i>, v8::F
 // panic to unwind: the op inlines into the wrapper, its landing pad out of line. Ops registered otherwise — the fast
 // API's C functions, the classes' constructors, `Function::builder` callbacks, the indexed property handlers — are not
 // wrapped.
-fn guarded_op<'s, 'i, F: Op>(scope: &mut v8::PinScope<'s, 'i>, args: v8::FunctionCallbackArguments<'s>, rv: v8::ReturnValue<'s, v8::Value>) {
+pub(crate) fn guarded_op<'s, 'i, F: Op>(scope: &mut v8::PinScope<'s, 'i>, args: v8::FunctionCallbackArguments<'s>, rv: v8::ReturnValue<'s, v8::Value>) {
     const { assert!(std::mem::size_of::<F>() == 0, "an op is a function item") };
     // SAFETY: `F` has no bytes for a value to be made of (above), as V8's own callback mapping makes one.
     let op: F = unsafe { std::mem::zeroed() };

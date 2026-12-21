@@ -47,6 +47,7 @@ mod combobox;
 mod command_state;
 mod css;
 mod css_animations;
+mod css_attributes;
 mod css_transitions;
 mod custom_elements;
 mod deep_stack;

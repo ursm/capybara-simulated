@@ -1139,8 +1139,8 @@ module Capybara
         @page_document  = false
       end
 
-      # A window realm's own state (`initRealm()`: its document skeleton, its Window's members, its lazily made element
-      # interfaces — bridge.entry.js `hostSteps.initRealm`) and the user agent a test
+      # A window realm's own state (`initRealm()`: its document skeleton, its Window's members, what of its interfaces it
+      # makes as a page first reaches them — bridge.entry.js `hostSteps.initRealm`) and the user agent a test
       # set, which its navigator answers — the top-level window's and every frame's and pop-up's alike.
       # …and whether it is cross-origin isolated: its top-level document's, which a frame's shares (its browsing context
       # group's, the browser's to leave for another as a document commits: Browser#leave_browsing_context_group).
