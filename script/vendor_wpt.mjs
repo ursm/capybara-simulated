@@ -317,7 +317,34 @@ const TREES = [
                                        // posts its module by. No layout.
   'wasm/webapi',                       // compileStreaming / instantiateStreaming: the response they take and its body
                                        // (wasm.rs). No layout.
+  'css/css-grid',                      // HARNESS-ONLY (below): grid track sizing and placement, the grid items'
+                                       // alignment and the grid's own computed values — the grid layout layout.rs
+                                       // runs, measured against the tests that assert its numbers.
+  'css/css-box',                       // HARNESS-ONLY: margin / padding / `margin-trim`, their parsing, computed
+                                       // values and used geometry.
+  'css/CSS2',                          // HARNESS-ONLY: the CSS 2.1 suite's testharness slice — block formatting,
+                                       // floats, positioning, tables, the box model's numbers (the suite itself is
+                                       // eleven thousand reftests, a corpus to vendor deliberately, measured).
+  'intersection-observer',             // IntersectionObserver: its thresholds, root margins and the intersection
+                                       // rect the walk's geometry gives it, and when its notifications are queued.
+  'resize-observer',                   // ResizeObserver: content / border / device-pixel boxes, the observation
+                                       // depth loop and its error, the boxes the layout measures.
+  'html/browsers/sandboxing',          // the `sandbox` attribute's flags on frames and the documents they make
+                                       // (sandbox_flags), popups out of a sandbox and what they inherit.
+  'preload',                           // `<link rel=preload>` / `modulepreload` / `prefetch`: the preload map, its
+                                       // `as` destinations and matching, `onload` / `onerror` and Link headers.
+  'fetch/http-cache',                  // the HTTP cache (RFC 9111): freshness, validation, Vary, invalidation —
+                                       // what the driver's cache keeps and reuses across a session's loads.
+  'content-security-policy',           // CSP, IN SCOPE and mostly unbuilt: only `sandbox` is enforced, so most of
+                                       // this is the backlog's count of script-src / nonces / connect-src /
+                                       // frame-ancestors / violation reports, allowlisted as in-scope failures.
 ];
+
+// Single test FILES the gate runs out of a directory not vendored whole — the rest of the directory is a
+// tree of its own above (editing/run, editing/other, …) or not wanted. Each is vendored as it is and scanned
+// as a test exactly as a tree's file is: the list goes to spec/wpt/WPT_VERSION beside the trees.
+//   - editing/event.html: the `beforeinput` / `input` events execCommand fires, and which element they fire at.
+const TEST_FILES = ['editing/event.html'];
 
 // Trees vendored HARNESS-ONLY: everything under `support/` plus the `.html` tests that actually
 // include the harness. `css/css-flexbox` is 2000 files of which ~330 are testharness tests; the
@@ -329,7 +356,10 @@ const TREES = [
 // renders through `render_page`, which has none of the harness drain's step caps or force-timeout
 // ladder, so a document that spins inside one event-loop frame hangs the gate. A tree listed here
 // is still a normal entry in TREES: it is scanned for tests exactly like any other.
-const HARNESS_ONLY_TREES = ['css/css-flexbox'];
+const HARNESS_ONLY_TREES = ['css/css-flexbox', 'css/css-grid', 'css/css-box', 'css/CSS2'];
+// …of which these keep no `support/` either: css/CSS2's 1490 support files (6 MB of images and fonts in
+// thirty directories) serve its reftests alone — its 66 harness tests include nothing but /css/support/*.
+const HARNESS_ONLY_WITHOUT_SUPPORT = ['css/CSS2'];
 
 // Support-only trees: vendored whole so absolute-path includes (`/common/…`)
 // resolve at serve time, but the runner does NOT scan them for test files.
@@ -555,13 +585,17 @@ function inHarnessOnlyTree(path) {
 }
 function keepInHarnessOnlyTree(path, buf) {
   const segments = path.split('/');
-  if (segments.includes('support') || segments.includes('resources')) return true;
+  if (segments.includes('support') || segments.includes('resources')) {
+    return !HARNESS_ONLY_WITHOUT_SUPPORT.some((t) => path.startsWith(`${t}/`));
+  }
   if (!/\.(html|htm|xht|xhtml)$/i.test(path)) return false;
   // The same names `WptRunner.test_files` rejects, rejected here too, so a file it would never
   // visit is never committed either.
   // (…its type flag what comes after the last `-` up to the first `.`, as sourcefile.py reads it: `-manual.https.html`)
   if (/-(ref|notref|manual)(\.[^/.]+)*\.(html|htm|xht|xhtml)$/i.test(path)) return false;
-  return buf.includes('/resources/testharness.js');
+  // A `<script src="/resources/testharness.js">` element, as WPT's manifest and `WptRunner#harness_files` ask — not
+  // the text, which a page about the harness shows too.
+  return /<script\b[^>]*\ssrc\s*=\s*["']?\/resources\/testharness\.js["'\s>]/i.test(buf.toString('latin1'));
 }
 
 let skipped = 0;
@@ -622,6 +656,7 @@ async function main() {
   }
   paths.push('resources/testharness.js');
   paths.push(...SUPPORT_FILES);
+  paths.push(...TEST_FILES);
 
   // Clean the vendored trees (but keep our committed resources/testharnessreport.js).
   for (const tree of trees) {
@@ -654,6 +689,7 @@ async function main() {
   await writeFile(
     join(OUT, 'WPT_VERSION'),
     `${sha}\nweb-platform-tests/wpt\ntrees: ${TREES.join(', ')}` +
+      `\ntest files: ${TEST_FILES.join(', ')}` +
       `\nharness-only trees: ${HARNESS_ONLY_TREES.join(', ')}` +
       `\nselected-file trees: ${Object.keys(SELECTED_FILES).join(', ')}` +
       `\nsupport: ${SUPPORT_TREES.join(', ')}, resources/testharness.js, ${SUPPORT_FILES.join(', ')}` +

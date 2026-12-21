@@ -1087,8 +1087,13 @@ module WptRunner
   # vendor manifest in script/vendor_wpt.mjs.
   # (…the trees script/vendor_wpt.mjs vendored, as it recorded them in spec/wpt/WPT_VERSION: ONE list, so a tree newly
   # vendored is in the gate without being named here — hand-kept, this list once let a vendored tree run nothing)
-  VENDORED_TREES = File.readlines(File.join(ROOT, 'WPT_VERSION'), chomp: true).grep(/\Atrees: /).first.to_s.delete_prefix('trees: ').split(', ')
-  TREES          = "{#{VENDORED_TREES.join(',')}}"
+  # (…and the single test files it vendored out of a directory not vendored whole, its `test files:` line)
+  def self.vendored_list(label)
+    File.readlines(File.join(ROOT, 'WPT_VERSION'), chomp: true).grep(/\A#{label}: /).first.to_s.delete_prefix("#{label}: ").split(', ')
+  end
+  VENDORED_TREES      = vendored_list('trees')
+  VENDORED_TEST_FILES = vendored_list('test files')
+  TREES               = "{#{VENDORED_TREES.join(',')}}"
 
   # `.any.js` / `.window.js` trees safe to scan: url/ + encoding/ + the html/
   # event-loop oracle + xhr/ + html/dom/ + html/semantics/forms/ + atob/
@@ -1101,7 +1106,7 @@ module WptRunner
   # under a hard `timeout -s KILL` and found crasher-free — the earlier
   # infinite-loop concern was in dom/ HTML files, not this JS slice. (.tentative
   # files auto-route to out-of-scope, so a tentative window.js here self-excludes.)
-  JS_TREES = '{clipboard-apis,editing/plaintext-only,editing/whitespaces,editing/other,editing/run,dom,hr-time,resource-timing,css/css-font-loading,url,encoding,FileAPI,html/webappapis/timers,html/webappapis/microtask-queuing,html/webappapis/dynamic-markup-insertion,html/webappapis/scripting/events,xhr,html/dom,html/semantics/interactive-elements,html/semantics/popovers,close-watcher,html/interaction/focus,html/semantics/forms,custom-elements,html/rendering,html/webappapis/atob,html/webappapis/structured-clone,webmessaging,input-events,fetch/api,fetch/data-urls,fetch/h1-parsing,fetch/content-length,fetch/metadata,html/semantics/document-metadata/the-meta-element,cookies,urlpattern,service-workers,webstorage,websockets,eventsource,web-animations,WebCryptoAPI,css/geometry,selection,IndexedDB,web-locks,requestidlecallback,wasm/serialization,wasm/webapi,html/browsers/windows,html/browsers/the-window-object,html/browsers/the-windowproxy-exotic-object,html/browsers/history/the-location-interface,html/browsers/history/the-history-interface,html/browsers/origin/cross-origin-objects,html/browsers/browsing-the-web/navigating-across-documents,html/cross-origin-opener-policy,html/semantics/scripting-1/the-script-element/module,html/semantics/scripting-1/the-script-element/import-attributes,html/semantics/scripting-1/the-script-element/json-module,html/semantics/scripting-1/the-script-element/css-module,html/semantics/scripting-1/the-script-element/text-module,import-maps}'
+  JS_TREES = '{clipboard-apis,editing/plaintext-only,editing/whitespaces,editing/other,editing/run,dom,hr-time,resource-timing,css/css-font-loading,url,encoding,FileAPI,html/webappapis/timers,html/webappapis/microtask-queuing,html/webappapis/dynamic-markup-insertion,html/webappapis/scripting/events,xhr,html/dom,html/semantics/interactive-elements,html/semantics/popovers,close-watcher,html/interaction/focus,html/semantics/forms,custom-elements,html/rendering,html/webappapis/atob,html/webappapis/structured-clone,webmessaging,input-events,fetch/api,fetch/data-urls,fetch/h1-parsing,fetch/content-length,fetch/metadata,html/semantics/document-metadata/the-meta-element,cookies,urlpattern,service-workers,webstorage,websockets,eventsource,web-animations,WebCryptoAPI,css/geometry,selection,IndexedDB,web-locks,requestidlecallback,wasm/serialization,wasm/webapi,html/browsers/windows,html/browsers/the-window-object,html/browsers/the-windowproxy-exotic-object,html/browsers/history/the-location-interface,html/browsers/history/the-history-interface,html/browsers/origin/cross-origin-objects,html/browsers/browsing-the-web/navigating-across-documents,html/cross-origin-opener-policy,html/semantics/scripting-1/the-script-element/module,html/semantics/scripting-1/the-script-element/import-attributes,html/semantics/scripting-1/the-script-element/json-module,html/semantics/scripting-1/the-script-element/css-module,html/semantics/scripting-1/the-script-element/text-module,import-maps,fetch/http-cache,content-security-policy,html/browsers/sandboxing,intersection-observer,resize-observer}'
   # (…each a vendored tree, or inside one: a name that is neither would scan nothing and say so nowhere)
   JS_TREES[1..-2].split(',').each do |tree|
     raise "JS_TREES names #{tree}, which is not vendored" unless VENDORED_TREES.any? {|v| tree == v || tree.start_with?("#{v}/") || v.start_with?("#{tree}/") }
@@ -1115,7 +1120,7 @@ module WptRunner
   # files and listed driver crashers are not. Split below by HOW each is judged —
   # a harness file reports its own subtests, a reftest is judged by its rendering.
   def candidate_files
-    @candidate_files ||= Dir.glob("#{TREES}/**/*.{html,htm,xhtml,xht}", base: ROOT).reject {|rel|
+    @candidate_files ||= (Dir.glob("#{TREES}/**/*.{html,htm,xhtml,xht}", base: ROOT) + VENDORED_TEST_FILES).reject {|rel|
       # (…a `tools/` directory none either, as WPT's manifest has it: fetch/metadata's are its generator's templates)
       reference_or_manual?(rel) ||
         (rel.split('/') & %w[support resources reftest reference tools]).any? ||
@@ -1137,10 +1142,13 @@ module WptRunner
     flag == 'manual' || %w[ref notref].include?(flag) || base.match?(REFERENCE_NAME)
   end
 
-  # Harness tests: they pull in testharness.js and report subtests of their own.
+  # Harness tests: they pull in testharness.js and report subtests of their own. WPT's manifest asks for a
+  # `<script src="/resources/testharness.js">` ELEMENT (sourcefile.py `testharness_nodes`), not the text: a page
+  # that only shows the tag (content-security-policy/README.html, as `&lt;script src=…`) is no test.
+  TESTHARNESS_SCRIPT = %r{<script\b[^>]*\ssrc\s*=\s*["']?/resources/testharness\.js["'\s>]}in
   def harness_files
     @harness_files ||= candidate_files.select {|rel|
-      File.read(File.join(ROOT, rel)).include?('/resources/testharness.js')
+      File.binread(File.join(ROOT, rel)).match?(TESTHARNESS_SCRIPT)
     }
   end
 
