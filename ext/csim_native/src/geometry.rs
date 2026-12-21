@@ -1306,7 +1306,7 @@ fn scroll_origin(arena: &RealmArena, id: NodeId, style: &ComputedValues) -> [boo
     use crate::walk::Side;
     let d = style.get_box().clone_display();
     let scrolls = arena.get(id).and_then(|n| laid(arena, n)).is_some_and(|b| b.clip & CLIP_SCROLLS != 0);
-    if matches!(d.inside(), DisplayInside::Flex) && scrolls {
+    if matches!(d.inside(), DisplayInside::Flex | DisplayInside::WebkitBox) && scrolls {
         let plan = crate::walk::FlexPlan::of(style);
         return if plan.main_is_x {
             [plan.main_start != Side::Right, !plan.cross_far]

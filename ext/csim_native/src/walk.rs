@@ -34,12 +34,13 @@ use style::values::computed::{Length, LengthPercentage};
 use style::values::specified::box_::Overflow;
 use style::values::specified::box_::{Display, DisplayInside, DisplayOutside};
 
-// The display the walk lays a box out by: the style engine's, with a `-webkit-box` / `-webkit-inline-box` a plain
-// BLOCK, its children in its flow rather than items — and a RUBY display an inline box, its annotation on the line
-// beside its base (a `block ruby` is a block). Chrome lays the first out as a legacy flex box, clamping lines by
-// `-webkit-line-clamp`, and a ruby with its annotation above its base: divergences recorded. (A ruby display an AUTHOR
-// gives any other element is inline-level too: that is what the spec and Chrome say, and which origin a display came
-// from is no computed value.)
+// The display the walk lays a box out by: the style engine's, with a `-webkit-box` / `-webkit-inline-box` a FLEX /
+// `inline-flex` container — the legacy box Chrome and Firefox lay out with their flex layout, by its own properties
+// (`legacy_box`) — and a RUBY display an inline box, its annotation on the line beside its base (a `block ruby` is a
+// block). Chrome lays a ruby out with its annotation above its base: a divergence recorded. (A `-webkit-box` that clamps
+// its lines is none by now: the style engine has computed a `flow-root` / `inline-block` of it, `line_clamp`.) (A ruby
+// display an AUTHOR gives any other element is inline-level too: that is what the spec and Chrome say, and which origin
+// a display came from is no computed value.)
 // …except on a `<button>`, laid out by HTML's button layout: an inline-level display is an inline-block there and any
 // other a flow-root, and an internal ruby display is no inline-level one — a flow-root block, as Chrome lays it out
 // (`button-layout/display-other`). `tag` is the element's `rendering_tag`.
@@ -50,7 +51,8 @@ impl WalkDisplay for style::properties::style_structs::Box {
     fn walk_display(&self, tag: &str) -> Display {
         let d = self.clone_display();
         match d.inside() {
-            DisplayInside::WebkitBox => Display::Block,
+            DisplayInside::WebkitBox if matches!(d.outside(), DisplayOutside::Inline) => Display::InlineFlex,
+            DisplayInside::WebkitBox => Display::Flex,
             DisplayInside::Ruby
             | DisplayInside::RubyBase
             | DisplayInside::RubyText
@@ -68,6 +70,41 @@ impl WalkDisplay for style::properties::style_structs::Box {
             _ => d,
         }
     }
+}
+
+// The lines a box clamps its content to, 0 for none: CSS Overflow 4 §5.1.1's `-webkit-legacy`, which `-webkit-line-clamp`
+// sets, "only takes effect if the specified value of the 'display' property is '-webkit-box' or '-webkit-inline-box' and
+// the value of the '-webkit-box-orient' property is 'vertical'" — the box the style engine has computed a `flow-root` /
+// `inline-block` of for it (§5.3), its specified display kept as the ORIGINAL one. Such a box is a line-clamp container.
+fn line_clamp(style: &ComputedValues) -> u32 {
+    use style::computed_values::_webkit_box_orient::T as BoxOrient;
+    let b = style.get_box();
+    let lines = b.clone__webkit_line_clamp().0;
+    if lines > 0 && matches!(b.original_display.inside(), DisplayInside::WebkitBox) && b.clone__webkit_box_orient() == BoxOrient::Vertical {
+        lines as u32
+    } else {
+        0
+    }
+}
+
+// Whether a box of this style is a LEGACY `-webkit-box` / `-webkit-inline-box`, laid out as a flex container by the
+// `-webkit-box-*` properties in place of flexbox's own (`FlexPlan::of`, `Walk::flex`). The Compat Standard maps them onto
+// flexbox (§3.4.4, §3.4.5) and says itself that this "is known to not be web compatible"; Chrome and Firefox agree on
+// what is: the orient and direction for the axis, `-webkit-box-pack` / `-webkit-box-align` for the alignment (no item's
+// `align-self`), `-webkit-box-flex` for both factors and no automatic minimum, `-webkit-box-ordinal-group` for the
+// order, one line, the gaps — and its INLINE-LEVEL children no items of their own: they are not blockified, and each run
+// of them is one anonymous item with the text around it. Where they part, this is Firefox's: an item's `flex-basis` is
+// none (Chrome's sizes a `-webkit-box-flex` item from it), and the white space between two inline-blocks in a run is a
+// space on its line (Chrome's drops it).
+pub(crate) fn legacy_box(style: &ComputedValues) -> bool {
+    matches!(style.get_box().clone_display().inside(), DisplayInside::WebkitBox)
+}
+
+// …and whether a child of one, of this style, is inline content of an anonymous item rather than an item: inline-level
+// and in flow.
+pub(crate) fn legacy_inline_child(own: &ComputedValues) -> bool {
+    let b = own.get_box();
+    matches!(b.clone_display().outside(), DisplayOutside::Inline) && !matches!(b.clone_position(), Position::Absolute | Position::Fixed)
 }
 
 use crate::dom::{NaturalSize, NodeId, NodeKind, RealmArena, MARKER};
@@ -1081,12 +1118,19 @@ impl FlexPlan {
         let pos = style.get_position();
         // (…`row` is the INLINE axis and `column` the BLOCK one, whichever physical way the flow runs: `flowSides`)
         let [block_start, block_end, inline_start, inline_end] = flow_sides(style);
-        let column = matches!(pos.flex_direction, Dir::Column | Dir::ColumnReverse);
-        let flex_reverse = matches!(pos.flex_direction, Dir::RowReverse | Dir::ColumnReverse);
-        let wrap = match pos.flex_wrap {
-            Wrap::Nowrap => 0,
-            Wrap::Wrap => 1,
-            Wrap::WrapReverse => 2,
+        // (…a legacy box's by its `-webkit-box-orient` and `-webkit-box-direction`, on one line: `legacy_box`)
+        let (column, flex_reverse, wrap) = if legacy_box(style) {
+            use style::computed_values::_webkit_box_direction::T as BoxDirection;
+            use style::computed_values::_webkit_box_orient::T as BoxOrient;
+            let b = style.get_box();
+            (b.clone__webkit_box_orient() == BoxOrient::Vertical, b.clone__webkit_box_direction() == BoxDirection::Reverse, 0)
+        } else {
+            let wrap = match pos.flex_wrap {
+                Wrap::Nowrap => 0,
+                Wrap::Wrap => 1,
+                Wrap::WrapReverse => 2,
+            };
+            (matches!(pos.flex_direction, Dir::Column | Dir::ColumnReverse), matches!(pos.flex_direction, Dir::RowReverse | Dir::ColumnReverse), wrap)
         };
         let cross_flip = wrap == 2;
         let main_start = match (column, flex_reverse) {
@@ -1244,6 +1288,7 @@ struct FlexBasisSpec {
     keyword: u8,
 }
 impl FlexBasisSpec {
+    const AUTO: FlexBasisSpec = FlexBasisSpec { px: f64::NAN, frac: f64::NAN, prog: None, keyword: 0 };
     fn of(style: &ComputedValues) -> Result<FlexBasisSpec, &'static str> {
         use style::values::generics::flex::GenericFlexBasis as FlexBasis;
         use style::values::generics::length::GenericSize as Size;
@@ -2349,7 +2394,14 @@ impl<'a> Walk<'a> {
         rec.flex_shrink = 1.0;
         // A FLEX ITEM's own sizing declarations (`flex_basis`, `flex_grow`, `flex_shrink`): its `flex-basis` as a length
         // (none at no basis), its factors.
-        if role == Role::Flow && self.items_container(id, DisplayInside::Flex).is_some() {
+        // (…a legacy box's item its `-webkit-box-flex` for both factors over an automatic basis, `legacy_box`)
+        let legacy_item = role == Role::Flow && self.items_container(id, DisplayInside::WebkitBox).is_some();
+        if legacy_item {
+            let flex = f32_exact(style.get_box().clone__webkit_box_flex().0);
+            rec.flex_basis = f64::NAN;
+            rec.flex_grow = flex;
+            rec.flex_shrink = flex;
+        } else if role == Role::Flow && self.items_container(id, DisplayInside::Flex).is_some() {
             let p = style.get_position();
             use style::values::generics::flex::GenericFlexBasis as FlexBasis;
             use style::values::generics::length::GenericSize as Size;
@@ -2448,6 +2500,16 @@ impl<'a> Walk<'a> {
             }
         }
         [rec.width, rec.height, rec.min_w, rec.max_w, rec.min_h, rec.max_h] = slots;
+        // (…and no automatic minimum: an `auto` one is 0 — Chrome and Firefox shrink a `-webkit-box-flex` item below its
+        // longest word)
+        if legacy_item {
+            if matches!(pos.min_width, Size::Auto) {
+                rec.min_w = 0.0;
+            }
+            if matches!(pos.min_height, Size::Auto) {
+                rec.min_h = 0.0;
+            }
+        }
         // (…and a cell's min / max in its BLOCK axis are none: its row sizes it. Asked of the
         // display: a flex or grid item's is blockified and none. The block axis is
         // the WIDTH in a vertical writing mode, where a `min-height` does clamp: Chrome, 80.)
@@ -2509,6 +2571,7 @@ impl<'a> Walk<'a> {
         [rec.scrolls_x, rec.scrolls_y] = used_overflow(&style).map(scrolls);
         rec.clip = self.clip_flags(id, &style);
         rec.contained = self.takes_layout_containment(id, &style);
+        rec.line_clamp = line_clamp(&style);
         // (…and its preferred aspect ratio, which a non-replaced box's automatic height goes through: a replaced one's is in
         // its intrinsic size, `intrinsic`)
         // (…a grid item's self-alignment in its area)
@@ -2683,7 +2746,7 @@ impl<'a> Walk<'a> {
             legacy_align: self.parent_of(c).map_or(0, |p| self.legacy_align(p)),
             parent_rtl: parent_style.get_inherited_box().direction == Direction::Rtl,
             flow_rtl: self.style(c).is_ok_and(|s| flow_relative(s.get_box())) && self.flow_relative_rtl(c)?,
-            items: parent_style.get_box().clone_display().is_item_container(),
+            items: parent_style.get_box().clone_display().is_item_container() || legacy_box(parent_style),
             parent_display: self.inputs[parent as usize].display,
             part,
             basis: [self.basis.w.to_bits(), self.basis.h.to_bits()],
@@ -3458,7 +3521,8 @@ impl<'a> Walk<'a> {
     fn item_container(&self, id: NodeId) -> Option<Arc<ComputedValues>> {
         let parent = self.layout_parent(id).filter(|&p| self.node(p).kind == NodeKind::Element)?;
         let style = self.style(parent).ok()?;
-        (self.laid_display(parent, style.get_box()).is_item_container() && !self.details_content(parent, id)).then_some(style)
+        let inline = || legacy_box(&style) && self.style(id).is_ok_and(|own| legacy_inline_child(&own));
+        (self.laid_display(parent, style.get_box()).is_item_container() && !self.details_content(parent, id) && !inline()).then_some(style)
     }
     // …and that of an `inside` one.
     fn items_container(&self, id: NodeId, inside: DisplayInside) -> Option<Arc<ComputedValues>> {
@@ -3477,11 +3541,14 @@ impl<'a> Walk<'a> {
     // A flex or grid container's items (`boxItems`), in document order with each one's `order`: every in-flow element
     // child, the out-of-flow ones apart — and each run of bare text (with any `<br>` / `<wbr>` in it) between two of
     // them an ANONYMOUS item of its own, where it holds anything but white space.
+    // …a LEGACY box's (`legacy`) its inline-level children in those runs too, and in the order of their
+    // `-webkit-box-ordinal-group` — an anonymous item's the initial 1.
     #[allow(clippy::type_complexity)]
-    fn box_items(&self, id: NodeId) -> Result<(Vec<(i32, FlexItem)>, Vec<NodeId>), &'static str> {
+    fn box_items(&self, id: NodeId, legacy: bool) -> Result<(Vec<(i32, FlexItem)>, Vec<NodeId>), &'static str> {
         let mut items: Vec<(i32, FlexItem)> = Vec::new();
         let mut oof: Vec<NodeId> = Vec::new();
         let mut run: Vec<NodeId> = Vec::new();
+        let anonymous_order = legacy as i32;
         let flush = |walk: &Self, run: &mut Vec<NodeId>, items: &mut Vec<(i32, FlexItem)>| {
             let kept = run.iter().any(|&k| {
                 let n = walk.node(k);
@@ -3490,7 +3557,7 @@ impl<'a> Walk<'a> {
             let run = std::mem::take(run);
             if kept {
                 let ordinal = items.iter().filter(|(_, it)| matches!(it, FlexItem::Text(..))).count() as u32;
-                items.push((0, FlexItem::Text(run, ordinal)));
+                items.push((anonymous_order, FlexItem::Text(run, ordinal)));
             }
         };
         if self.lacks_summary(id) {
@@ -3514,13 +3581,15 @@ impl<'a> Walk<'a> {
                     if self.laid_display(c, b).is_none() {
                         continue;
                     }
-                    if matches!(n.rendering_tag(), "br" | "wbr") {
+                    if matches!(n.rendering_tag(), "br" | "wbr") || (legacy && legacy_inline_child(&cs)) {
                         run.push(c);
                         continue;
                     }
                     flush(self, &mut run, &mut items);
                     if matches!(b.clone_position(), Position::Absolute | Position::Fixed) {
                         oof.push(c);
+                    } else if legacy {
+                        items.push((cs.get_box().clone__webkit_box_ordinal_group(), FlexItem::Element(c)));
                     } else {
                         items.push((cs.get_position().order, FlexItem::Element(c)));
                     }
@@ -3536,7 +3605,7 @@ impl<'a> Walk<'a> {
     // `order`, each its own record with what the layout sizes it from — then its out-of-flow children, placed by its
     // alignment.
     fn flex(&mut self, id: NodeId, idx: i32, style: &ComputedValues) -> Step {
-        let (mut items, oof) = self.box_items(id)?;
+        let (mut items, oof) = self.box_items(id, legacy_box(style))?;
         items.sort_by_key(|&(order, _)| order);
         self.flex_items(id, idx, style, FlexPlan::of(style), items, oof)
     }
@@ -3544,13 +3613,36 @@ impl<'a> Walk<'a> {
     // A flex container's record and its items, on `plan`, in the order given.
     fn flex_items(&mut self, id: NodeId, idx: i32, style: &ComputedValues, plan: FlexPlan, items: Vec<(i32, FlexItem)>, oof: Vec<NodeId>) -> Step {
         let pos = style.get_position();
-        let items_align = align_kw(pos.align_items.0);
+        // (…a legacy box's alignment its `-webkit-box-pack` and `-webkit-box-align`, an item's own none: `legacy_box`)
+        let legacy = legacy_box(style);
+        let (justify, items_align) = if legacy {
+            use style::computed_values::_webkit_box_align::T as BoxAlign;
+            use style::computed_values::_webkit_box_pack::T as BoxPack;
+            use style::values::specified::align::AlignFlags as F;
+            let b = style.get_box();
+            let justify = match b.clone__webkit_box_pack() {
+                BoxPack::Start => F::FLEX_START,
+                BoxPack::Center => F::CENTER,
+                BoxPack::End => F::FLEX_END,
+                BoxPack::Justify => F::SPACE_BETWEEN,
+            };
+            let align = match b.clone__webkit_box_align() {
+                BoxAlign::Stretch => Kw::Stretch,
+                BoxAlign::Start => Kw::FlexStart,
+                BoxAlign::Center => Kw::Center,
+                BoxAlign::Baseline => Kw::Baseline,
+                BoxAlign::End => Kw::FlexEnd,
+            };
+            (justify, align)
+        } else {
+            (pos.justify_content.primary(), align_kw(pos.align_items.0))
+        };
         let cross_gap = gap(if plan.column { &pos.column_gap } else { &pos.row_gap })?;
         let main_gap = gap(if plan.column { &pos.row_gap } else { &pos.column_gap })?;
         let r = &mut self.inputs[idx as usize];
         r.display = crate::layout::DISPLAY_FLEX;
         r.flex_main_is_x = plan.main_is_x;
-        r.flex_justify = plan.justify_code(pos.justify_content.primary());
+        r.flex_justify = plan.justify_code(justify);
         r.flex_wrap = plan.wrap != 0;
         r.flex_cross_flip = plan.wrap == 2;
         r.flex_align_content = align_content_code(pos.align_content.primary());
@@ -3578,11 +3670,12 @@ impl<'a> Walk<'a> {
                     let cpos = cs.get_position();
                     use style::values::generics::length::GenericSize as Size;
                     let cross_auto = if plan.main_is_x { matches!(cpos.height, Size::Auto) } else { matches!(cpos.width, Size::Auto) };
-                    (align_kw(cpos.align_self.0), flow_sides(&cs), FlexBasisSpec::of(&cs)?, cross_auto, auto)
+                    let (own_align, basis) = if legacy { (Kw::Auto, FlexBasisSpec::AUTO) } else { (align_kw(cpos.align_self.0), FlexBasisSpec::of(&cs)?) };
+                    (own_align, flow_sides(&cs), basis, cross_auto, auto)
                 }
                 item => {
                     self.anonymous_item(id, idx, style, &item)?;
-                    (Kw::Auto, flow_sides(style), FlexBasisSpec { px: f64::NAN, frac: f64::NAN, prog: None, keyword: 0 }, true, 0)
+                    (Kw::Auto, flow_sides(style), FlexBasisSpec::AUTO, true, 0)
                 }
             };
             let mode = BaselineMode::of(&plan);
@@ -3613,7 +3706,8 @@ impl<'a> Walk<'a> {
         }
         for c in oof {
             let cs = self.style(c)?;
-            let code = match plan.cross_align(items_align, align_kw(cs.get_position().align_self.0), flow_sides(&cs), BaselineMode::Flow, false) {
+            let own = if legacy { Kw::Auto } else { align_kw(cs.get_position().align_self.0) };
+            let code = match plan.cross_align(items_align, own, flow_sides(&cs), BaselineMode::Flow, false) {
                 Kw::Center => 1,
                 Kw::FlexEnd => 2,
                 _ => 0,
@@ -5410,11 +5504,9 @@ impl<'a> Walk<'a> {
             return true;
         }
         let b = style.get_box();
-        // (…every box but an ordinary block or inline one: a caption's flow is its own too, and so is a `-webkit-box`'s,
-        // laid out as a block but no ordinary one, so its own display decides)
-        let raw = b.clone_display();
-        // (…a ruby box by the inline `walk_display` lays it out as; a `-webkit-box` by its own display, a block of its own)
-        let d = if matches!(raw.inside(), DisplayInside::WebkitBox) { raw } else { self.laid_display(id, b) };
+        // (…every box but an ordinary block or inline one: a caption's flow is its own too — a ruby box by the inline
+        // `walk_display` lays it out as)
+        let d = self.laid_display(id, b);
         if !matches!(d.inside(), DisplayInside::Flow) || !matches!(d.outside(), DisplayOutside::Block | DisplayOutside::Inline) {
             return true;
         }
@@ -5582,6 +5674,7 @@ pub(crate) fn fresh_record() -> Input {
         plaintext: false,
         keeps_line: false,
         contained: false,
+        line_clamp: 0,
         ws_mode: 0,
         item_auto_height: false,
         grid_start: 0,

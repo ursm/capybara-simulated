@@ -136,12 +136,16 @@ impl<'a> Painting<'a> {
     // Grid §9).
     fn box_children_in(&self, id: NodeId, style: Option<&ComputedValues>) -> Vec<NodeId> {
         let mut out = crate::geometry::box_children(self.arena, id);
-        let ordered = style.is_some_and(|s| {
-            let d = s.get_box().clone_display();
-            matches!(d.inside(), DisplayInside::Flex | DisplayInside::Grid)
-        });
-        if ordered {
-            out.sort_by_key(|&c| box_style(self.arena, c).map_or(0, |s| s.get_position().order));
+        // (…a legacy box's in that of `-webkit-box-ordinal-group`, its items' `order` — an inline-level child's its anonymous
+        // item's, the initial 1: walk.rs `legacy_box`)
+        match style.map(|s| s.get_box().clone_display().inside()) {
+            Some(DisplayInside::Flex | DisplayInside::Grid) => {
+                out.sort_by_key(|&c| box_style(self.arena, c).map_or(0, |s| s.get_position().order));
+            }
+            Some(DisplayInside::WebkitBox) => {
+                out.sort_by_key(|&c| box_style(self.arena, c).map_or(1, |s| if crate::walk::legacy_inline_child(&s) { 1 } else { s.get_box().clone__webkit_box_ordinal_group() }));
+            }
+            _ => {}
         }
         out
     }
@@ -171,7 +175,9 @@ impl<'a> Painting<'a> {
         while let Some(at) = p.filter(|&at| self.boxless(at) && self.arena.get(at).is_some_and(|n| n.kind == NodeKind::Element)) {
             p = flat_parent(self.arena, at);
         }
-        p.and_then(|p| self.style(p).map(|ps| self.display(p, &ps))).is_some_and(|d| d.is_item_container())
+        // (…but not a legacy box's inline-level child, which is inline content of an anonymous item: walk.rs `legacy_box`)
+        p.and_then(|p| self.style(p).map(|ps| (self.display(p, &ps), crate::walk::legacy_box(&ps))))
+            .is_some_and(|(d, legacy)| d.is_item_container() && !(legacy && crate::walk::legacy_inline_child(s)))
     }
     fn floated(&self, id: NodeId, s: &ComputedValues) -> bool {
         use style::computed_values::position::T as Position;
@@ -588,7 +594,66 @@ impl<'a> Painting<'a> {
             return false;
         }
         // (…and not inert: as if absent to a hit, HTML §6.6.2 — asked of a box around the point alone)
-        contains_point(self.arena, id, x, y) && !crate::clip_path::rounded_off(self.arena, id, &s, x, y) && !clipped_at(self.arena, id, x, y) && !clipped.from(self.arena, id) && !self.arena.is_inert(id)
+        contains_point(self.arena, id, x, y)
+            && !crate::clip_path::rounded_off(self.arena, id, &s, x, y)
+            && !clipped_at(self.arena, id, x, y)
+            && !clipped.from(self.arena, id)
+            && !self.arena.is_inert(id)
+            && !suppressed_at(self.arena, id, x, y)
+    }
+}
+
+// Is `id`'s box under the viewport point VISUALLY SUPPRESSED (CSS Overflow 4 §5.3) — "treated as content hidden by
+// 'overflow: clip'", and so not hit? Chrome and Firefox still hit it; the explicit text decides. It is where it, or a box
+// it is in, is one the layout suppressed (`Box::suppressed`), or where the fragment of an inline box under the point is
+// on a line after the clamp point — of the container's own flow, through plain blocks alone, not the lines of an
+// inline-block or another formatting context of their own — short of a line-clamp container that has one (an inner
+// container's flow being the outer's too) and of an out-of-flow box, which is no flow's. A box of an earlier line or
+// block keeps its hit however far below the clamp point it reaches.
+fn suppressed_at(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> bool {
+    let Some(node) = arena.get(id) else { return false };
+    // (…the fragment's top in layout coordinates, unscrolled, as the clamp point is)
+    let fragment_top = || -> Option<f64> {
+        let frags = laid_frags(arena, node)?;
+        let [px, py] = untransformed(arena, id, x, y)?;
+        let [sx, sy] = crate::geometry::scroll_shift(arena, id);
+        let (px, py) = (px + sx, py + sy);
+        frags.iter().find(|&&[fx, fy, fw, fh]| px >= fx && px < fx + fw && py >= fy && py < fy + fh).map(|f| f[1])
+    };
+    let plain_block = |at: NodeId| {
+        let d = arena.get(at).zip(box_style(arena, at)).map(|(n, s)| s.get_box().walk_display(n.rendering_tag()));
+        d.is_some_and(|d| matches!(d.outside(), DisplayOutside::Block) && matches!(d.inside(), DisplayInside::Flow))
+    };
+    // (…through plain blocks alone from `id` up to the container `p`, asked only where there is one)
+    let in_flow = |p: NodeId| {
+        let mut at = box_parent(arena, id);
+        while let Some(b) = at.filter(|&b| b != p) {
+            if !plain_block(b) {
+                return false;
+            }
+            at = box_parent(arena, b);
+        }
+        true
+    };
+    let mut flagged = false;
+    let mut at = id;
+    loop {
+        let b = arena.get(at).and_then(|n| laid(arena, n));
+        if b.is_some_and(|b| b.out_of_flow != 0) {
+            return false;
+        }
+        flagged |= b.is_some_and(|b| b.suppressed);
+        let Some(p) = box_parent(arena, at) else { return false };
+        if let Some(clamp) = arena.get(p).and_then(|n| laid(arena, n)).and_then(|b| b.clamp_point) {
+            if flagged {
+                return true;
+            }
+            let line = crate::geometry::placed_box(arena, p).map(|b| b[1] + clamp);
+            if line.zip(fragment_top()).is_some_and(|(line, top)| top >= line) && in_flow(p) {
+                return true;
+            }
+        }
+        at = p;
     }
 }
 

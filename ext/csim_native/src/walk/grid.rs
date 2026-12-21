@@ -214,7 +214,7 @@ impl Walk<'_> {
         use style::values::computed::GridTemplateAreas as Areas;
         use style::values::specified::position::GridAutoFlow;
         let pos = style.get_position();
-        let (mut items, oof) = self.box_items(id)?;
+        let (mut items, oof) = self.box_items(id, false)?;
         items.sort_by_key(|&(order, _)| order);
         let lines = items
             .iter()
