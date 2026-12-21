@@ -869,13 +869,16 @@ impl RealmArena {
 
     // `:target`: the realm document's target element (HTML "scroll to the fragment" sets it to the indicated part of its
     // fragment, and nothing else moves it: an id written later makes no other element the target, nor the target none —
-    // Chrome, Firefox), connected to that document — or, while the document's parser runs, the indicated part as it
-    // resolves now ("try to scroll to the fragment", tried again until it is found or the parser stops) — which only an
-    // element whose own id or name is one of the fragments can be, so every other answers without walking the tree.
+    // Chrome, Firefox) wherever it goes — removed, into a fragment, into a shadow tree — but into another document, a
+    // template's contents' inert one too, as `:target` matches the target element of the element's node document alone
+    // (Selectors 4 §8.2; Chrome — Firefox matches it there too) until it is adopted back; or, while the document's parser
+    // runs, the indicated part as it resolves now ("try to scroll to the fragment", tried again until it is found or the
+    // parser stops) — which only an element whose own id or name is one of the fragments can be, so every other answers
+    // without walking the tree.
     pub(crate) fn is_target(&self, id: NodeId) -> bool {
         let Some(target) = &self.target else { return false };
         if !(target.tries && self.document_states.lifecycle(target.doc).is_parsing()) {
-            return target.element == Some(id) && self.root_of(id) == target.doc;
+            return target.element == Some(id) && !target.adopted_out;
         }
         let Some(n) = self.get(id) else { return false };
         let named = |f: &str| n.is_html_named("a") && n.plain_attr("name") == Some(f);
@@ -883,13 +886,15 @@ impl RealmArena {
             && self.root_of(id) == target.doc
             && self.indicated_part(target.doc, &target.fragments) == Some(id)
     }
-    // The target element of the document `doc` in realm `cid`, or none.
+    // The target element of the document `doc` in realm `cid`, or none — removed from it or not: what makes it the
+    // target element is the scroll to the fragment, not where it is (HTML "flush autofocus candidates" runs none while
+    // there is one, connected or not — Chrome).
     pub(crate) fn target_element_of(&self, cid: i32, doc: NodeId) -> Option<NodeId> {
         let target = self.realm_state(cid)?.target.as_ref().filter(|t| t.doc == doc)?;
         if target.tries && self.document_states.lifecycle(doc).is_parsing() {
             return self.indicated_part(doc, &target.fragments);
         }
-        target.element.filter(|&e| self.root_of(e) == doc)
+        target.element
     }
     // …its indicated part for its target fragments: the first element of its tree with the id of one of them, tried in
     // turn, else the first HTML `<a>` with that name.

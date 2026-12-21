@@ -398,6 +398,53 @@ RSpec.describe 'element state in the native arena', engine_global: true do
       expect(session.evaluate_script("document.getElementById('host').shadowRoot.getElementById('sp').matches(':lang(de)')")).to be true
     end
 
+    # Nothing but the next scroll to a fragment moves the document's target element: removed, in a fragment, in a shadow
+    # tree, it is the target element still — and `:target`, which queries of the document, whose tree it is not in, do
+    # not reach. Adopted into another document — its tree, a fragment of it, a template's contents, or none — it is that
+    # one's, whose target element it is not, until it is adopted back (Selectors 4: "the document's target element";
+    # Chrome — Firefox matches it in another document too). Chrome, the figures below; Firefox `true` throughout but
+    # for `same-id`.
+    it 'keeps the target element where it goes but into another document' do
+      got = session.evaluate_script(<<~JS)
+        (() => {
+          document.body.innerHTML = '<p id=t>t</p><div id=sh></div>';
+          location.hash = '#t';
+          const t = document.getElementById('t'), out = [], m = (label) => out.push(label + ' ' + t.matches(':target'));
+          t.remove(); m('removed');
+          out.push('query ' + document.querySelectorAll(':target').length);
+          document.createElement('div').append(t); m('in-div');
+          document.getElementById('sh').attachShadow({ mode: 'open' }).append(t); m('in-shadow');
+          const other = document.createElement('p'); other.id = 't'; document.body.prepend(other);
+          out.push('same-id ' + other.matches(':target'));
+          const doc = document.implementation.createHTMLDocument('');
+          doc.body.append(t); m('other-document');
+          document.body.append(t); m('back');
+          doc.createDocumentFragment().append(t); m('other-fragment');
+          document.createDocumentFragment().append(t); m('own-fragment');
+          document.createElement('template').content.append(t); m('template');
+          document.body.append(t); m('back');
+          doc.adoptNode(t); m('adopted');
+          document.adoptNode(t); m('adopted-back');
+          return out;
+        })()
+      JS
+      expect(got).to eq([
+        'removed true',
+        'query 0',
+        'in-div true',
+        'in-shadow true',
+        'same-id false',
+        'other-document false',
+        'back true',
+        'other-fragment false',
+        'own-fragment true',
+        'template false',
+        'back true',
+        'adopted false',
+        'adopted-back true'
+      ])
+    end
+
     it 'keeps the target through pushState, and tries the fragment raw before decoded' do
       session.execute_script(<<~JS)
         document.body.innerHTML = '<p id="%62">raw</p><p id=b>decoded</p><p id=c>c</p>';

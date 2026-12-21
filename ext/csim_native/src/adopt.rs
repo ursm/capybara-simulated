@@ -3,7 +3,8 @@
 // association what the algorithm has it be in it, a shadow root's adopted stylesheets dropped (construct-stylesheets:
 // "adopting a shadow host will empty adoptedStyleSheets" — every one of them was constructed in the document it
 // leaves), a custom element's adoptedCallback enqueued and a template's adopting steps run (HTML §4.12.3), its contents
-// adopted into the new document's inert template document. What a node adopted has to do besides is the bindings': the
+// adopted into the new document's inert template document — and a document's target element, which `:target` matches
+// in its node document alone, noted where it leaves it. What a node adopted has to do besides is the bindings': the
 // names of its elements the new realm's named properties answer by;
 // the op hands back the nodes that have it to do. And "clone a node"'s registries and documents for an imported clone.
 
@@ -116,7 +117,7 @@ fn adopt_tree<'s>(
     let old_window = old.map(|d| window_registry_of(scope, d));
     let registry_change = old_window != Some(window);
     let out_of_inert = registry_change && old_window == Some(UNSET);
-    let (handles, registries, steps, shadow_roots) = {
+    let (handles, registries, steps, shadow_roots, targets) = {
         let arena = realm(scope, cid);
         let reactions = &arena.ce_reactions;
         let scoped = |code: u32| code >= FIRST_REGISTRY && !reactions.is_window_registry(code);
@@ -124,6 +125,7 @@ fn adopt_tree<'s>(
         let mut registries: Vec<(*const NodeHandle, u32)> = Vec::new();
         let mut steps: Vec<Step> = Vec::new();
         let mut shadow_roots: Vec<NodeId> = Vec::new();
+        let mut targets: Vec<(i32, NodeId)> = Vec::new();
         // (…in tree order, each node with its parent's association as the walk left it — none for one with no parent or
         // an exclusive fragment's child — which a null element is asked for)
         let association = |p: NodeId| arena.get(p).filter(|pn| !(pn.kind == NodeKind::Fragment && pn.host.is_none())).and_then(|pn| pn.link.handle()).map(|h| h.registry());
@@ -177,12 +179,20 @@ fn adopt_tree<'s>(
             if shadow_root {
                 shadow_roots.push(id);
             }
+            if arena.realm_state(n.realm).and_then(|s| s.target.as_ref()).is_some_and(|t| t.element == Some(id)) {
+                targets.push((n.realm, id));
+            }
             let own = (!(n.kind == NodeKind::Fragment && n.host.is_none())).then_some(decided.unwrap_or(UNSET));
             stack.extend(n.children.iter().rev().map(|&c| (c, own)));
             stack.extend(n.shadow_root.map(|sr| (sr, own)));
         }
-        (handles, registries, steps, shadow_roots)
+        (handles, registries, steps, shadow_roots, targets)
     };
+    // (…a document's target element taken into another document, whose `:target` it is not, or back)
+    let into = crate::node_handle::nid_of(scope, doc.into());
+    for (owner, id) in targets {
+        realm(scope, cid).target_adopted(owner, id, into);
+    }
     // (…a shadow root's adopted list emptied, and the cascade it moves stale where it had sheets)
     for sr in shadow_roots {
         let arena = &mut crate::dom::dom(scope).arena;

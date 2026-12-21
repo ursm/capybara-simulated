@@ -109,7 +109,7 @@ impl RealmArena {
         }
     }
 
-    // Whether the document `doc` is at a fragment: its realm's `:target` has an element (§7.4.6.4 its indicated part).
+    // Whether the document `doc` is at a fragment: it has a target element (§7.4.6.4 its indicated part), connected or not.
     pub(crate) fn at_fragment(&self, doc: NodeId) -> bool {
         self.get(doc).filter(|d| d.kind == NodeKind::Document).is_some_and(|d| self.target_element_of(d.realm, doc).is_some())
     }
