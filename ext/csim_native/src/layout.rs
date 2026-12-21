@@ -2552,6 +2552,10 @@ fn line_layout(
                         }
                     }
                 }
+            }
+            // …and an EMPTY box that opened here, on a line that is one — a `<br>`'s included, which a forced break
+            // makes a line of with nothing placed (Chrome and Firefox centre `<span></span><br>`).
+            if on_line {
                 for fi in line_empties.iter().copied().chain(open.iter().map(|o| o.frag)) {
                     let f = &mut frags[fi];
                     if f.lines.is_empty() && f.open_line == line_no && f.open_top == total {
