@@ -2363,12 +2363,14 @@ impl RealmArena {
     // A form control's live value written — `units`, or none back to its default — and whether it changed (the state
     // its pseudo-classes read with it: `:placeholder-shown`, `:valid`, …). (…its dirty value flag set by a value,
     // whatever it was: `keep_clean_value` the one write that leaves it false)
+    // (…the flag alone a write of the value it holds: nothing a memo or the layout reads)
     pub(crate) fn write_live_value(&mut self, id: NodeId, units: Option<Box<[u16]>>) -> bool {
-        let Some(node) = self.get_mut(id) else { return false };
+        let Some(node) = self.get_mut_quietly(id) else { return false };
         node.state &= !STATE_CLEAN_VALUE;
         if node.value == units {
             return false;
         }
+        let Some(node) = self.get_mut(id) else { return false };
         node.value = units;
         self.state_epoch += 1;
         self.generations.bump(GEN_STYLE_STATE);
