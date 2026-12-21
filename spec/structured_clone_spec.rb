@@ -369,6 +369,30 @@ RSpec.describe 'Structured clone of platform objects' do
     expect(got).to eq([[], 'here', 'framed', ['to the frame']])
   end
 
+  # (…and one of a frame since removed moved too, no error thrown, as Chrome 159 and Firefox 162 move it — the port listed
+  # beside it moved with it; Chrome reads the moved stream's chunks, Firefox and csim settle no read)
+  it "transfers a removed frame's stream" do
+    session.visit '/'
+    session.evaluate_script('new Promise((resolve) => (frames[0].document.readyState === "complete" ? resolve() : frames[0].onload = resolve))')
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const F = frames[0];
+        const streams = [new F.ReadableStream(), new F.WritableStream(), new F.TransformStream()];
+        document.querySelector('iframe').remove();
+        return streams.map((stream) => {
+          const { port1 } = new MessageChannel();
+          try {
+            const [moved, port] = structuredClone([stream, port1], { transfer: [stream, port1] });
+            return [moved.constructor.name, port instanceof MessagePort];
+          } catch (e) {
+            return e.name;
+          }
+        });
+      })()
+    JS
+    expect(got).to eq([['ReadableStream', true], ['WritableStream', true], ['TransformStream', true]])
+  end
+
   it "carries a stream's chunks to a worker and back as clones" do
     session.visit '/'
     got = session.evaluate_async_script(<<~JS)
