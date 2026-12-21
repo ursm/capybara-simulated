@@ -65279,10 +65279,6 @@ streams/piping/general-addition.any.js:
 - "[dedicatedworker] enqueue() must not synchronously call write algorithm"
 - "[serviceworker] enqueue() must not synchronously call write algorithm"
 - enqueue() must not synchronously call write algorithm
-streams/readable-streams/async-iterator.any.js:
-- Async iterator instances should have the correct list of properties
-- "[dedicatedworker] Async iterator instances should have the correct list of properties"
-- "[serviceworker] Async iterator instances should have the correct list of properties"
 streams/readable-streams/cross-realm-crash.window.js:
 - should not crash on reading from stream cancelled in destroyed realm
 streams/readable-streams/global.html:
