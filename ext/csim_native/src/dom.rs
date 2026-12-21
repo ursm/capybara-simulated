@@ -3000,8 +3000,11 @@ pub(crate) struct Dom {
     // taken off the bindings' `__csimTakeEngine` as the realm is installed — which a platform function is one of
     // (`is_platform_function`).
     snapshot_scripts: rustc_hash::FxHashSet<i32>,
-    // The ops every realm's `__dom` holds, by name: each one's function template, made once an isolate (`register`).
-    op_entries: std::collections::HashMap<&'static str, OpEntry>,
+    // The ops every realm's `__dom` holds, by name (`register`)…
+    op_entries: rustc_hash::FxHashMap<&'static str, OpEntry>,
+    // …and the function template of each but a fast one, made once an isolate, by the number its realms' `__dom` find
+    // it under (`op_function`).
+    op_templates: Vec<v8::Global<v8::FunctionTemplate>>,
     // The template a legacy platform object with an indexed getter is made from (legacy.rs).
     pub(crate) indexed_template: Option<v8::Global<v8::ObjectTemplate>>,
     // …and the one an HTMLAllCollection is (legacy.rs `allCollectionObject`).
@@ -3946,17 +3949,45 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
 // Register one `__dom.<name>` for a realm — `__dom` the name of a realm's ops object, which its bindings hold as `dom`
 // (engine.js): a function of the realm's own, made from the op's template, which the isolate makes once, as its first
 // realm registers the op (`op_entry`) — so what V8 makes of a template, its SharedFunctionInfo, is made once too, and a
-// realm's install makes no more than the function itself. Every realm's function is the same op: it finds the realm it
-// works in by the context it runs in (`realm_id`). No constructor — an op is called, never `new`ed — so no `prototype`
-// object is made with each.
+// realm makes no more than the function itself. Every realm's function is the same op: it finds the realm it works in
+// by the context it runs in (`realm_id`). No constructor — an op is called, never `new`ed — so no `prototype` object is
+// made with each.
+// …and made as the realm's bindings first read it (`op_function`): a realm reads some 150 of its ~1500 ops on a page of
+// no script of its own, and making a function from a template — the realm's instantiations cache it — costs some ten
+// times what holding the op's place does, a lazy data property (V8's `SetLazyDataProperty`), which its function
+// replaces as it is first read: a data property all along, as it always was.
 pub(crate) fn register<F: Op>(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>, name: &'static str, _callback: F) {
     let callback = v8::MapFnTo::<v8::FunctionCallback>::map_fn_to(guarded_op::<F>);
-    let (key, template) = op_entry(scope, ns, name, callback, false, |scope| {
+    let (key, index) = op_entry(scope, ns, name, callback, false, |scope| {
         let template = v8::FunctionTemplate::builder_raw(callback).constructor_behavior(v8::ConstructorBehavior::Throw).build(scope);
-        Some(v8::Global::new(scope, template))
+        let template = v8::Global::new(scope, template);
+        let templates = &mut dom(scope).op_templates;
+        templates.push(template);
+        Some(templates.len() as i32 - 1)
     });
-    if let Some(f) = template.and_then(|t| t.get_function(scope)) {
-        ns.set(scope, key.into(), f.into());
+    let Some(index) = index else { return };
+    let index = v8::Integer::new(scope, index);
+    ns.set_lazy_data_property_with_data(
+        scope,
+        key.into(),
+        op_function,
+        index.into(),
+        v8::PropertyAttribute::NONE,
+        v8::SideEffectType::HasNoSideEffect,
+        v8::SideEffectType::HasSideEffect,
+    );
+}
+// …the function of the op `__dom` holds the place of under its number, of the realm whose `__dom` it is — which another
+// realm's bindings may be the first to read (`engine_of`).
+fn op_function<'s>(scope: &mut v8::PinScope<'s, '_>, _name: v8::Local<'s, v8::Name>, args: v8::PropertyCallbackArguments<'s>, mut rv: v8::ReturnValue<v8::Value>) {
+    let Ok(index) = v8::Local::<v8::Int32>::try_from(args.data()) else { return };
+    let Some(context) = args.holder().get_creation_context(scope) else { return };
+    let Some(template) = scope.get_slot::<Dom>().and_then(|d| d.op_templates.get(index.value() as usize)).map(|t| v8::Local::new(scope, t)) else {
+        return;
+    };
+    let scope = &mut v8::ContextScope::new(scope, context);
+    if let Some(f) = template.get_function(scope) {
+        rv.set(f.into());
     }
 }
 
@@ -4009,42 +4040,43 @@ pub(crate) fn guarded_op<'s, 'i, F: Op>(scope: &mut v8::PinScope<'s, 'i>, args: 
 }
 
 // An op the isolate's realms register (`register`): the callback it was registered with, the name its function is
-// under, and its template — none for a fast one's, whose realm's is its own (`register_fast`).
+// under, and the number of its template (`op_templates`) — none for a fast one's, whose realm's is its own
+// (`register_fast`).
 pub(crate) struct OpEntry {
     callback: v8::FunctionCallback,
     fast: bool,
     key: v8::Global<v8::String>,
-    template: Option<v8::Global<v8::FunctionTemplate>>,
+    template: Option<i32>,
 }
-// …op `name`'s key and template, made (`template`) as the isolate's first realm registers it. (…one op to a name: a second
-// module registering a name it shares replaced the first's silently — `rangeText`, Range's stringifier, once answered as
-// a text control's `setRangeText` — so a name is refused another callback, or another kind, than it was first registered
-// with; and, where a build checks itself, a name the realm's `__dom` holds already, as anything else set on it.)
+// …op `name`'s key and the number of its template, made (`template`) as the isolate's first realm registers it. (…one op
+// to a name: a second module registering a name it shares replaced the first's silently — `rangeText`, Range's
+// stringifier, once answered as a text control's `setRangeText` — so a name is refused another callback, or another kind,
+// than it was first registered with; and, where a build checks itself, a name the realm's `__dom` holds already, as
+// anything else set on it.)
 fn op_entry<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     ns: v8::Local<'_, v8::Object>,
     name: &'static str,
     callback: v8::FunctionCallback,
     fast: bool,
-    template: impl FnOnce(&mut v8::PinScope<'s, '_>) -> Option<v8::Global<v8::FunctionTemplate>>,
-) -> (v8::Local<'s, v8::String>, Option<v8::Local<'s, v8::FunctionTemplate>>) {
+    template: impl FnOnce(&mut v8::PinScope<'s, '_>) -> Option<i32>,
+) -> (v8::Local<'s, v8::String>, Option<i32>) {
     let held = scope.get_slot::<Dom>().and_then(|d| d.op_entries.get(name)).map(|op| {
         assert!(std::ptr::fn_addr_eq(op.callback, callback) && op.fast == fast, "__dom.{name} registered twice");
-        (v8::Local::new(scope, &op.key), op.template.as_ref().map(|t| v8::Local::new(scope, t)))
+        (v8::Local::new(scope, &op.key), op.template)
     });
-    let (key, local) = match held {
+    let (key, index) = match held {
         Some(held) => held,
         None => {
             let key = v8::String::new_from_utf8(scope, name.as_bytes(), v8::NewStringType::Internalized).expect("a short string");
-            let made = template(scope);
-            let local = made.as_ref().map(|t| v8::Local::new(scope, t));
-            let entry = OpEntry { callback, fast, key: v8::Global::new(scope, key), template: made };
+            let index = template(scope);
+            let entry = OpEntry { callback, fast, key: v8::Global::new(scope, key), template: index };
             dom(scope).op_entries.insert(name, entry);
-            (key, local)
+            (key, index)
         }
     };
     debug_assert!(!ns.has_own_property(scope, key.into()).unwrap_or(false), "__dom.{name} registered twice");
-    (key, local)
+    (key, index)
 }
 // The engine's state, for a fast path (`register_fast`).
 pub(crate) fn fast_dom<'a>(options: *mut v8::fast_api::FastApiCallbackOptions<'a>) -> Option<&'a Dom> {
