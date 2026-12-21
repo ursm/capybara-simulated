@@ -56,10 +56,46 @@ RSpec.describe 'grid baseline alignment' do
     )
   end
 
-  it 'overflows a fixed row rather than grow it' do
+  it 'overflows a fixed row rather than grow it, past its end too' do
     expect_boxes(
       %(<div class="m" style="#{grid};align-items:baseline;grid-template-rows:20px"><div class="m" style="font-size:30px">a</div><div class="m">b</div></div>) =>
-        [[0, 0, 300, 20], [0, 0, 60, 22], [60, 5, 60, 22]]
+        [[0, 0, 300, 20], [0, 0, 60, 22], [60, 5, 60, 22]],
+      %(<div class="m" style="#{grid};align-items:baseline;grid-template-rows:20px"><div class="m" style="height:50px"></div><div class="m" style="font-size:30px">a</div></div>) =>
+        [[0, 0, 300, 20], [0, 0, 60, 50], [60, 28, 60, 22]],
+      # (…a last baseline is not `safe`: the group overflows the row's start)
+      %(<div class="m" style="#{grid};align-items:last baseline;grid-template-rows:20px"><div class="m" style="height:50px"></div><div class="m" style="font-size:30px">a</div></div>) =>
+        [[0, 0, 300, 20], [0, -30, 60, 50], [60, -2, 60, 22]],
+      # (…a spanning item in the group of a fixed row: its shim in the auto row it also spans)
+      %(<div class="m" style="#{grid};align-items:baseline;grid-template-rows:50px auto"><div class="m" style="grid-row:1;font-size:40px">A</div><div class="m" style="grid-row:1 / span 2">b</div></div>) =>
+        [[0, 0, 300, 50], [0, 0, 60, 22], [60, 9, 60, 22]],
+      %(<div class="m" style="#{grid};align-items:last baseline;grid-template-rows:auto 50px"><div class="m" style="grid-row:1 / span 2">b</div><div class="m" style="grid-row:2;font-size:40px">A</div></div>) =>
+        [[0, 0, 300, 50], [0, 28, 60, 22], [60, 19, 60, 22]]
+    )
+  end
+
+  # The shim is what an item holds short of the deepest of its group — which a negative margin may leave holding less
+  # than nothing, the item alone in its group as well.
+  it 'shims nothing for an item alone in its group, whatever its margins' do
+    expect_boxes(
+      %(<div class="m" style="#{grid};align-items:baseline"><div class="m" style="margin-top:-20px">a</div></div>) =>
+        [[0, 0, 300, 2], [0, -20, 60, 22]],
+      %(<div class="m" style="#{grid};align-items:last baseline"><div class="m" style="margin-bottom:-20px">a</div></div>) =>
+        [[0, 0, 300, 2], [0, 0, 60, 22]],
+      %(<div class="m" style="#{grid};align-items:baseline"><div class="m" style="margin-top:-20px">a</div><div class="m">b</div></div>) =>
+        [[0, 0, 300, 22], [0, 0, 60, 22], [60, 0, 60, 22]]
+    )
+  end
+
+  it 'keeps a definite flexible row, an auto margin and a last-baseline scroller as the engines do' do
+    expect_boxes(
+      %(<div class="m" style="#{grid};align-items:baseline;grid-template-rows:1fr;height:100px"><div class="m" style="height:20px"></div><div class="m" style="height:50px"></div></div>) =>
+        [[0, 0, 300, 100], [0, 30, 60, 20], [60, 0, 60, 50]],
+      %(<div class="m" style="#{grid};align-items:last baseline"><div class="m" style="overflow:hidden;height:30px">a<br>b</div><div class="m" style="font-size:30px">b</div></div>) =>
+        [[0, 0, 300, 30], [0, 0, 60, 30], [60, 8, 60, 22]],
+      # (…an `auto` margin takes the room and the item is out of the group: Chrome's figures; Firefox shims it, 5 down in
+      # a 27px row)
+      %(<div class="m" style="#{grid};align-items:baseline"><div class="m" style="margin-top:auto">a</div><div class="m" style="font-size:30px">b</div></div>) =>
+        [[0, 0, 300, 22], [0, 0, 60, 22], [60, 0, 60, 22]]
     )
   end
 

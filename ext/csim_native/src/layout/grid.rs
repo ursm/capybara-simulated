@@ -1204,14 +1204,20 @@ impl<'a> Laid<'a> {
         let held = |k: usize| {
             let c = self.kids[k];
             let item = self.pass.inputs[c].get();
-            self.baselines[k].map(|Baseline { last, row }| {
-                let baseline = own_baseline(&item, &boxes[c], last).unwrap_or(boxes[c].h);
-                (Baseline { last, row }, if last { boxes[c].h - baseline + Input::m(item.mb) } else { baseline + Input::m(item.mt) })
+            self.baselines[k].map(|b| {
+                let baseline = own_baseline(&item, &boxes[c], b.last).unwrap_or(boxes[c].h);
+                (b, if b.last { boxes[c].h - baseline + Input::m(item.mb) } else { baseline + Input::m(item.mt) })
             })
         };
         let held: Vec<_> = ks.iter().map(|&k| held(k)).collect();
-        let deepest = |group: Baseline| held.iter().flatten().filter(|(g, _)| *g == group).map(|&(_, v)| v).fold(0.0, f64::max);
-        held.iter().map(|h| h.map_or(0.0, |(group, v)| deepest(group) - v)).collect()
+        // (…the deepest of each group, by row, first baselines then last: one a negative margin leaves holding less than
+        // nothing is the deepest of a group of its own all the same)
+        let group = |b: Baseline| b.row * 2 + b.last as usize;
+        let mut deepest = vec![f64::NEG_INFINITY; self.tracks[1].len() * 2];
+        for &(b, v) in held.iter().flatten() {
+            deepest[group(b)] = deepest[group(b)].max(v);
+        }
+        held.iter().map(|h| h.map_or(0.0, |(b, v)| deepest[group(b)] - v)).collect()
     }
     // What an item asks of the rows it spans, `height` tall in its margins.
     fn row_contribution(&self, k: usize, item: &Input, height: f64) -> Contribution {
@@ -1227,7 +1233,7 @@ impl<'a> Laid<'a> {
     // declares, or a replaced box's. None where some item's height is its content's. A grid of no definite height is no
     // room for them yet, whatever its `min-height` and `max-height`: no row is a size the container gives it before the
     // columns are sized (§12.1 step 1) — Chrome's and Firefox's `1fr` row of a 20x10 picture in a `min-height: 90px` grid
-    // leaves the grid 20 wide.
+    // leaves the grid 20 wide. (Those aligned by a baseline unshimmed: a first look, which the rows sized after correct.)
     fn rows_of_themselves(&self, n: &Input) -> Option<Sized> {
         let rows = &self.tracks[1];
         let sized = |&(k, _): &(usize, &usize)| rows[self.cells[k][1].range()].iter().any(|t| t.asks(!is_auto(self.rows_room.size)));
@@ -1284,13 +1290,16 @@ impl<'a> Laid<'a> {
         let pass @ Pass { inputs, runs, run_texts, grids, children } = self.pass;
         let rows = &self.tracks[1];
         let mut items = Vec::with_capacity(self.kids.len());
-        let mut asking = Vec::with_capacity(self.kids.len());
+        // (…and which they are, where an item is aligned by a baseline)
+        let mut asking = Vec::new();
         for (k, &c) in self.kids.iter().enumerate() {
             let [across, down] = self.cells[k];
             if !rows[down.range()].iter().any(|t| t.asks(!is_auto(self.rows_room.size))) {
                 continue;
             }
-            asking.push(k);
+            if !self.baselines.is_empty() {
+                asking.push(k);
+            }
             let area_w = columns.area(across);
             // (…its area's height is what is asked, so a percentage of it is `auto` here)
             let item = pass.on_area(c, [area_w, f64::NAN], failed);
@@ -1420,7 +1429,6 @@ pub(super) fn measure_grid(
         }
     }
     let from_right = n.from_right();
-    let mut aligned_by_baseline = false;
     for (k, &c) in laid.kids.iter().enumerate() {
         let [across, down] = laid.cells[k];
         let [area_w, area_h] = [columns.area(across), rows.area(down)];
@@ -1456,10 +1464,9 @@ pub(super) fn measure_grid(
         boxes[c].x = content_left + left + x;
         boxes[c].y = content_top + rows.starts[down.start] + y;
         boxes[c].used_margins = (auto != 0).then_some([mt, mr, mb, ml]);
-        aligned_by_baseline |= laid.baselines.get(k).is_some_and(Option::is_some);
     }
     // …those aligned by a baseline moved off their fallback alignment's place by their shims, at the heights they came to
-    if aligned_by_baseline {
+    if !laid.baselines.is_empty() {
         let all: Vec<usize> = (0..laid.kids.len()).collect();
         for (k, shim) in laid.baseline_shims(&all, boxes).into_iter().enumerate() {
             let last = laid.baselines[k].is_some_and(|b| b.last);
@@ -1473,7 +1480,8 @@ pub(super) fn measure_grid(
     // …its baselines its first and its last row's, by the items aligned by theirs in it, else by the first and the last
     // item, row by row (§10.6). One across more rows than one is aligned in its first by its first baseline and in its
     // last by its last (CSS Box Alignment 3 §9.2).
-    let aligned = |c: usize, last: bool| inputs[c].get().grid_self[1] == GRID_BASELINE | if last { GRID_END } else { GRID_START };
+    // (…an item §11.4 leaves out of baseline alignment no such item: `kids` are in record order)
+    let aligned = |c: usize, last: bool| laid.kids.binary_search(&c).ok().and_then(|k| *laid.baselines.get(k)?).is_some_and(|b| b.last == last);
     let baseline = |last: bool| {
         let items = 0..laid.kids.len();
         let rows = |k: usize| laid.cells[k][1].range();
