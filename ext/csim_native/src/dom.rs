@@ -321,6 +321,9 @@ pub(crate) const STATE_SELECTED: u32 = 1 << 4;
 pub(crate) const STATE_INDETERMINATE: u32 = 1 << 5;
 pub(crate) const STATE_POPOVER_OPEN: u32 = 1 << 6;
 pub(crate) const STATE_MODAL: u32 = 1 << 7;
+// …and what puts an element in its document's TOP LAYER (CSS Position 4 §3): a modal dialog, a showing popover — each
+// rendered as the root's sibling, over everything (`RealmState::top_layer`).
+pub(crate) const STATE_TOP_LAYER: u32 = STATE_POPOVER_OPEN | STATE_MODAL;
 pub(crate) const STATE_FILTERED: u32 = 1 << 8;
 pub(crate) const STATE_FORM_ASSOCIATED: u32 = 1 << 9;
 pub(crate) const STATE_CUSTOM: u32 = 1 << 10;
@@ -1340,8 +1343,9 @@ pub(crate) struct RealmState {
     // The element `focus()` last scrolled into view, and the generations it did so at — the layout's, the tree's, the
     // style state's, the scroll's, its ancestor documents' too (focus_update.rs `centring_key`).
     pub(crate) focus_centred: Option<(NodeId, ([u32; 8], u64))>,
-    // The modal dialogs, in the order they were shown — the top layer's: the last blocks the document (`is_inert`).
-    pub(crate) modals: Vec<NodeId>,
+    // Its documents' TOP LAYER: the modal dialogs and showing popovers, in the order they went in — the last rendered
+    // over the rest (hit_test.rs), the last modal one blocking its document (`is_inert`).
+    pub(crate) top_layer: Vec<NodeId>,
     // Whether a shadow root of the realm's trees has had a host — its tree and attribute writes run the slot steps only
     // then (`slot_steps`): a web component in a frame costs the page around it nothing.
     pub(crate) shadow_hosts: bool,
@@ -2276,7 +2280,7 @@ impl RealmArena {
         self.state_epoch += 1;
         let Some(node) = self.get_mut(id) else { return };
         let had = node.state;
-        let was_modal = had & STATE_MODAL != 0;
+        let was_top = had & STATE_TOP_LAYER != 0;
         node.state = bits;
         self.editing_sources |= bits & STATE_DESIGN_MODE != 0;
         // (…what a dynamic pseudo-class reads moved: the style-state generation the memos of what it shows key on —
@@ -2303,11 +2307,11 @@ impl RealmArena {
         if focus_moved && bits & STATE_FOCUSED != 0 {
             state.focus_start = Some(crate::focus::StartingPoint::Node(id));
         }
-        // (…and a dialog shown modally goes on top, one closed off)
-        if was_modal != (bits & STATE_MODAL != 0) {
-            state.modals.retain(|&m| m != id);
-            if bits & STATE_MODAL != 0 {
-                state.modals.push(id);
+        // (…and a dialog shown modally or a popover shown goes on top of the top layer, one closed or hidden out of it)
+        if was_top != (bits & STATE_TOP_LAYER != 0) {
+            state.top_layer.retain(|&m| m != id);
+            if bits & STATE_TOP_LAYER != 0 {
+                state.top_layer.push(id);
             }
         }
         let moved = had ^ bits;

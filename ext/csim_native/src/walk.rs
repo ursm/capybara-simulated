@@ -4106,6 +4106,11 @@ impl<'a> Walk<'a> {
         let r = &mut self.inputs[at as usize];
         r.out_of_flow = if fixed { crate::layout::OOF_FIXED } else { 1 };
         r.block_level = !matches!(style.get_box().original_display.outside(), DisplayOutside::Inline);
+        r.static_corner = match () {
+            _ if !self.arena.in_top_layer(id) => 0,
+            _ if self.principal.starts[0] == Side::Right => crate::layout::STATIC_CORNER_RIGHT,
+            _ => crate::layout::STATIC_CORNER_LEFT,
+        };
         r.item_auto_height = false;
         r.area_start = area_start;
         match cb {
@@ -4152,10 +4157,16 @@ impl<'a> Walk<'a> {
         Ok(at)
     }
 
-    // The element an out-of-flow box's insets measure against: the nearest positioned
-    // ancestor — a fixed one's only where a transform, a filter or containment makes one its containing block — the
-    // root element never; None for the viewport. One outside this pass's records is declined.
+    // The element an out-of-flow box's insets measure against: the nearest positioned ancestor — a fixed one's only
+    // where a transform, a filter or containment makes one its containing block — the root element never; None for the
+    // viewport (or the initial containing block, which a page's scroll moves). One outside this pass's records is
+    // declined. None of them for a box in the TOP LAYER, laid out as the root's sibling — the viewport for a fixed one,
+    // the initial containing block for an absolute one (CSS Position 4 §3.1) — nor any of ITS ancestors for a box
+    // inside one.
     fn containing_block(&self, id: NodeId, fixed: bool) -> Result<Option<NodeId>, &'static str> {
+        if self.arena.in_top_layer(id) {
+            return Ok(None);
+        }
         let mut cur = self.parent_of(id);
         while let Some(p) = cur {
             let node = self.node(p);
@@ -4174,6 +4185,10 @@ impl<'a> Walk<'a> {
                 // (…an inline box is no record: the layout lays its fragments out, and names it by its inline table entry)
                 let inline = inline_flow && !block;
                 return if inline || self.rec_index.contains_key(&p) { Ok(Some(p)) } else { Err("containingBlockBox") };
+            }
+            // (…and none past an element in the top layer, which none of its own ancestors contains either)
+            if self.arena.in_top_layer(p) {
+                break;
             }
             cur = self.parent_of(p);
         }
@@ -5111,6 +5126,7 @@ pub(crate) fn fresh_record() -> Input {
         flex_item_auto: 0,
         out_of_flow: 0,
         block_level: false,
+        static_corner: 0,
         sp_x: 0.0,
         sp_y: 0.0,
         cell_col: 0,

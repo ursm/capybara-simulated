@@ -244,6 +244,11 @@ pub(crate) struct Input {
     // §10.3.7's hypothetical box): its static position is a block box's — the content's start edge, under the line where
     // one is open — and an inline-level one's is the pen's.
     pub(crate) block_level: bool,
+    // …and whether its static position is a top corner of its containing block rather than where the flow would have put
+    // it (`STATIC_CORNER_LEFT` / `STATIC_CORNER_RIGHT`, 0 for the flow's): a box in the TOP LAYER's, laid out as the root's
+    // sibling (CSS Position 4 §3.1: "its static position for left, right, and top is zero") — at the corner the initial
+    // containing block's inline axis starts from.
+    pub(crate) static_corner: u8,
     // TABLE border-spacing (§17.6.1), set only on a DISPLAY_TABLE node (0 elsewhere). `measure_table` sizes the
     // columns and rows and prefix-sums the tracks with this spacing to position every cell, row, row-group,
     // and the table box itself.
@@ -619,7 +624,7 @@ impl InlineBox {
 }
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, plaintext, keeps_line, contained, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, block_axis_is_x, decl_edges_x, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch_x, grid_self, inset_self, grid_justify, grid_align, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, plaintext, keeps_line, contained, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, block_axis_is_x, decl_edges_x, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch_x, grid_self, inset_self, grid_justify, grid_align, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -676,6 +681,7 @@ impl Input {
             && flex_item_auto.bit_eq(&o.flex_item_auto)
             && out_of_flow.bit_eq(&o.out_of_flow)
             && block_level.bit_eq(&o.block_level)
+            && static_corner.bit_eq(&o.static_corner)
             && sp_x.bit_eq(&o.sp_x)
             && sp_y.bit_eq(&o.sp_y)
             && cell_col.bit_eq(&o.cell_col)
@@ -791,6 +797,9 @@ pub(crate) const CB_INLINE: i32 = -3;
 pub(crate) const OOF_FIXED: u8 = 2;
 pub(crate) const STATIC_BLOCK: u8 = 1;
 pub(crate) const STATIC_INLINE: u8 = 2;
+// …and the corner of its containing block a box takes its static position at (`Input::static_corner`).
+pub(crate) const STATIC_CORNER_LEFT: u8 = 1;
+pub(crate) const STATIC_CORNER_RIGHT: u8 = 2;
 
 pub(crate) const CROSS_BASELINE: u8 = 3;
 pub(crate) const CROSS_BASELINE_LAST: u8 = 4;
@@ -9211,12 +9220,16 @@ fn place_out_of_flow(
     let [mx_lead, mx_trail] = across.map_or([ml, mr], |(_, margins)| margins);
     let [my_lead, my_trail] = down.map_or([mt, mb], |(_, margins)| margins);
     // The static position, in absolute coordinates: the parent's origin plus what it recorded, where the box's MARGIN
-    // edge goes (§10.6.4) — or, for a flex
-    // container, the box aligned as the line's sole item (§4.1: justify-content along the main axis, its own
+    // edge goes (§10.6.4) — a corner of its containing block for a box in the top layer (`static_corner`) — or, for a
+    // flex container, the box aligned as the line's sole item (§4.1: justify-content along the main axis, its own
     // align-self across, its MARGIN box being what is aligned).
     let pn = inputs[parent].get();
     let (px, py) = (boxes[parent].x, boxes[parent].y);
-    let (static_x, static_y) = if pn.display == DISPLAY_FLEX {
+    let (static_x, static_y) = if n.static_corner == STATIC_CORNER_LEFT {
+        (cb_x + mx_lead, cb_y + my_lead)
+    } else if n.static_corner == STATIC_CORNER_RIGHT {
+        (cb_x + cb_w - w - mx_trail, cb_y + my_lead)
+    } else if pn.display == DISPLAY_FLEX {
         let (ix, iy) = (px + pn.bl + pn.pl, py + pn.bt + pn.pt);
         let inner_w = pn.content_w(boxes[parent].w);
         let inner_h = (boxes[parent].h - pn.edges_y()).max(0.0);
@@ -9590,6 +9603,7 @@ mod tests {
             flex_item_auto: 0,
             out_of_flow: 0,
             block_level: false,
+            static_corner: 0,
             sp_x: 0.0,
             sp_y: 0.0,
             cell_col: 0,

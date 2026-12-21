@@ -4,7 +4,7 @@
 // the target for the outer ones, and the offsets are put back before the moves are made.
 
 use crate::dom::{dom, nid_arg, realm, realm_id, NodeId, RealmArena};
-use crate::geometry::{box_style, edges, flat_parent, inverse_homography, is_fixed, is_table_box, laid, laid_out_box, rendered_box, scroll_range, transform_chain, transformed_rect};
+use crate::geometry::{box_style, edges, inverse_homography, is_fixed, is_table_box, laid, laid_out_box, rendered_box, scroll_range, scrolled_by, transform_chain, transformed_rect};
 use crate::walk::Side;
 use crate::layout::CLIP_SCROLLS;
 use crate::scroll_boxes::{scroll_holder, scroll_move};
@@ -47,7 +47,7 @@ fn cssom_plan(arena: &mut RealmArena, id: NodeId, block: Align, inline: Align) -
         let m = s.get_margin();
         [m.clone_scroll_margin_top(), m.clone_scroll_margin_right(), m.clone_scroll_margin_bottom(), m.clone_scroll_margin_left()].map(|l| f64::from(l.px()))
     });
-    let start = if Some(id) == root { root } else { flat_parent(arena, id) };
+    let start = if Some(id) == root { root } else { scrolled_by(arena, id) };
     align_through(arena, start, |arena| rendered_box(arena, id), margin, block, inline).0
 }
 // …and for a box in the document of the navigable `container` holds — `rect`, in that document's viewport — the
@@ -64,7 +64,9 @@ fn frame_plan(arena: &mut RealmArena, container: NodeId, rect: [f64; 4], block: 
 }
 // The moves of every scrolling box from `start` out — the viewport the last — that align the target box (`target`: where
 // it is in the viewport as the boxes stand), grown by `margin`, as `block` and `inline` ask; none past a fixed box, which
-// carries it; and where the target is once they moved.
+// carries it; and where the target is once they moved. Up the boxes whose scrolling carries it (`scrolled_by`): an
+// out-of-flow box's containing block chain, so no scroller between an absolute box and its containing block — nor any
+// ancestor of an element in the top layer — is moved for it, as no such scroll would move it.
 fn align_through(
     arena: &mut RealmArena,
     start: Option<NodeId>,
@@ -96,7 +98,7 @@ fn align_through(
         if pb.is_some_and(|b| is_fixed(&b)) {
             break;
         }
-        at = flat_parent(arena, p);
+        at = scrolled_by(arena, p);
     }
     let landed = target(arena);
     (plan.done(arena), landed)
@@ -118,7 +120,7 @@ fn if_needed_plan(arena: &mut RealmArena, id: NodeId, nearest: bool) -> Vec<(Nod
     let mut plan = Plan::default();
     let mut at = Some(id);
     while let Some(p) = at {
-        at = flat_parent(arena, p);
+        at = scrolled_by(arena, p);
         let is_root = Some(p) == root;
         let scrolls = arena.get(p).and_then(|n| laid(arena, n)).is_some_and(|b| b.clip & CLIP_SCROLLS != 0);
         if !is_root && !(p != id && scrolls) {
