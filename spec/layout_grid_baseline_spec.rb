@@ -1,0 +1,92 @@
+# frozen_string_literal: true
+
+require 'capybara/simulated'
+require_relative 'support/session_teardown'
+require_relative 'support/chrome_figures'
+
+# Baseline self-alignment of grid items in their rows (CSS Box Alignment 3 §9.3, CSS Grid 2 §11.4 / §12.5 step 1):
+# `align-self: baseline` lines an item's first baseline up with the deepest of its baseline-sharing group — the items
+# whose area starts in the same row — and `last baseline` its last with the group whose area ends there, from the
+# bottom. An item with no baseline synthesizes one from its border box's bottom edge. The shim each item is moved by
+# counts towards an intrinsically sized row as a margin would, so the row grows round the aligned group; a fixed row
+# does not, and the group overflows it. Before this a baseline item sat at the start (the end for `last baseline`) of
+# its area and its row was as tall as its tallest item.
+#
+# Every figure is Chrome 159's and Firefox's alike, in 300px of 16px/22px monospace (fonts.conf), but where noted.
+RSpec.describe 'grid baseline alignment' do
+  grid = 'display:grid;grid-template-columns:repeat(3,60px)'
+
+  it 'aligns boxes with no baseline by their bottom edges, first and last' do
+    expect_boxes(
+      %(<div class="m" style="#{grid};grid-template-rows:100px;align-items:baseline"><div class="m" style="height:20px"></div><div class="m" style="height:50px"></div><div class="m" style="height:30px"></div></div>) =>
+        [[0, 0, 300, 100], [0, 30, 60, 20], [60, 0, 60, 50], [120, 20, 60, 30]],
+      %(<div class="m" style="#{grid};grid-template-rows:100px;align-items:last baseline"><div class="m" style="height:20px"></div><div class="m" style="height:50px"></div><div class="m">x</div></div>) =>
+        [[0, 0, 300, 100], [0, 75, 60, 20], [60, 45, 60, 50], [120, 78, 60, 22]]
+    )
+  end
+
+  it 'grows an auto row round the shimmed group' do
+    expect_boxes(
+      %(<div class="m" style="#{grid};align-items:baseline"><div class="m" style="font-size:32px;line-height:40px">A</div><div class="m">b</div><div class="m" style="height:60px"></div></div>) =>
+        [[0, 0, 300, 68], [0, 28, 60, 40], [60, 43, 60, 22], [120, 0, 60, 60]],
+      %(<div class="m" style="#{grid};align-items:last baseline"><div class="m" style="font-size:32px;line-height:40px">A</div><div class="m">b<br>c</div><div class="m" style="height:60px"></div></div>) =>
+        [[0, 0, 300, 68], [0, 28, 60, 40], [60, 21, 60, 44], [120, 0, 60, 60]],
+      # (…a margin and a padding above the baseline both count)
+      %(<div class="m" style="#{grid};align-items:baseline"><div class="m" style="margin-top:15px">a</div><div class="m" style="padding-top:7px;font-size:24px">b</div><div class="m">c</div></div>) =>
+        [[0, 0, 300, 37], [0, 15, 60, 22], [60, 5, 60, 29], [120, 15, 60, 22]]
+    )
+  end
+
+  it 'keeps the groups of the first and the last baseline apart, and the items aligned otherwise out of both' do
+    expect_boxes(
+      # (…the stretched item stretches to the row the group grew)
+      %(<div class="m" style="#{grid}"><div class="m" style="align-self:baseline;font-size:30px">a</div><div class="m" style="align-self:baseline">b</div><div class="m">c</div></div>) =>
+        [[0, 0, 300, 27], [0, 0, 60, 22], [60, 5, 60, 22], [120, 0, 60, 27]],
+      %(<div class="m" style="#{grid};align-items:baseline"><div class="m" style="font-size:30px">a</div><div class="m" style="align-self:last baseline">b</div><div class="m" style="height:10px;align-self:last baseline"></div></div>) =>
+        [[0, 0, 300, 22], [0, 0, 60, 22], [60, 0, 60, 22], [120, 7, 60, 10]]
+    )
+  end
+
+  it 'puts a spanning item in the group of the row its area starts in' do
+    expect_boxes(
+      %(<div class="m" style="#{grid};align-items:baseline"><div class="m" style="grid-row:span 2;font-size:30px">a</div><div class="m">b</div><div class="m">c</div><div class="m">d</div></div>) =>
+        [[0, 0, 300, 49], [0, 0, 60, 22], [60, 5, 60, 22], [120, 5, 60, 22], [60, 27, 60, 22]],
+      %(<div class="m" style="#{grid};align-items:baseline;grid-template-rows:auto auto"><div class="m" style="font-size:30px">a</div><div class="m" style="grid-row:1 / span 2">b<br>c<br>d</div><div class="m" style="grid-row:2;font-size:30px">e</div></div>) =>
+        [[0, 0, 300, 71], [60, 0, 60, 22], [0, 5, 60, 66], [60, 36, 60, 22]]
+    )
+  end
+
+  it 'overflows a fixed row rather than grow it' do
+    expect_boxes(
+      %(<div class="m" style="#{grid};align-items:baseline;grid-template-rows:20px"><div class="m" style="font-size:30px">a</div><div class="m">b</div></div>) =>
+        [[0, 0, 300, 20], [0, 0, 60, 22], [60, 5, 60, 22]]
+    )
+  end
+
+  # §11.4: an item whose height depends on the size of an intrinsically sized row it spans takes no part, and is aligned
+  # by its fallback alignment — whether a cycle comes about or not.
+  it 'leaves out an item whose percentage height hangs on an intrinsic row' do
+    expect_boxes(
+      %(<div class="m" style="#{grid};align-items:baseline"><div class="m" style="height:50px"></div><div class="m" style="height:200%"></div></div>) =>
+        [[0, 0, 300, 50], [0, 0, 60, 50], [60, 0, 60, 100]],
+      # (…a `1fr` row is `minmax(auto, 1fr)`, its minimum intrinsic)
+      %(<div class="m" style="#{grid};align-items:baseline;grid-template-rows:1fr;height:100px"><div class="m" style="height:50px"></div><div class="m" style="height:60%"></div></div>) =>
+        [[0, 0, 300, 100], [0, 0, 60, 50], [60, 0, 60, 60]],
+      # (…but in a fixed row it does take part. Chrome's figures, the spec's; Firefox puts the 60% item at 50 and the other
+      # at 0, as if the item's baseline were taken before its percentage was resolved)
+      %(<div class="m" style="#{grid};align-items:baseline;grid-template-rows:100px"><div class="m" style="height:50px"></div><div class="m" style="height:60%"></div></div>) =>
+        [[0, 0, 300, 100], [0, 10, 60, 50], [60, 0, 60, 60]]
+    )
+  end
+
+  it 'hangs a scroll container by its edge and an inline grid by its shared baseline' do
+    expect_boxes(
+      # (…Firefox's grid is 25.5 tall, its flex item at 3.5: its 20px glyph ascent rounds the other way)
+      %(<div class="m" style="#{grid};align-items:baseline"><div class="m" style="font-size:30px">a</div><div class="m" style="overflow:hidden;height:10px">b</div><div class="m" style="display:flex;font-size:20px"><span>c</span></div></div>) =>
+        [[0, 0, 300, 26], [0, 0, 60, 22], [60, 12, 60, 10], [120, 4, 60, 22]],
+      # (…Firefox's x is 16: its `monospace` is another face)
+      %(x<div class="m" style="display:inline-grid;grid-template-columns:repeat(2,60px);align-items:baseline"><div class="m" style="font-size:30px;margin-top:10px">a</div><div class="m">b</div></div>) =>
+        [[10, 0, 120, 37], [10, 10, 60, 22], [70, 15, 60, 22]]
+    )
+  end
+end

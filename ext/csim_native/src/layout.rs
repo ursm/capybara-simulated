@@ -80,8 +80,8 @@ pub(crate) const GRID_SPACE_EVENLY: u8 = 6;
 // …and a grid item's `align-self: normal` where it has a preferred aspect ratio: as tall as its ratio makes it of its
 // width, at the start — but stretched where its width is what is asked.
 pub(crate) const GRID_BY_RATIO: u8 = 7;
-// …a flag on the side a `baseline` or `last baseline` one falls back to, which its baseline is not yet aligned from:
-// its container's baseline is its (`grid.rs`).
+// …a flag on the side a `baseline` or `last baseline` one falls back to: a grid item's block axis is aligned from there by
+// its baseline (`grid.rs` `baseline_shims`), and its container's baseline is its.
 pub(crate) const GRID_BASELINE: u8 = 8;
 // …and one on any of them: `safe`, the start where there is no room for it.
 pub(crate) const GRID_SAFE: u8 = 16;

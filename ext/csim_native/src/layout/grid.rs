@@ -2,8 +2,9 @@
 // layout reads back from there), where its items go in it (§8, `Placement`), the sizing of its tracks (§11 and §12,
 // `size_tracks`: one algorithm, columns and rows alike), and the container's layout (`measure_grid`).
 //
-// Not modelled: a `subgrid`'s ROWS (its columns the walk gives it as its parent's tracks), baseline alignment in a row,
-// and a vertical writing mode's grid, whose columns run across as a horizontal one's do.
+// Not modelled: a `subgrid`'s ROWS (its columns the walk gives it as its parent's tracks), baseline alignment in a
+// COLUMN (`justify-self: baseline`, which only an item of another writing mode has a baseline across for), and a vertical
+// writing mode's grid, whose columns run across as a horizontal one's do.
 use super::*;
 
 // ── the stream ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -933,6 +934,27 @@ impl Drop for GridMemo {
         HEIGHT_READERS.with(|m| *m.borrow_mut() = self.0.take());
     }
 }
+// How the `kids` of a grid placed in `cells` are aligned in their rows by a baseline (`Laid::baselines`): by their
+// `align-self` — but for an item whose height depends on the size of a row it spans that is intrinsically sized (a
+// flexible one too, in a grid of no definite height), which does not take part and is aligned by its fallback alignment,
+// whether a cycle comes about in the end or not (CSS Grid 2 §11.4). Empty where no item is.
+fn by_baseline(kids: &[usize], cells: &[[Tracks; 2]], rows: &[Track], definite: bool, inputs: &[Cell<Input>]) -> Vec<Option<Baseline>> {
+    // (…asked first, as almost no grid has one: no allocation for the rest)
+    if !kids.iter().any(|&c| inputs[c].get().grid_self[1] & GRID_BASELINE != 0) {
+        return Vec::new();
+    }
+    let of = |(k, &c): (usize, &usize)| {
+        let item = inputs[c].get();
+        let down = cells[k][1];
+        let depends = [1, 4, 5].iter().any(|&at| item.pct_size(at)) && rows[down.range()].iter().any(|t| t.asks(definite));
+        (item.grid_self[1] & GRID_BASELINE != 0 && !depends).then(|| {
+            let last = item.grid_self[1] & !(GRID_SAFE | GRID_BASELINE) == GRID_END;
+            Baseline { last, row: if last { down.start + down.len - 1 } else { down.start } }
+        })
+    };
+    let baselines: Vec<_> = kids.iter().enumerate().map(of).collect();
+    if baselines.iter().any(Option::is_some) { baselines } else { Vec::new() }
+}
 fn reads_height(i: usize, inputs: &[Cell<Input>]) -> bool {
     HEIGHT_READERS.with(|m| {
         let mut m = m.borrow_mut();
@@ -1104,7 +1126,16 @@ struct Laid<'a> {
     holds_areas: bool,
     gaps: [f64; 2],
     rows_room: Room,
+    // …and how each item is aligned in its row by a baseline, where it is (`by_baseline`) — empty where none is.
+    baselines: Vec<Option<Baseline>>,
     pass: Pass<'a>,
+}
+// An item's baseline alignment in its row (CSS Box Alignment 3 §9.3): by its first baseline or its `last`, and the row
+// whose baseline-sharing group it is in — the first it spans, or the last for a last baseline (CSS Grid 2 §11.6).
+#[derive(Clone, Copy, PartialEq)]
+struct Baseline {
+    last: bool,
+    row: usize,
 }
 impl<'a> Laid<'a> {
     // `content_w`: the container's content width, NaN where it is what is asked. None where the stream does not hold it.
@@ -1126,7 +1157,8 @@ impl<'a> Laid<'a> {
         let mut placed = Placement::of(&grid, copies, kids.len());
         let lines = [0, 1].map(|a| Lines::of(&mut placed, a, &grid.axes[a], copies[a]));
         let tracks = [lines[0].tracks(content_w), lines[1].tracks(height)];
-        Some(Laid { kids, cells: placed.cells, tracks, lines, holds_areas: grid.holds_areas, gaps, rows_room, pass })
+        let baselines = by_baseline(&kids, &placed.cells, &tracks[1], !is_auto(height), pass.inputs);
+        Some(Laid { kids, cells: placed.cells, tracks, lines, holds_areas: grid.holds_areas, gaps, rows_room, baselines, pass })
     }
     // The rows' percentages, and their gap's, of `height`, the one they came to as `auto` (§7.2.1; CSS Box Alignment 3
     // §8.3): whether there are any.
@@ -1158,6 +1190,28 @@ impl<'a> Laid<'a> {
                 self.pass.inputs[c].set(Input { cb_rect: [n.pl + left, n.pt + top, n.pl + right, n.pt + bottom], ..held });
             }
         }
+    }
+    // The shims of items `ks` of the grid (CSS Box Alignment 3 §9.3), at their heights in `boxes`: how far each one aligned
+    // by a baseline is from where its fallback alignment puts it — down from its area's top for a first baseline, up from
+    // its bottom for a last — for its baseline to line up with the deepest of the group it shares with the others of `ks`.
+    // 0 for each other item; empty where no item is aligned by one.
+    fn baseline_shims(&self, ks: &[usize], boxes: &[Box]) -> Vec<f64> {
+        if self.baselines.is_empty() {
+            return Vec::new();
+        }
+        // (…what an item holds on its group's side of its baseline: above it, or below it for a last one — the bottom of its
+        // border box where it has no baseline of its own, as a flex item's is)
+        let held = |k: usize| {
+            let c = self.kids[k];
+            let item = self.pass.inputs[c].get();
+            self.baselines[k].map(|Baseline { last, row }| {
+                let baseline = own_baseline(&item, &boxes[c], last).unwrap_or(boxes[c].h);
+                (Baseline { last, row }, if last { boxes[c].h - baseline + Input::m(item.mb) } else { baseline + Input::m(item.mt) })
+            })
+        };
+        let held: Vec<_> = ks.iter().map(|&k| held(k)).collect();
+        let deepest = |group: Baseline| held.iter().flatten().filter(|(g, _)| *g == group).map(|&(_, v)| v).fold(0.0, f64::max);
+        held.iter().map(|h| h.map_or(0.0, |(group, v)| deepest(group) - v)).collect()
     }
     // What an item asks of the rows it spans, `height` tall in its margins.
     fn row_contribution(&self, k: usize, item: &Input, height: f64) -> Contribution {
@@ -1230,11 +1284,13 @@ impl<'a> Laid<'a> {
         let pass @ Pass { inputs, runs, run_texts, grids, children } = self.pass;
         let rows = &self.tracks[1];
         let mut items = Vec::with_capacity(self.kids.len());
+        let mut asking = Vec::with_capacity(self.kids.len());
         for (k, &c) in self.kids.iter().enumerate() {
             let [across, down] = self.cells[k];
             if !rows[down.range()].iter().any(|t| t.asks(!is_auto(self.rows_room.size))) {
                 continue;
             }
+            asking.push(k);
             let area_w = columns.area(across);
             // (…its area's height is what is asked, so a percentage of it is `auto` here)
             let item = pass.on_area(c, [area_w, f64::NAN], failed);
@@ -1243,6 +1299,12 @@ impl<'a> Laid<'a> {
             let (_, stands) = measure_box(c, w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed);
             laid_out[k] = Some(LaidItem { stands, w, indefinite: INDEF_PCT_H_READS.with(|n| n.get()) != reads });
             items.push(self.row_contribution(k, &item, boxes[c].h));
+        }
+        // (…each aligned by a baseline with its shim, as a margin on the side its group is aligned from: §12.5 step 1)
+        for (item, shim) in items.iter_mut().zip(self.baseline_shims(&asking, boxes)) {
+            item.minimum += shim;
+            item.min_content += shim;
+            item.max_content += shim;
         }
         let rows = self.rows_round(n, &items);
         (items, rows)
@@ -1358,6 +1420,7 @@ pub(super) fn measure_grid(
         }
     }
     let from_right = n.from_right();
+    let mut aligned_by_baseline = false;
     for (k, &c) in laid.kids.iter().enumerate() {
         let [across, down] = laid.cells[k];
         let [area_w, area_h] = [columns.area(across), rows.area(down)];
@@ -1393,6 +1456,15 @@ pub(super) fn measure_grid(
         boxes[c].x = content_left + left + x;
         boxes[c].y = content_top + rows.starts[down.start] + y;
         boxes[c].used_margins = (auto != 0).then_some([mt, mr, mb, ml]);
+        aligned_by_baseline |= laid.baselines.get(k).is_some_and(Option::is_some);
+    }
+    // …those aligned by a baseline moved off their fallback alignment's place by their shims, at the heights they came to
+    if aligned_by_baseline {
+        let all: Vec<usize> = (0..laid.kids.len()).collect();
+        for (k, shim) in laid.baseline_shims(&all, boxes).into_iter().enumerate() {
+            let last = laid.baselines[k].is_some_and(|b| b.last);
+            boxes[laid.kids[k]].y += if last { -shim } else { shim };
+        }
     }
     if laid.holds_areas {
         laid.place_areas(i, &n, content_w, [&columns, &rows]);

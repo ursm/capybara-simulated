@@ -4971,9 +4971,6 @@ css/css-flexbox/alignment/flex-align-baseline-flex-004.html:
 - ".target > * 5"
 - ".target > * 7"
 - ".target > * 9"
-css/css-flexbox/alignment/flex-align-baseline-grid-001.html:
-- ".target > * 1"
-- ".target > * 3"
 css/css-flexbox/alignment/flex-align-baseline-grid-002.html:
 - ".target > * 1"
 - ".target > * 11"
@@ -6792,10 +6789,7 @@ css/css-grid/alignment/grid-align-baseline-002.html:
 - "#target > div 5"
 - "#target > div 6"
 css/css-grid/alignment/grid-align-baseline-003.html:
-- "#target > div 2"
 - "#target > div 3"
-css/css-grid/alignment/grid-align-baseline-004.html:
-- "#target > div 2"
 css/css-grid/alignment/grid-align-baseline-fieldset-001.html:
 - ".target > * 1"
 - ".target > * 3"
@@ -6809,31 +6803,6 @@ css/css-grid/alignment/grid-align-baseline-fieldset-003.html:
 - ".target > * 2"
 - ".target > * 3"
 - ".target > * 4"
-css/css-grid/alignment/grid-align-baseline-flex-001.html:
-- ".target > * 1"
-- ".target > * 11"
-- ".target > * 13"
-- ".target > * 15"
-- ".target > * 17"
-- ".target > * 19"
-- ".target > * 21"
-- ".target > * 23"
-- ".target > * 25"
-- ".target > * 27"
-- ".target > * 29"
-- ".target > * 3"
-- ".target > * 31"
-- ".target > * 33"
-- ".target > * 35"
-- ".target > * 37"
-- ".target > * 39"
-- ".target > * 41"
-- ".target > * 43"
-- ".target > * 45"
-- ".target > * 47"
-- ".target > * 5"
-- ".target > * 7"
-- ".target > * 9"
 css/css-grid/alignment/grid-align-baseline-flex-002.html:
 - ".target > * 1"
 - ".target > * 10"
@@ -6883,15 +6852,6 @@ css/css-grid/alignment/grid-align-baseline-flex-002.html:
 - ".target > * 7"
 - ".target > * 8"
 - ".target > * 9"
-css/css-grid/alignment/grid-align-baseline-flex-003.html:
-- ".target > * 1"
-- ".target > * 11"
-- ".target > * 13"
-- ".target > * 15"
-- ".target > * 3"
-- ".target > * 5"
-- ".target > * 7"
-- ".target > * 9"
 css/css-grid/alignment/grid-align-baseline-flex-004.html:
 - ".target > * 1"
 - ".target > * 10"
@@ -6908,13 +6868,6 @@ css/css-grid/alignment/grid-align-baseline-flex-004.html:
 - ".target > * 6"
 - ".target > * 7"
 - ".target > * 8"
-- ".target > * 9"
-css/css-grid/alignment/grid-align-baseline-grid-001.html:
-- ".target > * 1"
-- ".target > * 11"
-- ".target > * 3"
-- ".target > * 5"
-- ".target > * 7"
 - ".target > * 9"
 css/css-grid/alignment/grid-align-baseline-grid-002.html:
 - ".target > * 1"
@@ -6943,12 +6896,9 @@ css/css-grid/alignment/grid-align-baseline-grid-003.html:
 - ".target > * 8"
 - ".target > * 9"
 css/css-grid/alignment/grid-align-baseline-multicol-001.html:
-- ".target > * 1"
 - ".target > * 11"
 - ".target > * 3"
-- ".target > * 5"
 - ".target > * 7"
-- ".target > * 9"
 css/css-grid/alignment/grid-align-baseline-multicol-002.html:
 - ".target > * 1"
 - ".target > * 10"
@@ -6975,14 +6925,6 @@ css/css-grid/alignment/grid-align-baseline-multicol-003.html:
 - ".target > * 7"
 - ".target > * 8"
 - ".target > * 9"
-css/css-grid/alignment/grid-align-baseline-overflow-001.html:
-- ".target > * 1"
-- ".target > * 11"
-- ".target > * 3"
-- ".target > * 6"
-- ".target > * 7"
-- ".target > * 8"
-- ".target > * 9"
 css/css-grid/alignment/grid-align-baseline-overflow-002.html:
 - ".target > * 1"
 - ".target > * 12"
@@ -7004,7 +6946,6 @@ css/css-grid/alignment/grid-align-baseline-overflow-003.html:
 - ".target > * 6"
 - ".target > * 9"
 css/css-grid/alignment/grid-align-baseline-table-001.html:
-- ".target > * 1"
 - ".target > * 3"
 - ".target > * 5"
 - ".target > * 7"
@@ -7029,12 +6970,6 @@ css/css-grid/alignment/grid-align-baseline-vertical.html:
 - Additional Check 4
 - Additional Check 5
 - Additional Check 6
-css/css-grid/alignment/grid-align-baseline.html:
-- ".grid 1"
-- ".grid 2"
-- ".grid 3"
-- Additional Check 1
-- Additional Check 4
 css/css-grid/alignment/grid-align-content-distribution-vertical-lr.html:
 - ".grid 1"
 - ".grid 10"
@@ -7160,14 +7095,6 @@ css/css-grid/alignment/grid-align.html:
 - ".grid 15"
 - ".grid 16"
 - ".grid 9"
-css/css-grid/alignment/grid-alignment-style-changes-001.html:
-- ".after 4"
-- ".before 1"
-- ".before 3"
-css/css-grid/alignment/grid-alignment-style-changes-002.html:
-- ".after 4"
-- ".after 6"
-- ".before 1"
 css/css-grid/alignment/grid-alignment-style-changes-003.html:
 - ".after 4"
 - ".after 6"
@@ -7180,14 +7107,6 @@ css/css-grid/alignment/grid-alignment-style-changes-004.html:
 - ".after 6"
 - ".before 1"
 - ".before 3"
-css/css-grid/alignment/grid-alignment-style-changes-005.html:
-- ".after 4"
-- ".before 1"
-- ".before 3"
-css/css-grid/alignment/grid-alignment-style-changes-006.html:
-- ".after 4"
-- ".after 6"
-- ".before 1"
 css/css-grid/alignment/grid-alignment-style-changes-007.html:
 - ".after 4"
 - ".before 1"
@@ -7255,15 +7174,12 @@ css/css-grid/alignment/grid-column-axis-self-baseline-synthesized-001.html:
 - ".grid 3"
 - ".grid 4"
 css/css-grid/alignment/grid-column-axis-self-baseline-synthesized-002.html:
-- ".grid 1"
 - ".grid 2"
 - ".grid 3"
 css/css-grid/alignment/grid-column-axis-self-baseline-synthesized-003.html:
-- ".grid 1"
 - ".grid 2"
 - ".grid 3"
 css/css-grid/alignment/grid-column-axis-self-baseline-synthesized-004.html:
-- ".grid 1"
 - ".grid 2"
 - ".grid 3"
 css/css-grid/alignment/grid-column-axis-self-baseline-synthesized-005.html:
@@ -7692,8 +7608,6 @@ css/css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependenc
 - ".grid 5"
 - ".grid 6"
 css/css-grid/alignment/self-baseline/grid-self-baseline-two-dimensional.html:
-- ".grid 1"
-- ".grid 10"
 - ".grid 11"
 - ".grid 12"
 - ".grid 2"
@@ -9542,12 +9456,8 @@ css/css-grid/layout-algorithm/grid-minimum-contribution-baseline-shim-vertical-r
 - ".grid 5"
 - ".grid 6"
 css/css-grid/layout-algorithm/grid-minimum-contribution-baseline-shim.html:
-- ".grid 1"
 - ".grid 2"
 - ".grid 3"
-- ".grid 4"
-- ".grid 5"
-- ".grid 6"
 css/css-grid/parsing/grid-columns-rows-get-set-multiple.html:
 - 'Test getting and setting grid-template-rows and grid-template-columns through JS:
   grid-template-columns = ''0px 0px'', element.style.gridTemplateColumns = ''auto
@@ -10055,10 +9965,6 @@ css/css-grid/subgrid/subgrid-baseline-009.html:
 - ".item 7"
 - ".item 8"
 - ".item 9"
-css/css-grid/subgrid/subgrid-baseline-010.html:
-- ".item 1"
-css/css-grid/subgrid/subgrid-baseline-011.html:
-- ".item 1"
 css/css-scroll-anchoring/abspos-in-multicol-001.html:
 - Anchoring with text wrapping changes.
 css/css-scroll-anchoring/abspos-in-multicol-002.html:
