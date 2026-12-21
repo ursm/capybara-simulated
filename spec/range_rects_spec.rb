@@ -79,4 +79,18 @@ RSpec.describe 'range rects' do
     end
     expect(got['transformCaret']).to eq(3)
   end
+
+  # A `<br>` that ends a line with text on it is no empty line, whatever its box: that box is its font's, hung from the
+  # line's baseline, and under a `line-height` other than the font's it starts nowhere near the line's top. A caret past
+  # the end of such a line is in its text; one on a line the `<br>` alone makes is before it (Chrome).
+  it 'puts a caret past a line a <br> ends in its text, and one on an empty line before the <br>' do
+    body = <<~HTML
+      <!DOCTYPE html><body style="margin:0"><div style="font:16px monospace;line-height:20px;width:100px">line1<br>line2</div><div style="font:16px monospace;line-height:20px;width:100px">a<br><br>b</div>
+    HTML
+    got = with_simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [body]] }) do |session|
+      session.visit '/'
+      session.evaluate_script('[[80, 10], [80, 30], [80, 50], [5, 70]].map(([x, y]) => { const c = document.caretPositionFromPoint(x, y); return [c.offsetNode.nodeName, c.offset]; })')
+    end
+    expect(got).to eq([['#text', 5], ['#text', 5], ['#text', 1], ['DIV', 2]])
+  end
 end
