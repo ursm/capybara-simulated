@@ -92,13 +92,75 @@ RSpec.describe 'Content Security Policy' do
     ])
   end
 
-  it "lets the test's own scripts compile under a page's policy, but not what they compile" do
-    app = ->(_env) { [200, {'content-type' => 'text/html', 'content-security-policy' => "script-src 'none'"}, ['<p onclick="1">x</p>']] }
+  # (…as Chrome 159 lets the realm compile while the script runs, microtasks included; Firefox 162 lets the script's own
+  # code compile whenever it runs, its timers' and its `fetch()`'s callbacks too, but no page function it calls)
+  it "governs no string the test's own scripts compile as they run, and all others" do
+    app = lambda {|_env|
+      [200, {'content-type' => 'text/html', 'content-security-policy' => "script-src 'nonce-n0'"}, [<<~HTML]]
+        <!doctype html><meta charset="utf-8"><button onclick="1">x</button>
+        <script nonce="n0">
+          window.log = [];
+          document.addEventListener('securitypolicyviolation', (e) => log.push(e.effectiveDirective));
+          function compile(name) { try { eval('1'); window[name] = new Function('return 2')(); } catch (e) { window[name] = e.name; } }
+          document.querySelector('button').addEventListener('click', () => compile('clicked'));
+        </script>
+      HTML
+    }
     session = simulated_session(app)
     session.visit '/'
-    2.times { expect(session.evaluate_script('1 + 1')).to eq(2) }
-    expect(session.evaluate_async_script('arguments[0](3)')).to eq(3)
-    expect(session.evaluate_script("(() => { try { return eval('1'); } catch (e) { return e.name; } })()")).to eq('EvalError')
+    session.execute_script('log.length = 0')
+    2.times { expect(session.evaluate_script("eval('1') + new Function('return 1')() + window.eval('1')")).to eq(3) }
+    expect(session.evaluate_script("(compile('called'), called)")).to eq(2)
+    expect(session.evaluate_async_script("arguments[0](eval('3'))")).to eq(3)
+    session.execute_script("Promise.resolve().then(() => compile('microtask'))")
+    expect(session.evaluate_script('microtask')).to eq(2)
+    expect(session.evaluate_script('log')).to eq([])
+
+    session.execute_script("setTimeout(() => compile('timer')); setTimeout('window.string = 1')")
+    expect { session.execute_script("setTimeout(() => compile('thrown')); throw new Error('x')") }.to raise_error(StandardError, /x/)
+    session.find('button').click
+    session.evaluate_async_script('setTimeout(arguments[0], 10)')
+    expect(session.evaluate_script('[timer, window.string, thrown, clicked]')).to eq(['EvalError', nil, 'EvalError', 'EvalError'])
+    expect(session.evaluate_script('log')).to eq(['script-src'] * 4)
+    session.execute_script("const s = document.createElement('script'); s.textContent = 'window.inline = 1'; document.head.append(s)")
+    expect(session.evaluate_script('window.inline')).to be_nil
+    expect(session.evaluate_script("(() => { try { return String(new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]))); } catch (e) { return e.name; } })()")).to eq('CompileError')
+  end
+
+  # (…one the engine's watchdog terminates running no `finally` of its own; one a dialog's listener runs within another)
+  it "ends the exemption with the script it was for, terminated or nested" do
+    compile = '(() => { try { return eval("1"); } catch (e) { return e.name; } })'
+    html    = %(<!doctype html><button>x</button><script nonce="n0">const compile = #{compile}; document.querySelector('button').onclick = () => { window.clicked = compile(); };</script>)
+    app     = ->(_env) { [200, {'content-type' => 'text/html', 'content-security-policy' => "script-src 'nonce-n0'"}, [html]] }
+    stub_const 'Capybara::Simulated::V8Runtime::CALL_TIMEOUT_MS', 500
+    session = simulated_session(app)
+    session.visit '/'
+    ['while (true) {}', 'Promise.resolve().then(() => { while (true) {} })'].each do |script|
+      expect { session.execute_script(script) }.to raise_error(RustyRacer::ScriptTerminatedError)
+      session.find('button').click
+      expect(session.evaluate_script('window.clicked')).to eq('EvalError'), script
+    end
+
+    nested = []
+    session.driver.with_playwright_page do |page|
+      page.on('dialog', lambda {|dialog|
+        nested << session.evaluate_script('compile()')
+        dialog.accept
+      })
+    end
+    expect(session.evaluate_script("[compile(), alert('x'), compile()]")).to eq([1, nil, 1])
+    expect(nested).to eq([1])
+    session.find('button').click
+    expect(session.evaluate_script('window.clicked')).to eq('EvalError')
+  end
+
+  it "governs another realm's compiling as a test's script calls it" do
+    app = ->(env) { [200, {'content-type' => 'text/html', 'content-security-policy' => "script-src 'none'"}, [env['PATH_INFO'] == '/' ? '<iframe src="/frame"></iframe>' : '']] }
+    session = simulated_session(app)
+    session.visit '/'
+    compile = ->(of) { session.evaluate_script("(() => { try { return #{of}.eval('1'); } catch (e) { return e.name; } })()") }
+    expect(compile['frames[0]']).to eq('EvalError')
+    session.within_frame(session.find('iframe')) { expect([compile['window'], compile['parent']]).to eq([1, 'EvalError']) }
   end
 
   it "checks a module graph's imports by their URLs" do

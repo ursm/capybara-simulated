@@ -3042,6 +3042,8 @@ pub(crate) struct Dom {
     // (csp.rs `csim_codegen_blocked`, `trustedCompile`): what lets `eval` on a page with no policy ask nothing more.
     pub(crate) csp_seen: bool,
     pub(crate) trusted_compiles: u32,
+    // The realm a script of the test's runs in (csp.rs `asDriverScript`), none where none does.
+    pub(crate) driver_script: Option<i32>,
     // Every live range's boundary points (ranges.rs).
     pub(crate) ranges: crate::ranges::Ranges,
     // Each realm's hook a clone of a shadow host attaches the copy's shadow root through (cloning.rs

@@ -1234,6 +1234,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "cspStringCompilationBlocked", string_compilation_op);
     crate::dom::register(scope, ns, "formActionBlocked", form_action_blocked_op);
     crate::dom::register(scope, ns, "trustedCompile", trusted_compile_op);
+    crate::dom::register(scope, ns, "asDriverScript", as_driver_script);
     crate::dom::register(scope, ns, "cspCollect", collect_op);
 }
 
@@ -1284,17 +1285,38 @@ fn string_compilation_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
 }
 
 // __dom.trustedCompile(n): the next `n` strings the isolate compiles to code the driver's own — an inline handler's
-// function, a script a test runs (`evaluate_script`), its wrapper — no CSP of the page's governing them, as none governs
-// a real browser's automation (CDP's `Runtime.evaluate`, `allowUnsafeEvalBlockedByCSP`); 0 to take back what is left.
-// The compiles alone: what the script itself compiles as it runs is the page's to allow.
+// function, which was checked as its attribute was set — no CSP of the page's governing them; 0 to take back what is left.
 fn trusted_compile_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let n = args.get(0).uint32_value(scope).unwrap_or(0);
     crate::dom::dom(scope).trusted_compiles = n;
 }
 
+// __dom.asDriverScript(run) -> `run()`: a script the test runs (`evaluate_script`, `execute_script`,
+// `evaluate_async_script`) in the calling realm, from its compiling to the microtask checkpoint after it: the strings that
+// realm compiles meanwhile — the script's own `eval`, a page function's it calls — no Content Security Policy governs. WebDriver's
+// "execute a function body" is "not associated with any particular element, and is therefore not subject to the document
+// CSP directives"; how far that goes it leaves open. Chrome 159 lets the realm compile for as long as the evaluation takes,
+// as here (CDP's `Runtime.evaluate`, `allowUnsafeEvalBlockedByCSP`) — another realm's `eval`, WebAssembly and what a later
+// task compiles governed again; Firefox 162 lets the script's own code compile whenever it runs, and no function of the
+// page's it calls (measured 2026-12-22). Both govern a string timer, and the scripts and handlers it puts in the page.
+// (…the one it runs in — a dialog's listener evaluating, an app answering its request — running on as it returns; and
+// ended here however it ends, one terminated running no `finally` of its own)
+fn as_driver_script(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Ok(run) = v8::Local::<v8::Function>::try_from(args.get(0)) else { return };
+    let cid = crate::dom::realm_id(scope);
+    let before = crate::dom::dom(scope).driver_script.replace(cid);
+    let undefined = v8::undefined(scope).into();
+    let result = run.call(scope, undefined, &[]);
+    crate::dom::dom(scope).driver_script = before;
+    if let Some(result) = result {
+        rv.set(result);
+    }
+}
+
 // src/v8_shim.cc's hook: whether a string the realm of `context` compiles to code — `eval`, `Function`, WebAssembly
 // (`wasm`) — is blocked by its document's CSP list, its violation reported. Nothing is asked of an isolate where no
-// document had a policy, nor of the driver's own compiling (`trustedCompile`), which spends one of its compiles.
+// document had a policy, nor of the driver's own compiling (`trustedCompile`), which spends one of its compiles, or a
+// test's script's (`asDriverScript`).
 #[unsafe(no_mangle)]
 extern "C" fn csim_codegen_blocked(isolate: v8::UnsafeRawIsolatePtr, context: *const v8::Context, source: *const v8::Value, wasm: bool) -> bool {
     let mut ptr = isolate;
@@ -1316,6 +1338,9 @@ extern "C" fn csim_codegen_blocked(isolate: v8::UnsafeRawIsolatePtr, context: *c
     let global = context.global(scope);
     let Some(cid) = crate::dom::realm_of_global(scope, global) else { return false };
     if crate::dom::dom(scope).arena.enter_known(cid).is_none_or(|a| a.csp.is_empty()) {
+        return false;
+    }
+    if !wasm && crate::dom::dom(scope).driver_script == Some(cid) {
         return false;
     }
     let code = if wasm { String::new() } else { source.to_rust_string_lossy(scope) };

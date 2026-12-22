@@ -555,7 +555,9 @@ fn document_create_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     arena.origin_keyed_cluster(cid, requests_origin_keyed);
     crate::csp::set_list(scope, cid, csp);
     // (…and no compile of the driver's left over from a script a navigation cut short)
-    crate::dom::dom(scope).trusted_compiles = 0;
+    let dom = crate::dom::dom(scope);
+    dom.trusted_compiles = 0;
+    dom.driver_script = dom.driver_script.filter(|running| *running != cid);
 }
 
 #[cfg(test)]
