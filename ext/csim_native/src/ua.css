@@ -103,7 +103,7 @@ rt { display: ruby-text; }
 :visited { color: #551A8B; }
 :link:active, :visited:active { color: #FF0000; }
 :link, :visited { text-decoration: underline; cursor: pointer; }
-:focus-visible { outline: 1px auto; }
+:focus-visible { outline: 1px auto rgb(16, 16, 16); }
 
 mark { background: yellow; color: black; }
 abbr[title], acronym[title] { text-decoration: dotted underline; }
@@ -275,6 +275,7 @@ input, select, button, textarea {
   text-shadow: initial;
   appearance: auto;
 }
+progress, meter { appearance: auto; }
 input:not([type=range i], [type=checkbox i], [type=radio i]) { overflow: clip !important; overflow-clip-margin: 0 !important; }
 input, select, textarea { text-align: initial; }
 :autofill { field-sizing: fixed !important; }
@@ -284,8 +285,15 @@ optgroup, option { display: block; }
 /* (…and in a LIST BOX an option is a row: Chrome pads its end and floors it at 1.2em — 17px in a 13.33px select, the
    row the list box's height counts — where Firefox pads 2px all round and makes it 22; the spec leaves the row to the
    engine, and the list box is sized by Chrome's. Only there: an option anywhere else renders as the block it is, as
-   `standalone-option-no-shadow-tree.html` holds it to, where both engines pad it.) */
-select:-servo-list-box option { padding-block-end: 1px; padding-inline: 2px; white-space: nowrap; min-block-size: 1.2em; }
+   `standalone-option-no-shadow-tree.html` holds it to, where both engines pad it. And a row is as wide as its text in a
+   box narrower than that, which scrolls to it.) */
+select:-servo-list-box option {
+  padding-block-end: 1px;
+  padding-inline: 2px;
+  white-space: nowrap;
+  min-block-size: 1.2em;
+  min-inline-size: min-content;
+}
 input[type=hidden i], input[type=file i], input[type=image i] { appearance: none; }
 input:is([type=radio i], [type=checkbox i], [type=reset i], [type=button i], [type=submit i],
 [type=color i], [type=search i]), select, button {
@@ -359,7 +367,30 @@ select:-servo-list-box {
   overflow-x: hidden;
   overflow-y: scroll;
 }
+textarea { resize: both; }
+/* (…a list box's selected options, over the page's own colours while it has the focus) */
+select:-servo-list-box option:checked { color: rgb(16, 16, 16); background-color: rgb(206, 206, 206); }
+select:-servo-list-box:focus option:checked { color: rgb(255, 255, 255) !important; background-color: rgb(25, 103, 210) !important; }
 ::placeholder { color: rgb(117, 117, 117); }
+/* (…fainter while it is disabled) */
+input:disabled, textarea:disabled {
+  color: rgb(84, 84, 84);
+  border-color: rgba(118, 118, 118, 0.3);
+  background-color: rgba(239, 239, 239, 0.3);
+  cursor: default;
+}
+input[type=hidden i]:disabled { border-style: none; border-width: 0; background-color: rgba(0, 0, 0, 0); }
+input:is([type=checkbox i], [type=radio i]):disabled { border-color: currentcolor; }
+input:is([type=checkbox i], [type=radio i], [type=file i], [type=image i], [type=range i]):disabled { background-color: rgba(0, 0, 0, 0); }
+input[type=range i]:disabled { color: rgb(197, 197, 197); }
+input:is([type=button i], [type=submit i], [type=reset i], [type=color i]):disabled, button:disabled {
+  color: rgba(16, 16, 16, 0.3);
+  border-color: rgba(118, 118, 118, 0.3);
+  background-color: rgba(239, 239, 239, 0.3);
+}
+select:disabled { color: rgb(128, 128, 128); border-color: rgba(118, 118, 118, 0.3); opacity: 0.7; }
+input:disabled::file-selector-button { color: rgba(16, 16, 16, 0.3); border-color: rgba(118, 118, 118, 0.3); background-color: rgba(239, 239, 239, 0.3); }
+select:-servo-list-box :is(option, optgroup):disabled, select:-servo-list-box:disabled option { color: rgb(128, 128, 128); }
 ::file-selector-button {
   display: inline-block;
   box-sizing: border-box;

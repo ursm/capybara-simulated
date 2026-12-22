@@ -329,41 +329,68 @@ fn range_value(v: &str, a: &Attrs<'_>) -> f64 {
     to_precision(snapped, 15)
 }
 
+// How far along it a range has the value `v`: 0 at its minimum, 1 at its maximum — None for one it cannot have.
+pub(crate) fn range_position(v: &str, a: &Attrs<'_>) -> Option<f64> {
+    let min = a.min.and_then(parse_float).unwrap_or(0.0);
+    let max = a.max.and_then(parse_float).unwrap_or(100.0);
+    let at = parse_float(v).filter(|&at| at == range_value(v, a))?;
+    Some(if max > min { (at - min) / (max - min) } else { 0.0 })
+}
+
 // ── the fields a date or time control shows ──
 // What such a control of type `ty` holding the value `v` draws, in order, as Chrome lays it out in en-US: a text between
-// two fields, or a FIELD, which is as wide as the widest of what it may show. (HTML leaves both to the engine.)
+// two fields, or a FIELD, what it shows now and all it may show, the widest of which it is as wide as. (HTML leaves both to
+// the engine.)
 pub(crate) enum Part {
     Text(&'static str),
-    Field(Vec<Cow<'static, str>>),
+    Field { now: Cow<'static, str>, shown: Vec<Cow<'static, str>> },
 }
 pub(crate) fn temporal_parts(ty: &str, v: &str, a: &Attrs<'_>) -> Vec<Part> {
-    let field = |shown: &[&'static str]| Part::Field(shown.iter().map(|&s| s.into()).collect());
+    let held = number_of(ty, v).is_some();
+    // (…the number between two places of the value; of a value of a date and a time, the time's from its `T`)
+    let (day, clock) = match ty {
+        "time" => ("", v),
+        "datetime-local" => v.split_once(['T', ' ']).unwrap_or((v, "")),
+        _ => (v, ""),
+    };
+    let field = |shown: &[&'static str], now: Option<String>| Part::Field {
+        now: now.filter(|_| held).map_or(shown[0].into(), Cow::Owned),
+        shown: shown.iter().map(|&s| s.into()).collect(),
+    };
+    let day_part = |k: usize| day.split('-').nth(k).map(|part| part.trim_start_matches('W').to_owned());
+    let clock_part = |k: usize| clock.split([':', '.']).nth(k).map(str::to_owned);
+    let hour = clock_part(0).and_then(|h| h.parse::<u32>().ok());
     // (…a year as long as the last one it takes, of `max` or of any)
     let year = |empty: &'static str| {
         let digits = a.max.filter(|max| number_of(ty, max).is_some()).and_then(|max| max.find('-')).unwrap_or(6);
-        Part::Field(vec![empty.into(), "0".repeat(digits).into()])
+        let now = day_part(0).filter(|_| held).map_or(empty.into(), Cow::Owned);
+        Part::Field { now, shown: vec![empty.into(), "0".repeat(digits).into()] }
     };
-    let date = || vec![field(&["mm", "00"]), Part::Text("/"), field(&["dd", "00"]), Part::Text("/"), year("yyyy")];
+    let date = || vec![field(&["mm", "00"], day_part(1)), Part::Text("/"), field(&["dd", "00"], day_part(2)), Part::Text("/"), year("yyyy")];
     // (…its seconds where its step, its step base or its value has any, and their fraction likewise)
     let time = || {
         let (step, base) = allowed_step(ty, a).unwrap_or((60_000.0, 0.0));
         let whole = |unit: f64| [step, base, number_of(ty, v).unwrap_or(0.0)].iter().all(|n| n % unit == 0.0);
-        let mut parts = vec![field(&["--", "00"]), Part::Text(":"), field(&["--", "00"])];
+        let twelve = hour.map(|h| format!("{:02}", (h + 11) % 12 + 1));
+        let mut parts = vec![field(&["--", "00"], twelve), Part::Text(":"), field(&["--", "00"], clock_part(1))];
         if !whole(60_000.0) {
-            parts.extend([Part::Text(":"), field(&["--", "00"])]);
+            parts.extend([Part::Text(":"), field(&["--", "00"], Some(clock_part(2).unwrap_or_else(|| "00".to_owned())))]);
         }
         if !whole(1000.0) {
-            parts.extend([Part::Text("."), field(&["---", "000"])]);
+            parts.extend([Part::Text("."), field(&["---", "000"], Some(format!("{:0<3}", clock_part(3).unwrap_or_default())))]);
         }
-        parts.extend([Part::Text("\u{202f}"), field(&["--", "AM", "PM"])]);
+        parts.extend([Part::Text("\u{202f}"), field(&["--", "AM", "PM"], hour.map(|h| if h < 12 { "AM" } else { "PM" }.to_owned()))]);
         parts
     };
     match ty {
         "date" => date(),
         "time" => time(),
         "datetime-local" => date().into_iter().chain([Part::Text(", ")]).chain(time()).collect(),
-        "month" => vec![field(&MONTHS), Part::Text(" "), year("----")],
-        "week" => vec![Part::Text("Week "), field(&["--", "00"]), Part::Text(", "), year("----")],
+        "month" => {
+            let name = day_part(1).and_then(|m| MONTHS.get(m.parse::<usize>().ok()?)).map(|&m| m.to_owned());
+            vec![field(&MONTHS, name), Part::Text(" "), year("----")]
+        }
+        "week" => vec![Part::Text("Week "), field(&["--", "00"], day_part(1)), Part::Text(", "), year("----")],
         _ => Vec::new(),
     }
 }
@@ -601,6 +628,34 @@ mod tests {
         Attrs { min, max, step, value: None, multiple: false }
     }
 
+    #[test]
+    fn a_date_or_time_control_shows_its_value_in_its_fields() {
+        let shown = |ty: &str, v: &str, a: Attrs<'_>| {
+            let part = |part: &Part| match part {
+                Part::Text(text) => (*text).to_owned(),
+                Part::Field { now, .. } => now.to_string(),
+            };
+            temporal_parts(ty, v, &a).iter().map(part).collect::<String>()
+        };
+        assert_eq!(shown("date", "2026-01-02", NO_ATTRS), "01/02/2026");
+        assert_eq!(shown("date", "", NO_ATTRS), "mm/dd/yyyy");
+        assert_eq!(shown("month", "2026-12", NO_ATTRS), "December 2026");
+        assert_eq!(shown("week", "2026-W07", NO_ATTRS), "Week 07, 2026");
+        assert_eq!(shown("time", "00:05", NO_ATTRS), "12:05\u{202f}AM");
+        assert_eq!(shown("time", "12:34:07.25", NO_ATTRS), "12:34:07.250\u{202f}PM");
+        assert_eq!(shown("time", "", Attrs { step: Some("1"), ..NO_ATTRS }), "--:--:--\u{202f}--");
+        assert_eq!(shown("time", "13:00", Attrs { step: Some("1"), ..NO_ATTRS }), "01:00:00\u{202f}PM");
+        assert_eq!(shown("datetime-local", "2026-12-23T23:59", NO_ATTRS), "12/23/2026, 11:59\u{202f}PM");
+    }
+    #[test]
+    fn a_range_has_a_place_for_each_value_it_can_have() {
+        let a = Attrs { min: Some("-5"), max: Some("5"), step: Some("3"), ..NO_ATTRS };
+        assert_eq!(range_position("4", &a), Some(0.9));
+        assert_eq!(range_position("0", &a), None);
+        assert_eq!(range_position("7", &a), None);
+        assert_eq!(range_position("50", &NO_ATTRS), Some(0.5));
+        assert_eq!(range_position("", &NO_ATTRS), None);
+    }
     #[test]
     fn writes_numbers_back_as_values() {
         for (ty, s) in [("date", "2024-02-29"), ("month", "1969-12"), ("week", "2020-W53"), ("time", "13:05:07.5"), ("datetime-local", "2001-01-01T00:00:00.04")] {

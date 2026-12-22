@@ -345,8 +345,8 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
         *arena.text_geometry.borrow_mut() = Some(crate::text_geometry::TextGeometry::new(arena.layout_pass, walked, std::mem::take(&mut laid.texts)));
     }
     // (…answered `true` — the boxes are the arena's now — a pass that paints keeping its text pieces for the painter)
-    if let (Some((rows, texts, steps)), Some(arena)) = (painted, dom(scope).arena.enter_known(cid)) {
-        arena.painted.replace(Some(crate::paint::Painted { rows, texts, steps }));
+    if let (Some(painted), Some(arena)) = (painted, dom(scope).arena.enter_known(cid)) {
+        arena.painted.replace(Some(painted));
     }
     for (scroller, to) in anchored {
         crate::scroll_boxes::anchoring_move(scope, cid, scroller, to);
@@ -432,23 +432,78 @@ fn word_row(r: &crate::layout::TextRow, [start, end, x, w, pen, before, after]: 
     out
 }
 
+// The white space between two words of one line, as a row of its own, and where in its run's text it is — the first's, the
+// second's, or one of its own between them: all there is between two of one run, a justified line's stretch with it, and a
+// space's own advance beside the word it is written with where they are of two, between which a box's padding or a picture
+// may be.
+fn space_between(a: &crate::layout::TextRow, b: &crate::layout::TextRow, runs: &[crate::layout::Run], run_texts: &[crate::layout::RunText]) -> Option<(crate::layout::TextRow, u32)> {
+    let pieces = (a[11], b[11]);
+    if a[4] != b[4] || !(pieces.0 == pieces.1 && a[0] == b[0] || pieces.1 == pieces.0 + 1.0) {
+        return None;
+    }
+    let blank = |run: usize, at: usize| {
+        let unit = run_texts.get(run).and_then(|t| t.as_deref()).and_then(|t| t.get(at));
+        unit.is_some_and(|&u| matches!(u, 0x20 | 0x09 | 0x0A | 0x0D | 0x0C))
+    };
+    let (first, second) = (a[0] as usize, b[0] as usize);
+    let (after, before) = (a[2] as usize, (b[1] as usize).checked_sub(1));
+    let (from, run, at) = if blank(first, after) {
+        (a, first, after)
+    } else if let Some(between) = (first + 1..second).find(|&run| blank(run, 0)) {
+        (a, between, 0)
+    } else {
+        (b, second, before.filter(|&at| blank(second, at))?)
+    };
+    // (…a right-to-left line's first word its right one)
+    let forwards = a[3] <= b[3];
+    let (left, right) = if forwards { (a[3] + a[6], b[3]) } else { (b[3] + b[6], a[3]) };
+    let gap = right - left;
+    let written = runs.get(run)?;
+    let width = if first == second {
+        gap
+    } else {
+        let own = crate::font::with_font(written.font, |fm| fm.pen_steps(&[0x20], written.size, written.ls, written.ws, 0.0, 0.0, written.tab_px, written.tab_min))?;
+        gap.min(own.get(1).copied().unwrap_or(0.0) + from[7])
+    };
+    if !(width > 0.0) {
+        return None;
+    }
+    let mut out = *from;
+    out[0] = run as f64;
+    out[3] = if std::ptr::eq(from, a) == forwards { left } else { right - width };
+    out[6] = width;
+    Some((out, at as u32))
+}
+
 // Each text row (`layout::TextRow`) as the painter draws it — whether its owner's `::placeholder` is what it is drawn
 // in, and where its characters' pen steps start in the third list and how many there are, for a piece it cannot draw
 // whole (`FontMetrics::pen_steps`): a spaced, justified or tabbed one, one whose characters a split face spreads
 // over several faces, or one of a vertical writing mode, some of whose characters may stand upright.
-fn paint_rows(rows: &[crate::layout::TextRow], paint: &[walk::PaintMark], runs: &[crate::layout::Run], run_texts: &[crate::layout::RunText]) -> (Vec<f64>, Vec<Vec<u16>>, Vec<f64>) {
+fn paint_rows(rows: &[crate::layout::TextRow], paint: &[walk::PaintMark], runs: &[crate::layout::Run], run_texts: &[crate::layout::RunText]) -> crate::paint::Painted {
+    // (…the marks in run order, as the walk committed them)
+    let mark_of = |run: usize| paint.binary_search_by_key(&run, |m| m.run).ok().map(|k| &paint[k]);
+    let row_of = |r: &crate::layout::TextRow, at: u32, steps: std::ops::Range<usize>| {
+        let mark = mark_of(r[0] as usize);
+        let owner = mark.and_then(|m| m.owners.iter().rev().find(|&&(o, _)| o <= at)).map_or(-1.0, |&(_, nid)| nid);
+        let placeholder = f64::from(u8::from(mark.is_some_and(|m| m.placeholder)));
+        let [a, b, c, d, e, f] = crate::layout::text_row_matrix(r);
+        [r[3], r[4], r[5] - mark.map_or(0.0, |m| m.shift), r[6], r[7], owner, placeholder, steps.start as f64, (steps.len() / 3) as f64, r[13] % 2.0, a, b, c, d, e, f]
+    };
+    let words = words(rows, runs, run_texts);
+    let spaces = words.windows(2).enumerate().filter_map(|(k, w)| {
+        let (r, at) = space_between(&w[0], &w[1], runs, run_texts)?;
+        Some((k, row_of(&r, at, 0..0)))
+    });
+    let spaces = spaces.collect();
     let mut out = Vec::new();
     let mut strings = Vec::new();
     let mut steps = Vec::new();
-    for r in &words(rows, runs, run_texts) {
+    for r in &words {
         let (run, start, end) = (r[0] as usize, r[1] as usize, r[2] as usize);
         let hyphen = start == end;
-        // (…the marks in run order, as the walk committed them)
-        let mark = paint.binary_search_by_key(&run, |m| m.run).ok().map(|k| &paint[k]);
         let text = run_texts.get(run).and_then(|t| t.as_deref()).unwrap_or(&[]);
         let piece = if hyphen { vec![u16::from(b'-')] } else { text.get(start..end).unwrap_or(&[]).to_vec() };
         let at = if hyphen { start.saturating_sub(1) } else { start } as u32;
-        let owner = mark.and_then(|m| m.owners.iter().rev().find(|&&(o, _)| o <= at)).map_or(-1.0, |&(_, nid)| nid);
         let from = steps.len();
         if let Some(run) = runs.get(run) {
             let by_char = run.ls != 0.0 || run.ws != 0.0 || r[7] != 0.0 || piece.contains(&0x09) || r[crate::layout::TEXT_ROW_WM] != 0.0;
@@ -456,10 +511,8 @@ fn paint_rows(rows: &[crate::layout::TextRow], paint: &[walk::PaintMark], runs: 
                 steps.extend(per);
             }
         }
-        let placeholder = f64::from(u8::from(mark.is_some_and(|m| m.placeholder)));
-        out.extend([r[3], r[4], r[5] - mark.map_or(0.0, |m| m.shift), r[6], r[7], owner, placeholder, from as f64, ((steps.len() - from) / 3) as f64, r[13] % 2.0]);
-        out.extend(crate::layout::text_row_matrix(r));
+        out.extend(row_of(r, at, from..steps.len()));
         strings.push(piece);
     }
-    (out, strings, steps)
+    crate::paint::Painted { rows: out, texts: strings, steps, spaces }
 }

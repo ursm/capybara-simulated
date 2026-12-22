@@ -5,9 +5,10 @@
 use crate::subresource_judge::{J_AUDIO, J_CLASSIC_SCRIPT, J_CSS_MODULE, J_FONT, J_IMAGE, J_LINK, J_OBJECT, J_PREFETCH, J_SHEET, J_VIDEO};
 
 // The consumer (`kind`, low byte; a link's what it obtains, a timed resource's its CORS code, in the high bits): those of
-// the judge (subresource_judge.rs `J_*`), a CSS image (a `background-image` `url()` …), an `<embed>`'s resource, and a
+// the judge (subresource_judge.rs `J_*`), a CSS image (a `background-image` `url()` …; a mask's by its high bit), an `<embed>`'s resource, and a
 // resource fetched for its Resource Timing entry alone (subresources.rs `timed_resources`).
 pub(crate) const J_CSS_IMAGE: u32 = 12;
+pub(crate) const J_CSS_MASK: u32 = J_CSS_IMAGE | 1 << 8;
 pub(crate) const J_EMBED: u32 = 13;
 pub(crate) const J_TIMED: u32 = 14;
 pub(crate) const J_MODULE_SCRIPT: u32 = 15;
@@ -40,7 +41,7 @@ pub(crate) const PLAN_REQUEST: u32 = 15;
 //   `cors_request`), a module script's, a module preload's and a CSS module script's a module script's (a CORS one
 //   whatever — a same-origin one for a module preload of a worker: "fetch a single module script" of a top-level
 //   one); a font's a CORS one of credentials same-origin (CSS Fonts 4 §4.9.1); a CSS image's no-cors with its
-//   credentials included (CSS Values 4 "fetch a style resource"); a plugin's a navigation's; a timed resource's as
+//   credentials included (CSS Values 4 "fetch a style resource"), but a mask's as a font's (CSS Masking 1 §4.1); a plugin's a navigation's; a timed resource's as
 //   `timed_resources` found it;
 // - the referrer policy it is made under: the element's `referrerpolicy` (`attr`) — or the style sheet's responsible
 //   for it, where its response set one (`plan_in`'s `sheet`: Referrer Policy §7) — else the one its document had as
@@ -62,6 +63,7 @@ pub(crate) fn plan(kind: u32, crossorigin: Option<&str>, worker: bool, attr: &st
         J_MODULE_SCRIPT => crate::fetch_rules::cors_request(crossorigin, true),
         J_OBJECT | J_EMBED => ("navigate", "include"),
         J_TIMED => crate::subresources::timed_cors_request(high),
+        J_CSS_IMAGE if high != 0 => ("cors", "same-origin"),
         J_CSS_IMAGE => ("no-cors", "include"),
         _ => ("no-cors", "include"),
     };

@@ -12,22 +12,43 @@
 // each, the SAME comparison `elementFromPoint` makes — so what a screenshot shows on top is what a click lands on, box
 // for box. A box's CONTENT — its text, a replaced element's bitmap — is a layer of its own there, painted in the inline
 // phase rather than with the box's background. (Hit-testing does not see TEXT: a point over a paragraph's words that
-// overlap a float hits the float here and the paragraph in Chrome — it has no line geometry to ask. A box's `filter`
-// and `mask` are not modelled outside an `<svg>`.)
+// overlap a float hits the float here and the paragraph in Chrome — it has no line geometry to ask. A box's `filter`,
+// its `mix-blend-mode` and a `<mask>` it names are not modelled outside an `<svg>`.)
 //
 // An `<svg>`'s content is one picture among those, which svg_paint.rs writes as a document and the SVG images' renderer
 // rasterises — each `<foreignObject>` in it a picture of its own first, its layers painted as the page's are on a surface
 // the size of what shows of it, so that the opacity, the masks and the clips of the containers it is in are of it too. The
-// layers of a box of some `opacity` are one picture likewise, drawn at it.
+// layers of a box of some `opacity`, or masked, are one picture likewise, drawn at it and through the mask (paint/masks.rs).
+//
+// What a box is decorated with is each of paint/'s: its background (background.rs, of the images of images.rs and
+// gradients.rs), its borders and outline (borders.rs), its shadows (shadows.rs), a table's shared borders (tables.rs) and a
+// form control's widget (widgets.rs), all of them round the pieces of edges.rs; and its text, with its decorations and shadows, text.rs's.
 //
 // A frame's document is a display list of its own, painted by its realm (`paint_frames`) and drawn where the frame's
 // content comes in its page's order, under the frame's matrix and clips — not a picture: it is as sharp in a scaled frame as
 // the page around it.
 
 use std::collections::HashMap;
-use rustc_hash::FxHashMap;
+use std::rc::Rc;
 
-use crate::canvas::Region;
+use rustc_hash::FxHashMap;
+use style::color::AbsoluteColor;
+use style::properties::ComputedValues;
+
+mod background;
+mod borders;
+mod edges;
+mod gradients;
+mod images;
+mod masks;
+mod shadows;
+mod tables;
+pub(crate) mod text;
+mod widgets;
+
+pub(crate) use images::Pictures;
+
+use crate::canvas::{Blurred, Region};
 use crate::canvas_path::Ring;
 use crate::canvas_state::{CanvasStateHandle, Color};
 use crate::dom::{NodeId, RealmArena};
@@ -44,8 +65,23 @@ pub(crate) struct Painted {
     pub(crate) rows: Vec<f64>,
     pub(crate) texts: Vec<Vec<u16>>,
     pub(crate) steps: Vec<f64>,
+    // …and the white space between two pieces of a line, a row as theirs after the one of them it names: drawn as nothing,
+    // but for a decoration's line, which goes on across it.
+    pub(crate) spaces: Vec<(usize, [f64; ROW])>,
 }
 pub(crate) const ROW: usize = 16;
+impl Painted {
+    // Row `i`: a piece's, or past them all, a space's.
+    fn row(&self, i: usize) -> &[f64] {
+        match i.checked_sub(self.texts.len()) {
+            None => &self.rows[i * ROW..][..ROW],
+            Some(space) => &self.spaces[space].1,
+        }
+    }
+    fn text(&self, i: usize) -> String {
+        self.texts.get(i).map_or_else(|| " ".to_owned(), |text| String::from_utf16_lossy(text))
+    }
+}
 
 // The commands a display list is made of.
 #[derive(Clone, PartialEq)]
@@ -60,6 +96,8 @@ enum Cmd {
     FillRect(usize, [f64; 4]),
     // Rings filled in a colour, by the even-odd rule or the nonzero one.
     Fill(usize, Vec<Ring>, bool),
+    // Rings filled with a brush (the list's `tiles`), by the even-odd rule or the nonzero one.
+    Tile(usize, Vec<Ring>, bool),
     // An element's content drawn into the rectangle — an image's bitmap, a canvas's — where it has any.
     Image(NodeId, [f64; 4]),
     // An `<svg>`'s content (the list's `svgs`), in the canvas's own pixels.
@@ -82,11 +120,24 @@ struct Svg {
 }
 
 // A group of layers drawn as one at its opacity (CSS Color 4 §4: "the element (including its content) is rendered into an
-// off-screen image"): its list, and the rectangle of the canvas it is the picture of, `[left, top, width, height]`.
+// off-screen image"): its list, and the rectangle of the canvas it is the picture of, `[left, top, width, height]` — of
+// which only what is under the ink of `mask`, a list for the same rectangle, shows — or, where that is so marked, only what is
+// not.
 struct Group {
     list: List,
     rect: [f64; 4],
     opacity: f64,
+    mask: Option<(List, bool)>,
+    // …or, of a text's shadow, whose shape alone is drawn: a colour of the list the group is in, and how far it blurs in px
+    // of the canvas (a shadow's blur radius, twice the deviation).
+    shadow: Option<(usize, f64)>,
+    // …and whether it shows only where nothing is drawn yet, and what is only where it does not (`mask-composite: exclude`).
+    excludes: bool,
+}
+impl Group {
+    fn of(list: List, rect: [f64; 4]) -> Group {
+        Group { list, rect, opacity: 1.0, mask: None, shadow: None, excludes: false }
+    }
 }
 
 // The document a frame holds, to draw in the content box of its `container`: where, and its list, once the page around it
@@ -119,9 +170,10 @@ struct Font {
 #[derive(Default)]
 struct List {
     cmds: Vec<Cmd>,
-    // The colours the commands name, each parsed once.
+    // The colours the commands name, each once.
     colors: Vec<Color>,
-    color_at: HashMap<String, usize>,
+    color_at: HashMap<([u8; 3], u64), usize>,
+    tiles: Vec<images::Tile>,
     svgs: Vec<Svg>,
     groups: Vec<Group>,
     frames: Vec<Frame>,
@@ -133,6 +185,21 @@ impl List {
     // One drawn under the matrix `map` but where a command sets another.
     fn under(map: [f64; 6]) -> List {
         List { cmds: vec![Cmd::Matrix(map)], ..List::default() }
+    }
+    // The place of a colour among the list's.
+    fn color(&mut self, color: Color) -> usize {
+        *self.color_at.entry((color.rgb, color.a.to_bits())).or_insert_with(|| {
+            self.colors.push(color);
+            self.colors.len() - 1
+        })
+    }
+    fn tile(&mut self, tile: images::Tile, rings: Vec<Ring>, even_odd: bool) {
+        self.cmds.push(Cmd::Tile(self.tiles.len(), rings, even_odd));
+        self.tiles.push(tile);
+    }
+    fn group(&mut self, group: Group) {
+        self.cmds.push(Cmd::Group(self.groups.len()));
+        self.groups.push(group);
     }
     // The clips `chain` in force for what is drawn next — those in force already where they are the same; else those
     // put back and `chain` laid down inside a `save()` of its own, nothing for none.
@@ -210,6 +277,7 @@ impl List {
                 g.set_fill(scope, self.colors[*color].clone());
                 crate::canvas::fill_rings(scope, g, rings, *even_odd);
             }
+            Cmd::Tile(at, rings, even_odd) => crate::canvas::paint_rings(scope, g, rings, *even_odd, self.tiles[*at].paint()),
             Cmd::Image(el, [x, y, w, h]) => {
                 let source = crate::canvas_image::ImageSource::element(scope, *el);
                 // (…a canvas never drawn on is transparent black: nothing to composite, and no buffer of its size made)
@@ -226,9 +294,22 @@ impl List {
                 }
             }
             Cmd::Group(at) => {
-                let Group { list, rect, opacity } = &self.groups[*at];
-                if let Some(rgba) = list.pixels(scope, rect[2], rect[3]) {
+                let Group { list, rect, opacity, mask, shadow, excludes } = &self.groups[*at];
+                let mask = mask.as_ref().map(|(mask, out)| (mask.pixels(scope, rect[2], rect[3]).unwrap_or_default(), *out));
+                if let Some(mut rgba) = list.pixels(scope, rect[2], rect[3]) {
+                    if let Some((mask, out)) = mask {
+                        masked(&mut rgba, &mask, out);
+                    }
+                    if let Some((color, blur)) = shadow {
+                        crate::canvas::shadow_of(&mut rgba, rect[2] as usize, *blur, self.colors[*color].rgb);
+                    }
+                    if *excludes {
+                        g.set_op("xor");
+                    }
                     crate::canvas_image::draw_pixels(scope, g, rgba, *opacity, *rect);
+                    if *excludes {
+                        g.set_op("source-over");
+                    }
                 }
             }
             Cmd::Frame(at) => {
@@ -257,47 +338,13 @@ impl List {
     }
 }
 
-// JavaScript's `parseFloat`: the longest decimal number at the start of `s` (after its leading whitespace), NaN for none
-// — what the computed lengths below were read with, their unit left behind.
-fn parse_float(s: &str) -> f64 {
-    let s = s.trim_start();
-    let bytes = s.as_bytes();
-    let mut end = 0;
-    let mut longest = None;
-    if matches!(bytes.first(), Some(b'+' | b'-')) {
-        end = 1;
+// RGBA pixels as deep as those of `mask` are, or (`out`) are not — none past its end.
+fn masked(rgba: &mut [u8], mask: &[u8], out: bool) {
+    for (i, px) in rgba.chunks_exact_mut(4).enumerate() {
+        let depth = mask.get(i * 4 + 3).copied().unwrap_or(0);
+        let depth = if out { 255 - depth } else { depth };
+        px[3] = ((u32::from(px[3]) * u32::from(depth) + 127) / 255) as u8;
     }
-    if s[end..].starts_with("Infinity") {
-        return s[..end + 8].parse().unwrap_or(f64::NAN);
-    }
-    let mut digits = false;
-    while end < bytes.len() && bytes[end].is_ascii_digit() {
-        end += 1;
-        digits = true;
-        longest = Some(end);
-    }
-    if end < bytes.len() && bytes[end] == b'.' {
-        end += 1;
-        while end < bytes.len() && bytes[end].is_ascii_digit() {
-            end += 1;
-            digits = true;
-            longest = Some(end);
-        }
-    }
-    if digits && end < bytes.len() && matches!(bytes[end], b'e' | b'E') {
-        let mut e = end + 1;
-        if matches!(bytes.get(e), Some(b'+' | b'-')) {
-            e += 1;
-        }
-        let start = e;
-        while e < bytes.len() && bytes[e].is_ascii_digit() {
-            e += 1;
-        }
-        if e > start {
-            longest = Some(e);
-        }
-    }
-    longest.and_then(|n| s[..n].parse().ok()).unwrap_or(f64::NAN)
 }
 
 // Where a piece's style comes from: the element it was written in — or that element's `::before` / `::after` / `::marker`
@@ -309,16 +356,6 @@ struct Owner {
     // …the element, and the pseudo-element its values are read off (`before`, `after`, `marker`, `placeholder`).
     element: NodeId,
     pseudo: Option<&'static str>,
-}
-
-// What of a piece placed a character at a time is drawn at once: a character with the marks on it, or the letters of a
-// vertical line that lie on their side — from its left edge, in its advance, `joins` where no spacing follows it.
-struct Glyphs {
-    text: String,
-    at: f64,
-    advance: f64,
-    upright: bool,
-    joins: bool,
 }
 
 struct Painter<'a> {
@@ -333,48 +370,38 @@ struct Painter<'a> {
     root: Option<NodeId>,
     // The element whose background the canvas took (`paint_root`), which paints none itself.
     propagated: Option<NodeId>,
-    // The nearest box of some `opacity` each box asked about is, or is in (`Painter::faded_by`).
-    faded: FxHashMap<NodeId, Option<NodeId>>,
+    // The nearest box of some `opacity`, or masked, each box asked about is, or is in (`Painter::grouped_by`).
+    grouped: FxHashMap<NodeId, Option<NodeId>>,
+    // The blurred boxes the shadows drawn so far are of, by their corners and blur (paint/shadows.rs).
+    blurs: HashMap<Vec<u64>, Rc<Blurred>>,
+    // Whether text is drawn for the shape of it alone: opaque, whatever its colour (paint/background.rs `in_text`).
+    stencil: bool,
+    // What the page's text is, by what asks for it, each found once: the boxes with some in each box whose background is
+    // clipped to it (`texts_by_box`), and the baselines of the lines of each box that holds some itself (paint/text.rs).
+    texts_in: Option<FxHashMap<NodeId, Vec<NodeId>>>,
+    baselines: Option<FxHashMap<u64, Vec<f64>>>,
 }
 
 impl Painter<'_> {
     fn value(&mut self, id: NodeId, name: &str, pseudo: Option<&str>) -> Option<String> {
         self.engine.value(self.arena, id, name, pseudo, self.now)
     }
-    // A computed colour's place in the list's colours, parsed the first time it is named — none for one that does not
-    // parse, which draws nothing.
-    fn color(&mut self, text: &str) -> Option<usize> {
-        if let Some(&at) = self.list.color_at.get(text) {
-            return Some(at);
+    // The style an element, or its pseudo-element, paints with — or a generated box, its pseudo-element's.
+    fn style(&mut self, el: NodeId, pseudo: Option<&str>) -> Option<style::servo_arc::Arc<ComputedValues>> {
+        if let Some((origin, which)) = self.arena.get(el).and_then(|n| n.generated_of) {
+            return self.engine.computed_style(self.arena, origin, Some(crate::dom::GENERATED_NAMES[usize::from(which)]), self.now);
         }
-        let color = crate::style::parse_color(Some(&*self.engine), self.arena, text, "black").map(Color::of)?;
-        self.list.colors.push(color);
-        self.list.color_at.insert(text.to_owned(), self.list.colors.len() - 1);
-        Some(self.list.colors.len() - 1)
+        self.engine.computed_style(self.arena, el, pseudo, self.now)
     }
-    // A colour the canvas can take, or None for "paint nothing". `transparent` and a zero alpha are the same answer, and
-    // both are the common case for a background — most boxes paint none.
-    fn paint_color(&mut self, el: NodeId, name: &str, pseudo: Option<&str>) -> Option<String> {
-        let raw = self.value(el, name, pseudo)?;
-        let v = raw.trim();
-        if v.is_empty() || v == "transparent" || v == "none" {
-            return None;
-        }
-        if v.eq_ignore_ascii_case("currentcolor") {
-            // (…a keyword the canvas cannot take)
-            let color = self.value(el, "color", pseudo)?;
-            return opaque(color);
-        }
-        opaque(v.to_owned())
+    // A colour's place in the list's colours: None for a transparent one, which draws nothing — the common case for a
+    // background.
+    fn color(&mut self, color: AbsoluteColor) -> Option<usize> {
+        (color.alpha > 0.0).then(|| self.list.color(Color::of(color)))
     }
     // Whether what `el` (or its pseudo-element) draws shows: a `visibility: hidden` or `collapse` box is laid out and draws
     // nothing — its descendants, inheriting it, likewise unless one is `visible` again (CSS 2 §11.2).
     fn visible(&mut self, el: NodeId, pseudo: Option<&str>) -> bool {
-        self.value(el, "visibility", pseudo).is_none_or(|v| v == "visible")
-    }
-    // The COMPUTED `color`, which is what text is painted in.
-    fn text_color(&mut self, owner: Owner) -> String {
-        self.value(owner.element, "color", owner.pseudo).unwrap_or_else(|| "rgb(0, 0, 0)".to_owned())
+        self.style(el, pseudo).is_none_or(|s| visible(&s))
     }
     // The font a piece is drawn in — its element's, or its pseudo-element's — from the same computed values layout
     // measured it with, so the glyphs drawn are the glyphs that were measured, in the face that measured them, setting
@@ -389,39 +416,10 @@ impl Painter<'_> {
         let face = self.arena.faces.with(|faces| faces.laid_out(&crate::walk::face_key(f))).map_or(-1, |face| face.setting(f).handle);
         Some(Font { face, size })
     }
-    // A border side's width: 0 for none — whatever its colour, which decides only whether it shows.
-    fn border_width(&mut self, el: NodeId, side: &str) -> f64 {
-        let style = self.value(el, &format!("border-{side}-style"), None).unwrap_or_else(|| "none".to_owned());
-        let style = style.trim().to_ascii_lowercase();
-        if style == "none" || style == "hidden" {
-            return 0.0;
-        }
-        let width = self.value(el, &format!("border-{side}-width"), None).map_or(f64::NAN, |v| parse_float(&v));
-        if width > 0.0 { width } else { 0.0 }
-    }
-    // …and the side as it paints: its width and colour, None where it paints none.
-    fn border(&mut self, el: NodeId, side: &str) -> Option<(f64, String)> {
-        let width = self.border_width(el, side);
-        if width == 0.0 {
-            return None;
-        }
-        // (…a transparent one paints nothing; one with no colour of its own the text's)
-        let color = match self.value(el, &format!("border-{side}-color"), None) {
-            Some(_) => self.paint_color(el, &format!("border-{side}-color"), None)?,
-            None => self.value(el, "color", None).unwrap_or_else(|| "rgb(0, 0, 0)".to_owned()),
-        };
-        Some((width, color))
-    }
     // The border box's own borders and padding, which is what separates it from the content box: [top, right, bottom,
     // left].
-    fn content_inset(&mut self, el: NodeId) -> [f64; 4] {
-        let mut out = [0.0; 4];
-        for (k, side) in SIDES.iter().enumerate() {
-            let border = self.border_width(el, side);
-            let pad = self.value(el, &format!("padding-{side}"), None).map_or(f64::NAN, |v| parse_float(&v));
-            out[k] = border + if pad.is_nan() { 0.0 } else { pad };
-        }
-        out
+    fn content_inset(&self, el: NodeId) -> [f64; 4] {
+        crate::geometry::edges(self.arena, el).map_or([0.0; 4], |e| std::array::from_fn(|k| e[k] + e[k + 4]))
     }
 
     // The canvas put under `m`, a map of the viewport the boxes are in: an ABSOLUTE set rather than a multiply, so that a
@@ -484,10 +482,11 @@ impl Painter<'_> {
     // or None for a box that paints nothing here. The box is drawn UNDER the element's transform, so the box, its
     // borders and its bitmap all move together and a rotation comes out as the quad it is.
     fn box_frame(&self, el: NodeId) -> Option<([f64; 4], Option<[f64; 6]>)> {
+        self.inked_frame(el, 0.0).filter(|(r, _)| r[2] > 0.0 && r[3] > 0.0)
+    }
+    // …one inked as far as `past` around it — a shadow's or an outline's reach — which one of no size may be.
+    fn inked_frame(&self, el: NodeId, past: f64) -> Option<([f64; 4], Option<[f64; 6]>)> {
         let r = crate::rendered::has_own_box(self.arena, el).then(|| crate::geometry::laid_out_box(self.arena, el)).flatten()?;
-        if r[2] <= 0.0 || r[3] <= 0.0 {
-            return None;
-        }
         let m = match crate::geometry::paint_transform(self.arena, el) {
             None => None,
             // (…a transform the painter cannot express at all)
@@ -497,7 +496,7 @@ impl Painter<'_> {
         };
         // …and the off-frame test asks about the box the transform PUTS there: a `translate` can bring a box on screen
         // from far outside it, and can carry one off.
-        (!self.off_frame(self.bounds(r, m.unwrap_or(IDENTITY)))).then_some((r, m))
+        (!self.off_frame(self.bounds(grown(r, past), m.unwrap_or(IDENTITY)))).then_some((r, m))
     }
     // The rectangle of the canvas around `r` under the matrix `m`.
     fn bounds(&self, r: [f64; 4], m: [f64; 6]) -> [f64; 4] {
@@ -516,11 +515,11 @@ impl Painter<'_> {
         let dark = self.root.and_then(|root| crate::style::primary_style(self.arena, root)).is_some_and(|s| dark_scheme(&s));
         let blank = self.arena.location.href() == "about:blank";
         if framed.is_none_or(|behind| self.root.is_some() && !blank && behind != dark) {
-            self.fill_canvas(CANVAS[usize::from(dark)]);
+            let color = self.list.color(Color::rgba(CANVAS[usize::from(dark)], 1.0));
+            self.fill_canvas(color);
         }
     }
-    fn fill_canvas(&mut self, color: &str) {
-        let Some(c) = self.color(color) else { return };
+    fn fill_canvas(&mut self, c: usize) {
         let [left, top, right, bottom] = self.view.reach;
         self.list.cmds.extend([Cmd::Matrix(IDENTITY), Cmd::FillRect(c, [left, top, right - left, bottom - top]), Cmd::Matrix(self.view.map)]);
     }
@@ -528,113 +527,85 @@ impl Painter<'_> {
     // (CSS Backgrounds 3 §2.11.2) — which is in the root's group ("The canvas background is painted into the root element
     // group, and any filter, clip-path, mask and opacity for the root element is then applied": Compositing 1 §8.3; Chrome
     // fades it, Firefox does not), and the root's borders.
-    fn paint_root(&mut self, root: NodeId) {
+    fn paint_root(&mut self, page: &Page<'_>, root: NodeId) {
         let arena = self.arena;
         let body = arena.realm_document(self.cid).and_then(|doc| arena.body_element(doc));
-        for el in [Some(root), body].into_iter().flatten() {
-            if let Some(background) = crate::geometry::laid_out_box(arena, el).and_then(|_| self.paint_color(el, "background-color", None)) {
-                self.fill_canvas(&background);
-                self.propagated = Some(el);
-                break;
+        for el in [Some(root), body].into_iter().flatten().filter(|&el| crate::geometry::laid_out_box(arena, el).is_some()) {
+            let Some(s) = self.style(el, None).filter(|s| background::has_background(s)) else { continue };
+            // (…placed as the root's own, whichever's it is)
+            if let (Some(rect), Some(root_style)) = (crate::geometry::laid_out_box(arena, root), self.style(root, None)) {
+                if let Some(piece) = edges::pieces(arena, root, &root_style, rect, &self.view.map).first() {
+                    self.paint_canvas_background(&s, piece);
+                }
             }
+            self.propagated = Some(el);
+            break;
         }
-        self.paint_box(root);
+        self.paint_box(page, root);
     }
 
-    // One box: its background and its borders — four rectangles, which is what a solid border IS — or, where a
-    // `border-radius` rounds its corners, its background inside the curve of its border edge and its borders between
-    // that and the curve of its padding edge (CSS Backgrounds 3 §4.3, §4.4). (A dashed or dotted one is painted solid
-    // for now.)
-    fn paint_box(&mut self, el: NodeId) {
-        if !self.visible(el, None) || self.skipped.node(self.arena, el) {
+    // One box — or, of an inline one broken over lines, each of its pieces (paint/edges.rs): its shadows (CSS Backgrounds 3
+    // §7: under its background, or, inset, over it), its background and its borders, and a form control's widget.
+    fn paint_box(&mut self, page: &Page<'_>, el: NodeId) {
+        let Some(s) = self.style(el, None).filter(|s| visible(s)) else { return };
+        let (widget, grip) = (widgets::widget(self.arena, el, &s), widgets::has_grip(&s));
+        // (…a control's own look in place of both)
+        let plain = !widget.is_some_and(|w| w.framed);
+        let background = plain && self.propagated != Some(el) && background::has_background(&s);
+        let borders = plain && borders::has_borders(&s) && tables::owns_borders(self.arena, el, &s);
+        let cast = shadows::shadow_reach(&s);
+        let inset = shadows::has_inset_shadow(&s);
+        if !(background || borders || cast > 0.0 || inset || widget.is_some() || grip) || self.skipped.node(self.arena, el) {
             return;
         }
-        let Some((r, m)) = self.box_frame(el) else { return };
-        let [x, y, ..] = r;
-        let rounded = crate::clip_path::rounded_edges(self.arena, el);
+        let Some((r, m)) = self.inked_frame(el, cast.max(borders::image_reach(&s))) else { return };
+        let map = m.map_or(self.view.map, |m| affine_product(&self.view.map, &m));
+        let scale = map[0].hypot(map[1]).max(map[2].hypot(map[3]));
+        let pieces = edges::pieces(self.arena, el, &s, r, &map);
+        let cells = if background { tables::cell_pieces(self.arena, el, &s, r, &map) } else { None };
         self.clipped(el, m, false, |p| {
-            let background = if p.propagated == Some(el) { None } else { p.paint_color(el, "background-color", None).and_then(|bg| p.color(&bg)) };
-            // (…each side of some width, and the colour it paints in — none for a transparent one, which still has its
-            // part of the ring)
-            let sides: Vec<_> = SIDES
-                .iter()
-                .filter_map(|&side| {
-                    let w = p.border_width(el, side);
-                    (w > 0.0).then(|| (side, w, p.border(el, side).and_then(|(_, color)| p.color(&color))))
-                })
-                .collect();
-            let Some((border, padding)) = rounded else {
-                if let Some(c) = background {
-                    p.list.cmds.push(Cmd::FillRect(c, [x, y, r[2], r[3]]));
-                }
-                for (side, w, c) in sides.into_iter().filter_map(|(side, w, c)| Some((side, w, c?))) {
-                    let rect = match side {
-                        "top" => [x, y, r[2], w],
-                        "bottom" => [x, y + r[3] - w, r[2], w],
-                        "left" => [x, y, w, r[3]],
-                        _ => [x + r[2] - w, y, w, r[3]],
-                    };
-                    p.list.cmds.push(Cmd::FillRect(c, rect));
-                }
-                return;
-            };
-            if let Some(c) = background {
-                p.list.cmds.push(Cmd::Fill(c, border.clone(), false));
+            if cast > 0.0 {
+                p.paint_outer_shadows(&s, &pieces, scale);
             }
-            let ring: Vec<Ring> = border.into_iter().chain(padding).collect();
-            match &sides[..] {
-                [] => {}
-                // (…one colour all round: the ring between the curves, filled at once)
-                [(_, _, Some(c)), rest @ ..] if rest.iter().all(|s| s.2 == Some(*c)) => p.list.cmds.push(Cmd::Fill(*c, ring, true)),
-                // (…else each painted side's part of it: where the side is nearer than every other of some width, in
-                // units of each one's width — the line between two meeting at a corner runs from the corner of the
-                // border edge to that of the padding edge, as §4.4 has a colour transition do)
-                _ => {
-                    let width = |side: &str| sides.iter().find(|s| s.0 == side).map_or(0.0, |s| s.1);
-                    let near = |side: &str| -> [f64; 3] {
-                        let w = width(side);
-                        match side {
-                            "top" => [0.0, 1.0 / w, -y / w],
-                            "right" => [-1.0 / w, 0.0, (x + r[2]) / w],
-                            "bottom" => [0.0, -1.0 / w, (y + r[3]) / w],
-                            _ => [1.0 / w, 0.0, -x / w],
-                        }
-                    };
-                    for (side, c) in sides.iter().filter_map(|&(side, _, c)| Some((side, c?))) {
-                        let [a, b, k] = near(side);
-                        let mut part = vec![(x, y), (x + r[2], y), (x + r[2], y + r[3]), (x, y + r[3])];
-                        for &(other, _, _) in sides.iter().filter(|s| s.0 != side) {
-                            let [oa, ob, ok] = near(other);
-                            part = half_plane(&part, [a - oa, b - ob, k - ok]);
-                        }
-                        p.list.cmds.push(Cmd::Save);
-                        p.list.cmds.push(Cmd::Clip(Region::Fill(vec![part], false)));
-                        p.list.cmds.push(Cmd::Fill(c, ring.clone(), true));
-                        p.list.cmds.push(Cmd::Restore);
-                    }
-                }
+            if background {
+                p.paint_background(Some(page), el, &s, cells.as_deref().unwrap_or(&pieces), m);
+            }
+            if inset {
+                p.paint_inset_shadows(&s, &pieces, scale);
+            }
+            if borders {
+                p.paint_borders(&s, &pieces, &map);
+            }
+            if let (Some(widget), [piece]) = (widget, &pieces[..]) {
+                p.paint_widget(el, &s, widget, piece);
+            }
+            if let (true, [piece]) = (grip, &pieces[..]) {
+                p.paint_grip(&s, piece);
             }
         });
+    }
+    // …its outline, over its content.
+    fn paint_box_outline(&mut self, el: NodeId) {
+        let Some(s) = self.style(el, None).filter(|s| visible(s)) else { return };
+        if self.skipped.node(self.arena, el) {
+            return;
+        }
+        let Some((r, m)) = self.inked_frame(el, borders::outline_reach(&s)) else { return };
+        let map = m.map_or(self.view.map, |m| affine_product(&self.view.map, &m));
+        let pieces = edges::pieces(self.arena, el, &s, r, &map);
+        self.clipped(el, m, false, |p| p.paint_outline(&s, &pieces, &map));
     }
 
     // A top layer element's `::backdrop`: its background over the whole viewport — the UA sheet's `inset: 0`, as the
     // hit test takes it; a backdrop's own sizes and borders are not modelled.
     fn paint_backdrop(&mut self, el: NodeId) {
-        const PSEUDO: Option<&str> = Some("backdrop");
-        if !self.visible(el, PSEUDO) || self.value(el, "display", PSEUDO).is_none_or(|d| d == "none") {
-            return;
-        }
-        let Some(background) = self.paint_color(el, "background-color", PSEUDO) else { return };
-        let opacity = self.engine.computed_style(self.arena, el, PSEUDO, self.now).map_or(1.0, |s| f64::from(s.get_effects().opacity));
+        let Some(s) = self.style(el, Some("backdrop")).filter(|s| visible(s) && !s.get_box().clone_display().is_none() && background::has_background(s)) else { return };
+        let opacity = f64::from(s.get_effects().opacity);
         let [w, h] = self.arena.viewport;
         let rect = [0.0, 0.0, w, h];
-        let fill = |p: &mut Self| {
-            if let Some(c) = p.color(&background) {
-                p.list.cmds.push(Cmd::FillRect(c, rect));
-            }
-        };
+        let fill = |p: &mut Self| p.paint_background(None, el, &s, &[edges::Piece::unbroken(&s, rect, [0.0; 4], [0.0; 4])], None);
         if opacity < 1.0 {
-            self.group(opacity, self.bounds(rect, IDENTITY), fill);
+            self.group(opacity, None, self.bounds(rect, IDENTITY), fill);
         } else {
             self.list.clips(Vec::new());
             fill(self);
@@ -781,17 +752,24 @@ impl Painter<'_> {
         let mut reach: Option<[f64; 4]> = None;
         let mut reaches = |b: [f64; 4]| reach = Some(reach.map_or(b, |r| around(r, b)));
         for &i in layers {
-            let (Layer::Box(el) | Layer::Content(el)) = page.layers[i] else { continue };
+            let (Layer::Box(el) | Layer::Content(el) | Layer::Outline(el) | Layer::Collapsed(el)) = page.layers[i] else { continue };
             if self.root == Some(el) {
                 reaches(everywhere);
             }
             if let Some(m) = crate::geometry::paint_transform(self.arena, el).unwrap_or(Some(IDENTITY)) {
-                crate::geometry::laid_out_box(self.arena, el).map(|r| self.bounds(r, m)).into_iter().for_each(&mut reaches);
+                // (…its shadows, its border image and its outline with it)
+                let past = crate::geometry::box_style(self.arena, el).map_or(0.0, |s| match page.layers[i] {
+                    Layer::Box(_) => shadows::shadow_reach(&s).max(borders::image_reach(&s)),
+                    Layer::Outline(_) => borders::outline_reach(&s),
+                    _ => 0.0,
+                });
+                crate::geometry::laid_out_box(self.arena, el).map(|r| self.bounds(grown(r, past), m)).into_iter().for_each(&mut reaches);
             }
             let Some(content) = page.contents.get(&el).filter(|_| matches!(page.layers[i], Layer::Content(_))) else { continue };
             for &(row, owner) in &content.rows {
                 if let Some((band, m)) = self.run_frame(page.painted, row, owner, el) {
-                    reaches(self.bounds(inked(band), m));
+                    let past = self.text_shadow_reach(owner);
+                    reaches(self.bounds(grown(inked(band), past), m));
                 }
             }
             if let (Some(Replaced::Svg), Some(frame)) = (content.replaced, self.svg_frame(el)) {
@@ -799,6 +777,11 @@ impl Painter<'_> {
             }
         }
         reach
+    }
+    // What the paint can reach, in the space `map` puts on the canvas: nothing of one that puts all of it on a line.
+    fn reach_under(&self, map: &[f64; 6]) -> [f64; 4] {
+        let [left, top, right, bottom] = self.view.reach;
+        crate::canvas_path::invert(map).map_or([0.0; 4], |back| transformed_bounds(&back, [left, top, right - left, bottom - top]))
     }
     // What `paint` paints as a list of its own, for a surface the size of what of the rectangle `reach` of the canvas the
     // paint can reach: with it that rectangle, in whole pixels — None for one of nothing.
@@ -843,8 +826,8 @@ impl Painter<'_> {
             p.list.frames.push(Frame { container: el, view: View { map, canvas: p.view.canvas, reach }, dark, list: None });
         });
     }
-    // The page's layers `order` names, in it: those of a box of some `opacity` — each a run of them, as such a box is a
-    // stacking context — as a group.
+    // The page's layers `order` names, in it: those of a box of some `opacity`, or masked — each a run of them, as such a
+    // box is a stacking context — as a group.
     fn paint_layers(&mut self, page: &Page<'_>, order: &[usize]) {
         let groups: Vec<Vec<NodeId>> = order.iter().map(|&i| self.groups_of(page.layers[i])).collect();
         self.paint_grouped(page, order, &groups, 0);
@@ -863,12 +846,13 @@ impl Painter<'_> {
                 continue;
             };
             if let Some(reach) = self.reached(page, layers) {
-                self.group(opacity(self.arena, el), reach, |p| p.paint_grouped(page, layers, groups, depth + 1));
+                let mask = self.mask_of(el, reach);
+                self.group(opacity(self.arena, el), mask, reach, |p| p.paint_grouped(page, layers, groups, depth + 1));
             }
         }
     }
-    // What `paint` paints in the rectangle `reach` of the canvas, as one picture drawn at `opacity`.
-    fn group(&mut self, opacity: f64, reach: [f64; 4], paint: impl FnOnce(&mut Self)) {
+    // What `paint` paints in the rectangle `reach` of the canvas, as one picture drawn at `opacity`, under `mask`.
+    fn group(&mut self, opacity: f64, mask: Option<List>, reach: [f64; 4], paint: impl FnOnce(&mut Self)) {
         if opacity <= 0.0 {
             return;
         }
@@ -878,41 +862,41 @@ impl Painter<'_> {
         });
         if let Some((list, rect)) = made {
             self.list.clips(Vec::new());
-            self.list.cmds.push(Cmd::Group(self.list.groups.len()));
-            self.list.groups.push(Group { list, rect, opacity });
+            self.list.group(Group { opacity, mask: mask.map(|mask| (mask, false)), ..Group::of(list, rect) });
         }
     }
-    // The boxes of some `opacity` a layer is of, or in, outermost first.
+    // The boxes of some `opacity`, or masked, a layer is of, or in, outermost first.
     fn groups_of(&mut self, layer: Layer) -> Vec<NodeId> {
-        let (Layer::Box(el) | Layer::Content(el)) = layer else { return Vec::new() };
+        let (Layer::Box(el) | Layer::Content(el) | Layer::Outline(el) | Layer::Collapsed(el)) = layer else { return Vec::new() };
         let mut out = Vec::new();
         let mut at = Some(el);
-        while let Some(group) = at.and_then(|el| self.faded_by(el)) {
+        while let Some(group) = at.and_then(|el| self.grouped_by(el)) {
             out.push(group);
             at = crate::geometry::render_parent(self.arena, group);
         }
         out.reverse();
         out
     }
-    // The nearest of `el` and the boxes it is in of some `opacity` — inside a `<foreignObject>`, whose own is its `<svg>`'s
+    // The nearest of `el` and the boxes it is in of some `opacity`, or masked — inside a `<foreignObject>`, whose own is its `<svg>`'s
     // picture's to draw, as are those around it.
-    fn faded_by(&mut self, el: NodeId) -> Option<NodeId> {
+    fn grouped_by(&mut self, el: NodeId) -> Option<NodeId> {
         let arena = self.arena;
         let mut path = Vec::new();
         let mut at = Some(el);
         let found = loop {
             let Some(id) = at.filter(|&id| !arena.get(id).is_some_and(crate::svg_geometry::is_foreign_object)) else { break None };
-            if let Some(&known) = self.faded.get(&id) {
+            if let Some(&known) = self.grouped.get(&id) {
                 break known;
             }
-            if opacity(arena, id) < 1.0 && crate::geometry::laid_out_box(arena, id).is_some() {
-                self.faded.insert(id, Some(id));
+            let grouped = |s: &ComputedValues| s.get_effects().opacity < 1.0 || masks::has_mask(arena, id, s);
+            if crate::geometry::box_style(arena, id).is_some_and(|s| grouped(&s)) && crate::geometry::laid_out_box(arena, id).is_some() {
+                self.grouped.insert(id, Some(id));
                 break Some(id);
             }
             path.push(id);
             at = crate::geometry::render_parent(arena, id);
         };
-        self.faded.extend(path.into_iter().map(|id| (id, found)));
+        self.grouped.extend(path.into_iter().map(|id| (id, found)));
         found
     }
     fn paint_each(&mut self, page: &Page<'_>, order: &[usize]) {
@@ -920,10 +904,18 @@ impl Painter<'_> {
             let el = match page.layers[i] {
                 Layer::Box(el) => {
                     if self.root == Some(el) {
-                        self.paint_root(el);
+                        self.paint_root(page, el);
                     } else {
-                        self.paint_box(el);
+                        self.paint_box(page, el);
                     }
+                    continue;
+                }
+                Layer::Outline(el) => {
+                    self.paint_box_outline(el);
+                    continue;
+                }
+                Layer::Collapsed(el) => {
+                    self.paint_collapsed(el);
                     continue;
                 }
                 Layer::Backdrop(el) => {
@@ -939,114 +931,44 @@ impl Painter<'_> {
                 Some(Replaced::Frame) => self.paint_frame(el),
                 None => {}
             }
-            for &(row, owner) in &c.rows {
-                self.paint_run(page.painted, row, owner, el);
+            self.paint_runs(page.painted, &c.rows, el);
+        }
+    }
+
+    // The text in `el` — its own and its descendants' — as one shape.
+    fn paint_text_of(&mut self, page: &Page<'_>, el: NodeId) {
+        let was = std::mem::replace(&mut self.stencil, true);
+        if self.texts_in.is_none() {
+            self.texts_in = Some(self.texts_by_box(page));
+        }
+        for id in self.texts_in.as_ref().and_then(|texts| texts.get(&el)).cloned().unwrap_or_default() {
+            if let Some(content) = page.contents.get(&id) {
+                self.paint_runs(page.painted, &content.rows, id);
             }
         }
+        self.list.clips(Vec::new());
+        self.stencil = was;
     }
-
-    // One text piece of `box_owner`'s, in its owner's font and colour, where the flow put it.
-    fn paint_run(&mut self, painted: &Painted, row: usize, owner: Owner, box_owner: NodeId) {
-        if !self.visible(owner.element, owner.pseudo) {
-            return;
-        }
-        // (…a generated box's text skipped where the box is; an element's own text where it skips its contents too)
-        let skipped = if owner.node != owner.element {
-            self.skipped.node(self.arena, owner.node)
-        } else {
-            self.skipped.contents_of(self.arena, owner.element)
-        };
-        if skipped {
-            return;
-        }
-        let Some((band, m)) = self.run_frame(painted, row, owner, box_owner) else { return };
-        let bounds = self.bounds(inked(band), m);
-        if self.off_frame(bounds) {
-            return;
-        }
-        // (…a placeholder's own opacity, which is no box's: `groups_of`)
-        let placeholder = owner.pseudo.filter(|&pseudo| pseudo == "placeholder").and_then(|_| self.engine.computed_style(self.arena, owner.element, owner.pseudo, self.now));
-        match placeholder.map(|s| f64::from(s.get_effects().opacity)).filter(|&o| o < 1.0) {
-            Some(opacity) => self.group(opacity, bounds, |p| p.paint_piece(painted, row, owner, box_owner, band, m)),
-            None => self.paint_piece(painted, row, owner, box_owner, band, m),
-        }
-    }
-    // …the piece whose `run_frame` is `band` under `m`.
-    fn paint_piece(&mut self, painted: &Painted, row: usize, owner: Owner, box_owner: NodeId, band: [f64; 4], m: [f64; 6]) {
-        let r = &painted.rows[row * ROW..][..ROW];
-        let (x, y, width) = (band[0], band[1] + band[3] / 2.0, r[3]);
-        let text = String::from_utf16_lossy(&painted.texts[row]);
-        let steps = (r[8] > 0.0).then(|| &painted.steps[r[7] as usize..r[7] as usize + 3 * r[8] as usize]);
-        let upright = steps.map_or_else(Vec::new, |_| self.upright(owner, &text));
-        self.clipped(box_owner, (m != IDENTITY).then_some(m), true, |p| {
-            let color = p.text_color(owner);
-            let Some(color) = p.color(&color) else { return };
-            let Some(font) = p.font(owner) else { return };
-            // The piece's text in the direction its bidi level gives it (the line put the pieces themselves in visual order),
-            // drawn from its left edge whichever that is.
-            let rtl = r[9] != 0.0;
-            // A piece the flow placed a character at a time — spaced, justified, tabbed, or split across faces — is
-            // drawn the same way, each glyph at the pen step native measured it by, so it lands where the box says it
-            // does: from its right edge leftwards where it reads right to left.
-            if let Some(steps) = steps {
-                let mut pen = if rtl { x + width } else { x };
-                let mut glyphs: Vec<Glyphs> = Vec::new();
-                for (k, ch) in text.chars().enumerate() {
-                    let (adv, step) = (steps.get(3 * k).copied().unwrap_or(0.0), steps.get(3 * k + 1).copied().unwrap_or(0.0));
-                    let at = if rtl { pen - step } else { pen };
-                    pen = if rtl { at } else { pen + step };
-                    let stands = upright.get(k) == Some(&true);
-                    match glyphs.last_mut() {
-                        // (…a mark with the letter it is on)
-                        Some(last) if adv == 0.0 && crate::unicode::is_combining_mark(u32::from(ch)) => last.text.push(ch),
-                        // (…and a vertical line's letters lying on their side as they join, but where a spacing parts them)
-                        Some(last) if !upright.is_empty() && !stands && !last.upright && last.joins && adv == step => {
-                            last.text.push(ch);
-                            last.advance += adv;
-                            last.at = last.at.min(at);
-                        }
-                        _ => glyphs.push(Glyphs { text: ch.to_string(), at, advance: adv, upright: stands, joins: adv == step }),
-                    }
+    // The boxes with text in each box whose background is clipped to it, in the order they paint.
+    fn texts_by_box(&mut self, page: &Page<'_>) -> FxHashMap<NodeId, Vec<NodeId>> {
+        let mut clips: FxHashMap<NodeId, bool> = FxHashMap::default();
+        let mut out: FxHashMap<NodeId, Vec<NodeId>> = FxHashMap::default();
+        for layer in &page.layers {
+            let Layer::Content(id) = *layer else { continue };
+            for at in std::iter::successors(Some(id), |&at| crate::geometry::render_parent(self.arena, at)) {
+                if *clips.entry(at).or_insert_with(|| self.style(at, None).is_some_and(|s| background::is_through_text(&s))) {
+                    out.entry(at).or_default().push(id);
                 }
-                for Glyphs { text, at, advance, upright, .. } in glyphs {
-                    if advance <= 0.0 || text.chars().all(|c| matches!(c, ' ' | '\u{a0}' | '\t')) {
-                        continue;
-                    }
-                    let glyph = Cmd::Text { color, font, rtl, text, at: [at, y], max: Some(advance) };
-                    if upright {
-                        // (…turned back about the middle of its em box, which the line's central baseline goes through)
-                        let (cx, cy) = (at + advance / 2.0, y - EM_MIDDLE * font.size);
-                        let turned = p.under(Some(&affine_product(&m, &[0.0, -1.0, 1.0, 0.0, cx - cy, cy + cx])));
-                        p.list.cmds.extend([turned, glyph, p.under(Some(&m))]);
-                    } else {
-                        p.list.cmds.push(glyph);
-                    }
-                }
-                return;
             }
-            // Condensed to the advance the FLOW reserved: the layout's figure is the one every geometry query reports, so
-            // it wins where the canvas shapes the piece a little differently (it kerns; the flow sums advances).
-            p.list.cmds.push(Cmd::Text { color, font, rtl, text, at: [x, y], max: (width > 0.0).then_some(width) });
-        });
-    }
-
-    // Which of the characters of `text`, written in `owner`, stand upright in its line — empty for a horizontal line: none in
-    // a sideways one, all of them under `text-orientation: upright`, and those of `mixed` UAX #50 says (CSS Writing Modes 4 §5.1).
-    fn upright(&mut self, owner: Owner, text: &str) -> Vec<bool> {
-        let Some(style) = self.engine.computed_style(self.arena, owner.element, owner.pseudo, self.now) else { return Vec::new() };
-        let mode = style.writing_mode;
-        if !mode.is_vertical() {
-            return Vec::new();
         }
-        text.chars().map(|c| !mode.is_sideways() && (mode.is_upright() || crate::unicode::upright_in_vertical(c))).collect()
+        out
     }
-
     // Where the piece `row` of `box_owner`'s paints: the band it can ink — its advance, and the ascent and descent slack
     // of `BAND` ems either side of its baseline — and the matrix it is drawn under, which puts it in the viewport; None for
     // one that paints nothing.
     fn run_frame(&mut self, painted: &Painted, row: usize, owner: Owner, box_owner: NodeId) -> Option<([f64; 4], [f64; 6])> {
         crate::geometry::laid_out_box(self.arena, box_owner)?;
-        let r = &painted.rows[row * ROW..][..ROW];
+        let r = painted.row(row);
         // The piece was recorded in DOCUMENT coordinates by the flow; the box's shift is the same a rect read applies,
         // so one subtraction puts it in the frame with it — inner scrollers and sticky included.
         // (…a vertical piece's along its line, drawn under the matrix that turns its line onto the page, the shift taken
@@ -1063,7 +985,7 @@ impl Painter<'_> {
 
     // The element a piece is written in, as the painter reads its style; None for a piece of no element.
     fn owner(&self, painted: &Painted, row: usize) -> Option<Owner> {
-        let r = &painted.rows[row * ROW..row * ROW + ROW];
+        let r = painted.row(row);
         let node = NodeId::from_i64(r[5] as i64).filter(|_| r[5] >= 0.0)?;
         let n = self.arena.get(node)?;
         let (element, pseudo) = match n.generated_of {
@@ -1098,14 +1020,18 @@ impl Painter<'_> {
 const IDENTITY: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 // How far above and below its baseline a text piece may ink, in ems: what a piece out of the frame is culled by.
 const BAND: f64 = 2.0;
-// How far above the alphabetic baseline the middle of an ideographic em box is, in ems: the box's 0.88 over it and 0.12
-// under it.
-const EM_MIDDLE: f64 = 0.38;
 // The rectangle the glyphs of a piece of that band ink, which reach past their advances: a slanted one's top, a swash.
 fn inked([x, y, w, h]: [f64; 4]) -> [f64; 4] {
     [x - h / 2.0, y, w + h, h]
 }
-const SIDES: [&str; 4] = ["top", "right", "bottom", "left"];
+// The rectangle `by` outside `r` on every side.
+fn grown([x, y, w, h]: [f64; 4], by: f64) -> [f64; 4] {
+    [x - by, y - by, w + 2.0 * by, h + 2.0 * by]
+}
+// Whether a box of style `s` draws anything of its own (`Painter::visible`).
+fn visible(s: &ComputedValues) -> bool {
+    s.get_inherited_box().visibility == style::computed_values::visibility::T::Visible
+}
 
 // The part of the convex polygon `poly` where `a x + b y + c <= 0` (Sutherland–Hodgman, one edge).
 fn half_plane(poly: &[(f64, f64)], [a, b, c]: [f64; 3]) -> Vec<(f64, f64)> {
@@ -1130,15 +1056,6 @@ fn rect_region([x, y, w, h]: [f64; 4]) -> Region {
     Region::Fill(vec![vec![(x, y), (x + w, y), (x + w, y + h), (x, y + h)]], false)
 }
 
-// A colour that is no zero alpha.
-fn opaque(v: String) -> Option<String> {
-    let lower = v.to_ascii_lowercase();
-    let zero_alpha = lower.starts_with("rgba(") && lower.ends_with(')') && {
-        let parts: Vec<&str> = lower[5..lower.len() - 1].split(',').map(str::trim).collect();
-        parts.len() == 4 && parts[3].parse::<f64>().is_ok_and(|a| a == 0.0) && parts[3].chars().all(|c| c == '0' || c == '.')
-    };
-    (!zero_alpha).then_some(v)
-}
 // The affine map `a` after `b`.
 fn affine_product(a: &[f64; 6], b: &[f64; 6]) -> [f64; 6] {
     [
@@ -1153,10 +1070,10 @@ fn affine_product(a: &[f64; 6], b: &[f64; 6]) -> [f64; 6] {
 // The translation `map` with the origin of the box `rect` it moves on a whole pixel, and the box there, its far edges
 // rounded, as Chrome and Firefox draw an `<svg>`'s: an icon centred at half a pixel is as sharp as one that is not, and one
 // of a fraction of a pixel in width no less.
-fn snapped(map: &[f64; 6], [x, y, w, h]: [f64; 4]) -> ([f64; 6], [f64; 4]) {
-    let round = crate::walk::js_round;
-    let [left, top, right, bottom] = [round(x + map[4]), round(y + map[5]), round(x + w + map[4]), round(y + h + map[5])];
-    ([1.0, 0.0, 0.0, 1.0, left - x, top - y], [left, top, right - left, bottom - top])
+fn snapped(map: &[f64; 6], rect: [f64; 4]) -> ([f64; 6], [f64; 4]) {
+    let [x, y, w, h] = edges::snapped(rect, [map[4], map[5]]);
+    let (left, top) = (x + map[4], y + map[5]);
+    ([1.0, 0.0, 0.0, 1.0, left - rect[0], top - rect[1]], [left, top, w, h])
 }
 
 // A SINGULAR matrix collapses the box onto a line — a `rotateX(90deg)` seen edge-on — and a box with no area paints
@@ -1202,7 +1119,7 @@ fn dark_scheme(s: &style::properties::ComputedValues) -> bool {
     scheme.contains(ColorSchemeFlags::DARK) && !scheme.contains(ColorSchemeFlags::LIGHT)
 }
 // `Canvas` in a light colour scheme and in a dark one, as the style engine has it.
-const CANVAS: [&str; 2] = ["rgb(255, 255, 255)", "rgb(30, 30, 30)"];
+const CANVAS: [[u8; 3]; 2] = [[255; 3], [30; 3]];
 
 // Where an outer `<svg>`'s content is drawn: its content box, the map from the viewport to the canvas it is drawn under,
 // whether its overflow clips it and whether a filter of its own is drawn over it, wherever that falls — and the rectangle of
@@ -1254,7 +1171,7 @@ struct Content {
 
 // The `<foreignObject>` a layer's element is, or is inside — none for one in the top layer, which paints over the page.
 fn foreign_object_of(arena: &RealmArena, layer: Layer) -> Option<NodeId> {
-    let (Layer::Box(id) | Layer::Content(id)) = layer else { return None };
+    let (Layer::Box(id) | Layer::Content(id) | Layer::Outline(id) | Layer::Collapsed(id)) = layer else { return None };
     std::iter::successors(Some(id), |&at| crate::geometry::render_parent(arena, at))
         .find(|&at| arena.get(at).is_some_and(crate::svg_geometry::is_foreign_object))
 }
@@ -1263,7 +1180,7 @@ fn foreign_object_of(arena: &RealmArena, layer: Layer) -> Option<NodeId> {
 // a container whose used colour scheme is dark or not (`framed`), any other's for None.
 fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted, cid: i32, view: View, framed: Option<bool>, now: f64) -> List {
     let root = arena.realm_document(cid).and_then(|doc| arena.first_element_child(doc));
-    let mut p = Painter { arena, engine, now, view, list: List::under(view.map), skipped: Default::default(), cid, root, propagated: None, faded: Default::default() };
+    let mut p = Painter { arena, engine, now, view, list: List::under(view.map), skipped: Default::default(), cid, root, propagated: None, grouped: Default::default(), blurs: HashMap::new(), stencil: false, texts_in: None, baselines: None };
     p.paint_canvas(framed);
 
     // The layers, in the order they paint.
@@ -1275,12 +1192,20 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
             Content::default()
         })
     }
-    for row in 0..painted.texts.len() {
-        // (…a piece of nothing but white space draws nothing — JavaScript's `\S`, which the BOM is no match for)
-        if !painted.texts[row].iter().any(|&u| !char::from_u32(u32::from(u)).is_some_and(|c| c.is_whitespace() || c == '\u{feff}')) {
+    // (…each piece, and the space after it)
+    let mut spaces = painted.spaces.iter().enumerate().peekable();
+    let rows = (0..painted.texts.len()).flat_map(|row| {
+        let space = spaces.next_if(|(_, (after, _))| *after == row).map(|(k, _)| painted.texts.len() + k);
+        std::iter::once(row).chain(space)
+    });
+    for row in rows.collect::<Vec<usize>>() {
+        let Some(owner) = p.owner(painted, row) else { continue };
+        // (…a piece of nothing but white space draws nothing — JavaScript's `\S`, which the BOM is no match for — but a line
+        // through or under it)
+        let blank = painted.texts.get(row).is_none_or(|text| text.iter().all(|&u| char::from_u32(u32::from(u)).is_some_and(|c| c.is_whitespace() || c == '\u{feff}')));
+        if blank && p.decorations(owner).is_empty() {
             continue;
         }
-        let Some(owner) = p.owner(painted, row) else { continue };
         if let Some(box_owner) = p.box_owner(owner) {
             content(&mut layers, &mut contents, box_owner).rows.push((row, owner));
         }
@@ -1293,6 +1218,14 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
                 if n != root {
                     layers.push(Layer::Box(n));
                 }
+                if let Some(s) = crate::geometry::box_style(arena, n) {
+                    if borders::has_outline(&s) {
+                        layers.push(Layer::Outline(n));
+                    }
+                    if tables::is_collapsing(arena, n, &s) {
+                        layers.push(Layer::Collapsed(n));
+                    }
+                }
                 if let Some(replaced) = replaced(arena, n) {
                     content(&mut layers, &mut contents, n).replaced = Some(replaced);
                 }
@@ -1300,8 +1233,12 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
             let node = arena.get(n);
             let shadow = node.and_then(|n| n.shadow_root).map(|sr| arena.element_children(sr)).unwrap_or_default();
             let children = arena.element_children(n);
+            // (…and its `::before` and `::after`, boxes as any other)
+            let [before, after, _] = node.map_or([None; 3], |n| n.pseudo_boxes);
+            stack.extend(after);
             stack.extend(children.into_iter().rev());
             stack.extend(shadow.into_iter().rev());
+            stack.extend(before);
         }
     }
     let order = {
@@ -1405,21 +1342,6 @@ fn paint_runs(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArgum
         .collect();
     let texts: v8::Local<v8::Value> = v8::Array::new_with_elements(scope, &texts).into();
     rv.set(v8::Array::new_with_elements(scope, &[rows, texts]).into());
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn numbers_read_as_javascript_does() {
-        assert_eq!(parse_float("13.5px"), 13.5);
-        assert_eq!(parse_float(" -2e1px"), -20.0);
-        assert_eq!(parse_float("1e"), 1.0);
-        assert!(parse_float("px").is_nan());
-        assert!(opaque("rgba(0, 0, 0, 0)".to_owned()).is_none());
-        assert!(opaque("rgba(0, 0, 0, 0.5)".to_owned()).is_some());
-    }
 }
 
 // A computed `<position>` (`object-position`'s) as its two axes, each `(fraction of the room, px)`: `50% 50%`, `0px 10px`,

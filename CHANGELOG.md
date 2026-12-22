@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **Screenshots paint what an ordinary page's boxes are decorated with**: `background-image` (pictures and gradients, with
+  sizing, repeating and `background-clip: text`), `border-image`, every border style, collapsed table borders,
+  `box-shadow`, `outline`, `mask-image`, `text-decoration` and `text-shadow` — and what is inside a form control: a
+  checkbox's tick, a radio button's dot, a select's arrow, a range's thumb, a progress bar, a date's fields, a file input's
+  button and file names.
+- A drop-down `<select>` is as tall as its font asks, not always 19px; one of `appearance: none` keeps no room for an
+  arrow, and `zoom` sizes a checkbox, a radio button, a colour input, a meter and a progress bar with the rest.
+- A disabled control's computed colours, a list box's selected option's, and a `<textarea>`'s `resize: both` are the ones
+  Chrome reports.
+
 ## 1.0.0 (2026-12-20)
 
 The architecture has settled: the engine is native. Since 0.11.0 the DOM, the style engine, the box layout and almost

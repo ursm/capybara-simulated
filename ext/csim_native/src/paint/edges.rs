@@ -1,0 +1,180 @@
+// The boxes a painted element's decorations are drawn round: its box's, or, for an inline box broken over lines, one for
+// each piece (`Piece`) — each with the edges it has, its corners' radii, and the rectangles and curves inside and outside
+// of its border edge that its backgrounds, borders, shadows and outline are of (CSS Backgrounds 3).
+
+use style::computed_values::box_decoration_break::T as BoxDecorationBreak;
+use style::computed_values::float::T as Float;
+use style::properties::ComputedValues;
+use style::values::specified::box_::DisplayOutside;
+
+use super::IDENTITY;
+use crate::canvas_path::Ring;
+use crate::clip_path::border_radii;
+use crate::dom::{NodeId, RealmArena};
+use crate::svg_geometry::Shape;
+use crate::walk::WalkDisplay;
+
+// A rectangle `[x, y, w, h]` with rounded corners, their radii from the top left clockwise.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Rounded {
+    pub(super) rect: [f64; 4],
+    pub(super) corners: [[f64; 2]; 4],
+}
+impl Rounded {
+    pub(super) fn square(rect: [f64; 4]) -> Rounded {
+        Rounded { rect, corners: [[0.0; 2]; 4] }
+    }
+    pub(super) fn is_square(&self) -> bool {
+        self.corners.iter().all(|c| c[0] <= 0.0 || c[1] <= 0.0)
+    }
+    pub(super) fn is_empty(&self) -> bool {
+        !(self.rect[2] > 0.0 && self.rect[3] > 0.0)
+    }
+    pub(super) fn moved(&self, dx: f64, dy: f64) -> Rounded {
+        let [x, y, w, h] = self.rect;
+        Rounded { rect: [x + dx, y + dy, w, h], corners: self.corners }
+    }
+    pub(super) fn rings(&self) -> Vec<Ring> {
+        if self.is_empty() {
+            return Vec::new();
+        }
+        if self.is_square() { Shape::Rect(self.rect).rings() } else { Shape::rounded(self.rect, self.corners).rings() }
+    }
+    // The curve this far inside it on each side, top / right / bottom / left: a corner as much less round (§4.2).
+    pub(super) fn inset(&self, [top, right, bottom, left]: [f64; 4]) -> Rounded {
+        let [x, y, w, h] = self.rect;
+        let less = |[rx, ry]: [f64; 2], dx: f64, dy: f64| if rx > dx && ry > dy { [rx - dx, ry - dy] } else { [0.0; 2] };
+        let [tl, tr, br, bl] = self.corners;
+        Rounded {
+            rect: [x + left, y + top, (w - left - right).max(0.0), (h - top - bottom).max(0.0)],
+            corners: [less(tl, left, top), less(tr, right, top), less(br, right, bottom), less(bl, left, bottom)],
+        }
+    }
+    // The curve `by` outside it all round: a sharp corner stays sharp, and one less round than `by` grows by less, "to
+    // preserve the box's shape" (§7.1.1); inside it where `by` is negative.
+    pub(super) fn outset(&self, by: f64) -> Rounded {
+        if by <= 0.0 {
+            return self.inset([-by; 4]);
+        }
+        let [x, y, w, h] = self.rect;
+        let grown = |r: f64| if r >= by { r + by } else { r + by * (1.0 + (r / by - 1.0).powi(3)) };
+        let corner = |[rx, ry]: [f64; 2]| if rx > 0.0 && ry > 0.0 { [grown(rx), grown(ry)] } else { [0.0; 2] };
+        Rounded { rect: [x - by, y - by, w + 2.0 * by, h + 2.0 * by], corners: self.corners.map(corner) }
+    }
+}
+
+// One of the boxes: its border edge; the borders and the padding inside it, top / right / bottom / left, none on a side the
+// box was broken at; and the box whole, as if it had not been — its pieces "rendered with no breaks present" one after the
+// other — which its backgrounds are placed in (CSS Fragmentation 3 §5.4.1, `box-decoration-break: slice`), with all its
+// borders and padding.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Piece {
+    pub(super) edge: Rounded,
+    pub(super) border: [f64; 4],
+    pub(super) padding: [f64; 4],
+    pub(super) cut: [bool; 4],
+    pub(super) whole: [f64; 4],
+    pub(super) sides: [[f64; 4]; 2],
+}
+impl Piece {
+    pub(super) fn unbroken(s: &ComputedValues, rect: [f64; 4], border: [f64; 4], padding: [f64; 4]) -> Piece {
+        Piece { edge: Rounded { rect, corners: border_radii(s, rect) }, border, padding, cut: [false; 4], whole: rect, sides: [border, padding] }
+    }
+    pub(super) fn padding_edge(&self) -> Rounded {
+        self.edge.inset(self.border)
+    }
+    pub(super) fn content_edge(&self) -> Rounded {
+        self.edge.inset(std::array::from_fn(|k| self.border[k] + self.padding[k]))
+    }
+}
+
+// The pieces of `el`'s box `rect`, which it is laid out at in the viewport, of style `s`: moved onto the whole pixels of
+// the canvas where the `map` it is drawn under only moves it, as Chrome and Firefox snap a box's edges.
+pub(super) fn pieces(arena: &RealmArena, el: NodeId, s: &ComputedValues, rect: [f64; 4], map: &[f64; 6]) -> Vec<Piece> {
+    let edges = crate::geometry::edges(arena, el).unwrap_or([0.0; 12]);
+    let of = |k: usize| -> [f64; 4] { std::array::from_fn(|i| edges[k + i]) };
+    let (padding, border) = (of(0), of(4));
+    let snap = |r: [f64; 4]| if map[..4] == IDENTITY[..4] { snapped(r, [map[4], map[5]]) } else { r };
+    let fragments = arena.get(el).and_then(|n| crate::geometry::laid_frags(arena, n)).filter(|f| f.len() > 1);
+    let Some(fragments) = fragments else {
+        return vec![Piece::unbroken(s, snap(rect), border, padding)];
+    };
+    // (…a run of blocks the box is broken around is one of its client rects, and none of its boxes)
+    let blocks = blocks_in(arena, el);
+    let around_blocks = |f: &[f64; 4]| blocks.iter().any(|b| b[0] >= f[0] - 0.01 && b[1] >= f[1] - 0.01 && b[0] + b[2] <= f[0] + f[2] + 0.01 && b[1] + b[3] <= f[1] + f[3] + 0.01);
+    let lines: Vec<[f64; 4]> = fragments.iter().filter(|f| !around_blocks(f)).copied().collect();
+    let [sx, sy] = crate::geometry::scroll_shift(arena, el);
+    let vertical = s.writing_mode.is_vertical();
+    let reversed = !s.writing_mode.is_bidi_ltr();
+    // (…along the line: its start side and its end side, and how long each piece is)
+    let (start, end, length) = match (vertical, reversed) {
+        (false, false) => (3, 1, 2),
+        (false, true) => (1, 3, 2),
+        (true, false) => (0, 2, 3),
+        (true, true) => (2, 0, 3),
+    };
+    let sliced = s.get_border().box_decoration_break == BoxDecorationBreak::Slice;
+    let total: f64 = lines.iter().map(|f| f[length]).sum();
+    let mut before = 0.0;
+    let count = lines.len();
+    lines
+        .into_iter()
+        .enumerate()
+        .map(|(i, [x, y, w, h])| {
+            let rect = snap([x - sx, y - sy, w, h]);
+            let mut piece = Piece::unbroken(s, rect, border, padding);
+            if !sliced {
+                return piece;
+            }
+            let mut cut = |side: usize| {
+                piece.cut[side] = true;
+                piece.border[side] = 0.0;
+                piece.padding[side] = 0.0;
+                // (…the corners at that side's ends: the top side's the first and the second, and so on round)
+                piece.edge.corners[side] = [0.0; 2];
+                piece.edge.corners[(side + 1) % 4] = [0.0; 2];
+            };
+            if i > 0 {
+                cut(start);
+            }
+            if i + 1 < count {
+                cut(end);
+            }
+            let own = [w, h][length - 2];
+            let ahead = if reversed { total - before - own } else { before };
+            piece.whole[length - 2] -= ahead;
+            piece.whole[length] = total;
+            before += own;
+            piece
+        })
+        .collect()
+}
+
+// The rectangle with its edges on whole pixels once moved by `by`.
+pub(super) fn snapped([x, y, w, h]: [f64; 4], by: [f64; 2]) -> [f64; 4] {
+    let round = |v: f64, by: f64| crate::walk::js_round(v + by) - by;
+    let (left, top) = (round(x, by[0]), round(y, by[1]));
+    let far = |near: f64, end: f64, by: f64, length: f64| if length > 0.0 { round(end, by) - near } else { 0.0 };
+    [left, top, far(left, x + w, by[0], w), far(top, y + h, by[1], h)]
+}
+
+// The boxes of the block-level boxes an inline box holds, through the inline ones in it, where the layout placed them.
+fn blocks_in(arena: &RealmArena, el: NodeId) -> Vec<[f64; 4]> {
+    let mut out = Vec::new();
+    let mut stack = crate::geometry::box_children(arena, el);
+    while let Some(at) = stack.pop() {
+        let Some(node) = arena.get(at) else { continue };
+        if let Some(b) = crate::geometry::laid(arena, node) {
+            let in_flow_block = crate::geometry::box_style(arena, at).is_some_and(|s| {
+                let d = s.get_box().walk_display(node.rendering_tag());
+                b.out_of_flow == 0 && s.get_box().clone_float() == Float::None && !matches!(d.outside(), DisplayOutside::Inline)
+            });
+            if in_flow_block {
+                out.push([b.x, b.y, b.w, b.h]);
+            }
+        } else if crate::geometry::laid_frags(arena, node).is_some() {
+            stack.extend(crate::geometry::box_children(arena, at));
+        }
+    }
+    out
+}

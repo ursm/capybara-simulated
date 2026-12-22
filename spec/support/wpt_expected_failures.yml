@@ -1415,15 +1415,11 @@ css/css-animations/animate-with-color-mix.html:
 css/css-animations/animate-with-relative-color.html:
 - Animate from absolute oklch to relative oklch
 - Animate from color keyword to relative rgb
-css/css-animations/animation-delay-011.html:
-- "== css/css-animations/animation-common-ref.html"
 css/css-animations/animation-important-001.html:
 - "[harness] ERROR"
 - "[harness] no subtests"
 css/css-animations/animation-important-002.html:
 - "== css/css-animations/animation-important-002-ref.html"
-css/css-animations/animation-pseudo-dynamic-001.html:
-- "== css/css-animations/animation-pseudo-dynamic-001-ref.html (both renderings blank)"
 css/css-animations/display-interpolation.html:
 - 'CSS Transitions with transition: all: property <display> from [block] to [none]
   at (-1) should be [block]'
@@ -1437,11 +1433,6 @@ css/css-animations/display-interpolation.html:
 - 'CSS Transitions: property <display> from [block] to [none] at (0) should be [block]'
 - 'CSS Transitions: property <display> from [block] to [none] at (0.1) should be [block]'
 - 'CSS Transitions: property <display> from [block] to [none] at (0.9) should be [block]'
-css/css-animations/inheritance-pseudo-element.html:
-- "== css/css-animations/inheritance-pseudo-element-ref.html (both renderings blank)"
-css/css-animations/parent-after-change-style-pseudo-element-flicker.html:
-- "== css/css-animations/parent-after-change-style-pseudo-element-flicker-ref.html
-  (both renderings blank)"
 css/css-animations/parsing/keyframe-selectors.html:
 - "'calc(10% * sibling-index())' should be a valid keyframe selector"
 - "'calc(10% * sign(1em - 1px))' should be a valid keyframe selector"
@@ -1454,8 +1445,6 @@ css/css-animations/revert-rule-keyframes-dynamic.html:
 - revert-rule in keyframes, reverted-to value changing (standard property)
 css/css-animations/revert-rule-keyframes.html:
 - revert-rule in keyframes (width)
-css/css-animations/translation-animation-subpixel-offset.html:
-- "== css/css-animations/translation-animation-subpixel-offset-ref.html"
 css/css-box/inheritance.html:
 - Property margin-trim does not inherit
 - Property margin-trim has initial value none
@@ -1698,12 +1687,6 @@ css/css-conditional/container-queries/container-units-computational-independence
 - Container relative unit cqmax is not computationally independent
 - Container relative unit cqmin is not computationally independent
 - Container relative unit cqw is not computationally independent
-css/css-conditional/container-queries/container-units-gradient-invalidation.html:
-- "== css/css-conditional/container-queries/container-units-gradient-ref.html (both
-  renderings blank)"
-css/css-conditional/container-queries/container-units-gradient.html:
-- "== css/css-conditional/container-queries/container-units-gradient-ref.html (both
-  renderings blank)"
 css/css-conditional/container-queries/container-units-svglength.html:
 - Can modify value with container-relative units
 - "[harness] ERROR"
@@ -3612,14 +3595,8 @@ css/css-transforms/preserve3d-and-flattening-z-order-008.html:
 - "== css/css-transforms/reference/green.html"
 css/css-transforms/preserve3d-backface-hit-test-1.html:
 - Hit test back face hidden preserve3d, hittesting
-css/css-transforms/preserve3d-pseudo-element.html:
-- "== css/css-transforms/preserve3d-pseudo-element-ref.html"
 css/css-transforms/rotateY-180deg-with-overflow-scroll.html:
 - "== css/css-transforms/rotateY-180deg-with-overflow-scroll-ref.html"
-css/css-transforms/rotate_45deg.html:
-- "== css/css-transforms/rotate_45deg-ref.html"
-css/css-transforms/rotate_y_45deg.html:
-- "== css/css-transforms/rotate_y_45deg-ref.html"
 css/css-transforms/scroll-preserve-3d.html:
 - Element is scrollable over preserve-3d descendant
 - "[harness] TIMEOUT"
@@ -3627,24 +3604,6 @@ css/css-transforms/scrollable-hidden-3d-transform-z.html:
 - "== css/css-transforms/scrollable-hidden-3d-transform-z-ref.html"
 css/css-transforms/scrollable-scroll-3d-transform-z.html:
 - "== css/css-transforms/scrollable-scroll-3d-transform-z-ref.html"
-css/css-transforms/subpixel-perspective-translate-z-0.html:
-- "== css/css-transforms/subpixel-perspective-translate-z-0-ref.html"
-css/css-transforms/transform-background-001.html:
-- "== css/css-transforms/transform-background-ref-1.html (both renderings blank)"
-css/css-transforms/transform-background-002.html:
-- "== css/css-transforms/transform-background-ref-1.html (both renderings blank)"
-css/css-transforms/transform-background-003.html:
-- "== css/css-transforms/transform-background-ref-1.html (both renderings blank)"
-css/css-transforms/transform-background-004.html:
-- "== css/css-transforms/transform-background-ref-1.html (both renderings blank)"
-css/css-transforms/transform-background-005.html:
-- "== css/css-transforms/transform-background-ref-2.html (both renderings blank)"
-css/css-transforms/transform-background-006.html:
-- "== css/css-transforms/transform-background-ref-2.html (both renderings blank)"
-css/css-transforms/transform-background-007.html:
-- "== css/css-transforms/transform-root-bg-001-ref.html (both renderings blank)"
-css/css-transforms/transform-background-008.html:
-- "== css/css-transforms/transform-root-bg-001-ref.html (both renderings blank)"
 css/css-transforms/transform-box/content-box-mutation-001.html:
 - "== css/css-transforms/transform-box/reference/cssbox-ref.html"
 css/css-transforms/transform-box/cssbox-content-box-001.html:
@@ -3653,24 +3612,8 @@ css/css-transforms/transform-box/cssbox-content-box-002.html:
 - "== css/css-transforms/transform-box/reference/cssbox-ref.html"
 css/css-transforms/transform-box/cssbox-fill-box.html:
 - "== css/css-transforms/transform-box/reference/cssbox-ref.html"
-css/css-transforms/transform-fixed-bg-001.html:
-- "== css/css-transforms/transform-fixed-bg-ref.html (both renderings blank)"
-css/css-transforms/transform-fixed-bg-002.html:
-- "== css/css-transforms/transform-fixed-bg-ref.html (both renderings blank)"
-css/css-transforms/transform-fixed-bg-003.html:
-- "== css/css-transforms/transform-fixed-bg-ref.html (both renderings blank)"
-css/css-transforms/transform-fixed-bg-004.html:
-- "== css/css-transforms/transform-fixed-bg-ref.html (both renderings blank)"
-css/css-transforms/transform-fixed-bg-005.html:
-- "== css/css-transforms/transform-fixed-bg-ref.html (both renderings blank)"
-css/css-transforms/transform-fixed-bg-006.html:
-- "== css/css-transforms/transform-fixed-bg-ref.html (both renderings blank)"
-css/css-transforms/transform-fixed-bg-007.html:
-- "== css/css-transforms/transform-fixed-bg-ref.html (both renderings blank)"
 css/css-transforms/transform-hit-testing.html:
 - hit testing of square with 'scale'
-css/css-transforms/transform-origin-013.html:
-- "== css/css-transforms/transform-origin-013-ref.html"
 css/css-transforms/transform-origin-014.html:
 - Percentage 'transform-origin' with 'fill-box' transform-box
 - Percentage 'transform-origin' with 'view-box' transform-box
@@ -3684,18 +3627,6 @@ css/css-transforms/transform-percent-009.html:
 - Percentage 'translate(...)' with 'view-box' transform-box in nested <svg> with 'viewBox'
 - Percentage 'translate(...)' with 'view-box' transform-box in nested <svg> without
   'viewBox'
-css/css-transforms/transform-root-bg-001.html:
-- "== css/css-transforms/transform-root-bg-001-ref.html (both renderings blank)"
-css/css-transforms/transform-root-bg-002.html:
-- "== css/css-transforms/transform-root-bg-001-ref.html (both renderings blank)"
-css/css-transforms/transform-root-bg-003.html:
-- "== css/css-transforms/transform-root-bg-001-ref.html (both renderings blank)"
-css/css-transforms/transform-root-bg-004.html:
-- "== css/css-transforms/transform-root-bg-004-ref.html (both renderings blank)"
-css/css-transforms/transform-translate-background-001.html:
-- "== css/css-transforms/transform-translate-background-001-ref.html"
-css/css-transforms/transform-translate-background-002.html:
-- "== css/css-transforms/transform-translate-background-001-ref.html"
 css/css-transforms/transform3d-backface-visibility-001.html:
 - "== css/css-transforms/transform-lime-square-ref.html"
 css/css-transforms/transform3d-backface-visibility-002.html:
@@ -3718,12 +3649,6 @@ css/css-transforms/transform3d-sorting-005.html:
 - "== css/css-transforms/transform-lime-square-ref.html"
 css/css-transforms/transform3d-sorting-006.html:
 - "== css/css-transforms/transform3d-sorting-006-ref.html"
-css/css-transforms/transforms-rotate-degree-45.html:
-- "== css/css-transforms/reference/transforms-rotate-degree-45-ref.html"
-css/css-transforms/transforms-skewX.html:
-- "== css/css-transforms/reference/transforms-skewX-ref.html"
-css/css-transforms/transforms-skewY.html:
-- "== css/css-transforms/reference/transforms-skewY-ref.html"
 css/css-transforms/ttwf-css-3d-polygon-cycle.html:
 - "== css/css-transforms/reference/ttwf-css-3d-polygon-cycle-ref.html"
 css/css-transforms/ttwf-transform-skewx-001.html:
@@ -3795,8 +3720,6 @@ css/css-transitions/transition-reparented.html:
 - When an element is reparented, any CSS Transition on it should be cancelled
 css/css-transitions/unregistered-custom-property-transition.html:
 - first value -> unset transition with allow-discrete
-css/cssom/CSSStyleSheet-constructable-insertRule-base-uri.html:
-- "== css/cssom/CSSStyleSheet-constructable-insertRule-base-uri-ref.html"
 css/cssom/CSSStyleSheet-template-adoption.html:
 - adoptedStyleSheets won't be cleared when adopting into/from <template>s
 css/cssom/css-style-attr-decl-block.html:
@@ -3886,14 +3809,6 @@ css/selectors/focus-visible-024.html:
 css/selectors/focus-visible-025.html:
 - ":focus-visible matches after accesskey on BUTTON after previous mouse focus"
 - ":focus-visible matches after accesskey on DIV after previous mouse focus"
-css/selectors/focus-within-004.html:
-- "== css/selectors/focus-within-001-ref.html"
-css/selectors/invalidation/has-pseudo-element.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-custom-elements/form-associated/ElementInternals-reportValidity-bubble.html:
-- "!= custom-elements/form-associated/ElementInternals-reportValidity-bubble-notref.html"
-custom-elements/form-associated/ElementInternals-reportValidity-delegatesFocus.html:
-- "!= custom-elements/form-associated/ElementInternals-reportValidity-delegatesFocus-notref.html"
 custom-elements/form-associated/disabled-delegatesFocus.html:
 - Focus events fire on disabled form-associated custom elements with delegatesFocus
 custom-elements/microtasks-and-constructors.html:
@@ -56348,10 +56263,6 @@ html/canvas/element/manual/drawing-images-to-the-canvas/drawimage_canvas.html:
   125, dh = 125 --- Pixel 82,82 should be blue.'
 html/canvas/element/manual/drawing-text-to-the-canvas/canvas.2d.disconnected-font-size-math.html:
 - "== html/canvas/element/manual/drawing-text-to-the-canvas/canvas.2d.disconnected-font-size-math-ref.html"
-html/canvas/element/manual/fill-and-stroke-styles/conic-gradient-rotation.html:
-- "== html/canvas/element/manual/fill-and-stroke-styles/conic-gradient-rotation-expected.html"
-html/canvas/element/manual/fill-and-stroke-styles/conic-gradient.html:
-- "== html/canvas/element/manual/fill-and-stroke-styles/conic-gradient-expected.html"
 html/canvas/element/manual/filters/canvas-filter-opacity-alpha-and-fillStyle.html:
 - "== html/canvas/element/manual/filters/canvas-filter-opacity-alpha-and-fillStyle-expected.html"
 html/canvas/element/manual/filters/canvas-filter-opacity.html:
@@ -56410,8 +56321,6 @@ html/canvas/element/manual/imagebitmap/imageBitmapRendering-transferFromImageBit
 - "== html/canvas/element/manual/imagebitmap/imageBitmapRendering-transferFromImageBitmap-expected.html"
 html/canvas/element/manual/shadows/canvas_shadows_system_colors.html:
 - "== html/canvas/element/manual/shadows/canvas_shadows_system_colors-expected.html"
-html/canvas/element/manual/shadows/shadowBlur_gaussian_tolerance.1.html:
-- shadowBlur Gaussian pixel values for small blur
 html/canvas/element/manual/text/canvas.2d.direction.inherit.disconnected.canvas.html:
 - "== html/canvas/element/manual/text/canvas.2d.direction-ref.html"
 html/canvas/element/manual/transformations/canvas_transformations_reset_001.html:
@@ -57357,8 +57266,6 @@ html/editing/dnd/platform/mousedown-drag-select-input-display-change.html:
 - text click after selecting some characters should collapse selection to middle of
   the value
 - text selection drag should still work when mousedown a display change
-html/interaction/focus/anchor-element-focus-ring.html:
-- "!= html/interaction/focus/anchor-element-focus-ring-ref.html"
 html/interaction/focus/document-level-focus-apis/document-has-system-focus.html:
 - Top-level document receives blur/focus events and loses system focus during opening/closing
   of a popup
@@ -57419,16 +57326,8 @@ html/rendering/non-replaced-elements/tables/table-attribute.html:
 - table_td height attribute percentage is correct
 - table_th height attribute percentage is correct
 - td height attribute pixel is correct
-html/rendering/non-replaced-elements/tables/table-direction.html:
-- "== html/rendering/non-replaced-elements/tables/table-direction-ref.html"
-html/rendering/non-replaced-elements/tables/table-row-direction.html:
-- "== html/rendering/non-replaced-elements/tables/table-row-direction-ref.html"
-html/rendering/non-replaced-elements/tables/table-row-group-direction.html:
-- "== html/rendering/non-replaced-elements/tables/table-row-group-direction-ref.html"
 html/rendering/non-replaced-elements/tables/table-row-pagination-001-print.html:
 - "== html/rendering/non-replaced-elements/tables/table-row-pagination-001-print-ref.html"
-html/rendering/non-replaced-elements/tables/tr-transform-and-will-change.html:
-- "== html/rendering/non-replaced-elements/tables/tr-transform-and-will-change-ref.html"
 html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-block-size.html:
 - Test content's block-size
 html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-border-gap-negative-margin.html:
@@ -57538,10 +57437,6 @@ html/rendering/replaced-elements/the-select-element/customizable-select/min-size
 - "== html/rendering/replaced-elements/the-select-element/customizable-select/min-size-empty-001-ref.html"
 html/rendering/replaced-elements/the-select-element/customizable-select/min-size-empty-002.html:
 - "== html/rendering/replaced-elements/the-select-element/customizable-select/min-size-empty-002-ref.html"
-html/rendering/replaced-elements/the-select-element/select-1-block-size-001.html:
-- "== html/rendering/replaced-elements/the-select-element/select-1-block-size-001-ref.html"
-html/rendering/replaced-elements/the-select-element/select-1-block-size.html:
-- "== html/rendering/replaced-elements/the-select-element/select-1-block-size-ref.html"
 html/rendering/replaced-elements/the-select-element/select-1-line-height.html:
 - "== html/rendering/replaced-elements/the-select-element/select-1-line-height-ref.html"
 html/rendering/replaced-elements/the-select-element/select-empty.html:
@@ -57553,8 +57448,6 @@ html/rendering/the-details-element/auto-expand-details-text-fragment.html:
   navigation.
 html/rendering/the-details-element/details-content-pseudo-attr.html:
 - "== html/rendering/the-details-element/details-content-pseudo-attr-ref.html"
-html/rendering/the-details-element/details-display-type-001.html:
-- "== html/rendering/the-details-element/details-display-type-001-ref.html"
 html/rendering/the-details-element/details-pseudo-elements-001.html:
 - "== html/rendering/the-details-element/details-pseudo-elements-001-ref.html"
 html/rendering/the-details-element/details-pseudo-elements-002.html:
@@ -57571,9 +57464,6 @@ html/rendering/widgets/appearance/appearance-animation-002.html:
 - "== html/rendering/widgets/appearance/appearance-animation-002-ref.html"
 html/rendering/widgets/appearance/appearance-transition-003.html:
 - "== html/rendering/widgets/appearance/appearance-animation-002-ref.html"
-html/rendering/widgets/appearance/default-styles.html:
-- "<meter>"
-- "<progress>"
 html/rendering/widgets/button-layout/anonymous-button-content-box.html:
 - "== html/rendering/widgets/button-layout/anonymous-button-content-box-ref.html"
 html/rendering/widgets/button-layout/display-other.html:
@@ -57647,12 +57537,8 @@ html/rendering/widgets/field-sizing-textarea.html:
 - Text caret is shorter than the placeholder
 - Text caret is taller than the placeholder
 - Update field-sizing property dynamically
-html/rendering/widgets/input-checkbox-disabled-checked.html:
-- "!= html/rendering/widgets/input-checkbox-disabled-checked-notref.html"
 html/rendering/widgets/input-checkbox-no-centering.html:
 - "== html/rendering/widgets/input-no-centering-ref.html"
-html/rendering/widgets/input-radio-disabled-checked.html:
-- "!= html/rendering/widgets/input-radio-disabled-checked-notref.html"
 html/rendering/widgets/input-radio-no-centering.html:
 - "== html/rendering/widgets/input-no-centering-ref.html"
 html/rendering/widgets/placeholder-text-overflow-ellipsis.html:
@@ -57743,40 +57629,8 @@ html/semantics/forms/the-input-element/input-type-change-value.html:
 - Without focus
 html/semantics/forms/the-input-element/radio-focused-and-scrolled-into-view.html:
 - Focusing offscreen radio via keyboard should scroll it into view
-html/semantics/forms/the-input-element/range-list-added-repaint.html:
-- "== html/semantics/forms/the-input-element/range-tick-marks-05-ref.html (both renderings
-  blank)"
-html/semantics/forms/the-input-element/range-list-change-repaint.html:
-- "== html/semantics/forms/the-input-element/range-tick-marks-05-ref.html (both renderings
-  blank)"
-html/semantics/forms/the-input-element/range-list-duplicate-id-repaint.html:
-- "== html/semantics/forms/the-input-element/range-tick-marks-05-ref.html (both renderings
-  blank)"
 html/semantics/forms/the-input-element/range-list-nonexistent.html:
-- "== html/semantics/forms/the-input-element/range-tick-marks-05-ref.html (both renderings
-  blank)"
-html/semantics/forms/the-input-element/range-option-add-repaint.html:
-- "== html/semantics/forms/the-input-element/range-tick-marks-05-ref.html (both renderings
-  blank)"
-html/semantics/forms/the-input-element/range-option-remove-repaint.html:
-- "== html/semantics/forms/the-input-element/range-tick-marks-05-ref.html (both renderings
-  blank)"
-html/semantics/forms/the-input-element/range-option-value-change-repaint.html:
-- "== html/semantics/forms/the-input-element/range-tick-marks-05-ref.html (both renderings
-  blank)"
-html/semantics/forms/the-input-element/range-tick-marks-01.html:
-- "!= html/semantics/forms/the-input-element/range-tick-marks-01-notref.html"
-html/semantics/forms/the-input-element/range-tick-marks-02.html:
-- "== html/semantics/forms/the-input-element/range-tick-marks-02-ref.html (both renderings
-  blank)"
-html/semantics/forms/the-input-element/range-tick-marks-03.html:
-- "!= html/semantics/forms/the-input-element/range-tick-marks-03-notref.html"
-html/semantics/forms/the-input-element/range-tick-marks-04.html:
-- "== html/semantics/forms/the-input-element/range-tick-marks-04-ref.html (both renderings
-  blank)"
-html/semantics/forms/the-input-element/range-tick-marks-05.html:
-- "== html/semantics/forms/the-input-element/range-tick-marks-05-ref.html (both renderings
-  blank)"
+- "== html/semantics/forms/the-input-element/range-tick-marks-05-ref.html"
 html/semantics/forms/the-input-element/selection-pointer.html:
 - Selecting texts across <input type=button> should not cancel selection
 - Selecting texts across <input type=checkbox> should not cancel selection
@@ -57799,17 +57653,6 @@ html/semantics/forms/the-input-element/selection-pointer.html:
 - Selecting texts across <input type=time> should not cancel selection
 - Selecting texts across <input type=url> should not cancel selection
 - Selecting texts across <input type=week> should not cancel selection
-html/semantics/forms/the-meter-element/meter-appearance-none-even-less-good-value-rendering.html:
-- "!= html/semantics/forms/the-meter-element/reference/meter-appearance-auto-even-less-good-value-rendering.html"
-html/semantics/forms/the-meter-element/meter-appearance-none-optimum-value-rendering.html:
-- "!= html/semantics/forms/the-meter-element/reference/meter-appearance-auto-optimum-value-rendering.html"
-html/semantics/forms/the-meter-element/meter-appearance-none-rendering.html:
-- "!= html/semantics/forms/the-meter-element/reference/meter-appearance-auto-rendering-ref.html"
-html/semantics/forms/the-meter-element/meter-appearance-none-suboptimum-value-rendering.html:
-- "!= html/semantics/forms/the-meter-element/reference/meter-appearance-auto-suboptimum-value-rendering-ref.html"
-html/semantics/forms/the-meter-element/meter-min-rendering.html:
-- "== html/semantics/forms/the-meter-element/meter-min-rendering-ref.html (both renderings
-  blank)"
 html/semantics/forms/the-select-element/customizable-select-listbox/customizable-select-listbox-appearance-focused.html:
 - "== html/semantics/forms/the-select-element/customizable-select-listbox/customizable-select-listbox-appearance-focused-ref.html"
 html/semantics/forms/the-select-element/customizable-select-listbox/customizable-select-listbox-appearance-grid.html:
@@ -58118,8 +57961,6 @@ html/semantics/forms/the-select-element/customizable-select/switch-picker-appear
   while the picker is open
 - The select picker is closed if the <select> inline appearance value is changed while
   the picker is open
-html/semantics/forms/the-select-element/list-box-important-colors.html:
-- "== html/semantics/forms/the-select-element/list-box-important-colors-ref.html"
 html/semantics/forms/the-select-element/select-listbox-touch.optional.html:
 - Using touch inputs should not deselect other options in a listbox <select multiple>.
 html/semantics/forms/the-select-element/select-multiple-resize-does-not-autoscroll.html:
@@ -58893,8 +58734,6 @@ requestidlecallback/callback-timeout.html:
 - requestIdleCallback callback should time out
 resize-observer/devicepixel.html:
 - "== resize-observer/devicepixel-ref.html"
-resize-observer/devicepixel2.html:
-- "== resize-observer/devicepixel2-ref.html (both renderings blank)"
 resize-observer/fragments.html:
 - Adding 2nd fragment
 - Resizing 2nd fragment
@@ -59677,8 +59516,6 @@ web-animations/timing-model/animations/setting-the-current-time-of-an-animation.
 - Validate different value types that can be used to set current time
 web-animations/timing-model/animations/setting-the-start-time-of-an-animation.html:
 - Validate different value types that can be used to set start time
-web-animations/timing-model/animations/sync-start-times.html:
-- "== web-animations/timing-model/animations/sync-start-times-ref.html"
 web-animations/timing-model/timelines/sibling-iframe-timeline.html:
 - "[harness] TIMEOUT"
 - animation tied to another frame's timeline runs properly

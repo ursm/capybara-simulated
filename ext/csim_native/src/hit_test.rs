@@ -5,7 +5,8 @@
 // A box is placed in its stacking context by a KEY compared entry by entry, a key that runs out first painting first:
 // the stacking chain it lives in (each enclosing context or painting unit's phase and place in the tree), then its own
 // phase and place. A layer is a box, the CONTENT a box owns (its text runs and a replaced element's image), which
-// paints in the inline phase of whatever the box paints inside, or a top layer element's `::backdrop`.
+// paints in the inline phase of whatever the box paints inside, its outline, a table's collapsed borders, or a top layer
+// element's `::backdrop`.
 
 use crate::dom::{NodeId, NodeKind, RealmArena};
 use crate::style::StyleEngine;
@@ -20,9 +21,14 @@ use style::values::specified::box_::{DisplayInside, DisplayOutside};
 // inline-level content (step 7), the positioned boxes of `z-index` auto or 0 (step 8) — and a context's own `z-index`
 // below and above those.
 const PAINT_BLOCK: f64 = 0.0;
+// …the borders a table's cells share over the cells: they are drawn once, of no one box (§17.6.2).
+const PAINT_COLLAPSED: f64 = 0.1;
 const PAINT_FLOAT: f64 = 0.2;
 const PAINT_INLINE: f64 = 0.3;
 const PAINT_POSITIONED: f64 = 0.5;
+// …and between the last two the outlines of the context's boxes (step 7's of the inline boxes, step 10's of the others,
+// which "UAs may" draw there: over the content, as Chrome does, under what is positioned over it).
+const PAINT_OUTLINE: f64 = 0.4;
 // …and over the whole of the root's context — whatever `z-index` anything in it declares — the TOP LAYER: each element
 // in it a context of its own, in the order they went in, its `::backdrop` just under it (CSS Position 4 §4).
 const PAINT_TOP_LAYER: f64 = 4_294_967_296.0;
@@ -31,19 +37,22 @@ const PAINT_TOP_LAYER: f64 = 4_294_967_296.0;
 // a `@keyframes` in its delay makes one for `clip-path`, none for `mask-image`, `mix-blend-mode` or `isolation`).
 pub(crate) const STACKING_ANIMATED: [&str; 8] = ["transform", "translate", "rotate", "scale", "opacity", "filter", "backdrop-filter", "clip-path"];
 
-// What paints as one in the painting order: an element's box, the content it owns, or — of an element in the top layer
-// — its `::backdrop`, a box no other box is inside, which no DOM API answers for and the walk lays no box out for.
+// What paints as one in the painting order: an element's box, the content it owns, its outline, the borders the cells of a
+// table share, or — of an element in the top layer — its `::backdrop`, a box no other box is inside, which no DOM API
+// answers for and the walk lays no box out for.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Layer {
     Box(NodeId),
     Content(NodeId),
+    Outline(NodeId),
+    Collapsed(NodeId),
     Backdrop(NodeId),
 }
 impl Layer {
     // The element it is of, whose box it is, owns it or originates it.
     pub(crate) fn node(self) -> NodeId {
         match self {
-            Layer::Box(id) | Layer::Content(id) | Layer::Backdrop(id) => id,
+            Layer::Box(id) | Layer::Content(id) | Layer::Outline(id) | Layer::Collapsed(id) | Layer::Backdrop(id) => id,
         }
     }
 }
@@ -327,21 +336,23 @@ impl<'a> Painting<'a> {
         chain
     }
     // Where a LAYER sits in the painting order: a box; the content it owns, which paints in the inline phase of
-    // whatever the box paints inside — its own context or unit if it is one — just after the box itself; or a backdrop,
-    // just under its element in the top layer.
+    // whatever the box paints inside — its own context or unit if it is one — just after the box itself; its outline, over
+    // that; a table's collapsed borders, over its cells; or a backdrop, just under its element in the top layer.
     fn key(&mut self, layer: Layer) -> Vec<f64> {
-        let (id, content) = match layer {
-            Layer::Box(id) => (id, false),
-            Layer::Content(id) => (id, true),
+        let (id, phase) = match layer {
+            Layer::Box(id) => (id, None),
+            Layer::Content(id) => (id, Some(PAINT_INLINE)),
+            Layer::Outline(id) => (id, Some(PAINT_OUTLINE)),
+            Layer::Collapsed(id) => (id, Some(PAINT_COLLAPSED)),
             Layer::Backdrop(id) => return self.arena.top_layer_place(id).map_or_else(Vec::new, |i| vec![PAINT_TOP_LAYER, (2 * i) as f64]),
         };
         let Some(s) = self.style(id) else { return Vec::new() };
         let mut key = self.chain(id).key;
-        if !content || self.establishes(id, &s) || self.paints_as_unit(id, &s) {
+        if phase.is_none() || self.establishes(id, &s) || self.paints_as_unit(id, &s) {
             key.extend(self.place(id, &s));
         }
-        if content {
-            key.extend([PAINT_INLINE, self.order_of(id), 0.0]);
+        if let Some(phase) = phase {
+            key.extend([phase, self.order_of(id), 0.0]);
         }
         key
     }

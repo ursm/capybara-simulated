@@ -6,6 +6,7 @@ use rustc_hash::FxHashMap;
 
 use crate::dom::{NodeData, NodeId, NodeKind, RealmArena};
 use crate::style::{primary_style, StyleEngine};
+use crate::subresource_plan::{J_CSS_IMAGE, J_CSS_MASK};
 use crate::walk::WalkDisplay;
 use style::properties::ComputedValues;
 use style::values::computed::text::TextTransform;
@@ -998,12 +999,20 @@ fn box_kind(arena: &RealmArena, id: NodeId) -> i32 {
 // order the restyles reached them (the style traversal's, breadth first).
 // (…and the computed URLs it saw last, by identity — every element one declaration styles shares its — kept so no other
 // takes the address: a restyle of many elements under one rule finds them there without hashing the URL)
+// …a mask's a CORS one (CSS Masking 1 §4.1: "potentially CORS-enabled fetch", Anonymous), any other no-cors.
+struct Owed {
+    id: NodeId,
+    url: style::servo_arc::Arc<url::Url>,
+    cors: bool,
+}
 #[derive(Default)]
 pub(crate) struct CssImages {
-    owed: Vec<(NodeId, style::servo_arc::Arc<url::Url>)>,
+    owed: Vec<Owed>,
     seen: std::collections::HashSet<String>,
     recent: [Option<style::servo_arc::Arc<url::Url>>; 8],
     next_recent: usize,
+    // …and what each URL obtained, for the painter to draw (paint/images.rs).
+    pub(crate) pictures: crate::paint::Pictures,
 }
 
 impl CssImages {
@@ -1016,8 +1025,8 @@ impl CssImages {
 
 // A restyle gave element `id` the values `style` — its own, or (`pseudo`) a `::before` / `::after` box's: the images
 // they use, which a browser fetches at the rendering update that renders them — every `url()` image of the computed
-// `background-image`, `cursor`, `list-style-image` and `content` (a `cross-fade()`'s inputs, an `image-set()`'s
-// selected candidate, no `data:` URL), where it generates a box (no restyle reaches a `display: none` element's
+// `background-image`, `cursor`, `list-style-image`, `border-image-source`, `mask-image` and `content` (a `cross-fade()`'s
+// inputs, an `image-set()`'s selected candidate, no `data:` URL, and no reference to a `<mask>` of its own document), where it generates a box (no restyle reaches a `display: none` element's
 // subtree; a pseudo-element's box is its `content`) — are owed a fetch, those the page has not fetched yet.
 pub(crate) fn note_css_images(arena: &RealmArena, id: NodeId, style: &ComputedValues, pseudo: bool) {
     use style::values::computed::Image;
@@ -1063,11 +1072,20 @@ pub(crate) fn note_css_images(arena: &RealmArena, id: NodeId, style: &ComputedVa
             }
         }
     }
+    image_urls(&style.get_border().border_image_source, &mut urls);
+    let masks = urls.len();
+    for image in style.get_svg().mask_image.0.iter() {
+        image_urls(image, &mut urls);
+    }
     if urls.is_empty() {
         return;
     }
     let mut images = arena.css_images.borrow_mut();
-    for url in urls {
+    for (k, url) in urls.into_iter().enumerate() {
+        let cors = k >= masks;
+        if cors && crate::svg_geometry::own_fragment(arena, id, url.as_str()).is_some() {
+            continue;
+        }
         if images.recent.iter().flatten().any(|r| style::servo_arc::Arc::ptr_eq(r, url)) {
             continue;
         }
@@ -1076,27 +1094,28 @@ pub(crate) fn note_css_images(arena: &RealmArena, id: NodeId, style: &ComputedVa
         images.next_recent = (at + 1) % images.recent.len();
         if !images.seen.contains(url.as_str()) {
             images.seen.insert(url.as_str().to_owned());
-            images.owed.push((id, url.clone()));
+            images.owed.push(Owed { id, url: url.clone(), cors });
         }
     }
 }
 
 // The images the rendering update fetches — the page styled as it stands, what its restyles left owed
-// (`note_css_images`), in the order the restyles reached them — each `(initiator, url, referrer)`: its Resource Timing
+// (`note_css_images`), in the order the restyles reached them — each `(kind, initiator, url, referrer)`: the consumer its
+// request is planned for (subresource_plan.rs), its Resource Timing
 // initiator (`body` for a `<body background>` attribute's, which the style engine folds into `background-image` as a
 // presentational hint, `css` for every other) and the location of the sheet that declared it, which it is referred by
 // (None for its document: `StyleEngine::image_referrer`). Taken: none is owed after (subresource_obtain.rs
 // `fetchCssImages`).
-pub(crate) fn take_owed_css_images(scope: &mut v8::PinScope<'_, '_>) -> Vec<(&'static str, String, Option<String>)> {
+pub(crate) fn take_owed_css_images(scope: &mut v8::PinScope<'_, '_>) -> Vec<(u32, &'static str, String, Option<String>)> {
     let owed = with_engine(scope, |engine, arena, now| {
         engine.flush(arena, now);
         let owed = std::mem::take(&mut arena.css_images.borrow_mut().owed);
         owed.into_iter()
-            .map(|(id, url)| {
+            .map(|Owed { id, url, cors }| {
                 let attr = arena.get(id).filter(|n| n.is_html_named("body")).and_then(|n| n.plain_attr("background"));
                 let body = attr.and_then(|bg| engine.resolve_url(bg.trim())).is_some_and(|bg| bg == url.as_str());
                 let referrer = engine.image_referrer(&url).filter(|r| !r.is_empty()).map(str::to_owned);
-                (if body { "body" } else { "css" }, url.as_str().to_owned(), referrer)
+                (if cors { J_CSS_MASK } else { J_CSS_IMAGE }, if body { "body" } else { "css" }, url.as_str().to_owned(), referrer)
             })
             .collect::<Vec<_>>()
     });

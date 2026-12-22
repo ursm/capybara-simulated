@@ -1,0 +1,503 @@
+// A page's text (CSS Text Decoration 4 §5): each piece of a line the flow placed, in its owner's font and colour, over its
+// shadows and the lines under and over it, and under the one through it — those its element and the boxes it is in declare,
+// each of which draws its own across all of their text.
+
+use rustc_hash::FxHashMap;
+use style::computed_values::float::T as Float;
+use style::computed_values::text_decoration_style::T as DecorationStyle;
+use style::properties::ComputedValues;
+use style::servo_arc::Arc;
+use style::values::computed::Length;
+use style::values::generics::length::GenericLengthPercentageOrAuto;
+use style::values::generics::text::GenericTextDecorationLength;
+use style::values::specified::box_::{DisplayInside, DisplayOutside};
+use style::values::specified::text::{TextDecorationLine, TextDecorationSkipInk, TextUnderlinePosition};
+
+use super::borders::broken_line;
+use super::{affine_product, grown, inked, rect_region, Cmd, Font, Group, Owner, Painted, Painter, IDENTITY, ROW};
+use crate::canvas_path::{line_rings, Ring};
+use crate::canvas_state::Color;
+use crate::dom::{NodeId, RealmArena};
+use crate::walk::WalkDisplay;
+
+// How far above the alphabetic baseline the middle of an ideographic em box is, in ems: the box's 0.88 over it and 0.12
+// under it.
+const EM_MIDDLE: f64 = 0.38;
+// How far past the ink it skips a line stops: its own thickness, and no further than this (Chrome's).
+const MOST_SKIPPED: f64 = 13.0;
+
+// What of a piece is drawn at once: all of it, or, of one placed a character at a time, a character with the marks on it, or
+// the letters of a vertical line that lie on their side — from its left edge, in its advance, `joins` where no spacing
+// follows it.
+struct Glyphs {
+    text: String,
+    at: f64,
+    advance: f64,
+    rtl: bool,
+    upright: bool,
+    joins: bool,
+}
+
+// A box whose lines a piece is decorated by (§2: "the decorating box"): its style, and the box, None for a pseudo-element's.
+pub(super) struct Decoration {
+    style: Arc<ComputedValues>,
+    node: NodeId,
+}
+
+// One of its lines, as it is drawn: where its top is under the baseline, how thick it is, which way the other line of a
+// double one is, and whether the glyphs that cross it break it.
+pub(crate) struct Line {
+    style: DecorationStyle,
+    pub(crate) top: f64,
+    pub(crate) thickness: f64,
+    outward: f64,
+    skips: bool,
+}
+
+// Pieces of a line about to be drawn, the words of one element side by side: from the left edge of the first to the right
+// edge of the last, on one baseline, in one font.
+struct Words {
+    x: f64,
+    y: f64,
+    width: f64,
+    font: Font,
+    marker: bool,
+    glyphs: Vec<Glyphs>,
+}
+
+// The triangle a `<summary>`'s marker is (Counter Styles 3 §6.1: `disclosure-open` and `disclosure-closed` are for the UA
+// to draw), whose character few fonts have: its corners from the marker's left edge and baseline, in ems, as Chrome's.
+fn disclosure(text: &str) -> Option<[(f64, f64); 3]> {
+    match text.trim_end() {
+        "\u{25BE}" => Some([(0.0, -0.61), (0.66, -0.61), (0.33, -0.05)]),
+        "\u{25B8}" => Some([(0.0, -0.68), (0.55, -0.35), (0.0, -0.02)]),
+        "\u{25C2}" => Some([(0.55, -0.68), (0.55, -0.02), (0.0, -0.35)]),
+        _ => None,
+    }
+}
+
+impl Painter<'_> {
+    // The text pieces `rows` of `box_owner`'s, where the flow put them: those of one owner that touch — words with the space
+    // between them, which is among them where a decoration goes across it — together.
+    pub(super) fn paint_runs(&mut self, painted: &Painted, rows: &[(usize, Owner)], box_owner: NodeId) {
+        let touches = |a: &(usize, Owner), b: &(usize, Owner)| {
+            let (r, s) = (painted.row(a.0), painted.row(b.0));
+            let apart = (r[0] + r[3] - s[0]).abs().min((s[0] + s[3] - r[0]).abs());
+            (a.1.node, a.1.pseudo) == (b.1.node, b.1.pseudo) && r[2] == s[2] && r[10..] == s[10..] && apart < 0.01
+        };
+        for run in rows.chunk_by(touches) {
+            let words: Vec<usize> = run.iter().map(|&(row, _)| row).collect();
+            self.paint_run(painted, &words, run[0].1, box_owner);
+        }
+    }
+    fn paint_run(&mut self, painted: &Painted, rows: &[usize], owner: Owner, box_owner: NodeId) {
+        if !self.visible(owner.element, owner.pseudo) {
+            return;
+        }
+        // (…a generated box's text skipped where the box is; an element's own text where it skips its contents too)
+        let skipped = if owner.node != owner.element {
+            self.skipped.node(self.arena, owner.node)
+        } else {
+            self.skipped.contents_of(self.arena, owner.element)
+        };
+        if skipped {
+            return;
+        }
+        let bands: Option<Vec<([f64; 4], [f64; 6])>> = rows.iter().map(|&row| self.run_frame(painted, row, owner, box_owner)).collect();
+        let Some(bands) = bands else { return };
+        let Some((band, m)) = bands.into_iter().reduce(|(a, m), (b, _)| (super::around(a, b), m)) else { return };
+        let past = self.text_shadow_reach(owner);
+        let bounds = self.bounds(grown(inked(band), past), m);
+        if self.off_frame(bounds) {
+            return;
+        }
+        // (…a placeholder's own opacity, which is no box's: `groups_of`)
+        let placeholder = owner.pseudo.filter(|&pseudo| pseudo == "placeholder").and_then(|_| self.style(owner.element, owner.pseudo));
+        match placeholder.map(|s| f64::from(s.get_effects().opacity)).filter(|&o| o < 1.0) {
+            Some(opacity) => self.group(opacity, None, bounds, |p| p.paint_words(painted, rows, owner, box_owner, band, m)),
+            None => self.paint_words(painted, rows, owner, box_owner, band, m),
+        }
+    }
+    // …the pieces whose `run_frame`s are in `band` under `m`.
+    fn paint_words(&mut self, painted: &Painted, rows: &[usize], owner: Owner, box_owner: NodeId, band: [f64; 4], m: [f64; 6]) {
+        let Some(style) = self.style(owner.element, owner.pseudo) else { return };
+        let Some(font) = self.font(owner) else { return };
+        // (…moved from where the flow placed them as their band is)
+        let shift = band[0] - rows.iter().map(|&row| painted.row(row)[0]).fold(f64::INFINITY, f64::min);
+        let glyphs = rows.iter().flat_map(|&row| self.glyphs(painted, row, owner, shift)).collect();
+        let piece = Words { x: band[0], y: band[1] + band[3] / 2.0, width: band[2], font, marker: owner.pseudo == Some("marker"), glyphs };
+        let decorations = self.decorations(owner);
+        let baselines: Vec<f64> = decorations.iter().map(|d| self.baseline_of(painted, rows[0], owner, d, &piece)).collect();
+        let shadows = &style.get_inherited_text().text_shadow.0;
+        let skips = style.get_inherited_text().text_decoration_skip_ink != TextDecorationSkipInk::None;
+        // (…a drop-down's beside its arrow)
+        let room = super::widgets::text_room(self.arena, box_owner).filter(|r| band[0] < r[0] || band[0] + band[2] > r[0] + r[2]);
+        self.clipped(box_owner, (m != IDENTITY).then_some(m), true, |p| {
+            if let Some(room) = room {
+                p.list.cmds.extend([Cmd::Save, Cmd::Clip(rect_region(room))]);
+            }
+            let draw = |p: &mut Self| {
+                for (d, &baseline) in decorations.iter().zip(&baselines) {
+                    p.paint_lines(&piece, d, baseline, TextDecorationLine::UNDERLINE | TextDecorationLine::OVERLINE, skips);
+                }
+                let fill = style.resolve_color(&style.get_inherited_text()._webkit_text_fill_color);
+                if let Some(color) = p.ink(fill) {
+                    p.paint_glyphs(&piece, color, m);
+                }
+                for (d, &baseline) in decorations.iter().zip(&baselines) {
+                    p.paint_lines(&piece, d, baseline, TextDecorationLine::LINE_THROUGH, false);
+                }
+            };
+            // (…"the first shadow is on top", and none of the text a background is clipped to)
+            if !p.stencil {
+                for shadow in shadows.iter().rev() {
+                    let color = Color::of(style.resolve_color(&shadow.color));
+                    let [dx, dy, blur] = [shadow.horizontal.px(), shadow.vertical.px(), shadow.blur.0.px()].map(f64::from);
+                    p.paint_text_shadow(color, [dx, dy], blur, inked(band), m, draw);
+                }
+            }
+            draw(p);
+            if room.is_some() {
+                p.list.cmds.push(Cmd::Restore);
+            }
+        });
+    }
+    // The place of a text's colour among the list's: black for one drawn for its shape alone, whatever its colour.
+    fn ink(&mut self, color: style::color::AbsoluteColor) -> Option<usize> {
+        if self.stencil { Some(self.list.color(Color::rgba([0; 3], 1.0))) } else { self.color(color) }
+    }
+
+    // How far past a text its shadows reach.
+    pub(super) fn text_shadow_reach(&mut self, owner: Owner) -> f64 {
+        let Some(s) = self.style(owner.element, owner.pseudo) else { return 0.0 };
+        let reach = |s: &style::values::computed::effects::SimpleShadow| s.horizontal.px().abs().max(s.vertical.px().abs()) + 1.5 * s.blur.0.px();
+        s.get_inherited_text().text_shadow.0.iter().map(|s| f64::from(reach(s))).fold(0.0, f64::max)
+    }
+    // What `draw` draws within `band` under `m`, as a shadow `offset` from it.
+    fn paint_text_shadow(&mut self, color: Color, [dx, dy]: [f64; 2], blur: f64, band: [f64; 4], m: [f64; 6], draw: impl Fn(&mut Self)) {
+        if color.a <= 0.0 {
+            return;
+        }
+        let map = affine_product(&self.view.map, &m);
+        let blur = blur * map[0].hypot(map[1]).max(map[2].hypot(map[3]));
+        let reach = 1.5 * blur + 1.0;
+        let moved = affine_product(&m, &[1.0, 0.0, 0.0, 1.0, dx, dy]);
+        let bounds = grown(self.bounds(band, moved), reach);
+        // (…one spread so thin that none of it shows, its middle the deepest: a normal distribution's of all its ink)
+        let [_, _, w, h] = self.bounds(band, moved);
+        let deepest = w * h / (std::f64::consts::TAU * (blur / 2.0).powi(2));
+        if self.off_frame(bounds) || deepest * color.a < 0.5 / 255.0 {
+            return;
+        }
+        // (…the text just out of the frame casting one into it)
+        let [left, top, right, bottom] = self.view.reach;
+        let frame = std::mem::replace(&mut self.view.reach, [left - reach, top - reach, right + reach, bottom + reach]);
+        let stencil = std::mem::replace(&mut self.stencil, true);
+        let made = self.apart(bounds, |p| {
+            let under = p.under(Some(&moved));
+            p.list.cmds.push(under);
+            draw(p);
+        });
+        self.stencil = stencil;
+        self.view.reach = frame;
+        if let Some((list, rect)) = made {
+            let opacity = color.a;
+            let color = self.list.color(color);
+            self.list.group(Group { opacity, shadow: Some((color, blur)), ..Group::of(list, rect) });
+        }
+    }
+
+    // What piece `row` is drawn as, `shift` along the line from where the flow placed it.
+    fn glyphs(&mut self, painted: &Painted, row: usize, owner: Owner, shift: f64) -> Vec<Glyphs> {
+        let r = painted.row(row);
+        // The piece's text in the direction its bidi level gives it (the line put the pieces themselves in visual order),
+        // drawn from its left edge whichever that is.
+        let (x, width, rtl) = (r[0] + shift, r[3], r[9] != 0.0);
+        let text = painted.text(row);
+        if text == " " {
+            return Vec::new();
+        }
+        // Condensed to the advance the FLOW reserved: the layout's figure is the one every geometry query reports, so
+        // it wins where the canvas shapes the piece a little differently (it kerns; the flow sums advances).
+        if r[8] <= 0.0 {
+            return vec![Glyphs { text, at: x, advance: width, rtl, upright: false, joins: true }];
+        }
+        // A piece the flow placed a character at a time — spaced, justified, tabbed, or split across faces — is
+        // drawn the same way, each glyph at the pen step native measured it by, so it lands where the box says it
+        // does: from its right edge leftwards where it reads right to left.
+        let steps = &painted.steps[r[7] as usize..r[7] as usize + 3 * r[8] as usize];
+        let upright = self.upright(owner, &text);
+        let mut pen = if rtl { x + width } else { x };
+        let mut glyphs: Vec<Glyphs> = Vec::new();
+        for (k, ch) in text.chars().enumerate() {
+            let (adv, step) = (steps.get(3 * k).copied().unwrap_or(0.0), steps.get(3 * k + 1).copied().unwrap_or(0.0));
+            let at = if rtl { pen - step } else { pen };
+            pen = if rtl { at } else { pen + step };
+            let stands = upright.get(k) == Some(&true);
+            match glyphs.last_mut() {
+                // (…a mark with the letter it is on)
+                Some(last) if adv == 0.0 && crate::unicode::is_combining_mark(u32::from(ch)) => last.text.push(ch),
+                // (…and a vertical line's letters lying on their side as they join, but where a spacing parts them)
+                Some(last) if !upright.is_empty() && !stands && !last.upright && last.joins && adv == step => {
+                    last.text.push(ch);
+                    last.advance += adv;
+                    last.at = last.at.min(at);
+                }
+                _ => glyphs.push(Glyphs { text: ch.to_string(), at, advance: adv, rtl, upright: stands, joins: adv == step }),
+            }
+        }
+        glyphs.retain(|g| g.advance > 0.0 && !g.text.chars().all(|c| matches!(c, ' ' | '\u{a0}' | '\t')));
+        glyphs
+    }
+    fn paint_glyphs(&mut self, piece: &Words, color: usize, m: [f64; 6]) {
+        let &Words { y, font, marker, .. } = piece;
+        for &Glyphs { ref text, at, advance, rtl, upright, .. } in &piece.glyphs {
+            if let Some(corners) = disclosure(text).filter(|_| marker) {
+                let ring = corners.map(|(right, down)| (at + right * font.size, y + down * font.size)).to_vec();
+                self.list.cmds.push(Cmd::Fill(color, vec![ring], false));
+                continue;
+            }
+            let glyph = Cmd::Text { color, font, rtl, text: text.clone(), at: [at, y], max: (advance > 0.0).then_some(advance) };
+            if upright {
+                // (…turned back about the middle of its em box, which the line's central baseline goes through)
+                let (cx, cy) = (at + advance / 2.0, y - EM_MIDDLE * font.size);
+                let turned = self.under(Some(&affine_product(&m, &[0.0, -1.0, 1.0, 0.0, cx - cy, cy + cx])));
+                self.list.cmds.extend([turned, glyph, self.under(Some(&m))]);
+            } else {
+                self.list.cmds.push(glyph);
+            }
+        }
+    }
+
+    // Which of the characters of `text`, written in `owner`, stand upright in its line — empty for a horizontal line: none in
+    // a sideways one, all of them under `text-orientation: upright`, and those of `mixed` UAX #50 says (CSS Writing Modes 4 §5.1).
+    fn upright(&mut self, owner: Owner, text: &str) -> Vec<bool> {
+        let Some(style) = self.style(owner.element, owner.pseudo) else { return Vec::new() };
+        let mode = style.writing_mode;
+        if !mode.is_vertical() {
+            return Vec::new();
+        }
+        text.chars().map(|c| !mode.is_sideways() && (mode.is_upright() || crate::unicode::upright_in_vertical(c))).collect()
+    }
+
+    // The boxes the text of `owner` is decorated by, the outermost first: those it is in up to the nearest that is out of
+    // flow or an inline one of a formatting context of its own, into which none is propagated (§2.1) — nor into a marker.
+    pub(super) fn decorations(&mut self, owner: Owner) -> Vec<Decoration> {
+        let arena = self.arena;
+        let mut out = Vec::new();
+        let (mut node, mut style) = (owner.node, self.style(owner.element, owner.pseudo));
+        // (…a control's placeholder in the control)
+        let mut within = (owner.pseudo.is_some() && owner.node == owner.element).then_some(owner.element);
+        while let Some(s) = style {
+            let own = !s.get_text().text_decoration_line.is_empty();
+            let display = arena.get(node).map(|n| s.get_box().walk_display(n.rendering_tag()));
+            let apart = within.is_none()
+                && (owner.pseudo == Some("marker") && node == owner.node
+                    || s.get_box().clone_position().is_absolutely_positioned()
+                    || s.get_box().clone_float() != Float::None
+                    || display.is_some_and(|d| d.outside() == DisplayOutside::Inline && !matches!(d.inside(), DisplayInside::Flow | DisplayInside::Contents)));
+            if own {
+                out.push(Decoration { style: s, node });
+            }
+            if apart {
+                break;
+            }
+            let Some(next) = within.take().or_else(|| crate::geometry::flat_parent(arena, node)).filter(|&next| arena.is_element(next)) else { break };
+            node = next;
+            style = self.style(node, None);
+        }
+        out.reverse();
+        out
+    }
+    // The baseline the lines of `decoration` go by at `piece`: its own box's (§2.1: "drawn at the same position across the
+    // decorated text"), which text raised, lowered or of another size in it does not move.
+    fn baseline_of(&mut self, painted: &Painted, row: usize, owner: Owner, decoration: &Decoration, piece: &Words) -> f64 {
+        let r = painted.row(row);
+        let turned = r[10..16] != IDENTITY;
+        if decoration.node == owner.node || turned {
+            return piece.y;
+        }
+        let shift = piece.y - r[2];
+        let Some(node) = self.arena.get(decoration.node) else { return piece.y };
+        if let (Some(fragments), Some((over, _))) = (crate::geometry::laid_frags(self.arena, node), ascent(self.arena, &decoration.style)) {
+            let border = crate::walk::used_borders(&decoration.style)[0];
+            let padding = crate::geometry::edges(self.arena, decoration.node).map_or(0.0, |e| e[0]);
+            let baselines = fragments.iter().filter(|f| r[0] + r[3] / 2.0 >= f[0] - 1.0 && r[0] + r[3] / 2.0 <= f[0] + f[2] + 1.0).map(|f| f[1] + border + padding + over);
+            return baselines.min_by(|a, b| (a - r[2]).abs().total_cmp(&(b - r[2]).abs())).map_or(piece.y, |baseline| baseline + shift);
+        }
+        // (…a block's the line's: that of the text it holds itself there, if any does)
+        let lines = self.baselines.get_or_insert_with(|| {
+            let mut lines: FxHashMap<u64, Vec<f64>> = FxHashMap::default();
+            for row in painted.rows.chunks_exact(ROW) {
+                lines.entry(row[5].to_bits()).or_default().push(row[2]);
+            }
+            lines
+        });
+        let near = lines.get(&decoration.node.to_f64().to_bits()).into_iter().flatten().copied().min_by(|a, b| (a - r[2]).abs().total_cmp(&(b - r[2]).abs()));
+        near.filter(|b| (b - r[2]).abs() < piece.font.size).map_or(piece.y, |baseline| baseline + shift)
+    }
+    // The lines of `d` that are among `which`, across the piece, by the baseline they are drawn from.
+    fn paint_lines(&mut self, piece: &Words, d: &Decoration, baseline: f64, which: TextDecorationLine, skips: bool) {
+        let text = d.style.get_text();
+        if !text.text_decoration_line.intersects(which) || !(piece.width > 0.0) {
+            return;
+        }
+        let Some(color) = self.ink(d.style.resolve_color(&text.text_decoration_color)) else { return };
+        for line in lines(self.arena, &d.style, which) {
+            self.paint_line(piece, color, baseline, &Line { skips: skips && line.skips, ..line });
+        }
+    }
+    fn paint_line(&mut self, piece: &Words, color: usize, baseline: f64, line: &Line) {
+        let thick = line.thickness.floor().max(1.0);
+        // (…a line's top on a whole pixel, as the browsers draw it sharp)
+        let whole = |y: f64| if self.view.map[1] == 0.0 { (y + self.view.map[5] + 0.5).floor() - self.view.map[5] } else { y };
+        let top = whole(baseline + line.top);
+        let second = whole(baseline + line.top + line.outward * (line.thickness + 1.0));
+        let ([low, high], stripes) = match line.style {
+            DecorationStyle::Double => ([top.min(second), top.max(second) + thick], vec![top, second]),
+            DecorationStyle::Wavy => {
+                let middle = baseline + line.top + line.outward * (line.thickness + 1.0);
+                let reach = CREST * wave(line.thickness)[1] + line.thickness / 2.0;
+                ([middle - reach, middle + reach], vec![middle])
+            }
+            _ => ([top, top + thick], vec![top]),
+        };
+        let spans = self.uncrossed(piece, line, [low, high]);
+        let (from, to) = (piece.x, piece.x + piece.width);
+        for at in stripes {
+            match line.style {
+                DecorationStyle::Dotted | DecorationStyle::Dashed => {
+                    let middle = at + thick / 2.0;
+                    let dashes = broken_line(&[(from, middle), (to, middle)], false, thick, line.style == DecorationStyle::Dotted, [from, middle, to - from, 0.0]);
+                    let within = |[l, r]: &[f64; 2]| dashes.iter().map(|ring| super::half_plane(&super::half_plane(ring, [-1.0, 0.0, *l]), [1.0, 0.0, -r])).filter(|ring| ring.len() > 2).collect::<Vec<Ring>>();
+                    let rings = if spans == [[from, to]] { dashes } else { spans.iter().flat_map(within).collect() };
+                    self.list.cmds.push(Cmd::Fill(color, rings, false));
+                }
+                DecorationStyle::Wavy => {
+                    let rings = spans.iter().flat_map(|&[l, r]| line_rings(&waves(line.thickness, from, at, [l, r]), false, line.thickness, Vec::new())).collect();
+                    self.list.cmds.push(Cmd::Fill(color, rings, false));
+                }
+                _ => self.list.cmds.extend(spans.iter().map(|[l, r]| Cmd::FillRect(color, [*l, at, r - l, thick]))),
+            }
+        }
+    }
+    // The parts of a line across `piece`, which is between `low` and `high`, that no glyph's ink is in the way of — nor, of
+    // ideographs, which stand on it (§5.2: "UAs should not skip ink of ideographs").
+    fn uncrossed(&self, piece: &Words, line: &Line, [low, high]: [f64; 2]) -> Vec<[f64; 2]> {
+        let (from, to) = (piece.x, piece.x + piece.width);
+        if !line.skips {
+            return vec![[from, to]];
+        }
+        let past = line.thickness.min(MOST_SKIPPED);
+        let mut inks: Vec<[f64; 2]> = Vec::new();
+        for g in piece.glyphs.iter().filter(|g| !g.upright && !g.text.chars().any(|c| crate::font::is_wide_char(u32::from(c)))) {
+            let ink = crate::text::ink_across(&g.text, piece.font.face, piece.font.size, g.rtl, g.advance, [low - piece.y, high - piece.y]);
+            inks.extend(ink.into_iter().map(|[l, r]| [g.at + l - past, g.at + r + past]));
+        }
+        inks.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        let (mut at, mut out) = (from, Vec::new());
+        for [l, r] in inks {
+            if l > at {
+                out.push([at, l.min(to)]);
+            }
+            at = at.max(r);
+        }
+        if at < to {
+            out.push([at, to]);
+        }
+        out
+    }
+}
+
+// How far a line of text of style `s` reaches over and under its baseline, in whole px.
+pub(super) fn ascent(arena: &RealmArena, s: &ComputedValues) -> Option<(f64, f64)> {
+    let f = s.get_font();
+    let size = f64::from(f.font_size.computed_size().px());
+    let face = arena.faces.with(|faces| faces.laid_out(&crate::walk::face_key(f)))?;
+    Some((crate::walk::js_round(face.asc * size), crate::walk::js_round(face.desc * size)))
+}
+// The lines a box of style `s` decorates its text with that are among `which`, by the figures of its own font (§2.5, §2.8).
+pub(crate) fn lines(arena: &RealmArena, s: &ComputedValues, which: TextDecorationLine) -> Vec<Line> {
+    let text = s.get_text();
+    let lines = text.text_decoration_line & which;
+    if lines.is_empty() {
+        return Vec::new();
+    }
+    let size = f64::from(s.get_font().font_size.computed_size().px());
+    let (ascent, descent) = ascent(arena, s).unwrap_or((0.8 * size, 0.2 * size));
+    let own = || {
+        let face = arena.faces.with(|faces| faces.laid_out(&crate::walk::face_key(s.get_font())))?;
+        crate::text::own_underline(face.handle).map(|u| u.map(|v| v * size))
+    };
+    // (…a tenth of the font's size where it is `auto`, and no thinner than a pixel)
+    let auto = (size / 10.0).max(1.0);
+    let thickness = match &text.text_decoration_thickness {
+        GenericTextDecorationLength::Auto => auto,
+        GenericTextDecorationLength::FromFont => own().map_or(auto, |[_, thickness]| thickness.max(1.0)),
+        GenericTextDecorationLength::LengthPercentage(lp) => f64::from(lp.resolve(Length::new(size as f32)).px()).round().max(1.0),
+    };
+    let inherited = s.get_inherited_text();
+    let offset = match &inherited.text_underline_offset {
+        GenericLengthPercentageOrAuto::Auto => None,
+        GenericLengthPercentageOrAuto::LengthPercentage(lp) => Some(f64::from(lp.resolve(Length::new(size as f32)).px())),
+    };
+    let line = |top: f64, outward: f64, skips: bool| Line { style: text.text_decoration_style, top, thickness, outward, skips };
+    let mut out = Vec::new();
+    if lines.contains(TextDecorationLine::UNDERLINE) {
+        let position = inherited.text_underline_position;
+        let gap = (thickness / 2.0).ceil().max(1.0);
+        let top = if position.contains(TextUnderlinePosition::UNDER) || s.writing_mode.is_vertical() {
+            descent + offset.unwrap_or(0.0) + if offset.is_none() { gap } else { 0.0 }
+        } else if let Some([top, _]) = position.contains(TextUnderlinePosition::FROM_FONT).then(own).flatten() {
+            top + offset.unwrap_or(0.0)
+        } else {
+            // (…a pixel or more under the letters, or where it is asked to be from the baseline)
+            offset.unwrap_or(gap)
+        };
+        out.push(line(top, 1.0, true));
+    }
+    if lines.contains(TextDecorationLine::OVERLINE) {
+        out.push(line(-ascent - thickness.floor(), -1.0, true));
+    }
+    if lines.contains(TextDecorationLine::LINE_THROUGH) {
+        out.push(line(-ascent / 3.0 - thickness / 2.0, 1.0, false));
+    }
+    out
+}
+
+// A wavy line's length from crest to crest and how far its curves' control points are from its middle, by its thickness
+// (Chrome's, which the specification leaves to the browser).
+fn wave(thickness: f64) -> [f64; 2] {
+    [1.0 + 2.0 * (2.0 * thickness + 0.5).round(), 0.5 + (3.0 * thickness + 0.5).round()]
+}
+// …and how much of that its crests reach: the most of `3 t (1 - t) (1 - 2 t)`, the curve's height over them.
+const CREST: f64 = 0.288_675;
+// The points of one that starts at `from`, about `middle`, between `l` and `r`.
+fn waves(thickness: f64, from: f64, middle: f64, [l, r]: [f64; 2]) -> Vec<(f64, f64)> {
+    const STEPS: f64 = 16.0;
+    let [length, control] = wave(thickness);
+    // (…a cubic from the middle to the middle, both of its control points half way along it, one down and one up)
+    let first = ((l - from) / length * STEPS).floor() as i64 - 1;
+    let last = ((r - from) / length * STEPS).ceil() as i64 + 1;
+    let point = |k: i64| {
+        let (period, t) = (k.div_euclid(STEPS as i64) as f64, k.rem_euclid(STEPS as i64) as f64 / STEPS);
+        let u = 1.0 - t;
+        let x = 1.5 * u * t + t * t * t;
+        (from + (period + x) * length, middle + 3.0 * control * u * t * (u - t))
+    };
+    let points: Vec<(f64, f64)> = (first..=last).map(point).collect();
+    // (…from `l` to `r` exactly)
+    let mut out = Vec::new();
+    for pair in points.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        if b.0 <= l || a.0 >= r || b.0 <= a.0 {
+            continue;
+        }
+        let at = |x: f64| (x, a.1 + (b.1 - a.1) * (x - a.0) / (b.0 - a.0));
+        if out.is_empty() {
+            out.push(at(l.max(a.0)));
+        }
+        out.push(at(r.min(b.0)));
+    }
+    out
+}

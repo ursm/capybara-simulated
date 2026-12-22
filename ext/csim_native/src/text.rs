@@ -576,6 +576,40 @@ fn outlines(placed: &[Placed]) -> (Vec<Ring>, Vec<Sprite>, Option<(f64, f64)>) {
     (pen.rings, sprites, edges)
 }
 
+// Where the glyphs of `text`, of one bidi level, set in the face `handle` at `size` px from the pen's start — condensed to
+// `width` where the shaped line is wider — ink the band from `top` to `bottom` px below the baseline: from where to where
+// each contour, and each bitmap glyph, is in it (paint/text.rs, a line that skips the ink).
+pub(crate) fn ink_across(text: &str, handle: i32, size: f64, rtl: bool, width: f64, [top, bottom]: [f64; 2]) -> Vec<[f64; 2]> {
+    let (placed, advance) = shape(text, handle, size, &[], rtl);
+    let squeeze = if width > 0.0 && advance > width { width / advance } else { 1.0 };
+    let (rings, sprites, _) = outlines(&placed);
+    let of_ring = |ring: &Ring| {
+        let (mut l, mut r) = (f64::INFINITY, f64::NEG_INFINITY);
+        for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+            // (…the part of the side in the band, if any is)
+            let at = |y: f64| if a.1 == b.1 { a.0 } else { a.0 + (b.0 - a.0) * ((y - a.1) / (b.1 - a.1)).clamp(0.0, 1.0) };
+            if a.1.max(b.1) > top && a.1.min(b.1) < bottom {
+                let ends = if a.1 == b.1 { [a.0, b.0] } else { [at(top), at(bottom)] };
+                (l, r) = (l.min(ends[0]).min(ends[1]), r.max(ends[0]).max(ends[1]));
+            }
+        }
+        (l <= r).then_some([l, r])
+    };
+    let of_sprite = |s: &Sprite| (s.top < bottom && s.top + s.height > top).then_some([s.left, s.left + s.width]);
+    rings.iter().filter_map(of_ring).chain(sprites.iter().filter_map(of_sprite)).map(|span| span.map(|x| x * squeeze)).collect()
+}
+
+// A face's own underline, per em: how far below the baseline its top is, and its thickness (its `post` table's).
+pub(crate) fn own_underline(handle: i32) -> Option<[f64; 2]> {
+    use skrifa::raw::TableProvider;
+    let (name, scale, _) = crate::font::with_font(handle, |fm| fm.source())?;
+    let face = face(&name)?;
+    let post = face.font().post().ok()?;
+    let of = |units: f64| units * scale / face.upem();
+    let thickness = f64::from(post.underline_thickness().to_i16());
+    (thickness > 0.0).then(|| [of(-f64::from(post.underline_position().to_i16())), of(thickness)])
+}
+
 // The outlines of `text`, of one bidi level (`rtl`: an odd one), set in the face `handle` at `size` px, as `outlines` has
 // them — each character's `spacing` [letter, word] px after it on the line, none of them a ligature then (CSS Text 3 §7.2)
 // — condensed to `width` where the shaped line is wider: an SVG `<text>`'s stretch, whose advance the layout measured
@@ -721,7 +755,7 @@ impl Placement {
     // The window, a shadow's blur widening it.
     fn shown(&self) -> [f64; 4] {
         let [l, t, r, b] = self.window;
-        let reach = crate::canvas::blur_reach(crate::canvas::blur_radius(self.shadow_blur), (r - l).max(0.0) as usize, (b - t).max(0.0) as usize) as f64;
+        let reach = crate::canvas::blur_reach(crate::canvas::blur_box(self.shadow_blur), (r - l).max(0.0) as usize, (b - t).max(0.0) as usize) as f64;
         [l - reach, t - reach, r + reach, b + reach]
     }
 }

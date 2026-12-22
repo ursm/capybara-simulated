@@ -925,26 +925,27 @@ pub(crate) fn client_box(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
 }
 
 // The sizes a ResizeObserver observes of `id` (Resize Observer §3.4.8), `[border width, border height, content width,
-// content height, padding-left, padding-top, vertical, zoom]`: its border area and content area as the layout sized them —
-// unrounded, and no `transform` changes them ("observations will not be triggered by CSS transforms") — in its own
-// coordinate space, its zoom undone (`zoom_of`; Chrome's and Firefox's `zoom: 2; width: 50px` box observes 50), whether
-// its writing mode is vertical, whose inline size is a height, and the zoom, which its device pixels have. None where it
-// has none: no box, a box-less one, and a non-replaced inline one ("non-replaced inline Elements will always have an empty
-// content rect").
-pub(crate) fn observed_sizes(arena: &RealmArena, id: NodeId) -> Option<[f64; 8]> {
+// content height, padding-left, padding-top, vertical, zoom, content x, content y]`: its border area and content area as
+// the layout sized them — unrounded, and no `transform` changes them ("observations will not be triggered by CSS
+// transforms") — in its own coordinate space, its zoom undone (`zoom_of`; Chrome's and Firefox's `zoom: 2; width: 50px` box
+// observes 50), whether its writing mode is vertical, whose inline size is a height, the zoom, which its device pixels
+// have, and where on the page its content area is, which they are counted from. None where it has none: no box, a box-less
+// one, and a non-replaced inline one ("non-replaced inline Elements will always have an empty content rect").
+pub(crate) fn observed_sizes(arena: &RealmArena, id: NodeId) -> Option<[f64; 10]> {
     let style = box_style(arena, id)?;
     if is_boxless(arena, id, &style) || non_replaced_inline(arena, id, &style) {
         return None;
     }
-    let [_, _, w, h] = placed_box(arena, id)?;
+    let [x, y, w, h] = placed_box(arena, id)?;
     let e = edges(arena, id).unwrap_or([0.0; 12]);
+    let at = [x + e[3] + e[7], y + e[0] + e[4]];
     let [cw, ch] = [(w - e[1] - e[3] - e[5] - e[7]).max(0.0), (h - e[0] - e[2] - e[4] - e[6]).max(0.0)];
     let zoom = style.effective_zoom.value();
     // (…in the style engine's own precision: a 50px box zoomed by 0.1 is 5 wide, and 50 again)
     let unzoomed = |v: f64| if zoom == 1.0 { v } else { f64::from(v as f32 / zoom) };
     let [w, h, cw, ch, left, top] = [w, h, cw, ch, e[3], e[0]].map(unzoomed);
     let zoom = f64::from(zoom);
-    Some([w, h, cw, ch, left, top, f64::from(u8::from(style.writing_mode.is_vertical())), zoom])
+    Some([w, h, cw, ch, left, top, f64::from(u8::from(style.writing_mode.is_vertical())), zoom, at[0], at[1]])
 }
 
 // The VIEWPORT a frame element gives the document inside it, `[x, y, w, h]` in this one's viewport: its box less its

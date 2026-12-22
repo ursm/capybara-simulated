@@ -38,6 +38,20 @@ RSpec.describe 'native layout replaced-leaf' do
     expect(rendered_width(row, 'select')).to be_within(0.05).of(292.89)
   end
 
+  # A drop-down select is a `normal` line of its own font and an arrow — the line whatever its `line-height` — and one of
+  # `appearance: none` the line it asks for, with no arrow; every control's own size is zoomed with it. Chrome's sizes.
+  it 'sizes a select by its font and its appearance, and a control by its zoom' do
+    session = simulated_session(page(<<~HTML))
+      <select style="font:20px monospace"><option>Zoom</select><select style="line-height:40px"><option>Zoom</select>
+      <select style="appearance:none"><option>Zoom</select><select style="appearance:none;line-height:40px"><option>Zoom</select>
+      <select style="zoom:2"></select><input type=checkbox style="zoom:2"><input type=color style="zoom:2">
+      <meter style="zoom:2"></meter><progress style="zoom:2"></progress>
+    HTML
+    session.visit '/'
+    sizes = session.evaluate_script('[...document.body.children].map((e) => { const r = e.getBoundingClientRect(); return [r.width, r.height]; })')
+    expect(sizes).to eq([[70, 31], [57, 19], [37, 17], [37, 42], [44, 38], [26, 26], [100, 54], [160, 32], [320, 32]])
+  end
+
   # The width a replaced box wants of itself is what its height gives it through its ratio, where it declares one or a
   # `min-height` / `max-height` leaves it one: the box shrunk to fit around it is that wide, and a flex item starts there.
   # Read off its natural width alone, an icon of `height: 16px` and a square view box was nothing wide in such a box (and
