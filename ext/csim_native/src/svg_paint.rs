@@ -36,7 +36,7 @@ pub(crate) type Objects = FxHashMap<NodeId, (usize, [f64; 4])>;
 // The document of the outer `<svg>` `svg` (None: nothing to draw), whose viewport coordinates `page` maps to the
 // picture, `size` pixels; `clipped`, to its content box, inside its own effects — a filter's shadow falls outside it.
 pub(crate) fn document(arena: &RealmArena, engine: &crate::style::StyleEngine, svg: NodeId, page: Affine, size: [f64; 2], clipped: bool, objects: &Objects) -> Option<Document> {
-    let [x, y, w, h] = geometry::content_box(arena, svg)?;
+    let [x, y, w, h] = geometry::content_box(arena, svg).filter(|_| !arena.get(svg).is_some_and(geometry::viewbox_empty))?;
     let (m, vp) = geometry::root_map(arena, svg, w, h)?;
     let page = geometry::then(&page, &geometry::translation(x, y));
     let s = geometry::style(arena, svg)?;
@@ -50,7 +50,7 @@ pub(crate) fn document(arena: &RealmArena, engine: &crate::style::StyleEngine, s
                 return None;
             }
             // (…its effects those of a CSS box: in its pixels whatever its `viewBox`, and of that box)
-            let effects = writer.effects(svg, &s, [w, h], false);
+            let effects = writer.effects(svg, &s, At { m: page, vp: [w, h] }, false);
             let clip = if clipped { writer.clipping([0.0, 0.0, w, h]) } else { String::new() };
             writer.group(&page, &effects, |writer| {
                 if !effects.is_empty() {
@@ -187,7 +187,7 @@ impl<'a> Writer<'a> {
         }
         let (own, vp) = geometry::into(arena, id, n, Some(&s), at.vp);
         let at = At { m: geometry::then(&at.m, &own), vp };
-        let effects = self.effects(id, &s, vp, true);
+        let effects = self.effects(id, &s, at, true);
         match &*n.local_name {
             "g" | "a" | "switch" => self.group(&own, &effects, |w| w.children(Some(n), at)),
             "svg" => {
@@ -199,7 +199,10 @@ impl<'a> Writer<'a> {
             "text" => self.group(&own, &effects, |w| w.text(id, at)),
             "image" if !geometry::invisible(&s) => self.group(&own, &effects, |w| w.image(id, n, &s, vp)),
             // (…one of a `<use>`'s instance has no box, and so no content painted)
-            "foreignObject" if !geometry::in_use_instance() => {
+            "foreignObject" => {
+                if geometry::in_use_instance() {
+                    return;
+                }
                 let Some(&(object, [x, y, w, h])) = self.objects.get(&id) else { return };
                 let Some(back) = geometry::invert(&at.m) else { return };
                 self.group(&own, &effects, |writer| {
@@ -218,7 +221,7 @@ impl<'a> Writer<'a> {
     // unless its `overflow` is visible.
     fn viewport(&mut self, n: &NodeData, s: &ComputedValues, rect: [f64; 4], at: At) {
         let [x, y, w, h] = rect;
-        if !(w > 0.0 && h > 0.0) {
+        if !(w > 0.0 && h > 0.0) || geometry::viewbox_empty(n) {
             return;
         }
         let (map, vp) = geometry::viewbox_map(n, w, h);
@@ -246,7 +249,7 @@ impl<'a> Writer<'a> {
                     return w.element(target, at, size);
                 }
                 let Some(ts) = geometry::style(arena, target) else { return };
-                let effects = w.effects(target, &ts, vp, true);
+                let effects = w.effects(target, &ts, at, true);
                 w.group(&IDENTITY, &effects, |w| w.viewport(tn, &ts, [0.0, 0.0, size[0].unwrap_or(vp[0]), size[1].unwrap_or(vp[1])], at));
             });
         });
@@ -382,7 +385,7 @@ impl<'a> Writer<'a> {
     }
     // …and as a whole (its group's attributes): its opacity, blending, clip, mask and filters. (An outer `<svg>`'s clip is
     // its box's, which the painter lays down: not `clipped` here.)
-    fn effects(&mut self, id: NodeId, s: &ComputedValues, vp: [f64; 2], clipped: bool) -> String {
+    fn effects(&mut self, id: NodeId, s: &ComputedValues, At { m, vp }: At, clipped: bool) -> String {
         use style::computed_values::isolation::T as Isolation;
         use style::computed_values::mix_blend_mode::T as Blend;
         let mut out = String::new();
@@ -403,7 +406,7 @@ impl<'a> Writer<'a> {
         if let Some(mask) = self.mask(s, vp) {
             let _ = write!(out, r#" mask="url(#{mask})""#);
         }
-        let filters = self.filters(s);
+        let filters = self.filters(s, &m);
         if !filters.is_empty() {
             let _ = write!(out, r#" filter="{}""#, escaped(&filters));
         }
@@ -529,7 +532,7 @@ impl<'a> Writer<'a> {
             let s = geometry::style(arena, id)?;
             let length = |name: &str, basis: f64, or: f64| geometry::attr_length(n, Some(&s), name, basis).unwrap_or(or);
             let (width, height) = (length("markerWidth", at.vp[0], 3.0), length("markerHeight", at.vp[1], 3.0));
-            if !(width > 0.0 && height > 0.0) {
+            if !(width > 0.0 && height > 0.0) || geometry::viewbox_empty(n) {
                 return None;
             }
             let (_, vp) = geometry::viewbox_map(n, width, height);
@@ -645,28 +648,31 @@ impl<'a> Writer<'a> {
     }
 
     // An element's filters (Filter Effects 1): each function as computed, each `<filter>` it names copied — its primitives
-    // as written, but for the colours the cascade gives them. One that names none is left out.
-    fn filters(&mut self, s: &ComputedValues) -> String {
+    // as written, but for the colours the cascade gives them. One that names none is left out. An offset is written `turned`:
+    // the renderer filters the picture upright, whatever the user space's map to it, `m`, makes of its axes.
+    fn filters(&mut self, s: &ComputedValues, m: &Affine) -> String {
         use style::values::generics::effects::GenericFilter as Filter;
+        let turned = turned(m);
         let mut out: Vec<String> = Vec::new();
         for filter in s.get_effects().filter.0.iter() {
             match filter {
                 Filter::Url(url) => {
                     let Some(id) = self.reference(url, "filter") else { continue };
-                    let name = self.resource(id, Space::of([0.0; 2]), |w, name| w.copied(id, Some(name)));
+                    let name = self.resource(id, Space { m: turned, ..Space::of([0.0; 2]) }, |w, name| w.copied(id, Some(name), &turned));
                     out.extend(name.map(|name| format!("url(#{name})")));
                 }
                 Filter::DropShadow(shadow) => {
                     let (color, alpha) = color(s, &shadow.color);
                     let color = color.replacen("rgb(", "rgba(", 1).replace(')', &format!(",{alpha})"));
-                    out.push(format!("drop-shadow({color} {}px {}px {}px)", shadow.horizontal.px(), shadow.vertical.px(), shadow.blur.0.px()));
+                    let [dx, dy] = geometry::apply(&turned, f64::from(shadow.horizontal.px()), f64::from(shadow.vertical.px()));
+                    out.push(format!("drop-shadow({color} {dx}px {dy}px {}px)", shadow.blur.0.px()));
                 }
                 function => out.push(function.to_css_string()),
             }
         }
         out.join(" ")
     }
-    fn copied(&mut self, id: NodeId, name: Option<&str>) -> Option<()> {
+    fn copied(&mut self, id: NodeId, name: Option<&str>, turned: &Affine) -> Option<()> {
         let arena = self.arena;
         let n = arena.get(id)?;
         let tag = &*n.local_name;
@@ -674,10 +680,17 @@ impl<'a> Writer<'a> {
         if let Some(name) = name {
             let _ = write!(self.out, r#" id="{name}""#);
         }
+        let offset = *turned != IDENTITY && matches!(tag, "feOffset" | "feDropShadow");
+        if offset {
+            let or = if tag == "feOffset" { 0.0 } else { 2.0 };
+            let by = |name: &str| n.plain_attr(name).and_then(|v| geometry::attr_length_of(v, None, 0.0)).unwrap_or(or);
+            let [dx, dy] = geometry::apply(turned, by("dx"), by("dy"));
+            let _ = write!(self.out, r#" dx="{dx}" dy="{dy}""#);
+        }
         const COLORS: [&str; 3] = ["flood-color", "flood-opacity", "lighting-color"];
         for (key, value) in &n.attributes {
             let plain = key.starts_with(|c: char| c.is_ascii_alphabetic()) && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') && !matches!(key.as_str(), "id" | "class" | "style" | "xmlns" | "href");
-            if plain && !COLORS.contains(&key.as_str()) {
+            if plain && !COLORS.contains(&key.as_str()) && !(offset && matches!(key.as_str(), "dx" | "dy")) {
                 let _ = write!(self.out, r#" {key}="{}""#, escaped(value));
             }
         }
@@ -689,7 +702,7 @@ impl<'a> Writer<'a> {
         self.out.push('>');
         for &c in &n.children {
             if arena.get(c).is_some_and(|n| geometry::is_svg(n) && n.local_name.starts_with("fe") && n.local_name.bytes().all(|b| b.is_ascii_alphanumeric())) {
-                self.copied(c, None);
+                self.copied(c, None, turned);
             }
         }
         let _ = write!(self.out, "</{tag}>");
@@ -726,6 +739,15 @@ fn opacity(opacity: &style::values::computed::svg::SVGOpacity) -> f64 {
         style::values::generics::svg::GenericSVGOpacity::Opacity(o) => f64::from(*o),
         _ => 1.0,
     }
+}
+// What a map does to an offset beside the scale the renderer gives it (tiny-skia's `get_scale`): its turn, its mirroring and
+// its skew — the identity where it has none.
+fn turned(&[a, b, c, d, ..]: &Affine) -> Affine {
+    let (x, y) = (a.hypot(c), b.hypot(d));
+    if (b == 0.0 && c == 0.0 && a > 0.0 && d > 0.0) || x == 0.0 || y == 0.0 {
+        return IDENTITY;
+    }
+    [a / x, b / y, c / x, d / y, 0.0, 0.0]
 }
 // …a transform, nothing for the identity.
 fn transform(name: &str, m: &Affine) -> String {

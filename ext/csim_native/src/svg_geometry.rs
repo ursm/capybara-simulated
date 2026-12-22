@@ -248,6 +248,10 @@ pub(crate) fn numbers(s: &str) -> Vec<f64> {
     out
 }
 
+// Whether an element's `viewBox` is of no width or no height, which "disables rendering of the element" (SVG 2 §8.6).
+pub(crate) fn viewbox_empty(n: &NodeData) -> bool {
+    n.plain_attr("viewBox").map(numbers).is_some_and(|v| v.len() == 4 && v[2] >= 0.0 && v[3] >= 0.0 && (v[2] == 0.0 || v[3] == 0.0))
+}
 // The map a viewport — its size `w` x `h` — makes of the user space its `viewBox` gives (`preserveAspectRatio`'s align
 // and meet or slice), the identity where it has none; and the size of that user space.
 pub(crate) fn viewbox_map(n: &NodeData, w: f64, h: f64) -> (Affine, [f64; 2]) {
@@ -334,12 +338,22 @@ pub(crate) fn element_transform(arena: &RealmArena, id: NodeId, n: &NodeData, s:
     let bounds = match b.transform_box {
         TransformBox::ViewBox => Some([0.0, 0.0, vp[0], vp[1]]),
         TransformBox::FillBox | TransformBox::ContentBox => local_bbox(arena, id, vp),
-        // (…a stroke that does not scale is of no size before the transform is known: the fill box's, as WPT's
-        // svgbox-stroke-box-003 has it)
-        TransformBox::StrokeBox | TransformBox::BorderBox if still_stroke(s) => local_bbox(arena, id, vp),
-        TransformBox::StrokeBox | TransformBox::BorderBox => bbox_in(arena, id, vp, Extent::STROKED),
+        // (…a stroke that does not scale is of no size before the transform is known, and none of the box — its own or a
+        // container's: WPT's svgbox-stroke-box-003 and -005, and Firefox; Chrome counts one inside a container)
+        TransformBox::StrokeBox | TransformBox::BorderBox => bbox_in(arena, id, vp, Extent { still: false, ..Extent::STROKED }),
     };
-    let reference = bounds.map_or([0.0; 4], |r| [r[0], r[1], r[2] - r[0], r[3] - r[1]]);
+    // (…a `<use>`'s and an inner `<svg>`'s in the space its `x` and `y` make, which they move after its transform: Chrome and
+    // Firefox)
+    let [x, y] = match &*n.local_name {
+        _ if matches!(b.transform_box, TransformBox::ViewBox) => [0.0; 2],
+        "use" => [("x", 0), ("y", 1)].map(|(name, axis)| attr_length(n, Some(s), name, vp[axis]).unwrap_or(0.0)),
+        "svg" => {
+            let [x, y, ..] = inner_viewport(n, Some(s), vp);
+            [x, y]
+        }
+        _ => [0.0; 2],
+    };
+    let reference = bounds.map_or([0.0; 4], |r| [r[0] - x, r[1] - y, r[2] - r[0], r[3] - r[1]]);
     let rect = euclid::default::Rect::new(
         euclid::default::Point2D::origin(),
         euclid::default::Size2D::new(Length::new((reference[2] * zoom) as f32), Length::new((reference[3] * zoom) as f32)),
@@ -841,16 +855,17 @@ pub(crate) fn shape_bbox(shape: &Shape) -> Option<[f64; 4]> {
 fn local_bbox(arena: &RealmArena, id: NodeId, vp: [f64; 2]) -> Option<[f64; 4]> {
     bbox_in(arena, id, vp, Extent::DRAWN)
 }
-// What a bounding box is of: each shape's stroke too, where it is stroked (SVGBoundingBoxOptions' `stroke`), and which
-// user spaces.
+// What a bounding box is of: each shape's stroke too, where it is stroked (SVGBoundingBoxOptions' `stroke`) — `still`: one
+// that does not scale among them — and which user spaces.
 #[derive(Clone, Copy)]
 struct Extent {
     stroke: bool,
+    still: bool,
     zoom: Zoom,
 }
 impl Extent {
-    const DRAWN: Extent = Extent { stroke: false, zoom: Zoom::Drawn };
-    const STROKED: Extent = Extent { stroke: true, zoom: Zoom::Drawn };
+    const DRAWN: Extent = Extent { stroke: false, still: true, zoom: Zoom::Drawn };
+    const STROKED: Extent = Extent { stroke: true, still: true, zoom: Zoom::Drawn };
 }
 fn bbox_in(arena: &RealmArena, id: NodeId, vp: [f64; 2], of: Extent) -> Option<[f64; 4]> {
     let n = arena.get(id).filter(|n| is_svg(n))?;
@@ -868,7 +883,7 @@ fn bbox_in(arena: &RealmArena, id: NodeId, vp: [f64; 2], of: Extent) -> Option<[
         let sh = shape(n, s.as_deref(), vp)?;
         let fill = shape_bbox(&sh);
         return match (of.stroke, s.as_deref()) {
-            (true, Some(s)) => union_boxes(fill, stroke_bbox(&sh, s, vp)),
+            (true, Some(s)) if of.still || !still_stroke(s) => union_boxes(fill, stroke_bbox(&sh, s, vp)),
             _ => fill,
         };
     }
@@ -976,10 +991,14 @@ pub(crate) fn use_target(arena: &RealmArena, id: NodeId, n: &NodeData) -> Option
 pub(crate) fn referenced(arena: &RealmArena, from: NodeId, reference: &str) -> Option<NodeId> {
     let (document, id) = reference.split_once('#')?;
     if !document.is_empty() {
-        let own = arena.document_url(arena.shadow_including_root(from), false);
+        let doc = arena.shadow_including_root(from);
+        let own = arena.document_url(doc, false);
         let own = own.split('#').next().filter(|own| !own.is_empty())?;
-        if document != own && ada_url::Url::parse(document, Some(own)).ok()?.href() != own {
-            return None;
+        if document != own {
+            let base = crate::url_ops::base_element_url(arena, doc, own, None).and_then(|(_, base)| base);
+            if ada_url::Url::parse(document, Some(base.as_deref().unwrap_or(own))).ok()?.href() != own {
+                return None;
+            }
         }
     }
     let units: Vec<u16> = id.encode_utf16().collect();
@@ -1163,7 +1182,18 @@ pub(crate) fn text_layout(arena: &RealmArena, text: NodeId, part: Option<NodeId>
     // (…each measured: its advance, and its ascent and descent at its size — whole pixels at the scale it is drawn at,
     // its CTM's (Chrome's "screen font size scaling factor": a 20px text under a viewBox's 2× has an ascent of 18 where
     // the font's is 17.82, a descent of 4.5 where it is 4.32))
-    let scale = placed(arena, text, Zoom::Dom).map_or(1.0, |(m, _, _)| scale_of(&m));
+    // (…one asked for by its own transform or a container's, which goes by its box, measured at a scale of 1)
+    thread_local! {
+        static SCALING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    struct Scaling;
+    impl Drop for Scaling {
+        fn drop(&mut self) {
+            SCALING.set(false);
+        }
+    }
+    let scaling = (!SCALING.replace(true)).then_some(Scaling);
+    let scale = scaling.and_then(|_scaling| placed(arena, text, Zoom::Dom)).map_or(1.0, |(m, _, _)| scale_of(&m));
     let mut fragments: Vec<Fragment> = Vec::with_capacity(stretches.len());
     let rtl = style(arena, text)?.get_inherited_box().direction == style::computed_values::direction::T::Rtl;
     let levels = bidi_levels(stretches.iter().map(|st| &st.chars[..]), rtl);
@@ -1204,27 +1234,35 @@ pub(crate) fn text_layout(arena: &RealmArena, text: NodeId, part: Option<NodeId>
         }
         at += st.chars.len();
     }
-    // (…each chunk laid out from where the one before ends, or its own `x`, and anchored there, the first's `dx` taken)
+    // (…each chunk laid out from where the one before ends, or its own `x`, each character then moved by the `dx`s up to it
+    // in LOGICAL order, and anchored there, the first's `dx` taken: SVG 2 §11.5's algorithm, Chrome and Firefox)
     let mut pen = 0.0;
     let ends: Vec<usize> = chunks.iter().skip(1).map(|c| c.0).chain([fragments.len()]).collect();
     for ((&(from, owner, x), &to), levels) in chunks.iter().zip(&ends).zip(&orders) {
         let chunk = &mut fragments[from..to];
         let order = unicode_bidi::BidiInfo::reorder_visual(levels);
         pen = x.unwrap_or(pen);
+        let at = pen + chunk.first().map_or(0.0, |f| f.dx);
         for &i in &order {
-            chunk[i].x = pen + chunk[i].dx;
-            pen = chunk[i].x + chunk[i].advance;
+            chunk[i].x = pen;
+            pen += chunk[i].advance;
         }
-        let extent = pen - order.first().map_or(pen, |&i| chunk[i].x);
+        let mut moved = 0.0;
+        for f in chunk.iter_mut() {
+            moved += f.dx;
+            f.x += moved;
+        }
+        pen += moved;
+        let (start, end) = chunk.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(start, end), f| (start.min(f.x), end.max(f.x + f.advance)));
         let s = style(arena, owner)?;
         let rtl = s.get_inherited_box().direction == style::computed_values::direction::T::Rtl;
         let back = match (s.get_inherited_svg().clone_text_anchor(), rtl) {
-            (Anchor::Start, false) | (Anchor::End, true) => 0.0,
-            (Anchor::Middle, _) => extent / 2.0,
-            (Anchor::End, false) | (Anchor::Start, true) => extent,
+            (Anchor::Start, false) | (Anchor::End, true) => start,
+            (Anchor::Middle, _) => (start + end) / 2.0,
+            (Anchor::End, false) | (Anchor::Start, true) => end,
         };
         for f in chunk {
-            f.x -= back;
+            f.x += at - back;
         }
     }
     Some(fragments)
@@ -1744,10 +1782,11 @@ fn takes_point(s: Option<&ComputedValues>, sh: &Shape, ux: f64, uy: f64, vp: [f6
     }
     (fill && in_fill(sh, ux, uy, nonzero)) || (stroke && half > 0.0 && in_stroke(sh, ux, uy, half))
 }
-// Half a shape's `stroke-width` (its initial 1's where it is a context value), its percentage of the viewport's diagonal.
+// Whether a shape's stroke is of one width whatever its transform (SVG 2 §8.12).
 pub(crate) fn still_stroke(s: &ComputedValues) -> bool {
     s.get_svg().vector_effect.contains(style::values::computed::VectorEffect::NON_SCALING_STROKE)
 }
+// Half a shape's `stroke-width` (its initial 1's where it is a context value), its percentage of the viewport's diagonal.
 pub(crate) fn half_stroke(s: &ComputedValues, vp: [f64; 2]) -> f64 {
     match &s.get_inherited_svg().stroke_width {
         style::values::generics::svg::GenericSVGLength::LengthPercentage(lp) => px(&lp.0, diagonal(vp), zoom_of(Some(s))) / 2.0,
@@ -2340,7 +2379,7 @@ pub(crate) fn bbox(arena: &RealmArena, id: NodeId, fill: bool, stroke: bool) -> 
     let (_, _, vp) = placed(arena, id, Zoom::Dom).filter(|&(_, outer, _)| !undisplayed_in(arena, id, outer))?;
     let n = arena.get(id)?;
     let bounds = |stroke| {
-        let of = Extent { stroke, zoom: Zoom::Dom };
+        let of = Extent { stroke, still: true, zoom: Zoom::Dom };
         if &*n.local_name == "svg" { children_bbox(arena, n, vp, &IDENTITY, of) } else { bbox_in(arena, id, vp, of) }
     };
     let b = if stroke { union_boxes(bounds(false).filter(|_| fill), bounds(true)) } else { bounds(false) }?;

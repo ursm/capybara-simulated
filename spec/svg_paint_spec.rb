@@ -406,4 +406,31 @@ RSpec.describe 'painted SVG' do
     HTML
     expect_pixels(image, {[60, 11] => [128, 0, 128], [15, 60] => [255, 0, 0], [35, 60] => [0, 0, 255], [80, 60] => [0, 0, 255], [150, 23] => [0, 128, 128], [150, 16] => [255, 0, 0]})
   end
+
+  # (…`own.html#i` of another directory by the `<base>`, an element of another document)
+  it 'draws nothing of a foreignObject in a use, of an empty viewBox, or of another document' do
+    image = painted(<<~HTML)
+      <base href="/sub/"><svg width=200 height=50><defs><foreignObject id=f width=30 height=30><p>x</p></foreignObject><rect id=i width=30 height=30 /></defs><use href="#f"/><use id=u x=50 /><rect x=150 width=30 height=30 fill=green /></svg>
+      <svg width=50 height=50 viewBox="0 0 0 10"><rect width=5 height=5 fill=red /></svg>
+      <script>u.setAttribute('href', `${location.href.split('#')[0].split('/').pop() || '.'}#i`)</script>
+    HTML
+    expect_pixels(image, {[5, 28] => white, [65, 15] => white, [165, 15] => [0, 128, 0], [2, 52] => white})
+  end
+
+  it 'draws an svg of a fractional size unscaled, to its last pixel' do
+    image = painted(<<~HTML, css: 'svg{position:absolute}')
+      <svg style="left:10px;top:10px;width:200.5px;height:20px"><path d="M50.5 0V20M180.5 0V20" stroke=black /></svg>
+      <svg style="left:100.5px;top:50.5px" width=20 height=20><rect width=20 height=20 fill=blue /></svg>
+    HTML
+    expect_pixels(image, {[60, 20] => black, [190, 20] => black, [101, 51] => [0, 0, 255], [120, 70] => [0, 0, 255], [121, 60] => white})
+  end
+
+  it "turns a filter's offset with the element" do
+    image = painted(<<~HTML)
+      <svg width=200 height=100><filter id=f x=-1 y=-1 width=3 height=3><feDropShadow dx=10 dy=10 stdDeviation=0 flood-color=red /></filter>
+      <g transform="rotate(90 40 40)" style="filter:drop-shadow(10px 10px 0 red)"><rect x=20 y=20 width=40 height=40 /></g>
+      <g transform="translate(180) scale(-1 1)" filter="url(#f)"><rect x=20 y=20 width=40 height=40 /></g></svg>
+    HTML
+    expect_pixels(image, {[15, 50] => [255, 0, 0], [30, 65] => [255, 0, 0], [65, 50] => white, [115, 50] => [255, 0, 0], [140, 65] => [255, 0, 0], [165, 50] => white})
+  end
 end

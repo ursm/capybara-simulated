@@ -465,4 +465,36 @@ RSpec.describe 'SVG geometry' do
     lefts = s.evaluate_script('[r, l, e].map((el) => el.getBoundingClientRect().x)')
     expect(lefts).to match([be_within(0.5).of(199.88), be_within(0.5).of(45.78), be_within(0.5).of(262.19)])
   end
+
+  # A transform about the element's own box: a text's, whose metrics go by its scale; a `<use>`'s and an inner `<svg>`'s
+  # without the `x` and `y` they are moved by after it (Chrome's figures; Firefox's matrices are the same).
+  it 'transforms a text, a use and an inner svg about their own boxes' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><style>body{margin:0;font:20px "Liberation Sans"}svg{display:block} .b{transform-box:fill-box;transform-origin:center}</style>
+      <svg width=400 height=300><defs><rect id=q width=30 height=30 /></defs>
+        <text id=t class=b x=50 y=100 transform="rotate(90)">Hello</text><g id=g class=b transform="rotate(90)"><text x=150 y=100>Hello</text></g>
+        <use id=u class=b href="#q" x=100 transform="rotate(90)"/><svg id=i class=b x=200 y=100 width=40 height=40 transform="rotate(90)"><rect width=20 height=20 /></svg>
+      </svg>
+    HTML
+    s.visit '/'
+    rects = s.evaluate_script('[t, g, u, i].map((el) => { const b = el.getBoundingClientRect(); return [b.x, b.y, b.width, b.height]; })')
+    expect(rects).to match([
+      [61.79, 70.21, 22, 45.58],
+      [161.79, 70.21, 22, 45.58],
+      [0, 100, 30, 30],
+      [-100, 200, 20, 20]
+    ].map {|box| box.map {|v| be_within(0.5).of(v) } })
+  end
+
+  # A `dx` moves what follows it in logical order, and the text is anchored where that leaves it (Chrome 158, Firefox).
+  it 'moves a right-to-left text by its dx' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><style>body{margin:0;font:16px "Liberation Sans"}</style>
+      <svg width=600 height=200><text id=a x=300 y=20>שלום <tspan dx=8>שלום</tspan></text><text id=b x=300 y=50>שלום<tspan dx=-8>שלום</tspan></text>
+      <text id=c x=300 y=80 direction=rtl>שלום <tspan dx=8>שלום</tspan> שלום</text><text id=d x=300 y=110 direction=rtl text-anchor=end>שלום <tspan dx=20>abc</tspan></text></svg>
+    HTML
+    s.visit '/'
+    boxes = s.evaluate_script('[a, b, c, d].map((el) => [el.getBBox().x, el.getBBox().width])')
+    expect(boxes).to match([[300, 66.78], [300, 78.34], [193.61, 106.39], [300, 45.41]].map {|box| box.map {|v| be_within(0.5).of(v) } })
+  end
 end

@@ -623,11 +623,12 @@ impl Painter<'_> {
         // (…what a filter of its own draws, wherever that falls)
         let filtered = crate::style::primary_style(arena, el).is_some_and(|s| !s.get_effects().filter.0.is_empty());
         let map = affine_product(&[1.0, 0.0, 0.0, 1.0, self.dx, self.dy], &m);
-        let map = if m[..4] == [1.0, 0.0, 0.0, 1.0] { snapped(&map, content) } else { map };
+        let upright = m[..4] == [1.0, 0.0, 0.0, 1.0];
+        let (map, frame) = if upright { snapped(&map, content) } else { (map, transformed_bounds(&map, content, 0.0, 0.0)) };
         let bounds = if filtered {
             None
         } else if clips {
-            Some(transformed_bounds(&map, content, 0.0, 0.0))
+            Some(frame)
         } else {
             let drawn = crate::svg_geometry::with_instance_styles(self.engine, || crate::svg_geometry::content_rect(arena, el));
             drawn.map(|[x, y, w, h]| [x + self.dx, y + self.dy, w, h])
@@ -652,8 +653,10 @@ impl Painter<'_> {
         // (…clipped by its document where its content box is not what `limit` is)
         let inside = clips && (filtered || m[1] != 0.0 || m[2] != 0.0);
         let Some(document) = crate::svg_paint::document(arena, self.engine, el, map, [self.width, self.height], inside, &at) else { return };
-        // (…its pixels the canvas's: no matrix of its own)
-        self.clipped(el, None, !filtered, |p| {
+        // (…its pixels the canvas's: no matrix of its own — nor its overflow's clip, but for its corners, where `limit` is
+        // the clip's on whole pixels)
+        let rounded = !upright || crate::clip_path::rounded_edges(arena, el).is_some();
+        self.clipped(el, None, !filtered && rounded, |p| {
             p.list.cmds.push(Cmd::Svg(p.list.svgs.len()));
             p.list.svgs.push(Svg { document, limit, objects });
         });
@@ -873,16 +876,13 @@ fn affine_product(a: &[f64; 6], b: &[f64; 6]) -> [f64; 6] {
         a[1] * b[4] + a[3] * b[5] + a[5],
     ]
 }
-// `map` with the box `rect` it moves drawn on whole pixels, its edges rounded, as Chrome and Firefox draw an `<svg>`'s: an
-// icon centred at half a pixel is as sharp as one that is not.
-fn snapped(map: &[f64; 6], [x, y, w, h]: [f64; 4]) -> [f64; 6] {
-    let axis = |from: f64, length: f64, shift: f64| {
-        let (start, end) = (crate::walk::js_round(from + shift), crate::walk::js_round(from + length + shift));
-        let scale = if end > start { (end - start) / length } else { 1.0 };
-        (scale, start - from * scale)
-    };
-    let ((sx, dx), (sy, dy)) = (axis(x, w, map[4]), axis(y, h, map[5]));
-    [sx, 0.0, 0.0, sy, dx, dy]
+// The translation `map` with the origin of the box `rect` it moves on a whole pixel, and the box there, its far edges
+// rounded, as Chrome and Firefox draw an `<svg>`'s: an icon centred at half a pixel is as sharp as one that is not, and one
+// of a fraction of a pixel in width no less.
+fn snapped(map: &[f64; 6], [x, y, w, h]: [f64; 4]) -> ([f64; 6], [f64; 4]) {
+    let round = crate::walk::js_round;
+    let [left, top, right, bottom] = [round(x + map[4]), round(y + map[5]), round(x + w + map[4]), round(y + h + map[5])];
+    ([1.0, 0.0, 0.0, 1.0, left - x, top - y], [left, top, right - left, bottom - top])
 }
 
 fn singular(m: &[f64; 6]) -> bool {
