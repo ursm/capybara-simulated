@@ -59357,8 +59357,6 @@ resize-observer/iframe-same-origin.html:
 - "== resize-observer/iframe-same-origin-ref.html (a frame the painter never enters)"
 resize-observer/scrollbars.html:
 - ResizeObserver content-box size and scrollbars
-resize-observer/svg-with-css-box-002.svg:
-- 'test1: `foreignObject` SVG resize observed'
 resource-timing/SO-XO-SO-redirect-chain-tao.https.html:
 - Verify that cross origin resources' timings are not exposed when same-origin=>cross-origin=>same-origin
   redirects have `Timing-Allow-Origin:` headers only on some of the responses.

@@ -711,8 +711,8 @@ RSpec.describe 'Rust walk coverage', engine_global: true do
     expect(emoji.evaluate_script('(r => [+r.width.toFixed(2), r.height])(e.getBoundingClientRect())')).to eq([62.55, 19])
   end
 
-  # A document whose root the walk lays nothing out for — an SVG one — has the root's box alone, and keeps it after a
-  # style read reaches the root (the read declared its memos and wiped the box the root-alone layout had written).
+  # An SVG document's root keeps its box after a style read reaches it (the read declared its memos and wiped the box, when
+  # the walk laid no such document out and gave its root a box alone).
   it "keeps an SVG document's root box after a read reaches the root" do
     svg = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect id="r" width="10" height="10"/></svg>'
     s = simulated_session(->(_env) { [200, {'content-type' => 'image/svg+xml'}, [svg]] })

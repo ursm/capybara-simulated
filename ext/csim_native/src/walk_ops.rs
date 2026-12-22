@@ -78,10 +78,11 @@ pub(crate) fn lay_out_realm(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Resul
 }
 // Realm `cid`'s document — where it has a document element — styled as it stands (`styled`) and laid out where what a pass
 // reads moved since the last (`laid_out`): by the Rust walk from its root element, its boxes kept in the arena for the
-// geometry (geometry.rs `store_layout`). What the walk lays nothing out for — an SVG or other XML document's root, which
-// is no box it lays out, or a page it declined, counted by reason (`LayoutCounts`) — has the root's box alone. Every pass
-// records where its text landed (text_geometry.rs), which a query of the text reads off: one of its own was one pass in
-// sixteen of an Avo run's, each laid out nearly whole, as the measures a pass kept without the text pieces held none.
+// geometry (geometry.rs `store_layout`). What the walk lays nothing out for — the root of an XML document that is neither
+// an HTML element nor an `<svg>`, or a page it declined, counted by reason (`LayoutCounts`) — has the root's box
+// alone. Every pass records where its text landed (text_geometry.rs), which a query of the text reads off: one of its
+// own was one pass in sixteen of an Avo run's, each laid out nearly whole, as the measures a pass kept without the
+// text pieces held none.
 pub(crate) fn lay_out(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Result<(), Terminated> {
     pass(scope, cid, false)
 }
@@ -111,7 +112,7 @@ fn pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, paints: bool) -> Result<(), 
         crate::geometry::lay_out_nothing(scope, cid, root);
         return Ok(());
     }
-    if arena.get(root).is_some_and(|n| n.is_html()) {
+    if arena.get(root).is_some_and(|n| n.is_html() || crate::svg_geometry::is_viewport(n)) {
         let declined = walk_pass(scope, cid, root, paints)?;
         let counts = &mut realm(scope, cid).layout_counts;
         match declined {

@@ -425,7 +425,9 @@ impl<'a> Painting<'a> {
         let (topmost, all) = (!all, all || self.arena.foreign_laid);
         let mut found: Vec<(Layer, Vec<f64>)> = Vec::new();
         let mut clipped = ClippedOff::at(x, y);
-        if let Some(body) = self.body(root) {
+        // (…of an SVG document, its root's)
+        let svg_root = self.arena.get(root).is_some_and(crate::svg_geometry::is_viewport).then_some(root);
+        if let Some(body) = self.body(root).or(svg_root) {
             let at = self.preorder.iter().position(|&n| n == body);
             if let Some(at) = at {
                 for k in at..self.ends[at] {

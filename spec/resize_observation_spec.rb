@@ -107,4 +107,37 @@ RSpec.describe 'Resize observations' do
     poll_until { s.evaluate_script('window.done') }
     expect(s.evaluate_script('log')).to eq(['again', 'other', 'ResizeObserver loop completed with undelivered notifications.', 'other'])
   end
+
+  # An SVG document is laid out as any other: its root as large as the viewport where nothing sizes it, whatever its view
+  # box, and a `<foreignObject>`'s content in boxes, which are observed and hit (Chrome's and Firefox's figures).
+  it 'observes the content of a foreignObject in an SVG document' do
+    page = lambda {|attrs|
+      <<~SVG
+        <svg xmlns="http://www.w3.org/2000/svg" xmlns:h="http://www.w3.org/1999/xhtml" #{attrs}>
+          <foreignObject id="f" x="10" width="50%" height="50">
+            <h:div id="d" style="height:20px"/>
+            <svg id="s" width="50" height="60"><circle id="c" cx="10" cy="10" r="5"/></svg>
+          </foreignObject>
+        </svg>
+      SVG
+    }
+    bodies = {'/plain' => page.(''), '/sized' => page.('width="200" viewBox="0 0 100 50"')}
+    s = simulated_session(->(env) { [200, {'content-type' => 'image/svg+xml'}, [bodies.fetch(env['PATH_INFO'], '')]] })
+    read = <<~'JS'
+      (() => {
+        const r = (e) => { const b = e.getBoundingClientRect(); return [b.x, b.y, b.width, b.height]; };
+        return [document.documentElement, f, d].map(r);
+      })()
+    JS
+    s.visit '/sized'
+    expect(s.evaluate_script(read)).to eq([[0, 0, 200, 768], [20, 334, 100, 100], [20, 334, 100, 40]])
+    s.visit '/plain'
+    expect(s.evaluate_script(read)).to eq([[0, 0, 1024, 768], [10, 0, 512, 50], [10, 0, 512, 20]])
+    expect(s.evaluate_script('[document.elementFromPoint(15, 5), document.elementFromPoint(20, 30)].map((e) => e.id)')).to eq(%w[d c])
+    s.execute_script('window.seen = []; new ResizeObserver((es) => seen.push(es[0].contentRect.width)).observe(s)')
+    poll_until { s.evaluate_script('seen.length') == 1 }
+    s.execute_script('s.setAttribute("width", 40)')
+    poll_until { s.evaluate_script('seen.length') == 2 }
+    expect(s.evaluate_script('seen')).to eq([50, 40])
+  end
 end

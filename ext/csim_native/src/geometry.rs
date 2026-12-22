@@ -1762,8 +1762,8 @@ pub(crate) fn lay_out_nothing(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: 
 }
 
 // A document the Rust walk lays nothing out for laid out as its root box alone: that box at the origin, as wide as the
-// viewport or its declared width, its declared height else none, and an extent the viewport tall (Chrome: an SVG document
-// hit-tests its root) — and no other box of an earlier layout left standing.
+// viewport or its declared width, its declared height else none, and an extent the viewport tall — and no other box of
+// an earlier layout left standing.
 pub(crate) fn lay_out_root_alone(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId) {
     lay_out_nothing(scope, cid, root);
     let arena = crate::dom::realm(scope, cid);

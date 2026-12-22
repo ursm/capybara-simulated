@@ -3292,7 +3292,12 @@ impl<'a> Walk<'a> {
             }
             "svg" => {
                 self.svg_text_faces(id);
-                Intrinsic::of(self.svg_natural(id)?)
+                // (…a document's root as large as the initial containing block where nothing sizes it, whatever its
+                // view box: Chrome and Firefox)
+                match id == self.root {
+                    true => Intrinsic { w: self.basis.w, h: self.basis.h, ratio: false, ratio_only: false },
+                    false => Intrinsic::of(self.svg_natural(id)?),
+                }
             }
             "select" => {
                 // (…a drop-down is its widest option and an arrow, in whole px; a LIST BOX has no arrow and no rounding,
