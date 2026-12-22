@@ -599,6 +599,19 @@ RSpec.describe 'Content Security Policy' do
       expect(worker_log(probe, 'content-security-policy' => "script-src 'nonce-n0' 'strict-dynamic'")).to eq(['own ping'])
     end
 
+    # (…the draft reads 'strict-dynamic' of a script-src alone here, under an open issue, w3c/webappsec-csp#609)
+    it "starts what 'strict-dynamic' allows, whichever directive governs a worker" do
+      body = %(<script nonce="n0">make('worker', '/ping.js'); make('module', '/ping.js', {type: 'module'}); make('data', 'data:text/javascript,postMessage("ping")');</script>)
+      ["script-src 'nonce-n0'; worker-src", "script-src 'nonce-n0'; child-src", "script-src 'nonce-n0'", "default-src 'nonce-n0'"].each do |directive|
+        expect(worker_log(body, 'content-security-policy' => "#{directive} 'strict-dynamic'")).to contain_exactly('worker ping', 'module ping', 'data ping'), directive
+      end
+      ["script-src 'nonce-n0'; default-src 'strict-dynamic'", "script-src 'nonce-n0' 'strict-dynamic'; child-src 'none'"].each do |policy|
+        log = worker_log(body, 'content-security-policy' => policy)
+        expect(log.grep(/\Aviolation/)).to contain_exactly(*['violation:/ping.js:worker-src:enforce'] * 2, 'violation:data:worker-src:enforce'), policy
+        expect(log.grep(/ping\z/)).to eq([]), policy
+      end
+    end
+
     # (…Chrome reports a report-only policy's violation twice)
     it "governs its global by its script response's policies, not by its creator's" do
       source = <<~JS

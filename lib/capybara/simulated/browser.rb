@@ -6570,7 +6570,9 @@ module Capybara
       private def sw_update_fetch(fetch, script_url, script_type, client_referrer, client_policy, client_csp)
         credentials = sw_script_credentials(script_type)
         # (…blocked by its client's Content Security Policy — `client_csp`, the check of its requests, nil for none — a
-        # SecurityError, as WPT, Chrome and Firefox have it, where Update makes any network error a TypeError)
+        # SecurityError, as WPT has it, `worker-src/service-none.https.sub.html`, and Chrome 159 and Firefox 162, where
+        # Update makes any network error of its script a TypeError; what `register()` makes of its document's CSP is under
+        # an open issue, w3c/ServiceWorker#755)
         return {'error' => 'blocked'} if Native.csp_request_blocked(client_csp, script_url.to_s, 'serviceworker')
 
         fetch.script_response(rack_fetch('GET', script_url.to_s, '', {'Service-Worker' => 'script'}, 'manual', 'same-origin', cache_mode: fetch.cache_mode, client_origin: url_origin(script_url.to_s).to_s,

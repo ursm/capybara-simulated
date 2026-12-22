@@ -63,6 +63,11 @@ fn with_meta(list: Option<&str>, content: &str) -> Option<String> {
 }
 
 // The `sandbox` values of the header-delivered enforced policies (sandbox is ignored in report-only and meta).
+// (…a document's alone: a worker's script response sandboxes nothing. The directive's initialization, §6.3.2.1, returns
+// "Blocked" for a worker without `allow-scripts` and `allow-same-origin`, under an open issue — w3c/webappsec-csp#279,
+// "no browser enforces the sandbox directive on workers today" — and against WPT, `sandbox/shared-worker-sandbox.html` and
+// `service-worker-sandbox.https.html`, whose workers run in the origin of their URL. Chrome 159 and Firefox 162 run every
+// kind of worker, Chrome in an opaque origin, measured 2026-12-22)
 pub(crate) fn sandbox_values(list: &str) -> Vec<String> {
     parse_list(list)
         .into_iter()
@@ -709,8 +714,14 @@ fn violated(policies: &[Policy], r: &Request<'_>, origin: Option<&Origin>, settl
         match r.destination {
             _ if r.prefetch => policy.hint_allowed(&url, origin, r.redirected),
             // (…a worker's script asked as a script where script-src stands for worker-src: any other directive that does has
-            // worker-src's own check, §6.2.2.1)
-            destination if script_like(destination) && (directive != "worker-src" || d.name == "script-src") => script_request_allowed(&d.sources, r, origin, &url),
+            // worker-src's own check, §6.2.2.1, which reads no 'strict-dynamic' — a worker, which no parser inserts, allowed
+            // by it all the same, whichever directive governs: Chrome 159 and Firefox 162, measured 2026-12-22, as an
+            // editor proposes the draft say, w3c/webappsec-csp#609; no WPT asserts either)
+            destination
+                if script_like(destination) && (directive != "worker-src" || d.name == "script-src" || has_keyword(&d.sources, Keyword::StrictDynamic)) =>
+            {
+                script_request_allowed(&d.sources, r, origin, &url)
+            }
             // (…a nonce no directive but script-src's and style-src's asks for: §6.1.13.1)
             "style" if nonce_matches(r.nonce, &d.sources) || r.inherited && d.sources.iter().any(|e| matches!(e, Expression::Nonce(_))) => true,
             _ => list_matches(&url, &d.sources, origin, r.redirected),
@@ -1356,10 +1367,15 @@ mod tests {
     }
 
     #[test]
-    fn a_worker_is_a_script_where_script_src_stands_for_worker_src_alone() {
+    fn a_worker_is_a_script_where_script_src_stands_for_worker_src_or_strict_dynamic_does() {
         let worker = |policy: &str| list(policy).request_blocked(&Request { parser_inserted: false, ..request("http://a.test/w.js", "worker") }, None);
         assert!(!worker("script-src 'strict-dynamic'"));
-        assert!(worker("script-src 'strict-dynamic'; worker-src 'strict-dynamic'"));
+        for directive in ["worker-src", "child-src", "default-src"] {
+            assert!(!worker(&format!("{directive} 'strict-dynamic'")));
+            assert!(worker(&format!("{directive} 'nonce-n0'")));
+        }
+        assert!(worker("default-src 'strict-dynamic'; script-src 'nonce-n0'"));
+        assert!(worker("script-src 'strict-dynamic'; worker-src 'self'"));
         assert!(!worker("script-src 'none'; child-src http://a.test"));
     }
 
