@@ -6464,10 +6464,6 @@ css/css-masking/clip-path/animations/clip-path-transition-allow-discrete-shape.h
 - "== css/css-masking/clip-path/animations/clip-path-transition-ref.html"
 css/css-masking/clip-path/clip-path-borderBox-1c.html:
 - "== css/css-masking/clip-path/clip-path-geometryBox-1-ref.html"
-css/css-masking/clip-path/clip-path-columns-shape-001.html:
-- "== css/css-masking/clip-path/reference/clip-path-columns-shape-001-ref.html"
-css/css-masking/clip-path/clip-path-columns-shape-002.html:
-- "== css/css-masking/clip-path/reference/clip-path-columns-shape-002-ref.html"
 css/css-masking/clip-path/clip-path-descendant-text-mutated-001.html:
 - "== css/css-masking/clip-path/reference/clip-path-descendant-text-mutated-001-ref.html"
 css/css-masking/clip-path/clip-path-element-userSpaceOnUse-003.html:
@@ -6650,6 +6646,908 @@ css/css-masking/parsing/mask-valid.sub.html:
   should set mask-border-source
 - e.style['mask'] = "none, linear-gradient(to left bottom, red, blue) padding-box"
   should set mask-border-width
+css/css-multicol/abspos-containing-block-outside-spanner.html:
+- "== css/css-multicol/abspos-containing-block-outside-spanner-ref.html"
+css/css-multicol/abspos-multicol-in-second-outer-clipped.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/animation/column-count-interpolation.html:
+- 'CSS Animations: property <column-count> from [10] to [1] at (-0.5) should be [15]'
+- 'CSS Transitions with transition: all: property <column-count> from [10] to [1]
+  at (-0.5) should be [15]'
+- 'CSS Transitions: property <column-count> from [10] to [1] at (-0.5) should be [15]'
+- 'Web Animations: property <column-count> from [10] to [1] at (-0.5) should be [15]'
+css/css-multicol/animation/column-wrap-reset-interpolation.html:
+- Animate and reset column-wrap
+css/css-multicol/animation/columns-interpolation.html:
+- 'CSS Animations: property <columns> from [10 / 100px] to [20 / 200px] at (-0.5)
+  should be [5 / 50px]'
+- 'CSS Animations: property <columns> from [10 / 100px] to [20 / 200px] at (0) should
+  be [10 / 100px]'
+- 'CSS Animations: property <columns> from [10 / 100px] to [20 / 200px] at (0.5) should
+  be [15 / 150px]'
+- 'CSS Animations: property <columns> from [10 / 100px] to [20 / 200px] at (1) should
+  be [20 / 200px]'
+- 'CSS Animations: property <columns> from [10 100px / auto] to [20 200px / auto]
+  at (-0.5) should be [5 50px]'
+- 'CSS Animations: property <columns> from [10 100px / auto] to [20 200px / auto]
+  at (0) should be [10 100px]'
+- 'CSS Animations: property <columns> from [10 100px / auto] to [20 200px / auto]
+  at (0.5) should be [15 150px]'
+- 'CSS Animations: property <columns> from [10 100px / auto] to [20 200px / auto]
+  at (1) should be [20 200px]'
+- 'CSS Animations: property <columns> from [1000px / 500px] to [100px / 200px] at
+  (-0.5) should be [1450px / 650px]'
+- 'CSS Animations: property <columns> from [1000px / 500px] to [100px / 200px] at
+  (-1) should be [1900px / 800px]'
+- 'CSS Animations: property <columns> from [1000px / 500px] to [100px / 200px] at
+  (0) should be [1000px / 500px]'
+- 'CSS Animations: property <columns> from [1000px / 500px] to [100px / 200px] at
+  (0.5) should be [550px / 350px]'
+- 'CSS Animations: property <columns> from [1000px / 500px] to [100px / 200px] at
+  (1) should be [100px / 200px]'
+- 'CSS Animations: property <columns> from [100px / 200px] to [auto] at (-0.3) should
+  be [100px / 200px]'
+- 'CSS Animations: property <columns> from [100px / 200px] to [auto] at (0) should
+  be [100px / 200px]'
+- 'CSS Animations: property <columns> from [100px / 200px] to [auto] at (0.3) should
+  be [100px / 200px]'
+- 'CSS Animations: property <columns> from [100px / 200px] to [auto] at (0.5) should
+  be [auto]'
+- 'CSS Animations: property <columns> from [100px / 200px] to [auto] at (0.6) should
+  be [auto]'
+- 'CSS Animations: property <columns> from [100px / 200px] to [auto] at (1) should
+  be [auto]'
+- 'CSS Animations: property <columns> from [100px / 200px] to [auto] at (1.5) should
+  be [auto]'
+- 'CSS Animations: property <columns> from [auto] to [100px / 200px] at (-0.3) should
+  be [auto]'
+- 'CSS Animations: property <columns> from [auto] to [100px / 200px] at (0) should
+  be [auto]'
+- 'CSS Animations: property <columns> from [auto] to [100px / 200px] at (0.3) should
+  be [auto]'
+- 'CSS Animations: property <columns> from [auto] to [100px / 200px] at (0.5) should
+  be [100px / 200px]'
+- 'CSS Animations: property <columns> from [auto] to [100px / 200px] at (0.6) should
+  be [100px / 200px]'
+- 'CSS Animations: property <columns> from [auto] to [100px / 200px] at (1) should
+  be [100px / 200px]'
+- 'CSS Animations: property <columns> from [auto] to [100px / 200px] at (1.5) should
+  be [100px / 200px]'
+- 'CSS Animations: property <columns> from [inherit] to [200px / 900px] at (-0.1)
+  should be [35px / 20px]'
+- 'CSS Animations: property <columns> from [inherit] to [200px / 900px] at (-0.2)
+  should be [20px / 0px]'
+- 'CSS Animations: property <columns> from [inherit] to [200px / 900px] at (-0.5)
+  should be [0px / 0px]'
+- 'CSS Animations: property <columns> from [inherit] to [200px / 900px] at (0) should
+  be [50px / 100px]'
+- 'CSS Animations: property <columns> from [inherit] to [200px / 900px] at (0.5) should
+  be [125px / 500px]'
+- 'CSS Animations: property <columns> from [inherit] to [200px / 900px] at (1) should
+  be [200px / 900px]'
+- 'CSS Animations: property <columns> from [initial] to [100px / 200px] at (-0.3)
+  should be [initial]'
+- 'CSS Animations: property <columns> from [initial] to [100px / 200px] at (0) should
+  be [initial]'
+- 'CSS Animations: property <columns> from [initial] to [100px / 200px] at (0.3) should
+  be [initial]'
+- 'CSS Animations: property <columns> from [initial] to [100px / 200px] at (0.5) should
+  be [100px / 200px]'
+- 'CSS Animations: property <columns> from [initial] to [100px / 200px] at (0.6) should
+  be [100px / 200px]'
+- 'CSS Animations: property <columns> from [initial] to [100px / 200px] at (1) should
+  be [100px / 200px]'
+- 'CSS Animations: property <columns> from [initial] to [100px / 200px] at (1.5) should
+  be [100px / 200px]'
+- 'CSS Animations: property <columns> from neutral to [100px / 200px] at (-0.5) should
+  be [250px / 50px]'
+- 'CSS Animations: property <columns> from neutral to [100px / 200px] at (-1) should
+  be [300px / 0px]'
+- 'CSS Animations: property <columns> from neutral to [100px / 200px] at (0) should
+  be [200px / 100px]'
+- 'CSS Animations: property <columns> from neutral to [100px / 200px] at (0.5) should
+  be [150px / 150px]'
+- 'CSS Animations: property <columns> from neutral to [100px / 200px] at (1) should
+  be [100px / 200px]'
+- 'CSS Transitions with transition-behavior:allow-discrete: property <columns> from
+  [100px / 200px] to [auto] at (-0.3) should be [100px / 200px]'
+- 'CSS Transitions with transition-behavior:allow-discrete: property <columns> from
+  [100px / 200px] to [auto] at (0) should be [100px / 200px]'
+- 'CSS Transitions with transition-behavior:allow-discrete: property <columns> from
+  [100px / 200px] to [auto] at (0.3) should be [100px / 200px]'
+- 'CSS Transitions with transition-behavior:allow-discrete: property <columns> from
+  [100px / 200px] to [auto] at (0.5) should be [auto]'
+- 'CSS Transitions with transition-behavior:allow-discrete: property <columns> from
+  [100px / 200px] to [auto] at (0.6) should be [auto]'
+- 'CSS Transitions with transition-behavior:allow-discrete: property <columns> from
+  [100px / 200px] to [auto] at (1) should be [auto]'
+- 'CSS Transitions with transition-behavior:allow-discrete: property <columns> from
+  [100px / 200px] to [auto] at (1.5) should be [auto]'
+- 'CSS Transitions with transition-behavior:allow-discrete: property <columns> from
+  [auto] to [100px / 200px] at (-0.3) should be [auto]'
+- 'CSS Transitions with transition-behavior:allow-discrete: property <columns> from
+  [auto] to [100px / 200px] at (0) should be [auto]'
+- 'CSS Transitions with transition-behavior:allow-discrete: property <columns> from
+  [auto] to [100px / 200px] at (0.3) should be [auto]'
+- 'CSS Transitions with transition-behavior:allow-discrete: property <columns> from
+  [auto] to [100px / 200px] at (0.5) should be [100px / 200px]'
+- 'CSS Transitions with transition-behavior:allow-discrete: property <columns> from
+  [auto] to [100px / 200px] at (0.6) should be [100px / 200px]'
+- 'CSS Transitions with transition-behavior:allow-discrete: property <columns> from
+  [auto] to [100px / 200px] at (1) should be [100px / 200px]'
+- 'CSS Transitions with transition-behavior:allow-discrete: property <columns> from
+  [auto] to [100px / 200px] at (1.5) should be [100px / 200px]'
+- 'CSS Transitions with transition-behavior:allow-discrete: property <columns> from
+  [initial] to [100px / 200px] at (-0.3) should be [initial]'
+- 'CSS Transitions with transition-behavior:allow-discrete: property <columns> from
+  [initial] to [100px / 200px] at (0) should be [initial]'
+- 'CSS Transitions with transition-behavior:allow-discrete: property <columns> from
+  [initial] to [100px / 200px] at (0.3) should be [initial]'
+- 'CSS Transitions with transition-behavior:allow-discrete: property <columns> from
+  [initial] to [100px / 200px] at (0.5) should be [100px / 200px]'
+- 'CSS Transitions with transition-behavior:allow-discrete: property <columns> from
+  [initial] to [100px / 200px] at (0.6) should be [100px / 200px]'
+- 'CSS Transitions with transition-behavior:allow-discrete: property <columns> from
+  [initial] to [100px / 200px] at (1) should be [100px / 200px]'
+- 'CSS Transitions with transition-behavior:allow-discrete: property <columns> from
+  [initial] to [100px / 200px] at (1.5) should be [100px / 200px]'
+- 'CSS Transitions with transition-property:all and transition-behavor:allow-discrete:
+  property <columns> from [100px / 200px] to [auto] at (-0.3) should be [100px / 200px]'
+- 'CSS Transitions with transition-property:all and transition-behavor:allow-discrete:
+  property <columns> from [100px / 200px] to [auto] at (0) should be [100px / 200px]'
+- 'CSS Transitions with transition-property:all and transition-behavor:allow-discrete:
+  property <columns> from [100px / 200px] to [auto] at (0.3) should be [100px / 200px]'
+- 'CSS Transitions with transition-property:all and transition-behavor:allow-discrete:
+  property <columns> from [100px / 200px] to [auto] at (0.5) should be [auto]'
+- 'CSS Transitions with transition-property:all and transition-behavor:allow-discrete:
+  property <columns> from [100px / 200px] to [auto] at (0.6) should be [auto]'
+- 'CSS Transitions with transition-property:all and transition-behavor:allow-discrete:
+  property <columns> from [100px / 200px] to [auto] at (1) should be [auto]'
+- 'CSS Transitions with transition-property:all and transition-behavor:allow-discrete:
+  property <columns> from [100px / 200px] to [auto] at (1.5) should be [auto]'
+- 'CSS Transitions with transition-property:all and transition-behavor:allow-discrete:
+  property <columns> from [auto] to [100px / 200px] at (-0.3) should be [auto]'
+- 'CSS Transitions with transition-property:all and transition-behavor:allow-discrete:
+  property <columns> from [auto] to [100px / 200px] at (0) should be [auto]'
+- 'CSS Transitions with transition-property:all and transition-behavor:allow-discrete:
+  property <columns> from [auto] to [100px / 200px] at (0.3) should be [auto]'
+- 'CSS Transitions with transition-property:all and transition-behavor:allow-discrete:
+  property <columns> from [auto] to [100px / 200px] at (0.5) should be [100px / 200px]'
+- 'CSS Transitions with transition-property:all and transition-behavor:allow-discrete:
+  property <columns> from [auto] to [100px / 200px] at (0.6) should be [100px / 200px]'
+- 'CSS Transitions with transition-property:all and transition-behavor:allow-discrete:
+  property <columns> from [auto] to [100px / 200px] at (1) should be [100px / 200px]'
+- 'CSS Transitions with transition-property:all and transition-behavor:allow-discrete:
+  property <columns> from [auto] to [100px / 200px] at (1.5) should be [100px / 200px]'
+- 'CSS Transitions with transition-property:all and transition-behavor:allow-discrete:
+  property <columns> from [initial] to [100px / 200px] at (-0.3) should be [initial]'
+- 'CSS Transitions with transition-property:all and transition-behavor:allow-discrete:
+  property <columns> from [initial] to [100px / 200px] at (0) should be [initial]'
+- 'CSS Transitions with transition-property:all and transition-behavor:allow-discrete:
+  property <columns> from [initial] to [100px / 200px] at (0.3) should be [initial]'
+- 'CSS Transitions with transition-property:all and transition-behavor:allow-discrete:
+  property <columns> from [initial] to [100px / 200px] at (0.5) should be [100px /
+  200px]'
+- 'CSS Transitions with transition-property:all and transition-behavor:allow-discrete:
+  property <columns> from [initial] to [100px / 200px] at (0.6) should be [100px /
+  200px]'
+- 'CSS Transitions with transition-property:all and transition-behavor:allow-discrete:
+  property <columns> from [initial] to [100px / 200px] at (1) should be [100px / 200px]'
+- 'CSS Transitions with transition-property:all and transition-behavor:allow-discrete:
+  property <columns> from [initial] to [100px / 200px] at (1.5) should be [100px /
+  200px]'
+- 'CSS Transitions with transition: all: property <columns> from [10 / 100px] to [20
+  / 200px] at (-0.5) should be [5 / 50px]'
+- 'CSS Transitions with transition: all: property <columns> from [10 / 100px] to [20
+  / 200px] at (0) should be [10 / 100px]'
+- 'CSS Transitions with transition: all: property <columns> from [10 / 100px] to [20
+  / 200px] at (0.5) should be [15 / 150px]'
+- 'CSS Transitions with transition: all: property <columns> from [10 / 100px] to [20
+  / 200px] at (1) should be [20 / 200px]'
+- 'CSS Transitions with transition: all: property <columns> from [10 100px / auto]
+  to [20 200px / auto] at (-0.5) should be [5 50px]'
+- 'CSS Transitions with transition: all: property <columns> from [10 100px / auto]
+  to [20 200px / auto] at (0) should be [10 100px]'
+- 'CSS Transitions with transition: all: property <columns> from [10 100px / auto]
+  to [20 200px / auto] at (0.5) should be [15 150px]'
+- 'CSS Transitions with transition: all: property <columns> from [10 100px / auto]
+  to [20 200px / auto] at (1) should be [20 200px]'
+- 'CSS Transitions with transition: all: property <columns> from [1000px / 500px]
+  to [100px / 200px] at (-0.5) should be [1450px / 650px]'
+- 'CSS Transitions with transition: all: property <columns> from [1000px / 500px]
+  to [100px / 200px] at (-1) should be [1900px / 800px]'
+- 'CSS Transitions with transition: all: property <columns> from [1000px / 500px]
+  to [100px / 200px] at (0) should be [1000px / 500px]'
+- 'CSS Transitions with transition: all: property <columns> from [1000px / 500px]
+  to [100px / 200px] at (0.5) should be [550px / 350px]'
+- 'CSS Transitions with transition: all: property <columns> from [1000px / 500px]
+  to [100px / 200px] at (1) should be [100px / 200px]'
+- 'CSS Transitions with transition: all: property <columns> from [100px / 200px] to
+  [auto] at (-0.3) should be [auto]'
+- 'CSS Transitions with transition: all: property <columns> from [100px / 200px] to
+  [auto] at (0) should be [auto]'
+- 'CSS Transitions with transition: all: property <columns> from [100px / 200px] to
+  [auto] at (0.3) should be [auto]'
+- 'CSS Transitions with transition: all: property <columns> from [100px / 200px] to
+  [auto] at (0.5) should be [auto]'
+- 'CSS Transitions with transition: all: property <columns> from [100px / 200px] to
+  [auto] at (0.6) should be [auto]'
+- 'CSS Transitions with transition: all: property <columns> from [100px / 200px] to
+  [auto] at (1) should be [auto]'
+- 'CSS Transitions with transition: all: property <columns> from [100px / 200px] to
+  [auto] at (1.5) should be [auto]'
+- 'CSS Transitions with transition: all: property <columns> from [auto] to [100px
+  / 200px] at (-0.3) should be [100px / 200px]'
+- 'CSS Transitions with transition: all: property <columns> from [auto] to [100px
+  / 200px] at (0) should be [100px / 200px]'
+- 'CSS Transitions with transition: all: property <columns> from [auto] to [100px
+  / 200px] at (0.3) should be [100px / 200px]'
+- 'CSS Transitions with transition: all: property <columns> from [auto] to [100px
+  / 200px] at (0.5) should be [100px / 200px]'
+- 'CSS Transitions with transition: all: property <columns> from [auto] to [100px
+  / 200px] at (0.6) should be [100px / 200px]'
+- 'CSS Transitions with transition: all: property <columns> from [auto] to [100px
+  / 200px] at (1) should be [100px / 200px]'
+- 'CSS Transitions with transition: all: property <columns> from [auto] to [100px
+  / 200px] at (1.5) should be [100px / 200px]'
+- 'CSS Transitions with transition: all: property <columns> from [inherit] to [200px
+  / 900px] at (-0.1) should be [35px / 20px]'
+- 'CSS Transitions with transition: all: property <columns> from [inherit] to [200px
+  / 900px] at (-0.2) should be [20px / 0px]'
+- 'CSS Transitions with transition: all: property <columns> from [inherit] to [200px
+  / 900px] at (-0.5) should be [0px / 0px]'
+- 'CSS Transitions with transition: all: property <columns> from [inherit] to [200px
+  / 900px] at (0) should be [50px / 100px]'
+- 'CSS Transitions with transition: all: property <columns> from [inherit] to [200px
+  / 900px] at (0.5) should be [125px / 500px]'
+- 'CSS Transitions with transition: all: property <columns> from [inherit] to [200px
+  / 900px] at (1) should be [200px / 900px]'
+- 'CSS Transitions with transition: all: property <columns> from [initial] to [100px
+  / 200px] at (-0.3) should be [100px / 200px]'
+- 'CSS Transitions with transition: all: property <columns> from [initial] to [100px
+  / 200px] at (0) should be [100px / 200px]'
+- 'CSS Transitions with transition: all: property <columns> from [initial] to [100px
+  / 200px] at (0.3) should be [100px / 200px]'
+- 'CSS Transitions with transition: all: property <columns> from [initial] to [100px
+  / 200px] at (0.5) should be [100px / 200px]'
+- 'CSS Transitions with transition: all: property <columns> from [initial] to [100px
+  / 200px] at (0.6) should be [100px / 200px]'
+- 'CSS Transitions with transition: all: property <columns> from [initial] to [100px
+  / 200px] at (1) should be [100px / 200px]'
+- 'CSS Transitions with transition: all: property <columns> from [initial] to [100px
+  / 200px] at (1.5) should be [100px / 200px]'
+- 'CSS Transitions with transition: all: property <columns> from neutral to [100px
+  / 200px] at (-0.5) should be [250px / 50px]'
+- 'CSS Transitions with transition: all: property <columns> from neutral to [100px
+  / 200px] at (-1) should be [300px / 0px]'
+- 'CSS Transitions with transition: all: property <columns> from neutral to [100px
+  / 200px] at (0) should be [200px / 100px]'
+- 'CSS Transitions with transition: all: property <columns> from neutral to [100px
+  / 200px] at (0.5) should be [150px / 150px]'
+- 'CSS Transitions with transition: all: property <columns> from neutral to [100px
+  / 200px] at (1) should be [100px / 200px]'
+- 'CSS Transitions: property <columns> from [10 / 100px] to [20 / 200px] at (-0.5)
+  should be [5 / 50px]'
+- 'CSS Transitions: property <columns> from [10 / 100px] to [20 / 200px] at (0) should
+  be [10 / 100px]'
+- 'CSS Transitions: property <columns> from [10 / 100px] to [20 / 200px] at (0.5)
+  should be [15 / 150px]'
+- 'CSS Transitions: property <columns> from [10 / 100px] to [20 / 200px] at (1) should
+  be [20 / 200px]'
+- 'CSS Transitions: property <columns> from [10 100px / auto] to [20 200px / auto]
+  at (-0.5) should be [5 50px]'
+- 'CSS Transitions: property <columns> from [10 100px / auto] to [20 200px / auto]
+  at (0) should be [10 100px]'
+- 'CSS Transitions: property <columns> from [10 100px / auto] to [20 200px / auto]
+  at (0.5) should be [15 150px]'
+- 'CSS Transitions: property <columns> from [10 100px / auto] to [20 200px / auto]
+  at (1) should be [20 200px]'
+- 'CSS Transitions: property <columns> from [1000px / 500px] to [100px / 200px] at
+  (-0.5) should be [1450px / 650px]'
+- 'CSS Transitions: property <columns> from [1000px / 500px] to [100px / 200px] at
+  (-1) should be [1900px / 800px]'
+- 'CSS Transitions: property <columns> from [1000px / 500px] to [100px / 200px] at
+  (0) should be [1000px / 500px]'
+- 'CSS Transitions: property <columns> from [1000px / 500px] to [100px / 200px] at
+  (0.5) should be [550px / 350px]'
+- 'CSS Transitions: property <columns> from [1000px / 500px] to [100px / 200px] at
+  (1) should be [100px / 200px]'
+- 'CSS Transitions: property <columns> from [100px / 200px] to [auto] at (-0.3) should
+  be [auto]'
+- 'CSS Transitions: property <columns> from [100px / 200px] to [auto] at (0) should
+  be [auto]'
+- 'CSS Transitions: property <columns> from [100px / 200px] to [auto] at (0.3) should
+  be [auto]'
+- 'CSS Transitions: property <columns> from [100px / 200px] to [auto] at (0.5) should
+  be [auto]'
+- 'CSS Transitions: property <columns> from [100px / 200px] to [auto] at (0.6) should
+  be [auto]'
+- 'CSS Transitions: property <columns> from [100px / 200px] to [auto] at (1) should
+  be [auto]'
+- 'CSS Transitions: property <columns> from [100px / 200px] to [auto] at (1.5) should
+  be [auto]'
+- 'CSS Transitions: property <columns> from [auto] to [100px / 200px] at (-0.3) should
+  be [100px / 200px]'
+- 'CSS Transitions: property <columns> from [auto] to [100px / 200px] at (0) should
+  be [100px / 200px]'
+- 'CSS Transitions: property <columns> from [auto] to [100px / 200px] at (0.3) should
+  be [100px / 200px]'
+- 'CSS Transitions: property <columns> from [auto] to [100px / 200px] at (0.5) should
+  be [100px / 200px]'
+- 'CSS Transitions: property <columns> from [auto] to [100px / 200px] at (0.6) should
+  be [100px / 200px]'
+- 'CSS Transitions: property <columns> from [auto] to [100px / 200px] at (1) should
+  be [100px / 200px]'
+- 'CSS Transitions: property <columns> from [auto] to [100px / 200px] at (1.5) should
+  be [100px / 200px]'
+- 'CSS Transitions: property <columns> from [inherit] to [200px / 900px] at (-0.1)
+  should be [35px / 20px]'
+- 'CSS Transitions: property <columns> from [inherit] to [200px / 900px] at (-0.2)
+  should be [20px / 0px]'
+- 'CSS Transitions: property <columns> from [inherit] to [200px / 900px] at (-0.5)
+  should be [0px / 0px]'
+- 'CSS Transitions: property <columns> from [inherit] to [200px / 900px] at (0) should
+  be [50px / 100px]'
+- 'CSS Transitions: property <columns> from [inherit] to [200px / 900px] at (0.5)
+  should be [125px / 500px]'
+- 'CSS Transitions: property <columns> from [inherit] to [200px / 900px] at (1) should
+  be [200px / 900px]'
+- 'CSS Transitions: property <columns> from [initial] to [100px / 200px] at (-0.3)
+  should be [100px / 200px]'
+- 'CSS Transitions: property <columns> from [initial] to [100px / 200px] at (0) should
+  be [100px / 200px]'
+- 'CSS Transitions: property <columns> from [initial] to [100px / 200px] at (0.3)
+  should be [100px / 200px]'
+- 'CSS Transitions: property <columns> from [initial] to [100px / 200px] at (0.5)
+  should be [100px / 200px]'
+- 'CSS Transitions: property <columns> from [initial] to [100px / 200px] at (0.6)
+  should be [100px / 200px]'
+- 'CSS Transitions: property <columns> from [initial] to [100px / 200px] at (1) should
+  be [100px / 200px]'
+- 'CSS Transitions: property <columns> from [initial] to [100px / 200px] at (1.5)
+  should be [100px / 200px]'
+- 'CSS Transitions: property <columns> from neutral to [100px / 200px] at (-0.5) should
+  be [250px / 50px]'
+- 'CSS Transitions: property <columns> from neutral to [100px / 200px] at (-1) should
+  be [300px / 0px]'
+- 'CSS Transitions: property <columns> from neutral to [100px / 200px] at (0) should
+  be [200px / 100px]'
+- 'CSS Transitions: property <columns> from neutral to [100px / 200px] at (0.5) should
+  be [150px / 150px]'
+- 'CSS Transitions: property <columns> from neutral to [100px / 200px] at (1) should
+  be [100px / 200px]'
+- 'Web Animations: property <columns> from [10 / 100px] to [20 / 200px] at (-0.5)
+  should be [5 / 50px]'
+- 'Web Animations: property <columns> from [10 / 100px] to [20 / 200px] at (0) should
+  be [10 / 100px]'
+- 'Web Animations: property <columns> from [10 / 100px] to [20 / 200px] at (0.5) should
+  be [15 / 150px]'
+- 'Web Animations: property <columns> from [10 / 100px] to [20 / 200px] at (1) should
+  be [20 / 200px]'
+- 'Web Animations: property <columns> from [10 100px / auto] to [20 200px / auto]
+  at (-0.5) should be [5 50px]'
+- 'Web Animations: property <columns> from [10 100px / auto] to [20 200px / auto]
+  at (0) should be [10 100px]'
+- 'Web Animations: property <columns> from [10 100px / auto] to [20 200px / auto]
+  at (0.5) should be [15 150px]'
+- 'Web Animations: property <columns> from [10 100px / auto] to [20 200px / auto]
+  at (1) should be [20 200px]'
+- 'Web Animations: property <columns> from [1000px / 500px] to [100px / 200px] at
+  (-0.5) should be [1450px / 650px]'
+- 'Web Animations: property <columns> from [1000px / 500px] to [100px / 200px] at
+  (-1) should be [1900px / 800px]'
+- 'Web Animations: property <columns> from [1000px / 500px] to [100px / 200px] at
+  (0) should be [1000px / 500px]'
+- 'Web Animations: property <columns> from [1000px / 500px] to [100px / 200px] at
+  (0.5) should be [550px / 350px]'
+- 'Web Animations: property <columns> from [1000px / 500px] to [100px / 200px] at
+  (1) should be [100px / 200px]'
+- 'Web Animations: property <columns> from [100px / 200px] to [auto] at (-0.3) should
+  be [100px / 200px]'
+- 'Web Animations: property <columns> from [100px / 200px] to [auto] at (0) should
+  be [100px / 200px]'
+- 'Web Animations: property <columns> from [100px / 200px] to [auto] at (0.3) should
+  be [100px / 200px]'
+- 'Web Animations: property <columns> from [100px / 200px] to [auto] at (0.5) should
+  be [auto]'
+- 'Web Animations: property <columns> from [100px / 200px] to [auto] at (0.6) should
+  be [auto]'
+- 'Web Animations: property <columns> from [100px / 200px] to [auto] at (1) should
+  be [auto]'
+- 'Web Animations: property <columns> from [100px / 200px] to [auto] at (1.5) should
+  be [auto]'
+- 'Web Animations: property <columns> from [auto] to [100px / 200px] at (-0.3) should
+  be [auto]'
+- 'Web Animations: property <columns> from [auto] to [100px / 200px] at (0) should
+  be [auto]'
+- 'Web Animations: property <columns> from [auto] to [100px / 200px] at (0.3) should
+  be [auto]'
+- 'Web Animations: property <columns> from [auto] to [100px / 200px] at (0.5) should
+  be [100px / 200px]'
+- 'Web Animations: property <columns> from [auto] to [100px / 200px] at (0.6) should
+  be [100px / 200px]'
+- 'Web Animations: property <columns> from [auto] to [100px / 200px] at (1) should
+  be [100px / 200px]'
+- 'Web Animations: property <columns> from [auto] to [100px / 200px] at (1.5) should
+  be [100px / 200px]'
+- 'Web Animations: property <columns> from [inherit] to [200px / 900px] at (-0.1)
+  should be [35px / 20px]'
+- 'Web Animations: property <columns> from [inherit] to [200px / 900px] at (-0.2)
+  should be [20px / 0px]'
+- 'Web Animations: property <columns> from [inherit] to [200px / 900px] at (-0.5)
+  should be [0px / 0px]'
+- 'Web Animations: property <columns> from [inherit] to [200px / 900px] at (0) should
+  be [50px / 100px]'
+- 'Web Animations: property <columns> from [inherit] to [200px / 900px] at (0.5) should
+  be [125px / 500px]'
+- 'Web Animations: property <columns> from [inherit] to [200px / 900px] at (1) should
+  be [200px / 900px]'
+- 'Web Animations: property <columns> from [initial] to [100px / 200px] at (-0.3)
+  should be [initial]'
+- 'Web Animations: property <columns> from [initial] to [100px / 200px] at (0) should
+  be [initial]'
+- 'Web Animations: property <columns> from [initial] to [100px / 200px] at (0.3) should
+  be [initial]'
+- 'Web Animations: property <columns> from [initial] to [100px / 200px] at (0.5) should
+  be [100px / 200px]'
+- 'Web Animations: property <columns> from [initial] to [100px / 200px] at (0.6) should
+  be [100px / 200px]'
+- 'Web Animations: property <columns> from [initial] to [100px / 200px] at (1) should
+  be [100px / 200px]'
+- 'Web Animations: property <columns> from [initial] to [100px / 200px] at (1.5) should
+  be [100px / 200px]'
+- 'Web Animations: property <columns> from neutral to [100px / 200px] at (-0.5) should
+  be [250px / 50px]'
+- 'Web Animations: property <columns> from neutral to [100px / 200px] at (-1) should
+  be [300px / 0px]'
+- 'Web Animations: property <columns> from neutral to [100px / 200px] at (0) should
+  be [200px / 100px]'
+- 'Web Animations: property <columns> from neutral to [100px / 200px] at (0.5) should
+  be [150px / 150px]'
+- 'Web Animations: property <columns> from neutral to [100px / 200px] at (1) should
+  be [100px / 200px]'
+css/css-multicol/auto-fill-auto-size-002-print.html:
+- "== css/css-multicol/auto-fill-auto-size-002-print-ref.html (both renderings blank)"
+css/css-multicol/balance-break-avoidance-002.html:
+- "== css/reference/ref-filled-green-100px-square-only.html"
+css/css-multicol/baseline-000.html:
+- "== css/css-multicol/baseline-000-ref.html"
+css/css-multicol/baseline-003.html:
+- "== css/css-multicol/baseline-003-ref.html"
+css/css-multicol/baseline-004.html:
+- "== css/css-multicol/baseline-004-ref.html"
+css/css-multicol/baseline-005.html:
+- "== css/css-multicol/baseline-005-ref.html"
+css/css-multicol/baseline-006.html:
+- "== css/css-multicol/baseline-006-ref.html"
+css/css-multicol/broken-column-rule-1.html:
+- "== css/css-multicol/broken-column-rule-1-ref.html"
+css/css-multicol/change-transform-in-nested.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/change-transform-in-second-column.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/column-balancing-with-span-and-oof-001.html:
+- "== css/reference/ref-filled-green-100px-square-only.html"
+css/css-multicol/column-balancing-with-span-and-oof-002.html:
+- "== css/reference/ref-filled-green-100px-square-only.html"
+css/css-multicol/column-height-001.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/column-height-002.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/column-height-003.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/column-height-004.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/column-height-005.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/column-height-006.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/column-height-007.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/column-height-008.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/column-height-009.html:
+- "== css/css-multicol/column-height-009-ref.html"
+css/css-multicol/column-height-010.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/column-height-012.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/column-height-013.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/column-height-014.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/column-height-015.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/column-height-016.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/column-height-017.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/column-height-018.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/column-height-019.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/column-height-020.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/column-height-021.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/column-height-022.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/column-height-023.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/column-height-024.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/column-height-025.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/column-height-026.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/column-height-027.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/column-height-028.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/column-height-029.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/column-height-030.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/column-pseudo-background-color.html:
+- "== css/css-multicol/column-pseudo-background-color-ref.html"
+css/css-multicol/column-wrap-no-constraints-002.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/columns-shorthand-reset-wrap.html:
+- multicol1
+- multicol2
+css/css-multicol/fixed-in-nested-multicol-with-transform-container.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/fixed-in-nested-multicol-with-viewport-container.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/getclientrects-000.html:
+- horizontal-tb ltr
+- horizontal-tb rtl
+- vertical-lr ltr
+- vertical-lr rtl
+- vertical-rl ltr
+- vertical-rl rtl
+css/css-multicol/getclientrects-003.html:
+- "#0 height"
+- "#0 top"
+- "#1 height"
+- "#1 left"
+- "#1 top"
+- "#1 width"
+- "#2 height"
+- "#2 left"
+- "#2 top"
+- "#2 width"
+- Rectangle count
+css/css-multicol/getclientrects-004.html:
+- "#0 left"
+- "#0 width"
+- "#1 height"
+- "#1 left"
+- "#1 top"
+- "#1 width"
+- "#2 height"
+- "#2 left"
+- "#2 top"
+- "#2 width"
+- Rectangle count
+css/css-multicol/getclientrects-005.html:
+- "#col1"
+- "#col2"
+- "#col3"
+- "#col4"
+- "#group"
+css/css-multicol/getclientrects-006.html:
+- "#col1"
+- "#col2"
+- "#col3"
+- "#col4"
+- "#group"
+css/css-multicol/getclientrects-007.html:
+- "#col1"
+- "#col2"
+- "#col3"
+- "#col4"
+- "#group"
+css/css-multicol/going-out-of-flow-after-spanner.html:
+- Going out of flow and still fragmented
+css/css-multicol/max-height-stretch-relayout.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/moz-multicol3-column-balancing-break-inside-avoid-1.html:
+- "== css/css-multicol/moz-multicol3-column-balancing-break-inside-avoid-1-ref.html"
+css/css-multicol/multicol-block-no-clip-002.xht:
+- "== css/css-multicol/multicol-block-no-clip-002-ref.xht"
+css/css-multicol/multicol-break-000.xht:
+- "== css/css-multicol/multicol-break-000-ref.xht"
+css/css-multicol/multicol-break-001.xht:
+- "== css/css-multicol/multicol-break-001-ref.xht"
+css/css-multicol/multicol-breaking-000.html:
+- "== css/css-multicol/multicol-breaking-000-ref.html"
+css/css-multicol/multicol-breaking-001.html:
+- "== css/css-multicol/multicol-breaking-001-ref.html"
+css/css-multicol/multicol-breaking-002.html:
+- "== css/css-multicol/multicol-breaking-002-ref.html"
+css/css-multicol/multicol-breaking-003.html:
+- "== css/css-multicol/multicol-breaking-003-ref.html"
+css/css-multicol/multicol-breaking-004.html:
+- "== css/css-multicol/multicol-breaking-004-ref.html"
+css/css-multicol/multicol-breaking-005.html:
+- "== css/css-multicol/multicol-breaking-005-ref.html"
+css/css-multicol/multicol-breaking-006.html:
+- "== css/css-multicol/multicol-breaking-006-ref.html"
+css/css-multicol/multicol-breaking-nobackground-000.html:
+- "== css/css-multicol/multicol-breaking-nobackground-000-ref.html"
+css/css-multicol/multicol-breaking-nobackground-001.html:
+- "== css/css-multicol/multicol-breaking-nobackground-001-ref.html"
+css/css-multicol/multicol-breaking-nobackground-002.html:
+- "== css/css-multicol/multicol-breaking-nobackground-002-ref.html"
+css/css-multicol/multicol-breaking-nobackground-003.html:
+- "== css/css-multicol/multicol-breaking-nobackground-003-ref.html"
+css/css-multicol/multicol-breaking-nobackground-004.html:
+- "== css/css-multicol/multicol-breaking-nobackground-004-ref.html"
+css/css-multicol/multicol-breaking-nobackground-005.html:
+- "== css/css-multicol/multicol-breaking-nobackground-005-ref.html"
+css/css-multicol/multicol-fill-000.xht:
+- "== css/css-multicol/multicol-fill-000-ref.xht"
+css/css-multicol/multicol-fill-auto-002.xht:
+- "== css/css-multicol/multicol-fill-auto-002-ref.xht"
+css/css-multicol/multicol-fill-auto-004.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/multicol-fill-auto-005.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/multicol-fill-balance-003.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/multicol-fill-balance-007.html:
+- "#container 1"
+css/css-multicol/multicol-fill-balance-021.html:
+- Ruby text should affect column height
+css/css-multicol/multicol-fill-balance-025.html:
+- Clearance after float with forced break inside
+css/css-multicol/multicol-fill-balance-026.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/multicol-fill-balance-030.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/multicol-fill-balance-031.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/multicol-fill-balance-040.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/multicol-fill-balance-041.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/multicol-fill-balance-nested-000.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/multicol-gap-000.xht:
+- "== css/css-multicol/multicol-gap-000-ref.xht"
+css/css-multicol/multicol-gap-001.xht:
+- "== css/css-multicol/multicol-gap-001-ref.xht"
+css/css-multicol/multicol-gap-fraction-001.xht:
+- "== css/css-multicol/multicol-gap-fraction-001-ref.xht"
+css/css-multicol/multicol-height-block-child-001.xht:
+- "== css/css-multicol/multicol-height-block-child-001-ref.xht"
+css/css-multicol/multicol-list-item-002.html:
+- "== css/css-multicol/multicol-list-item-002-ref.html"
+css/css-multicol/multicol-list-item-008.html:
+- "== css/css-multicol/multicol-list-item-008-ref.html"
+css/css-multicol/multicol-margin-003.html:
+- "== css/reference/ref-filled-green-100px-square-only.html"
+css/css-multicol/multicol-nested-013.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/multicol-nested-014.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/multicol-nested-015.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/multicol-nested-016.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/multicol-nested-017.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/multicol-nested-019.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/multicol-nested-020.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/multicol-nested-021.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/multicol-nested-024.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/multicol-nested-026.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/multicol-nested-028.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/multicol-nested-030.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/multicol-nested-031.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/multicol-nested-032.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/multicol-nested-column-rule-002.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/multicol-nested-column-rule-003.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/multicol-nested-margin-004.xht:
+- "== css/css-multicol/multicol-nested-margin-004-ref.xht"
+css/css-multicol/multicol-nested-margin-005.xht:
+- "== css/css-multicol/multicol-nested-margin-004-ref.xht"
+css/css-multicol/multicol-overflow-positioned-transform-001.html:
+- Check scrollHeight before and after transform chage
+- Check scrollWidth and scrollHeight before and after transform chage
+- Check scrollWidth before and after transform chage
+css/css-multicol/multicol-overflow-transform-001.html:
+- Check scrollHeight before and after transform chage
+- Check scrollWidth and scrollHeight before and after transform chage
+- Check scrollWidth before and after transform chage
+css/css-multicol/multicol-rule-000.xht:
+- "== css/css-multicol/multicol-rule-000-ref.xht"
+css/css-multicol/multicol-rule-001.xht:
+- "== css/css-multicol/multicol-rule-001-ref.xht"
+css/css-multicol/multicol-rule-002.xht:
+- "== css/css-multicol/multicol-rule-ref.xht"
+css/css-multicol/multicol-rule-dashed-000.xht:
+- "== css/css-multicol/multicol-rule-dashed-000-ref.xht"
+css/css-multicol/multicol-rule-dotted-000.xht:
+- "== css/css-multicol/multicol-rule-dotted-000-ref.xht"
+css/css-multicol/multicol-rule-double-000.xht:
+- "== css/css-multicol/multicol-rule-double-000-ref.xht"
+css/css-multicol/multicol-rule-fraction-003.xht:
+- "== css/css-multicol/multicol-rule-fraction-3-ref.xht"
+css/css-multicol/multicol-rule-groove-000.xht:
+- "== css/css-multicol/multicol-rule-groove-000-ref.xht"
+css/css-multicol/multicol-rule-hidden-000.xht:
+- "== css/css-multicol/multicol-rule-hidden-000-ref.xht"
+css/css-multicol/multicol-rule-inset-000.xht:
+- "== css/css-multicol/multicol-rule-ridge-000-ref.xht"
+css/css-multicol/multicol-rule-nested-balancing-003.html:
+- "== css/css-multicol/multicol-rule-nested-balancing-003-ref.html"
+css/css-multicol/multicol-rule-nested-balancing-004.html:
+- "== css/css-multicol/multicol-rule-nested-balancing-004-ref.html"
+css/css-multicol/multicol-rule-none-000.xht:
+- "== css/css-multicol/multicol-rule-hidden-000-ref.xht"
+css/css-multicol/multicol-rule-outset-000.xht:
+- "== css/css-multicol/multicol-rule-groove-000-ref.xht"
+css/css-multicol/multicol-rule-px-001.xht:
+- "== css/css-multicol/multicol-rule-ref.xht"
+css/css-multicol/multicol-rule-ridge-000.xht:
+- "== css/css-multicol/multicol-rule-ridge-000-ref.xht"
+css/css-multicol/multicol-rule-shorthand-2.xht:
+- "== css/css-multicol/multicol-rule-shorthand-2-ref.xht"
+css/css-multicol/multicol-rule-solid-000.xht:
+- "== css/css-multicol/multicol-rule-solid-000-ref.xht"
+css/css-multicol/multicol-rule-stacking-001.xht:
+- "== css/css-multicol/multicol-rule-stacking-ref.xht"
+css/css-multicol/multicol-shorthand-001.xht:
+- "== css/css-multicol/multicol-rule-ref.xht"
+css/css-multicol/multicol-span-000.xht:
+- "== css/css-multicol/multicol-span-000-ref.xht"
+css/css-multicol/multicol-span-all-003.xht:
+- "== css/css-multicol/multicol-count-002-ref.xht"
+css/css-multicol/multicol-span-all-014.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/multicol-span-all-015.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/multicol-span-all-children-height-004b.html:
+- "== css/css-multicol/multicol-span-all-children-height-004b-ref.html"
+css/css-multicol/multicol-span-all-children-height-007.html:
+- "== css/css-multicol/multicol-span-all-children-height-007-ref.html"
+css/css-multicol/multicol-span-all-children-height-009.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/multicol-span-all-children-height-010.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/multicol-span-all-children-height-013.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/multicol-span-all-margin-nested-002.xht:
+- "== css/css-multicol/multicol-span-all-margin-nested-001-ref.xht"
+css/css-multicol/multicol-span-all-margin-nested-firstchild-001.xht:
+- "== css/css-multicol/multicol-span-all-margin-nested-firstchild-ref.xht"
+css/css-multicol/multicol-span-float-001.xht:
+- "== css/css-multicol/multicol-span-float-001-ref.xht"
+css/css-multicol/multicol-width-small-001.xht:
+- "== css/css-multicol/multicol-width-small-001-ref.xht"
+css/css-multicol/multicol-zero-height-003.html:
+- "== css/css-multicol/multicol-zero-height-003-ref.html"
+css/css-multicol/nested-after-float-clearance.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/nested-floated-multicol-with-monolithic-child.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/nested-non-auto-inline-size-offset-top.html:
+- offsetTop on element in second outer column
+css/css-multicol/parsing/column-fill-computed.html:
+- Property column-fill value 'balance-all'
+css/css-multicol/parsing/column-fill-valid.html:
+- e.style['column-fill'] = "balance-all" should set the property value
+css/css-multicol/parsing/column-pseudo-computed.html:
+- "::column font-size applied"
+- "::column scroll-snap-align"
+- "::column scroll-snap-margin"
+- "::column scroll-snap-stop"
+css/css-multicol/parsing/column-pseudo-valid.html:
+- '"::before::column" should be a valid selector'
+- '"::before::column::scroll-marker" should be a valid selector'
+- '"::column" should be a valid selector'
+- '"::column::scroll-marker" should be a valid selector'
+css/css-multicol/parsing/column-rule-computed.html:
+- Property column-rule value '0px none rgb(255, 0, 255)'
+- Property column-rule value '10px'
+css/css-multicol/parsing/column-rule-valid.html:
+- e.style['column-rule'] = "10px" should set the property value
+- e.style['column-rule'] = "currentcolor hidden medium" should set the property value
+- e.style['column-rule'] = "currentcolor none medium" should set the property value
+- e.style['column-rule'] = "dotted" should set the property value
+- e.style['column-rule'] = "red" should set the property value
+css/css-multicol/parsing/columns-computed.html:
+- Property columns value '0.25em / 2.5em'
+- Property columns value '0.25em / auto'
+- Property columns value '0.25em 2 / 2.5em'
+- Property columns value '0.25em 2 / auto'
+- Property columns value '0.25em auto / 2.5em'
+- Property columns value '0.25em auto / auto'
+- Property columns value '2 / 2.5em'
+- Property columns value '2 / auto'
+- Property columns value '2 0.25em / 2.5em'
+- Property columns value '2 0.25em / auto'
+- Property columns value '2 auto / 2.5em'
+- Property columns value '2 auto / auto'
+- Property columns value 'auto / 2.5em'
+- Property columns value 'auto / auto'
+- Property columns value 'auto 0.25em / 2.5em'
+- Property columns value 'auto 0.25em / auto'
+- Property columns value 'auto 2 / 2.5em'
+- Property columns value 'auto 2 / auto'
+css/css-multicol/parsing/columns-valid.html:
+- e.style['columns'] = "10px / 100px" should set the property value
+- e.style['columns'] = "10px / auto" should set the property value
+- e.style['columns'] = "10px 2 / 100px" should set the property value
+- e.style['columns'] = "10px 2 / auto" should set the property value
+- e.style['columns'] = "2 / auto" should set the property value
+- e.style['columns'] = "2 10px / 100px" should set the property value
+- e.style['columns'] = "2 10px / auto" should set the property value
+- e.style['columns'] = "auto / 100px" should set the property value
+- e.style['columns'] = "auto / auto" should set the property value
+css/css-multicol/resize-in-strict-containment-nested.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/spanner-fragmentation-000.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/spanner-fragmentation-001.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/spanner-fragmentation-002.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/spanner-fragmentation-003.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/spanner-fragmentation-004.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/spanner-fragmentation-005.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/spanner-fragmentation-006.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/spanner-fragmentation-007.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/spanner-fragmentation-008.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/spanner-fragmentation-009.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/spanner-fragmentation-010.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/spanner-fragmentation-011.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/spanner-fragmentation-012.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/spanner-in-child-after-parallel-flow-001.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/spanner-in-child-after-parallel-flow-002.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/spanner-in-child-after-parallel-flow-003.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/spanner-in-child-after-parallel-flow-004.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/table/balance-table-with-border-spacing.html:
+- Balanced multicol with table with border spacing
+css/css-multicol/table/multicol-table-cell-001.xht:
+- "== css/css-multicol/table/multicol-table-cell-001-ref.xht"
+css/css-multicol/table/table-cell-as-multicol.html:
+- "== css/css-multicol/table/table-cell-as-multicol-ref.html"
+css/css-multicol/table/table-cell-multicol-nested-001.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/table/table-cell-multicol-nested-002.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/table/table-cell-multicol-nested-003.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-multicol/with-custom-layout-on-same-element.https.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
 css/css-scroll-anchoring/abspos-in-multicol-001.html:
 - Anchoring with text wrapping changes.
 css/css-scroll-anchoring/abspos-in-multicol-002.html:
