@@ -163,6 +163,10 @@ pub(crate) fn rendered(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId,
                 if INVISIBLE_TAGS.contains(&tag(n)) || (cur != id && has_fallback_only_content(arena, n)) {
                     return false;
                 }
+                // (…nor in SVG content its conditional processing excludes, or an `<svg>` whose `display` computes to `none`)
+                if crate::svg_geometry::is_svg(n) && crate::svg_geometry::undisplayed(arena, cur, n, primary_style(arena, cur).as_deref()) {
+                    return false;
+                }
                 if honour_skips && cur != id && tag(n) == "details" && n.plain_attr("open").is_none() && !summary_seen {
                     return false;
                 }

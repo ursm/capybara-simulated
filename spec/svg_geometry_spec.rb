@@ -343,4 +343,81 @@ RSpec.describe 'SVG geometry' do
     s.visit '/'
     expect(s.evaluate_script('[5, 15].map((x) => document.elementFromPoint(x, 30).id)')).to eq(%w[svg rect])
   end
+
+  # `display: contents` (CSS Display 3 Appendix B): a rendered container, a `<use>` and a text content child are replaced by
+  # their contents, none of their own geometry or transform theirs; any other element's, an outer `<svg>`'s among them,
+  # computes to `none`, as an `<img>`'s does. Every line Chrome 158's.
+  it 'has no box for a display: contents, and renders the content of a container alone' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><style>body{margin:0;font:20px "Liberation Sans"}svg{display:block} .c{display:contents}</style>
+      <svg width=300 height=100><g id=g class=c transform="translate(50)"><rect id=gr x=5 width=30 height=30 /></g><svg id=in class=c x=100 width=10 height=10><rect id=ir x=60 width=20 height=20 /></svg>
+      <use id=u class=c href="#gr" x=9 /><rect id=r class=c width=5 height=5 /><text y=80><tspan id=t class=c>ab</tspan></text></svg>
+      <svg id=o class=c width=50 height=50><rect id=or width=20 height=20 /></svg><img id=i class=c><button id=b class=c>x</button>
+      <svg width=100 height=20><foreignObject width=100 height=20><svg id=f class=c width=10 height=10 /></foreignObject></svg>
+    HTML
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      ['g', 'gr', 'in', 'ir', 'u', 'r', 't', 'o', 'or', 'i', 'b', 'f'].map((i) => {
+        const e = document.getElementById(i), b = e.getBoundingClientRect();
+        return [i, getComputedStyle(e).display, e.checkVisibility(), e.getClientRects().length, b.x, b.width].join(' ');
+      })
+    JS
+    expect(got).to eq([
+      'g contents false 0 0 0',
+      'gr inline true 1 5 30',
+      'in contents false 0 0 0',
+      'ir inline true 1 60 20',
+      'u contents false 0 0 0',
+      'r none false 0 0 0',
+      't contents false 0 0 0',
+      'o none false 0 0 0',
+      'or inline false 0 0 0',
+      'i none false 0 0 0',
+      'b contents false 0 0 0',
+      'f none false 0 0 0'
+    ])
+    expect(s.evaluate_script('document.elementFromPoint(70, 10).id')).to eq('ir')
+  end
+
+  # What conditional processing excludes (SVG 2 §5.6) is not visible, nor anything in it (Chrome and Firefox).
+  it 'answers checkVisibility() of conditionally excluded content' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><svg width=200 height=100><switch><g id=a requiredExtensions="x:y"><rect id=ar width=9 height=9 /></g><g id=b><rect id=br width=9 height=9 /></g><g id=c><rect id=cr width=9 height=9 /></g></switch>
+      <rect id=d systemLanguage=fr width=9 height=9 /><rect id=e systemLanguage=en width=9 height=9 />
+      <foreignObject id=f requiredExtensions="http://www.w3.org/1999/xhtml" width=9 height=9><p id=fp>x</p></foreignObject><foreignObject id=g requiredExtensions=q width=9 height=9><p id=gp>x</p></foreignObject></svg>
+    HTML
+    s.visit '/'
+    expect(s.evaluate_script('[...document.querySelectorAll("[id]")].filter((e) => e.checkVisibility()).map((e) => e.id)')).to eq(%w[b br e f fp])
+  end
+
+  # An instance inherits from its `<use>` (SVG 2 §5.6.1: the 10px `<text>` is 40px in one, 20px in the other); a text's
+  # characters stand off the baseline, apart and turned as its attributes say (§11.4, §11.10). Chrome 158's figures.
+  it "measures a use's instance in the use's style, and a text by its characters' positions" do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><style>body{margin:0;font:20px "Liberation Sans"}svg{display:block} .s{font-size:40px}</style>
+      <svg style="display:none"><symbol id=ic viewBox="0 0 10 10"><rect width=5 height=5 /></symbol><g style="font-size:10px"><text id=tx y=0>HHHH</text></g></svg>
+      <svg width=600 height=400 style="font-size:20px"><use id=u1 href="#ic" x=10 width=20 height=20 /><use id=u2 class=s href="#tx" y=60 /><use id=u3 href="#tx" y=60 />
+      <text id=mid x=10 y=100 dominant-baseline=middle>HH</text><text id=hang x=10 y=100 dominant-baseline=hanging>HH</text><text id=sub x=10 y=100><tspan id=ts baseline-shift=sub>HH</tspan></text><text x=10 y=100><tspan id=tp baseline-shift=5>HH</tspan></text>
+      <text id=dy x=10 y=100 dy=10>HH</text><text id=xs x="10 50 90" y=100>HHH</text><text id=rot x=50 y=100 rotate=90>H</text><text id=end x=100 y=100 text-anchor=end>H<tspan id=e2 x=200>HH</tspan></text></svg>
+    HTML
+    s.visit '/'
+    expected = {
+      'u1'   => [10, 0, 10, 10],
+      'u2'   => [0, 24, 115.5, 44],
+      'u3'   => [0, 42, 57.8, 22],
+      'mid'  => [10, 87.3, 28.9, 22],
+      'hang' => [10, 96.4, 28.9, 22],
+      'ts'   => [10, 93, 28.9, 22],
+      'tp'   => [10, 77, 28.9, 22],
+      'dy'   => [10, 92, 28.9, 22],
+      'xs'   => [10, 82, 94.5, 22],
+      'rot'  => [46, 100, 22, 14.5],
+      'end'  => [85.5, 82, 114.5, 22],
+      'e2'   => [171.1, 82, 28.9, 22]
+    }
+    got = s.evaluate_script("#{expected.keys.to_json}.map((i) => { const b = document.getElementById(i).getBBox(); return [b.x, b.y, b.width, b.height]; })")
+    expect(expected.keys.zip(got).to_h).to match(expected.transform_values {|box| box.map {|v| be_within(0.15).of(v) } })
+    # (…and the symbol's instance where it is drawn, no empty rect)
+    expect(s.evaluate_script('(({x, width, height}) => [x, width, height])(u1.getBoundingClientRect())')).to eq([10, 10, 10])
+  end
 end

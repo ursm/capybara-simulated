@@ -2264,6 +2264,30 @@ impl StyleEngine {
         if !arena.is_element(id) || !arena.is_connected(id) {
             return None;
         }
+        self.resolving(arena, |context| {
+            let styles = style::traversal::resolve_style(context, StyleNode::new(arena, id), RuleInclusion::All, None, None);
+            Some(styles.primary().clone())
+        })
+    }
+    // …and the one `id` has as a clone of it in another place, inheriting from `parent`: the rules that match it where it
+    // is, cascaded with that style — what an element of a `<use>`'s instance has (svg_geometry.rs `instance_style`).
+    pub(crate) fn inheriting_style(&self, arena: &RealmArena, id: NodeId, parent: &ComputedValues) -> Option<Arc<ComputedValues>> {
+        if !arena.is_element(id) {
+            return None;
+        }
+        self.resolving(arena, |context| {
+            let element = StyleNode::new(arena, id);
+            context.thread_local.bloom_filter.clear();
+            if let Some(around) = TElement::traversal_parent(&element) {
+                context.thread_local.bloom_filter.rebuild(around);
+                context.thread_local.bloom_filter.push(around);
+            }
+            let mut resolver = StyleResolverForElement::new(element, context, RuleInclusion::All, PseudoElementResolution::IfApplicable);
+            Some(resolver.resolve_primary_style(Some(parent), Some(parent)).style.0)
+        })
+    }
+    // `resolve` run in a context of this engine's styles, as a traversal of the document has.
+    fn resolving<'a, R>(&self, arena: &'a RealmArena, resolve: impl FnOnce(&mut StyleContext<StyleNode<'a>>) -> R) -> R {
         in_arena(arena, self, || {
             let guard = self.lock.read();
             let shared = SharedStyleContext {
@@ -2278,9 +2302,7 @@ impl StyleEngine {
                 registered_speculative_painters: &NoPainters,
             };
             let mut thread_local = ThreadLocalStyleContext::new();
-            let mut context = StyleContext { shared: &shared, thread_local: &mut thread_local };
-            let styles = style::traversal::resolve_style(&mut context, StyleNode::new(arena, id), RuleInclusion::All, None, None);
-            Some(styles.primary().clone())
+            resolve(&mut StyleContext { shared: &shared, thread_local: &mut thread_local })
         })
     }
 
@@ -2307,21 +2329,7 @@ impl StyleEngine {
         if base_rules == *rules {
             return style.clone();
         }
-        in_arena(arena, self, || {
-            let guard = self.lock.read();
-            let shared = SharedStyleContext {
-                traversal_flags: TraversalFlags::empty(),
-                stylist: &self.stylist,
-                options: GLOBAL_STYLE_DATA.options.clone(),
-                guards: StylesheetGuards::same(&guard),
-                visited_styles_enabled: false,
-                animations: self.animations.clone(),
-                current_time_for_animations: self.clock / 1000.0,
-                snapshot_map: &self.snapshots,
-                registered_speculative_painters: &NoPainters,
-            };
-            let mut thread_local = ThreadLocalStyleContext::new();
-            let mut context = StyleContext { shared: &shared, thread_local: &mut thread_local };
+        self.resolving(arena, |context| {
             let inputs = CascadeInputs {
                 rules: Some(base_rules),
                 visited_rules: None,
@@ -2330,7 +2338,7 @@ impl StyleEngine {
             };
             let mut resolver = StyleResolverForElement::new(
                 StyleNode::new(arena, target.node),
-                &mut context,
+                context,
                 RuleInclusion::All,
                 PseudoElementResolution::IfApplicable,
             );
@@ -3113,6 +3121,8 @@ impl StyleEngine {
                 };
                 style_traits::ToCss::to_css_string(&style::values::computed::CSSPixelLength::new(style.effective_zoom.unzoom(zoomed)))
             }
+            // …and a `display: contents` that computes to `none` (CSS Display 3 Appendix B).
+            PropertyDeclarationId::Longhand(LonghandId::Display) if value == "contents" && crate::walk::contents_is_none(arena, id) => "none".to_owned(),
             _ => value,
         }
     }
