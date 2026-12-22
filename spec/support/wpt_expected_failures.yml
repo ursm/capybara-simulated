@@ -4283,6 +4283,9 @@ css/css-box/margin-trim/block-container-block-end-self-collapsing-children-offse
 css/css-box/margin-trim/block-container-block-end-self-collapsing-children-offsets-nested-once.html:
 - container > item 2
 - container > item 3
+css/css-box/margin-trim/block-container-block-end-self-collapsing-children-offsets-vert-lr.html:
+- container > item 2
+- container > item 3
 css/css-box/margin-trim/block-container-block-end-self-collapsing-children-offsets.html:
 - container > item 2
 - container > item 3
@@ -4567,19 +4570,13 @@ css/css-conditional/container-queries/idlharness.html:
   object''s @@unscopables property'
 css/css-conditional/container-queries/inline-size-bfc-floats.html:
 - "== css/css-conditional/container-queries/inline-size-bfc-floats-ref.html"
-css/css-conditional/container-queries/inline-size-containment-vertical-rl.html:
-- inline-size containment only
 css/css-conditional/container-queries/inner-first-line-non-matching.html:
 - "== css/css-conditional/container-queries/inner-first-line-non-matching-ref.html"
 css/css-conditional/container-queries/multicol-inside-container.html:
 - "== css/reference/ref-filled-green-100px-square-only.html"
-css/css-conditional/container-queries/orthogonal-wm-container-query.html:
-- Orthogonal width
 css/css-conditional/container-queries/percentage-padding-orthogonal.html:
-- "#container height measured with 499px width. Both container children visible"
-- "#container height measured with 500px width. Both container children visible"
-- "#container width 399px after padding is applied. #second is removed from the rendering"
-- "#container width 400px after padding is applied."
+- "#container width 399x after padding is applied. #second is removed from the rendering"
+- "#container width 400px after padding is applied. #second is removed from the rendering"
 css/css-conditional/container-queries/pseudo-elements-002b.html:
 - "== css/css-conditional/container-queries/pseudo-elements-002b-ref.html"
 css/css-conditional/container-queries/pseudo-elements-008.html:
@@ -4849,6 +4846,9 @@ css/css-conditional/container-queries/style-container-for-shadow-dom.html:
 - Match ::slotted as a container for its ::before
 css/css-conditional/container-queries/svg-foreignobject-child-container.html:
 - "#inner querying #container inside foreignObject"
+css/css-flexbox/abspos/flex-abspos-staticpos-justify-content-vertWM-002.html:
+- ".container > div 11"
+- ".container > div 23"
 css/css-flexbox/align-content-rounding.html:
 - The last item should match the end edge.
 css/css-flexbox/align-items-baseline-column-horz.html:
@@ -4882,7 +4882,7 @@ css/css-flexbox/align-items-baseline-column-vert.html:
 css/css-flexbox/align-items-baseline-row-vert.html:
 - "#target > div 1"
 - "#target > div 2"
-- "#target > div 3"
+- "#target > div 4"
 - "#target > div 5"
 css/css-flexbox/align-items-baseline-vert-lr-column-horz-flexbox-item.html:
 - "#target > div 2"
@@ -4909,9 +4909,9 @@ css/css-flexbox/alignment/flex-align-baseline-002.html:
 - "#target > div 5"
 - "#target > div 6"
 css/css-flexbox/alignment/flex-align-baseline-003.html:
-- "#target > div 1"
 - "#target > div 2"
 - "#target > div 3"
+- "#target > div 4"
 - "#target > div 5"
 - "#target > div 6"
 css/css-flexbox/alignment/flex-align-baseline-004.html:
@@ -4920,8 +4920,6 @@ css/css-flexbox/alignment/flex-align-baseline-004.html:
 - "#target > div 4"
 - "#target > div 5"
 - "#target > div 6"
-css/css-flexbox/alignment/flex-align-baseline-005.html:
-- "#target > div 3"
 css/css-flexbox/alignment/flex-align-baseline-006.html:
 - "#target > div 2"
 - "#target > div 3"
@@ -4942,11 +4940,9 @@ css/css-flexbox/alignment/flex-align-baseline-flex-002.html:
 - ".target > * 11"
 - ".target > * 13"
 - ".target > * 15"
-- ".target > * 17"
 - ".target > * 19"
 - ".target > * 21"
 - ".target > * 23"
-- ".target > * 25"
 - ".target > * 27"
 - ".target > * 29"
 - ".target > * 3"
@@ -4954,11 +4950,9 @@ css/css-flexbox/alignment/flex-align-baseline-flex-002.html:
 - ".target > * 33"
 - ".target > * 35"
 - ".target > * 37"
-- ".target > * 39"
 - ".target > * 41"
 - ".target > * 43"
 - ".target > * 45"
-- ".target > * 47"
 - ".target > * 5"
 - ".target > * 7"
 - ".target > * 9"
@@ -4977,21 +4971,18 @@ css/css-flexbox/alignment/flex-align-baseline-grid-002.html:
 - ".target > * 3"
 - ".target > * 5"
 - ".target > * 7"
-- ".target > * 9"
 css/css-flexbox/alignment/flex-align-baseline-grid-003.html:
 - ".target > * 1"
 - ".target > * 11"
 - ".target > * 3"
 - ".target > * 5"
 - ".target > * 7"
-- ".target > * 9"
 css/css-flexbox/alignment/flex-align-baseline-multicol-001.html:
 - ".target > * 11"
 - ".target > * 3"
 - ".target > * 7"
 css/css-flexbox/alignment/flex-align-baseline-multicol-002.html:
 - ".target > * 1"
-- ".target > * 11"
 - ".target > * 3"
 - ".target > * 5"
 - ".target > * 7"
@@ -5000,12 +4991,12 @@ css/css-flexbox/alignment/flex-align-baseline-multicol-003.html:
 - ".target > * 1"
 - ".target > * 11"
 - ".target > * 3"
-- ".target > * 5"
 - ".target > * 7"
 - ".target > * 9"
 css/css-flexbox/alignment/flex-align-baseline-overflow-002.html:
 - ".target > * 1"
 - ".target > * 10"
+- ".target > * 11"
 - ".target > * 3"
 - ".target > * 5"
 - ".target > * 7"
@@ -5013,6 +5004,7 @@ css/css-flexbox/alignment/flex-align-baseline-overflow-003.html:
 - ".target > * 1"
 - ".target > * 11"
 - ".target > * 3"
+- ".target > * 6"
 - ".target > * 8"
 - ".target > * 9"
 css/css-flexbox/alignment/flex-align-baseline-table-001.html:
@@ -5020,40 +5012,26 @@ css/css-flexbox/alignment/flex-align-baseline-table-001.html:
 - ".target > * 5"
 - ".target > * 7"
 css/css-flexbox/alignment/flex-align-baseline-table-002.html:
-- ".target > * 1"
 - ".target > * 3"
 css/css-flexbox/alignment/flex-align-baseline-table-003.html:
-- ".target > * 1"
 - ".target > * 3"
 css/css-flexbox/alignment/multiline-align-self.html:
 - ".flexbox 13"
 - ".flexbox 15"
-- ".flexbox 17"
-- ".flexbox 18"
-- ".flexbox 19"
-- ".flexbox 20"
 - ".flexbox 21"
+- ".flexbox 22"
 - ".flexbox 23"
 - ".flexbox 24"
-- ".flexbox 25"
-- ".flexbox 26"
-- ".flexbox 27"
-- ".flexbox 28"
 - ".flexbox 29"
+- ".flexbox 30"
 - ".flexbox 31"
 - ".flexbox 32"
-- ".flexbox 33"
-- ".flexbox 34"
-- ".flexbox 35"
-- ".flexbox 36"
 - ".flexbox 37"
+- ".flexbox 38"
 - ".flexbox 39"
 - ".flexbox 40"
-- ".flexbox 41"
-- ".flexbox 42"
-- ".flexbox 43"
-- ".flexbox 44"
 - ".flexbox 45"
+- ".flexbox 46"
 - ".flexbox 47"
 - ".flexbox 48"
 - ".flexbox 5"
@@ -5082,8 +5060,6 @@ css/css-flexbox/balance/flex-wrap-valid.html:
 - e.style['flex-wrap'] = "balance" should set the property value
 - e.style['flex-wrap'] = "wrap balance" should set the property value
 - e.style['flex-wrap'] = "wrap-reverse balance" should set the property value
-css/css-flexbox/flex-basis-009.html:
-- "#flexbox 1"
 css/css-flexbox/flex-basis-013.html:
 - ".container 10"
 - ".container 16"
@@ -5097,35 +5073,54 @@ css/css-flexbox/flex-basis-013.html:
 - ".container 9"
 css/css-flexbox/flex-basis-intrinsics-001.html:
 - ".flex-item 10"
-- ".flex-item 12"
+- ".flex-item 11"
 - ".flex-item 7"
 - ".flex-item 9"
 css/css-flexbox/flex-item-compressible-002.html:
 - ".flexbox 12"
+css/css-flexbox/flex-minimum-height-flex-items-025.html:
+- ".outer-column-flexbox > div 2"
 css/css-flexbox/flex-minimum-size-001.html:
 - ".flexbox, .inline-flexbox 6"
 css/css-flexbox/flex-minimum-size-single-axis-scroll-container.html:
 - ".item 2"
 - ".item 4"
-css/css-flexbox/flex-one-sets-flex-basis-to-zero-px.html:
-- ".flexbox 10"
-- ".flexbox 11"
-- ".flexbox 13"
-- ".flexbox 14"
-- ".flexbox 15"
-- ".flexbox 16"
-- ".flexbox 17"
-- ".flexbox 18"
 css/css-flexbox/flex-wrap-column-grow.html:
 - Single flex-grow item fills multi-line column container height
 - flex-grow distributes space proportionally
 - flex-grow respects max-height on individual items
+css/css-flexbox/flexbox-justify-content-wmvert-002.html:
+- ".flexitem 1"
+- ".flexitem 4"
 css/css-flexbox/getcomputedstyle/flexbox_computedstyle_min-auto-size.html:
 - Computed min-width/min-height of specified auto with display:none which would otherwise
   have been a flex item.
+css/css-flexbox/image-as-flexitem-size-001v.html:
+- ".flexbox > img 4"
+css/css-flexbox/image-as-flexitem-size-003v.html:
+- ".flexbox > img 10"
+- ".flexbox > img 11"
+- ".flexbox > img 12"
+- ".flexbox > img 13"
+- ".flexbox > img 16"
+css/css-flexbox/image-as-flexitem-size-005v.html:
+- ".flexbox > img 1"
+- ".flexbox > img 18"
+- ".flexbox > img 2"
+- ".flexbox > img 4"
+- ".flexbox > img 5"
+- ".flexbox > img 6"
+- ".flexbox > img 7"
+- ".flexbox > img 8"
+css/css-flexbox/image-as-flexitem-size-007v.html:
+- ".flexbox > img 4"
 css/css-flexbox/inline-flexbox-wrap-vertically-width-calculation.html:
+- ".inline-flexbox 12"
 - ".inline-flexbox 14"
+- ".inline-flexbox 16"
+- ".inline-flexbox 4"
 - ".inline-flexbox 6"
+- ".inline-flexbox 8"
 css/css-flexbox/intrinsic-size/col-wrap-005.html:
 - body > div 1
 css/css-flexbox/intrinsic-size/col-wrap-019.html:
@@ -5160,15 +5155,17 @@ css/css-flexbox/intrinsic-size/row-wrap-001.html:
 - ".floating-flexbox 2"
 - ".floating-flexbox 4"
 - ".floating-flexbox 5"
-css/css-flexbox/intrinsic-width-orthogonal-writing-mode.html:
-- ".inline-flexbox 2"
-- ".inline-flexbox 3"
 css/css-flexbox/justify-content-007.html:
 - ".flexitem + .flexitem 1"
 css/css-flexbox/justify-content-rounding.html:
 - The last item should match the end edge.
 css/css-flexbox/main-axis-margin-rounding.html:
 - The last item should match the end edge.
+css/css-flexbox/overflow-auto-006.html:
+- ".flexbox, .inline-flexbox 10"
+- ".flexbox, .inline-flexbox 7"
+- ".flexbox, .inline-flexbox 8"
+- ".flexbox, .inline-flexbox 9"
 css/css-flexbox/percentage-heights-013.html:
 - ".flexbox 4"
 css/css-flexbox/percentage-size-quirks-002.html:
@@ -5255,1118 +5252,7 @@ css/css-fonts/variations/at-font-face-descriptors.html:
 - 'font-style(valid): Simple range with former default angle for both bounds: oblique
   20deg 20deg'
 - 'font-weight(valid): ''auto'' keyword inside @font-face: auto'
-css/css-grid/abspos/orthogonal-positioned-grid-descendants-001.html:
-- ".grid 1"
-- ".grid 10"
-- ".grid 100"
-- ".grid 11"
-- ".grid 12"
-- ".grid 13"
-- ".grid 14"
-- ".grid 15"
-- ".grid 16"
-- ".grid 17"
-- ".grid 18"
-- ".grid 19"
-- ".grid 2"
-- ".grid 20"
-- ".grid 21"
-- ".grid 22"
-- ".grid 23"
-- ".grid 24"
-- ".grid 25"
-- ".grid 26"
-- ".grid 27"
-- ".grid 28"
-- ".grid 29"
-- ".grid 3"
-- ".grid 30"
-- ".grid 31"
-- ".grid 32"
-- ".grid 33"
-- ".grid 34"
-- ".grid 35"
-- ".grid 36"
-- ".grid 37"
-- ".grid 38"
-- ".grid 39"
-- ".grid 4"
-- ".grid 40"
-- ".grid 41"
-- ".grid 42"
-- ".grid 43"
-- ".grid 44"
-- ".grid 45"
-- ".grid 46"
-- ".grid 47"
-- ".grid 48"
-- ".grid 49"
-- ".grid 5"
-- ".grid 50"
-- ".grid 51"
-- ".grid 52"
-- ".grid 53"
-- ".grid 54"
-- ".grid 55"
-- ".grid 56"
-- ".grid 57"
-- ".grid 58"
-- ".grid 59"
-- ".grid 6"
-- ".grid 60"
-- ".grid 61"
-- ".grid 62"
-- ".grid 63"
-- ".grid 64"
-- ".grid 65"
-- ".grid 66"
-- ".grid 67"
-- ".grid 68"
-- ".grid 69"
-- ".grid 7"
-- ".grid 70"
-- ".grid 71"
-- ".grid 72"
-- ".grid 73"
-- ".grid 74"
-- ".grid 75"
-- ".grid 76"
-- ".grid 77"
-- ".grid 78"
-- ".grid 79"
-- ".grid 8"
-- ".grid 80"
-- ".grid 81"
-- ".grid 82"
-- ".grid 83"
-- ".grid 84"
-- ".grid 85"
-- ".grid 86"
-- ".grid 87"
-- ".grid 88"
-- ".grid 89"
-- ".grid 9"
-- ".grid 90"
-- ".grid 91"
-- ".grid 92"
-- ".grid 93"
-- ".grid 94"
-- ".grid 95"
-- ".grid 96"
-- ".grid 97"
-- ".grid 98"
-- ".grid 99"
-css/css-grid/abspos/orthogonal-positioned-grid-descendants-002.html:
-- ".grid 1"
-- ".grid 10"
-- ".grid 100"
-- ".grid 11"
-- ".grid 12"
-- ".grid 13"
-- ".grid 14"
-- ".grid 15"
-- ".grid 16"
-- ".grid 17"
-- ".grid 18"
-- ".grid 19"
-- ".grid 2"
-- ".grid 20"
-- ".grid 21"
-- ".grid 22"
-- ".grid 23"
-- ".grid 24"
-- ".grid 25"
-- ".grid 26"
-- ".grid 27"
-- ".grid 28"
-- ".grid 29"
-- ".grid 3"
-- ".grid 30"
-- ".grid 31"
-- ".grid 32"
-- ".grid 33"
-- ".grid 34"
-- ".grid 35"
-- ".grid 36"
-- ".grid 37"
-- ".grid 38"
-- ".grid 39"
-- ".grid 4"
-- ".grid 40"
-- ".grid 41"
-- ".grid 42"
-- ".grid 43"
-- ".grid 44"
-- ".grid 45"
-- ".grid 46"
-- ".grid 47"
-- ".grid 48"
-- ".grid 49"
-- ".grid 5"
-- ".grid 50"
-- ".grid 51"
-- ".grid 52"
-- ".grid 53"
-- ".grid 54"
-- ".grid 55"
-- ".grid 56"
-- ".grid 57"
-- ".grid 58"
-- ".grid 59"
-- ".grid 6"
-- ".grid 60"
-- ".grid 61"
-- ".grid 62"
-- ".grid 63"
-- ".grid 64"
-- ".grid 65"
-- ".grid 66"
-- ".grid 67"
-- ".grid 68"
-- ".grid 69"
-- ".grid 7"
-- ".grid 70"
-- ".grid 71"
-- ".grid 72"
-- ".grid 73"
-- ".grid 74"
-- ".grid 75"
-- ".grid 76"
-- ".grid 77"
-- ".grid 78"
-- ".grid 79"
-- ".grid 8"
-- ".grid 80"
-- ".grid 81"
-- ".grid 82"
-- ".grid 83"
-- ".grid 84"
-- ".grid 85"
-- ".grid 86"
-- ".grid 87"
-- ".grid 88"
-- ".grid 89"
-- ".grid 9"
-- ".grid 90"
-- ".grid 91"
-- ".grid 92"
-- ".grid 93"
-- ".grid 94"
-- ".grid 95"
-- ".grid 96"
-- ".grid 97"
-- ".grid 98"
-- ".grid 99"
-css/css-grid/abspos/orthogonal-positioned-grid-descendants-003.html:
-- ".grid 1"
-- ".grid 10"
-- ".grid 100"
-- ".grid 11"
-- ".grid 12"
-- ".grid 13"
-- ".grid 14"
-- ".grid 15"
-- ".grid 16"
-- ".grid 17"
-- ".grid 18"
-- ".grid 19"
-- ".grid 2"
-- ".grid 20"
-- ".grid 21"
-- ".grid 22"
-- ".grid 23"
-- ".grid 24"
-- ".grid 25"
-- ".grid 26"
-- ".grid 27"
-- ".grid 28"
-- ".grid 29"
-- ".grid 3"
-- ".grid 30"
-- ".grid 31"
-- ".grid 32"
-- ".grid 33"
-- ".grid 34"
-- ".grid 35"
-- ".grid 36"
-- ".grid 37"
-- ".grid 38"
-- ".grid 39"
-- ".grid 4"
-- ".grid 40"
-- ".grid 41"
-- ".grid 42"
-- ".grid 43"
-- ".grid 44"
-- ".grid 45"
-- ".grid 46"
-- ".grid 47"
-- ".grid 48"
-- ".grid 49"
-- ".grid 5"
-- ".grid 50"
-- ".grid 51"
-- ".grid 52"
-- ".grid 53"
-- ".grid 54"
-- ".grid 55"
-- ".grid 56"
-- ".grid 57"
-- ".grid 58"
-- ".grid 59"
-- ".grid 6"
-- ".grid 60"
-- ".grid 61"
-- ".grid 62"
-- ".grid 63"
-- ".grid 64"
-- ".grid 65"
-- ".grid 66"
-- ".grid 67"
-- ".grid 68"
-- ".grid 69"
-- ".grid 7"
-- ".grid 70"
-- ".grid 71"
-- ".grid 72"
-- ".grid 73"
-- ".grid 74"
-- ".grid 75"
-- ".grid 76"
-- ".grid 77"
-- ".grid 78"
-- ".grid 79"
-- ".grid 8"
-- ".grid 80"
-- ".grid 81"
-- ".grid 82"
-- ".grid 83"
-- ".grid 84"
-- ".grid 85"
-- ".grid 86"
-- ".grid 87"
-- ".grid 88"
-- ".grid 89"
-- ".grid 9"
-- ".grid 90"
-- ".grid 91"
-- ".grid 92"
-- ".grid 93"
-- ".grid 94"
-- ".grid 95"
-- ".grid 96"
-- ".grid 97"
-- ".grid 98"
-- ".grid 99"
-css/css-grid/abspos/orthogonal-positioned-grid-descendants-004.html:
-- ".grid 1"
-- ".grid 10"
-- ".grid 100"
-- ".grid 11"
-- ".grid 12"
-- ".grid 13"
-- ".grid 14"
-- ".grid 15"
-- ".grid 16"
-- ".grid 17"
-- ".grid 18"
-- ".grid 19"
-- ".grid 2"
-- ".grid 20"
-- ".grid 21"
-- ".grid 22"
-- ".grid 23"
-- ".grid 24"
-- ".grid 25"
-- ".grid 26"
-- ".grid 27"
-- ".grid 28"
-- ".grid 29"
-- ".grid 3"
-- ".grid 30"
-- ".grid 31"
-- ".grid 32"
-- ".grid 33"
-- ".grid 34"
-- ".grid 35"
-- ".grid 36"
-- ".grid 37"
-- ".grid 38"
-- ".grid 39"
-- ".grid 4"
-- ".grid 40"
-- ".grid 41"
-- ".grid 42"
-- ".grid 43"
-- ".grid 44"
-- ".grid 45"
-- ".grid 46"
-- ".grid 47"
-- ".grid 48"
-- ".grid 49"
-- ".grid 5"
-- ".grid 50"
-- ".grid 51"
-- ".grid 52"
-- ".grid 53"
-- ".grid 54"
-- ".grid 55"
-- ".grid 56"
-- ".grid 57"
-- ".grid 58"
-- ".grid 59"
-- ".grid 6"
-- ".grid 60"
-- ".grid 61"
-- ".grid 62"
-- ".grid 63"
-- ".grid 64"
-- ".grid 65"
-- ".grid 66"
-- ".grid 67"
-- ".grid 68"
-- ".grid 69"
-- ".grid 7"
-- ".grid 70"
-- ".grid 71"
-- ".grid 72"
-- ".grid 73"
-- ".grid 74"
-- ".grid 75"
-- ".grid 76"
-- ".grid 77"
-- ".grid 78"
-- ".grid 79"
-- ".grid 8"
-- ".grid 80"
-- ".grid 81"
-- ".grid 82"
-- ".grid 83"
-- ".grid 84"
-- ".grid 85"
-- ".grid 86"
-- ".grid 87"
-- ".grid 88"
-- ".grid 89"
-- ".grid 9"
-- ".grid 90"
-- ".grid 91"
-- ".grid 92"
-- ".grid 93"
-- ".grid 94"
-- ".grid 95"
-- ".grid 96"
-- ".grid 97"
-- ".grid 98"
-- ".grid 99"
-css/css-grid/abspos/orthogonal-positioned-grid-descendants-005.html:
-- ".grid 1"
-- ".grid 10"
-- ".grid 100"
-- ".grid 11"
-- ".grid 12"
-- ".grid 13"
-- ".grid 14"
-- ".grid 15"
-- ".grid 16"
-- ".grid 17"
-- ".grid 18"
-- ".grid 19"
-- ".grid 2"
-- ".grid 20"
-- ".grid 21"
-- ".grid 22"
-- ".grid 23"
-- ".grid 24"
-- ".grid 25"
-- ".grid 26"
-- ".grid 27"
-- ".grid 28"
-- ".grid 29"
-- ".grid 3"
-- ".grid 30"
-- ".grid 31"
-- ".grid 32"
-- ".grid 33"
-- ".grid 34"
-- ".grid 35"
-- ".grid 36"
-- ".grid 37"
-- ".grid 38"
-- ".grid 39"
-- ".grid 4"
-- ".grid 40"
-- ".grid 41"
-- ".grid 42"
-- ".grid 43"
-- ".grid 44"
-- ".grid 45"
-- ".grid 46"
-- ".grid 47"
-- ".grid 48"
-- ".grid 49"
-- ".grid 5"
-- ".grid 50"
-- ".grid 51"
-- ".grid 52"
-- ".grid 53"
-- ".grid 54"
-- ".grid 55"
-- ".grid 56"
-- ".grid 57"
-- ".grid 58"
-- ".grid 59"
-- ".grid 6"
-- ".grid 60"
-- ".grid 61"
-- ".grid 62"
-- ".grid 63"
-- ".grid 64"
-- ".grid 65"
-- ".grid 66"
-- ".grid 67"
-- ".grid 68"
-- ".grid 69"
-- ".grid 7"
-- ".grid 70"
-- ".grid 71"
-- ".grid 72"
-- ".grid 73"
-- ".grid 74"
-- ".grid 75"
-- ".grid 76"
-- ".grid 77"
-- ".grid 78"
-- ".grid 79"
-- ".grid 8"
-- ".grid 80"
-- ".grid 81"
-- ".grid 82"
-- ".grid 83"
-- ".grid 84"
-- ".grid 85"
-- ".grid 86"
-- ".grid 87"
-- ".grid 88"
-- ".grid 89"
-- ".grid 9"
-- ".grid 90"
-- ".grid 91"
-- ".grid 92"
-- ".grid 93"
-- ".grid 94"
-- ".grid 95"
-- ".grid 96"
-- ".grid 97"
-- ".grid 98"
-- ".grid 99"
-css/css-grid/abspos/orthogonal-positioned-grid-descendants-006.html:
-- ".grid 1"
-- ".grid 10"
-- ".grid 100"
-- ".grid 11"
-- ".grid 12"
-- ".grid 13"
-- ".grid 14"
-- ".grid 15"
-- ".grid 16"
-- ".grid 17"
-- ".grid 18"
-- ".grid 19"
-- ".grid 2"
-- ".grid 20"
-- ".grid 21"
-- ".grid 22"
-- ".grid 23"
-- ".grid 24"
-- ".grid 25"
-- ".grid 26"
-- ".grid 27"
-- ".grid 28"
-- ".grid 29"
-- ".grid 3"
-- ".grid 30"
-- ".grid 31"
-- ".grid 32"
-- ".grid 33"
-- ".grid 34"
-- ".grid 35"
-- ".grid 36"
-- ".grid 37"
-- ".grid 38"
-- ".grid 39"
-- ".grid 4"
-- ".grid 40"
-- ".grid 41"
-- ".grid 42"
-- ".grid 43"
-- ".grid 44"
-- ".grid 45"
-- ".grid 46"
-- ".grid 47"
-- ".grid 48"
-- ".grid 49"
-- ".grid 5"
-- ".grid 50"
-- ".grid 51"
-- ".grid 52"
-- ".grid 53"
-- ".grid 54"
-- ".grid 55"
-- ".grid 56"
-- ".grid 57"
-- ".grid 58"
-- ".grid 59"
-- ".grid 6"
-- ".grid 60"
-- ".grid 61"
-- ".grid 62"
-- ".grid 63"
-- ".grid 64"
-- ".grid 65"
-- ".grid 66"
-- ".grid 67"
-- ".grid 68"
-- ".grid 69"
-- ".grid 7"
-- ".grid 70"
-- ".grid 71"
-- ".grid 72"
-- ".grid 73"
-- ".grid 74"
-- ".grid 75"
-- ".grid 76"
-- ".grid 77"
-- ".grid 78"
-- ".grid 79"
-- ".grid 8"
-- ".grid 80"
-- ".grid 81"
-- ".grid 82"
-- ".grid 83"
-- ".grid 84"
-- ".grid 85"
-- ".grid 86"
-- ".grid 87"
-- ".grid 88"
-- ".grid 89"
-- ".grid 9"
-- ".grid 90"
-- ".grid 91"
-- ".grid 92"
-- ".grid 93"
-- ".grid 94"
-- ".grid 95"
-- ".grid 96"
-- ".grid 97"
-- ".grid 98"
-- ".grid 99"
-css/css-grid/abspos/orthogonal-positioned-grid-descendants-007.html:
-- ".grid 1"
-- ".grid 10"
-- ".grid 100"
-- ".grid 11"
-- ".grid 12"
-- ".grid 13"
-- ".grid 14"
-- ".grid 15"
-- ".grid 16"
-- ".grid 17"
-- ".grid 18"
-- ".grid 19"
-- ".grid 2"
-- ".grid 20"
-- ".grid 21"
-- ".grid 22"
-- ".grid 23"
-- ".grid 24"
-- ".grid 25"
-- ".grid 26"
-- ".grid 27"
-- ".grid 28"
-- ".grid 29"
-- ".grid 3"
-- ".grid 30"
-- ".grid 31"
-- ".grid 32"
-- ".grid 33"
-- ".grid 34"
-- ".grid 35"
-- ".grid 36"
-- ".grid 37"
-- ".grid 38"
-- ".grid 39"
-- ".grid 4"
-- ".grid 40"
-- ".grid 41"
-- ".grid 42"
-- ".grid 43"
-- ".grid 44"
-- ".grid 45"
-- ".grid 46"
-- ".grid 47"
-- ".grid 48"
-- ".grid 49"
-- ".grid 5"
-- ".grid 50"
-- ".grid 51"
-- ".grid 52"
-- ".grid 53"
-- ".grid 54"
-- ".grid 55"
-- ".grid 56"
-- ".grid 57"
-- ".grid 58"
-- ".grid 59"
-- ".grid 6"
-- ".grid 60"
-- ".grid 61"
-- ".grid 62"
-- ".grid 63"
-- ".grid 64"
-- ".grid 65"
-- ".grid 66"
-- ".grid 67"
-- ".grid 68"
-- ".grid 69"
-- ".grid 7"
-- ".grid 70"
-- ".grid 71"
-- ".grid 72"
-- ".grid 73"
-- ".grid 74"
-- ".grid 75"
-- ".grid 76"
-- ".grid 77"
-- ".grid 78"
-- ".grid 79"
-- ".grid 8"
-- ".grid 80"
-- ".grid 81"
-- ".grid 82"
-- ".grid 83"
-- ".grid 84"
-- ".grid 85"
-- ".grid 86"
-- ".grid 87"
-- ".grid 88"
-- ".grid 89"
-- ".grid 9"
-- ".grid 90"
-- ".grid 91"
-- ".grid 92"
-- ".grid 93"
-- ".grid 94"
-- ".grid 95"
-- ".grid 96"
-- ".grid 97"
-- ".grid 98"
-- ".grid 99"
-css/css-grid/abspos/orthogonal-positioned-grid-descendants-008.html:
-- ".grid 1"
-- ".grid 10"
-- ".grid 100"
-- ".grid 11"
-- ".grid 12"
-- ".grid 13"
-- ".grid 14"
-- ".grid 15"
-- ".grid 16"
-- ".grid 17"
-- ".grid 18"
-- ".grid 19"
-- ".grid 2"
-- ".grid 20"
-- ".grid 21"
-- ".grid 22"
-- ".grid 23"
-- ".grid 24"
-- ".grid 25"
-- ".grid 26"
-- ".grid 27"
-- ".grid 28"
-- ".grid 29"
-- ".grid 3"
-- ".grid 30"
-- ".grid 31"
-- ".grid 32"
-- ".grid 33"
-- ".grid 34"
-- ".grid 35"
-- ".grid 36"
-- ".grid 37"
-- ".grid 38"
-- ".grid 39"
-- ".grid 4"
-- ".grid 40"
-- ".grid 41"
-- ".grid 42"
-- ".grid 43"
-- ".grid 44"
-- ".grid 45"
-- ".grid 46"
-- ".grid 47"
-- ".grid 48"
-- ".grid 49"
-- ".grid 5"
-- ".grid 50"
-- ".grid 51"
-- ".grid 52"
-- ".grid 53"
-- ".grid 54"
-- ".grid 55"
-- ".grid 56"
-- ".grid 57"
-- ".grid 58"
-- ".grid 59"
-- ".grid 6"
-- ".grid 60"
-- ".grid 61"
-- ".grid 62"
-- ".grid 63"
-- ".grid 64"
-- ".grid 65"
-- ".grid 66"
-- ".grid 67"
-- ".grid 68"
-- ".grid 69"
-- ".grid 7"
-- ".grid 70"
-- ".grid 71"
-- ".grid 72"
-- ".grid 73"
-- ".grid 74"
-- ".grid 75"
-- ".grid 76"
-- ".grid 77"
-- ".grid 78"
-- ".grid 79"
-- ".grid 8"
-- ".grid 80"
-- ".grid 81"
-- ".grid 82"
-- ".grid 83"
-- ".grid 84"
-- ".grid 85"
-- ".grid 86"
-- ".grid 87"
-- ".grid 88"
-- ".grid 89"
-- ".grid 9"
-- ".grid 90"
-- ".grid 91"
-- ".grid 92"
-- ".grid 93"
-- ".grid 94"
-- ".grid 95"
-- ".grid 96"
-- ".grid 97"
-- ".grid 98"
-- ".grid 99"
-css/css-grid/abspos/orthogonal-positioned-grid-descendants-009.html:
-- ".grid 1"
-- ".grid 10"
-- ".grid 100"
-- ".grid 11"
-- ".grid 12"
-- ".grid 13"
-- ".grid 14"
-- ".grid 15"
-- ".grid 16"
-- ".grid 17"
-- ".grid 18"
-- ".grid 19"
-- ".grid 2"
-- ".grid 20"
-- ".grid 21"
-- ".grid 22"
-- ".grid 23"
-- ".grid 24"
-- ".grid 25"
-- ".grid 26"
-- ".grid 27"
-- ".grid 28"
-- ".grid 29"
-- ".grid 3"
-- ".grid 30"
-- ".grid 31"
-- ".grid 32"
-- ".grid 33"
-- ".grid 34"
-- ".grid 35"
-- ".grid 36"
-- ".grid 37"
-- ".grid 38"
-- ".grid 39"
-- ".grid 4"
-- ".grid 40"
-- ".grid 41"
-- ".grid 42"
-- ".grid 43"
-- ".grid 44"
-- ".grid 45"
-- ".grid 46"
-- ".grid 47"
-- ".grid 48"
-- ".grid 49"
-- ".grid 5"
-- ".grid 50"
-- ".grid 51"
-- ".grid 52"
-- ".grid 53"
-- ".grid 54"
-- ".grid 55"
-- ".grid 56"
-- ".grid 57"
-- ".grid 58"
-- ".grid 59"
-- ".grid 6"
-- ".grid 60"
-- ".grid 61"
-- ".grid 62"
-- ".grid 63"
-- ".grid 64"
-- ".grid 65"
-- ".grid 66"
-- ".grid 67"
-- ".grid 68"
-- ".grid 69"
-- ".grid 7"
-- ".grid 70"
-- ".grid 71"
-- ".grid 72"
-- ".grid 73"
-- ".grid 74"
-- ".grid 75"
-- ".grid 76"
-- ".grid 77"
-- ".grid 78"
-- ".grid 79"
-- ".grid 8"
-- ".grid 80"
-- ".grid 81"
-- ".grid 82"
-- ".grid 83"
-- ".grid 84"
-- ".grid 85"
-- ".grid 86"
-- ".grid 87"
-- ".grid 88"
-- ".grid 89"
-- ".grid 9"
-- ".grid 90"
-- ".grid 91"
-- ".grid 92"
-- ".grid 93"
-- ".grid 94"
-- ".grid 95"
-- ".grid 96"
-- ".grid 97"
-- ".grid 98"
-- ".grid 99"
 css/css-grid/abspos/orthogonal-positioned-grid-descendants-010.html:
-- ".grid 1"
-- ".grid 10"
-- ".grid 100"
-- ".grid 11"
-- ".grid 12"
-- ".grid 13"
-- ".grid 14"
-- ".grid 15"
-- ".grid 16"
-- ".grid 17"
-- ".grid 18"
-- ".grid 19"
-- ".grid 2"
-- ".grid 20"
-- ".grid 21"
-- ".grid 22"
-- ".grid 23"
-- ".grid 24"
-- ".grid 25"
-- ".grid 26"
-- ".grid 27"
-- ".grid 28"
-- ".grid 29"
-- ".grid 3"
-- ".grid 30"
-- ".grid 31"
-- ".grid 32"
-- ".grid 33"
-- ".grid 34"
-- ".grid 35"
-- ".grid 36"
-- ".grid 37"
-- ".grid 38"
-- ".grid 39"
-- ".grid 4"
-- ".grid 40"
-- ".grid 41"
-- ".grid 42"
-- ".grid 43"
-- ".grid 44"
-- ".grid 45"
-- ".grid 46"
-- ".grid 47"
-- ".grid 48"
-- ".grid 49"
-- ".grid 5"
-- ".grid 50"
-- ".grid 51"
-- ".grid 52"
-- ".grid 53"
-- ".grid 54"
-- ".grid 55"
-- ".grid 56"
-- ".grid 57"
-- ".grid 58"
-- ".grid 59"
-- ".grid 6"
-- ".grid 60"
-- ".grid 61"
-- ".grid 62"
-- ".grid 63"
-- ".grid 64"
-- ".grid 65"
-- ".grid 66"
-- ".grid 67"
-- ".grid 68"
-- ".grid 69"
-- ".grid 7"
-- ".grid 70"
-- ".grid 71"
-- ".grid 72"
-- ".grid 73"
-- ".grid 74"
-- ".grid 75"
-- ".grid 76"
-- ".grid 77"
-- ".grid 78"
-- ".grid 79"
-- ".grid 8"
-- ".grid 80"
-- ".grid 81"
-- ".grid 82"
-- ".grid 83"
-- ".grid 84"
-- ".grid 85"
-- ".grid 86"
-- ".grid 87"
-- ".grid 88"
-- ".grid 89"
-- ".grid 9"
-- ".grid 90"
-- ".grid 91"
-- ".grid 92"
-- ".grid 93"
-- ".grid 94"
-- ".grid 95"
-- ".grid 96"
-- ".grid 97"
-- ".grid 98"
-- ".grid 99"
-css/css-grid/abspos/orthogonal-positioned-grid-descendants-011.html:
-- ".grid 1"
-- ".grid 10"
-- ".grid 100"
-- ".grid 11"
-- ".grid 12"
-- ".grid 13"
-- ".grid 14"
-- ".grid 15"
-- ".grid 16"
-- ".grid 17"
-- ".grid 18"
-- ".grid 19"
-- ".grid 2"
-- ".grid 20"
-- ".grid 21"
-- ".grid 22"
-- ".grid 23"
-- ".grid 24"
-- ".grid 25"
-- ".grid 26"
-- ".grid 27"
-- ".grid 28"
-- ".grid 29"
-- ".grid 3"
-- ".grid 30"
-- ".grid 31"
-- ".grid 32"
-- ".grid 33"
-- ".grid 34"
-- ".grid 35"
-- ".grid 36"
-- ".grid 37"
-- ".grid 38"
-- ".grid 39"
-- ".grid 4"
-- ".grid 40"
-- ".grid 41"
-- ".grid 42"
-- ".grid 43"
-- ".grid 44"
-- ".grid 45"
-- ".grid 46"
-- ".grid 47"
-- ".grid 48"
-- ".grid 49"
-- ".grid 5"
-- ".grid 50"
-- ".grid 51"
-- ".grid 52"
-- ".grid 53"
-- ".grid 54"
-- ".grid 55"
-- ".grid 56"
-- ".grid 57"
-- ".grid 58"
-- ".grid 59"
-- ".grid 6"
-- ".grid 60"
-- ".grid 61"
-- ".grid 62"
-- ".grid 63"
-- ".grid 64"
-- ".grid 65"
-- ".grid 66"
-- ".grid 67"
-- ".grid 68"
-- ".grid 69"
-- ".grid 7"
-- ".grid 70"
-- ".grid 71"
-- ".grid 72"
-- ".grid 73"
-- ".grid 74"
-- ".grid 75"
-- ".grid 76"
-- ".grid 77"
-- ".grid 78"
-- ".grid 79"
-- ".grid 8"
-- ".grid 80"
-- ".grid 81"
-- ".grid 82"
-- ".grid 83"
-- ".grid 84"
-- ".grid 85"
-- ".grid 86"
-- ".grid 87"
-- ".grid 88"
-- ".grid 89"
-- ".grid 9"
-- ".grid 90"
-- ".grid 91"
-- ".grid 92"
-- ".grid 93"
-- ".grid 94"
-- ".grid 95"
-- ".grid 96"
-- ".grid 97"
-- ".grid 98"
-- ".grid 99"
-css/css-grid/abspos/orthogonal-positioned-grid-descendants-012.html:
 - ".grid 1"
 - ".grid 10"
 - ".grid 100"
@@ -6568,7 +5454,7 @@ css/css-grid/abspos/orthogonal-positioned-grid-descendants-013.html:
 - ".grid 97"
 - ".grid 98"
 - ".grid 99"
-css/css-grid/abspos/orthogonal-positioned-grid-descendants-014.html:
+css/css-grid/abspos/orthogonal-positioned-grid-descendants-015.html:
 - ".grid 1"
 - ".grid 10"
 - ".grid 100"
@@ -6669,8 +5555,7 @@ css/css-grid/abspos/orthogonal-positioned-grid-descendants-014.html:
 - ".grid 97"
 - ".grid 98"
 - ".grid 99"
-css/css-grid/abspos/orthogonal-positioned-grid-descendants-015.html:
-- ".grid 1"
+css/css-grid/abspos/orthogonal-positioned-grid-descendants-016.html:
 - ".grid 10"
 - ".grid 100"
 - ".grid 11"
@@ -6774,325 +5659,117 @@ css/css-grid/alignment/grid-align-baseline-001.html:
 - "#target > div 1"
 - "#target > div 2"
 - "#target > div 3"
-- "#target > div 4"
 - "#target > div 5"
 - "#target > div 6"
 css/css-grid/alignment/grid-align-baseline-002.html:
-- "#target > div 1"
 - "#target > div 2"
 - "#target > div 3"
 - "#target > div 4"
 - "#target > div 5"
 - "#target > div 6"
-css/css-grid/alignment/grid-align-baseline-003.html:
-- "#target > div 3"
 css/css-grid/alignment/grid-align-baseline-fieldset-001.html:
 - ".target > * 1"
 - ".target > * 3"
 css/css-grid/alignment/grid-align-baseline-fieldset-002.html:
 - ".target > * 1"
-- ".target > * 2"
 - ".target > * 3"
-- ".target > * 4"
 css/css-grid/alignment/grid-align-baseline-fieldset-003.html:
 - ".target > * 1"
-- ".target > * 2"
 - ".target > * 3"
-- ".target > * 4"
 css/css-grid/alignment/grid-align-baseline-flex-002.html:
 - ".target > * 1"
-- ".target > * 10"
 - ".target > * 11"
-- ".target > * 12"
 - ".target > * 13"
-- ".target > * 14"
 - ".target > * 15"
-- ".target > * 16"
-- ".target > * 17"
-- ".target > * 18"
 - ".target > * 19"
-- ".target > * 2"
-- ".target > * 20"
 - ".target > * 21"
-- ".target > * 22"
 - ".target > * 23"
-- ".target > * 24"
-- ".target > * 25"
-- ".target > * 26"
 - ".target > * 27"
-- ".target > * 28"
 - ".target > * 29"
 - ".target > * 3"
-- ".target > * 30"
 - ".target > * 31"
-- ".target > * 32"
 - ".target > * 33"
-- ".target > * 34"
 - ".target > * 35"
-- ".target > * 36"
 - ".target > * 37"
-- ".target > * 38"
-- ".target > * 39"
-- ".target > * 4"
-- ".target > * 40"
 - ".target > * 41"
-- ".target > * 42"
 - ".target > * 43"
-- ".target > * 44"
 - ".target > * 45"
-- ".target > * 46"
-- ".target > * 47"
-- ".target > * 48"
 - ".target > * 5"
-- ".target > * 6"
 - ".target > * 7"
-- ".target > * 8"
 - ".target > * 9"
 css/css-grid/alignment/grid-align-baseline-flex-004.html:
 - ".target > * 1"
-- ".target > * 10"
 - ".target > * 11"
-- ".target > * 12"
 - ".target > * 13"
-- ".target > * 14"
 - ".target > * 15"
-- ".target > * 16"
-- ".target > * 2"
 - ".target > * 3"
-- ".target > * 4"
 - ".target > * 5"
-- ".target > * 6"
 - ".target > * 7"
-- ".target > * 8"
 - ".target > * 9"
 css/css-grid/alignment/grid-align-baseline-grid-002.html:
 - ".target > * 1"
-- ".target > * 10"
 - ".target > * 11"
-- ".target > * 12"
-- ".target > * 2"
 - ".target > * 3"
-- ".target > * 4"
 - ".target > * 5"
-- ".target > * 6"
 - ".target > * 7"
-- ".target > * 8"
-- ".target > * 9"
 css/css-grid/alignment/grid-align-baseline-grid-003.html:
 - ".target > * 1"
-- ".target > * 10"
 - ".target > * 11"
-- ".target > * 12"
-- ".target > * 2"
 - ".target > * 3"
-- ".target > * 4"
 - ".target > * 5"
-- ".target > * 6"
 - ".target > * 7"
-- ".target > * 8"
-- ".target > * 9"
 css/css-grid/alignment/grid-align-baseline-multicol-001.html:
 - ".target > * 11"
 - ".target > * 3"
 - ".target > * 7"
 css/css-grid/alignment/grid-align-baseline-multicol-002.html:
 - ".target > * 1"
-- ".target > * 10"
-- ".target > * 11"
-- ".target > * 12"
-- ".target > * 2"
 - ".target > * 3"
-- ".target > * 4"
 - ".target > * 5"
-- ".target > * 6"
 - ".target > * 7"
-- ".target > * 8"
 - ".target > * 9"
 css/css-grid/alignment/grid-align-baseline-multicol-003.html:
 - ".target > * 1"
-- ".target > * 10"
 - ".target > * 11"
-- ".target > * 12"
-- ".target > * 2"
 - ".target > * 3"
-- ".target > * 4"
-- ".target > * 5"
-- ".target > * 6"
 - ".target > * 7"
-- ".target > * 8"
 - ".target > * 9"
 css/css-grid/alignment/grid-align-baseline-overflow-002.html:
 - ".target > * 1"
-- ".target > * 12"
-- ".target > * 2"
-- ".target > * 3"
-- ".target > * 4"
-- ".target > * 5"
-- ".target > * 6"
-- ".target > * 7"
-- ".target > * 8"
-css/css-grid/alignment/grid-align-baseline-overflow-003.html:
-- ".target > * 1"
 - ".target > * 10"
 - ".target > * 11"
-- ".target > * 12"
-- ".target > * 2"
 - ".target > * 3"
-- ".target > * 4"
+- ".target > * 5"
+- ".target > * 7"
+css/css-grid/alignment/grid-align-baseline-overflow-003.html:
+- ".target > * 1"
+- ".target > * 11"
+- ".target > * 3"
 - ".target > * 6"
+- ".target > * 8"
 - ".target > * 9"
 css/css-grid/alignment/grid-align-baseline-table-001.html:
 - ".target > * 3"
 - ".target > * 5"
 - ".target > * 7"
 css/css-grid/alignment/grid-align-baseline-table-002.html:
-- ".target > * 1"
-- ".target > * 2"
 - ".target > * 3"
-- ".target > * 4"
 css/css-grid/alignment/grid-align-baseline-table-003.html:
-- ".target > * 1"
-- ".target > * 2"
 - ".target > * 3"
-- ".target > * 4"
 css/css-grid/alignment/grid-align-baseline-vertical.html:
-- ".grid 1"
-- ".grid 2"
-- ".grid 3"
 - ".grid 4"
-- ".grid 5"
-- Additional Check 1
-- Additional Check 3
-- Additional Check 4
 - Additional Check 5
-- Additional Check 6
-css/css-grid/alignment/grid-align-content-distribution-vertical-lr.html:
-- ".grid 1"
-- ".grid 10"
-- ".grid 11"
-- ".grid 12"
-- ".grid 13"
-- ".grid 14"
-- ".grid 15"
-- ".grid 16"
-- ".grid 17"
-- ".grid 18"
-- ".grid 19"
-- ".grid 2"
-- ".grid 20"
-- ".grid 21"
-- ".grid 22"
-- ".grid 23"
-- ".grid 24"
-- ".grid 3"
-- ".grid 4"
-- ".grid 5"
-- ".grid 6"
-- ".grid 7"
-- ".grid 8"
-- ".grid 9"
-css/css-grid/alignment/grid-align-content-distribution-vertical-rl.html:
-- ".grid 1"
-- ".grid 10"
-- ".grid 11"
-- ".grid 12"
-- ".grid 13"
-- ".grid 14"
-- ".grid 15"
-- ".grid 16"
-- ".grid 17"
-- ".grid 18"
-- ".grid 19"
-- ".grid 2"
-- ".grid 20"
-- ".grid 21"
-- ".grid 22"
-- ".grid 23"
-- ".grid 24"
-- ".grid 3"
-- ".grid 4"
-- ".grid 5"
-- ".grid 6"
-- ".grid 7"
-- ".grid 8"
-- ".grid 9"
-css/css-grid/alignment/grid-align-content-vertical-lr.html:
-- ".grid 1"
-- ".grid 2"
-- ".grid 3"
-- ".grid 4"
-- ".grid 5"
-- ".grid 6"
-css/css-grid/alignment/grid-align-content-vertical-rl.html:
-- ".grid 1"
-- ".grid 2"
-- ".grid 3"
-- ".grid 4"
-- ".grid 5"
-- ".grid 6"
-css/css-grid/alignment/grid-align-justify-margin-border-padding-vertical-lr.html:
-- ".grid 1"
-- ".grid 10"
-- ".grid 11"
-- ".grid 12"
-- ".grid 13"
-- ".grid 14"
-- ".grid 15"
-- ".grid 16"
-- ".grid 17"
-- ".grid 18"
-- ".grid 2"
-- ".grid 3"
-- ".grid 4"
-- ".grid 5"
-- ".grid 6"
-- ".grid 7"
-- ".grid 8"
-- ".grid 9"
-css/css-grid/alignment/grid-align-justify-margin-border-padding-vertical-rl.html:
-- ".grid 1"
-- ".grid 10"
-- ".grid 11"
-- ".grid 12"
-- ".grid 13"
-- ".grid 14"
-- ".grid 15"
-- ".grid 16"
-- ".grid 17"
-- ".grid 18"
-- ".grid 2"
-- ".grid 3"
-- ".grid 4"
-- ".grid 5"
-- ".grid 6"
-- ".grid 7"
-- ".grid 8"
-- ".grid 9"
 css/css-grid/alignment/grid-align-justify-stretch-with-orthogonal-flows.html:
 - ".grid 1"
-- ".grid 2"
 - ".grid 3"
-- ".grid 4"
 - ".grid 5"
-- ".grid 6"
 - ".grid 7"
-- ".grid 8"
-css/css-grid/alignment/grid-align-justify-stretch.html:
-- ".grid 13"
-- ".grid 14"
-- ".grid 15"
-- ".grid 16"
 css/css-grid/alignment/grid-align.html:
-- ".grid 10"
-- ".grid 11"
-- ".grid 12"
-- ".grid 13"
 - ".grid 14"
-- ".grid 15"
 - ".grid 16"
-- ".grid 9"
 css/css-grid/alignment/grid-alignment-style-changes-003.html:
 - ".after 4"
+- ".after 5"
 - ".after 6"
 - ".before 1"
 - ".before 2"
@@ -7102,6 +5779,7 @@ css/css-grid/alignment/grid-alignment-style-changes-004.html:
 - ".after 5"
 - ".after 6"
 - ".before 1"
+- ".before 2"
 - ".before 3"
 css/css-grid/alignment/grid-alignment-style-changes-007.html:
 - ".after 4"
@@ -7165,39 +5843,19 @@ css/css-grid/alignment/grid-column-axis-alignment-positioned-items-017.html:
 - ".grid 3"
 - ".grid 4"
 css/css-grid/alignment/grid-column-axis-self-baseline-synthesized-001.html:
-- ".grid 1"
-- ".grid 2"
 - ".grid 3"
-- ".grid 4"
 css/css-grid/alignment/grid-column-axis-self-baseline-synthesized-002.html:
 - ".grid 2"
-- ".grid 3"
 css/css-grid/alignment/grid-column-axis-self-baseline-synthesized-003.html:
 - ".grid 2"
-- ".grid 3"
 css/css-grid/alignment/grid-column-axis-self-baseline-synthesized-004.html:
 - ".grid 2"
-- ".grid 3"
-css/css-grid/alignment/grid-column-axis-self-baseline-synthesized-005.html:
-- ".grid 1"
-- ".grid 2"
 css/css-grid/alignment/grid-container-baseline-001.html:
-- ".wrapper 10"
-- ".wrapper 11"
 - ".wrapper 4"
 - ".wrapper 5"
 - ".wrapper 6"
 - ".wrapper 7"
-- ".wrapper 8"
-- ".wrapper 9"
 css/css-grid/alignment/grid-content-alignment-second-pass-001.html:
-- ".grid 3"
-- ".grid 4"
-- ".grid 5"
-- ".grid 6"
-- ".grid 7"
-- ".grid 8"
-css/css-grid/alignment/grid-content-alignment-with-span-vertical-lr-001.html:
 - ".grid 1"
 - ".grid 2"
 - ".grid 3"
@@ -7206,55 +5864,38 @@ css/css-grid/alignment/grid-content-alignment-with-span-vertical-lr-001.html:
 - ".grid 6"
 - ".grid 7"
 - ".grid 8"
-css/css-grid/alignment/grid-content-alignment-with-span-vertical-rl-001.html:
-- ".grid 1"
-- ".grid 2"
-- ".grid 3"
-- ".grid 4"
-- ".grid 5"
-- ".grid 6"
-- ".grid 7"
-- ".grid 8"
-css/css-grid/alignment/grid-gutters-and-alignment.html:
-- ".grid 12"
-- ".grid 13"
-- ".grid 14"
-- ".grid 15"
-- ".grid 2"
 css/css-grid/alignment/grid-item-alignment-with-orthogonal-flows-vertical-lr.html:
-- ".grid 1"
-- ".grid 2"
 - ".grid 3"
 - ".grid 4"
 css/css-grid/alignment/grid-item-alignment-with-orthogonal-flows-vertical-rl.html:
 - ".grid 1"
 - ".grid 2"
-- ".grid 3"
-- ".grid 4"
 css/css-grid/alignment/grid-item-alignment-with-orthogonal-flows.html:
 - ".grid 1"
 - ".grid 2"
 - ".grid 3"
 - ".grid 4"
 - ".grid 7"
-css/css-grid/alignment/grid-item-auto-margins-alignment-vertical-lr.html:
-- ".grid 1"
-- ".grid 2"
-- ".grid 3"
-- ".grid 4"
-- ".grid 5"
-- ".grid 6"
-- ".grid 7"
-- ".grid 8"
-css/css-grid/alignment/grid-item-auto-margins-alignment-vertical-rl.html:
-- ".grid 1"
-- ".grid 2"
-- ".grid 3"
-- ".grid 4"
-- ".grid 5"
-- ".grid 6"
-- ".grid 7"
-- ".grid 8"
+css/css-grid/alignment/grid-item-aspect-ratio-justify-self-001.html:
+- ".item 12"
+- ".item 13"
+- ".item 14"
+- ".item 15"
+- ".item 16"
+- ".item 17"
+- ".item 18"
+- ".item 19"
+- ".item 20"
+css/css-grid/alignment/grid-item-aspect-ratio-justify-self-002.html:
+- ".item 12"
+- ".item 13"
+- ".item 14"
+- ".item 15"
+- ".item 16"
+- ".item 17"
+- ".item 18"
+- ".item 19"
+- ".item 20"
 css/css-grid/alignment/grid-justify-baseline-002.html:
 - "#target > div 1"
 - "#target > div 2"
@@ -7262,16 +5903,13 @@ css/css-grid/alignment/grid-justify-baseline-002.html:
 - "#target > div 5"
 - "#target > div 6"
 css/css-grid/alignment/grid-justify-baseline-003.html:
-- "#target > div 1"
 - "#target > div 2"
 - "#target > div 3"
 css/css-grid/alignment/grid-justify-baseline-004.html:
-- "#target > div 1"
 - "#target > div 2"
 - "#target > div 3"
 css/css-grid/alignment/grid-justify-baseline-005.html:
 - "#target > div 2"
-- "#target > div 3"
 - "#target > div 4"
 css/css-grid/alignment/grid-row-axis-alignment-positioned-items-001.html:
 - ".grid 3"
@@ -7366,28 +6004,18 @@ css/css-grid/alignment/grid-self-alignment-non-static-positioned-items-006.html:
 - ".grid 3"
 - ".grid 4"
 css/css-grid/alignment/grid-self-alignment-non-static-positioned-items-007.html:
-- ".grid 1"
-- ".grid 2"
 - ".grid 3"
 - ".grid 4"
 css/css-grid/alignment/grid-self-alignment-non-static-positioned-items-008.html:
-- ".grid 1"
-- ".grid 2"
 - ".grid 3"
 - ".grid 4"
 css/css-grid/alignment/grid-self-alignment-non-static-positioned-items-009.html:
-- ".grid 1"
-- ".grid 2"
 - ".grid 3"
 - ".grid 4"
 css/css-grid/alignment/grid-self-alignment-non-static-positioned-items-010.html:
-- ".grid 1"
-- ".grid 2"
 - ".grid 3"
 - ".grid 4"
 css/css-grid/alignment/grid-self-alignment-non-static-positioned-items-011.html:
-- ".grid 1"
-- ".grid 2"
 - ".grid 3"
 - ".grid 4"
 css/css-grid/alignment/grid-self-alignment-non-static-positioned-items-012.html:
@@ -7450,86 +6078,6 @@ css/css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-p
 css/css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-016.html:
 - ".grid 3"
 - ".grid 4"
-css/css-grid/alignment/grid-self-alignment-stretch-005.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-006.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-007.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-008.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-013.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-014.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-015.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-016.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-vertical-lr-001.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-vertical-lr-002.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-vertical-lr-003.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-vertical-lr-004.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-vertical-lr-005.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-vertical-lr-006.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-vertical-lr-007.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-vertical-lr-008.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-vertical-lr-009.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-vertical-lr-010.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-vertical-lr-011.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-vertical-lr-012.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-vertical-lr-013.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-vertical-lr-014.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-vertical-lr-015.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-vertical-lr-016.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-vertical-rl-001.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-vertical-rl-002.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-vertical-rl-003.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-vertical-rl-004.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-vertical-rl-005.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-vertical-rl-006.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-vertical-rl-007.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-vertical-rl-008.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-vertical-rl-009.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-vertical-rl-010.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-vertical-rl-011.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-vertical-rl-012.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-vertical-rl-013.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-vertical-rl-014.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-vertical-rl-015.html:
-- ".grid 1"
-css/css-grid/alignment/grid-self-alignment-stretch-vertical-rl-016.html:
-- ".grid 1"
 css/css-grid/alignment/grid-self-alignment.html:
 - ".child 10"
 - ".child 11"
@@ -7540,35 +6088,38 @@ css/css-grid/alignment/grid-self-alignment.html:
 - ".child 22"
 - ".child 23"
 - ".child 24"
-- ".child 31"
-- ".child 32"
+- ".child 27"
+- ".child 28"
 - ".child 33"
 - ".child 34"
 - ".child 35"
 - ".child 36"
-- ".child 43"
-- ".child 44"
+- ".child 39"
+- ".child 40"
 - ".child 45"
 - ".child 46"
 - ".child 47"
 - ".child 48"
+- ".child 49"
+- ".child 50"
+- ".child 53"
+- ".child 54"
 - ".child 55"
 - ".child 56"
-- ".child 57"
-- ".child 58"
-- ".child 59"
-- ".child 60"
+- ".child 61"
+- ".child 62"
+- ".child 65"
+- ".child 66"
 - ".child 67"
 - ".child 68"
-- ".child 69"
 - ".child 7"
-- ".child 70"
-- ".child 71"
-- ".child 72"
 - ".child 8"
 - ".child 9"
 css/css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-001.html:
 - ".inline-grid 10"
+- ".inline-grid 11"
+- ".inline-grid 12"
+- ".inline-grid 7"
 - ".inline-grid 8"
 - ".inline-grid 9"
 css/css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-002.html:
@@ -7597,7 +6148,6 @@ css/css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependenc
 - ".inline-grid 8"
 - ".inline-grid 9"
 css/css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-003.html:
-- ".grid 1"
 - ".grid 2"
 - ".grid 3"
 - ".grid 4"
@@ -7623,7 +6173,101 @@ css/css-grid/grid-items/grid-item-min-auto-size-001.html:
 css/css-grid/grid-items/grid-item-minimum-size-single-axis-scroll-container.html:
 - ".item 2"
 - ".item 4"
-css/css-grid/grid-items/grid-items-minimum-width-vertical-lr-001.html:
+css/css-grid/grid-items/grid-items-minimum-height-orthogonal-001.html:
+- ".grid 1"
+- ".grid 10"
+- ".grid 11"
+- ".grid 12"
+- ".grid 13"
+- ".grid 14"
+- ".grid 15"
+- ".grid 16"
+- ".grid 17"
+- ".grid 18"
+- ".grid 19"
+- ".grid 2"
+- ".grid 20"
+- ".grid 21"
+- ".grid 22"
+- ".grid 23"
+- ".grid 24"
+- ".grid 25"
+- ".grid 26"
+- ".grid 27"
+- ".grid 28"
+- ".grid 29"
+- ".grid 3"
+- ".grid 30"
+- ".grid 31"
+- ".grid 32"
+- ".grid 33"
+- ".grid 34"
+- ".grid 35"
+- ".grid 36"
+- ".grid 37"
+- ".grid 38"
+- ".grid 39"
+- ".grid 4"
+- ".grid 40"
+- ".grid 41"
+- ".grid 42"
+- ".grid 43"
+- ".grid 44"
+- ".grid 45"
+- ".grid 46"
+- ".grid 5"
+- ".grid 6"
+- ".grid 7"
+- ".grid 8"
+- ".grid 9"
+css/css-grid/grid-items/grid-items-minimum-width-orthogonal-001.html:
+- ".grid 1"
+- ".grid 10"
+- ".grid 11"
+- ".grid 12"
+- ".grid 13"
+- ".grid 14"
+- ".grid 15"
+- ".grid 16"
+- ".grid 17"
+- ".grid 18"
+- ".grid 19"
+- ".grid 2"
+- ".grid 20"
+- ".grid 21"
+- ".grid 22"
+- ".grid 23"
+- ".grid 24"
+- ".grid 25"
+- ".grid 26"
+- ".grid 27"
+- ".grid 28"
+- ".grid 29"
+- ".grid 3"
+- ".grid 30"
+- ".grid 31"
+- ".grid 32"
+- ".grid 33"
+- ".grid 34"
+- ".grid 35"
+- ".grid 36"
+- ".grid 37"
+- ".grid 38"
+- ".grid 39"
+- ".grid 4"
+- ".grid 40"
+- ".grid 41"
+- ".grid 42"
+- ".grid 43"
+- ".grid 44"
+- ".grid 45"
+- ".grid 46"
+- ".grid 5"
+- ".grid 6"
+- ".grid 7"
+- ".grid 8"
+- ".grid 9"
+css/css-grid/grid-items/grid-items-minimum-width-orthogonal-002.html:
 - ".grid 1"
 - ".grid 10"
 - ".grid 11"
@@ -7668,329 +6312,52 @@ css/css-grid/grid-items/grid-items-minimum-width-vertical-lr-001.html:
 - ".grid 7"
 - ".grid 8"
 - ".grid 9"
-css/css-grid/grid-items/grid-items-minimum-width-vertical-lr-002.html:
-- ".grid 1"
-- ".grid 10"
-- ".grid 11"
-- ".grid 12"
-- ".grid 13"
-- ".grid 14"
-- ".grid 15"
-- ".grid 16"
-- ".grid 17"
-- ".grid 18"
-- ".grid 19"
-- ".grid 2"
-- ".grid 20"
-- ".grid 21"
-- ".grid 22"
-- ".grid 23"
-- ".grid 24"
-- ".grid 25"
-- ".grid 26"
-- ".grid 27"
-- ".grid 28"
-- ".grid 29"
-- ".grid 3"
-- ".grid 30"
-- ".grid 31"
-- ".grid 32"
-- ".grid 33"
-- ".grid 34"
-- ".grid 35"
-- ".grid 36"
-- ".grid 37"
-- ".grid 38"
-- ".grid 39"
-- ".grid 4"
-- ".grid 40"
-- ".grid 41"
-- ".grid 42"
-- ".grid 43"
-- ".grid 44"
-- ".grid 5"
-- ".grid 6"
-- ".grid 7"
-- ".grid 8"
-- ".grid 9"
-css/css-grid/grid-items/grid-items-minimum-width-vertical-rl-001.html:
-- ".grid 1"
-- ".grid 10"
-- ".grid 11"
-- ".grid 12"
-- ".grid 13"
-- ".grid 14"
-- ".grid 15"
-- ".grid 16"
-- ".grid 17"
-- ".grid 18"
-- ".grid 19"
-- ".grid 2"
-- ".grid 20"
-- ".grid 21"
-- ".grid 22"
-- ".grid 23"
-- ".grid 24"
-- ".grid 25"
-- ".grid 26"
-- ".grid 27"
-- ".grid 28"
-- ".grid 29"
-- ".grid 3"
-- ".grid 30"
-- ".grid 31"
-- ".grid 32"
-- ".grid 33"
-- ".grid 34"
-- ".grid 35"
-- ".grid 36"
-- ".grid 37"
-- ".grid 38"
-- ".grid 39"
-- ".grid 4"
-- ".grid 40"
-- ".grid 41"
-- ".grid 42"
-- ".grid 43"
-- ".grid 44"
-- ".grid 5"
-- ".grid 6"
-- ".grid 7"
-- ".grid 8"
-- ".grid 9"
-css/css-grid/grid-items/grid-items-minimum-width-vertical-rl-002.html:
-- ".grid 1"
-- ".grid 10"
-- ".grid 11"
-- ".grid 12"
-- ".grid 13"
-- ".grid 14"
-- ".grid 15"
-- ".grid 16"
-- ".grid 17"
-- ".grid 18"
-- ".grid 19"
-- ".grid 2"
-- ".grid 20"
-- ".grid 21"
-- ".grid 22"
-- ".grid 23"
-- ".grid 24"
-- ".grid 25"
-- ".grid 26"
-- ".grid 27"
-- ".grid 28"
-- ".grid 29"
-- ".grid 3"
-- ".grid 30"
-- ".grid 31"
-- ".grid 32"
-- ".grid 33"
-- ".grid 34"
-- ".grid 35"
-- ".grid 36"
-- ".grid 37"
-- ".grid 38"
-- ".grid 39"
-- ".grid 4"
-- ".grid 40"
-- ".grid 41"
-- ".grid 42"
-- ".grid 43"
-- ".grid 44"
-- ".grid 5"
-- ".grid 6"
-- ".grid 7"
-- ".grid 8"
-- ".grid 9"
-css/css-grid/grid-items/grid-items-percentage-margins-vertical-lr-001.html:
-- ".grid 1"
-- ".grid 2"
-- ".grid 3"
-- ".grid 4"
-- ".grid 5"
-- ".grid 6"
-- ".grid 7"
-- ".grid 8"
-css/css-grid/grid-items/grid-items-percentage-margins-vertical-lr-002.html:
-- ".grid 1"
-- ".grid 2"
-- ".grid 3"
-- ".grid 4"
-- ".grid 5"
-- ".grid 6"
-- ".grid 7"
-- ".grid 8"
-css/css-grid/grid-items/grid-items-percentage-margins-vertical-rl-001.html:
-- ".grid 1"
-- ".grid 2"
-- ".grid 3"
-- ".grid 4"
-- ".grid 5"
-- ".grid 6"
-- ".grid 7"
-- ".grid 8"
-css/css-grid/grid-items/grid-items-percentage-margins-vertical-rl-002.html:
-- ".grid 1"
-- ".grid 2"
-- ".grid 3"
-- ".grid 4"
-- ".grid 5"
-- ".grid 6"
-- ".grid 7"
-- ".grid 8"
-css/css-grid/grid-items/grid-items-percentage-paddings-vertical-lr-001.html:
-- ".grid 1"
-- ".grid 2"
-- ".grid 3"
-- ".grid 4"
-- ".grid 5"
-- ".grid 6"
-- ".grid 7"
-- ".grid 8"
-css/css-grid/grid-items/grid-items-percentage-paddings-vertical-lr-002.html:
-- ".grid 1"
-- ".grid 2"
-- ".grid 3"
-- ".grid 4"
-- ".grid 5"
-- ".grid 6"
-- ".grid 7"
-- ".grid 8"
-css/css-grid/grid-items/grid-items-percentage-paddings-vertical-rl-001.html:
-- ".grid 1"
-- ".grid 2"
-- ".grid 3"
-- ".grid 4"
-- ".grid 5"
-- ".grid 6"
-- ".grid 7"
-- ".grid 8"
-css/css-grid/grid-items/grid-items-percentage-paddings-vertical-rl-002.html:
-- ".grid 1"
-- ".grid 2"
-- ".grid 3"
-- ".grid 4"
-- ".grid 5"
-- ".grid 6"
-- ".grid 7"
-- ".grid 8"
-css/css-grid/grid-items/grid-items-relative-offsets-001.html:
-- ".grid 3"
-- ".grid 4"
-- ".grid 5"
-- ".grid 6"
-css/css-grid/grid-items/grid-items-relative-offsets-002.html:
-- ".grid 3"
-- ".grid 4"
-- ".grid 5"
-- ".grid 6"
-css/css-grid/grid-items/grid-minimum-size-grid-items-022.html:
-- ".grid 16"
-- ".grid 17"
-- ".grid 19"
-- ".grid 21"
-- ".grid 23"
-- ".grid 25"
-- ".grid 27"
-- ".grid 29"
-- ".grid 31"
-- ".grid 32"
-- ".grid 34"
-- ".grid 36"
-- ".grid 38"
-- ".grid 40"
-- ".grid 42"
-- ".grid 44"
 css/css-grid/grid-items/grid-minimum-size-grid-items-023.html:
-- ".grid 1"
-- ".grid 16"
-- ".grid 31"
-- ".grid 32"
-- ".grid 34"
-- ".grid 36"
-- ".grid 38"
-- ".grid 40"
-- ".grid 42"
-- ".grid 44"
-- ".grid 46"
-- ".grid 47"
-- ".grid 49"
-- ".grid 51"
-- ".grid 53"
-- ".grid 55"
-- ".grid 57"
-- ".grid 59"
-css/css-grid/grid-items/grid-minimum-size-grid-items-024.html:
-- ".grid 16"
-- ".grid 17"
-- ".grid 18"
-- ".grid 19"
-- ".grid 20"
+- ".grid 10"
+- ".grid 14"
+- ".grid 15"
 - ".grid 21"
 - ".grid 22"
-- ".grid 23"
-- ".grid 24"
 - ".grid 25"
-- ".grid 26"
-- ".grid 27"
-- ".grid 28"
 - ".grid 29"
 - ".grid 30"
-- ".grid 31"
-- ".grid 32"
-- ".grid 33"
-- ".grid 34"
-- ".grid 35"
 - ".grid 36"
 - ".grid 37"
-- ".grid 38"
-- ".grid 39"
 - ".grid 40"
-- ".grid 41"
-- ".grid 42"
-- ".grid 43"
 - ".grid 44"
 - ".grid 45"
-css/css-grid/grid-items/grid-minimum-size-grid-items-025.html:
-- ".grid 1"
-- ".grid 16"
-- ".grid 31"
-- ".grid 32"
-- ".grid 33"
-- ".grid 34"
-- ".grid 35"
-- ".grid 36"
-- ".grid 37"
-- ".grid 38"
-- ".grid 39"
-- ".grid 40"
-- ".grid 41"
-- ".grid 42"
-- ".grid 43"
-- ".grid 44"
-- ".grid 45"
-- ".grid 46"
-- ".grid 47"
-- ".grid 48"
-- ".grid 49"
-- ".grid 50"
 - ".grid 51"
 - ".grid 52"
-- ".grid 53"
-- ".grid 54"
 - ".grid 55"
-- ".grid 56"
-- ".grid 57"
-- ".grid 58"
 - ".grid 59"
+- ".grid 6"
 - ".grid 60"
+- ".grid 7"
+css/css-grid/grid-items/grid-minimum-size-grid-items-025.html:
+- ".grid 10"
+- ".grid 14"
+- ".grid 15"
+- ".grid 21"
+- ".grid 22"
+- ".grid 25"
+- ".grid 29"
+- ".grid 30"
+- ".grid 36"
+- ".grid 37"
+- ".grid 40"
+- ".grid 44"
+- ".grid 45"
+- ".grid 51"
+- ".grid 52"
+- ".grid 55"
+- ".grid 59"
+- ".grid 6"
+- ".grid 60"
+- ".grid 7"
 css/css-grid/grid-layout-properties.html:
 - grid-template.<line-names>
 - grid-template.<string>+
 - grid-template.<string><track-size>+
-css/css-grid/grid-model/grid-gutters-and-tracks-001.html:
-- ".grid 17"
 css/css-grid/grid-model/grid-item-accepts-first-letter-001.html:
 - ".grid,.inline-grid 1"
 - ".grid,.inline-grid 2"
@@ -8205,16 +6572,6 @@ css/css-grid/layout-algorithm/grid-intrinsic-size-with-orthogonal-items.html:
 - ".grid 5"
 - ".grid 6"
 - ".grid 7"
-css/css-grid/layout-algorithm/grid-item-margin-auto-columns-rows-vertical-lr-001.html:
-- ".grid 1"
-- ".grid 2"
-- ".grid 3"
-- ".grid 4"
-css/css-grid/layout-algorithm/grid-item-margin-auto-columns-rows-vertical-rl-001.html:
-- ".grid 1"
-- ".grid 2"
-- ".grid 3"
-- ".grid 4"
 css/css-grid/layout-algorithm/grid-minimum-contribution-baseline-shim-vertical-lr.html:
 - ".grid 1"
 - ".grid 2"
@@ -8261,15 +6618,11 @@ css/css-grid/subgrid/subgrid-baseline-005.html:
 - ".item 8"
 - ".item 9"
 css/css-grid/subgrid/subgrid-baseline-006.html:
-- ".item 1"
 - ".item 10"
 - ".item 11"
 - ".item 12"
 - ".item 2"
 - ".item 3"
-- ".item 4"
-- ".item 5"
-- ".item 6"
 - ".item 7"
 - ".item 8"
 - ".item 9"
@@ -8285,15 +6638,12 @@ css/css-grid/subgrid/subgrid-baseline-007.html:
 - ".item 7"
 - ".item 9"
 css/css-grid/subgrid/subgrid-baseline-008.html:
-- ".item 1"
 - ".item 10"
 - ".item 11"
-- ".item 12"
 - ".item 2"
 - ".item 3"
 - ".item 4"
 - ".item 5"
-- ".item 6"
 - ".item 7"
 - ".item 8"
 - ".item 9"
@@ -8322,19 +6672,11 @@ css/css-scroll-anchoring/history-restore-anchors.html:
 css/css-scroll-anchoring/multicol-fragmented-anchor.html:
 - An element in a fragmented div should be able to be selected as an anchor node.
 css/css-scroll-anchoring/nested-overflow-subtree-layout-vertical.html:
-- "== css/css-scroll-anchoring/nested-overflow-subtree-layout-vertical-ref.html"
+- "== css/css-scroll-anchoring/nested-overflow-subtree-layout-vertical-ref.html (both
+  renderings blank)"
 css/css-scroll-anchoring/reading-scroll-forces-anchoring.html:
 - Reading scroll position forces scroll anchoring adjustment.
 - "[harness] ERROR"
-css/css-scroll-anchoring/start-edge-in-block-layout-direction.html:
-- Sideways-LR LTR.
-- Sideways-LR RTL.
-- Sideways-RL LTR.
-- Sideways-RL RTL.
-- Vertical-LR LTR.
-- Vertical-LR RTL.
-- Vertical-RL LTR.
-- Vertical-RL RTL.
 css/css-scroll-anchoring/text-anchor-in-vertical-rl.html:
 - Line at edge of scrollport shouldn't jump visually when content is inserted before
 css/css-scroll-anchoring/vertical-rl-viewport-size-change-000.html:
@@ -8393,9 +6735,17 @@ css/css-shadow/part/pseudo-elements-after-part.html:
 - computed style for ::part()::search-text
 - computed style for ::part()::spelling-error
 - computed style for ::part()::target-text
+css/css-sizing/aspect-ratio/abspos-004.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-sizing/aspect-ratio/abspos-015.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
 css/css-sizing/aspect-ratio/aspect-ratio-minimum-size-single-axis-scroll-container.html:
 - ".target 2"
 - ".target 4"
+css/css-sizing/aspect-ratio/block-aspect-ratio-014.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-sizing/aspect-ratio/block-aspect-ratio-017.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
 css/css-sizing/aspect-ratio/block-aspect-ratio-052.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-sizing/aspect-ratio/block-aspect-ratio-053.html:
@@ -8405,7 +6755,6 @@ css/css-sizing/aspect-ratio/block-aspect-ratio-054.html:
 css/css-sizing/aspect-ratio/block-aspect-ratio-055.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-sizing/aspect-ratio/box-sizing-squashed.html:
-- ".item 12"
 - ".item 2"
 - ".item 4"
 - ".item 6"
@@ -8449,6 +6798,8 @@ css/css-sizing/aspect-ratio/replaced-element-019.html:
 css/css-sizing/aspect-ratio/replaced-element-020.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-sizing/aspect-ratio/replaced-element-021.html:
+- "== css/reference/ref-filled-green-100px-square.xht"
+css/css-sizing/aspect-ratio/replaced-element-033.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-sizing/aspect-ratio/select-element-001.html:
 - "== css/css-sizing/aspect-ratio/select-element-001-ref.html"
@@ -9230,79 +7581,199 @@ css/cssom/getComputedStyle-detached-subtree.html:
   none) from iframe''s window'
 - getComputedStyle returns no style for element outside the flat tree
 css/cssom/getComputedStyle-insets-absolute.html:
-- horizontal-tb ltr inside vertical-lr rtl - If opposite sides are 'auto', they resolve
-  to used value
-- horizontal-tb ltr inside vertical-rl ltr - If opposite sides are 'auto', they resolve
-  to used value
-- horizontal-tb ltr inside vertical-rl rtl - If opposite sides are 'auto', they resolve
-  to used value
-- horizontal-tb rtl inside vertical-lr rtl - If opposite sides are 'auto', they resolve
-  to used value
-- horizontal-tb rtl inside vertical-rl ltr - If opposite sides are 'auto', they resolve
-  to used value
-- horizontal-tb rtl inside vertical-rl rtl - If opposite sides are 'auto', they resolve
-  to used value
-- vertical-lr ltr inside vertical-lr rtl - If opposite sides are 'auto', they resolve
-  to used value
-- vertical-lr ltr inside vertical-rl ltr - If opposite sides are 'auto', they resolve
-  to used value
-- vertical-lr ltr inside vertical-rl rtl - If opposite sides are 'auto', they resolve
-  to used value
-- vertical-lr rtl inside vertical-lr rtl - If opposite sides are 'auto', they resolve
-  to used value
-- vertical-lr rtl inside vertical-rl ltr - If opposite sides are 'auto', they resolve
-  to used value
-- vertical-lr rtl inside vertical-rl rtl - If opposite sides are 'auto', they resolve
-  to used value
-- vertical-rl ltr inside vertical-lr rtl - If opposite sides are 'auto', they resolve
-  to used value
-- vertical-rl ltr inside vertical-rl ltr - If opposite sides are 'auto', they resolve
-  to used value
-- vertical-rl ltr inside vertical-rl rtl - If opposite sides are 'auto', they resolve
-  to used value
-- vertical-rl rtl inside vertical-lr rtl - If opposite sides are 'auto', they resolve
-  to used value
-- vertical-rl rtl inside vertical-rl ltr - If opposite sides are 'auto', they resolve
-  to used value
-- vertical-rl rtl inside vertical-rl rtl - If opposite sides are 'auto', they resolve
-  to used value
+- horizontal-tb ltr inside vertical-lr ltr - If end side is 'auto' and start side
+  is not, 'auto' resolves to used value
+- horizontal-tb ltr inside vertical-lr ltr - If start side is 'auto' and end side
+  is not, 'auto' resolves to used value
+- horizontal-tb ltr inside vertical-lr rtl - If end side is 'auto' and start side
+  is not, 'auto' resolves to used value
+- horizontal-tb ltr inside vertical-lr rtl - If start side is 'auto' and end side
+  is not, 'auto' resolves to used value
+- horizontal-tb ltr inside vertical-rl ltr - If end side is 'auto' and start side
+  is not, 'auto' resolves to used value
+- horizontal-tb ltr inside vertical-rl ltr - If start side is 'auto' and end side
+  is not, 'auto' resolves to used value
+- horizontal-tb ltr inside vertical-rl rtl - If end side is 'auto' and start side
+  is not, 'auto' resolves to used value
+- horizontal-tb ltr inside vertical-rl rtl - If start side is 'auto' and end side
+  is not, 'auto' resolves to used value
+- horizontal-tb rtl inside vertical-lr ltr - If end side is 'auto' and start side
+  is not, 'auto' resolves to used value
+- horizontal-tb rtl inside vertical-lr ltr - If start side is 'auto' and end side
+  is not, 'auto' resolves to used value
+- horizontal-tb rtl inside vertical-lr rtl - If end side is 'auto' and start side
+  is not, 'auto' resolves to used value
+- horizontal-tb rtl inside vertical-lr rtl - If start side is 'auto' and end side
+  is not, 'auto' resolves to used value
+- horizontal-tb rtl inside vertical-rl ltr - If end side is 'auto' and start side
+  is not, 'auto' resolves to used value
+- horizontal-tb rtl inside vertical-rl ltr - If start side is 'auto' and end side
+  is not, 'auto' resolves to used value
+- horizontal-tb rtl inside vertical-rl rtl - If end side is 'auto' and start side
+  is not, 'auto' resolves to used value
+- horizontal-tb rtl inside vertical-rl rtl - If start side is 'auto' and end side
+  is not, 'auto' resolves to used value
+- vertical-lr ltr inside vertical-lr ltr - If end side is 'auto' and start side is
+  not, 'auto' resolves to used value
+- vertical-lr ltr inside vertical-lr ltr - If start side is 'auto' and end side is
+  not, 'auto' resolves to used value
+- vertical-lr ltr inside vertical-lr rtl - If end side is 'auto' and start side is
+  not, 'auto' resolves to used value
+- vertical-lr ltr inside vertical-lr rtl - If start side is 'auto' and end side is
+  not, 'auto' resolves to used value
+- vertical-lr ltr inside vertical-rl ltr - If end side is 'auto' and start side is
+  not, 'auto' resolves to used value
+- vertical-lr ltr inside vertical-rl ltr - If start side is 'auto' and end side is
+  not, 'auto' resolves to used value
+- vertical-lr ltr inside vertical-rl rtl - If end side is 'auto' and start side is
+  not, 'auto' resolves to used value
+- vertical-lr ltr inside vertical-rl rtl - If start side is 'auto' and end side is
+  not, 'auto' resolves to used value
+- vertical-lr rtl inside vertical-lr ltr - If end side is 'auto' and start side is
+  not, 'auto' resolves to used value
+- vertical-lr rtl inside vertical-lr ltr - If start side is 'auto' and end side is
+  not, 'auto' resolves to used value
+- vertical-lr rtl inside vertical-lr rtl - If end side is 'auto' and start side is
+  not, 'auto' resolves to used value
+- vertical-lr rtl inside vertical-lr rtl - If start side is 'auto' and end side is
+  not, 'auto' resolves to used value
+- vertical-lr rtl inside vertical-rl ltr - If end side is 'auto' and start side is
+  not, 'auto' resolves to used value
+- vertical-lr rtl inside vertical-rl ltr - If start side is 'auto' and end side is
+  not, 'auto' resolves to used value
+- vertical-lr rtl inside vertical-rl rtl - If end side is 'auto' and start side is
+  not, 'auto' resolves to used value
+- vertical-lr rtl inside vertical-rl rtl - If start side is 'auto' and end side is
+  not, 'auto' resolves to used value
+- vertical-rl ltr inside vertical-lr ltr - If end side is 'auto' and start side is
+  not, 'auto' resolves to used value
+- vertical-rl ltr inside vertical-lr ltr - If start side is 'auto' and end side is
+  not, 'auto' resolves to used value
+- vertical-rl ltr inside vertical-lr rtl - If end side is 'auto' and start side is
+  not, 'auto' resolves to used value
+- vertical-rl ltr inside vertical-lr rtl - If start side is 'auto' and end side is
+  not, 'auto' resolves to used value
+- vertical-rl ltr inside vertical-rl ltr - If end side is 'auto' and start side is
+  not, 'auto' resolves to used value
+- vertical-rl ltr inside vertical-rl ltr - If start side is 'auto' and end side is
+  not, 'auto' resolves to used value
+- vertical-rl ltr inside vertical-rl rtl - If end side is 'auto' and start side is
+  not, 'auto' resolves to used value
+- vertical-rl ltr inside vertical-rl rtl - If start side is 'auto' and end side is
+  not, 'auto' resolves to used value
+- vertical-rl rtl inside vertical-lr ltr - If end side is 'auto' and start side is
+  not, 'auto' resolves to used value
+- vertical-rl rtl inside vertical-lr ltr - If start side is 'auto' and end side is
+  not, 'auto' resolves to used value
+- vertical-rl rtl inside vertical-lr rtl - If end side is 'auto' and start side is
+  not, 'auto' resolves to used value
+- vertical-rl rtl inside vertical-lr rtl - If start side is 'auto' and end side is
+  not, 'auto' resolves to used value
+- vertical-rl rtl inside vertical-rl ltr - If end side is 'auto' and start side is
+  not, 'auto' resolves to used value
+- vertical-rl rtl inside vertical-rl ltr - If start side is 'auto' and end side is
+  not, 'auto' resolves to used value
+- vertical-rl rtl inside vertical-rl rtl - If end side is 'auto' and start side is
+  not, 'auto' resolves to used value
+- vertical-rl rtl inside vertical-rl rtl - If start side is 'auto' and end side is
+  not, 'auto' resolves to used value
 css/cssom/getComputedStyle-insets-fixed.html:
-- horizontal-tb ltr inside vertical-lr rtl - If opposite sides are 'auto', they resolve
-  to used value
-- horizontal-tb ltr inside vertical-rl ltr - If opposite sides are 'auto', they resolve
-  to used value
-- horizontal-tb ltr inside vertical-rl rtl - If opposite sides are 'auto', they resolve
-  to used value
-- horizontal-tb rtl inside vertical-lr rtl - If opposite sides are 'auto', they resolve
-  to used value
-- horizontal-tb rtl inside vertical-rl ltr - If opposite sides are 'auto', they resolve
-  to used value
-- horizontal-tb rtl inside vertical-rl rtl - If opposite sides are 'auto', they resolve
-  to used value
-- vertical-lr ltr inside vertical-lr rtl - If opposite sides are 'auto', they resolve
-  to used value
-- vertical-lr ltr inside vertical-rl ltr - If opposite sides are 'auto', they resolve
-  to used value
-- vertical-lr ltr inside vertical-rl rtl - If opposite sides are 'auto', they resolve
-  to used value
-- vertical-lr rtl inside vertical-lr rtl - If opposite sides are 'auto', they resolve
-  to used value
-- vertical-lr rtl inside vertical-rl ltr - If opposite sides are 'auto', they resolve
-  to used value
-- vertical-lr rtl inside vertical-rl rtl - If opposite sides are 'auto', they resolve
-  to used value
-- vertical-rl ltr inside vertical-lr rtl - If opposite sides are 'auto', they resolve
-  to used value
-- vertical-rl ltr inside vertical-rl ltr - If opposite sides are 'auto', they resolve
-  to used value
-- vertical-rl ltr inside vertical-rl rtl - If opposite sides are 'auto', they resolve
-  to used value
-- vertical-rl rtl inside vertical-lr rtl - If opposite sides are 'auto', they resolve
-  to used value
-- vertical-rl rtl inside vertical-rl ltr - If opposite sides are 'auto', they resolve
-  to used value
-- vertical-rl rtl inside vertical-rl rtl - If opposite sides are 'auto', they resolve
-  to used value
+- horizontal-tb ltr inside vertical-lr ltr - If end side is 'auto' and start side
+  is not, 'auto' resolves to used value
+- horizontal-tb ltr inside vertical-lr ltr - If start side is 'auto' and end side
+  is not, 'auto' resolves to used value
+- horizontal-tb ltr inside vertical-lr rtl - If end side is 'auto' and start side
+  is not, 'auto' resolves to used value
+- horizontal-tb ltr inside vertical-lr rtl - If start side is 'auto' and end side
+  is not, 'auto' resolves to used value
+- horizontal-tb ltr inside vertical-rl ltr - If end side is 'auto' and start side
+  is not, 'auto' resolves to used value
+- horizontal-tb ltr inside vertical-rl ltr - If start side is 'auto' and end side
+  is not, 'auto' resolves to used value
+- horizontal-tb ltr inside vertical-rl rtl - If end side is 'auto' and start side
+  is not, 'auto' resolves to used value
+- horizontal-tb ltr inside vertical-rl rtl - If start side is 'auto' and end side
+  is not, 'auto' resolves to used value
+- horizontal-tb rtl inside vertical-lr ltr - If end side is 'auto' and start side
+  is not, 'auto' resolves to used value
+- horizontal-tb rtl inside vertical-lr ltr - If start side is 'auto' and end side
+  is not, 'auto' resolves to used value
+- horizontal-tb rtl inside vertical-lr rtl - If end side is 'auto' and start side
+  is not, 'auto' resolves to used value
+- horizontal-tb rtl inside vertical-lr rtl - If start side is 'auto' and end side
+  is not, 'auto' resolves to used value
+- horizontal-tb rtl inside vertical-rl ltr - If end side is 'auto' and start side
+  is not, 'auto' resolves to used value
+- horizontal-tb rtl inside vertical-rl ltr - If start side is 'auto' and end side
+  is not, 'auto' resolves to used value
+- horizontal-tb rtl inside vertical-rl rtl - If end side is 'auto' and start side
+  is not, 'auto' resolves to used value
+- horizontal-tb rtl inside vertical-rl rtl - If start side is 'auto' and end side
+  is not, 'auto' resolves to used value
+- vertical-lr ltr inside vertical-lr ltr - If end side is 'auto' and start side is
+  not, 'auto' resolves to used value
+- vertical-lr ltr inside vertical-lr ltr - If start side is 'auto' and end side is
+  not, 'auto' resolves to used value
+- vertical-lr ltr inside vertical-lr rtl - If end side is 'auto' and start side is
+  not, 'auto' resolves to used value
+- vertical-lr ltr inside vertical-lr rtl - If start side is 'auto' and end side is
+  not, 'auto' resolves to used value
+- vertical-lr ltr inside vertical-rl ltr - If end side is 'auto' and start side is
+  not, 'auto' resolves to used value
+- vertical-lr ltr inside vertical-rl ltr - If start side is 'auto' and end side is
+  not, 'auto' resolves to used value
+- vertical-lr ltr inside vertical-rl rtl - If end side is 'auto' and start side is
+  not, 'auto' resolves to used value
+- vertical-lr ltr inside vertical-rl rtl - If start side is 'auto' and end side is
+  not, 'auto' resolves to used value
+- vertical-lr rtl inside vertical-lr ltr - If end side is 'auto' and start side is
+  not, 'auto' resolves to used value
+- vertical-lr rtl inside vertical-lr ltr - If start side is 'auto' and end side is
+  not, 'auto' resolves to used value
+- vertical-lr rtl inside vertical-lr rtl - If end side is 'auto' and start side is
+  not, 'auto' resolves to used value
+- vertical-lr rtl inside vertical-lr rtl - If start side is 'auto' and end side is
+  not, 'auto' resolves to used value
+- vertical-lr rtl inside vertical-rl ltr - If end side is 'auto' and start side is
+  not, 'auto' resolves to used value
+- vertical-lr rtl inside vertical-rl ltr - If start side is 'auto' and end side is
+  not, 'auto' resolves to used value
+- vertical-lr rtl inside vertical-rl rtl - If end side is 'auto' and start side is
+  not, 'auto' resolves to used value
+- vertical-lr rtl inside vertical-rl rtl - If start side is 'auto' and end side is
+  not, 'auto' resolves to used value
+- vertical-rl ltr inside vertical-lr ltr - If end side is 'auto' and start side is
+  not, 'auto' resolves to used value
+- vertical-rl ltr inside vertical-lr ltr - If start side is 'auto' and end side is
+  not, 'auto' resolves to used value
+- vertical-rl ltr inside vertical-lr rtl - If end side is 'auto' and start side is
+  not, 'auto' resolves to used value
+- vertical-rl ltr inside vertical-lr rtl - If start side is 'auto' and end side is
+  not, 'auto' resolves to used value
+- vertical-rl ltr inside vertical-rl ltr - If end side is 'auto' and start side is
+  not, 'auto' resolves to used value
+- vertical-rl ltr inside vertical-rl ltr - If start side is 'auto' and end side is
+  not, 'auto' resolves to used value
+- vertical-rl ltr inside vertical-rl rtl - If end side is 'auto' and start side is
+  not, 'auto' resolves to used value
+- vertical-rl ltr inside vertical-rl rtl - If start side is 'auto' and end side is
+  not, 'auto' resolves to used value
+- vertical-rl rtl inside vertical-lr ltr - If end side is 'auto' and start side is
+  not, 'auto' resolves to used value
+- vertical-rl rtl inside vertical-lr ltr - If start side is 'auto' and end side is
+  not, 'auto' resolves to used value
+- vertical-rl rtl inside vertical-lr rtl - If end side is 'auto' and start side is
+  not, 'auto' resolves to used value
+- vertical-rl rtl inside vertical-lr rtl - If start side is 'auto' and end side is
+  not, 'auto' resolves to used value
+- vertical-rl rtl inside vertical-rl ltr - If end side is 'auto' and start side is
+  not, 'auto' resolves to used value
+- vertical-rl rtl inside vertical-rl ltr - If start side is 'auto' and end side is
+  not, 'auto' resolves to used value
+- vertical-rl rtl inside vertical-rl rtl - If end side is 'auto' and start side is
+  not, 'auto' resolves to used value
+- vertical-rl rtl inside vertical-rl rtl - If start side is 'auto' and end side is
+  not, 'auto' resolves to used value
 css/cssom/getComputedStyle-pseudo-checkmark.html:
 - Resolution of width is correct for pseudo-element (due to double-colon)
 css/cssom/getComputedStyle-pseudo-picker-icon.html:
@@ -62985,9 +61456,6 @@ html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-pos
 - "== html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-position-relative-ref.html"
 html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-tall.html:
 - "== html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-tall-ref.html"
-html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/min-inline-size.html:
-- 'vertical-lr '
-- 'vertical-rl '
 html/rendering/non-replaced-elements/the-frameset-and-frame-elements/different-writing-modes.html:
 - "== html/rendering/non-replaced-elements/the-frameset-and-frame-elements/reference/different-writing-modes-ref.html
   (both renderings blank)"
@@ -64134,9 +62602,6 @@ intersection-observer/root-margin.html:
 - First rAF.
 - document.scrollingElement.scrollLeft = 100
 - document.scrollingElement.scrollTop = document.documentElement.clientHeight + 300
-intersection-observer/root-vertical-rl.html:
-- First rAF.
-- Set transform=translateX(50px) on target.
 intersection-observer/same-origin-grand-child-iframe.sub.html:
 - rootBounds in a same-origin iframe in the case where there is a cross-origin iframe
   in between the top document and the same origin iframe
@@ -64935,6 +63400,23 @@ selection/bidi/modify-move-by-character.html:
 - 'Mixed context in auto-dir paragraph: move right 3 chars'
 - 'RTL-LTR context in LTR paragraph: move left 3 chars'
 - 'RTL-LTR context in LTR paragraph: move right 3 chars'
+selection/caret-position-should-be-correct-while-moveup-movedown.html:
+- Caret position should be correct in move left with line granularity for vertical-lr
+  div when selection was top to bottom
+- Caret position should be correct in move left with line granularity for vertical-rl
+  div when selection was bottom to top
+- Caret position should be correct in move left with paragraph granularity for vertical-lr
+  div when selection was top to bottom
+- Caret position should be correct in move left with paragraph granularity for vertical-rl
+  div when selection was bottom to top
+- Caret position should be correct in move right with line granularity for vertical-lr
+  div when selection was bottom to top
+- Caret position should be correct in move right with line granularity for vertical-rl
+  div when selection was top to bottom
+- Caret position should be correct in move right with paragraph granularity for vertical-lr
+  div when selection was bottom to top
+- Caret position should be correct in move right with paragraph granularity for vertical-rl
+  div when selection was top to bottom
 selection/caret/move-around-generated-content.html:
 - 'Moving caret between list items using arrow keys: arrow-down should move the caret
   to the final paragraph'
