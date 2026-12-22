@@ -370,6 +370,14 @@ fn svg_presentation_attributes(node: &NodeData, out: &mut Vec<Hint>) {
         "path" => &["d"],
         _ => &[],
     };
+    // (…an `<svg>`'s `transform`, whose grammar is not the property's, as its matrix: an outer one is a CSS box, transformed
+    // as one. The other elements' is svg_geometry.rs `element_transform`'s.)
+    if let Some(list) = node.plain_attr("transform").filter(|_| tag == "svg") {
+        let m = crate::svg_geometry::transform_list(list);
+        if m != crate::svg_geometry::IDENTITY {
+            out.push(("transform", format!("matrix({},{},{},{},{},{})", m[0], m[1], m[2], m[3], m[4], m[5])));
+        }
+    }
     for (key, value) in &node.attributes {
         if node.attr_ns.iter().any(|(k, _, _)| k == key) {
             continue;

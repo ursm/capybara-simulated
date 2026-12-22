@@ -381,13 +381,16 @@ struct Placed {
     y: f64,
     scale: f64,
     synthesis: Synthesis,
+    // Whether it begins a cluster's glyphs — a character's, or a ligature's — on the line, and whether that is a space.
+    begins: bool,
+    space: bool,
 }
 
 // The line shaped: its glyphs placed, and its advance (px). `size` is the font size in px, before a face's
 // `size-adjust`; the capitals the handle sets turn a face's features on, or synthesize them (`runs`). Its characters are put in visual order by the Unicode bidirectional
 // algorithm (UAX #9) on the base direction `rtl` says — the canvas's `direction` — and each level run shaped in its
-// own direction, a right-to-left one's face runs laid down from its end.
-fn shape(text: &str, handle: i32, size: f64, kerning: bool, rtl: bool) -> (Vec<Placed>, f64) {
+// own direction, a right-to-left one's face runs laid down from its end. `off`: the features turned off.
+fn shape(text: &str, handle: i32, size: f64, off: &[&[u8; 4]], rtl: bool) -> (Vec<Placed>, f64) {
     let mut placed = Vec::new();
     let mut pen = 0.0;
     let base = if rtl { unicode_bidi::Level::rtl() } else { unicode_bidi::Level::ltr() };
@@ -412,10 +415,15 @@ fn shape(text: &str, handle: i32, size: f64, kerning: bool, rtl: bool) -> (Vec<P
         buffer.push_str(&run.text);
         buffer.set_direction(if rtl_run { Direction::RightToLeft } else { Direction::LeftToRight });
         buffer.guess_segment_properties();
-        let features: Vec<Feature> = (!kerning).then(|| Feature::new(Tag::new(b"kern"), 0, ..)).into_iter().chain(run.features.iter().map(|t| Feature::new(Tag::new(t), 1, ..))).collect();
+        let features: Vec<Feature> = off.iter().map(|t| Feature::new(Tag::new(t), 0, ..)).chain(run.features.iter().map(|t| Feature::new(Tag::new(t), 1, ..))).collect();
         let glyphs = shaper.shape(buffer, ShapeOptions::new().features(&features));
+        let mut cluster = None;
         for (info, pos) in glyphs.glyph_infos().iter().zip(glyphs.glyph_positions()) {
-            placed.push(Placed { face: run.face.clone(), glyph: info.glyph_id, x: pen + f64::from(pos.x_offset) * scale, y: f64::from(pos.y_offset) * scale, scale, synthesis: run.synthesis });
+            let from = &run.text[info.cluster as usize..];
+            let begins = cluster.replace(info.cluster) != Some(info.cluster) && !from.starts_with(['\u{202D}', '\u{202E}']);
+            let space = from.starts_with([' ', '\u{a0}']);
+            let (x, y) = (pen + f64::from(pos.x_offset) * scale, f64::from(pos.y_offset) * scale);
+            placed.push(Placed { face: run.face.clone(), glyph: info.glyph_id, x, y, scale, synthesis: run.synthesis, begins, space });
             pen += f64::from(pos.x_advance) * scale;
         }
     }
@@ -557,29 +565,36 @@ fn outlines(placed: &[Placed]) -> (Vec<Ring>, Vec<Sprite>, Option<(f64, f64)>) {
     (pen.rings, sprites, edges)
 }
 
-// The outlines of `text` set in the face `handle` at `size` px, as `outlines` has them — its glyphs, where a letter or a
-// word is `spacing` [letter, word] px from the next, each at the pen its advance and its spacing leave — condensed to
-// `width` where the shaped line is wider: an SVG `<text>`'s stretch, whose advance the layout measured (svg_paint.rs).
+// The outlines of `text`, of one bidi level (`rtl`: an odd one), set in the face `handle` at `size` px, as `outlines` has
+// them — each character's `spacing` [letter, word] px after it on the line, none of them a ligature then (CSS Text 3 §7.2)
+// — condensed to `width` where the shaped line is wider: an SVG `<text>`'s stretch, whose advance the layout measured
+// (svg_paint.rs).
 pub(crate) fn rings(text: &str, handle: i32, size: f64, rtl: bool, spacing: [f64; 2], width: f64) -> Vec<Ring> {
-    let (placed, advance) = shape(text, handle, size, true, rtl);
-    if spacing == [0.0; 2] {
-        let squeeze = if advance > width && width > 0.0 { width / advance } else { 1.0 };
-        let mut rings = outlines(&placed).0;
-        rings.iter_mut().flatten().for_each(|p| p.0 *= squeeze);
-        return rings;
+    // (…in that level's order whatever its characters are, as paint.rs has its pieces)
+    let text = match rtl {
+        true => format!("\u{202E}{text}"),
+        false if text.chars().any(crate::bidi::rtl_char) => format!("\u{202D}{text}"),
+        false => text.to_owned(),
+    };
+    let spaced = spacing != [0.0; 2];
+    let (mut placed, mut advance) = shape(&text, handle, size, if spaced { &[b"liga", b"clig"] } else { &[] }, rtl);
+    if spaced {
+        let mut shift = 0.0;
+        let mut after = 0.0;
+        for g in &mut placed {
+            if g.begins {
+                let own = spacing[0] + if g.space { spacing[1] } else { 0.0 };
+                // (…a right-to-left character's is on its left)
+                shift += if rtl { own } else { std::mem::replace(&mut after, own) };
+            }
+            g.x += shift;
+        }
+        advance += shift + after;
     }
-    let mut out = Vec::new();
-    let mut pen = 0.0;
-    for (i, c) in text.char_indices() {
-        let after = i + c.len_utf8();
-        let step = shape(&text[..after], handle, size, true, rtl).1 - shape(&text[..i], handle, size, true, rtl).1;
-        let step = step + spacing[0] + if matches!(c, ' ' | '\u{a0}') { spacing[1] } else { 0.0 };
-        let at = if rtl { width - pen - step } else { pen };
-        let glyph = outlines(&shape(&text[i..after], handle, size, true, rtl).0).0;
-        out.extend(glyph.into_iter().map(|ring| ring.into_iter().map(|(x, y)| (x + at, y)).collect()));
-        pen += step;
-    }
-    out
+    let squeeze = if advance > width && width > 0.0 { width / advance } else { 1.0 };
+    let mut rings = outlines(&placed).0;
+    rings.iter_mut().flatten().for_each(|p| p.0 *= squeeze);
+    rings
 }
 
 // A glyph's outline `rings` at `size` px in a synthesized bold: Skia's fake bold, which Chrome draws — the outline
@@ -656,7 +671,7 @@ pub(crate) fn line(text: &str, handle: i32, size: f64, kerning: bool, rtl: bool,
     let text = text.replace('\0', "");
     let (name, face_scale, vertical) = crate::font::with_font(handle, |fm| fm.source())?;
     let primary = face(&name)?;
-    let (placed, advance) = shape(&text, handle, size, kerning, rtl);
+    let (placed, advance) = shape(&text, handle, size, if kerning { &[] } else { &[b"kern"] }, rtl);
     let (rings, sprites, edges) = outlines(&placed);
     let (mut l, mut t, mut r, mut b) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
     let corners = sprites.iter().flat_map(|s| [(s.left, s.top), (s.left + s.width, s.top + s.height)]);

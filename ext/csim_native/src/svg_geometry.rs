@@ -81,8 +81,8 @@ pub(crate) fn renders_children(n: &NodeData) -> bool {
 }
 
 // Whether an element is left out of what is rendered, by its style and its conditional processing (SVG 2 §5.6): of
-// `display: none` — or of a `display: contents` that computes to it (walk.rs `contents_is_none`) — or "excluded because of conditional processing", as if it were: one of
-// its tests false, or a child of a `<switch>` that is not the first whose tests are true. (…of its rendered children: a
+// `display: none` — or of a `display: contents` that computes to it (walk.rs `contents_is_none`) — or "excluded
+// because of conditional processing", as if it were: one of its tests false, or a child of a `<switch>` that is not the first whose tests are true. (…of its rendered children: a
 // `<title>` is none of them, as Firefox has it — Chrome renders nothing of a `<switch>` that begins with one)
 pub(crate) fn undisplayed(arena: &RealmArena, id: NodeId, n: &NodeData, s: Option<&ComputedValues>) -> bool {
     let display = s.map(|s| s.get_box().clone_display());
@@ -150,7 +150,8 @@ pub(crate) fn style(arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues
 }
 // …and, while a `<use>`'s instance or a resource's content is taken (`expand`), the style the element has there. In a
 // `<use>`'s instance that is its clone's, which "inherits from the `use` element" (SVG 2 §5.6.1): the rules that match
-// the element where it is, cascaded with the `<use>`'s style for the referenced element's parent and each clone's for
+// the element in the `<use>`'s shadow tree, the referenced element its top (`svg path` or `#sheet circle` matches no icon
+// of a sheet by the `<svg>` around it, `symbol rect` does: Chrome and Firefox), cascaded with the `<use>`'s style for the referenced element's parent and each clone's for
 // its children's (`StyleEngine::inheriting_style`) — an icon of a sprite in the `fill` and the `currentColor` of its
 // `<use>`, a `<text>` of a `<defs>` used with `font-size: 40px` set at 40. In a `<clipPath>`'s, a pattern's, a mask's,
 // a marker's content it is the element's in place, resolved on its own where the traversal styled none of it, as it
@@ -172,7 +173,7 @@ fn instance_style(arena: &RealmArena, id: NodeId, instance: &Expansion) -> Optio
     let style = match cloned {
         Some(inherits) => {
             let parent = if id == instance.root { Some(inherits.clone()) } else { arena.get(id)?.parent.and_then(|p| instance_style(arena, p, instance)) };
-            parent.and_then(|parent| engine.inheriting_style(arena, id, &parent))
+            parent.and_then(|parent| engine.inheriting_style(arena, id, &parent, instance.root))
         }
         None => crate::style::primary_style(arena, id).or_else(|| engine.undisplayed_style(arena, id)),
     };
@@ -270,7 +271,9 @@ pub(crate) fn viewbox_map(n: &NodeData, w: f64, h: f64) -> (Affine, [f64; 2]) {
     ([s, 0.0, 0.0, s, tx - vb[0] * s, ty - vb[1] * s], [vb[2], vb[3]])
 }
 
-// A `transform` attribute's list, composed left to right; and a `gradientTransform`'s, a `patternTransform`'s.
+// A `transform` attribute's list, composed left to right; and a `gradientTransform`'s, a `patternTransform`'s. One that is
+// not of the attribute's grammar — a unit, a function of as many arguments as it does not take — transforms nothing (CSS
+// Transforms 1 §8.1; Chrome and Firefox).
 fn transform_attr(n: &NodeData) -> Affine {
     n.plain_attr("transform").map_or(IDENTITY, transform_list)
 }
@@ -280,32 +283,40 @@ pub(crate) fn transform_list(list: &str) -> Affine {
     while let Some(open) = rest.find('(') {
         let name = rest[..open].trim_matches(|c: char| c.is_ascii_whitespace() || c == ',');
         let Some(close) = rest[open..].find(')') else { break };
-        let args = numbers(&rest[open + 1..open + close]);
+        let Some(args) = arguments(&rest[open + 1..open + close]) else { return IDENTITY };
         rest = &rest[open + close + 1..];
         let arg = |i: usize, or: f64| args.get(i).copied().unwrap_or(or);
         let step: Affine = match name {
             "matrix" if args.len() == 6 => [args[0], args[1], args[2], args[3], args[4], args[5]],
-            "translate" => translation(arg(0, 0.0), arg(1, 0.0)),
-            "scale" => [arg(0, 1.0), 0.0, 0.0, arg(1, arg(0, 1.0)), 0.0, 0.0],
-            "rotate" => {
+            "translate" if matches!(args.len(), 1 | 2) => translation(arg(0, 0.0), arg(1, 0.0)),
+            "scale" if matches!(args.len(), 1 | 2) => [arg(0, 1.0), 0.0, 0.0, arg(1, arg(0, 1.0)), 0.0, 0.0],
+            "rotate" if matches!(args.len(), 1 | 3) => {
                 let (s, c) = arg(0, 0.0).to_radians().sin_cos();
                 let rot = [c, s, -s, c, 0.0, 0.0];
                 let (cx, cy) = (arg(1, 0.0), arg(2, 0.0));
                 then(&then(&translation(cx, cy), &rot), &translation(-cx, -cy))
             }
-            "skewX" => [1.0, 0.0, arg(0, 0.0).to_radians().tan(), 1.0, 0.0, 0.0],
-            "skewY" => [1.0, arg(0, 0.0).to_radians().tan(), 0.0, 1.0, 0.0, 0.0],
+            "skewX" if args.len() == 1 => [1.0, 0.0, arg(0, 0.0).to_radians().tan(), 1.0, 0.0, 0.0],
+            "skewY" if args.len() == 1 => [1.0, arg(0, 0.0).to_radians().tan(), 0.0, 1.0, 0.0, 0.0],
             _ => return IDENTITY,
         };
         m = then(&m, &step);
     }
-    m
+    if rest.trim_matches(|c: char| c.is_ascii_whitespace() || c == ',').is_empty() { m } else { IDENTITY }
+}
+// …a function's arguments: numbers, a comma or white space between.
+fn arguments(s: &str) -> Option<Vec<f64>> {
+    let s = s.trim_ascii();
+    let mut scan = Scanner { s: s.as_bytes(), i: 0 };
+    let args: Vec<f64> = std::iter::from_fn(|| scan.number()).collect();
+    (scan.i == s.len() && !s.starts_with(',') && !s.ends_with(',')).then_some(args)
 }
 
-// An element's own transform in its parent's user space: the `transform` property's functions (with `translate`,
-// `rotate` and `scale`) about its `transform-origin` in its `transform-box` — its geometry's box (`fill-box`) or its
-// viewport's (`view-box`, the initial: the origin the UA sheet's `0 0`) — else the `transform` attribute's list; none for
-// one with no box of its own (`boxless`). (A `matrix()`'s translation is numbers, which no zoom multiplies.)
+// An element's own transform in its parent's user space: `translate`, `rotate` and `scale`, then the `transform` property's
+// functions — the `transform` attribute's list where it has none — about its `transform-origin` in its `transform-box`: its
+// geometry's box (`fill-box`), that and its stroke's (`stroke-box`) or its viewport's (`view-box`, the initial: the origin
+// the UA sheet's `0 0`), a CSS box's name the one it stands for on an SVG element (CSS Transforms 1 §7); none for one with
+// no box of its own (`boxless`). (A `matrix()`'s translation is numbers, which no zoom multiplies.)
 pub(crate) fn element_transform(arena: &RealmArena, id: NodeId, n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> Affine {
     let Some(s) = s else { return transform_attr(n) };
     if boxless(s) {
@@ -313,16 +324,22 @@ pub(crate) fn element_transform(arena: &RealmArena, id: NodeId, n: &NodeData, s:
     }
     let b = s.get_box();
     let ops = crate::geometry::individual_transforms(b);
-    if ops.is_empty() && b.transform.0.is_empty() {
-        return transform_attr(n);
+    let attribute = if b.transform.0.is_empty() { transform_attr(n) } else { IDENTITY };
+    if ops.is_empty() && b.transform.0.is_empty() && attribute == IDENTITY {
+        return IDENTITY;
     }
     use style::values::computed::TransformBox;
     use style::values::generics::transform::TransformOperation as Op;
     let zoom = zoom_of(Some(s));
-    let reference = match b.transform_box {
-        TransformBox::FillBox => local_bbox(arena, id, vp).map_or([0.0; 4], |r| [r[0], r[1], r[2] - r[0], r[3] - r[1]]),
-        _ => [0.0, 0.0, vp[0], vp[1]],
+    let bounds = match b.transform_box {
+        TransformBox::ViewBox => Some([0.0, 0.0, vp[0], vp[1]]),
+        TransformBox::FillBox | TransformBox::ContentBox => local_bbox(arena, id, vp),
+        // (…a stroke that does not scale is of no size before the transform is known: the fill box's, as WPT's
+        // svgbox-stroke-box-003 has it)
+        TransformBox::StrokeBox | TransformBox::BorderBox if still_stroke(s) => local_bbox(arena, id, vp),
+        TransformBox::StrokeBox | TransformBox::BorderBox => bbox_in(arena, id, vp, Extent::STROKED),
     };
+    let reference = bounds.map_or([0.0; 4], |r| [r[0], r[1], r[2] - r[0], r[3] - r[1]]);
     let rect = euclid::default::Rect::new(
         euclid::default::Point2D::origin(),
         euclid::default::Size2D::new(Length::new((reference[2] * zoom) as f32), Length::new((reference[3] * zoom) as f32)),
@@ -335,6 +352,7 @@ pub(crate) fn element_transform(arena: &RealmArena, id: NodeId, n: &NodeData, s:
         let zoom = if matches!(op, Op::Matrix(_) | Op::Matrix3D(_)) { 1.0 } else { zoom };
         m = then(&m, &[a[0], a[1], a[4], a[5], a[12] / zoom, a[13] / zoom]);
     }
+    m = then(&m, &attribute);
     let origin = &b.transform_origin;
     let (ox, oy) = (reference[0] + px(&origin.horizontal, reference[2], zoom), reference[1] + px(&origin.vertical, reference[3], zoom));
     then(&then(&translation(ox, oy), &m), &translation(-ox, -oy))
@@ -953,10 +971,26 @@ pub(crate) fn expand_use<R>(arena: &RealmArena, id: NodeId, s: Option<&Arc<Compu
 pub(crate) fn use_target(arena: &RealmArena, id: NodeId, n: &NodeData) -> Option<NodeId> {
     referenced(arena, id, n.hyperlink_href()?)
 }
-// The SVG element a same-document reference `#id` names, in `from`'s tree.
+// The SVG element a same-document reference names, in `from`'s tree: `#id`, whatever the document's base URL (SVG 2
+// §3.1.1), or a URL that is the document's but for its fragment (`url(${location.href}#id)`).
 pub(crate) fn referenced(arena: &RealmArena, from: NodeId, reference: &str) -> Option<NodeId> {
-    let units: Vec<u16> = reference.strip_prefix('#')?.encode_utf16().collect();
+    let (document, id) = reference.split_once('#')?;
+    if !document.is_empty() {
+        let own = arena.document_url(arena.shadow_including_root(from), false);
+        let own = own.split('#').next().filter(|own| !own.is_empty())?;
+        if document != own && ada_url::Url::parse(document, Some(own)).ok()?.href() != own {
+            return None;
+        }
+    }
+    let units: Vec<u16> = id.encode_utf16().collect();
     arena.element_by_id(arena.root_of(from), &units).filter(|&id| arena.get(id).is_some_and(is_svg))
+}
+pub(crate) fn url_target(arena: &RealmArena, from: NodeId, url: &style::values::computed::url::ComputedUrl) -> Option<NodeId> {
+    use style::values::computed::url::ComputedUrl;
+    match url {
+        ComputedUrl::Invalid(reference) => referenced(arena, from, reference),
+        ComputedUrl::Valid(url) => referenced(arena, from, url.as_str()),
+    }
 }
 fn use_bbox(arena: &RealmArena, id: NodeId, n: &NodeData, s: Option<&Arc<ComputedValues>>, vp: [f64; 2], of: Extent) -> Option<[f64; 4]> {
     let target = use_target(arena, id, n)?;
@@ -1016,6 +1050,9 @@ pub(crate) struct Fragment {
     asc: f64,
     desc: f64,
     in_part: bool,
+    // Whether it reads right to left, and the shift its own `dx` gives it.
+    pub(crate) rtl: bool,
+    dx: f64,
 }
 impl Fragment {
     // The map from its glyphs' space — its left edge on the baseline the origin — to the text's user space.
@@ -1039,7 +1076,8 @@ const POSITIONS: [&str; 5] = ["x", "y", "dx", "dy", "rotate"];
 // (SVG 1.1 §10.15, `xml:space` default) — on a baseline from its first `x` / `y`. Each is measured in the face of the font
 // of the element it is in, as an HTML run is (font.rs `measure_run`, its `letter-spacing` and `word-spacing`), and put
 // after the one before, or where its own `x` / `y` say — the innermost element's that gives it one, by its place among
-// that element's characters — moved by its `dx` / `dy` and turned by its `rotate`, off the baseline as the element's
+// that element's characters, each chunk in visual order (UAX #9, on the `<text>`'s `direction`; a `<tspan>`'s own
+// `unicode-bidi` embeds nothing) — moved by its `dx` / `dy` and turned by its `rotate`, off the baseline as the element's
 // `dominant-baseline`, `alignment-baseline` and `baseline-shift` say (`off_baseline`). An absolute `x` or `y` starts a
 // chunk, which `text-anchor` anchors on the side its `direction` starts. (Chrome 158: `svg` at 16px Liberation Sans from
 // (120, 50) is (120, 36) 24.906 by 17; ` hi  there ` anchored `middle` at 150 with a 2px spacing at 20px is 82.719 wide
@@ -1127,9 +1165,13 @@ pub(crate) fn text_layout(arena: &RealmArena, text: NodeId, part: Option<NodeId>
     // the font's is 17.82, a descent of 4.5 where it is 4.32))
     let scale = placed(arena, text, Zoom::Dom).map_or(1.0, |(m, _, _)| scale_of(&m));
     let mut fragments: Vec<Fragment> = Vec::with_capacity(stretches.len());
-    // (…the first fragment of each chunk, and the pen its last leaves)
+    let rtl = style(arena, text)?.get_inherited_box().direction == style::computed_values::direction::T::Rtl;
+    let levels = bidi_levels(stretches.iter().map(|st| &st.chars[..]), rtl);
+    let level = |i: usize| levels.get(i).copied().unwrap_or(unicode_bidi::Level::ltr());
+    // (…the first fragment of each chunk, and the `x` it has of its own)
     let mut chunks = Vec::new();
-    let mut pen = [0.0; 2];
+    let mut orders: Vec<Vec<unicode_bidi::Level>> = Vec::new();
+    let mut y = 0.0;
     let mut at = 0;
     for st in stretches.iter().filter(|st| !st.chars.is_empty()) {
         let os = style(arena, st.owner)?;
@@ -1146,27 +1188,34 @@ pub(crate) fn text_layout(arena: &RealmArena, text: NodeId, part: Option<NodeId>
             let rotate = own[4].unwrap_or(0.0);
             // (…up to the next character with a position of its own: a turned one alone, a low surrogate with its high one)
             let to = (from + 1..st.chars.len())
-                .find(|&i| !(0xDC00..0xE000).contains(&st.chars[i]) && (rotate != 0.0 || positions.contains_key(&(at + i))))
+                .find(|&i| !(0xDC00..0xE000).contains(&st.chars[i]) && (rotate != 0.0 || positions.contains_key(&(at + i)) || level(at + i) != level(at + from)))
                 .unwrap_or(st.chars.len());
             if fragments.is_empty() || own[0].is_some() || own[1].is_some() {
-                chunks.push((fragments.len(), st.owner));
+                chunks.push((fragments.len(), st.owner, own[0]));
+                orders.push(Vec::new());
             }
-            for axis in 0..2 {
-                pen[axis] = own[axis].unwrap_or(pen[axis]) + own[axis + 2].unwrap_or(0.0);
-            }
+            y = own[1].unwrap_or(y) + own[3].unwrap_or(0.0);
+            orders.last_mut()?.push(level(at + from));
             let chars = st.chars[from..to].to_vec();
             let advance = crate::font::with_font(face.handle, |m| m.measure_run(&chars, size, spacing[0], spacing[1], 0.0, 0.0, 0.0))?;
-            fragments.push(Fragment { owner: st.owner, chars, x: pen[0], y: pen[1] - lift, rotate, advance, face, size, spacing, asc, desc, in_part: st.in_part });
-            pen[0] += advance;
+            let (rtl, dx) = (level(at + from).is_rtl(), own[2].unwrap_or(0.0));
+            fragments.push(Fragment { owner: st.owner, chars, x: 0.0, y: y - lift, rotate, advance, face, size, spacing, asc, desc, in_part: st.in_part, rtl, dx });
             from = to;
         }
         at += st.chars.len();
     }
-    // (…each chunk anchored where its first character is, its own `dx` taken)
+    // (…each chunk laid out from where the one before ends, or its own `x`, and anchored there, the first's `dx` taken)
+    let mut pen = 0.0;
     let ends: Vec<usize> = chunks.iter().skip(1).map(|c| c.0).chain([fragments.len()]).collect();
-    for (&(from, owner), &to) in chunks.iter().zip(&ends) {
+    for ((&(from, owner, x), &to), levels) in chunks.iter().zip(&ends).zip(&orders) {
         let chunk = &mut fragments[from..to];
-        let extent = chunk.last().map_or(0.0, |f| f.x + f.advance) - chunk.first().map_or(0.0, |f| f.x);
+        let order = unicode_bidi::BidiInfo::reorder_visual(levels);
+        pen = x.unwrap_or(pen);
+        for &i in &order {
+            chunk[i].x = pen + chunk[i].dx;
+            pen = chunk[i].x + chunk[i].advance;
+        }
+        let extent = pen - order.first().map_or(pen, |&i| chunk[i].x);
         let s = style(arena, owner)?;
         let rtl = s.get_inherited_box().direction == style::computed_values::direction::T::Rtl;
         let back = match (s.get_inherited_svg().clone_text_anchor(), rtl) {
@@ -1179,6 +1228,18 @@ pub(crate) fn text_layout(arena: &RealmArena, text: NodeId, part: Option<NodeId>
         }
     }
     Some(fragments)
+}
+// The bidi level of each UTF-16 unit of a text (UAX #9), its base direction `rtl`'s: none — all left to right — where
+// nothing in it is otherwise.
+fn bidi_levels<'a>(stretches: impl Iterator<Item = &'a [u16]>, rtl: bool) -> Vec<unicode_bidi::Level> {
+    let units: Vec<u16> = stretches.flatten().copied().collect();
+    if !rtl && !crate::bidi::rtl_text(&units) {
+        return Vec::new();
+    }
+    let base = if rtl { unicode_bidi::Level::rtl() } else { unicode_bidi::Level::ltr() };
+    let text = String::from_utf16_lossy(&units);
+    let bidi = unicode_bidi::BidiInfo::new_with_data_source(&crate::bidi::Classes, &text, Some(base));
+    text.char_indices().flat_map(|(i, c)| std::iter::repeat_n(bidi.levels[i], c.len_utf16())).collect()
 }
 // How far above the baseline of its `<text>` the characters of `id` are set: to the baseline its `alignment-baseline`
 // names, else its `dominant-baseline`, by its face — and each `baseline-shift` of it and of the elements it is in, up to
@@ -1684,6 +1745,9 @@ fn takes_point(s: Option<&ComputedValues>, sh: &Shape, ux: f64, uy: f64, vp: [f6
     (fill && in_fill(sh, ux, uy, nonzero)) || (stroke && half > 0.0 && in_stroke(sh, ux, uy, half))
 }
 // Half a shape's `stroke-width` (its initial 1's where it is a context value), its percentage of the viewport's diagonal.
+pub(crate) fn still_stroke(s: &ComputedValues) -> bool {
+    s.get_svg().vector_effect.contains(style::values::computed::VectorEffect::NON_SCALING_STROKE)
+}
 pub(crate) fn half_stroke(s: &ComputedValues, vp: [f64; 2]) -> f64 {
     match &s.get_inherited_svg().stroke_width {
         style::values::generics::svg::GenericSVGLength::LengthPercentage(lp) => px(&lp.0, diagonal(vp), zoom_of(Some(s))) / 2.0,

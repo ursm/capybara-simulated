@@ -620,10 +620,17 @@ impl Painter<'_> {
             m => m.flatten().unwrap_or(crate::svg_geometry::IDENTITY),
         };
         let clips = crate::style::primary_style(arena, el).is_none_or(|s| s.get_box().overflow_x != style::computed_values::overflow_x::T::Visible);
-        let bounds = if clips {
-            Some(transformed_bounds(&m, content, self.dx, self.dy))
+        // (…what a filter of its own draws, wherever that falls)
+        let filtered = crate::style::primary_style(arena, el).is_some_and(|s| !s.get_effects().filter.0.is_empty());
+        let map = affine_product(&[1.0, 0.0, 0.0, 1.0, self.dx, self.dy], &m);
+        let map = if m[..4] == [1.0, 0.0, 0.0, 1.0] { snapped(&map, content) } else { map };
+        let bounds = if filtered {
+            None
+        } else if clips {
+            Some(transformed_bounds(&map, content, 0.0, 0.0))
         } else {
-            crate::svg_geometry::content_rect(arena, el).map(|[x, y, w, h]| [x + self.dx, y + self.dy, w, h])
+            let drawn = crate::svg_geometry::with_instance_styles(self.engine, || crate::svg_geometry::content_rect(arena, el));
+            drawn.map(|[x, y, w, h]| [x + self.dx, y + self.dy, w, h])
         };
         if singular(&m) || bounds.is_some_and(|b| self.off_frame(b)) {
             return;
@@ -642,21 +649,13 @@ impl Painter<'_> {
                 }
             }
         }
-        let map = affine_product(&[1.0, 0.0, 0.0, 1.0, self.dx, self.dy], &m);
-        let Some(document) = crate::svg_paint::document(arena, self.engine, el, map, [self.width, self.height], &at) else { return };
-        // (…its pixels the canvas's: no matrix of its own, but for the clip to a content box `limit` is only around)
-        let turned = clips && (m[1] != 0.0 || m[2] != 0.0);
-        self.clipped(el, turned.then_some(m), true, |p| {
-            if turned {
-                p.list.cmds.push(Cmd::Save);
-                p.list.cmds.push(Cmd::Clip(rect_region([content[0] + p.dx, content[1] + p.dy, content[2], content[3]])));
-                p.list.matrix(None, 0.0, 0.0);
-            }
+        // (…clipped by its document where its content box is not what `limit` is)
+        let inside = clips && (filtered || m[1] != 0.0 || m[2] != 0.0);
+        let Some(document) = crate::svg_paint::document(arena, self.engine, el, map, [self.width, self.height], inside, &at) else { return };
+        // (…its pixels the canvas's: no matrix of its own)
+        self.clipped(el, None, !filtered, |p| {
             p.list.cmds.push(Cmd::Svg(p.list.svgs.len()));
             p.list.svgs.push(Svg { document, limit, objects });
-            if turned {
-                p.list.cmds.push(Cmd::Restore);
-            }
         });
     }
     // The content of the `<foreignObject>` `el`, its `layers` in order, painted as a list of its own for the rectangle of
@@ -874,6 +873,18 @@ fn affine_product(a: &[f64; 6], b: &[f64; 6]) -> [f64; 6] {
         a[1] * b[4] + a[3] * b[5] + a[5],
     ]
 }
+// `map` with the box `rect` it moves drawn on whole pixels, its edges rounded, as Chrome and Firefox draw an `<svg>`'s: an
+// icon centred at half a pixel is as sharp as one that is not.
+fn snapped(map: &[f64; 6], [x, y, w, h]: [f64; 4]) -> [f64; 6] {
+    let axis = |from: f64, length: f64, shift: f64| {
+        let (start, end) = (crate::walk::js_round(from + shift), crate::walk::js_round(from + length + shift));
+        let scale = if end > start { (end - start) / length } else { 1.0 };
+        (scale, start - from * scale)
+    };
+    let ((sx, dx), (sy, dy)) = (axis(x, w, map[4]), axis(y, h, map[5]));
+    [sx, 0.0, 0.0, sy, dx, dy]
+}
+
 fn singular(m: &[f64; 6]) -> bool {
     m[0] * m[3] - m[1] * m[2] == 0.0
 }

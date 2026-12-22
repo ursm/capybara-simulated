@@ -17,7 +17,6 @@ use crate::intersection::intersect;
 use crate::svg_geometry::{Shape, Within};
 use style::properties::ComputedValues;
 use style::values::computed::basic_shape::{BasicShape, ClipPath, ShapeCommand, ShapeRadius};
-use style::values::computed::url::ComputedUrl;
 use style::values::computed::{Appearance, BorderCornerRadius, Length, LengthPercentage, Position};
 use style::values::generics::basic_shape::{self as generic, FillRule, ShapeBox, ShapeGeometryBox as Reference};
 use style::values::generics::position::PositionOrAuto;
@@ -276,8 +275,7 @@ pub(crate) fn path_leaves(
     match path {
         ClipPath::None => true,
         // (…one into another document, which is not fetched, among them)
-        ClipPath::Url(ComputedUrl::Valid(_)) => true,
-        ClipPath::Url(ComputedUrl::Invalid(reference)) => crate::svg_geometry::referenced(arena, id, reference)
+        ClipPath::Url(url) => crate::svg_geometry::url_target(arena, id, url)
             .filter(|&c| arena.get(c).is_some_and(|n| &*n.local_name == "clipPath"))
             .is_none_or(holds),
         ClipPath::Box(of) => {
@@ -301,9 +299,9 @@ pub(crate) fn path_region(
     region_of: impl Fn(NodeId) -> Region,
 ) -> Option<Region> {
     match path {
-        ClipPath::None | ClipPath::Url(ComputedUrl::Valid(_)) => None,
-        ClipPath::Url(ComputedUrl::Invalid(reference)) => {
-            crate::svg_geometry::referenced(arena, id, reference).filter(|&c| arena.get(c).is_some_and(|n| &*n.local_name == "clipPath")).map(region_of)
+        ClipPath::None => None,
+        ClipPath::Url(url) => {
+            crate::svg_geometry::url_target(arena, id, url).filter(|&c| arena.get(c).is_some_and(|n| &*n.local_name == "clipPath")).map(region_of)
         }
         ClipPath::Box(of) => {
             let (rect, corners) = reference(*of);

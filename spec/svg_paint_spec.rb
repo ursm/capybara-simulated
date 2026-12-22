@@ -334,4 +334,76 @@ RSpec.describe 'painted SVG' do
       [25, 125] => white
     })
   end
+
+  # The clones of a `<use>` are matched in its shadow tree, whose top is the referenced element: no rule reaches them by
+  # the `<svg>` that holds the sprite.
+  it "matches selectors in a use's own tree" do
+    image = painted(<<~HTML, css: 'svg path{fill:red} #sheet circle{fill:red} symbol rect{fill:green} defs + symbol rect{fill:red} .ic{fill:blue}')
+      <svg id=sheet style="display:none"><defs></defs><symbol id=i viewBox="0 0 30 10"><path d="M0 0h10v10h-10z"/><circle cx=15 cy=5 r=5 /><rect x=20 width=10 height=10 /></symbol></svg>
+      <svg class=ic width=120 height=40><use href="#i"/></svg>
+    HTML
+    expect_pixels(image, {[20, 20] => [0, 0, 255], [60, 20] => [0, 0, 255], [100, 20] => [0, 128, 0]})
+  end
+
+  # (…whose viewport is another at every level)
+  it 'ends a resource that comes back to itself' do
+    image = painted(<<~HTML)
+      <svg width=200 height=100>
+        <marker id=m markerWidth="99.99%" markerHeight="99.99%"><path d="M0 0L5 5" stroke=red marker-end="url(#m)"/></marker>
+        <pattern id=p width=1 height=1><svg width="99.99%" height="99.99%"><rect width=50 height=50 fill="url(#p)"/><rect width=50 height=50 fill="url(#p)"/></svg></pattern>
+        <path d="M10 10L50 50" stroke=red marker-end="url(#m)"/><rect x=100 width=50 height=50 fill="url(#p)"/><rect x=150 width=50 height=50 fill=green />
+      </svg>
+    HTML
+    expect_pixels(image, {[175, 25] => [0, 128, 0]})
+  end
+
+  it "takes a reference by the document's own URL" do
+    image = painted(<<~HTML)
+      <svg width=200 height=50><linearGradient id=g><stop stop-color=green /></linearGradient><clipPath id=c><rect width=20 height=50 /></clipPath><g id=i><rect x=100 width=40 height=40 fill=blue /></g>
+      <rect id=r width=50 height=50 /><use id=u x=50 /></svg>
+      <script>const own = location.href.split('#')[0]; r.setAttribute('fill', `url(${own}#g)`); r.setAttribute('clip-path', `url(${own}#c)`); u.setAttribute('href', `${own}#i`)</script>
+    HTML
+    expect_pixels(image, {[10, 25] => [0, 128, 0], [40, 25] => white, [170, 20] => [0, 0, 255]})
+  end
+
+  # (…a form feed is white space; another control character an error, which a path is drawn up to)
+  it 'draws what holds a character XML has none of' do
+    image = painted(%(<svg width=200 height=50><path d="M0 0&#12;L50 50 L100 0" fill=green /><path d="M100 0&#1;L150 50 L200 0" fill=red /><rect x=150 y=40 width=10 height=10 fill=blue /></svg>))
+    expect_pixels(image, {[50, 20] => [0, 128, 0], [150, 20] => white, [155, 45] => [0, 0, 255]})
+  end
+
+  it 'draws an svg between pixels on whole ones' do
+    image = painted(%(<div style="position:absolute;left:.4px;top:10.4px"><svg width=24 height=24 stroke=black stroke-width=2><path d="M3 12h18"/></svg></div>))
+    expect_pixels(image, {[12, 20] => white, [12, 21] => black, [12, 22] => black, [12, 23] => white})
+  end
+
+  # (…a shadow in the CSS pixels of the box, whatever the `viewBox`)
+  it "draws an svg's own filter outside its box" do
+    image = painted(%(<svg width=60 height=60 viewBox="0 0 20 20" style="filter:drop-shadow(10px 10px 0 red)"><rect width=40 height=20 fill=teal /></svg>))
+    expect_pixels(image, {[30, 30] => [0, 128, 128], [65, 40] => [255, 0, 0], [30, 65] => [255, 0, 0], [75, 40] => white, [65, 5] => white})
+  end
+
+  it 'filters a text over its em box, and fades a part of it' do
+    image = painted(<<~HTML)
+      <svg width=200 height=100><filter id=f x=0 y=0 width=1 height=1><feFlood flood-color=red /></filter><text x=10 y=40 font-size=40 filter="url(#f)">nnn</text>
+      <text y=90 font-size=60 font-weight=bold>I<tspan x=50 opacity=.4>I</tspan></text></svg>
+    HTML
+    expect_pixels(image, {[30, 8] => [255, 0, 0], [30, 46] => [255, 0, 0], [30, 60] => white, [8, 70] => black, [58, 70] => [153, 153, 153]})
+  end
+
+  it 'keeps the letters of a spaced word in order under a right-to-left direction' do
+    image = painted(%(<svg width=200 height=60><text x=150 y=40 font-size=50 font-weight=bold letter-spacing=20 direction=rtl>Ip</text></svg>))
+    expect_pixels(image, {[72, 20] => black, [72, 47] => white, [106, 47] => black, [90, 20] => white})
+  end
+
+  # SVG 2 §13.4 (`context-stroke`), §8.12 (a stroke that does not scale, painted as its own user space is), §13.8.
+  it 'paints a marker as its path, and a stroke that does not scale in its own space' do
+    image = painted(<<~HTML)
+      <svg width=200 height=100><marker id=m markerWidth=4 markerHeight=4 refX=2 refY=2><rect width=4 height=4 fill="context-stroke"/></marker><path d="M10 20H60" stroke=purple stroke-width=6 marker-end="url(#m)"/>
+      <linearGradient id=g gradientUnits=userSpaceOnUse x1=0 x2=100 y1=0 y2=0><stop offset=.5 stop-color=red /><stop offset=.5 stop-color=blue /></linearGradient>
+      <path d="M0 0H200" transform="translate(0,60) scale(.5)" stroke="url(#g)" stroke-width=20 vector-effect=non-scaling-stroke />
+      <rect x=120 y=20 width=60 height=20 fill=teal stroke=red stroke-width=14 vector-effect=non-scaling-stroke style="paint-order:markers stroke"/></svg>
+    HTML
+    expect_pixels(image, {[60, 11] => [128, 0, 128], [15, 60] => [255, 0, 0], [35, 60] => [0, 0, 255], [80, 60] => [0, 0, 255], [150, 23] => [0, 128, 128], [150, 16] => [255, 0, 0]})
+  end
 end

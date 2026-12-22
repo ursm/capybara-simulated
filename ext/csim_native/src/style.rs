@@ -2269,14 +2269,23 @@ impl StyleEngine {
             Some(styles.primary().clone())
         })
     }
-    // …and the one `id` has as a clone of it in another place, inheriting from `parent`: the rules that match it where it
-    // is, cascaded with that style — what an element of a `<use>`'s instance has (svg_geometry.rs `instance_style`).
-    pub(crate) fn inheriting_style(&self, arena: &RealmArena, id: NodeId, parent: &ComputedValues) -> Option<Arc<ComputedValues>> {
+    // …and the one `id` has as a clone of it in a `<use>`'s shadow tree, inheriting from `parent`: the rules that match it
+    // in a tree whose one child is the clone of `root` — an ancestor or a sibling of `root` itself is none of it — cascaded
+    // with that style (svg_geometry.rs `instance_style`).
+    pub(crate) fn inheriting_style(&self, arena: &RealmArena, id: NodeId, parent: &ComputedValues, root: NodeId) -> Option<Arc<ComputedValues>> {
         if !arena.is_element(id) {
             return None;
         }
         self.resolving(arena, |context| {
             let element = StyleNode::new(arena, id);
+            struct Restore(Option<NodeId>);
+            impl Drop for Restore {
+                fn drop(&mut self) {
+                    INSTANCE_ROOT.set(self.0);
+                }
+            }
+            let _restore = Restore(INSTANCE_ROOT.replace(Some(root)));
+            // (…the filter only rules out: the ancestors of `root` in it match nothing)
             context.thread_local.bloom_filter.clear();
             if let Some(around) = TElement::traversal_parent(&element) {
                 context.thread_local.bloom_filter.rebuild(around);
@@ -3964,6 +3973,9 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
 // node's id alone and the arena it indexes is this; the engine is what a `style` attribute is parsed with.
 thread_local! {
     static CONTEXT: Cell<(*const RealmArena, *const StyleEngine)> = const { Cell::new((std::ptr::null(), std::ptr::null())) };
+    // The element a `<use>` references while the clones of its instance are matched (`inheriting_style`): the top of its tree,
+    // of no parent and no sibling a selector sees.
+    static INSTANCE_ROOT: Cell<Option<NodeId>> = const { Cell::new(None) };
 }
 
 // Run `f` with `arena` and `engine` as the ones every `StyleNode` reads. The engine is a pointer, as the change hooks
@@ -4004,6 +4016,10 @@ impl<'a> StyleNode<'a> {
     fn arena(&self) -> &'a RealmArena {
         // SAFETY: a handle exists only inside `in_arena` for the arena its lifetime borrows, which set the pointer.
         unsafe { &*CONTEXT.with(Cell::get).0 }
+    }
+    #[inline]
+    fn tops_instance(&self) -> bool {
+        INSTANCE_ROOT.get() == Some(self.id)
     }
     #[inline]
     fn engine(&self) -> &'a StyleEngine {
@@ -4210,7 +4226,7 @@ impl<'a> selectors::Element for StyleNode<'a> {
         OpaqueElement::from_non_null_ptr(NonNull::new(opaque_bits(self.id) as *mut ()).unwrap())
     }
     fn parent_element(&self) -> Option<Self> {
-        self.arena().parent_of(self.id).filter(|&p| self.arena().is_element(p)).map(|p| self.at(p))
+        self.arena().parent_of(self.id).filter(|&p| self.arena().is_element(p) && !self.tops_instance()).map(|p| self.at(p))
     }
     fn parent_node_is_shadow_root(&self) -> bool {
         self.parent_node().is_some_and(|p| p.as_shadow_root().is_some())
@@ -4229,10 +4245,10 @@ impl<'a> selectors::Element for StyleNode<'a> {
         false
     }
     fn prev_sibling_element(&self) -> Option<Self> {
-        self.arena().prev_element_sibling(self.id).map(|s| self.at(s))
+        self.arena().prev_element_sibling(self.id).filter(|_| !self.tops_instance()).map(|s| self.at(s))
     }
     fn next_sibling_element(&self) -> Option<Self> {
-        self.arena().next_element_sibling(self.id).map(|s| self.at(s))
+        self.arena().next_element_sibling(self.id).filter(|_| !self.tops_instance()).map(|s| self.at(s))
     }
     fn first_element_child(&self) -> Option<Self> {
         self.arena().first_element_child(self.id).map(|c| self.at(c))

@@ -420,4 +420,49 @@ RSpec.describe 'SVG geometry' do
     # (…and the symbol's instance where it is drawn, no empty rect)
     expect(s.evaluate_script('(({x, width, height}) => [x, width, height])(u1.getBoundingClientRect())')).to eq([10, 10, 10])
   end
+
+  # A `transform` attribute is transformed as the property is (SVG 2 §8.5): about its `transform-origin` in its
+  # `transform-box`, after the individual properties — one its grammar does not take no transform at all, an outer `<svg>`'s
+  # a CSS box's. (WPT svgbox-stroke-box-003: the stroke box of a stroke that does not scale is the fill box.) Chrome's figures.
+  it 'transforms by the attribute as by the property' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><style>body{margin:0}svg{display:block}rect{width:40px;height:20px;x:20px;y:10px}</style>
+      <svg width=300 height=200>
+        <rect id=origin transform="rotate(90)" style="transform-origin:20px 10px"/>
+        <rect id=box transform="scale(2)" style="transform-box:fill-box;transform-origin:center"/>
+        <rect id=both transform="translate(10,0)" style="translate:0 50px;scale:2"/>
+        <rect id=units transform="translate(10px,5px)"/>
+        <rect id=count transform="rotate(90,20)"/>
+        <rect id=stroke transform="scale(.5)" stroke=black stroke-width=20 style="transform-box:stroke-box;transform-origin:0 0"/>
+        <rect id=still transform="scale(.5)" stroke=black stroke-width=20 vector-effect=non-scaling-stroke style="transform-box:stroke-box;transform-origin:0 0"/>
+      </svg>
+      <svg id=outer width=100 height=50 transform="translate(20) rotate(90)"></svg>
+    HTML
+    s.visit '/'
+    expected = {
+      'origin' => [0, 10, 20, 40],
+      'box'    => [0, 0, 80, 40],
+      'both'   => [60, 70, 80, 40],
+      'units'  => [20, 10, 40, 20],
+      'count'  => [20, 10, 40, 20],
+      'stroke' => [15, 5, 20, 10],
+      'still'  => [20, 10, 20, 10],
+      'outer'  => [45, 175, 50, 100]
+    }
+    rects = "#{expected.keys.to_json}.map((i) => { const b = document.getElementById(i).getBoundingClientRect(); return [b.x, b.y, b.width, b.height]; })"
+    expect(expected.keys.zip(s.evaluate_script(rects)).to_h).to match(expected.transform_values {|box| box.map {|v| be_within(0.01).of(v) } })
+    s.execute_script("outer.removeAttribute('transform')")
+    expect(s.evaluate_script('outer.getBoundingClientRect().width')).to eq(100)
+  end
+
+  # A text's stretches stand in visual order (UAX #9), on its `direction` (Chrome 158's figures, within its kerning).
+  it 'lays the elements of a right-to-left text out in visual order' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><style>body{margin:0;font:20px "Liberation Sans"}svg{display:block}</style>
+      <svg width=300 height=100><text x=290 y=20 direction=rtl>שלום <tspan id=r>עולם</tspan> טוב</text><text x=10 y=50>שלום <tspan id=l>עולם</tspan> טוב</text><text x=290 y=80 direction=rtl>abc <tspan id=e>def</tspan> שלום</text></svg>
+    HTML
+    s.visit '/'
+    lefts = s.evaluate_script('[r, l, e].map((el) => el.getBoundingClientRect().x)')
+    expect(lefts).to match([be_within(0.5).of(199.88), be_within(0.5).of(45.78), be_within(0.5).of(262.19)])
+  end
 end
