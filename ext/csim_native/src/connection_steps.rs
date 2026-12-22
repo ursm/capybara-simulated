@@ -13,7 +13,7 @@ use crate::dom::{nid_arg, realm_id, NodeData, NodeId, NodeKind, RealmArena, STAT
 // media element told of it, a frame's browsing context made, a `<meta http-equiv=default-style>`'s stylesheet set
 // chosen, a `<meta name="referrer">`'s policy set (url_ops.rs `meta_referrer_steps`), a `<meta http-equiv=refresh>`'s
 // refresh, a `<meta http-equiv=content-language>`'s pragma-set default language set (language.rs
-// `content_language_steps`), a `nonce` hidden (nonce.rs), a custom element upgraded or called back. Each is an element of its exact local
+// `content_language_steps`), a `<meta http-equiv=content-security-policy>`'s policy added (csp.rs), a `nonce` hidden (nonce.rs), a custom element upgraded or called back. Each is an element of its exact local
 // name in its own namespace — HTML's, a `<use>` SVG's, a `<script>` or `<style>` either — as Chrome fires no `load` for
 // a MathML `<style>` or an HTML `STYLE`.
 pub(crate) const CONNECT_OPTION: u32 = 1;
@@ -33,6 +33,7 @@ pub(crate) const CONNECT_CUSTOM: u32 = 1 << 14;
 pub(crate) const CONNECT_META_REFERRER: u32 = 1 << 15;
 pub(crate) const CONNECT_REFRESH: u32 = 1 << 16;
 pub(crate) const CONNECT_CONTENT_LANGUAGE: u32 = 1 << 17;
+pub(crate) const CONNECT_CSP: u32 = 1 << 18;
 
 // What connecting `n` runs (`CONNECT_*`); none for a node that is no element.
 pub(crate) fn connection_steps(n: &NodeData) -> u32 {
@@ -61,6 +62,7 @@ pub(crate) fn connection_steps(n: &NodeData) -> u32 {
                 | flag(crate::url_ops::names_referrer(n), CONNECT_META_REFERRER)
                 | flag(pragma("refresh"), CONNECT_REFRESH)
                 | flag(crate::language::sets_content_language(n), CONNECT_CONTENT_LANGUAGE)
+                | flag(crate::csp::sets_policy(n), CONNECT_CSP)
         }
         _ => 0,
     };

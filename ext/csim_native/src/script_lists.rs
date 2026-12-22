@@ -241,6 +241,14 @@ fn fetch(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, module: bool, s
         Source::Inline(text) => (None, Some(String::from_utf16_lossy(&text))),
     };
     if module {
+        // (…its graph's entry one its document's Content Security Policy blocks a network error, its `error` fired as it
+        // runs: the fetch of none)
+        if let Some(url) = url.as_deref() {
+            let integrity = |arena: &crate::dom::RealmArena| arena.get(el).and_then(|n| n.plain_attr("integrity")).unwrap_or("").to_owned();
+            if crate::csp::script_element_request_blocked(scope, el, url, integrity, parser) {
+                return Ok(0);
+            }
+        }
         return crate::module_map::begin_script(scope, cid, el, url, text, host, scanned);
     }
     let Some(doc) = crate::node_handle::node_document_of(scope, el).filter(|_| text.is_none()) else { return Ok(0) };
@@ -264,7 +272,9 @@ fn parser_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(1)) else { return };
     let cid = realm_id(scope);
     let Some(doc) = crate::node_handle::node_document_of(scope, el) else { return };
-    let (listed, source) = match realm(scope, cid).list_parser_script(cid, el, doc) {
+    let end_tag = realm(scope, cid).list_parser_script(cid, el, doc);
+    crate::csp::flush_of(scope, el);
+    let (listed, source) = match end_tag {
         EndTag::Nothing => return,
         EndTag::Error => return rv.set_int32(-1),
         EndTag::Listed(listed, source) => (listed, source),
@@ -796,7 +806,9 @@ fn prepare_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     let awaited = args.get(2).is_true();
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(3)) else { return };
     let cid = realm_id(scope);
-    if let Ok(what) = prepare(scope, cid, el, by, awaited, host) {
+    let prepared = prepare(scope, cid, el, by, awaited, host);
+    crate::csp::flush_of(scope, el);
+    if let Ok(what) = prepared {
         rv.set_double(f64::from(what.0) + f64::from(what.1) * 8.0);
     }
 }

@@ -483,7 +483,7 @@ fn new_graph(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: Root, waiting: Ve
 // no `integrity` attribute: the import map's).
 fn begin_external(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: String, plan: u32, integrity: Option<String>, began: f64) -> Result<Option<u32>, Terminated> {
     let key = (url, ModuleType::JavaScript);
-    ensure_fetch(scope, cid, &key, plan, None, integrity, began, 0)?;
+    ensure_fetch(scope, cid, &key, plan, None, integrity, began, 0, true)?;
     Ok(new_graph(scope, cid, Root::Entry(key.clone()), vec![(key, began)]))
 }
 // …an inline one's: its source compiled now, its descendants' fetches begun.
@@ -532,13 +532,23 @@ fn local_source(scope: &mut v8::PinScope<'_, '_>, url: &str) -> Result<Option<Op
 // HTML removes from the map — its request `plan`'s, referred by `referrer` (the
 // referring script's base URL; none: its client), with `integrity` (none: the import map's).
 // (…`initiator` the consumer kind its Resource Timing entry is filed as, a link's for a modulepreload's — 0: a module
-// script's)
-fn ensure_fetch(scope: &mut v8::PinScope<'_, '_>, cid: i32, key: &Key, plan: u32, referrer: Option<&str>, integrity: Option<String>, began: f64, initiator: u32) -> Result<(), Terminated> {
+// script's; `checked` whether its Content Security Policy check was made already, a script element's entry's)
+fn ensure_fetch(scope: &mut v8::PinScope<'_, '_>, cid: i32, key: &Key, plan: u32, referrer: Option<&str>, integrity: Option<String>, began: f64, initiator: u32, checked: bool) -> Result<(), Terminated> {
     let Some(map) = map_of(scope, cid) else { return Ok(()) };
     if matches!(map.entries.get(key), Some(Entry::Fetching(_) | Entry::Ready(..))) {
         return Ok(());
     }
     let integrity = integrity.unwrap_or_else(|| map.integrity(&key.0).to_owned());
+    // (…a JavaScript one its document's Content Security Policy blocks a network error, the fetch failed — checked here
+    // with what the map knows of it, but for a script element's entry, `checked` with its element's nonce and parser
+    // metadata before it came here: script_lists.rs `fetch`; a JSON, CSS or text one's directive, not script-src's, is
+    // none checked yet: csp.rs)
+    if !checked && key.1 == ModuleType::JavaScript && crate::csp::module_request_blocked(scope, cid, &key.0, &integrity) {
+        if let Some(map) = map_of(scope, cid) {
+            map.entries.insert(key.clone(), Entry::Failed);
+        }
+        return Ok(());
+    }
     let Some(host) = host_of(scope, cid) else { return Ok(()) };
     let id = next_slot();
     // (…when it began on the page's clock: as long before now as the event loop's clock is past `began`)
@@ -799,7 +809,7 @@ fn walk(scope: &mut v8::PinScope<'_, '_>, cid: i32, gid: u32, key: Option<&Key>,
         }
         graph.waiting.push((child.clone(), began));
         let had = map_of(scope, cid).and_then(|map| map.entries.get(&child)).is_some_and(|e| matches!(e, Entry::Ready(..)));
-        ensure_fetch(scope, cid, &child, plan, Some(&base), None, began, 0)?;
+        ensure_fetch(scope, cid, &child, plan, Some(&base), None, began, 0, false)?;
         // (…one begun for it — a failure at once too, which completes as a fetch does — or under way: a fetch it waits on)
         if let Some(graph) = map_of(scope, cid).and_then(|map| map.graphs.iter_mut().find(|g| g.id == gid)) {
             graph.fetched |= !had;
@@ -907,7 +917,7 @@ pub(crate) fn preload_begin(
     keep_host(scope, cid, host);
     let key = (url, ModuleType::of_destination(destination));
     let began = realm(scope, cid).event_loop.now();
-    ensure_fetch(scope, cid, &key, plan, None, integrity, began, kind)?;
+    ensure_fetch(scope, cid, &key, plan, None, integrity, began, kind, false)?;
     let Some(gid) = new_graph(scope, cid, Root::Entry(key.clone()), vec![(key, began)]) else { return Ok(None) };
     if let Some(graph) = map_of(scope, cid).and_then(|map| map.graphs.iter_mut().find(|g| g.id == gid)) {
         graph.single = true;
@@ -1094,7 +1104,7 @@ fn module_import_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
     let key = (url, ty);
     let had = map.entries.get(&key).is_some_and(|e| matches!(e, Entry::Ready(..)));
     let now = realm(scope, cid).event_loop.now();
-    if ensure_fetch(scope, cid, &key, plan, referrer.as_deref(), None, now, 0).is_err() {
+    if ensure_fetch(scope, cid, &key, plan, referrer.as_deref(), None, now, 0, false).is_err() {
         return;
     }
     if let Some(gid) = new_graph(scope, cid, Root::Entry(key.clone()), vec![(key, now)]) {

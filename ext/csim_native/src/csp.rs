@@ -1,0 +1,868 @@
+// Content Security Policy (CSP Level 3, https://w3c.github.io/webappsec-csp/): a document's CSP list (header-delivered,
+// report-only, meta-added policies) and the checks made against it: a request's ("should request be blocked", §4.1), an
+// element's inline behavior's (§4.2.3), a `javascript:` navigation's (§4.2.4), a string compiled to code (§4.4). What a
+// check finds violated is reported (§5.5): a `securitypolicyviolation` event queued at the element or the document — the
+// realm's violations kept until the op that found them queues them (`flush`). A report-only policy reports and blocks
+// nothing. A document with no policy pays nothing: every check asks `Csp::is_empty` first, the code generation hook an
+// isolate flag.
+//
+// Not checked yet: the requests past a redirect's first hop (`Request::redirected` is never set); the directives other
+// than script-src's family — style-src, connect-src, img-src and the other fetch directives, worker-src (a worker's
+// scripts, `importScripts`, a service worker's registration), frame-src, frame-ancestors; and report delivery
+// (report-uri, report-to). A module graph's requests past its entry are checked by what the module map knows of them
+// (`Request::inherited`).
+
+use crate::dom::{NodeId, RealmArena};
+
+const ASCII_WS: [char; 5] = ['\t', '\n', '\x0c', '\r', ' '];
+
+// ── The CSP list as a policy container carries it ──
+// One policy a line: `<disposition><source> <serialized policy>` — `E` enforce / `R` report, `H` header / `M` meta.
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Disposition {
+    Enforce,
+    Report,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Source {
+    Header,
+    Meta,
+}
+
+// "Parse a response's Content Security Policies" (§3.4): `enforce` the Content-Security-Policy values, `report` the
+// -Report-Only ones; policies with no directive left out.
+pub(crate) fn header_list(enforce: &[String], report: &[String]) -> Option<String> {
+    let mut lines = Vec::new();
+    for (tag, values) in [("EH ", enforce), ("RH ", report)] {
+        // (…a value of several fields joined by newlines — Rack 2's — each field its own)
+        for policy in values.iter().flat_map(|v| v.split(['\n', ','])) {
+            let policy = policy.trim_matches(ASCII_WS);
+            if !directives(policy).is_empty() {
+                lines.push(format!("{tag}{policy}"));
+            }
+        }
+    }
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+fn with_meta(list: Option<&str>, content: &str) -> Option<String> {
+    let policy = content.trim_matches(ASCII_WS).replace(['\n', '\r'], " ");
+    if directives(&policy).is_empty() {
+        return None;
+    }
+    Some(match list {
+        Some(list) => format!("{list}\nEM {policy}"),
+        None => format!("EM {policy}"),
+    })
+}
+
+// The `sandbox` values of the header-delivered enforced policies (sandbox is ignored in report-only and meta).
+pub(crate) fn sandbox_values(list: &str) -> Vec<String> {
+    parse_list(list)
+        .into_iter()
+        .filter(|p| p.disposition == Disposition::Enforce && p.source == Source::Header)
+        .filter_map(|p| p.directives.into_iter().find(|d| d.name == "sandbox").map(|d| d.tokens.join(" ")))
+        .collect()
+}
+
+pub(crate) struct Policy {
+    text: String,
+    directives: Vec<Directive>,
+    disposition: Disposition,
+    source: Source,
+}
+struct Directive {
+    name: String,
+    tokens: Vec<String>,
+    sources: Vec<Expression>,
+}
+
+// "Parse a serialized CSP" (§2.2.1).
+fn directives(text: &str) -> Vec<(String, Vec<String>)> {
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    for token in text.split(';') {
+        let token = token.trim_matches(ASCII_WS);
+        if token.is_empty() || !token.is_ascii() {
+            continue;
+        }
+        let mut parts = token.split(ASCII_WS).filter(|t| !t.is_empty());
+        let Some(name) = parts.next().map(str::to_ascii_lowercase) else { continue };
+        if out.iter().any(|(n, _)| *n == name) {
+            continue;
+        }
+        out.push((name, parts.map(str::to_owned).collect()));
+    }
+    out
+}
+impl Policy {
+    fn parse(text: &str, disposition: Disposition, source: Source) -> Policy {
+        let mut directives: Vec<Directive> = directives(text)
+            .into_iter()
+            .map(|(name, tokens)| Directive { sources: tokens.iter().map(|t| Expression::parse(t)).collect(), name, tokens })
+            .collect();
+        if source == Source::Meta {
+            directives.retain(|d| !matches!(d.name.as_str(), "report-uri" | "frame-ancestors" | "sandbox"));
+        }
+        Policy { text: text.to_owned(), directives, disposition, source }
+    }
+    fn directive(&self, name: &str) -> Option<&Directive> {
+        self.directives.iter().find(|d| d.name == name)
+    }
+    // "Should fetch directive execute" (§6.8.5): the first directive of `effective`'s fallback list it has.
+    fn governing(&self, effective: &str) -> Option<&Directive> {
+        fallback_list(effective).iter().find_map(|name| self.directive(name))
+    }
+}
+
+pub(crate) fn parse_list(list: &str) -> Vec<Policy> {
+    list.lines()
+        .filter_map(|line| {
+            let (tag, text) = line.split_at_checked(3)?;
+            let (disposition, source) = match tag {
+                "EH " => (Disposition::Enforce, Source::Header),
+                "RH " => (Disposition::Report, Source::Header),
+                "EM " => (Disposition::Enforce, Source::Meta),
+                _ => {
+                    debug_assert!(false, "a CSP list line of no tag: {line:?}");
+                    return None;
+                }
+            };
+            Some(Policy::parse(text, disposition, source))
+        })
+        .collect()
+}
+
+// "Get fetch directive fallback list" (§6.8.3).
+fn fallback_list(directive: &str) -> &'static [&'static str] {
+    match directive {
+        "script-src-elem" => &["script-src-elem", "script-src", "default-src"],
+        "script-src-attr" => &["script-src-attr", "script-src", "default-src"],
+        "style-src-elem" => &["style-src-elem", "style-src", "default-src"],
+        "style-src-attr" => &["style-src-attr", "style-src", "default-src"],
+        "worker-src" => &["worker-src", "child-src", "script-src", "default-src"],
+        "connect-src" => &["connect-src", "default-src"],
+        "manifest-src" => &["manifest-src", "default-src"],
+        "object-src" => &["object-src", "default-src"],
+        "frame-src" => &["frame-src", "child-src", "default-src"],
+        "media-src" => &["media-src", "default-src"],
+        "font-src" => &["font-src", "default-src"],
+        "img-src" => &["img-src", "default-src"],
+        "child-src" => &["child-src", "default-src"],
+        "script-src" => &["script-src", "default-src"],
+        _ => &[],
+    }
+}
+
+// "Get the effective directive for request" (§6.8.1).
+pub(crate) fn effective_directive(destination: &str) -> Option<&'static str> {
+    Some(match destination {
+        "manifest" => "manifest-src",
+        "object" | "embed" => "object-src",
+        "frame" | "iframe" => "frame-src",
+        "audio" | "track" | "video" => "media-src",
+        "font" => "font-src",
+        "image" => "img-src",
+        "style" => "style-src-elem",
+        "script" | "xslt" | "audioworklet" | "paintworklet" => "script-src-elem",
+        "serviceworker" | "sharedworker" | "worker" => "worker-src",
+        "report" => return None,
+        _ => "connect-src",
+    })
+}
+fn script_like(destination: &str) -> bool {
+    matches!(destination, "script" | "audioworklet" | "paintworklet" | "serviceworker" | "sharedworker" | "worker" | "xslt")
+}
+
+#[derive(Debug, PartialEq)]
+enum Expression {
+    Keyword(Keyword),
+    Nonce(String),
+    Hash(crate::webcrypto::Hash, String),
+    Scheme(String),
+    Host { scheme: Option<String>, host: String, port: Option<String>, path: Option<String> },
+    Star,
+    Other,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Keyword {
+    None,
+    SelfOrigin,
+    UnsafeInline,
+    UnsafeEval,
+    StrictDynamic,
+    UnsafeHashes,
+    ReportSample,
+    WasmUnsafeEval,
+    UnsafeAllowRedirects,
+}
+
+fn is_base64_value(s: &str) -> bool {
+    let body = s.trim_end_matches('=');
+    !body.is_empty() && s.len() - body.len() <= 2 && body.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'-' | b'_'))
+}
+fn hash_algorithm(name: &str) -> Option<crate::webcrypto::Hash> {
+    use crate::webcrypto::Hash;
+    [("sha256", Hash::Sha256), ("sha384", Hash::Sha384), ("sha512", Hash::Sha512)].into_iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, h)| h)
+}
+fn is_scheme(s: &str) -> bool {
+    let mut bytes = s.bytes();
+    bytes.next().is_some_and(|b| b.is_ascii_alphabetic()) && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+}
+
+impl Expression {
+    fn parse(token: &str) -> Expression {
+        if let Some(quoted) = token.strip_prefix('\'').and_then(|t| t.strip_suffix('\'')) {
+            const KEYWORDS: [(&str, Keyword); 9] = [
+                ("none", Keyword::None),
+                ("self", Keyword::SelfOrigin),
+                ("unsafe-inline", Keyword::UnsafeInline),
+                ("unsafe-eval", Keyword::UnsafeEval),
+                ("strict-dynamic", Keyword::StrictDynamic),
+                ("unsafe-hashes", Keyword::UnsafeHashes),
+                ("report-sample", Keyword::ReportSample),
+                ("wasm-unsafe-eval", Keyword::WasmUnsafeEval),
+                ("unsafe-allow-redirects", Keyword::UnsafeAllowRedirects),
+            ];
+            if let Some(&(_, k)) = KEYWORDS.iter().find(|(name, _)| name.eq_ignore_ascii_case(quoted)) {
+                return Expression::Keyword(k);
+            }
+            if let Some((prefix, value)) = quoted.split_once('-') {
+                if prefix.eq_ignore_ascii_case("nonce") && is_base64_value(value) {
+                    return Expression::Nonce(value.to_owned());
+                }
+                if let (Some(hash), true) = (hash_algorithm(prefix), is_base64_value(value)) {
+                    return Expression::Hash(hash, value.to_owned());
+                }
+            }
+            return Expression::Other;
+        }
+        if token == "*" {
+            return Expression::Star;
+        }
+        if let Some(scheme) = token.strip_suffix(':').filter(|s| is_scheme(s)) {
+            return Expression::Scheme(scheme.to_ascii_lowercase());
+        }
+        Expression::host(token).unwrap_or(Expression::Other)
+    }
+    fn host(token: &str) -> Option<Expression> {
+        let (scheme, rest) = match token.split_once("://") {
+            Some((scheme, rest)) if is_scheme(scheme) => (Some(scheme.to_ascii_lowercase()), rest),
+            Some(_) => return None,
+            None => (None, token),
+        };
+        let host_end = rest.find([':', '/']).unwrap_or(rest.len());
+        let (host, mut rest) = rest.split_at(host_end);
+        let labels = host.strip_prefix("*.").unwrap_or(host);
+        let host_ok = host == "*"
+            || (!labels.is_empty() && labels.strip_suffix('.').unwrap_or(labels).split('.').all(|l| !l.is_empty() && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')));
+        if !host_ok {
+            return None;
+        }
+        let mut port = None;
+        if let Some(after) = rest.strip_prefix(':') {
+            let end = after.find('/').unwrap_or(after.len());
+            let p = &after[..end];
+            if !(p == "*" || (!p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))) {
+                return None;
+            }
+            port = Some(p.to_owned());
+            rest = &after[end..];
+        }
+        let path = (!rest.is_empty()).then(|| rest.to_owned());
+        if path.as_deref().is_some_and(|p| p.contains([';', ','])) {
+            return None;
+        }
+        Some(Expression::Host { scheme, host: host.to_ascii_lowercase(), port, path })
+    }
+}
+
+struct UrlParts {
+    scheme: String,
+    host: Option<String>,
+    port: Option<u16>,
+    path: String,
+}
+impl UrlParts {
+    fn of(url: &str) -> Option<UrlParts> {
+        let u = ada_url::Url::parse(url, None).ok()?;
+        let scheme = u.protocol().trim_end_matches(':').to_owned();
+        let host = Some(u.hostname()).filter(|h| !h.is_empty()).map(|h| h.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase());
+        Some(UrlParts { scheme, host, port: u.port().parse().ok(), path: u.pathname().to_owned() })
+    }
+}
+fn default_port(scheme: &str) -> Option<u16> {
+    match scheme {
+        "http" | "ws" => Some(80),
+        "https" | "wss" => Some(443),
+        "ftp" => Some(21),
+        _ => None,
+    }
+}
+fn http_scheme(scheme: &str) -> bool {
+    matches!(scheme, "http" | "https")
+}
+fn scheme_part_matches(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b) || matches!((a, b), ("http", "https") | ("ws", "wss" | "http" | "https") | ("wss", "https"))
+}
+fn host_part_matches(pattern: &str, host: &str) -> bool {
+    if pattern == "*" {
+        return true;
+    }
+    if let Some(rest) = pattern.strip_prefix('*') {
+        return host.ends_with(rest);
+    }
+    pattern.eq_ignore_ascii_case(host)
+}
+fn port_part_matches(input: Option<&str>, url: &UrlParts) -> bool {
+    if input == Some("*") {
+        return true;
+    }
+    let normalized: Option<u32> = input.and_then(|p| p.parse().ok());
+    if normalized == url.port.map(u32::from) {
+        return true;
+    }
+    url.port.is_none() && normalized.is_some() && normalized == default_port(&url.scheme).map(u32::from)
+}
+fn path_part_matches(a: &str, b: &str) -> bool {
+    if a.is_empty() || (a == "/" && b.is_empty()) {
+        return true;
+    }
+    let exact = !a.ends_with('/');
+    let mut list_a: Vec<&str> = a.split('/').collect();
+    let list_b: Vec<&str> = b.split('/').collect();
+    if list_a.len() > list_b.len() || (exact && list_a.len() != list_b.len()) {
+        return false;
+    }
+    if !exact {
+        list_a.pop();
+    }
+    let decode = |s: &str| percent_encoding::percent_decode_str(s).collect::<Vec<u8>>();
+    list_a.iter().zip(&list_b).all(|(x, y)| decode(x) == decode(y))
+}
+
+pub(crate) struct Origin {
+    scheme: String,
+    host: String,
+    port: Option<u16>,
+}
+impl Origin {
+    pub(crate) fn of(serialized: &str) -> Option<Origin> {
+        let parts = UrlParts::of(serialized)?;
+        Some(Origin { scheme: parts.scheme, host: parts.host?, port: parts.port })
+    }
+}
+
+// "Does url match expression in origin with redirect count?" (§6.7.2.8)
+fn url_matches(url: &UrlParts, expression: &Expression, origin: Option<&Origin>, redirected: bool) -> bool {
+    match expression {
+        Expression::Star => http_scheme(&url.scheme) || origin.is_some_and(|o| o.scheme == url.scheme),
+        Expression::Scheme(scheme) => scheme_part_matches(scheme, &url.scheme),
+        Expression::Host { scheme, host, port, path } => {
+            let Some(url_host) = &url.host else { return false };
+            let scheme_ok = match scheme {
+                Some(s) => scheme_part_matches(s, &url.scheme),
+                None => origin.is_some_and(|o| scheme_part_matches(&o.scheme, &url.scheme)),
+            };
+            scheme_ok
+                && host_part_matches(host, url_host)
+                && port_part_matches(port.as_deref(), url)
+                && (redirected || path.as_deref().is_none_or(|p| path_part_matches(p, &url.path)))
+        }
+        Expression::Keyword(Keyword::SelfOrigin) => {
+            let Some(o) = origin else { return false };
+            let Some(url_host) = &url.host else { return false };
+            if o.scheme == url.scheme && o.host == *url_host && o.port == url.port {
+                return true;
+            }
+            let ports = o.port == url.port || (o.port.or(default_port(&o.scheme)) == default_port(&o.scheme) && url.port.or(default_port(&url.scheme)) == default_port(&url.scheme));
+            o.host == *url_host && ports && (matches!(url.scheme.as_str(), "https" | "wss") || (o.scheme == "http" && matches!(url.scheme.as_str(), "http" | "ws")))
+        }
+        _ => false,
+    }
+}
+fn list_matches(url: &UrlParts, list: &[Expression], origin: Option<&Origin>, redirected: bool) -> bool {
+    list.iter().any(|e| url_matches(url, e, origin, redirected))
+}
+fn has_keyword(list: &[Expression], k: Keyword) -> bool {
+    list.contains(&Expression::Keyword(k))
+}
+fn nonce_matches(nonce: &str, list: &[Expression]) -> bool {
+    !nonce.is_empty() && list.iter().any(|e| matches!(e, Expression::Nonce(n) if n == nonce))
+}
+fn allows_all_inline(list: &[Expression]) -> bool {
+    let mut allow = false;
+    for e in list {
+        match e {
+            Expression::Nonce(_) | Expression::Hash(..) => return false,
+            Expression::Keyword(Keyword::StrictDynamic) => return false,
+            Expression::Keyword(Keyword::UnsafeInline) => allow = true,
+            _ => {}
+        }
+    }
+    allow
+}
+fn hash_matches(hash: crate::webcrypto::Hash, expected: &str, source: &[u8]) -> bool {
+    crate::data_url::base64_encode(&hash.digest(source)) == expected.replace('-', "+").replace('_', "/")
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum InlineType {
+    Script,
+    ScriptAttribute,
+    Navigation,
+}
+impl InlineType {
+    fn directive(self) -> &'static str {
+        match self {
+            InlineType::Script | InlineType::Navigation => "script-src-elem",
+            InlineType::ScriptAttribute => "script-src-attr",
+        }
+    }
+}
+fn element_matches(list: &[Expression], ty: InlineType, nonce: Option<&str>, parser_inserted: bool, source: &str) -> bool {
+    if allows_all_inline(list) {
+        return true;
+    }
+    if ty == InlineType::Script && nonce.is_some_and(|n| nonce_matches(n, list)) {
+        return true;
+    }
+    if ty == InlineType::Script || has_keyword(list, Keyword::UnsafeHashes) {
+        // (…'strict-dynamic' matching a script no parser inserted)
+        if ty == InlineType::Script && !parser_inserted && has_keyword(list, Keyword::StrictDynamic) {
+            return true;
+        }
+        let bytes = source.as_bytes();
+        return list.iter().any(|e| matches!(e, Expression::Hash(h, v) if hash_matches(*h, v, bytes)));
+    }
+    false
+}
+fn script_request_allowed(list: &[Expression], r: &Request<'_>, origin: Option<&Origin>, url: &UrlParts) -> bool {
+    if r.inherited && list.iter().any(|e| matches!(e, Expression::Nonce(_) | Expression::Keyword(Keyword::StrictDynamic))) {
+        return true;
+    }
+    if nonce_matches(r.nonce, list) {
+        return true;
+    }
+    if list.iter().any(|e| matches!(e, Expression::Hash(..))) {
+        let metadata: Vec<(crate::webcrypto::Hash, &str)> = r
+            .integrity
+            .split(ASCII_WS)
+            .filter_map(|token| {
+                let (alg, digest) = token.split('?').next()?.split_once('-')?;
+                Some((hash_algorithm(alg)?, digest))
+            })
+            .collect();
+        if !metadata.is_empty() && metadata.iter().all(|(h, d)| list.iter().any(|e| matches!(e, Expression::Hash(eh, ev) if eh == h && ev == d))) {
+            return true;
+        }
+    }
+    if has_keyword(list, Keyword::StrictDynamic) {
+        return !r.parser_inserted;
+    }
+    list_matches(url, list, origin, r.redirected)
+}
+
+pub(crate) enum Resource {
+    Url(String),
+    Inline,
+    Eval,
+    WasmEval,
+}
+pub(crate) struct Violation {
+    policy: String,
+    disposition: Disposition,
+    directive: &'static str,
+    resource: Resource,
+    sample: String,
+    element: Option<NodeId>,
+}
+
+pub(crate) struct Request<'a> {
+    pub(crate) url: &'a str,
+    pub(crate) destination: &'a str,
+    pub(crate) nonce: &'a str,
+    pub(crate) integrity: &'a str,
+    pub(crate) parser_inserted: bool,
+    pub(crate) redirected: bool,
+    // A module graph's request past its entry's — a descendant's, an `import()`'s, a modulepreload's — whose fetch
+    // options' nonce and parser metadata, inherited from the script that referred it, the module map does not carry:
+    // allowed wherever a nonce or 'strict-dynamic' could have allowed it, its URL and integrity checked where neither
+    // could (`nonce` and `parser_inserted` unread).
+    pub(crate) inherited: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct Csp {
+    list: Option<String>,
+    policies: Vec<Policy>,
+    pending: Vec<Violation>,
+}
+impl Csp {
+    pub(crate) fn list(&self) -> Option<&str> {
+        self.list.as_deref()
+    }
+    pub(crate) fn set(&mut self, list: Option<String>) {
+        self.policies = list.as_deref().map(parse_list).unwrap_or_default();
+        self.list = list;
+        self.pending.clear();
+    }
+    pub(crate) fn is_empty(&self) -> bool {
+        self.policies.is_empty()
+    }
+    pub(crate) fn has_header_policy(&self) -> bool {
+        self.policies.iter().any(|p| p.source == Source::Header)
+    }
+    fn add_meta(&mut self, content: &str) {
+        if let Some(list) = with_meta(self.list.as_deref(), content) {
+            let pending = std::mem::take(&mut self.pending);
+            self.set(Some(list));
+            self.pending = pending;
+        }
+    }
+    fn violate(&mut self, policy: usize, directive: &'static str, resource: Resource, sample: Option<&str>, element: Option<NodeId>) -> bool {
+        let p = &self.policies[policy];
+        let sample = sample
+            .filter(|_| p.governing(directive).is_some_and(|d| has_keyword(&d.sources, Keyword::ReportSample)))
+            .map(|s| s.chars().take(40).collect())
+            .unwrap_or_default();
+        let enforce = p.disposition == Disposition::Enforce;
+        self.pending.push(Violation { policy: p.text.clone(), disposition: p.disposition, directive, resource, sample, element });
+        enforce
+    }
+    // §4.2.3 — `nonce` the element's where it is nonceable.
+    pub(crate) fn inline_blocked(&mut self, element: Option<NodeId>, ty: InlineType, nonce: Option<&str>, parser_inserted: bool, source: &str) -> bool {
+        let directive = ty.directive();
+        let mut blocked = false;
+        for i in 0..self.policies.len() {
+            let Some(d) = self.policies[i].governing(directive) else { continue };
+            if !element_matches(&d.sources, ty, nonce, parser_inserted, source) {
+                blocked |= self.violate(i, directive, Resource::Inline, Some(source), element);
+            }
+        }
+        blocked
+    }
+    // §4.1.2-3.
+    pub(crate) fn request_blocked(&mut self, r: &Request<'_>, origin: Option<&Origin>) -> bool {
+        let Some(directive) = effective_directive(r.destination) else { return false };
+        let Some(url) = UrlParts::of(r.url) else { return false };
+        let mut blocked = false;
+        for i in 0..self.policies.len() {
+            let Some(d) = self.policies[i].governing(directive) else { continue };
+            let allowed = if script_like(r.destination) { script_request_allowed(&d.sources, r, origin, &url) } else { list_matches(&url, &d.sources, origin, r.redirected) };
+            if !allowed {
+                blocked |= self.violate(i, directive, Resource::Url(r.url.to_owned()), None, None);
+            }
+        }
+        blocked
+    }
+    // §4.4 / §4.5.
+    pub(crate) fn compilation_blocked(&mut self, code: &str, wasm: bool) -> bool {
+        let mut blocked = false;
+        for i in 0..self.policies.len() {
+            let Some(d) = self.policies[i].governing("script-src") else { continue };
+            let allowed = has_keyword(&d.sources, Keyword::UnsafeEval) || (wasm && has_keyword(&d.sources, Keyword::WasmUnsafeEval));
+            if !allowed {
+                let (resource, sample) = if wasm { (Resource::WasmEval, None) } else { (Resource::Eval, Some(code)) };
+                blocked |= self.violate(i, "script-src", resource, sample, None);
+            }
+        }
+        blocked
+    }
+}
+
+impl RealmArena {
+    // The calling realm's policies' self-origin: its URL's origin — none for an opaque one.
+    pub(crate) fn csp_self_origin(&self) -> Option<Origin> {
+        Origin::of(self.location.url_origin())
+    }
+    // The element `id`'s nonce, where it is nonceable (§6.7.3.1 "Is element nonceable?"): its [[CryptographicNonce]]
+    // not empty, and — a script — none of its attributes' names or values naming `<link`, `<script` or `<style`.
+    // (…the slot read where the draft reads a `nonce` attribute, as Blink does and WPT asks — `nonce-hiding/`: a nonce
+    // HTML hid has an empty attribute, which no nonce-source the draft's text matches, and one set by the IDL attribute
+    // alone none; the duplicate-attribute step waits on a hook HTML lacks, whatwg/html#3257)
+    pub(crate) fn csp_nonce(&self, id: NodeId) -> Option<String> {
+        let n = self.get(id)?;
+        if crate::attributes::is_script(n) {
+            let dangling = |s: &str| {
+                let lower = s.to_ascii_lowercase();
+                lower.contains("<link") || lower.contains("<script") || lower.contains("<style")
+            };
+            if n.attributes.iter().any(|(k, v)| dangling(k) || dangling(v)) {
+                return None;
+            }
+        }
+        Some(String::from_utf16_lossy(&self.nonce(id))).filter(|nonce| !nonce.is_empty())
+    }
+    // The script element `id`'s inline behavior's check, its text its child text (HTML "prepare the script element"
+    // step 20) — against its node document's CSP list, its realm's, whichever realm this one is.
+    // (…`parser_inserted` whether a parser made it)
+    pub(crate) fn csp_inline_script_blocked(&mut self, id: NodeId, parser_inserted: bool) -> bool {
+        self.in_csp_realm_of(id, |arena| {
+            let nonce = arena.csp_nonce(id);
+            let text = String::from_utf16_lossy(&arena.child_text(id));
+            arena.csp.inline_blocked(Some(id), InlineType::Script, nonce.as_deref(), parser_inserted, &text)
+        })
+    }
+    // The event handler content attribute of `id` set to `value`: HTML's attribute change steps, step 4.
+    pub(crate) fn csp_handler_blocked(&mut self, id: NodeId, value: &str) -> bool {
+        self.in_csp_realm_of(id, |arena| arena.csp.inline_blocked(Some(id), InlineType::ScriptAttribute, None, false, value))
+    }
+    // `check` run against the CSP list of the realm of the node `id`'s node document, false where that list is empty:
+    // the realm entered, and left again after.
+    fn in_csp_realm_of(&mut self, id: NodeId, check: impl FnOnce(&mut RealmArena) -> bool) -> bool {
+        let Some(realm) = self.get(id).map(|n| n.realm) else { return false };
+        let cur = self.cur();
+        let arena = self.enter(realm);
+        let blocked = !arena.csp.is_empty() && check(arena);
+        self.enter(cur);
+        blocked
+    }
+    // A `<meta http-equiv=Content-Security-Policy>` inserted (HTML's Content security policy state): its policy added
+    // to its document's CSP list, where it is a child of a `<head>`, has a `content`, and its document is this realm's
+    // own — none of a document no browsing context has (`createHTMLDocument()`, DOMParser's), whose policy container no
+    // window's is.
+    pub(crate) fn csp_meta_inserted(&mut self, id: NodeId, realm: i32) {
+        let Some(n) = self.get(id) else { return };
+        let in_head = n.parent.and_then(|p| self.get(p)).is_some_and(|p| p.is_html_named("head"));
+        let Some(content) = n.plain_attr("content").filter(|c| in_head && !c.is_empty()).map(str::to_owned) else { return };
+        if self.realm_document(realm) == Some(self.root_of(id)) {
+            self.csp.add_meta(&content);
+        }
+    }
+}
+
+// Whether `n` is a `<meta>` in the Content security policy state (HTML §4.2.5.3): its `http-equiv`
+// `Content-Security-Policy`, ASCII case-insensitively.
+pub(crate) fn sets_policy(n: &crate::dom::NodeData) -> bool {
+    n.plain_attr("http-equiv").is_some_and(|v| v.eq_ignore_ascii_case("content-security-policy"))
+}
+
+// "Strip URL for use in reports" (§5.4): a URL of no HTTP(S) scheme its scheme alone; else without its fragment and its
+// credentials.
+fn strip_for_report(url: &str) -> String {
+    let Ok(mut u) = ada_url::Url::parse(url, None) else { return url.to_owned() };
+    let scheme = u.protocol().trim_end_matches(':').to_owned();
+    if !http_scheme(&scheme) {
+        return scheme;
+    }
+    u.set_hash(None);
+    let _ = u.set_username(None);
+    let _ = u.set_password(None);
+    u.href().to_owned()
+}
+
+// The violations realm `cid`'s checks found reported: "report a violation" (§5.5) — a task queued for each, the bindings'
+// `securityPolicyViolation` (bridge.entry.js), which fires the event at its element, or at its document where it has
+// none or the element is in another tree by then. Its source location the page script's running now, where one is.
+pub(crate) fn flush(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
+    let arena = crate::dom::realm(scope, cid);
+    if arena.csp.pending.is_empty() {
+        return;
+    }
+    let pending = std::mem::take(&mut arena.csp.pending);
+    let href = arena.location.href().to_owned();
+    let status = if http_scheme(href.split(':').next().unwrap_or("")) { 200 } else { 0 };
+    let document_uri = strip_for_report(&href);
+    let here = current_location(scope, &href);
+    let Some(step) = crate::dom::host_step(scope, "securityPolicyViolation") else { return };
+    for v in pending {
+        let blocked = match &v.resource {
+            Resource::Url(url) => strip_for_report(url),
+            Resource::Inline => "inline".to_owned(),
+            Resource::Eval => "eval".to_owned(),
+            Resource::WasmEval => "wasm-eval".to_owned(),
+        };
+        let disposition = if v.disposition == Disposition::Enforce { "enforce" } else { "report" };
+        // (…an element's the line its text began on, where the parser made it and no script is running)
+        let (file, line, column) = match (&here, v.element) {
+            (Some(at), _) => at.clone(),
+            (None, Some(el)) => match crate::dom::realm(scope, cid).script_lines.get(&el) {
+                Some(&line) => (document_uri.clone(), line, 0),
+                None => (String::new(), 0, 0),
+            },
+            (None, None) => (String::new(), 0, 0),
+        };
+        let texts = [document_uri.as_str(), &blocked, v.directive, &v.policy, &file, &v.sample, disposition];
+        let mut items: Vec<v8::Local<v8::Value>> = texts.iter().map(|t| crate::subresource_obtain::text(scope, t)).collect();
+        for n in [status, line, column] {
+            items.push(v8::Integer::new_from_unsigned(scope, n).into());
+        }
+        let fields = v8::Array::new_with_elements(scope, &items).into();
+        let element = crate::dom::node_value(scope, v.element);
+        let realm = v8::Integer::new(scope, cid).into();
+        crate::timers::queue_task_at(scope, cid, step, &[realm, element, fields]);
+    }
+}
+// The source file, line and column of the page script running now — its innermost frame of the page's: one from a URL
+// its URL's, code its document compiled (an inline script, a handler, `eval`) its document's `document` — or none.
+fn current_location(scope: &mut v8::PinScope<'_, '_>, document: &str) -> Option<(String, u32, u32)> {
+    let trace = v8::StackTrace::current_stack_trace(scope, 8)?;
+    for i in 0..trace.get_frame_count() {
+        let Some(frame) = trace.get_frame(scope, i) else { continue };
+        let Some(name) = frame.get_script_name_or_source_url(scope).map(|n| n.to_rust_string_lossy(scope)) else { continue };
+        let (line, column) = (frame.get_line_number() as u32, frame.get_column() as u32);
+        match crate::script::page_script(&name) {
+            Some(false) => return Some((strip_for_report(&name), line, column)),
+            Some(true) => return Some((strip_for_report(document), crate::script::document_line(&name, line), column)),
+            None => {}
+        }
+    }
+    None
+}
+
+// "Should request be blocked by Content Security Policy?" (§4.1.3) for the request of the script element `el` for `url`,
+// against its node document's CSP list: its cryptographic nonce metadata the element's nonce, its integrity metadata
+// what `integrity` reads (asked only where there is a list), its parser metadata whether the parser made it (`parser`)
+// — its violations reported.
+pub(crate) fn script_element_request_blocked(scope: &mut v8::PinScope<'_, '_>, el: NodeId, url: &str, integrity: impl FnOnce(&RealmArena) -> String, parser: bool) -> bool {
+    let Some(cid) = crate::dom::dom(scope).arena.get(el).map(|n| n.realm) else { return false };
+    let arena = crate::dom::realm(scope, cid);
+    if arena.csp.is_empty() {
+        return false;
+    }
+    let (nonce, integrity) = (String::from_utf16_lossy(&arena.nonce(el)), integrity(arena));
+    let origin = arena.csp_self_origin();
+    let request = Request { url, destination: "script", nonce: &nonce, integrity: &integrity, parser_inserted: parser, redirected: false, inherited: false };
+    let blocked = arena.csp.request_blocked(&request, origin.as_ref());
+    flush(scope, cid);
+    blocked
+}
+
+// "Should request be blocked by Content Security Policy?" for a module graph's request of realm `cid` for `url` with
+// `integrity` past its entry's (`Request::inherited`) — its violations reported.
+pub(crate) fn module_request_blocked(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &str, integrity: &str) -> bool {
+    let arena = crate::dom::realm(scope, cid);
+    if arena.csp.is_empty() {
+        return false;
+    }
+    let origin = arena.csp_self_origin();
+    let request = Request { url, destination: "script", nonce: "", integrity, parser_inserted: false, redirected: false, inherited: true };
+    let blocked = arena.csp.request_blocked(&request, origin.as_ref());
+    flush(scope, cid);
+    blocked
+}
+
+// The violations the checks of the node `el`'s realm found, reported (`flush`).
+pub(crate) fn flush_of(scope: &mut v8::PinScope<'_, '_>, el: NodeId) {
+    if let Some(cid) = crate::dom::dom(scope).arena.get(el).map(|n| n.realm) {
+        flush(scope, cid);
+    }
+}
+
+// ── Ops ──
+
+pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
+    crate::dom::register(scope, ns, "cspMetaSteps", meta_steps_op);
+    crate::dom::register(scope, ns, "cspStringCompilationBlocked", string_compilation_op);
+    crate::dom::register(scope, ns, "trustedCompile", trusted_compile_op);
+}
+
+// __dom.cspMetaSteps(nid): a connected `<meta http-equiv=Content-Security-Policy>`'s steps (`csp_meta_inserted`), in
+// its node document's realm.
+fn meta_steps_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
+    let Some(realm) = crate::dom::dom(scope).arena.get(id).map(|n| n.realm) else { return };
+    let arena = crate::dom::realm(scope, realm);
+    arena.csp_meta_inserted(id, realm);
+    if !arena.csp.is_empty() {
+        crate::dom::dom(scope).csp_seen = true;
+    }
+}
+
+// __dom.cspStringCompilationBlocked(code) -> whether the calling realm's CSP list blocks compiling the string `code` — a
+// string timer's handler (HTML timer initialization steps: EnsureCSPDoesNotBlockStringCompilation), its violation reported.
+fn string_compilation_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
+    if crate::dom::realm(scope, cid).csp.is_empty() {
+        return rv.set_bool(false);
+    }
+    let code = args.get(0).to_rust_string_lossy(scope);
+    let blocked = crate::dom::realm(scope, cid).csp.compilation_blocked(&code, false);
+    flush(scope, cid);
+    rv.set_bool(blocked);
+}
+
+// __dom.trustedCompile(n): the next `n` strings the isolate compiles to code the driver's own — an inline handler's
+// function, a script a test runs (`evaluate_script`), its wrapper — no CSP of the page's governing them, as none governs
+// a real browser's automation (CDP's `Runtime.evaluate`, `allowUnsafeEvalBlockedByCSP`); 0 to take back what is left.
+// The compiles alone: what the script itself compiles as it runs is the page's to allow.
+fn trusted_compile_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let n = args.get(0).uint32_value(scope).unwrap_or(0);
+    crate::dom::dom(scope).trusted_compiles = n;
+}
+
+// src/v8_shim.cc's hook: whether a string the realm of `context` compiles to code — `eval`, `Function`, WebAssembly
+// (`wasm`) — is blocked by its document's CSP list, its violation reported. Nothing is asked of an isolate where no
+// document had a policy, nor of the driver's own compiling (`trustedCompile`), which spends one of its compiles.
+#[unsafe(no_mangle)]
+extern "C" fn csim_codegen_blocked(isolate: v8::UnsafeRawIsolatePtr, context: *const v8::Context, source: *const v8::Value, wasm: bool) -> bool {
+    let mut ptr = isolate;
+    // SAFETY: V8 calls the hook on the isolate's own thread, inside its compile, no borrow of the engine's state held.
+    let iso = unsafe { v8::Isolate::ref_from_raw_isolate_ptr_mut(&mut ptr) };
+    match iso.get_slot_mut::<crate::dom::Dom>() {
+        Some(d) if d.trusted_compiles > 0 => {
+            d.trusted_compiles -= 1;
+            return false;
+        }
+        Some(d) if d.csp_seen => {}
+        _ => return false,
+    }
+    // SAFETY: the shim hands handles of the hook's own scope (a `Local`'s representation), never null ones.
+    let (context, source): (v8::Local<v8::Context>, v8::Local<v8::Value>) = unsafe { (std::mem::transmute(context), std::mem::transmute(source)) };
+    v8::callback_scope!(unsafe scope, context);
+    // (…the handles it makes in a scope of its own, not the compile's)
+    v8::scope!(let scope, scope);
+    let global = context.global(scope);
+    let Some(cid) = crate::dom::realm_of_global(scope, global) else { return false };
+    if crate::dom::dom(scope).arena.enter_known(cid).is_none_or(|a| a.csp.is_empty()) {
+        return false;
+    }
+    let code = if wasm { String::new() } else { source.to_rust_string_lossy(scope) };
+    let blocked = crate::dom::realm(scope, cid).csp.compilation_blocked(&code, wasm);
+    flush(scope, cid);
+    blocked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn list(text: &str) -> Csp {
+        let mut csp = Csp::default();
+        csp.set(header_list(&[text.to_owned()], &[]));
+        csp
+    }
+    fn request<'a>(url: &'a str, destination: &'a str) -> Request<'a> {
+        Request { url, destination, nonce: "", integrity: "", parser_inserted: true, redirected: false, inherited: false }
+    }
+
+    #[test]
+    fn a_header_list_splits_on_commas_and_keeps_disposition() {
+        let l = header_list(&["script-src 'self', img-src 'none'".to_owned()], &["default-src *".to_owned(), "  ".to_owned()]).unwrap();
+        assert_eq!(l, "EH script-src 'self'\nEH img-src 'none'\nRH default-src *");
+        assert_eq!(parse_list(&l)[2].disposition, Disposition::Report);
+        assert_eq!(sandbox_values("EH sandbox allow-scripts\nRH sandbox\nEM sandbox"), vec!["allow-scripts"]);
+    }
+
+    #[test]
+    fn requests_match_hosts_schemes_ports_paths_and_self() {
+        let origin = Origin::of("http://site.test:8000");
+        let mut csp = list("img-src 'self' https://*.cdn.test/img/ data:; script-src 'none'");
+        let blocked = |csp: &mut Csp, url: &str, dest: &str| csp.request_blocked(&request(url, dest), origin.as_ref());
+        assert!(!blocked(&mut csp, "http://site.test:8000/a.png", "image"));
+        assert!(blocked(&mut csp, "http://site.test:9000/a.png", "image"));
+        assert!(!blocked(&mut csp, "https://x.cdn.test/img/a.png", "image"));
+        assert!(blocked(&mut csp, "https://cdn.test/img/a.png", "image"));
+        assert!(!blocked(&mut csp, "data:image/png,x", "image"));
+        assert!(blocked(&mut csp, "http://site.test:8000/a.js", "script"));
+        assert!(!blocked(&mut csp, "http://evil.test/f.woff", "font"));
+    }
+
+    #[test]
+    fn string_compilation_needs_unsafe_eval() {
+        assert!(list("default-src 'self'").compilation_blocked("1", false));
+        assert!(!list("script-src 'unsafe-eval'").compilation_blocked("1", false));
+        assert!(!list("img-src 'none'").compilation_blocked("1", false));
+        assert!(!list("script-src 'wasm-unsafe-eval'").compilation_blocked("", true));
+    }
+}

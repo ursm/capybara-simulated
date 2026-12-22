@@ -18,9 +18,6 @@ pub(crate) struct RealmLocation {
     target_hash: Option<String>,
     document_origin: Option<String>,
     origin_key: Option<String>,
-    // Its document's policy container's CSP list as script reads it (every Content-Security-Policy value, joined) — what a
-    // document of a local URL it initiates clones (document_init.rs `policy_container`) — none for none.
-    pub(crate) csp: Option<String>,
     // Its origin's domain (HTML §7.5.1: a tuple origin's, null until a `document.domain` write sets it) — and which
     // origin it is, by a number of its own (`ORIGINS`): an origin is a record a document that inherited it shares with
     // its creator (an about:blank frame's, its parent's), its domain one for them all — a frame made before its parent's
@@ -65,7 +62,6 @@ impl Default for RealmLocation {
             target_hash: None,
             document_origin: None,
             origin_key: None,
-            csp: None,
             domain: None,
             origin_record: new_origin_record(),
             sandbox: 0,
@@ -993,7 +989,7 @@ mod tests {
         }
         assert_eq!(origins(&mut arena, "http://b.test/", Some(""), None), (Some("null".to_owned()), None));
         assert_eq!(origins(&mut arena, "", Some("allow-same-origin"), None), inherited);
-        assert_eq!(origins(&mut arena, "http://a.test/", None, Some("sandbox")), (Some("null".to_owned()), None));
+        assert_eq!(origins(&mut arena, "http://a.test/", None, crate::csp::header_list(&["sandbox".to_owned()], &[]).as_deref()), (Some("null".to_owned()), None));
         assert_eq!(frame_origins(&mut arena, 0, "", Some("allow-scripts"), None).sandbox, crate::sandbox::sandboxing(None, Some("allow-scripts")));
         // (…an opaque origin inherited, its key with it; a sandboxed creator's frames each a new one, its flags theirs)
         arena.location.set_document_origin(Some("null|k".to_owned()));

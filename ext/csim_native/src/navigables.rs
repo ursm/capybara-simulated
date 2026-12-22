@@ -1985,7 +1985,7 @@ fn follow_hyperlink(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let Some(url) = href.and_then(|href| arena.parse_document_url(doc, &href)) else { return };
     let (how, features) = if url.protocol() == "javascript:" {
         if arena.targets_own(cid, &target) {
-            crate::javascript_urls::run(scope, cid, url.href());
+            crate::javascript_urls::run(scope, cid, url.href(), Some(cid));
             return;
         }
         let rel = arena.get(id).and_then(|n| n.plain_attr("rel")).unwrap_or_default();

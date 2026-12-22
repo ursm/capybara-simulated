@@ -266,7 +266,7 @@ fn realm_doc(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<crate::dom::N
 fn realm_policy_container(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<PolicyContainer> {
     let doc = realm_doc(scope, cid)?;
     let arena = realm(scope, cid);
-    Some(PolicyContainer { csp: arena.location.csp.clone(), referrer_policy: arena.document_referrer_policy(doc).to_owned() })
+    Some(PolicyContainer { csp: arena.csp.list().map(str::to_owned), referrer_policy: arena.document_referrer_policy(doc).to_owned() })
 }
 // The API base URL of realm `cid`'s settings object: its document's base URL — a worker's, of no document, its own URL.
 pub(crate) fn api_base_url(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> String {
@@ -552,8 +552,13 @@ fn document_create_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
         arena.document_states.set_text(doc, crate::document_state::TEXT_ABOUT_BASE, about_base);
     }
     crate::document_lifecycle::pend_document(arena, cid, referrer, policy, last_modified, language);
-    arena.location.csp = csp;
+    arena.csp.set(csp);
+    let has_policy = !arena.csp.is_empty();
     arena.origin_keyed_cluster(cid, requests_origin_keyed);
+    // (…and no compile of the driver's left over from a script a navigation cut short)
+    let d = crate::dom::dom(scope);
+    d.csp_seen |= has_policy;
+    d.trusted_compiles = 0;
 }
 
 #[cfg(test)]
@@ -583,10 +588,10 @@ mod tests {
 
     #[test]
     fn a_document_is_made_of_its_response_but_an_inline_ones_and_one_made_with_a_policy_container_outright() {
-        let response = || Some(ResponseFields { csp: Some("img-src 'none'".to_owned()), referrer_policy: Some("origin"), refresh: Some("5".to_owned()), origin_agent_cluster: true, ..ResponseFields::default() });
+        let response = || Some(ResponseFields { csp: crate::csp::header_list(&["img-src 'none'".to_owned()], &[]), referrer_policy: Some("origin"), refresh: Some("5".to_owned()), origin_agent_cluster: true, ..ResponseFields::default() });
         let made = |url: &str| Made { url: url.to_owned(), response: response(), referrer: Some("https://a.test/from".to_owned()), ..Made::default() };
         let init = initialize(made("https://a.test/"));
-        assert_eq!((init.csp.as_deref(), init.referrer_policy.as_deref(), init.refresh.as_deref()), (Some("img-src 'none'"), Some("origin"), Some("5")));
+        assert_eq!((init.csp.as_deref(), init.referrer_policy.as_deref(), init.refresh.as_deref()), (Some("EH img-src 'none'"), Some("origin"), Some("5")));
         assert!(init.origin_agent_cluster && init.history_policy_container.is_none());
         assert_eq!((init.referrer.as_deref(), init.response_origin.as_str()), (Some("https://a.test/from"), "https://a.test"));
         // (…an inline content document's none of its response's, nor a referrer)
@@ -608,8 +613,8 @@ mod tests {
         assert!(!keeps_window(true, "https://a.test", true, Some("https://a.test"), None));
         assert!(!keeps_window(true, "null", false, Some("null"), None));
         // (…a sandbox that keeps its origin keeps it; one that makes it opaque, not)
-        assert!(keeps_window(true, "https://a.test", false, Some("https://a.test"), Some("sandbox allow-same-origin allow-scripts")));
-        assert!(!keeps_window(true, "https://a.test", false, Some("https://a.test"), Some("sandbox allow-scripts")));
+        assert!(keeps_window(true, "https://a.test", false, Some("https://a.test"), crate::csp::header_list(&["sandbox allow-same-origin allow-scripts".to_owned()], &[]).as_deref()));
+        assert!(!keeps_window(true, "https://a.test", false, Some("https://a.test"), crate::csp::header_list(&["sandbox allow-scripts".to_owned()], &[]).as_deref()));
     }
 
     #[test]

@@ -19,7 +19,8 @@ pub(crate) struct ResponseFields {
     pub(crate) content_disposition: Option<Vec<u8>>,
     pub(crate) coop: Option<String>,
     pub(crate) coep: Option<String>,
-    // Every Content-Security-Policy header's value, joined by ",": as script reads the policy.
+    // The CSP list its Content-Security-Policy and Content-Security-Policy-Report-Only headers deliver (csp.rs
+    // `header_list`).
     pub(crate) csp: Option<String>,
     pub(crate) content_type: Option<String>,
     // The Refresh header's fields joined by ", ", as Fetch's "get a header" combines them — each as it came.
@@ -225,7 +226,7 @@ impl ResponseFields {
         let headers = header_map(&Ruby::get_with(headers), headers)?;
         let (mut location, mut policy, mut disposition, mut coop, mut coep, mut content_type, mut refresh, mut cookie) = (false, false, false, false, false, false, false, false);
         let (mut origin_agent_cluster, mut last_modified, mut language) = (false, false, false);
-        let mut csp: Vec<String> = Vec::new();
+        let (mut csp, mut csp_report): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
         headers.foreach(|k: Value, v: Value| {
             let name = ruby_bytes(k.funcall("to_s", ())?);
             let is = |n: &str| name.eq_ignore_ascii_case(n.as_bytes());
@@ -274,13 +275,13 @@ impl ResponseFields {
                 cookie = true;
                 out.set_cookie = set_cookie_lines(v)?;
             } else if is("content-security-policy") {
-                if let Some(value) = text(v)? {
-                    csp.push(value);
-                }
+                csp.extend(text(v)?);
+            } else if is("content-security-policy-report-only") {
+                csp_report.extend(text(v)?);
             }
             Ok(ForEach::Continue)
         })?;
-        out.csp = (!csp.is_empty()).then(|| csp.join(","));
+        out.csp = crate::csp::header_list(&csp, &csp_report);
         Ok(out)
     }
 
@@ -290,7 +291,7 @@ impl ResponseFields {
     // value (frame_response.rs) rather than the host's map.
     pub(crate) fn of_document(mut header: impl FnMut(&str) -> Option<String>) -> Self {
         ResponseFields {
-            csp: header("content-security-policy").filter(|s| !s.is_empty()),
+            csp: crate::csp::header_list(&Vec::from_iter(header("content-security-policy")), &Vec::from_iter(header("content-security-policy-report-only"))),
             referrer_policy: header("referrer-policy").as_deref().and_then(crate::url_ops::policy_of_header),
             refresh: header("refresh"),
             origin_agent_cluster: header("origin-agent-cluster").is_some_and(|v| crate::structured_field::is_true(&v)),

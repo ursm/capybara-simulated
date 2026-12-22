@@ -947,8 +947,8 @@ mod tests {
         assert!(same.switch);
         // (…a policy to a navigable sandboxed — by its popup flags or the response's CSP — a network error)
         assert_eq!(fresh(Coop::UnsafeNone).enforce(Coop::SameOrigin, None, "http://a.test/", facts(crate::sandbox::SCRIPTS)), Ok(false));
-        assert_eq!(fresh(Coop::UnsafeNone).enforce(Coop::SameOrigin, Some("sandbox"), "http://a.test/", facts(0)), Ok(false));
-        assert_eq!(fresh(Coop::UnsafeNone).enforce(Coop::UnsafeNone, Some("sandbox"), "http://a.test/", facts(0)), Ok(true));
+        assert_eq!(fresh(Coop::UnsafeNone).enforce(Coop::SameOrigin, crate::csp::header_list(&["sandbox".to_owned()], &[]).as_deref(), "http://a.test/", facts(0)), Ok(false));
+        assert_eq!(fresh(Coop::UnsafeNone).enforce(Coop::UnsafeNone, crate::csp::header_list(&["sandbox".to_owned()], &[]).as_deref(), "http://a.test/", facts(0)), Ok(true));
     }
 
     #[test]

@@ -4,13 +4,14 @@ require 'capybara/simulated'
 require_relative 'support/session_teardown'
 
 # An element's nonce is the engine's (nonce.rs): the `nonce` IDL attribute reads and writes its [[CryptographicNonce]],
-# which the content attribute's change steps set, connecting the element keeps as it empties the attribute, and the
-# cloning steps copy (HTML §2.6.4: "set copy's [[CryptographicNonce]] to node's" — Firefox reads "xyz" below; Chrome
-# reads "", copying nothing).
+# which the content attribute's change steps set, connecting the element keeps as it empties the attribute — in a
+# document a header gave a CSP, HTML §2.6.4 — and the cloning steps copy ("set copy's [[CryptographicNonce]] to
+# node's" — Firefox reads "xyz" below; Chrome reads "", copying nothing).
 RSpec.describe 'Element nonce' do
+  let(:headers) { {'content-type' => 'text/html', 'content-security-policy' => "img-src 'none'"} }
   let(:app) {
     lambda {|_env|
-      [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><body>']]
+      [200, headers, ['<!DOCTYPE html><meta charset=utf-8><body>']]
     }
   }
   let(:session) { simulated_session(app) }
@@ -37,6 +38,21 @@ RSpec.describe 'Element nonce' do
         return [before, el.nonce, el.getAttribute('nonce')];
       })()
     JS
+  end
+
+  context 'in a document no header gave a CSP' do
+    let(:headers) { {'content-type' => 'text/html'} }
+
+    it 'keeps the attribute too' do
+      expect(session.evaluate_script(<<~JS)).to eq(['a', 'a'])
+        (() => {
+          const el = document.createElement('div');
+          el.setAttribute('nonce', 'a');
+          document.body.append(el);
+          return [el.nonce, el.getAttribute('nonce')];
+        })()
+      JS
+    end
   end
 
   it 'copies the nonce to a clone, shallow or deep' do
