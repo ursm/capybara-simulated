@@ -537,17 +537,18 @@ impl Snapshot {
 // site and origin are of (an about:blank one's creator's), whose site `Sec-Fetch-Site` and its cookies measure from,
 // whether its origin is opaque (a sandboxed one's: its `Origin: null`, of no site, cross-site to every URL), whether it
 // has a cross-site ancestor (HTML's, Fetch's "determine the same-site mode" step 4 reads), and its service worker
-// client's id. One shape wherever the host hands one over: a planned navigation's (`Planned`), a navigation's
-// (navigate.rs).
+// client's id — and, of a form's submission, the number of its CSP check (csp.rs `form_blocked`). One shape wherever the
+// host hands one over: a planned navigation's (`Planned`), a navigation's (navigate.rs).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Initiator {
     pub(crate) url: String,
     pub(crate) opaque: bool,
     pub(crate) cross_site_ancestor: bool,
     pub(crate) client_id: Option<String>,
+    pub(crate) form_check: Option<u64>,
 }
 impl Initiator {
-    // …of `{url:, opaque:, cross_site_ancestor:, client_id:}`, none for nil.
+    // …of `{url:, opaque:, cross_site_ancestor:, client_id:, form_check:}`, none for nil.
     pub(crate) fn from_ruby(ruby: &magnus::Ruby, hash: Option<RHash>) -> Result<Option<Self>, magnus::Error> {
         let Some(hash) = hash else { return Ok(None) };
         let get = |key: &str| hash.aref::<_, magnus::Value>(ruby.to_symbol(key));
@@ -556,6 +557,7 @@ impl Initiator {
             opaque: get("opaque")?.to_bool(),
             cross_site_ancestor: get("cross_site_ancestor")?.to_bool(),
             client_id: Option::<String>::try_convert(get("client_id")?)?,
+            form_check: Option::<u64>::try_convert(get("form_check")?)?,
         }))
     }
     // …into a hash of those names.
@@ -565,6 +567,7 @@ impl Initiator {
         hash.aset(ruby.to_symbol("opaque"), self.opaque)?;
         hash.aset(ruby.to_symbol("cross_site_ancestor"), self.cross_site_ancestor)?;
         hash.aset(ruby.to_symbol("client_id"), self.client_id)?;
+        hash.aset(ruby.to_symbol("form_check"), self.form_check)?;
         Ok(hash)
     }
 }

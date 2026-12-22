@@ -5,8 +5,8 @@ require_relative 'support/session_teardown'
 
 # Content Security Policy (CSP Level 3): a document's policies — a header's, a report-only header's, a
 # `<meta http-equiv>`'s from its insertion — govern the scripts it runs, the handlers it compiles, the strings it
-# compiles, the `javascript:` URLs it navigates to, the styles it applies, the requests it makes, its frames, workers and
-# base URL, and which documents may frame it; and every violation is a `securitypolicyviolation` event.
+# compiles, the `javascript:` URLs it navigates to, the styles it applies, the requests it makes, its frames, workers,
+# forms and base URL, and which documents may frame it; and every violation is a `securitypolicyviolation` event.
 RSpec.describe 'Content Security Policy' do
   # A page served with the headers `headers`, its scripts under `/js/<name>.js` each logging its name — one under
   # `/js/import/<name>.js` importing `/js/<name>.js` first — its style sheet at `/css/<name>.css` giving `.<name>` the
@@ -768,6 +768,97 @@ RSpec.describe 'Content Security Policy' do
       expect(base_log("#{away}<script>b('after')</script>", 'content-security-policy-report-only' => "base-uri 'none'")).to eq(
         ['after http://other.example.com/x?q#f', 'violation:http://other.example.com/x?q:base-uri:report']
       )
+    end
+  end
+
+  # CSP §6.4.1: where a document's forms may be submitted, asked as one is and of each redirect of the navigation it makes.
+  describe 'of form submissions' do
+    before { Capybara.app_host = 'http://www.example.com' }
+    after { Capybara.app_host = nil }
+
+    # What a page under `headers` logs as its form of the attributes `form`, with the entry `a=1`, is submitted by
+    # `requestSubmit()` into the frame `target` — its `submit`, its violations — and the requests made after the page's.
+    # `/hop?<url>` redirects to that URL.
+    def submitted(form, headers = {'content-security-policy' => "form-action 'self'"})
+      requests = []
+      session  = simulated_session(form_app(form, headers, requests))
+      session.visit '/'
+      requests.clear
+      session.execute_script('document.forms[0].requestSubmit()')
+      log = session.evaluate_async_script('const done = arguments[0]; setTimeout(() => done(log), 200)')
+      [log, requests]
+    end
+
+    def form_app(form, headers, requests)
+      lambda {|env|
+        requests << "#{env['REQUEST_METHOD']} #{env['HTTP_HOST']}#{env['PATH_INFO']}".sub('www.example.com', '')
+        next [302, {'location' => env['QUERY_STRING']}, []] if env['PATH_INFO'] == '/hop'
+        next [200, {'content-type' => 'text/html'}, ['<!doctype html><p>arrived</p>']] unless env['PATH_INFO'] == '/'
+
+        [200, {'content-type' => 'text/html'}.merge(headers), [<<~HTML]]
+          <!doctype html><meta charset="utf-8">
+          <iframe name="target"></iframe>
+          <form #{form}><input name="a" value="1"></form>
+          <script>
+            window.log = [];
+            document.addEventListener('submit', () => log.push('submit'));
+            document.addEventListener('securitypolicyviolation', (e) => log.push([e.blockedURI, e.effectiveDirective, e.disposition].join(' ')));
+          </script>
+        HTML
+      }
+    end
+
+    # (…the URL its request has, a GET's with its entries, as Chrome reports it; Firefox its action's)
+    it "makes none its document's form-action doesn't match" do
+      expect(submitted('action="http://other.example.com/x?q" target="target"')).to eq([['submit', 'http://other.example.com/x?a=1 form-action enforce'], []])
+      expect(submitted('action="http://other.example.com/x?q" target="target" method="post"')).to eq([['submit', 'http://other.example.com/x?q form-action enforce'], []])
+      expect(submitted('action="/own" target="target"')).to eq([['submit'], ['GET /own']])
+      expect(submitted('action="http://other.example.com/x"')).to eq([['submit', 'http://other.example.com/x?a=1 form-action enforce'], []])
+      expect(submitted('action="http://other.example.com/x" target="_blank"')).to eq([['submit', 'http://other.example.com/x?a=1 form-action enforce'], []])
+    end
+
+    it 'runs no javascript: action it blocks' do
+      expect(submitted('action="javascript:parent.log.push(\'ran\')" target="target"')).to eq([['submit', 'javascript form-action enforce'], []])
+      expect(submitted('action="javascript:parent.log.push(\'ran\')" target="target"', {})).to eq([%w[submit ran], []])
+    end
+
+    it 'takes no default-src for it, and only reports what a report-only policy blocks' do
+      expect(submitted('action="/own" target="target"', 'content-security-policy' => "default-src 'none'; script-src 'unsafe-inline'; frame-src 'self'; img-src *")).to eq([['submit'], ['GET /own']])
+      expect(submitted('action="/own" target="target"', 'content-security-policy-report-only' => "form-action 'none'")).to eq(
+        [['submit', 'http://www.example.com/own?a=1 form-action report'], ['GET /own']]
+      )
+    end
+
+    # (…Firefox 162 asks it of no redirect)
+    it "follows no redirect it doesn't match, whatever the submission navigates" do
+      form = 'action="/hop?http://other.example.com/x" method="post"'
+      expect(submitted("#{form} target='target'")).to eq([['submit', 'http://www.example.com/hop?http://other.example.com/x form-action enforce'], ['POST /hop']])
+      # (…a path no matter past a redirect)
+      expect(submitted("#{form} target='target'", 'content-security-policy' => "form-action 'self' http://other.example.com/y")).to eq([['submit'], ['POST /hop', 'GET other.example.com/x']])
+      ['', 'target="_blank"', 'target="_blank" rel="opener"'].each do |target|
+        requests = []
+        session  = simulated_session(form_app("#{form} #{target}", {'content-security-policy' => "form-action 'self'"}, requests))
+        session.visit '/'
+        session.execute_script('document.forms[0].submit()')
+        session.has_css?('p', wait: 0)
+        session.windows.each {|w| session.within_window(w) { expect(session).to have_no_css('p', text: 'arrived') } }
+        expect(requests).to eq(['GET /', 'POST /hop']), target
+      end
+    end
+
+    it "submits no form for the driver that it blocks, a control's or the form's own" do
+      %w[form input].each do |of|
+        requests = []
+        session  = simulated_session(form_app('action="/own"', {'content-security-policy' => "form-action 'none'"}, requests))
+        session.visit '/'
+        session.find(of).base.submit
+        expect(session.evaluate_async_script('const done = arguments[0]; setTimeout(() => done(log), 50)')).to eq(['http://www.example.com/own?a=1 form-action enforce']), of
+        expect(requests).to eq(['GET /']), of
+        session = simulated_session(form_app('action="/own"', {}, []))
+        session.visit '/'
+        session.find(of).base.submit
+        expect(session).to have_css('p', text: 'arrived')
+      end
     end
   end
 

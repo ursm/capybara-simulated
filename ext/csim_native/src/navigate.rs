@@ -130,6 +130,8 @@ struct Machine {
     // (…a frame's: the check of the requests its container's document makes, which its navigations are asked of whoever
     // begins them — `embedder_blocks`)
     embedder: Option<Arc<RequestCheck>>,
+    // (…and of the document whose form's submission it is, whose form-action its redirects are asked of)
+    form: Option<Arc<RequestCheck>>,
     dest: String,
     jar: u64,
     blob: Option<(String, Vec<u8>)>,
@@ -258,6 +260,7 @@ impl Machine {
         let ancestors: Option<RArray> = Option::try_convert(get("ancestors")?)?;
         let ancestors = ancestors.map(|a| a.into_iter().map(Option::<String>::try_convert).collect::<Result<Vec<_>, _>>()).transpose()?;
         let blob = Option::<(Option<String>, RString)>::try_convert(get("blob")?)?.map(|(t, b)| (t.unwrap_or_default(), crate::fetch_rules::ruby_bytes(b)));
+        let form = initiator.as_ref().and_then(|i| i.form_check).and_then(crate::csp::request_check);
         Ok(Machine {
             kind,
             url: text("url")?.or(entry_url).unwrap_or_default(),
@@ -285,6 +288,7 @@ impl Machine {
             opened: get("opened")?.to_bool(),
             ancestors,
             embedder: Option::<u64>::try_convert(get("embedder")?)?.and_then(crate::csp::request_check),
+            form,
             dest: text("dest")?.unwrap_or_else(|| if kind.top_level() { "document".to_owned() } else { "iframe".to_owned() }),
             jar: Option::<u64>::try_convert(get("jar")?)?.unwrap_or(0),
             blob,
@@ -607,7 +611,7 @@ impl Machine {
                             return Ok(Some(cmd(ruby, "wait_sw", &[target.into_value_with(ruby), site.into_value_with(ruby)])));
                         }
                     }
-                    if self.embedder_blocks() {
+                    if self.form_blocks() || self.embedder_blocks() {
                         end_hops!(Outcome::Fail);
                     }
                     return self.hop(ruby, now);
@@ -745,6 +749,14 @@ impl Machine {
         }
         self.mark = Some((self.history.as_ref().and_then(|h| h.ongoing_navigation(self.nav)), None));
         Some(cmd(ruby, "awaited", &[]))
+    }
+
+    // Whether the Content Security Policy of the document whose form was submitted blocks the redirect that is its next hop
+    // (the first asked as the form was submitted: csp.rs `form_blocked`).
+    fn form_blocks(&self) -> bool {
+        let Some(check) = &self.form else { return false };
+        let fetch = self.fetch.as_ref().expect("made");
+        fetch.redirected() && check.blocks_form(&self.url, Some(&fetch.target()))
     }
 
     // Whether the Content Security Policy of its container's document — frame-src, or what stands for it — blocks its next

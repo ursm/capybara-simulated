@@ -2199,16 +2199,12 @@ module Capybara
         end
       end
 
-      # `Node#submit(*)` (Capybara DSL) hits here. Find the enclosing
-      # form, serialise, post.
+      # `Node#submit(*)` (Capybara DSL) hits here: the form the node is, or is in, submitted — none its document's sandbox or
+      # policy refuses, as `form.submit()`'s steps have it.
       def submit_form(handle)
         tick_real_time
         invalidate_find_cache
-        form_handle = dom_call('ancestorForm', handle).to_i
-        return if form_handle.zero?
-        # (…none its document's sandbox refuses: `form.submit()`'s steps, which this one's are)
-        return if dom_call('formSubmissionRefused', form_handle)
-        submit_form_spec(dom_call('formSerialize', form_handle, 0))
+        submit_form_spec(dom_call('formSubmitted', handle))
       end
 
       def title
@@ -10751,7 +10747,7 @@ module Capybara
       # (navigate.rs, navigation_commit.rs: `navigate`): its entry — or a replay's step — committed
       # as it makes a document, of the request its redirects made it, the history left as it is where it makes none; the
       # window's target name; the document it makes — each answer a step this host takes (`commit_window_navigation`).
-      def navigate_window_realm(realm_id, kind, plan, by_user: false, post: nil)
+      def navigate_window_realm(realm_id, kind, plan, by_user: false, post: nil, form_check: nil)
         invalidate_find_cache
         history = window_history(realm_id) or return
         case kind
@@ -10784,7 +10780,7 @@ module Capybara
           by_user:        by_user,
           traversable:    history.id,
           begun:          begun&.to_i,
-          initiator:      (navigation_source(initiator) if initiator),
+          initiator:      (navigation_source(initiator, form_check: form_check) if initiator),
           referrer:       ([source, policy.to_s] if source),
           # (…its source's policy container as its plan snapshotted it: navigation_plan.rs `Location::container`)
           source_policy:  container,
@@ -11246,7 +11242,10 @@ module Capybara
       # plan takes it (Driver#navigate_window, session_history.rs `Initiator`), read at once — the page's for a realm gone
       # since, whose script began the navigation as the source snapshot names it: another window's plan is never left an
       # address bar's, of no initiator. Its Referer under `element_policy` where a link sets one (`navigation_source`).
-      def navigation_initiator(realm, element_policy = nil) = navigation_source(realm, element_policy) || navigation_source(0, element_policy)
+      # (…`form_check` a form's submission's: `navigation_source`)
+      def navigation_initiator(realm, element_policy = nil, form_check: nil)
+        navigation_source(realm, element_policy, form_check: form_check) || navigation_source(0, element_policy)
+      end
       def frame_realm_url(realm_id)
         return @runtime.loading_frame_realm_url(realm_id) unless @runtime.frame_realm_alive?(realm_id)
 
@@ -11348,19 +11347,21 @@ module Capybara
         referrer = route[:referrer]
         # (…whether its window had transient activation as it was submitted: navigation_plan.rs `planFormSubmission`)
         activated = spec['userActivated'] == true
+        # (…and the number of the check its redirects are asked of: csp.rs `form_blocked`)
+        form_check = spec['formCheck']
         case how
         # (…a window's of this isolate navigated as its own location navigates it, its entry replaced by its own form's
         # submission alone: `navigate_window_realm`)
         when :window
-          navigate_window_realm(at, 'location', [url, spec['replace'] == true && route[:own], realm_id, *referrer, activated, nil], post: post)
+          navigate_window_realm(at, 'location', [url, spec['replace'] == true && route[:own], realm_id, *referrer, activated, nil], post: post, form_check: form_check)
         when :frame
           # (…a GET to a fragment of the document its frame is at moved within it: HTML "navigate to a fragment", the
           # frame's document's to tell — session_history.rs `navigateToFragment`, none of another URL)
           return if !post && @runtime.frame_realm_alive?(at) && @runtime.realm_call(at, 'fragmentNavigate', url, false) == true
 
-          navigate_frame_realm(at, url, post, referrer: referrer, initiator: realm_id, user_activated: activated)
+          navigate_frame_realm(at, url, post, referrer: referrer, initiator: realm_id, user_activated: activated, form_check: form_check)
         when :page
-          submit_into_page(realm_id, url, post, referrer, activated, replace: route[:own] && spec['replace'] == true)
+          submit_into_page(realm_id, url, post, referrer, activated, replace: route[:own] && spec['replace'] == true, form_check: form_check)
         end
       end
       # …a frame's navigation by a form whose request could not be made: its document asked whether it may be unloaded, its
@@ -11377,8 +11378,8 @@ module Capybara
       # completely loaded or not: a form's replaces only its own navigable's (HTML "plan to navigate", the form document
       # the target's active document). Referred as its route says (`referrer`: the form document's, under its policy or
       # `rel=noreferrer`'s).
-      private def submit_into_page(realm_id, url, post, referrer, activated, replace:)
-        in_top_context { navigate_top_from(realm_id, referrer, url, post: post, replace: replace, user_activated: activated) }
+      private def submit_into_page(realm_id, url, post, referrer, activated, replace:, form_check:)
+        in_top_context { navigate_top_from(realm_id, referrer, url, post: post, replace: replace, user_activated: activated, form_check: form_check) }
       end
       # …a `javascript:` action's script run in realm `target`'s document, navigated by realm `realm_id`'s.
       # (…none of a frame realm disposed since it was routed: `realm_call` would run it in the page)
@@ -11417,7 +11418,8 @@ module Capybara
           source:         self,
           realm:          realm_id,
           activated:      spec['userActivated'] == true,
-          element_policy: route[:referrer][1].to_s
+          element_policy: route[:referrer][1].to_s,
+          form_check:     spec['formCheck']
         }
         return @driver.window_browser(@driver.open_aux_window(**window))&.realm if made['opener']
 
@@ -11452,13 +11454,13 @@ module Capybara
       # (…`sandbox` the container's sandboxing its plan began with: frame_navigation.rs `begin`)
       # (…`superseded` one a form's submission superseded after its fetch began: its request made, nothing made of its
       # response — none at all of a URL no request is made of)
-      def navigate_frame_realm(realm_id, url, post = nil, handling: :push, referrer: nil, initiator: realm_id, user_activated: false, sandbox: nil, superseded: false)
+      def navigate_frame_realm(realm_id, url, post = nil, handling: :push, referrer: nil, initiator: realm_id, user_activated: false, sandbox: nil, superseded: false, form_check: nil)
         route = Native.frame_route(url.to_s, post ? 'POST' : 'GET')
         return if route == 'none' || !@runtime.frame_realm_alive?(realm_id)
         return commit_failed_frame_form(realm_id, url) if route == 'fail'
 
         if route == 'fetch'
-          navigate_realm_self(realm_id, url, *post, handling: handling.to_s, referrer: referrer, initiator: initiator, user_activated: user_activated, superseded: superseded)
+          navigate_realm_self(realm_id, url, *post, handling: handling.to_s, referrer: referrer, initiator: initiator, user_activated: user_activated, superseded: superseded, form_check: form_check)
         elsif !superseded
           navigate_frame_by_realm(realm_id, url, handling, sandbox, prompted: route != 'javascript')
         end
@@ -11483,7 +11485,7 @@ module Capybara
       # "as if navigable navigated itself"). A controlled one's hops through the SW's fetch event first (mode 'navigate' — a
       # POST's body the SW reads via event.request.text()), skipped where an https navigation sits under an insecure
       # ancestor (`sw_may_control_frame_navigation?`), its reserved client adopted by the rebuilt realm.
-      private def navigate_realm_self(realm_id, url, body = nil, content_type = nil, handling:, initiator:, referrer: nil, user_activated: false, replayed: nil, restored: {}, superseded: false)
+      private def navigate_realm_self(realm_id, url, body = nil, content_type = nil, handling:, initiator:, referrer: nil, user_activated: false, replayed: nil, restored: {}, superseded: false, form_check: nil)
         nav, _, _, history = frame_navigable(realm_id)
         dest, embedder     = @runtime.realm_direct_call(0, 'frameNavigationContainer', realm_id.to_i)
         navigation         = new_navigation({
@@ -11496,7 +11498,7 @@ module Capybara
           by_user:      initiator.nil?,
           traversable:  history&.id,
           navigable:    nav,
-          initiator:    (navigation_source(initiator) if initiator),
+          initiator:    (navigation_source(initiator, form_check: form_check) if initiator),
           referrer:     referrer && [referrer[0].to_s, referrer[1].to_s],
           activated:    user_activated,
           defers:       true,
@@ -11789,9 +11791,9 @@ module Capybara
       # (…`ongoing` the number of the navigation it is, where its plan began it: `navigate` — and `container` the
       # policy container of its source as the plan snapshotted it, navigation_plan.rs `Location::container`: that
       # document's now otherwise)
-      def navigate_top_from(realm, referrer, url, post: nil, replace: false, blob: nil, user_activated: false, ongoing: nil, container: nil, element_policy: nil)
+      def navigate_top_from(realm, referrer, url, post: nil, replace: false, blob: nil, user_activated: false, ongoing: nil, container: nil, element_policy: nil, form_check: nil)
         source, policy = referrer
-        initiating     = {referer: source, referrer_policy: policy, initiator: navigation_initiator(realm, element_policy), source_policy: container}
+        initiating     = {referer: source, referrer_policy: policy, initiator: navigation_initiator(realm, element_policy, form_check: form_check), source_policy: container}
         from_document(realm) do
           handling = replace ? 'replace' : 'push'
           navigate(url, post: post, history_handling: handling, blob: blob, user_activated: user_activated, ongoing: ongoing, **initiating)
@@ -11806,7 +11808,8 @@ module Capybara
       # snapshots where it names none (navigate.rs `Machine::new`), its service worker client, and the realm it is (which
       # the host's steps read; the engine none of) — one read of it (referrer.rs `navigationSource`); none for a realm gone
       # since.
-      private def navigation_source(realm, element_policy = nil)
+      # (…and `form_check` the number of the CSP check a form of its submitted is asked of, csp.rs `form_blocked`)
+      private def navigation_source(realm, element_policy = nil, form_check: nil)
         realm = realm.to_i
         return unless realm.zero? || @runtime.frame_realm_present?(realm)
 
@@ -11820,7 +11823,8 @@ module Capybara
           client_id:           @worker_host.client_id(realm.to_i),
           realm:               realm,
           referrer:            [referrer, policy],
-          policy_container:    container
+          policy_container:    container,
+          form_check:          form_check
         }
       end
       # The document a navigation replaces, `[its client id, its origin]`: `event.replacesClientId`, HTML's "replaces client id",

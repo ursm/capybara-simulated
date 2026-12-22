@@ -1,13 +1,15 @@
 // Content Security Policy (CSP Level 3, https://w3c.github.io/webappsec-csp/): a document's or a worker's CSP list
-// (header-delivered, report-only, meta-added policies) and the checks made against it: a request's ("should request be blocked", §4.1), an
-// element's inline behavior's (§4.2.3), a `javascript:` navigation's (§4.2.4), the document a frame's response would make (frame-ancestors, §6.4.2), a string compiled to code (§4.4). What a
-// check finds violated is reported (§5.5): a `securitypolicyviolation` event queued at the element or the document — the
-// realm's violations kept until the op that found them queues them (`flush`). A report-only policy reports and blocks
-// nothing. A document with no policy pays nothing: every check asks `Csp::is_empty` first, the code generation hook an
-// isolate flag.
+// (header-delivered, report-only, meta-added policies) and the checks made against it: a request's ("should request be
+// blocked", §4.1), an element's inline behavior's (§4.2.3), a `javascript:` navigation's and a form submission's (§4.2.4),
+// the documents that would frame a response's (frame-ancestors, §6.4.2), a `<base>`'s (§6.3.1), a string compiled to code
+// (§4.4). What a check finds violated is reported (§5.5): a `securitypolicyviolation` event queued at the element or the
+// document — the realm's violations kept until the op that found them queues them (`flush`). A report-only policy reports
+// and blocks nothing. A document with no policy pays nothing: every check asks `Csp::is_empty` first, the code generation
+// hook an isolate flag.
 //
-// Not checked yet: form-action; and report delivery (report-uri, report-to). The driver requests no web app manifest. A module
-// graph's requests past its entry are checked by what the module map knows of them (`Request::inherited`).
+// Not done yet: report delivery (report-uri, report-to), so a report-only frame-ancestors, whose violation no global sees,
+// says nothing; and a module graph's requests past its entry are checked by what the module map knows of them
+// (`Request::inherited`). The driver requests no web app manifest.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -719,9 +721,9 @@ fn violated(policies: &[Policy], r: &Request<'_>, origin: Option<&Origin>, settl
 // ── A request's check off its document's thread ──
 
 // What checks the requests the host makes for a document or a worker, on whichever thread it runs — a worker's script, a
-// frame's navigation — a `<base>` as its document's base URL is read, and the redirects of any fetch of its (Fetch "HTTP-redirect fetch" is a main fetch again, its step 7
-// asking the CSP list of each URL: fetch_plan.rs): its policies, known by a number, and what they find, which its own thread
-// reports (`collect`).
+// frame's navigation — a `<base>` as its document's base URL is read, a form's submission, and the redirects of any fetch
+// of its (Fetch "HTTP-redirect fetch" is a main fetch again, its step 7 asking the CSP list of each URL: fetch_plan.rs):
+// its policies, known by a number, and what they find, which its own thread reports (`collect`).
 #[derive(Debug)]
 pub(crate) struct RequestCheck {
     policies: Arc<Vec<Policy>>,
@@ -787,9 +789,19 @@ impl RequestCheck {
     // "Is base allowed for document?" (§6.3.1.1), of the URL `url` a `<base>` names: whether it is blocked. (…its violation's
     // resource that URL, as WPT base-uri-deny has it, and Chrome and Firefox, where the draft says "inline")
     fn blocks_base(&self, url: &str) -> bool {
-        let matches = |d: &Directive| UrlParts::of(url).is_some_and(|url| list_matches(&url, &d.sources, self.origin.as_ref(), false));
-        let violated = self.policies.iter().filter(|p| p.directive("base-uri").is_some_and(|d| !matches(d)));
-        self.found(violated.map(|p| p.violation("base-uri", Resource::Url(url.to_owned()))))
+        self.blocks_url("base-uri", url, None)
+    }
+    // form-action's pre-navigation check (§6.4.1.1) of a form submission to `url` — `redirect` the URL it is redirected to,
+    // where one is: whether it is blocked. (…asked of each hop: HTML "create navigation params by fetching")
+    pub(crate) fn blocks_form(&self, url: &str, redirect: Option<&str>) -> bool {
+        self.blocks_url("form-action", url, redirect)
+    }
+    // Whether the source list of `directive`, for which no other stands, doesn't match `url`, or what it is redirected to.
+    fn blocks_url(&self, directive: &'static str, url: &str, redirect: Option<&str>) -> bool {
+        let parts = UrlParts::of(redirect.unwrap_or(url));
+        let matches = |d: &Directive| parts.as_ref().is_some_and(|url| list_matches(url, &d.sources, self.origin.as_ref(), redirect.is_some()));
+        let violated = self.policies.iter().filter(|p| p.directive(directive).is_some_and(|d| !matches(d)));
+        self.found(violated.map(|p| p.violation(directive, Resource::Url(url.to_owned()))))
     }
     // `violations` kept for its thread: whether one blocks.
     fn found(&self, violations: impl Iterator<Item = Violation>) -> bool {
@@ -1078,6 +1090,27 @@ pub(crate) fn frame_blocked(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &st
     blocked
 }
 
+// Whether the form-action of realm `cid`'s document blocks the submission of a form of its whose request is `request`
+// (form-fields.js `formSerialize`) — a `javascript:` URL's too, HTML's "navigate to a javascript: URL" — which else
+// carries the number of the check its redirects are asked of (`formCheck`: navigate.rs).
+// (…asked as the form is submitted, before it chooses a navigable, and one blocked making no navigation, as Chrome,
+// Firefox and WPT form-action-src-blocked have it, where HTML's first hop of its fetch makes an error document)
+pub(crate) fn form_blocked(scope: &mut v8::PinScope<'_, '_>, cid: i32, request: v8::Local<'_, v8::Object>) -> bool {
+    let arena = crate::dom::realm(scope, cid);
+    if !arena.csp.policies.iter().any(|p| p.directive("form-action").is_some()) {
+        return false;
+    }
+    let origin = arena.csp_self_origin();
+    let Some((check, number)) = arena.csp.request_check(origin.as_ref()) else { return false };
+    let blocked = check.blocks_form(&crate::form_entries::request_url(scope, request), None);
+    collect(scope);
+    if let Some(key) = v8::String::new(scope, "formCheck") {
+        let number = v8::Number::new(scope, number as f64);
+        request.set(scope, key.into(), number.into());
+    }
+    blocked
+}
+
 // Realm `cid`'s CSP list, the list its policy container was made with.
 pub(crate) fn set_list(scope: &mut v8::PinScope<'_, '_>, cid: i32, list: Option<String>) {
     let csp = &mut crate::dom::realm(scope, cid).csp;
@@ -1125,8 +1158,16 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "cspMetaSteps", meta_steps_op);
     crate::dom::register(scope, ns, "baseSteps", base_steps_op);
     crate::dom::register(scope, ns, "cspStringCompilationBlocked", string_compilation_op);
+    crate::dom::register(scope, ns, "formActionBlocked", form_action_blocked_op);
     crate::dom::register(scope, ns, "trustedCompile", trusted_compile_op);
     crate::dom::register(scope, ns, "cspCollect", collect_op);
+}
+
+// __dom.formActionBlocked(request) -> `form_blocked`, for the calling realm's document: a submission the host makes.
+fn form_action_blocked_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Ok(request) = v8::Local::<v8::Object>::try_from(args.get(0)) else { return };
+    let cid = crate::dom::realm_id(scope);
+    rv.set_bool(form_blocked(scope, cid, request));
 }
 
 // __dom.cspCollect(): what the host found violated reported now (`collect`), before what its finding failed.

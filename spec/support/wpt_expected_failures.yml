@@ -93,17 +93,6 @@ content-security-policy/connect-src/connect-src-webtransport-hashes.sub.https.ht
 content-security-policy/font-src/font-stylesheet-font-blocked.sub.html:
 - Test font does not load if it does not match font-src.
 - "[harness] TIMEOUT"
-content-security-policy/form-action/form-action-src-blocked.sub.html:
-- 'Expecting logs: ["violated-directive=form-action","TEST COMPLETE"]'
-- form-action-src-blocked
-content-security-policy/form-action/form-action-src-get-blocked.sub.html:
-- 'Expecting logs: ["violated-directive=form-action","TEST COMPLETE"]'
-content-security-policy/form-action/form-action-src-javascript-blocked.sub.html:
-- 'Expecting logs: ["violated-directive=form-action","TEST COMPLETE"]'
-content-security-policy/form-action/form-action-src-redirect-blocked.sub.html:
-- 'Expecting logs: ["violated-directive=form-action","blocked-uri=http://web-platform.test:8000/common/redirect.py?location=http://www1.web-platform.test:8000/content-security-policy/support/postmessage-fail.html","TEST
-  COMPLETE"]'
-- form-action-src-redirect-blocked
 content-security-policy/frame-ancestors/frame-ancestors-nested-cross-in-cross-star-allow.html:
 - A 'frame-ancestors' CSP directive with a value '*' should render in nested frames.
 content-security-policy/frame-ancestors/frame-ancestors-nested-cross-in-cross-url-allow.html:
