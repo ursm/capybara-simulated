@@ -713,6 +713,13 @@ impl Csp {
         }
         blocked
     }
+    // …whether one of `destination` to `url` would violate any — with no URL yet, whether any governs it — none reported.
+    fn may_violate(&self, url: Option<&str>, destination: &str, origin: Option<&Origin>) -> bool {
+        match url {
+            Some(url) => !violated(&self.policies, &Request { url, destination, ..Request::default() }, origin, 0).is_empty(),
+            None => effective_directive(destination).is_some_and(|d| self.policies.iter().any(|p| p.governing(d).is_some())),
+        }
+    }
     // (…what its redirects are not judged by their URL alone kept for its fetch: `Settled`)
     fn settle(&mut self, r: &Request<'_>, origin: Option<&Origin>) {
         let settled = Settled::of(&self.policies, r, origin);
@@ -1254,11 +1261,12 @@ pub(crate) fn place_of(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8
     let [file, line, column] = [0, 1, 2].map(|i| place.get_index(scope, i).unwrap_or_else(|| v8::undefined(scope).into()));
     Some((file.to_rust_string_lossy(scope), line.uint32_value(scope).unwrap_or(0), column.uint32_value(scope).unwrap_or(0)))
 }
-// Where the script running now is, for a request it asks realm `cid` for that is made after it: none in a realm of no
-// policy, whose requests violate none.
-pub(crate) fn asking_place(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<Place> {
+// Where the script running now is, for a request it asks realm `cid` for that is made after it — to `url` (None: one not
+// chosen yet), of `destination`: none of one no policy is violated by, whose place no violation would tell — a walk of the
+// stack for each request of a page with a policy. (…a redirect's violation tells none)
+pub(crate) fn asking_place(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: Option<&str>, destination: &str) -> Option<Place> {
     let arena = crate::dom::realm(scope, cid);
-    if arena.csp.is_empty() {
+    if arena.csp.is_empty() || !arena.csp.may_violate(url, destination, arena.csp_self_origin().as_ref()) {
         return None;
     }
     let href = arena.location.href().to_owned();
@@ -1411,12 +1419,16 @@ fn collect_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArgum
     collect_found(scope, true);
 }
 
-// __dom.cspAskingPlace() -> `[file, line, column]`, where the script asking for a request to be made on a task after it is
+// __dom.cspAskingPlace(url) -> `[file, line, column]`, where the script asking for a request to be made on a task after it is
 // (`asking_place`), or undefined; __dom.cspAskedFrom(place): what is made from here on is asked for from there, undefined
 // ending it.
-fn asking_place_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+fn asking_place_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = crate::dom::realm_id(scope);
-    let place = asking_place(scope, cid);
+    if crate::dom::realm(scope, cid).csp.is_empty() {
+        return;
+    }
+    let url = args.get(0).to_rust_string_lossy(scope);
+    let place = asking_place(scope, cid, Some(&url), "");
     rv.set(place_value(scope, place));
 }
 fn asked_from_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {

@@ -380,13 +380,14 @@ fn update_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     }
     let Some(kind) = arena.get(id).and_then(kind_of) else { return };
     let source = own_source(arena, id, kind);
+    let url = source.as_deref().filter(|s| !s.is_empty()).and_then(|s| arena.parse_document_url(doc, s));
     if kind == Kind::Img && source.as_deref().is_none_or(str::is_empty) && !uses_srcset_or_picture(arena, id) {
         // (…an `<img>` that never had a source has nothing to drop, nor an `error` to fire: it stays as it was made)
         if arena.image(id).is_none() && source.is_none() {
             return;
         }
         abort_all(scope, cid, id, State::Broken);
-    } else if let Some(url) = source.filter(|s| !s.is_empty()).and_then(|s| arena.parse_document_url(doc, &s)) {
+    } else if let Some(url) = &url {
         let mode = cors_mode(arena, id);
         if let Some(data) = arena.available_images.get(cid, mode, url.href()).cloned() {
             take_available(scope, cid, id, url.href().to_owned(), mode, data);
@@ -401,7 +402,7 @@ fn update_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         return;
     }
     // (…the violation of a policy that blocks it this script's, as Firefox and WPT have it — Chrome's of no script)
-    let place = crate::csp::asking_place(scope, cid);
+    let place = crate::csp::asking_place(scope, cid, url.as_ref().map(|u| u.href()), "image");
     let place = crate::csp::place_value(scope, place);
     let el = crate::dom::node_value(scope, Some(id));
     let (n, host, realm) = (v8::Integer::new_from_unsigned(scope, update).into(), host.into(), v8::Integer::new(scope, cid).into());
