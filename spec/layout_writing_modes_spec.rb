@@ -144,6 +144,69 @@ RSpec.describe 'vertical writing modes', engine_global: true do
     )
   end
 
+  # …and a vertical picture of a row read through its ratio the row's way round: a `flex: 0 0 30px` 16x16 canvas is 30x30,
+  # its main size its block size and its inline size what the ratio makes of that, and one stretched across a 40px row
+  # within its `max-height: 10px` is 10x10, its width the ratio's of the 10 (Chrome and Firefox alike).
+  it 'sizes an orthogonal picture of a flex row through its ratio' do
+    expect_rects(
+      '<div style="display:flex;width:40px;height:40px;align-items:flex-start"><canvas id="p1" width="16" height="16" ' \
+      'style="writing-mode:vertical-lr;flex:0 0 30px;min-width:0;min-height:0"></canvas></div>' \
+      '<div style="display:flex;width:40px;height:40px"><canvas id="p2" width="16" height="16" ' \
+      'style="writing-mode:vertical-rl;max-height:10px;min-width:0;min-height:0"></canvas></div>',
+      'p1' => [0, 0, 30, 30],
+      'p2' => [0, 40, 10, 10]
+    )
+  end
+
+  # A grid sizes its tracks round an orthogonal item the grid's way round (CSS Grid 2 §12): its declared `width: 60px` — its
+  # block size — and its margin are its column's minimum contribution, a `minmax(auto, 0px)` column 65 wide (a sibling
+  # stretched across it); its `height: 10px`, its inline size, its row's, 10 tall. It is aligned by its OWN start side for
+  # `self-start` / `self-end`, its block-start across a horizontal grid — the left of a `vertical-lr` one, `self-end` its
+  # right — and its inline-start down it, the bottom of an rtl one. And its `height: 100%` of an area of an `auto` row is
+  # `auto` while the row is sized — the 32px grid's row stays 32 — and then of that 32, its ratio of 1/2 making it 16 wide.
+  # Chrome and Firefox alike.
+  it 'sizes and aligns the tracks of a grid round an orthogonal item' do
+    expect_rects(
+      '<div style="display:grid;width:100px;grid:10px 10px / minmax(auto,0px)">' \
+      '<div id="a1" style="writing-mode:vertical-lr;width:60px;margin-left:5px"></div><div id="a2"></div></div>' \
+      '<div style="display:grid;width:100px;grid-template-rows:minmax(auto,0px)">' \
+      '<div id="b1" style="writing-mode:vertical-lr;height:10px">XXXXXXXXXX</div><div></div></div>' \
+      '<div style="display:grid;grid:20px / 20px;width:20px"><div id="c1" ' \
+      'style="writing-mode:vertical-lr;width:10px;height:10px;justify-self:self-end;align-self:self-end"></div></div>' \
+      '<div style="display:grid;grid:20px / 20px;width:20px"><div id="c2" ' \
+      'style="writing-mode:vertical-lr;direction:rtl;width:10px;height:10px;justify-self:self-start;align-self:self-start"></div></div>' \
+      '<div style="display:grid;height:32px;width:24px"><div id="d1" ' \
+      'style="writing-mode:vertical-rl;height:100%;aspect-ratio:1/2;justify-self:start"></div></div>',
+      'a1' => [5, 0, 60, 10],
+      'a2' => [0, 10, 65, 10],
+      'b1' => [0, 20, 100, 10],
+      'c1' => [10, 40, 10, 10],
+      'c2' => [0, 60, 10, 10],
+      'd1' => [0, 70, 16, 32]
+    )
+  end
+
+  # An orthogonal item's contribution to an `auto` column is its block size with a percentage of its edges of nothing, as
+  # anyone's is (CSS Sizing 3 §5.2.1): `padding-left: 10%` is 16 of column, its text's, and the item 17.6 wide in it, the
+  # padding a tenth of the 16 then; a float's shrink-to-fit block size puts the padding back, a tenth of its 200px
+  # container (36). Before the rows are sized the inline space it has is its area's height as far as that is known — the
+  # one `auto` row of a 60px-tall grid stretched to it (CSS Grid 2 §12.1) — so `aa bb cc dd` breaks into two lines of 60,
+  # 32 wide, where the initial containing block's 768 would leave it one line. Chrome and Firefox alike.
+  it 'sizes an orthogonal item from its percentage edges and the room its area is known to give it' do
+    expect_rects(
+      '<div style="display:grid;width:200px;grid-template-columns:auto 1fr">' \
+      '<div id="a" style="writing-mode:vertical-rl;padding-left:10%;justify-self:start">aa bb</div><div id="b"></div></div>' \
+      '<div style="display:grid;width:200px;grid-template-columns:auto 1fr;height:60px">' \
+      '<div id="c" style="writing-mode:vertical-rl;padding-top:10%">aa bb cc dd</div><div id="d"></div></div>' \
+      '<div style="width:200px"><div id="e" style="writing-mode:vertical-rl;padding-left:10%;float:left">aa bb</div></div>',
+      'a' => [0, 0, 17.6, 40.05],
+      'b' => [16, 0, 184, 40.05],
+      'c' => [0, 40.05, 32, 60],
+      'd' => [32, 40.05, 168, 60],
+      'e' => [0, 100.05, 36, 40.05]
+    )
+  end
+
   # A scroller of `vertical-rl` scrolls from the RIGHT: its content overflows to the left, `scrollLeft` is 0 at rest and
   # negative into the overflow (CSSOM View §4's scrolling area origin), and the child moves with it (Chrome and Firefox:
   # 306 wide, the child at -196 and then -146).

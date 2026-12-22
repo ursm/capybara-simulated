@@ -1002,6 +1002,34 @@ fn anonymous_self(container: &ComputedValues) -> [u8; 2] {
     let (across, down) = (pos.justify_items.computed.0.0, pos.align_items.0);
     [safe_code(across, self_code(align_kw(across), false, reversed, reversed)), safe_code(down, self_code(align_kw(down), false, false, false))]
 }
+// A size's intrinsic-size KEYWORD as a record codes it (layout.rs `Input::width_kw`, `Input::bound_kw`): 1 `min-content`,
+// 2 `max-content`, 3 `fit-content`, 4 `stretch` in either spelling, 0 none — a length, `auto`, an `anchor-size()`, or
+// `fit-content(<length>)`, which Chrome and Firefox take for invalid.
+fn size_kw(size: &style::values::computed::Size) -> u8 {
+    use style::values::generics::length::GenericSize as Size;
+    match size {
+        Size::MinContent => 1,
+        Size::MaxContent => 2,
+        Size::FitContent => 3,
+        Size::Stretch | Size::WebkitFillAvailable => 4,
+        _ => 0,
+    }
+}
+// …that keyword where it is one of the content's, `stretch` none.
+fn content_kw(kw: u8) -> u8 {
+    if kw == 4 { 0 } else { kw }
+}
+// …and a maximum size's.
+fn max_size_kw(size: &style::values::computed::MaxSize) -> u8 {
+    use style::values::generics::length::GenericMaxSize as MaxSize;
+    match size {
+        MaxSize::MinContent => 1,
+        MaxSize::MaxContent => 2,
+        MaxSize::FitContent => 3,
+        MaxSize::Stretch | MaxSize::WebkitFillAvailable => 4,
+        _ => 0,
+    }
+}
 fn align_kw(flags: style::values::specified::align::AlignFlags) -> Kw {
     use style::values::specified::align::AlignFlags as F;
     match flags.value() {
@@ -2285,25 +2313,31 @@ impl<'a> Walk<'a> {
         };
         let across = own(pos.justify_self.0, ppos.justify_items.computed.0.0, margin.margin_left.is_auto() || margin.margin_right.is_auto());
         let down = own(pos.align_self.0, ppos.align_items.0, margin.margin_top.is_auto() || margin.margin_bottom.is_auto());
+        // (…`self-start` / `self-end` the item's own start side in each axis of its container's: its inline-start where
+        // that axis is its inline axis, its block-start where the item is orthogonal to it)
+        let [block_start, _, inline_start, _] = self.own_sides(id);
+        let start_of = |near: Side, far: Side| [inline_start, block_start].into_iter().find(|&s| s == near || s == far) == Some(far);
         [
-            safe_code(across, self_code(align_kw(across), replaced, starts_at_right(&ps), self.own_sides(id)[2] == Side::Right)),
+            safe_code(across, self_code(align_kw(across), replaced, starts_at_right(&ps), start_of(Side::Left, Side::Right))),
             match align_kw(down) {
                 Kw::Normal | Kw::Auto | Kw::Other if ratio && !replaced => crate::layout::GRID_BY_RATIO,
-                kw => safe_code(down, self_code(kw, replaced, false, false)),
+                kw => safe_code(down, self_code(kw, replaced, false, start_of(Side::Top, Side::Bottom))),
             }
         ]
     }
 
-    // Whether `id` is a GRID ITEM stretched in its inline axis explicitly: `justify-self: stretch`, or `auto` under its
-    // container's `justify-items: stretch` (`Input::stretch_x`).
-    fn grid_stretched_x(&self, id: NodeId, style: &ComputedValues) -> bool {
+    // Whether `id` is a GRID ITEM stretched explicitly, across and down its container: `justify-self: stretch`, or `auto`
+    // under its container's `justify-items: stretch`, and `align-self` / `align-items` likewise (`Input::stretch`).
+    fn grid_stretched(&self, id: NodeId, style: &ComputedValues) -> [bool; 2] {
         use style::values::specified::align::AlignFlags;
-        let Some(ps) = self.items_container(id, DisplayInside::Grid) else { return false };
-        match style.get_position().justify_self.0.value() {
+        let Some(ps) = self.items_container(id, DisplayInside::Grid) else { return [false; 2] };
+        let (pos, ppos) = (style.get_position(), ps.get_position());
+        let stretched = |own: AlignFlags, items: AlignFlags| match own.value() {
             AlignFlags::STRETCH => true,
-            AlignFlags::AUTO => ps.get_position().justify_items.computed.0.0.value() == AlignFlags::STRETCH,
+            AlignFlags::AUTO => items.value() == AlignFlags::STRETCH,
             _ => false,
-        }
+        };
+        [stretched(pos.justify_self.0, ppos.justify_items.computed.0.0), stretched(pos.align_self.0, ppos.align_items.0)]
     }
 
     // How a rendered legend sits across its fieldset (`Input::legend_align`): by its `justify-self`
@@ -2507,43 +2541,16 @@ impl<'a> Walk<'a> {
             // (…a fieldset's RENDERED LEGEND sizes an auto width as `fit-content`, shrink-to-fit whatever its display —
             // `isRenderedLegend`)
             Size::Auto if self.rendered_legend(id) => 3,
-            // (…an `anchor-size()` is no size either, `size_lp`)
-            Size::Auto | Size::LengthPercentage(_) | Size::AnchorSizeFunction(_) | Size::AnchorContainingCalcFunction(_) => 0,
-            Size::MinContent => 1,
-            Size::MaxContent => 2,
-            Size::FitContent => 3,
             // (…`stretch`, in either spelling, is taken for an auto width, which is what it is for a block in normal
             // flow — filling its containing block — and not for a flex item or an out-of-flow box: a gap)
-            Size::Stretch | Size::WebkitFillAvailable => 0,
             // (…and `fit-content(<length>)` the `auto` Chrome and Firefox give it, which take the declaration for invalid:
             // CSS Sizing 3's min(max-content, max(min-content, <length>)) wants its argument on the record, which has none)
-            Size::FitContentFunction(_) => 0,
+            ref size => content_kw(size_kw(size)),
         };
-        rec.height_kw = matches!(pos.height, Size::MinContent | Size::MaxContent | Size::FitContent);
-        use style::values::generics::length::GenericMaxSize as MaxSize;
-        let height_bound_kw = [
-            matches!(pos.min_height, Size::MinContent | Size::MaxContent | Size::FitContent),
-            matches!(pos.max_height, MaxSize::MinContent | MaxSize::MaxContent | MaxSize::FitContent)
-        ];
-        let bound_kw = [
-            match pos.min_width {
-                Size::MinContent => 1,
-                Size::MaxContent => 2,
-                Size::FitContent => 3,
-                Size::Stretch | Size::WebkitFillAvailable => 4,
-                _ => 0,
-            },
-            match pos.max_width {
-                MaxSize::MinContent => 1,
-                MaxSize::MaxContent => 2,
-                MaxSize::FitContent => 3,
-                MaxSize::Stretch | MaxSize::WebkitFillAvailable => 4,
-                _ => 0,
-            }
-        ];
+        rec.height_kw = content_kw(size_kw(&pos.height));
         // (…bounds by the content's INLINE size and BLOCK size, its frame's width and height)
-        rec.bound_kw = bound_kw;
-        rec.height_bound_kw = height_bound_kw;
+        rec.bound_kw = [size_kw(&pos.min_width), max_size_kw(&pos.max_width)];
+        rec.height_bound_kw = [size_kw(&pos.min_height), max_size_kw(&pos.max_height)];
         rec.is_button = tag == "button" || (tag == "input" && fallback_text(self.arena, id, node).is_some());
         let sizes: [(Option<&LengthPercentage>, f64); 6] = [
             (size_lp(&pos.width), self.basis.w),
@@ -2591,11 +2598,10 @@ impl<'a> Walk<'a> {
         if matches!(display.inside(), DisplayInside::TableCell) {
             (rec.min_h, rec.max_h) = (f64::NAN, f64::NAN);
         }
-        // (…the DECLARED inline sizing, which has no basis at all: a percentage in it is none, `auto`)
+        // (…the DECLARED sizing, which has no basis at all: a percentage in it is none, `auto`)
         let declared = |k: usize| sizes[k].0.filter(|lp| !lp.has_percentage()).map_or(Ok(f64::NAN), |lp| length(lp));
-        rec.decl_w = declared(0)?;
-        rec.decl_min_w = declared(2)?;
-        rec.decl_max_w = declared(3)?;
+        [rec.decl_w, rec.decl_h, rec.decl_min_w, rec.decl_max_w, rec.decl_min_h, rec.decl_max_h] =
+            [declared(0)?, declared(1)?, declared(2)?, declared(3)?, declared(4)?, declared(5)?];
         rec.pct_h_decl = [1, 4, 5].iter().any(|&k| sizes[k].0.is_some_and(|lp| lp.has_percentage()))
             || (position == Position::Relative && [&pos.top, &pos.bottom].iter().any(|i| inset_lp(i).ok().flatten().is_some_and(|lp| lp.has_percentage())));
         // The margins and padding, likewise — against the containing block's WIDTH, all eight.
@@ -2618,12 +2624,14 @@ impl<'a> Walk<'a> {
             rec.edge_math[k] = self.math(parts.prog[k].as_deref());
         }
         [rec.bt, rec.br, rec.bb, rec.bl] = self.collapse.get(&id).copied().unwrap_or_else(|| used_borders(&style));
-        // (…and the horizontal ones at NO basis, what an intrinsic measure reads: a percentage in them is none.)
+        // (…and the padding and borders at NO basis, what an intrinsic measure reads, and the horizontal margins: a
+        // percentage in them is none.)
         let bare = |lp: Option<&LengthPercentage>, floor: bool| match lp {
             Some(lp) if !lp.has_percentage() => length(lp).map(|v| if floor { v.max(0.0) } else { v }),
             _ => Ok(0.0),
         };
         rec.decl_edges_x = bare(edges[5], true)? + bare(edges[7], true)? + rec.bl + rec.br;
+        rec.decl_edges_y = bare(edges[4], true)? + bare(edges[6], true)? + rec.bt + rec.bb;
         rec.decl_margin_x = bare(edges[1], false)? + bare(edges[3], false)?;
         rec.height_adjoins = auto_or_zero(&pos.height);
         rec.minh_adjoins = auto_or_zero(&pos.min_height);
@@ -2658,7 +2666,9 @@ impl<'a> Walk<'a> {
         if let Some((ratio, auto)) = preferred_ratio(&style).filter(|_| applies) {
             rec.aspect = ratio;
             rec.aspect_content = auto;
-            rec.stretch_x = self.grid_stretched_x(id, &style);
+            // (…in its own frame, the other way round from its container's for an orthogonal item)
+            let [across, down] = self.grid_stretched(id, &style);
+            rec.stretch = if rec.orthogonal { [down, across] } else { [across, down] };
         }
         if intrinsic.is_none() && crate::geometry::takes_size_containment(self.arena, id, &style.get_box().clone_display()) {
             rec.contain_size = contained_size(&style, [0.0; 2]);
@@ -3862,7 +3872,7 @@ impl<'a> Walk<'a> {
         let rec = if matches!(crate::rendered::contents_skipped_in(self.arena, id, Some(style)), Skips::None) {
             Input { starts_bfc: false, height_adjoins: true, minh_adjoins: true, bottom_adjoins: true, ..rec }
         } else {
-            Input { height: 0.0, decl_w: 0.0, contained: true, ..rec }
+            Input { height: 0.0, decl_w: 0.0, decl_h: 0.0, contained: true, ..rec }
         };
         self.anonymous_block(rec, kids, style)
     }
@@ -3927,7 +3937,7 @@ impl<'a> Walk<'a> {
             r.edge_frac[4..].fill(0.0);
             r.edge_math[4..].fill(crate::layout::NO_MATH);
             [r.bt, r.br, r.bb, r.bl] = [top, right, bottom, left];
-            r.decl_edges_x = left + right;
+            (r.decl_edges_x, r.decl_edges_y) = (left + right, top + bottom);
         }
         let spacing = style.get_inherited_table().border_spacing.clone();
         let parent_display = if parent >= 0 { Some(self.inputs[parent as usize].display) } else { None };
@@ -4299,7 +4309,7 @@ impl<'a> Walk<'a> {
         let mut rec = Input { height_adjoins: true, minh_adjoins: true, bottom_adjoins: true, ..self.anonymous_record(container, parent, style) };
         if let Some(halves) = halves {
             [rec.bt, rec.br, rec.bb, rec.bl] = halves;
-            rec.decl_edges_x = rec.bl + rec.br;
+            (rec.decl_edges_x, rec.decl_edges_y) = (rec.bl + rec.br, rec.bt + rec.bb);
         }
         self.push_record(rec);
         self.block_contents(run, at, style)
@@ -5774,6 +5784,9 @@ pub(crate) fn fresh_record() -> Input {
         decl_w: nan,
         decl_min_w: nan,
         decl_max_w: nan,
+        decl_h: nan,
+        decl_min_h: nan,
+        decl_max_h: nan,
         flex_basis: nan,
         flex_grow: 0.0,
         decl_border_box: false,
@@ -5805,6 +5818,7 @@ pub(crate) fn fresh_record() -> Input {
         wm: 0,
         orth_room: f64::NAN,
         decl_edges_x: 0.0,
+        decl_edges_y: 0.0,
         decl_margin_x: 0.0,
         height_from_outside: false,
         cell_pct: 0.0,
@@ -5812,7 +5826,7 @@ pub(crate) fn fresh_record() -> Input {
         aspect: 0.0,
         aspect_content: false,
         contain_size: [nan; 2],
-        stretch_x: false,
+        stretch: [false; 2],
         grid_self: [0, 0],
         inset_self: [0, 0],
         grid_justify: 0,
@@ -5859,8 +5873,8 @@ pub(crate) fn fresh_record() -> Input {
         indent_each_line: false,
         indent_spent: false,
         width_kw: 0,
-        height_kw: false,
-        height_bound_kw: [false; 2],
+        height_kw: 0,
+        height_bound_kw: [0; 2],
         bound_kw: [0; 2],
         cb_rect: [0.0; 4],
     }
