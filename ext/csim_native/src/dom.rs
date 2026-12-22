@@ -1386,6 +1386,8 @@ pub(crate) struct RealmState {
     pub(crate) csp: crate::csp::Csp,
     // The endpoints its response named for its reports (reporting.rs).
     pub(crate) reporting: crate::reporting::Reporting,
+    // …and that response's status, a document's.
+    pub(crate) response_status: Option<u32>,
     // The font files its faces' sources gave (font_files.rs).
     pub(crate) font_files: crate::font_files::FontFiles,
     // The realm's style sheets, parsed under the arena's lock (sheets.rs): what its engine cascades and CSSOM reads.

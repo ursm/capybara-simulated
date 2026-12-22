@@ -41,12 +41,13 @@ module Capybara
       def await(timeout) = @lock.synchronize { @thread }&.join(timeout)
 
       # The session over: what is queued still sent, if the thread is given the time — nothing queued any more. …and the next
-      # one's begun: what was not sent let go.
+      # one's begun: what was not sent let go, and a thread the reset gave up on with it — its report the last it sends.
       def close = @lock.synchronize { @closed = true }
       def open
         @lock.synchronize do
           @queue.clear
           @gone.clear
+          @thread = nil
           @closed = false
         end
       end
@@ -63,17 +64,24 @@ module Capybara
             nil
           end
           # (…"Remove Endpoint": Reporting §3.5.2)
-          @lock.synchronize { @gone[first.endpoint] = true } if first.endpoint && response && response['status'].to_i == 410
+          @lock.synchronize { @gone[first.endpoint] = true if current? } if first.endpoint && response && response['status'].to_i == 410
         end
+      ensure
+        # (…ended by what the app did to it too — an exception of no StandardError, a `Thread.exit` — the next report
+        # another's to send)
+        @lock.synchronize { @thread = nil if current? }
       end
+      def current? = @thread.equal?(Thread.current)
 
       # The next request's reports: a `report-uri`'s one, an endpoint's all that wait for it. None left ends the thread, a
-      # report after it another's.
+      # report after it another's; so does the session it was of over.
       def take
         @lock.synchronize do
+          next unless current?
+
           first = @queue.shift
-          next [first] if first && !first.endpoint
           next (@thread = nil) unless first
+          next [first] unless first.endpoint
 
           same, @queue = @queue.partition {|report| report.endpoint == first.endpoint }
           [first, *same]

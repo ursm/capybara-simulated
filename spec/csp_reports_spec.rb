@@ -65,7 +65,10 @@ RSpec.describe "A Content Security Policy's reports" do
 
     it 'sends one for every violation to every URL, of a report-only policy too, with its source and sample' do
       headers = {'content-security-policy-report-only' => "script-src 'nonce-n' 'report-sample'; report-uri /one?a http://www.example.com/two"}
-      session = session_of('/' => [headers, "<script>window.ran = 1;</script>\n<script nonce=\"n\">eval('window.ran += 1')</script>"])
+      session = session_of('/' => [headers, <<~HTML])
+        <script>window.ran = 1;</script>
+        <script nonce="n">eval('window.ran += 1')</script>
+      HTML
       session.visit '/'
       expect(session.evaluate_script('ran')).to eq(2)
       got = Array.new(4) { report }
@@ -82,6 +85,24 @@ RSpec.describe "A Content Security Policy's reports" do
       expect(report.path).to eq('/own')
       session.reset!
       expect(reports).to be_empty
+    end
+
+    it "names its document's status" do
+      app = lambda {|env|
+        if env['REQUEST_METHOD'] == 'POST'
+          reports << Reported.new(env['PATH_INFO'], env, env['rack.input'].read)
+          next [204, {}, []]
+        end
+        next [404, {'content-type' => 'text/html'}.merge(policy("img-src 'none'; report-uri /frame")), ['<img src="/b.png">']] if env['PATH_INFO'] == '/framed'
+
+        [422, {'content-type' => 'text/html'}.merge(policy("img-src 'none'; report-uri /page")), ['<img src="/a.png"><iframe src="/framed"></iframe>']]
+      }
+      session = simulated_session(app)
+      session.visit '/'
+      expect(Array.new(2) { report }.to_h {|r| [r.path, r.json['csp-report']['status-code']] }).to eq('/page' => 422, '/frame' => 404)
+      session.within_frame(session.find('iframe')) { session.execute_script('location.reload()') }
+      session.evaluate_async_script('setTimeout(arguments[0], 50)')
+      expect(report.json['csp-report']['status-code']).to eq(404)
     end
 
     it 'reports what a page did before it navigated away' do
@@ -163,8 +184,50 @@ RSpec.describe "A Content Security Policy's reports" do
     end
   end
 
+  # (…what an app can do to the thread that calls it)
+  describe 'cut short' do
+    let(:page) { {'/' => [policy("img-src 'none'; report-uri /r"), '<img src="/a.png">']} }
+
+    it 'leaves the next to be sent' do
+      ends    = [-> { raise NotImplementedError, 'no reports here' }, -> { Thread.exit }]
+      session = session_of(page, ->(_env) {
+        cut = ends.shift
+        body = Object.new
+        body.define_singleton_method(:each) {|&_| cut&.call }
+        [200, {}, body]
+      })
+      expect {
+        3.times do
+          session.visit '/'
+          expect(report).not_to be_nil
+          session.driver.await_reports
+        end
+      }.to output(/NotImplementedError/).to_stderr
+    end
+
+    it 'leaves the next session its own' do
+      stub_const 'Capybara::Simulated::Browser::APP_REQUEST_DRAIN_BUDGET_S', 0.05
+      held    = Queue.new
+      waits   = [true]
+      session = session_of(page, ->(_env) {
+        held.pop if waits.shift
+        [204, {}, []]
+      })
+      session.visit '/'
+      expect(report).not_to be_nil
+      expect { session.reset! }.to output.to_stderr
+      session.visit '/'
+      expect(report).not_to be_nil
+      held << true
+      session.visit '/'
+      expect(report).not_to be_nil
+      session.driver.await_reports
+      expect(reports).to be_empty
+    end
+  end
+
   describe 'to a report-to' do
-    it 'posts the reports waiting for its endpoint at once, and none to the report-uri' do
+    it 'posts a report to its endpoint, and none to the report-uri' do
       endpoints = {'reporting-endpoints' => 'other="/other", main="/reports?k=1"'}
       session   = session_of('/' => [policy("img-src 'none'; report-uri /r; report-to main").merge(endpoints), '<img src="/a.png">'])
       session.visit '/'
@@ -285,7 +348,7 @@ RSpec.describe "A Content Security Policy's reports" do
   end
 
   describe "of a frame-ancestors" do
-    # (…the `report-uri`'s as Chrome's: no Cookie, an opaque origin. Neither browser sent the endpoint's over http: as
+    # (…the `report-uri`'s as Chrome's but for its Referer, the framing page's: no Cookie, an opaque origin. Neither browser sent the endpoint's over http: as
     # Reporting §3.5.2 has it, of the origin of the framed URL, and its credentials with it)
     it 'goes to the framed response\'s own endpoints, with nothing of the page that frames it' do
       framed  = policy("frame-ancestors 'none'; report-uri /r").merge('content-security-policy-report-only' => "frame-ancestors 'none'; report-to main", 'reporting-endpoints' => 'main="/reports"')

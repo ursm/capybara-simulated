@@ -83,8 +83,9 @@ fn identify_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     }
 }
 
-// __dom.workerPolicies(list, endpoints) -> the calling worker's CSP list set, its global's policy container's (worker_records.rs
-// `worker_csp`), null for none, and what its script's response named its reports' endpoints (`Reporting-Endpoints`), likewise: the number of the check of its requests (csp.rs `RequestCheck`), null for none.
+// __dom.workerPolicies(list, endpoints) -> the calling worker's CSP list set, its global's policy container's
+// (worker_records.rs `worker_csp`), null for none, and the endpoints its script's response named for its reports
+// (`Reporting-Endpoints`), likewise: the number of the check of its requests (csp.rs `RequestCheck`), null for none.
 fn worker_policies_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = crate::dom::realm_id(scope);
     let list = args.get(0).is_string().then(|| args.get(0).to_rust_string_lossy(scope));

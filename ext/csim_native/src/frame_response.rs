@@ -85,6 +85,7 @@ struct Response<'s> {
     last_modified: Option<f64>,
     language: Option<String>,
     reporting_endpoints: Option<String>,
+    status: Option<u32>,
     // (…a network error's: no response, its document an error document of a new opaque origin — HTML "create a document
     // for inline content", as a top-level one's is — and a PDF's, its viewer's document made by those steps too)
     error: bool,
@@ -106,7 +107,7 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
     };
     let (source, reload) = if initial { (FrameSource::None, false) } else { realm(scope, cid).frame_source(container, doc) };
     let empty = v8::String::empty(scope).into();
-    let mut r = Response { url: String::new(), body: empty, content_type: "text/html".to_owned(), javascript: None, client_id: None, referrer: None, policy: None, refresh: None, csp: None, origin_agent_cluster: false, last_modified: None, language: None, reporting_endpoints: None, error: false, later: 0.0, failed: false };
+    let mut r = Response { url: String::new(), body: empty, content_type: "text/html".to_owned(), javascript: None, client_id: None, referrer: None, policy: None, refresh: None, csp: None, origin_agent_cluster: false, last_modified: None, language: None, reporting_endpoints: None, status: None, error: false, later: 0.0, failed: false };
     let (carried, srcdoc) = (matches!(source, FrameSource::Navigation(_)), matches!(source, FrameSource::Srcdoc(_)));
     let mut error_document: Option<ErrorDocument> = None;
     // (…a `data:` or `blob:` URL's this document's Content Security Policy blocks a network error, as one the host fetches
@@ -275,6 +276,10 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
         },
         text_or_null(scope, r.language.as_deref()),
         text_or_null(scope, r.reporting_endpoints.as_deref()),
+        match r.status {
+            Some(status) => v8::Integer::new_from_unsigned(scope, status).into(),
+            None => v8::null(scope).into(),
+        },
     ];
     // (…whether the document it makes keeps the Window of the one the frame is at: its initial about:blank's, of its
     // origin — HTML "create and initialize a Document object", document_init.rs `keeps_window` — which the bindings load
@@ -457,6 +462,7 @@ fn navigate<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Functi
         return Ok(FRAME_BUILD);
     };
     let string = |scope: &mut v8::PinScope<'_, '_>, k: &str| member(scope, resp, k).map(|v| v.to_rust_string_lossy(scope)).filter(|s| !s.is_empty());
+    r.status = member(scope, resp, "status").and_then(|v| v.uint32_value(scope));
     r.client_id = string(scope, "resulting_client_id");
     r.referrer = string(scope, "referrer");
     // (…its bytes — a pure-ASCII text body comes without them, its text its bytes)

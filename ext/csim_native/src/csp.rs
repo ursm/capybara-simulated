@@ -94,8 +94,8 @@ fn refusing<'p>(policies: &'p [&'p Policy], url: &str, ancestors: &'p [Option<St
 }
 // …and the reports of what it violates, of report-only ones too, sent to their endpoints alone: they are of no global —
 // "no global exists: we haven't processed the navigation to create a Document yet" (§4.2.5) — which a document could see
-// them by, or which would be their request's client: no `Referer`, no cookie and an opaque origin (Chrome's request;
-// Firefox's names the response's origin, and keeps `Referer` and cookies back likewise). Each of the response's URL, as
+// them by, or which would be their request's client: no `Referer`, no cookie and an opaque origin (Chrome's request but for
+// its `Referer`, the framing page's; Firefox's names the response's origin, and keeps `Referer` and cookies back). Each of the response's URL, as
 // Firefox has it, where Chrome says its origin alone, and what it blocked that URL, as §4.2.5 says, where Firefox names the
 // ancestor. (…`status` the response's, `reporting` its endpoints, `stand_in` as `RealmArena::report_endpoint` has it)
 pub(crate) fn ancestors_reports(list: &str, url: &str, status: u32, ancestors: &[Option<String>], reporting: &Reporting, stand_in: bool) -> Vec<Outgoing> {
@@ -1156,7 +1156,8 @@ impl Report {
         .to_string()
     }
 }
-// The URLs a `report-uri` names, against `base`, the URL of the document its policy came with: one that doesn't parse left
+// The URLs a `report-uri` names, against `base`, the violation's URL — a document's as it is now — or, of an inherited
+// policy, that of the document it came with: one that doesn't parse left
 // out. (…the draft's is the violation's URL, §5.5, against which no relative one of a `blob:` worker's parses: Chrome 159,
 // Firefox 162 — measured 2026-12-22 — and WPT's inside-worker/ have the creator's)
 fn endpoint_urls<'u>(uris: &'u [String], base: &'u str) -> impl Iterator<Item = String> + 'u {
@@ -1178,7 +1179,8 @@ fn report(scope: &mut v8::PinScope<'_, '_>, cid: i32, pending: Vec<Violation>, b
     }
     let arena = crate::dom::realm(scope, cid);
     let href = arena.location.href().to_owned();
-    let status = if http_scheme(href.split(':').next().unwrap_or("")) { 200 } else { 0 };
+    // (…its document's response's: a worker's script's always an ok one)
+    let status = if http_scheme(href.split(':').next().unwrap_or("")) { arena.response_status.unwrap_or(200) } else { 0 };
     let document = strip_url(&href);
     let referrer = arena.realm_document(cid).and_then(|doc| arena.document_states.referrer(doc)).map(strip_url).unwrap_or_default();
     let here = if by_script { current_location(scope, &href).or_else(|| crate::dom::realm(scope, cid).csp.asked_from.clone()) } else { None };
@@ -1241,6 +1243,17 @@ fn current_location(scope: &mut v8::PinScope<'_, '_>, document: &str) -> Option<
     None
 }
 
+// `Place` as the bindings hold it, `[file, line, column]`, undefined for none, and back.
+pub(crate) fn place_value<'s>(scope: &mut v8::PinScope<'s, '_>, place: Option<Place>) -> v8::Local<'s, v8::Value> {
+    let Some((file, line, column)) = place else { return v8::undefined(scope).into() };
+    let items = [crate::subresource_obtain::text(scope, &file), v8::Integer::new_from_unsigned(scope, line).into(), v8::Integer::new_from_unsigned(scope, column).into()];
+    v8::Array::new_with_elements(scope, &items).into()
+}
+pub(crate) fn place_of(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>) -> Option<Place> {
+    let place = v8::Local::<v8::Array>::try_from(value).ok()?;
+    let [file, line, column] = [0, 1, 2].map(|i| place.get_index(scope, i).unwrap_or_else(|| v8::undefined(scope).into()));
+    Some((file.to_rust_string_lossy(scope), line.uint32_value(scope).unwrap_or(0), column.uint32_value(scope).unwrap_or(0)))
+}
 // Where the script running now is, for a request it asks realm `cid` for that is made after it: none in a realm of no
 // policy, whose requests violate none.
 pub(crate) fn asking_place(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<Place> {
@@ -1403,15 +1416,11 @@ fn collect_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArgum
 // ending it.
 fn asking_place_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = crate::dom::realm_id(scope);
-    let Some((file, line, column)) = asking_place(scope, cid) else { return };
-    let items = [crate::subresource_obtain::text(scope, &file), v8::Integer::new_from_unsigned(scope, line).into(), v8::Integer::new_from_unsigned(scope, column).into()];
-    rv.set(v8::Array::new_with_elements(scope, &items).into());
+    let place = asking_place(scope, cid);
+    rv.set(place_value(scope, place));
 }
 fn asked_from_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    let place = v8::Local::<v8::Array>::try_from(args.get(0)).ok().map(|place| {
-        let [file, line, column] = [0, 1, 2].map(|i| place.get_index(scope, i).unwrap_or_else(|| v8::undefined(scope).into()));
-        (file.to_rust_string_lossy(scope), line.uint32_value(scope).unwrap_or(0), column.uint32_value(scope).unwrap_or(0))
-    });
+    let place = place_of(scope, args.get(0));
     let cid = crate::dom::realm_id(scope);
     asked_from(crate::dom::realm(scope, cid), place);
 }

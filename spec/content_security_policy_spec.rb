@@ -562,6 +562,9 @@ RSpec.describe 'Content Security Policy' do
           <script>
             i.src = '/set.png';
             new Image().srcset = '/srcset.png 1x';
+            const twice = new Image();
+            twice.src = '/first.png';
+            twice.src = '/twice.png';
             const xhr = new XMLHttpRequest();
             xhr.open('GET', '/xhr');
             xhr.send();
@@ -581,7 +584,7 @@ RSpec.describe 'Content Security Policy' do
       session = simulated_session(app)
       session.visit '/page'
       session.evaluate_async_script('setTimeout(arguments[0], 300)')
-      expect(session.evaluate_script('log')).to contain_exactly('set.png page 8', 'srcset.png page 9', 'xhr page 12', 'parsed.png  0')
+      expect(session.evaluate_script('log')).to contain_exactly('set.png page 8', 'srcset.png page 9', 'twice.png page 12', 'xhr page 15', 'parsed.png  0')
       expect(session.evaluate_script('[dedicated, service]')).to eq([['w.js 7'], ['w.js 10']])
     end
 

@@ -2309,13 +2309,13 @@ module Capybara
       def policy_container(realm) = navigation_source(realm)&.fetch(:policy_container)
       # HTML "create and initialize a Document object": what the document a navigation commits at `url` is made of — the
       # engine's decision, in the isolate, where what the documents involved are of is (document_init.rs `documentInit`,
-      # `params` as that reads them: what of them it reads named by their realms) — of its response's `headers` (nil none)
-      # as the engine reads them; the host's to make it in a realm and load.
-      def document_init(url, headers: nil, **params)
-        params[:response] = Native.document_response(headers) if headers
+      # `params` as that reads them: what of them it reads named by their realms) — of its response's `status` and
+      # `headers` (nil none) as the engine reads them; the host's to make it in a realm and load.
+      def document_init(url, status: nil, headers: nil, **params)
+        params[:response] = Native.document_response(status&.to_i, headers) if headers
         @runtime.call('documentInit', params.merge!(url: url.to_s, loopback: loopback_stand_in?))
       end
-      # …the page's next document's: of its response's `headers`, at the page's URL, its referrer the Referer its navigation
+      # …the page's next document's: of its response's `status` and `headers`, at the page's URL, its referrer the Referer its navigation
       # sent (`referrer`) — `made` what its navigation makes of it besides; controlled where
       # a fetch made it (`controlled` false: a `javascript:` URL's, an initial about:blank) by the worker its URL matches in
       # its own top-level site. (…a top-level about:blank or `blob:` document by none, a window's too: Service Workers
@@ -2324,10 +2324,10 @@ module Capybara
       # its `controller` null)
       # (…its policy container the one its entry kept, a reload's or a traversal's — kept by it where it is a new one's:
       # document_init.rs)
-      private def page_document_init(headers, referrer, controlled: true, **made)
+      private def page_document_init(status, headers, referrer, controlled: true, **made)
         url = page_url.to_s
         sw  = [@sw_partition, Native.site(url).to_s] if controlled && http_url?(url) && sw_registered?
-        document_init(url, headers: headers, referrer: referrer.to_s, sw: sw, entry: active_entry(@session_history), **made)
+        document_init(url, status: status, headers: headers, referrer: referrer.to_s, sw: sw, entry: active_entry(@session_history), **made)
       end
       # The session history entry `history`'s top-level navigable is at, as the engine names it — none of a history with
       # no entry yet (a window at its initial about:blank).
@@ -10868,7 +10868,7 @@ module Capybara
         # (…the document of its response, the Referer it sent its referrer, its reserved client its own)
         when 'document'
           body = document_payload(hop ? document : payload)
-          made[:headers] = hop.headers if hop
+          made.update(status: hop.status, headers: hop.headers) if hop
         end
         response ||= [hop.status, hop.headers] if hop
         sw  = [@sw_partition, Native.site(url).to_s] if hop && http_url?(url) && sw_registered?
@@ -10906,7 +10906,7 @@ module Capybara
       # origins and base URL, a reload's referrer) as it read them, the other isolate having none of them.
       private def made_elsewhere(made, init)
         read = made.key?(:creator) || made.key?(:about_origin)
-        made = made.except(:headers, :creator, :reload_referrer, :about_origin, :replay)
+        made = made.except(:status, :headers, :creator, :reload_referrer, :about_origin, :replay)
         read ? made.merge(origin: init['origin'], location_origin: init['locationOrigin'], about_base: init['aboutBase']) : made
       end
       # …the document it makes replacing the one it is at, the window's next document's realm returned: `init` what the
@@ -11101,12 +11101,12 @@ module Capybara
       # traversal's, kept by it where it is a new one's (document_init.rs); where a service worker may control it, a
       # fetch's matched in its top-level site, else (about:blank, srcdoc, a blob) its creator's, its container's document's
       # (Service Workers §2.5.1).
-      def frame_document_init(url, parent, realm, headers: nil, **made)
+      def frame_document_init(url, parent, realm, status: nil, headers: nil, **made)
         url = url.to_s
         if sw_registered?
           sw = http_url?(url) ? [@sw_partition, blob_partition_site(parent)] : [@sw_partition, nil, @worker_host.client_id(parent.to_i), document_origin(parent)]
         end
-        document_init(url.empty? ? 'about:blank' : url, headers: headers, parent_realm: parent.to_i, sw: sw, frame_entry: realm.to_i, **made)
+        document_init(url.empty? ? 'about:blank' : url, status: status, headers: headers, parent_realm: parent.to_i, sw: sw, frame_entry: realm.to_i, **made)
       end
       # Frame realm `realm_id`'s document made, its referrer `referrer` (its navigation's request's Referer): kept in its
       # session history entry, where it has none yet — the document state's (HTML), which a reload or a traversal to the
@@ -11568,7 +11568,7 @@ module Capybara
         # redirect or another origin made it anew — HTML "create navigation params by fetching", navigation_commit.rs
         # `made_again`)
         # (…what its response makes of it read off its headers once, by the engine: document_init.rs)
-        response = {client_id: hop.client_id, referrer: fetch.referrer, headers: hop.headers}
+        response = {client_id: hop.client_id, referrer: fetch.referrer, status: hop.status, headers: hop.headers}
         response.update(restored) unless fetch.redirected?
         if fetch.replay? && (history, id = frame_entry(realm_id))
           response[:history_state] = [history.entry(id)[:state]]
@@ -11587,6 +11587,7 @@ module Capybara
         restore_state: nil,
         history_state: nil,
         client_id: nil,
+        status: nil,
         headers: nil,
         inline: false,
         referrer: nil,
@@ -11619,6 +11620,7 @@ module Capybara
           'parent'       => parent.to_i,
           'clientId'     => client_id,
           'historyState' => history_state,
+          'status'       => status,
           'headers'      => headers,
           'init'         => seed['init'].merge('content_type' => content_type, 'referrer' => referrer, 'inline' => inline)
         )
@@ -12152,7 +12154,7 @@ module Capybara
         history_state = @session_history.take_starting_state
         # (…what it is made of — its type, its policy container, its referrer, its origin, its Refresh, its controller, its
         # opener policy: document_init.rs)
-        init = page_document_init(headers, referrer, **made)
+        init = page_document_init(@last_response_status, headers, referrer, **made)
         # (The outgoing page's due-now init ran back at the navigation's entry
         # point — `flush_outgoing_page_init`, called before anything commits.)
         # This IS the commit, so whatever that page stashed dies with it.
