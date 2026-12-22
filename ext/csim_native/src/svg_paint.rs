@@ -1,0 +1,709 @@
+// PAINTING an `<svg>` of the page (paint.rs): its content written out as an SVG document of its own, which the renderer
+// that rasterises an SVG IMAGE (image_decode.rs: usvg and resvg) draws — one renderer for both. What it is handed is
+// resolved: every element carries what the page's cascade computed for it (`fill`, `currentColor` and all, whether a
+// style sheet, a `style` or a presentation attribute said so), its geometry is svg_geometry.rs's — the one
+// `getBoundingClientRect` and a click go by — a `<use>` is the clone it makes, a text the outlines of its glyphs in the
+// faces the layout measured, and the document's units are the picture's pixels. It is left with what is a renderer's:
+// the paint servers, strokes, markers, clips, masks, filters and groups.
+//
+// Not painted: the text of a `<textPath>` along its path, `text-decoration`, a bitmap glyph (a colour emoji), a `<use>` of
+// another document, a `mask-image` that is no `<mask>`, `<image>`s inside a filter (`<feImage>`).
+
+use std::fmt::Write;
+
+use resvg::{tiny_skia, usvg};
+use rustc_hash::FxHashMap;
+use style::properties::ComputedValues;
+use style::servo_arc::Arc;
+use style::values::computed::url::ComputedUrl;
+use style_traits::ToCss;
+
+use crate::canvas::Region;
+use crate::canvas_path::Ring;
+use crate::canvas_state::Color;
+use crate::dom::{NodeData, NodeId, RealmArena};
+use crate::svg_geometry::{self as geometry, Affine, IDENTITY};
+
+// An `<svg>`'s content as a document in the picture's pixels, and the `<image>`s it draws, each a picture named
+// `image:N` by its place among them (a `<foreignObject>`'s, `object:N`, the painter's).
+pub(crate) struct Document {
+    pub(crate) text: String,
+    pub(crate) images: Vec<NodeId>,
+}
+// A `<foreignObject>` as the painter painted its content: its number, and where in the picture its pixels are.
+pub(crate) type Objects = FxHashMap<NodeId, (usize, [f64; 4])>;
+
+// The document of the outer `<svg>` `svg` (None: nothing to draw), whose viewport coordinates `page` maps to the
+// picture, `size` pixels.
+pub(crate) fn document(arena: &RealmArena, engine: &crate::style::StyleEngine, svg: NodeId, page: Affine, size: [f64; 2], objects: &Objects) -> Option<Document> {
+    let [x, y, w, h] = geometry::content_box(arena, svg)?;
+    let (m, vp) = geometry::root_map(arena, svg, w, h)?;
+    let page = geometry::then(&page, &geometry::translation(x, y));
+    let s = geometry::style(arena, svg)?;
+    let mut writer = Writer { arena, svg, objects, page, out: String::new(), defs: String::new(), made: FxHashMap::default(), ids: 0, images: Vec::new() };
+    let at = At { m: geometry::then(&page, &m), vp };
+    let body = geometry::with_instance_styles(engine, || {
+        crate::deep_stack::on_deep_stack(|| {
+            let effects = writer.effects(svg, &s, vp, false);
+            writer.group(&at.m, &effects, |w| w.children(arena.get(svg), at));
+            std::mem::take(&mut writer.out)
+        })
+    });
+    if !body.contains("<path") && !body.contains("<image") {
+        return None;
+    }
+    let [w, h] = size;
+    let text = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"><defs>{}</defs>{body}</svg>"#, writer.defs);
+    Some(Document { text, images: writer.images })
+}
+
+// What of `document` falls in `limit` (`[left, top, right, bottom]`, whole pixels), rasterised: its left, top, width and
+// height, and its RGBA pixels — None where nothing does. `images` and `objects` its pictures, each a PNG where it has one.
+type Picture = Option<std::sync::Arc<Vec<u8>>>;
+pub(crate) fn raster(document: &Document, limit: [f64; 4], images: &[Picture], objects: &[Picture]) -> Option<([f64; 4], Vec<u8>)> {
+    let picture = |name: &str| -> Picture {
+        let (kind, at) = name.split_once(':')?;
+        (if kind == "image" { images } else { objects }).get(at.parse::<usize>().ok()?)?.clone()
+    };
+    let options = usvg::Options {
+        image_href_resolver: usvg::ImageHrefResolver { resolve_string: Box::new(move |name, _| picture(name).map(usvg::ImageKind::PNG)), ..Default::default() },
+        ..Default::default()
+    };
+    let render = || {
+        let tree = usvg::Tree::from_str(&document.text, &options).ok()?;
+        let ink = tree.root().abs_layer_bounding_box();
+        let (left, top) = (f64::from(ink.left()).floor().max(limit[0]), f64::from(ink.top()).floor().max(limit[1]));
+        let (right, bottom) = (f64::from(ink.right()).ceil().min(limit[2]), f64::from(ink.bottom()).ceil().min(limit[3]));
+        if !(right > left && bottom > top) {
+            return None;
+        }
+        let mut pixmap = tiny_skia::Pixmap::new((right - left) as u32, (bottom - top) as u32)?;
+        resvg::render(&tree, tiny_skia::Transform::from_translate(-left as f32, -top as f32), &mut pixmap.as_mut());
+        Some(([left, top, right - left, bottom - top], crate::image_decode::unpremultiplied(&pixmap)))
+    };
+    // (…a document the renderer cannot take draws nothing, the rest of the page as it is)
+    crate::deep_stack::on_deep_stack(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(render))).ok().flatten()
+}
+// RGBA pixels as the PNG such a picture is, made for its speed.
+pub(crate) fn png([w, h]: [u32; 2], rgba: &[u8]) -> Picture {
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+    use image::ImageEncoder;
+    let mut out = Vec::new();
+    PngEncoder::new_with_quality(&mut out, CompressionType::Fast, FilterType::NoFilter).write_image(rgba, w, h, image::ExtendedColorType::Rgba8).ok()?;
+    Some(std::sync::Arc::new(out))
+}
+
+// Where an element is written: the map from its parent's user space to the picture, and the viewport its lengths'
+// percentages are of.
+#[derive(Clone, Copy)]
+struct At {
+    m: Affine,
+    vp: [f64; 2],
+}
+// What a resource was written as: for which viewport, and for which box where its bounding-box units were resolved.
+type Made = (NodeId, [u64; 2], Option<[u64; 4]>);
+
+struct Writer<'a> {
+    arena: &'a RealmArena,
+    svg: NodeId,
+    objects: &'a Objects,
+    // The map from the outer `<svg>`'s content box to the picture: what a stroke that does not scale is under.
+    page: Affine,
+    out: String,
+    // The resources written so far, and each one's id: None for one that is nothing, or still being written.
+    defs: String,
+    made: FxHashMap<Made, Option<String>>,
+    ids: usize,
+    images: Vec<NodeId>,
+}
+
+impl<'a> Writer<'a> {
+    // `content` written in a group of the transform `m` and the attributes `effects`.
+    fn group(&mut self, m: &Affine, effects: &str, content: impl FnOnce(&mut Self)) {
+        if *m == IDENTITY && effects.is_empty() {
+            return content(self);
+        }
+        let _ = write!(self.out, "<g{}{effects}>", transform("transform", m));
+        content(self);
+        self.out.push_str("</g>");
+    }
+    fn children(&mut self, n: Option<&NodeData>, at: At) {
+        for &c in n.iter().flat_map(|n| &n.children) {
+            self.element(c, at, [None; 2]);
+        }
+    }
+
+    // One element, in the painting order that is its place in the tree. `size` the `width` and `height` a `<use>` gives the
+    // `<svg>` it references, over its own.
+    fn element(&mut self, id: NodeId, at: At, size: [Option<f64>; 2]) {
+        let arena = self.arena;
+        let Some(n) = arena.get(id).filter(|n| geometry::is_svg(n) && !geometry::NOT_RENDERED.contains(&&*n.local_name)) else { return };
+        let Some(s) = geometry::style(arena, id).filter(|s| !geometry::undisplayed(arena, id, n, Some(s))) else { return };
+        // (…a container of `display: contents` is its children in its place, none of its own transform, viewport or
+        // effects theirs: CSS Display 3 Appendix B)
+        if geometry::boxless(&s) {
+            return match &*n.local_name {
+                "use" => self.instance(id, n, &s, at),
+                _ => self.children(Some(n), at),
+            };
+        }
+        let (own, vp) = geometry::into(arena, id, n, Some(&s), at.vp);
+        let at = At { m: geometry::then(&at.m, &own), vp };
+        let effects = self.effects(id, &s, vp, true);
+        match &*n.local_name {
+            "g" | "a" | "switch" => self.group(&own, &effects, |w| w.children(Some(n), at)),
+            "svg" => {
+                let [x, y, w, h] = geometry::inner_viewport(n, Some(&s), vp);
+                let rect = [x, y, size[0].unwrap_or(w), size[1].unwrap_or(h)];
+                self.group(&own, &effects, |w| w.viewport(n, &s, rect, at));
+            }
+            "use" => self.group(&own, &effects, |w| w.instance(id, n, &s, at)),
+            "text" => self.group(&own, &effects, |w| w.text(id, at)),
+            "image" if !geometry::invisible(&s) => self.group(&own, &effects, |w| w.image(id, n, &s, vp)),
+            // (…one of a `<use>`'s instance has no box, and so no content painted)
+            "foreignObject" if !geometry::in_use_instance() => {
+                let Some(&(object, [x, y, w, h])) = self.objects.get(&id) else { return };
+                let Some(back) = geometry::invert(&at.m) else { return };
+                self.group(&own, &effects, |writer| {
+                    let back = transform("transform", &back);
+                    let _ = write!(writer.out, r#"<g{back}><image x="{x}" y="{y}" width="{w}" height="{h}" image-rendering="optimizeSpeed" href="object:{object}"/></g>"#);
+                });
+            }
+            _ if !geometry::invisible(&s) && !geometry::disabled(n, Some(&s), vp) => {
+                let Some(d) = geometry::equivalent_path(n, Some(&s), vp).filter(|d| !d.is_empty()) else { return };
+                self.group(&own, &effects, |w| w.shape(n, &s, &d, at));
+            }
+            _ => {}
+        }
+    }
+    // The content of an `<svg>`, or of a `<symbol>`'s instance, in the viewport `rect` it establishes, which clips it
+    // unless its `overflow` is visible.
+    fn viewport(&mut self, n: &NodeData, s: &ComputedValues, rect @ [x, y, w, h]: [f64; 4], at: At) {
+        if !(w > 0.0 && h > 0.0) {
+            return;
+        }
+        let (map, vp) = geometry::viewbox_map(n, w, h);
+        let map = geometry::then(&geometry::translation(x, y), &map);
+        let clip = if s.get_box().overflow_x == style::computed_values::overflow_x::T::Visible {
+            String::new()
+        } else {
+            let id = self.id();
+            let _ = write!(self.defs, r#"<clipPath id="{id}">{}</clipPath>"#, rect_path(rect));
+            format!(r#" clip-path="url(#{id})""#)
+        };
+        let at = At { m: geometry::then(&at.m, &map), vp };
+        self.group(&IDENTITY, &clip, |writer| writer.group(&map, "", |writer| writer.children(Some(n), at)));
+    }
+    // The instance a `<use>` makes of the element it references (svg_geometry.rs `instance_bbox`, which its bounding box
+    // is of) — at its `x` and `y`, where it has a box of its own.
+    fn instance(&mut self, id: NodeId, n: &NodeData, s: &Arc<ComputedValues>, At { m, vp }: At) {
+        let arena = self.arena;
+        let Some((target, tn)) = geometry::use_target(arena, id, n).and_then(|t| Some((t, arena.get(t)?))) else { return };
+        let length = |name: &str, basis: f64| geometry::attr_length(n, Some(s), name, basis);
+        let step = if !geometry::boxless(s) { geometry::translation(length("x", vp[0]).unwrap_or(0.0), length("y", vp[1]).unwrap_or(0.0)) } else { IDENTITY };
+        let at = At { m: geometry::then(&m, &step), vp };
+        let size = [length("width", vp[0]), length("height", vp[1])];
+        geometry::expand_use(arena, id, Some(s), target, || {
+            self.group(&step, "", |w| {
+                if &*tn.local_name != "symbol" {
+                    return w.element(target, at, size);
+                }
+                let Some(ts) = geometry::style(arena, target) else { return };
+                let effects = w.effects(target, &ts, vp, true);
+                w.group(&IDENTITY, &effects, |w| w.viewport(tn, &ts, [0.0, 0.0, size[0].unwrap_or(vp[0]), size[1].unwrap_or(vp[1])], at));
+            });
+        });
+    }
+
+    fn shape(&mut self, n: &NodeData, s: &ComputedValues, d: &str, at: At) {
+        let d = escaped(d);
+        // (…dashes in units of the length its author gave the path: SVG 2 §9.6)
+        let dash_unit = match n.plain_attr("pathLength").and_then(|v| geometry::attr_length_of(v, None, 0.0)) {
+            Some(length) if length > 0.0 => geometry::path_length(&d) / length,
+            _ => 1.0,
+        };
+        let mut markers = String::new();
+        if matches!(&*n.local_name, "path" | "line" | "polyline" | "polygon") {
+            let svg = s.get_inherited_svg();
+            for (name, marker) in [("marker-start", &svg.marker_start), ("marker-mid", &svg.marker_mid), ("marker-end", &svg.marker_end)] {
+                let style::values::computed::url::UrlOrNone::Url(url) = marker else { continue };
+                if let Some(id) = self.reference(url, "marker").and_then(|marker| self.marker(marker, at)) {
+                    let _ = write!(markers, r#" {name}="url(#{id})""#);
+                }
+            }
+        }
+        let hints = hints(s);
+        let fill = self.fill(s, at.vp, None);
+        let (paint, line) = self.stroke(s, at.vp, None, dash_unit);
+        // (…a stroke that does not scale is one of the path as the outer `<svg>`'s content box has it: SVG 2 §8.12)
+        let still = s.get_svg().vector_effect.contains(style::values::computed::VectorEffect::NON_SCALING_STROKE) && paint != NO_STROKE;
+        let host = geometry::invert(&self.page).map(|back| geometry::then(&back, &at.m)).filter(|_| still);
+        let Some((host, back)) = host.and_then(|host| Some((host, geometry::invert(&host)?))) else {
+            let _ = write!(self.out, r#"<path d="{d}"{fill}{paint}{line}{hints}{markers}/>"#);
+            return;
+        };
+        let filled = format!(r#"<path d="{d}"{fill}{NO_STROKE}{line}{hints}{markers}/>"#);
+        let stroked = format!(r#"<path{} d="{}" fill="none"{paint}{line}{hints}/>"#, transform("transform", &back), geometry::mapped_path(&d, &host));
+        let under = hints.contains(r#"paint-order="stroke"#);
+        self.out.push_str(if under { &stroked } else { &filled });
+        self.out.push_str(if under { &filled } else { &stroked });
+    }
+    // An `<image>`, its picture in the rectangle its geometry gives as its `preserveAspectRatio` fits it.
+    fn image(&mut self, id: NodeId, n: &NodeData, s: &ComputedValues, vp: [f64; 2]) {
+        use style::computed_values::image_rendering::T as Rendering;
+        let Some([x0, y0, x1, y1]) = geometry::shape(n, Some(s), vp).and_then(|shape| geometry::shape_bbox(&shape)).filter(|b| b[2] > b[0] && b[3] > b[1]) else { return };
+        let fit = n.plain_attr("preserveAspectRatio").map_or_else(String::new, |v| format!(r#" preserveAspectRatio="{}""#, escaped(v)));
+        let rendering = if matches!(s.get_inherited_box().image_rendering, Rendering::Auto) { "" } else { r#" image-rendering="optimizeSpeed""# };
+        let (w, h) = (x1 - x0, y1 - y0);
+        let _ = write!(self.out, r#"<image x="{x0}" y="{y0}" width="{w}" height="{h}"{fit}{rendering} href="image:{}"/>"#, self.images.len());
+        self.images.push(id);
+    }
+    // A `<text>`: each fragment of its layout as its glyphs' outlines, filled and stroked as the element it is in is — a
+    // paint server's box the whole text's (SVG 2 §8.10: "the bounding box of the `text` element").
+    fn text(&mut self, id: NodeId, at: At) {
+        let arena = self.arena;
+        let bbox = geometry::text_bbox(arena, id, None, at.vp);
+        for fragment in geometry::text_layout(arena, id, None, at.vp).iter().flatten() {
+            let Some(s) = geometry::style(arena, fragment.owner).filter(|s| !geometry::invisible(s)) else { continue };
+            let Some(d) = glyphs(fragment, &s, geometry::scale_of(&at.m)) else { continue };
+            let (fill, (paint, line), hints) = (self.fill(&s, at.vp, bbox), self.stroke(&s, at.vp, bbox, 1.0), hints(&s));
+            let _ = write!(self.out, r#"<path d="{d}"{fill}{paint}{line}{hints}/>"#);
+        }
+    }
+
+    // ── what an element is painted with ─────────────────────────────────────────────────────────────────────────────
+
+    // …its fill; `bbox` the box a server's bounding-box units are of, where it is not the drawn path's own.
+    fn fill(&mut self, s: &ComputedValues, vp: [f64; 2], bbox: Option<[f64; 4]>) -> String {
+        use style::values::generics::basic_shape::FillRule;
+        let svg = s.get_inherited_svg();
+        let rule = if svg.fill_rule == FillRule::Evenodd { r#" fill-rule="evenodd""# } else { "" };
+        self.paint("fill", &svg.fill, opacity(&svg.fill_opacity), s, vp, bbox) + rule
+    }
+    // …its stroke, and the figures of its line — a dash's in units of `dash_unit`.
+    fn stroke(&mut self, s: &ComputedValues, vp: [f64; 2], bbox: Option<[f64; 4]>, dash_unit: f64) -> (String, String) {
+        use style::values::generics::svg::{GenericSVGLength as Length, GenericSVGStrokeDashArray as Dashes};
+        let svg = s.get_inherited_svg();
+        let width = 2.0 * geometry::half_stroke(s, vp);
+        let paint = if width > 0.0 { self.paint("stroke", &svg.stroke, opacity(&svg.stroke_opacity), s, vp, bbox) } else { NO_STROKE.to_owned() };
+        let mut line = format!(r#" stroke-width="{width}""#);
+        if paint == NO_STROKE {
+            return (paint, line);
+        }
+        let (basis, zoom) = (geometry::diagonal(vp), f64::from(s.effective_zoom.value()));
+        let cap = svg.clone_stroke_linecap().to_css_string();
+        let _ = write!(line, r#" stroke-linecap="{cap}" stroke-linejoin="{}" stroke-miterlimit="{}""#, svg.clone_stroke_linejoin().to_css_string(), svg.stroke_miterlimit.0);
+        if let Dashes::Values(dashes) = &svg.stroke_dasharray {
+            let dashes: Vec<String> = dashes.iter().map(|d| (geometry::px(&d.0, basis, zoom) * dash_unit).to_string()).collect();
+            if !dashes.is_empty() {
+                let offset = if let Length::LengthPercentage(lp) = &svg.stroke_dashoffset { geometry::px(lp, basis, zoom) * dash_unit } else { 0.0 };
+                let _ = write!(line, r#" stroke-dasharray="{}" stroke-dashoffset="{offset}""#, dashes.join(" "));
+            }
+        }
+        (paint, line)
+    }
+    // …one of the two: a colour, or a paint server's reference — its fallback for a reference to none, "none" with no
+    // fallback or a server that paints nothing (SVG 2 §13.2).
+    fn paint(&mut self, name: &str, paint: &style::values::computed::svg::SVGPaint, opacity: f64, s: &ComputedValues, vp: [f64; 2], bbox: Option<[f64; 4]>) -> String {
+        use style::values::generics::svg::{GenericSVGPaintFallback as Fallback, GenericSVGPaintKind as Kind};
+        let colored = |c: &style::values::computed::Color| {
+            let (color, alpha) = color(s, c);
+            format!(r#" {name}="{color}" {name}-opacity="{}""#, alpha * opacity)
+        };
+        let none = format!(r#" {name}="none""#);
+        match &paint.kind {
+            Kind::Color(c) => colored(c),
+            Kind::PaintServer(url) => {
+                let server = self.referenced(url).filter(|&(_, n)| matches!(&*n.local_name, "linearGradient" | "radialGradient" | "pattern"));
+                match (server, &paint.fallback) {
+                    (Some((server, _)), _) => self.server(server, vp, bbox).map_or(none, |id| format!(r#" {name}="url(#{id})" {name}-opacity="{opacity}""#)),
+                    (None, Fallback::Color(c)) => colored(c),
+                    (None, _) => none,
+                }
+            }
+            _ => none,
+        }
+    }
+    // …and as a whole (its group's attributes): its opacity, blending, clip, mask and filters. (An outer `<svg>`'s clip is
+    // its box's, which the painter lays down: not `clipped` here.)
+    fn effects(&mut self, id: NodeId, s: &ComputedValues, vp: [f64; 2], clipped: bool) -> String {
+        use style::computed_values::isolation::T as Isolation;
+        use style::computed_values::mix_blend_mode::T as Blend;
+        let mut out = String::new();
+        let effects = s.get_effects();
+        if effects.opacity != 1.0 {
+            let _ = write!(out, r#" opacity="{}""#, effects.opacity);
+        }
+        if effects.mix_blend_mode != Blend::Normal {
+            let _ = write!(out, r#" style="mix-blend-mode:{}""#, effects.mix_blend_mode.to_css_string());
+        } else if s.get_box().isolation == Isolation::Isolate {
+            out.push_str(r#" style="isolation:isolate""#);
+        }
+        if clipped {
+            if let Some(clip) = self.clip(id, s, vp) {
+                let _ = write!(out, r#" clip-path="url(#{clip})""#);
+            }
+        }
+        if let Some(mask) = self.mask(s, vp) {
+            let _ = write!(out, r#" mask="url(#{mask})""#);
+        }
+        let filters = self.filters(s);
+        if !filters.is_empty() {
+            let _ = write!(out, r#" filter="{}""#, escaped(&filters));
+        }
+        out
+    }
+
+    // ── resources ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+    // The element of the `<svg>`'s tree a `url(#id)` names (one of another document, which is not fetched, none).
+    fn referenced(&self, url: &ComputedUrl) -> Option<(NodeId, &'a NodeData)> {
+        let ComputedUrl::Invalid(reference) = url else { return None };
+        let id = geometry::referenced(self.arena, self.svg, reference)?;
+        Some((id, self.arena.get(id)?))
+    }
+    fn reference(&self, url: &ComputedUrl, tag: &str) -> Option<NodeId> {
+        self.referenced(url).filter(|(_, n)| &*n.local_name == tag).map(|(id, _)| id)
+    }
+    fn id(&mut self) -> String {
+        self.ids += 1;
+        format!("r{}", self.ids)
+    }
+    // The resource `id` written into the definitions once for each viewport it is asked in (and each box): its id there —
+    // none for one that `write` finds nothing in, or that comes back to itself.
+    fn resource(&mut self, id: NodeId, vp: [f64; 2], bbox: Option<[f64; 4]>, write: impl FnOnce(&mut Self, &str) -> Option<()>) -> Option<String> {
+        let key = (id, vp.map(f64::to_bits), bbox.map(|b| b.map(f64::to_bits)));
+        if let Some(made) = self.made.get(&key) {
+            return made.clone();
+        }
+        self.made.insert(key, None);
+        let name = self.id();
+        let out = std::mem::take(&mut self.out);
+        let written = geometry::expand(id, || write(self, &name));
+        let resource = std::mem::replace(&mut self.out, out);
+        let made = written.map(|()| {
+            self.defs.push_str(&resource);
+            name
+        });
+        self.made.insert(key, made.clone());
+        made
+    }
+
+    // A paint server (SVG 2 §13): a gradient or a pattern, each attribute it has not the one's its `href` references
+    // (`chain`). Its bounding-box units left to the renderer, or resolved where they are of a box `bbox` the path drawn
+    // has not.
+    fn server(&mut self, id: NodeId, vp: [f64; 2], bbox: Option<[f64; 4]>) -> Option<String> {
+        let chain = self.chain(id);
+        let arena = self.arena;
+        let attr = |name: &str| chain.iter().find_map(|&(_, n)| n.plain_attr(name));
+        let tag = &*arena.get(id)?.local_name;
+        let units = if tag == "pattern" { "patternUnits" } else { "gradientUnits" };
+        let boxed = attr(units) != Some("userSpaceOnUse");
+        let bbox = bbox.filter(|b| boxed && b[2] > b[0] && b[3] > b[1]);
+        self.resource(id, vp, bbox, |w, name| {
+            let s = geometry::style(arena, id);
+            let [fx, fy, fr] = if boxed { [1.0; 3] } else { [vp[0], vp[1], geometry::diagonal(vp)] };
+            let length = |name: &str, basis: f64, or: f64| attr(name).and_then(|v| geometry::attr_length_of(v, s.as_deref(), basis)).unwrap_or(or * basis);
+            let to_box = bbox.map_or(IDENTITY, |[x0, y0, x1, y1]| [x1 - x0, 0.0, 0.0, y1 - y0, x0, y0]);
+            let of_box = if boxed && bbox.is_none() { "objectBoundingBox" } else { "userSpaceOnUse" };
+            if tag == "pattern" {
+                let own = transform("patternTransform", &attr("patternTransform").map_or(IDENTITY, geometry::transform_list));
+                let [x, y, width, height] = [length("x", fx, 0.0), length("y", fy, 0.0), length("width", fx, 0.0), length("height", fy, 0.0)];
+                let ([x, y], [width, height]) = (geometry::apply(&to_box, x, y), [width * to_box[0], height * to_box[3]]);
+                if !(width > 0.0 && height > 0.0) {
+                    return None;
+                }
+                let mut fit = String::new();
+                for name in ["viewBox", "preserveAspectRatio", "patternContentUnits"] {
+                    if let Some(v) = attr(name) {
+                        let _ = write!(fit, r#" {name}="{}""#, escaped(v));
+                    }
+                }
+                let (content, cn) = *chain.iter().find(|(_, n)| n.children.iter().any(|&c| arena.is_element(c)))?;
+                let vp = attr("viewBox").map(geometry::numbers).filter(|v| v.len() == 4).map_or(vp, |v| [v[2], v[3]]);
+                let _ = write!(w.out, r#"<pattern id="{name}" patternUnits="{of_box}" x="{x}" y="{y}" width="{width}" height="{height}"{own}{fit}>"#);
+                geometry::expand(content, || w.children(Some(cn), At { m: w.page, vp }));
+                w.out.push_str("</pattern>");
+                return Some(());
+            }
+            let own = transform("gradientTransform", &geometry::then(&to_box, &attr("gradientTransform").map_or(IDENTITY, geometry::transform_list)));
+            let spread = attr("spreadMethod").map_or_else(String::new, |v| format!(r#" spreadMethod="{}""#, escaped(v)));
+            let _ = write!(w.out, r#"<{tag} id="{name}" gradientUnits="{of_box}"{own}{spread}"#);
+            if tag == "linearGradient" {
+                let line = [length("x1", fx, 0.0), length("y1", fy, 0.0), length("x2", fx, 1.0), length("y2", fy, 0.0)];
+                let _ = write!(w.out, r#" x1="{}" y1="{}" x2="{}" y2="{}">"#, line[0], line[1], line[2], line[3]);
+            } else {
+                let (cx, cy, r) = (length("cx", fx, 0.5), length("cy", fy, 0.5), length("r", fr, 0.5));
+                let focus = |name: &str, basis: f64, or: f64| if attr(name).is_some() { length(name, basis, 0.0) } else { or };
+                let (x, y) = (focus("fx", fx, cx), focus("fy", fy, cy));
+                let _ = write!(w.out, r#" cx="{cx}" cy="{cy}" r="{r}" fx="{x}" fy="{y}" fr="{}">"#, length("fr", fr, 0.0));
+            }
+            let stops = |n: &NodeData| -> Vec<NodeId> { n.children.iter().copied().filter(|&c| arena.get(c).is_some_and(|n| geometry::is_svg(n) && &*n.local_name == "stop")).collect() };
+            let stops = chain.iter().map(|(_, n)| stops(n)).find(|stops| !stops.is_empty())?;
+            for (stop, s) in stops.into_iter().filter_map(|stop| Some((arena.get(stop)?, geometry::style(arena, stop)?))) {
+                let offset = stop.plain_attr("offset").and_then(|v| geometry::attr_length_of(v, None, 1.0)).unwrap_or(0.0);
+                let svg = s.get_svg();
+                let (color, alpha) = color(&s, &svg.stop_color);
+                let _ = write!(w.out, r#"<stop offset="{offset}" stop-color="{color}" stop-opacity="{}"/>"#, alpha * f64::from(svg.stop_opacity));
+            }
+            let _ = write!(w.out, "</{tag}>");
+            Some(())
+        })
+    }
+    // …the elements `id` takes what it has not from: itself, then each its `href` references of its kind.
+    fn chain(&self, id: NodeId) -> Vec<(NodeId, &'a NodeData)> {
+        let pattern = |n: &NodeData| &*n.local_name == "pattern";
+        let mut chain: Vec<(NodeId, &NodeData)> = self.arena.get(id).map(|n| (id, n)).into_iter().collect();
+        while let Some(&(last, n)) = chain.last() {
+            let next = n.svg_href().and_then(|href| geometry::referenced(self.arena, last, href)).filter(|next| chain.iter().all(|(id, _)| id != next));
+            let Some((next, nn)) = next.and_then(|next| Some((next, self.arena.get(next)?))) else { break };
+            if pattern(nn) != pattern(n) || !matches!(&*nn.local_name, "linearGradient" | "radialGradient" | "pattern") {
+                break;
+            }
+            chain.push((next, nn));
+        }
+        chain
+    }
+
+    // A `<marker>` (SVG 2 §13.7).
+    fn marker(&mut self, id: NodeId, at: At) -> Option<String> {
+        let (arena, n) = (self.arena, self.arena.get(id)?);
+        self.resource(id, at.vp, None, |w, name| {
+            let s = geometry::style(arena, id)?;
+            let length = |name: &str, basis: f64, or: f64| geometry::attr_length(n, Some(&s), name, basis).unwrap_or(or);
+            let (width, height) = (length("markerWidth", at.vp[0], 3.0), length("markerHeight", at.vp[1], 3.0));
+            if !(width > 0.0 && height > 0.0) {
+                return None;
+            }
+            let (_, vp) = geometry::viewbox_map(n, width, height);
+            let place = |name: &str, k: usize| match n.plain_attr(name) {
+                Some("left" | "top") => 0.0,
+                Some("center") => vp[k] / 2.0,
+                Some("right" | "bottom") => vp[k],
+                _ => length(name, vp[k], 0.0),
+            };
+            let _ = write!(w.out, r#"<marker id="{name}" markerWidth="{width}" markerHeight="{height}" refX="{}" refY="{}""#, place("refX", 0), place("refY", 1));
+            for name in ["markerUnits", "orient", "viewBox", "preserveAspectRatio"] {
+                if let Some(v) = n.plain_attr(name) {
+                    let _ = write!(w.out, r#" {name}="{}""#, escaped(v));
+                }
+            }
+            w.out.push_str(if s.get_box().overflow_x == style::computed_values::overflow_x::T::Visible { r#" overflow="visible">"# } else { ">" });
+            w.children(Some(n), At { m: at.m, vp });
+            w.out.push_str("</marker>");
+            Some(())
+        })
+    }
+
+    // The mask of an element (CSS Masking 1 §7): the `<mask>` its `mask-image` names, by the luminance or the alpha of its
+    // content as its `mask-type` says.
+    fn mask(&mut self, s: &ComputedValues, vp: [f64; 2]) -> Option<String> {
+        use style::computed_values::mask_type::T as MaskType;
+        use style::values::generics::image::GenericImage as Image;
+        let id = s.get_svg().mask_image.0.iter().find_map(|image| if let Image::Url(url) = image { self.reference(url, "mask") } else { None })?;
+        let (arena, n) = (self.arena, self.arena.get(id)?);
+        self.resource(id, vp, None, |w, name| {
+            let s = geometry::style(arena, id)?;
+            let units = |name: &str, or: bool| n.plain_attr(name).map_or(or, |v| v == "objectBoundingBox");
+            let (boxed, content) = (units("maskUnits", true), units("maskContentUnits", false));
+            let named = |boxed: bool| if boxed { "objectBoundingBox" } else { "userSpaceOnUse" };
+            let basis = if boxed { [1.0; 2] } else { vp };
+            let length = |name: &str, k: usize, or: f64| geometry::attr_length(n, Some(&s), name, basis[k]).unwrap_or(or * basis[k]);
+            let [x, y, width, height] = [length("x", 0, -0.1), length("y", 1, -0.1), length("width", 0, 1.2), length("height", 1, 1.2)];
+            let kind = if s.get_svg().mask_type == MaskType::Alpha { r#" style="mask-type:alpha""# } else { "" };
+            let own = w.mask(&s, vp).map_or_else(String::new, |own| format!(r#" mask="url(#{own})""#));
+            let _ = write!(
+                w.out,
+                r#"<mask id="{name}" maskUnits="{}" maskContentUnits="{}" x="{x}" y="{y}" width="{width}" height="{height}"{kind}{own}>"#,
+                named(boxed),
+                named(content)
+            );
+            w.children(Some(n), At { m: w.page, vp });
+            w.out.push_str("</mask>");
+            Some(())
+        })
+    }
+
+    // The clip of an element (CSS Masking 1 §5): the `<clipPath>` its `clip-path` names, or its basic shape's region.
+    fn clip(&mut self, id: NodeId, s: &ComputedValues, vp: [f64; 2]) -> Option<String> {
+        use style::values::computed::basic_shape::ClipPath;
+        match &s.get_svg().clip_path {
+            ClipPath::None => None,
+            ClipPath::Url(url) => {
+                let clip = self.reference(url, "clipPath")?;
+                self.clip_path(clip, vp)
+            }
+            _ => {
+                let Region::Fill(rings, even_odd) = geometry::clip_region(self.arena, id, Some(s), vp)? else { return None };
+                let name = self.id();
+                let rule = if even_odd { r#" clip-rule="evenodd""# } else { "" };
+                let _ = write!(self.defs, r#"<clipPath id="{name}"><path d="{}"{rule}/></clipPath>"#, rings_path(&rings, 1.0, &IDENTITY));
+                Some(name)
+            }
+        }
+    }
+    fn clip_path(&mut self, id: NodeId, vp: [f64; 2]) -> Option<String> {
+        let (arena, n) = (self.arena, self.arena.get(id)?);
+        self.resource(id, vp, None, |w, name| {
+            let vp = geometry::clip_viewport(arena, id, || [0.0, 0.0, vp[0], vp[1]]);
+            let s = geometry::style(arena, id)?;
+            let m = transform("transform", &geometry::element_transform(arena, id, n, Some(&s), vp));
+            let units = if n.plain_attr("clipPathUnits") == Some("objectBoundingBox") { r#" clipPathUnits="objectBoundingBox""# } else { "" };
+            let own = w.clip(id, &s, vp).map_or_else(String::new, |own| format!(r#" clip-path="url(#{own})""#));
+            let _ = write!(w.out, r#"<clipPath id="{name}"{m}{units}{own}>"#);
+            for &c in &n.children {
+                w.clip_child(c, &IDENTITY, vp);
+            }
+            w.out.push_str("</clipPath>");
+            Some(())
+        })
+    }
+    // …one child of a `<clipPath>`, the area of its shape or its text, or of the one a `<use>` of it names (`clip_child_region`,
+    // the hit test's).
+    fn clip_child(&mut self, id: NodeId, m: &Affine, vp: [f64; 2]) {
+        use style::values::generics::basic_shape::FillRule;
+        let arena = self.arena;
+        let Some(n) = arena.get(id).filter(|n| geometry::is_svg(n)) else { return };
+        let Some(s) = geometry::style(arena, id).filter(|s| !geometry::undisplayed(arena, id, n, Some(s)) && !geometry::invisible(s)) else { return };
+        let (own, vp) = geometry::into(arena, id, n, Some(&s), vp);
+        let m = geometry::then(m, &own);
+        let d = match &*n.local_name {
+            "use" => {
+                let at = |name: &str, basis: f64| geometry::attr_length(n, Some(&s), name, basis).unwrap_or(0.0);
+                let step = geometry::then(&m, &geometry::translation(at("x", vp[0]), at("y", vp[1])));
+                let target = geometry::use_target(arena, id, n).filter(|&t| arena.get(t).is_some_and(|t| &*t.local_name != "use"));
+                target.and_then(|target| geometry::expand_use(arena, id, Some(&s), target, || self.clip_child(target, &step, vp)));
+                return;
+            }
+            "text" => {
+                let fragments = geometry::text_layout(arena, id, None, vp).unwrap_or_default();
+                fragments.iter().filter_map(|f| glyphs(f, geometry::style(arena, f.owner).as_deref()?, geometry::scale_of(&geometry::then(&self.page, &m)))).collect()
+            }
+            "image" | "foreignObject" => return,
+            _ => escaped(&geometry::equivalent_path(n, Some(&s), vp).unwrap_or_default()),
+        };
+        let clip = self.clip(id, &s, vp).map_or_else(String::new, |clip| format!(r#" clip-path="url(#{clip})""#));
+        let rule = if s.get_inherited_svg().clip_rule == FillRule::Evenodd { r#" clip-rule="evenodd""# } else { "" };
+        let _ = write!(self.out, r#"<path d="{d}"{}{rule}{clip}/>"#, transform("transform", &m));
+    }
+
+    // An element's filters (Filter Effects 1): each function as computed, each `<filter>` it names copied — its primitives
+    // as written, but for the colours the cascade gives them. One that names none is left out.
+    fn filters(&mut self, s: &ComputedValues) -> String {
+        use style::values::generics::effects::GenericFilter as Filter;
+        let mut out: Vec<String> = Vec::new();
+        for filter in s.get_effects().filter.0.iter() {
+            match filter {
+                Filter::Url(url) => {
+                    let Some(id) = self.reference(url, "filter") else { continue };
+                    let name = self.resource(id, [0.0; 2], None, |w, name| w.copied(id, Some(name)));
+                    out.extend(name.map(|name| format!("url(#{name})")));
+                }
+                Filter::DropShadow(shadow) => {
+                    let (color, alpha) = color(s, &shadow.color);
+                    let color = color.replacen("rgb(", "rgba(", 1).replace(')', &format!(",{alpha})"));
+                    out.push(format!("drop-shadow({color} {}px {}px {}px)", shadow.horizontal.px(), shadow.vertical.px(), shadow.blur.0.px()));
+                }
+                function => out.push(function.to_css_string()),
+            }
+        }
+        out.join(" ")
+    }
+    fn copied(&mut self, id: NodeId, name: Option<&str>) -> Option<()> {
+        let arena = self.arena;
+        let n = arena.get(id)?;
+        let tag = &*n.local_name;
+        let _ = write!(self.out, "<{tag}");
+        if let Some(name) = name {
+            let _ = write!(self.out, r#" id="{name}""#);
+        }
+        const COLORS: [&str; 3] = ["flood-color", "flood-opacity", "lighting-color"];
+        for (key, value) in &n.attributes {
+            let plain = key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') && !matches!(key.as_str(), "id" | "class" | "style" | "xmlns" | "href");
+            if plain && !COLORS.contains(&key.as_str()) {
+                let _ = write!(self.out, r#" {key}="{}""#, escaped(value));
+            }
+        }
+        if let Some(s) = geometry::style(arena, id) {
+            let svg = s.get_svg();
+            let (flood, alpha) = color(&s, &svg.flood_color);
+            let _ = write!(self.out, r#" flood-color="{flood}" flood-opacity="{}" lighting-color="{}""#, alpha * f64::from(svg.flood_opacity), color(&s, &svg.lighting_color).0);
+        }
+        self.out.push('>');
+        for &c in &n.children {
+            if arena.get(c).is_some_and(|n| geometry::is_svg(n) && n.local_name.starts_with("fe") && n.local_name.bytes().all(|b| b.is_ascii_alphanumeric())) {
+                self.copied(c, None);
+            }
+        }
+        let _ = write!(self.out, "</{tag}>");
+        Some(())
+    }
+}
+
+const NO_STROKE: &str = r#" stroke="none""#;
+
+// The order an element's fill, stroke and markers are painted in, and how its edges are.
+fn hints(s: &ComputedValues) -> String {
+    use style::computed_values::shape_rendering::T as Rendering;
+    let svg = s.get_inherited_svg();
+    let mut out = String::new();
+    let order = svg.paint_order.to_css_string();
+    if order != "normal" {
+        let _ = write!(out, r#" paint-order="{order}""#);
+    }
+    match svg.shape_rendering {
+        Rendering::Auto => {}
+        Rendering::Optimizespeed => out.push_str(r#" shape-rendering="optimizeSpeed""#),
+        Rendering::Crispedges => out.push_str(r#" shape-rendering="crispEdges""#),
+        Rendering::Geometricprecision => out.push_str(r#" shape-rendering="geometricPrecision""#),
+    }
+    out
+}
+// A computed colour as the document writes it, and its alpha.
+fn color(s: &ComputedValues, color: &style::values::computed::Color) -> (String, f64) {
+    let Color { rgb: [r, g, b], a, .. } = Color::of(s.resolve_color(color));
+    (format!("rgb({r},{g},{b})"), a)
+}
+fn opacity(opacity: &style::values::computed::svg::SVGOpacity) -> f64 {
+    match opacity {
+        style::values::generics::svg::GenericSVGOpacity::Opacity(o) => f64::from(*o),
+        _ => 1.0,
+    }
+}
+// …a transform, nothing for the identity.
+fn transform(name: &str, m: &Affine) -> String {
+    let [a, b, c, d, e, f] = *m;
+    if *m == IDENTITY { String::new() } else { format!(r#" {name}="matrix({a} {b} {c} {d} {e} {f})""#) }
+}
+// …text in an attribute.
+fn escaped(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;")
+}
+fn rect_path([x, y, w, h]: [f64; 4]) -> String {
+    format!(r#"<path d="M{x} {y}h{w}v{h}h{}z"/>"#, -w)
+}
+// The outlines of rings, each point divided by `scale` and under `m`.
+fn rings_path(rings: &[Ring], scale: f64, m: &Affine) -> String {
+    let mut out = String::new();
+    for ring in rings {
+        for (i, &(x, y)) in ring.iter().enumerate() {
+            let [x, y] = geometry::apply(m, x / scale, y / scale);
+            let _ = write!(out, "{}{x} {y}", if i == 0 { 'M' } else { 'L' });
+        }
+        out.push('Z');
+    }
+    out
+}
+// A text fragment's glyphs, as path data in the text's user space — outlined at the size they are drawn at (`scale`), so
+// that their curves are as fine as the picture shows them. None for a fragment of white space.
+fn glyphs(fragment: &geometry::Fragment, s: &ComputedValues, scale: f64) -> Option<String> {
+    let text = String::from_utf16_lossy(&fragment.chars);
+    if text.trim().is_empty() || fragment.face.handle < 0 {
+        return None;
+    }
+    let rtl = s.get_inherited_box().direction == style::computed_values::direction::T::Rtl;
+    let spacing = fragment.spacing.map(|v| v * scale);
+    let set = || crate::text::rings(&text, fragment.face.handle, fragment.size * scale, rtl, spacing, fragment.advance * scale);
+    let rings = crate::font::probing(|| std::panic::catch_unwind(set)).ok()?;
+    Some(rings_path(&rings, scale, &fragment.map()))
+}

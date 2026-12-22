@@ -1,0 +1,337 @@
+# frozen_string_literal: true
+
+require 'capybara/simulated'
+require 'tmpdir'
+require_relative 'support/raster'
+require_relative 'support/session_teardown'
+
+# An `<svg>`'s graphics in a screenshot (ext/csim_native/src/svg_paint.rs): a few pixels of each shape, well inside or
+# outside its edges — antialiasing is the renderer's own. Every colour is the one Chrome 158 has at that pixel; Firefox's
+# are the same where the example does not say otherwise.
+RSpec.describe 'painted SVG' do
+  def white = [255, 255, 255]
+  def black = [0, 0, 0]
+
+  def painted(body, css: '')
+    html = %(<!doctype html><meta charset=utf-8><style>body{margin:0;font:16px "Liberation Sans"}svg{display:block}#{css}</style>#{body})
+    Capybara.register_driver(:sim_svg) {|a| Capybara::Simulated::Driver.new(a, viewport: [240, 200]) }
+    session = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [html]] }, mode: :sim_svg)
+    session.visit '/'
+    Dir.mktmpdir {|dir| Raster.read(session.save_screenshot(File.join(dir, 'shot.png'))) }
+  end
+
+  # The colours at `points` are `colors`, each channel within `tolerance`.
+  def expect_pixels(image, expected, tolerance: 3)
+    off = expected.reject {|(x, y), color| image[x, y].first(3).zip(color).all? {|a, b| (a - b).abs <= tolerance } }
+    expect(off.to_h {|(x, y), color| [[x, y], {is: image[x, y].first(3), chrome: color}] }).to eq({})
+  end
+
+  it 'paints the basic shapes and a path, filled and stroked' do
+    image = painted(<<~HTML)
+      <svg width=240 height=200>
+        <rect x=10 y=10 width=40 height=30 rx=15 fill=green />
+        <circle cx=80 cy=25 r=15 fill=none stroke=red stroke-width=6 />
+        <ellipse cx=130 cy=25 rx=20 ry=8 fill="rgb(0 0 255 / .5)"/>
+        <line x1=10 y1=60 x2=50 y2=60 stroke=purple stroke-width=8 />
+        <polyline points="70,50 90,70 110,50" fill=orange />
+        <polygon points="130,50 170,50 150,80" fill=teal />
+        <path d="M10 90h50v50h-50z M20 100h30v30h-30z" fill-rule=evenodd />
+        <path d="M80 90h50v50h-50z M90 100h30v30h-30z"/>
+      </svg>
+    HTML
+    expect_pixels(image, {
+      [30, 25]  => [0, 128, 0],
+      [11, 11]  => white,
+      [80, 25]  => white,
+      [65, 25]  => [255, 0, 0],
+      [130, 25] => [127, 127, 255],
+      [30, 57]  => [128, 0, 128],
+      [90, 55]  => [255, 165, 0],
+      [150, 60] => [0, 128, 128],
+      [15, 95]  => black,
+      [35, 115] => white,
+      [105, 115] => black
+    })
+  end
+
+  # Presentation attributes are the cascade's lowest rules; `currentColor` and a custom property are the element's own.
+  it 'paints each shape as the cascade styles it' do
+    image = painted(<<~HTML, css: '.icon{color:#dc143c} .t{fill:#0a0} g{--c:#00f} .v{fill:var(--c)} .none{stroke:none}')
+      <svg class=icon width=240 height=60 fill=none stroke=currentColor stroke-width=10>
+        <path d="M0 20h40"/><rect class=t x=50 width=30 height=30 fill=red stroke=none />
+        <g><rect class=v x=90 width=30 height=30 stroke=none /></g>
+        <path class=none d="M130 20h40"/><path d="M180 20h40" stroke-width=2 style="stroke-width:16px;stroke:#088"/>
+        <rect y=40 width=30 height=20 visibility=hidden fill=red /><rect x=50 y=40 width=30 height=20 display=none fill=red />
+      </svg>
+    HTML
+    expect_pixels(image, {
+      [20, 17]  => [220, 20, 60],
+      [65, 15]  => [0, 170, 0],
+      [105, 15] => [0, 0, 255],
+      [150, 20] => white,
+      [200, 14] => [0, 136, 136],
+      [15, 50]  => white,
+      [65, 50]  => white
+    })
+  end
+
+  it 'draws a stroke with its dashes, caps, joins and the units they are in' do
+    image = painted(<<~HTML)
+      <svg width=240 height=200 stroke=black stroke-width=10 fill=none>
+        <path d="M10 10h80" stroke-dasharray="20 10"/><path d="M110 10h80" stroke-dasharray="20 10" stroke-dashoffset=20 />
+        <path d="M10 30h80" stroke-dasharray="1 1" pathLength=4 />
+        <path d="M20 60h20" stroke-linecap=round /><path d="M70 60h20" stroke-linecap=square /><path d="M120 60h20"/>
+        <path d="M10 130v-30h30"/><path d="M60 130v-30h30" stroke-linejoin=round /><path d="M110 130v-30h30" stroke-linejoin=bevel />
+        <svg x=0 y=140 width=100 height=50 viewBox="0 0 10 50" preserveAspectRatio=none><path d="M5 0V50" vector-effect=non-scaling-stroke /></svg>
+      </svg>
+    HTML
+    expect_pixels(image, {
+      [20, 10]  => black,
+      [35, 10]  => white,
+      [115, 10] => white,
+      [125, 10] => black,
+      [20, 30]  => black,
+      [40, 30]  => white,
+      [60, 30]  => black,
+      [17, 60]  => black,
+      [15, 55]  => white,
+      [66, 56]  => black,
+      [117, 60] => white,
+      [6, 96]   => black,
+      [55, 95]  => white,
+      [58, 98]  => black,
+      [106, 96] => white,
+      [50, 165] => black,
+      [40, 165] => white,
+      [60, 165] => white
+    })
+  end
+
+  it 'fills from gradients and patterns, and their fallback' do
+    image = painted(<<~HTML)
+      <svg width=240 height=200><defs>
+        <linearGradient id=lg><stop stop-color=red /><stop offset=1 style="stop-color:blue"/></linearGradient>
+        <linearGradient id=down href="#lg" x2=0 y2=1 /><linearGradient id=user href="#lg" gradientUnits=userSpaceOnUse x1=0 x2=200 />
+        <radialGradient id=rg><stop stop-color=yellow /><stop offset=1 stop-color=green stop-opacity=.5 /></radialGradient>
+        <pattern id=dots width=20 height=20 patternUnits=userSpaceOnUse><rect width=10 height=10 fill=teal /></pattern></defs>
+        <rect width=100 height=40 fill="url(#lg)"/><rect x=120 width=40 height=40 fill="url(#down)"/>
+        <rect x=0 y=50 width=100 height=40 fill="url(#user)"/><rect x=120 y=50 width=40 height=40 fill="url(#rg)"/>
+        <rect y=100 width=100 height=40 fill="url(#dots)"/>
+        <rect x=120 y=100 width=40 height=40 fill="url(#gone) lime"/><rect x=170 y=100 width=40 height=40 fill="url(#gone)"/>
+      </svg>
+    HTML
+    expect_pixels(image, {
+      [2, 20]   => [249, 0, 6],
+      [50, 20]  => [126, 0, 129],
+      [97, 20]  => [6, 0, 249],
+      [140, 2]  => [239, 0, 16],
+      [140, 37] => [16, 0, 239],
+      [99, 70]  => [128, 0, 127],
+      [140, 70] => [246, 250, 5],
+      [121, 51] => [127, 191, 127],
+      [5, 105]  => [0, 128, 128],
+      [15, 105] => white,
+      [25, 125] => [0, 128, 128],
+      [140, 120] => [0, 255, 0],
+      [190, 120] => white
+    }, tolerance: 4)
+  end
+
+  # A group's opacity is of what it paints as one: no overlap shows through.
+  it 'composes a group: its opacity, transform, clip, mask and filter' do
+    image = painted(<<~HTML)
+      <svg width=240 height=200>
+        <g opacity=.5><rect width=30 height=30 fill=red /><rect x=15 y=15 width=30 height=30 fill=blue /></g>
+        <g transform="translate(80 20) rotate(45)"><rect x=-10 y=-10 width=20 height=20 fill=olive /></g>
+        <rect x=120 y=10 width=20 height=20 style="transform:translateX(30px) scale(2);transform-box:fill-box;transform-origin:0 0" fill=gray />
+        <clipPath id=round><circle cx=30 cy=80 r=20 /></clipPath><rect x=0 y=50 width=60 height=60 fill=teal clip-path="url(#round)"/>
+        <clipPath id=half clipPathUnits=objectBoundingBox><rect width=.5 height=1 /></clipPath><rect x=70 y=60 width=40 height=40 fill=navy clip-path="url(#half)"/>
+        <rect x=120 y=60 width=40 height=40 fill=purple style="clip-path:inset(0 0 50% 0)"/>
+        <mask id=hole><rect width=240 height=200 fill=white /><circle cx=30 cy=140 r=10 /></mask><rect y=120 width=60 height=40 fill=brown mask="url(#hole)"/>
+        <mask id=soft style="mask-type:alpha"><rect x=70 y=120 width=60 height=40 opacity=.5 /></mask><rect x=70 y=120 width=60 height=40 mask="url(#soft)"/>
+        <filter id=flood><feFlood flood-color=lime /></filter><rect x=140 y=120 width=40 height=40 filter="url(#flood)" fill=red />
+      </svg>
+    HTML
+    expect_pixels(image, {
+      [5, 5]    => [255, 127, 127],
+      [22, 22]  => [127, 127, 255],
+      [80, 9]   => [128, 128, 0],
+      [70, 10]  => white,
+      [125, 20] => white,
+      [185, 45] => [128, 128, 128],
+      [30, 65]  => [0, 128, 128],
+      [5, 55]   => white,
+      [80, 80]  => [0, 0, 128],
+      [100, 80] => white,
+      [140, 70] => [128, 0, 128],
+      [140, 90] => white,
+      [30, 140] => white,
+      [10, 140] => [165, 42, 42],
+      [100, 140] => [127, 127, 127],
+      [160, 140] => [0, 255, 0]
+    })
+  end
+
+  it 'maps a viewBox to its viewport, and clips to it' do
+    image = painted(<<~HTML)
+      <svg width=100 height=50 viewBox="0 0 10 10"><rect width=10 height=10 fill=red /></svg>
+      <svg width=100 height=50 viewBox="0 0 10 10" preserveAspectRatio="xMinYMin slice"><rect y=4 width=10 height=6 fill=blue /></svg>
+      <svg width=100 height=50 viewBox="0 0 10 10" preserveAspectRatio=none><rect width=5 height=10 fill=green /></svg>
+      <svg width=50 height=30 style="overflow:visible"><rect x=40 width=40 height=20 fill=teal /><svg x=100 width=20 height=20><rect width=60 height=20 /></svg></svg>
+    HTML
+    expect_pixels(image, {
+      [10, 25]  => white,
+      [50, 25]  => [255, 0, 0],
+      [85, 25]  => white,
+      [50, 85]  => white,
+      [50, 95]  => [0, 0, 255],
+      [110, 95] => white,
+      [40, 125] => [0, 128, 0],
+      [60, 125] => white,
+      [70, 160] => [0, 128, 128],
+      [110, 160] => black,
+      [130, 160] => white
+    })
+  end
+
+  # What a `<use>` references inherits from the `<use>`, not from where it was written (SVG 2 §5.6.1).
+  it 'paints a referenced symbol as its use styles it' do
+    image = painted(<<~HTML)
+      <svg style="display:none" fill=red><symbol id=icon viewBox="0 0 10 10"><rect width=10 height=5 /></symbol><g id=pair><rect width=20 height=20 /><rect x=30 width=20 height=20 fill=lime /></g></svg>
+      <svg width=240 height=100 color=navy><use href="#icon" width=40 height=40 fill=currentColor />
+        <use xlink:href="#icon" x=50 width=40 height=40 fill=orange opacity=.5 /><use href="#pair" x=100 y=10 fill=purple /><use id=self href="#self"/></svg>
+    HTML
+    expect_pixels(image, {
+      [20, 10]  => [0, 0, 128],
+      [20, 30]  => white,
+      [70, 10]  => [255, 210, 127],
+      [110, 20] => [128, 0, 128],
+      [140, 20] => [0, 255, 0]
+    })
+  end
+
+  it 'draws the markers of a path at its vertices' do
+    image = painted(<<~HTML)
+      <svg width=240 height=100><marker id=box markerWidth=10 markerHeight=10 refX=5 refY=5 markerUnits=userSpaceOnUse><rect width=10 height=10 fill=blue /></marker>
+        <marker id=arrow viewBox="0 0 10 10" refX=0 refY=5 markerWidth=5 markerHeight=5 orient=auto><path d="M0 0L10 5L0 10z" fill=red /></marker>
+        <polyline points="20,20 60,60 100,20" fill=none stroke=black marker-start="url(#box)" marker-mid="url(#box)"/>
+        <path d="M150 20V50" stroke=black stroke-width=4 marker-end="url(#arrow)"/></svg>
+    HTML
+    expect_pixels(image, {
+      [17, 23]  => [0, 0, 255],
+      [57, 63]  => [0, 0, 255],
+      [104, 17] => white,
+      [150, 60] => [255, 0, 0],
+      [143, 52] => [255, 0, 0],
+      [143, 66] => white
+    })
+  end
+
+  # (…a picture of two pixels, red and blue)
+  it 'draws an image fitted to its rectangle' do
+    png   = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVQI12P4z8DAwPAfAAcAAf921adgAAAAAElFTkSuQmCC'
+    image = painted(%(<svg width=240 height=100><image href="#{png}" width=80 height=80 preserveAspectRatio=none /><image href="#{png}" x=100 width=80 height=80 /></svg>))
+    expect_pixels(image, {
+      [5, 5]    => [255, 0, 0],
+      [75, 75]  => [0, 0, 255],
+      [105, 5]  => white,
+      [105, 40] => [255, 0, 0],
+      [175, 40] => [0, 0, 255]
+    })
+  end
+
+  # …filled, stroked and anchored; a run of its own turned by its transform, as no HTML text is yet.
+  it "paints a text's glyphs" do
+    image = painted(<<~HTML)
+      <svg width=240 height=200><text x=120 y=40 font-size=40 text-anchor=middle fill=red>HH</text>
+        <text x=10 y=90 font-size=40><tspan fill=blue>I</tspan><tspan dx=20 fill=green>I</tspan></text>
+        <text transform="translate(100 60) rotate(90)" font-size=40 font-weight=bold>I</text>
+        <text x=10 y=150 font-size=60 font-weight=bold fill=none stroke=teal stroke-width=4>I</text></svg>
+    HTML
+    columns = ->(rows, hit) { (0...240).select {|x| rows.any? {|y| hit.(image[x, y].first(3)) } } }
+    red     = columns.(20..30, ->((r, g, _)) { r > 200 && g < 100 })
+    expect([red.first, red.last]).to match([be_within(2).of(95), be_within(2).of(144)])
+    expect(columns.(75..80, ->((r, _, b)) { b > 200 && r < 100 }).first).to be_within(1).of(14)
+    expect(columns.(75..80, ->((r, g, _)) { g.between?(100, 140) && r < 60 }).first).to be_within(1).of(45)
+    # (…the bar of a bold `I`, 8 high and 28 long, lying down)
+    expect_pixels(image, {[115, 65] => black, [125, 65] => black, [115, 80] => white})
+    expect_pixels(image, {[18, 130] => white, [14, 130] => [0, 128, 128]}, tolerance: 60)
+  end
+
+  # The boxes in a `<foreignObject>` are of the picture its containers make: faded, masked and covered with the rest of it.
+  it "composes a foreignObject's content with its containers" do
+    image = painted(<<~HTML, css: '.a{height:40px;background:#00f}.b{position:relative;z-index:9;left:20px;top:-20px;width:40px;height:40px;background:#f00}')
+      <svg width=240 height=200><g opacity=.5><rect width=30 height=30 fill=lime /><foreignObject x=10 y=10 width=80 height=80><div class=a></div><div class=b></div></foreignObject></g>
+        <rect x=40 y=40 width=20 height=20 fill=black />
+        <mask id=m><rect x=100 width=20 height=100 fill=white /></mask><g mask="url(#m)"><foreignObject x=100 width=60 height=40><div class=a></div></foreignObject></g></svg>
+    HTML
+    expect_pixels(image, {
+      [5, 5]    => [127, 255, 127],
+      [20, 20]  => [127, 127, 255],
+      [35, 35]  => [255, 127, 127],
+      [50, 50]  => black,
+      [110, 20] => [0, 0, 255],
+      [140, 20] => white
+    })
+  end
+
+  # The `<svg>` is a box of the page's: turned, clipped, scrolled and stacked with the others.
+  it 'paints its picture where its box paints' do
+    image = painted(<<~HTML, css: '.w{position:absolute}')
+      <div class=w style="left:50px;top:10px;transform:rotate(90deg);transform-origin:0 0"><svg width=60 height=30><rect width=30 height=30 fill=red /><rect x=30 width=60 height=30 fill=blue /></svg></div>
+      <div class=w style="left:80px;top:10px;width:40px;height:40px;overflow:hidden;border-radius:20px"><svg width=100 height=100><rect width=100 height=100 fill=teal /></svg></div>
+      <svg class=w style="left:140px;top:10px" width=40 height=40><rect width=40 height=40 /></svg><div class=w style="left:150px;top:20px;width:10px;height:10px;background:lime"></div>
+      <svg class=w style="left:20px;top:100px;border:5px solid red;padding:10px;background:yellow" width=30 height=30><rect width=99 height=99 fill=green /></svg>
+      <div class=w id=sc style="left:100px;top:100px;width:50px;height:50px;overflow:auto"><div style="height:40px"></div><svg width=50 height=100><rect width=50 height=20 fill=purple /></svg></div><script>sc.scrollTop = 40</script>
+    HTML
+    expect_pixels(image, {
+      [35, 20]  => [255, 0, 0],
+      [35, 55]  => [0, 0, 255],
+      [35, 75]  => white,
+      [55, 20]  => white,
+      [100, 30] => [0, 128, 128],
+      [82, 12]  => white,
+      [145, 15] => black,
+      [155, 25] => [0, 255, 0],
+      [22, 120] => [255, 0, 0],
+      [30, 120] => [255, 255, 0],
+      [50, 130] => [0, 128, 0],
+      [70, 130] => [255, 255, 0],
+      [110, 110] => [128, 0, 128],
+      [110, 130] => white
+    })
+  end
+
+  # A clip's or a mask's text is laid out by nothing before the painter: its face is asked for then.
+  it 'clips to the glyphs of a text no layout measured' do
+    image = painted('<svg width=240 height=100><clipPath id=c><text y=60 font-size=60 font-weight=bold font-style=italic font-family=monospace>H</text></clipPath><rect width=240 height=100 fill=red clip-path="url(#c)"/></svg>')
+    ink = (0...100).sum {|y| (0...240).count {|x| image[x, y].first(3) != white } }
+    expect(ink).to be_between(300, 2000)
+  end
+
+  # A document of SVG alone has the root the page's box is.
+  it "paints an SVG document's root" do
+    app = ->(_) { [200, {'content-type' => 'image/svg+xml'}, ['<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 10 10"><rect width="5" height="10" fill="teal"/></svg>']] }
+    session = simulated_session(app)
+    session.visit '/'
+    image = Dir.mktmpdir {|dir| Raster.read(session.save_screenshot(File.join(dir, 'shot.png'))) }
+    expect_pixels(image, {[25, 50] => [0, 128, 128], [75, 50] => white})
+  end
+
+  # (…the `<a>`'s Firefox's: Chrome renders none of it, where CSS Display 3 Appendix B hoists the contents of every rendered
+  # container)
+  it 'paints the content of a boxless container in its place' do
+    image = painted(<<~HTML)
+      <svg width=240 height=100><g style="display:contents" transform="translate(100)" opacity=.2 clip-path="inset(50%)"><rect width=20 height=20 fill=red /></g>
+        <svg style="display:contents" x=100 width=1 height=1><rect y=30 width=20 height=20 fill=blue /></svg><a style="display:contents"><rect y=60 width=20 height=20 fill=green /></a>
+        <rect x=50 width=20 height=20 style="display:contents"/></svg><svg width=50 height=50 style="display:contents"><rect width=50 height=50 /></svg>
+    HTML
+    expect_pixels(image, {
+      [10, 10]  => [255, 0, 0],
+      [10, 40]  => [0, 0, 255],
+      [10, 70]  => [0, 128, 0],
+      [60, 10]  => white,
+      [25, 125] => white
+    })
+  end
+end

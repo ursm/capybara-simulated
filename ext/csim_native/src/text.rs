@@ -557,6 +557,31 @@ fn outlines(placed: &[Placed]) -> (Vec<Ring>, Vec<Sprite>, Option<(f64, f64)>) {
     (pen.rings, sprites, edges)
 }
 
+// The outlines of `text` set in the face `handle` at `size` px, as `outlines` has them — its glyphs, where a letter or a
+// word is `spacing` [letter, word] px from the next, each at the pen its advance and its spacing leave — condensed to
+// `width` where the shaped line is wider: an SVG `<text>`'s stretch, whose advance the layout measured (svg_paint.rs).
+pub(crate) fn rings(text: &str, handle: i32, size: f64, rtl: bool, spacing: [f64; 2], width: f64) -> Vec<Ring> {
+    let (placed, advance) = shape(text, handle, size, true, rtl);
+    if spacing == [0.0; 2] {
+        let squeeze = if advance > width && width > 0.0 { width / advance } else { 1.0 };
+        let mut rings = outlines(&placed).0;
+        rings.iter_mut().flatten().for_each(|p| p.0 *= squeeze);
+        return rings;
+    }
+    let mut out = Vec::new();
+    let mut pen = 0.0;
+    for (i, c) in text.char_indices() {
+        let after = i + c.len_utf8();
+        let step = shape(&text[..after], handle, size, true, rtl).1 - shape(&text[..i], handle, size, true, rtl).1;
+        let step = step + spacing[0] + if matches!(c, ' ' | '\u{a0}') { spacing[1] } else { 0.0 };
+        let at = if rtl { width - pen - step } else { pen };
+        let glyph = outlines(&shape(&text[i..after], handle, size, true, rtl).0).0;
+        out.extend(glyph.into_iter().map(|ring| ring.into_iter().map(|(x, y)| (x + at, y)).collect()));
+        pen += step;
+    }
+    out
+}
+
 // A glyph's outline `rings` at `size` px in a synthesized bold: Skia's fake bold, which Chrome draws — the outline
 // stroked as well as filled, by a line of 1/24 of the size at 9px and under, 1/32 at 36px and over, and between them in
 // proportion.
