@@ -202,7 +202,7 @@ fn link_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8
                 let url = url_of(scope, doc, href.as_deref());
                 let request = as_it_begins(scope, cid, planned, el, kind);
                 let integrity = attr_integrity.map(|_| integrity.clone());
-                crate::module_map::preload_begin(scope, cid, host, url, (request, integrity), destination, kind)?
+                crate::module_map::preload_begin(scope, cid, host, el, url, (request, integrity), destination, kind)?
             }
             None => None,
         };

@@ -357,6 +357,63 @@ RSpec.describe 'Content Security Policy' do
   end
 
   # (…Chrome 159 and Firefox 162 measured 2026-12-22, alike but where a comment says)
+  # A script's nonce and its parser metadata are those of every script it imports, statically or by an `import()` (HTML
+  # "descendant script fetch options", CSP §6.7.2.3) — an event handler's `import()` the default options', no nonce and
+  # not parser-inserted. Chrome 159 and Firefox 162 alike, measured 2026-12-22, but for a string timer's, which HTML gives
+  # the options of the script that set it: Firefox imports it, Chrome refuses it.
+  describe "of a module script's imports" do
+    dynamic = "import('/js/m.js').catch(() => log.push('refused'))"
+    static  = "import '/js/m.js';"
+    hash    = ->(text) { "'sha256-#{Digest::SHA256.base64digest(text)}'" }
+    insert  = ->(text, type) { %(<script nonce="n0">const s = document.createElement('script'); s.type = '#{type}'; s.textContent = "#{text}"; document.head.append(s);</script>) }
+    only    = "script-src 'nonce-n0'"
+    {
+      'one of a nonce, statically'                              => [only, %(<script nonce="n0" type="module">#{static}</script>), true],
+      'one of a nonce'                                          => [only, %(<script nonce="n0">#{dynamic}</script>), true],
+      'one of a nonce, from a callback'                         => [only, %(<script nonce="n0">setTimeout(() => { #{dynamic} }, 1)</script>), true],
+      'one of a nonce, its element given another'               => [only, %(<script nonce="n0" id="s">s.nonce = 'other'; #{dynamic}</script>), true],
+      "a nonce's evaluated string"                              => ["#{only} 'unsafe-eval'", %(<script nonce="n0">eval(`#{dynamic}`)</script>), true],
+      "a nonce's function of a string"                          => ["#{only} 'unsafe-eval'", %(<script nonce="n0">new Function(`#{dynamic}`)()</script>), true],
+      "a callback of a nonce's evaluated string"                => ["#{only} 'unsafe-eval'", %(<script nonce="n0">eval(`setTimeout(() => { #{dynamic} }, 1)`)</script>), true],
+      "a string timer of a nonce's"                             => ["#{only} 'unsafe-eval'", %(<script nonce="n0">setTimeout("#{dynamic}", 1)</script>), true],
+      "a string timer's string timer"                           => ["#{only} 'unsafe-eval'", %(<script nonce="n0">setTimeout("setTimeout(`#{dynamic}`, 1)", 1)</script>), true],
+      'one of a hash, statically'                               => ["#{only} #{hash.(static)}", %(<script type="module">#{static}</script>), false],
+      'one of a hash'                                           => ["#{only} #{hash.(dynamic)}", "<script>#{dynamic}</script>", false],
+      'one of a hash, a nonced one importing before it'         => ["#{only} #{hash.(dynamic)}", %(<script nonce="n0">log.x = () => import('/x')</script><script>#{dynamic}</script>), false],
+      "one of a hash under 'strict-dynamic', statically"        => ["#{only} 'strict-dynamic' #{hash.(static)}", %(<script type="module">#{static}</script>), false],
+      "one of a hash under 'strict-dynamic'"                    => ["#{only} 'strict-dynamic' #{hash.(dynamic)}", "<script>#{dynamic}</script>", false],
+      'one of its URL, statically'                              => ["#{only} http://www.example.com/js/import/", '<script type="module" src="/js/import/m.js"></script>', false],
+      "one a script inserted under 'strict-dynamic'"            => ["#{only} 'strict-dynamic'", insert.(dynamic, ''), true],
+      "one a script inserted under 'strict-dynamic', statically" => ["#{only} 'strict-dynamic'", insert.(static, 'module'), true],
+      'an event handler'                                        => ["#{only} 'unsafe-hashes' #{hash.(dynamic)}", %(<img src="data:," onerror="#{dynamic}">), false],
+      "an event handler under 'strict-dynamic'"                 => ["#{only} 'strict-dynamic' 'unsafe-hashes' #{hash.(dynamic)}", %(<img src="data:," onerror="#{dynamic}">), true]
+    }.each do |name, (policy, body, imported)|
+      it "#{imported ? 'allows' : 'refuses'} what #{name} imports" do
+        log = page_log(body, 'content-security-policy' => policy)
+        expect(log - ['importer', 'refused']).to eq([imported ? 'm' : 'violation:http://www.example.com/js/m.js:script-src-elem:enforce'])
+      end
+    end
+
+    # (…a modulepreload's its link's nonce, and never parser-inserted: HTML "fetch and process the linked resource")
+    it "allows a modulepreload by its link's nonce, or 'strict-dynamic'" do
+      loads = ->(attributes, policy) {
+        page_log(%(<link rel="modulepreload" href="/js/m.js" #{attributes}><script nonce="n0">document.querySelector('link').addEventListener('load', () => log.push('load'))</script>), 'content-security-policy' => policy)
+      }
+      expect(loads.('nonce="n0"', only)).to eq(['load'])
+      expect(loads.('', "#{only} 'strict-dynamic'")).to eq(['load'])
+      expect(loads.('', only)).to eq(['violation:http://www.example.com/js/m.js:script-src-elem:enforce'])
+    end
+
+    it "asks a CSS module's style-src of the script's nonce, a JSON one's connect-src of its URL alone" do
+      import = ->(type, policy) {
+        page_log(%(<script nonce="n0">import('/css/a.css', {with: {type: '#{type}'}}).then(() => log.push('imported'), () => log.push('refused'))</script>), 'content-security-policy' => "#{only}; #{policy}")
+      }
+      expect(import.('css', "style-src 'nonce-n0'")).to eq(['imported'])
+      expect(import.('css', "style-src 'nonce-n1'")).to contain_exactly('violation:http://www.example.com/css/a.css:style-src-elem:enforce', 'refused')
+      expect(import.('json', "connect-src 'nonce-n0'")).to contain_exactly('violation:http://www.example.com/css/a.css:connect-src:enforce', 'refused')
+    end
+  end
+
   describe 'of requests' do
     # (…as the app's own host, whose siblings reach the app too)
     before { Capybara.app_host = 'http://www.example.com' }

@@ -8,8 +8,7 @@
 // generation hook an isolate flag.
 //
 // Not done yet: report delivery (report-uri, report-to), so a report-only frame-ancestors, whose violation no global sees,
-// says nothing; and a module graph's requests past its entry are checked by what the module map knows of them
-// (`Request::inherited`). The driver requests no web app manifest.
+// says nothing. The driver requests no web app manifest.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -503,9 +502,6 @@ fn element_matches(list: &[Expression], ty: InlineType, nonce: Option<&str>, par
     false
 }
 fn script_request_allowed(list: &[Expression], r: &Request<'_>, origin: Option<&Origin>, url: &UrlParts) -> bool {
-    if r.inherited && list.iter().any(|e| matches!(e, Expression::Nonce(_) | Expression::Keyword(Keyword::StrictDynamic))) {
-        return true;
-    }
     if nonce_matches(r.nonce, list) {
         return true;
     }
@@ -568,11 +564,6 @@ pub(crate) struct Request<'a> {
     pub(crate) redirected: bool,
     // Whether its initiator is "prefetch".
     pub(crate) prefetch: bool,
-    // A module graph's request past its entry's — a descendant's, an `import()`'s, a modulepreload's — whose fetch
-    // options' nonce and parser metadata, inherited from the script that referred it, the module map does not carry:
-    // allowed wherever a nonce or 'strict-dynamic' could have allowed it, its URL and integrity checked where neither
-    // could (`nonce` and `parser_inserted` unread).
-    pub(crate) inherited: bool,
 }
 
 #[derive(Default)]
@@ -723,7 +714,7 @@ fn violated(policies: &[Policy], r: &Request<'_>, origin: Option<&Origin>, settl
                 script_request_allowed(&d.sources, r, origin, &url)
             }
             // (…a nonce no directive but script-src's and style-src's asks for: §6.1.13.1)
-            "style" if nonce_matches(r.nonce, &d.sources) || r.inherited && d.sources.iter().any(|e| matches!(e, Expression::Nonce(_))) => true,
+            "style" if nonce_matches(r.nonce, &d.sources) => true,
             _ => list_matches(&url, &d.sources, origin, r.redirected),
         }
     };
@@ -1205,16 +1196,16 @@ pub(crate) fn request_may_be_blocked(arena: &mut RealmArena, url: &str, destinat
     blocked
 }
 
-// "Should request be blocked by Content Security Policy?" for a module graph's request of realm `cid` for `url`, of
-// `destination` and with `integrity`, past its entry's (`Request::inherited`) — its violations reported.
-pub(crate) fn module_request_blocked(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &str, destination: &str, integrity: &str) -> bool {
+// "Should request be blocked by Content Security Policy?" for a module graph's request `request` of realm `cid` past its
+// entry's, its nonce and parser metadata those of the script that refers it (module_map.rs `Options`) — its violations
+// reported.
+pub(crate) fn module_request_blocked(scope: &mut v8::PinScope<'_, '_>, cid: i32, request: &Request<'_>) -> bool {
     let arena = crate::dom::realm(scope, cid);
     if arena.csp.is_empty() {
         return false;
     }
     let origin = arena.csp_self_origin();
-    let request = Request { url, destination, integrity, inherited: true, ..Request::default() };
-    let blocked = arena.csp.request_blocked(&request, origin.as_ref());
+    let blocked = arena.csp.request_blocked(request, origin.as_ref());
     flush(scope, cid);
     blocked
 }

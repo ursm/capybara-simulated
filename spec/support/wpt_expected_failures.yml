@@ -58596,16 +58596,6 @@ html/semantics/scripting-1/the-script-element/module/dynamic-import/dynamic-impo
 html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/worklet.https.html:
 - "== html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/worklet-ref.https.html
   (never ready to capture)"
-html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-nonce-classic.html:
-- inline event handlers triggered via UA code must not inherit the nonce from the
-  triggering script, thus fail
-- reflected inline event handlers must not inherit the nonce from the triggering script,
-  thus fail
-html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-nonce-module.html:
-- inline event handlers triggered via UA code must not inherit the nonce from the
-  triggering script, thus fail
-- reflected inline event handlers must not inherit the nonce from the triggering script,
-  thus fail
 html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-of-promise-result.html:
 - Evaled the script via Function, successful import
 - Evaled the script via eval, successful import

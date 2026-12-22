@@ -17,6 +17,7 @@
 // script that made it named by the referring script its record carries (`classic_referring`).
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use rustc_hash::FxHashMap;
 
 use crate::dom::{realm, realm_id, register};
@@ -126,12 +127,65 @@ pub(crate) struct ModuleMap {
     entries: HashMap<Key, Entry>,
     graphs: Vec<Graph>,
     next_graph: u32,
-    // The referring script number (`referring_number`) each script was compiled with, by the id V8's stack frames name its
-    // code by — a classic one's (script.rs `runClassicScript`), a module's (its record's `Module#script_id`): what a string
-    // a timer of it compiles is compiled with (`activeScript`).
-    referring_scripts: FxHashMap<i32, i64>,
+    // The referring script each script was compiled with (`ReferringScript`), by the id V8's stack frames name its code by — a
+    // classic one's (script.rs `runClassicScript`), a module's (its record's `Module#script_id`): what a string a timer of
+    // it compiles is compiled with (`activeScript`), and the nonce of what it imports (`ModuleMap::nonce_of`).
+    referring_scripts: FxHashMap<i32, ReferringScript>,
     // The realm's host steps (subresource-host.js), which a graph's fetches go on through as they are asked about.
     host: Option<v8::Global<v8::Function>>,
+}
+
+// A script's fetch options (HTML "script fetch options"), which the scripts it imports are fetched with (HTML "descendant
+// script fetch options": a copy of them, but for its integrity metadata, the import map's): its request plan
+// (subresource_plan.rs) — its credentials mode, its referrer policy, its parser metadata — and its cryptographic nonce.
+#[derive(Clone)]
+struct Options {
+    plan: u32,
+    nonce: Rc<str>,
+}
+impl Options {
+    // …a script element's as it is now.
+    fn of_element(arena: &crate::dom::RealmArena, el: crate::dom::NodeId, doc: Option<crate::dom::NodeId>) -> Options {
+        let plan = crate::subresource_plan::plan_in(arena, crate::subresource_plan::J_MODULE_SCRIPT, Some(el), doc, None);
+        Options { plan, nonce: nonce_of_element(arena, el) }
+    }
+    // …the default ones, of a script no element is of: a worker's, one an event handler imports.
+    fn default_of(arena: &crate::dom::RealmArena, doc: Option<crate::dom::NodeId>) -> Options {
+        Options { plan: crate::subresource_plan::plan_in(arena, crate::subresource_plan::J_MODULE_SCRIPT, None, doc, None), nonce: Rc::default() }
+    }
+}
+fn nonce_of_element(arena: &crate::dom::RealmArena, el: crate::dom::NodeId) -> Rc<str> {
+    String::from_utf16_lossy(&arena.nonce(el)).into()
+}
+// The referring script a script was compiled with: the number its record carries (`referring_number`) and, beside it, its
+// nonce — which the number, part of what V8 keys the code it caches by, names none of: a page's nonce is another each time
+// it is served, and would have every script of it compiled anew.
+#[derive(Clone, Default)]
+pub(crate) struct ReferringScript {
+    pub(crate) number: i64,
+    nonce: Rc<str>,
+}
+impl ReferringScript {
+    // …as the bindings carry it from a script about to run to its compile (`scriptEnter`, `activeScript`,
+    // `runClassicScript`): its number, of no nonce; else `[number, nonce]`.
+    pub(crate) fn to_value<'s>(&self, scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Value> {
+        let number = v8::Number::new(scope, self.number as f64).into();
+        if self.nonce.is_empty() {
+            return number;
+        }
+        let nonce = text(scope, &self.nonce);
+        v8::Array::new_with_elements(scope, &[number, nonce]).into()
+    }
+    pub(crate) fn of_value(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>) -> ReferringScript {
+        let (number, nonce) = match v8::Local::<v8::Array>::try_from(value) {
+            Ok(pair) => (pair.get_index(scope, 0), pair.get_index(scope, 1)),
+            Err(_) => (Some(value), None),
+        };
+        ReferringScript {
+            number: number.and_then(|n| n.integer_value(scope)).unwrap_or(0),
+            nonce: nonce.map(|n| n.to_rust_string_lossy(scope).into()).unwrap_or_default(),
+        }
+    }
 }
 
 enum Entry {
@@ -149,21 +203,21 @@ enum Entry {
 #[derive(Clone)]
 enum Source {
     Host(u32),
-    Url(Option<std::rc::Rc<Local>>),
+    Url(Option<Rc<Local>>),
 }
 struct Local {
     bytes: Vec<u8>,
     mime: String,
 }
 // A module's fetch under way, landing at `due` on the event loop's clock, made with the fetch options
-// `plan` (the referring module's, or its graph's), which its own imports are fetched with, and the integrity metadata
+// `options` (the referring module's, or its graph's), which its own imports are fetched with, and the integrity metadata
 // its response must match; begun at `started` on the page's clock (`performance.now()`), its Resource Timing entry filed
 // as the consumer kind `initiator` (a modulepreload's link's; 0 a module script's).
 #[derive(Clone)]
 struct Fetch {
     source: Source,
     due: f64,
-    plan: u32,
+    options: Options,
     integrity: String,
     started: f64,
     initiator: u32,
@@ -179,8 +233,8 @@ struct Script {
     // Its module requests, in source order as its record has them (V8 GetModuleRequests): the specifier and the module
     // type its `type` attribute names, None for one no module type is.
     requests: Vec<(String, Option<ModuleType>)>,
-    // Its fetch options (the request plan its graph's fetches are made with, subresource_plan.rs).
-    plan: u32,
+    // Its fetch options, which its graph's fetches are made with.
+    options: Options,
     // What its requests resolved to, as a graph first came to it — each module once: the resolved module set keeps
     // resolution stable — or the error the first that resolved to none failed it with, every graph's after.
     resolved: Option<Result<Vec<Key>, Rethrow>>,
@@ -217,7 +271,7 @@ static KEPT_ERRORS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32:
 
 // A graph being fetched (HTML "fetch the descendants of and link"): its root — an entry of the map, or an inline module
 // script of its own — the entries it waits on (each with the time it came to it), and those it has come to. (Its fetch
-// options are each module's own, `Script::plan`.)
+// options are each module's own, `Script::options`.)
 struct Graph {
     id: u32,
     root: Root,
@@ -286,10 +340,6 @@ fn import_map_register_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
 }
 
 impl ModuleMap {
-    // The script whose code has the id `id`, its record the referring script `number`.
-    fn note_referring_script(&mut self, id: i32, number: i64) {
-        self.referring_scripts.insert(id, number);
-    }
     // HTML "resolve a module specifier" against `base` through the import map: the URL, the resolution added to the
     // resolved module set — None for a TypeError.
     fn resolve(&mut self, specifier: &str, base: &str) -> Option<String> {
@@ -335,17 +385,17 @@ pub(crate) fn begin_script(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: crate
     let Some(doc) = crate::node_handle::node_document_of(scope, el) else { return Ok(0) };
     keep_host(scope, cid, host);
     let arena = realm(scope, cid);
-    let plan = crate::subresource_plan::plan_in(arena, crate::subresource_plan::J_MODULE_SCRIPT, Some(el), Some(doc), None);
+    let options = Options::of_element(arena, el, Some(doc));
     let began = crate::script_fetch::began_at(arena, cid, scanned);
     let gid = match (url, source) {
         (Some(url), _) => {
             let arena = realm(scope, cid);
             let integrity = arena.get(el).and_then(|n| n.plain_attr("integrity")).map(str::to_owned);
-            begin_external(scope, cid, url, plan, integrity, began)?
+            begin_external(scope, cid, url, options, integrity, began)?
         }
         (None, Some(source)) => {
             let base = arena.document_base_url(doc);
-            begin_inline(scope, cid, source, base, plan, began)?
+            begin_inline(scope, cid, source, base, options, began)?
         }
         (None, None) => None,
     };
@@ -360,9 +410,9 @@ fn module_graph_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
     let cid = realm_id(scope);
     keep_host(scope, cid, host);
     let arena = realm(scope, cid);
-    let plan = crate::subresource_plan::plan_in(arena, crate::subresource_plan::J_MODULE_SCRIPT, None, None, None);
+    let options = Options::default_of(arena, None);
     let began = arena.event_loop.now();
-    if let Ok(Some(gid)) = begin_external(scope, cid, url, plan, None, began) {
+    if let Ok(Some(gid)) = begin_external(scope, cid, url, options, None, began) {
         if let Some(graph) = map_of(scope, cid).and_then(|map| map.graphs.iter_mut().find(|g| g.id == gid)) {
             graph.outside = true;
         }
@@ -438,46 +488,63 @@ fn referring_script(number: i64) -> Option<(u32, String)> {
 pub(crate) fn referring_number_for_ruby(plan: u32, base: String) -> i64 {
     referring_number(plan, &base)
 }
-// The number the classic script `el` of realm `cid` from `url` (None: an inline one), about to run, is compiled with for
-// the `import()`s it makes (HTML HostLoadImportedModule's referrer, its [[HostDefined]]): its fetch options (its
-// `crossorigin`'s credentials mode, its `referrerpolicy`) and its base URL — its URL, an inline one's its document's as it
-// runs (script.rs `scriptEnter`).
-pub(crate) fn classic_referring(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: crate::dom::NodeId, url: Option<&str>) -> i64 {
+// The referring script the classic script `el` of realm `cid` from `url` (None: an inline one), about to run, is compiled
+// with for the `import()`s it makes (HTML HostLoadImportedModule's referrer, its [[HostDefined]]): its fetch options (its
+// `crossorigin`'s credentials mode, its `referrerpolicy`, its nonce, its parser metadata) and its base URL — its URL, an
+// inline one's its document's as it runs (script.rs `scriptEnter`).
+pub(crate) fn classic_referring(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: crate::dom::NodeId, url: Option<&str>) -> ReferringScript {
     let doc = crate::node_handle::node_document_of(scope, el);
     let arena = realm(scope, cid);
-    let plan = crate::subresource_plan::plan_in(arena, crate::subresource_plan::J_MODULE_SCRIPT, Some(el), doc, None);
-    let Some(base) = url.map(str::to_owned).or_else(|| doc.map(|doc| arena.document_base_url(doc))) else { return 0 };
-    referring_number(plan, &base)
+    let Options { plan, nonce } = Options::of_element(arena, el, doc);
+    let Some(base) = url.map(str::to_owned).or_else(|| doc.map(|doc| arena.document_base_url(doc))) else { return ReferringScript::default() };
+    ReferringScript { number: referring_number(plan, &base), nonce }
 }
 // …and the classic script from `base` the worker `cid` imports (worker_import.rs): the default script fetch options.
 pub(crate) fn worker_referring(scope: &mut v8::PinScope<'_, '_>, cid: i32, base: &str) -> i64 {
-    let plan = crate::subresource_plan::plan_in(realm(scope, cid), crate::subresource_plan::J_MODULE_SCRIPT, None, None, None);
-    referring_number(plan, base)
+    referring_number(Options::default_of(realm(scope, cid), None).plan, base)
 }
 // __dom.activeScript() -> `[name, referring]`: HTML's active script — the page's script the topmost frame not the driver's
 // is of, code an `eval` or a `Function` made looked through to the script that made it (script.rs `page_frame`) — by
-// its name and the referring script number its record carries (`referring_of`). What a timer's string handler is
+// its name and the referring script it was compiled with (`referring_of`). What a timer's string handler is
 // compiled as (HTML timer initialization steps: the initiating script's base URL and fetch options); null where no
 // page's script is on the stack.
 fn active_script_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
     let cid = realm_id(scope);
     let Some(frame) = crate::script::page_frame(scope) else { return };
-    let number = referring_of(scope, cid, frame.id);
-    let items = [text(scope, &frame.name), v8::Number::new(scope, number as f64).into()];
+    let referring = referring_of(scope, cid, frame.id);
+    let items = [text(scope, &frame.name), referring.to_value(scope)];
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
-// The referring script number of the page's script whose code has the script id `id`, as the map of the realm it ran in
+// The referring script of the page's script whose code has the script id `id`, as the map of the realm it ran in
 // recorded it (`referring_scripts`; the realm `cid`'s own first, then any — a parent's script calling a frame's
-// `setTimeout`) — 0 for one none recorded.
-fn referring_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: i32) -> i64 {
-    realm(scope, cid).realm_states_mut().find_map(|state| state.modules.referring_scripts.get(&id).copied()).unwrap_or(0)
+// `setTimeout`) — number 0 for one none recorded.
+fn referring_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: i32) -> ReferringScript {
+    realm(scope, cid).realm_states_mut().find_map(|state| state.modules.referring_scripts.get(&id).cloned()).unwrap_or_default()
+}
+// The nonce of the script an `import()` whose record carries the referring script `number` is of: the one every script of
+// that number has — else, scripts of one base URL having several (a document's inline ones, one allowed by its nonce,
+// another by its hash), the one of the page's script on the stack — none there, a callback of evaluated code, whichever has
+// one.
+fn nonce_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, number: i64) -> Rc<str> {
+    let Some(map) = map_of(scope, cid) else { return Rc::default() };
+    let mut nonces: Vec<Rc<str>> = Vec::new();
+    for script in map.referring_scripts.values().filter(|s| s.number == number) {
+        if !nonces.contains(&script.nonce) {
+            nonces.push(script.nonce.clone());
+        }
+    }
+    if nonces.len() < 2 {
+        return nonces.pop().unwrap_or_default();
+    }
+    let running = crate::script::page_frame(scope).map(|frame| referring_of(scope, cid, frame.id)).filter(|s| s.number == number);
+    running.map(|s| s.nonce).or_else(|| nonces.into_iter().find(|n| !n.is_empty())).unwrap_or_default()
 }
 // …a classic script about to run (script.rs `runClassicScript`), its code's script id `id`, recorded as the referring
-// script `number` it carries.
-pub(crate) fn note_referring_script(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: i32, number: i64) {
+// script it carries.
+pub(crate) fn note_referring_script(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: i32, referring: ReferringScript) {
     if let Some(map) = map_of(scope, cid) {
-        map.note_referring_script(id, number);
+        map.referring_scripts.insert(id, referring);
     }
 }
 
@@ -491,14 +558,14 @@ fn new_graph(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: Root, waiting: Ve
 }
 // …an external one's: its entry's, as the map has it or as its fetch begins (`integrity` the element's, none of one with
 // no `integrity` attribute: the import map's).
-fn begin_external(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: String, plan: u32, integrity: Option<String>, began: f64) -> Result<Option<u32>, Terminated> {
+fn begin_external(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: String, options: Options, integrity: Option<String>, began: f64) -> Result<Option<u32>, Terminated> {
     let key = (url, ModuleType::JavaScript);
-    ensure_fetch(scope, cid, &key, plan, None, integrity, began, 0, true)?;
+    ensure_fetch(scope, cid, &key, &options, None, integrity, began, 0, true)?;
     Ok(new_graph(scope, cid, Root::Entry(key.clone()), vec![(key, began)]))
 }
 // …an inline one's: its source compiled now, its descendants' fetches begun.
-fn begin_inline(scope: &mut v8::PinScope<'_, '_>, cid: i32, source: String, base: String, plan: u32, began: f64) -> Result<Option<u32>, Terminated> {
-    let Some(script) = compile(scope, cid, &source, &base, ModuleType::JavaScript, plan, true)? else { return Ok(None) };
+fn begin_inline(scope: &mut v8::PinScope<'_, '_>, cid: i32, source: String, base: String, options: Options, began: f64) -> Result<Option<u32>, Terminated> {
+    let Some(script) = compile(scope, cid, &source, &base, ModuleType::JavaScript, options, true)? else { return Ok(None) };
     let Some(gid) = new_graph(scope, cid, Root::Inline(script), Vec::new()) else { return Ok(None) };
     walk(scope, cid, gid, None, began)?;
     Ok(Some(gid))
@@ -506,17 +573,17 @@ fn begin_inline(scope: &mut v8::PinScope<'_, '_>, cid: i32, source: String, base
 
 // A module script of `source`, of the module type `ty` under its base URL `base`, its record made by the host
 // (`H_MODULE_RECORD`).
-fn compile(scope: &mut v8::PinScope<'_, '_>, cid: i32, source: &str, base: &str, ty: ModuleType, plan: u32, inline: bool) -> Result<Option<Script>, Terminated> {
+fn compile(scope: &mut v8::PinScope<'_, '_>, cid: i32, source: &str, base: &str, ty: ModuleType, options: Options, inline: bool) -> Result<Option<Script>, Terminated> {
     let Some(host) = host_of(scope, cid) else { return Ok(None) };
     let args = [
         text(scope, source),
         text(scope, base),
         v8::Integer::new_from_unsigned(scope, ty as u32).into(),
-        v8::Integer::new_from_unsigned(scope, plan).into(),
+        v8::Integer::new_from_unsigned(scope, options.plan).into(),
         v8::Boolean::new(scope, inline).into(),
     ];
     let answer = call(scope, host, H_MODULE_RECORD, &args)?;
-    Ok(script_of(scope, cid, answer, ty, base, plan))
+    Ok(script_of(scope, cid, answer, ty, base, options))
 }
 
 // What a module's URL that no network fetches has — its bytes and its MIME type: a `data:` URL's its own, a `blob:` one's
@@ -539,21 +606,28 @@ fn local_source(scope: &mut v8::PinScope<'_, '_>, url: &str) -> Result<Option<Op
 }
 
 // The entry `key` being fetched, or had: its fetch begun at `began` where the map has none — or one that failed, which
-// HTML removes from the map — its request `plan`'s, referred by `referrer` (the
+// HTML removes from the map — with the fetch options `options`, referred by `referrer` (the
 // referring script's base URL; none: its client), with `integrity` (none: the import map's).
 // (…`initiator` the consumer kind its Resource Timing entry is filed as, a link's for a modulepreload's — 0: a module
 // script's; `checked` whether its Content Security Policy check is not the map's to make: a script element's entry's, made
 // already, or a worker's own graph's, `Graph::outside`)
-fn ensure_fetch(scope: &mut v8::PinScope<'_, '_>, cid: i32, key: &Key, plan: u32, referrer: Option<&str>, integrity: Option<String>, began: f64, initiator: u32, checked: bool) -> Result<(), Terminated> {
+fn ensure_fetch(scope: &mut v8::PinScope<'_, '_>, cid: i32, key: &Key, options: &Options, referrer: Option<&str>, integrity: Option<String>, began: f64, initiator: u32, checked: bool) -> Result<(), Terminated> {
     let Some(map) = map_of(scope, cid) else { return Ok(()) };
     if matches!(map.entries.get(key), Some(Entry::Fetching(_) | Entry::Ready(..))) {
         return Ok(());
     }
     let integrity = integrity.unwrap_or_else(|| map.integrity(&key.0).to_owned());
-    // (…one its document's Content Security Policy blocks a network error, the fetch failed — checked here with what the
-    // map knows of it, but for a script element's entry, `checked` with its element's nonce and parser metadata before it
-    // came here: script_lists.rs `fetch`)
-    if !checked && crate::csp::module_request_blocked(scope, cid, &key.0, key.1.destination(), &integrity) {
+    // (…one its document's Content Security Policy blocks a network error, the fetch failed — but for a script element's
+    // entry, `checked` before it came here: script_lists.rs `fetch`)
+    let request = crate::csp::Request {
+        url: &key.0,
+        destination: key.1.destination(),
+        nonce: &options.nonce,
+        integrity: &integrity,
+        parser_inserted: crate::subresource_plan::parser_inserted(options.plan),
+        ..Default::default()
+    };
+    if !checked && crate::csp::module_request_blocked(scope, cid, &request) {
         if let Some(map) = map_of(scope, cid) {
             map.entries.insert(key.clone(), Entry::Failed);
         }
@@ -567,7 +641,7 @@ fn ensure_fetch(scope: &mut v8::PinScope<'_, '_>, cid: i32, key: &Key, plan: u32
     if realm(scope, cid).realm_document(cid).is_some()
         && let Some(local) = local_source(scope, &key.0)?
     {
-        let entry = Entry::Fetching(Fetch { source: Source::Url(local.map(std::rc::Rc::new)), due: began, plan, integrity, started, initiator });
+        let entry = Entry::Fetching(Fetch { source: Source::Url(local.map(Rc::new)), due: began, options: options.clone(), integrity, started, initiator });
         if let Some(map) = map_of(scope, cid) {
             map.entries.insert(key.clone(), entry);
         }
@@ -575,7 +649,7 @@ fn ensure_fetch(scope: &mut v8::PinScope<'_, '_>, cid: i32, key: &Key, plan: u32
     }
     let args = [
         text(scope, &key.0),
-        v8::Integer::new_from_unsigned(scope, plan).into(),
+        v8::Integer::new_from_unsigned(scope, options.plan).into(),
         crate::subresource_obtain::text_or_null(scope, referrer),
         text(scope, &integrity),
         v8::Integer::new_from_unsigned(scope, key.1 as u32).into(),
@@ -584,7 +658,7 @@ fn ensure_fetch(scope: &mut v8::PinScope<'_, '_>, cid: i32, key: &Key, plan: u32
     ];
     let slept = call(scope, host, H_MODULE_START, &args)?.map(|s| v8::Local::new(scope, s)).filter(|s| s.is_number());
     let entry = match slept {
-        Some(slept) => Entry::Fetching(Fetch { source: Source::Host(id), due: began + slept_ms(scope, slept), plan, integrity, started, initiator }),
+        Some(slept) => Entry::Fetching(Fetch { source: Source::Host(id), due: began + slept_ms(scope, slept), options: options.clone(), integrity, started, initiator }),
         None => Entry::Failed,
     };
     if let Some(map) = map_of(scope, cid) {
@@ -595,11 +669,11 @@ fn ensure_fetch(scope: &mut v8::PinScope<'_, '_>, cid: i32, key: &Key, plan: u32
 
 // A module script of what the host answered making a record of one of `ty` (`H_MODULE_TAKE`) — its parse error where that
 // is what it answered, a JavaScript one's requests as its record has them — None for none.
-fn script_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, answer: Option<v8::Global<v8::Value>>, ty: ModuleType, url: &str, plan: u32) -> Option<Script> {
+fn script_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, answer: Option<v8::Global<v8::Value>>, ty: ModuleType, url: &str, options: Options) -> Option<Script> {
     let answer = answer.map(|a| v8::Local::new(scope, a))?;
     let answer = v8::Local::<v8::Array>::try_from(answer).ok()?;
     let first = answer.get_index(scope, 0)?;
-    let script = |record, parse_error, base: String, requests| Script { record, parse_error, base, requests, plan, resolved: None, linked: false };
+    let script = |record, parse_error, base: String, requests| Script { record, parse_error, base, requests, options: options.clone(), resolved: None, linked: false };
     if !first.is_number() {
         let name = first.to_rust_string_lossy(scope);
         let message = answer.get_index(scope, 1).map(|m| m.to_rust_string_lossy(scope)).unwrap_or_default();
@@ -614,7 +688,7 @@ fn script_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, answer: Option<v8::Glob
     if let Some(id) = answer.get_index(scope, 3).filter(|i| i.is_int32()).and_then(|i| i.int32_value(scope))
         && let Some(map) = map_of(scope, cid)
     {
-        map.note_referring_script(id, referring_number(plan, &base));
+        map.referring_scripts.insert(id, ReferringScript { number: referring_number(options.plan, &base), nonce: options.nonce.clone() });
     }
     let requests = match answer.get_index(scope, 1).and_then(|r| v8::Local::<v8::Array>::try_from(r).ok()) {
         // (…each its type as "module type allowed" allows it: a CSS module's where the realm has CSSStyleSheet, a window's,
@@ -736,11 +810,11 @@ impl Queue {
 // The entry `key`'s `fetch`, landed at its due time: taken, compiled — a module script of the fetch options its fetch was
 // made with, or none.
 fn land(scope: &mut v8::PinScope<'_, '_>, cid: i32, key: &Key, fetch: Fetch) -> Result<(), Terminated> {
-    let (due, plan) = (fetch.due, fetch.plan);
+    let (due, options) = (fetch.due, fetch.options.clone());
     let script = match &fetch.source {
         Source::Url(None) => None,
         Source::Url(Some(local)) if !module_response(&local.bytes, &local.mime, key.1 as u32, &fetch.integrity) => None,
-        Source::Url(Some(local)) => compile(scope, cid, &String::from_utf8_lossy(&local.bytes), &key.0, key.1, plan, false)?,
+        Source::Url(Some(local)) => compile(scope, cid, &String::from_utf8_lossy(&local.bytes), &key.0, key.1, options, false)?,
         &Source::Host(slot) => {
             let answer = take(scope, cid, key, slot, &fetch)?;
             // (…a controlling worker letting it through to a server that takes time: its fetch going on that much later)
@@ -752,7 +826,7 @@ fn land(scope: &mut v8::PinScope<'_, '_>, cid: i32, key: &Key, fetch: Fetch) -> 
                 }
                 return Ok(());
             }
-            script_of(scope, cid, answer, key.1, &key.0, plan)
+            script_of(scope, cid, answer, key.1, &key.0, options)
         }
     };
     if let Some(map) = map_of(scope, cid) {
@@ -766,7 +840,7 @@ fn take(scope: &mut v8::PinScope<'_, '_>, cid: i32, key: &Key, slot: u32, fetch:
     let args = [
         v8::Integer::new_from_unsigned(scope, slot).into(),
         v8::Integer::new_from_unsigned(scope, key.1 as u32).into(),
-        v8::Integer::new_from_unsigned(scope, fetch.plan).into(),
+        v8::Integer::new_from_unsigned(scope, fetch.options.plan).into(),
         text(scope, &key.0),
         text(scope, &fetch.integrity),
         v8::Number::new(scope, fetch.started).into(),
@@ -793,7 +867,7 @@ fn walk(scope: &mut v8::PinScope<'_, '_>, cid: i32, gid: u32, key: Option<&Key>,
         return Ok(());
     }
     // (…its imports fetched with its own fetch options: HostLoadImportedModule's descendant script fetch options)
-    let (base, plan, began) = (script.base.clone(), script.plan, at.max(reached));
+    let (base, options, began) = (script.base.clone(), script.options.clone(), at.max(reached));
     let resolved = match script.resolved.clone() {
         Some(resolved) => resolved,
         None => {
@@ -820,7 +894,7 @@ fn walk(scope: &mut v8::PinScope<'_, '_>, cid: i32, gid: u32, key: Option<&Key>,
         graph.waiting.push((child.clone(), began));
         let outside = graph.outside;
         let had = map_of(scope, cid).and_then(|map| map.entries.get(&child)).is_some_and(|e| matches!(e, Entry::Ready(..)));
-        ensure_fetch(scope, cid, &child, plan, Some(&base), None, began, 0, outside)?;
+        ensure_fetch(scope, cid, &child, &options, Some(&base), None, began, 0, outside)?;
         // (…one begun for it — a failure at once too, which completes as a fetch does — or under way: a fetch it waits on)
         if let Some(graph) = map_of(scope, cid).and_then(|map| map.graphs.iter_mut().find(|g| g.id == gid)) {
             graph.fetched |= !had;
@@ -911,8 +985,8 @@ pub(crate) fn drop_graph(scope: &mut v8::PinScope<'_, '_>, cid: i32, gid: u32, c
 
 // The number of the graph of a modulepreload of `url` (HTML "fetch a modulepreload module script graph"): its document's
 // module map's entry of the URL and the module type its `as` names (`destination`), fetched as the link is processed — in
-// parallel, a slot of the host's, landing as late as its server took — with its request plan `plan` and its `integrity`
-// (none: the import map's), its Resource Timing entry the link's (`kind`); one the map has, or is fetching, taken as it
+// parallel, a slot of the host's, landing as late as its server took — with its request plan `plan`, the nonce of the link
+// `el` and its `integrity` (none: the import map's), its Resource Timing entry the link's (`kind`); one the map has, or is fetching, taken as it
 // is. Its link's event once it lands (`preload_loaded`): none of its descendants fetched, as HTML leaves them optional.
 // None where it could not begin.
 #[allow(clippy::too_many_arguments)]
@@ -920,6 +994,7 @@ pub(crate) fn preload_begin(
     scope: &mut v8::PinScope<'_, '_>,
     cid: i32,
     host: v8::Local<'_, v8::Function>,
+    el: crate::dom::NodeId,
     url: String,
     (plan, integrity): (u32, Option<String>),
     destination: &str,
@@ -928,7 +1003,8 @@ pub(crate) fn preload_begin(
     keep_host(scope, cid, host);
     let key = (url, ModuleType::of_destination(destination));
     let began = realm(scope, cid).event_loop.now();
-    ensure_fetch(scope, cid, &key, plan, None, integrity, began, kind, false)?;
+    let options = Options { plan, nonce: nonce_of_element(realm(scope, cid), el) };
+    ensure_fetch(scope, cid, &key, &options, None, integrity, began, kind, false)?;
     let Some(gid) = new_graph(scope, cid, Root::Entry(key.clone()), vec![(key, began)]) else { return Ok(None) };
     if let Some(graph) = map_of(scope, cid).and_then(|map| map.graphs.iter_mut().find(|g| g.id == gid)) {
         graph.single = true;
@@ -1095,13 +1171,13 @@ fn module_import_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
         Some(doc) => arena.document_base_url(doc),
         None => arena.location.href().to_owned(),
     };
-    let defaults = crate::subresource_plan::plan_in(arena, crate::subresource_plan::J_MODULE_SCRIPT, None, doc, None);
-    let Some(map) = map_of(scope, cid) else { return };
+    let defaults = Options::default_of(arena, doc);
     // (…referred by its base URL, HostLoadImportedModule's referrer)
-    let (plan, base, referrer) = match referring_script(referring) {
-        Some((plan, base)) => (plan, base.clone(), Some(base)),
+    let (options, base, referrer) = match referring_script(referring) {
+        Some((plan, base)) => (Options { plan, nonce: nonce_of(scope, cid, referring) }, base.clone(), Some(base)),
         None => (defaults, client_base, None),
     };
+    let Some(map) = map_of(scope, cid) else { return };
     let css = doc.is_some();
     let Some(ty) = ModuleType::of_request(type_attribute.as_deref(), css) else {
         let error = Rethrow::type_error(format!("\"{specifier}\" is imported with a type that is no module type"));
@@ -1115,7 +1191,7 @@ fn module_import_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
     let key = (url, ty);
     let had = map.entries.get(&key).is_some_and(|e| matches!(e, Entry::Ready(..)));
     let now = realm(scope, cid).event_loop.now();
-    if ensure_fetch(scope, cid, &key, plan, referrer.as_deref(), None, now, 0, false).is_err() {
+    if ensure_fetch(scope, cid, &key, &options, referrer.as_deref(), None, now, 0, false).is_err() {
         return;
     }
     if let Some(gid) = new_graph(scope, cid, Root::Entry(key.clone()), vec![(key, now)]) {
