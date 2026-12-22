@@ -565,30 +565,25 @@ pub(crate) struct Screen {
     pub(crate) touch: bool,
 }
 
-// …and a page of the supported colour schemes `schemes` (color_scheme.rs), which its `color-scheme: normal`, the initial
-// value, is.
-// (BACKLOG: a `normal` a page DECLARES is parsed to a value of none of them, and shown light. The style engine's own
-// `Device::is_dark_color_scheme` is where the page's belong.)
+// …and a page of the supported colour schemes `schemes` (color_scheme.rs), which its `color-scheme: normal` is.
 fn device(faces: crate::walk::SharedFaces, quirks: QuirksMode, screen: Screen, schemes: ColorSchemeFlags) -> Device {
     use style::servo::media_features::PointerCapabilities;
     let (width, height) = screen.viewport;
     let pointer = if screen.touch { PointerCapabilities::COARSE } else { PointerCapabilities::FINE | PointerCapabilities::HOVER };
-    let mut initial = ComputedValues::initial_values_with_font_override(style::properties::style_structs::Font::initial_values());
-    if !schemes.is_empty() {
-        Arc::make_mut(&mut initial).mutate_inherited_ui().color_scheme.bits = schemes;
-    }
-    Device::new(
+    let mut device = Device::new(
         MediaType::screen(),
         quirks,
         euclid::Size2D::new(width, height),
         euclid::Size2D::new(width, height),
         euclid::Scale::new(1.0),
         Box::new(crate::style_fonts::Metrics { faces }),
-        initial,
+        ComputedValues::initial_values_with_font_override(style::properties::style_structs::Font::initial_values()),
         PrefersColorScheme::Light,
         pointer,
         pointer,
-    )
+    );
+    device.set_page_color_schemes(schemes);
+    device
 }
 
 // `text` as a CSS `<color>`, resolved: `currentcolor` — the one it names, or one a `color-mix()` or a relative colour
@@ -757,7 +752,7 @@ impl StyleEngine {
         drop(guard);
         self.media_moved(changed);
     }
-    // …for a page whose supported colour schemes are others now, every element's initial `color-scheme` with them.
+    // …for a page whose supported colour schemes are others now, what every `color-scheme: normal` is with them.
     fn follow_color_schemes(&mut self, arena: &RealmArena, doc: NodeId) {
         if arena.color_scheme_metas.is_empty() && self.schemes.is_empty() {
             return;
