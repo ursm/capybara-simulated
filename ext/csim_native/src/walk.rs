@@ -450,16 +450,18 @@ pub(crate) struct Extent {
 // What the walk of a container's child box (`Part`) reads from outside the child's subtree, which splicing it back from
 // the last pass needs to be what it was (`Walk::splice`): the floats its formatting context had placed on each side when
 // it began (whether its `clear` separates it), its ancestors' `align` / `<center>` (`legacy_align`), the parent's
-// direction, and the one a flow-relative `float` / `clear` of its own is read in (`flow_relative_rtl`: no box between is
-// its parent — an anonymous cell's is the row's, a `display: contents` element's is none), whether it makes its children items, each of a context of its own, though it
-// skips them and lays them out as blocks (`establishes_bfc`), the kind of box its record is (whether a table sizes itself,
-// `self_sizes`), what the child is to it, the viewport (a fixed box's containing block) and the flow it has, the principal
-// one, and the root font size (an `<svg>`'s em attributes).
+// direction, its writing mode (whether the child, of a `writing-mode` of its own, is an orthogonal flow in it), and the
+// one a flow-relative `float` / `clear` of its own is read in (`flow_relative_rtl`: no box between is its parent — an
+// anonymous cell's is the row's, a `display: contents` element's is none), whether it makes its children items, each
+// of a context of its own, though it skips them and lays them out as blocks (`establishes_bfc`), the kind of box its
+// record is (whether a table sizes itself, `self_sizes`), what the child is to it, the viewport (a fixed box's
+// containing block) and the flow it has, the principal one, and the root font size (an `<svg>`'s em attributes).
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Ctx {
     saw_in: (bool, bool),
     legacy_align: u8,
     parent_rtl: bool,
+    parent_wm: u8,
     flow_rtl: bool,
     items: bool,
     parent_display: u8,
@@ -2835,6 +2837,7 @@ impl<'a> Walk<'a> {
             saw_in: self.saw_float,
             legacy_align: self.parent_of(c).map_or(0, |p| self.legacy_align(p)),
             parent_rtl: parent_style.get_inherited_box().direction == Direction::Rtl,
+            parent_wm: self.outer_wm(c),
             flow_rtl: self.style(c).is_ok_and(|s| flow_relative(s.get_box())) && self.flow_relative_rtl(c)?,
             items: parent_style.get_box().clone_display().is_item_container() || legacy_box(parent_style),
             parent_display: self.inputs[parent as usize].display,
