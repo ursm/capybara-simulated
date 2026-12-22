@@ -704,7 +704,7 @@ fn suppressed_at(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> bool {
     let Some(node) = arena.get(id) else { return false };
     // (…the fragment's top in layout coordinates, unscrolled, as the clamp point is)
     let fragment_top = || -> Option<f64> {
-        let frags = laid_frags(arena, node)?;
+        let frags = crate::geometry::line_frags(arena, node)?;
         let [px, py] = untransformed(arena, id, x, y)?;
         let [sx, sy] = crate::geometry::scroll_shift(arena, id);
         let (px, py) = (px + sx, py + sy);

@@ -325,7 +325,7 @@ impl Painter<'_> {
         }
         let shift = piece.y - r[2];
         let Some(node) = self.arena.get(decoration.node) else { return piece.y };
-        if let (Some(fragments), Some((over, _))) = (crate::geometry::laid_frags(self.arena, node), ascent(self.arena, &decoration.style)) {
+        if let (Some(fragments), Some((over, _))) = (crate::geometry::line_frags(self.arena, node), ascent(self.arena, &decoration.style)) {
             let border = crate::walk::used_borders(&decoration.style)[0];
             let padding = crate::geometry::edges(self.arena, decoration.node).map_or(0.0, |e| e[0]);
             let baselines = fragments.iter().filter(|f| r[0] + r[3] / 2.0 >= f[0] - 1.0 && r[0] + r[3] / 2.0 <= f[0] + f[2] + 1.0).map(|f| f[1] + border + padding + over);

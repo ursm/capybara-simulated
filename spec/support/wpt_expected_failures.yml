@@ -1675,8 +1675,6 @@ css/css-box/parsing/margin-trim.html:
 - e.style['margin-trim'] = "inline-start inline-end" should set the property value
 - e.style['margin-trim'] = "inline-start" should set the property value
 - e.style['margin-trim'] = "none" should set the property value
-css/css-conditional/container-queries/column-spanner-in-container.html:
-- 'Reducing #multicol width means #spanner no longer gets column-span:all'
 css/css-conditional/container-queries/container-for-cue.html:
 - "== css/css-conditional/container-queries/container-for-cue-ref.html (both renderings
   blank)"
@@ -1762,8 +1760,6 @@ css/css-conditional/container-queries/inline-size-bfc-floats.html:
 - "== css/css-conditional/container-queries/inline-size-bfc-floats-ref.html"
 css/css-conditional/container-queries/inner-first-line-non-matching.html:
 - "== css/css-conditional/container-queries/inner-first-line-non-matching-ref.html"
-css/css-conditional/container-queries/multicol-inside-container.html:
-- "== css/reference/ref-filled-green-100px-square-only.html"
 css/css-conditional/container-queries/percentage-padding-orthogonal.html:
 - "#container width 399x after padding is applied. #second is removed from the rendering"
 - "#container width 400px after padding is applied. #second is removed from the rendering"
@@ -2098,7 +2094,6 @@ css/css-flexbox/alignment/flex-align-baseline-007.html:
 - "#target > div 2"
 - "#target > div 3"
 css/css-flexbox/alignment/flex-align-baseline-multicol-001.html:
-- ".target > * 11"
 - ".target > * 3"
 - ".target > * 7"
 css/css-flexbox/alignment/flex-align-baseline-multicol-002.html:
@@ -2106,9 +2101,7 @@ css/css-flexbox/alignment/flex-align-baseline-multicol-002.html:
 - ".target > * 3"
 - ".target > * 5"
 - ".target > * 7"
-- ".target > * 9"
 css/css-flexbox/alignment/flex-align-baseline-multicol-003.html:
-- ".target > * 11"
 - ".target > * 3"
 - ".target > * 7"
 css/css-flexbox/alignment/multiline-align-self.html:
@@ -2318,7 +2311,6 @@ css/css-fonts/variations/at-font-face-descriptors.html:
   20deg 20deg'
 - 'font-weight(valid): ''auto'' keyword inside @font-face: auto'
 css/css-grid/alignment/grid-align-baseline-multicol-001.html:
-- ".target > * 11"
 - ".target > * 3"
 - ".target > * 7"
 css/css-grid/alignment/grid-align-baseline-multicol-002.html:
@@ -2326,9 +2318,7 @@ css/css-grid/alignment/grid-align-baseline-multicol-002.html:
 - ".target > * 3"
 - ".target > * 5"
 - ".target > * 7"
-- ".target > * 9"
 css/css-grid/alignment/grid-align-baseline-multicol-003.html:
-- ".target > * 11"
 - ".target > * 3"
 - ".target > * 7"
 css/css-grid/alignment/grid-baseline-004.html:
@@ -6672,8 +6662,6 @@ css/css-scroll-anchoring/fullscreen-crash.html:
 - "[crashtest] never dropped test-wait"
 css/css-scroll-anchoring/history-restore-anchors.html:
 - Verify scroll anchoring interaction with history restoration
-css/css-scroll-anchoring/multicol-fragmented-anchor.html:
-- An element in a fragmented div should be able to be selected as an anchor node.
 css/css-scroll-anchoring/reading-scroll-forces-anchoring.html:
 - Reading scroll position forces scroll anchoring adjustment.
 - "[harness] ERROR"
@@ -6739,14 +6727,6 @@ css/css-sizing/aspect-ratio/aspect-ratio-minimum-size-single-axis-scroll-contain
 css/css-sizing/aspect-ratio/block-aspect-ratio-014.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-sizing/aspect-ratio/block-aspect-ratio-017.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/block-aspect-ratio-052.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/block-aspect-ratio-053.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/block-aspect-ratio-054.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/block-aspect-ratio-055.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-sizing/aspect-ratio/box-sizing-squashed.html:
 - ".item 2"
@@ -61163,8 +61143,6 @@ html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-p
 - "== html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-painting-order-ref.html"
 html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-display-rendering.html:
 - "== html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-display-rendering-ref.html"
-html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-grid-flex-multicol.html:
-- multicol
 html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-tall.html:
 - "== html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-tall-ref.html"
 html/rendering/non-replaced-elements/the-frameset-and-frame-elements/frameset-visibility-hidden.html:

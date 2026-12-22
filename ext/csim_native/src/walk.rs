@@ -451,7 +451,8 @@ pub(crate) struct Extent {
 
 // What the walk of a container's child box (`Part`) reads from outside the child's subtree, which splicing it back from
 // the last pass needs to be what it was (`Walk::splice`): the floats its formatting context had placed on each side when
-// it began (whether its `clear` separates it), its ancestors' `align` / `<center>` (`legacy_align`), the parent's
+// it began (whether its `clear` separates it), whether it is a multi-column container's (what a `column-span: all` box in
+// it spans), its ancestors' `align` / `<center>` (`legacy_align`), the parent's
 // direction, its writing mode (whether the child, of a `writing-mode` of its own, is an orthogonal flow in it), and the
 // one a flow-relative `float` / `clear` of its own is read in (`flow_relative_rtl`: no box between is its parent — an
 // anonymous cell's is the row's, a `display: contents` element's is none), whether it makes its children items, each
@@ -461,6 +462,7 @@ pub(crate) struct Extent {
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Ctx {
     saw_in: (bool, bool),
+    columned: bool,
     legacy_align: u8,
     parent_rtl: bool,
     parent_wm: u8,
@@ -621,6 +623,7 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
         rec_index: FxHashMap::default(),
         root,
         saw_float: (false, false),
+        columned: false,
         entry_el: Vec::new(),
         inline_nids: Vec::new(),
         inline_of: FxHashMap::default(),
@@ -946,6 +949,8 @@ struct Walk<'a> {
     // The pass root, and whether a float has been placed on the left / right in the formatting context the walk is in.
     root: NodeId,
     saw_float: (bool, bool),
+    // Whether the formatting context being walked is a multi-column container's own, where a `column-span: all` box spans.
+    columned: bool,
     // The element each gathered entry is of, the element each tabled one is of (`Built::inline_nids`) — an inline box
     // broken around a block-level box is tabled once for each piece and once for each run of blocks it is broken
     // around (`mixed_block`) — each element's first and last tabled entries, and the out-of-flow records whose
@@ -1376,6 +1381,31 @@ impl FlexPlan {
     }
 }
 
+// Whether a box is a multi-column container, where it is a block container, and whether it spans the columns of the one it
+// is in the formatting context of, where it is a block-level box in that one's flow.
+fn multicol(style: &ComputedValues) -> bool {
+    let col = style.get_column();
+    !col.column_count.is_auto() || !col.column_width.is_auto()
+}
+fn spans_columns(style: &ComputedValues) -> bool {
+    style.get_column().column_span == style::computed_values::column_span::T::All && !matches!(style.get_box().clone_display().outside(), DisplayOutside::Inline)
+}
+// What a box says of the breaks around it and in it (columns.rs `BREAK_*`): one forced for a page breaks no column, nor is
+// one avoided there avoided here (CSS Fragmentation 3 §3.1).
+fn breaks(style: &ComputedValues) -> u8 {
+    use crate::layout::columns::{AVOID_AFTER, AVOID_BEFORE, AVOID_INSIDE, BREAK_AFTER, BREAK_BEFORE, PAINT_CONTAINED};
+    use style::values::computed::{BreakBetween, BreakWithin};
+    let b = style.get_box();
+    let between = |v: BreakBetween, forced: u8, avoid: u8| match v {
+        BreakBetween::Always => forced,
+        BreakBetween::Avoid => avoid,
+        _ => 0,
+    };
+    between(b.break_before, BREAK_BEFORE, AVOID_BEFORE)
+        | between(b.break_after, BREAK_AFTER, AVOID_AFTER)
+        | if matches!(b.break_inside, BreakWithin::Avoid | BreakWithin::AvoidColumn) { AVOID_INSIDE } else { 0 }
+        | if b.contain.contains(style::values::computed::Contain::PAINT) { PAINT_CONTAINED } else { 0 }
+}
 // A gap as the layout resolves it: `normal` none, else its pair or program.
 fn gap(v: &style::values::computed::length::NonNegativeLengthPercentageOrNormal) -> Result<Spec, &'static str> {
     use style::values::generics::length::GenericLengthPercentageOrNormal as OrNormal;
@@ -1707,12 +1737,13 @@ enum VaMode {
 
 // What `record_as` settles about a box before its record is built: its `clear` (0 none, 1 left, 2
 // right, 3 both), whether that gives it clearance, which side it floats to (0 none, 1 left, 2 right), and whether it
-// establishes a formatting context.
+// establishes a formatting context and spans the columns of the one it is in.
 struct Fresh {
     clear: u8,
     separates: bool,
     floated: u8,
     bfc: bool,
+    spans: bool,
 }
 
 // What a record is to the box that walks it: a box in flow, an out-of-flow one, a cell or a caption a table lays out.
@@ -2580,14 +2611,22 @@ impl<'a> Walk<'a> {
         }
         let bfc = self.establishes_bfc(id, &style);
         let outer = self.saw_float;
+        let spans = self.columned && role == Role::Flow && floated == 0 && spans_columns(&style);
+        let outer = (outer, self.columned);
         if bfc {
             self.saw_float = (false, false);
+            self.columned = multicol(&style);
+        } else if self.columned && contains_out_of_flow(&style, self.arena, id, self.node(id)) {
+            // (…nor does a box span the columns out of one that everything in it is placed against: a transformed one, a
+            // filtered one — Chrome, and WPT css/css-multicol/multicol-span-all-010)
+            self.columned = false;
         }
         let at = self.inputs.len();
-        let done = on_deep_stack(|| self.record_body(id, parent, role, Fresh { clear, separates, floated, bfc }));
+        let done = on_deep_stack(|| self.record_body(id, parent, role, Fresh { clear, separates, floated, bfc, spans }));
         if bfc {
-            self.saw_float = outer;
+            self.saw_float = outer.0;
         }
+        self.columned = outer.1;
         if done.is_ok() && at < self.inputs.len() {
             let [runs, grids, inls] = self.stream_ends();
             self.extents[at].end = Some([self.inputs.len(), runs, grids, inls]);
@@ -2760,6 +2799,7 @@ impl<'a> Walk<'a> {
         rec.takes_clearance = fresh.separates;
         rec.float_kind = fresh.floated;
         rec.starts_bfc = fresh.bfc;
+        rec.breaks = breaks(&style) | if fresh.spans { crate::layout::columns::SPANNER } else { 0 };
         // (…the pass root's the direction it USES, the principal writing mode's: `principal_rtl`)
         let rtl = if parent < 0 { principal_rtl(self.arena, id) } else { style.get_inherited_box().direction == Direction::Rtl };
         rec.rtl = rtl as u8;
@@ -2827,9 +2867,37 @@ impl<'a> Walk<'a> {
         if matches!(display.inside(), DisplayInside::Table) && !widget_block {
             return self.table(id, idx, &style, role, parent);
         }
+        if multicol(&style) {
+            self.columns(idx, &style)?;
+        }
         let kids: Vec<NodeId> = self.children(id).collect();
         self.inputs[idx as usize].keeps_line = self.keeps_line(id);
         self.block_contents(&kids, idx, &style)
+    }
+
+    // A multi-column container's columns (columns.rs): a `column-gap` of `normal` is 1em (CSS Multi-column 1 §4.1).
+    fn columns(&mut self, idx: i32, style: &ComputedValues) -> Step {
+        use style::values::generics::{column::GenericColumnCount, length::{GenericLengthPercentageOrAuto, GenericLengthPercentageOrNormal}};
+        let col = style.get_column();
+        let gap = match &style.get_position().column_gap {
+            GenericLengthPercentageOrNormal::Normal => Spec { px: font_size(style), frac: 0.0, prog: None },
+            v => gap(v)?,
+        };
+        let math = self.math(gap.prog.as_deref());
+        let r = &mut self.inputs[idx as usize];
+        r.column_count = match col.column_count {
+            GenericColumnCount::Integer(n) => n.0.clamp(1, i32::from(u16::MAX)) as u16,
+            GenericColumnCount::Auto => 0,
+        };
+        r.column_width = match &col.column_width {
+            GenericLengthPercentageOrAuto::LengthPercentage(w) => w.0.px(),
+            GenericLengthPercentageOrAuto::Auto => f32::NAN,
+        };
+        if col.column_fill == style::computed_values::column_fill::T::Auto {
+            r.breaks |= crate::layout::columns::FILL_AUTO;
+        }
+        (r.flex_main_gap, r.flex_main_gap_frac, r.flex_main_gap_math) = (gap.px, gap.frac, math);
+        Ok(())
     }
 
     // Whether a block of inline content has a line with nothing on it: an editing host, whose caret is there, and a list item,
@@ -2946,6 +3014,7 @@ impl<'a> Walk<'a> {
         };
         Ok(Ctx {
             saw_in: self.saw_float,
+            columned: self.columned,
             legacy_align: self.parent_of(c).map_or(0, |p| self.legacy_align(p)),
             parent_rtl: parent_style.get_inherited_box().direction == Direction::Rtl,
             parent_wm: self.outer_wm(c),
@@ -4225,7 +4294,7 @@ impl<'a> Walk<'a> {
         let rec = if matches!(crate::rendered::contents_skipped_in(self.arena, id, Some(style)), Skips::None) {
             Input { starts_bfc: false, height_adjoins: true, minh_adjoins: true, bottom_adjoins: true, ..rec }
         } else {
-            Input { height: 0.0, decl_w: 0.0, decl_h: 0.0, contained: true, ..rec }
+            Input { height: 0.0, decl_w: 0.0, decl_h: 0.0, contained: true, contain_size: [f64::NAN, 0.0], ..rec }
         };
         self.anonymous_block(rec, kids, style)
     }
@@ -6028,8 +6097,8 @@ impl<'a> Walk<'a> {
         if b.content_visibility != ContentVisibility::Visible && matches!(d.outside(), DisplayOutside::Block) {
             return true;
         }
-        let col = style.get_column();
-        !col.column_count.is_auto() || !col.column_width.is_auto()
+        // (…and one that spans columns, in a multi-column container or not: CSS Multi-column 1 §6)
+        multicol(style) || spans_columns(style)
     }
 
     // How the box clips its content (`Input::clip`): per axis, where its overflow is not `visible` once the viewport has
@@ -6277,6 +6346,9 @@ pub(crate) fn fresh_record() -> Input {
         inset_left: nan,
         fits_content: 0,
         block_part: [-1, 0],
+        column_count: 0,
+        column_width: f32::NAN,
+        breaks: 0,
         holds_block_parts: false,
         auto_margins: 0,
         legacy_align: 0,

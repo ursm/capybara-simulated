@@ -6,7 +6,7 @@
 // geometry: `getComputedStyle(el).width` and `getBoundingClientRect()` are two views of the same box.
 
 use crate::dom::{NodeId, RealmArena};
-use crate::geometry::{box_style, inline_by_display, is_boxless, placed_box, used_value};
+use crate::geometry::{box_style, inline_by_display, is_boxless, own_box, used_value};
 use crate::rendered::with_engine;
 use crate::style::StyleEngine;
 use style::properties::{ComputedValues, LonghandId, PropertyDeclarationId, PropertyId, ShorthandId};
@@ -291,7 +291,7 @@ impl Reader<'_> {
         let b = self.boxed?;
         match self.origin_box_free(b)? {
             Some(size) => Some(size),
-            None => placed_box(self.arena, b).map(|[_, _, w, h]| [w, h]),
+            None => own_box(self.arena, b).map(|[_, _, w, h]| [w, h]),
         }
     }
     // …as far as the style alone tells it: None where no box is modelled (an SVG element but the root), a zero box for a
@@ -314,7 +314,7 @@ impl Reader<'_> {
             return "none".to_owned();
         }
         let [w, h] = if computed.contains('%') {
-            match self.boxed.and_then(|b| placed_box(self.arena, b)) {
+            match self.boxed.and_then(|b| own_box(self.arena, b)) {
                 Some([_, _, w, h]) => [w, h],
                 None => return computed,
             }

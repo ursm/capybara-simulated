@@ -1518,12 +1518,11 @@ x</div>))
       '<div id="r" style="width:max-content">aa bb cc</div>'
     ].each {|body| expect_layout(body) }
   end
-  # A multi-column container lays its content out in ONE column as wide as itself: `column-count: 2` in 400px is a
-  # 400px column, where the spec's (and Chrome's) is 192 — the room less one 1em gap, halved.
-  it 'lays a multi-column container out as one column (Chrome: 192 of 400)' do
+  # A multi-column container's columns share its width: two in 400px are 192 each, the room less one 1em gap, halved.
+  it 'lays a multi-column container out in columns' do
     body = '<div style="width:400px"><div style="column-count:2"><div id="m" style="height:10px"></div><div style="height:10px"></div></div></div>'
     expect_layout(body)
-    expect_shared_gap(laid_out_rect(body)[2], shared: 400, chrome: 192, what: "#{body}: #m width")
+    expect(laid_out_rect(body)[2]).to eq(192)
   end
   # …and in a VERTICAL-LR block, which lays its text out in columns: a 100px-tall block of `aa bb cc` is one column 18
   # wide, as in Chrome.

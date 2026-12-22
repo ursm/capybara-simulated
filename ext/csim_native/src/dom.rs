@@ -1447,6 +1447,10 @@ pub(crate) struct RealmState {
     // …and the tracks it sized each grid container's grid with, by the container (`layout::grid::UsedTracks`): what
     // `getComputedStyle` reports of its `grid-template-columns` / `-rows` (resolved.rs). Empty on a page with no grid.
     pub(crate) grid_tracks: rustc_hash::FxHashMap<NodeId, crate::layout::grid::UsedTracks>,
+    // …and the gaps between the columns of each multi-column container, on the page: where its `column-rule` is painted — and
+    // the boxes in them with the columns one after the other in one (`layout::LaidColumns`). Empty on a page with none.
+    pub(crate) column_gaps: rustc_hash::FxHashMap<NodeId, Vec<[f64; 4]>>,
+    pub(crate) stitched: rustc_hash::FxHashMap<NodeId, crate::layout::Stitched>,
     // Moves with anything a geometry read reads (`boxes_moved`, `scrolled`): what its memo is kept against (`geometry::Memo`) —
     // and `boxes_epoch` with all of it but a scroll, which moves no box: what the parts of it no scroll offset enters are.
     pub(crate) geometry_epoch: std::cell::Cell<u64>,
@@ -1825,6 +1829,8 @@ impl RealmArena {
         self.state.layout_pass = self.layouts;
         self.state.foreign_laid = false;
         self.state.grid_tracks.clear();
+        self.state.column_gaps.clear();
+        self.state.stitched.clear();
         self.boxes_moved();
     }
     // The start of a layout walk: the epoch it walks at, the clock moved on past it.

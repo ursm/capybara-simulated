@@ -107,8 +107,13 @@ pub(crate) fn box_style(arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedVa
 pub(crate) fn laid<'a>(arena: &RealmArena, node: &'a crate::dom::NodeData) -> Option<&'a Box> {
     node.layout_box.as_ref().filter(|_| node.laid_at == arena.layout_pass)
 }
+// (…or, of a box broken over columns, its pieces: it has its box as well)
 pub(crate) fn laid_frags<'a>(arena: &RealmArena, node: &'a crate::dom::NodeData) -> Option<&'a [[f64; 4]]> {
     node.layout_frags.as_deref().filter(|_| node.laid_at == arena.layout_pass)
+}
+// …an inline box's fragments alone.
+pub(crate) fn line_frags<'a>(arena: &RealmArena, node: &'a crate::dom::NodeData) -> Option<&'a [[f64; 4]]> {
+    laid_frags(arena, node).filter(|_| node.layout_box.is_none())
 }
 
 // What the geometry reads keep between two changes to anything they read (`RealmArena::geometry_epoch`: a layout pass,
@@ -367,7 +372,7 @@ pub(crate) fn content_box(b: &Box) -> [f64; 4] {
 // (`inline_nids`, `NodeData::layout_frags`), each out-of-flow box's containing block, which its record names by its own
 // index (`NodeData::containing_block`), and each container's anonymous boxes, named in `anon` as `[record, kind,
 // container nid, ordinal]` (`NodeData::anon_boxes`) — all of it the current layout's (`laid_at`) — and each grid
-// container's tracks (`RealmState::grid_tracks`).
+// container's tracks (`RealmState::grid_tracks`) and each multi-column one's gaps (`RealmState::column_gaps`).
 pub(crate) fn store_layout(arena: &mut RealmArena, laid: &crate::layout::Laid, inline_nids: &[f64], anon: &[[f64; 4]]) {
     let pass = arena.layout_pass;
     let nid = |v: f64| NodeId::from_i64(v as i64).filter(|_| v >= 0.0);
@@ -418,6 +423,24 @@ pub(crate) fn store_layout(arena: &mut RealmArena, laid: &crate::layout::Laid, i
     for (container, boxes) in anon_of {
         if let Some(node) = arena.get_mut_quietly(container) {
             node.anon_boxes = Some(boxes.into_boxed_slice());
+        }
+    }
+    // (…a box broken over columns keeps its pieces beside it, as an inline box does its fragments)
+    for (record, pieces) in &laid.columns.pieces {
+        if let Some(node) = laid.boxes.get(*record).and_then(|b| nid(b.nid)).and_then(|id| arena.get_mut_quietly(id)) {
+            node.layout_frags = Some(pieces.clone().into_boxed_slice());
+        }
+    }
+    let of = |record: usize| nid(laid.boxes.get(record)?.nid);
+    arena.column_gaps = laid.columns.gaps.iter().filter_map(|(record, gaps)| Some((of(*record)?, gaps.clone()))).collect();
+    arena.stitched = laid.columns.stitched.iter().filter_map(|&(record, stitched)| Some((of(record)?, stitched))).collect();
+    if !arena.stitched.is_empty() {
+        let records: rustc_hash::FxHashMap<usize, crate::layout::Stitched> = laid.columns.stitched.iter().copied().collect();
+        for &[record, _, container, _] in anon {
+            let (Some(anonymous), Some(around)) = (records.get(&(record as usize)), nid(container).and_then(|id| arena.stitched.get_mut(&id))) else { continue };
+            let mut reach = around.content.unwrap_or(NO_REACH);
+            union(&mut reach, corners(anonymous.rect));
+            around.content = Some(reach);
         }
     }
     arena.grid_tracks = laid.tracks.iter().filter_map(|(record, tracks)| Some((nid(laid.boxes.get(*record)?.nid)?, tracks.clone()))).collect();
@@ -609,6 +632,17 @@ fn is_body(arena: &RealmArena, id: NodeId) -> bool {
     arena.get(id).is_some_and(|n| n.is_html_named("body"))
         && parent(id).is_some_and(|(p, html)| html.is_html_named("html") && parent(p).is_some_and(|(_, d)| d.kind == crate::dom::NodeKind::Document))
 }
+// …with the size the box has of itself, `[x, y, w, h]` from the corner of its first piece: what CSSOM reports of it, and a
+// percentage in it is of. A box broken over columns has the size of its pieces one after the other — Chrome's `width: 192px;
+// height: 100px` of a 100px box in two columns, where its bounding client rect is 400 by 50 (Firefox has the height of the
+// first piece).
+pub(crate) fn own_box(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
+    let whole = placed_box(arena, id)?;
+    let Some(pieces) = arena.get(id).filter(|n| laid(arena, n).is_some()).and_then(|n| laid_frags(arena, n)) else { return Some(whole) };
+    let ([x, y, ..], [_, _, w, h]) = (pieces[0], arena.stitched.get(&id).map_or(whole, |s| s.rect));
+    Some([x, y, w, h])
+}
+
 // Is `id` positioned — a box whose `position` is anything but `static`?
 fn positioned(arena: &RealmArena, id: NodeId) -> bool {
     box_style(arena, id).is_some_and(|s| s.get_box().clone_position() != style::computed_values::position::T::Static && !is_boxless(arena, id, &s))
@@ -617,6 +651,14 @@ fn positioned(arena: &RealmArena, id: NodeId) -> bool {
 // …and where the page's scrolling has carried it to: in VIEWPORT coordinates, untransformed.
 pub(crate) fn laid_out_box(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
     let [x, y, w, h] = placed_box(arena, id)?;
+    let [sx, sy] = scroll_shift(arena, id);
+    Some([x - sx, y - sy, w, h])
+}
+
+// …with its own size: what its transform goes by (Chrome and Firefox: `scale(0.5)` of a box in two columns, each 192px wide,
+// is about 96px in).
+fn reference_box(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
+    let [x, y, w, h] = own_box(arena, id)?;
     let [sx, sy] = scroll_shift(arena, id);
     Some([x - sx, y - sy, w, h])
 }
@@ -779,7 +821,7 @@ fn perspective_step(arena: &RealmArena, node: NodeId) -> Option<M4> {
     if is_boxless(arena, node, &style) {
         return None;
     }
-    let [x, y, w, h] = laid_out_box(arena, node)?;
+    let [x, y, w, h] = reference_box(arena, node)?;
     let origin = &b.perspective_origin;
     let ox = resolve(&origin.horizontal, w);
     let oy = resolve(&origin.vertical, h);
@@ -808,7 +850,7 @@ fn transform_step(arena: &RealmArena, node: NodeId) -> Option<M4> {
     if is_boxless(arena, node, &style) || non_replaced_inline(arena, node, &style) {
         return None;
     }
-    let [x, y, w, h] = laid_out_box(arena, node)?;
+    let [x, y, w, h] = reference_box(arena, node)?;
     let reference = euclid::default::Rect::new(
         euclid::default::Point2D::origin(),
         euclid::default::Size2D::new(Length::new(w as f32), Length::new(h as f32)),
@@ -860,7 +902,7 @@ pub(crate) fn is_boxless(arena: &RealmArena, node: NodeId, style: &ComputedValue
 // …or is it a non-replaced INLINE box: one the lines broke into fragments — around the block it holds among them, too
 // — or one by its display (a used display, no computed one — a rendered `<legend>` is a block whatever it declares).
 pub(crate) fn non_replaced_inline(arena: &RealmArena, node: NodeId, style: &ComputedValues) -> bool {
-    arena.get(node).is_some_and(|n| laid_frags(arena, n).is_some() && !atomic(arena, node, n)) || inline_by_display(arena, node, style)
+    arena.get(node).is_some_and(|n| line_frags(arena, n).is_some() && !atomic(arena, node, n)) || inline_by_display(arena, node, style)
 }
 // …or one by its computed display alone, which says so before anything is laid out.
 pub(crate) fn inline_by_display(arena: &RealmArena, node: NodeId, style: &ComputedValues) -> bool {
@@ -955,7 +997,7 @@ pub(crate) fn client_box(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
     if is_boxless(arena, id, &style) || non_replaced_inline(arena, id, &style) {
         return None;
     }
-    let [_, _, w, h] = placed_box(arena, id)?;
+    let [_, _, w, h] = own_box(arena, id)?;
     let e = declared_edges(arena, id).unwrap_or([0.0; 12]);
     let zoom = zoom_of(arena, id);
     let round = |v: f64| crate::walk::js_round(v / zoom);
@@ -975,7 +1017,7 @@ pub(crate) fn observed_sizes(arena: &RealmArena, id: NodeId) -> Option<[f64; 10]
     if is_boxless(arena, id, &style) || non_replaced_inline(arena, id, &style) {
         return None;
     }
-    let [x, y, w, h] = placed_box(arena, id)?;
+    let [x, y, w, h] = own_box(arena, id)?;
     let e = declared_edges(arena, id).unwrap_or([0.0; 12]);
     let at = [x + e[3] + e[7], y + e[0] + e[4]];
     let [cw, ch] = [(w - e[1] - e[3] - e[5] - e[7]).max(0.0), (h - e[0] - e[2] - e[4] - e[6]).max(0.0)];
@@ -1184,6 +1226,9 @@ pub(crate) struct Extent {
     // margin) as overflow past the padding box rather than lost behind the seed.
     kids: [f64; 4],
 }
+fn corners([x, y, w, h]: [f64; 4]) -> [f64; 4] {
+    [x, y, x + w, y + h]
+}
 const NO_REACH: [f64; 4] = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
 fn union(a: &mut [f64; 4], [l, t, r, b]: [f64; 4]) {
     *a = [a[0].min(l), a[1].min(t), a[2].max(r), a[3].max(b)];
@@ -1370,9 +1415,56 @@ pub(crate) fn scroll_size(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
     let axis = |from_start: bool, start: f64, end: f64, kid_start: f64, kid_end: f64, in_start: f64, in_end: f64| {
         if from_start { end.max(kid_end).max(in_end) - start } else { end - start.min(kid_start).min(in_start) }
     };
+    // (…of a box in columns, all of what is in it with them one after the other)
+    if let Some((own, kids)) = on_deep_stack(|| stitched_reach(arena, id)) {
+        let w = if from_left { (own[2] - br).max(kids[2]) - own[0] - bl } else { own[2] - br - (own[0] + bl).min(kids[0]) };
+        let h = if from_top { (own[3] - bb).max(kids[3]) - own[1] - bt } else { own[3] - bb - (own[1] + bt).min(kids[1]) };
+        return Some([w.round(), h.round(), f64::from(u8::from(from_left)), f64::from(u8::from(from_top))]);
+    }
     let w = axis(from_left, pad[0], pad[2], kid[0], kid[2], inflow[0], inflow[2]);
     let h = axis(from_top, pad[1], pad[3], kid[1], kid[3], inflow[1], inflow[3]);
     Some([w.round(), h.round(), f64::from(u8::from(from_left)), f64::from(u8::from(from_top))])
+}
+// Box `id` broken over columns, or as one that may be, and what is in it, each reaching `[left, top, right, bottom]` with the
+// columns one after the other in one (Chrome: a 300px child of a box 192px wide in two columns makes its `scrollWidth` 300,
+// not the 508 to the second column): None for any other box.
+fn stitched_reach(arena: &RealmArena, id: NodeId) -> Option<([f64; 4], [f64; 4])> {
+    let own = arena.stitched.get(&id).filter(|s| s.open)?;
+    let mut reach = NO_REACH;
+    if let Some(content) = own.content {
+        union(&mut reach, content);
+    }
+    let mut todo = box_children(arena, id);
+    while let Some(c) = todo.pop() {
+        let b = arena.get(c).and_then(|n| laid(arena, n));
+        if b.is_some_and(is_fixed) || arena.in_top_layer(c) {
+            continue;
+        }
+        // (…nor is an out-of-flow box whose containing block is further out content of this one)
+        if b.is_some_and(|b| b.out_of_flow != 0) && !arena.get(c).and_then(|n| n.containing_block).is_some_and(|cb| std::iter::successors(Some(cb), |&p| flat_parent(arena, p)).any(|p| p == id)) {
+            continue;
+        }
+        match arena.stitched.get(&c) {
+            // (…one moved whole, with all it has)
+            Some(s) if !s.open => if let (Some([x, y, ..]), Some([l, t, r, b])) = (placed_box(arena, c), clipped_reach(arena, c, b)) {
+                let [dx, dy] = [s.rect[0] - x, s.rect[1] - y];
+                union(&mut reach, [l + dx, t + dy, r + dx, b + dy]);
+            },
+            Some(s) => {
+                union(&mut reach, corners(s.rect));
+                if b.is_none_or(|b| b.clip == 0) {
+                    if let Some(content) = s.content {
+                        union(&mut reach, content);
+                    }
+                    todo.extend(box_children(arena, c));
+                }
+            }
+            // (…an inline box, whose fragments are on the lines)
+            None if b.is_none() => todo.extend(box_children(arena, c)),
+            None => {}
+        }
+    }
+    Some((corners(own.rect), reach))
 }
 // The edges a box scrolls FROM, `[left, top]` (each true for that edge, false for the far one): a flex SCROLL container
 // from its main-start corner (Chrome: a `row-reverse` row overflowing 200px leftwards reports 100 while visible, 300 once
@@ -1455,7 +1547,7 @@ fn zoomed_used_value(arena: &RealmArena, id: NodeId, property: &str) -> Option<f
             Some(insets[4 + k])
         };
     }
-    let [_, _, w, h] = placed_box(arena, id)?;
+    let [_, _, w, h] = own_box(arena, id)?;
     let e = declared_edges(arena, id)?;
     // (…a `<foreignObject>`'s box the one its `width` and `height` give it: walk.rs `foreign_object`)
     let border_box = style.get_position().box_sizing == style::computed_values::box_sizing::T::BorderBox || arena.get(id).is_some_and(crate::svg_geometry::is_foreign_object);
@@ -1495,8 +1587,13 @@ pub(crate) fn used_insets(arena: &RealmArena, id: NodeId) -> Option<[f64; 8]> {
     if position == Position::Static || is_boxless(arena, id, &style) {
         return None;
     }
-    let [x, y, w, h] = placed_box(arena, id)?;
+    let [mut x, mut y, w, h] = own_box(arena, id)?;
     let [cx, cy, cw, ch] = inset_containing_block(arena, id, position)?;
+    // (…in columns, from it with those one after the other)
+    let block = arena.get(id).and_then(|n| n.containing_block).filter(|_| position == Position::Absolute);
+    if let (Some(own), Some(around), Some([bx, by, ..])) = (arena.stitched.get(&id), block.and_then(|cb| arena.stitched.get(&cb)), block.and_then(|cb| own_box(arena, cb))) {
+        [x, y] = [own.rect[0] - around.rect[0] + bx, own.rect[1] - around.rect[1] + by];
+    }
     let pos = style.get_position();
     let resolve = |v, basis: f64| crate::walk::inset_lp(v).ok().flatten().map(|lp| f64::from(lp.resolve(Length::new(basis as f32)).px()));
     let mut declared = [resolve(&pos.top, ch), resolve(&pos.right, cw), resolve(&pos.bottom, ch), resolve(&pos.left, cw)];
@@ -1581,14 +1678,14 @@ fn content_rect(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
 }
 fn containing_extent(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
     let node = arena.get(id)?;
-    if let Some(frags) = laid_frags(arena, node).filter(|f| f.len() > 1) {
+    if let Some(frags) = line_frags(arena, node).filter(|f| f.len() > 1) {
         use style::computed_values::direction::T as Direction;
         let (first, last) = (frags[0], frags[frags.len() - 1]);
         let rtl = box_style(arena, id).is_some_and(|s| s.get_inherited_box().direction == Direction::Rtl);
         let (l, r) = if rtl { (last[0], first[0] + first[2]) } else { (first[0], last[0] + last[2]) };
         return Some([l, first[1], r - l, last[1] + last[3] - first[1]]);
     }
-    placed_box(arena, id)
+    own_box(arena, id)
 }
 // Does `id`'s containing block run right to left — the nearest block around it, an inline box being no containing
 // block (and one broken around the block it holds still an inline box here)?
