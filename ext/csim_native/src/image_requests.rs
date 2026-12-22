@@ -197,6 +197,10 @@ impl RealmArena {
             (r.current.state == State::Broken, data.map_or([0, 0], |d| d.size), data.is_some_and(|d| d.tainted), data.is_some_and(|d| d.bitmap.is_some()))
         })
     }
+    // Whether `id` shows an image: an `<object>` or an `<embed>` whose resource is one (`show_plugin_image`).
+    pub(crate) fn shows_image(&self, id: NodeId) -> bool {
+        self.image(id).is_some_and(|r| r.current.data.is_some())
+    }
     fn image(&self, id: NodeId) -> Option<&ImageRequest> {
         self.images.get(&id)
     }
@@ -667,18 +671,30 @@ pub(crate) fn land_decoded(scope: &mut v8::PinScope<'_, '_>, id: NodeId, load: u
     }
     let landed = match decoded {
         None => Landed::Broken,
-        Some(b) => {
-            let bitmap = if b.rgba.is_empty() {
-                None
-            } else {
-                let srgb = crate::dom::u8_clamped_array(scope, b.rgba);
-                let p3 = b.rgba_p3.map(|p| crate::dom::u8_clamped_array(scope, p));
-                Pixels::of(scope, srgb).map(|srgb| Bitmap { srgb, p3: p3.and_then(|p| Pixels::of(scope, p)), display_p3: b.display_p3 })
-            };
-            Landed::Image(Data { size: [b.width, b.height], orientation: b.orientation, tainted, natural: Some(b.natural), bitmap })
-        }
+        Some(b) => Landed::Image(data_of(scope, b, tainted)),
     };
     land(scope, id, load, landed, 0.0)
+}
+fn data_of(scope: &mut v8::PinScope<'_, '_>, b: crate::image_decode::Bitmap, tainted: bool) -> Data {
+    let bitmap = if b.rgba.is_empty() {
+        None
+    } else {
+        let srgb = crate::dom::u8_clamped_array(scope, b.rgba);
+        let p3 = b.rgba_p3.map(|p| crate::dom::u8_clamped_array(scope, p));
+        Pixels::of(scope, srgb).map(|srgb| Bitmap { srgb, p3: p3.and_then(|p| Pixels::of(scope, p)), display_p3: b.display_p3 })
+    };
+    Data { size: [b.width, b.height], orientation: b.orientation, tainted, natural: Some(b.natural), bitmap }
+}
+// The image an `<object>` or an `<embed>` shows (plugins.rs) become `image`, none for none: no request of the element's, but
+// kept as one's data, which the painter draws.
+pub(crate) fn show_plugin_image(scope: &mut v8::PinScope<'_, '_>, id: NodeId, image: Option<crate::image_decode::Bitmap>) {
+    let Some(image) = image else {
+        crate::dom::dom(scope).arena.images.remove(&id);
+        return;
+    };
+    let data = data_of(scope, image, false);
+    let request = crate::dom::dom(scope).arena.image_mut(id);
+    (request.current.state, request.current.data) = (State::Complete, Some(data));
 }
 // …with the host decoder's record `r` (a host load's): `{width, height, pixels[, pixelsP3, colorSpace], natural,
 // orientation, tainted}` for an image, `{noPixels, …}` for one with none — no area (an SVG whose width or height is 0), or

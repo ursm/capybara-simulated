@@ -1223,18 +1223,6 @@ content-security-policy/nonce-hiding/dangling-html-or-body.html:
 - Nonces don't leak via CSS side-channels when a dangling html is injected.
 content-security-policy/nonce-hiding/script-nonces-hidden.html:
 - Custom elements expose the correct events.
-content-security-policy/object-src/object-src-no-url-blocked.html:
-- Should block the object and fire a spv
-- "[harness] TIMEOUT"
-content-security-policy/object-src/object-src-no-url-embed-blocked.html:
-- Should block the embed and fire a spv
-- "[harness] TIMEOUT"
-content-security-policy/object-src/object-src-no-url-empty-source-list-blocked.html:
-- Empty object-src source list should block the object and fire a spv
-- "[harness] TIMEOUT"
-content-security-policy/object-src/object-src-no-url-empty-source-list-embed-blocked.html:
-- Empty object-src source list should block the embed and fire a spv
-- "[harness] TIMEOUT"
 content-security-policy/report-hash/default-src.https.window.js:
 - "[harness] ERROR"
 - "[harness] no subtests"
@@ -1720,8 +1708,6 @@ css/css-conditional/container-queries/container-units-typed-om.html:
 - Set value with cqmin unit (string)
 - Set value with cqw unit (CSS.cqw)
 - Set value with cqw unit (string)
-css/css-conditional/container-queries/crashtests/chrome-bug-439886903-crash.html:
-- "[crashtest] never dropped test-wait"
 css/css-conditional/container-queries/custom-layout-container-001.https.html:
 - "== css/reference/ref-filled-green-100px-square-only.html"
 css/css-conditional/container-queries/custom-property-style-query-multiline-var.html:
@@ -2503,18 +2489,6 @@ css/css-sizing/aspect-ratio/intrinsic-size-010.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-sizing/aspect-ratio/quirks-mode-003.html:
 - 'body height should match documentElement due to min-height: auto'
-css/css-sizing/aspect-ratio/replaced-element-005.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/replaced-element-006.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/replaced-element-018.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/replaced-element-019.html:
-- "== css/css-sizing/aspect-ratio/reference/ref-filled-green-100x20-rect.html"
-css/css-sizing/aspect-ratio/replaced-element-020.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/replaced-element-021.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
 css/css-sizing/aspect-ratio/select-element-001.html:
 - "== css/css-sizing/aspect-ratio/select-element-001-ref.html"
 css/css-transforms/3d-point-mapping-deep.html:
@@ -15351,10 +15325,7 @@ editing/run/delete.html:
 - '[["delete",""]] "<ul><li>foo</ul>{}<br><ol><li>bar</ol>" compare innerHTML'
 - '[["delete",""]] "<ul><li>foo</ul>{}<br><ul><li>bar</ul>" compare innerHTML'
 - '[["delete",""]] "abc<audio controls>def</audio>[]ghi" compare innerHTML'
-- '[["delete",""]] "abc<iframe>def</iframe>[]ghi" compare innerHTML'
 - '[["delete",""]] "abc<meter>def</meter>[]ghi" compare innerHTML'
-- '[["delete",""]] "abc<object data=\"/images/green-1x1.png\">def</object>[]ghi" compare
-  innerHTML'
 - '[["delete",""]] "abc<progress>def</progress>[]ghi" compare innerHTML'
 - '[["delete",""]] "abc<video>def</video>[]ghi" compare innerHTML'
 - '[["delete",""]] "foo  []bar" compare innerHTML'
@@ -24151,10 +24122,7 @@ editing/run/forwarddelete.html:
 - '[["forwarddelete",""]] "[]o&#x308;&#x327;bar" compare innerHTML'
 - '[["forwarddelete",""]] "[]o&#x308;bar" compare innerHTML'
 - '[["forwarddelete",""]] "abc[]<audio controls>def</audio>ghi" compare innerHTML'
-- '[["forwarddelete",""]] "abc[]<iframe>def</iframe>ghi" compare innerHTML'
 - '[["forwarddelete",""]] "abc[]<meter>def</meter>ghi" compare innerHTML'
-- '[["forwarddelete",""]] "abc[]<object data=\"/images/green-1x1.png\">def</object>ghi"
-  compare innerHTML'
 - '[["forwarddelete",""]] "abc[]<object>def</object>" compare innerHTML'
 - '[["forwarddelete",""]] "abc[]<progress>def</progress>ghi" compare innerHTML'
 - '[["forwarddelete",""]] "abc[]<video controls>def</video>ghi" compare innerHTML'
@@ -55245,13 +55213,6 @@ html/browsers/the-window-object/length-attribute.window.js:
 - Window object's length IDL attribute (and named access)
 html/browsers/the-window-object/named-access-on-the-window-object/cross-origin-named-access.sub.html:
 - Accessing a cross-origin child global by name returns undefined
-html/browsers/the-window-object/named-access-on-the-window-object/navigated-named-objects.window.js:
-- Window's associated Document object is used for finding named objects (<object>
-  with browsing ccontext via cross-site <iframe)>
-- Window's associated Document object is used for finding named objects (<object>
-  with browsing ccontext via same-origin <iframe)>
-- Window's associated Document object is used for finding named objects (<object>
-  with browsing ccontext via srcdoc <iframe)>
 html/browsers/the-window-object/open-close/close_script_defer.html:
 - Running defer script in window.close()
 html/browsers/the-window-object/open-close/open-features-is-popup-condition.html:
@@ -55519,23 +55480,6 @@ html/browsers/windows/embedded-opener-remove-frame.html:
 - opener of discarded nested browsing context
 html/browsers/windows/embedded-opener.html:
 - opener and embedded documents; using window.open()
-html/browsers/windows/nested-browsing-contexts/frameElement.sub.html:
-- The window's frameElement attribute must return its container element if it is a
-  nested browsing context
-html/browsers/windows/nested-browsing-contexts/name-attribute.window.js:
-- "[harness] TIMEOUT"
-- cross-origin <embed name=>
-- cross-origin <embed name=initialvalue>
-- cross-origin <embed>
-- cross-origin <object name=>
-- cross-origin <object name=initialvalue>
-- cross-origin <object>
-- same-origin <embed name=>
-- same-origin <embed name=initialvalue>
-- same-origin <embed>
-- same-origin <object name=>
-- same-origin <object name=initialvalue>
-- same-origin <object>
 html/browsers/windows/nested-browsing-contexts/window-parent-null.html:
 - "`window.parent` null when parent browsing context container removed"
 html/browsers/windows/nested-browsing-contexts/window-parent.html:
@@ -56610,12 +56554,6 @@ html/editing/dnd/images/013.xhtml:
 html/editing/dnd/images/014.xhtml:
 - Drag and drop of image between two instances of document
 - "[harness] TIMEOUT"
-html/editing/dnd/images/023.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
-html/editing/dnd/images/024.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
 html/editing/dnd/interactiveelements/contenteditable_inside_draggable_element.html:
 - Contenteditable inside draggable element should not be draggable from border
 html/editing/dnd/interactiveelements/disabled_input_text_inside_draggable_element.html:
@@ -56766,16 +56704,8 @@ html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-tal
 html/rendering/non-replaced-elements/the-frameset-and-frame-elements/frameset-visibility-hidden.html:
 - "== html/rendering/non-replaced-elements/the-frameset-and-frame-elements/reference/empty-ref.html
   (both renderings blank)"
-html/rendering/non-replaced-elements/the-frameset-and-frame-elements/large-cols-abssize.html:
-- "== html/rendering/non-replaced-elements/the-frameset-and-frame-elements/reference/green-ref.html"
-html/rendering/non-replaced-elements/the-frameset-and-frame-elements/large-cols-percentage.html:
-- "== html/rendering/non-replaced-elements/the-frameset-and-frame-elements/reference/green-ref.html"
 html/rendering/non-replaced-elements/the-frameset-and-frame-elements/large-cols-relsize.html:
 - A large relative value should not produce weird sizes.
-html/rendering/non-replaced-elements/the-frameset-and-frame-elements/large-rows-abssize.html:
-- "== html/rendering/non-replaced-elements/the-frameset-and-frame-elements/reference/green-ref.html"
-html/rendering/non-replaced-elements/the-frameset-and-frame-elements/large-rows-percentage.html:
-- "== html/rendering/non-replaced-elements/the-frameset-and-frame-elements/reference/green-ref.html"
 html/rendering/non-replaced-elements/the-frameset-and-frame-elements/large-rows-relsize.html:
 - A large relative value should not produce weird sizes.
 html/rendering/replaced-elements/attributes-for-embedded-content-and-images/canvas-aspect-ratio.html:
@@ -56789,9 +56719,6 @@ html/rendering/replaced-elements/embedded-content-rendering-rules/audio-controls
 - "!= common/blank.html"
 html/rendering/replaced-elements/embedded-content-rendering-rules/audio-controls-002.html:
 - "!= common/blank.html"
-html/rendering/replaced-elements/embedded-content/change-src-while-not-displayed.html:
-- "== html/rendering/replaced-elements/embedded-content/change-src-while-not-displayed-ref.html
-  (both renderings blank)"
 html/rendering/replaced-elements/embedded-content/video-controls-vertical-writing-mode.html:
 - "== html/rendering/replaced-elements/embedded-content/video-controls-vertical-writing-mode-ref.html
   (both renderings blank)"
@@ -56918,26 +56845,15 @@ html/rendering/widgets/shadow-dom.html:
 - "<video></video> has a shadow tree with no slots"
 html/rendering/widgets/the-select-element/select-label-appearance.html:
 - "== html/rendering/widgets/the-select-element/select-label-appearance-ref.html"
-html/semantics/document-metadata/the-meta-element/color-scheme/meta-color-scheme-attribute-changes.html:
-- Meta color-scheme initially 'dark'.
-- Set content attribute of meta color-scheme to 'dark'.
-- Set meta name to color-scheme.
-html/semantics/document-metadata/the-meta-element/color-scheme/meta-color-scheme-first-valid-applies.html:
-- Tree order decides which meta color-scheme applies.
-html/semantics/document-metadata/the-meta-element/color-scheme/meta-color-scheme-insert.html:
-- Inserted meta color-scheme applies
 html/semantics/document-metadata/the-meta-element/color-scheme/meta-color-scheme-normal-descendant-change.html:
 - Normal initially dark
-html/semantics/document-metadata/the-meta-element/color-scheme/meta-color-scheme-remove-head.html:
-- Meta color-scheme applies.
-html/semantics/document-metadata/the-meta-element/color-scheme/meta-color-scheme-remove.html:
-- First meta applies.
-html/semantics/document-metadata/the-meta-element/color-scheme/meta-color-scheme-single-value-in-body.html:
-- Meta color-scheme in body should apply.
-html/semantics/document-metadata/the-meta-element/color-scheme/meta-color-scheme-single-value-in-head.html:
-- Meta color-scheme in head applies.
-html/semantics/document-metadata/the-meta-element/http-equiv-and-name-1.html:
-- "<meta> set the color-scheme to dark"
+html/semantics/embedded-content/the-object-element/object-image-only-for-print.html:
+- "== html/semantics/embedded-content/the-object-element/object-image-only-for-print-ref.html"
+html/semantics/embedded-content/the-object-element/object-param-url.html:
+- "== html/semantics/embedded-content/the-object-element/object-param-url-ref.html
+  (never ready to capture)"
+html/semantics/embedded-content/the-object-element/object-svg-only-for-print.html:
+- "== html/semantics/embedded-content/the-object-element/object-image-only-for-print-ref.html"
 html/semantics/forms/customizable-combobox/customizable-combobox-appearance.html:
 - "== html/semantics/forms/customizable-combobox/customizable-combobox-appearance-ref.html"
 html/semantics/forms/customizable-combobox/customizable-combobox-option-attributes.html:
@@ -57382,9 +57298,6 @@ html/semantics/interactive-elements/the-dialog-element/inertness-with-modal-dial
   of the outer iframe aren't marked as inert.
 html/semantics/interactive-elements/the-dialog-element/modal-dialog-generated-content.html:
 - "== html/semantics/interactive-elements/the-dialog-element/modal-dialog-generated-content-ref.html"
-html/semantics/interactive-elements/the-dialog-element/modal-dialog-in-object.html:
-- "== html/semantics/interactive-elements/the-dialog-element/modal-dialog-in-object-ref.html
-  (both renderings blank)"
 html/semantics/interactive-elements/the-dialog-element/modal-dialog-in-replaced-renderer.html:
 - "== html/semantics/interactive-elements/the-dialog-element/modal-dialog-in-replaced-renderer-ref.html"
 html/semantics/interactive-elements/the-dialog-element/modal-dialog-in-visibility-hidden.html:
@@ -58187,34 +58100,6 @@ resource-timing/interim-response-times.html:
 - Fetch from same-origin with early hints, without 100 response
 - Fetch from same-origin without early hints, with 100 response
 - Fetch from same-origin without early hints, without 100 response
-resource-timing/nested-context-navigations-embed.html:
-- Test that cross-site embed navigations are not observable by the parent
-- Test that cross-site embed navigations are not observable by the parent, even after
-  history navigations by the parent
-- Test that cross-site embed refreshes are not observable by the parent
-- Test that crossorigin embed navigations are not observable by the parent
-- Test that crossorigin embed navigations are not observable by the parent, even after
-  history navigations by the parent
-- Test that crossorigin embed refreshes are not observable by the parent
-- Test that embed navigations are not observable by the parent
-- Test that embed navigations are not observable by the parent, even after history
-  navigations by the parent
-- Test that embed refreshes are not observable by the parent
-- "[harness] TIMEOUT"
-resource-timing/nested-context-navigations-object.html:
-- Test that cross-site object navigations are not observable by the parent
-- Test that cross-site object navigations are not observable by the parent, even after
-  history navigations by the parent
-- Test that cross-site object refreshes are not observable by the parent
-- Test that crossorigin object navigations are not observable by the parent
-- Test that crossorigin object navigations are not observable by the parent, even
-  after history navigations by the parent
-- Test that crossorigin object refreshes are not observable by the parent
-- Test that object navigations are not observable by the parent
-- Test that object navigations are not observable by the parent, even after history
-  navigations by the parent
-- Test that object refreshes are not observable by the parent
-- "[harness] TIMEOUT"
 resource-timing/nested-nav-fallback-timing.html:
 - Cross-origin TAO-fail IFrame entries should report window load time
 - Cross-origin TAO-fail object entries should report window load time
@@ -58265,10 +58150,6 @@ resource-timing/resource_connection_reuse_mixed_content.html:
 - There should be 2 PerformanceEntries
 resource-timing/resource_connection_reuse_mixed_content_redirect.html:
 - There should be 2 PerformanceEntries
-resource-timing/resource_subframe_self_navigation.html:
-- Subsequent <embed> navigations don't appear in the resource-timing buffer.
-- Subsequent <object> navigations don't appear in the resource-timing buffer.
-- "[harness] TIMEOUT"
 resource-timing/response-status-code.html:
 - This test validates the response status of resources. 290
 - This test validates the response status of resources. 291
@@ -58432,17 +58313,6 @@ service-workers/service-worker/clients-matchall-order.https.html:
 - Clients.matchAll() returns uncontrolled windows in focus order.  Case 2.
 service-workers/service-worker/detached-context.https.html:
 - accessing a ServiceWorker object from a removed iframe
-service-workers/service-worker/embed-and-object-are-not-intercepted.https.html:
-- "[harness] TIMEOUT"
-- post-load navigation of EMBED elements should not be intercepted by service workers
-- post-load navigation of OBJECT elements should not be intercepted by service workers
-- requests for EMBED elements of an image should not be intercepted by service workers
-- requests for EMBED elements of embedded HTML content should not be intercepted by
-  service workers
-- requests for OBJECT elements of an image should not be intercepted by service workers
-- requests for OBJECT elements of embedded HTML content should not be intercepted
-  by service workers
-- restore global state
 service-workers/service-worker/extendable-event-async-waituntil.https.html:
 - Test calling waitUntil asynchronously inside microtask of respondWith promise (event
   is not being dispatched).

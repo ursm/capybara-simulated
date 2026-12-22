@@ -75,6 +75,17 @@ RSpec.describe 'Focus update steps' do
     expect(session.evaluate_script('[document.activeElement.id, document.hasFocus()]')).to eq(['a', true])
   end
 
+  # A frame whose document has nothing to focus is a stop itself (Chrome and Firefox; WPT chrome-object-tab-focus-bug).
+  it 'stops at a frame with nothing focusable in it, both ways' do
+    session.execute_script(<<~'JS')
+      document.body.innerHTML = '<input id=before><iframe id=empty srcdoc="<p>x"></iframe><input id=between><object id=object type="text/html" data="data:text/html,"></object><input id=after>';
+      before.focus();
+    JS
+    stops = ->(key) { Array.new(4) { session.send_keys key; session.evaluate_script('document.activeElement.id') } }
+    expect(stops.(:tab)).to eq(%w[empty between object after])
+    expect(stops.(%i[shift tab])).to eq(%w[object between empty before])
+  end
+
   # The starting point stays where the focused element was as it is removed: Tab goes on to what came after it, Shift+Tab
   # to what came before (Chrome and Firefox; WPT sequential-focus-navigation-starting-point).
   it 'goes on from where a focused element was removed' do

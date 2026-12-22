@@ -154,7 +154,7 @@ RSpec.describe 'a task-fired event' do
         ch.port1.start();
         ch.port2.postMessage(1);
       };
-      document.body.append(frame);
+      setTimeout(() => document.body.append(frame), 0); // (…after the timer above: no order holds a frame's load to one)
       const poll = () => log.some((l) => l.startsWith('w')) && log.includes('listener-micro') ? done(log) : setTimeout(poll, 10);
       poll();
     JS

@@ -669,7 +669,10 @@ impl Machine {
                     let facts = given.value().filter(|v| !v.is_nil()).map(<(String, bool, u32)>::try_convert).transpose()?;
                     let fetch = self.fetch.as_ref().expect("made");
                     let fields = self.response.fields.take().unwrap_or_default();
-                    let outcome = fetch.respond(self.response.status, &fields, (!self.response.from_worker).then_some(now), facts);
+                    let outcome = match fetch.respond(self.response.status, &fields, (!self.response.from_worker).then_some(now), facts) {
+                        Outcome::Download if self.plugin() && fields.unsupported() => Outcome::Document,
+                        outcome => outcome,
+                    };
                     match outcome {
                         // (…a frame's whose response refuses the documents it would be framed by an error document, whatever it
                         // would come to: HTML "attempt to populate the history entry's document")
@@ -722,6 +725,7 @@ impl Machine {
                             Outcome::Document
                         }
                         crate::mime::Load::Inline => Outcome::Inline,
+                        crate::mime::Load::Download if self.plugin() => Outcome::Document,
                         crate::mime::Load::Download => Outcome::Download,
                     };
                     end_hops!(outcome)
@@ -775,6 +779,12 @@ impl Machine {
         }
         self.mark = Some((self.history.as_ref().and_then(|h| h.ongoing_navigation(self.nav)), None));
         Some(cmd(ruby, "awaited", &[]))
+    }
+
+    // Whether it is an `<object>`'s or an `<embed>`'s processing of its resource, which a response of a type of no document is no download for: the
+    // element's to make something of (plugins.rs).
+    fn plugin(&self) -> bool {
+        self.kind == Kind::Container && !self.reload && matches!(self.dest.as_str(), "object" | "embed")
     }
 
     // Whether the Content Security Policy of the document whose form was submitted blocks the redirect that is its next hop

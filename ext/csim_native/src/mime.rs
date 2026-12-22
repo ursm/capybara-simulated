@@ -220,8 +220,12 @@ pub(crate) fn needs_body(content_type: Option<&str>) -> bool {
 fn apache_bug(content_type: Option<&str>) -> bool {
     matches!(content_type, Some("text/plain" | "text/plain; charset=ISO-8859-1" | "text/plain; charset=iso-8859-1" | "text/plain; charset=UTF-8"))
 }
+// Whether "the rules for distinguishing if a resource is text or binary" (§7.2) say it is binary.
+pub(crate) fn is_binary(body: &[u8]) -> bool {
+    text_or_binary(&body[..body.len().min(1445)]).is_some()
+}
 // …the supplied MIME type's essence, None where it is none to go by: none given, none that parses, an unknown one.
-fn supplied(content_type: Option<&str>) -> Option<String> {
+pub(crate) fn supplied(content_type: Option<&str>) -> Option<String> {
     content_type.and_then(extract).map(|m| m.essence).filter(|e| !matches!(e.as_str(), "unknown/unknown" | "application/unknown" | "*/*"))
 }
 // MIME Sniffing §7.1 "determine the computed MIME type" of a navigation's response, its essence — `head` its resource

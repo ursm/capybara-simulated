@@ -406,6 +406,12 @@ impl RealmArena {
             None => node.plain_attr_is("name", name),
         }
     }
+    // Whether element `id` (`n`) is the container of a child navigable: an `<iframe>` or a `<frame>`, whose window makes one
+    // as it is read — an `<object>` or an `<embed>` only once its resource's document made it one (plugins.rs).
+    pub(crate) fn holds_navigable(&self, id: NodeId, n: &crate::dom::NodeData) -> bool {
+        n.is_frame() || (n.is_plugin() && self.navigables.children.contains_key(&id))
+    }
+    // The realm whose document is the active document of `container`'s navigable, none for none.
     pub(crate) fn frame_realm(&self, container: NodeId) -> Option<i32> {
         self.navigables.children.get(&container).and_then(|c| c.realm)
     }
@@ -434,13 +440,13 @@ impl RealmArena {
         }
         false
     }
-    // HTML "shared attribute processing steps for iframe and frame elements" step 3: whether a navigable among the
-    // inclusive ancestors of realm `realm`'s — its own, its container's document's, up — has a document whose URL is
-    // `url` but for their fragments (frame_navigation.rs `src_nested`).
-    pub(crate) fn ancestor_document_at(&self, realm: i32, url: &str) -> bool {
+    // HTML "shared attribute processing steps for iframe and frame elements" step 3: how many navigables among
+    // the inclusive ancestors of realm `realm`'s — its own, its container's document's, up — have a document whose URL is
+    // `url` but for their fragments (frame_navigation.rs `src_nested`, plugins.rs `resource`).
+    pub(crate) fn ancestor_documents_at(&self, realm: i32, url: &str) -> usize {
         let url = crate::url_ops::without_fragment(url);
-        let at = |r: i32| self.realm_state(r).is_some_and(|s| crate::url_ops::without_fragment(s.location.href()) == url);
-        at(realm) || self.ancestor_realms(realm).into_iter().any(at)
+        let at = |r: &i32| self.realm_state(*r).is_some_and(|s| crate::url_ops::without_fragment(s.location.href()) == url);
+        std::iter::once(realm).chain(self.ancestor_realms(realm)).filter(at).count()
     }
     // …in whichever realm's document: none for a top-level navigable's realm, or a discarded one's.
     pub(crate) fn live_container(&self, realm: i32) -> Option<NodeId> {
@@ -1212,9 +1218,9 @@ impl RealmArena {
         }
     }
 
-    // A document's document-tree child navigables' containers (HTML §7.3.1): its HTML `<iframe>`s and `<frame>`s in its
-    // own tree — none in a shadow tree, which `window[n]`, `window.length` and `window.frames` do not count — in tree
-    // order; up to `limit` of them.
+    // A document's document-tree child navigables' containers (HTML §7.3.1): its HTML `<iframe>`s and `<frame>`s, and
+    // the `<object>`s and `<embed>`s that have a content navigable (`holds_navigable`), in its own tree — none in a shadow
+    // tree, which `window[n]`, `window.length` and `window.frames` do not count — in tree order; up to `limit` of them.
     pub(crate) fn child_navigable_containers(&self, doc: NodeId, limit: usize) -> Vec<NodeId> {
         let mut found = Vec::new();
         let mut stack: Vec<NodeId> = self.get(doc).map_or(Vec::new(), |n| n.children.iter().rev().copied().collect());
@@ -1223,7 +1229,7 @@ impl RealmArena {
                 break;
             }
             let Some(n) = self.get(id) else { continue };
-            if n.is_html_named("iframe") || n.is_html_named("frame") {
+            if self.holds_navigable(id, n) {
                 found.push(id);
             }
             stack.extend(n.children.iter().rev());

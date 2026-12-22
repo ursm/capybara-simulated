@@ -642,7 +642,7 @@ fn steps_of(arena: &RealmArena, id: NodeId, tag: &str, ns: &str, local: &str, ke
     let html = n.is_html();
     let set = value.is_some();
     let came_or_went = old.is_some() != set;
-    let frame = html && matches!(tag, "iframe" | "frame");
+    let frame = n.is_frame();
     let flag = |on: bool, step: u32| if on { step } else { 0 };
     // (…a `<link>`'s `rel`, `href`, `type`, `media`, `title`, `disabled`, `as` or `crossorigin` (its request's mode), a
     // `<style>`'s `media`, `title` or `type` — but an `href`, a `rel`, an `as` or a `crossorigin` set to the value it had,
@@ -673,10 +673,15 @@ fn steps_of(arena: &RealmArena, id: NodeId, tag: &str, ns: &str, local: &str, ke
     steps |= flag(frame && matches!(local, "src" | "srcdoc") && renavigates, STEP_FRAME_SRC);
     steps |= flag(local == "src" && set, STEP_MEDIA_SRC);
     steps |= flag(html && tag == "video" && local == "poster", STEP_POSTER);
-    // (…its resource's attribute set — to the value it had, too — changed or removed, its `type` changed: HTML's embed
-    // setup steps and object processing model run for each)
-    let resource = matches!((tag, local), ("embed", "src") | ("object", "data"));
-    steps |= flag(html && (resource || (changed && local == "type" && matches!(tag, "embed" | "object"))), STEP_PLUGIN);
+    // (…its resource's attribute set — to the value it had, too — changed or removed, or its `type` changed — an
+    // `<object>`'s only while it has no `data`: HTML's embed setup steps and object processing model run for each)
+    let resource = match (tag, local) {
+        ("embed", "src") | ("object", "data") => true,
+        ("embed", "type") => changed,
+        ("object", "type") => changed && n.plain_attr("data").is_none(),
+        _ => false,
+    };
+    steps |= flag(html && resource, STEP_PLUGIN);
     // (…a `<source>` a `<picture>` holds, set, changed or removed: HTML's relevant mutations of its images — its
     // candidates and what selects it, `srcset`, `sizes`, `media`, `type` — and the dimensions they take)
     let picture = html && tag == "source" && changed && n.parent.and_then(|p| arena.get(p)).is_some_and(|p| p.is_html_named("picture"));

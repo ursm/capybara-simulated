@@ -226,6 +226,14 @@ fn adobe_app14(bytes: &[u8]) -> bool {
     jpeg_segments(bytes).any(|(m, p)| m == 0xEE && p.starts_with(b"Adobe"))
 }
 
+// The natural size of an SVG document whose root's attributes `attribute` gives. (…em and rem against the initial font
+// size: an image's document has no other; a negative length is none; one past Chrome's largest layout unit, 33554428px,
+// is that)
+pub(crate) fn svg_natural_size<'a>(attribute: impl Fn(&str) -> Option<&'a str>) -> NaturalSize {
+    let length = |name: &str| attribute(name).and_then(|v| crate::walk::svg_length(v, 16.0, 16.0)).map(|v| v.clamp(0.0, 33_554_428.0));
+    NaturalSize { width: length("width"), height: length("height"), view_box: attribute("viewBox").and_then(crate::walk::view_box) }
+}
+
 // An SVG document, rasterised at its concrete size, rounded (`NaturalSize::concrete`: its root's `width` and `height`
 // where they are absolute lengths, a missing one through the `viewBox`'s ratio, else 300 × 150 — Chrome's figures,
 // measured). That size is written onto the root, so its own `viewBox` and `preserveAspectRatio` place the drawing in
@@ -244,10 +252,7 @@ fn svg_at(bytes: &[u8], at: Option<([f64; 2], [u32; 2])>) -> Result<Bitmap, Deco
     if root.tag_name().name() != "svg" {
         return Err(Decoded::Broken);
     }
-    // (…em and rem against the initial font size: an image's document has no other; a negative length is none; one past
-    // Chrome's largest layout unit, 33554428px, is that)
-    let length = |name: &str| root.attribute(name).and_then(|v| crate::walk::svg_length(v, 16.0, 16.0)).map(|v| v.clamp(0.0, 33_554_428.0));
-    let natural = NaturalSize { width: length("width"), height: length("height"), view_box: root.attribute("viewBox").and_then(crate::walk::view_box) };
+    let natural = svg_natural_size(|name| root.attribute(name));
     let ([width, height], [w, h]) = at.unwrap_or_else(|| {
         let (width, height) = natural.concrete();
         ([width, height], [width.round() as u32, height.round() as u32])

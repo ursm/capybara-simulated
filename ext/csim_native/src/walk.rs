@@ -2574,8 +2574,11 @@ impl<'a> Walk<'a> {
     fn record_body(&mut self, id: NodeId, parent: i32, role: Role, fresh: Fresh) -> Step {
         let out_of_flow = role == Role::OutOfFlow;
         let node = self.node(id);
-        let style = self.style(id)?;
         let tag = node.rendering_tag();
+        if tag == "frameset" {
+            return self.frameset(id, parent, [0.0, 0.0, self.basis.w, self.basis.h], None);
+        }
+        let style = self.style(id)?;
         // (…an `<svg>` in HTML is a replaced element here, the SVG inside it its own business; any other element is the
         // box its style makes it — `rendering_tag` — MathML's included: its `display: math` is no value the style engine
         // has, so a MathML element is the inline its style makes it, a `display=block` `<math>` a block (ua.css), as
@@ -2940,7 +2943,7 @@ impl<'a> Walk<'a> {
     fn splice(&mut self, c: NodeId, parent: i32, ctx: Ctx) -> bool {
         let Some(prior) = self.prior else { return false };
         let Some(node) = self.arena.get(c) else { return false };
-        if node.stamp.get() > prior.walked || node.rendering_tag() == "body" || node.is_html_named("legend") {
+        if node.stamp.get() > prior.walked || matches!(node.rendering_tag(), "body" | "frameset") || node.is_html_named("legend") {
             return false;
         }
         let Some(&j) = prior.by_nid.get(&c.to_f64().to_bits()) else { return false };
@@ -3385,11 +3388,13 @@ impl<'a> Walk<'a> {
             Ok(sized(w * zoom, h * zoom))
         };
         Ok(Some(match node.rendering_tag() {
-            "iframe" | "frame" => sized(300.0, 150.0),
+            "iframe" => sized(300.0, 150.0),
+            // (…one in a `<frameset>` its size, `frameset`: one anywhere else renders nothing, its viewport 0x0)
+            "frame" => sized(0.0, 0.0),
             // (…a video's playback area its resource's natural size, its ratio too, once known — else the default: HTML §4.8.12)
             "video" => self.arena.video_natural_size(id).map_or(sized(300.0, 150.0), |[w, h]| Intrinsic { ratio: true, ..sized(w, h) }),
             // (…the default object size, as an `<iframe>`'s — unless it shows its fallback, and is no replaced element;
-            // an image's, an SVG document's root's, where its resource is one: the bindings' `processPluginElement`)
+            // an image's, an SVG document's root's, where its resource is one: plugins.rs `shows`)
             "object" if crate::rendered::renders_object_fallback(self.arena, node) => return Ok(None),
             "object" | "embed" => node.natural_size.map_or(sized(300.0, 150.0), Intrinsic::of),
             "canvas" => {
@@ -3779,6 +3784,50 @@ impl<'a> Walk<'a> {
         let done = self.block_contents(&kids, idx, &style);
         self.saw_float = outer;
         done
+    }
+
+    // The record of a `<frameset>`, and those of its frames: the size of the viewport and no other, its margins around it
+    // where it is in flow — the frames, and the framesets among them, placed in the rectangles it splits up into, `outer` its border
+    // (framesets.rs), a frame's borders inside its own. No other property of its box applies to one: `width`, `padding`,
+    // a frameset's borders (Chrome and Firefox), and all of it is physical, whatever writing mode it declares.
+    fn frameset(&mut self, id: NodeId, parent: i32, [x, y, w, h]: [f64; 4], outer: Option<crate::framesets::Border>) -> Step {
+        let style = self.style(id)?;
+        let set = crate::framesets::is_frameset(self.arena, id);
+        let idx = self.inputs.len() as i32;
+        let mut rec = fresh_record();
+        rec.nid = id.to_f64();
+        rec.parent = parent;
+        rec.display = DISPLAY_BLOCK;
+        rec.run_start = -1;
+        [rec.width, rec.height, rec.min_w, rec.max_w, rec.min_h, rec.max_h] = [w, h, f64::NAN, f64::NAN, f64::NAN, f64::NAN];
+        rec.border_box = true;
+        rec.decl_border_box = true;
+        rec.starts_bfc = true;
+        if !set {
+            [rec.bt, rec.br, rec.bb, rec.bl] = used_borders(&style);
+        }
+        if outer.is_some() {
+            rec.out_of_flow = 1;
+            rec.cb_index = parent;
+            [rec.inset_left, rec.inset_top] = [x, y];
+        } else {
+            self.box_edges(id, &mut rec, &style, parent >= 0)?;
+            [rec.bt, rec.br, rec.bb, rec.bl, rec.pt, rec.pr, rec.pb, rec.pl] = [0.0; 8];
+            for padding in 4..8 {
+                (rec.edge_px[padding], rec.edge_frac[padding], rec.edge_math[padding]) = (0.0, 0.0, crate::layout::NO_MATH);
+            }
+            rec.orthogonal = crate::writing_modes::orthogonal(rec.wm, self.outer_wm(id));
+        }
+        self.push_record(rec);
+        self.rec_index.insert(id, idx);
+        if set {
+            let zoom = f64::from(style.effective_zoom.value());
+            let (cells, border) = crate::framesets::cells(self.arena, id, [w, h], outer, zoom);
+            for (child, cell) in cells {
+                self.frameset(child, idx, cell, Some(border))?;
+            }
+        }
+        Ok(())
     }
 
     // The margins, padding and borders of a box's record, a percentage among them against the containing block's INLINE SIZE,

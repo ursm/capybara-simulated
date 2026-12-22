@@ -300,8 +300,8 @@ fn initiator_of(realm: &crate::dom::RealmArena, kind: u32, nid: Option<crate::do
         J_LINK => "link",
         // (…an `@import`'s and a face's: the sheet's)
         J_SHEET | J_FONT => "css",
-        J_FRAME if node.is_some_and(|n| n.is_html_named("frame")) => "frame",
-        J_FRAME => "iframe",
+        // (…its container's: an `<iframe>`'s, a `<frame>`'s, an `<object>`'s, an `<embed>`'s)
+        J_FRAME => nid.map_or("iframe", |container| crate::frame_navigation::destination(realm, container)),
         J_WORKER_SCRIPT if detail & WORKER_MODULE != 0 => "script",
         J_WORKER_SCRIPT | J_EVENT_SOURCE => "other",
         J_FETCH if detail & FETCH_BEACON != 0 => "beacon",
@@ -463,7 +463,7 @@ fn entry_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
         document_origin: crate::dom::realm(scope, cid).location.origin().to_owned(),
         tao: string_of(scope, resp, "tao", false).or(tao_header),
         opaque: response_type.as_deref() == Some("opaque"),
-        document: navigation || matches!(initiator.as_str(), "iframe" | "frame"),
+        document: navigation || matches!(initiator.as_str(), "iframe" | "frame" | "object" | "embed"),
         no_cors,
         start,
         end,

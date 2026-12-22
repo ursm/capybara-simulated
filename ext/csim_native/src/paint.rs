@@ -646,7 +646,7 @@ impl Painter<'_> {
     fn object_rect(&mut self, el: NodeId, cw: f64, ch: f64) -> [f64; 4] {
         let Some(node) = self.arena.get(el) else { return [0.0, 0.0, cw, ch] };
         let natural = match node.rendering_tag() {
-            "img" | "input" => node.natural_size.map(|n| n.concrete()),
+            "img" | "input" | "object" | "embed" => node.natural_size.map(|n| n.concrete()),
             "video" => match self.arena.poster_frame(el).filter(|_| self.arena.video_shows_poster(el)) {
                 Some(poster) => Some([poster.width, poster.height]),
                 None => self.arena.video_source_facts(el).0,
@@ -1135,7 +1135,8 @@ struct SvgFrame {
 // What a replaced element's box holds.
 #[derive(Clone, Copy)]
 enum Replaced {
-    // The bitmap an `<img>`, an `<input type=image>`, a `<canvas>`, a `<video>` (its poster frame, or its video's) may have.
+    // The bitmap an `<img>`, an `<input type=image>`, a `<canvas>`, a `<video>` (its poster frame, or its video's) may have —
+    // or an `<object>` or an `<embed>`, where it shows an image.
     Bitmap,
     // An `<svg>`'s graphics.
     Svg,
@@ -1150,7 +1151,7 @@ fn replaced(arena: &RealmArena, id: NodeId) -> Option<Replaced> {
     if arena.frame_realm(id).is_some() {
         return Some(Replaced::Frame);
     }
-    let bitmap = n.is_html_named("img") || n.is_html_named("canvas") || n.is_html_named("video") || (n.is_html_named("input") && n.input_type() == "image");
+    let bitmap = n.is_html_named("img") || n.is_html_named("canvas") || n.is_html_named("video") || (n.is_html_named("input") && n.input_type() == "image") || (n.is_plugin() && arena.shows_image(id));
     bitmap.then_some(Replaced::Bitmap)
 }
 

@@ -2,11 +2,50 @@
 
 ## Unreleased
 
+### Content Security Policy
+
+- **A page's Content Security Policy is enforced**, its headers' and its `<meta>`'s: scripts, `eval` and event handler
+  attributes, styles, every kind of request (each hop of a redirect too), workers, frames, form submissions and `<base>`,
+  with nonces, hashes and `'strict-dynamic'`. `frame-ancestors` and `X-Frame-Options` decide who may frame a page. What a
+  test itself runs (`execute_script`, …) is not held to the page's policy.
+- **Violations are reported**: `securitypolicyviolation` events, `ReportingObserver`, and the requests of `report-uri` and
+  `report-to`. **An app's report controller now runs in its tests, so an error it raises fails the test**, as any server
+  error does. No find or visit waits for a report; `page.driver.await_reports` does, for a test of what the app did with
+  it.
+
+### Screenshots
+
+- **Inline SVG, the documents of iframes, and `opacity`** are painted, and text in a rotated, skewed or stretched box is
+  drawn turned.
 - **Screenshots paint what an ordinary page's boxes are decorated with**: `background-image` (pictures and gradients, with
   sizing, repeating and `background-clip: text`), `border-image`, every border style, collapsed table borders,
   `box-shadow`, `outline`, `mask-image`, `text-decoration` and `text-shadow` — and what is inside a form control: a
   checkbox's tick, a radio button's dot, a select's arrow, a range's thumb, a progress bar, a date's fields, a file input's
   button and file names.
+
+### Embedded documents
+
+- **`<object>` and `<embed>` hold documents**: an HTML, XML, SVG or text resource is loaded in a frame of its own, with
+  its scripts, its `contentDocument` and its place in `window.frames`; an image is shown as one, and an `<object>` that
+  can show neither shows its fallback content. There is no viewer in them for a PDF or another plugin's type.
+- **`<frameset>`** lays its frames out by its `rows` and `cols`, nested ones and the room of their borders included.
+- `<meta name=color-scheme>` is read: a page it says is dark has a dark canvas and dark system colours.
+
+### Layout
+
+- **Vertical writing modes** (`writing-mode: vertical-rl` / `vertical-lr`), boxes of another writing mode than their
+  parent's included.
+- **Bidirectional text** is put in its visual order (`direction`, `dir`, `unicode-bidi`, `<bdi>` / `<bdo>`).
+- **Grid**: `subgrid`, baseline alignment, and `getComputedStyle`'s `grid-template-columns` / `-rows` as the tracks laid
+  out. A percentage padding or margin counts as nothing in what an item asks of its track.
+- **The top layer**: modal dialogs, popovers and their `::backdrop` are laid out, painted and hit above the page.
+- **List markers** are boxes, and `counter()` and quotes are counted; `-webkit-line-clamp` and the legacy `-webkit-box`
+  are laid out.
+- An inline box holding a block is broken around it, so its size and its client rects are a browser's. A positioned
+  `<html>`, table rows and cells moved by `position: relative`, floats written in the middle of a line, and empty inline
+  boxes' line heights are too.
+- A character the first font lacks is set in the next family of the list that has it, and raises its line as that font
+  asks.
 - A drop-down `<select>` is as tall as its font asks, not always 19px; one of `appearance: none` keeps no room for an
   arrow, and `zoom` sizes a checkbox, a radio button, a colour input, a meter and a progress bar with the rest.
 - A `<button>`'s content is centred in a button taller than it, and `align-content` places the contents of any block and
@@ -15,6 +54,27 @@
   and a meter are sized by their font; and an absolutely positioned control fills the room between its insets.
 - A disabled control's computed colours, a list box's selected option's, and a `<textarea>`'s `resize: both` are the ones
   Chrome reports.
+
+### Page APIs
+
+- `ResizeObserver` gives an SVG element its bounding box, not 0x0, and has no false "loop completed" error for a target
+  observed again. `IntersectionObserver` applies `scrollMargin`, and clips by `clip-path` and svg viewports.
+- Streams can be transferred with `postMessage`, and used across frames.
+- A callback, timer or listener of a frame that has been removed no longer runs; an exception in a
+  `requestAnimationFrame` callback is reported.
+- `innerText` separates table rows and cells by their computed `display`, and a changed `min`, `max`, `step`, `multiple`
+  or `type` sanitizes an input's value.
+- `:lang()` knows the page's `Content-Language`, `:host:has()` matches, and the `webkit…` animation and transition events
+  are dispatched.
+- Web Crypto refuses malformed RSA keys it used to take, and its RSA no longer leaks a private key through timing
+  (CVE-2023-49092).
+
+### Actions
+
+- `submit` on a `<form>` element itself submits it, and a form whose action is `mailto:` is handed off instead of raising.
+- Tab stops at a frame with nothing focusable in it, and deleting next to a frame in an editor removes the frame alone.
+- A link followed by a scripted `click()` no longer replaces a navigation a timer began first.
+- A style sheet a service worker answers with is held to its MIME type, as one of the network's is.
 
 ## 1.0.0 (2026-12-20)
 

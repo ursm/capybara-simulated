@@ -207,6 +207,10 @@ pub(crate) fn generates_text_box(engine: &mut StyleEngine, arena: &RealmArena, i
     }
     engine.shown(arena, id, now) != 0 && !engine.skips(arena, id, now)
 }
+// …and does the frame `el` generate one, whatever is in it? (…none at `display: contents`)
+pub(crate) fn generates_frame_box(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, now: f64) -> bool {
+    engine.shown(arena, id, now) != 0 && crate::style::primary_style(arena, id).is_some_and(|s| !s.get_box().clone_display().is_contents())
+}
 
 // The `white-space` modes, by the three behaviours the walk asks about.
 #[derive(Clone, Copy, PartialEq)]

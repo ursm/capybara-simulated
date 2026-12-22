@@ -366,8 +366,7 @@ pub(crate) const STATE_DESIGN_MODE: u32 = 1 << 20;
 // that obtains (link_resource.rs `link_plan`) — the engine's alone: no binding reads it (`linkMediaSkipped` answers it).
 pub(crate) const STATE_LINK_MEDIA_SKIPPED: u32 = 1 << 21;
 // …and, on an `<object>`, that it shows its fallback content as its processing last ended (HTML's object processing
-// model: "fallback"): its resource failed to load, or it has none to process — the bindings' to note
-// (`setObjectFallback`).
+// model: "fallback"): its resource failed to load, or it has none to process (plugins.rs `shows`).
 pub(crate) const STATE_OBJECT_FALLBACK: u32 = 1 << 22;
 // …and, on a document, that it is its navigable's initial about:blank (HTML "is initial about:blank") — which the document
 // open steps make it no more (document_lifecycle.rs `docOpen`); the bindings' too (native-query-shadow.js
@@ -469,6 +468,14 @@ impl NodeData {
     // …and one of those named `name` (a lowercase local name).
     pub(crate) fn is_html_named(&self, name: &str) -> bool {
         self.is_html() && &*self.local_name == name
+    }
+    // …one whose content is always a child navigable's: an `<iframe>`, a `<frame>`.
+    pub(crate) fn is_frame(&self) -> bool {
+        self.is_html() && matches!(&*self.local_name, "iframe" | "frame")
+    }
+    // …and one whose resource says whether it is (plugins.rs): an `<object>`, an `<embed>`.
+    pub(crate) fn is_plugin(&self) -> bool {
+        self.is_html() && matches!(&*self.local_name, "object" | "embed")
     }
     // Whether its own `contenteditable` says it is an editing host or says nothing (HTML §6.8.1): an HTML element's, in
     // the true or plaintext-only state, Some(true); in the false state Some(false); missing, invalid or another
@@ -1418,6 +1425,10 @@ pub(crate) struct RealmState {
     pub(crate) resize_observers: crate::resize_observers::ResizeObservers,
     // …and its IntersectionObservers that observe anything, and their registrations (intersection_observers.rs).
     pub(crate) intersection_observers: crate::intersection_observers::IntersectionObservers,
+    // (…the `<object>`s and `<embed>`s whose resource waits for them to be rendered: plugins.rs)
+    pub(crate) waiting_plugins: Vec<NodeId>,
+    // (…the `<meta name=color-scheme>`s it has had: color_scheme.rs)
+    pub(crate) color_scheme_metas: Vec<NodeId>,
     // The faces its families resolve to, which its walks and its style engine's font metrics read (`SharedFaces`).
     pub(crate) faces: crate::walk::SharedFaces,
     // The images restyled content uses that no rendering update has fetched yet (rendered.rs `note_css_images`).
@@ -2751,13 +2762,14 @@ impl RealmArena {
         self.clamp_text_entry_cursor(parent);
     }
     // The elements of `id`'s shadow-including subtree whose removing steps a subtree leaving its document runs, in tree
-    // order (`leavingElements`): those an element state is on, or (`frames`) the HTML `<iframe>`s and `<frame>`s.
+    // order (`leavingElements`): those an element state is on, or (`frames`) the containers of navigables — an
+    // `<object>` or an `<embed>` whose resource, still to come, may yet make it one among them.
     pub(crate) fn leaving_elements(&self, id: NodeId, frames: bool) -> Vec<NodeId> {
         let mut found = Vec::new();
         let mut stack = vec![id];
         while let Some(n) = stack.pop() {
             let Some(node) = self.get(n) else { continue };
-            let wanted = if frames { node.is_html_named("iframe") || node.is_html_named("frame") } else { node.state != 0 };
+            let wanted = if frames { node.is_frame() || (node.is_plugin() && (self.holds_navigable(n, node) || self.frame_navigations.contains(n))) } else { node.state != 0 };
             if wanted {
                 found.push(n);
             }
@@ -3650,6 +3662,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::unload_walks::install(scope, ns);
     crate::frame_navigation::install(scope, ns);
     crate::frame_response::install(scope, ns);
+    crate::plugins::install(scope, ns);
+    crate::color_scheme::install(scope, ns);
     crate::worker_import::install(scope, ns);
     crate::load_gates::install(scope, ns);
     crate::document_state::install(scope, ns, context_id);
@@ -4727,7 +4741,7 @@ impl NaturalSize {
 }
 
 // An `<img>`'s or a plugin's decoded image's natural size (`NaturalSize`: image_requests.rs, its current request's;
-// subresource_obtain.rs `processPlugin`) — or none: nothing decoded.
+// plugins.rs `shows`) — or none: nothing decoded.
 impl RealmArena {
     // …element `id`'s, a dimension of no finite size none, nor a view box of no positive one.
     pub(crate) fn set_natural_size(&mut self, id: NodeId, natural: Option<NaturalSize>) {
@@ -4948,6 +4962,7 @@ fn attribute_steps(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, names
     }
     if names.iter().any(|n| matches!(*n, "name" | "content")) {
         arena.meta_referrer_steps(id);
+        arena.meta_color_scheme_steps(id);
     }
     arena.note_style_attributes(id, |name| names.contains(&name));
 }
@@ -5279,6 +5294,7 @@ pub(crate) fn rename_attribute(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: N
     }
     if [old, new].iter().any(|n| matches!(*n, "name" | "content")) {
         arena.meta_referrer_steps(id);
+        arena.meta_color_scheme_steps(id);
     }
 }
 // The attribute stored under `key` of `id` written — `value` set, or (None) removed — and, for one new in a namespace, its
