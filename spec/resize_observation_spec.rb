@@ -1,4 +1,5 @@
 require 'capybara/simulated'
+require_relative 'support/poll_until'
 require_relative 'support/session_teardown'
 
 # A ResizeObserver's gather and its entries read ONE answer (resize_observation.rs): content `content-visibility: hidden`
@@ -41,5 +42,69 @@ RSpec.describe 'Resize observations' do
         .observe(a, {box: 'device-pixel-content-box'});
     JS
     expect(got).to eq([10, 7, 2])
+  end
+
+  # An SVG graphics element's boxes are its bounding box (Resize Observer §3.3.1), in its user space — no transform, no
+  # stroke, no zoom of it — whichever it is given by: a geometry attribute, a path's data, its children (Chrome and
+  # Firefox, each figure; Chrome alone swaps `vertical`'s inline and block sizes back).
+  it "observes an SVG element's bounding box" do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8>
+      <svg width=300 height=200 viewBox="0 0 150 100">
+        <rect id=rect x=10 y=10 width=20 height=10 stroke=red stroke-width=4 transform="rotate(45)" /><circle id=circle r=7.5 /><path id=path d="M0 0L10 10" />
+        <g id=g><rect width=10 height=5 /><rect x=20 y=20 width=10 height=5 /></g><rect id=vertical width=20 height=10 style="writing-mode:vertical-rl" />
+      </svg>
+      <div style="zoom:2"><svg width=100 height=50><rect id=zoomed width=10.2 height=5 /></svg></div>
+      <script>
+        window.log = [];
+        const ro = new ResizeObserver((es) => log.push(es.map((e) => [e.target.id, e.contentRect.x, e.contentRect.y, e.contentRect.width, e.contentRect.height, e.borderBoxSize[0].inlineSize].map((v) => +v.toFixed?.(2) || v).join(' '))));
+        for (const el of [rect, circle, path, g, vertical, zoomed]) ro.observe(el);
+      </script>
+    HTML
+    s.visit '/'
+    expect(poll_until { s.evaluate_script('log.length === 1 && log[0]') }).to eq(
+      ['rect 0 0 20 10 20', 'circle 0 0 15 15 15', 'path 0 0 10 10 10', 'g 0 0 30 25 30', 'vertical 0 0 20 10 10', 'zoomed 0 0 10.2 5 10.2']
+    )
+    s.execute_script("rect.setAttribute('width', 30); circle.setAttribute('r', 9); path.setAttribute('d', 'M0 0L5 5'); g.lastElementChild.remove()")
+    expect(poll_until { s.evaluate_script('log[1]') }).to eq(['rect 0 0 30 10 30', 'circle 0 0 18 18 18', 'path 0 0 5 5 5', 'g 0 0 10 5 10'])
+  end
+
+  # A `<foreignObject>`'s content is laid out in it, an `<svg>` in there among it: each has a box of its own to observe
+  # (Chrome and Firefox).
+  it 'observes the boxes inside a foreignObject' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8>
+      <svg width=300 height=200><foreignObject id=object width=50% height=60><div id=div style="height:50%"></div><svg id=svg width=50% height=10></svg></foreignObject></svg>
+      <script>
+        window.log = [];
+        const ro = new ResizeObserver((es) => log.push(es.map((e) => [e.target.id, e.contentRect.width, e.contentRect.height].join(' '))));
+        for (const el of [object, div, svg]) ro.observe(el);
+      </script>
+    HTML
+    s.visit '/'
+    expect(poll_until { s.evaluate_script('log.length === 1 && log[0]') }).to eq(['object 150 60', 'div 150 30', 'svg 75 10'])
+    s.execute_script("object.setAttribute('width', 80)")
+    expect(poll_until { s.evaluate_script('log[1]') }).to eq(['object 80 60', 'div 80 30', 'svg 40 10'])
+  end
+
+  # A target observed again with the same box keeps its observation, its last reported size with it — so one re-observed by
+  # its own callback settles, and reports no loop (Chrome, Firefox and WPT notify.html; the text unobserves it first —
+  # w3c/csswg-drafts#12902, open). With another box it is observed anew.
+  it 'keeps the observation of a target observed again with the same box' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><div id=a style="width:10px;height:7px"></div>
+      <script>
+        window.log = [];
+        addEventListener('error', (e) => log.push(e.message));
+        const again = new ResizeObserver(() => { log.push('again'); again.observe(a); });
+        again.observe(a);
+        const other = new ResizeObserver(() => { if (log.push('other') < 6) other.observe(a, {box: 'border-box'}); });
+        other.observe(a);
+        let frames = 0; const f = () => { if (++frames < 10) requestAnimationFrame(f); else window.done = true; }; requestAnimationFrame(f);
+      </script>
+    HTML
+    s.visit '/'
+    poll_until { s.evaluate_script('window.done') }
+    expect(s.evaluate_script('log')).to eq(['again', 'other', 'ResizeObserver loop completed with undelivered notifications.', 'other'])
   end
 end

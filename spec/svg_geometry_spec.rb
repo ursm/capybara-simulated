@@ -214,4 +214,116 @@ RSpec.describe 'SVG geometry' do
     JS
     expect(got).to eq([22, 22.5, 44, 45])
   end
+
+  # `zoom` scales what is drawn, not the user space: an element's lengths, bounding box and CTM are unscaled and its rect
+  # zoomed, whichever ancestor or element of the `<svg>` has it (Firefox, each rect; Chrome's but for `inner` and `own`,
+  # whose `zoom` it ignores — where CSS Viewport 1 §4 excludes no element). A CTM has no `zoom` of an element inside the
+  # `<svg>` in it, nor a bounding box a child's (Chrome and Firefox, but for `own`'s translation, zoomed in Firefox); the
+  # screen's has one around the `<svg>` (Chrome; Firefox none).
+  it 'keeps the user space unzoomed' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><style>body{margin:0} svg{display:block}</style>
+      <div style="zoom:2"><svg width=100 height=50><rect id=attr x=1 width=10 height=5 /><path id=path d="M0 0L10 10" /><rect id=percent width=10% height=10% /></svg>
+      <svg width=100 height=50 viewBox="0 0 50 25"><rect id=boxed x=1 width=10 height=5 /></svg></div>
+      <svg width=100 height=50><g id=group style="zoom:2"><rect id=inner x=1 width=10 height=5 /></g></svg>
+      <svg width=100 height=50 viewBox="0 0 50 25"><g id=around><rect id=own style="zoom:3" transform="translate(5 6)" width=5 height=5 /></g></svg>
+    HTML
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      ['attr', 'path', 'percent', 'boxed', 'inner'].map((id) => {
+        const el = document.getElementById(id), b = el.getBBox(), r = el.getBoundingClientRect();
+        return [id, b.x, b.width, b.height, '/', r.x, r.y, r.width, r.height].join(' ');
+      })
+    JS
+    expect(got).to eq(['attr 1 10 5 / 2 0 20 10', 'path 0 10 10 / 0 0 20 20', 'percent 0 10 5 / 0 0 20 10', 'boxed 1 10 5 / 4 100 40 20', 'inner 1 10 5 / 2 200 20 10'])
+    maps = "['attr', 'boxed', 'group', 'inner', 'own'].map((id) => [id, ...['getCTM', 'getScreenCTM'].map((name) => { const m = document.getElementById(id)[name](); return [m.a, m.d, m.e, m.f].join(','); })].join(' '))"
+    expect(s.evaluate_script(maps)).to eq(['attr 1,1,0,0 2,2,0,0', 'boxed 2,2,0,0 4,4,0,100', 'group 1,1,0,0 1,1,0,200', 'inner 1,1,0,0 1,1,0,200', 'own 2,2,10,12 2,2,10,262'])
+    expect(s.evaluate_script('[around, group].map((el) => { const b = el.getBBox(); return [b.x, b.y, b.width, b.height]; })')).to eq([[5, 6, 5, 5], [1, 0, 10, 5]])
+    expect(s.evaluate_script("[attr.currentCSSZoom, inner.currentCSSZoom, document.body.currentCSSZoom, document.createElement('p').currentCSSZoom]")).to eq([2, 2, 1, 1])
+    # (…a percentage under an inner `zoom` too, of the unzoomed viewport, whichever way it is asked: Chrome's, where
+    # Firefox's is of the zoomed one, 50)
+    s.execute_script(%q(group.innerHTML = '<rect id=half width="50%" height=10 /><line id=line x2="100%" />'; group.ownerSVGElement.setAttribute('width', 200)))
+    expect(s.evaluate_script('[half.getBBox().width, half.getTotalLength(), half.isPointInFill({x: 60, y: 3}), half.isPointInStroke({x: 100, y: 3}), line.getTotalLength(), line.getPointAtLength(1000).x]')).to eq([100, 220, true, true, 200, 200])
+  end
+
+  # A `<foreignObject>` is a block container of the page's in the `<svg>`'s user space: its content laid out at its
+  # geometry, drawn through the viewBox and the transforms on the way, the containing block of what is out of flow in it,
+  # and painted in its place among the shapes, clipped by the containers around it (Chrome, each figure; Firefox's too).
+  it "lays out a foreignObject's content, draws it through the user space and hits it in its place" do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><style>body{margin:0} svg{display:block}</style>
+      <svg id=svg width=300 height=200><rect id=under width=300 height=30 /><g id=g transform="translate(10 5)"><foreignObject id=object x=20 y=10 width=100 height=60><div id=half style="height:50%"></div><div id=corner style="position:absolute;right:0;bottom:0;width:10px;height:10px"></div><div id=fixed style="position:fixed;left:3px;top:4px;width:10px;height:10px"></div></foreignObject></g><rect id=over x=30 y=15 width=5 height=5 /></svg>
+      <svg width=200 height=100 viewBox="0 0 100 50"><foreignObject x=10% y=10% width=50% height=50%><div id=scaled style="height:10px"></div></foreignObject></svg>
+      <svg width=50 height=50><g clip-path="circle(10px at 25px 25px)"><foreignObject width=50 height=50><div id=round style="height:50px"></div></foreignObject></g></svg>
+    HTML
+    s.visit '/'
+    rects = "['object', 'half', 'corner', 'fixed', 'scaled'].map((id) => { const r = document.getElementById(id).getBoundingClientRect(); return [id, r.x, r.y, r.width, r.height].join(' '); })"
+    expect(s.evaluate_script(rects)).to eq(['object 30 15 100 60', 'half 30 15 100 30', 'corner 120 65 10 10', 'fixed 33 19 10 10', 'scaled 20 210 100 20'])
+    hits = "[[32, 17], [37, 17], [125, 70], [25, 325], [12, 312]].map(([x, y]) => document.elementsFromPoint(x, y).map((el) => el.id).filter(Boolean).join('>'))"
+    expect(s.evaluate_script(hits)).to eq(['over>half>object>under>svg', 'half>object>under>svg', 'corner>object>svg', 'round', ''])
+    s.execute_script("g.setAttribute('transform', 'scale(2)'); object.setAttribute('width', 50)")
+    expect(s.evaluate_script(rects).first(2)).to eq(['object 40 20 100 120', 'half 40 20 100 60'])
+  end
+
+  # …the geometry a comparison function of percentages gives it at the size of the `<svg>`; no box for one of
+  # `display: contents`, which computes to `none` there (CSS Display 3 Appendix B). (Chrome's figures, and Firefox's.)
+  it 'sizes a foreignObject by a comparison function, and gives one of display: contents no box' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><style>body{margin:0} svg{display:block}</style>
+      <svg width=300 height=200><foreignObject id=both style="x:min(10%,20px);y:max(5%,3px);width:min(50%,100px);height:clamp(10px,50%,40px)"></foreignObject>
+      <g><foreignObject id=grouped style="x:max(10%,40px);width:calc(max(20%,10px) + 5px);height:min(50%,1000px)"></foreignObject></g>
+      <foreignObject id=contents width=60 height=20 style="display:contents"><div id=inside>x</div></foreignObject></svg>
+    HTML
+    s.visit '/'
+    rects = "['both', 'grouped', 'contents', 'inside'].map((id) => { const e = document.getElementById(id), r = e.getBoundingClientRect(); return [id, r.x, r.y, r.width, r.height, e.getClientRects().length].join(' '); })"
+    expect(s.evaluate_script(rects)).to eq(['both 20 10 100 40 1', 'grouped 40 0 65 100 1', 'contents 0 0 0 0 0', 'inside 0 0 0 0 0'])
+  end
+
+  # Conditional processing (SVG 2 §5.6): a `<switch>` renders the first of its children whose `requiredExtensions` and
+  # `systemLanguage` test true — `display: none` or not — and an element whose own test false is not rendered anywhere, each
+  # as if of `display: none`: no box, no hit, no part of its container's. (Chrome's figures; Firefox's too but for
+  # `systemLanguage="en-GB"`, which "en" is a prefix of by the text and matches in Chrome.)
+  it 'renders the first child of a switch whose tests are true' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><style>body{margin:0} svg{display:block}</style>
+      <svg width=300 height=200>
+      <switch id=shapes><rect id=unknown requiredExtensions="http://nope.example/" width=10 height=10 /><rect id=first width=20 height=20 /><rect id=second width=30 height=30 /></switch>
+      <switch><rect display=none width=10 height=10 y=50 /><rect id=after width=20 height=20 y=50 /></switch>
+      <switch><foreignObject id=html y=100 requiredExtensions="http://www.w3.org/1999/xhtml" width=60 height=20><div id=content style="height:20px"></div></foreignObject><text id=fallback y=115>fallback</text></switch>
+      <switch><g requiredExtensions=""><rect id=deep y=140 width=10 height=10 /></g><foreignObject id=other y=140 width=20 height=20></foreignObject><foreignObject id=third y=140 width=30 height=30><div id=lost style="height:30px"></div></foreignObject></switch>
+      <g id=languages><rect systemLanguage=xx x=100 width=10 height=10 /><rect id=en systemLanguage="fr, EN" x=120 width=10 height=10 /><rect id=gb systemLanguage=en-GB x=140 width=10 height=10 /><rect systemLanguage="" x=160 width=10 height=10 /></g>
+      </svg>
+    HTML
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      Array.from(document.querySelectorAll('svg [id]'), (e) => { const r = e.getBoundingClientRect(); return [e.id, r.x, r.y, r.width, r.height].join(' '); })
+    JS
+    expect(got).to eq([
+      'shapes 0 0 20 20',
+      'unknown 0 0 0 0',
+      'first 0 0 20 20',
+      'second 0 0 0 0',
+      'after 0 0 0 0',
+      'html 0 100 60 20',
+      'content 0 100 60 20',
+      'fallback 0 0 0 0',
+      'deep 0 0 0 0',
+      'other 0 140 20 20',
+      'third 0 0 0 0',
+      'lost 0 0 0 0',
+      'languages 120 0 30 10',
+      'en 120 0 10 10',
+      'gb 140 0 10 10'
+    ])
+    hits = "[[5, 5], [25, 25], [5, 55], [5, 110], [5, 145], [105, 5]].map(([x, y]) => document.elementFromPoint(x, y).id)"
+    expect(s.evaluate_script(hits)).to eq(['first', '', '', 'content', 'other', ''])
+    expect(s.evaluate_script('[first, second, deep].map((e) => e.getBBox().width)')).to eq([20, 0, 0])
+  end
+
+  # What a shape draws past the content box of an `<svg>` that clips takes no point there (Chrome; Firefox clips the same).
+  it 'hits no shape in the padding its svg clips it from' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, ['<!doctype html><meta charset=utf-8><style>body{margin:0}</style><svg id=svg width=100 height=100 style="padding:10px"><rect id=rect x=-10 width=50 height=50 /></svg>']] })
+    s.visit '/'
+    expect(s.evaluate_script('[5, 15].map((x) => document.elementFromPoint(x, 30).id)')).to eq(%w[svg rect])
+  end
 end

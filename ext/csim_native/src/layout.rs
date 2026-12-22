@@ -842,6 +842,8 @@ pub(crate) const CB_INLINE: i32 = -3;
 // …an out-of-flow box that is `position: fixed` (`Input::out_of_flow`), and the axes one takes its static position in
 // (`Box::static_axes`).
 pub(crate) const OOF_FIXED: u8 = 2;
+// …and one that is an `<svg>`'s `<foreignObject>` (`place_foreign`).
+pub(crate) const OOF_FOREIGN: u8 = 3;
 pub(crate) const STATIC_BLOCK: u8 = 1;
 pub(crate) const STATIC_INLINE: u8 = 2;
 // …and the corner of its containing block a box takes its static position at (`Input::static_corner`).
@@ -10346,6 +10348,9 @@ fn place_out_of_flow(
     // …all of it in the frame of the parent it is laid out in (`frame`): its insets and margins are of that frame's sides
     // (writing_modes.rs), and so is its static position.
     let declared = inputs[c].get();
+    if declared.out_of_flow == OOF_FOREIGN {
+        return place_foreign(c, parent, inputs, runs, run_texts, grids, children, boxes, failed);
+    }
     let mut area = None;
     let page_cb = if declared.cb_index == CB_RECT {
         (declared.cb_rect[0], declared.cb_rect[1], declared.cb_rect[2], declared.cb_rect[3])
@@ -10563,6 +10568,35 @@ fn place_out_of_flow(
     // (…at the size it was laid out at, which a table's columns can have grown past `w`)
     let rect = [x, y, boxes[c].w, boxes[c].h];
     let own = frame.place(&mut boxes[c], rect, &n);
+    place_contents(c, &n, own, inputs, runs, run_texts, grids, children, boxes, failed);
+}
+
+// An `<svg>`'s `<foreignObject>` (walk.rs `foreign_object`), laid out at the border box its geometry gives it in the content
+// box of the `<svg>`, `parent` — `cb_rect`, and `inset_frac` of that content box's size, or `inset_math`'s program at it.
+#[allow(clippy::too_many_arguments)]
+fn place_foreign(
+    c: usize,
+    parent: usize,
+    inputs: &[Cell<Input>],
+    runs: &[Run],
+    run_texts: &[RunText],
+    grids: &[f64],
+    children: &[Vec<usize>],
+    boxes: &mut [Box],
+    failed: &std::cell::Cell<bool>,
+) {
+    let svg = inputs[parent].get();
+    let [top, right, bottom, left] = crate::writing_modes::physical_sides(svg.wm, [svg.bt + svg.pt, svg.br + svg.pr, svg.bb + svg.pb, svg.bl + svg.pl]);
+    let room = [(boxes[parent].w - left - right).max(0.0), (boxes[parent].h - top - bottom).max(0.0)];
+    let n = inputs[c].get();
+    let [x, y, w, h]: [f64; 4] = std::array::from_fn(|k| bounded(n.cb_rect[k] + n.inset_frac[k] * room[k % 2], n.inset_math[k], room[k % 2]));
+    let (w, h) = (w.max(0.0), h.max(0.0));
+    let (across, down) = if crate::writing_modes::is_vertical(n.wm) { (h, w) } else { (w, h) };
+    let n = Input { width: across, height: down, basis_w: room[0], ..n.with_percent_edges(room[0]) };
+    inputs[c].set(n);
+    measure(c, across, down, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
+    let page = Frame { origin: [boxes[parent].x + left, boxes[parent].y + top], wm: crate::writing_modes::WM_HORIZONTAL_TB, size: room };
+    let own = page.place(&mut boxes[c], [x, y, w, h], &n);
     place_contents(c, &n, own, inputs, runs, run_texts, grids, children, boxes, failed);
 }
 

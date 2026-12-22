@@ -150,6 +150,16 @@ impl<'a> Painting<'a> {
         out
     }
 
+    // The outer `<svg>` that draws `id`, a `<foreignObject>`: part of what that box owns, in its place among the shapes.
+    fn foreign_svg(&self, id: NodeId) -> Option<NodeId> {
+        self.arena.get(id).filter(|n| crate::svg_geometry::is_foreign_object(n)).and_then(|_| crate::svg_geometry::outer_svg(self.arena, id))
+    }
+
+    // …and the one of `svg`'s that `id` is, or is drawn inside.
+    fn foreign_object_in(&self, svg: NodeId, id: NodeId) -> Option<NodeId> {
+        std::iter::successors(Some(id), |&at| render_parent(self.arena, at)).find(|&at| self.foreign_svg(at) == Some(svg))
+    }
+
     fn style(&self, id: NodeId) -> Option<style::servo_arc::Arc<ComputedValues>> {
         box_style(self.arena, id)
     }
@@ -252,7 +262,11 @@ impl<'a> Painting<'a> {
         self.positioned(s) || self.floated(id, s) || self.item(id, s) || (self.inline_level(id, s) && !self.paints_box_inline(id, s))
     }
     // The PHASE a box paints in within its context.
+    // (…a `<foreignObject>`, a context of its own — Chrome — in that of the content its `<svg>` owns)
     fn rank(&self, id: NodeId, s: &ComputedValues) -> f64 {
+        if self.foreign_svg(id).is_some() {
+            return PAINT_INLINE;
+        }
         let positioned = self.positioned(s);
         let item = !positioned && self.item(id, s);
         if positioned || item {
@@ -285,12 +299,14 @@ impl<'a> Painting<'a> {
     // The levels ABOVE this box, each contributing its phase and its place in the tree: a context or a painting unit
     // the box is inside. A POSITIONED box (or one that makes a context) leaves the units, so a relative child of one
     // dropdown is not lifted over the dropdown declared after it; a box-less parent is no level of any kind. An element
-    // in the top layer is in none: it is the root's sibling.
+    // in the top layer is in none: it is the root's sibling. A `<foreignObject>` is right inside its `<svg>`, whatever
+    // containers it is in there, which are no boxes.
     fn chain(&mut self, id: NodeId) -> Chain {
         if let Some(c) = self.chains.get(&id) {
             return c.clone();
         }
-        let parent = render_parent(self.arena, id).filter(|&p| self.arena.get(p).is_some_and(|n| n.kind == NodeKind::Element));
+        let foreign = self.foreign_svg(id);
+        let parent = foreign.or_else(|| render_parent(self.arena, id)).filter(|&p| self.arena.get(p).is_some_and(|n| n.kind == NodeKind::Element));
         let mut chain = Chain { key: Vec::new(), real: 0 };
         if let Some(parent) = parent {
             let up = self.chain(parent);
@@ -303,7 +319,7 @@ impl<'a> Painting<'a> {
                     chain.key.extend(self.place(parent, &ps));
                 }
             }
-            if chain.key.len() > chain.real && self.style(id).is_some_and(|s| self.positioned(&s) || self.establishes(id, &s)) {
+            if foreign.is_none() && chain.key.len() > chain.real && self.style(id).is_some_and(|s| self.positioned(&s) || self.establishes(id, &s)) {
                 chain.key.truncate(chain.real);
             }
         }
@@ -405,6 +421,8 @@ impl<'a> Painting<'a> {
     }
     fn hit_styled(&mut self, x: f64, y: f64, all: bool) -> Vec<NodeId> {
         let Some(root) = self.arena.layout_root else { return Vec::new() };
+        // (…every one where a shape may be over the topmost box, in a `<foreignObject>` of its `<svg>`)
+        let (topmost, all) = (!all, all || self.arena.foreign_laid);
         let mut found: Vec<(Layer, Vec<f64>)> = Vec::new();
         let mut clipped = ClippedOff::at(x, y);
         if let Some(body) = self.body(root) {
@@ -440,22 +458,34 @@ impl<'a> Painting<'a> {
                 out.push(el);
             }
         }
-        // (…and inside an `<svg>` it lands on, the graphics element under the point, before it — with the containers it
-        // is in — where there is one: the layout gives the `<svg>` alone a box)
-        if let Some(i) = out.iter().position(|&id| self.arena.get(id).is_some_and(|n| n.ns == web_atoms::ns!(svg) && &*n.local_name == "svg")) {
-            if let Some(shape) = crate::svg_geometry::hit(self.arena, out[i], x, y) {
-                let mut inner = vec![shape];
-                let mut at = self.arena.get(shape).and_then(|n| n.parent);
-                while let Some(p) = at.filter(|&p| p != out[i]) {
-                    inner.push(p);
-                    at = self.arena.get(p).and_then(|n| n.parent);
+        // (…and before each `<svg>` it lands on, the graphics elements under the point, which the layout gives no
+        // boxes: each under those after it in the tree, and around the boxes of the `<foreignObject>`s between them —
+        // which are not hit where a container of the `<svg>`'s clips them away)
+        let mut i = 0;
+        while i < out.len() {
+            let svg = out[i];
+            if self.arena.get(svg).is_some_and(|n| crate::svg_geometry::is_svg(n) && &*n.local_name == "svg") {
+                let shapes = crate::svg_geometry::hit(self.arena, svg, x, y);
+                if self.arena.foreign_laid {
+                    out.retain(|&id| self.foreign_object_in(svg, id).is_none_or(|object| shapes.contains(&object)));
+                    i = out.iter().position(|&id| id == svg).unwrap_or(0);
                 }
-                if all {
-                    out.splice(i..i, inner);
-                } else {
-                    out = vec![shape];
+                let mut at = i;
+                for shape in shapes.into_iter().rev() {
+                    if self.arena.foreign_laid && self.foreign_svg(shape).is_some() {
+                        while at > 0 && (out[at - 1] == shape || self.is_ancestor(shape, out[at - 1])) {
+                            at -= 1;
+                        }
+                    } else {
+                        out.insert(at, shape);
+                        i += 1;
+                    }
                 }
             }
+            i += 1;
+        }
+        if topmost {
+            out.truncate(1);
         }
         // (…the root under it all: Chrome answers `html` for `elementsFromPoint` past a modal dialog's backdrop, and
         // for a point with no backdrop over it)
@@ -746,10 +776,9 @@ fn clipped_at(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> bool {
         let clip = nb.clip & (CLIP_X | CLIP_Y);
         if clip != 0 {
             let Some([px, py]) = untransformed(arena, next, x, y) else { return true };
-            let Some([bx, by, bw, bh]) = laid_out_box(arena, next) else { return false };
-            let e = nb.edges.unwrap_or([0.0; 12]);
-            let [left, top] = [bx + e[7], by + e[4]];
-            let [right, bottom] = [bx + bw - e[5], by + bh - e[6]];
+            let Some(border) = laid_out_box(arena, next) else { return false };
+            let [left, top, w, h] = crate::geometry::clip_edge(arena, next, border);
+            let [right, bottom] = [left + w, top + h];
             if clip & CLIP_X != 0 && (px < left || px >= right) {
                 return true;
             }
@@ -798,15 +827,16 @@ pub(crate) fn clipping_ancestors(arena: &RealmArena, id: NodeId, mut visit: impl
         at = next;
     }
 }
-// …and the box a clipping one clips to: its padding box, in viewport coordinates (transformed).
+// …and the box a clipping one clips to (`clip_edge`), in viewport coordinates (transformed).
 pub(crate) fn clip_rect(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
-    let nb = arena.get(id).and_then(|n| laid(arena, n))?;
-    let [bx, by, bw, bh] = laid_out_box(arena, id)?;
-    let e = nb.edges.unwrap_or([0.0; 12]);
-    let padding = [bx + e[7], by + e[4], (bw - e[7] - e[5]).max(0.0), (bh - e[4] - e[6]).max(0.0)];
+    clip_rect_grown(arena, id, |edge| edge)
+}
+// …that box made another by `grow` before its transforms.
+pub(crate) fn clip_rect_grown(arena: &RealmArena, id: NodeId, grow: impl FnOnce([f64; 4]) -> [f64; 4]) -> Option<[f64; 4]> {
+    let edge = grow(crate::geometry::clip_edge(arena, id, laid_out_box(arena, id)?));
     Some(match transform_chain(arena, id) {
-        Some(m) => crate::geometry::transformed_rect(&m, padding),
-        None => padding,
+        Some(m) => crate::geometry::transformed_rect(&m, edge),
+        None => edge,
     })
 }
 

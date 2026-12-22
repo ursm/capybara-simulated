@@ -2210,8 +2210,6 @@ css/css-conditional/container-queries/scroll-state/scroll-state-target-query-cha
 - 'scroll-state(snapped) queried for #snapped after adding class to #target'
 css/css-conditional/container-queries/style-container-for-shadow-dom.html:
 - Match ::slotted as a container for its ::before
-css/css-conditional/container-queries/svg-foreignobject-child-container.html:
-- "#inner querying #container inside foreignObject"
 css/css-flexbox/abspos/flex-abspos-staticpos-justify-content-vertWM-002.html:
 - ".container > div 11"
 - ".container > div 23"
@@ -3918,8 +3916,6 @@ css/css-transforms/transform-box/value-changed.html:
 css/css-transforms/transform-box/view-box-mutation-001.html:
 - "== css/css-transforms/transform-box/reference/greensquare200x200.html"
 css/css-transforms/transform-box/view-box-mutation-002.html:
-- "== css/css-transforms/transform-box/reference/greensquare200x200.html"
-css/css-transforms/transform-box/view-box-mutation-003.html:
 - "== css/css-transforms/transform-box/reference/greensquare200x200.html"
 css/css-transforms/transform-box/view-box-nested.html:
 - "== css/css-transforms/transform-box/reference/greensquare200x200.html"
@@ -58595,8 +58591,6 @@ html/semantics/interactive-elements/the-dialog-element/dialog-overlay.html:
 - dialog computed overlay initially 'none'
 html/semantics/interactive-elements/the-dialog-element/dialog-showModal.html:
 - when opening multiple dialogs, the most recently opened is rendered on top
-html/semantics/interactive-elements/the-dialog-element/fixed-position-child-with-fo-ancestor.html:
-- "== html/semantics/interactive-elements/the-dialog-element/fixed-position-child-with-fixed-position-cb-ref.html"
 html/semantics/interactive-elements/the-dialog-element/inert-node-is-unselectable.html:
 - Test that inert nodes cannot be selected. The test passes if the only text you can
   select is inside the dialog.
@@ -59466,29 +59460,10 @@ resize-observer/fragments.html:
 - Resizing all fragments
 resize-observer/iframe-same-origin.html:
 - "== resize-observer/iframe-same-origin-ref.html (a frame the painter never enters)"
-resize-observer/notify.html:
-- "[harness] ERROR"
 resize-observer/scrollbars.html:
 - ResizeObserver content-box size and scrollbars
-resize-observer/svg-with-css-box-001.html:
-- 'test0: observe `foreignObject` SVG in HTML document'
 resize-observer/svg-with-css-box-002.svg:
 - 'test1: `foreignObject` SVG resize observed'
-resize-observer/svg.html:
-- "[harness] TIMEOUT"
-- guard
-- 'test0: observe svg:circle'
-- 'test1: observe svg:ellipse'
-- 'test2: observe svg:foreignObject'
-- 'test3: observe svg:image'
-- 'test4: observe svg:line'
-- 'test5: observe svg:path'
-- 'test6: observe svg:polygon'
-- 'test7: observe svg:polyline'
-- 'test8: observe svg:rect'
-- 'test9: observe svg:text'
-resize-observer/zoom.html:
-- ResizeObserver sizes account for zoom
 resource-timing/SO-XO-SO-redirect-chain-tao.https.html:
 - Verify that cross origin resources' timings are not exposed when same-origin=>cross-origin=>same-origin
   redirects have `Timing-Allow-Origin:` headers only on some of the responses.

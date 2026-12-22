@@ -367,6 +367,7 @@ pub(crate) fn store_layout(arena: &mut RealmArena, laid: &crate::layout::Laid, i
             node.anon_boxes = None;
         }
     }
+    arena.foreign_laid = laid.boxes.iter().any(|b| b.out_of_flow == crate::layout::OOF_FOREIGN);
     let mut anon_of: rustc_hash::FxHashMap<NodeId, Vec<[f64; 4]>> = rustc_hash::FxHashMap::default();
     for &[record, _, container, _] in anon {
         if let (Some(b), Some(container)) = (laid.boxes.get(record as usize), nid(container)) {
@@ -750,7 +751,13 @@ fn perspective_step(arena: &RealmArena, node: NodeId) -> Option<M4> {
 // as one 4x4 (css-transforms-2 §8 — Chrome: `translate: 10px; transform: translateX(20px)` moves the box 30px), taken
 // about its `transform-origin`. None for an element a transform does not apply to: a non-replaced INLINE box (Chrome
 // leaves `a:hover { transform: translateY(-1px) }` measuring where the link is), or one that generates no box.
+// …and a `<foreignObject>`'s the map its box is drawn under inside its `<svg>` (svg_geometry.rs `foreign_step`), its own
+// transform and its containers' in it.
 fn transform_step(arena: &RealmArena, node: NodeId) -> Option<M4> {
+    if arena.get(node).is_some_and(crate::svg_geometry::is_foreign_object) {
+        let [a, b, c, d, e, f] = crate::svg_geometry::foreign_step(arena, node)?;
+        return Some([a, b, 0.0, 0.0, c, d, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, e, f, 0.0, 1.0]);
+    }
     let style = box_style(arena, node)?;
     let b = style.get_box();
     let ops = individual_transforms(b);
@@ -821,10 +828,11 @@ pub(crate) fn inline_by_display(arena: &RealmArena, node: NodeId, style: &Comput
     matches!(d.outside(), DisplayOutside::Inline) && matches!(d.inside(), DisplayInside::Flow) && !atomic(arena, node, n)
 }
 // Whether `id`'s box, of `display`, can take size containment: any its display lets, and one an inline display leaves
-// atomic — a `<button style="display: inline">`, an `<svg>`.
+// atomic — a `<button style="display: inline">`, an `<svg>` — but no `<foreignObject>` ("the contain property only
+// applies to svg elements that have an associated CSS layout box", CSS Contain 2 §2; Chrome and Firefox).
 pub(crate) fn takes_size_containment(arena: &RealmArena, id: NodeId, display: &Display) -> bool {
-    crate::style::takes_size_containment(display)
-        || (matches!(display.outside(), DisplayOutside::Inline) && matches!(display.inside(), DisplayInside::Flow) && arena.get(id).is_some_and(|n| atomic(arena, id, n)))
+    let Some(n) = arena.get(id).filter(|n| !crate::svg_geometry::is_foreign_object(n)) else { return false };
+    crate::style::takes_size_containment(display) || (matches!(display.outside(), DisplayOutside::Inline) && matches!(display.inside(), DisplayInside::Flow) && atomic(arena, id, n))
 }
 // A widget's inline-level box is an inline-block whatever the lines made of it — HTML's button layout — a replaced
 // element's is atomic, and a fieldset's rendered legend is a block whatever it declares.
@@ -929,8 +937,11 @@ pub(crate) fn observed_sizes(arena: &RealmArena, id: NodeId) -> Option<[f64; 8]>
     let [_, _, w, h] = placed_box(arena, id)?;
     let e = edges(arena, id).unwrap_or([0.0; 12]);
     let [cw, ch] = [(w - e[1] - e[3] - e[5] - e[7]).max(0.0), (h - e[0] - e[2] - e[4] - e[6]).max(0.0)];
-    let zoom = style.effective_zoom.value() as f64;
-    let [w, h, cw, ch, left, top] = [w, h, cw, ch, e[3], e[0]].map(|v| v / zoom);
+    let zoom = style.effective_zoom.value();
+    // (…in the style engine's own precision: a 50px box zoomed by 0.1 is 5 wide, and 50 again)
+    let unzoomed = |v: f64| if zoom == 1.0 { v } else { f64::from(v as f32 / zoom) };
+    let [w, h, cw, ch, left, top] = [w, h, cw, ch, e[3], e[0]].map(unzoomed);
+    let zoom = f64::from(zoom);
     Some([w, h, cw, ch, left, top, f64::from(u8::from(style.writing_mode.is_vertical())), zoom])
 }
 
@@ -1076,6 +1087,18 @@ pub(crate) fn paint_quad(arena: &RealmArena, id: NodeId) -> Option<[f64; 8]> {
 // test's clip is (`hit_test::clipped_at`): an out-of-flow box escapes every clipper between it and its containing
 // block, and a fixed one against the viewport escapes them all (Chrome paints a fixed child of an `overflow: hidden`
 // box whole; it was not painted at all).
+// (…the rectangle a clipping box of border box `border` clips to: its padding box — an `<svg>`'s its content box, as
+// replaced elements have `overflow-clip-margin: content-box`: Chrome; Firefox draws an SVG shape in its padding)
+pub(crate) fn clip_edge(arena: &RealmArena, id: NodeId, [x, y, w, h]: [f64; 4]) -> [f64; 4] {
+    let node = arena.get(id);
+    let mut e = node.and_then(|n| laid(arena, n)?.edges).unwrap_or([0.0; 12]);
+    if node.is_some_and(crate::svg_geometry::is_viewport) {
+        for side in 0..4 {
+            e[4 + side] += e[side];
+        }
+    }
+    [x + e[7], y + e[4], (w - e[5] - e[7]).max(0.0), (h - e[4] - e[6]).max(0.0)]
+}
 pub(crate) struct ClipBox {
     pub(crate) clipper: NodeId,
     pub(crate) rect: [f64; 4],
@@ -1098,8 +1121,7 @@ pub(crate) fn clip_boxes(arena: &RealmArena, id: NodeId, own: bool) -> Vec<ClipB
     while let Some(p) = at {
         let b = arena.get(p).and_then(|n| laid(arena, n)).copied();
         if let (Some(b), Some([x, y, w, h])) = (b.filter(|b| b.clip & (CLIP_X | CLIP_Y) != 0), laid_out_box(arena, p)) {
-            let e = edges(arena, p).unwrap_or([0.0; 12]);
-            let [px, py, pw, ph] = [x + e[7], y + e[4], (w - e[5] - e[7]).max(0.0), (h - e[4] - e[6]).max(0.0)];
+            let [px, py, pw, ph] = clip_edge(arena, p, [x, y, w, h]);
             let [cx, cw] = if b.clip & CLIP_X != 0 { [px, pw] } else { [-OPEN, 2.0 * OPEN] };
             let [cy, ch] = if b.clip & CLIP_Y != 0 { [py, ph] } else { [-OPEN, 2.0 * OPEN] };
             let m = paint_transform(arena, p).flatten().unwrap_or([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
@@ -1213,7 +1235,8 @@ pub(crate) fn reach(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
     extent(arena, id).map(|e| e.outer)
 }
 // The boxes an element's box holds: its `::marker`, its `::before`, its flat-tree children — a box-less one replaced by
-// its own — and its `::after`, each one the current layout gave a box or fragments.
+// its own, and a container inside an `<svg>` by the `<foreignObject>`s it holds — and its `::after`, each one the current
+// layout gave a box or fragments.
 pub(crate) fn box_children(arena: &RealmArena, id: NodeId) -> Vec<NodeId> {
     let mut out = Vec::new();
     push_box_children(arena, id, &mut out);
@@ -1229,7 +1252,7 @@ fn push_box_children(arena: &RealmArena, id: NodeId, out: &mut Vec<NodeId>) {
         }
         if laid(arena, cn).is_some() || laid_frags(arena, cn).is_some() {
             out.push(c);
-        } else if box_style(arena, c).is_some_and(|s| s.get_box().walk_display(cn.rendering_tag()).is_contents()) {
+        } else if (arena.foreign_laid && crate::svg_geometry::renders_children(cn)) || box_style(arena, c).is_some_and(|s| s.get_box().walk_display(cn.rendering_tag()).is_contents()) {
             push_box_children(arena, c, out);
         }
     }
@@ -1380,7 +1403,8 @@ fn zoomed_used_value(arena: &RealmArena, id: NodeId, property: &str) -> Option<f
     }
     let [_, _, w, h] = placed_box(arena, id)?;
     let e = edges(arena, id)?;
-    let border_box = style.get_position().box_sizing == style::computed_values::box_sizing::T::BorderBox;
+    // (…a `<foreignObject>`'s box the one its `width` and `height` give it: walk.rs `foreign_object`)
+    let border_box = style.get_position().box_sizing == style::computed_values::box_sizing::T::BorderBox || arena.get(id).is_some_and(crate::svg_geometry::is_foreign_object);
     let margin = |k: usize| {
         let used = arena.get(id).and_then(|n| laid(arena, n)).and_then(|b| b.used_margins).map(|m| m[k]).filter(|m| !m.is_nan());
         used.unwrap_or(e[8 + k])
@@ -1566,6 +1590,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "laidOutScrollSize", laid_out_scroll_size_op);
     register(scope, ns, "paddingEdgeOrigin", padding_edge_origin_op);
     register(scope, ns, "clientBox", client_box_op);
+    register(scope, ns, "cssZoom", css_zoom_op);
     register(scope, ns, "frameViewport", frame_viewport_op);
     register(scope, ns, "clientRects", client_rects_op);
     register(scope, ns, "pointerRect", pointer_rect_op);
@@ -1666,6 +1691,19 @@ fn client_box_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
 }
 fn frame_viewport_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
     answer_into(scope, &args, rv, frame_viewport);
+}
+
+// __dom.cssZoom(nid) -> its effective zoom — 1 for an element not rendered, or one of no box (`display: contents`: Chrome
+// and Firefox).
+fn css_zoom_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
+    let zoom = crate::dom::nid_arg(scope, &args, 0).and_then(|id| {
+        let arena = crate::dom::realm(scope, cid);
+        let style = box_style(arena, id)?;
+        let boxed = !style.get_box().clone_display().is_none() && !is_boxless(arena, id, &style);
+        boxed.then(|| f64::from(style.effective_zoom.value()))
+    });
+    rv.set_double(zoom.unwrap_or(1.0));
 }
 
 // __dom.offsets(nid, out) -> whether `nid` has a box, and `[offsetParent nid, left, top, width, height]` written to `out`

@@ -128,7 +128,6 @@ const INTERFACES = [
       ARIANotifyMixin: 'ariaNotify: no accessibility tree to announce to'
     },
     omitMembers: {
-      currentCSSZoom: 'the effective zoom is not computed',
       requestFullscreen: 'no fullscreen',
       setHTML: 'the Sanitizer API is not implemented'
     }

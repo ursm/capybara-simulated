@@ -78,9 +78,10 @@ fn clips_away(arena: &RealmArena, id: NodeId, [x, y]: [f64; 2]) -> bool {
     }
     let reference = |of: Reference| reference_box(&s, border, edges(arena, id).unwrap_or([0.0; 12]), of);
     !path_leaves(arena, id, &s.get_svg().clip_path, reference, p, |clip| {
-        // (…the user space of a `<clipPath>` a CSS box refers to: from the top left corner of its border box)
+        // (…the user space of a `<clipPath>` a CSS box refers to: from the top left corner of its border box, unzoomed)
+        let zoom = f64::from(s.effective_zoom.value());
         let [bx, by, bw, bh] = border;
-        crate::svg_geometry::clip_path_holds(arena, clip, [p[0] - bx, p[1] - by], [0.0, 0.0, bw, bh])
+        crate::svg_geometry::clip_path_holds(arena, clip, [(p[0] - bx) / zoom, (p[1] - by) / zoom], [0.0, 0.0, bw / zoom, bh / zoom])
     })
 }
 
@@ -97,9 +98,10 @@ fn own_region(arena: &RealmArena, id: NodeId) -> Option<Region> {
         regions.push(Region::Fill(Shape::Rect([bx + left, by + top, (right - left).max(0.0), (bottom - top).max(0.0)]).rings(), false));
     }
     let reference = |of: Reference| reference_box(&s, border, edges(arena, id).unwrap_or([0.0; 12]), of);
-    // (…a `<clipPath>`'s user space from the top left corner of the border box)
+    // (…a `<clipPath>`'s user space from the top left corner of the border box, unzoomed)
+    let zoom = f64::from(s.effective_zoom.value());
     let clip_path = path_region(arena, id, &s.get_svg().clip_path, reference, |clip| {
-        crate::svg_geometry::clip_path_region(arena, clip, [0.0, 0.0, bw, bh]).map(&|(x, y)| (x + bx, y + by))
+        crate::svg_geometry::clip_path_region(arena, clip, [0.0, 0.0, bw / zoom, bh / zoom]).map(&|(x, y)| (x * zoom + bx, y * zoom + by))
     });
     regions.extend(clip_path);
     if regions.len() > 1 { Some(Region::All(regions)) } else { regions.pop() }

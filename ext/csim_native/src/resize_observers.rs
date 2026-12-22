@@ -110,9 +110,12 @@ fn ro_create(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArgume
 const BOX_BORDER: u32 = 0;
 const BOX_CONTENT: u32 = 2;
 const BOX_DEVICE_PIXEL_CONTENT: u32 = 4;
-// __dom.roObserve(id, targetNid, boxAt, target) — the observer observes the target's box anew (`boxAt`, its place
-// among the sizes), at the end of its list: a target observed again is observed with the box it is given now — and
-// owed its first report at the next rendering update, whatever the geometry.
+// __dom.roObserve(id, targetNid, boxAt, target) — the observer observes the target's box (`boxAt`, its place among the
+// sizes), at the end of its list, owed its first report at the next rendering update, whatever the geometry: a target
+// observed again by another box of it is observed anew, by the box it is given now. One observed again by the same box is
+// observed as it was, the size it last reported kept — where §2.1 `observe` unobserves it first, whose first report would
+// be owed again: a callback that observes what it is called for would loop (resize-observer/notify.html test8). Chrome,
+// Firefox and Safari alike, and the text to follow them is an open issue (w3c/csswg-drafts#12902).
 fn ro_observe(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = args.get(0).uint32_value(scope) else { return };
     let Some(target) = nid_arg(scope, &args, 1) else { return };
@@ -134,6 +137,9 @@ fn ro_observe(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     let arena = crate::dom::realm(scope, cid);
     arena.note_observed(cid, crate::foreign_observations::RESIZE, target);
     let observers = &mut arena.resize_observers;
+    if observers.observer(id).and_then(|o| o.observations.get_mut(target)).is_some_and(|ob| ob.box_at == box_at) {
+        return;
+    }
     if observers.observer(id).is_none() {
         let at = observers.observing.partition_point(|o| o.id < id);
         observers.observing.insert(at, Observer { id, observations: ObservationList::default(), active: Vec::new(), skipped: false });
@@ -239,8 +245,7 @@ fn gather(scope: &mut v8::PinScope<'_, '_>, cid: i32, depth: f64) -> Vec<u32> {
 }
 // Every observation's target measured, in the order the gather visits them, in the layout of its document — each realm
 // laid out first (`geometry::lay_out_realms_of`: a frame's target is its document's): its sizes at the display's device
-// pixel ratio (viewport.rs `DEVICE_PIXEL_RATIO`; all 0 for one not laid out — no box, or one an SVG graphics element
-// without a CSS box has, which nothing here measures yet) and its depth (resize_observation.rs).
+// pixel ratio (viewport.rs `DEVICE_PIXEL_RATIO`; all 0 for one not laid out) and its depth (resize_observation.rs).
 fn measure(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Vec<([f64; 10], f64)> {
     let targets = crate::dom::realm(scope, cid).resize_observers.targets();
     crate::geometry::lay_out_realms_of(scope, cid, &targets);
@@ -252,9 +257,15 @@ fn measure(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Vec<([f64; 10], f64)> 
         .map(|t| {
             let Some(realm) = crate::dom::dom(scope).arena.get(t).map(|n| n.realm) else { return ([0.0; 10], 0.0) };
             let laid_out = crate::rendered::rendered_in(scope, realm, t, true, false) == Some(true);
-            let arena = crate::dom::realm(scope, realm);
-            let sizes = if laid_out { arena.observed_box_sizes(t, ratio) } else { [0.0; 10] };
-            (sizes, f64::from(arena.flat_depth(t)))
+            // (…the style engine at hand for a `<use>`'s, whose instance it styles)
+            let sizes = match laid_out {
+                true if crate::dom::dom(scope).arena.get(t).is_some_and(crate::svg_geometry::is_svg) => {
+                    crate::rendered::measured_in(scope, realm, |arena| arena.observed_box_sizes(t, ratio))
+                }
+                true => crate::dom::realm(scope, realm).observed_box_sizes(t, ratio),
+                false => [0.0; 10],
+            };
+            (sizes, f64::from(crate::dom::realm(scope, realm).flat_depth(t)))
         })
         .collect()
 }
