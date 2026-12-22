@@ -80,12 +80,6 @@ HTMLElement:
 HTMLInputElement:
   - webkitEntries
 Navigator:
-  - cpuPerformance
-  - crossOriginStorage
-  - install
-  # (…NavigatorID's Gecko compatibility mode, which a navigator answering in Chrome's has not: HTML §8.9.1.1)
-  - oscpu
-  - taintEnabled
   - adAuctionComponents
   - attribution
   - audioSession
@@ -93,7 +87,9 @@ Navigator:
   - canShare
   - clearAppBadge
   - contacts
+  - cpuPerformance
   - createHandwritingRecognizer
+  - crossOriginStorage
   - deprecatedReplaceInURN
   - deprecatedURNtoURL
   - devicePosture
@@ -103,11 +99,14 @@ Navigator:
   - gpu
   - hid
   - ink
+  - install
   - keyboard
   - login
   - managed
   - mediaSession
   - ml
+  # (…NavigatorID's Gecko compatibility mode, which a navigator answering in Chrome's has not: HTML §8.9.1.1)
+  - oscpu
   - preferences
   - presentation
   - queryHandwritingRecognizer
@@ -119,6 +118,8 @@ Navigator:
   - share
   - storage
   - storageBuckets
+  # (…NavigatorID's Gecko compatibility mode too, as `oscpu` is: HTML §8.9.1.1)
+  - taintEnabled
   - usb
   - userAgentData
   - virtualKeyboard
@@ -126,13 +127,13 @@ Navigator:
   - webdriver
   - windowControlsOverlay
   - xr
-# (…Requesting and Relinquishing Permissions: WICG proposals — headless Chrome exposes neither, measured)
-Permissions:
-  - request
-  - revoke
 Performance:
   - eventCounts
   - interactionCount
   - measureUserAgentSpecificMemory
   - navigation
   - timing
+# (…Requesting and Relinquishing Permissions: WICG proposals — headless Chrome exposes neither, measured)
+Permissions:
+  - request
+  - revoke

@@ -3,73 +3,17 @@
 # Run after implementing members so the symmetric coverage gate stays honest.
 #
 #   bundle exec ruby script/regen_idl_gaps.rb
-require 'json'
-require 'yaml'
+#
+# The probes are the gate's own (IdlCoverage, spec/support/idl_coverage.rb), so the two cannot measure different
+# things. The file's hand-written COMMENTS are kept: its header as it stands, and every comment block above an
+# interface or a member, which goes with that entry — wherever sorting moves it — for as long as the entry is a gap.
+# A block whose entry is no gap any more goes with it, and is named on stderr, in case it said something that still
+# holds of another. A block belongs to the ONE line under it: a note about a run of members sits above the first and
+# goes when that one does (so give each member it is about its own), and one above the first interface is the header's.
 require 'capybara/simulated'
+require_relative '../spec/support/idl_coverage'
 
-ROOT = File.expand_path('..', __dir__)
-SURFACE = JSON.parse(File.read("#{ROOT}/spec/support/idl_members.json"))
-
-PROBES = {
-  'Navigator'   => {instance: 'navigator'},
-  'Geolocation' => {instance: 'navigator.geolocation'},
-  'Permissions' => {instance: 'navigator.permissions'},
-  'Performance' => {instance: 'performance'},
-  'History'     => {instance: 'history'},
-  'Location'    => {instance: 'location'},
-  'Storage'     => {instance: 'localStorage'},
-  'Document'    => {instance: 'document'},
-  'Node'        => {instance: 'document'},
-  'Element'     => {instance: "document.createElement('div')"},
-  'HTMLElement' => {instance: "document.createElement('div')"},
-  'HTMLInputElement'  => {instance: "document.createElement('input')"},
-  'HTMLFormElement'   => {instance: "document.createElement('form')"},
-  'HTMLAnchorElement' => {instance: "document.createElement('a')"},
-  'Event'       => {instance: "new Event('x')", ctor: 'Event'},
-  'CustomEvent' => {instance: "new CustomEvent('x')"},
-  'EventTarget' => {instance: 'new EventTarget()'},
-  'URL'         => {instance: "new URL('https://e.test/')", ctor: 'URL'},
-  'URLSearchParams' => {instance: 'new URLSearchParams()'}
-}.freeze
-
-def missing(session, names, expr)
-  names = names.uniq
-  return [] if names.empty?
-  js = <<~JS
-    (() => {
-      let target;
-      try { target = (#{expr}); } catch (e) { return #{names.to_json}; }
-      if (target == null) return #{names.to_json};
-      const obj = Object(target);
-      const out = [];
-      for (const n of #{names.to_json}) {
-        let present = false;
-        try { present = (typeof target[n] !== 'undefined') || (n in obj); }
-        catch (e) { present = true; }
-        if (!present) out.push(n);
-      }
-      return out;
-    })()
-  JS
-  Array(session.evaluate_script(js))
-end
-
-app = ->(_e) { [200, {'content-type' => 'text/html'}, ['<!doctype html><html><body></body></html>']] }
-session = Capybara::Session.new(:simulated, app)
-session.visit '/'
-
-gaps = {}
-PROBES.each do |iface, probe|
-  surface = SURFACE[iface]
-  next unless surface
-  m = []
-  m += missing(session, surface['members'], probe[:instance]) if probe[:instance]
-  m += missing(session, surface['static'], probe[:ctor]) if probe[:ctor]
-  m = m.uniq.sort
-  gaps[iface] = m unless m.empty?
-end
-
-hdr = <<~H
+HEADER = <<~H
   # Known WebIDL existence gaps — members declared in the spec surface
   # (spec/support/idl_members.json) that the driver does not yet expose.
   #
@@ -78,17 +22,62 @@ hdr = <<~H
   # present ALSO turns it RED (delete the stale line). Shrinking this file is
   # the spec-compliance backlog made measurable. Regenerate after implementing
   # members with: bundle exec ruby script/regen_idl_gaps.rb
-  #
-  # Remaining entries are dominated by: layout-engine geometry (clientLeft,
-  # getBoxQuads, convert*FromNode), fullscreen / pointer-lock / view-transitions,
-  # device / streaming / privacy-sandbox navigator APIs (all OUT OF SCOPE), plus
-  # in-scope-but-deferred work: most HTMLInputElement reflection (max/min/step/
-  # labels/valueAs*), element-reference ARIA reflection, and Document write-stream.
 H
-body = gaps.keys.sort.map {|iface|
-  "#{iface}:\n" + gaps[iface].map {|mm| "  - #{mm}" }.join("\n")
-}.join("\n")
-File.write("#{ROOT}/spec/support/idl_known_gaps.yml", hdr + body + "\n")
-total = gaps.values.sum(&:size)
-puts "wrote allowlist: #{gaps.size} interfaces, #{total} members"
-puts "CustomEvent_initCustomEvent_still_missing=#{(gaps['CustomEvent'] || []).include?('initCustomEvent')}"
+
+# The comments of the file at `path`: [header, {interface => block}, {[interface, member] => block}], a block its
+# lines as written. The file is the shape this script writes — a header, then `Interface:` keys each over `  - member`
+# lines — and anything else in it is refused rather than dropped.
+def read_comments(path)
+  return [HEADER, {}, {}] unless File.exist?(path)
+  header    = nil
+  by_iface  = {}
+  by_member = {}
+  pending   = +''
+  iface     = nil
+  File.foreach(path).with_index(1) do |line, lineno|
+    case line
+    when /\A\s*(#.*)?$/
+      pending << line
+    when /\A(\w+):\s*$/
+      # (…what comes before the first interface the header, all of it)
+      if header.nil?
+        header = pending
+      elsif !pending.empty?
+        by_iface[$1] = pending
+      end
+      iface   = $1
+      pending = +''
+    when /\A  - (\w+)\s*$/
+      raise "#{path}:#{lineno}: a member before any interface" unless iface
+      by_member[[iface, $1]] = pending unless pending.empty?
+      pending = +''
+    else
+      raise "#{path}:#{lineno}: not a line this script writes: #{line.inspect}"
+    end
+  end
+  # (…a file of no entry all header — what this script writes once every gap is gone — and blank lines after the last
+  # entry nothing)
+  return [pending, {}, {}] if header.nil?
+  raise "#{path}: a comment after the last entry" if pending.match?(/^\s*#/)
+  [header, by_iface, by_member]
+end
+
+app = ->(_e) { [200, {'content-type' => 'text/html'}, ['<!doctype html><html><body></body></html>']] }
+session = Capybara::Session.new(:simulated, app)
+session.visit '/'
+
+gaps = IdlCoverage::PROBES.keys.sort.each_with_object({}) {|iface, h|
+  next unless IdlCoverage::SURFACE[iface]
+  missing = IdlCoverage.missing(session, iface).sort
+  h[iface] = missing unless missing.empty?
+}
+
+header, iface_notes, member_notes = read_comments(IdlCoverage::GAPS_PATH)
+body = gaps.map {|iface, members|
+  iface_notes.delete(iface).to_s + "#{iface}:\n" + members.map {|m| member_notes.delete([iface, m]).to_s + "  - #{m}\n" }.join
+}.join
+File.write(IdlCoverage::GAPS_PATH, header + body)
+
+iface_notes.each {|iface, block| warn "dropped the comment above #{iface}, no gap now:\n#{block}" }
+member_notes.each {|(iface, m), block| warn "dropped the comment above #{iface}.#{m}, no gap now:\n#{block}" }
+puts "wrote allowlist: #{gaps.size} interfaces, #{gaps.values.sum(&:size)} members"
