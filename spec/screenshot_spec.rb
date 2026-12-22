@@ -835,6 +835,15 @@ RSpec.describe 'save_screenshot', engine_global: true do
     end
   end
 
+  # The canvas's background, the body's here, is in the root's group (Compositing 1 §8.3), what overlaps in it not showing
+  # through — Chrome's colours: Firefox leaves the canvas's unfaded — as are the root's own borders.
+  it 'fades the canvas with its root' do
+    s = page_with('<div style="width:50px;height:50px;background:#00f"></div>', css: 'html{opacity:.5;border-left:20px solid #0f0}body{margin:0;background:#f00}')
+    shot(s) do |_img, px, _path|
+      expect([[10, 25], [45, 25], [150, 150]].map {|at| px.call(*at) }).to eq([[128, 255, 128], [128, 128, 255], [255, 128, 128]])
+    end
+  end
+
   # A placeholder's `opacity`, authors' way of greying one: black at .3 over white is 178 (Chrome and Firefox).
   it 'fades a placeholder' do
     s = page_with('<input placeholder="&#x2588;&#x2588;&#x2588;">', css: 'input{border:0;padding:0;margin:0;font:40px/40px "DejaVu Sans Mono"}input::placeholder{color:#000;opacity:.3}')

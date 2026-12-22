@@ -329,7 +329,9 @@ struct Painter<'a> {
     list: List,
     // What is skipped (`Skipped`): laid out, and painted not at all.
     skipped: crate::rendered::Skipped,
-    // The body whose background the canvas took (CSS Backgrounds 3 §2.11.2), which paints none itself.
+    cid: i32,
+    root: Option<NodeId>,
+    // The element whose background the canvas took (`paint_root`), which paints none itself.
     propagated: Option<NodeId>,
     // The nearest box of some `opacity` each box asked about is, or is in (`Painter::faded_by`).
     faded: FxHashMap<NodeId, Option<NodeId>>,
@@ -507,30 +509,36 @@ impl Painter<'_> {
         x > right || y > bottom || x + w < left || y + h < top
     }
 
-    // The canvas: the background of the root element, or — where it has none — of the body, whose own then paints none (CSS
-    // Backgrounds 3 §2.11.2), over an opaque `Canvas` of the root's colour scheme. A frame's document has none of that:
+    // What is under the canvas's background: an opaque `Canvas` of the root's colour scheme. A frame's document has none:
     // what is behind the frame shows through — but in a container of another colour scheme (CSS Color Adjustment 1 §2.4:
     // "to ensure that the content remains legible"), an about:blank's aside (Chrome's and Firefox's initial one).
-    fn paint_canvas(&mut self, document: Option<NodeId>, root: Option<NodeId>, framed: Option<bool>) {
-        let arena = self.arena;
-        let own = |p: &mut Self, el: NodeId| crate::geometry::laid_out_box(arena, el).and_then(|_| p.paint_color(el, "background-color", None));
-        let background = root.and_then(|root| own(self, root)).or_else(|| {
-            let body = document.and_then(|doc| arena.body_element(doc))?;
-            let background = own(self, body)?;
-            self.propagated = Some(body);
-            Some(background)
-        });
-        let dark = root.and_then(|root| crate::style::primary_style(arena, root)).is_some_and(|s| dark_scheme(&s));
-        let blank = arena.location.href() == "about:blank";
-        let opaque = framed.is_none_or(|behind| root.is_some() && !blank && behind != dark);
+    fn paint_canvas(&mut self, framed: Option<bool>) {
+        let dark = self.root.and_then(|root| crate::style::primary_style(self.arena, root)).is_some_and(|s| dark_scheme(&s));
+        let blank = self.arena.location.href() == "about:blank";
+        if framed.is_none_or(|behind| self.root.is_some() && !blank && behind != dark) {
+            self.fill_canvas(CANVAS[usize::from(dark)]);
+        }
+    }
+    fn fill_canvas(&mut self, color: &str) {
+        let Some(c) = self.color(color) else { return };
         let [left, top, right, bottom] = self.view.reach;
-        self.list.cmds.push(Cmd::Matrix(IDENTITY));
-        for color in opaque.then(|| CANVAS[usize::from(dark)].to_owned()).into_iter().chain(background) {
-            if let Some(c) = self.color(&color) {
-                self.list.cmds.push(Cmd::FillRect(c, [left, top, right - left, bottom - top]));
+        self.list.cmds.extend([Cmd::Matrix(IDENTITY), Cmd::FillRect(c, [left, top, right - left, bottom - top]), Cmd::Matrix(self.view.map)]);
+    }
+    // The root's box: the canvas's background — the root's own, or, where it has none, the body's, whose box then paints none
+    // (CSS Backgrounds 3 §2.11.2) — which is in the root's group ("The canvas background is painted into the root element
+    // group, and any filter, clip-path, mask and opacity for the root element is then applied": Compositing 1 §8.3; Chrome
+    // fades it, Firefox does not), and the root's borders.
+    fn paint_root(&mut self, root: NodeId) {
+        let arena = self.arena;
+        let body = arena.realm_document(self.cid).and_then(|doc| arena.body_element(doc));
+        for el in [Some(root), body].into_iter().flatten() {
+            if let Some(background) = crate::geometry::laid_out_box(arena, el).and_then(|_| self.paint_color(el, "background-color", None)) {
+                self.fill_canvas(&background);
+                self.propagated = Some(el);
+                break;
             }
         }
-        self.list.cmds.push(Cmd::Matrix(self.view.map));
+        self.paint_box(root);
     }
 
     // One box: its background and its borders — four rectangles, which is what a solid border IS — or, where a
@@ -774,6 +782,9 @@ impl Painter<'_> {
         let mut reaches = |b: [f64; 4]| reach = Some(reach.map_or(b, |r| around(r, b)));
         for &i in layers {
             let (Layer::Box(el) | Layer::Content(el)) = page.layers[i] else { continue };
+            if self.root == Some(el) {
+                reaches(everywhere);
+            }
             if let Some(m) = crate::geometry::paint_transform(self.arena, el).unwrap_or(Some(IDENTITY)) {
                 crate::geometry::laid_out_box(self.arena, el).map(|r| self.bounds(r, m)).into_iter().for_each(&mut reaches);
             }
@@ -908,7 +919,11 @@ impl Painter<'_> {
         for &i in order {
             let el = match page.layers[i] {
                 Layer::Box(el) => {
-                    self.paint_box(el);
+                    if self.root == Some(el) {
+                        self.paint_root(el);
+                    } else {
+                        self.paint_box(el);
+                    }
                     continue;
                 }
                 Layer::Backdrop(el) => {
@@ -1247,10 +1262,9 @@ fn foreign_object_of(arena: &RealmArena, layer: Layer) -> Option<NodeId> {
 // The display list of the document of realm `cid`, whose state `arena` holds, in the `view` it is painted in: a frame's in
 // a container whose used colour scheme is dark or not (`framed`), any other's for None.
 fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted, cid: i32, view: View, framed: Option<bool>, now: f64) -> List {
-    let document = arena.realm_document(cid);
-    let root = document.and_then(|doc| arena.first_element_child(doc));
-    let mut p = Painter { arena, engine, now, view, list: List::under(view.map), skipped: Default::default(), propagated: None, faded: Default::default() };
-    p.paint_canvas(document, root, framed);
+    let root = arena.realm_document(cid).and_then(|doc| arena.first_element_child(doc));
+    let mut p = Painter { arena, engine, now, view, list: List::under(view.map), skipped: Default::default(), cid, root, propagated: None, faded: Default::default() };
+    p.paint_canvas(framed);
 
     // The layers, in the order they paint.
     let mut layers: Vec<Layer> = Vec::new();
@@ -1272,7 +1286,7 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
         }
     }
     if let Some(root) = root {
-        // (…in tree order, a shadow tree before its host's children; the root's background filled the canvas)
+        // (…in tree order, a shadow tree before its host's children; the root's box is under them all: below)
         let mut stack = vec![root];
         while let Some(n) = stack.pop() {
             if crate::geometry::laid_out_box(arena, n).is_some() {
@@ -1298,6 +1312,11 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
     };
     let mut inside: FxHashMap<NodeId, Vec<usize>> = FxHashMap::default();
     let mut own = order;
+    // (…first of all: CSS 2.1 appendix E.2, steps 1 and 2)
+    if let Some(root) = root.filter(|&root| crate::geometry::laid_out_box(arena, root).is_some()) {
+        own.insert(0, layers.len());
+        layers.push(Layer::Box(root));
+    }
     if arena.foreign_laid {
         own.retain(|&i| match foreign_object_of(arena, layers[i]) {
             Some(object) => {
