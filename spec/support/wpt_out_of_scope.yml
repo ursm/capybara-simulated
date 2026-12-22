@@ -33634,22 +33634,6 @@ css/css-grid/grid-lanes/grid-lanes-grid-template-columns-computed-withcontent.ht
     Draft whose syntax is still moving (the `display: grid-lanes` form replaced `grid-template-*:
     masonry` in 2025). Out of scope per CLAUDE.md rule 1 ("Unratified specs default
     OUT"); re-audit when Grid 3 reaches a stable draft both engines ship.'
-css/css-grid/grid-lanes/intrinsic-sizing/grid-lanes-contain-intrinsic-size-009.html:
-- name: ".test 3"
-  reason: 'Unratified: grid-lanes (masonry) layout, CSS Grid Layout 3, an Editor''s
-    Draft whose syntax is still moving (the `display: grid-lanes` form replaced `grid-template-*:
-    masonry` in 2025). Out of scope per CLAUDE.md rule 1 ("Unratified specs default
-    OUT"); re-audit when Grid 3 reaches a stable draft both engines ship.'
-- name: ".test 5"
-  reason: 'Unratified: grid-lanes (masonry) layout, CSS Grid Layout 3, an Editor''s
-    Draft whose syntax is still moving (the `display: grid-lanes` form replaced `grid-template-*:
-    masonry` in 2025). Out of scope per CLAUDE.md rule 1 ("Unratified specs default
-    OUT"); re-audit when Grid 3 reaches a stable draft both engines ship.'
-- name: ".test 7"
-  reason: 'Unratified: grid-lanes (masonry) layout, CSS Grid Layout 3, an Editor''s
-    Draft whose syntax is still moving (the `display: grid-lanes` form replaced `grid-template-*:
-    masonry` in 2025). Out of scope per CLAUDE.md rule 1 ("Unratified specs default
-    OUT"); re-audit when Grid 3 reaches a stable draft both engines ship.'
 css/css-grid/grid-lanes/invalidation/grid-lanes-add-child-dynamic-change.html:
 - name: "#gridLanes 1"
   reason: 'Unratified: grid-lanes (masonry) layout, CSS Grid Layout 3, an Editor''s
@@ -71457,10 +71441,6 @@ html/rendering/widgets/baseline-alignment-and-overflow.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: '<input type="checkbox" style="overflow: visible; appearance: none;">'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: '<input type="color" value="#000000" style="overflow: hidden; appearance:
     auto;">'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -71488,30 +71468,6 @@ html/rendering/widgets/baseline-alignment-and-overflow.tentative.html:
     path/suffix. CLAUDE.md rule 1.
 - name: '<input type="color" value="#000000" style="overflow: visible; appearance:
     none;">'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: '<input type="file" style="overflow: hidden; appearance: auto;">'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: '<input type="file" style="overflow: hidden; appearance: none;">'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: '<input type="file" style="overflow: scroll; appearance: auto;">'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: '<input type="file" style="overflow: scroll; appearance: none;">'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: '<input type="file" style="overflow: visible; appearance: auto;">'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: '<input type="file" style="overflow: visible; appearance: none;">'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -71520,10 +71476,6 @@ html/rendering/widgets/baseline-alignment-and-overflow.tentative.html:
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 - name: '<input type="radio" style="overflow: scroll; appearance: auto;">'
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: '<input type="radio" style="overflow: visible; appearance: none;">'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -71568,6 +71520,14 @@ html/rendering/widgets/the-select-element/select-as-listbox-default-styles.tenta
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 - name: <optgroup label="2"><option>3 (in <select multiple="">) - font-size
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: <optgroup label="2"><option>3 (in <select multiple="">) - font-weight
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: <optgroup label="2"><option>3 (in <select multiple="">) - white-space
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -71676,6 +71636,14 @@ html/rendering/widgets/the-select-element/select-as-listbox-default-styles.tenta
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 - name: <select multiple=""><option>1 - font-size
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: <select multiple=""><option>1 - vertical-align
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: <select multiple=""><option>1 - white-space
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.

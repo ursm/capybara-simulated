@@ -112,6 +112,7 @@ use crate::dom::{NaturalSize, NodeId, NodeKind, RealmArena, MARKER};
 use crate::style::StyleEngine;
 use crate::geometry::flat_children;
 use crate::rendered::Skips;
+use crate::layout::{BLOCK_CENTER, BLOCK_END, BLOCK_UNSAFE};
 use crate::layout::{MATH_LINE, MATH_MAX, MATH_MIN, MATH_NEG, MATH_SCALE, MATH_SUM};
 use crate::layout::{InlineBox, Input, Run, RunText, DISPLAY_BLOCK, DISPLAY_TEXT_BLOCK, RUN_ATOMIC, RUN_BR, RUN_CLOSE, RUN_FLOAT, RUN_OOF, RUN_OPEN, RUN_TEXT, RUN_WBR};
 
@@ -715,8 +716,9 @@ struct GeneratedState<'a> {
     // The boxes that render with no slot made for them yet — none to name the record by — each its element and which
     // (0 before, 1 after, 2 marker).
     unlinked: Vec<(NodeId, usize)>,
-    // Each `<img>` and image button resolved so far, with the node of the text it renders instead of an image
-    // (`fallback_text`) — its one child, as no tree says — or none where it renders no such text.
+    // Each `<img>`, image button and `<option>` resolved so far, with the node of the text it renders instead of an image
+    // (`fallback_text`) or of its content (`option_label`) — its one child, as no tree says — or none where it renders no
+    // such text.
     alts: FxHashMap<NodeId, Option<NodeId>>,
     // The tree-order texts, once asked for.
     counted: Option<Rc<crate::counters::Counted>>,
@@ -838,16 +840,16 @@ impl<'a> Generated<'a> {
         self.state.borrow_mut().counted = Some(counted.clone());
         counted
     }
-    // The node of the text an `<img>` or an image button renders instead of an image (`fallback_text`), made the first
-    // time it is asked for.
+    // The node of the text an `<img>` or an image button renders instead of an image (`fallback_text`), or an `<option>`
+    // instead of its content (`option_label`), made the first time it is asked for.
     fn alt_text(&self, id: NodeId, node: &crate::dom::NodeData) -> Option<NodeId> {
-        if !matches!(node.rendering_tag(), "img" | "input") {
+        if !matches!(node.rendering_tag(), "img" | "input" | "option") {
             return None;
         }
         if let Some(&text) = self.state.borrow().alts.get(&id) {
             return text;
         }
-        let alt = fallback_text(self.arena, id, node);
+        let alt = if node.rendering_tag() == "option" { option_label(self.arena, id, node) } else { fallback_text(self.arena, id, node) };
         let mut st = self.state.borrow_mut();
         let text = alt.map(|t| {
             let tid = NodeId { idx: st.texts.len() as u32, generation: GENERATED_TEXT };
@@ -889,9 +891,16 @@ fn pseudo_rendered(arena: &RealmArena, id: NodeId, which: usize) -> Option<Arc<C
     crate::style::eager_pseudo(arena, id, &PSEUDOS[which]).filter(|style| matches!(style.get_counters().content, style::values::generics::counters::GenericContent::Items(_)))
 }
 // Whether an element generates content at all — not one of `NO_GENERATED_CONTENT`, but for an `<img>` rendering its alt
-// text.
+// text and a checkbox or a radio button of no native appearance.
 pub(crate) fn generates_content(arena: &RealmArena, id: NodeId) -> bool {
-    arena.get(id).is_some_and(|n| n.kind == NodeKind::Element && (!NO_GENERATED_CONTENT.contains(&n.rendering_tag()) || (n.rendering_tag() == "img" && fallback_text(arena, id, n).is_some())))
+    arena.get(id).is_some_and(|n| {
+        n.kind == NodeKind::Element
+            && match n.rendering_tag() {
+                "img" => fallback_text(arena, id, n).is_some(),
+                "input" => plain_toggle(arena, id, n),
+                tag => !NO_GENERATED_CONTENT.contains(&tag),
+            }
+    })
 }
 // What a generated box's `content` renders where it reads nothing of the tree, or None for none: its strings and an
 // `attr()` of its element (its fallback where the element has none) — and nothing for an image, nor for the alternative
@@ -1617,8 +1626,34 @@ fn plain_percentage(lp: &LengthPercentage) -> Option<f64> {
         _ => None,
     }
 }
-// How a cell's content sits in its row-tall box: 0 baseline, 1 top, 2 middle, 3 bottom.
+// How a block container's `align-content` places its contents (`Input::block_align`), a distributed value by its fallback
+// alignment: `normal` at their start — and in the middle of a button, as Firefox and WebKit ship what csswg-drafts#14190
+// resolved ("overrideable […] rules for centering contents of form controls via align-content"). HTML §15.5.2 declares
+// `align-content: center` in the UA sheet for that, which would centre the rows of a `display: grid` button too, and leave
+// one of `all: unset` uncentred; `getComputedStyle` reports `normal` in every engine.
+fn block_align(style: &ComputedValues, button: bool) -> u8 {
+    use style::values::specified::align::AlignFlags;
+    let flags = style.get_position().align_content.primary();
+    let at = match align_kw(flags) {
+        Kw::Normal if button => BLOCK_CENTER,
+        Kw::Center | Kw::SpaceAround | Kw::SpaceEvenly => BLOCK_CENTER,
+        Kw::End | Kw::FlexEnd | Kw::LastBaseline => BLOCK_END,
+        _ => return 0,
+    };
+    at | if flags.flags().contains(AlignFlags::UNSAFE) { BLOCK_UNSAFE } else { 0 }
+}
+// How a cell's content sits in its row-tall box: 0 baseline, 1 top, 2 middle, 3 bottom — as its `align-content` says, and
+// where that is `normal`, its `vertical-align` (CSS Box Alignment 3 §5.1.1).
 fn cell_valign(style: &ComputedValues) -> u8 {
+    match align_kw(style.get_position().align_content.primary()) {
+        Kw::Normal => {}
+        Kw::Baseline => return 0,
+        _ => match block_align(style, false) & !BLOCK_UNSAFE {
+            BLOCK_CENTER => return 2,
+            BLOCK_END => return 3,
+            _ => return 1,
+        },
+    }
     use style::values::generics::box_::{BaselineShiftKeyword, GenericBaselineShift as BaselineShift};
     use style::values::specified::box_::AlignmentBaseline;
     let b = style.get_box();
@@ -1978,6 +2013,14 @@ struct FontInfo {
     central: bool,
 }
 impl FontInfo {
+    // How tall a line of `text` is in it: its own, raised where that is `normal` to the other faces the characters are set in.
+    fn line_of(&self, text: &[u16], ws_mode: u8) -> f64 {
+        if !self.lh_normal || !(has_content(text) || white_space_only_is_content(text, ws_mode)) {
+            return self.lh;
+        }
+        let others = crate::font::with_font(self.face, |m| m.run_vmax(text, self.size, self.central)).flatten();
+        others.map_or(self.lh, |(asc, desc)| asc.max(self.asc) + desc.max(self.lh - self.asc))
+    }
     // The same font on a line whose dominant baseline is `central` (`Walk::central_baseline`), where a box's baseline is
     // the middle of its content box (CSS Inline 3 §4.1) — split as Blink's `FontMetrics` splits it, the odd pixel above.
     fn centred(self, central: bool) -> FontInfo {
@@ -2011,12 +2054,25 @@ const OWN_CONTEXT_TAGS: &[&str] = &[
 pub(crate) fn replaced_or_control(arena: &RealmArena, id: NodeId, node: &crate::dom::NodeData) -> bool {
     match node.rendering_tag() {
         "object" => !crate::rendered::renders_object_fallback(arena, node),
-        "img" | "input" => fallback_text(arena, id, node).is_none(),
+        "img" | "input" => fallback_text(arena, id, node).is_none() && !plain_toggle(arena, id, node),
         tag => matches!(
             tag,
             "select" | "textarea" | "meter" | "progress" | "canvas" | "video" | "audio" | "embed" | "iframe" | "frame" | "svg"
         ),
     }
+}
+// Whether an element is a checkbox or a radio button, and of `appearance: none`: a box like any other, whose content is its
+// `::before` and `::after` (HTML leaves the primitive appearance of one to be detailed; Chrome and Firefox) — a native
+// one's widget is all there is of it.
+fn plain_toggle(arena: &RealmArena, id: NodeId, node: &crate::dom::NodeData) -> bool {
+    is_toggle(node) && crate::style::primary_style(arena, id).is_some_and(|s| s.get_box().clone_appearance() == style::values::computed::Appearance::None)
+}
+fn is_toggle(node: &crate::dom::NodeData) -> bool {
+    is_input(node, &["checkbox", "radio"])
+}
+// …and a select, one that draws the arrow of a drop-down: of its native appearance.
+fn native_drop_down(node: &crate::dom::NodeData, style: &ComputedValues) -> bool {
+    node.is_html_named("select") && style.get_box().clone_appearance() != style::values::computed::Appearance::None
 }
 // The room a drop-down's arrow takes beside its widest option.
 const SELECT_ARROW: f64 = 20.0;
@@ -2096,6 +2152,12 @@ pub(crate) fn fallback_text(arena: &RealmArena, id: NodeId, node: &crate::dom::N
     };
     let quirks = || arena.document_mode(Some(arena.shadow_including_root(id))).0;
     (!(sized() && quirks())).then_some(text)
+}
+// The `label` an `<option>` in a list box shows in place of its text (HTML §15.5.16: "rendered by displaying the element's
+// label").
+fn option_label(arena: &RealmArena, id: NodeId, node: &crate::dom::NodeData) -> Option<Vec<u16>> {
+    let label = node.plain_attr_units("label").filter(|l| !l.is_empty())?;
+    arena.option_select(id).is_some_and(|select| arena.is_list_box(select)).then_some(label)
 }
 // Whether an `<img>` with no image REPRESENTS NOTHING (HTML §4.8.4.4): its alt text empty, or none and no source — a
 // replaced box of no natural size, as Chrome lays it out: 0x0 with no sizes given, a declared axis kept and the other 0
@@ -2278,8 +2340,9 @@ impl<'a> Walk<'a> {
                 ([inside, before], flat_children(self.arena, self.node(id)), after)
             }
         };
-        // (…an image's alt text, its content where it renders it)
+        // (…an image's alt text, its content where it renders it — and an option's label, in place of its own)
         let alt = self.generated.alt_text(id, self.node(id));
+        let kids = if alt.is_some() { &[] } else { kids };
         // (…a `<details>`'s summary before the rest, wherever it is: HTML's UA shadow tree slots it first)
         let summary = kids.iter().copied().find(|&c| self.arena.is_details_summary(c)).filter(|&c| kids[0] != c);
         let kids = summary.into_iter().chain(kids.iter().copied().filter(|&c| Some(c) != summary));
@@ -2521,9 +2584,8 @@ impl<'a> Walk<'a> {
         let display = self.laid_display(id, b);
         // (…a block container: a block-level one, or an `inline-block`, which the gather walks as an ATOMIC)
         // (…a widget's block-level displays other than flex and grid are a flow-root block's, `WIDGET_BLOCK_DISPLAYS`)
-        let widget_block = widget_tag(tag)
-            && !matches!(display.outside(), DisplayOutside::Inline)
-            && !matches!(display.inside(), DisplayInside::Flex | DisplayInside::Grid);
+        let items = matches!(display.inside(), DisplayInside::Flex | DisplayInside::Grid);
+        let widget_block = widget_tag(tag) && !items && !matches!(display.outside(), DisplayOutside::Inline);
         // (…and a REPLACED element — a control, an image, a frame — is a box of its own intrinsic size, whatever it holds)
         let intrinsic = self.intrinsic(id)?;
         // (…a cell or a caption only where a table lays it out, as the walk's role for it says)
@@ -2587,6 +2649,8 @@ impl<'a> Walk<'a> {
             // (…a fieldset's RENDERED LEGEND sizes an auto width as `fit-content`, shrink-to-fit whatever its display —
             // `isRenderedLegend`)
             Size::Auto if self.rendered_legend(id) => 3,
+            // (…and a block-level checkbox or radio button in the flow is no wider than its content, as any control: Chrome)
+            Size::Auto if widget_block && !out_of_flow && self.item_container(id).is_none() && plain_toggle(self.arena, id, node) => 3,
             ref size => content_kw(size_kw(size)),
         };
         rec.height_kw = content_kw(size_kw(&pos.height));
@@ -2594,6 +2658,10 @@ impl<'a> Walk<'a> {
         rec.bound_kw = [size_kw(&pos.min_width), max_size_kw(&pos.max_width)];
         rec.height_bound_kw = [size_kw(&pos.min_height), max_size_kw(&pos.max_height)];
         rec.is_button = tag == "button" || (tag == "input" && fallback_text(self.arena, id, node).is_some());
+        if !items && role != Role::Cell && intrinsic.is_none() {
+            // (…an image button's text stays at the top: Chrome, Firefox)
+            rec.block_align = block_align(&style, tag == "button");
+        }
         // (…the root's percentages of the viewport, in its own frame)
         let room = self.basis.in_frame(self.wm(id));
         let sizes: [(Option<&LengthPercentage>, f64); 6] = [
@@ -2717,7 +2785,6 @@ impl<'a> Walk<'a> {
         }
         // (…a `<details>` that is a flex or grid container lays those out as its items: `box_items`)
         let skips = crate::rendered::contents_skipped_in(self.arena, id, Some(&style));
-        let items = matches!(display.inside(), DisplayInside::Flex | DisplayInside::Grid);
         if !items && self.node(id).is_html_named("details") && self.details_apart(id, &skips)? {
             return self.contents_apart(id, idx, &style, skips);
         }
@@ -3228,21 +3295,70 @@ impl<'a> Walk<'a> {
         Ok(Some(Intrinsic { w, h, ratio: false, ratio_only: false }))
     }
     // A `<select>`'s content box with no option in it: a drop-down's arrow beside its text's height — its font's, in 1px of
-    // padding, whatever its `line-height`; in one of `appearance: none`, no arrow and the line it asks for (Chrome) — and a
-    // list box's rows, as tall as its options' (ua.css).
+    // padding, whatever its `line-height`; in one of `appearance: none`, no arrow and the line it asks for — and a list
+    // box's rows, its font's height and 1px each (Chrome).
     fn empty_select(&mut self, id: NodeId) -> Result<[f64; 2], &'static str> {
         let style = self.style(id)?;
         let zoom = f64::from(style.effective_zoom.value());
         let font = self.font_info(&style, &style)?;
         if self.arena.is_list_box(id) {
-            // (…a row in the whole 64ths of a px the rows themselves are laid out in)
-            let row = ((1.2 * font.size + zoom) * 64.0).round() / 64.0;
-            return Ok([0.0, row * self.arena.select_display_size(id) as f64]);
+            return Ok([0.0, self.rows_of(id, font.content_h + zoom)]);
         }
         if style.get_box().clone_appearance() == style::values::computed::Appearance::None {
             return Ok([0.0, font.lh]);
         }
         Ok([SELECT_ARROW * zoom, font.content_h + 2.0 * zoom])
+    }
+    // The rows list box `id` shows, of a height in the whole 64ths of a px they are laid out in.
+    fn rows_of(&self, id: NodeId, row: f64) -> f64 {
+        (row * 64.0).round() / 64.0 * self.arena.select_display_size(id) as f64
+    }
+    // A list box's content box: as wide as the widest of its rows and as tall as so many of its tallest as it shows (HTML
+    // §15.5.16).
+    fn list_box_size(&mut self, id: NodeId) -> Result<[f64; 2], &'static str> {
+        let [mut widest, mut tallest] = [0.0f64; 2];
+        self.list_box_rows(id, 0.0, &mut widest, &mut tallest)?;
+        if tallest == 0.0 { self.empty_select(id) } else { Ok([widest, self.rows_of(id, tallest)]) }
+    }
+    // …the rows in `node`: its options and the labels of its groups (ua.css), each in its own style, `around` what the
+    // boxes it is in have on its two sides.
+    fn list_box_rows(&mut self, node: NodeId, around: f64, widest: &mut f64, tallest: &mut f64) -> Step {
+        for c in self.children(node).collect::<Vec<_>>() {
+            if self.node(c).kind != NodeKind::Element && self.generated.box_info(c).is_none() {
+                continue;
+            }
+            let style = self.style(c)?;
+            if style.get_box().clone_display().is_none() {
+                continue;
+            }
+            let (edges, borders) = (edge_lps(&style)?.0, used_borders(&style));
+            let px = |lp: &LengthPercentage| f64::from(lp.resolve(style::values::computed::Length::new(0.0)).px());
+            let [_, right, _, left] = std::array::from_fn(|side| edges[side].map_or(0.0, px));
+            let [top_in, right_in, bottom_in, left_in] = std::array::from_fn(|side| borders[side] + edges[4 + side].map_or(0.0, px).max(0.0));
+            let inside = left_in + right_in;
+            let across = around + left + inside + right;
+            if self.node(c).rendering_tag() != "option" && self.generated.box_info(c).is_none() {
+                self.list_box_rows(c, across, widest, tallest)?;
+                continue;
+            }
+            let mut text = Vec::new();
+            self.collect_text(c, &mut text);
+            let (font, ws_mode) = (self.font_info(&style, &style)?, ws_mode_of(&style)?);
+            let position = style.get_position();
+            let [taken_w, taken_h] = if position.box_sizing == BoxSizing::BorderBox { [inside, top_in + bottom_in] } else { [0.0; 2] };
+            let text = collapse_run(&text, ws_mode);
+            let text = crate::rendered::case_transformed(&text, style.get_inherited_text().text_transform, true).unwrap_or(text);
+            // (…a percentage none, of the size being asked for: CSS Sizing 3 §5.2.1)
+            let sized = |lp: Option<&LengthPercentage>, taken: f64| lp.filter(|lp| !lp.has_percentage()).map(|lp| (px(lp) - taken).max(0.0));
+            let wide = |lp| sized(lp, taken_w);
+            let tall = |lp| sized(lp, taken_h);
+            let bounded = |size: f64, least: Option<f64>, most: Option<f64>| size.min(most.unwrap_or(f64::INFINITY)).max(least.unwrap_or(0.0));
+            let width = wide(size_lp(&position.width)).unwrap_or_else(|| self.measure(&font, &text));
+            let height = tall(size_lp(&position.height)).unwrap_or_else(|| font.line_of(&text, ws_mode));
+            *widest = widest.max(across + bounded(width, wide(size_lp(&position.min_width)), wide(max_size_lp(&position.max_width))));
+            *tallest = tallest.max(top_in + bounded(height, tall(size_lp(&position.min_height)), tall(max_size_lp(&position.max_height))) + bottom_in);
+        }
+        Ok(())
     }
     // The content size of a replaced element in its box's frame (writing_modes.rs): a control's as its lines run — its
     // inline size the width, so one of a vertical writing mode stands on its end (HTML §15.5.1) — and any other's, an
@@ -3281,7 +3397,7 @@ impl<'a> Walk<'a> {
                 Intrinsic { ratio: true, ..sized(dim("width", 300.0), dim("height", 150.0)) }
             }
             // (…none where it renders its alt text, and is no replaced element)
-            "img" | "input" if fallback_text(self.arena, id, node).is_some() => return Ok(None),
+            "img" | "input" if !replaced_or_control(self.arena, id, node) => return Ok(None),
             "img" => match node.natural_size {
                 Some(natural) => Intrinsic::of(natural),
                 // (…one that represents nothing, or whose image is coming, of no natural size: Chrome and Firefox)
@@ -3292,11 +3408,15 @@ impl<'a> Walk<'a> {
                 let ty = node.get_attr("type").map(|t| t.to_ascii_lowercase()).filter(|t| !t.is_empty()).unwrap_or_else(|| "text".into());
                 match ty.as_str() {
                     "checkbox" | "radio" => zoomed(13.0, 13.0)?,
-                    "file" => self.file_size(id)?,
+                    "file" => {
+                        let (w, line) = self.file_line(id)?;
+                        sized(w, line[0] + line[1])
+                    }
                     // (…taller where its `list` names a `<datalist>`, empty or not, by the room of the tick marks it draws:
                     // Chrome's 22, Firefox's as tall either way)
                     "range" => zoomed(129.0, if self.arena.list_attribute(id).is_some() { 22.0 } else { 16.0 })?,
-                    "color" => zoomed(44.0, 23.0)?,
+                    // (…its size the UA style's, ua.css, and of its content the room round its swatch: Chrome)
+                    "color" => zoomed(6.0, 10.0)?,
                     // (…an image button's its decoded image's, as an `<img>`'s: Chrome and Firefox, a 100x50 one 100x50)
                     "image" => node.natural_size.map_or(sized(0.0, 0.0), Intrinsic::of),
                     "date" | "time" | "datetime-local" | "month" | "week" => self.temporal_size(id)?,
@@ -3331,11 +3451,16 @@ impl<'a> Walk<'a> {
                 }
             }
             "select" => {
-                // (…a drop-down is its widest option and an arrow, in whole px; a LIST BOX has no arrow and no rounding,
-                // and a row per displayed row)
-                let widest = self.widest_option(id, id, 0.0, 0.0)?;
-                let [arrow, rows] = self.empty_select(id)?;
-                if self.arena.is_list_box(id) { sized(widest + 19.0, rows) } else { sized((widest + arrow).ceil(), rows) }
+                if self.arena.is_list_box(id) {
+                    let [widest, rows] = self.list_box_size(id)?;
+                    return Ok(Some(sized(widest, rows)));
+                }
+                // (…a drop-down is its widest option and an arrow, in whole px)
+                let style = self.style(id)?;
+                let font = self.font_info(&style, &style)?;
+                let widest = self.widest_option(id, &font, &style, 0.0, 0.0)?;
+                let [arrow, line] = self.empty_select(id)?;
+                sized((widest + arrow).ceil(), line)
             }
             // (…its `cols` characters of its average width and its `rows` lines, and a scroll bar beside them, HTML
             // §15.5.17 — whatever its `overflow`, no scroll bar here taking room of its own. The one it adds below them too
@@ -3353,15 +3478,17 @@ impl<'a> Walk<'a> {
         }))
     }
     // The font a control's text is in: its owner's, on a line no shorter than `normal` in a text field (HTML §15.5.6; Chrome
-    // and Firefox).
+    // and Firefox), and of `normal` whatever it asks for in a drop-down of its native appearance (Chrome and Firefox).
     fn control_font(&mut self, id: NodeId, owner: &ComputedValues, block: &ComputedValues) -> Result<FontInfo, &'static str> {
         let font = self.font_info(owner, block)?;
         let node = self.node(id);
-        if node.rendering_tag() != "input" || sized_by_content(node) {
+        let drop_down = native_drop_down(node, block);
+        if !drop_down && (node.rendering_tag() != "input" || sized_by_content(node)) {
             return Ok(font);
         }
         let face = self.face(owner)?;
-        let lh = font.lh.max(normal_line_height(font.size, face.asc, face.desc, face.gap));
+        let normal = normal_line_height(font.size, face.asc, face.desc, face.gap);
+        let lh = if drop_down { normal } else { font.lh.max(normal) };
         Ok(FontInfo { lh, asc: ((lh - font.content_h) / 2.0).floor() + font.content_asc, ..font })
     }
     // The average and the maximum character width of a control's font (`FontMetrics::char_widths`), and its line's height.
@@ -3409,9 +3536,9 @@ impl<'a> Walk<'a> {
         let (button, gap) = if ty == "time" { (1.05 * font.size + 6.0 * zoom, 8.0 * zoom) } else { (font.size + 4.0 * zoom, 0.0) };
         Ok(Intrinsic { w: fields.ceil() + gap + button, h: (font.lh + 2.0 * zoom).max(button), ratio: false, ratio_only: false })
     }
-    // …and a file `<input>`'s: 34 zeros wide, its line as tall as its text and the margin box of the button on it, its
-    // `::file-selector-button`, take together (Chrome).
-    fn file_size(&mut self, id: NodeId) -> Result<Intrinsic, &'static str> {
+    // …and a file `<input>`'s: 34 zeros wide, its line reaching as far above and below its baseline as its text and the
+    // margin box of the button on it, its `::file-selector-button`, take together (Chrome).
+    fn file_line(&mut self, id: NodeId) -> Result<(f64, [f64; 2]), &'static str> {
         let style = self.style(id)?;
         let font = self.font_info(&style, &style)?;
         let w = (34.0 * self.measure(&font, &[u16::from(b'0')])).ceil();
@@ -3439,15 +3566,15 @@ impl<'a> Walk<'a> {
                 sides[k] = sides[k].max(line + around[k] + edges[block[k]].map_or(0.0, px));
             }
         }
-        Ok(Intrinsic { w, h: sides[0] + sides[1], ratio: false, ratio_only: false })
+        Ok((w, sides))
     }
     // A run of text's advance in a font (`FontMetrics::measure_run`).
     fn measure(&self, font: &FontInfo, text: &[u16]) -> f64 {
         crate::font::with_font(font.face, |fm| fm.measure_run(text, font.size, font.ls, font.ws, 0.0, font.tab_px, font.tab_min)).unwrap_or(f64::NAN)
     }
-    // The widest option of a `<select>`, an optgroup's indented 15px (`widestOptionWidth`): its `label`, else its text,
-    // collapsed by the select's `white-space` and measured in the select's font.
-    fn widest_option(&mut self, node: NodeId, select: NodeId, widest: f64, indent: f64) -> Result<f64, &'static str> {
+    // The widest option of a drop-down `<select>`, an optgroup's indented by four spaces (Chrome): its `label`, else its
+    // text, collapsed by the select's `white-space`, in the case of its `text-transform` and measured in its font.
+    fn widest_option(&mut self, node: NodeId, font: &FontInfo, select: &ComputedValues, widest: f64, indent: f64) -> Result<f64, &'static str> {
         let mut widest = widest;
         for c in self.children(node).collect::<Vec<_>>() {
             let n = self.node(c);
@@ -3455,8 +3582,8 @@ impl<'a> Walk<'a> {
                 continue;
             }
             if n.rendering_tag() != "option" {
-                let inner = if n.rendering_tag() == "optgroup" { indent + 15.0 } else { indent };
-                widest = self.widest_option(c, select, widest, inner)?;
+                let inner = if n.rendering_tag() == "optgroup" { indent + self.measure(font, &[u16::from(b' '); 4]) } else { indent };
+                widest = self.widest_option(c, font, select, widest, inner)?;
                 continue;
             }
             let label: Vec<u16> = match n.plain_attr_units("label") {
@@ -3467,10 +3594,9 @@ impl<'a> Walk<'a> {
                     out
                 }
             };
-            let style = self.style(select)?;
-            let font = self.font_info(&style, &style)?;
-            let text = collapse_run(&label, ws_mode_of(&style)?);
-            widest = widest.max(indent + self.measure(&font, &text));
+            let label = collapse_run(&label, ws_mode_of(select)?);
+            let label = crate::rendered::case_transformed(&label, select.get_inherited_text().text_transform, true).unwrap_or(label);
+            widest = widest.max(indent + self.measure(font, &label));
         }
         Ok(widest)
     }
@@ -3560,7 +3686,17 @@ impl<'a> Walk<'a> {
             // (…its text on its own lines' baseline: the middle of its content box on a `central` one)
             let face = self.face(style)?;
             let h = content_height(style, &face);
-            Some((h, if self.central_baseline(idx, style) { central_ascent(h) } else { content_ascent(style, &face) }))
+            let asc = if self.central_baseline(idx, style) { central_ascent(h) } else { content_ascent(style, &face) };
+            // (…a file input's below the top of its box, and a colour's above the bottom of its own: the room round its swatch)
+            Some(if is_input(node, &["file"]) {
+                let line = self.file_line(id)?.1;
+                (line[0] + line[1], line[0])
+            } else if is_input(node, &["color"]) {
+                let zoom = f64::from(style.effective_zoom.value());
+                (10.0 * zoom, 4.0 * zoom)
+            } else {
+                (h, asc)
+            })
         } else {
             None
         };
@@ -3579,9 +3715,11 @@ impl<'a> Walk<'a> {
         match baseline {
             Some((font_box, asc)) => {
                 // (…a list box's baseline is its content box's bottom, a textarea's its first line's, and a text control's
-                // its font box's)
+                // its font box's: `Input::control_baseline`)
                 r.control_baseline = match tag {
                     "textarea" => 4,
+                    "input" if is_input(node, &["file"]) => 5,
+                    "input" if is_input(node, &["color"]) => 6,
                     _ if list_box => 2,
                     _ => 1,
                 };
@@ -3646,8 +3784,13 @@ impl<'a> Walk<'a> {
     // The margins, padding and borders of a box's record, a percentage among them against the containing block's INLINE SIZE,
     // all eight — here where the record has no parent to resolve them against (`edge_basis`) — and the values they are.
     fn box_edges<'s>(&mut self, id: NodeId, rec: &mut Input, style: &'s ComputedValues, edge_basis: bool) -> Result<[Option<&'s LengthPercentage>; 8], &'static str> {
-        let (edges, auto) = edge_lps(style)?;
+        let (mut edges, auto) = edge_lps(style)?;
         rec.auto_margins = auto;
+        // (…a native checkbox or radio button is its widget alone, whatever padding and border it declares: Chrome, Firefox)
+        let widget_alone = is_toggle(self.node(id)) && !plain_toggle(self.arena, id, self.node(id));
+        if widget_alone {
+            edges[4..].fill(None);
+        }
         let parts = if !edges.iter().flatten().any(|lp| lp.has_percentage()) {
             EdgeParts::at(&edges, 0.0)?
         } else if !edge_basis && self.basis.w.is_nan() {
@@ -3664,7 +3807,11 @@ impl<'a> Walk<'a> {
         for k in 0..8 {
             rec.edge_math[k] = self.math(parts.prog[k].as_deref());
         }
-        [rec.bt, rec.br, rec.bb, rec.bl] = self.collapse.get(&id).copied().unwrap_or_else(|| used_borders(style));
+        [rec.bt, rec.br, rec.bb, rec.bl] = match self.collapse.get(&id) {
+            Some(&collapsed) => collapsed,
+            None if widget_alone => [0.0; 4],
+            None => used_borders(style),
+        };
         Ok(edges)
     }
 
@@ -3695,11 +3842,12 @@ impl<'a> Walk<'a> {
         let (owners, sources) = (vec![(0, id.to_f64())], vec![Source { offset: 0, node: id, flags: CONTROL_VALUE }]);
         let run = Pending::Text { font, text, wrap: wrap_mode(owner), ws: ws_mode, shift: 0.0, faces, owners, sources, isolated: false };
         let g = Gather { block: style, idx, runs: vec![run], makes_line: true, floats: Vec::new(), rel: None, isolated: false, pieces: Vec::new(), central };
-        let strut = self.font_info(style, style)?.centred(central);
+        // (…a drop-down's, by the inside of its frame: Chrome)
+        let select = self.node(id).is_html_named("select");
+        let drop_down = native_drop_down(self.node(id), style);
+        let strut = if drop_down { self.control_font(id, style, style)? } else { self.font_info(style, style)? }.centred(central);
         let (indent, indent_bits) = indent(style)?;
         let indent_math = self.math(indent.prog.as_deref());
-        // (…a drop-down's, by the inside of its frame: Chrome)
-        let drop_down = self.node(id).is_html_named("select") && style.get_box().clone_appearance() != style::values::computed::Appearance::None;
         let r = &mut self.inputs[idx as usize];
         r.strut_lh = strut.lh;
         r.strut_asc = strut.asc;
@@ -3711,7 +3859,7 @@ impl<'a> Walk<'a> {
         r.indent_math = indent_math;
         r.indent_hanging = indent_bits & 256 != 0;
         r.indent_each_line = indent_bits & 512 != 0;
-        r.text_overflows = textarea || !placeholder;
+        r.text_overflows = textarea || !(placeholder || select);
         self.commit(idx, g);
         if let Some(mark) = self.paint.last_mut().filter(|_| placeholder) {
             mark.placeholder = true;
@@ -5760,6 +5908,10 @@ impl<'a> Walk<'a> {
             return true;
         }
         let b = style.get_box();
+        // (…a block container of any `align-content` but `normal`: CSS Box Alignment 3 §5.1.1)
+        if align_kw(style.get_position().align_content.primary()) != Kw::Normal {
+            return true;
+        }
         // (…every box but an ordinary block or inline one: a caption's flow is its own too — a ruby box by the inline
         // `walk_display` lays it out as)
         let d = self.laid_display(id, b);
@@ -5975,6 +6127,7 @@ pub(crate) fn fresh_record() -> Input {
         scrolls_y: false,
         clip: 0,
         is_button: false,
+        block_align: 0,
         self_sizes: false,
         orthogonal: false,
         wm: 0,
@@ -6805,9 +6958,7 @@ fn wrap_mode(style: &ComputedValues) -> u8 {
 // Inline 3 §5.3). A node of white space that collapses is no run there — at most the one space of a gap, set in the
 // owner's own face.
 fn other_faces(font: &FontInfo, text: &[u16], ws_mode: u8) -> bool {
-    font.lh_normal
-        && (has_content(text) || white_space_only_is_content(text, ws_mode))
-        && crate::font::with_font(font.face, |m| m.run_vmax(text, font.size, font.central)).flatten().is_some_and(|(asc, desc)| asc > font.asc || desc > font.lh - font.asc)
+    font.line_of(text, ws_mode) > font.lh
 }
 
 // JavaScript's `Math.round`: halves go UP, toward +∞.

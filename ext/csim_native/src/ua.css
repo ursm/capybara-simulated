@@ -275,7 +275,10 @@ input, select, button, textarea {
   text-shadow: initial;
   appearance: auto;
 }
-progress, meter { appearance: auto; }
+/* (…§15.5.13, §15.5.14 — in a border box, as Chrome's; Firefox's has its border outside it) */
+progress, meter { appearance: auto; display: inline-block; box-sizing: border-box; block-size: 1em; vertical-align: -0.2em; }
+progress { inline-size: 10em; }
+meter { inline-size: 5em; }
 input:not([type=range i], [type=checkbox i], [type=radio i]) { overflow: clip !important; overflow-clip-margin: 0 !important; }
 input, select, textarea { text-align: initial; }
 :autofill { field-sizing: fixed !important; }
@@ -286,14 +289,19 @@ optgroup, option { display: block; }
    row the list box's height counts — where Firefox pads 2px all round and makes it 22; the spec leaves the row to the
    engine, and the list box is sized by Chrome's. Only there: an option anywhere else renders as the block it is, as
    `standalone-option-no-shadow-tree.html` holds it to, where both engines pad it. And a row is as wide as its text in a
-   box narrower than that, which scrolls to it.) */
-select:-servo-list-box option {
+   box narrower than that, which scrolls to it. An `<optgroup>`'s label is a row above its options', which are indented:
+   HTML §15.5.16; Chrome's and Firefox's 20px.) */
+select:-servo-list-box option, select:-servo-list-box optgroup::before {
   padding-block-end: 1px;
   padding-inline: 2px;
   white-space: nowrap;
   min-block-size: 1.2em;
   min-inline-size: min-content;
 }
+select:-servo-list-box optgroup::before { content: attr(label); display: block; }
+select:-servo-list-box :is(option, optgroup) { line-height: normal !important; }
+select:-servo-list-box optgroup { font-weight: bolder; }
+select:-servo-list-box optgroup option { padding-inline-start: 20px; font-weight: normal; }
 input[type=hidden i], input[type=file i], input[type=image i] { appearance: none; }
 input:is([type=radio i], [type=checkbox i], [type=reset i], [type=button i], [type=submit i],
 [type=color i], [type=search i]), select, button {
@@ -343,6 +351,8 @@ input[type=file i] { color: inherit; }
 input[type=image i] { cursor: pointer; overflow-clip-margin: content-box !important; }
 input[type=range i] { margin: 2px; color: rgb(157, 150, 142); background-color: rgb(255, 255, 255); }
 input[type=color i] {
+  inline-size: 50px;
+  block-size: 27px;
   border: 1px solid rgb(0, 0, 0);
   padding-block: 1px;
   padding-inline: 2px;
@@ -366,6 +376,8 @@ select:-servo-list-box {
   background-color: rgb(255, 255, 255);
   overflow-x: hidden;
   overflow-y: scroll;
+  vertical-align: text-bottom;
+  white-space: nowrap;
 }
 textarea { resize: both; }
 /* (…a list box's selected options, over the page's own colours while it has the focus) */

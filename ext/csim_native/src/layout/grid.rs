@@ -2151,7 +2151,7 @@ pub(super) fn measure_grid(
         // that its area's height now answers, and as tall as its area stretches it — or a block of flow content, whose
         // height places nothing in it)
         let as_was = laid_out[k].filter(|laid| laid.w == item_w && !laid.indefinite && !item.pct_h_decl && item.subgrid_tracks == 0);
-        let flows = matches!(item.display, DISPLAY_BLOCK | DISPLAY_TEXT_BLOCK) && !item.replaced && !(item.aspect > 0.0) && !own.orthogonal;
+        let flows = matches!(item.display, DISPLAY_BLOCK | DISPLAY_TEXT_BLOCK) && !item.replaced && !(item.aspect > 0.0) && item.block_align == 0 && !own.orthogonal;
         if stretched && !(as_was.is_some() && (flows || boxes[c].h == room)) {
             measure_stretched(c, item_w, room, inputs, runs, run_texts, grids, children, boxes, failed);
         } else {

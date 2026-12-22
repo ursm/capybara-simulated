@@ -422,8 +422,8 @@ RSpec.describe 'native layout replaced-leaf' do
           expect_layout(%(<div style="display:flex;width:400px;height:150px;align-items:stretch"><div style="width:200px">) +
                         %(<select multiple size="3" style="display:block;#{style}">#{rows}</select></div><div style="width:40px">y</div></div>))
         end
-        # A replaced box keeps its INTRINSIC height between block-axis insets — §10.6.5 ignores `bottom` for one —
-        # not stretched to the inset height (the list box 53 tall, not 150).
+        # A control is no replaced box between block-axis insets: it is stretched to the inset height (the list box 150
+        # tall, not 53), where §10.6.5 ignores `bottom` for an image.
         ['<select multiple size="3" style="position:absolute;top:10px;left:20px;right:30px;bottom:40px;display:block">' + rows + '</select>',
          '<input style="position:absolute;top:0;bottom:0">',
          '<textarea style="position:absolute;top:0;bottom:0"></textarea>',
