@@ -56649,8 +56649,6 @@ html/interaction/focus/document-level-focus-apis/document-has-system-focus.html:
 html/interaction/focus/sequential-focus-navigation-starting-point.html:
 - Focus navigation starting point should be maintained when slotted focused element
   is removed.
-html/rendering/bindings/the-select-element-0/option-label.html:
-- "== html/rendering/bindings/the-select-element-0/option-label-ref.html"
 html/rendering/non-replaced-elements/form-controls/input-line-height-computed.html:
 - "<input type=email>.computedStyleMap().get('line-height') should not be affected
   by the used value clamping"
@@ -56805,8 +56803,6 @@ html/rendering/replaced-elements/images/input-image-content.html:
 - "== html/rendering/replaced-elements/images/input-image-content-ref.html"
 html/rendering/replaced-elements/the-option-element/option-label-whitespace-2.html:
 - "!= html/rendering/replaced-elements/the-option-element/option-label-whitespace-2-ref.html"
-html/rendering/replaced-elements/the-option-element/option-label-whitespace.html:
-- "== html/rendering/replaced-elements/the-option-element/option-label-whitespace-ref.html"
 html/rendering/replaced-elements/the-option-element/option-with-br.html:
 - "== html/rendering/replaced-elements/the-option-element/option-with-br-ref.html"
 html/rendering/replaced-elements/the-select-element/customizable-select/min-size-empty-001.html:
@@ -56815,8 +56811,6 @@ html/rendering/replaced-elements/the-select-element/customizable-select/min-size
 - "== html/rendering/replaced-elements/the-select-element/customizable-select/min-size-empty-002-ref.html"
 html/rendering/replaced-elements/the-select-element/select-1-line-height.html:
 - "== html/rendering/replaced-elements/the-select-element/select-1-line-height-ref.html"
-html/rendering/replaced-elements/the-select-element/select-empty.html:
-- "== html/rendering/replaced-elements/the-select-element/select-empty-ref.html"
 html/rendering/sections/headingoffset-and-headingreset.html:
 - "== html/rendering/sections/headingoffset-and-headingreset-ref.html"
 html/rendering/the-details-element/auto-expand-details-text-fragment.html:
@@ -56913,10 +56907,6 @@ html/rendering/widgets/field-sizing-textarea.html:
 - Text caret is shorter than the placeholder
 - Text caret is taller than the placeholder
 - Update field-sizing property dynamically
-html/rendering/widgets/input-checkbox-no-centering.html:
-- "== html/rendering/widgets/input-no-centering-ref.html"
-html/rendering/widgets/input-radio-no-centering.html:
-- "== html/rendering/widgets/input-no-centering-ref.html"
 html/rendering/widgets/placeholder-text-overflow-ellipsis.html:
 - "!= html/rendering/widgets/placeholder-text-overflow-ellipsis-notref.html"
 html/rendering/widgets/shadow-dom.html:
@@ -56928,14 +56918,6 @@ html/rendering/widgets/shadow-dom.html:
 - "<select></select> has a shadow tree with slot"
 - <video controls=""></video> has a shadow tree with no slots
 - "<video></video> has a shadow tree with no slots"
-html/rendering/widgets/the-select-element/option-add-label-quirks.html:
-- "== html/rendering/widgets/the-select-element/option-label-ref.html"
-html/rendering/widgets/the-select-element/option-add-label.html:
-- "== html/rendering/widgets/the-select-element/option-label-ref.html"
-html/rendering/widgets/the-select-element/option-label-and-text.html:
-- "== html/rendering/widgets/the-select-element/option-label-ref.html"
-html/rendering/widgets/the-select-element/option-only-label.html:
-- "== html/rendering/widgets/the-select-element/option-label-ref.html"
 html/rendering/widgets/the-select-element/select-label-appearance.html:
 - "== html/rendering/widgets/the-select-element/select-label-appearance-ref.html"
 html/semantics/document-metadata/the-meta-element/color-scheme/meta-color-scheme-attribute-changes.html:

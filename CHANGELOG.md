@@ -9,6 +9,10 @@
   button and file names.
 - A drop-down `<select>` is as tall as its font asks, not always 19px; one of `appearance: none` keeps no room for an
   arrow, and `zoom` sizes a checkbox, a radio button, a colour input, a meter and a progress bar with the rest.
+- A `<button>`'s content is centred in a button taller than it, and `align-content` places the contents of any block and
+  table cell. A checkbox or radio button of `appearance: none` is a box like any other, with the `::before` / `::after` it is
+  drawn with; a list box is as wide as its options and shows its groups' labels and its options' `label`s; a progress bar
+  and a meter are sized by their font.
 - A disabled control's computed colours, a list box's selected option's, and a `<textarea>`'s `resize: both` are the ones
   Chrome reports.
 

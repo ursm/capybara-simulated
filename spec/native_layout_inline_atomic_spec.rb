@@ -857,18 +857,16 @@ RSpec.describe 'native layout inline-atomic' do
     expect_layout('<div style="width:400px">text <img id="m"> after</div>')
   end
 
-  # Where an atomic's own box or its place on the line differs from Chrome's, one shape a family, Chrome's figure
-  # beside the layout's:
-  #   * a wrapping inline-flex capped at `max-width: 40px` is as wide as its 80px item, Chrome's is 40;
-  #   * an inline list box is 35.83 wide, Chrome's 20.83 (its options' rows 15 tall where Chrome's are 17).
-  it 'places an atomic where Chrome does not, one family at a time' do
-    [
-      [2, 80, 40, '<div style="width:400px">text <span id="m" style="display:inline-flex;flex-wrap:wrap;max-width:40px"><div style="width:80px;height:10px;flex-shrink:0"></div></span> after</div>'],
-      [2, 35.83, 20.83, '<div style="width:400px">text <select id="m" multiple size="3" style="display:inline"><option>a</option><option>bb</option></select> after</div>']
-    ].each do |index, shared, chrome, body|
-      expect_layout(body)
-      expect_shared_gap(laid_out_rect(body)[index], shared: shared, chrome: chrome, what: "#{body}: #m rect[#{index}]")
-    end
+  # Where an atomic's own box differs from Chrome's: a wrapping inline-flex capped at `max-width: 40px` is as wide as its
+  # 80px item, Chrome's is 40.
+  it 'makes a capped inline-flex wider than Chrome does' do
+    body = '<div style="width:400px">text <span id="m" style="display:inline-flex;flex-wrap:wrap;max-width:40px"><div style="width:80px;height:10px;flex-shrink:0"></div></span> after</div>'
+    expect_layout(body)
+    expect_shared_gap(laid_out_rect(body)[2], shared: 80, chrome: 40, what: "#{body}: #m width")
+  end
+
+  it 'lays out an inline list box as Chrome does' do
+    expect_layout('<div style="width:400px">text <select id="m" multiple size="3" style="display:inline"><option>a</option><option>bb</option></select> after</div>')
   end
 
   # A flex container hangs from its line by its first item (CSS Flexbox 1 §8.5), where an inline-block hangs by its last

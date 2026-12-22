@@ -404,6 +404,9 @@ pub(crate) struct Input {
     // much room it is given (HTML's button layout IS shrink-to-fit — `block_child_width` routes an auto-width one through
     // the content-sized path), and its baseline is its content's however it scrolls (`child_baselines`).
     pub(crate) is_button: bool,
+    // A BLOCK CONTAINER's `align-content` (CSS Box Alignment 3 §5.1.1, `BLOCK_*`): where its contents, moved as one, sit in a
+    // content box of another height than theirs. 0 at its start; none for a table cell, which its row aligns (`cell_valign`).
+    pub(crate) block_align: u8,
     // TABLE: whether the box is the table's OWN to size — an in-flow block-level table, whose auto width
     // shrink-to-fits its columns (§17.5.2). False where the parent handed it a box (a grid area, a flex item's
     // flexed size, an out-of-flow inset box), and then the width the caller passed is the used one.
@@ -529,7 +532,9 @@ pub(crate) struct Input {
     // (`control_font_box`) centred in the content box plus its ascent (`control_font_asc`); 2 a list box — its content
     // box's bottom; 3 the BORDER box's bottom, which every OTHER control gives (a checkbox, a radio, a range, a meter, a
     // progress); 4 a textarea — its bottom on a line, and its first line of text's to a flex or grid container it is an
-    // item of. A `file` input draws text, so it is kind 1.
+    // item of; 5 a file input, whose line is at the top of its content box however tall that is, `control_font_asc` below
+    // it; 6 a colour's swatch, that much above its content box's bottom, which is `control_font_box` below its top at the
+    // least.
     pub(crate) control_baseline: u8,
     pub(crate) control_font_box: f64,
     pub(crate) control_font_asc: f64,
@@ -670,7 +675,7 @@ impl InlineBox {
 }
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, orthogonal, wm, central_lines, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, self_sizes, orthogonal, wm, central_lines, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -775,6 +780,7 @@ impl Input {
             && scrolls_y.bit_eq(&o.scrolls_y)
             && clip.bit_eq(&o.clip)
             && is_button.bit_eq(&o.is_button)
+            && block_align.bit_eq(&o.block_align)
             && self_sizes.bit_eq(&o.self_sizes)
             && orthogonal.bit_eq(&o.orthogonal)
             && wm.bit_eq(&o.wm)
@@ -6044,7 +6050,9 @@ fn measure_uncached(
             1 => Some(n.pt + n.bt + (content_h - n.control_font_box) / 2.0 + ascent),
             2 if over => Some(n.pt + n.bt),
             2 => Some((h - n.pb - n.bb).max(0.0)),
-            4 => Some(n.pt + n.bt + ascent),
+            4 | 5 => Some(n.pt + n.bt + ascent),
+            6 if over => Some(n.pt + n.bt + n.control_font_asc),
+            6 => Some(n.pt + n.bt + content_h.max(n.control_font_box) - n.control_font_asc),
             _ => None,
         };
         boxes[i].first_baseline = chrome;
@@ -6156,8 +6164,10 @@ fn measure_uncached(
                         _ => boxes[c].inline_block_baseline.filter(|_| !k.contained),
                     }
                 } else {
-                    // (…a button with no line of its own sits on the bottom of its CONTENT box)
-                    boxes[c].inline_block_baseline.filter(|_| !k.contained).or_else(|| k.is_button.then(|| boxes[c].h - k.pb - k.bb))
+                    // (…a button with no line of its own sits on the bottom of its CONTENT box — but one whose lines run across
+                    // this line has no baseline in it at all: its margin box's bottom, CSS 2.2 §10.8.1 and Firefox, where
+                    // Chrome's is on its content box's)
+                    boxes[c].inline_block_baseline.filter(|_| !k.contained).or_else(|| (k.is_button && !k.orthogonal).then(|| boxes[c].h - k.pb - k.bb))
                 };
                 // The run's `line_height` / `metric` slots arrive as the alignment code and the parent-font figure
                 // it reads (the walk's `vertical_align`), and leave as the box's outer height and advance.
@@ -6302,6 +6312,7 @@ fn measure_uncached(
         boxes[i].h = box_h;
         boxes[i].clamped_h = is_auto(n.height) && box_h != flowed;
         boxes[i].natural_h = n.height_is_floor.then_some(flow_h);
+        align_contents(i, &n, flow_h, inputs, children, boxes);
         let top = CMargin::of(Input::m(n.mt));
         // A text block whose stream put NOTHING on a line — only markers, an out-of-flow box's or a float's — holds
         // a line of nothing, which is zero-height and separates no margins (§9.4.2): with no edges or height of
@@ -6785,9 +6796,9 @@ fn measure_uncached(
     boxes[i].inline_block_baseline = ib;
 
     let mut bottom_m = CMargin::of(Input::m(n.mb));
-    // What the flow alone came to: the auto height, a table cell's `natural_h`, and what a keyword `min-height` or
-    // `max-height` of a declared height stands for (`height_bounds`).
-    let flow_h = if is_auto(n.height) || n.height_is_floor || n.content_height_bound(0) || n.content_height_bound(1) {
+    // What the flow alone came to: the auto height, a table cell's `natural_h`, what a keyword `min-height` or `max-height`
+    // of a declared height stands for (`height_bounds`), and what `align-content` places in that height.
+    let flow_h = if is_auto(n.height) || n.height_is_floor || n.block_align != 0 || n.content_height_bound(0) || n.content_height_bound(1) {
         let flow_bottom = if !has_child {
             content_top_rel // empty block: just its own vertical edges (0 when all open)
         } else if bottom_open {
@@ -6838,6 +6849,7 @@ fn measure_uncached(
     boxes[i].h = box_h;
     boxes[i].clamped_h = clamped_h;
     boxes[i].natural_h = n.height_is_floor.then_some(flow_h);
+    align_contents(i, &n, flow_h, inputs, children, boxes);
 
     // §8.3.1: a block collapses THROUGH — its top and bottom margins are one adjoining set that passes
     // to its neighbours — when it has no border/padding, an adjoining height and min-height (auto or
@@ -6859,6 +6871,49 @@ fn measure_uncached(
         return MInfo { top: top_m, top_only, bottom: top_m, collapse_through: true };
     }
     MInfo { top: top_m, top_only: top_m, bottom: bottom_m, collapse_through: false }
+}
+
+// `Input::block_align`: the contents centred in the content box or at its end — `BLOCK_UNSAFE` also where they are taller than
+// it, and otherwise at its start then ("If no <overflow-position> is specified […] then alignment is safe").
+pub(crate) const BLOCK_CENTER: u8 = 1;
+pub(crate) const BLOCK_END: u8 = 2;
+pub(crate) const BLOCK_UNSAFE: u8 = 4;
+// The contents of block container `i`, just laid out from the top of its content box and come to a border box `flow_h` tall,
+// where its `align-content` puts them in the height it has, its baselines with them — a scrolling button's, which are its
+// contents' where another scroll container's are its edges, no further than its border edges (§9.1: "clamped to the border
+// edge").
+fn align_contents(i: usize, n: &Input, flow_h: f64, inputs: &[Cell<Input>], children: &[Vec<usize>], boxes: &mut [Box]) {
+    if n.block_align != 0 {
+        let room = boxes[i].h - flow_h;
+        let room = if n.block_align & BLOCK_UNSAFE != 0 { room } else { room.max(0.0) };
+        let shift = if n.block_align & BLOCK_CENTER != 0 { room / 2.0 } else { room };
+        if shift != 0.0 {
+            shift_contents(i, shift, inputs, children, boxes);
+            let b = &mut boxes[i];
+            for at in [&mut b.first_baseline, &mut b.last_baseline, &mut b.inline_block_baseline, &mut b.clamp_point].into_iter().flatten() {
+                *at += shift;
+            }
+        }
+    }
+    if n.is_button && n.scrolls_y {
+        let b = &mut boxes[i];
+        for at in [&mut b.first_baseline, &mut b.last_baseline, &mut b.inline_block_baseline].into_iter().flatten() {
+            *at = at.clamp(0.0, b.h);
+        }
+    }
+}
+// What box `i` holds, moved down it: its children — an out-of-flow one's static position is in its flow too — and its own
+// lines, with the fragments and the text on them. (…not a fieldset's rendered legend, which is out of the box its contents
+// are in: HTML §15.3.13)
+fn shift_contents(i: usize, shift: f64, inputs: &[Cell<Input>], children: &[Vec<usize>], boxes: &mut [Box]) {
+    for &c in children[i].iter().filter(|&&c| inputs[c].get().legend_align == 0) {
+        boxes[c].y += shift;
+    }
+    if let Some([_, top, _, bottom]) = &mut boxes[i].line_rect {
+        *top += shift;
+        *bottom += shift;
+    }
+    shift_frags(i, 0.0, shift);
 }
 
 // Flex layout for a `row` OR `column` (§9.7), nowrap or wrap, main axis forward or reversed, in any writing
@@ -8962,11 +9017,7 @@ fn measure_table(
                 }
             }
             if shift > 0.0 {
-                for &ch in &children[c] {
-                    // (…an out-of-flow child included: its static position is the cell's flow)
-                    boxes[ch].y += shift;
-                }
-                shift_frags(c, 0.0, shift);   // …and the inline fragments on the cell's own lines
+                shift_contents(c, shift, inputs, children, boxes);
                 contents_moved(c);
             }
         }
@@ -11000,6 +11051,7 @@ mod tests {
             scrolls_y: false,
             clip: 0,
             is_button: false,
+            block_align: 0,
             self_sizes: false,
             orthogonal: false,
             wm: 0,

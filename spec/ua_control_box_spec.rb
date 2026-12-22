@@ -205,14 +205,14 @@ RSpec.describe 'UA stylesheet: the form-control box' do
                   '<select id="g"><optgroup><option>a</option><option label="a much longer option label">x</option></optgroup></select>' \
                   '<select id="l" size="4"><option>one</option></select>')
     # Chrome: the widest option plus room for the arrow — 22 empty, then 30 / 52 / 179 — and a
-    # listbox, which has no arrow, is that width plus 19 (43.25).
+    # listbox, which has no arrow, is that width plus its 2px of padding and 1px of border a side.
     expect(size(s, 'e')).to eq([22, 19])
     expect(size(s, 'a')).to eq([30, 19])
     expect(size(s, 'b')).to eq([52, 19])
-    # …counting an `<optgroup>`'s options — indented 15px under it, as Chrome draws them — and
+    # …counting an `<optgroup>`'s options — indented by four spaces under it, as Chrome draws them — and
     # taking an option's `label` attribute over its text.
     expect(size(s, 'g')).to eq([194, 19])
-    expect(size(s, 'l')).to eq([43.25, 70])
+    expect(size(s, 'l')).to eq([28.25, 70])
   end
 
   it 'resets the whole font, not just the size and the family' do
