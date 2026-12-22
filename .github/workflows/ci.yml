@@ -181,7 +181,7 @@ jobs:
       # here — the bundles are compared byte for byte, so the builder has to be
       # pinned as well. `install: false` keeps the install its own explicit,
       # FROZEN step: this job means nothing if the deps aren't the locked ones.
-      - uses: pnpm/setup@v2
+      - uses: pnpm/setup@v3
         with:
           runtime: node@24
           cache: true
