@@ -1428,6 +1428,9 @@ pub(crate) struct RealmState {
     pub(crate) text_geometry: std::cell::RefCell<Option<crate::text_geometry::TextGeometry>>,
     // …and the text pieces of the last pass that painted, as the painter draws them (paint.rs).
     pub(crate) painted: std::cell::RefCell<Option<crate::paint::Painted>>,
+    // Whether any style the layout walk has read is of a vertical writing mode, once ever: until one is, every box is laid out
+    // in the page's own frame and the walk reads its styles as they are (walk.rs `style`, writing_modes.rs).
+    pub(crate) vertical_seen: std::cell::Cell<bool>,
     // The texts of generated content that read the tree — counters, quote depth — as the last pass that needed them made
     // them (counters.rs), standing until a change is stamped after it.
     pub(crate) counted: std::cell::RefCell<Option<std::rc::Rc<crate::counters::Counted>>>,

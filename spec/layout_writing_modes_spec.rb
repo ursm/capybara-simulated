@@ -1,0 +1,145 @@
+# Vertical writing modes (CSS Writing Modes 4): a box of `writing-mode: vertical-rl / vertical-lr / sideways-*` lays its
+# content out in its own frame — its inline axis down the page, its lines stacking right to left or left to right — and a
+# box whose writing mode is perpendicular to its parent's is an ORTHOGONAL FLOW ROOT (§7.3), sized along its inline axis
+# from the room §7.3.1 makes available and handed to its parent the other way round (`writing_modes.rs`).
+#
+# The figures are Chrome's and Firefox's, measured headless on this machine with the vendored fonts
+# (`FONTCONFIG_FILE=spec/fonts/fonts.conf`), and they are in the file because a measurement nothing re-runs is only the
+# memory of one. Where the two engines differ it is a TEXT width — Firefox draws `aa bb` 41.8 long where Chrome and this
+# driver draw it 40.05 — never a box rule, and the expectation is Chrome's, Firefox's beside it.
+require 'capybara/simulated'
+require 'rack'
+require_relative 'support/session_teardown'
+require_relative 'support/engine_global'
+
+RSpec.describe 'vertical writing modes', engine_global: true do
+  def page(body)
+    html = %(<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0;font:16px/1 sans-serif">#{body}</body></html>)
+    Rack::Builder.new { run ->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [html]] } }.to_app
+  end
+
+  # The `[x, y, width, height]` of each id, rounded to the hundredth, from a page the Rust walk laid out without declining.
+  def rects(body, ids)
+    session = simulated_session(page(body))
+    session.visit '/'
+    got = session.evaluate_script(<<~JS)
+      #{ids.to_json}.map(id => {
+        const r = document.getElementById(id).getBoundingClientRect();
+        return [r.x, r.y, r.width, r.height].map(v => Math.round(v * 100) / 100);
+      })
+    JS
+    stats = session.evaluate_script('RustyRacer.steps.nativeLayoutStats()')
+    expect(stats['rustFellBack']).to eq({}), "#{body}: the Rust walk declined: #{stats['rustFellBack'].inspect}"
+    [ids.zip(got).to_h, session]
+  end
+
+  def expect_rects(body, want)
+    got, = rects(body, want.keys)
+    want.each do |id, rect|
+      rect.zip(got[id]).each do |w, g|
+        expect(g).to be_within(0.05).of(w), "#{body}: ##{id} #{got[id]}, Chrome #{rect}"
+      end
+    end
+  end
+
+  # Block flow down a vertical inline axis: the children stack from the block-start edge — the RIGHT in `vertical-rl`, the
+  # LEFT in `vertical-lr` — each as long as the inline size where it declares no height, and a margin on each of its four
+  # physical sides where its writing mode puts it. Chrome and Firefox alike.
+  it 'stacks block children along the block axis of a vertical writing mode' do
+    expect_rects(
+      '<div style="writing-mode:vertical-rl;width:200px;height:100px"><div id="b1" style="width:30px;height:50px"></div>' \
+      '<div id="b2" style="width:40px;height:80px"></div><div id="b3" style="width:20px;height:60px;margin:10px"></div></div>',
+      'b1' => [170, 0, 30, 50],
+      'b2' => [130, 0, 40, 80],
+      'b3' => [100, 10, 20, 60]
+    )
+    expect_rects(
+      '<div style="writing-mode:vertical-lr;width:200px;height:100px"><div id="c1" style="width:30px;height:50px"></div>' \
+      '<div id="c2" style="width:40px"></div><div id="c3" style="width:20px;height:60px;margin:10px"></div></div>',
+      'c1' => [0, 0, 30, 50],
+      'c2' => [30, 0, 40, 100],
+      'c3' => [80, 10, 20, 60]
+    )
+  end
+
+  # …its padding and border turned with it: `padding: 5px 10px 15px 20px` stays on the physical sides it names, and a
+  # child's margins with it (Chrome and Firefox: 33 from the left, 10 down, 66 of the 78 the content box has).
+  it 'keeps padding, borders and margins on their physical sides' do
+    expect_rects(
+      '<div id="g" style="box-sizing:border-box;writing-mode:vertical-rl;height:100px;padding:5px 10px 15px 20px;border:1px solid">' \
+      '<div id="g1" style="width:30px;margin:4px 6px 8px 12px">x</div></div>',
+      'g'  => [0, 0, 80, 100],
+      'g1' => [33, 10, 30, 66]
+    )
+  end
+
+  # Lines stack along the block axis: `aa bb cc dd ee ff` in a 50px-long `vertical-rl` box breaks into three columns of a
+  # 16px line each (Chrome and Firefox: 48 wide). A `height: 50%` of an auto-height containing block is of the initial
+  # containing block's (§7.3.1's fallback; Chrome 312.5 of its 625, Firefox 384 of its 768 — half the viewport both).
+  it 'stacks lines along the block axis, and resolves an inline percentage against the viewport where nothing else is definite' do
+    got, session = rects(
+      '<div style="width:300px"><div id="h1" style="writing-mode:vertical-rl;max-height:50px">aa bb cc dd ee ff</div>' \
+      '<div id="h2" style="writing-mode:vertical-rl;height:50%">aa bb</div></div>',
+      %w[h1 h2]
+    )
+    expect(got['h1']).to eq([0, 0, 48, 50])
+    expect(got['h2'][3]).to eq(session.evaluate_script('innerHeight') / 2.0)
+  end
+
+  # An ORTHOGONAL FLOW ROOT shrinks to fit along its inline axis: a horizontal box in a vertical-rl one is as wide as its
+  # text, its lines as many as the width it declares makes, and it stacks from the right like any block (Chrome: 60.48 and
+  # 150 wide side by side in 210.48, the second two lines tall; Firefox 61.33 of 211.33 — its `aa bb cc` is longer).
+  it 'shrinks an orthogonal flow root to fit along its inline axis' do
+    expect_rects(
+      '<div id="i" style="writing-mode:vertical-rl;height:200px"><div id="i1" style="writing-mode:horizontal-tb">aa bb cc</div>' \
+      '<div id="i2" style="writing-mode:horizontal-tb;width:150px">aa bb cc dd ee ff gg hh ii jj</div></div>',
+      'i'  => [0, 0, 210.48, 200],
+      'i1' => [150, 0, 60.48, 16],
+      'i2' => [0, 0, 150, 32]
+    )
+    # …and a vertical one in a horizontal flow, its height its text's (Chrome 40.05, Firefox 41.8), out of flow too.
+    expect_rects(
+      '<div style="height:300px"><div id="f1" style="writing-mode:vertical-rl;margin-top:10px">aa bb</div></div>' \
+      '<div style="position:relative;height:300px;width:400px"><div id="j1" style="position:absolute;writing-mode:vertical-lr;left:10px;top:20px">aa bb cc</div></div>',
+      'f1' => [0, 10, 16, 40.05],
+      'j1' => [10, 330, 16, 60.48]
+    )
+  end
+
+  # A vertical item of a horizontal flex row is stretched across the row like any (Chrome and Firefox: 16 by 300) — and a
+  # horizontal one of a column is flexed along ITS inline axis, which the column runs down: `height: 100%` of 300 shrinks to
+  # the 100 its sibling leaves, its content's least inline size being a letter's (Chrome and Firefox).
+  it 'flexes an orthogonal item along its own axes' do
+    expect_rects(
+      '<div style="height:300px;display:flex"><div id="g1" style="writing-mode:vertical-rl">aa bb</div></div>' \
+      '<div style="display:flex;flex-direction:column;width:40px;height:300px"><div style="flex:0 0 200px"></div><div id="b" style="writing-mode:vertical-lr;height:100%">x</div></div>',
+      'g1' => [0, 0, 16, 300],
+      'b'  => [0, 500, 40, 100]
+    )
+  end
+
+  # A scroller of `vertical-rl` scrolls from the RIGHT: its content overflows to the left, `scrollLeft` is 0 at rest and
+  # negative into the overflow (CSSOM View §4's scrolling area origin), and the child moves with it (Chrome and Firefox:
+  # 306 wide, the child at -196 and then -146).
+  it 'scrolls a vertical-rl box from its right edge' do
+    body = '<div id="e" style="writing-mode:vertical-rl;padding:1px 2px 3px 4px;width:100px;height:100px;overflow:auto">' \
+           '<div id="e1" style="width:300px;height:50px"></div></div>'
+    got, session = rects(body, %w[e e1])
+    expect(got['e1'][0]).to eq(-196)
+    expect(session.evaluate_script("[document.getElementById('e').scrollWidth, document.getElementById('e').scrollLeft]")).to eq([306, 0])
+    session.execute_script "document.getElementById('e').scrollLeft = -50"
+    expect(session.evaluate_script("[document.getElementById('e').scrollLeft, document.getElementById('e1').getBoundingClientRect().x]")).to eq([-50, -146])
+  end
+
+  # A box of a writing mode other than its parent's establishes an independent formatting context (§3.1), which no float
+  # reaches into: Chrome sets the `vertical-lr` block beside the float, at 16, Firefox below it, at 41.8 down — CSS 2.1
+  # §9.5 allows either ("may place it adjacent to such floats if there is sufficient space"), and this layout takes
+  # Chrome's. A vertical float shrinks to fit along its own inline axis (both: 16 wide).
+  it 'gives a box of another writing mode a formatting context of its own' do
+    expect_rects(
+      '<div id="c" style="writing-mode:vertical-rl;float:left">aa bb</div><div id="t" style="writing-mode:vertical-lr">x</div>',
+      'c' => [0, 0, 16, 40.05],
+      't' => [16, 0, 16, 8]
+    )
+  end
+end

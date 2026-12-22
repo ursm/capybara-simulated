@@ -246,22 +246,23 @@ RSpec.describe 'floats' do
     expect(boxes[2][1]).to eq(50)    # …and what clears it does so at 50, where the float would have been
   end
 
-  # KNOWN DIVERGENCES, both of them the SHRINK-TO-FIT route rather than floats as such — pinned here because
-  # a float is where a page meets them. A float with an intrinsic RATIO and no intrinsic size (a
-  # `viewBox`-only `<svg>`) asks `intrinsicWidths` for a figure a replaced box does not have, and collapses to
-  # nothing: Chrome 153 gives it 400x300 in a 400px block, this engine 0x0 — where the same `<svg>` as an
-  # ordinary block child is 400x300 here too, so it is the route and not the box. And a float in a VERTICAL
-  # writing mode shrinks to fit along the wrong axis: Chrome makes it 18 wide and 67.97 tall, this engine
-  # 67.97 by 18.
-  it 'collapses a ratio-only float and mis-axes a vertical one (Chrome does not)' do
+  # A KNOWN DIVERGENCE, the SHRINK-TO-FIT route rather than floats as such — pinned here because a float is where a page
+  # meets it. A float with an intrinsic RATIO and no intrinsic size (a `viewBox`-only `<svg>`) asks `intrinsicWidths` for
+  # a figure a replaced box does not have, and collapses to nothing: Chrome 153 gives it 400x300 in a 400px block, this
+  # engine 0x0 — where the same `<svg>` as an ordinary block child is 400x300 here too, so it is the route and not the box.
+  it 'collapses a ratio-only float (Chrome does not)' do
     ratio, = floated('<svg id="s" style="float:left" viewBox="0 0 4 3"></svg>', ['#s'])
     expect(ratio.first[2, 2]).to eq([0, 0])              # Chrome: 400 x 300
+  end
 
+  # A float in a VERTICAL writing mode is an orthogonal flow root in a horizontal page: it shrinks to fit along ITS inline
+  # axis, the vertical one, and its block size is its one line box (CSS Writing Modes 4 §7.3) — Chrome makes it 18 wide
+  # and as tall as the text is long.
+  it 'shrinks a vertical float to fit along its own inline axis' do
     vertical, text = floated('<div id="v" style="float:left;writing-mode:vertical-rl">hello there</div>', ['#v'],
                              probes: ['hello there'])
-    # Chrome has these the other way round: 18 wide (one line box) and as tall as the text is long.
-    expect(vertical.first[2]).to be_within(0.02).of(text['hello there'])
-    expect(vertical.first[3]).to eq(18)
+    expect(vertical.first[2]).to eq(18)
+    expect(vertical.first[3]).to be_within(0.02).of(text['hello there'])
   end
 
   # WHERE a float goes needs its HEIGHT: one too tall for the gap another float leaves drops past it

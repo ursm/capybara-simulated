@@ -400,10 +400,18 @@ pub(crate) struct Input {
     // shrink-to-fits its columns (§17.5.2). False where the parent handed it a box (a grid area, a flex item's
     // flexed size, an out-of-flow inset box), and then the width the caller passed is the used one.
     pub(crate) self_sizes: bool,
-    // Whether the box's own BLOCK axis is the horizontal one — a vertical `writing-mode`. Its AUTO width is
-    // then a BLOCK size, so as a block-level child it
-    // shrink-to-fits (`block_child_width`) instead of filling its containing block's inline size.
-    pub(crate) block_axis_is_x: bool,
+    // Whether the box is an ORTHOGONAL FLOW ROOT: its block axis perpendicular to that of the flow it is laid out in (its
+    // parent's), so that its record — written in its own frame but for its margins and insets, writing_modes.rs — sizes
+    // it the other way round from the parent's: its width is its inline size, which the parent's BLOCK axis runs along,
+    // and its block size is what the parent's inline axis gets (`measure_as`, `orthogonal_size`).
+    pub(crate) orthogonal: bool,
+    // …and its writing mode (writing_modes.rs `WM_*`): the frame its content is laid out in, which `place` turns into the
+    // page's.
+    pub(crate) wm: u8,
+    // An orthogonal flow root's available INLINE space as its containing block gives it — that block's definite size
+    // along the root's inline axis (its parent's block axis), resolved where its percentages are (`on_basis`) — NaN where
+    // it is not definite, and then the initial containing block's (CSS Writing Modes 4 §7.3.1). NaN on every other box.
+    pub(crate) orth_room: f64,
     // The horizontal EDGES with NO percentage basis — padding + border (`decl_edges_x`) and the margins
     // (`decl_margin_x`, `auto` counted as 0) as an INTRINSIC measure reads them, a percentage resolving to
     // nothing. The record's own `pl`/`pr`/`ml`/`mr` are cbW-resolved, which is the right
@@ -639,7 +647,7 @@ impl InlineBox {
 }
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, block_axis_is_x, decl_edges_x, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch_x, grid_self, inset_self, grid_justify, grid_align, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, orthogonal, wm, orth_room, decl_edges_x, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch_x, grid_self, inset_self, grid_justify, grid_align, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -742,7 +750,9 @@ impl Input {
             && clip.bit_eq(&o.clip)
             && is_button.bit_eq(&o.is_button)
             && self_sizes.bit_eq(&o.self_sizes)
-            && block_axis_is_x.bit_eq(&o.block_axis_is_x)
+            && orthogonal.bit_eq(&o.orthogonal)
+            && wm.bit_eq(&o.wm)
+            && orth_room.bit_eq(&o.orth_room)
             && decl_edges_x.bit_eq(&o.decl_edges_x)
             && decl_margin_x.bit_eq(&o.decl_margin_x)
             && height_from_outside.bit_eq(&o.height_from_outside)
@@ -1022,13 +1032,10 @@ impl Input {
     fn pct_edges_x(&self) -> f64 {
         self.edges_x() - self.decl_edges_x
     }
-    // Whether the box lays its own content out from the RIGHT: its inline axis runs backwards (`direction:
-    // rtl`) AND that axis is the horizontal one. In a VERTICAL writing mode the inline axis is the vertical
-    // one, so `direction` orders the lines along it and leaves the horizontal (block) axis alone: the children
-    // still start at the left content edge, and the line alignment and the static position read the PHYSICAL
-    // inline-start rather than `direction`.
+    // Whether the box lays its own content out from the RIGHT of its frame: its inline axis runs backwards (`direction:
+    // rtl`) — in a vertical writing mode up from the bottom, which `place` turns the frame's right into.
     fn from_right(&self) -> bool {
-        self.rtl != 0 && !self.block_axis_is_x
+        self.rtl != 0
     }
     // The CONTENT height when the box's height is definite — declared or imposed, not one measured for its content
     // (`item_auto_height`) — as the final box will be clamped.
@@ -1050,11 +1057,9 @@ impl Input {
     }
     // The content height percentages of this box's are of: its definite one, or the one its aspect ratio gives a single-line
     // flex column, a floor to its content (`with_ratio_height`, which leaves no other's height automatic) — NaN where it has
-    // neither: a `min-height` makes no height definite, but where the height is the INLINE size of a vertical flex container.
-    // (A gap: it is the size the container comes to that they are of, which is more where its content is longer.)
+    // neither: a `min-height` makes no height definite.
     fn percentage_h(&self) -> f64 {
-        let inline = self.display == DISPLAY_FLEX && self.block_axis_is_x && !self.flex_main_is_x;
-        let floored = inline || (self.aspect > 0.0 && is_auto(self.height));
+        let floored = self.aspect > 0.0 && is_auto(self.height);
         self.definite_content_h().unwrap_or(if floored { self.content_h_or_floor() } else { f64::NAN })
     }
     // The content height a flex COLUMN's free space is measured in: the definite content height, else a min-height FLOOR — a
@@ -1084,24 +1089,89 @@ impl Input {
             }
         };
         let [w, h, min_w, max_w, min_h, max_h] = self.pct_sizes;
-        n.width = at(0, w, cb_w, n.width);
-        n.height = at(1, h, cb_h, n.height);
-        n.min_w = at(2, min_w, cb_w, n.min_w);
-        n.max_w = at(3, max_w, cb_w, n.max_w);
-        n.min_h = at(4, min_h, cb_h, n.min_h);
-        n.max_h = at(5, max_h, cb_h, n.max_h);
+        // (…an orthogonal flow root's width being its inline size, along its containing block's height — or, where that is
+        // not definite, the fallback §7.3.1 puts in its place, the initial containing block's: Chrome's `height: 50%` in a
+        // 625px viewport is 312.5 — and its height along that block's width; its edges are of the block's inline size all
+        // the same, CSS Writing Modes 4 §7.1)
+        let (size_w, size_h) = if self.orthogonal { (self.orthogonal_room(cb_h), cb_w) } else { (cb_w, cb_h) };
+        n.width = at(0, w, size_w, n.width);
+        n.height = at(1, h, size_h, n.height);
+        n.min_w = at(2, min_w, size_w, n.min_w);
+        n.max_w = at(3, max_w, size_w, n.max_w);
+        n.min_h = at(4, min_h, size_h, n.min_h);
+        n.max_h = at(5, max_h, size_h, n.max_h);
         // …and a percentage height that resolved to AUTO leaves the box's bottom margin adjoining its last child's,
         // as an auto height does (the walk cannot say which without the basis).
         if !h.is_nan() {
             n.bottom_adjoins = is_auto(n.height);
         }
         n.basis_w = cb_w;
+        n.orth_room = if self.orthogonal { cb_h } else { f64::NAN };
         let edge = |i: usize| bounded(self.edge_px[i] + self.edge_frac[i] * cb_w, self.edge_math[i], cb_w);
         if self.has_percent_edges() {
             (n.mt, n.mr, n.mb, n.ml) = (edge(0), edge(1), edge(2), edge(3));
             (n.pt, n.pr, n.pb, n.pl) = (edge(4), edge(5), edge(6), edge(7));
         }
         n.with_relative_insets(cb_w, cb_h)
+    }
+    // An ORTHOGONAL FLOW ROOT's record the way the flow it sits in reads it: its sizes and edges turned out of its own frame
+    // into its parent's — its width the parent's height, its inline padding and borders the parent's block ones (their sums
+    // being what a parent reads of them) — and no longer orthogonal there, its margins and insets the parent's already.
+    // Any other box's record as it is.
+    pub(crate) fn outer(self) -> Input {
+        if self.orthogonal { self.turned(false) } else { self }
+    }
+    // This record with a border-box height imposed on it by the flow it sits in (`with_imposed_height`): an orthogonal flow
+    // root's inline size, its own frame's width.
+    fn with_outer_height(self, h: f64) -> Input {
+        if self.orthogonal { self.outer().with_imposed_height(h).inner() } else { self.with_imposed_height(h) }
+    }
+    // …and such a view turned back into the root's own frame, to be held for its own layout: a height imposed on the view
+    // its inline size, an auto one (MEASURE_AUTO_HEIGHT) an auto inline size.
+    fn inner(self) -> Input {
+        Input { item_auto_height: false, ..self.turned(true) }
+    }
+    fn turned(self, orthogonal: bool) -> Input {
+        let Input { width, height, min_w, min_h, max_w, max_h, pt, pr, pb, pl, bt, br, bb, bl, intrinsic_w, intrinsic_h, scrolls_x, scrolls_y, compressible, pct_sizes, pct_px, pct_math, .. } = self;
+        // (…the six sizes' percentages, width / height / min-width / max-width / min-height / max-height, likewise)
+        fn across<T: Copy>([w, h, min_w, max_w, min_h, max_h]: [T; 6]) -> [T; 6] {
+            [h, w, min_h, max_h, min_w, max_w]
+        }
+        Input {
+            pct_sizes: across(pct_sizes),
+            pct_px: across(pct_px),
+            pct_math: across(pct_math),
+            orthogonal,
+            width: height,
+            height: width,
+            min_w: min_h,
+            min_h: min_w,
+            max_w: max_h,
+            max_h: max_w,
+            pt: pl,
+            pl: pt,
+            pb: pr,
+            pr: pb,
+            bt: bl,
+            bl: bt,
+            bb: br,
+            br: bb,
+            intrinsic_w: intrinsic_h,
+            intrinsic_h: intrinsic_w,
+            scrolls_x: scrolls_y,
+            scrolls_y: scrolls_x,
+            compressible: [compressible[1], compressible[0]],
+            ..self
+        }
+    }
+    // The available inline space of an orthogonal flow root whose containing block's size along it is `room` (§7.3.1):
+    // that, where it is definite, else the initial containing block's.
+    fn orthogonal_room(&self, room: f64) -> f64 {
+        if room.is_finite() {
+            return room;
+        }
+        let icb = ICB.with(Cell::get);
+        if crate::writing_modes::is_vertical(self.wm) { icb[1] } else { icb[0] }
     }
     // …and its heights alone.
     fn with_percent_heights(self, cb_h: f64) -> Input {
@@ -1111,7 +1181,11 @@ impl Input {
     // …or, for a box with no percentage to resolve, only the note of the basis it was laid out on (`basis_w`): a record
     // whose percentages the walk already resolved still reports the width a geometry read resolves them against.
     fn on_basis(self, cb_w: f64, cb_h: f64) -> Input {
-        if self.has_percent_sizes() { self.with_percent_sizes(cb_w, cb_h) } else { Input { basis_w: cb_w, ..self } }
+        if self.has_percent_sizes() {
+            self.with_percent_sizes(cb_w, cb_h)
+        } else {
+            Input { basis_w: cb_w, orth_room: if self.orthogonal { cb_h } else { f64::NAN }, ..self }
+        }
     }
     // …and a `position: relative` box's percentage insets, onto the base the record carried — apart from the sizes
     // for the one box whose two bases differ: a table CAPTION, whose `%` height resolves against nothing while its
@@ -1207,20 +1281,6 @@ impl Input {
         let to_border = |v: f64| if is_auto(v) || self.border_box { v } else { v + self.edges_y() };
         [(self.min_h, self.height_bound_kw[0]), (self.max_h, self.height_bound_kw[1])].map(|(v, kw)| if kw { content } else { to_border(v) })
     }
-    // A box with no node: a mixed block's anonymous text-block group, an anonymous table and its rows and cells,
-    // an anonymous flex or grid item. What they have in common is that they are no part of the DOM, so there is
-    // no arena id to write a box back to, which is why the walk marks them `nid = -1`.
-    // Named here so a rule that depends on it says so, rather than testing the sentinel in place and leaving
-    // the next reader to work out which of the kinds it meant — and every such rule should ask WHICH,
-    // because they have nothing else in common (see `block_child_width`'s use).
-    //
-    // BACKLOG, and it would remove a whole class rather than exempt one member of it: the anonymous group
-    // carries `block_axis_is_x` only so `from_right` can pair it with the direction, and the WALK has already
-    // computed the answer (`starts_at_right`). Send that bit instead and the group can answer `false` to
-    // the width question honestly — no exemption, and nothing for a future anonymous kind to fall into.
-    fn is_anonymous(&self) -> bool {
-        self.nid < 0.0
-    }
     // A used margin, `auto` counted as 0 for block flow's vertical stacking (horizontal auto margins
     // take the slack where the placement distributes it — `auto_margins`).
     fn m(v: f64) -> f64 {
@@ -1301,7 +1361,11 @@ pub(crate) struct Box {
     pub(crate) area: Option<[f64; 4]>,
 }
 impl Box {
-    // The box of node `nid` at `[x, y, w, h]`, and nothing else about it.
+    // A box as a pass starts it for record `n`: nowhere yet, clipping as the record says.
+    fn of(n: &Input) -> Box {
+        Box { clip: n.clip, ..Box::at(n.nid, [0.0; 4]) }
+    }
+    // …and the box of node `nid` at `[x, y, w, h]`, and nothing else about it.
     pub(crate) fn at(nid: f64, [x, y, w, h]: [f64; 4]) -> Box {
         Box { nid, x, y, w, h, first_baseline: None, last_baseline: None, inline_block_baseline: None, natural_h: None, clamped_h: false, cb_w: None, used_margins: None, rel: [0.0; 2], edges: None, out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None }
     }
@@ -1468,14 +1532,60 @@ pub(crate) type FragRow = [f64; 5];
 // levels of the characters just before and after it, which the white space there is drawn at (`Levels::around`). In
 // the block's border-box frame until `place` moves it into the document's, as a fragment is. Only glyph-bearing pieces:
 // white space draws nothing.
-pub(crate) type TextRow = [f64; 16];
+pub(crate) type TextRow = [f64; TEXT_ROW_LEN];
+// …the length of one: the sixteen fields above, then the FRAME its line is in where that is a vertical writing mode's
+// (writing_modes.rs) — its writing mode, its physical origin and its size, `[inline, block]` — and the piece's other
+// figures left in that frame: its x along its line and its y across it, as a horizontal line's are, which `text_row_rect`
+// and `text_row_point` turn into the page's and back. A horizontal piece's writing mode is 0 and its figures the page's.
+pub(crate) const TEXT_ROW_LEN: usize = 21;
+pub(crate) const TEXT_ROW_WM: usize = 16;
+// A rectangle `[x, y, w, h]` in the frame of text piece `r`, as the page's.
+pub(crate) fn text_row_rect(r: &TextRow, rect: [f64; 4]) -> [f64; 4] {
+    if r[TEXT_ROW_WM] == 0.0 {
+        return rect;
+    }
+    Frame { origin: [r[17], r[18]], wm: r[TEXT_ROW_WM] as u8, size: [r[19], r[20]] }.to_page(rect)
+}
+// …and the matrix `[a, b, c, d, e, f]` that draws text piece `r`, laid out along its line in its frame, on the page: the
+// identity for a horizontal one; a vertical one's TURNED a quarter clockwise, its glyphs' tops toward the line's
+// over side — the right in `vertical-rl` and `vertical-lr` alike, which in `vertical-lr` is its block-END side, so its
+// line's figures are mirrored across the line's middle as it is drawn (CSS Writing Modes 4 §6.4: "line-over" is the
+// right in both vertical typographic modes) — and a `sideways-lr` one's a quarter anticlockwise, its tops to the left.
+pub(crate) fn text_row_matrix(r: &TextRow) -> [f64; 6] {
+    use crate::writing_modes::{WM_SIDEWAYS_LR, WM_VERTICAL_LR};
+    let ([ox, oy], [lw, lh]) = ([r[17], r[18]], [r[19], r[20]]);
+    match r[TEXT_ROW_WM] as u8 {
+        0 => [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+        WM_VERTICAL_LR => [0.0, 1.0, -1.0, 0.0, ox + 2.0 * r[4] + r[9], oy],
+        WM_SIDEWAYS_LR => [0.0, -1.0, 1.0, 0.0, ox, oy + lw],
+        _ => [0.0, 1.0, -1.0, 0.0, ox + lh, oy],
+    }
+}
+// …and a point of the page, `[x, y]`, as the frame of text piece `r` has it.
+pub(crate) fn text_row_point(r: &TextRow, [x, y]: [f64; 2]) -> [f64; 2] {
+    if r[TEXT_ROW_WM] == 0.0 {
+        return [x, y];
+    }
+    let [lw, lh] = [r[19], r[20]];
+    let [dx, dy] = [x - r[17], y - r[18]];
+    match r[TEXT_ROW_WM] as u8 {
+        crate::writing_modes::WM_VERTICAL_RL | crate::writing_modes::WM_SIDEWAYS_RL => [dy, lh - dx],
+        crate::writing_modes::WM_SIDEWAYS_LR => [lw - dy, dx],
+        _ => [dy, dx],
+    }
+}
 
 // A line layout's text pieces in its box's frame — moved `dx` across and `dy` down — their runs numbered in the pass's
 // stream from `rs`.
 fn pieces_in(rows: &[TextRow], rs: usize, dx: f64, dy: f64) -> Vec<TextRow> {
     rows.iter()
-        .map(|&[run, start, end, x, y, baseline, w, justify, pen, h, line_end, on_line, wrapped, level, before, after]| {
-            [run + rs as f64, start, end, x + dx, y + dy, baseline + dy, w, justify, pen, h, line_end, on_line, wrapped, level, before, after]
+        .map(|&r| {
+            let mut r = r;
+            r[0] += rs as f64;
+            r[3] += dx;
+            r[4] += dy;
+            r[5] += dy;
+            r
         })
         .collect()
 }
@@ -1678,6 +1788,27 @@ fn shift_frags(i: usize, dx: f64, dy: f64) {
         }
     });
 }
+// …or put on the page with the box that holds them, from the frame it lays them out in: moved, or — a vertical writing
+// mode's — each fragment turned into the page's, and each text piece told the frame it is in (`TEXT_ROW_LEN`).
+fn place_frags(i: usize, own: Frame) {
+    if !own.turns() {
+        return shift_frags(i, own.origin[0], own.origin[1]);
+    }
+    FRAG_PASS.with(|m| {
+        let mut pass = m.borrow_mut();
+        let Some(p) = pass.as_mut() else { return };
+        if let Some(rows) = p.rows.get_mut(i) {
+            for r in rows.iter_mut() {
+                [r[1], r[2], r[3], r[4]] = own.to_page([r[1], r[2], r[3], r[4]]);
+            }
+        }
+        if let Some(rows) = p.texts.as_mut().and_then(|t| t.get_mut(i)) {
+            for r in rows.iter_mut() {
+                r[TEXT_ROW_WM..].copy_from_slice(&[f64::from(own.wm), own.origin[0], own.origin[1], own.size[0], own.size[1]]);
+            }
+        }
+    });
+}
 // Whether this pass records TEXT PIECES — asked once per line layout, never per piece.
 fn records_texts() -> bool {
     FRAG_PASS.with(|m| m.borrow().as_ref().is_some_and(|p| p.texts.is_some()))
@@ -1726,8 +1857,8 @@ fn control_lines(i: usize, n: &Input, w: f64, chrome: Option<f64>, runs: &[Run],
 // principal writing mode) — where anything else is handed its origin. Nothing of it is kept, for a later pass or within
 // this one.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn layout_block(inputs: &[Input], runs: &[Run], run_texts: &[RunText], grids: &[f64], inlines: &[InlineBox], maths: &[f64], root_x: f64, root_y: f64, root_cb_w: f64, root_from_right: bool) -> Outcome {
-    layout_block_in_place(&mut inputs.to_vec(), runs, run_texts, grids, inlines, maths, root_x, root_y, root_cb_w, root_from_right, None, false)
+pub(crate) fn layout_block(inputs: &[Input], runs: &[Run], run_texts: &[RunText], grids: &[f64], inlines: &[InlineBox], maths: &[f64], root_x: f64, root_y: f64, root_cb_w: f64, root_cb_h: f64, icb_wm: u8, root_from_right: bool) -> Outcome {
+    layout_block_in_place(&mut inputs.to_vec(), runs, run_texts, grids, inlines, maths, root_x, root_y, root_cb_w, root_cb_h, icb_wm, root_from_right, None, false)
 }
 // …laying the records out IN PLACE: a parent resolves its children's percentages against the box it lays them out in
 // and writes the resolved record back, so the records are the pass's to change — every one is written afresh for the
@@ -1736,7 +1867,7 @@ pub(crate) fn layout_block(inputs: &[Input], runs: &[Run], run_texts: &[RunText]
 // …and with the chunks the pass placed, where each root is, and the measures kept of them (`MeasureCache`); `texts` asks
 // for the TEXT PIECES as well (`TextRow`), which every pass of the walk's does (walk_ops.rs `lay_out`) and a measure it
 // keeps holds.
-pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_texts: &[RunText], grids: &[f64], inlines: &[InlineBox], maths: &[f64], root_x: f64, root_y: f64, root_cb_w: f64, root_from_right: bool, kept: Option<(&mut MeasureCache, rustc_hash::FxHashMap<usize, ChunkRoot>, bool)>, texts: bool) -> Outcome {
+pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_texts: &[RunText], grids: &[f64], inlines: &[InlineBox], maths: &[f64], root_x: f64, root_y: f64, root_cb_w: f64, root_cb_h: f64, icb_wm: u8, root_from_right: bool, kept: Option<(&mut MeasureCache, rustc_hash::FxHashMap<usize, ChunkRoot>, bool)>, texts: bool) -> Outcome {
     let _measure_guard = kept.map(|(cache, roots, check)| MeasureCacheGuard::install(cache, roots, check, inputs.len()));
     if inputs.is_empty() {
         return Outcome::LaidOut(Laid { boxes: Vec::new(), frags: Vec::new(), texts: Vec::new(), tracks: Vec::new() });
@@ -1764,10 +1895,7 @@ pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_text
             }
         }
     }
-    let mut boxes: Vec<Box> = inputs
-        .iter()
-        .map(|n| Box { clip: n.clip, ..Box::at(n.nid, [0.0; 4]) })
-        .collect();
+    let mut boxes: Vec<Box> = inputs.iter().map(Box::of).collect();
     // Two phases: MEASURE lays the subtree out relative to each node's own border-box origin (so
     // collapse-through margins can propagate UP through returns without knowing final positions), then
     // PLACE walks once top-down adding absolute offsets. `failed` is set when a box meets a construct the
@@ -1779,20 +1907,22 @@ pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_text
     let _grid_guard = GridMemo::install();
     let _track_guard = TrackStore::install();
     let _frag_guard = FragStore::install(inlines, inputs.len(), texts);
+    let _icb_guard = IcbGuard::install([root_cb_w, root_cb_h]);
     // Each record in a CELL: a parent resolves its children's percentages against the box it lays them out in
     // (`Input::with_percent_sizes`) and writes the resolved copy back before they are measured.
     let inputs: &[Cell<Input>] = Cell::from_mut(inputs).as_slice_of_cells();
     let failed = std::cell::Cell::new(false);
-    // The root is sized as any block-level box is in the room it is handed — a vertical writing mode's auto width from
-    // its own content, as the root element's is in Chrome (the width of its columns), not the initial containing block.
-    // …except where a child of it is ORTHOGONAL to it: a horizontal box in a vertical root, whose inline size its
-    // indefinite block size cannot give, takes the initial containing block's (CSS Writing Modes 3 §7.3) — and the
-    // root, its column, is as wide (Chrome: a horizontal body in a vertical html is 1008, the html 1024).
+    // The root is laid out in the initial containing block's frame — the PRINCIPAL writing mode's (CSS Writing Modes 4 §8),
+    // `icb_wm` — whose inline size is the viewport's height where that mode is vertical, and sized as any block-level box
+    // is in the room it is handed: a root in the principal writing mode fills its inline size. A root ORTHOGONAL to it (a
+    // vertical `html` around a horizontal body) fills it too, along the initial containing block's inline axis — its block
+    // size, as wide as the viewport (Chrome: the html 1024, a horizontal body in it 1008) — and takes its inline size from
+    // its content (`orthogonal_inline_size`).
+    let [root_cb_w, root_cb_h] = if crate::writing_modes::is_vertical(icb_wm) { [root_cb_h, root_cb_w] } else { [root_cb_w, root_cb_h] };
     resolve_keyword_bounds(0, root_cb_w, inputs, runs, run_texts, grids, &children, &failed);
     let root = inputs[0].get();
-    let orthogonal = root.block_axis_is_x && children[0].iter().any(|&c| !inputs[c].get().block_axis_is_x);
-    let root_w = if orthogonal {
-        resolve_width(&root, root_cb_w)
+    let root_w = if root.orthogonal {
+        used_width(&root, (root_cb_w - Input::m(root.ml) - Input::m(root.mr)).max(0.0))
     } else if root.fits_content != 0 && root.width.is_nan() {
         // (…an auto width: the room between its insets where both are set, §10.3.7, else shrink-to-fit in what the set one
         // leaves)
@@ -1832,7 +1962,7 @@ pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_text
         // (…an `auto` pair splits the room only on the root's INLINE axis: on its block axis, a vertical root's, it is 0)
         let lead = if n.auto_margins & 3 == 0 {
             lm
-        } else if n.block_axis_is_x {
+        } else if n.orthogonal {
             if lead_auto { 0.0 } else { lm }
         } else {
             auto_margin_split(lead_auto, trail_auto, lm, tm, root_cb_w, w).0
@@ -1881,17 +2011,30 @@ pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_text
     } else {
         (root_x, root_y)
     };
-    place(0, root_x, root_y, inputs, runs, run_texts, grids, &children, &mut boxes, &failed);
+    (boxes[0].x, boxes[0].y) = (root_x, root_y);
+    place(0, Frame { origin: [0.0; 2], wm: icb_wm, size: [root_cb_w, root_cb_h] }, inputs, runs, run_texts, grids, &children, &mut boxes, &failed);
     if failed.get() {
         return Outcome::Unsupported; // an out-of-flow box sized in `place` met a construct the measure declines
     }
     // …and the basis each box's percentages resolved against, the pass root's being the one it was handed, and the edges
     // they resolved to (each record holds the copy its parent resolved last, on that same basis).
+    // (…the edges the page's sides, from the frames they are of: its padding and borders its own, its margins the one it is
+    // laid out in, writing_modes.rs)
+    use crate::writing_modes::physical_sides;
     for (b, n) in boxes.iter_mut().zip(inputs) {
         let n = n.get();
+        let outer = if n.parent < 0 { icb_wm } else { inputs[n.parent as usize].get().wm };
         b.cb_w = if n.basis_w.is_nan() { None } else { Some(n.basis_w) };
-        b.edges = (!matches!(n.display, DISPLAY_TABLE_ROW | DISPLAY_TABLE_ROW_GROUP | DISPLAY_TABLE_COLUMN))
-            .then(|| [n.pt, n.pr, n.pb, n.pl, n.bt, n.br, n.bb, n.bl, Input::m(n.mt), Input::m(n.mr), Input::m(n.mb), Input::m(n.ml)]);
+        b.edges = (!matches!(n.display, DISPLAY_TABLE_ROW | DISPLAY_TABLE_ROW_GROUP | DISPLAY_TABLE_COLUMN)).then(|| {
+            let ([pt, pr, pb, pl], [bt, br, bb, bl]) = (physical_sides(n.wm, [n.pt, n.pr, n.pb, n.pl]), physical_sides(n.wm, [n.bt, n.br, n.bb, n.bl]));
+            let [mt, mr, mb, ml] = physical_sides(outer, [n.mt, n.mr, n.mb, n.ml].map(Input::m));
+            [pt, pr, pb, pl, bt, br, bb, bl, mt, mr, mb, ml]
+        });
+        b.used_margins = b.used_margins.map(|m| physical_sides(outer, m));
+        // (…and the axes it clips the page's, where the walk read them off a vertical box's logical view)
+        if crate::writing_modes::is_vertical(n.wm) {
+            b.clip = b.clip & !(CLIP_X | CLIP_Y) | if b.clip & CLIP_X != 0 { CLIP_Y } else { 0 } | if b.clip & CLIP_Y != 0 { CLIP_X } else { 0 };
+        }
         b.out_of_flow = n.out_of_flow;
         if n.out_of_flow != 0 {
             b.cb = n.cb_index;
@@ -2678,7 +2821,8 @@ fn line_layout(
                     Some(o) => o.place(item) + base,
                     None => x + shift_at(x),
                 };
-                let row = [ri as f64, start, end, left + rx, total + ry, total + line_asc + ry, width, justify, x, line_h, line_end, on_line, wrapped, f64::from(level), f64::from(before), f64::from(after)];
+                let mut row = [0.0; TEXT_ROW_LEN];
+                row[..16].copy_from_slice(&[ri as f64, start, end, left + rx, total + ry, total + line_asc + ry, width, justify, x, line_h, line_end, on_line, wrapped, f64::from(level), f64::from(before), f64::from(after)]);
                 let spaced = |at: f64| run_texts.get(ri).and_then(|t| t.as_deref()).and_then(|t| t.get(at as usize)) == Some(&0x20);
                 // (…of one level, and never a right-to-left one, whose next piece is on its left)
                 match texts.last_mut().filter(|l| this_line && extra == 0.0 && l[0] == row[0] && l[2] + 1.0 == start && l[5] == row[5] && l[13] == row[13] && level % 2 == 0 && spaced(l[2])) {
@@ -5292,6 +5436,142 @@ fn measure_as(
     bfc_x: f64,
     bfc_y: f64,
 ) -> (MInfo, bool) {
+    if inputs[i].get().orthogonal {
+        return measure_orthogonal(contents, i, w, imposed_h, inputs, runs, run_texts, grids, children, boxes, failed);
+    }
+    measure_in_frame(contents, i, w, imposed_h, inputs, runs, run_texts, grids, children, boxes, failed, fc, bfc_x, bfc_y)
+}
+// An ORTHOGONAL FLOW ROOT (`Input::orthogonal`) asked by its parent for its box at the parent's `w` — the root's block
+// size — and, where the parent imposes one, the parent's height, its inline size: laid out in its own frame at that inline
+// size or at its own (`orthogonal_inline_size`), then at the parent's width where that is not the block size it came to
+// (a stretch), and handed back the parent's way round. It establishes an independent formatting context (CSS Writing
+// Modes 4 §7.3): no float around it reaches in, and no baseline of its lines is one along the parent's.
+#[allow(clippy::too_many_arguments)]
+fn measure_orthogonal(
+    contents: bool,
+    i: usize,
+    w: f64,
+    imposed_h: f64,
+    inputs: &[Cell<Input>],
+    runs: &[Run],
+    run_texts: &[RunText],
+    grids: &[f64],
+    children: &[Vec<usize>],
+    boxes: &mut [Box],
+    failed: &std::cell::Cell<bool>,
+) -> (MInfo, bool) {
+    // (…a height its parent imposes being its inline size, held as its own frame's width while it is laid out)
+    let mut held = Held::new(inputs);
+    if imposed_h.is_finite() || imposed_h == MEASURE_AUTO_HEIGHT {
+        held.hold(i, inputs[i].get().with_outer_height(imposed_h));
+    }
+    let inline = if imposed_h.is_finite() {
+        imposed_h
+    } else {
+        match orthogonal_inline_size(i, inputs, runs, run_texts, grids, children) {
+            Some(v) => v,
+            None => {
+                failed.set(true);
+                0.0
+            }
+        }
+    };
+    let measure = |imposed: f64, boxes: &mut [Box]| measure_in_frame(contents, i, inline, imposed, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
+    // (…its block size the width its parent hands it: a DEFINITE one where that is a flex row's main size or a grid
+    // area's — what a percentage in it resolves against (CSS Flexbox 1 §9.8; Chrome: a `height: 50%` in a horizontal item
+    // of a `vertical-rl` flex row is half the item) — and in block flow what its content came to, imposed only where it
+    // differs)
+    let parent = inputs[i].get().parent;
+    let definite = parent >= 0 && {
+        let p = inputs[parent as usize].get();
+        (p.display == DISPLAY_FLEX && p.flex_main_is_x) || p.display == DISPLAY_GRID
+    };
+    let mut answer = measure(if definite { w } else { f64::NAN }, boxes);
+    if !definite && w.is_finite() && (boxes[i].h - w).abs() > LINE_FIT_EPS {
+        answer = measure(w, boxes);
+    }
+    let b = &mut boxes[i];
+    (b.w, b.h) = (b.h, b.w);
+    (b.first_baseline, b.last_baseline, b.inline_block_baseline, b.natural_h) = (None, None, None, None);
+    answer
+}
+// The used INLINE size of orthogonal flow root `i` (its own frame's width) where its parent imposes none: a declared one,
+// else the shrink-to-fit size (§7.3.2: min(max-content, max(min-content, constraint))) in the space §7.3.1 makes
+// available — its containing block's definite size along that axis (`orth_room`), else the initial containing block's —
+// less its margins along it. (The spec's automatic multi-column flow past that constraint is at-risk; Chrome and Firefox
+// lay the content out in the one column.)
+fn orthogonal_inline_size(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Option<f64> {
+    let n = inputs[i].get();
+    let room = (n.orthogonal_room(n.orth_room) - Input::m(n.mt) - Input::m(n.mb)).max(0.0);
+    // (…a child of a root orthogonal to the initial containing block fills it: Chrome's horizontal body in a vertical html
+    // is as wide as the html's column, 1008 in a 1024 viewport, whatever its content)
+    let fills = n.parent == 0 && inputs[0].get().orthogonal && n.width_kw == 0;
+    let auto = if fills {
+        room
+    } else if !is_auto(n.width) && n.width_kw == 0 {
+        0.0
+    } else {
+        let (imin, imax) = frame_widths(i, inputs, runs, run_texts, grids, children)?;
+        keyword_width(if n.width_kw == 0 { 3 } else { n.width_kw }, imin, imax, room, n.pct_edges_x())
+    };
+    Some(own_used_width(&n, auto))
+}
+// …and what such a root contributes to its parent's intrinsic widths: its block size, laid out at that inline size (in a
+// layout of its own, its boxes discarded: none of the boxes of the pass is written, and the answers it leaves stand for
+// no contents, `contents_moved`).
+fn orthogonal_contribution(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Widths {
+    let inline = orthogonal_inline_size(i, inputs, runs, run_texts, grids, children)?;
+    // (…its subtree's boxes as the pass starts them, and what is laid out into them standing for nothing afterwards)
+    let mut scratch = ORTHOGONAL_SCRATCH.with(|s| std::mem::take(&mut *s.borrow_mut()));
+    scratch.resize(inputs.len(), Box::at(0.0, [0.0; 4]));
+    let mut subtree = vec![i];
+    let mut k = 0;
+    while let Some(&at) = subtree.get(k) {
+        scratch[at] = Box::of(&inputs[at].get());
+        subtree.extend_from_slice(&children[at]);
+        k += 1;
+    }
+    let failed = Cell::new(false);
+    measure_in_frame(true, i, inline, f64::NAN, inputs, runs, run_texts, grids, children, &mut scratch, &failed, &mut FloatCtx::new(), 0.0, 0.0);
+    let block = scratch[i].h;
+    ORTHOGONAL_SCRATCH.with(|s| *s.borrow_mut() = scratch);
+    subtree.into_iter().for_each(contents_moved);
+    (!failed.get()).then_some((block, block))
+}
+thread_local! {
+    // The initial containing block's size, `[width, height]`, for the pass (`IcbGuard`).
+    static ICB: Cell<[f64; 2]> = const { Cell::new([f64::NAN; 2]) };
+    // The boxes an orthogonal root's contribution is laid out into (`orthogonal_contribution`), kept for the next one.
+    static ORTHOGONAL_SCRATCH: std::cell::RefCell<Vec<Box>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+struct IcbGuard([f64; 2]);
+impl IcbGuard {
+    fn install(size: [f64; 2]) -> Self {
+        IcbGuard(ICB.with(|c| c.replace(size)))
+    }
+}
+impl Drop for IcbGuard {
+    fn drop(&mut self) {
+        ICB.with(|c| c.set(self.0));
+    }
+}
+#[allow(clippy::too_many_arguments)]
+fn measure_in_frame(
+    contents: bool,
+    i: usize,
+    w: f64,
+    imposed_h: f64,
+    inputs: &[Cell<Input>],
+    runs: &[Run],
+    run_texts: &[RunText],
+    grids: &[f64],
+    children: &[Vec<usize>],
+    boxes: &mut [Box],
+    failed: &std::cell::Cell<bool>,
+    fc: &mut FloatCtx,
+    bfc_x: f64,
+    bfc_y: f64,
+) -> (MInfo, bool) {
     // (…a box with no children has nothing in it to lay out over and over)
     // (…nor one counting a line-clamp container's lines, which no answer holds: `LineClampPass`)
     let answerable = fc.items.is_empty() && !children[i].is_empty() && !line_clamping();
@@ -5327,6 +5607,9 @@ fn measure_flowed(
     failed: &std::cell::Cell<bool>,
     fc: &mut FloatCtx,
 ) -> MInfo {
+    if inputs[i].get().orthogonal {
+        return measure_orthogonal(true, i, w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed).0;
+    }
     laying_out(i);
     measure_chunk(i, w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, fc, 0.0, 0.0)
 }
@@ -5844,7 +6127,9 @@ fn measure_uncached(
         // 20px line, and a `max-height: 5px` one uncapped: its height is a floor and its row decides the rest.)
         let flowed = box_h;
         let [least, most] = n.height_bounds(if n.height_is_floor { box_h } else { flow_h });
-        let box_h = clamp_min_max(box_h, least, most).max(0.0);
+        // (…its border and padding a floor AFTER the clamp, as a width's are: `box-sizing: border-box; padding: 10px 0;
+        // max-height: 5px` is 20 tall in Chrome)
+        let box_h = clamp_min_max(box_h, least, most).max(n.edges_y());
         boxes[i].nid = n.nid;
         boxes[i].w = w;
         boxes[i].h = box_h;
@@ -6370,7 +6655,7 @@ fn measure_uncached(
     // (A table CELL's block-axis min/max are none on the record — see the text arm.)
     let flowed = box_h;
     let [least, most] = n.height_bounds(if n.height_is_floor { box_h } else { flow_h });
-    let box_h = clamp_min_max(box_h, least, most).max(0.0);
+    let box_h = clamp_min_max(box_h, least, most).max(n.edges_y());   // (…the edges a floor after it, as in the text arm)
     // …and a `min-height` or `max-height` that MOVED that auto height keeps the last child's trailing margin from the
     // bottom edge after all: it stays inside, and takes no room there (Chrome and Firefox: a body of `min-height: 60px`
     // around a 50px child with a 20px bottom margin is 60 tall, and the root 76 — 78 had the margin passed out). CSS 2.1
@@ -6508,12 +6793,14 @@ fn flex_row_sizes(
     children: &[Vec<usize>],
 ) -> Option<Vec<f64>> {
     let cnt = kids.len();
+    // (…an item read the way the row runs, an orthogonal one's block size its main size: `Input::outer`)
+    let item = |p: usize| inputs[kids[p]].get().outer();
     let mut base = vec![0.0f64; cnt];
     let mut content_based = vec![false; cnt];
     let mut min_auto: Vec<Option<f64>> = vec![None; cnt]; // memoised automatic minimum
     for &p in flow {
         let c = kids[p];
-        let k = inputs[c].get();
+        let k = item(p);
         let edges = k.edges_x();
         let extra = if k.border_box { 0.0 } else { edges };
         let basis = k.flex_basis_at(content_w);
@@ -6554,17 +6841,16 @@ fn flex_row_sizes(
     // ask for it. A content-based item's base is its own maximum, so its floor is asked only once its line SHRINKS; every
     // other auto-minimum item's floor is asked by its hypothetical size.
     let floor_of = |p: usize, inputs: &[Cell<Input>]| -> Option<f64> {
-        let c = kids[p];
-        let k = inputs[c].get();
+        let (c, k) = (kids[p], inputs[kids[p]].get().outer());
         Some(if k.scrolls_x { k.edges_x() } else { min_content_width(c, inputs, runs, run_texts, grids, children)? })
     };
     for &p in flow {
-        if is_auto(inputs[kids[p]].get().min_w) && !content_based[p] {
+        if is_auto(item(p).min_w) && !content_based[p] {
             min_auto[p] = Some(floor_of(p, inputs)?);
         }
     }
     let clamp_with = |floors: &Vec<Option<f64>>, p: usize, size: f64| -> f64 {
-        let k = inputs[kids[p]].get();
+        let k = item(p);
         let extra = if k.border_box { 0.0 } else { k.edges_x() };
         let mut out = size;
         if is_auto(k.min_w) && !(content_based[p] && size >= base[p]) {
@@ -6586,7 +6872,7 @@ fn flex_row_sizes(
         let mut cur: Vec<usize> = Vec::new();
         let mut used = 0.0;
         for &p in flow {
-            let k = inputs[kids[p]].get();
+            let k = item(p);
             let outer = clamp_of(p, base[p]) + Input::m(k.ml) + Input::m(k.mr);
             if !cur.is_empty() && used + gap + outer > content_w + LINE_FIT_EPS { // (…to the line's tolerance)
                 ls.push(std::mem::take(&mut cur));
@@ -6605,7 +6891,7 @@ fn flex_row_sizes(
         let n = line.len();
         let mut taken = gap * n.saturating_sub(1) as f64;
         for &p in line {
-            let k = inputs[kids[p]].get();
+            let k = item(p);
             taken += Input::m(k.ml) + Input::m(k.mr);
         }
         let avail = (content_w - taken).max(0.0);
@@ -6616,17 +6902,17 @@ fn flex_row_sizes(
         let mut floors = min_auto.clone();
         if wanted > avail {
             for &p in line {
-                if is_auto(inputs[kids[p]].get().min_w) && floors[p].is_none() {
+                if is_auto(item(p).min_w) && floors[p].is_none() {
                     floors[p] = Some(floor_of(p, inputs)?);
                 }
             }
         }
         let inner: Vec<f64> = line.iter().map(|&p| {
-            let k = inputs[kids[p]].get();
+            let k = item(p);
             (base[p] - if k.border_box { 0.0 } else { k.edges_x() }).max(0.0)
         }).collect();
-        let grow: Vec<f64> = line.iter().map(|&p| inputs[kids[p]].get().flex_grow).collect();
-        let shrink: Vec<f64> = line.iter().map(|&p| inputs[kids[p]].get().flex_shrink).collect();
+        let grow: Vec<f64> = line.iter().map(|&p| item(p).flex_grow).collect();
+        let shrink: Vec<f64> = line.iter().map(|&p| item(p).flex_shrink).collect();
         let line_clamp = |j: usize, size: f64| clamp_with(&floors, line[j], size);
         let sizes = resolve_flexible_lengths(&bases, &inner, &grow, &shrink, Some(avail), &line_clamp);
         for (j, &p) in line.iter().enumerate() {
@@ -6681,7 +6967,6 @@ fn flex_column_sizes(
     content_w: f64,
     main: f64,
     percentage_h: f64,
-    inline_is_y: bool,
     height_definite: bool,
     capacity: f64,
     cap: f64,
@@ -6698,6 +6983,8 @@ fn flex_column_sizes(
     failed: &std::cell::Cell<bool>,
 ) -> Option<Vec<(f64, Option<Relaid>)>> {
     let cnt = kids.len();
+    // (…an item read the way the column runs, an orthogonal one's inline size its main size: `Input::outer`)
+    let item = |p: usize| inputs[kids[p]].get().outer();
     let floor = if height_definite { f64::NAN } else { main };
     // A MULTI-LINE container is one that SAYS `wrap` (its items shrink to fit and its line is as wide as its
     // widest item, `align-content` placing it); it BREAKS only against a definite capacity with more than one item.
@@ -6707,7 +6994,7 @@ fn flex_column_sizes(
     let mut decl_h = vec![f64::NAN; cnt]; // the declared border-box height, NaN = auto
     for &p in flow {
         let c = kids[p];
-        let k = inputs[c].get();
+        let k = item(p);
         let avail_w = (content_w - Input::m(k.ml) - Input::m(k.mr)).max(0.0);
         width[p] = if k.flex_stretch && !multiline {
             // A stretched item fills its line, the container, whatever size it has of its own or its ratio makes of a
@@ -6737,7 +7024,7 @@ fn flex_column_sizes(
     // The width a replaced item or one of a preferred aspect ratio has whatever height it declares: the one it is stretched
     // to or declares, else the one its content gives it…
     let own_width = |p: usize, width: &Vec<f64>| -> Option<f64> {
-        let (c, k) = (kids[p], inputs[kids[p]].get());
+        let (c, k) = (kids[p], item(p));
         if k.flex_stretch && !multiline || !k.replaced && !is_auto(k.width) {
             return Some(width[p]);
         }
@@ -6747,12 +7034,12 @@ fn flex_column_sizes(
             return Some(used_width(&own, replaced_own_width(&own, Some(room))?));
         }
         let mut held = Held::new(inputs);
-        held.hold(c, own);
+        held.hold(c, inputs[c].get().with_outer_height(MEASURE_AUTO_HEIGHT));
         Some(used_width(&own, shrink_to_fit_width(c, room, inputs, runs, run_texts, grids, children)?))
     };
     // …and its height at that, by its ratio (§9.2 step 3 B).
     let own_height = |p: usize, width: &Vec<f64>| -> Option<f64> {
-        let own = inputs[kids[p]].get().with_imposed_height(MEASURE_AUTO_HEIGHT);
+        let own = item(p).with_imposed_height(MEASURE_AUTO_HEIGHT);
         let w = own_width(p, width)?;
         if own.replaced { Some(replaced_height(&own, w)) } else { own.ratio_height(w) }
     };
@@ -6762,7 +7049,7 @@ fn flex_column_sizes(
     let measure_of = |p: usize, width: &Vec<f64>, measured: &mut Vec<Option<Measure>>, boxes: &mut [Box]| -> Option<f64> {
         if measured[p].is_none() {
             let c = kids[p];
-            let k = inputs[c].get();
+            let k = item(p);
             let w = if k.aspect > 0.0 && !k.flex_stretch { own_width(p, width)? } else { width[p] };
             let reads = INDEF_PCT_H_READS.with(|n| n.get());
             let (_, stands) = measure_box(c, w, MEASURE_AUTO_HEIGHT, inputs, runs, run_texts, grids, children, boxes, failed);
@@ -6775,14 +7062,14 @@ fn flex_column_sizes(
     let mut base = vec![0.0f64; cnt];
     let mut base_measured = vec![false; cnt];
     for &p in flow {
-        let k = inputs[kids[p]].get();
+        let k = item(p);
         let extra = if k.border_box { 0.0 } else { k.edges_y() };
         let basis = k.flex_basis_at(percentage_h);
         // (…a percentage of an indefinite size is `content`, not `auto`, whatever height the item declares, §7.2.3 — and
         // `auto` in an inline size, which is of its content only to become definite)
         base[p] = if k.flex_basis_kw == 0 && !is_auto(basis) {
             basis + extra
-        } else if !is_auto(decl_h[p]) && k.flex_basis_kw == 0 && (k.flex_basis_frac.is_nan() || inline_is_y) {
+        } else if !is_auto(decl_h[p]) && k.flex_basis_kw == 0 && k.flex_basis_frac.is_nan() {
             decl_h[p]
         } else if k.replaced || k.aspect > 0.0 {
             own_height(p, &width)?
@@ -6795,7 +7082,7 @@ fn flex_column_sizes(
     let mut auto_min: Vec<Option<f64>> = vec![None; cnt];
     let auto_min_of = |p: usize, width: &Vec<f64>, measured: &mut Vec<Option<Measure>>, auto_min: &mut Vec<Option<f64>>, boxes: &mut [Box]| -> Option<f64> {
         if auto_min[p].is_none() {
-            let k = inputs[kids[p]].get();
+            let k = item(p);
             auto_min[p] = Some(if k.scrolls_y {
                 0.0
             } else {
@@ -6824,7 +7111,7 @@ fn flex_column_sizes(
     // declared height binds on any line. Only a declared-height item at or above its declaration is measured
     // lazily, where a line SHRINKS it, so a column of fixed-height rows costs one layout per item.
     for &p in flow {
-        if inputs[kids[p]].get().has_automatic_min_h() {
+        if item(p).has_automatic_min_h() {
             let known = if base_measured[p] { measured[p].map(|m| m.h) } else if is_auto(decl_h[p]) { None } else { Some(decl_h[p]) };
             if known.map_or(true, |kn| base[p] < kn) {
                 auto_min_of(p, &width, &mut measured, &mut auto_min, boxes)?;
@@ -6832,7 +7119,7 @@ fn flex_column_sizes(
         }
     }
     let clamp_with = |floors: &Vec<Option<f64>>, measured: &Vec<Option<Measure>>, p: usize, size: f64| -> f64 {
-        let k = inputs[kids[p]].get();
+        let k = item(p);
         let mut out = size;
         if k.has_automatic_min_h() {
             let known = if base_measured[p] { measured[p].map(|m| m.h) } else if is_auto(decl_h[p]) { None } else { Some(decl_h[p]) };
@@ -6858,7 +7145,7 @@ fn flex_column_sizes(
         let mut cur: Vec<usize> = Vec::new();
         let mut used = 0.0;
         for &p in flow {
-            let k = inputs[kids[p]].get();
+            let k = item(p);
             let outer = clamp_of(p, base[p]) + Input::m(k.mt) + Input::m(k.mb);
             if !cur.is_empty() && used + gap + outer > capacity + LINE_FIT_EPS {
                 ls.push(std::mem::take(&mut cur));
@@ -6879,7 +7166,7 @@ fn flex_column_sizes(
     if multiline {
         let nl = lines.len();
         let crosses: Vec<f64> = lines.iter().map(|line| line.iter().map(|&p| {
-            let k = inputs[kids[p]].get();
+            let k = item(p);
             width[p] + Input::m(k.ml) + Input::m(k.mr)
         }).fold(0.0, f64::max)).collect();
         let stacked: f64 = crosses.iter().sum::<f64>() + cross_gap * nl.saturating_sub(1) as f64;
@@ -6889,7 +7176,7 @@ fn flex_column_sizes(
         for (li, line) in lines.iter().enumerate() {
             let line_cross = crosses[li] + grow;
             for &p in line {
-                let k = inputs[kids[p]].get();
+                let k = item(p);
                 if k.flex_stretch {
                     let room = (line_cross - Input::m(k.ml) - Input::m(k.mr)).max(0.0);
                     let w = stretched_width(&k, room);
@@ -6907,16 +7194,16 @@ fn flex_column_sizes(
         let k_n = line.len();
         let mut taken = gap * k_n.saturating_sub(1) as f64;
         for &p in line {
-            let k = inputs[kids[p]].get();
+            let k = item(p);
             taken += Input::m(k.mt) + Input::m(k.mb);
         }
         let bases: Vec<f64> = line.iter().map(|&p| base[p]).collect();
         let inner: Vec<f64> = line.iter().map(|&p| {
-            let k = inputs[kids[p]].get();
+            let k = item(p);
             (base[p] - if k.border_box { 0.0 } else { k.edges_y() }).max(0.0)
         }).collect();
-        let grow_f: Vec<f64> = line.iter().map(|&p| inputs[kids[p]].get().flex_grow).collect();
-        let shrink_f: Vec<f64> = line.iter().map(|&p| inputs[kids[p]].get().flex_shrink).collect();
+        let grow_f: Vec<f64> = line.iter().map(|&p| item(p).flex_grow).collect();
+        let shrink_f: Vec<f64> = line.iter().map(|&p| item(p).flex_shrink).collect();
         let available = if height_definite { Some((main - taken).max(0.0)) } else { None };
         // A line that SHRINKS (its hypothetical sizes exceed the room — the definite height, or the cap the
         // items overrun) may take an item below its declaration, where its floor binds: measure those now.
@@ -6925,7 +7212,7 @@ fn flex_column_sizes(
         let mut floors = auto_min.clone();
         if shrinks {
             for &p in line {
-                if inputs[kids[p]].get().has_automatic_min_h() && floors[p].is_none() {
+                if item(p).has_automatic_min_h() && floors[p].is_none() {
                     floors[p] = Some(auto_min_of(p, &width, &mut measured, &mut auto_min, boxes)?);
                 }
             }
@@ -6942,7 +7229,7 @@ fn flex_column_sizes(
         }
         for (j, &p) in line.iter().enumerate() {
             let h = heights[j];
-            let (c, k) = (kids[p], inputs[kids[p]].get());
+            let (c, k) = (kids[p], item(p));
             // An item neither stretched nor of a width of its own is as wide as its ratio makes of the height it flexed to
             // (Chrome and Firefox: a `flex: 1; align-self: start` 20x10 canvas is 120 wide in a 60px column) — and as it is of
             // itself at the height that makes, or a table of no height of its own at the one its caption and rows do.
@@ -6953,7 +7240,7 @@ fn flex_column_sizes(
                 width[p] = own_width(p, &width)?;
             } else if reshaped {
                 let mut held = Held::new(inputs);
-                held.hold(c, k.with_imposed_height(h));
+                held.hold(c, inputs[c].get().with_outer_height(h));
                 // (…a keyword bound being of the widths that height gives it)
                 resolve_keyword_bounds(c, content_w, inputs, runs, run_texts, grids, children, failed);
                 width[p] = ratio_floor(c, used_width(&inputs[c].get(), width[p]), inputs, runs, run_texts, grids, children);
@@ -6967,9 +7254,9 @@ fn flex_column_sizes(
             // from it: a `flex-basis: content` / keyword item's base is its content's, the declaration set aside, and one
             // that comes to exactly that is laid out at auto like any measured item — Chrome: a `height: 50%` child of a
             // `flex: 1 1 content; height: 200px` item that flexed to its 50px content is 0 tall, not 25.)
-            // (…and an INLINE size is definite always: the main size of a container whose inline axis runs down, or that of
-            // an item whose own does, csswg-drafts #1679; and so is the main size of an item of a definite `flex-basis`, §9.8)
-            let definite = !percentage_h.is_nan() || inline_is_y || k.block_axis_is_x || (k.flex_basis_kw == 0 && !is_auto(k.flex_basis_at(percentage_h)));
+            // (…and an INLINE size is definite always: the main size of an item whose inline axis runs along it, an orthogonal
+            // flow root, csswg-drafts #1679; and so is the main size of an item of a definite `flex-basis`, §9.8)
+            let definite = !percentage_h.is_nan() || inputs[c].get().orthogonal || (k.flex_basis_kw == 0 && !is_auto(k.flex_basis_at(percentage_h)));
             let imposed = restretched[p] || reshaped || (!is_auto(decl_h[p]) && !base_measured[p]) ||
                           measured[p].map_or(true, |m| m.w != width[p] || m.h != h || (definite && m.stale));
             // (…a table never `AsTall`: that holds the box between bounds, and the bounds of a table are its grid's, its
@@ -7012,7 +7299,7 @@ impl<'a> Held<'a> {
             for &c in items {
                 let k = inputs[c].get();
                 if k.out_of_flow == 0 && k.flex_stretch {
-                    held.hold(c, k.with_imposed_height((cross - Input::m(k.mt) - Input::m(k.mb)).max(0.0)));
+                    held.hold(c, k.with_outer_height((cross - Input::m(k.mt) - Input::m(k.mb)).max(0.0)));
                 }
             }
         }
@@ -7041,9 +7328,9 @@ fn measure_flex(
 ) -> MInfo {
     let sized = inputs[i].get().with_imposed_height(imposed_h).with_ratio_height(w);
     let n = sized.with_contained_height();
-    // (…the height size containment gives is one its lines are laid out in, and definite only where it is the INLINE size: a
-    // percentage, a ratio and a flexed item's contents read `own`)
-    let own = if n.block_axis_is_x { n } else { sized };
+    // (…the height size containment gives is one its lines are laid out in, and no definite one: a percentage, a ratio and a
+    // flexed item's contents read `own`)
+    let own = sized;
     let content_w = n.content_w(w);
     let content_left_rel = n.bl + n.pl;
     let content_top_rel = n.bt + n.pt;
@@ -7110,7 +7397,7 @@ fn measure_flex(
         let cap_main = if is_auto(n.max_h) || n.max_h < 0.0 { f64::NAN } else { (to_border_y(n.max_h) - edges_y).max(0.0).max(min_main) };
         let main = n.content_h_or_floor();
         let capacity = if height_definite { main } else { cap_main };
-        let sizes = match flex_column_sizes(&kids, &flow, &mut lines, &mut col_line_crosses, content_w, main, main_basis, n.block_axis_is_x, height_definite, capacity, cap_main, gap, cross_gap, n.flex_wrap, n.flex_align_content, inputs, runs, run_texts, grids, children, boxes, failed) {
+        let sizes = match flex_column_sizes(&kids, &flow, &mut lines, &mut col_line_crosses, content_w, main, main_basis, height_definite, capacity, cap_main, gap, cross_gap, n.flex_wrap, n.flex_align_content, inputs, runs, run_texts, grids, children, boxes, failed) {
             Some(sz) => sz,
             None => {
                 failed.set(true);
@@ -8068,7 +8355,7 @@ fn measure_table(
             Some(v) => v,
             None => return bail(failed),
         };
-        used_width(&n, imin.max(w.min(imax)))
+        own_used_width(&n, imin.max(w.min(imax)))
     } else {
         w
     };
@@ -8611,7 +8898,16 @@ impl Drop for IwMemo {
         IW_MEMO.with(|m| *m.borrow_mut() = self.0.take());
     }
 }
+// The intrinsic widths box `i` contributes to its parent's (`frame_widths`), or — an orthogonal flow root — its block size
+// (`orthogonal_contribution`), which is what its parent's inline axis runs along.
 fn intrinsic_widths(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Widths {
+    if inputs[i].get().orthogonal {
+        return orthogonal_contribution(i, inputs, runs, run_texts, grids, children);
+    }
+    frame_widths(i, inputs, runs, run_texts, grids, children)
+}
+// …box `i`'s intrinsic widths in its own frame: its min-content and max-content inline sizes.
+fn frame_widths(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Widths {
     // The borrow is taken and released around the recursion, never across it (`intrinsic_widths_of` recurses
     // back in here). An answer may be `None`: a subtree the measure does not model is asked about as often as a
     // measurable one.
@@ -8805,9 +9101,6 @@ fn content_intrinsic(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: 
         n.group_pct_h
     } else if n.cell_pct_h_child || n.display == DISPLAY_GRID {
         f64::NAN
-    } else if n.block_axis_is_x {
-        // (…its inline size, which is definite by its least too in a flex container)
-        n.percentage_h()
     } else {
         n.definite_content_h().unwrap_or(f64::NAN)
     };
@@ -9692,8 +9985,7 @@ fn replaced_height(n: &Input, w: f64) -> f64 {
 // position, so only this pass, after the origin is added, applies the shift; children follow via `bx`/`by`).
 fn place(
     i: usize,
-    ax: f64,
-    ay: f64,
+    outer: Frame,
     inputs: &[Cell<Input>],
     runs: &[Run],
     run_texts: &[RunText],
@@ -9703,20 +9995,76 @@ fn place(
     failed: &std::cell::Cell<bool>,
 ) {
     let n = inputs[i].get();
-    boxes[i].rel = [n.rel_x - n.chain_shift[0], n.rel_y - n.chain_shift[1]];
-    boxes[i].x += ax + n.rel_x;
-    boxes[i].y += ay + n.rel_y;
-    let (bx, by) = (boxes[i].x, boxes[i].y);
-    shift_frags(i, bx, by);
+    let b = boxes[i];
+    boxes[i].rel = crate::writing_modes::physical_vec(outer.wm, [n.rel_x - n.chain_shift[0], n.rel_y - n.chain_shift[1]]);
+    let own = outer.place(&mut boxes[i], [b.x + n.rel_x, b.y + n.rel_y, b.w, b.h], &n);
+    place_contents(i, &n, own, inputs, runs, run_texts, grids, children, boxes, failed);
+}
+// …and what a placed box holds: its own lines' fragments and text pieces, its children — in flow, from the frame it lays
+// them out in, `own`, or out of flow — and the anonymous blocks of an inline box broken around its block-level ones.
+#[allow(clippy::too_many_arguments)]
+fn place_contents(
+    i: usize,
+    n: &Input,
+    own: Frame,
+    inputs: &[Cell<Input>],
+    runs: &[Run],
+    run_texts: &[RunText],
+    grids: &[f64],
+    children: &[Vec<usize>],
+    boxes: &mut [Box],
+    failed: &std::cell::Cell<bool>,
+) {
+    place_frags(i, own);
+    if let (true, Some([l, t, r, b])) = (own.turns(), boxes[i].line_rect) {
+        let [x, y, w, h] = crate::writing_modes::physical_rect(own.wm, [l, t, r - l, b - t], own.size);
+        boxes[i].line_rect = Some([x, y, x + w, y + h]);
+    }
     for &c in &children[i] {
         if inputs[c].get().out_of_flow != 0 {
-            place_out_of_flow(c, i, inputs, runs, run_texts, grids, children, boxes, failed);
+            place_out_of_flow(c, i, own, inputs, runs, run_texts, grids, children, boxes, failed);
         } else {
-            place(c, bx, by, inputs, runs, run_texts, grids, children, boxes, failed);
+            place(c, own, inputs, runs, run_texts, grids, children, boxes, failed);
         }
     }
     if n.holds_block_parts {
-        block_part_frags(i, &n, inputs, children, boxes);
+        block_part_frags(i, n, inputs, children, boxes);
+    }
+}
+// The frame a box lays its children out in (writing_modes.rs), as `place` reaches it: where it is on the page — its
+// border box's physical origin — its writing mode, and its size in that frame, `[inline, block]`.
+#[derive(Clone, Copy)]
+struct Frame {
+    origin: [f64; 2],
+    wm: u8,
+    size: [f64; 2],
+}
+impl Frame {
+    // Whether it is turned from the page's: a vertical writing mode's.
+    fn turns(&self) -> bool {
+        crate::writing_modes::is_vertical(self.wm)
+    }
+    // Box `b`, of record `n`, at `rect` in this frame, put where that is on the page — and the frame it lays its own
+    // contents out in: its writing mode's, its size there the other way round from this one's for an orthogonal flow root.
+    fn place(&self, b: &mut Box, rect: [f64; 4], n: &Input) -> Frame {
+        let [x, y, w, h] = crate::writing_modes::physical_rect(self.wm, rect, self.size);
+        (b.x, b.y, b.w, b.h) = (self.origin[0] + x, self.origin[1] + y, w, h);
+        Frame { origin: [b.x, b.y], wm: n.wm, size: if crate::writing_modes::is_vertical(n.wm) { [h, w] } else { [w, h] } }
+    }
+    // …the page's rectangle `[x, y, w, h]` as this frame has it,
+    fn from_page(&self, [x, y, w, h]: [f64; 4]) -> [f64; 4] {
+        let ([dx, dy], [lw, lh]) = ([x - self.origin[0], y - self.origin[1]], self.size);
+        match self.wm {
+            crate::writing_modes::WM_VERTICAL_RL | crate::writing_modes::WM_SIDEWAYS_RL => [dy, lh - dx - w, h, w],
+            crate::writing_modes::WM_VERTICAL_LR => [dy, dx, h, w],
+            crate::writing_modes::WM_SIDEWAYS_LR => [lw - dy - h, dx, h, w],
+            _ => [dx, dy, w, h],
+        }
+    }
+    // …and the rectangle `[x, y, w, h]` in it, as the page's.
+    fn to_page(&self, rect: [f64; 4]) -> [f64; 4] {
+        let [x, y, w, h] = crate::writing_modes::physical_rect(self.wm, rect, self.size);
+        [self.origin[0] + x, self.origin[1] + y, w, h]
     }
 }
 
@@ -9896,6 +10244,7 @@ fn between_insets(size: f64, [start, room, cb]: [f64; 3], margins: [f64; 2], aut
 fn place_out_of_flow(
     c: usize,
     parent: usize,
+    frame: Frame,
     inputs: &[Cell<Input>],
     runs: &[Run],
     run_texts: &[RunText],
@@ -9908,9 +10257,11 @@ fn place_out_of_flow(
     // (its border box less its borders, final by the time `place` reaches here), from its fragments where it is an
     // inline box of the pass, else the rectangle the walk wrote into `cb_rect` for a CB outside the pass (the
     // viewport, an ancestor above the root).
+    // …all of it in the frame of the parent it is laid out in (`frame`): its insets and margins are of that frame's sides
+    // (writing_modes.rs), and so is its static position.
     let declared = inputs[c].get();
     let mut area = None;
-    let (cb_x, cb_y, cb_w, cb_h) = if declared.cb_index == CB_RECT {
+    let page_cb = if declared.cb_index == CB_RECT {
         (declared.cb_rect[0], declared.cb_rect[1], declared.cb_rect[2], declared.cb_rect[3])
     } else if declared.cb_index == CB_INLINE {
         match inline_padding_box(declared.cb_rect[0] as usize, declared.cb_rect[1] as usize, c, inputs, boxes) {
@@ -9936,6 +10287,7 @@ fn place_out_of_flow(
             (x + rect[0], y + rect[1], rect[2], rect[3])
         }
     };
+    let [cb_x, cb_y, cb_w, cb_h] = frame.from_page([page_cb.0, page_cb.1, page_cb.2, page_cb.3]);
     // …which is what this box's percentages resolve against — its sizes and edges (`with_percent_sizes`) and its
     // insets — written back before it is measured.
     let n = declared.with_percent_sizes(cb_w, cb_h);
@@ -10024,15 +10376,17 @@ fn place_out_of_flow(
     // flex container, the box aligned as the line's sole item (§4.1: justify-content along the main axis, its own
     // align-self across, its MARGIN box being what is aligned).
     let pn = inputs[parent].get();
-    let (px, py) = (boxes[parent].x, boxes[parent].y);
+    let (px, py) = (0.0, 0.0);
+    let [parent_w, parent_h] = frame.size;
     let (static_x, static_y) = if n.static_corner == STATIC_CORNER_MARKER {
         // An OUTSIDE marker, its containing block its item (walk.rs `marker_record`): its end margin edge against the item's
         // content edge on the start side, its first baseline on the item's — its top on the content's, where the item has
         // none (Chrome and Firefox). Horizontal writing modes only, so far: a vertical item's start side is its top.
         let item = inputs[declared.cb_index as usize].get();
         let x = if item.from_right() { cb_x + cb_w - item.pr + mx_lead } else { cb_x + item.pl - w - mx_trail };
+        let item_y = frame.from_page([boxes[declared.cb_index as usize].x, boxes[declared.cb_index as usize].y, boxes[declared.cb_index as usize].w, boxes[declared.cb_index as usize].h])[1];
         let y = match boxes[declared.cb_index as usize].first_baseline {
-            Some(b) => boxes[declared.cb_index as usize].y + b - boxes[c].first_baseline.unwrap_or(h),
+            Some(b) => item_y + b - boxes[c].first_baseline.unwrap_or(h),
             None => cb_y + item.pt + my_lead,
         };
         (x, y)
@@ -10042,8 +10396,8 @@ fn place_out_of_flow(
         (cb_x + cb_w - w - mx_trail, cb_y + my_lead)
     } else if pn.display == DISPLAY_FLEX {
         let (ix, iy) = (px + pn.bl + pn.pl, py + pn.bt + pn.pt);
-        let inner_w = pn.content_w(boxes[parent].w);
-        let inner_h = (boxes[parent].h - pn.edges_y()).max(0.0);
+        let inner_w = pn.content_w(parent_w);
+        let inner_h = (parent_h - pn.edges_y()).max(0.0);
         let (main_size, cross_size) = if pn.flex_main_is_x { (inner_w, inner_h) } else { (inner_h, inner_w) };
         let main_box = if pn.flex_main_is_x { w } else { h };
         // The leading main margin is the one on the main-START side (the far physical side on a reversed axis).
@@ -10081,7 +10435,7 @@ fn place_out_of_flow(
         let (at_x, at_y, room_w, room_h) = if n.cb_index == parent as i32 {
             (cb_x, cb_y, cb_w, cb_h)
         } else {
-            (px + pn.bl + pn.pl, py + pn.bt + pn.pt, pn.content_w(boxes[parent].w), (boxes[parent].h - pn.edges_y()).max(0.0))
+            (px + pn.bl + pn.pl, py + pn.bt + pn.pt, pn.content_w(parent_w), (parent_h - pn.edges_y()).max(0.0))
         };
         let (x, _) = item_place(w, room_w, [ml, mr], [false; 2], n.grid_self[0], pn.from_right());
         let (y, _) = item_place(h, room_h, [mt, mb], [false; 2], n.grid_self[1], false);
@@ -10113,21 +10467,13 @@ fn place_out_of_flow(
     } else {
         static_y
     };
-    boxes[c].x = x;
-    boxes[c].y = y;
     boxes[c].used_margins = if am != 0 { Some([my_lead, mx_trail, my_trail, mx_lead]) } else { None };
     boxes[c].area = area;
-    shift_frags(c, x, y);   // …and its own lines' inline fragments with it, as `place` moves a flowed box's
-    for &cc in &children[c] {
-        if inputs[cc].get().out_of_flow != 0 {
-            place_out_of_flow(cc, c, inputs, runs, run_texts, grids, children, boxes, failed);
-        } else {
-            place(cc, x, y, inputs, runs, run_texts, grids, children, boxes, failed);
-        }
-    }
-    if n.holds_block_parts {
-        block_part_frags(c, &inputs[c].get(), inputs, children, boxes);
-    }
+    let n = inputs[c].get();
+    // (…at the size it was laid out at, which a table's columns can have grown past `w`)
+    let rect = [x, y, boxes[c].w, boxes[c].h];
+    let own = frame.place(&mut boxes[c], rect, &n);
+    place_contents(c, &n, own, inputs, runs, run_texts, grids, children, boxes, failed);
 }
 
 // Resolve a block's BORDER-BOX width against containing-block content width `cb_w`. auto → fill the CB
@@ -10186,26 +10532,12 @@ fn block_child_width(
     failed: &std::cell::Cell<bool>,
 ) -> f64 {
     let cn = &inputs[c].get();
-    // A box sized from its OWN CONTENT here rather than from the room on offer: an intrinsic-size KEYWORD, a
-    // vertical writing mode's auto width — and a `<button>`, which is as wide as its content wants whatever
-    // display it has and however much room it is given (HTML's button layout IS the shrink-to-fit algorithm).
-    // A block-level one filling its container would be 900px of clickable target where Chrome draws 132.
-    //
-    // …except for an ANONYMOUS block box, which the flow creates and gives its parent's content width outright.
-    // A mixed block's group inherits the parent's `writing-mode` like any anonymous box, so the vertical arm
-    // above would catch it and shrink-to-fit it — and then a `text-align: center` would have nothing to centre
-    // in (the atomic at 28.8 rather than 145.5). KNOWN GAP: vertical text is not laid out — the atomic sits at
-    // the same `y` and moves along `x` — and Chrome, which does lay it out, says 262.5/28.81 to our 145.5/19.
-    // Real vertical inline layout is its own project.
-    // …and the exemption is the TEXT BLOCK specifically, not "anonymous". The other three anonymous kinds take
-    // their width from somewhere else entirely — a cell from its COLUMN, a grid item from its AREA — and none
-    // of them reaches block flow today (`measure` routes on `display` with no fallback, and an instrumented run
-    // over ~90k corpus shapes saw only `DISPLAY_TEXT_BLOCK` arrive here) — block-in-inline's split included, whose
-    // pieces are text blocks of this kind and whose blocks are the block's own children (walk.rs `mixed_block`). A
-    // blanket `is_anonymous()` would hand any anonymous box a later kind makes its parent's width without anyone
-    // deciding that it should get one.
-    let anon_group = cn.is_anonymous() && cn.display == DISPLAY_TEXT_BLOCK;
-    let content_sized = cn.width_kw != 0 || (is_auto(cn.width) && ((cn.block_axis_is_x && !anon_group) || cn.is_button));
+    // A box sized from its OWN CONTENT here rather than from the room on offer: an intrinsic-size KEYWORD, an orthogonal
+    // flow root — whose width here is its block size, which its content gives it (`used_width`) — and a `<button>`, which
+    // is as wide as its content wants whatever display it has and however much room it is given (HTML's button layout IS
+    // the shrink-to-fit algorithm). A block-level one filling its container would be 900px of clickable target where
+    // Chrome draws 132.
+    let content_sized = cn.width_kw != 0 || cn.orthogonal || (is_auto(cn.width) && cn.is_button);
     if !content_sized {
         return ratio_floor(c, resolve_width(cn, avail), inputs, runs, run_texts, grids, children);
     }
@@ -10247,7 +10579,8 @@ fn content_sized_width(
     children: &[Vec<usize>],
 ) -> Option<f64> {
     let cn = &inputs[c].get();
-    match cn.width_kw {
+    // (…an orthogonal flow root's keyword is of its INLINE size, which its parent's width is not)
+    match if cn.orthogonal { 0 } else { cn.width_kw } {
         0 => shrink_to_fit_width(c, room, inputs, runs, run_texts, grids, children),
         kw => intrinsic_widths(c, inputs, runs, run_texts, grids, children)
             .map(|(imin, imax)| keyword_width(kw, imin, imax, room, cn.pct_edges_x())),
@@ -10306,7 +10639,13 @@ fn stretched_width(n: &Input, room: f64) -> f64 {
     let (least, most) = n.width_bounds();
     clamp_min_max(room, least, most).max(n.edges_x())
 }
+// …as its PARENT lays it out: an orthogonal flow root's width there is its block size (its own frame's height), declared
+// or `auto_w`, within its min / max-height.
 fn used_width(n: &Input, auto_w: f64) -> f64 {
+    own_used_width(&n.outer(), auto_w)
+}
+// …and in its own frame.
+fn own_used_width(n: &Input, auto_w: f64) -> f64 {
     if n.replaced {
         return replaced_box(n, auto_w).0;
     }
@@ -10464,7 +10803,9 @@ mod tests {
             clip: 0,
             is_button: false,
             self_sizes: false,
-            block_axis_is_x: false,
+            orthogonal: false,
+            wm: 0,
+            orth_room: f64::NAN,
             decl_edges_x: 0.0,
             decl_margin_x: 0.0,
             cell_pct: f64::NAN,
@@ -10539,7 +10880,7 @@ mod tests {
         let mut b = blk(2.0, 0);
         b.height = 30.0;
         let inputs = vec![blk(0.0, -1), a, b];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!(bx[1], Box { nid: 1.0, x: 0.0, y: 0.0, w: 800.0, h: 50.0, first_baseline: None, last_baseline: None, inline_block_baseline: None, natural_h: None, clamped_h: false, cb_w: Some(800.0), used_margins: None, rel: [0.0; 2], edges: Some([0.0; 12]), out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None });
         assert_eq!(bx[2], Box { nid: 2.0, x: 0.0, y: 50.0, w: 800.0, h: 30.0, first_baseline: None, last_baseline: None, inline_block_baseline: None, natural_h: None, clamped_h: false, cb_w: Some(800.0), used_margins: None, rel: [0.0; 2], edges: Some([0.0; 12]), out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None });
         assert_eq!(bx[0].h, 80.0); // root auto height = 50 + 30
@@ -10556,7 +10897,7 @@ mod tests {
         let mut a = blk(1.0, 0);
         a.height = 10.0;
         a.mt = 16.0;
-        let bx = boxes(layout_block(&[root, a], &[], &[], &[], &[], &[], f64::NAN, f64::NAN, 800.0, false));
+        let bx = boxes(layout_block(&[root, a], &[], &[], &[], &[], &[], f64::NAN, f64::NAN, 800.0, 600.0, 0, false));
         assert_eq!([bx[0].x, bx[0].y, bx[0].w], [300.0, 16.0, 200.0]);
         assert_eq!([bx[1].x, bx[1].y], [300.0, 16.0]);
         // …and in an rtl root element, from the right: its lead is its RIGHT margin.
@@ -10564,7 +10905,7 @@ mod tests {
         root.width = 200.0;
         root.ml = 30.0;
         root.mr = 10.0;
-        let bx = boxes(layout_block(&[root], &[], &[], &[], &[], &[], f64::NAN, f64::NAN, 800.0, true));
+        let bx = boxes(layout_block(&[root], &[], &[], &[], &[], &[], f64::NAN, f64::NAN, 800.0, 600.0, 0, true));
         assert_eq!([bx[0].x, bx[0].y], [590.0, 0.0]);
     }
 
@@ -10582,7 +10923,7 @@ mod tests {
         let mut b = blk(2.0, 0);
         b.height = 10.0; // auto width → fills 300
         let inputs = vec![root, a, b];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 300.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 300.0, 600.0, 0, false));
         assert_eq!([bx[1].x, bx[1].w], [180.0, 100.0]); // fixed child at the right, inset by its right margin
         assert_eq!([bx[2].x, bx[2].w], [0.0, 300.0]);   // auto-width child fills and sits at content-left
     }
@@ -10601,7 +10942,7 @@ mod tests {
         a.height_adjoins = false;
         a.bottom_adjoins = false;
         let inputs = vec![blk(0.0, -1), a];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!([bx[1].w, bx[1].h], [100.0, 30.0]); // width keeps 100 (> edges 30); height floored to 30
     }
 
@@ -10621,7 +10962,7 @@ mod tests {
         let mut c = blk(2.0, 1);
         c.height = 20.0;
         let inputs = vec![blk(0.0, -1), a, c];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 100.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 100.0, 600.0, 0, false));
         // a is the first child of an OPEN-top root, so its margin-top collapses through the root and is
         // absorbed (§8.3.1) — a sits at the root's content top (y = 0), not pushed down by its own margin.
         // (This is what a body's first child does — the margin escapes to the top.) Border-box width =
@@ -10643,7 +10984,7 @@ mod tests {
         a.max_w = 150.0;
         a.height = 40.0;
         let inputs = vec![blk(0.0, -1), a];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!(bx[1].w, 150.0); // clamped by max-width (border-box)
     }
 
@@ -10667,7 +11008,7 @@ mod tests {
         c.height_adjoins = false;
         c.bottom_adjoins = false;
         let inputs = vec![blk(0.0, -1), a, b, c];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!(bx[2].y, 70.0); // B placed at its top-only run (A.mb 0 vs B.mt 20)
         assert_eq!(bx[2].h, 0.0);
         assert_eq!(bx[3].y, 90.0); // C after the collapsed 40px run
@@ -10694,7 +11035,7 @@ mod tests {
         c.bottom_adjoins = false;
         c.mt = 20.0;
         let inputs = vec![blk(0.0, -1), a, p, empty, c];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!(bx[4].y, 80.0); // C after the run collapsed through the empty wrapper
     }
 
@@ -10712,7 +11053,7 @@ mod tests {
         f.height_adjoins = false;
         f.bottom_adjoins = false;
         let inputs = vec![blk(0.0, -1), owner, f];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!(bx[1].h, 120.0); // owner contains the float
         assert_eq!(bx[2], Box { nid: 2.0, x: 0.0, y: 0.0, w: 80.0, h: 120.0, first_baseline: None, last_baseline: None, inline_block_baseline: None, natural_h: None, clamped_h: false, cb_w: Some(800.0), used_margins: None, rel: [0.0; 2], edges: Some([0.0; 12]), out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None });
     }
@@ -10739,7 +11080,7 @@ mod tests {
         b.height_adjoins = false;
         b.bottom_adjoins = false;
         let inputs = vec![blk(0.0, -1), owner, a, b];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!(bx[2].y, 0.0); // first float at the top
         assert_eq!(bx[3].y, 40.0); // second drops below the first
         assert_eq!(bx[3].x, 0.0); // …back at the left edge
@@ -10787,7 +11128,7 @@ mod tests {
             let mut f = flex(0.0, -1, 600.0);
             f.flex_justify = code;
             let inputs = vec![f, item(1.0, 0, 100.0, 30.0), item(2.0, 0, 100.0, 30.0), item(3.0, 0, 100.0, 30.0)];
-            let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+            let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
             assert_eq!([bx[1].x, bx[2].x, bx[3].x], xs, "justify code {code}");
         }
     }
@@ -10797,14 +11138,14 @@ mod tests {
         let mut f = flex(0.0, -1, 600.0);
         f.flex_main_gap = 20.0;
         let inputs = vec![f, item(1.0, 0, 100.0, 30.0), item(2.0, 0, 100.0, 30.0), item(3.0, 0, 100.0, 30.0)];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!([bx[1].x, bx[2].x, bx[3].x], [0.0, 120.0, 240.0]); // 100 + 20 gap
 
         // A left margin on the middle item pushes it (and the run after) right.
         let mut m = item(2.0, 0, 100.0, 30.0);
         m.ml = 15.0;
         let inputs = vec![flex(0.0, -1, 600.0), item(1.0, 0, 100.0, 30.0), m, item(3.0, 0, 100.0, 30.0)];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!([bx[1].x, bx[2].x, bx[3].x], [0.0, 115.0, 215.0]);
     }
 
@@ -10819,7 +11160,7 @@ mod tests {
             let mut a = item(1.0, 0, 100.0, 30.0);
             a.flex_cross_align = code;
             let inputs = vec![f, a];
-            let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+            let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
             assert_eq!(bx[1].y, y, "align code {code}");
             assert_eq!(bx[0].h, 90.0);
         }
@@ -10835,7 +11176,7 @@ mod tests {
         let mut b = baseline_item(2.0, 0, 16.0, 18.0, 14.0);
         b.flex_cross_align = CROSS_BASELINE;
         let inputs = vec![f, a, b];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!([bx[1].y, bx[2].y], [0.0, 15.0]);
         assert_eq!(bx[0].h, 37.0); // auto height = the baseline group's extent
     }
@@ -10852,7 +11193,7 @@ mod tests {
         abs.inset_left = 20.0;
         abs.inset_top = 10.0;
         let inputs = vec![f, a, abs];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!([bx[1].x, bx[1].y], [0.0, 0.0]); // in-flow item at the start
         assert_eq!([bx[2].x, bx[2].y], [20.0, 10.0]); // abspos at origin + (20,10)
     }
@@ -10868,7 +11209,7 @@ mod tests {
         abs.out_of_flow = 1;
         abs.cb_index = 0;
         let inputs = vec![f, a, abs];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!(bx[0].h, 20.0); // auto height = in-flow cross, not the 99px abspos
         assert_eq!(bx[1].x, 125.0); // center: (300-50)/2, abspos not in the free space
     }
@@ -10884,7 +11225,7 @@ mod tests {
         let mut bx2 = item(2.0, 0, 40.0, 60.0);
         bx2.flex_cross_align = CROSS_BASELINE;
         let inputs = vec![f, t, bx2];
-        let b = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let b = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!([b[1].y, b[2].y], [31.0, 0.0]);
         assert_eq!(b[0].h, 68.0);
     }
@@ -10902,7 +11243,7 @@ mod tests {
         let mut b = baseline_item(2.0, 0, 16.0, 18.0, 14.0);
         b.flex_cross_align = CROSS_BASELINE_LAST;
         let inputs = vec![f, a, b];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!([bx[1].y, bx[2].y], [43.0, 58.0]);
     }
 
@@ -10919,7 +11260,7 @@ mod tests {
         let mut b = baseline_item(2.0, 0, 16.0, 18.0, 14.0);
         b.flex_cross_align = CROSS_BASELINE_LAST;
         let inputs = vec![f, a, b];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!([bx[1].y, bx[2].y], [0.0, 62.0]);
     }
 
@@ -10937,7 +11278,7 @@ mod tests {
         let mut b = item(2.0, 0, 100.0, 30.0);
         b.flex_item_auto = 1; // main-start-side (left) margin is auto
         let inputs = vec![f, item(1.0, 0, 100.0, 30.0), b, item(3.0, 0, 100.0, 30.0)];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!([bx[1].x, bx[2].x, bx[3].x], [0.0, 400.0, 500.0]);
     }
 
@@ -10950,7 +11291,7 @@ mod tests {
         let mut b = item(2.0, 0, 100.0, 30.0);
         b.flex_item_auto = 1; // main-start-side (left) auto
         let inputs = vec![flex(0.0, -1, 600.0), a, b];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         // free = 600 - 200 = 400, each = 200. a at 0; after a: +100 +200(a.mr) → 300; b.ml auto +200 → 500.
         assert_eq!([bx[1].x, bx[2].x], [0.0, 500.0]);
     }
@@ -10968,7 +11309,7 @@ mod tests {
             let mut a = item(1.0, 0, 100.0, 30.0);
             a.flex_item_auto = bits;
             let inputs = vec![f, a];
-            let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+            let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
             assert_eq!(bx[1].y, y, "cross-auto bits {bits}");
         }
     }
@@ -10980,7 +11321,7 @@ mod tests {
         let mut a = item(1.0, 0, 50.0, 30.0);
         a.flex_item_auto = 12;
         let inputs = vec![flex_col(0.0, -1, 200.0), a];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!(bx[1].x, 75.0); // (200 - 50) / 2
     }
 
@@ -10995,7 +11336,7 @@ mod tests {
         let mut b = item(2.0, 0, 80.0, 50.0);
         b.flex_cross_align = 1;
         let inputs = vec![f, a, b];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!(bx[0].h, 100.0); // box grown by min-height
         assert_eq!(bx[1].y, 35.0);  // 30px item centred in the 100px line
         assert_eq!(bx[2].y, 25.0);  // 50px item too
@@ -11010,7 +11351,7 @@ mod tests {
         let mut a = item(1.0, 0, 100.0, 30.0);
         a.flex_cross_align = 1; // center
         let inputs = vec![f, a];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!(bx[0].h, 20.0);
         assert_eq!(bx[1].y, -5.0);
     }
@@ -11018,7 +11359,7 @@ mod tests {
     #[test]
     fn flex_column_stacks_items_and_auto_height_sums_them() {
         let inputs = vec![flex_col(0.0, -1, 200.0), item(1.0, 0, 50.0, 30.0), item(2.0, 0, 50.0, 30.0), item(3.0, 0, 50.0, 30.0)];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!([bx[1].y, bx[2].y, bx[3].y], [0.0, 30.0, 60.0]); // stacked down the main (Y) axis
         assert_eq!([bx[1].x, bx[2].x, bx[3].x], [0.0, 0.0, 0.0]);   // cross-start on X
         assert_eq!(bx[0].h, 90.0); // auto main = Σ item heights
@@ -11033,7 +11374,7 @@ mod tests {
         f.bottom_adjoins = false;
         f.flex_justify = 1; // center
         let inputs = vec![f, item(1.0, 0, 50.0, 30.0), item(2.0, 0, 50.0, 30.0), item(3.0, 0, 50.0, 30.0)];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         // free = 200 - 90 = 110; center lead = 55 → y 55 / 85 / 115.
         assert_eq!([bx[1].y, bx[2].y, bx[3].y], [55.0, 85.0, 115.0]);
         assert_eq!(bx[0].h, 200.0);
@@ -11044,7 +11385,7 @@ mod tests {
         let mut a = item(1.0, 0, 50.0, 30.0);
         a.flex_cross_align = 1; // center on the cross (X) axis
         let inputs = vec![flex_col(0.0, -1, 200.0), a];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!(bx[1].x, 75.0); // (200 - 50) / 2
     }
 
@@ -11056,7 +11397,7 @@ mod tests {
         f.min_h = 200.0;
         f.flex_justify = 1; // center
         let inputs = vec![f, item(1.0, 0, 100.0, 30.0), item(2.0, 0, 100.0, 30.0)];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!(bx[0].h, 200.0);
         assert_eq!([bx[1].y, bx[2].y], [70.0, 100.0]); // free = 200-60 = 140, center lead 70
     }
@@ -11069,7 +11410,7 @@ mod tests {
         f.max_h = 40.0;
         let rigid = |nid| Input { flex_shrink: 0.0, ..item(nid, 0, 100.0, 30.0) };
         let inputs = vec![f, rigid(1.0), rigid(2.0), rigid(3.0)];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!(bx[0].h, 40.0); // box capped by max-height
         assert_eq!([bx[1].y, bx[2].y, bx[3].y], [0.0, 30.0, 60.0]); // items overflow (free = 40 - 90 < 0)
     }
@@ -11085,7 +11426,7 @@ mod tests {
         f.min_h = 90.0;
         f.flex_justify = 2; // end
         let inputs = vec![f, item(1.0, 0, 100.0, 30.0)];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!(bx[0].h, 90.0);
         assert_eq!(bx[1].y, 60.0); // extent 90, free 60, end
     }
@@ -11095,7 +11436,7 @@ mod tests {
         let mut f = flex(0.0, -1, 600.0);
         f.flex_main_reverse = true;
         let inputs = vec![f, item(1.0, 0, 100.0, 30.0), item(2.0, 0, 100.0, 30.0), item(3.0, 0, 100.0, 30.0)];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!([bx[1].x, bx[2].x, bx[3].x], [500.0, 400.0, 300.0]); // first item rightmost, packed at the right
         assert_eq!([bx[1].y, bx[2].y, bx[3].y], [0.0, 0.0, 0.0]);       // cross still forward
     }
@@ -11108,7 +11449,7 @@ mod tests {
         f.height_adjoins = false;
         f.bottom_adjoins = false;
         let inputs = vec![f, item(1.0, 0, 50.0, 30.0), item(2.0, 0, 50.0, 30.0)];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!([bx[1].y, bx[2].y], [170.0, 140.0]); // first item at the bottom (200-30), packed at main-start
         assert_eq!([bx[1].x, bx[2].x], [0.0, 0.0]);
     }
@@ -11121,7 +11462,7 @@ mod tests {
         let mut a = item(1.0, 0, 100.0, 30.0);
         a.mr = 20.0; // leading margin on a reversed row
         let inputs = vec![f, a, item(2.0, 0, 100.0, 30.0)];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         // item a: abstract at = 0 + lead(mr 20) = 20, size 100 → main_phys = 600 - 20 - 100 = 480.
         assert_eq!(bx[1].x, 480.0);
         // item 2: abstract at advances by a's outer (20+100) then its own lead(0) → 120; phys = 600-120-100=380.
@@ -11134,7 +11475,7 @@ mod tests {
         let mut f = flex(0.0, -1, 250.0);
         f.flex_wrap = true;
         let inputs = vec![f, item(1.0, 0, 100.0, 30.0), item(2.0, 0, 100.0, 30.0), item(3.0, 0, 100.0, 30.0)];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!((bx[1].x, bx[1].y), (0.0, 0.0));
         assert_eq!((bx[2].x, bx[2].y), (100.0, 0.0)); // second item fits on line 0
         assert_eq!((bx[3].x, bx[3].y), (0.0, 30.0));  // third wraps to line 1
@@ -11151,7 +11492,7 @@ mod tests {
         f.bottom_adjoins = false;
         f.flex_align_content = 1; // center
         let inputs = vec![f, item(1.0, 0, 100.0, 30.0), item(2.0, 0, 100.0, 30.0), item(3.0, 0, 100.0, 30.0)];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!(bx[1].y, 70.0); // line 0 at the centred stack start
         assert_eq!(bx[3].y, 100.0); // line 1 = 70 + 30
         assert_eq!(bx[0].h, 200.0);
@@ -11163,7 +11504,7 @@ mod tests {
         f.flex_wrap = true;
         f.flex_cross_gap = 10.0;
         let inputs = vec![f, item(1.0, 0, 100.0, 30.0), item(2.0, 0, 100.0, 30.0), item(3.0, 0, 100.0, 30.0)];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!(bx[3].y, 40.0); // 30 (line 0) + 10 (cross gap)
         assert_eq!(bx[0].h, 70.0); // 30 + 10 + 30
     }
@@ -11171,7 +11512,7 @@ mod tests {
     #[test]
     fn flex_row_auto_height_wraps_the_tallest_item() {
         let inputs = vec![flex(0.0, -1, 600.0), item(1.0, 0, 100.0, 30.0), item(2.0, 0, 100.0, 50.0)];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!(bx[0].h, 50.0); // auto height = tallest item outer
     }
 
@@ -11221,7 +11562,7 @@ mod tests {
             cell(6.0, 5, 62.0, 42.0, 0, 1, 1), // 6 td(1,0)
             cell(7.0, 5, 82.0, 42.0, 1, 1, 1), // 7 td(1,1)
         ];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!([bx[0].x, bx[0].y, bx[0].w, bx[0].h], [0.0, 0.0, 156.0, 86.0]); // table
         assert_eq!([bx[1].x, bx[1].y, bx[1].w, bx[1].h], [4.0, 4.0, 148.0, 78.0]); // tbody
         assert_eq!([bx[2].x, bx[2].y, bx[2].w, bx[2].h], [4.0, 4.0, 148.0, 32.0]); // tr0
@@ -11241,7 +11582,7 @@ mod tests {
             cell(2.0, 1, 40.0, 20.0, 0, 1, 1), // 2 td
             cell(3.0, 1, 60.0, 20.0, 1, 1, 1), // 3 td
         ];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!([bx[0].w, bx[0].h], [109.0, 26.0]); // 40+60 + 3*3 ; 20 + 2*3
         assert_eq!([bx[1].x, bx[1].y], [3.0, 3.0]); // row at (sx, sy)
         assert_eq!([bx[2].x, bx[2].y], [3.0, 3.0]); // td0
@@ -11260,7 +11601,7 @@ mod tests {
             rowel(4.0, 0),
             cell(5.0, 4, 40.0, 20.0, 0, 1, 1), // row 1 has only col 0
         ];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!(bx[0].w, 102.0); // 4+40+4+50+4 (2 columns)
         assert_eq!([bx[2].x, bx[3].x], [4.0, 48.0]); // row 0 cols
         assert_eq!([bx[5].x, bx[5].y], [4.0, 28.0]); // row 1 col 0
@@ -11281,7 +11622,7 @@ mod tests {
             cell(7.0, 5, 42.0, 20.0, 1, 1, 1), // 7 col 1
             cell(8.0, 5, 52.0, 20.0, 2, 1, 1), // 8 col 2
         ];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!([bx[0].w, bx[0].h], [142.0, 54.0]); // 4+32+4+42+4+52+4 ; 4+22+4+20+4
         assert_eq!([bx[3].x, bx[3].y, bx[3].w], [4.0, 4.0, 78.0]); // the colspan cell at col 0
         assert_eq!([bx[4].x, bx[4].y], [86.0, 4.0]); // col 2
@@ -11301,7 +11642,7 @@ mod tests {
             rowel(5.0, 1),                     // 5 tr1
             cell(6.0, 5, 52.0, 37.0, 1, 1, 1), // 6 col 1, row 1
         ];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!([bx[0].w, bx[0].h], [96.0, 71.0]); // 4+32+4+52+4 ; 4+22+4+37+4
         assert_eq!([bx[3].x, bx[3].y, bx[3].h], [4.0, 4.0, 63.0]); // the rowspan cell
         assert_eq!([bx[4].x, bx[4].y], [40.0, 4.0]); // col 1 row 0
@@ -11330,7 +11671,7 @@ mod tests {
             cell(6.0, 5, 46.0, 36.0, 0, 1, 1), // 6
             cell(7.0, 5, 56.0, 36.0, 1, 1, 1), // 7
         ];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!([bx[0].w, bx[0].h], [106.0, 66.0]); // Σtracks (102 / 62) + the table's own edges (2 each side)
         assert_eq!([bx[3].x, bx[3].y], [2.0, 2.0]); // content origin = the table border (no padding, no spacing)
         assert_eq!(bx[4].x, 48.0); // 2 + 46 (cells meet, no spacing)
@@ -11353,7 +11694,7 @@ mod tests {
             cell(6.0, 5, 30.0, 20.0, 0, 1, 1), // col 0
             cell(7.0, 5, 40.0, 20.0, 1, 2, 1), // cols 1-2
         ];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!([bx[0].w, bx[0].h], [90.0, 40.0]); // 50 + 0 + 40 ; two 20px rows
         assert_eq!([bx[3].x, bx[3].w], [0.0, 50.0]);  // row0: the 0-1 span
         assert_eq!([bx[4].x, bx[4].w], [50.0, 40.0]); // row0: col 2
@@ -11380,7 +11721,7 @@ mod tests {
             cell(3.0, 2, 60.0, 20.0, 0, 1, 1), // 3 td col 0
             cell(4.0, 2, 80.0, 20.0, 1, 1, 1), // 4 td col 1
         ];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         // wrapper: width = grid (60+80 + 3*4 = 152) ; height = grid (20 + 2*4 = 28) + caption 16 = 44
         assert_eq!([bx[0].w, bx[0].h], [152.0, 44.0]);
         assert_eq!([bx[1].x, bx[1].y, bx[1].w, bx[1].h], [0.0, 0.0, 100.0, 16.0]); // caption at the top
@@ -11399,7 +11740,7 @@ mod tests {
             cell(3.0, 2, 60.0, 20.0, 0, 1, 1), // 3
             cell(4.0, 2, 80.0, 20.0, 1, 1, 1), // 4
         ];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!([bx[0].w, bx[0].h], [152.0, 44.0]); // same wrapper size
         assert_eq!([bx[3].x, bx[3].y], [4.0, 4.0]); // grid NOT offset — cells at the top
         assert_eq!([bx[4].x, bx[4].y], [68.0, 4.0]);
@@ -11416,7 +11757,7 @@ mod tests {
             cell(3.0, 2, 60.0, 20.0, 0, 1, 1), // 3
             cell(4.0, 2, 80.0, 20.0, 1, 1, 1), // 4
         ];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!(bx[0].w, 300.0); // wrapper widened to the caption
         assert_eq!(bx[0].h, 44.0);
         // …and the columns share out that width: the surplus over their 60/80 maximums goes to them in
@@ -11440,7 +11781,7 @@ mod tests {
             rowel(2.0, 0),                     // 2 tr
             cell(3.0, 2, 40.0, 20.0, 0, 1, 1), // 3 td
         ];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         // wrapper: width = grid border box (40 + 2*10) unioned with the caption (60) = 60 ; height = grid 20 +
         // caption 16 + edges 20 = 56
         assert_eq!([bx[0].w, bx[0].h], [60.0, 56.0]);
@@ -11464,7 +11805,7 @@ mod tests {
             rowel(2.0, 0),
             cell(3.0, 2, 40.0, 20.0, 0, 1, 1), // 3 td
         ];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!([bx[3].x, bx[3].y], [10.0, 10.0]); // grid at the top, inside the border (no top caption)
         assert_eq!([bx[1].x, bx[1].y], [0.0, 40.0]); // caption below the bottom border: bt(10)+grid_h(20)+bb(10)
     }
@@ -11485,7 +11826,7 @@ mod tests {
             rowel(2.0, 0),
             cell(3.0, 2, 280.0, 20.0, 0, 1, 1), // 3 td filling the floored content box (300 - 2*10)
         ];
-        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+        let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!(bx[0].w, 300.0); // NOT 320 — the caption border box IS the wrapper, the border is not re-added
         assert_eq!([bx[1].x, bx[1].w], [0.0, 300.0]);
         assert_eq!([bx[3].x, bx[3].w], [10.0, 280.0]);
@@ -11508,7 +11849,7 @@ mod tests {
                 cell(3.0, 2, 60.0, 20.0, 0, 1, 1),
                 cell(4.0, 2, 80.0, 20.0, 1, 1, 1),
             ];
-            let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, false));
+            let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
             assert_eq!(bx[0].w, 152.0); // the grid's own border box
             assert_eq!([bx[1].x, bx[1].w], want);
         }

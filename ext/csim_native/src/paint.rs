@@ -28,14 +28,15 @@ use crate::style::StyleEngine;
 // The text pieces the last pass that paints placed (walk_ops.rs `paint_rows`): `[x, y, baseline, width, justify, owner,
 // placeholder, steps at, steps, rtl]` a piece — its owner the nid of the element (or generated box) it was written in, -1
 // for none; `rtl` 1 where its bidi level is odd (layout.rs `TextRow`) — its text, and the pen steps of a piece drawn a
-// character at a time, `[advance, step, size]` per character.
+// character at a time, `[advance, step, size]` per character — then the matrix that puts it on the page, the identity
+// but for a piece of a vertical writing mode, whose figures are along its line (layout.rs `text_row_matrix`).
 #[derive(Default)]
 pub(crate) struct Painted {
     pub(crate) rows: Vec<f64>,
     pub(crate) texts: Vec<Vec<u16>>,
     pub(crate) steps: Vec<f64>,
 }
-pub(crate) const ROW: usize = 10;
+pub(crate) const ROW: usize = 16;
 
 // The commands a display list is made of.
 #[derive(Clone, PartialEq)]
@@ -595,14 +596,20 @@ impl Painter<'_> {
         }
         // The piece was recorded in DOCUMENT coordinates by the flow; the box's shift is the same a rect read applies,
         // so one subtraction puts it in the frame with it — inner scrollers and sticky included.
+        // (…a vertical piece's along its line, drawn under the matrix that turns its line onto the page, the shift taken
+        // with that matrix's translation)
         let [sx, sy] = crate::geometry::scroll_shift(self.arena, box_owner);
-        let (px, baseline) = (r[0] - sx, r[2] - sy);
+        let turn = <[f64; 6]>::try_from(&r[10..16]).ok().filter(|t| *t != [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+        let (px, baseline) = if turn.is_some() { (r[0], r[2]) } else { (r[0] - sx, r[2] - sy) };
         let (x, y) = (px + self.dx, baseline + self.dy);
         let m = match crate::geometry::paint_transform(self.arena, box_owner) {
-            None => None,
             Some(None) => return,
             Some(Some(m)) if singular(&m) => return,
-            Some(Some(m)) => Some(m),
+            m => m.flatten(),
+        };
+        let m = match turn.map(|[a, b, c, d, e, f]| [a, b, c, d, e - sx, f - sy]) {
+            Some(t) => Some(m.map_or(t, |m| affine_product(&m, &t))),
+            None => m,
         };
         // Culled on the band the piece can ink — its advance, and the ascent/descent slack the untransformed test spends
         // either side of the baseline — put where the transform puts it: one `translate` on a wrapper must not un-cull
@@ -715,6 +722,17 @@ fn opaque(v: String) -> Option<String> {
 }
 // A SINGULAR matrix collapses the box onto a line — a `rotateX(90deg)` seen edge-on — and a box with no area paints
 // nothing. The canvas would still ink the degenerate rect as a hairline.
+// The affine map `a` after `b`.
+fn affine_product(a: &[f64; 6], b: &[f64; 6]) -> [f64; 6] {
+    [
+        a[0] * b[0] + a[2] * b[1],
+        a[1] * b[0] + a[3] * b[1],
+        a[0] * b[2] + a[2] * b[3],
+        a[1] * b[2] + a[3] * b[3],
+        a[0] * b[4] + a[2] * b[5] + a[4],
+        a[1] * b[4] + a[3] * b[5] + a[5],
+    ]
+}
 fn singular(m: &[f64; 6]) -> bool {
     m[0] * m[3] - m[1] * m[2] == 0.0
 }

@@ -518,23 +518,23 @@ RSpec.describe 'Rust walk coverage', engine_global: true do
     expect(s.evaluate_script('JSON.stringify(RustyRacer.steps.nativeLayoutStats().rustFellBack)')).to eq('{}')
   end
 
-  # A root element in a vertical writing mode is sized as every vertical block is — its auto width from its content —
-  # and placed at its margins, not given the initial containing block's width at 0,0 whatever its margins say. Chrome
-  # (800px window): `vertical-lr` puts the html at 7,5 and 109 wide, its columns'; a `vertical-rl` one sits at the RIGHT
-  # edge (684), which no box here does — vertical flow is not laid out.
+  # A root element in a vertical writing mode is sized as every vertical block is — its block size, its width, from its
+  # content, its last child's block-end margin collapsing through the body's — and placed at its margins, not given the
+  # initial containing block's width at 0,0 whatever its margins say. Chrome: `vertical-lr` puts the html at 7,5 and
+  # 109 wide, the body 90 (3 + 90 + the `<p>`'s 16).
   it 'lays out a root element in a vertical writing mode' do
     s = page(
       '<html style="writing-mode: vertical-lr; margin: 5px 7px; font: 16px monospace"><body style="margin: 3px">' \
       '<div>abc</div><div style="width: 30px; height: 40px"></div><p>hello world</p></body></html>'
     )
     html, body = s.evaluate_script("['html', 'body'].map((t) => { const r = document.querySelector(t).getBoundingClientRect(); return [r.x, r.y, r.width]; })")
-    expect(html[0, 2]).to eq([7, 5])
-    expect(html[2]).to eq(body[2] + 6)
+    expect(html).to eq([7, 5, 109])
+    expect(body[2]).to eq(90)
     expect(s.evaluate_script('JSON.stringify(RustyRacer.steps.nativeLayoutStats().rustFellBack)')).to eq('{}')
   end
 
-  # …where it STARTS: a `vertical-rl` root against the right edge of the initial containing block (Chrome: 979 for a
-  # 45-wide html), a `vertical-lr` one against the left whatever its `direction` says (in a vertical mode the horizontal
+  # …where it STARTS: a `vertical-rl` root against the right edge of the initial containing block (Chrome: 986 for a
+  # 38-wide html), a `vertical-lr` one against the left whatever its `direction` says (in a vertical mode the horizontal
   # axis is the block axis) — and a root with a child ORTHOGONAL to it as wide as the initial containing block: a
   # horizontal body's inline size is the ICB's (CSS Writing Modes 3 §7.3; Chrome: html 1024, body and its blocks 1008, a
   # 50% one 504), where the root's own content width made it 38.4.
@@ -544,8 +544,8 @@ RSpec.describe 'Rust walk coverage', engine_global: true do
       expect(s.evaluate_script('JSON.stringify(RustyRacer.steps.nativeLayoutStats().rustFellBack)')).to eq('{}')
       s.evaluate_script("[...document.querySelectorAll('html, body, div')].map((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.x * 100) / 100, Math.round(r.width * 100) / 100]; })")
     }
-    expect(boxes.call('<html style="writing-mode: vertical-rl; font: 16px monospace"><body>abc</body></html>')).to eq([[979.2, 44.8], [987.2, 28.8]])
-    expect(boxes.call('<html dir="rtl" style="writing-mode: vertical-lr; font: 16px monospace"><body>abc</body></html>')).to eq([[0, 44.8], [8, 28.8]])
+    expect(boxes.call('<html style="writing-mode: vertical-rl; font: 16px monospace"><body>abc</body></html>')).to eq([[986, 38], [994, 22]])
+    expect(boxes.call('<html dir="rtl" style="writing-mode: vertical-lr; font: 16px monospace"><body>abc</body></html>')).to eq([[0, 38], [8, 22]])
     expect(boxes.call(
       '<html style="writing-mode: vertical-lr; font: 16px monospace"><body style="writing-mode: horizontal-tb">' \
       '<div style="text-align: center">abc</div><div style="width: 50%">half</div></body></html>'

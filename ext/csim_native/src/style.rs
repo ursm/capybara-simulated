@@ -653,6 +653,9 @@ pub(crate) fn media_matches(engine: Option<&StyleEngine>, arena: &RealmArena, sc
 }
 
 impl StyleEngine {
+    pub(crate) fn device(&self) -> &Device {
+        self.stylist.device()
+    }
     fn new(arena: &RealmArena, quirks: QuirksMode, html_document: bool, screen: Screen, url: UrlExtraData) -> StyleEngine {
         enable_properties();
         let ua = arena.style_lock.ua_sheets();
