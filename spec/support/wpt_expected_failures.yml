@@ -3828,8 +3828,6 @@ css/css-transforms/transform-box/cssbox-content-box-002.html:
 - "== css/css-transforms/transform-box/reference/cssbox-ref.html"
 css/css-transforms/transform-box/cssbox-fill-box.html:
 - "== css/css-transforms/transform-box/reference/cssbox-ref.html"
-css/css-transforms/transform-box/svgbox-stroke-box-005.html:
-- "== css/css-transforms/transform-box/reference/svgbox-rect-ref.html"
 css/css-transforms/transform-fixed-bg-001.html:
 - "== css/css-transforms/transform-fixed-bg-ref.html (both renderings blank)"
 css/css-transforms/transform-fixed-bg-002.html:
