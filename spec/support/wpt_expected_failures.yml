@@ -2145,8 +2145,6 @@ css/css-flexbox/flex-basis-013.html:
 - ".container 8"
 - ".container 9"
 css/css-flexbox/flex-basis-intrinsics-001.html:
-- ".flex-item 10"
-- ".flex-item 11"
 - ".flex-item 7"
 - ".flex-item 9"
 css/css-flexbox/flex-item-compressible-002.html:

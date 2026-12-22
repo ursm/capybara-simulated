@@ -1325,15 +1325,13 @@ impl Input {
     // The space an orthogonal flow root in this box has along its height, `h` where that is definite: "the smallest of … the
     // containing block's inner max size (if that is fixed) floored by its inner min size (if that is fixed)" and "the
     // initial containing block's size" where it is not (§7.3.1) — NaN for the last alone, which the root knows
-    // (`orthogonal_room`). (KNOWN GAP: "the nearest ancestor scrollport's inner size" is not among them.)
+    // (`orthogonal_room`). A percentage is not fixed (Chrome and Firefox). (KNOWN GAP: "the nearest ancestor scrollport's
+    // inner size" is not among them.)
     fn block_room(&self, h: f64) -> f64 {
-        if h.is_finite() || !self.max_h.is_finite() || self.content_height_bound(1) {
-            return h;
-        }
-        let inner = |v: f64| (self.border_height(v) - self.edges_y()).max(0.0);
-        let least = if self.min_h.is_finite() && !self.content_height_bound(0) { inner(self.min_h) } else { 0.0 };
+        let fixed = |v: f64, k: usize| (v.is_finite() && !self.pct_size(4 + k) && !self.content_height_bound(k)).then(|| (self.border_height(v) - self.edges_y()).max(0.0));
+        let Some(most) = fixed(self.max_h, 1).filter(|_| !h.is_finite()) else { return h };
         let icb = ICB.with(Cell::get)[usize::from(!crate::writing_modes::is_vertical(self.wm))];
-        inner(self.max_h).max(least).min(icb)
+        most.max(fixed(self.min_h, 0).unwrap_or(0.0)).min(icb)
     }
     // The available inline space of an orthogonal flow root whose containing block's size along it is `room` (§7.3.1):
     // that, where it is definite, else the initial containing block's.
@@ -7421,6 +7419,40 @@ fn flex_column_sizes(
         }
         measured[p].map(|m| m.h)
     };
+    // The min-content and max-content INLINE sizes of an item whose lines run down the column, whatever height it declares —
+    // or the ones its ratio makes of the width it is stretched to, which one of a multi-line column has only with its line.
+    let inline_sizes = |p: usize, width: &Vec<f64>| -> Widths {
+        let (c, n) = (kids[p], inputs[kids[p]].get());
+        let across = if n.aspect > 0.0 && item(p).flex_stretch && !multiline { n.with_imposed_height(width[p]) } else { n };
+        let mut held = Held::new(inputs);
+        held.hold(c, Input { width: f64::NAN, decl_w: f64::NAN, width_kw: 0, ..across });
+        let (min, max) = frame_widths(c, inputs, runs, run_texts, grids, children)?;
+        Some((min + n.pct_edges_x(), max + n.pct_edges_x()))
+    };
+    // …and the keyword its flex basis takes of those, coded as `width_kw` and 0 for `content`.
+    let basis_keyword = |p: usize| match inputs[kids[p]].get() {
+        n if n.flex_basis_kw != 0 => n.flex_basis_kw - 1,
+        n if n.flex_basis_frac.is_nan() => n.width_kw,
+        _ => 0,
+    };
+    // …and the width of one that is as wide as its lines come to, at the main size `h` (§9.4 step 7) — None for any other.
+    let width_at = |p: usize, h: f64| -> Option<Option<f64>> {
+        let (c, k) = (kids[p], item(p));
+        if !inputs[c].get().orthogonal || k.replaced || !is_auto(k.width) || (k.flex_stretch && !multiline) {
+            return Some(None);
+        }
+        let room = (content_w - Input::m(k.ml) - Input::m(k.mr)).max(0.0);
+        let mut held = Held::new(inputs);
+        let at = inputs[c].get().with_outer_height(h);
+        held.hold(c, at);
+        let mut w = shrink_to_fit_width(c, room, inputs, runs, run_texts, grids, children)?;
+        // (…no narrower than its lines where a ratio makes it of that size: the automatic minimum, CSS Sizing 4 §4.3)
+        if at.aspect > 0.0 && at.clip == 0 && is_auto(k.min_w) {
+            held.hold(c, Input { aspect: 0.0, ..at });
+            w = w.max(shrink_to_fit_width(c, room, inputs, runs, run_texts, grids, children)?);
+        }
+        Some(Some(used_width(&k, w)))
+    };
     let mut base = vec![0.0f64; cnt];
     let mut base_measured = vec![false; cnt];
     for &p in flow {
@@ -7433,6 +7465,10 @@ fn flex_column_sizes(
             basis + extra
         } else if !is_auto(decl_h[p]) && k.flex_basis_kw == 0 && k.flex_basis_frac.is_nan() {
             decl_h[p]
+        } else if inputs[kids[p]].get().orthogonal && !k.replaced && basis_keyword(p) != 3 {
+            // (…§9.2 step 3 E: "treating a value of content as max-content", whatever room the column has)
+            let (min, max) = inline_sizes(p, &width)?;
+            if basis_keyword(p) == 1 { min } else { max }
         } else if k.replaced || k.aspect > 0.0 {
             own_height(p, &width)?
         } else {
@@ -7448,14 +7484,8 @@ fn flex_column_sizes(
             auto_min[p] = Some(if k.scrolls_y {
                 0.0
             } else {
-                let n = inputs[kids[p]].get();
-                let m = if n.orthogonal && !k.replaced {
-                    // (…its min-content INLINE size where its lines run down the column, whatever height it declares — or
-                    // the one its ratio makes of the width it is stretched to)
-                    let mut held = Held::new(inputs);
-                    let across = if k.aspect > 0.0 && k.flex_stretch { n.with_imposed_height(width[p]) } else { n };
-                    held.hold(kids[p], Input { width: f64::NAN, decl_w: f64::NAN, width_kw: 0, ..across });
-                    frame_widths(kids[p], inputs, runs, run_texts, grids, children)?.0
+                let m = if inputs[kids[p]].get().orthogonal && !k.replaced {
+                    inline_sizes(p, width)?.0
                 } else if !k.replaced {
                     // (…within what its ratio makes of its `min-width` and `max-width`, §4.5)
                     let own = k.with_imposed_height(MEASURE_AUTO_HEIGHT);
@@ -7529,11 +7559,60 @@ fn flex_column_sizes(
     } else {
         *lines = vec![flow.to_vec()];
     }
+    // The main sizes of a line's items (§9.7).
+    let main_sizes = |line: &[usize], width: &Vec<f64>, measured: &mut Vec<Option<Measure>>, auto_min: &mut Vec<Option<f64>>, boxes: &mut [Box]| -> Option<Vec<f64>> {
+        let k_n = line.len();
+        let mut taken = gap * k_n.saturating_sub(1) as f64;
+        for &p in line {
+            let k = item(p);
+            taken += Input::m(k.mt) + Input::m(k.mb);
+        }
+        let bases: Vec<f64> = line.iter().map(|&p| base[p]).collect();
+        let inner: Vec<f64> = line.iter().map(|&p| {
+            let k = item(p);
+            k.declared_height(base[p]).max(0.0)
+        }).collect();
+        let grow_f: Vec<f64> = line.iter().map(|&p| item(p).flex_grow).collect();
+        let shrink_f: Vec<f64> = line.iter().map(|&p| item(p).flex_shrink).collect();
+        let available = if height_definite { Some((main - taken).max(0.0)) } else { None };
+        // A line that SHRINKS (its hypothetical sizes exceed the room — the definite height, or the cap the
+        // items overrun) may take an item below its declaration, where its floor binds: measure those now.
+        let wanted: f64 = line.iter().map(|&p| clamp_with(auto_min, measured, p, base[p])).sum();
+        let shrinks = available.map_or(false, |a| wanted > a) || (!height_definite && !is_auto(cap) && taken + wanted > cap);
+        let mut floors = auto_min.clone();
+        if shrinks {
+            for &p in line {
+                if item(p).has_automatic_min_h() && floors[p].is_none() {
+                    floors[p] = Some(auto_min_of(p, width, measured, auto_min, boxes)?);
+                }
+            }
+        }
+        let line_clamp = |j: usize, size: f64| clamp_with(&floors, measured, line[j], size);
+        let mut heights = resolve_flexible_lengths(&bases, &inner, &grow_f, &shrink_f, available, &line_clamp);
+        let mut used = taken + heights.iter().sum::<f64>();
+        if !is_auto(floor) && used < floor {
+            heights = resolve_flexible_lengths(&bases, &inner, &grow_f, &shrink_f, Some((floor - taken).max(0.0)), &line_clamp);
+            used = taken + heights.iter().sum::<f64>();
+        }
+        if !height_definite && !is_auto(cap) && used > cap {
+            heights = resolve_flexible_lengths(&bases, &inner, &grow_f, &shrink_f, Some((cap - taken).max(0.0)), &line_clamp);
+        }
+        Some(heights)
+    };
     // §9.6 across it: each line as wide as its widest item (its NATURAL cross, handed back in `line_crosses` for
     // the placement to stack by `align-content`), the lines grown by `align-content`; a stretched item is then
     // widened to its grown line, clamped by its min/max-width (`restretched`).
     let mut restretched = vec![false; cnt];
     if multiline {
+        // (…a vertical item's width being of the main size it comes to)
+        for line in lines.iter().filter(|line| line.iter().any(|&p| inputs[kids[p]].get().orthogonal)) {
+            let heights = main_sizes(line, &width, &mut measured, &mut auto_min, boxes)?;
+            for (&p, h) in line.iter().zip(heights) {
+                if let Some(w) = width_at(p, h)? {
+                    width[p] = w;
+                }
+            }
+        }
         let nl = lines.len();
         let crosses: Vec<f64> = lines.iter().map(|line| line.iter().map(|&p| {
             let k = item(p);
@@ -7558,55 +7637,23 @@ fn flex_column_sizes(
             }
         }
     }
-    // The main sizes, per line.
+    // The items' boxes, per line.
     let mut out = vec![(0.0f64, 0.0f64, None); cnt];
     for line in lines.iter() {
-        let k_n = line.len();
-        let mut taken = gap * k_n.saturating_sub(1) as f64;
-        for &p in line {
-            let k = item(p);
-            taken += Input::m(k.mt) + Input::m(k.mb);
-        }
-        let bases: Vec<f64> = line.iter().map(|&p| base[p]).collect();
-        let inner: Vec<f64> = line.iter().map(|&p| {
-            let k = item(p);
-            k.declared_height(base[p]).max(0.0)
-        }).collect();
-        let grow_f: Vec<f64> = line.iter().map(|&p| item(p).flex_grow).collect();
-        let shrink_f: Vec<f64> = line.iter().map(|&p| item(p).flex_shrink).collect();
-        let available = if height_definite { Some((main - taken).max(0.0)) } else { None };
-        // A line that SHRINKS (its hypothetical sizes exceed the room — the definite height, or the cap the
-        // items overrun) may take an item below its declaration, where its floor binds: measure those now.
-        let wanted: f64 = line.iter().map(|&p| clamp_with(&auto_min, &measured, p, base[p])).sum();
-        let shrinks = available.map_or(false, |a| wanted > a) || (!height_definite && !is_auto(cap) && taken + wanted > cap);
-        let mut floors = auto_min.clone();
-        if shrinks {
-            for &p in line {
-                if item(p).has_automatic_min_h() && floors[p].is_none() {
-                    floors[p] = Some(auto_min_of(p, &width, &mut measured, &mut auto_min, boxes)?);
-                }
-            }
-        }
-        let line_clamp = |j: usize, size: f64| clamp_with(&floors, &measured, line[j], size);
-        let mut heights = resolve_flexible_lengths(&bases, &inner, &grow_f, &shrink_f, available, &line_clamp);
-        let mut used = taken + heights.iter().sum::<f64>();
-        if !is_auto(floor) && used < floor {
-            heights = resolve_flexible_lengths(&bases, &inner, &grow_f, &shrink_f, Some((floor - taken).max(0.0)), &line_clamp);
-            used = taken + heights.iter().sum::<f64>();
-        }
-        if !height_definite && !is_auto(cap) && used > cap {
-            heights = resolve_flexible_lengths(&bases, &inner, &grow_f, &shrink_f, Some((cap - taken).max(0.0)), &line_clamp);
-        }
+        let heights = main_sizes(line, &width, &mut measured, &mut auto_min, boxes)?;
         for (j, &p) in line.iter().enumerate() {
             let h = heights[j];
             let (c, k) = (kids[p], item(p));
             // An item neither stretched nor of a width of its own is as wide as its ratio makes of the height it flexed to
             // (Chrome and Firefox: a `flex: 1; align-self: start` 20x10 canvas is 120 wide in a 60px column) — and as it is of
             // itself at the height that makes, or a table of no height of its own at the one its caption and rows do.
-            let reshapes = !multiline && !k.flex_stretch && is_auto(k.width) && h != decl_h[p] && (k.aspect > 0.0 || (k.replaced && k.ratio));
+            let own_line = if restretched[p] { None } else { width_at(p, h)? };
+            let reshapes = own_line.is_none() && !multiline && !k.flex_stretch && is_auto(k.width) && h != decl_h[p] && (k.aspect > 0.0 || (k.replaced && k.ratio));
             let as_is = k.display == DISPLAY_TABLE && k.height_kw == 0 && !k.pct_h_decl && measured[p].is_some_and(|m| m.h == h);
             let reshaped = reshapes && !as_is && own_height(p, &width)? != h;
-            if reshapes && !reshaped {
+            if let Some(w) = own_line {
+                width[p] = w;
+            } else if reshapes && !reshaped {
                 width[p] = own_width(p, &width)?;
             } else if reshaped {
                 let mut held = Held::new(inputs);
@@ -9349,8 +9396,9 @@ fn intrinsic_widths_of(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts
 fn within_bounds(i: usize, n: &Input, (min, max): (f64, f64), inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Widths {
     let to_border = |v: f64| if is_auto(v) || n.decl_border_box { v } else { v + n.decl_edges_x };
     let declared = [n.decl_min_w, n.decl_max_w].map(|v| [to_border(v); 2]);
-    // (…no bound where a ratio makes its width of a height: every intrinsic size of it is that one)
-    let [least, most] = if !(n.content_bound(0) || n.content_bound(1)) || (!n.replaced && ratio_width(n).is_some()) {
+    // (…no bound where a ratio makes its width of a height: every intrinsic size of it is that one — nor across an orthogonal
+    // flow root, whose contribution is its one block size, whichever of its content's it is asked)
+    let [least, most] = if inputs[i].get().orthogonal != n.orthogonal || !(n.content_bound(0) || n.content_bound(1)) || (!n.replaced && ratio_width(n).is_some()) {
         declared
     } else {
         let (min, max) = own_widths(i, inputs, runs, run_texts, grids, children)?;
