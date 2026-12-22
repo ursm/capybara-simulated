@@ -76,7 +76,7 @@ impl RealmArena {
     }
     // Whether the frame `container`'s `sandbox` attribute makes its document's origin opaque (sandbox.rs).
     fn sandboxes_origin(&self, container: crate::dom::NodeId) -> bool {
-        crate::sandbox::opaque_origin(None, self.get(container).and_then(|n| n.plain_attr("sandbox")))
+        crate::sandbox::opaque_origin(None, self.sandbox_attribute(container))
     }
     // Whether realm `realm`'s window has transient activation: its last activation timestamp at or before now, less
     // than the transient activation duration ago.

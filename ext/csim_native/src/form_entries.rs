@@ -325,6 +325,25 @@ fn form_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     rv.set(v8::Array::new_with_elements(scope, &values).into());
 }
 
+// The URL a form's submission requests, its request the bindings' `request` (form-fields.js `formSerialize`): its action's,
+// a GET's query its entries (text_codec.rs `form_request`, which the host makes the request by).
+pub(crate) fn request_url(scope: &mut v8::PinScope<'_, '_>, request: v8::Local<'_, v8::Object>) -> String {
+    let text = |scope: &mut v8::PinScope<'_, '_>, object: v8::Local<'_, v8::Object>, key: &str| crate::dom::member(scope, object, key).map(|v| v.to_rust_string_lossy(scope));
+    let action = text(scope, request, "action").unwrap_or_default();
+    if text(scope, request, "method").is_some_and(|m| m.eq_ignore_ascii_case("post")) {
+        return action;
+    }
+    let encoding = text(scope, request, "encoding").and_then(|label| encoding_rs::Encoding::for_label(label.as_bytes())).filter(|e| *e != encoding_rs::UTF_8);
+    let entries = crate::dom::member(scope, request, "entries").and_then(|v| v8::Local::<v8::Array>::try_from(v).ok());
+    let mut named = Vec::new();
+    for i in 0..entries.map_or(0, |e| e.length()) {
+        let Some(entry) = entries.and_then(|e| e.get_index(scope, i)).and_then(|e| v8::Local::<v8::Object>::try_from(e).ok()) else { continue };
+        let value = text(scope, entry, "filename").or_else(|| text(scope, entry, "value")).unwrap_or_default();
+        named.push((text(scope, entry, "name").unwrap_or_default(), value));
+    }
+    crate::text_codec::get_url(&action, encoding, &named)
+}
+
 // __dom.formEntries(formNid, submitterNid, encoding, x, y) -> [entries, nodes] — `x`, `y` an image submitter's selected
 // coordinate: `entries` flat, three to an entry — `ENTRY_TEXT, name, value` a string entry, `ENTRY_FILES, name, k` the
 // files of `nodes[k]`, `ENTRY_CUSTOM, null, k` the custom element `nodes[k]`'s — and `nodes` those elements, as

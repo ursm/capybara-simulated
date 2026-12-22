@@ -266,7 +266,7 @@ fn realm_doc(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<crate::dom::N
 fn realm_policy_container(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<PolicyContainer> {
     let doc = realm_doc(scope, cid)?;
     let arena = realm(scope, cid);
-    Some(PolicyContainer { csp: arena.csp.list().map(str::to_owned), referrer_policy: arena.document_referrer_policy(doc).to_owned() })
+    Some(PolicyContainer { csp: arena.csp_container_list(), referrer_policy: arena.document_referrer_policy(doc).to_owned() })
 }
 // The API base URL of realm `cid`'s settings object: its document's base URL — a worker's, of no document, its own URL.
 pub(crate) fn api_base_url(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> String {
@@ -552,13 +552,12 @@ fn document_create_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
         arena.document_states.set_text(doc, crate::document_state::TEXT_ABOUT_BASE, about_base);
     }
     crate::document_lifecycle::pend_document(arena, cid, referrer, policy, last_modified, language);
-    arena.csp.set(csp);
-    let has_policy = !arena.csp.is_empty();
     arena.origin_keyed_cluster(cid, requests_origin_keyed);
+    crate::csp::set_list(scope, cid, csp);
     // (…and no compile of the driver's left over from a script a navigation cut short)
-    let d = crate::dom::dom(scope);
-    d.csp_seen |= has_policy;
-    d.trusted_compiles = 0;
+    let dom = crate::dom::dom(scope);
+    dom.trusted_compiles = 0;
+    dom.driver_script = dom.driver_script.filter(|running| *running != cid);
 }
 
 #[cfg(test)]

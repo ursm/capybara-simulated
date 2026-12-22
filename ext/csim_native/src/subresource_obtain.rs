@@ -216,6 +216,17 @@ enum Answered {
     Text(Option<v8::Global<v8::Value>>),
 }
 
+// Whether its client's Content Security Policy blocks `request` ("should request be blocked": Fetch "main fetch" step 7)
+// — a network error then, before a preload, a service worker, a scheme or the network answers it, its entry filed as one
+// of no response, as Chrome files it.
+fn blocked(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, r: &Request) -> Result<bool, Terminated> {
+    let blocked = crate::csp::request_blocked(scope, r.client.unwrap_or(r.cid), &r.url, r.plan, r.el);
+    if blocked && crate::fetch_rules::fetch_route(&r.url, 0, "") == crate::fetch_rules::ROUTE_NETWORK {
+        file(scope, host, r, Answered::Network(None))?;
+    }
+    Ok(blocked)
+}
+
 // The network's answer to `request`, and its entry filed: the facts of its response, none for a network error.
 fn from_network(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, r: &Request) -> Result<Option<v8::Global<v8::Value>>, Terminated> {
     let args = request_args(scope, r);
@@ -293,7 +304,7 @@ fn fetch_css_image(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, host
     let started = now(scope, host)?;
     let plan = plan_in(realm(scope, cid), J_CSS_IMAGE, None, Some(doc), referrer.as_deref());
     let r = Request { cid, kind: J_CSS_IMAGE, url, el: None, doc: Some(doc), plan, client: None, referrer, integrity: String::new(), preload: None, load: 0, asked: None, initiator, started };
-    if preloaded(scope, host, &r)?.is_some() {
+    if blocked(scope, host, &r)? || preloaded(scope, host, &r)?.is_some() {
         return Ok(());
     }
     let args = request_args(scope, &r);
@@ -331,6 +342,9 @@ fn fetch_timed(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, doc: Node
     let plan = plan_in(arena, kind, Some(el), Some(doc), None);
     let client = arena.get(el).map(|n| n.realm);
     let r = Request { cid, kind, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity: String::new(), preload: None, load: 0, asked: None, initiator, started };
+    if blocked(scope, host, &r)? {
+        return Ok(());
+    }
     if let Some(preload) = preloaded(scope, host, &r)? {
         timed_obtained(scope, &r, preload.as_ref().map(crate::preload_map::Response::body));
         return Ok(());
@@ -455,7 +469,8 @@ fn resume_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
 // `<embed>` or `<object>` `el` (of document `doc`) — run as it connects and as its `src` / `data` / `type` change — as
 // `PLUGIN_*` bits: its resource (subresources.rs `plugin_resource`) fetched, a navigation request of its destination
 // with its credentials included, which no service worker sees (Handle Fetch), its entry filed; an `<object>`'s network
-// response that is no ok one a failure (`judge`), after which it shows its fallback content, as it does with no
+// response that is no ok one a failure (`judge`) — an `<embed>`'s none, a network error's too: HTML "If response is a network
+// error, then fire an event named load at element" — after which it shows its fallback content, as it does with no
 // resource; a `data:` or `blob:` URL's none, whatever its bytes. An image the resource is — an SVG document's root's
 // dimensions too — gives the element its natural size, which the layout sizes it from as an `<img>`'s (walk.rs
 // `natural_intrinsic`); one with no resource to process has none.
@@ -474,14 +489,15 @@ fn process_plugin(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, doc: N
     let object = realm(scope, cid).get(el).is_some_and(|n| n.is_html_named("object"));
     let (mut failed, mut bytes) = (false, None);
     if let Some((dest, url)) = found.clone() {
-        match fetch_route(&url, 0, "") {
+        let started = now(scope, host)?;
+        let kind = if dest == "object" { J_OBJECT } else { J_EMBED };
+        let arena = realm(scope, cid);
+        let plan = plan_in(arena, kind, Some(el), Some(doc), None);
+        let client = arena.get(el).map(|n| n.realm);
+        let r = Request { cid, kind, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity: String::new(), preload: None, load: 0, asked: None, initiator: dest, started };
+        match fetch_route(&r.url, 0, "") {
+            _ if blocked(scope, host, &r)? => failed = object,
             ROUTE_NETWORK => {
-                let started = now(scope, host)?;
-                let kind = if dest == "object" { J_OBJECT } else { J_EMBED };
-                let arena = realm(scope, cid);
-                let plan = plan_in(arena, kind, Some(el), Some(doc), None);
-                let client = arena.get(el).map(|n| n.realm);
-                let r = Request { cid, kind, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity: String::new(), preload: None, load: 0, asked: None, initiator: dest, started };
                 let resp = from_network(scope, host, &r)?.map(|resp| v8::Local::new(scope, resp));
                 let resp = resp.and_then(|resp| v8::Local::<v8::Object>::try_from(resp).ok());
                 if dest == "object" {
@@ -494,7 +510,7 @@ fn process_plugin(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, doc: N
                     bytes = body.and_then(|b| view_bytes(scope, b));
                 }
             }
-            ROUTE_DATA | ROUTE_BLOB => bytes = scheme_response(scope, host, &url)?.map(|(body, _)| body),
+            ROUTE_DATA | ROUTE_BLOB => bytes = scheme_response(scope, host, &r.url)?.map(|(body, _)| body),
             _ => {}
         }
     }
@@ -560,6 +576,9 @@ pub(crate) fn font_fetch_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: 
     let plan = plan_in(realm(scope, cid), J_FONT, None, None, referrer);
     let doc = call(scope, host, H_DOCUMENT, &[])?.and_then(|d| v8::Local::new(scope, d).integer_value(scope)).and_then(NodeId::from_i64);
     let r = Request { cid, kind: J_FONT, url: url.to_owned(), el: None, doc, plan, client: None, referrer: referrer.map(str::to_owned), integrity: String::new(), preload: None, load: 0, asked: None, initiator: "css", started };
+    if blocked(scope, host, &r)? {
+        return Ok(FontFlight::answered(None, r));
+    }
     if let Some(preloaded) = preloaded(scope, host, &r)? {
         let Some(response) = preloaded else { return Ok(FontFlight::answered(None, r)) };
         let facts = response.facts();
@@ -627,6 +646,9 @@ pub(crate) fn font_known(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &str, 
         return Ok(None);
     }
     if call(scope, host, H_CONTROLLER, &[])?.is_some_and(|c| v8::Local::new(scope, c).uint32_value(scope).unwrap_or(0) != 0) {
+        return Ok(None);
+    }
+    if crate::csp::request_may_be_blocked(realm(scope, cid), url, "font") {
         return Ok(None);
     }
     let plan = plan_in(realm(scope, cid), crate::subresource_judge::J_FONT, None, None, referrer);
@@ -712,7 +734,13 @@ pub(crate) fn link_obtain(
     let client = realm(scope, cid).get(el).map(|n| n.realm);
     let r = Request { cid, kind, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity, preload: None, load: 0, asked: None, initiator: "link", started };
     let route = crate::fetch_rules::fetch_route(&r.url, 0, "");
-    if matches!(route, crate::fetch_rules::ROUTE_DATA | crate::fetch_rules::ROUTE_BLOB) {
+    let scheme = matches!(route, crate::fetch_rules::ROUTE_DATA | crate::fetch_rules::ROUTE_BLOB);
+    // (…a style sheet's its owner's to check, once for every reader of it: sheet_fetch.rs `sheet_refused`; a preload's as
+    // it is run: `run_preload`)
+    if obtains & OBTAINS_STYLESHEET == 0 && (scheme || obtains & OBTAINS_PRELOAD == 0) && blocked(scope, host, &r)? {
+        return Ok(Some(false));
+    }
+    if scheme {
         let preload_destination = if obtains & OBTAINS_PRELOAD != 0 { crate::script::preload_destination(&preload_as(scope, el, cid)).unwrap_or("") } else { "" };
         let integrity = if obtains & OBTAINS_STYLESHEET != 0 { crate::sheet_fetch::owner_integrity(realm(scope, cid), el) } else { r.integrity.clone() };
         link_scheme(scope, host, &Request { integrity, ..r }, (module_destination, preload_destination)).map(Some)
@@ -898,10 +926,17 @@ pub(crate) fn link_preload_run(scope: &mut v8::PinScope<'_, '_>, cid: i32, host:
 // consumers fetch through the asset cache — the asset cache's, else the network's; its verdict for the link
 // (`link_verdict`: its `nosniff`, its integrity), its entry filed, and the response committed to its document's map —
 // a network error's included, as one that fails its integrity is (Fetch "main fetch") — for the first fetch that
-// matches it. Its link's plan, where it is still the one, learns what it came to.
+// matches it.
 pub(crate) fn run_preload(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, r: Request) -> Result<bool, Terminated> {
     use crate::subresource_judge::{facts_of, SRC_ASSET, SRC_NETWORK, SRC_SW_SYNC, S_NO_BODY};
-    let (destination, id) = r.preload.unwrap_or(("", 0));
+    let destination = r.preload.map_or("", |(destination, _)| destination);
+    // (…one its document's CSP blocks no entry of the map's, so its consumer makes a request of its own — one a nonce lets
+    // through, where the preload had none: a script of a page whose preloads its server writes no nonce on. HTML's
+    // `preload` has the entry answer a network error; Chrome and Firefox both run the script, measured 2026-12-22)
+    if blocked(scope, host, &r)? {
+        preload_came_to(realm(scope, r.cid), &r, false);
+        return Ok(false);
+    }
     let kind = r.kind & 0xff;
     let mut args = request_args(scope, &r).to_vec();
     let (binary, integrity) = (v8::Boolean::new(scope, true).into(), text(scope, &r.integrity));
@@ -958,10 +993,15 @@ pub(crate) fn run_preload(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, 
     if let Some(doc) = r.doc {
         arena.preload_commit(crate::preload_map::Key::new(doc, &r.url, destination, r.plan), r.integrity.clone(), response);
     }
+    preload_came_to(arena, &r, ok);
+    Ok(ok)
+}
+// …which its link's plan learns, where it is still the one.
+fn preload_came_to(arena: &mut crate::dom::RealmArena, r: &Request, ok: bool) {
+    let id = r.preload.map_or(0, |(_, id)| id);
     if let Some(plan) = r.el.and_then(|el| arena.link_preloads.get_mut(&el)).filter(|p| p.id == id && id != 0) {
         plan.got = Some(ok);
     }
-    Ok(ok)
 }
 
 // …a style sheet's (`link_obtain`): the one its owner obtains — the preload its request takes, the controlling service
@@ -1358,7 +1398,17 @@ pub(crate) fn obtain_image(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_,
     let arena = realm(scope, cid);
     let plan = plan_in(arena, J_IMAGE, Some(el), Some(doc), None);
     let client = arena.get(el).map(|n| n.realm);
-    let Ok(preloaded) = crate::preload_map::consume(scope, cid, (doc, &url, "image", plan), "", host) else { return };
+    let Ok(started) = now(scope, host) else { return };
+    let r = Request { cid, kind: J_IMAGE, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity: String::new(), preload: None, load, asked: None, initiator: "img", started };
+    match blocked(scope, host, &r) {
+        Ok(false) => {}
+        Ok(true) => {
+            crate::image_requests::land_decoded(scope, el, load, None, false);
+            return;
+        }
+        Err(Terminated) => return,
+    }
+    let Ok(preloaded) = preloaded(scope, host, &r) else { return };
     if let Some(resp) = preloaded {
         let consumer = Consumer { kind: J_IMAGE, obtains: 0, module_destination: "", preload_destination: "", integrity: "", body: b"", mode: fields(plan).0, quirks: false };
         let verdict = resp.as_ref().map_or(0, |r| judge(&consumer, SRC_NETWORK, &r.facts()));
@@ -1368,12 +1418,10 @@ pub(crate) fn obtain_image(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_,
     }
     let Ok(ctrl) = call(scope, host, H_CONTROLLER, &[]) else { return };
     let ctrl = ctrl.and_then(|c| v8::Local::new(scope, c).uint32_value(scope)).unwrap_or(0);
-    if ctrl == 0 || crate::fetch_rules::fetch_route(&url, crate::fetch_rules::FETCH_CONTROLLED, "") != crate::fetch_rules::ROUTE_SERVICE_WORKER {
-        let _ = image_from_network(scope, host, cid, el, &url, load, plan);
+    if ctrl == 0 || crate::fetch_rules::fetch_route(&r.url, crate::fetch_rules::FETCH_CONTROLLED, "") != crate::fetch_rules::ROUTE_SERVICE_WORKER {
+        let _ = image_from_network(scope, host, cid, el, &r.url, load, plan);
         return;
     }
-    let Ok(started) = now(scope, host) else { return };
-    let r = Request { cid, kind: J_IMAGE, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity: String::new(), preload: None, load, asked: None, initiator: "img", started };
     // (…none answered at once: the network's)
     if let Ok(Some(r)) = dispatch(scope, host, r) {
         let _ = image_from_network(scope, host, cid, el, &r.url, load, plan);
@@ -1511,6 +1559,9 @@ pub(crate) fn fetch_media(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, 
     let plan = plan_in(realm(scope, cid), kind, Some(el), Some(doc), None);
     let r = Request { cid, kind, url, el: Some(el), doc: Some(doc), plan, client: None, referrer: None, integrity: String::new(), preload: None, load, asked: None, initiator: if video { "video" } else { "audio" }, started };
     let mut took = 0.0;
+    if !matches!(blocked(scope, host, &r), Ok(false)) {
+        return (MediaFetched::Failed, took);
+    }
     let done = if video { fetch_video(scope, host, &r, &mut took).map(|v| v.map_or(MediaFetched::Failed, MediaFetched::Arrived)) } else { fetch_audio(scope, host, r, &mut took) };
     (done.unwrap_or(MediaFetched::Failed), took)
 }

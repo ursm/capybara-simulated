@@ -794,7 +794,8 @@ const FORM_POPUP_BLOCKED: u32 = 3;
 const FORM_NEW_WINDOW: u32 = 4;
 // __dom.planFormSubmission(formNid, request, interactive) -> FORM_*: HTML "submit" from its action on, the calling realm's
 // document's form's, its request as the bindings made it (form-fields.js `formSerialize`) — ended where the action is no
-// URL (step 14) or the navigable it chooses is being unloaded ("navigate"; a teardown handler's submit: `unloading`) — planned
+// URL (step 14), the navigable it chooses is being unloaded ("navigate"; a teardown handler's submit: `unloading`) or its
+// document's form-action blocks it (csp.rs `form_blocked`) — planned
 // by what it navigates (HTML "plan to navigate"): a frame's navigable its own (frame_navigation.rs `planFrameSubmission`), its
 // target's frame or its own — whichever the realm's — and of a frame's document, the page's plan where it chooses the page
 // (`FrameSubmission`), else the host's route (`RoutedSubmissions`); a top-level document's own plan where it chooses no frame,
@@ -816,6 +817,10 @@ fn plan_form_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     if ada_url::Url::parse(&action, None).is_err() || arena.chosen_realm(cid, arena.choose_navigable(cid, &target)).is_some_and(|r| arena.unloading(r)) {
         return;
     }
+    if crate::csp::form_blocked(scope, cid, object) {
+        return;
+    }
+    let arena = realm(scope, cid);
     // (…replacing the session history entry of a document not completely loaded yet, where the navigable it navigates is
     // its own: HTML "plan to navigate" of "submit" — the host applies it to that navigable alone)
     let replace = arena.realm_document(cid).is_some_and(|doc| !arena.document_states.lifecycle(doc).completely_loaded);

@@ -295,7 +295,7 @@ impl ServiceWorkerUpdate {
     // 'scope' (SecurityErrors), which update() rejects with — or `{'changed' => false}`, or `{'changed' => true, 'body' => the
     // main script's bytes, 'imports' => the new version's script resource map, 'referrer_policy' => the one its response's
     // `Referrer-Policy` sets the worker's policy container to ('' none: "Run Service Worker", a policy container made of
-    // the script resource's response)}`, nil where nothing is in it; `'checked'` whether that was an update check of the
+    // the script resource's response), 'csp' => its CSP list}`, nil where nothing is in it; `'checked'` whether that was an update check of the
     // network's.
     fn outcome(ruby: &magnus::Ruby, rb_self: &Self) -> Result<magnus::RHash, magnus::Error> {
         let progress = rb_self.progress.borrow();
@@ -310,8 +310,11 @@ impl ServiceWorkerUpdate {
             let script = progress.script.as_ref();
             out.aset("body", ruby.str_from_slice(script.map_or(&[][..], |s| &s.body)))?;
             // (…its `Referrer-Policy` fields combined, as a header's value is: the last policy of them it knows)
-            let fields: Vec<&str> = script.map_or(Vec::new(), |s| s.headers.iter().filter(|(name, _)| name.eq_ignore_ascii_case("referrer-policy")).map(|(_, v)| v.as_str()).collect());
-            out.aset("referrer_policy", crate::url_ops::policy_of_header(&fields.join(",")).unwrap_or(""))?;
+            let fields = |name: &str| -> Vec<String> {
+                script.map_or(Vec::new(), |s| s.headers.iter().filter(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.clone()).collect())
+            };
+            out.aset("referrer_policy", crate::url_ops::policy_of_header(&fields("referrer-policy").join(",")).unwrap_or(""))?;
+            out.aset("csp", crate::csp::header_list(&fields("content-security-policy"), &fields("content-security-policy-report-only")))?;
             let imports = ruby.hash_new();
             for (url, response) in &progress.imports {
                 imports.aset(url.as_str(), response.map_entry(ruby)?)?;
@@ -765,7 +768,7 @@ fn response_filter_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
 // __dom.swFilterAnswer(wire, filter, credentialed): a handler's answer — `wire`, the wire form of a Response
 // (response-wire.js) — the filtered response of `filter` (`response_filter`; '' none) a request, `credentialed` or not, is
 // handed over, in place: its `type` the filter's and its headers those it keeps (`kept_headers`); an opaque one's status,
-// headers, body and URL none, its status, Content-Type, `X-Content-Type-Options` and bytes riding apart (`render_*`) as an
+// headers, body and URL none, its status, Content-Type, `X-Content-Type-Options`, URL and bytes riding apart (`render_*`) as an
 // opaque network response's do, for what renders it.
 fn filter_answer_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(wire) = v8::Local::<v8::Object>::try_from(args.get(0)) else { return };
@@ -793,7 +796,7 @@ fn filter_answer_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     };
     if filter == "opaque" {
         let hidden = [("render_ct", header(scope, b"content-type")), ("render_nosniff", header(scope, b"x-content-type-options"))];
-        for (from, to) in [("status", "render_status"), ("body_b64", "render_b64")] {
+        for (from, to) in [("status", "render_status"), ("body_b64", "render_b64"), ("url", "render_url")] {
             let value = crate::dom::member(scope, wire, from).unwrap_or_else(|| v8::undefined(scope).into());
             set(scope, to, value);
         }

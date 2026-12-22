@@ -367,8 +367,9 @@ struct FrameNavigation {
 }
 
 // The entry a frame's navigable is given where it has none (HTML "create a new child navigable", `seed_entry`): its
-// navigable, its parent's, the URL of the document it is at, that document's referrer and an about:srcdoc one's markup
-// (HTML's document state: what a reload or a traversal to the entry makes its document with).
+// navigable, its parent's, the URL of the document it is at, that document's referrer, an about:srcdoc one's markup and,
+// where its URL requires storing it, the policy container it was made with (HTML's document state: what a reload or a
+// traversal to the entry makes its document with).
 #[derive(Clone)]
 struct EntrySeed {
     nav: u32,
@@ -377,6 +378,7 @@ struct EntrySeed {
     referrer: String,
     srcdoc: Option<Arc<str>>,
     origin: String,
+    container: Option<(String, String)>,
 }
 
 #[derive(Default)]
@@ -535,17 +537,18 @@ impl Snapshot {
 // site and origin are of (an about:blank one's creator's), whose site `Sec-Fetch-Site` and its cookies measure from,
 // whether its origin is opaque (a sandboxed one's: its `Origin: null`, of no site, cross-site to every URL), whether it
 // has a cross-site ancestor (HTML's, Fetch's "determine the same-site mode" step 4 reads), and its service worker
-// client's id. One shape wherever the host hands one over: a planned navigation's (`Planned`), a navigation's
-// (navigate.rs).
+// client's id — and, of a form's submission, its CSP check (csp.rs `form_blocked`), which the host hands over by number. One shape wherever the
+// host hands one over: a planned navigation's (`Planned`), a navigation's (navigate.rs).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Initiator {
     pub(crate) url: String,
     pub(crate) opaque: bool,
     pub(crate) cross_site_ancestor: bool,
     pub(crate) client_id: Option<String>,
+    pub(crate) form_check: Option<std::sync::Arc<crate::csp::RequestCheck>>,
 }
 impl Initiator {
-    // …of `{url:, opaque:, cross_site_ancestor:, client_id:}`, none for nil.
+    // …of `{url:, opaque:, cross_site_ancestor:, client_id:, form_check:}`, none for nil.
     pub(crate) fn from_ruby(ruby: &magnus::Ruby, hash: Option<RHash>) -> Result<Option<Self>, magnus::Error> {
         let Some(hash) = hash else { return Ok(None) };
         let get = |key: &str| hash.aref::<_, magnus::Value>(ruby.to_symbol(key));
@@ -554,6 +557,7 @@ impl Initiator {
             opaque: get("opaque")?.to_bool(),
             cross_site_ancestor: get("cross_site_ancestor")?.to_bool(),
             client_id: Option::<String>::try_convert(get("client_id")?)?,
+            form_check: Option::<u64>::try_convert(get("form_check")?)?.and_then(crate::csp::request_check),
         }))
     }
     // …into a hash of those names.
@@ -563,6 +567,7 @@ impl Initiator {
         hash.aset(ruby.to_symbol("opaque"), self.opaque)?;
         hash.aset(ruby.to_symbol("cross_site_ancestor"), self.cross_site_ancestor)?;
         hash.aset(ruby.to_symbol("client_id"), self.client_id)?;
+        hash.aset(ruby.to_symbol("form_check"), self.form_check.map(|check| check.number))?;
         Ok(hash)
     }
 }
@@ -879,7 +884,7 @@ impl Traversable {
         self.made
     }
 
-    // …made of `seed` (`EntrySeed`): its document's referrer and an about:srcdoc one's markup kept by it where it has none.
+    // …made of `seed` (`EntrySeed`): what its document was made with kept by it where it has none.
     fn seed_entry(&mut self, seed: &EntrySeed) -> Option<u64> {
         let id = self.ensure(seed.nav, seed.parent, &seed.url)?;
         let entry = self.state.entry_mut(id)?;
@@ -891,6 +896,11 @@ impl Traversable {
         }
         if entry.data.text("document_origin").is_none() {
             Arc::make_mut(&mut entry.data).set_text("document_origin", seed.origin.clone());
+        }
+        if let Some((policy, csp)) = seed.container.as_ref().filter(|_| entry.data.text("container_policy").is_none()) {
+            let data = Arc::make_mut(&mut entry.data);
+            data.set_text("container_policy", policy.clone());
+            data.set_text("container_csp", csp.clone());
         }
         Some(id)
     }
@@ -3381,6 +3391,10 @@ fn entry_seeds(arena: &crate::dom::RealmArena, realm: i32) -> Option<(FrameNavig
             referrer: arena.realm_document(at).and_then(|doc| arena.document_states.referrer(doc)).unwrap_or_default().to_owned(),
             srcdoc: arena.live_container(at).and_then(|c| arena.frame_document_srcdoc(c)).map(Into::into),
             origin: arena.realm_state(at).map_or_else(|| "null".to_owned(), |s| s.location.origin().to_owned()),
+            container: arena.realm_state(at).filter(|s| crate::document_init::stores_policy_container(s.location.href())).map(|s| {
+                let policy = arena.realm_document(at).map_or("", |doc| arena.document_referrer_policy(doc));
+                (policy.to_owned(), s.csp.made_with().unwrap_or("").to_owned())
+            }),
         });
         if frame.parent_nav == TOP {
             break;

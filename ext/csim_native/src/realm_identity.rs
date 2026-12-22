@@ -49,6 +49,7 @@ impl RealmIdentity {
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     crate::dom::register(scope, ns, "realmIdentify", identify_op);
+    crate::dom::register(scope, ns, "workerPolicies", worker_policies_op);
     crate::dom::register(scope, ns, "realmClientId", client_id_op);
     crate::dom::register(scope, ns, "realmWindowKey", window_key_op);
     crate::dom::register(scope, ns, "workerHandle", worker_handle_op);
@@ -80,6 +81,16 @@ fn identify_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
         "referrerPolicy" => identity.referrer_policy = crate::url_ops::known_policy(&text),
         _ => {}
     }
+}
+
+// __dom.workerPolicies(list) -> the calling worker's CSP list set, its global's policy container's (worker_records.rs
+// `worker_csp`), null for none: the number of the check of its requests (csp.rs `RequestCheck`), null for none.
+fn worker_policies_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
+    let list = args.get(0).is_string().then(|| args.get(0).to_rust_string_lossy(scope));
+    crate::csp::set_list(scope, cid, list);
+    let check = crate::dom::realm(scope, cid).csp_request_check();
+    rv.set(crate::referrer::csp_check_value(scope, check));
 }
 
 // __dom.realmClientId() -> the client id the calling realm adopted, or undefined for none (sw-client.js `clientId`

@@ -4419,7 +4419,7 @@ impl<'a> TElement for StyleNode<'a> {
         // SAFETY: the cell is only emptied between traversals (`clear_caches`, `attr_changed` through `&mut`).
         let parsed = unsafe { &*self.slot().style_attr.get() }.get_or_init(|| {
             let node = self.node();
-            let css = node.plain_attr("style")?;
+            let css = node.style_declarations()?;
             let engine = self.engine();
             // (…the block a CSSOM write made, while the attribute holds the text it wrote: its serialization rounds what
             // the write said — cssom_decl.rs)

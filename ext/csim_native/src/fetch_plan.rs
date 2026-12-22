@@ -73,12 +73,15 @@ pub(crate) struct FetchPlan {
     // The headers the user agent set itself where a CORS-preflight would not ask about them (lowercased names): an
     // EventSource reconnection's `Last-Event-ID` (`ua_headers`).
     ua_headers: Vec<String>,
+    // What its client's Content Security Policy asks of the URLs it is redirected to, and the destination it asks by.
+    csp: Option<std::sync::Arc<crate::csp::RequestCheck>>,
+    destination: String,
     // The request's use-CORS-preflight flag (an XHR's whose upload has listeners): a preflight to another origin
     // whatever its method and headers (Fetch main fetch step 12).
     preflight: bool,
-    // Whether the request's URL list had more than one URL before the network took it: a service worker's redirects
-    // before it fell through.
-    followed: bool,
+    // The URL the request was made for, where its URL list had more than one URL before the network took it: a service
+    // worker's redirects before it fell through.
+    followed_from: Option<String>,
     // The session's CORS-preflight cache and authentication entries (cors.rs, http_auth.rs).
     preflight_cache: u64,
     auth_entries: u64,
@@ -139,11 +142,12 @@ impl FetchPlan {
     // (nil a mode-less internal load's), `credentials`, `referrer_policy`, `referrer` (nil its client's URL, '' none),
     // `cache`, `initiator` (a worker re-issuing a navigation: the request's origin whatever its mode), `site_seed`,
     // `origin_null`, `redirect_taint` (the redirect-taint its URL list has so far, a network leg's after a service worker
-    // answered a hop with a redirect: referrer.rs `RedirectTaint::name`, nil none), `redirected` (whether that list has
-    // more than one URL), `redirects` (how many redirects it followed already, which count towards the 20 a chain
+    // answered a hop with a redirect: referrer.rs `RedirectTaint::name`, nil none), `redirected_from` (the first URL of a
+    // list of more than one, nil of one), `redirects` (how many redirects it followed already, which count towards the 20 a chain
     // follows: nil none), `cors_preflight` (its use-CORS-preflight flag), `client_url`, `client_origin`,
     // `ancestors`, `cookie_cross_site`, `navigation_cross_site`, `nav_dest`, `dest`, `top_url` (the page's document's URL,
     // which a load whose `ancestors` are nil, not known, is under), `worker` ([its site for cookies], nil for none),
+    // `csp` (the number of its client's CSP list's check of its redirects: csp.rs `RequestCheck`, nil none),
     // `ua_headers` (the names of headers the user agent set itself that no CORS-preflight asks about, nil for none);
     // `sessions` [preflight cache, authentication entries].
     fn new(ruby: &Ruby, request: RHash, sessions: (u64, u64)) -> Result<Option<Self>, Error> {
@@ -235,7 +239,9 @@ impl FetchPlan {
             ranged,
             challenge,
             ua_headers,
-            followed: flag("redirected")?,
+            csp: Option::<u64>::try_convert(get("csp")?)?.and_then(crate::csp::request_check),
+            destination: text("nav_dest")?.or(text("dest")?).unwrap_or_default(),
+            followed_from: text("redirected_from")?,
             preflight: flag("cors_preflight")?,
             preflight_cache: sessions.0,
             auth_entries: sessions.1,
@@ -275,7 +281,7 @@ impl FetchPlan {
         self.st.borrow().chain.method.clone()
     }
     fn redirected(&self) -> bool {
-        self.followed || self.st.borrow().chain.redirected()
+        self.followed_from.is_some() || self.st.borrow().chain.redirected()
     }
     fn url_list(&self) -> Vec<String> {
         self.st.borrow().chain.url_list()
@@ -340,6 +346,13 @@ impl FetchPlan {
         st.tainted |= plan.client_origin.as_deref() == Some("null") || target_origin.as_deref() != plan.client_origin.as_deref();
         if plan.same_origin && st.crossed {
             return Some(command(ruby, "error", &[ruby.qnil().as_value()]));
+        }
+        // (…its first hop checked as the request was made, before any leg of it)
+        if let Some(csp) = plan.csp.as_ref().filter(|_| plan.followed_from.is_some() || st.chain.redirected()) {
+            let made_for = plan.followed_from.as_ref().or(st.chain.passed.first()).unwrap_or(&st.chain.target);
+            if csp.blocks_redirect(made_for, &st.chain.target, &plan.destination) {
+                return Some(command(ruby, "error", &[ruby.qnil().as_value()]));
+            }
         }
         // Fetch "fetch" step 12-13 / "HTTP-network-or-cache fetch": a bodyless request sends Content-Length: 0 only where
         // its method is POST or PUT (send-entity-body-none, request-headers custom-method).

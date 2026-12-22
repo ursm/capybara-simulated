@@ -1191,6 +1191,7 @@ fn timer_task_end(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackA
 // (`Timer::not_early`) — a repeating one's next counted from now. A page's (`page`) is the timer task
 // running from here, a platform task none. (A task a terminated handler never ended is ended here first.)
 fn timer_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    crate::csp::collect(scope);
     let limit = args.get(0).number_value(scope).unwrap_or(f64::INFINITY);
     let cid = realm_id(scope);
     let d = dom(scope);
@@ -1273,6 +1274,7 @@ fn rendering_requested(arena: &crate::dom::RealmArena, realm: i32) -> bool {
 // and its frames', whose tasks its event loop runs too (`agentNext`), the earliest of them; -1 for none. What the host's
 // fast-forward goes as far as, a far-future timer left parked.
 fn next_timer_delay(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    crate::csp::collect(scope);
     let cid = realm_id(scope);
     let mut pending = vec![cid];
     let mut min = f64::INFINITY;
@@ -1333,6 +1335,7 @@ fn timer_next_queued_by(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
 // first of all its realms' (`agent_first`), which that realm's `timerNext` takes, the clock moved on to when it falls due
 // — or -1 for none.
 fn agent_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    crate::csp::collect(scope);
     let limit = args.get(0).number_value(scope).unwrap_or(f64::INFINITY);
     let Some(((Due(due), ..), realm)) = dom(scope).arena.agent_first().filter(|&((Due(due), ..), _)| due <= limit) else {
         return rv.set_int32(-1);
@@ -1526,6 +1529,7 @@ fn crossing_turn_delay(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCall
 // documents (it runs in the step's rendering update), or a task due — without the first a worker's requestAnimationFrame
 // with no timer beside it would never fire.
 fn agent_ready(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    crate::csp::collect(scope);
     if frames_owed(scope, false) {
         return rv.set_bool(true);
     }

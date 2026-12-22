@@ -74,7 +74,7 @@ RSpec.describe 'Native.response_wire' do
   it 'shows script nothing of an opaque response, its bytes and what they are kept for the load that renders them' do
     opaque = native.opaque_response_wire(200, {'Content-Type' => 'image/png'}, 'abc', 'http://other/x', 3, false)
     expect(opaque.values_at('status', 'statusText', 'headers', 'body', 'url', 'type', 'body_null')).to eq([0, '', {}, '', '', 'opaque', true])
-    expect(opaque.values_at('opaque_render', 'render_status', 'render_ct', 'render_url')).to eq(['abc'.b, 200, 'image/png', nil])
+    expect(opaque.values_at('opaque_render', 'render_status', 'render_ct', 'render_url')).to eq(['abc'.b, 200, 'image/png', 'http://other/x'])
   end
 
   it "keeps an opaque redirect's real redirect for the navigation that follows it" do

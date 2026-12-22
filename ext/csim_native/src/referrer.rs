@@ -212,7 +212,7 @@ fn parent(arena: &RealmArena, r: i32) -> i32 {
 // page's for a realm unknown, as `document` reads it.
 pub(crate) fn policy_container(arena: &mut RealmArena, r: i32) -> (String, Option<String>) {
     let doc = document(arena, r);
-    let csp = arena.enter(doc.realm).csp.list().map(str::to_owned);
+    let csp = arena.enter(doc.realm).csp_container_list();
     (doc.policy.to_owned(), csp)
 }
 // The referrer source and policy of a request the document of realm `r` makes (Referrer Policy "determine request's
@@ -281,7 +281,7 @@ fn navigation_source_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     let policy = navigation_policy(&doc, own, &element_policy);
     let url = creator_url(arena, doc.realm, referrer.clone());
     let cross_site_ancestor = has_cross_site_ancestor(&document_chain(arena, doc.realm, true, known_origin_key));
-    let csp = arena.enter(doc.realm).csp.list().map(str::to_owned);
+    let csp = arena.enter(doc.realm).csp_container_list();
     let container = container_value(scope, doc.policy, csp);
     let items = [
         v8::String::new(scope, &url).unwrap().into(),
@@ -300,12 +300,13 @@ fn container_value<'s>(scope: &mut v8::PinScope<'s, '_>, policy: &str, csp: Opti
     v8::Array::new_with_elements(scope, &items).into()
 }
 
-// __dom.requestClient(realm, elementPolicy, opaque) -> [url, policy, opaque, realm, source, crossSiteAncestor]: the client
+// __dom.requestClient(realm, elementPolicy, opaque) -> [url, policy, opaque, realm, source, crossSiteAncestor, csp]: the client
 // a subresource request of realm `realm`'s document — the calling realm's for undefined — is made as (Fetch "client"):
 // the URL its site and origin are judged by (`creator_url`), the policy it refers by — the element's (`elementPolicy`),
 // else its document's; `no-referrer` for one of an opaque origin, which no element lifts — whether that origin is
-// opaque, the realm it is, the URL it refers by (`referrer_source`), and its "has cross-site ancestor"
-// (`has_cross_site_ancestor`, which Fetch's "determine the same-site mode" reads of a request's client). A realm gone
+// opaque, the realm it is, the URL it refers by (`referrer_source`), its "has cross-site ancestor"
+// (`has_cross_site_ancestor`, which Fetch's "determine the same-site mode" reads of a request's client), and the number
+// its CSP list checks the request's redirects by (csp.rs `RequestCheck`, null for none). A realm gone
 // answers the page's URLs, and is still the realm the request is of: one of no document known, cross-site for cookies
 // (its `ancestorDocuments` entry None). `opaque` a boolean where the bindings tell it (an image's load, which names the
 // policy its document had as the element was inserted): the URL alone is the realm's then, and the document's policy
@@ -331,6 +332,7 @@ fn request_client_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     let url = creator_url(arena, doc.realm, if told.is_none() { source.clone() } else { doc.url });
     let cross_site_ancestor = has_cross_site_ancestor(&document_chain(arena, doc.realm, true, known_origin_key));
     let policy = if opaque { "no-referrer" } else if element_policy.is_empty() { policy } else { element_policy.as_str() };
+    let csp = arena.enter(doc.realm).csp_request_check();
     let items = [
         v8::String::new(scope, &url).unwrap().into(),
         v8::String::new(scope, policy).unwrap().into(),
@@ -338,8 +340,13 @@ fn request_client_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
         v8::Integer::new(scope, r).into(),
         v8::String::new(scope, &source).unwrap().into(),
         v8::Boolean::new(scope, cross_site_ancestor).into(),
+        csp_check_value(scope, csp),
     ];
     rv.set(v8::Array::new_with_elements(scope, &items).into());
+}
+// The number a request's client checks its redirects by, as the host is handed it: null for none.
+pub(crate) fn csp_check_value<'s>(scope: &mut v8::PinScope<'s, '_>, number: Option<u64>) -> v8::Local<'s, v8::Value> {
+    number.map_or_else(|| v8::null(scope).into(), |n| v8::Number::new(scope, n as f64).into())
 }
 // Whether realm `r` is a worker's global (the host told it its handle: realm_identity.rs), which has no document.
 fn worker_realm(arena: &RealmArena, r: i32) -> bool {

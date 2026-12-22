@@ -13,6 +13,7 @@
 // it asks this as each hop begins (`begin_hop`) and of what answered it (`worker_reply`, or `network`).
 
 use std::cell::RefCell;
+use std::sync::Arc;
 
 use magnus::{function, method, prelude::*, Error, RHash, RModule, RString, Ruby};
 
@@ -30,6 +31,8 @@ struct Hops {
     worker_answer: Option<(u32, String, Option<String>, usize)>,
     // The referrer policy the response that answered it sets, '' for none.
     policy: &'static str,
+    // …and its CSP list, none for no policy.
+    csp: Option<String>,
 }
 
 #[magnus::wrap(class = "Capybara::Simulated::Native::WorkerScriptFetch", free_immediately)]
@@ -39,6 +42,9 @@ pub(crate) struct WorkerScriptFetch {
     // A shared worker's, which is no subresource of any one document: no Resource Timing entry
     // (resource-timing/shared-worker-rt-entry).
     shared: bool,
+    // The URL its request was made for, and what its creator's CSP list checks its redirects by.
+    url: String,
+    csp: Option<Arc<crate::csp::RequestCheck>>,
     st: RefCell<Hops>,
 }
 
@@ -67,10 +73,13 @@ impl Step {
 }
 
 impl WorkerScriptFetch {
-    // WorkerScriptFetch.new(url, origin, shared) -> the fetch of the script at `url` (resolved) its creator of `origin`
-    // makes, a shared worker's where `shared`.
-    fn new(url: String, origin: String, shared: bool) -> Self {
+    // WorkerScriptFetch.new(url, origin, shared, csp) -> the fetch of the script at `url` (resolved) its creator of `origin`
+    // makes, a shared worker's where `shared`, its redirects checked by the creator's CSP list's check `csp` (csp.rs
+    // `RequestCheck`, nil none).
+    fn new(url: String, origin: String, shared: bool, csp: Option<u64>) -> Self {
         WorkerScriptFetch {
+            url: url.clone(),
+            csp: csp.and_then(crate::csp::request_check),
             origin,
             shared,
             st: RefCell::new(Hops {
@@ -90,17 +99,30 @@ impl WorkerScriptFetch {
                 from_network: false,
                 worker_answer: None,
                 policy: "",
+                csp: None,
             }),
         }
     }
 
-    // #begin_hop -> the URL of the hop to make; nil where the first is of another origin than its creator's — a network
-    // error, no service worker's to answer (Fetch "main fetch": mode `same-origin`, step 12).
+    // #begin_hop -> the URL of the hop to make; nil where the first is of another origin than its creator's, or its creator's
+    // CSP list blocks a redirect's — a network error, no service worker's to answer (Fetch "main fetch": mode `same-origin`,
+    // step 12; step 7).
     fn begin_hop(&self) -> Option<String> {
         let mut st = self.st.borrow_mut();
         // (…never past the 21st: a 21st redirect fails as it is reached)
         let _ = st.chain.dispatch();
-        (st.chain.redirected() || self.same_origin(&st.chain.target)).then(|| st.chain.target.clone())
+        let redirected = st.chain.redirected();
+        let allowed = if redirected { !self.redirect_blocked(&st.chain.target) } else { self.same_origin(&st.chain.target) };
+        allowed.then(|| st.chain.target.clone())
+    }
+    fn destination(&self) -> &'static str {
+        if self.shared { "sharedworker" } else { "worker" }
+    }
+    fn redirect_blocked(&self, target: &str) -> bool {
+        self.csp.as_ref().is_some_and(|csp| csp.blocks_redirect(&self.url, target, self.destination()))
+    }
+    fn response_blocked(&self, url: &str) -> bool {
+        self.csp.as_ref().is_some_and(|csp| csp.blocks_response(&self.url, url, self.destination(), self.st.borrow().chain.redirected()))
     }
     fn same_origin(&self, url: &str) -> bool {
         http_origin(url).is_some_and(|o| o == self.origin)
@@ -121,8 +143,17 @@ impl WorkerScriptFetch {
         if reply.given("networkError") || reply.given("timeout") || !crate::fetch_rules::service_worker_response_allowed("same-origin", "follow", reply.response_type(), reply.redirected()) {
             return Ok(Some((Step::Fail.name(), None)));
         }
+        // (…one of a URL its creator refuses a network error: csp.rs `blocks_response`)
+        if rb_self.response_blocked(reply.text("url")) {
+            return Ok(Some((Step::Fail.name(), None)));
+        }
         let step = rb_self.step(reply.number("status").unwrap_or(200), &reply.locations(), Some(reply.text("url").to_owned()));
-        rb_self.st.borrow_mut().policy = reply.header("referrer-policy").as_deref().and_then(crate::url_ops::policy_of_header).unwrap_or("");
+        {
+            let mut st = rb_self.st.borrow_mut();
+            st.policy = reply.header("referrer-policy").as_deref().and_then(crate::url_ops::policy_of_header).unwrap_or("");
+            let [enforced, reported] = ["content-security-policy", "content-security-policy-report-only"].map(|name| Vec::from_iter(reply.header(name)));
+            st.csp = crate::csp::header_list(&enforced, &reported);
+        }
         let bytes = (step == Step::Script).then(|| reply.bytes("body_b64").unwrap_or_default());
         if let Some(bytes) = &bytes {
             let target = rb_self.st.borrow().chain.target.clone();
@@ -131,20 +162,26 @@ impl WorkerScriptFetch {
         Ok(Some((step.name(), bytes.map(|b| ruby.str_from_slice(&b)))))
     }
 
-    // #network(status, url, policy) -> 'script' / 'not_ok': what the network's answer to the rest of the chain makes of the
+    // #network(status, url, policy, enforced, reported) -> 'script' / 'not_ok': what the network's answer to the rest of the chain makes of the
     // fetch — the response of `status` at `url` it came to, its redirects followed (a same-origin one's alone: the
     // request's mode fails one to another origin), a redirect status where it had no Location to follow — `policy` its
-    // `Referrer-Policy` header's value (nil none).
-    fn network(&self, status: u32, url: String, policy: Option<String>) -> &'static str {
+    // `Referrer-Policy` header's value (nil none), `enforced` and `reported` its `Content-Security-Policy` and
+    // `Content-Security-Policy-Report-Only` ones.
+    fn network(&self, status: u32, url: String, policy: Option<String>, enforced: Vec<String>, reported: Vec<String>) -> &'static str {
         let step = self.step(status, &[], Some(url));
         let mut st = self.st.borrow_mut();
         st.from_network = step == Step::Script;
         st.policy = policy.as_deref().and_then(crate::url_ops::policy_of_header).unwrap_or("");
+        st.csp = crate::csp::header_list(&enforced, &reported);
         step.name()
     }
     // #referrer_policy -> the referrer policy the response that answered it sets, '' for none.
     fn referrer_policy(&self) -> &'static str {
         self.st.borrow().policy
+    }
+    // #csp -> …and its CSP list, nil for none.
+    fn csp(&self) -> Option<String> {
+        self.st.borrow().csp.clone()
     }
 
     fn step(&self, status: u32, locations: &[Vec<u8>], url: Option<String>) -> Step {
@@ -214,11 +251,12 @@ impl WorkerScriptFetch {
 
 pub(crate) fn define(native: RModule, ruby: &Ruby) -> Result<(), Error> {
     let class = native.define_class("WorkerScriptFetch", ruby.class_object())?;
-    class.define_singleton_method("new", function!(WorkerScriptFetch::new, 3))?;
+    class.define_singleton_method("new", function!(WorkerScriptFetch::new, 4))?;
     class.define_method("begin_hop", method!(WorkerScriptFetch::begin_hop, 0))?;
     class.define_method("worker_reply", method!(WorkerScriptFetch::worker_reply, 2))?;
-    class.define_method("network", method!(WorkerScriptFetch::network, 3))?;
+    class.define_method("network", method!(WorkerScriptFetch::network, 5))?;
     class.define_method("referrer_policy", method!(WorkerScriptFetch::referrer_policy, 0))?;
+    class.define_method("csp", method!(WorkerScriptFetch::csp, 0))?;
     class.define_method("target", method!(WorkerScriptFetch::target, 0))?;
     class.define_method("redirected?", method!(WorkerScriptFetch::redirected, 0))?;
     class.define_method("redirects", method!(WorkerScriptFetch::redirects, 0))?;
@@ -239,7 +277,7 @@ mod tests {
 
     #[test]
     fn a_script_follows_same_origin_redirects_then_the_network_answers() {
-        let f = WorkerScriptFetch::new("http://a.test/w.js".to_owned(), "http://a.test".to_owned(), false);
+        let f = WorkerScriptFetch::new("http://a.test/w.js".to_owned(), "http://a.test".to_owned(), false, None);
         assert_eq!(f.begin_hop().as_deref(), Some("http://a.test/w.js"));
         // (…a service worker's redirect, relative to the URL its response is of)
         f.st.borrow_mut().answered_by = Some(3);
@@ -249,19 +287,19 @@ mod tests {
         assert!(!f.timed());
         // (…the network's answer, its own redirects followed, the script's URL the one it came to)
         // (…its `Referrer-Policy` fields combined, the last it knows the one set)
-        assert_eq!(f.network(200, "http://a.test/last.js".to_owned(), Some("no-referrer, bogus".to_owned())), "script");
+        assert_eq!(f.network(200, "http://a.test/last.js".to_owned(), Some("no-referrer, bogus".to_owned()), Vec::new(), Vec::new()), "script");
         assert_eq!(f.target(), "http://a.test/last.js");
         assert_eq!(f.referrer_policy(), "no-referrer");
         assert_eq!(f.controller(), Some(3));
         assert!(f.timed());
         // (…a shared worker's no entry of its creator's, an HTTP error's none)
-        let shared = WorkerScriptFetch::new("http://a.test/w.js".to_owned(), "http://a.test".to_owned(), true);
+        let shared = WorkerScriptFetch::new("http://a.test/w.js".to_owned(), "http://a.test".to_owned(), true, None);
         shared.begin_hop();
-        assert_eq!(shared.network(200, "http://a.test/w.js".to_owned(), None), "script");
+        assert_eq!(shared.network(200, "http://a.test/w.js".to_owned(), None, Vec::new(), Vec::new()), "script");
         assert!(!shared.timed());
-        let missing = WorkerScriptFetch::new("http://a.test/w.js".to_owned(), "http://a.test".to_owned(), false);
+        let missing = WorkerScriptFetch::new("http://a.test/w.js".to_owned(), "http://a.test".to_owned(), false, None);
         missing.begin_hop();
-        assert_eq!(missing.network(404, "http://a.test/w.js".to_owned(), None), "not_ok");
+        assert_eq!(missing.network(404, "http://a.test/w.js".to_owned(), None, Vec::new(), Vec::new()), "not_ok");
         assert!(!missing.timed());
         assert_eq!(missing.controller(), None);
         assert_eq!(missing.referrer_policy(), "");
@@ -270,7 +308,7 @@ mod tests {
     #[test]
     fn another_origin_another_scheme_two_locations_a_status_and_the_21st_redirect_fail() {
         let fresh = || {
-            let f = WorkerScriptFetch::new("http://a.test/w.js".to_owned(), "http://a.test".to_owned(), false);
+            let f = WorkerScriptFetch::new("http://a.test/w.js".to_owned(), "http://a.test".to_owned(), false, None);
             f.begin_hop();
             f
         };
@@ -283,7 +321,7 @@ mod tests {
         assert_eq!(hop(&fresh(), 302, &[], ""), Step::NotOk);
         assert_eq!(hop(&fresh(), 302, &[""], ""), Step::Follow);
         // (…20 redirects followed, the 21st a network error)
-        let f = WorkerScriptFetch::new("http://a.test/w.js".to_owned(), "http://a.test".to_owned(), false);
+        let f = WorkerScriptFetch::new("http://a.test/w.js".to_owned(), "http://a.test".to_owned(), false, None);
         for _ in 0..20 {
             f.begin_hop();
             assert_eq!(hop(&f, 302, &["/w.js"], ""), Step::Follow);
@@ -291,7 +329,7 @@ mod tests {
         f.begin_hop();
         assert_eq!(hop(&f, 302, &["/w.js"], ""), Step::Fail);
         // (…a script of another origin than its creator's, or an opaque creator's, failed before any hop)
-        assert_eq!(WorkerScriptFetch::new("http://b.test/w.js".to_owned(), "http://a.test".to_owned(), false).begin_hop(), None);
-        assert_eq!(WorkerScriptFetch::new("http://a.test/w.js".to_owned(), "null".to_owned(), false).begin_hop(), None);
+        assert_eq!(WorkerScriptFetch::new("http://b.test/w.js".to_owned(), "http://a.test".to_owned(), false, None).begin_hop(), None);
+        assert_eq!(WorkerScriptFetch::new("http://a.test/w.js".to_owned(), "null".to_owned(), false, None).begin_hop(), None);
     }
 }

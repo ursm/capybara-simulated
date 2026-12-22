@@ -364,13 +364,14 @@ fn request_policy_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     }
 }
 
-// The frozen base URL of the document's first `<base>` with an `href` (element_state.rs `base_element`) — its `href`
-// encoding-parsed against the `fallback` base URL in the document's `encoding`, the fallback itself where it parses to
-// no URL or to a `data:` or `javascript:` one — None for a document with no such element.
-pub(crate) fn base_element_url(arena: &crate::dom::RealmArena, doc: crate::dom::NodeId, fallback: &str, encoding: Option<&str>) -> Option<String> {
-    let href = arena.base_element(doc).and_then(|b| arena.get(b)).and_then(|b| b.plain_attr("href"))?;
+// The document's first `<base>` with an `href` (element_state.rs `base_element`) and the URL it names — its `href`
+// encoding-parsed against the `fallback` base URL in the document's `encoding`, none where it parses to no URL or to a
+// `data:` or `javascript:` one — None for a document with no such element.
+pub(crate) fn base_element_url(arena: &crate::dom::RealmArena, doc: crate::dom::NodeId, fallback: &str, encoding: Option<&str>) -> Option<(crate::dom::NodeId, Option<String>)> {
+    let base = arena.base_element(doc)?;
+    let href = arena.get(base).and_then(|b| b.plain_attr("href"))?;
     let url = encoding_parse(href, Some(fallback), encoding).filter(|url| !matches!(url.protocol(), "data:" | "javascript:"));
-    Some(url.map_or_else(|| fallback.to_owned(), |url| url.href().to_owned()))
+    Some((base, url.map(|url| url.href().to_owned())))
 }
 
 // The URL's query as the input wrote it, percent-encoded in `encoding` (the parser did it in UTF-8). A query is what

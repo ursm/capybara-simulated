@@ -48,7 +48,7 @@ fn registration_value<'s>(scope: &mut v8::PinScope<'s, '_>, (id, at): (u32, Stri
 // __dom.swJob(kind, scriptURL, scope, updateViaCache, type, registration) -> the job a register() ("register", `scope` null
 // for none given), or a registration's update() or unregister() ("update", "unregister", its `scope`), asks the host to
 // schedule (Browser#sw_schedule_job, Service Workers "Schedule Job"): `{kind, scriptURL, scope, updateViaCache, type,
-// registration, realm, creatorKey, site, referrer, policy}` — a register()'s URLs as Start Register has them, its error
+// registration, realm, creatorKey, site, referrer, policy, csp}` — a register()'s URLs as Start Register has them, its error
 // thrown (service_worker.rs `start_register`), and its client the calling realm (a worker the negative of its handle), by
 // its origin key, its storage key's top-level site and what its requests refer by.
 fn job_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -69,7 +69,7 @@ fn job_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
     let creator_key = arena.location.origin_key(cid);
     let site = crate::blob_rules::partition_site(arena, cid);
     let (referrer, policy) = crate::referrer::client_referrer(arena, cid);
-    let client = client_tag(arena, cid);
+    let (csp, client) = (arena.csp_request_check(), client_tag(arena, cid));
     let fields = [
         ("kind", text(scope, &kind)),
         ("scriptURL", text(scope, &script_url)),
@@ -82,6 +82,7 @@ fn job_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
         ("site", text(scope, &site)),
         ("referrer", text(scope, &referrer)),
         ("policy", text(scope, policy)),
+        ("csp", crate::referrer::csp_check_value(scope, csp)),
     ];
     rv.set(crate::dom::record(scope, &fields).into());
 }

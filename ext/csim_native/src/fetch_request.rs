@@ -10,7 +10,7 @@
 // (fetch_rules.rs `request_route`). The bindings keep what is a page's: the body, its stream, the promise or the events.
 
 use crate::dom::{dom, realm_id, record, register, RealmArena};
-use crate::fetch_rules::{ROUTE_NETWORK, ROUTE_SERVICE_WORKER};
+use crate::fetch_rules::{ROUTE_NETWORK, ROUTE_REFUSED, ROUTE_SERVICE_WORKER};
 use crate::request_state::Request;
 use crate::sw_request::{byte_text, SwRequest};
 
@@ -24,7 +24,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 }
 
 // __dom.swRequestClient() -> the calling realm as a request's client is judged by the network (`Client`): `[URL, origin,
-// its document's ancestors' origins, its referrer source]` — what the host's chain of a request it answers in place is
+// its document's ancestors' origins, its referrer source, the number of its CSP list's check]` — what the host's chain of a request it answers in place is
 // made with (sw_request.rs `RbSwChain`), and the referrer source it refers by (a srcdoc document's its container's;
 // null for none).
 fn request_client_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -32,7 +32,7 @@ fn request_client_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallba
     let client = Client::of(&mut dom(scope).arena, cid);
     let ancestors: Vec<v8::Local<v8::Value>> = client.ancestors.iter().map(|a| optional(scope, a.as_deref())).collect();
     let source = optional(scope, client.referrer.as_deref());
-    let items = [text(scope, &client.url), text(scope, &client.origin), v8::Array::new_with_elements(scope, &ancestors).into(), source];
+    let items = [text(scope, &client.url), text(scope, &client.origin), v8::Array::new_with_elements(scope, &ancestors).into(), source, crate::referrer::csp_check_value(scope, client.csp)];
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
@@ -81,7 +81,8 @@ fn wire_headers(list: &crate::headers::HeaderList, destination: &str, challenge:
 // The client a request realm `cid` makes is of (Fetch "request client"): the realm, its URL, its origin, its policy
 // container's referrer policy ('' for none: a worker's is not modeled), the referrer source a request whose referrer is
 // `about:client` refers by (referrer.rs `client_referrer_source`), and its document's ancestors' document origins, which
-// its cookies are judged by (`request_ancestors`; none in a worker, which has no document).
+// its cookies are judged by (`request_ancestors`; none in a worker, which has no document), and what its CSP list checks
+// the request's redirects by (csp.rs `RequestCheck`).
 struct Client {
     realm: i32,
     url: String,
@@ -89,15 +90,17 @@ struct Client {
     policy: &'static str,
     referrer: Option<String>,
     ancestors: Vec<Option<String>>,
+    csp: Option<u64>,
 }
 impl Client {
     fn of(arena: &mut RealmArena, cid: i32) -> Client {
         let realm = arena.enter(cid);
         let (url, origin) = (realm.location.href().to_owned(), realm.location.origin().to_owned());
         let policy = realm.container_referrer_policy(cid);
+        let csp = realm.csp_request_check();
         let referrer = crate::referrer::client_referrer_source(arena, cid);
         let ancestors = crate::referrer::request_ancestors(arena, cid);
-        Client { realm: cid, url, origin, policy, referrer, ancestors }
+        Client { realm: cid, url, origin, policy, referrer, ancestors, csp }
     }
 }
 // The referrer policy a request is made under (Fetch "main fetch" step 8, Referrer Policy §3): its own, else its
@@ -113,6 +116,7 @@ fn host_record<'s>(scope: &mut v8::PinScope<'s, '_>, mut fields: Vec<(&str, v8::
     fields.push(("clientUrl", text(scope, &client.url)));
     fields.push(("clientOrigin", text(scope, &client.origin)));
     fields.push(("ancestors", v8::Array::new_with_elements(scope, &ancestors).into()));
+    fields.push(("csp", crate::referrer::csp_check_value(scope, client.csp)));
     record(scope, &fields)
 }
 // …its header list as the host takes it: a map of each name to its value, made on no prototype (no name of the page's
@@ -163,6 +167,11 @@ fn worker_request_referred(url: &str, headers: Vec<(String, String)>, destinatio
     r.accept_default();
     r
 }
+// Whether realm `cid`'s Content Security Policy blocks its request for `url` of `destination` (Fetch "main fetch" step 7:
+// a network error, before anything answers it), its violations reported.
+fn blocked(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &str, destination: &str) -> bool {
+    crate::csp::request_blocked(scope, cid, url, crate::subresource_plan::destination_bits(destination), None)
+}
 // The answer of a request op: `[route, request, worker, …more]`, the worker's undefined where none answers it.
 fn answer(scope: &mut v8::PinScope<'_, '_>, mut rv: v8::ReturnValue<'_, v8::Value>, route: u32, request: v8::Local<'_, v8::Object>, worker: Option<v8::Local<'_, v8::Value>>, more: &[v8::Local<'_, v8::Value>]) {
     let route = v8::Integer::new_from_unsigned(scope, route).into();
@@ -201,8 +210,11 @@ fn fetch_request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let client = Client::of(&mut dom(scope).arena, cid);
     let policy = if request.referrer_policy.is_empty() { client.policy } else { &request.referrer_policy };
     let referrer = if request.referrer == "about:client" { client.referrer.clone() } else { Some(request.referrer.clone()) };
-    let preloaded = host.and_then(|host| crate::preload_map::preloaded(scope, cid, &request, authored, host));
-    let route = if preloaded.is_some() {
+    let blocked = blocked(scope, cid, &request.url, &request.destination);
+    let preloaded = host.filter(|_| !blocked).and_then(|host| crate::preload_map::preloaded(scope, cid, &request, authored, host));
+    let route = if blocked {
+        ROUTE_REFUSED
+    } else if preloaded.is_some() {
         crate::fetch_rules::ROUTE_PRELOADED
     } else {
         crate::fetch_rules::request_route(&request.url, &request.mode, &client.origin, controlled, request.keepalive)
@@ -260,6 +272,7 @@ fn event_source_request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
         headers.push(("Last-Event-ID", &last_event_id));
     }
     let route = match crate::fetch_rules::request_route(&url, "cors", &client.origin, controlled, false) {
+        _ if blocked(scope, cid, &url, "") => ROUTE_REFUSED,
         ROUTE_SERVICE_WORKER => ROUTE_SERVICE_WORKER,
         _ => ROUTE_NETWORK,
     };
@@ -317,7 +330,8 @@ fn web_socket_request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
         ("dest", text(scope, "")),
     ];
     let described = host_record(scope, fields, &client);
-    answer(scope, rv, ROUTE_NETWORK, described, None, &[]);
+    let route = if blocked(scope, cid, &url, "") { ROUTE_REFUSED } else { ROUTE_NETWORK };
+    answer(scope, rv, route, described, None, &[]);
 }
 
 // __dom.importScriptRequest(url, cache) -> [route, request]: the request a worker's `importScripts(url)` makes of the
@@ -360,6 +374,6 @@ fn subresource_worker_request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::Fun
 }
 // The chain of `request`'s hops through the worker, kept by the realm `cid` that made it, its client `client`: its number.
 fn chain<'s>(scope: &mut v8::PinScope<'s, '_>, cid: i32, request: SwRequest, client: &Client) -> v8::Local<'s, v8::Value> {
-    let chain = crate::dom::realm(scope, cid).realm_state_mut(cid).map_or(0, |s| s.sw_chains.begin(request, client.origin.clone()));
+    let chain = crate::dom::realm(scope, cid).realm_state_mut(cid).map_or(0, |s| s.sw_chains.begin(request, client.origin.clone(), client.csp));
     v8::Integer::new_from_unsigned(scope, chain).into()
 }

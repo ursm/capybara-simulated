@@ -223,7 +223,7 @@ fn request_of(ruby: &Ruby, params: RHash) -> Result<SwRequest, Error> {
 
 // Native::SwChain — a chain the host runs (a script, a style sheet or an image the parser or a module graph waits on, a
 // worker's `importScripts()` or module, answered in place): `SwChain.new(params)` of `Native.sw_request`'s params, its
-// `client` (`[URL, origin, ancestors, referrer source]`: fetch_request.rs `swRequestClient`, worker_records.rs
+// `client` (`[URL, origin, ancestors, referrer source, CSP check]`: fetch_request.rs `swRequestClient`, worker_records.rs
 // `worker_request_client`) and whether its consumer takes `binary` bytes or text — or, of `kind` `import`, the response
 // the import judges itself (`Consumer::Import`: its status, headers and text, no URL or MIME type);
 // `#wire` the request of its first hop; `#take(reply)` what the worker's reply to a hop (its JSON) comes to — the request
@@ -236,6 +236,8 @@ pub(crate) struct RbSwChain {
     chain: std::cell::RefCell<SwChain>,
     consumer: Consumer,
 }
+// The client of a chain the host runs, as `SwChain.new` takes it.
+type RequestClient = (String, String, Vec<Option<String>>, Option<String>, Option<u64>);
 // Who takes a chain's answer (`RbSwChain::consumer_answer`): a subresource that reads its text, one that reads its bytes,
 // or a worker's `importScripts()`, which judges the response an opaque one hides itself (worker_import.rs).
 #[derive(Clone, Copy, PartialEq)]
@@ -246,9 +248,10 @@ enum Consumer {
 }
 impl RbSwChain {
     fn new(ruby: &Ruby, params: RHash) -> Result<Self, Error> {
-        // (…its client `[URL, origin, ancestors' origins]`: the page's, fetch_request.rs `swRequestClient`, or a worker's)
-        let client = Option::<(String, String, Vec<Option<String>>, Option<String>)>::try_convert(params.aref::<_, Value>(ruby.to_symbol("client"))?)?
-            .map(|(url, origin, ancestors, _)| (url, origin, ancestors));
+        let (client, csp) = match Option::<RequestClient>::try_convert(params.aref::<_, Value>(ruby.to_symbol("client"))?)? {
+            Some((url, origin, ancestors, _, csp)) => (Some((url, origin, ancestors)), csp),
+            None => (None, None),
+        };
         let consumer = if Option::<String>::try_convert(params.aref::<_, Value>(ruby.to_symbol("kind"))?)?.as_deref() == Some("import") {
             Consumer::Import
         } else if params.aref::<_, Value>(ruby.to_symbol("binary"))?.to_bool() {
@@ -259,7 +262,7 @@ impl RbSwChain {
         let mut request = request_of(ruby, params)?;
         let origin = client.as_ref().map(|c| c.1.clone()).unwrap_or_default();
         request.client = client;
-        Ok(RbSwChain { chain: std::cell::RefCell::new(SwChain { request, origin, hops: 0, crossed: false, taint: Default::default(), site: None }), consumer })
+        Ok(RbSwChain { chain: std::cell::RefCell::new(SwChain::new(request, origin, csp)), consumer })
     }
     fn wire(&self) -> String {
         self.chain.borrow().request.wire()
@@ -281,7 +284,7 @@ impl RbSwChain {
             location: location.as_deref(),
             referrer_policy: policy.as_deref(),
         };
-        let step = rb_self.chain.borrow_mut().answer(&response);
+        let step = rb_self.chain.borrow_mut().answer(&response, answer.render.as_ref().map_or("", |r| &r.url));
         match step {
             ChainStep::Follow(wire) => Ok(ruby.str_new(&wire).as_value()),
             // (…a response to a request it followed redirects to a redirected one, of the hop's URL where it names none)
@@ -312,6 +315,7 @@ impl RbSwChain {
                 status: render_status,
                 content_type: field("render_ct")?.map(String::try_convert).transpose()?,
                 nosniff: field("render_nosniff")?.map(String::try_convert).transpose()?,
+                url: field("render_url")?.map(String::try_convert).transpose()?.unwrap_or_default(),
             }),
             _ => None,
         };
@@ -519,12 +523,13 @@ struct WorkerAnswer {
     body: Vec<u8>,
     render: Option<Render>,
 }
-// …an opaque response's real bytes, status, Content-Type and `X-Content-Type-Options`.
+// …an opaque response's real bytes, status, Content-Type, `X-Content-Type-Options` and URL.
 struct Render {
     bytes: Vec<u8>,
     status: Option<u32>,
     content_type: Option<String>,
     nosniff: Option<String>,
+    url: String,
 }
 impl WorkerAnswer {
     fn of_reply(ruby: &Ruby, reply: &WireReply) -> Result<Self, Error> {
@@ -550,6 +555,7 @@ impl WorkerAnswer {
                 status: reply.number("render_status"),
                 content_type: Some(reply.text("render_ct").to_owned()),
                 nosniff: Some(reply.text("render_nosniff").to_owned()),
+                url: reply.text("render_url").to_owned(),
             }),
         })
     }
@@ -559,7 +565,8 @@ impl WorkerAnswer {
 // (`from_network`): nil where the worker let the request through, or gave no reply that is JSON (the navigation's own
 // network fetch then); false for a network error — `Response.error()`, or a response HTTP fetch does not let answer a
 // request of mode `navigate` and redirect mode `manual` (step 5.5: an opaque one, a redirected one; the network leg is the
-// network's own answer, which followed its own redirects); else the response `[status, headers, bytes]` — its header list
+// network's own answer, which followed its own redirects); else the response `[status, headers, bytes, URL]` (the URL nil
+// for none the worker's response has) — its header list
 // where the wire carries one (a redirect's, whose Location fields the combined headers would make one: response-wire.js
 // `header_list`), its status 200 where it gives none. An opaque redirect's is its real redirect, which its filtered
 // surface hides, carried on the private wire fields (response_wire.rs `opaque_redirect_wire`): its status and Location,
@@ -583,10 +590,12 @@ pub(crate) fn navigation_answer_for_ruby(ruby: &Ruby, reply: Option<magnus::RStr
         let headers = ["header_list", "headers"].into_iter().find_map(|k| reply.0.get(k).filter(|h| !h.is_null())).cloned();
         (reply.number("status").unwrap_or(200), headers.unwrap_or_else(|| Json::Object(Map::new())), reply.bytes("body_b64"))
     };
-    let out = ruby.ary_new_capa(3);
+    let url = Some(reply.text("url")).filter(|url| !url.is_empty() && !from_network && reply.response_type() != "opaqueredirect");
+    let out = ruby.ary_new_capa(4);
     out.push(status)?;
     out.push(ruby_of(ruby, &headers)?)?;
     out.push(ruby.str_from_slice(&body.unwrap_or_default()))?;
+    out.push(url)?;
     Ok(out.as_value())
 }
 
@@ -696,7 +705,9 @@ pub(crate) fn define(native: magnus::RModule, ruby: &Ruby) -> Result<(), Error> 
 // what the answer does (fetch_rules.rs `intercepted_hop`) — a redirect it follows is the next hop, its method, body and
 // headers as "HTTP-redirect fetch" leaves them; a hop the worker falls through on goes to the network as the request
 // stands at it. What the chain keeps between hops: the request at the hop (`request`), its client's origin, how many
-// redirects it followed, whether it has been at another origin, its redirect-taint and the Sec-Fetch-Site it latched.
+// redirects it followed, whether it has been at another origin, its redirect-taint and the Sec-Fetch-Site it latched — and
+// the URL the request was made for and its client's CSP list's check, which each redirect it follows, and the response the
+// worker answers with, is asked of (csp.rs `RequestCheck`).
 // Kept by the realm that made it (`Chains`), by number, until it ends — an answer, an opaque redirect, a network error,
 // the network's — or its request is given up on.
 pub(crate) struct SwChain {
@@ -706,6 +717,8 @@ pub(crate) struct SwChain {
     crossed: bool,
     taint: crate::referrer::RedirectTaint,
     site: Option<String>,
+    made_for: String,
+    csp: Option<std::sync::Arc<crate::csp::RequestCheck>>,
 }
 
 #[derive(Default)]
@@ -714,17 +727,17 @@ pub(crate) struct Chains {
     live: rustc_hash::FxHashMap<u32, SwChain>,
 }
 impl Chains {
-    // The chain of `request`, its client of origin `origin`: its number.
-    pub(crate) fn begin(&mut self, request: SwRequest, origin: String) -> u32 {
+    // The chain of `request`, its client of origin `origin`, its CSP list's check numbered `csp`: its number.
+    pub(crate) fn begin(&mut self, request: SwRequest, origin: String, csp: Option<u64>) -> u32 {
         self.next += 1;
-        let chain = SwChain { request, origin, hops: 0, crossed: false, taint: Default::default(), site: None };
-        self.live.insert(self.next, chain);
+        self.live.insert(self.next, SwChain::new(request, origin, csp));
         self.next
     }
 }
 
 // What the worker's answer to a hop does: answers the request (its `hops` and the hop's URL, which a response with no URL
 // list takes), an opaque redirect of the hop's URL, the next hop's request, or a network error, and why.
+const REFUSED: &str = "refused by the client's Content Security Policy";
 #[derive(Debug, PartialEq)]
 pub(crate) enum ChainStep {
     Answer(u32, String),
@@ -733,11 +746,15 @@ pub(crate) enum ChainStep {
     Fail(String),
 }
 impl SwChain {
+    fn new(request: SwRequest, origin: String, csp: Option<u64>) -> Self {
+        let made_for = request.url.clone();
+        SwChain { request, origin, hops: 0, crossed: false, taint: Default::default(), site: None, made_for, csp: csp.and_then(crate::csp::request_check) }
+    }
     // …the request the network is sent of the hop the worker let through — nil at its first, the request as it was made —
     // as the host takes a request (browser.rb `rack_fetch_request`), JSON: its method, URL, headers, modes, its referrer as
     // determined for the hop and its policy, the redirect-taint and the Sec-Fetch-Site its chain latched (its origin
     // "null" past "same-origin", its cookies cross-site at "cross-site": fetch_plan.rs), its URL list past one
-    // (`redirected`), its origin, its destination and its client.
+    // (`redirectedFrom`, its first), its origin, its destination and its client, its CSP check among it.
     pub(crate) fn network_request(&self) -> Option<String> {
         if self.hops == 0 {
             return None;
@@ -753,7 +770,8 @@ impl SwChain {
         o.insert("redirectTaint".into(), Json::from(self.taint.name()));
         o.insert("originNull".into(), Json::Bool(self.taint != crate::referrer::RedirectTaint::SameOrigin));
         o.insert("siteSeed".into(), self.site.as_deref().map_or(Json::Null, Json::from));
-        o.insert("redirected".into(), Json::Bool(true));
+        o.insert("redirectedFrom".into(), Json::from(self.made_for.as_str()));
+        o.insert("csp".into(), self.csp.as_ref().map_or(Json::Null, |check| Json::from(check.number)));
         // (…its origin its client's — the one its Sec-Fetch-Site measures from, not its referrer's: a style sheet's image
         // refers by the sheet's URL — none where the chain knows none, the network's own then)
         if let Some(origin) = r.initiator.as_deref().or(Some(self.origin.as_str())).filter(|o| !o.is_empty()) {
@@ -766,8 +784,9 @@ impl SwChain {
         }
         Some(Json::Object(o).to_string())
     }
-    // …the worker's `response` to the hop.
-    pub(crate) fn answer(&mut self, response: &crate::fetch_rules::WorkerResponse<'_>) -> ChainStep {
+    // …the worker's `response` to the hop — `hidden` the URL of the one an opaque one hides ('' none), which its client's
+    // Content Security Policy is asked of (Fetch "main fetch": "should internalResponse to request be blocked").
+    pub(crate) fn answer(&mut self, response: &crate::fetch_rules::WorkerResponse<'_>, hidden: &str) -> ChainStep {
         use crate::fetch_rules::{intercepted_hop, request_body_header, HopOutcome, InterceptedHop};
         let r = &self.request;
         let hop = InterceptedHop {
@@ -780,10 +799,17 @@ impl SwChain {
             taint: self.taint,
             hops: self.hops,
         };
+        let from = if response.url.is_empty() { hidden } else { response.url };
         match intercepted_hop(&hop, response) {
+            HopOutcome::Answer if self.csp.as_ref().is_some_and(|csp| csp.blocks_response(&self.made_for, from, &r.destination, self.hops > 0)) => {
+                ChainStep::Fail(REFUSED.to_owned())
+            }
             HopOutcome::Answer => ChainStep::Answer(self.hops, r.url.clone()),
             HopOutcome::OpaqueRedirect => ChainStep::OpaqueRedirect(r.url.clone()),
             HopOutcome::Fail(why) => ChainStep::Fail(why),
+            HopOutcome::Follow(next, _) if self.csp.as_ref().is_some_and(|csp| csp.blocks_redirect(&self.made_for, &next.url, &r.destination)) => {
+                ChainStep::Fail(REFUSED.to_owned())
+            }
             HopOutcome::Follow(next, crossed) => {
                 // (…the Sec-Fetch-Site latch with this hop's URL in it, measured from the request's origin)
                 let site = crate::referrer::wider_site(self.site.as_deref(), crate::referrer::fetch_site(&self.origin, &self.request.url));
@@ -851,15 +877,16 @@ fn chain_start_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     }
 }
 
-// __dom.swChainAnswer(chain, status, type, url, redirected, location, referrerPolicy) -> what the worker's response to the
+// __dom.swChainAnswer(chain, status, type, url, redirected, location, referrerPolicy, hidden) -> what the worker's response to the
 // chain's hop does (`SwChain::answer`; `location` its Location header, `referrerPolicy` its Referrer-Policy, null for
-// none): [0, hops, hop URL] it answers the request,
+// none; `hidden` the URL an opaque one hides): [0, hops, hop URL] it answers the request,
 // [1, hop URL] an opaque redirect of the hop's URL answers it, [2, wire] the request of the next hop, [3, why] a network
 // error. The chain ends but at a next hop; undefined for one gone.
 fn chain_answer_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
     let response_type = args.get(2).to_rust_string_lossy(scope);
     let url = if args.get(3).is_null_or_undefined() { String::new() } else { args.get(3).to_rust_string_lossy(scope) };
+    let hidden = args.get(7).to_rust_string_lossy(scope);
     let [location, policy] = [5, 6].map(|k| (!args.get(k).is_null_or_undefined()).then(|| args.get(k).to_rust_string_lossy(scope)));
     let response = crate::fetch_rules::WorkerResponse {
         status: args.get(1).uint32_value(scope).unwrap_or(0),
@@ -870,7 +897,7 @@ fn chain_answer_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
         referrer_policy: policy.as_deref(),
     };
     let Some(Some(step)) = chains(scope, |c| {
-        let step = c.live.get_mut(&id)?.answer(&response);
+        let step = c.live.get_mut(&id)?.answer(&response, &hidden);
         if !matches!(step, ChainStep::Follow(_)) {
             c.live.remove(&id);
         }
@@ -954,10 +981,10 @@ mod tests {
             ..SwRequest::default()
         };
         let mut chains = Chains::default();
-        let id = chains.begin(request, "https://a.test".into());
+        let id = chains.begin(request, "https://a.test".into(), None);
         let chain = chains.live.get_mut(&id).unwrap();
         let redirect = |location| crate::fetch_rules::WorkerResponse { status: 303, response_type: "default", url: "https://a.test/form", redirected: false, location, referrer_policy: None };
-        let ChainStep::Follow(wire) = chain.answer(&redirect(Some("/next"))) else { panic!() };
+        let ChainStep::Follow(wire) = chain.answer(&redirect(Some("/next")), "") else { panic!() };
         let wire: Json = serde_json::from_str(&wire).unwrap();
         assert_eq!((wire["method"].as_str(), wire["url"].as_str(), wire["body_b64"].as_str()), (Some("GET"), Some("https://a.test/next"), Some("")));
         assert!(wire["headers"].get("Content-Type").is_none());
@@ -965,14 +992,14 @@ mod tests {
         assert_eq!(chain.site.as_deref(), Some("same-origin"));
         assert_eq!(wire["referrer"], "https://a.test/page?q");
         // (…a hop to another origin referred by its origin alone, as its policy has it)
-        assert!(matches!(chain.answer(&redirect(Some("https://b.test/x"))), ChainStep::Follow(_)));
+        assert!(matches!(chain.answer(&redirect(Some("https://b.test/x")), ""), ChainStep::Follow(_)));
         assert_eq!(chain.request.referrer.as_deref(), Some("https://a.test/"));
         for _ in 2..20 {
-            assert!(matches!(chain.answer(&redirect(Some("/next"))), ChainStep::Follow(_)));
+            assert!(matches!(chain.answer(&redirect(Some("/next")), ""), ChainStep::Follow(_)));
         }
-        assert_eq!(chain.answer(&redirect(Some("/next"))), ChainStep::Fail("exceeded 20 redirects".into()));
+        assert_eq!(chain.answer(&redirect(Some("/next")), ""), ChainStep::Fail("exceeded 20 redirects".into()));
         let ok = crate::fetch_rules::WorkerResponse { status: 200, response_type: "default", url: "", redirected: false, location: None, referrer_policy: None };
-        assert_eq!(chain.answer(&ok), ChainStep::Answer(20, "https://a.test/next".into()));
+        assert_eq!(chain.answer(&ok, ""), ChainStep::Answer(20, "https://a.test/next".into()));
     }
 
     #[test]

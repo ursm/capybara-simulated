@@ -409,8 +409,7 @@ pub(crate) fn form_request<E>(
             .collect()
     };
     if !method.eq_ignore_ascii_case("post") {
-        let (query, _) = encode_entries("application/x-www-form-urlencoded", encoding, &named());
-        return Ok(Some(FormRequest { post: false, url: crate::url_ops::mutated_action_url(action, &String::from_utf8_lossy(&query)), body: None }));
+        return Ok(Some(FormRequest { post: false, url: get_url(action, encoding, &named()), body: None }));
     }
     let body = if enctype.to_ascii_lowercase().starts_with("multipart/form-data") {
         let boundary = format!("----csimFormBoundary{}", crate::webcrypto::random_hex(16));
@@ -444,6 +443,12 @@ pub(crate) fn form_request<E>(
         (body, content_type.to_owned())
     };
     Ok(Some(FormRequest { post: true, url: action.to_owned(), body: Some(body) }))
+}
+
+// …the URL of a GET's: its action's, its query the entries `named`.
+pub(crate) fn get_url(action: &str, encoding: Option<&'static Encoding>, named: &[(String, String)]) -> String {
+    let (query, _) = encode_entries("application/x-www-form-urlencoded", encoding, named);
+    crate::url_ops::mutated_action_url(action, &String::from_utf8_lossy(&query))
 }
 
 // Capybara::Simulated::Native.form_request(action, method, enctype, encoding, entries) -> [method, url, body, contentType]

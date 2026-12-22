@@ -22,7 +22,7 @@ use crate::dom::{realm, NodeId};
 use crate::font_files::Terminated;
 use crate::subresource_judge::{facts_of, judge, Consumer, Facts, J_CSS_MODULE, J_SHEET, SRC_ASSET, SRC_NETWORK, SRC_SCHEME, SRC_SW_SYNC, S_NO_BODY, V_CROSS_ORIGIN, V_FETCHED, V_OK};
 use crate::subresource_obtain::{call, now, H_ASSET, H_CONTROLLER, H_DOCUMENT, H_FILE, H_SW_ANSWER};
-use crate::subresource_plan::{plan_in, PLAN_REQUEST};
+use crate::subresource_plan::{destination_bits, plan_in, PLAN_REQUEST};
 
 // A sheet's owner, and its node document (its request's client's).
 #[derive(Clone, Copy)]
@@ -54,6 +54,8 @@ pub(crate) struct SheetRequest {
     // handed again)
     pub(crate) processed: bool,
     pub(crate) read_unprocessed: bool,
+    // (…and whether its document's CSP list refused it as it was asked, once: `sheet_refused`)
+    refused: Option<bool>,
 }
 
 // A realm's own: the encodings its sheets decoded in, by URL; the service worker answers of an `@import` and of a CSS
@@ -102,7 +104,8 @@ pub(crate) struct ImportTree {
     failed: bool,
 }
 // …one of them: its request (url, referrer) — its key, where its fetch is a flight of its own — the environment it is
-// decoded in, how deep in the tree it is, and when the sheet importing it came in, which its fetch is dated by.
+// decoded in, how deep in the tree it is, when the sheet importing it came in, which its fetch is dated by, and
+// whether its document's CSP list refuses it, a network error.
 struct Import {
     url: String,
     referrer: Option<String>,
@@ -110,6 +113,7 @@ struct Import {
     env: Option<String>,
     depth: usize,
     since: f64,
+    refused: bool,
 }
 
 // How many ms after now the response of the `<link>` `el`'s style sheet at `url` comes in, its request `plan`: HTML "fetch
@@ -119,6 +123,11 @@ struct Import {
 // task queued that much later (link_loads.rs). 0 for none begun: a scheme's, a preload's, a controlling worker's, one
 // the cache answers at once.
 pub(crate) fn fetch_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, el: NodeId, url: &str, plan: u32, scanned: bool) -> Result<f64, Terminated> {
+    // (…a network error at once of one its document's policy refuses: `fetch_land`)
+    if sheet_refused(scope, cid, el, Some(url)) {
+        forget_flight(scope, cid, host, el)?;
+        return Ok(0.0);
+    }
     // (…the one under way, where its link asks again for the request it made: what is left of it)
     let key = format!("{} {url}", plan & PLAN_REQUEST);
     let arena = realm(scope, cid);
@@ -267,15 +276,16 @@ pub(crate) fn imports_due(arena: &mut crate::dom::RealmArena, cid: i32, el: Node
     (tree.due_at - clock).max(0.0)
 }
 // Whether the `<link>` `el`'s fetch of `url` begun as it was connected, its request `plan`, is in as its load task runs —
-// not where its document's abort cancelled it, a network error: its slot taken — its response the document's asset
+// not where its document's abort cancelled it, or its policy refused it, a network error: its slot taken — its response the document's asset
 // memo's, its cookies stored — and its sheet processed from here, the cascade's and `.sheet`'s to read (sheet_feed.rs
 // `fetched_sheet`); none begun, its load obtains its sheet as it is.
 pub(crate) fn fetch_land(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, el: NodeId, url: &str, plan: u32) -> Result<bool, Terminated> {
     let arena = realm(scope, cid);
     let cancelled = arena.realm_state_mut(cid).is_some_and(|s| s.sheet_fetches.cancelled.remove(&el));
     processed_now(arena, cid, el);
-    request_of(arena, el).made_none |= cancelled;
-    if cancelled {
+    let request = request_of(arena, el);
+    request.made_none |= cancelled;
+    if cancelled || request.refused == Some(true) {
         return Ok(false);
     }
     let Some((id, _, _)) = arena.realm_state_mut(cid).and_then(|s| s.sheet_fetches.flights.remove(&el)) else { return Ok(true) };
@@ -384,6 +394,28 @@ pub(crate) fn request_of(arena: &mut crate::dom::RealmArena, id: NodeId) -> &mut
         arena.sheet_requests.insert(id, SheetRequest { sheet_gen, integrity, ..Default::default() });
     }
     arena.sheet_requests.get_mut(&id).expect("just made")
+}
+
+// Whether the CSP list of its document refuses the sheet the owner `id` obtains now — a `<style>`'s block (`url` none:
+// HTML "update a style block", step 4), or its request for `url` (Fetch "main fetch") — asked once per sheet, as its
+// block is updated or its request made, whichever of its readers comes first: a policy added later governs none of what
+// came before it.
+pub(crate) fn sheet_refused(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, url: Option<&str>) -> bool {
+    if let Some(refused) = request_of(realm(scope, cid), id).refused {
+        return refused;
+    }
+    let refused = match url {
+        Some(url) => crate::csp::request_blocked(scope, cid, url, destination_bits("style"), Some(id)),
+        None => {
+            let blocked = realm(scope, cid).csp_style_block_blocked(id);
+            crate::csp::flush_of(scope, id);
+            blocked
+        }
+    };
+    let request = request_of(realm(scope, cid), id);
+    request.refused = Some(refused);
+    request.made_none |= refused;
+    refused
 }
 
 // What the realm's sheets are judged and decoded in: its document (its mode a quirks one's), and the encoding it is in.
@@ -788,7 +820,7 @@ pub(crate) fn resolve_imports(
     let quirks = arena.document_mode(doc).0;
     let now_at = crate::script_fetch::began_at(arena, cid, false);
     let mut tree = ImportTree { made: owner.map(|(_, made)| made), quirks, under_way: Vec::new(), due_at: now_at, failed: false };
-    let imports = waiting.into_iter().map(|(url, referrer)| Import { url, referrer, key: None, env: environment.clone(), depth: 0, since: now_at }).collect();
+    let imports = waiting.into_iter().map(|(url, referrer)| Import { url, referrer, key: None, env: environment.clone(), depth: 0, since: now_at, refused: false }).collect();
     let Some((el, _)) = owner else {
         return hand_over(scope, cid, host, imports, false, &mut tree);
     };
@@ -812,15 +844,23 @@ fn hand_over(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8:
         for mut import in pending {
             let request = (import.url.clone(), import.referrer.clone());
             if !fetched.contains_key(&request) {
-                let arrives = if controlled { import.since } else { begin_import(scope, cid, host, &mut import)? };
+                // (…its policy asked as its fetch begins, not again as it lands; its owner's nonce none of its own: Chrome
+                // 159 and Firefox 162)
+                import.refused |= (defer || !landing) && crate::csp::request_blocked(scope, cid, &import.url, destination_bits("style"), None);
+                let arrives = if controlled || import.refused { import.since } else { begin_import(scope, cid, host, &mut import)? };
                 tree.due_at = tree.due_at.max(arrives);
                 if defer {
                     tree.under_way.push(import);
                     continue;
                 }
-                let started = now(scope, host)?;
-                let sheet = fetch(scope, cid, host, None, &import.url, import.env.as_deref(), import.referrer.as_deref())?;
-                file_import(scope, host, &import.url, started, &sheet)?;
+                let sheet = if import.refused {
+                    Sheet::none(&import.url)
+                } else {
+                    let started = now(scope, host)?;
+                    let sheet = fetch(scope, cid, host, None, &import.url, import.env.as_deref(), import.referrer.as_deref())?;
+                    file_import(scope, host, &import.url, started, &sheet)?;
+                    sheet
+                };
                 tree.failed |= sheet.text.is_none();
                 fetched.insert(request.clone(), (sheet.text, sheet.clean, sheet.location, arrives));
             }
@@ -834,7 +874,7 @@ fn hand_over(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8:
             let encoding = encoding_of(realm(scope, cid), cid, url).map(str::to_owned).or_else(|| import.env.clone());
             for (url, referrer) in children {
                 if !next.iter().any(|i| i.url == url && i.referrer == referrer) {
-                    next.push(Import { url, referrer, key: None, env: encoding.clone(), depth: import.depth + 1, since: *arrives });
+                    next.push(Import { url, referrer, key: None, env: encoding.clone(), depth: import.depth + 1, since: *arrives, refused: false });
                 }
             }
         }

@@ -471,7 +471,8 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     native.define_module_function("sw_forget_client", magnus::function!(sw_registry::forget_client_for_ruby, 2))?;
     native.define_module_function("sw_clients", magnus::function!(sw_registry::clients_for_ruby, 1))?;
     native.define_module_function("sw_set_focus", magnus::function!(sw_registry::set_focus_for_ruby, 3))?;
-    native.define_module_function("sw_schedule_job", magnus::function!(sw_registry::schedule_job_for_ruby, 12))?;
+    native.define_module_function("csp_request_blocked", magnus::function!(csp::request_blocked_for_ruby, 3))?;
+    native.define_module_function("sw_schedule_job", magnus::function!(sw_registry::schedule_job_for_ruby, 13))?;
     native.define_module_function("sw_run_job", magnus::function!(sw_registry::run_job_for_ruby, 2))?;
     native.define_module_function("sw_job", magnus::function!(sw_registry::job_for_ruby, 2))?;
     native.define_module_function("sw_job_fetched", magnus::function!(sw_registry::job_fetched_for_ruby, 5))?;

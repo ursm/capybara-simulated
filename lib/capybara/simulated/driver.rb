@@ -858,7 +858,7 @@ module Capybara
       # (…`element_policy` the referrer policy the element that opened it sets — a link's `referrerpolicy`, `noreferrer`'s
       # `no-referrer` — '' for its document's own: the engine refers by that document under it, Browser#navigation_initiator)
       def open_aux_window(url = nil, made:, source: nil, realm: nil, activated: true, blob_snapshot: nil, post: nil, element_policy: '',
-                          by_script: true, planned: false)
+                          form_check: nil, by_script: true, planned: false)
         opener, name, sandbox = made.values_at('opener', 'name', 'sandbox')
         about_blank = url.to_s.empty? || Native.about_blank_url(url.to_s)
         # A window of its opener's browsing context group: a realm of the opener's isolate, its documents that isolate's —
@@ -911,6 +911,7 @@ module Capybara
             source:          source,
             initiator_realm: realm,
             element_policy:  element_policy,
+            form_check:      form_check,
             user_activated:  activated
           }
           if post
@@ -1070,11 +1071,11 @@ module Capybara
       # A blob: URL's blob is resolved here too, in the source's blob URL store (`blob_bytes_for`), as HTML resolves a URL's
       # blob URL entry as it is parsed: one the source revokes after still loads; none, a revoked one's, is a network error.
       # (…`blob` the one a snapshot taken before already holds: a link's, as it was clicked)
-      private def navigate_window(browser, url, source:, initiator_realm: 0, element_policy: '', user_activated: false, blob: nil)
+      private def navigate_window(browser, url, source:, initiator_realm: 0, element_policy: '', form_check: nil, user_activated: false, blob: nil)
         return if url.nil? || url.to_s.empty?
 
         blob ||= blob_bytes_for(url, source) if url.to_s.start_with?('blob:')
-        initiator = source.navigation_initiator(initiator_realm.to_i, element_policy)
+        initiator = source.navigation_initiator(initiator_realm.to_i, element_policy, form_check: form_check)
         browser.traversable.plan_navigation(
           url.to_s,
           false,
@@ -1087,8 +1088,8 @@ module Capybara
 
       # …a form's submission that opened it, with a POST resource (HTML "navigate", `documentResource` a POST resource: its
       # encoded body and content type, from the form's document's origin — the initiator's), planned likewise.
-      private def post_window(browser, url, post, source:, initiator_realm:, element_policy:, user_activated:)
-        initiator = source.navigation_initiator(initiator_realm.to_i, element_policy)
+      private def post_window(browser, url, post, source:, initiator_realm:, element_policy:, form_check:, user_activated:)
+        initiator = source.navigation_initiator(initiator_realm.to_i, element_policy, form_check: form_check)
         browser.traversable.plan_post(
           url.to_s,
           post[:body].to_s,

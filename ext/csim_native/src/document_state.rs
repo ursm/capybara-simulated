@@ -82,6 +82,9 @@ struct DocumentTexts {
     // …and its base URL as last computed (`document_base_url`), with the base epoch and the fallback base URL it was
     // computed against — none once a text is set.
     base_url: Option<(u64, String, String)>,
+    // …and what its Content Security Policy said of the `<base>` it was last computed of, by that element and the URL it
+    // names (`base_blocked`).
+    base_verdict: Option<(NodeId, String, bool)>,
 }
 const TEXTS: usize = 7;
 pub(crate) const TEXT_URL: usize = 0;
@@ -436,8 +439,8 @@ impl RealmArena {
             _ => url.to_owned(),
         }
     }
-    // HTML "document base URL": its first `<base>`'s frozen one (url_ops.rs `base_element_url`) against its fallback
-    // base URL in its encoding, else its override, else the fallback. Kept against the base epoch, which moves with a
+    // HTML "document base URL": its first `<base>`'s frozen one ("set the frozen base URL": the URL it names, or the
+    // fallback base URL where that is none, or its Content Security Policy blocks it), else its override, else the fallback. Kept against the base epoch, which moves with a
     // `<base>` linked, unlinked or freed or its `href` written — the parser's included — and with no other write a page
     // makes; and against the fallback, which a navigation can change with the epoch where it was (the live document is
     // reused across visits).
@@ -449,7 +452,9 @@ impl RealmArena {
             return href.clone();
         }
         let encoding = self.document_states.encoding(doc);
-        let href = crate::url_ops::base_element_url(self, doc, &fallback, Some(encoding))
+        let named = crate::url_ops::base_element_url(self, doc, &fallback, Some(encoding));
+        let frozen = named.map(|(base, url)| url.filter(|url| !self.base_blocked(doc, base, url)).unwrap_or_else(|| fallback.clone()));
+        let href = frozen
             .or_else(|| self.document_states.text(doc, TEXT_BASE_OVERRIDE).map(str::to_owned))
             .unwrap_or_else(|| fallback.clone());
         // (…none kept for a document freed, which a page can still hold: nothing would let go of it)
@@ -457,6 +462,18 @@ impl RealmArena {
             self.document_states.1.entry(doc).or_default().base_url = Some((epoch, fallback, href.clone()));
         }
         href
+    }
+    // Whether the CSP list of the document `doc` blocks the URL `url` its first `<base>`, `base`, names — asked once of the
+    // two: as the element is inserted or its `href` written, a policy added after it asked nothing of it (csp.rs
+    // `csp_meta_inserted`).
+    fn base_blocked(&mut self, doc: NodeId, base: NodeId, url: &str) -> bool {
+        let verdict = self.document_states.1.get(&doc).and_then(|t| t.base_verdict.as_ref());
+        if let Some((.., blocked)) = verdict.filter(|(b, u, _)| *b == base && u == url) {
+            return *blocked;
+        }
+        let blocked = self.csp_base_blocked(doc, url);
+        self.document_states.1.entry(doc).or_default().base_verdict = Some((base, url.to_owned(), blocked));
+        blocked
     }
     // Its encoding's label, which a special URL's query is encoded in.
     pub(crate) fn document_encoding(&self, doc: NodeId) -> &str {
