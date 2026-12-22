@@ -633,12 +633,12 @@ impl<T: BitEq, const N: usize> BitEq for [T; N] {
 impl Run {
     // Bit for bit, the NaNs a run carries included (`walk_reuse` holds a pass's runs against the last pass's).
     pub(crate) fn same(&self, o: &Run) -> bool {
-        let Run { kind, font, size, ls, ws, line_height, asc, other_faces, metric, ws_mode, tab_px, tab_min, line_mode, lands, plain, isolated, block_level } = self;
+        let Run { kind, font, size, ls, ws, line_height, asc, other_faces, metric, ws_mode, tab_px, tab_min, line_mode, lands, plain, isolated, block_level, central } = self;
         kind.bit_eq(&o.kind) && font.bit_eq(&o.font) && size.bit_eq(&o.size) && ls.bit_eq(&o.ls) && ws.bit_eq(&o.ws)
             && line_height.bit_eq(&o.line_height) && asc.bit_eq(&o.asc) && other_faces.map(f64::to_bits) == o.other_faces.map(f64::to_bits) && metric.bit_eq(&o.metric)
             && ws_mode.bit_eq(&o.ws_mode) && tab_px.bit_eq(&o.tab_px) && tab_min.bit_eq(&o.tab_min)
             && line_mode.bit_eq(&o.line_mode) && lands.bit_eq(&o.lands) && plain.bit_eq(&o.plain) && isolated.bit_eq(&o.isolated)
-            && block_level.bit_eq(&o.block_level)
+            && block_level.bit_eq(&o.block_level) && central.bit_eq(&o.central)
     }
 }
 impl InlineBox {
@@ -949,6 +949,12 @@ pub(crate) struct Run {
     pub(crate) isolated: bool,
     // An OUT-OF-FLOW run's box, as its record says (`Input::block_level`).
     pub(crate) block_level: bool,
+    // A TEXT or ATOMIC run on a line whose dominant baseline is `central` — a vertical typographic mode's (CSS Inline 3
+    // §4.1: `vertical-rl` / `vertical-lr` under any `text-orientation` but `sideways`): its `asc` reaches up to the middle
+    // of its box rather than to its alphabetic baseline, so the line lines up the middles. The walk has already folded
+    // that into a text run's own `asc`; this asks it of the faces other than its own (`text_extent`) and of an atomic
+    // that has no baseline of its own, whose central baseline is halfway between its margin edges.
+    pub(crate) central: bool,
 }
 
 impl Input {
@@ -4542,7 +4548,7 @@ fn hyphen_piece_end(text: &[u16], u: usize, end: usize) -> usize {
 fn text_extent(run: &Run, text: &[u16]) -> (f64, f64) {
     let own = (run.asc, run.line_height - run.asc);
     let Some(shift) = run.other_faces else { return own };
-    match crate::font::with_font(run.font, |m| m.run_vmax(text, run.size)).flatten() {
+    match crate::font::with_font(run.font, |m| m.run_vmax(text, run.size, run.central)).flatten() {
         Some((asc, desc)) => (own.0.max(asc + shift), own.1.max(desc - shift)),
         None => own,
     }
@@ -6006,9 +6012,9 @@ fn measure_uncached(
             // An ATOMIC inline native lays out itself (its run names a child record): SHRINK-TO-FIT wide (its
             // intrinsic widths clamped to the block's content width — a ratio-only box takes the width less its
             // margins; a declared width wins), laid out at that width, hanging from its own inline-block baseline
-            // (its bottom margin edge when it has no line, or scrolls) plus its top margin, raised by the baseline
-            // SHIFT the run carries in `asc` — or, aligned against the parent's font box, where that alignment puts
-            // its margin box.
+            // (its bottom margin edge when it has no line, or scrolls — halfway between its margin edges on a line whose
+            // baseline is `central`, `Run::central`) plus its top margin, raised by the baseline SHIFT the run carries in
+            // `asc` — or, aligned against the parent's font box, where that alignment puts its margin box.
             // The settled margin box, ascent and outer height ride a copy of the run stream (taken only when
             // there is such an atomic), which `line_layout` places like any other atomic.
             let has_native_atomic = runs[rs..re].iter().any(|r| r.kind == RUN_ATOMIC && r.font >= 0);
@@ -6073,6 +6079,7 @@ fn measure_uncached(
                     VA_TEXT_TOP => parent_figure,
                     VA_TEXT_BOTTOM => outer - parent_figure,
                     VA_BASELINE_MIDDLE => outer / 2.0,
+                    _ if r.central => mt + own.unwrap_or((h + mb - mt) / 2.0),
                     _ => mt + own.unwrap_or(h + mb),
                 };
                 r.metric = w + ml + mr;

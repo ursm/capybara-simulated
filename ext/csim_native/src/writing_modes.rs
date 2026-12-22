@@ -34,8 +34,10 @@
 //
 // What is not modelled yet (each a staged gap, not an exclusion): the vertical metrics of an UPRIGHT glyph (`vmtx`; a
 // run's advance is its horizontal one, which is what a `sideways` / rotated glyph advances by, and what an upright CJK
-// glyph's 1em advance usually equals), the central baseline and `vertical-lr`'s line-over side being its block-END
-// (lines are laid out as a horizontal line turned, its over side the block-start one), the `text-combine-upright`
+// glyph's 1em advance usually equals), `vertical-lr`'s line-over side being its block-END (lines are laid out as a
+// horizontal line turned, its over side the block-start one: only the painter mirrors a piece across its line, so a
+// box aligned off the central baseline — which its lines do align on, walk.rs `central_baseline` — sits on the wrong
+// side of it, and the odd pixel of a box split round it too), the `text-combine-upright`
 // box, an inline box of another writing mode (an inline-block in Chrome), insets of an out-of-flow box whose
 // containing block's frame is not its parent's, and percentages of an orthogonal box's margins (against its parent's
 // inline size, which is the spec's).

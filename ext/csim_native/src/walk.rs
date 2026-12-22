@@ -1776,6 +1776,8 @@ struct Gather<'s> {
     isolated: bool,
     // The pieces of the inline boxes broken around block-level boxes (`mixed_block`) the run holds, by element.
     pieces: Vec<(NodeId, Piece)>,
+    // Whether the lines' dominant baseline is `central` (`Walk::central_baseline`).
+    central: bool,
 }
 
 // A chain of relative offsets as the layout resolves it against the block laying the lines out: `x + xf × W` across, and
@@ -1941,6 +1943,27 @@ struct FontInfo {
     content_h: f64,
     tab_px: f64,
     tab_min: f64,
+    // (…and whether `asc` reaches to the middle of its content box rather than to its alphabetic baseline: on a line
+    // whose dominant baseline is `central`, `centred`)
+    central: bool,
+}
+impl FontInfo {
+    // The same font on a line whose dominant baseline is `central` (`Walk::central_baseline`), where a box's baseline is
+    // the middle of its content box (CSS Inline 3 §4.1) — split as Blink's `FontMetrics` splits it, the odd pixel above.
+    fn centred(self, central: bool) -> FontInfo {
+        if !central {
+            return self;
+        }
+        FontInfo { asc: self.asc - self.content_asc + central_ascent(self.content_h), central, ..self }
+    }
+    // How far below the baseline its line aligns its glyphs' alphabetic baseline is, which they are drawn on.
+    fn alphabetic_drop(&self) -> f64 {
+        if self.central { self.content_asc - central_ascent(self.content_h) } else { 0.0 }
+    }
+}
+// The part of a content box `h` tall above its central baseline.
+pub(crate) fn central_ascent(h: f64) -> f64 {
+    h - (h / 2.0).floor()
 }
 
 // The white-space modes a record and a run carry.
@@ -2178,6 +2201,15 @@ impl<'a> Walk<'a> {
             Some(p) => self.wm(p),
             None => crate::writing_modes::WM_HORIZONTAL_TB,
         }
+    }
+    // Whether the lines of the block of record `idx` and (logical) style `style` align on the `central` baseline: the
+    // dominant baseline of a vertical typographic mode — `vertical-rl` / `vertical-lr` under a `text-orientation` of
+    // `mixed` or `upright` — where every other mode's is the alphabetic one (CSS Inline 3 §4.1 `dominant-baseline: auto`;
+    // Chrome and Firefox line up the middles of a 16px and a 32px run's boxes there).
+    fn central_baseline(&self, idx: i32, style: &ComputedValues) -> bool {
+        use crate::writing_modes::{WM_VERTICAL_LR, WM_VERTICAL_RL};
+        use style::computed_values::text_orientation::T as TextOrientation;
+        matches!(self.inputs[idx as usize].wm, WM_VERTICAL_RL | WM_VERTICAL_LR) && style.get_inherited_box().text_orientation != TextOrientation::Sideways
     }
     // The principal writing mode's flow, the initial containing block's, in the frame of writing mode `frame`.
     fn principal_flow(&self, frame: u8) -> Flow {
@@ -3010,7 +3042,8 @@ impl<'a> Walk<'a> {
     // element's fragments in table order are its pieces and those runs, as `getClientRects()` lists them.
     fn mixed_block(&mut self, kids: &[NodeId], idx: i32, style: &ComputedValues, ws_mode: u8) -> Step {
         let (indent, indent_bits) = indent(style)?;
-        let lines = RunLines { font: self.font_info(style, style)?, ws_mode, wrap: wrap_mode(style), indent, indent_bits, align: line_align(style) };
+        let font = self.font_info(style, style)?.centred(self.central_baseline(idx, style));
+        let lines = RunLines { font, ws_mode, wrap: wrap_mode(style), indent, indent_bits, align: line_align(style) };
         self.inputs[idx as usize].display = DISPLAY_BLOCK;
         self.inputs[idx as usize].ws_mode = ws_mode;
         let mut split = Splitting::default();
@@ -3039,7 +3072,7 @@ impl<'a> Walk<'a> {
                 for &el in &within {
                     let es = self.style(el)?;
                     rel = self.chain_rel(el, &es, rel.as_ref())?;
-                    let entry = self.entry(el, &es, &Edges::default(), rel.as_ref())?;
+                    let entry = self.entry(el, &es, &Edges::default(), rel.as_ref(), lines.font.central)?;
                     self.table_inline(entry);
                 }
                 part = Some((within, [first, (self.inlines.len() as i32) - first], rel));
@@ -3117,7 +3150,7 @@ impl<'a> Walk<'a> {
         rec.parent = idx;
         rec.display = DISPLAY_TEXT_BLOCK;
         self.push_record(rec);
-        let mut g = Gather { block: style, idx: anon, runs: Vec::new(), makes_line: false, floats: Vec::new(), rel: None, isolated: false, pieces };
+        let mut g = Gather { block: style, idx: anon, runs: Vec::new(), makes_line: false, floats: Vec::new(), rel: None, isolated: false, pieces, central: font.central };
         self.gather(kids, style, font, ws_mode, wrap, 0.0, &mut g)?;
         let holds_oof = g.runs.iter().any(|r| matches!(r, Pending::Oof { .. }));
         let occupies = g.runs.iter().any(|r| matches!(r, Pending::Open { .. } | Pending::Wbr { .. }));
@@ -3562,7 +3595,8 @@ impl<'a> Walk<'a> {
         } else {
             style
         };
-        let font = self.control_font(id, owner, style)?;
+        let central = self.central_baseline(idx, style);
+        let font = self.control_font(id, owner, style)?.centred(central);
         // (…in the case its `text-transform` lays it out in)
         let text = crate::rendered::case_transformed(&text, owner.get_inherited_text().text_transform, true).unwrap_or(text);
         let textarea = self.node(id).rendering_tag() == "textarea";
@@ -3570,8 +3604,8 @@ impl<'a> Walk<'a> {
         let faces = other_faces(&font, &text, ws_mode);
         let (owners, sources) = (vec![(0, id.to_f64())], vec![Source { offset: 0, node: id, flags: CONTROL_VALUE }]);
         let run = Pending::Text { font, text, wrap: wrap_mode(owner), ws: ws_mode, shift: 0.0, faces, owners, sources, isolated: false };
-        let g = Gather { block: style, idx, runs: vec![run], makes_line: true, floats: Vec::new(), rel: None, isolated: false, pieces: Vec::new() };
-        let strut = self.font_info(style, style)?;
+        let g = Gather { block: style, idx, runs: vec![run], makes_line: true, floats: Vec::new(), rel: None, isolated: false, pieces: Vec::new(), central };
+        let strut = self.font_info(style, style)?.centred(central);
         let (indent, indent_bits) = indent(style)?;
         let indent_math = self.math(indent.prog.as_deref());
         let r = &mut self.inputs[idx as usize];
@@ -4856,9 +4890,10 @@ impl<'a> Walk<'a> {
     fn text_block(&mut self, kids: &[NodeId], idx: i32, style: &ComputedValues, ws_mode: u8) -> Step {
         let (indent, indent_bits) = indent(style)?;
         let indent_math = self.math(indent.prog.as_deref());
-        let font = self.font_info(style, style)?;
+        let central = self.central_baseline(idx, style);
+        let font = self.font_info(style, style)?.centred(central);
         let align = line_align(style);
-        let mut g = Gather { block: style, idx, runs: Vec::new(), makes_line: false, floats: Vec::new(), rel: None, isolated: false, pieces: Vec::new() };
+        let mut g = Gather { block: style, idx, runs: Vec::new(), makes_line: false, floats: Vec::new(), rel: None, isolated: false, pieces: Vec::new(), central };
         self.gather(kids, style, &font, ws_mode, wrap_mode(style), 0.0, &mut g)?;
         // (…the indent and the alignment written before the gather: a block whose content makes no line keeps them
         // too.)
@@ -4895,7 +4930,9 @@ impl<'a> Walk<'a> {
         for r in g.runs {
             let run = match r {
                 Pending::Text { font, text, wrap, ws, shift, faces, owners, sources, isolated } => {
-                    self.paint.push(PaintMark { run: self.runs.len(), shift, content: [font.content_asc, font.content_h], owners: owners.into(), sources: sources.into(), placeholder: false });
+                    // (…its glyphs drawn on their alphabetic baseline, below a central one its line aligns)
+                    let mark_shift = shift - font.alphabetic_drop();
+                    self.paint.push(PaintMark { run: self.runs.len(), shift: mark_shift, content: [font.content_asc, font.content_h], owners: owners.into(), sources: sources.into(), placeholder: false });
                     self.run_texts.push(Some(text.into()));
                     // The run's place on its line: its ascent, `vertical-align` included, and its line-height below
                     // that — raised, where the line holds a character of another face, to the deepest that face needs.
@@ -4917,6 +4954,7 @@ impl<'a> Walk<'a> {
                         plain: 0.0,
                         isolated,
                         block_level: false,
+                        central: font.central,
                     }
                 }
                 Pending::Open { plain, ws, entry } => {
@@ -4966,7 +5004,7 @@ impl<'a> Walk<'a> {
                 }
                 Pending::Atomic { ws, rec, shift, code, figure, line_mode, .. } => {
                     self.run_texts.push(None);
-                    Run { asc: shift, line_height: code as f64, metric: figure, line_mode, ..edge_run(RUN_ATOMIC, rec as usize, 0.0, ws) }
+                    Run { asc: shift, line_height: code as f64, metric: figure, line_mode, central: g.central, ..edge_run(RUN_ATOMIC, rec as usize, 0.0, ws) }
                 }
             };
             self.runs.push(run);
@@ -5013,7 +5051,7 @@ impl<'a> Walk<'a> {
                         None => None,
                     };
                     let spliced_font = match &spliced {
-                        Some(ps) => Some(self.font_info(ps, g.block)?),
+                        Some(ps) => Some(self.font_info(ps, g.block)?.centred(g.central)),
                         None => None,
                     };
                     let (owner, font, ws_mode, wrap) = match (&spliced, &spliced_font) {
@@ -5156,7 +5194,7 @@ impl<'a> Walk<'a> {
                 _ => 0,
             };
             let figure = match va {
-                Some(va) if code != 0 => self.parent_figure(c, va.mode)?,
+                Some(va) if code != 0 => self.parent_figure(c, va.mode, g.central)?,
                 _ => 0.0,
             };
             let shift = if line_mode != 0 { 0.0 } else { va.map_or(0.0, |va| va.px) };
@@ -5169,11 +5207,11 @@ impl<'a> Walk<'a> {
         }
         // (…its own `position: relative` offset joins the chain of the boxes it is in)
         let rel = self.chain_rel(c, cs, g.rel.as_ref())?;
-        let cf = self.font_info(cs, g.block)?;
+        let cf = self.font_info(cs, g.block)?.centred(g.central);
         // A `<br>` breaks the line, clearing the floats on the side it names; a `<wbr>` is a place it may. Each is an
         // inline box of its own with NO edges, whatever it declares.
         if tag == "br" || (tag == "wbr" && matches!(d.inside(), DisplayInside::Flow)) {
-            let entry = self.entry(c, cs, &Edges::default(), rel.as_ref())?;
+            let entry = self.entry(c, cs, &Edges::default(), rel.as_ref(), g.central)?;
             if tag == "br" {
                 let clear = self.clear_code(c, cs)?;
                 g.runs.push(Pending::Br { ws: ws_mode, clear, entry });
@@ -5209,7 +5247,7 @@ impl<'a> Walk<'a> {
             || close_lands
             || plain_open != 0.0
             || plain_close != 0.0;
-        let entry = self.entry(c, cs, &edges, rel.as_ref())?;
+        let entry = self.entry(c, cs, &edges, rel.as_ref(), g.central)?;
         let opened = g.runs.len();
         g.runs.push(Pending::Open { plain: if edged { plain_open } else { 0.0 }, ws: c_ws, entry });
         let outer = g.makes_line;
@@ -5220,7 +5258,7 @@ impl<'a> Walk<'a> {
         let c_shift = match va {
             None => 0.0,
             Some(Va { mode: VaMode::Shift, px }) => px,
-            Some(va) => self.inline_ascent(c, cs, Some(va), cf.asc)? - cf.asc,
+            Some(va) => self.inline_ascent(c, cs, Some(va), cf.asc, g.central)? - cf.asc,
         };
         let kids: Vec<NodeId> = match piece {
             Some(p) => p.kids,
@@ -5257,11 +5295,12 @@ impl<'a> Walk<'a> {
     }
 
     // An inline box's entry: its edges — lengths, fractions and programs — its own font box and
-    // ascent, and the relative offset its fragments take.
-    fn entry(&mut self, c: NodeId, cs: &ComputedValues, e: &Edges, rel: Option<&Rel>) -> Result<usize, &'static str> {
+    // ascent (to the middle of the box on a `central` line), and the relative offset its fragments take.
+    fn entry(&mut self, c: NodeId, cs: &ComputedValues, e: &Edges, rel: Option<&Rel>, central: bool) -> Result<usize, &'static str> {
         let face = self.face(cs)?;
         let va = self.vertical_align(c, cs)?;
-        let own_asc = self.inline_ascent(c, cs, va, content_ascent(cs, &face))?;
+        let base = if central { central_ascent(content_height(cs, &face)) } else { content_ascent(cs, &face) };
+        let own_asc = self.inline_ascent(c, cs, va, base, central)?;
         let math = std::array::from_fn(|k| self.math(e.math[k].as_deref()));
         let none = Rel::default();
         let rel = rel.unwrap_or(&none);
@@ -5330,7 +5369,20 @@ impl<'a> Walk<'a> {
         };
         let tab = if raw.is_finite() { if raw > 0.0 { raw } else { bls } } else { 8.0 * unit_space };
         let (content_asc, content_desc) = (js_round(face.asc * size), js_round(face.desc * size));
-        Ok(FontInfo { face: face.handle, size, ls, ws, lh, lh_normal: matches!(f.line_height, LineHeight::Normal), asc, content_asc, content_h: content_asc + content_desc, tab_px: tab.max(0.0), tab_min: bare / 2.0 })
+        Ok(FontInfo {
+            face: face.handle,
+            size,
+            ls,
+            ws,
+            lh,
+            lh_normal: matches!(f.line_height, LineHeight::Normal),
+            asc,
+            content_asc,
+            content_h: content_asc + content_desc,
+            tab_px: tab.max(0.0),
+            tab_min: bare / 2.0,
+            central: false,
+        })
     }
 
     // The face `style`'s font resolves to, as the JS side resolved it for its family and styling.
@@ -5415,29 +5467,33 @@ impl<'a> Walk<'a> {
     }
     // Where an inline box's font box reaches above the baseline, `vertical-align` included: a shift moves it; `middle`,
     // `text-top` and `text-bottom` place it against the PARENT's font.
-    fn inline_ascent(&mut self, id: NodeId, style: &ComputedValues, va: Option<Va>, base: f64) -> Result<f64, &'static str> {
+    fn inline_ascent(&mut self, id: NodeId, style: &ComputedValues, va: Option<Va>, base: f64, central: bool) -> Result<f64, &'static str> {
         let Some(va) = va else { return Ok(base) };
         let outer = content_height(style, &self.face(style)?);
         Ok(match va.mode {
             VaMode::Top | VaMode::Bottom => base,
             VaMode::Shift => base + va.px,
-            VaMode::Middle => outer / 2.0 + self.parent_figure(id, va.mode)? + va.px,
-            VaMode::TextTop => self.parent_figure(id, va.mode)? + va.px,
-            VaMode::TextBottom => outer - self.parent_figure(id, va.mode)? + va.px,
+            VaMode::Middle => outer / 2.0 + self.parent_figure(id, va.mode, central)? + va.px,
+            VaMode::TextTop => self.parent_figure(id, va.mode, central)? + va.px,
+            VaMode::TextBottom => outer - self.parent_figure(id, va.mode, central)? + va.px,
             VaMode::BaselineMiddle => outer / 2.0 + va.px,
         })
     }
     // The one figure of the parent's font an alignment against it reads: half its x-height for
-    // `middle`, its ascent for `text-top`, its descent for `text-bottom`.
-    fn parent_figure(&mut self, id: NodeId, mode: VaMode) -> Result<f64, &'static str> {
+    // `middle`, its ascent for `text-top`, its descent for `text-bottom` — each off its alphabetic baseline, and so, on a
+    // line that aligns the `central` one, moved by the distance between the two (CSS Inline 3 §4.1: the x-middle,
+    // text-over and text-under baselines, whatever the dominant one).
+    fn parent_figure(&mut self, id: NodeId, mode: VaMode, central: bool) -> Result<f64, &'static str> {
         let p = self.parent_of(id).filter(|&p| self.node(p).kind == NodeKind::Element).unwrap_or(id);
         let ps = self.style(p)?;
         let face = self.face(&ps)?;
         let size = font_size(&ps);
+        let (asc, desc) = (js_round(face.asc * size), js_round(face.desc * size));
+        let drop = if central { asc - central_ascent(asc + desc) } else { 0.0 };
         Ok(match mode {
-            VaMode::Middle => size * face.xh / 2.0,
-            VaMode::TextTop => js_round(face.asc * size),
-            VaMode::TextBottom => js_round(face.desc * size),
+            VaMode::Middle => size * face.xh / 2.0 - drop,
+            VaMode::TextTop => asc - drop,
+            VaMode::TextBottom => desc + drop,
             _ => 0.0,
         })
     }
@@ -5942,6 +5998,7 @@ fn edge_run(kind: u8, inline: usize, plain: f64, ws: u8) -> Run {
         plain: if kind == RUN_OPEN || kind == RUN_CLOSE { plain } else { 0.0 },
         isolated: false,
         block_level: false,
+        central: false,
     }
 }
 // Two runs' fonts one run can hold.
@@ -6633,7 +6690,7 @@ fn wrap_mode(style: &ComputedValues) -> u8 {
 fn other_faces(font: &FontInfo, text: &[u16], ws_mode: u8) -> bool {
     font.lh_normal
         && (has_content(text) || white_space_only_is_content(text, ws_mode))
-        && crate::font::with_font(font.face, |m| m.run_vmax(text, font.size)).flatten().is_some_and(|(asc, desc)| asc > font.asc || desc > font.lh - font.asc)
+        && crate::font::with_font(font.face, |m| m.run_vmax(text, font.size, font.central)).flatten().is_some_and(|(asc, desc)| asc > font.asc || desc > font.lh - font.asc)
 }
 
 // JavaScript's `Math.round`: halves go UP, toward +∞.

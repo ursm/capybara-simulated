@@ -207,6 +207,51 @@ RSpec.describe 'vertical writing modes', engine_global: true do
     )
   end
 
+  # A vertical typographic mode's lines align on the CENTRAL baseline (CSS Inline 3 §4.1: `dominant-baseline: auto` is
+  # `central` in `vertical-rl` / `vertical-lr` under `text-orientation: mixed` or `upright`), the middle of each box's
+  # content box: a 16px and a 32px run's middles meet (`s`, 17 wide at 76, beside `g`, 36 wide at 66, the odd pixel of the
+  # 17 over the middle as Blink's font metrics split it), and an atomic with no baseline of its own is centred between its
+  # MARGIN edges (§A.3) — `a`, `p`, `i`, and `c`, whose 6px left margin moves it 3 right of `p`. `sideways` keeps the
+  # alphabetic baseline (`w`, hung from its bottom). `text-top` hangs a box from the over side of the parent's text (`t`),
+  # and a shift moves it off the central baseline (`h`). Chrome's figures; Firefox sets this text in another face, a 16px
+  # run 22 wide, and lines up the same middles — but for `c`, which it puts at 76, centred on neither edge (§A.3 says the
+  # margin box's middle, and Chrome agrees).
+  #
+  # `vertical-align: middle` puts the box's middle on the parent's x-middle baseline, half its x-height over the
+  # ALPHABETIC baseline (§4.1 "Use the x-middle baselines"; the central one only under `upright`): `m` at 85.23. The
+  # engines disagree with each other, so it is the spec's figure: Chrome puts it half the x-height over the CENTRAL
+  # baseline (90.23), Firefox about on the central baseline (84.5, in its face). Likewise `text-bottom` (`b`): the parent's
+  # text-under edge, 8 under the central baseline of its 17px box, at 82.5, where Chrome measures 8.5 (82) and Firefox
+  # sets it at 78 (in its face).
+  it 'aligns the lines of a vertical typographic mode on the central baseline' do
+    expect_rects(
+      '<div style="writing-mode:vertical-rl;height:300px;width:100px;font:16px monospace">aa ' \
+      '<span id="a" style="display:inline-block;width:9px;height:4px"></span></div>' \
+      '<div style="writing-mode:vertical-rl;height:300px;width:100px">aa <span id="g" style="font-size:32px">BB</span> ' \
+      '<span id="s">cc</span> <canvas id="p" width="10" height="10"></canvas> ' \
+      '<span id="c" style="display:inline-block;width:10px;height:10px;margin-left:6px"></span></div>' \
+      '<div style="writing-mode:vertical-lr;height:300px;width:100px">aa <span id="i" style="display:inline-block;width:9px;height:4px"></span></div>' \
+      '<div style="writing-mode:vertical-rl;text-orientation:sideways;height:300px;width:100px">aa ' \
+      '<span id="w" style="display:inline-block;width:9px;height:4px"></span></div>' \
+      '<div style="writing-mode:vertical-rl;height:300px;width:100px">aa ' \
+      '<span id="m" style="vertical-align:middle;display:inline-block;width:9px;height:4px"></span> ' \
+      '<span id="t" style="vertical-align:text-top;display:inline-block;width:9px;height:4px"></span> ' \
+      '<span id="b" style="vertical-align:text-bottom;display:inline-block;width:9px;height:4px"></span> ' \
+      '<span id="h" style="vertical-align:5px;display:inline-block;width:9px;height:4px"></span></div>',
+      'a' => [84.5, 28.81, 9, 4],
+      'g' => [66, 322.25, 36, 42.69],
+      's' => [76, 369.39, 17, 16],
+      'p' => [79, 389.84, 10, 10],
+      'c' => [82, 404.3, 10, 10],
+      'i' => [3.5, 622.25, 9, 4],
+      'w' => [87, 922.25, 9, 4],
+      'm' => [85.23, 1222.25, 9, 4],
+      't' => [90.5, 1230.7, 9, 4],
+      'b' => [82.5, 1239.16, 9, 4],
+      'h' => [91, 1247.61, 9, 4]
+    )
+  end
+
   # A scroller of `vertical-rl` scrolls from the RIGHT: its content overflows to the left, `scrollLeft` is 0 at rest and
   # negative into the overflow (CSSOM View §4's scrolling area origin), and the child moves with it (Chrome and Firefox:
   # 306 wide, the child at -196 and then -146).
