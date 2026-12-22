@@ -115,9 +115,14 @@ impl WorkerScriptFetch {
         let allowed = if redirected { !self.redirect_blocked(&st.chain.target) } else { self.same_origin(&st.chain.target) };
         allowed.then(|| st.chain.target.clone())
     }
+    fn destination(&self) -> &'static str {
+        if self.shared { "sharedworker" } else { "worker" }
+    }
     fn redirect_blocked(&self, target: &str) -> bool {
-        let destination = if self.shared { "sharedworker" } else { "worker" };
-        self.csp.as_ref().is_some_and(|csp| csp.blocks_redirect(&self.url, target, destination))
+        self.csp.as_ref().is_some_and(|csp| csp.blocks_redirect(&self.url, target, self.destination()))
+    }
+    fn response_blocked(&self, url: &str) -> bool {
+        self.csp.as_ref().is_some_and(|csp| csp.blocks_response(&self.url, url, self.destination(), self.st.borrow().chain.redirected()))
     }
     fn same_origin(&self, url: &str) -> bool {
         http_origin(url).is_some_and(|o| o == self.origin)
@@ -136,6 +141,10 @@ impl WorkerScriptFetch {
         rb_self.st.borrow_mut().answered_by = Some(sw);
         let Some(reply) = crate::sw_request::WireReply::of(reply).filter(|r| !r.given("fallthrough")) else { return Ok(None) };
         if reply.given("networkError") || reply.given("timeout") || !crate::fetch_rules::service_worker_response_allowed("same-origin", "follow", reply.response_type(), reply.redirected()) {
+            return Ok(Some((Step::Fail.name(), None)));
+        }
+        // (…one of a URL its creator refuses a network error: csp.rs `blocks_response`)
+        if rb_self.response_blocked(reply.text("url")) {
             return Ok(Some((Step::Fail.name(), None)));
         }
         let step = rb_self.step(reply.number("status").unwrap_or(200), &reply.locations(), Some(reply.text("url").to_owned()));

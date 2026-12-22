@@ -225,7 +225,7 @@ struct Identity {
     creator_policy: &'static str,
     csp: Option<String>,
     csp_check: Option<u64>,
-    creator_check: Option<(u64, std::sync::Arc<crate::csp::RequestCheck>)>,
+    creator_check: Option<std::sync::Arc<crate::csp::RequestCheck>>,
 }
 
 #[derive(Default)]
@@ -363,7 +363,7 @@ impl WorkerHost {
         let (referrer_policy, csp, check) = container;
         let referrer_policy = crate::url_ops::known_policy(&referrer_policy);
         // (…held while the worker may ask it: a shared one's creator may be gone by then)
-        let creator_check = check.and_then(|number| Some((number, crate::csp::request_check(number)?)));
+        let creator_check = check.and_then(crate::csp::request_check);
         let identity =
             Identity { partition, site_for_cookies, creator_key, cluster_key, isolated, secure, referrer_policy, creator_policy: referrer_policy, csp, csp_check: None, creator_check };
         records.identities.insert(handle, identity);
@@ -392,7 +392,7 @@ impl WorkerHost {
     // #worker_module_csp_check(handle) -> the number of the check of its module graph's requests, its creator's: the graph's
     // fetch client (`#worker_module_policy`).
     fn worker_module_csp_check(&self, handle: i64) -> Option<u64> {
-        self.identity(handle, None, |i| i.creator_check.as_ref().map(|(number, _)| *number))
+        self.identity(handle, None, |i| i.creator_check.as_ref().map(|check| check.number))
     }
     // #worker_referrer_policy(handle) -> its policy container's referrer policy, '' for none — what its requests are made
     // under where they name none, a nested worker's script's among them.

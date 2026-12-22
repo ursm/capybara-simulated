@@ -232,6 +232,10 @@ struct Graph {
     // Whether it waited on a fetch — one it began, or one under way it came to — rather than come to every module of
     // it in the map: an `import()`'s then completes on the fetch's task, else at once (`moduleGraphFetched`).
     fetched: bool,
+    // Whether its every fetch is of a policy container that is not this realm's: a worker's own script graph, fetched for the
+    // settings object that made the worker (HTML "run a worker": its outside settings), whose Content Security Policy the
+    // host asks of each (browser.rb `worker_module_fetch`).
+    outside: bool,
 }
 enum Root {
     Entry(Key),
@@ -359,6 +363,9 @@ fn module_graph_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
     let plan = crate::subresource_plan::plan_in(arena, crate::subresource_plan::J_MODULE_SCRIPT, None, None, None);
     let began = arena.event_loop.now();
     if let Ok(Some(gid)) = begin_external(scope, cid, url, plan, None, began) {
+        if let Some(graph) = map_of(scope, cid).and_then(|map| map.graphs.iter_mut().find(|g| g.id == gid)) {
+            graph.outside = true;
+        }
         rv.set_uint32(gid);
     }
 }
@@ -479,7 +486,7 @@ fn new_graph(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: Root, waiting: Ve
     map.next_graph += 1;
     let id = map.next_graph;
     let visited = waiting.iter().map(|(k, _)| k.clone()).collect();
-    map.graphs.push(Graph { id, root, waiting, visited, single: false, failed: None, fetched: false });
+    map.graphs.push(Graph { id, root, waiting, visited, single: false, failed: None, fetched: false, outside: false });
     Some(id)
 }
 // …an external one's: its entry's, as the map has it or as its fetch begins (`integrity` the element's, none of one with
@@ -535,7 +542,8 @@ fn local_source(scope: &mut v8::PinScope<'_, '_>, url: &str) -> Result<Option<Op
 // HTML removes from the map — its request `plan`'s, referred by `referrer` (the
 // referring script's base URL; none: its client), with `integrity` (none: the import map's).
 // (…`initiator` the consumer kind its Resource Timing entry is filed as, a link's for a modulepreload's — 0: a module
-// script's; `checked` whether its Content Security Policy check was made already, a script element's entry's)
+// script's; `checked` whether its Content Security Policy check is not the map's to make: a script element's entry's, made
+// already, or a worker's own graph's, `Graph::outside`)
 fn ensure_fetch(scope: &mut v8::PinScope<'_, '_>, cid: i32, key: &Key, plan: u32, referrer: Option<&str>, integrity: Option<String>, began: f64, initiator: u32, checked: bool) -> Result<(), Terminated> {
     let Some(map) = map_of(scope, cid) else { return Ok(()) };
     if matches!(map.entries.get(key), Some(Entry::Fetching(_) | Entry::Ready(..))) {
@@ -810,8 +818,9 @@ fn walk(scope: &mut v8::PinScope<'_, '_>, cid: i32, gid: u32, key: Option<&Key>,
             continue;
         }
         graph.waiting.push((child.clone(), began));
+        let outside = graph.outside;
         let had = map_of(scope, cid).and_then(|map| map.entries.get(&child)).is_some_and(|e| matches!(e, Entry::Ready(..)));
-        ensure_fetch(scope, cid, &child, plan, Some(&base), None, began, 0, false)?;
+        ensure_fetch(scope, cid, &child, plan, Some(&base), None, began, 0, outside)?;
         // (…one begun for it — a failure at once too, which completes as a fetch does — or under way: a fetch it waits on)
         if let Some(graph) = map_of(scope, cid).and_then(|map| map.graphs.iter_mut().find(|g| g.id == gid)) {
             graph.fetched |= !had;

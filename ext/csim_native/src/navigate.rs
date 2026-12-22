@@ -260,7 +260,7 @@ impl Machine {
         let ancestors: Option<RArray> = Option::try_convert(get("ancestors")?)?;
         let ancestors = ancestors.map(|a| a.into_iter().map(Option::<String>::try_convert).collect::<Result<Vec<_>, _>>()).transpose()?;
         let blob = Option::<(Option<String>, RString)>::try_convert(get("blob")?)?.map(|(t, b)| (t.unwrap_or_default(), crate::fetch_rules::ruby_bytes(b)));
-        let form = initiator.as_ref().and_then(|i| i.form_check).and_then(crate::csp::request_check);
+        let form = initiator.as_ref().and_then(|i| i.form_check.clone());
         Ok(Machine {
             kind,
             url: text("url")?.or(entry_url).unwrap_or_default(),
@@ -631,6 +631,14 @@ impl Machine {
                     let Some(v) = value.and_then(RArray::from_value) else { end_hops!(Outcome::Fail) };
                     let status: u32 = v.entry(0)?;
                     let headers: Value = v.entry(1)?;
+                    // (…a worker's of a URL its container's document refuses: csp.rs `blocks_response`)
+                    let from: Option<String> = v.entry(2)?;
+                    if let (Some(from), Some(check)) = (from, &self.embedder) {
+                        let redirected = self.fetch.as_ref().expect("made").redirected();
+                        if check.blocks_response(&self.url, &from, &self.dest, redirected) {
+                            end_hops!(Outcome::Fail);
+                        }
+                    }
                     self.response.status = status;
                     self.response.fields = Some(ResponseFields::read(if headers.is_nil() { None } else { Some(headers) })?);
                     self.phase = Phase::Facts;

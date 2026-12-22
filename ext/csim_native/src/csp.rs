@@ -4,14 +4,14 @@
 // the documents that would frame a response's (frame-ancestors, §6.4.2), a `<base>`'s (§6.3.1), a string compiled to code
 // (§4.4). What a check finds violated is reported (§5.5): a `securitypolicyviolation` event queued at the element or the
 // document — the realm's violations kept until the op that found them queues them (`flush`). A report-only policy reports
-// and blocks nothing. A document with no policy pays nothing: every check asks `Csp::is_empty` first, the code generation
-// hook an isolate flag.
+// and blocks nothing. A document with no policy pays next to nothing: every check asks `Csp::is_empty` first, the code
+// generation hook an isolate flag.
 //
 // Not done yet: report delivery (report-uri, report-to), so a report-only frame-ancestors, whose violation no global sees,
 // says nothing; and a module graph's requests past its entry are checked by what the module map knows of them
 // (`Request::inherited`). The driver requests no web app manifest.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
@@ -137,7 +137,7 @@ impl Policy {
     fn directive(&self, name: &str) -> Option<&Directive> {
         self.directives.iter().find(|d| d.name == name)
     }
-    // "Should fetch directive execute" (§6.8.5): the first directive of `effective`'s fallback list it has.
+    // "Should fetch directive execute" (§6.8.4): the first directive of `effective`'s fallback list it has.
     fn governing(&self, effective: &str) -> Option<&Directive> {
         fallback_list(effective).iter().find_map(|name| self.directive(name))
     }
@@ -537,7 +537,7 @@ impl Resource {
     // more of where it goes (w3c/webappsec-csp#509).
     fn of_request(url: &str, directive: &str, origin: Option<&Origin>) -> Resource {
         let other = |url: &str| crate::referrer::http_origin(url).filter(|of| Origin::of(of).as_ref() != origin);
-        match (directive == "frame-src").then(|| other(url)).flatten() {
+        match matches!(directive, "frame-src" | "object-src").then(|| other(url)).flatten() {
             Some(origin) => Resource::Origin(origin),
             None => Resource::Url(url.to_owned()),
         }
@@ -581,7 +581,7 @@ pub(crate) struct Csp {
     pending: Vec<Violation>,
     // What its requests the host makes are checked by (`RequestCheck`), the list's as it is now last: none before a request
     // asks for it.
-    checks: Vec<(Arc<RequestCheck>, u64)>,
+    checks: Checks,
 }
 impl Csp {
     // The list as a clone of the policy container of a document whose URL's origin is `url_origin` has it, its self-origin
@@ -606,7 +606,7 @@ impl Csp {
         self.made_with = list.as_deref().map_or(0, str::len);
         self.list = list;
         self.pending.clear();
-        self.checks.clear();
+        self.checks = Checks::default();
     }
     pub(crate) fn is_empty(&self) -> bool {
         self.policies.is_empty()
@@ -644,7 +644,7 @@ impl Csp {
         }
         blocked
     }
-    // §4.1.2-3.
+    // "Should request be blocked by Content Security Policy?" (§4.1.2), and what it violates report-only (§4.1.1).
     pub(crate) fn request_blocked(&mut self, r: &Request<'_>, origin: Option<&Origin>) -> bool {
         let mut blocked = false;
         for (i, directive) in violated(&self.policies, r, origin, 0) {
@@ -658,29 +658,31 @@ impl Csp {
     // (…what its redirects are not judged by their URL alone kept for its fetch: `Settled`)
     fn settle(&mut self, r: &Request<'_>, origin: Option<&Origin>) {
         let settled = Settled::of(&self.policies, r, origin);
-        if let Some((check, _)) = settled.and_then(|_| self.request_check(origin)) {
+        if let Some(check) = settled.and_then(|_| self.request_check(origin)) {
             check.settle(r, settled);
         }
     }
-    // …the last, and the number the host asks for it by (`request_check`) — none of an empty list.
-    fn request_check(&mut self, origin: Option<&Origin>) -> Option<(Arc<RequestCheck>, u64)> {
+    // …the last — none of an empty list.
+    fn request_check(&mut self, origin: Option<&Origin>) -> Option<Arc<RequestCheck>> {
         if self.policies.is_empty() {
             return None;
         }
-        if let Some(current) = self.checks.last().filter(|(check, _)| Arc::ptr_eq(&check.policies, &self.policies)) {
+        if let Some(current) = self.checks.0.last().filter(|check| Arc::ptr_eq(&check.policies, &self.policies)) {
             return Some(current.clone());
         }
-        let check = Arc::new(RequestCheck { policies: self.policies.clone(), origin: origin.cloned(), settled: Mutex::default(), found: Mutex::default() });
-        let number = {
-            let mut known = lock(&REQUEST_CHECKS);
-            known.1.retain(|_, check| check.strong_count() > 0);
-            known.0 += 1;
-            let number = known.0;
-            known.1.insert(number, Arc::downgrade(&check));
-            number
-        };
-        self.checks.push((check, number));
-        self.checks.last().cloned()
+        let mut known = lock(&REQUEST_CHECKS);
+        known.live.retain(|_, check| check.strong_count() > 0);
+        known.last += 1;
+        let check = Arc::new(RequestCheck {
+            number: known.last,
+            policies: self.policies.clone(),
+            origin: origin.cloned(),
+            settled: Mutex::default(),
+            found: Mutex::new(Some(Vec::new())),
+        });
+        known.live.insert(check.number, Arc::downgrade(&check));
+        self.checks.0.push(check.clone());
+        Some(check)
     }
     // §4.4 / §4.5.
     pub(crate) fn compilation_blocked(&mut self, code: &str, wasm: bool) -> bool {
@@ -723,15 +725,32 @@ fn violated(policies: &[Policy], r: &Request<'_>, origin: Option<&Origin>, settl
 // What checks the requests the host makes for a document or a worker, on whichever thread it runs — a worker's script, a
 // frame's navigation — a `<base>` as its document's base URL is read, a form's submission, and the redirects of any fetch
 // of its (Fetch "HTTP-redirect fetch" is a main fetch again, its step 7 asking the CSP list of each URL: fetch_plan.rs):
-// its policies, known by a number, and what they find, which its own thread reports (`collect`).
+// its policies, known by a number (`request_check`), and what they find, which its own thread reports (`collect`).
 #[derive(Debug)]
 pub(crate) struct RequestCheck {
+    pub(crate) number: u64,
     policies: Arc<Vec<Policy>>,
     origin: Option<Origin>,
     // (…by the URL and the destination of the request: a second one of the two, made with no such metadata, is let follow
     // the first's redirects)
     settled: Mutex<HashMap<(String, String), Settled>>,
-    found: Mutex<Vec<Violation>>,
+    // (…none kept once its document or worker is gone, which would have reported them: `Checks`)
+    found: Mutex<Option<Vec<Violation>>>,
+}
+impl PartialEq for RequestCheck {
+    fn eq(&self, other: &Self) -> bool {
+        self.number == other.number
+    }
+}
+// A list's checks, what they find dropped with it: one that outlives them — a request's under way — finds for nobody.
+#[derive(Default)]
+struct Checks(Vec<Arc<RequestCheck>>);
+impl Drop for Checks {
+    fn drop(&mut self) {
+        for check in &self.0 {
+            check.take_found(None);
+        }
+    }
 }
 // What the redirects of a request let through are not judged by their URL alone: the policies its metadata satisfy — a nonce,
 // a hash, 'strict-dynamic' — a mask, and its being a prefetch.
@@ -755,17 +774,37 @@ impl Settled {
         (mask != 0).then_some(Settled { policies: mask, prefetch: false })
     }
 }
-// The live checks by number, the last number given, and how many violations wait to be reported.
-static REQUEST_CHECKS: Mutex<(u64, BTreeMap<u64, Weak<RequestCheck>>)> = Mutex::new((0, BTreeMap::new()));
+// The checks alive, by number, the last number given, and those of the last forms submitted, kept from the submission until
+// its navigation holds its own (session_history.rs `Initiator`): the source's policy container goes with a navigation,
+// where its document may be gone before the host begins it — its frame removed, its page navigated under a pop-up's.
+#[derive(Default)]
+struct Known {
+    last: u64,
+    live: BTreeMap<u64, Weak<RequestCheck>>,
+    submitted: VecDeque<Arc<RequestCheck>>,
+}
+// (…more of them than submissions ever wait at once)
+const SUBMITTED: usize = 64;
+static REQUEST_CHECKS: Mutex<Known> = Mutex::new(Known { last: 0, live: BTreeMap::new(), submitted: VecDeque::new() });
+// …and how many violations wait to be reported.
 static FOUND: AtomicUsize = AtomicUsize::new(0);
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-// The check numbered `number`, none where its document or worker is gone.
+// The check numbered `number`, none where nothing keeps it: its document or worker gone, and no request of it under way.
 pub(crate) fn request_check(number: u64) -> Option<Arc<RequestCheck>> {
-    lock(&REQUEST_CHECKS).1.get(&number)?.upgrade()
+    lock(&REQUEST_CHECKS).live.get(&number)?.upgrade()
+}
+fn keep_submitted(check: Arc<RequestCheck>) {
+    let mut known = lock(&REQUEST_CHECKS);
+    known.submitted.retain(|kept| *kept != check);
+    known.submitted.push_back(check);
+    // (…the one let go of dropped past the lock)
+    let gone = if known.submitted.len() > SUBMITTED { known.submitted.pop_front() } else { None };
+    drop(known);
+    drop(gone);
 }
 impl RequestCheck {
     // Whether the request for `url`, of `destination`, is blocked.
@@ -781,9 +820,22 @@ impl RequestCheck {
     // and not its current url, as the latter might contain information about redirect targets to which the page MUST NOT be
     // given access")
     pub(crate) fn blocks_redirect(&self, url: &str, target: &str, destination: &str) -> bool {
+        self.blocks_next(url, target, destination, true)
+    }
+    // "Should response to request be blocked by Content Security Policy?" (§4.1.3) of a service worker's response to the
+    // request, of the URL `response` — its `redirected` whether the request was, not the worker's own fetch of it: "This
+    // portion of the check verifies that the page can load the response. That is, that a Service Worker hasn't substituted a
+    // file which would violate the page's CSP". (…one of no URL is of the request's, which was asked: Fetch "main fetch". Its path
+    // counts where the request was not redirected — §6.7.2.6 passes "request's redirect count" — as in Firefox 162; Chrome 159
+    // ignores the path of whatever a worker answers with, as WPT service-worker/fetch-csp.https.html has it)
+    pub(crate) fn blocks_response(&self, url: &str, response: &str, destination: &str, redirected: bool) -> bool {
+        !response.is_empty() && self.blocks_next(url, response, destination, redirected)
+    }
+    // …whether what the request for `url` came to, `next`, is: by its URL, but where its own metadata let it through.
+    fn blocks_next(&self, url: &str, next: &str, destination: &str, redirected: bool) -> bool {
         let settled = lock(&self.settled).get(&(url.to_owned(), destination.to_owned())).copied().unwrap_or_default();
         // (…its parser metadata settled with the rest: a 'strict-dynamic' that let it through is asked no more)
-        let r = Request { url: target, destination, redirected: true, prefetch: settled.prefetch, parser_inserted: true, ..Request::default() };
+        let r = Request { url: next, destination, redirected, prefetch: settled.prefetch, parser_inserted: true, ..Request::default() };
         self.find(url, &r, settled.policies)
     }
     // "Is base allowed for document?" (§6.3.1.1), of the URL `url` a `<base>` names: whether it is blocked. (…its violation's
@@ -805,11 +857,19 @@ impl RequestCheck {
     }
     // `violations` kept for its thread: whether one blocks.
     fn found(&self, violations: impl Iterator<Item = Violation>) -> bool {
-        let mut found = lock(&self.found);
-        let before = found.len();
-        found.extend(violations);
-        FOUND.fetch_add(found.len() - before, Ordering::Release);
-        found[before..].iter().any(|v| v.disposition == Disposition::Enforce)
+        let violations = Vec::from_iter(violations);
+        let blocks = violations.iter().any(|v| v.disposition == Disposition::Enforce);
+        if let Some(found) = lock(&self.found).as_mut() {
+            FOUND.fetch_add(violations.len(), Ordering::Release);
+            found.extend(violations);
+        }
+        blocks
+    }
+    // What was found taken, `then` in its place.
+    fn take_found(&self, then: Option<Vec<Violation>>) -> Vec<Violation> {
+        let found = std::mem::replace(&mut *lock(&self.found), then).unwrap_or_default();
+        FOUND.fetch_sub(found.len(), Ordering::Release);
+        found
     }
     // What the policies find of `r` kept for its thread, `url` the resource: whether one blocks it.
     fn find(&self, url: &str, r: &Request<'_>, settled: u64) -> bool {
@@ -830,26 +890,24 @@ pub(crate) fn request_blocked_for_ruby(number: Option<u64>, url: String, destina
 }
 // The violations the host found of this isolate's realms' requests (`RequestCheck`) reported, each its own realm's: asked wherever the
 // event loop looks for its next task.
+// (…none at the line of a script that happens to run then: a redirect's hop is no script's doing)
 pub(crate) fn collect(scope: &mut v8::PinScope<'_, '_>) {
+    collect_found(scope, false);
+}
+// …`by_script` whether they are of what the script running now asked for, in place: a worker it makes, a form it submits.
+fn collect_found(scope: &mut v8::PinScope<'_, '_>, by_script: bool) {
     if FOUND.load(Ordering::Acquire) == 0 {
         return;
     }
     for cid in crate::dom::dom(scope).arena.realm_ids() {
-        let csp = &mut crate::dom::realm(scope, cid).csp;
-        for (check, _) in &csp.checks {
-            let mut found = std::mem::take(&mut *lock(&check.found));
-            FOUND.fetch_sub(found.len(), Ordering::Release);
-            csp.pending.append(&mut found);
-        }
         flush(scope, cid);
+        let mut found = Vec::new();
+        for check in &crate::dom::realm(scope, cid).csp.checks.0 {
+            found.append(&mut check.take_found(Some(Vec::new())));
+        }
+        report(scope, cid, found, by_script);
     }
 }
-impl Drop for RequestCheck {
-    fn drop(&mut self) {
-        FOUND.fetch_sub(lock(&self.found).len(), Ordering::Release);
-    }
-}
-
 impl RealmArena {
     // The number of the check of the calling realm's requests the host makes (`RequestCheck`), none where it has no policy.
     pub(crate) fn csp_request_check(&mut self) -> Option<u64> {
@@ -857,7 +915,7 @@ impl RealmArena {
             return None;
         }
         let origin = self.csp_self_origin();
-        self.csp.request_check(origin.as_ref()).map(|(_, number)| number)
+        self.csp.request_check(origin.as_ref()).map(|check| check.number)
     }
     // The calling realm's CSP list's self-origin: the one it was cloned with, else its URL's origin — none for an opaque
     // one.
@@ -952,7 +1010,7 @@ impl RealmArena {
     pub(crate) fn csp_base_blocked(&mut self, doc: NodeId, url: &str) -> bool {
         self.in_csp_realm_of(doc, |arena| {
             let origin = arena.csp_self_origin();
-            arena.realm_document(arena.cur()) == Some(doc) && arena.csp.request_check(origin.as_ref()).is_some_and(|(check, _)| check.blocks_base(url))
+            arena.realm_document(arena.cur()) == Some(doc) && arena.csp.request_check(origin.as_ref()).is_some_and(|check| check.blocks_base(url))
         })
     }
 }
@@ -981,15 +1039,19 @@ fn strip_for_report(url: &str) -> String {
 // `securityPolicyViolation` (bridge.entry.js), which fires the event at its element, or at its document where it has
 // none or the element is in another tree by then. Its source location the page script's running now, where one is.
 pub(crate) fn flush(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
-    let arena = crate::dom::realm(scope, cid);
-    if arena.csp.pending.is_empty() {
+    let pending = std::mem::take(&mut crate::dom::realm(scope, cid).csp.pending);
+    report(scope, cid, pending, true);
+}
+// …`pending` of its, found by the script running now, where one is (`by_script`), or by the host's own work.
+fn report(scope: &mut v8::PinScope<'_, '_>, cid: i32, pending: Vec<Violation>, by_script: bool) {
+    if pending.is_empty() {
         return;
     }
-    let pending = std::mem::take(&mut arena.csp.pending);
+    let arena = crate::dom::realm(scope, cid);
     let href = arena.location.href().to_owned();
     let status = if http_scheme(href.split(':').next().unwrap_or("")) { 200 } else { 0 };
     let document_uri = strip_for_report(&href);
-    let here = current_location(scope, &href);
+    let here = if by_script { current_location(scope, &href) } else { None };
     let Some(step) = crate::dom::host_step(scope, "securityPolicyViolation") else { return };
     for v in pending {
         let blocked = match &v.resource {
@@ -1023,7 +1085,7 @@ pub(crate) fn flush(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
 // The source file, line and column of the page script running now — its innermost frame of the page's: one from a URL
 // its URL's, code its document compiled (an inline script, a handler, `eval`) its document's `document` — or none.
 fn current_location(scope: &mut v8::PinScope<'_, '_>, document: &str) -> Option<(String, u32, u32)> {
-    let trace = v8::StackTrace::current_stack_trace(scope, 8)?;
+    let trace = v8::StackTrace::current_stack_trace(scope, 32)?;
     for i in 0..trace.get_frame_count() {
         let Some(frame) = trace.get_frame(scope, i) else { continue };
         let Some(name) = frame.get_script_name_or_source_url(scope).map(|n| n.to_rust_string_lossy(scope)) else { continue };
@@ -1037,7 +1099,7 @@ fn current_location(scope: &mut v8::PinScope<'_, '_>, document: &str) -> Option<
     None
 }
 
-// "Should request be blocked by Content Security Policy?" (§4.1.3) for the request of the script element `el` for `url`,
+// "Should request be blocked by Content Security Policy?" (§4.1.2) for the request of the script element `el` for `url`,
 // against its node document's CSP list: its cryptographic nonce metadata the element's nonce, its integrity metadata
 // what `integrity` reads (asked only where there is a list), its parser metadata whether the parser made it (`parser`)
 // — its violations reported.
@@ -1101,13 +1163,14 @@ pub(crate) fn form_blocked(scope: &mut v8::PinScope<'_, '_>, cid: i32, request: 
         return false;
     }
     let origin = arena.csp_self_origin();
-    let Some((check, number)) = arena.csp.request_check(origin.as_ref()) else { return false };
+    let Some(check) = arena.csp.request_check(origin.as_ref()) else { return false };
     let blocked = check.blocks_form(&crate::form_entries::request_url(scope, request), None);
-    collect(scope);
+    collect_found(scope, true);
     if let Some(key) = v8::String::new(scope, "formCheck") {
-        let number = v8::Number::new(scope, number as f64);
+        let number = v8::Number::new(scope, check.number as f64);
         request.set(scope, key.into(), number.into());
     }
+    keep_submitted(check);
     blocked
 }
 
@@ -1170,9 +1233,9 @@ fn form_action_blocked_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
     rv.set_bool(form_blocked(scope, cid, request));
 }
 
-// __dom.cspCollect(): what the host found violated reported now (`collect`), before what its finding failed.
+// __dom.cspCollect(): what the host found violated, of what the script running now asked it for, reported now (`collect`).
 fn collect_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    collect(scope);
+    collect_found(scope, true);
 }
 
 // __dom.cspMetaSteps(nid): a connected `<meta http-equiv=Content-Security-Policy>`'s steps (`csp_meta_inserted`), in
@@ -1193,6 +1256,7 @@ fn base_steps_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let arena = &mut crate::dom::dom(scope).arena;
     arena.document_base_url(arena.root_of(id));
+    collect_found(scope, true);
 }
 
 // __dom.cspStringCompilationBlocked(code) -> whether the calling realm's CSP list blocks compiling the string `code` — a
@@ -1302,11 +1366,21 @@ mod tests {
     #[test]
     fn a_check_keeps_what_the_host_finds_for_its_thread() {
         let mut csp = list("worker-src 'self'");
-        let (check, number) = csp.request_check(Origin::of("http://a.test").as_ref()).unwrap();
-        assert!(!request_blocked_for_ruby(Some(number), "http://a.test/w.js".to_owned(), "worker".to_owned()));
+        let check = csp.request_check(Origin::of("http://a.test").as_ref()).unwrap();
+        assert!(!request_blocked_for_ruby(Some(check.number), "http://a.test/w.js".to_owned(), "worker".to_owned()));
         assert!(check.blocks_redirect("http://a.test/w.js", "http://b.test/w.js", "worker"));
-        assert!(matches!(&lock(&check.found)[..], [Violation { directive: "worker-src", resource: Resource::Url(url), .. }] if url == "http://a.test/w.js"));
-        drop((check, csp));
+        assert!(matches!(lock(&check.found).as_deref(), Some([Violation { directive: "worker-src", resource: Resource::Url(url), .. }]) if url == "http://a.test/w.js"));
+        assert!(check.blocks_response("http://a.test/w.js", "http://b.test/w.js", "worker", false));
+        assert!(!check.blocks_response("http://a.test/w.js", "", "worker", false));
+        let paths = list("img-src http://a.test/img/").request_check(None).unwrap();
+        let answered = |redirected| paths.blocks_response("http://a.test/img/a.png", "http://a.test/other.png", "image", redirected);
+        assert!(answered(false) && !answered(true));
+        let number = check.number;
+        // (…its worker gone, it blocks and keeps nothing)
+        drop(csp);
+        assert!(check.blocks_redirect("http://a.test/w.js", "http://b.test/w.js", "worker"));
+        assert!(lock(&check.found).is_none());
+        drop(check);
         assert!(!request_blocked_for_ruby(Some(number), "http://b.test/w.js".to_owned(), "worker".to_owned()));
     }
 

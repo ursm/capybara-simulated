@@ -469,7 +469,8 @@ fn resume_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
 // `<embed>` or `<object>` `el` (of document `doc`) — run as it connects and as its `src` / `data` / `type` change — as
 // `PLUGIN_*` bits: its resource (subresources.rs `plugin_resource`) fetched, a navigation request of its destination
 // with its credentials included, which no service worker sees (Handle Fetch), its entry filed; an `<object>`'s network
-// response that is no ok one a failure (`judge`), after which it shows its fallback content, as it does with no
+// response that is no ok one a failure (`judge`) — an `<embed>`'s none, a network error's too: HTML "If response is a network
+// error, then fire an event named load at element" — after which it shows its fallback content, as it does with no
 // resource; a `data:` or `blob:` URL's none, whatever its bytes. An image the resource is — an SVG document's root's
 // dimensions too — gives the element its natural size, which the layout sizes it from as an `<img>`'s (walk.rs
 // `natural_intrinsic`); one with no resource to process has none.
@@ -495,7 +496,7 @@ fn process_plugin(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, doc: N
         let client = arena.get(el).map(|n| n.realm);
         let r = Request { cid, kind, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity: String::new(), preload: None, load: 0, asked: None, initiator: dest, started };
         match fetch_route(&r.url, 0, "") {
-            _ if blocked(scope, host, &r)? => failed = true,
+            _ if blocked(scope, host, &r)? => failed = object,
             ROUTE_NETWORK => {
                 let resp = from_network(scope, host, &r)?.map(|resp| v8::Local::new(scope, resp));
                 let resp = resp.and_then(|resp| v8::Local::<v8::Object>::try_from(resp).ok());

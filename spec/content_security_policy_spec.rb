@@ -338,20 +338,72 @@ RSpec.describe 'Content Security Policy' do
         <p style="font-family: f">text</p>
         <img src="/image.png" onload="log.push('image load')" onerror="log.push('image ' + this.complete + this.naturalWidth)">
         <object data="/object.png" onerror="log.push('object error')"><b id="fallback">fallback</b></object>
-        <embed src="/embed.png" onerror="log.push('embed error')">
+        <embed src="/embed.png" onload="log.push('embed load')" onerror="log.push('embed error')">
         <script>
           on(document.createElement('video'), 'video').src = '/video.webm';
           document.fonts.load('10px f').catch((e) => log.push('font ' + e.name));
           setTimeout(() => log.push('fallback ' + (document.getElementById('fallback').getBoundingClientRect().width > 0)), 50);
         </script>
       HTML
-      # (…Firefox asks for the font twice, reporting each, and fires no `error` at the `<embed>`)
+      # (…Firefox asks for the font twice, reporting each. An `<embed>`'s `load`: HTML "If response is a network error, then
+      # fire an event named load at element" — Chrome 159 fires `error`, Firefox 162 nothing)
       expect(log).to contain_exactly(
         'violation:/background.png:img-src:enforce', 'violation:/f.woff:font-src:enforce', 'violation:/image.png:img-src:enforce',
         'violation:/object.png:object-src:enforce', 'violation:/embed.png:object-src:enforce', 'violation:/video.webm:media-src:enforce',
-        'image true0', 'object error', 'embed error', 'video error', 'font NetworkError', 'fallback true'
+        'image true0', 'object error', 'embed load', 'video error', 'font NetworkError', 'fallback true'
       )
       expect(asked).to be_empty
+    end
+
+    # (…of a navigation, which another origin's URL would tell of: as of a frame's, `frame-src`)
+    it 'reports an object of another origin by that origin alone' do
+      log, = request_log(<<~HTML, 'content-security-policy' => "object-src 'none'")
+        <object data="http://other.example.com/a.png"></object><embed src="http://other.example.com/b.png"><img src="http://other.example.com/c.png">
+      HTML
+      expect(log).to eq(['violation:http://other.example.com:object-src:enforce'] * 2)
+    end
+
+    # (…the lines as Chrome 159 reports them; Firefox 162 the same but for the worker's, 0)
+    it 'reports the line of the script that made what it refuses' do
+      app = lambda {|env|
+        next [200, {'content-type' => 'text/javascript'}, ['']] unless env['PATH_INFO'] == '/'
+
+        [200, {'content-type' => 'text/html', 'content-security-policy' => "base-uri 'none'; worker-src 'none'; style-src 'none'"}, [<<~HTML]]
+          <!doctype html><meta charset="utf-8">
+          <script>
+            window.log = [];
+            document.addEventListener('securitypolicyviolation', (e) => log.push([e.effectiveDirective, e.lineNumber].join(' ')));
+            const base = document.createElement('base');
+            base.href = '/base/';
+            document.head.append(base);
+            const style = document.createElement('style');
+            style.textContent = 'p { color: red }';
+            document.head.append(style);
+            new Worker('/w.js');
+          </script>
+          <script>
+
+
+            log.push('another');
+          </script>
+        HTML
+      }
+      session = simulated_session(app)
+      session.visit '/'
+      log = session.evaluate_async_script('const done = arguments[0]; setTimeout(() => done(log), 100)')
+      expect(log).to contain_exactly('base-uri 7', 'style-src-elem 10', 'worker-src 11', 'another')
+    end
+
+    it 'fails an XMLHttpRequest after the event that says why' do
+      log, = request_log(<<~HTML, 'content-security-policy' => "connect-src 'none'")
+        <script>
+          const xhr = new XMLHttpRequest();
+          xhr.open('GET', '/xhr.txt');
+          xhr.onerror = () => log.push('xhr error');
+          xhr.send();
+        </script>
+      HTML
+      expect(log).to eq(['violation:/xhr.txt:connect-src:enforce', 'xhr error'])
     end
 
     it "sends none of a script's its connect-src doesn't match, each API failing as it does" do
@@ -593,7 +645,8 @@ RSpec.describe 'Content Security Policy' do
     it "asks its creator's worker-src of a module worker's static imports, its own script-src of what it imports as it runs" do
       other   = 'http://other.example.com/ping.js'
       scripts = {
-        '/static.js'  => [{}, "import '#{other}';"],
+        # (…its own policy no matter: its graph is fetched for its creator, HTML "run a worker"'s outside settings)
+        '/static.js'  => [{'content-security-policy' => "script-src 'self'"}, "import '#{other}';"],
         '/dynamic.js' => [{'content-security-policy' => "script-src 'self'"}, "VIOLATIONS import('#{other}').catch((e) => postMessage(e.name));"]
       }
       body = %(<script>make('static', '/static.js', {type: 'module'}); make('dynamic', '/dynamic.js', {type: 'module'});</script>)
@@ -624,6 +677,80 @@ RSpec.describe 'Content Security Policy' do
   end
 
   # (…Chrome 159 and Firefox 162 measured 2026-12-22, alike but where a comment says)
+  # A controlled page's requests, as its service worker answers them: a redirect followed is a request again (Fetch
+  # "HTTP-redirect fetch"), and a response is checked by its URL (§4.1.3: "That is, that a Service Worker hasn't substituted a
+  # file which would violate the page's CSP"). Chrome 159 the same for a script, a style sheet and a fetch(); a frame it shows whatever URL its response has,
+  # Firefox 162 none.
+  describe 'of what a service worker answers' do
+    before { Capybara.app_host = 'https://www.example.com' }
+    after { Capybara.app_host = nil }
+
+    # The log of a page of `body` under `headers`, its worker answering what is under `/moved/` with a redirect to, and under
+    # `/other/` with its own fetch of, the rest of its path at another origin; `/w.js` with a redirect to `/w2.js`.
+    def controlled_log(body, headers)
+      app = lambda {|env|
+        path = env['PATH_INFO']
+        type = {'.js' => 'text/javascript', '.css' => 'text/css'}.fetch(File.extname(path), 'text/html')
+        text = {
+          '/sw.js' => <<~JS,
+            addEventListener('install', () => skipWaiting());
+            addEventListener('activate', (e) => e.waitUntil(clients.claim()));
+            addEventListener('fetch', (e) => {
+              const [, how, name] = new URL(e.request.url).pathname.split('/');
+              const url = 'https://other.example.com/' + name;
+              if (how === 'moved') e.respondWith(Response.redirect(url));
+              if (how === 'other') e.respondWith(fetch(url, {mode: e.request.mode === 'no-cors' ? 'no-cors' : 'cors'}));
+              if (how === 'w.js') e.respondWith(Response.redirect('/w2.js'));
+            });
+          JS
+          '/register' => '<!doctype html><script>navigator.serviceWorker.register("/sw.js")</script>',
+          '/w2.js'    => 'postMessage("ran")',
+          '/a.js'     => 'log.push("script ran")',
+          '/a.css'    => 'p { color: red }',
+          '/a.html'   => '<script>parent.postMessage("shown", "*")</script>'
+        }
+        next [200, {'content-type' => type, 'access-control-allow-origin' => '*'}, [text.fetch(path, 'ok')]] unless path == '/'
+
+        [200, {'content-type' => 'text/html'}.merge(headers), [<<~HTML]]
+          <!doctype html><meta charset="utf-8"><p>text</p>
+          <script nonce="n0">
+            window.log = [];
+            onmessage = (e) => log.push(e.data);
+            document.addEventListener('securitypolicyviolation', (e) => log.push(e.effectiveDirective + ' ' + e.blockedURI.replace('https://www.example.com', '')));
+          </script>
+          #{body}
+        HTML
+      }
+      session = simulated_session(app)
+      session.visit '/register'
+      session.evaluate_async_script('const done = arguments[0]; navigator.serviceWorker.ready.then(() => done())')
+      session.visit '/'
+      session.evaluate_async_script("const done = arguments[0]; setTimeout(() => done([...log, getComputedStyle(document.querySelector('p')).color]), 300)")
+    end
+
+    it "takes no redirect, and no response, of a URL its policy doesn't match, reporting the request's own" do
+      body = lambda {|how| <<~HTML }
+        <link rel="stylesheet" href="/#{how}/a.css"><script src="/#{how}/a.js"></script><iframe src="/#{how}/a.html"></iframe>
+        <script>
+          fetch('/#{how}/api').catch((e) => log.push('fetch ' + e.name));
+          import('/#{how}/a.js?import').catch((e) => log.push('import ' + e.name));
+        </script>
+      HTML
+      %w[moved other].each do |how|
+        expect(controlled_log(body.call(how), 'content-security-policy' => "default-src 'self' 'unsafe-inline'")).to contain_exactly(
+          "style-src-elem /#{how}/a.css", "script-src-elem /#{how}/a.js", "frame-src /#{how}/a.html", "connect-src /#{how}/api",
+          "script-src-elem /#{how}/a.js?import", 'fetch TypeError', 'import TypeError', 'rgb(0, 0, 0)'
+        ), how
+        expect(controlled_log(body.call(how), {})).to contain_exactly('script ran', 'script ran', 'shown', 'rgb(255, 0, 0)'), how
+      end
+    end
+
+    it "lets a worker's script 'strict-dynamic' allows be redirected" do
+      worker = %(<script nonce="n0">const w = new Worker('/w.js'); w.onmessage = (e) => log.push(e.data); w.onerror = () => log.push('error');</script>)
+      expect(controlled_log(worker, 'content-security-policy' => "script-src 'nonce-n0' 'strict-dynamic'")).to eq(['ran', 'rgb(0, 0, 0)'])
+    end
+  end
+
   describe 'of frames' do
     before { Capybara.app_host = 'http://www.example.com' }
     after { Capybara.app_host = nil }
@@ -844,6 +971,33 @@ RSpec.describe 'Content Security Policy' do
         session.windows.each {|w| session.within_window(w) { expect(session).to have_no_css('p', text: 'arrived') } }
         expect(requests).to eq(['GET /', 'POST /hop']), target
       end
+    end
+
+    # (…a navigation's source policy container its own, whatever becomes of its document: Chrome 159 the same of the pop-up's)
+    it 'asks it of the redirect of a submission whose document is gone' do
+      form = 'action="/hop?http://other.example.com/x" method="post" target="_blank"'
+      requests = []
+      session  = simulated_session(form_app(form, {'content-security-policy' => "form-action 'self'"}, requests))
+      session.visit '/'
+      session.execute_script("document.forms[0].submit(); location = '/own'")
+      expect(session).to have_css('p', text: 'arrived')
+      session.windows.each {|w| session.within_window(w) { session.has_css?('p', wait: 0) } }
+      expect(requests).to contain_exactly('GET /', 'POST /hop', 'GET /own')
+
+      requests = []
+      inner    = form_app(form.sub('_blank', '_top'), {'content-security-policy' => "form-action 'self'"}, requests)
+      session  = simulated_session(
+        lambda {|env|
+          next inner.call(env.merge('PATH_INFO' => '/')) if env['PATH_INFO'] == '/inner'
+          next inner.call(env) unless env['PATH_INFO'] == '/'
+
+          [200, {'content-type' => 'text/html'}, ['<!doctype html><iframe id="frame" src="/inner"></iframe>']]
+        }
+      )
+      session.visit '/'
+      session.execute_script("const frame = document.getElementById('frame'); frame.contentDocument.forms[0].submit(); frame.remove()")
+      session.has_css?('p', wait: 0)
+      expect(requests).to eq(['GET /', 'POST /hop'])
     end
 
     it "submits no form for the driver that it blocks, a control's or the form's own" do

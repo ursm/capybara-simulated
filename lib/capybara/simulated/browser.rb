@@ -5358,7 +5358,7 @@ module Capybara
         end
         res = rack_fetch('GET', fetch.target, '', {}, 'follow', 'same-origin', credentials: credentials, client_url: client_url, client_origin: client_origin,
                                                                                referrer_policy: referrer_policy, csp: csp, dest: shared ? 'sharedworker' : 'worker',
-                                                                               redirected: fetch.redirected?, redirects: fetch.redirects)
+                                                                               redirected_from: (url.to_s if fetch.redirected?), redirects: fetch.redirects)
         return :error unless resource_loaded?(res)
 
         headers = res['headers'] || {}
@@ -5423,7 +5423,7 @@ module Capybara
       # served one. An OPAQUE respondWith still EXECUTES (browsers run opaque classic
       # scripts) — its bytes ride the private render channel like the image path.
       # (…`follower` the window whose parser waits on it: `sw_direct_reply`)
-      # (…`client` the page's realm as the network judges its requests, `[URL, origin, ancestors' origins]`:
+      # (…`client` the page's realm as the network judges its requests, `[URL, origin, ancestors' origins, referrer source, CSP check]`:
       # fetch_request.rs `swRequestClient`)
       def sw_script_subresource_fetch(handle, url, client_id, referrer, destination = 'script', mode = 'no-cors', credentials = 'include', binary: false, integrity: '', referrer_policy: nil,
                                       client: nil, follower: self)
@@ -5509,10 +5509,11 @@ module Capybara
       # …a worker's request through its controller `sw_handle`, hop by hop (`Native::SwChain`, `params` its request's):
       # the answer its consumer takes, or nil where the worker let its first hop through — a later one's the network's,
       # the request as it stands at it fetched by the block.
-      # (…the worker `client_handle` the request's client, which it refers by where `params` names no other: worker_records.rs `worker_request_client`)
-      private def sw_worker_chain(sw_handle, client_handle, **params)
+      # (…the worker `client_handle` the request's client, which it refers by where `params` names no other: worker_records.rs
+      # `worker_request_client` — and checked by its Content Security Policy where no other's, `csp`, governs it)
+      private def sw_worker_chain(sw_handle, client_handle, csp: @worker_host.worker_csp_check(client_handle.to_i), **params)
         client = @worker_host.worker_request_client(client_handle.to_i) or return nil
-        chain  = Native::SwChain.new({client_id: @worker_host.worker_client_id(client_handle.to_i), client: client, referrer_source: client[3], **params})
+        chain  = Native::SwChain.new({client_id: @worker_host.worker_client_id(client_handle.to_i), client: [*client, csp], referrer_source: client[3], **params})
         step   = chain.wire
         step   = chain.take(sw_worker_client_fetch(sw_handle, step, client_handle)) while step.is_a?(String)
         return step if step
@@ -7190,7 +7191,7 @@ module Capybara
           nil
         end
       end
-      # …a hop's request to the service worker that controls it (`sw_fetch`): its response `[status, headers]`, its body
+      # …a hop's request to the service worker that controls it (`sw_fetch`): its response `[status, headers, URL]`, its body
       # the document's — nil where it falls through to the network, false a network error (`Native.sw_navigation_answer`).
       # Its Rack body before it let go.
       private def navigation_worker_hop(hop, target, request)
@@ -7199,8 +7200,8 @@ module Capybara
         answer = sw_host.sw_soft_updating(target, request[:site]) { sw_host.service_worker_navigation_fetch(target, **request) }
         return answer unless answer
 
-        hop.status, hop.headers, hop.document = answer
-        [hop.status, hop.headers]
+        hop.status, hop.headers, hop.document, url = answer
+        [hop.status, hop.headers, url]
       end
       # …and to the network (`network`): its response `[status, headers]`, its body held unread — nil a network error (a
       # host the app does not serve one by default: `dispatched`).
@@ -10015,7 +10016,7 @@ module Capybara
           # (…its controller's answer first, hop by hop — the engine's to judge: one of no ok status none to use — the
           # network's where it lets the first through)
           if controller.positive? && http_url?(abs)
-            answer = sw_worker_chain(controller, handle, kind: 'module', url: abs, destination: destination, credentials: credentials, referrer_source: referrer, referrer_policy: policy) {|request| rack_fetch_request(request.merge('csp' => csp), '') }
+            answer = sw_worker_chain(controller, handle, csp: csp, kind: 'module', url: abs, destination: destination, credentials: credentials, referrer_source: referrer, referrer_policy: policy) {|request| rack_fetch_request(request, '') }
           end
           if answer
             raise ModuleScriptUnavailable, abs if answer['blocked']
@@ -10168,7 +10169,7 @@ module Capybara
           initiator:             r['initiator'],
           site_seed:             r['siteSeed'],
           redirect_taint:        r['redirectTaint'],
-          redirected:            r['redirected'] == true,
+          redirected_from:       r['redirectedFrom'],
           cors_preflight:        r['corsPreflight'] == true,
           origin_null:           r['originNull'] == true,
           client_url:            r['clientUrl'],
@@ -10234,11 +10235,11 @@ module Capybara
       # worker's by the site for cookies it was made with). None for a URL no fetch
       # goes to (no HTTP(S) one; a blocked port, Fetch "port blocking" — request-bad-port). A SW re-fetch seeds
       # Sec-Fetch-Site with the site the network hops accumulated BEFORE the SW intercepted the final hop, and starts
-      # tainted where they had (`origin_null`) — redirected where they followed one (`redirected`: a service worker's
+      # tainted where they had (`origin_null`) — redirected where they followed one (`redirected_from`: a service worker's
       # redirects before its fall-through). The method's case AS GIVEN: the engine normalized it already
       # (open-method-case-sensitive).
       # (…the same for a WebSocket's opening handshake, whose response is the socket it speaks the protocol on: ws_open)
-      private def fetch_plan(method, target, body, headers, redirect_mode, cors_mode, credentials: 'same-origin', referrer_policy: nil, referrer: nil, cache_mode: 'default', initiator: nil, site_seed: nil, redirect_taint: nil, redirected: false, redirects: nil, cors_preflight: false, origin_null: false, client_url: nil, client_origin: nil, ancestors: nil,
+      private def fetch_plan(method, target, body, headers, redirect_mode, cors_mode, credentials: 'same-origin', referrer_policy: nil, referrer: nil, cache_mode: 'default', initiator: nil, site_seed: nil, redirect_taint: nil, redirected_from: nil, redirects: nil, cors_preflight: false, origin_null: false, client_url: nil, client_origin: nil, ancestors: nil,
                              client_realm: nil, csp: nil, cookie_cross_site: false, navigation_cross_site: false, nav_dest: nil, dest: nil, ua_headers: nil)
         worker = Thread.current[:csim_worker_record]
         Native::FetchPlan.new(
@@ -10256,7 +10257,7 @@ module Capybara
             initiator:             initiator,
             site_seed:             site_seed,
             redirect_taint:        redirect_taint,
-            redirected:            redirected == true,
+            redirected_from:       redirected_from,
             redirects:             redirects,
             cors_preflight:        cors_preflight == true,
             origin_null:           origin_null == true,
@@ -10288,7 +10289,7 @@ module Capybara
       # (…`transport` what sends each hop where it is not the app's or Net::HTTP's — `dispatch_rack_or_http` — and
       # `stream` whether the response is answered with its body unread, `[status, headers, body, url]`, for a reader that
       # takes it as it comes: an event stream's)
-      def rack_fetch(method, url, body, headers, redirect_mode, cors_mode = nil, credentials: 'same-origin', env_extras: nil, referrer_policy: nil, referrer: nil, cache_mode: 'default', initiator: nil, site_seed: nil, redirect_taint: nil, redirected: false, cors_preflight: false, origin_null: false, client_url: nil, cookie_cross_site: false, navigation_cross_site: false, nav_dest: nil, body_raw: false, client_origin: nil, client_realm: nil, csp: nil, dest: nil,
+      def rack_fetch(method, url, body, headers, redirect_mode, cors_mode = nil, credentials: 'same-origin', env_extras: nil, referrer_policy: nil, referrer: nil, cache_mode: 'default', initiator: nil, site_seed: nil, redirect_taint: nil, redirected_from: nil, cors_preflight: false, origin_null: false, client_url: nil, cookie_cross_site: false, navigation_cross_site: false, nav_dest: nil, body_raw: false, client_origin: nil, client_realm: nil, csp: nil, dest: nil,
                      ancestors: nil, ua_headers: nil, transport: nil, stream: false, redirects: nil)
         # NB: a relative fetch/XHR URL is resolved against the document's API base URL
         # at OPEN time (XHR open() / fetch()), in JS, NOT here — resolving at send time
@@ -10301,7 +10302,7 @@ module Capybara
         return nil unless target.is_a?(String) && http_url?(target)
         plan = fetch_plan(
           method, target, body, headers, redirect_mode, cors_mode,
-          credentials:, referrer_policy:, referrer:, cache_mode:, initiator:, site_seed:, redirect_taint:, redirected:, redirects:,
+          credentials:, referrer_policy:, referrer:, cache_mode:, initiator:, site_seed:, redirect_taint:, redirected_from:, redirects:,
           cors_preflight:, origin_null:, client_url:, client_origin:, ancestors:, client_realm:, csp:, cookie_cross_site:,
           navigation_cross_site:, nav_dest:, dest:, ua_headers:
         ) or return nil
@@ -11244,7 +11245,7 @@ module Capybara
       # address bar's, of no initiator. Its Referer under `element_policy` where a link sets one (`navigation_source`).
       # (…`form_check` a form's submission's: `navigation_source`)
       def navigation_initiator(realm, element_policy = nil, form_check: nil)
-        navigation_source(realm, element_policy, form_check: form_check) || navigation_source(0, element_policy)
+        navigation_source(realm, element_policy, form_check: form_check) || navigation_source(0, element_policy, form_check: form_check)
       end
       def frame_realm_url(realm_id)
         return @runtime.loading_frame_realm_url(realm_id) unless @runtime.frame_realm_alive?(realm_id)

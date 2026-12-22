@@ -252,6 +252,8 @@ fn style_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v
     let arena = &mut crate::dom::dom(scope).arena;
     let Some(n) = arena.get_mut_quietly(el).filter(|n| n.element_flags & STYLE_LOAD_FIRED == 0 && crate::sheet_owners::style_is_css(n)) else { return Ok(()) };
     n.element_flags |= STYLE_LOAD_FIRED;
+    // (…refused as it is updated, whatever reads its sheet first)
+    crate::sheet_fetch::sheet_refused(scope, cid, el, None);
     let due = crate::sheet_feed::imports_due(scope, cid, host, el)?;
     // (…blocking scripts, where it does, until its `@import`s are in — its load task — and no longer at all where it has
     // none)

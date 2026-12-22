@@ -24,7 +24,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 }
 
 // __dom.swRequestClient() -> the calling realm as a request's client is judged by the network (`Client`): `[URL, origin,
-// its document's ancestors' origins, its referrer source]` — what the host's chain of a request it answers in place is
+// its document's ancestors' origins, its referrer source, the number of its CSP list's check]` — what the host's chain of a request it answers in place is
 // made with (sw_request.rs `RbSwChain`), and the referrer source it refers by (a srcdoc document's its container's;
 // null for none).
 fn request_client_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -32,7 +32,7 @@ fn request_client_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallba
     let client = Client::of(&mut dom(scope).arena, cid);
     let ancestors: Vec<v8::Local<v8::Value>> = client.ancestors.iter().map(|a| optional(scope, a.as_deref())).collect();
     let source = optional(scope, client.referrer.as_deref());
-    let items = [text(scope, &client.url), text(scope, &client.origin), v8::Array::new_with_elements(scope, &ancestors).into(), source];
+    let items = [text(scope, &client.url), text(scope, &client.origin), v8::Array::new_with_elements(scope, &ancestors).into(), source, crate::referrer::csp_check_value(scope, client.csp)];
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 
@@ -374,6 +374,6 @@ fn subresource_worker_request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::Fun
 }
 // The chain of `request`'s hops through the worker, kept by the realm `cid` that made it, its client `client`: its number.
 fn chain<'s>(scope: &mut v8::PinScope<'s, '_>, cid: i32, request: SwRequest, client: &Client) -> v8::Local<'s, v8::Value> {
-    let chain = crate::dom::realm(scope, cid).realm_state_mut(cid).map_or(0, |s| s.sw_chains.begin(request, client.origin.clone()));
+    let chain = crate::dom::realm(scope, cid).realm_state_mut(cid).map_or(0, |s| s.sw_chains.begin(request, client.origin.clone(), client.csp));
     v8::Integer::new_from_unsigned(scope, chain).into()
 }
