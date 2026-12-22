@@ -7416,6 +7416,9 @@ dom/nodes/moveBefore/preserve-render-blocking-script.html:
 dom/nodes/moveBefore/preserve-render-blocking-style.html:
 - A moved script should keep its render-blocking state
 dom/nodes/moveBefore/relevant-mutations.html:
+- Moving <img> into a <picture> triggers a relevant mutation on the <img>, loading
+  <source>
+- Moving <source> out of <picture> triggers a relevant mutation on sibling <img>
 - "[harness] TIMEOUT"
 dom/nodes/moveBefore/selection-preserve.html:
 - moveBefore anchor node moved up to expand selection and absorb nodes
@@ -58331,6 +58334,45 @@ encoding/streams/realms.window.js:
   as the constructor of TextDecoderStream
 - the result object when write is called with a pending read should come from the
   same realm as the constructor of TextDecoderStream
+fetch/api/abort/general.any.js:
+- Fetch aborted & connection closed when aborted after calling response.arrayBuffer()
+- Fetch aborted & connection closed when aborted after calling response.blob()
+- Fetch aborted & connection closed when aborted after calling response.bytes()
+- Fetch aborted & connection closed when aborted after calling response.formData()
+- Fetch aborted & connection closed when aborted after calling response.json()
+- Fetch aborted & connection closed when aborted after calling response.text()
+- Stream errors once aborted, after reading. Underlying connection closed.
+- Underlying connection is closed when aborting after receiving response
+- Underlying connection is closed when aborting after receiving response - no-cors
+- "[dedicatedworker] Fetch aborted & connection closed when aborted after calling
+  response.arrayBuffer()"
+- "[dedicatedworker] Fetch aborted & connection closed when aborted after calling
+  response.blob()"
+- "[dedicatedworker] Fetch aborted & connection closed when aborted after calling
+  response.bytes()"
+- "[dedicatedworker] Fetch aborted & connection closed when aborted after calling
+  response.formData()"
+- "[dedicatedworker] Fetch aborted & connection closed when aborted after calling
+  response.json()"
+- "[dedicatedworker] Fetch aborted & connection closed when aborted after calling
+  response.text()"
+- "[dedicatedworker] Stream errors once aborted, after reading. Underlying connection
+  closed."
+- "[dedicatedworker] Underlying connection is closed when aborting after receiving
+  response"
+- "[dedicatedworker] Underlying connection is closed when aborting after receiving
+  response - no-cors"
+- "[serviceworker] Fetch aborted & connection closed when aborted after calling response.arrayBuffer()"
+- "[serviceworker] Fetch aborted & connection closed when aborted after calling response.blob()"
+- "[serviceworker] Fetch aborted & connection closed when aborted after calling response.bytes()"
+- "[serviceworker] Fetch aborted & connection closed when aborted after calling response.formData()"
+- "[serviceworker] Fetch aborted & connection closed when aborted after calling response.json()"
+- "[serviceworker] Fetch aborted & connection closed when aborted after calling response.text()"
+- "[serviceworker] Stream errors once aborted, after reading. Underlying connection
+  closed."
+- "[serviceworker] Underlying connection is closed when aborting after receiving response"
+- "[serviceworker] Underlying connection is closed when aborting after receiving response
+  - no-cors"
 fetch/api/abort/keepalive.html:
 - aborting a keepalive fetch should work
 fetch/api/basic/error-after-response.any.js:
@@ -59624,6 +59666,8 @@ html/canvas/element/fill-and-stroke-styles/2d.gradient.relativecolor.html:
 - Relative color works as CanvasGradient color input
 html/canvas/element/filters/2d.filter.drop-shadow-globalAlpha.html:
 - "== html/canvas/element/filters/2d.filter.drop-shadow-globalAlpha-expected.html"
+html/canvas/element/filters/2d.filter.value.html:
+- test if ctx.filter works correctly
 html/canvas/element/layers/2d.layer.clearRect.partial.html:
 - "== html/canvas/element/layers/2d.layer.clearRect.partial-expected.html"
 html/canvas/element/layers/2d.layer.cross-layer-paths.html:
@@ -59866,6 +59910,14 @@ html/canvas/element/text/2d.text.measure.lang.html:
 - Testing the lang attribute
 html/canvas/element/text/2d.text.measure.lang.inherit.html:
 - Testing the lang attribute
+html/canvas/element/wide-gamut-canvas/2d.color.space.display-p3-linear.html:
+- test getImageData color conversion with a display-p3-linear uint8 canvas
+html/canvas/element/wide-gamut-canvas/2d.color.space.p3.fillText.html:
+- Test if fillText can be used with a solid display-p3 color
+html/canvas/element/wide-gamut-canvas/2d.color.space.p3.fillText.shadow.html:
+- Test if fillText can be used with a display-p3 shadow color
+html/canvas/element/wide-gamut-canvas/2d.color.space.p3.strokeText.html:
+- Test if strokeText can be used with a solid display-p3 color
 html/cross-origin-opener-policy/coep-blob-popup.https.html:
 - 'COOP+COEP blob URL popup: <a rel=noopener>'
 - 'COOP+COEP blob URL popup: <a>'
@@ -60575,6 +60627,8 @@ html/dom/render-blocking/script-inserted-style-element.html:
 - Rendering is blocked before render-blocking resources are loaded
 html/dom/render-blocking/script-inserted-stylesheet-link.html:
 - Rendering is blocked before render-blocking resources are loaded
+html/dom/usvstring-reflection.https.html:
+- 'RTCDataChannel.send: unpaired surrogate codepoint should be replaced with U+FFFD.'
 html/editing/dnd/canvas/003.html:
 - 'Drag and drop from iframe: dropping block element onto canvas'
 - "[harness] TIMEOUT"
@@ -61569,6 +61623,10 @@ html/semantics/forms/the-select-element/select-listbox-touch.optional.html:
 - Using touch inputs should not deselect other options in a listbox <select multiple>.
 html/semantics/forms/the-select-element/select-multiple-resize-does-not-autoscroll.html:
 - Resizing <select multiple> should not autoscroll the listbox.
+html/semantics/forms/the-select-element/show-picker-being-cv-hidden.html:
+- select showPicker() throws when content-visibility hidden
+html/semantics/forms/the-select-element/show-picker-being-rendered.html:
+- select showPicker() throws when not being rendered
 html/semantics/forms/the-textarea-element/textarea-placeholder-lineheight.html:
 - Bounding rect height for textarea must be the same as line-height
 html/semantics/interactive-elements/the-details-element/auto-expand-details-element-fragment.html:
@@ -63124,6 +63182,8 @@ shadow-dom/scroll-to-the-fragment-in-shadow-tree.html:
   an open shadow tree earlier in tree order
 shadow-dom/shadow-style-invalidation-vw-units.html:
 - "== shadow-dom/shadow-style-invalidation-vw-units-ref.html"
+shadow-dom/wheel-event-related-target.html:
+- wheel relatedTarget should be retargeted to shadow host when entering shadow DOM
 streams/piping/general-addition.any.js:
 - "[dedicatedworker] enqueue() must not synchronously call write algorithm"
 - "[serviceworker] enqueue() must not synchronously call write algorithm"
