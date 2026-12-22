@@ -4032,19 +4032,15 @@ module Capybara
         mode, credentials, policy, _, dest, accept = Native.subresource_plan_fields(plan.to_i)
         client = client_for(realm, policy, referrer: referrer.to_s.empty? ? nil : referrer)
         # (…and an image's — a poster's, a background's — its body, whatever type it is served as, which no browser goes by;
-        # a plugin's, where it is one: what its element takes its natural size from, or paints; its bytes as they came,
-        # which a text body would mangle)
-        image = %w[embed object image].include?(dest.to_s)
+        # its bytes as they came, which a text body would mangle)
+        image = dest.to_s == 'image'
         result = rack_fetch('GET', key, '', {'Accept' => accept}, 'follow', mode,
                             credentials: credentials, client_url: client[:url], referrer: client[:referrer], referrer_policy: client[:policy],
                             initiator: client[:initiator], client_origin: client[:origin], client_realm: client[:realm], csp: client[:csp], dest: dest, body_raw: image)
         meta = result && Native.resource_timing_meta(result)
-        meta['body'] = document_payload(result['body_raw']) if meta && image && (dest.to_s == 'image' || image_response?(meta))
+        meta['body'] = document_payload(result['body_raw']) if meta && image
         meta
       end
-
-      # Whether a response's Content-Type is an image's — SVG's among them — whose bytes its element may be sized by.
-      private def image_response?(meta) = meta['headers']['content-type'].to_s.strip.downcase.start_with?('image/')
 
       # Fetch a source body, and report the URLs its fetch went through — each redirect's and its own — which name the
       # stored responses the cache may keep what is made of the body with (http_cache.rs `keep_source`): for as long as
@@ -7058,10 +7054,11 @@ module Capybara
       end
       # A navigation (navigate.rs `Navigation`) of `params`, with what every one takes of the session — the space its
       # reserved client ids are made in, its cookie jar, whether its default host is the loopback one's stand-in — and, where a service worker registration could answer it, what
-      # the block gives of it, read only then: whether its navigable may be controlled at an HTTPS URL, the top-level site
+      # the block gives of it, read only then — none for an `<object>`'s or an `<embed>`'s, whose requests no worker is asked
+      # (Service Workers "Handle Fetch": a potential-navigation-or-subresource one's destination "embed" or "object") — whether its navigable may be controlled at an HTTPS URL, the top-level site
       # a frame's registration is matched in (none a top-level one's: each URL's own), and the document it replaces.
       private def new_navigation(params)
-        sw = sw_registered?
+        sw = sw_registered? && !%w[embed object].include?(params[:dest])
         controlled, site, replaces = yield if sw
         Native::Navigation.new(
           params.merge(

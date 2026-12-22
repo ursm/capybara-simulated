@@ -693,7 +693,7 @@ pub(crate) fn dialog_focus_restore(arena: &mut RealmArena, dialog: NodeId, was_m
 
 // HTML §6.6.5 "sequential focus navigation" across navigables: from `current` in realm `cid`'s document (None: from its
 // starting point, else its start) forwards or `reverse` — a navigable container the order comes to entered, the focus
-// going to the first (last) element of its document's order, the container passed where that has none; past the end of
+// going to the first (last) element of its document's order, or to it where that has none (`navigate_into`); past the end of
 // a child navigable's document on from its container in its parent's ("Otherwise, starting point is a focusable area in
 // a child navigable. Set starting point to that child navigable's parent and return to the step labeled loop"; Chrome and
 // Firefox) — the realm of the element focus goes to, and the element. None past the end of the top-level document's: the
@@ -702,17 +702,8 @@ pub(crate) fn focus_navigation(scope: &mut v8::PinScope<'_, '_>, mut cid: i32, m
     let now = crate::dom::dom(scope).arena.timeline_time(cid);
     let mut from_start = current.is_none();
     loop {
-        let mut next = sequential_next(scope, now, cid, current, from_start, reverse);
-        while let Some(el) = next {
-            match child_document_realm(&crate::dom::dom(scope).arena, el) {
-                Some(child) => {
-                    if let Some(found) = navigate_into(scope, now, child, reverse) {
-                        return Some(found);
-                    }
-                    next = sequential_next(scope, now, cid, Some(el), false, reverse);
-                },
-                None => return Some((cid, el)),
-            }
+        if let Some(el) = sequential_next(scope, now, cid, current, from_start, reverse) {
+            return Some(navigate_into(scope, now, cid, el, reverse));
         }
         let arena = &crate::dom::dom(scope).arena;
         let container = arena.live_container(cid).filter(|&c| arena.frame_realm(c) == Some(cid))?;
@@ -721,20 +712,15 @@ pub(crate) fn focus_navigation(scope: &mut v8::PinScope<'_, '_>, mut cid: i32, m
         from_start = false;
     }
 }
-// …into the document of realm `cid`, a container's: its first (last) element, a container in it entered in turn — none
-// where it has none.
-fn navigate_into(scope: &mut v8::PinScope<'_, '_>, now: f64, cid: i32, reverse: bool) -> Option<(i32, NodeId)> {
-    let mut next = sequential_next(scope, now, cid, None, false, reverse);
-    while let Some(el) = next {
-        match child_document_realm(&crate::dom::dom(scope).arena, el) {
-            Some(child) => match navigate_into(scope, now, child, reverse) {
-                Some(found) => return Some(found),
-                None => next = sequential_next(scope, now, cid, Some(el), false, reverse),
-            },
-            None => return Some((cid, el)),
-        }
+// …to `el` of realm `cid`: where it is a container, into its document, to the first (last) element there — and to the
+// container itself, its document's viewport, where that has none (Chrome and Firefox, WPT chrome-object-tab-focus-bug;
+// HTML's search goes on past such a container).
+fn navigate_into(scope: &mut v8::PinScope<'_, '_>, now: f64, cid: i32, el: NodeId, reverse: bool) -> (i32, NodeId) {
+    let Some(child) = child_document_realm(&crate::dom::dom(scope).arena, el) else { return (cid, el) };
+    match sequential_next(scope, now, child, None, false, reverse) {
+        Some(first) => navigate_into(scope, now, child, first, reverse),
+        None => (cid, el),
     }
-    None
 }
 // The realm of the document of the navigable `el` contains, where it is a container whose document is live.
 pub(crate) fn child_document_realm(arena: &RealmArena, el: NodeId) -> Option<i32> {

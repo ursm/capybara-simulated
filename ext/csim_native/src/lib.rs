@@ -165,6 +165,7 @@ mod service_worker;
 mod sw_registry;
 mod sw_request;
 mod integrity;
+mod plugins;
 mod pointer;
 mod webcrypto;
 mod import_map;

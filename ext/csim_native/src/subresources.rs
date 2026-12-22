@@ -1,8 +1,7 @@
 // The resources connecting an element fetches that nothing here consumes — a media element's poster, media data and
 // shown tracks, an SVG `<use>`'s external document — which the bindings fetch for what a page observes of them: their
 // Resource Timing entries, and a controlling service worker's `fetch` events. Which ones, by what URL and initiator, is
-// decided here; each once for the page (`RealmState::timed_resources`). And a plugin's resource — an `<embed>`'s, an
-// `<object>`'s — fetched as each of its element's processing runs, whose `load` its page may wait on.
+// decided here; each once for the page (`RealmState::timed_resources`).
 
 use std::collections::HashSet;
 
@@ -136,47 +135,4 @@ pub(crate) fn timed_cors_request(code: u32) -> (&'static str, &'static str) {
         SAME_ORIGIN | SAME_ORIGIN_REFUSED => ("same-origin", "include"),
         _ => ("cors", "same-origin"),
     }
-}
-
-
-
-// The resource a connected `<embed>` or `<object>` element `id` (of document `doc`) is to fetch as its processing runs
-// — HTML's embed setup steps and object processing model, at its insertion and as its `src` / `data` / `type` change —
-// `(destination, url)`: an `<embed src>`'s ('embed'), an `<object data>`'s ('object'), each parsed against `doc`'s base
-// URL; none for one with none, in a document with no browsing context, or that is a descendant of an `<object>` not
-// showing its fallback content (rendered.rs `object_shows_fallback`) — it shows its resource instead — or of a media
-// element, whose children are no content of its. (Whether it is being rendered, which an `<embed>`'s being potentially
-// active also asks, is not asked: the layout may not be made yet.)
-pub(crate) fn plugin_resource(arena: &mut RealmArena, id: NodeId, doc: NodeId) -> Option<(&'static str, String)> {
-    if !arena.document_states.has_browsing_context(doc) || !arena.is_connected(id) {
-        return None;
-    }
-    let n = arena.get(id).filter(|n| n.kind == NodeKind::Element && n.ns == ns!(html))?;
-    let (destination, raw) = match &*n.local_name {
-        "embed" => ("embed", n.plain_attr("src")?.to_owned()),
-        "object" => ("object", n.plain_attr("data")?.to_owned()),
-        _ => return None,
-    };
-    if raw.is_empty() {
-        return None;
-    }
-    let mut at = n.parent;
-    while let Some(p) = at.and_then(|p| arena.get(p)) {
-        if (p.is_html_named("object") && !crate::rendered::object_shows_fallback(p)) || p.is_html_named("video") || p.is_html_named("audio") {
-            return None;
-        }
-        at = p.parent;
-    }
-    Some((destination, arena.parse_document_url(doc, &raw)?.href().to_owned()))
-}
-
-// Whether the `<object>` `id` showing its fallback content as its processing ends — its resource failed to load, or it
-// has none — or no longer, `on`, changed it (`STATE_OBJECT_FALLBACK`).
-pub(crate) fn set_object_fallback(arena: &mut RealmArena, id: NodeId, on: bool) -> bool {
-    let Some(state) = arena.get(id).map(|n| n.state) else { return false };
-    let was = state & crate::dom::STATE_OBJECT_FALLBACK != 0;
-    if was != on {
-        arena.set_state(id, state ^ crate::dom::STATE_OBJECT_FALLBACK);
-    }
-    was != on
 }

@@ -2,14 +2,13 @@
 // credentials mode, the referrer policy it is made under, and whether its client's origin is opaque — packed in one
 // small integer the bindings hand the host, which decodes it (`fields`) rather than be told each by hand.
 
-use crate::subresource_judge::{J_AUDIO, J_CLASSIC_SCRIPT, J_CSS_MODULE, J_FONT, J_IMAGE, J_LINK, J_OBJECT, J_PREFETCH, J_SHEET, J_VIDEO};
+use crate::subresource_judge::{J_AUDIO, J_CLASSIC_SCRIPT, J_CSS_MODULE, J_FONT, J_IMAGE, J_LINK, J_PREFETCH, J_SHEET, J_VIDEO};
 
 // The consumer (`kind`, low byte; a link's what it obtains, a timed resource's its CORS code, in the high bits): those of
-// the judge (subresource_judge.rs `J_*`), a CSS image (a `background-image` `url()` …; a mask's by its high bit), an `<embed>`'s resource, and a
+// the judge (subresource_judge.rs `J_*`), a CSS image (a `background-image` `url()` …; a mask's by its high bit), and a
 // resource fetched for its Resource Timing entry alone (subresources.rs `timed_resources`).
 pub(crate) const J_CSS_IMAGE: u32 = 12;
 pub(crate) const J_CSS_MASK: u32 = J_CSS_IMAGE | 1 << 8;
-pub(crate) const J_EMBED: u32 = 13;
 pub(crate) const J_TIMED: u32 = 14;
 pub(crate) const J_MODULE_SCRIPT: u32 = 15;
 
@@ -61,7 +60,6 @@ pub(crate) fn plan(kind: u32, crossorigin: Option<&str>, worker: bool, attr: &st
         J_FONT => ("cors", "same-origin"),
         J_CSS_MODULE => crate::fetch_rules::cors_request(None, true),
         J_MODULE_SCRIPT => crate::fetch_rules::cors_request(crossorigin, true),
-        J_OBJECT | J_EMBED => ("navigate", "include"),
         J_TIMED => crate::subresources::timed_cors_request(high),
         J_CSS_IMAGE if high != 0 => ("cors", "same-origin"),
         J_CSS_IMAGE => ("no-cors", "include"),
@@ -162,8 +160,6 @@ pub(crate) fn destination_of(kind: u32, as_value: &str) -> &'static str {
         J_CLASSIC_SCRIPT | J_MODULE_SCRIPT => "script",
         J_SHEET | J_CSS_MODULE => "style",
         J_FONT => "font",
-        J_OBJECT => "object",
-        J_EMBED => "embed",
         J_TIMED => crate::subresources::timed_destination(high),
         J_LINK => {
             let module = crate::script::modulepreload_destination(as_value);
@@ -237,11 +233,10 @@ mod tests {
         // (…and none of its document's now but a load's: a module script's fetch reads its container's as it is made)
         assert_eq!(fields(plan(J_MODULE_SCRIPT, None, false, "", None, "origin", false)).2, "");
         assert_eq!(fields(0), ("no-cors", "same-origin", "", false));
-        // (…a module preload's a CORS request, a plugin's a navigation)
+        // (…a module preload's a CORS request)
         let modulepreload = J_LINK | crate::link_resource::OBTAINS_MODULEPRELOAD << 8;
         assert_eq!(fields(plan(modulepreload, None, false, "", None, "", false)).0, "cors");
         assert_eq!(fields(plan(J_LINK, None, false, "", None, "", false)).0, "no-cors");
-        assert_eq!(fields(plan(J_OBJECT, None, false, "", None, "", false)).0, "navigate");
         // (…a prefetch's a link request, by its `crossorigin`: HTML "create a link request")
         assert_eq!(fields(plan(J_PREFETCH, Some(""), false, "", None, "", false)).0, "cors");
         assert_eq!(fields(plan(J_PREFETCH, None, false, "", None, "", false)).0, "no-cors");

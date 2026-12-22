@@ -1316,6 +1316,21 @@ pub(crate) fn request_blocked(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &
     blocked
 }
 
+// …a plugin's of no URL, an `<object>`'s or an `<embed>`'s chosen by its `type` alone: "it MUST be blocked if object-src's
+// value is 'none', but will otherwise be allowed" (§6.1.11) — an empty list, which matches nothing too, that value.
+pub(crate) fn plugin_without_url(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
+    let csp = &mut crate::dom::realm(scope, cid).csp;
+    if csp.is_empty() {
+        return;
+    }
+    let matches_none = |list: &[Expression]| !list.iter().any(|e| matches!(e, Expression::Scheme(_) | Expression::Host { .. } | Expression::Star | Expression::Keyword(Keyword::SelfOrigin)));
+    let violated: Vec<usize> = (0..csp.policies.len()).filter(|&i| csp.policies[i].governing("object-src").is_some_and(|d| matches_none(&d.sources))).collect();
+    for policy in violated {
+        csp.violate(policy, "object-src", Resource::Url(String::new()), None, None);
+    }
+    flush(scope, cid);
+}
+
 // …for a navigation of the navigable of `container`, of realm `cid`'s document, to a `data:` or `blob:` URL, which no
 // request of the host's makes (navigate.rs `embedder_blocks`).
 pub(crate) fn frame_blocked(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &str, container: NodeId) -> bool {

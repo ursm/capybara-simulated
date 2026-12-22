@@ -3389,7 +3389,7 @@ impl<'a> Walk<'a> {
             // (…a video's playback area its resource's natural size, its ratio too, once known — else the default: HTML §4.8.12)
             "video" => self.arena.video_natural_size(id).map_or(sized(300.0, 150.0), |[w, h]| Intrinsic { ratio: true, ..sized(w, h) }),
             // (…the default object size, as an `<iframe>`'s — unless it shows its fallback, and is no replaced element;
-            // an image's, an SVG document's root's, where its resource is one: the bindings' `processPluginElement`)
+            // an image's, an SVG document's root's, where its resource is one: plugins.rs `shows`)
             "object" if crate::rendered::renders_object_fallback(self.arena, node) => return Ok(None),
             "object" | "embed" => node.natural_size.map_or(sized(300.0, 150.0), Intrinsic::of),
             "canvas" => {

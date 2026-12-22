@@ -352,7 +352,9 @@ impl Walk<'_> {
     // whether a `<br>` breaks a line, whether a text child of `parent` is hidden by its `visibility`, and whether one
     // collapses its white space; by the style engine's values, or by the tags of a page it does not style.
     fn renders(&mut self, id: NodeId, n: &NodeData) -> bool {
-        if self.styled {
+        if self.styled && (n.is_frame() || n.is_plugin()) {
+            crate::rendered::generates_frame_box(self.engine, self.arena, id, self.now)
+        } else if self.styled {
             crate::rendered::generates_text_box(self.engine, self.arena, id, n, self.now)
         } else {
             !crate::rendered::is_invisible_tag(&n.local_name)

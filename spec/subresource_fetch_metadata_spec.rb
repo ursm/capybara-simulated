@@ -161,7 +161,7 @@ RSpec.describe 'a subresource request', :https do
       media.append(muted);
       document.body.append(media);
     JS
-    expect(poll_until { seen.key?('/i.svg') && session.evaluate_script('events.length') >= 1 && session.evaluate_script('events.sort()') }).to eq(['load sized'])
+    expect(poll_until { session.evaluate_script('events.length') >= 1 && seen.key?('/i.svg') && session.evaluate_script('events.sort()') }).to eq(['load sized'])
     expect(session.evaluate_script('[sized.offsetWidth, sized.offsetHeight]')).to eq([100, 50])
     session.execute_script("sized.removeAttribute('data')")
     expect(session.evaluate_script('[sized.offsetWidth, sized.offsetHeight]')).to eq([300, 150])
@@ -175,9 +175,11 @@ RSpec.describe 'a subresource request', :https do
     session.evaluate_script('1')
     expect(session.evaluate_script('events.length')).to eq(2)
     session.execute_script('events.pop()')
-    # (…its resource set again to the value it had: processed again)
+    # (…its resource set again to the value it had: processed again, once for both — Chrome and Firefox)
     session.execute_script("sized.data = '/o.svg'; sized.data = '/o.svg'")
-    expect(poll_until { session.evaluate_script('events.length') == 3 && session.evaluate_script('events') }).to eq(['load sized', 'load sized', 'load sized'])
+    expect(poll_until { session.evaluate_script('events.length') == 2 && session.evaluate_script('events') }).to eq(['load sized', 'load sized'])
+    session.evaluate_async_script('setTimeout(arguments[0], 50)')
+    expect(session.evaluate_script('events.length')).to eq(2)
   end
 
   it 'refuses a beacon over the keepalive quota' do

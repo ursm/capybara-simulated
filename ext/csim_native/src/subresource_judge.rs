@@ -16,7 +16,6 @@ pub(crate) const J_IMAGE: u32 = 7;
 pub(crate) const J_VIDEO: u32 = 8;
 pub(crate) const J_AUDIO: u32 = 9;
 pub(crate) const J_FONT: u32 = 10;
-pub(crate) const J_OBJECT: u32 = 11;
 // What answered (`source`, low bits): the network's response (or the host's facts of it); the asset cache's body, whose
 // status the host judged and whose facts it may not have kept (a body cached before they were); a service worker's
 // answer judged already as the host took it (`blocked` its refusal: sw_request.rs `SwChain`); a service worker's answer
@@ -123,7 +122,7 @@ pub(crate) fn judge(consumer: &Consumer<'_>, source: u32, facts: &Facts) -> u32 
             J_PREFETCH => true,
             J_LINK if consumer.obtains == crate::link_resource::OBTAINS_PREFETCH => true,
             J_AUDIO | J_VIDEO => status < 400,
-            J_CLASSIC_SCRIPT | J_WORKER_IMPORT | J_SHEET | J_CSS_MODULE | J_LINK | J_OBJECT => (200..=299).contains(&status),
+            J_CLASSIC_SCRIPT | J_WORKER_IMPORT | J_SHEET | J_CSS_MODULE | J_LINK => (200..=299).contains(&status),
             _ => false,
         };
         if !ok {
@@ -216,7 +215,7 @@ mod tests {
 
     #[test]
     fn a_network_error_is_none_to_use() {
-        for kind in [J_WORKER_IMPORT, J_IMAGE, J_VIDEO, J_AUDIO, J_FONT, J_OBJECT] {
+        for kind in [J_WORKER_IMPORT, J_IMAGE, J_VIDEO, J_AUDIO, J_FONT] {
             assert_eq!(judge(&Consumer::of(kind), SRC_NETWORK, &Facts { network_error: true, ..resp("basic", Some(200)) }), 0);
             assert_eq!(judge(&Consumer::of(kind), SRC_SW_EVENT, &resp("error", None)), 0);
         }
@@ -227,9 +226,9 @@ mod tests {
         let at = |kind, status| judge(&Consumer::of(kind), SRC_NETWORK, &resp("basic", Some(status))) & V_OK;
         assert_eq!([at(J_IMAGE, 404), at(J_FONT, 500)], [V_OK, V_OK]);
         assert_eq!([at(J_VIDEO, 399), at(J_VIDEO, 404), at(J_AUDIO, 500)], [V_OK, 0, 0]);
-        assert_eq!([at(J_WORKER_IMPORT, 200), at(J_WORKER_IMPORT, 304), at(J_OBJECT, 404)], [V_OK, 0, 0]);
+        assert_eq!([at(J_WORKER_IMPORT, 200), at(J_WORKER_IMPORT, 304), at(J_SHEET, 404)], [V_OK, 0, 0]);
         // (…none where the host judged it, nor of an opaque answer to a fetch event)
-        assert_eq!(judge(&Consumer::of(J_OBJECT), SRC_SW_SYNC, &resp("basic", Some(404))), OK);
+        assert_eq!(judge(&Consumer::of(J_LINK), SRC_SW_SYNC, &resp("basic", Some(404))), OK);
         assert_eq!(judge(&Consumer::of(J_AUDIO), SRC_SW_EVENT, &resp("opaque", Some(0))), OK | V_CROSS_ORIGIN);
         // (…a fetch event's answer that names no status an ok one)
         assert_eq!(judge(&Consumer::of(J_AUDIO), SRC_SW_EVENT, &resp("default", None)), OK);
@@ -245,9 +244,9 @@ mod tests {
     #[test]
     fn a_body_cut_short_or_missing_is_none_to_use() {
         assert_eq!(judge(&Consumer::of(J_WORKER_IMPORT), SRC_NETWORK, &Facts { body_error: true, ..resp("basic", Some(200)) }), 0);
-        assert_eq!(judge(&Consumer::of(J_OBJECT), SRC_NETWORK | S_NO_BODY, &resp("basic", Some(200))), 0);
+        assert_eq!(judge(&Consumer::of(J_LINK), SRC_NETWORK | S_NO_BODY, &resp("basic", Some(200))), 0);
         assert_eq!(judge(&Consumer::of(J_VIDEO), SRC_SW_SYNC | S_EMPTY, &resp("basic", Some(200))), 0);
-        assert_eq!(judge(&Consumer::of(J_OBJECT), SRC_NETWORK | S_EMPTY, &resp("basic", Some(200))), OK);
+        assert_eq!(judge(&Consumer::of(J_LINK), SRC_NETWORK | S_EMPTY, &resp("basic", Some(200))), OK);
     }
 
     #[test]

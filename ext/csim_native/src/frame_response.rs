@@ -8,7 +8,7 @@
 
 use crate::dom::{realm, realm_id, NodeId};
 use crate::font_files::Terminated;
-use crate::frame_navigation::{Content, FrameSource, COMMIT_PENDING, DEFERRED_SW, ERROR_LOADED, LOAD_FIRED};
+use crate::frame_navigation::{Content, FrameSource, COMMIT_PENDING, DEFERRED_SW, ERROR_LOADED, LOAD_FIRED, RESOURCE_NAV};
 use crate::dom::member;
 use crate::frame_navigation::ErrorDocument;
 use crate::subresource_obtain::{call, now, text, text_or_null, H_FILE, H_FRAME_NAVIGATION, H_LOAD_BLOCKER_SETTLED};
@@ -28,6 +28,9 @@ const FRAME_LATER: u32 = 3;
 // The bindings commit the navigation all the same, the document it leaves unloaded, and its container's `load` goes on as
 // it would.
 const FRAME_ERROR: u32 = 4;
+// …or none ever, an `<object>`'s or an `<embed>`'s whose resource makes no document — `[FRAME_PLUGIN, done]`, `done` what
+// the element shows of it instead (plugins.rs `PLUGIN_*`): the element has no content navigable, one it had destroyed.
+const FRAME_PLUGIN: u32 = 5;
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     crate::dom::register(scope, ns, "frameResponse", frame_response_op);
@@ -36,7 +39,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 // __dom.frameResponse(container, host, initial) -> what a build of the frame `container`'s document makes of its response
 // — `host` the bindings' (subresource-host.js); `initial`, the build of its initial about:blank document, made as its
 // window is read before the navigation under way has its response, which this leaves to that navigation's build —
-// `[FRAME_DEFERRED]`, `[FRAME_KEPT]`, or `[FRAME_BUILD, {url, body, jsUrlSource, clientId, keepsWindow, init}]` — the realm
+// `[FRAME_DEFERRED]`, `[FRAME_KEPT]`, or `[FRAME_BUILD, done, {url, body, jsUrlSource, clientId, keepsWindow, init}]` — `done`
+// what becoming an `<object>`'s or an `<embed>`'s content changes of it (plugins.rs `PLUGIN_*`), 0 for any other — the realm
 // load the host takes (v8_runtime.rb `create_frame_realm`): the document's URL as its location reports it (about:srcdoc,
 // about:blank), its body (its bytes, a srcdoc's text), the script a javascript: URL runs in it, the client id its
 // navigation reserved, whether the document keeps the Window of the one the frame is at (`keeps_window_of`) — and what of
@@ -75,6 +79,8 @@ struct Response<'s> {
     url: String,
     body: v8::Local<'s, v8::Value>,
     content_type: String,
+    // (…its Content-Type as it came, none where it has none: what an `<object>`'s resource type is determined by)
+    supplied: Option<String>,
     javascript: Option<String>,
     client_id: Option<String>,
     referrer: Option<String>,
@@ -88,35 +94,50 @@ struct Response<'s> {
     status: Option<u32>,
     // (…a network error's: no response, its document an error document of a new opaque origin — HTML "create a document
     // for inline content", as a top-level one's is — and a PDF's, its viewer's document made by those steps too)
-    error: bool,
+    opaque: bool,
+    came: Came,
     // (…how long after now the response is in, `FRAME_LATER`'s)
     later: f64,
-    // (…a network error: no response at all)
-    failed: bool,
+}
+// What the response comes to: a document of its body; a viewer's (a PDF's); none — a 204's, a download's — its navigable
+// left at its initial about:blank one; or no response at all, a network error.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Came {
+    Document,
+    Viewer,
+    NoDocument,
+    NetworkError,
 }
 
 #[allow(clippy::too_many_arguments)]
 fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Function>, cid: i32, container: NodeId, doc: Option<NodeId>, initial: bool, defer: bool) -> Result<v8::Local<'s, v8::Value>, Terminated> {
-    let code = |scope: &mut v8::PinScope<'s, '_>, code: u32, later: f64| {
+    let code = |scope: &mut v8::PinScope<'s, '_>, code: u32, detail: f64| {
         let first = v8::Integer::new_from_unsigned(scope, code).into();
-        if code == FRAME_LATER {
-            let later = v8::Number::new(scope, later).into();
-            return v8::Array::new_with_elements(scope, &[first, later]).into();
+        if matches!(code, FRAME_LATER | FRAME_PLUGIN) {
+            let detail = v8::Number::new(scope, detail).into();
+            return v8::Array::new_with_elements(scope, &[first, detail]).into();
         }
         v8::Array::new_with_elements(scope, &[first]).into()
     };
+    // (…an `<object>`'s or an `<embed>`'s resource, not fetched yet, waits for one not rendered to be)
+    let plugin = !initial && realm(scope, cid).frame_nav_has(container, RESOURCE_NAV);
+    if plugin && !realm(scope, cid).frame_response_held(container) && crate::plugins::waits(scope, cid, container) {
+        realm(scope, cid).set_frame_nav(container, RESOURCE_NAV, false);
+        return Ok(code(scope, FRAME_PLUGIN, 0.0));
+    }
     let (source, reload) = if initial { (FrameSource::None, false) } else { realm(scope, cid).frame_source(container, doc) };
     let empty = v8::String::empty(scope).into();
-    let mut r = Response { url: String::new(), body: empty, content_type: "text/html".to_owned(), javascript: None, client_id: None, referrer: None, policy: None, refresh: None, csp: None, origin_agent_cluster: false, last_modified: None, language: None, reporting_endpoints: None, status: None, error: false, later: 0.0, failed: false };
+    let mut r = Response { url: String::new(), body: empty, content_type: "text/html".to_owned(), supplied: None, javascript: None, client_id: None, referrer: None, policy: None, refresh: None, csp: None, origin_agent_cluster: false, last_modified: None, language: None, reporting_endpoints: None, status: None, opaque: false, came: Came::Document, later: 0.0 };
     let (carried, srcdoc) = (matches!(source, FrameSource::Navigation(_)), matches!(source, FrameSource::Srcdoc(_)));
     let mut error_document: Option<ErrorDocument> = None;
     // (…a `data:` or `blob:` URL's this document's Content Security Policy blocks a network error, as one the host fetches
     // comes to: `navigate`)
+    let source_blank = matches!(source, FrameSource::None | FrameSource::About(_));
     let blocked = local_url(&source).filter(|url| crate::csp::frame_blocked(scope, cid, url, container));
     realm(scope, cid).set_frame_nav(container, ERROR_LOADED, blocked.is_some());
     match source {
         _ if blocked.is_some() => {
-            r.error = true;
+            (r.opaque, r.came) = (true, Came::NetworkError);
             r.url = blocked.unwrap_or_default();
         }
         // (…a scripted navigation's: its response's as it carried it)
@@ -125,6 +146,7 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
             r.body = crate::dom::u8_array(scope, content.bytes);
             let content_type = String::from_utf16_lossy(&content.content_type);
             if !content_type.is_empty() {
+                r.supplied = Some(content_type.clone());
                 r.content_type = content_type;
             }
             r.referrer = Some(String::from_utf16_lossy(&content.referrer)).filter(|s| !s.is_empty());
@@ -142,7 +164,9 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
             // (…its path exactly "blank" — Fetch "scheme fetch" compares the path, not ASCII case-insensitively — the
             // scheme the parser lowercases: `about:BLANK` an error document)
             let path = url.split(['?', '#']).next().unwrap_or_default();
-            r.error = !(path.get(..6).is_some_and(|s| s.eq_ignore_ascii_case("about:")) && path.get(6..) == Some("blank"));
+            if !(path.get(..6).is_some_and(|s| s.eq_ignore_ascii_case("about:")) && path.get(6..) == Some("blank")) {
+                (r.opaque, r.came) = (true, Came::NetworkError);
+            }
             r.url = url;
         }
         // (…a data: URL its own response, its MIME type `text/plain;charset=US-ASCII` where it names none — a malformed
@@ -152,7 +176,7 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
         // the blob's bytes, kept as the document loaded last, which a reload of it revoked by then loads again: HTML keeps
         // the blob alive for the document)
         FrameSource::Data(url) => match crate::data_url::process(&url) {
-            Some((mime, bytes)) if crate::mime::load(Some(&mime), &bytes) == crate::mime::Load::Download => {
+            Some((mime, bytes)) if !plugin && crate::mime::load(Some(&mime), &bytes) == crate::mime::Load::Download => {
                 r.url = url;
                 match navigate(scope, host, cid, container, reload, defer, &mut r)? {
                     FRAME_BUILD => {}
@@ -160,20 +184,22 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
                 }
             }
             Some((mime, bytes)) if crate::mime::load(Some(&mime), &bytes) == crate::mime::Load::Inline => {
-                r.error = true;
+                (r.opaque, r.came) = (true, Came::Viewer);
                 r.url = url;
             }
             parsed => {
                 if let Some((mime, bytes)) = parsed {
                     r.body = crate::dom::u8_array(scope, bytes);
+                    r.supplied = Some(mime.clone());
                     r.content_type = mime;
+                } else {
+                    r.came = Came::NetworkError;
                 }
                 r.url = url;
             }
         },
         FrameSource::Blob(url) => {
             let response = crate::subresource_obtain::scheme_response(scope, host, &url)?;
-            r.error = response.is_none();
             if let Some((bytes, content_type)) = response {
                 let content_type = if content_type.is_empty() { "text/html".to_owned() } else { content_type };
                 let units = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
@@ -181,6 +207,8 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
                 realm(scope, cid).keep_frame_loaded(container, content);
                 r.body = crate::dom::u8_array(scope, bytes);
                 r.content_type = content_type;
+            } else {
+                (r.opaque, r.came) = (true, Came::NetworkError);
             }
             r.url = url;
         }
@@ -199,7 +227,7 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
                 FRAME_BUILD => {}
                 other => return Ok(code(scope, other, r.later)),
             }
-            if r.failed && defer {
+            if r.came == Came::NetworkError && defer && !plugin {
                 let arena = realm(scope, cid);
                 let error = ErrorDocument { url: r.url.clone(), sandbox: arena.take_frame_sandbox(container), source: arena.take_frame_source(container) };
                 arena.take_frame_src_url(container);
@@ -209,9 +237,29 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
         }
         // (…the error document a commit's build left to be made as the frame's window is read: `FRAME_ERROR`)
         FrameSource::ErrorDocument(error) => {
-            r.error = true;
+            (r.opaque, r.came) = (true, Came::NetworkError);
             r.url = error.url.clone();
             error_document = Some(error);
+        }
+    }
+    // What an `<object>` or an `<embed>` shows of it: a document, or something else, and the element has no navigable.
+    let mut done = 0;
+    if plugin {
+        use crate::plugins::Shown;
+        realm(scope, cid).set_frame_nav(container, RESOURCE_NAV, false);
+        let shown = match r.came {
+            Came::NetworkError => Shown::Unreachable,
+            Came::NoDocument => Shown::Document,
+            Came::Document if source_blank => Shown::Document,
+            Came::Document | Came::Viewer => {
+                let body = crate::subresource_obtain::view_bytes(scope, r.body).unwrap_or_default();
+                realm(scope, cid).get(container).map_or(Shown::Nothing, |n| crate::plugins::shown(n, r.status, r.supplied.as_deref(), &body))
+            }
+        };
+        let document = matches!(shown, Shown::Document);
+        done = crate::plugins::shows(scope, cid, container, shown);
+        if !document {
+            return Ok(code(scope, FRAME_PLUGIN, f64::from(done)));
         }
     }
     // The document's origins and sandboxing flags, as this realm — its creator's — makes them.
@@ -233,7 +281,7 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
         None => arena.take_frame_source(container),
     };
     let mut created = crate::realm_location::frame_origins(arena, cid, &r.url, sandbox.as_deref(), r.csp.as_deref());
-    if r.error {
+    if r.opaque {
         created.document = Some("null".to_owned());
     }
     // The response is in: the URL the navigation started with let go of.
@@ -316,8 +364,8 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
         ("init", init),
     ];
     let load = record(scope, &load);
-    let code = v8::Integer::new_from_unsigned(scope, FRAME_BUILD).into();
-    Ok(v8::Array::new_with_elements(scope, &[code, load]).into())
+    let items = [v8::Integer::new_from_unsigned(scope, FRAME_BUILD).into(), v8::Integer::new_from_unsigned(scope, done).into(), load];
+    Ok(v8::Array::new_with_elements(scope, &items).into())
 }
 // An object of no prototype of `fields`.
 fn record<'s>(scope: &mut v8::PinScope<'s, '_>, fields: &[(&str, v8::Local<'s, v8::Value>)]) -> v8::Local<'s, v8::Value> {
@@ -453,8 +501,7 @@ fn navigate<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Functi
     }
     call(scope, host, H_FILE, &[entry.into()])?;
     let Some(resp) = resp else {
-        r.error = true;
-        r.failed = true;
+        (r.opaque, r.came) = (true, Came::NetworkError);
         realm(scope, cid).set_frame_nav(container, ERROR_LOADED, true);
         if let Some(url) = failed_at {
             r.url = url;
@@ -488,6 +535,7 @@ fn navigate<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Functi
             (fields.csp, fields.refresh, fields.origin_agent_cluster, fields.last_modified, fields.language, fields.reporting_endpoints);
         r.policy = fields.referrer_policy.map(str::to_owned);
         if let Some(content_type) = fields.content_type {
+            r.supplied = Some(content_type.clone());
             r.content_type = content_type;
         }
     }
@@ -502,9 +550,10 @@ fn navigate<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Functi
         r.body = crate::dom::u8_array(scope, Vec::new());
         r.content_type = "text/html".to_owned();
         (r.csp, r.policy, r.refresh, r.origin_agent_cluster, r.last_modified, r.language, r.reporting_endpoints) = (None, None, None, false, None, None, None);
-        r.error = true;
+        (r.opaque, r.came) = (true, Came::Viewer);
     }
     if no_document {
+        r.came = Came::NoDocument;
         r.url = "about:blank".to_owned();
     }
     Ok(FRAME_BUILD)

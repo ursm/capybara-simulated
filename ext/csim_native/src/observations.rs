@@ -5,23 +5,28 @@
 // read by its bindings with no call before they ask the engine anything (generations.js `observationsAskable`).
 //
 // Owed by whatever can move what they observe: an `observe()` (its first notification is owed whatever the geometry),
-// a scroll (`INTERSECTION`), a DOM mutation or a viewport change (both) — each here and in the realms whose observers
+// a scroll (`INTERSECTION`), a DOM mutation or a viewport change (all) — each here and in the realms whose observers
 // observe a node of this one's, or through it (foreign_observations.rs); and by an intersection observer's delay running out. The update runs
 // a kind's only where it is owed or the layout moved since it last did (`due`).
+//
+// (…and of a kind of its own, the `<object>`s and `<embed>`s that wait to be rendered: plugins.rs)
 
 use crate::dom::{realm_id, RealmState, GEN_OBSERVATIONS, GEN_OBSERVERS};
 
 // The kinds, a bit each.
 pub(crate) const INTERSECTION: u32 = 1;
 pub(crate) const RESIZE: u32 = 2;
-const BOTH: u32 = INTERSECTION | RESIZE;
+pub(crate) const PLUGINS: u32 = 4;
+const ALL: u32 = INTERSECTION | RESIZE | PLUGINS;
 
 impl RealmState {
     // The kinds this realm has observers observing anything of, told to its bindings (`GEN_OBSERVERS`) — what a
     // change asks of it — and those no more held no more owed: with nothing to deliver, no update would clear them, and
     // they would keep the event loop stepping.
     pub(crate) fn note_observers(&self) {
-        let kinds = u32::from(self.intersection_observers.observing()) * INTERSECTION | u32::from(self.resize_observers.observing()) * RESIZE;
+        let kinds = u32::from(self.intersection_observers.observing()) * INTERSECTION
+            | u32::from(self.resize_observers.observing()) * RESIZE
+            | u32::from(!self.waiting_plugins.is_empty()) * PLUGINS;
         self.generations.set(GEN_OBSERVERS, kinds);
         let owed = self.generations.get(GEN_OBSERVATIONS);
         if owed & !kinds != 0 {
@@ -51,7 +56,7 @@ pub(crate) fn due(scope: &mut v8::PinScope<'_, '_>, cid: i32, kind: u32, last: i
     let generation = if observing { crate::walk_ops::geometry_generation(scope, cid).ok() } else { None };
     let st = &mut **crate::dom::realm(scope, cid);
     let owed = st.generations.get(GEN_OBSERVATIONS);
-    st.generations.set(GEN_OBSERVATIONS, owed & !kind);
+    ran(st, kind);
     let Some(generation) = generation else { return false };
     let last = last(st);
     if owed & kind == 0 && *last == Some(generation) {
@@ -59,6 +64,11 @@ pub(crate) fn due(scope: &mut v8::PinScope<'_, '_>, cid: i32, kind: u32, last: i
     }
     *last = Some(generation);
     true
+}
+
+// …an update of `kind` run in the realm: owed no more.
+pub(crate) fn ran(st: &RealmState, kind: u32) {
+    st.generations.set(GEN_OBSERVATIONS, st.generations.get(GEN_OBSERVATIONS) & !kind);
 }
 
 // …kinds owed in the calling realm, the event loop woken where one was not owed before.
@@ -77,7 +87,7 @@ pub(crate) fn scrolled(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
     }
 }
 
-// __dom.observationsChanged() — something either kind observes may have moved (a DOM mutation, a viewport change): both
+// __dom.observationsChanged() — something any kind observes may have moved (a DOM mutation, a viewport change): all
 // owed by the calling realm, and by each realm whose observers observe another realm's node that was not asked since its
 // update last ran (foreign_observations.rs), asked now — the event loop woken where any was not owed before.
 fn observations_changed(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
@@ -86,9 +96,9 @@ fn observations_changed(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCal
 }
 pub(crate) fn changed(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
     let arena = &mut crate::dom::dom(scope).arena;
-    let mut raised = arena.realm_state(cid).is_some_and(|st| st.owe_observations(BOTH));
+    let mut raised = arena.realm_state(cid).is_some_and(|st| st.owe_observations(ALL));
     for realm in arena.foreign_observers_to_ask(cid) {
-        raised |= arena.realm_state(realm).is_some_and(|st| st.owe_observations(BOTH));
+        raised |= arena.realm_state(realm).is_some_and(|st| st.owe_observations(ALL));
     }
     if raised {
         crate::timers::wake(scope);

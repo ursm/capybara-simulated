@@ -332,7 +332,11 @@ impl ResponseFields {
     // Whether the response downloads: its Content-Disposition says so (downloads.rs `is_download`), or its Content-Type is
     // of no document (mime.rs `load`) — where that needs no body (`sniffs`).
     pub(crate) fn downloads(&self) -> bool {
-        self.content_disposition.as_deref().is_some_and(crate::downloads::is_download) || self.loads(crate::mime::Load::Download)
+        self.content_disposition.as_deref().is_some_and(crate::downloads::is_download) || self.unsupported()
+    }
+    // …its Content-Type of no document.
+    pub(crate) fn unsupported(&self) -> bool {
+        self.loads(crate::mime::Load::Download)
     }
     // …whether it is a PDF viewer's inline content (mime.rs `Load::Inline`).
     pub(crate) fn inline(&self) -> bool {

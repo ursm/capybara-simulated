@@ -82,7 +82,9 @@ RSpec.describe 'a response framed by its Content-Length' do
     ])
   end
 
-  it 'fails a script, a style sheet, an image and an object whose body is cut short' do
+  # (…an object's document is what came of it, as a frame's is: Chrome and Firefox, which fires its `load` where Chrome
+  # fires nothing)
+  it 'fails a script, a style sheet and an image whose body is cut short, and shows an object the document that came' do
     s = simulated_session(framing_app)
     s.visit '/'
     s.execute_script(<<~JS)
@@ -94,7 +96,8 @@ RSpec.describe 'a response framed by its Content-Length' do
       const object = document.createElement('object'); load(object, 'object'); object.data = '/i.svg'; document.body.append(object);
     JS
     got = poll_until { v = s.evaluate_script('window.got'); v.size == 4 ? v : nil }
-    expect(got).to eq('script' => 'error', 'css' => 'error', 'img' => 'error', 'object' => 'error')
+    expect(got).to eq('script' => 'error', 'css' => 'error', 'img' => 'error', 'object' => 'load')
+    expect(s.evaluate_script("document.querySelector('object').contentDocument.documentElement.localName")).to eq('svg')
     expect(s.evaluate_script('window.ran')).to be_nil
   end
 

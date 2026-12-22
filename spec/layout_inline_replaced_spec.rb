@@ -191,17 +191,19 @@ RSpec.describe 'inline replaced elements' do
       end
     })
     s.visit '/'
-    got = s.evaluate_script(<<~JS)
-      (() => {
+    got = s.evaluate_async_script(<<~JS)
+      const done = arguments[0];
+      (async () => {
         const bin = atob(#{[png].pack('m0').to_json}), bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
-        const size = (src) => {
+        const size = async (src) => {
           const el = Object.assign(document.createElement('embed'), {type: 'image/png', src});
           document.body.append(el);
+          await new Promise((loaded) => { el.onload = loaded; });
           const r = el.getBoundingClientRect();
           return [r.width, r.height];
         };
-        return [size('data:image/png;base64,' + btoa(bin)), size(URL.createObjectURL(new Blob([bytes], {type: 'image/png'})))];
-      })()
+        done([await size('data:image/png;base64,' + btoa(bin)), await size(URL.createObjectURL(new Blob([bytes], {type: 'image/png'})))]);
+      })();
     JS
     expect(got).to eq([[100, 100], [100, 100]])
     s.execute_script(<<~JS)

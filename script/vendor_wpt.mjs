@@ -451,6 +451,11 @@ const SUPPORT_FILES = [
   // idlharness: without it every `idlharness.*` test loads, generates NO subtests, and completes green — the IDL
   // surface, the one thing those files test, measured by nothing. Its parser is ALIASED_FILES' WebIDLParser.js.
   'resources/idlharness.js',
+  'resources/blank.html',               // what the <object> / <embed> tests navigate theirs to; …
+  'html/semantics/embedded-content/resources/should-load.html', // …and what they load, or are not to
+  'html/semantics/embedded-content/resources/should-not-load.html',
+  'html/semantics/embedded-content/resources/not-embeddable.html',
+  'html/semantics/embedded-content/resources/not-embeddable.html.headers',
   // service-workers fetch-request-redirect / fetch-canvas-tainting-video load
   // getAudioURI()/getVideoURI()'s /media/sound_5.* and fetch-access-control.py's
   // /media/movie_5.* — vendor the four small files, not the whole media tree.

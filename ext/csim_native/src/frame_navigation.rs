@@ -184,9 +184,12 @@ const LOAD_OWED: u32 = 1 << 8;
 pub(crate) const LOAD_IN_PROGRESS: u32 = 1 << 9;
 // The navigation's document built on a task not run yet (frame-nav.js `FN_BUILD_QUEUED`): a read of the frame's window
 // meanwhile is answered with its initial about:blank document's.
-const BUILD_QUEUED: u32 = 1 << 10;
+pub(crate) const BUILD_QUEUED: u32 = 1 << 10;
 // Its document still to be asked whether it may be unloaded (frame-nav.js `FN_PROMPT_OWED`).
 const PROMPT_OWED: u32 = 1 << 12;
+// The navigation is an `<object>`'s or an `<embed>`'s processing of its resource (plugins.rs), whose response says whether
+// the element has a content navigable at all.
+pub(crate) const RESOURCE_NAV: u32 = 1 << 17;
 // The document its navigation made a network error's: its `load` on a task of its own (`LOAD_PHASE_QUEUE_LOAD`).
 pub(crate) const ERROR_LOADED: u32 = 1 << 15;
 // (…a navigation of its navigable to a URL its document or another made — not its attributes' processing: `frame_source`)
@@ -342,6 +345,10 @@ impl FrameNavigations {
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty() && self.1.last.is_empty()
     }
+    // Whether the container has any navigation's state.
+    pub(crate) fn contains(&self, container: NodeId) -> bool {
+        self.0.contains_key(&container)
+    }
     // The container — or a form — freed: its navigation let go of with it.
     pub(crate) fn forget(&mut self, container: NodeId) {
         self.0.remove(&container);
@@ -442,7 +449,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 
 // HTML "shared attribute processing steps for iframe and frame elements" step 3, as the frame `container`'s attributes
 // are processed — it is inserted, its `src` or `srcdoc` set or removed: whether its `src` names a document a navigable
-// among the inclusive ancestors of its node navigable has, fragments aside (`RealmArena::ancestor_document_at`), so that
+// among the inclusive ancestors of its node navigable has, fragments aside (`RealmArena::ancestor_documents_at`), so that
 // the steps return null and it navigates nowhere — no document but the one it has, and no `load`. Not for a frame with
 // a `srcdoc`, nor one a navigation already carries a document for (a `javascript:` URL's), nor one in no document (it has
 // no navigable); and not where the URL matches about:blank — which an empty or absent `src` is too — though the step
@@ -450,14 +457,14 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 // allow one level of a document framing itself, where HTML allows none.)
 fn src_nested(arena: &mut crate::dom::RealmArena, container: NodeId) -> bool {
     let carried = arena.frame_navigations.0.get(&container).is_some_and(|nav| nav.contents[CONTENT_NAV].is_some());
-    let Some(node) = arena.get(container).filter(|n| !carried && n.plain_attr("srcdoc").is_none()) else { return false };
+    let Some(node) = arena.get(container).filter(|n| !carried && srcdoc(n).is_none()) else { return false };
     let (realm, src) = (node.realm, node.plain_attr("src").unwrap_or_default().to_owned());
     let doc = arena.shadow_including_root(container);
     if src.is_empty() || arena.get(doc).is_none_or(|n| n.kind != crate::dom::NodeKind::Document) {
         return false;
     }
     let Some(url) = arena.parse_document_url(doc, &src) else { return false };
-    !crate::url_ops::matches_about_blank(&url) && arena.ancestor_document_at(realm, url.href())
+    !crate::url_ops::matches_about_blank(&url) && arena.ancestor_documents_at(realm, url.href()) > 0
 }
 // …as the frame's attributes are processed, which is what its `src` stays refused by until they are again, or a
 // navigation of it begins (`SRC_REFUSED`): a build of it made later, on a read, loads none of it — though the ancestors'
@@ -698,9 +705,14 @@ pub(crate) fn plan_frame_submission(
     }
 }
 // The destination of the request of a navigation of `container`'s navigable (HTML "create navigation params by
-// fetching"): "frame" for a `<frame>`, else "iframe".
+// fetching"): its local name.
 pub(crate) fn destination(arena: &RealmArena, container: NodeId) -> &'static str {
-    if arena.get(container).is_some_and(|n| n.is_html_named("frame")) { "frame" } else { "iframe" }
+    match arena.get(container).map(|n| &*n.local_name) {
+        Some("frame") => "frame",
+        Some("object") => "object",
+        Some("embed") => "embed",
+        _ => "iframe",
+    }
 }
 // __dom.frameNavigationContainer(realm) -> [destination, check]: what the container of frame realm `realm`'s navigable gives a
 // navigation of it — its `destination` and the number of its document's CSP check (csp.rs `RequestCheck`),
@@ -994,8 +1006,8 @@ fn frame_attributes_navigate(scope: &mut v8::PinScope<'_, '_>, args: v8::Functio
     let arena = crate::dom::realm(scope, cid);
     let Some(realm) = arena.frame_realm(container) else { return answer(scope, rv, ATTR_NAV_NO_ENTRY, "") };
     let Some(node) = arena.get(container) else { return answer(scope, rv, ATTR_NAV_NO_ENTRY, "") };
-    let srcdoc = node.plain_attr("srcdoc").is_some();
-    let src = node.plain_attr("src").filter(|s| !s.is_empty() && !srcdoc).map(str::to_owned);
+    let srcdoc = srcdoc(node).is_some();
+    let src = resource_attribute(node).filter(|s| !s.is_empty() && !srcdoc).map(str::to_owned);
     let root = arena.root_of(container);
     let doc = doc.or_else(|| arena.get(root).is_some_and(|n| n.kind == crate::dom::NodeKind::Document).then_some(root));
     let url = src.zip(doc).and_then(|(src, doc)| arena.parse_document_url(doc, &src));
@@ -1047,6 +1059,8 @@ fn renavigate_frame(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     if by_attributes {
         arena.set_frame_nav(container, URL_NAV, false);
     }
+    let resource = by_attributes && !is_reload && nav_from < 0 && arena.get(container).is_some_and(|n| n.is_plugin());
+    arena.set_frame_nav(container, RESOURCE_NAV, resource);
     let nav = arena.frame_navigation(container);
     // (…the response carried where it lies already — a javascript: URL's result — kept; a reload's the bytes of the document
     // it loaded last — a blob: URL's, revoked since — where that is the one it reloads, its fragment aside, and none where it
@@ -1285,7 +1299,7 @@ impl RealmArena {
     // whose own load is delayed.
     // Whether realm `cid`'s document has a frame in it.
     pub(crate) fn has_frames(&self, cid: i32) -> bool {
-        self.frame_navigations.0.keys().any(|&container| self.get(container).is_some_and(|n| n.realm == cid) && self.is_connected(container))
+        self.frame_navigations.0.keys().any(|&container| self.get(container).is_some_and(|n| n.realm == cid && self.holds_navigable(container, n)) && self.is_connected(container))
     }
     pub(crate) fn load_delayed_here(&self, cid: i32) -> bool {
         self.images_delay_load(cid)
@@ -1517,6 +1531,9 @@ impl RealmArena {
         nav.awaiting_response = true;
         nav.held = Some((generation, started, response));
     }
+    pub(crate) fn frame_response_held(&self, container: NodeId) -> bool {
+        self.frame_navigations.0.get(&container).is_some_and(|nav| nav.held.is_some())
+    }
     pub(crate) fn take_held_frame_response(&mut self, container: NodeId) -> Option<(u32, f64, v8::Global<v8::Value>)> {
         // (…none of a navigation one begun since superseded)
         self.frame_navigations.0.get_mut(&container).and_then(|nav| nav.held.take().filter(|&(generation, ..)| generation == nav.generation))
@@ -1661,7 +1678,7 @@ impl RealmArena {
         }
         let Some(node) = self.get(container) else { return (FrameSource::None, reload) };
         // (…refused, a `srcdoc` has only `stop()` to refuse it: `process_src` asks about a `src` where it has none)
-        if let Some(srcdoc) = node.plain_attr("srcdoc").filter(|_| !went_on && !refused && !navigated).map(str::to_owned) {
+        if let Some(srcdoc) = srcdoc(node).filter(|_| !went_on && !refused && !navigated).map(str::to_owned) {
             self.frame_navigation(container).loading_srcdoc = Some(srcdoc.clone());
             return (FrameSource::Srcdoc(srcdoc), reload);
         }
@@ -1671,7 +1688,7 @@ impl RealmArena {
             (Some(url), _) => Some(url.clone()),
             (None, Some(started)) => started.as_ref().map(|u| String::from_utf16_lossy(u)),
             (None, None) if refused => None,
-            (None, None) => node.plain_attr("src").map(str::to_owned),
+            (None, None) => resource_attribute(node).map(str::to_owned),
         };
         let root = self.root_of(container);
         let doc = doc.or_else(|| self.get(root).is_some_and(|n| n.kind == crate::dom::NodeKind::Document).then_some(root));
@@ -1746,7 +1763,7 @@ fn frame_load_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
         return answer(scope, rv, if commit { LOAD_COMMIT } else { LOAD_TASK }, delay, run);
     }
     let held = arena.frame_navigations.0.get(&container).is_some_and(|n| n.contents[CONTENT_NAV].is_some());
-    let src = arena.get(container).and_then(|n| n.plain_attr("src")).map(str::to_owned).filter(|_| !held);
+    let src = arena.get(container).and_then(resource_attribute).map(str::to_owned).filter(|_| !held);
     let url = src.zip(doc).and_then(|(src, doc)| arena.parse_document_url(doc, &src)).map(|u| u.href().to_owned());
     if let Some(url) = url.filter(|u| crate::fetch_rules::fetch_route(u, 0, "") == crate::fetch_rules::ROUTE_BLOB) {
         let Ok(response) = crate::subresource_obtain::scheme_response(scope, host, &url) else { return };
@@ -1847,7 +1864,8 @@ impl RealmArena {
     fn begin_load_run(&mut self, container: NodeId, generation: u32, commit: bool) -> u32 {
         self.frame_navigations.1.load_runs = self.frame_navigations.1.load_runs.wrapping_add(1);
         let id = self.frame_navigations.1.load_runs;
-        let ask = self.frame_nav_has(container, PROMPT_OWED).then(|| self.frame_realm(container).unwrap_or(-1));
+        // (…a plugin's as its response makes a document: bridge.entry.js `frameWindow`)
+        let ask = (self.frame_nav_has(container, PROMPT_OWED) && !self.frame_nav_has(container, RESOURCE_NAV)).then(|| self.frame_realm(container).unwrap_or(-1));
         let nav = self.frame_navigation(container);
         nav.runs.retain(|r| r.generation == generation || r.pending());
         nav.runs.push(LoadRun { id, generation, commit, ask, asking: -1, gate: None, gate_taken: false, building: false, load_queued: false });
@@ -2045,8 +2063,16 @@ fn frame_load_gate(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 fn navigated_src(nav: Option<&FrameNavigation>, node: &crate::dom::NodeData) -> Option<String> {
     match nav.and_then(|n| n.src.as_ref()) {
         Some(started) => started.as_ref().map(|u| String::from_utf16_lossy(u)),
-        None => node.plain_attr("src").map(str::to_owned),
+        None => resource_attribute(node).map(str::to_owned),
     }
+}
+// …the attribute that names a container's resource: an `<object>`'s `data`, any other's `src`.
+fn resource_attribute(node: &crate::dom::NodeData) -> Option<&str> {
+    node.plain_attr(if node.is_html_named("object") { "data" } else { "src" })
+}
+// …and the document an `<iframe>`'s `srcdoc` gives it, none any other container's.
+fn srcdoc(node: &crate::dom::NodeData) -> Option<&str> {
+    node.plain_attr("srcdoc").filter(|_| node.is_html_named("iframe"))
 }
 
 impl RealmArena {
@@ -2061,7 +2087,7 @@ impl RealmArena {
             return false;
         }
         let Some(node) = self.get(container) else { return false };
-        if node.plain_attr("srcdoc").is_some() {
+        if srcdoc(node).is_some() {
             return false;
         }
         let src = navigated_src(nav, node).unwrap_or_default();
@@ -2081,17 +2107,17 @@ impl RealmArena {
     // response for, a `srcdoc` one, and one whose URL — the one its navigation started with, else its `src` — is not
     // about:blank's. An about: URL, an empty one and one that does not parse are an empty document, made as its window is
     // read — but for a frame with a document to leave, which makes it on the navigation's task: `contentDocument` is that
-    // one's after it.
+    // one's after it. An `<object>`'s or an `<embed>`'s always is: its response says what the element shows.
     fn builds_eagerly(&mut self, container: NodeId, doc: Option<NodeId>) -> bool {
-        if !self.get(container).is_some_and(|n| n.is_html_named("iframe") || n.is_html_named("frame")) {
-            return false;
+        if !self.get(container).is_some_and(|n| n.is_frame()) {
+            return self.get(container).is_some_and(|n| n.is_plugin());
         }
         let nav = self.frame_navigations.0.get(&container);
         if nav.is_some_and(|n| n.contents[CONTENT_NAV].is_some()) {
             return true;
         }
         let Some(node) = self.get(container) else { return false };
-        if node.plain_attr("srcdoc").is_some() {
+        if srcdoc(node).is_some() {
             return nav.is_none_or(|n| n.flags & SRC_REFUSED == 0);
         }
         let leaving = nav.is_some_and(|n| n.flags & COMMIT_PENDING != 0);

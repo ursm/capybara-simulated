@@ -1376,7 +1376,7 @@ enum Pause {
 // Whether the parser goes on only once `n`, which it inserted, is connected (`Pause::Connect`): a frame container, or a
 // `<meta http-equiv=Content-Security-Policy>`, whose policy governs what comes after it alone.
 fn connects_now(n: &crate::dom::NodeData) -> bool {
-    n.is_html_named("iframe") || n.is_html_named("frame") || (n.is_html_named("meta") && crate::csp::sets_policy(n))
+    n.is_frame() || (n.is_html_named("meta") && crate::csp::sets_policy(n))
 }
 
 // Whether `node`, just inserted or `popped`, is a customizable select's node the bindings act on: a `<selectedcontent>`
