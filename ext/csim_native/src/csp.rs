@@ -1,12 +1,12 @@
 // Content Security Policy (CSP Level 3, https://w3c.github.io/webappsec-csp/): a document's or a worker's CSP list
 // (header-delivered, report-only, meta-added policies) and the checks made against it: a request's ("should request be blocked", §4.1), an
-// element's inline behavior's (§4.2.3), a `javascript:` navigation's (§4.2.4), a string compiled to code (§4.4). What a
+// element's inline behavior's (§4.2.3), a `javascript:` navigation's (§4.2.4), the document a frame's response would make (frame-ancestors, §6.4.2), a string compiled to code (§4.4). What a
 // check finds violated is reported (§5.5): a `securitypolicyviolation` event queued at the element or the document — the
 // realm's violations kept until the op that found them queues them (`flush`). A report-only policy reports and blocks
 // nothing. A document with no policy pays nothing: every check asks `Csp::is_empty` first, the code generation hook an
 // isolate flag.
 //
-// Not checked yet: frame-ancestors and form-action; and report delivery (report-uri, report-to). The driver requests no web app manifest. A module
+// Not checked yet: form-action; and report delivery (report-uri, report-to). The driver requests no web app manifest. A module
 // graph's requests past its entry are checked by what the module map knows of them (`Request::inherited`).
 
 use std::collections::{BTreeMap, HashMap};
@@ -67,6 +67,21 @@ pub(crate) fn sandbox_values(list: &str) -> Vec<String> {
         .filter(|p| p.disposition == Disposition::Enforce && p.source == Source::Header)
         .filter_map(|p| p.directives.into_iter().find(|d| d.name == "sandbox").map(|d| d.tokens.join(" ")))
         .collect()
+}
+
+// The frame-ancestors directive's navigation response check (§6.4.2.1) of a frame's response from `url` that delivers the
+// CSP list `list`, `ancestors` the origins of the documents above it: whether an enforced one blocks it — None where none is
+// enforced. (…its self-origin the response's; an opaque ancestor's origin, which parses to no URL, matching nothing. Its
+// violation is of no global, reported to the policy's endpoints alone.)
+pub(crate) fn ancestors_blocked(list: &str, url: &str, ancestors: &[Option<String>]) -> Option<bool> {
+    let origin = Origin::of(url);
+    let policies = parse_list(list);
+    let mut enforced = policies.iter().filter(|p| p.disposition == Disposition::Enforce).filter_map(|p| p.directive("frame-ancestors")).peekable();
+    enforced.peek()?;
+    let allowed = |ancestor: &Option<String>, sources: &[Expression]| {
+        ancestor.as_deref().and_then(UrlParts::of).is_some_and(|ancestor| list_matches(&ancestor, sources, origin.as_ref(), false))
+    };
+    Some(enforced.any(|d| !ancestors.iter().all(|a| allowed(a, &d.sources))))
 }
 
 #[derive(Debug)]

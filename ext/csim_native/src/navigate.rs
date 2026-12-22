@@ -641,6 +641,13 @@ impl Machine {
                     let fields = self.response.fields.take().unwrap_or_default();
                     let outcome = fetch.respond(self.response.status, &fields, (!self.response.from_worker).then_some(now), facts);
                     match outcome {
+                        // (…a frame's whose response refuses the documents it would be framed by an error document, whatever it
+                        // would come to: HTML "attempt to populate the history entry's document")
+                        Outcome::NoContent | Outcome::Download | Outcome::Inline | Outcome::Sniff | Outcome::Document
+                            if self.ancestors.as_ref().is_some_and(|ancestors| fields.refuses_ancestors(&fetch.target(), ancestors)) =>
+                        {
+                            end_hops!(Outcome::Fail)
+                        }
                         Outcome::Redirect { to_get, new_client } => {
                             if to_get {
                                 self.body.clear();

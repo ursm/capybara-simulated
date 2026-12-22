@@ -340,9 +340,10 @@ const TREES = [
                                        // `as` destinations and matching, `onload` / `onerror` and Link headers.
   'fetch/http-cache',                  // the HTTP cache (RFC 9111): freshness, validation, Vary, invalidation —
                                        // what the driver's cache keeps and reuses across a session's loads.
-  'content-security-policy',           // CSP, IN SCOPE and mostly unbuilt: only `sandbox` is enforced, so most of
-                                       // this is the backlog's count of script-src / nonces / connect-src /
-                                       // frame-ancestors / violation reports, allowlisted as in-scope failures.
+  'content-security-policy',           // CSP: the fetch, document and navigation directives, script and style, their
+                                       // violation events; report delivery the backlog's, allowlisted as in-scope
+                                       // failures.
+  'x-frame-options',                   // X-Frame-Options (HTML §7.7): which documents may frame a response.
 ];
 
 // Single test FILES the gate runs out of a directory not vendored whole — the rest of the directory is a

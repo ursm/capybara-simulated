@@ -22,6 +22,7 @@ pub(crate) struct ResponseFields {
     // The CSP list its Content-Security-Policy and Content-Security-Policy-Report-Only headers deliver (csp.rs
     // `header_list`).
     pub(crate) csp: Option<String>,
+    pub(crate) x_frame_options: Option<String>,
     pub(crate) content_type: Option<String>,
     // The Refresh header's fields joined by ", ", as Fetch's "get a header" combines them — each as it came.
     pub(crate) refresh: Option<String>,
@@ -225,7 +226,7 @@ impl ResponseFields {
         let Some(headers) = headers else { return Ok(out) };
         let headers = header_map(&Ruby::get_with(headers), headers)?;
         let (mut location, mut policy, mut disposition, mut coop, mut coep, mut content_type, mut refresh, mut cookie) = (false, false, false, false, false, false, false, false);
-        let (mut origin_agent_cluster, mut last_modified, mut language) = (false, false, false);
+        let (mut origin_agent_cluster, mut last_modified, mut language, mut x_frame_options) = (false, false, false, false);
         let (mut csp, mut csp_report): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
         headers.foreach(|k: Value, v: Value| {
             let name = ruby_bytes(k.funcall("to_s", ())?);
@@ -274,6 +275,9 @@ impl ResponseFields {
             } else if is("set-cookie") && !cookie {
                 cookie = true;
                 out.set_cookie = set_cookie_lines(v)?;
+            } else if is("x-frame-options") && !x_frame_options {
+                x_frame_options = true;
+                out.x_frame_options = text(v)?;
             } else if is("content-security-policy") {
                 csp.extend(text(v)?);
             } else if is("content-security-policy-report-only") {
@@ -334,6 +338,31 @@ impl ResponseFields {
     // MIME type of one of no type to go by, or of an Apache-bug `text/plain` (mime.rs `needs_body`).
     pub(crate) fn sniffs(&self) -> bool {
         crate::mime::needs_body(self.content_type.as_deref())
+    }
+
+    // Whether it may not be the document of a frame, its URL `url`, whose ancestors' origins are `ancestors` (its
+    // container's document's first; None or `null` one not known or opaque): its frame-ancestors directives say so (csp.rs
+    // `ancestors_blocked`), or, where none is enforced, its X-Frame-Options (HTML §7.7 "check a navigation response's
+    // adherence to X-Frame-Options").
+    // (…`sameorigin` asked of the response's URL's origin, where HTML names its document's, which is opaque in a frame
+    // sandboxed without `allow-same-origin`: Chrome 159 and Firefox 162 both show the page there, measured 2026-12-22)
+    pub(crate) fn refuses_ancestors(&self, url: &str, ancestors: &[Option<String>]) -> bool {
+        if let Some(blocked) = self.csp.as_deref().and_then(|list| crate::csp::ancestors_blocked(list, url, ancestors)) {
+            return blocked;
+        }
+        let Some(options) = &self.x_frame_options else { return false };
+        let mut options: Vec<String> = crate::headers::decode_split(options).iter().map(|v| v.to_ascii_lowercase()).collect();
+        options.sort_unstable();
+        options.dedup();
+        match options.as_slice() {
+            [one] if one == "deny" => true,
+            [one] if one == "sameorigin" => {
+                let origin = crate::referrer::http_origin(url);
+                ancestors.iter().any(|ancestor| *ancestor != origin)
+            }
+            [_] | [] => false,
+            several => several.iter().any(|v| matches!(v.as_str(), "deny" | "allowall" | "sameorigin")),
+        }
     }
 
     // The opener policy of the document it would make at `url` (coop.rs `obtain`), of the secure context that URL is or is not.

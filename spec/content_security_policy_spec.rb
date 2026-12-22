@@ -1,11 +1,12 @@
 require 'capybara/simulated'
+require 'cgi'
 require 'digest'
 require_relative 'support/session_teardown'
 
 # Content Security Policy (CSP Level 3): a document's policies — a header's, a report-only header's, a
 # `<meta http-equiv>`'s from its insertion — govern the scripts it runs, the handlers it compiles, the strings it
 # compiles, the `javascript:` URLs it navigates to, the styles it applies, the requests it makes, its frames, workers and
-# base URL; and every violation is a `securitypolicyviolation` event.
+# base URL, and which documents may frame it; and every violation is a `securitypolicyviolation` event.
 RSpec.describe 'Content Security Policy' do
   # A page served with the headers `headers`, its scripts under `/js/<name>.js` each logging its name — one under
   # `/js/import/<name>.js` importing `/js/<name>.js` first — its style sheet at `/css/<name>.css` giving `.<name>` the
@@ -767,6 +768,104 @@ RSpec.describe 'Content Security Policy' do
       expect(base_log("#{away}<script>b('after')</script>", 'content-security-policy-report-only' => "base-uri 'none'")).to eq(
         ['after http://other.example.com/x?q#f', 'violation:http://other.example.com/x?q:base-uri:report']
       )
+    end
+  end
+
+  # frame-ancestors (CSP §6.4.2) and X-Frame-Options (HTML §7.7): the documents a response may be framed by, its own to say.
+  # The refused frame's document is an error document, its `load` fired — Chrome 159 and Firefox 162 both, measured
+  # 2026-12-22, for every case here but the one noted.
+  describe 'of framed responses' do
+    before { Capybara.app_host = 'http://www.example.com' }
+    after { Capybara.app_host = nil }
+
+    # The page that shows of a frame each of whose response headers are `cases`' — by name, `shown` those whose scripts
+    # ran — in the page, or in a frame of it `within` makes of the markup of the frames. Every frame's `load` is awaited.
+    def shown(cases, within = ->(frames) { frames })
+      names = cases.keys
+      app   = lambda {|env|
+        path = env['PATH_INFO'][1..]
+        next [200, {'content-type' => 'text/html'}, ["<!doctype html>#{CGI.unescape(env['QUERY_STRING'])}"]] if path == 'nest'
+        next [200, {'content-type' => 'text/html'}.merge(cases.values[path.to_i]), ["<!doctype html><script>top.postMessage(#{path}, '*')</script>"]] unless path.empty?
+
+        frames = names.each_index.map {|i| "<iframe src='http://www.example.com/#{i}' onload='top.postMessage(-1, \"*\")'></iframe>" }.join
+        [200, {'content-type' => 'text/html'}, [<<~HTML]]
+          <!doctype html><meta charset="utf-8">
+          <script>window.log = []; addEventListener('message', (e) => log.push(e.data));</script>
+          #{within.call(frames)}
+        HTML
+      }
+      session = simulated_session(app)
+      session.visit '/'
+      log = session.evaluate_async_script('const done = arguments[0]; setTimeout(() => done(log), 200)')
+      expect(log.count(-1)).to eq(names.size)
+      names.values_at(*log.grep(0..).sort)
+    end
+
+    def options(value) = {'x-frame-options' => value}
+    def ancestors(value) = {'content-security-policy' => "frame-ancestors #{value}"}
+
+    it 'shows what allows the page, and nothing else' do
+      expect(shown(
+        'none'           => ancestors("'none'"),
+        'self'           => ancestors("'self'"),
+        'another'        => ancestors('http://other.example.com'),
+        'report-only'    => {'content-security-policy-report-only' => "frame-ancestors 'none'"},
+        'DENY'           => options('DENY'),
+        'SAMEORIGIN'     => options('SameOrigin'),
+        'twice DENY'     => options('DENY, deny'),
+        'both'           => options('SAMEORIGIN, DENY'),
+        'one of invalid' => options('ALLOWALL, x'),
+        'invalid'        => options('ALLOW-FROM http://other.example.com'),
+        'two invalid'    => options('a, b'),
+        'empty'          => options('')
+      )).to eq(['self', 'report-only', 'SAMEORIGIN', 'invalid', 'two invalid', 'empty'])
+    end
+
+    it 'asks X-Frame-Options only where no policy it enforces has a frame-ancestors' do
+      expect(shown(
+        'allowed'     => options('DENY').merge(ancestors("'self'")),
+        'blocked'     => options('SAMEORIGIN').merge(ancestors("'none'")),
+        'report-only' => options('DENY').merge('content-security-policy-report-only' => "frame-ancestors 'self'"),
+        'another'     => options('DENY').merge('content-security-policy' => "img-src 'self'")
+      )).to eq(['allowed'])
+    end
+
+    it 'asks them of every document above, not its parent alone' do
+      cases = {'self' => ancestors("'self'"), 'SAMEORIGIN' => options('SAMEORIGIN'), 'both' => ancestors('http://*.example.com'), 'none of either' => {}}
+      nested = ->(host) { ->(frames) { "<iframe src='http://#{host}/nest?#{CGI.escape(frames)}'></iframe>" } }
+      expect(shown(cases, nested['www.example.com'])).to eq(cases.keys)
+      expect(shown(cases, nested['other.example.com'])).to eq(['both', 'none of either'])
+    end
+
+    # (…an opaque origin parses to no URL, which no source matches: `*` too, where Firefox shows it)
+    it 'matches no opaque ancestor' do
+      cases = {'self' => ancestors("'self'"), 'any' => ancestors('*'), 'SAMEORIGIN' => options('SAMEORIGIN'), 'none of either' => {}}
+      expect(shown(cases, ->(frames) { "<iframe sandbox='allow-scripts' srcdoc='#{CGI.escapeHTML(frames)}'></iframe>" })).to eq(['none of either'])
+    end
+
+    # (…HTML asks it of the document's origin, opaque here: both engines of the response's URL's)
+    it "asks SAMEORIGIN of the response's URL, sandboxed or not" do
+      cases = {'SAMEORIGIN' => options('SAMEORIGIN'), 'self' => ancestors("'self'")}
+      expect(shown(cases, ->(frames) { frames.gsub('<iframe', "<iframe sandbox='allow-scripts'") })).to eq(cases.keys)
+    end
+
+    it 'asks a page neither' do
+      app     = ->(_env) { [200, {'content-type' => 'text/html', 'x-frame-options' => 'DENY', 'content-security-policy' => "frame-ancestors 'none'"}, ['<p>shown</p>']] }
+      session = simulated_session(app)
+      session.visit '/'
+      expect(session).to have_css('p', text: 'shown')
+    end
+
+    it 'saves no download it refuses' do
+      app = lambda {|env|
+        next [200, {'content-type' => 'text/html'}, ['<!doctype html><iframe src="/file"></iframe>']] if env['PATH_INFO'] == '/'
+
+        [200, {'content-type' => 'application/octet-stream', 'content-disposition' => 'attachment', 'x-frame-options' => 'DENY'}, ['x']]
+      }
+      session = simulated_session(app)
+      session.visit '/'
+      session.evaluate_async_script('setTimeout(arguments[0], 100)')
+      expect(session.driver.browser.saved_downloads).to eq([])
     end
   end
 end

@@ -104,9 +104,6 @@ content-security-policy/form-action/form-action-src-redirect-blocked.sub.html:
 - 'Expecting logs: ["violated-directive=form-action","blocked-uri=http://web-platform.test:8000/common/redirect.py?location=http://www1.web-platform.test:8000/content-security-policy/support/postmessage-fail.html","TEST
   COMPLETE"]'
 - form-action-src-redirect-blocked
-content-security-policy/frame-ancestors/frame-ancestors-from-serviceworker.https.html:
-- A 'frame-ancestors' CSP directive set from a serviceworker response with a value
-  'none' should block rendering.
 content-security-policy/frame-ancestors/frame-ancestors-nested-cross-in-cross-star-allow.html:
 - A 'frame-ancestors' CSP directive with a value '*' should render in nested frames.
 content-security-policy/frame-ancestors/frame-ancestors-nested-cross-in-cross-url-allow.html:
@@ -117,19 +114,6 @@ content-security-policy/frame-ancestors/frame-ancestors-nested-same-in-cross-sta
 content-security-policy/frame-ancestors/frame-ancestors-nested-same-in-cross-url-allow.html:
 - A 'frame-ancestors' CSP directive with a URL value should block or allow rendering
   in nested frames as appropriate.
-content-security-policy/frame-ancestors/frame-ancestors-nested-same-in-same-none-block.html:
-- A 'frame-ancestors' CSP directive with a value 'none' should block rendering in
-  nested frames.
-content-security-policy/frame-ancestors/frame-ancestors-nested-same-in-same-url-block.html:
-- A 'frame-ancestors' CSP directive with a URL value should block or allow rendering
-  in nested frames as appropriate.
-content-security-policy/frame-ancestors/frame-ancestors-none-block.html:
-- A 'frame-ancestors' CSP directive with a value 'none' should block rendering.
-content-security-policy/frame-ancestors/frame-ancestors-overrides-xfo.html:
-- A 'frame-ancestors' CSP directive overrides an 'x-frame-options' header which would
-  allow the page.
-content-security-policy/frame-ancestors/frame-ancestors-path-ignored.window.js:
-- A 'frame-ancestors' CSP directive with a URL that includes a path should be ignored.
 content-security-policy/frame-ancestors/report-blocked-frame.sub.html:
 - Violation report status OK.
 content-security-policy/frame-ancestors/report-only-frame.sub.html:
