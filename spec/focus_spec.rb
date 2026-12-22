@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'capybara/simulated'
+require_relative 'support/poll_until'
 require_relative 'support/session_teardown'
 
 # Which elements take focus (HTML "focusable area", focus.rs) and where Tab takes it. Each figure is Chrome's on this
@@ -37,6 +38,15 @@ RSpec.describe 'focus' do
       })()
     JS
     expect(got).to eq([false, true, false, false, true, false, false, false, false, false, false, false, -1])
+  end
+
+  # The focus ring is a pixel wide (`outline: 1px auto`, Chrome's UA style sheet and Firefox's; HTML's suggests a plain
+  # `auto`, of the initial 3px), so focusing an element changes its `outline-width`: what a transition of it runs from.
+  it 'outlines the focused element a pixel wide' do
+    s = session_with('<input id=i style="transition: outline-width 50ms">')
+    s.execute_script("i.offsetWidth; i.addEventListener('transitionend', (e) => { window.ended = e.propertyName; }); i.focus()")
+    expect(poll_until { s.evaluate_script('window.ended') }).to eq('outline-width')
+    expect(s.evaluate_script('(({outlineStyle, outlineWidth}) => [outlineStyle, outlineWidth])(getComputedStyle(i))')).to eq(%w[auto 1px])
   end
 
   # The fallback content of a canvas being rendered takes focus, but for what would have no box there, or one that can't

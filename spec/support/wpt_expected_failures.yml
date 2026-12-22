@@ -4020,8 +4020,6 @@ css/css-transitions/animations/animate-with-color-mix.html:
 - Transition from srgb to color-mix
 css/css-transitions/animations/transition-timing-function.html:
 - Ensure that transition easing functions are properly applied.
-css/css-transitions/crashtests/transition-shape-outside-crash.html:
-- "[crashtest] never dropped test-wait"
 css/css-transitions/disconnected-element-001.html:
 - Transitions are canceled when an element is re-parented
 - Transitions are canceled when an element is re-parented to the same node
