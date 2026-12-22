@@ -3725,11 +3725,14 @@ pub(crate) fn eager_pseudo(arena: &RealmArena, id: NodeId, pseudo: &PseudoElemen
 }
 
 // Is a box of `style`, under a parent of `parent`, a flex or grid item: its parent a flex or grid container, and
-// itself in flow?
+// itself a box, in flow?
 fn is_flex_or_grid_item(style: &ComputedValues, parent: Option<Arc<ComputedValues>>) -> bool {
     use style::computed_values::position::T as Position;
+    let own = style.get_box();
     parent.is_some_and(|p| p.get_box().clone_display().is_item_container())
-        && !matches!(style.get_box().clone_position(), Position::Absolute | Position::Fixed)
+        && !own.clone_display().is_none()
+        && !own.clone_display().is_contents()
+        && !matches!(own.clone_position(), Position::Absolute | Position::Fixed)
 }
 
 // Stylo's thread state is LAYOUT while it styles, and back when it stops — a panic included.

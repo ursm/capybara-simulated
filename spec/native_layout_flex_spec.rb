@@ -1383,22 +1383,16 @@ RSpec.describe 'native layout flex' do
       end
     end
 
-    # …and the ONE thing that did need a rule. A baseline has geometry only where the cross axis is the block
-    # axis its glyphs sit on. A vertical ROW keeps the keyword (`plan.baselineMode` is `keep` — its items do
-    # sit side by side along the inline axis) and then lays out along Y, where the column routine has no baseline
-    # to align on: a line's cross size is its WIDEST item's margin box (where it wraps at all — a nowrap column's
-    # one line is the container's content box) rather than a shared baseline's extent. The walk sends native
-    # `flex-start` for exactly that case. Without it native did real baseline placement AND real baseline
-    # line-sizing: 400 of a 12000-case sweep, then 96 more of an 8000-case one that varied `align-self` rather
-    # than `align-items` — the corpus held neither shape.
-    it 'gives a vertical row no baseline geometry' do
+    # …and by its items' baselines, which lie across a vertical row as they do a horizontal one: from the side its blocks
+    # start at, or end at for `last baseline`.
+    it 'aligns the items of a vertical row by their baselines' do
       ['baseline', 'first baseline', 'last baseline'].each do |a|
         WRITING_MODES.each do |wm|
           expect_layout(%(<div style="writing-mode:#{wm};display:flex;align-items:#{a};width:200px;height:150px"><div style="font-size:24px">Ag</div><div>x</div></div>))
           expect_layout(%(<div style="writing-mode:#{wm};display:flex;width:200px;height:150px"><div style="align-self:#{a}"><div style="height:30px">a</div><div>b</div></div><div style="align-self:#{a}">y</div></div>))
           expect_layout(%(<div style="writing-mode:#{wm};display:flex;flex-direction:row-reverse;width:150px;height:150px"><div style="align-self:#{a};width:30px;height:20px"></div><div style="align-self:#{a};width:20px;height:40px"></div></div>))
         end
-        # …while a HORIZONTAL row still aligns on real baselines, which is the half of the rule that has one.
+        # …a horizontal one
         expect_layout(%(<div style="display:flex;align-items:#{a};width:200px"><div style="font-size:24px">Ag</div><div>x</div></div>))
       end
     end

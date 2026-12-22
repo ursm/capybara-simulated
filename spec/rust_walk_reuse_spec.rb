@@ -306,6 +306,33 @@ RSpec.describe 'the Rust walk puts back what did not change', engine_global: tru
     end
   end
 
+  # …and what a grid tells the items of its subgrids (CSS Grid 2 §9): a subgrid whose measure is put back has the tracks it
+  # was handed with it, and a question — what the columns are sized by, how wide a vertical item makes one — leaves
+  # nothing of its answer in a record it is asked of. Nor does an area written in a box by a grid outside of what is
+  # put back.
+  {
+    'a baseline group in a nested subgrid'      => [%(<div style="display:inline-grid"><div style="grid-column:3;display:grid;grid-template-columns:subgrid [x] [y] [z]"><div style="display:grid;grid-template-columns:subgrid"><div id="b" style="grid-column:2;justify-self:baseline">a<br>b</div></div></div><div id="a">aa bb</div></div>), ["a.append('z')", "b.style.gap = '3px'"]],
+    'a vertical item of a nested subgrid'       => [%(<div id="b">aa</div><div style="display:grid"><div style="display:grid;grid-template-columns:subgrid"><div style="display:inline-grid;grid-template-columns:subgrid"><div style="writing-mode:vertical-rl"></div>ab</div></div><div id="a"></div></div>), ["a.textContent = 'aaa'", "b.append('z')"]],
+    'a vertical grid in one its ratio sizes'    => [%(<div style="display:grid"><div style="aspect-ratio:2;display:grid"><div style="writing-mode:vertical-rl;display:grid">aaaaaaaa</div></div></div><div id="a"></div>), ["a.append('z')"]],
+    'items laid out at another subgrid size'    => [%(<div style="display:grid"><div style="direction:rtl;display:grid;grid-template-columns:subgrid"><div style="justify-self:baseline">a</div><div style="display:inline-grid;grid-template-columns:subgrid"><div style="justify-self:baseline"></div></div></div></div><div id="a"></div>), ["a.append('z')"]],
+    'an area in a grid outside'                 => [%(<div style="display:grid;position:relative"><div style="display:grid;transform:scale(1);grid-template-columns:subgrid"><div style="writing-mode:vertical-lr">b<div style="position:absolute;grid-area:1/2;width:50%">c</div></div><div id="a">a</div></div></div>), ["a.style.width = '77px'", "a.parentNode.style.gap = '4px'"]],
+    'an item of a subgrid with a percentage'    => [%(<div style="display:inline-grid"><div style="writing-mode:vertical-rl;display:grid"><div style="display:grid;grid-template-columns:subgrid;grid-column:span 2"><div style="width:50%;aspect-ratio:1">a b c d e f</div></div></div></div>), []],
+    'an item of a subgrid with percent padding' => [%(<div style="font:16px/22px monospace;display:flex;writing-mode:vertical-rl"><div style="width:300px">x</div><div style="display:grid;grid-template-rows:20% auto;max-width:150px"><div style="display:grid;grid-template-columns:subgrid;grid-template-rows:subgrid"><div style="padding-left:4%;aspect-ratio:2">a b c d e f g h i j k l m</div></div></div></div>), []]
+  }.each do |name, (body, edits)|
+    it "puts back what a grid hands down: #{name}" do
+      # (…held against one laid out afresh, and as it is without)
+      [nil, '1'].each do |verify|
+        ENV['CSIM_NL_REUSE_VERIFY'] = verify
+        s = session(body)
+        s.evaluate_script('document.body.offsetHeight')
+        edits.each do |edit|
+          s.execute_script(edit)
+          expect { s.evaluate_script('document.body.offsetHeight') }.not_to raise_error
+        end
+      end
+    end
+  end
+
   # …and what is spliced back is what walking it again comes to: a floated table sizes itself only in a block's flow, not
   # on its lines (`self_sizes`), which a sibling moves it between; and an `inline-start` float reads its containing
   # block's direction, which a `display: contents` element between is not, and an anonymous cell's is its row's.

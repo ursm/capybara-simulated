@@ -605,22 +605,15 @@ RSpec.describe 'native layout inline-atomic' do
     end
 
     # An INLINE-TABLE is native's own too. Its width is the table algorithm's shrink-to-fit (§17.5.2 —
-    # `measure_table`'s `self_sizes`, not the line's) and its baseline the one `measure_table` now stamps on
-    # the table's box, which is THREE figures because three callers ask different questions: a flex line and a
-    # baseline cell read the first row's FIRST cell's first line; a `last baseline` flex line the last row's
-    # LAST cell's last line; and an ATOMIC the last row's last cell answered UNDER THE ATOMIC RULES (a scroll
-    # container inside it gives its bottom margin edge, a table inside it gives nothing). Three wrong rules got
-    # here first, each caught only by the shapes below: `row_baseline` (the figure the baseline GROUP aligns on,
-    # empty for a table whose cells are not baseline-aligned — every default `<td>`, which computes
-    # `vertical-align: inherit`) 4px out, no baseline at all 4px out, and the cell's FIRST line for the last
-    # figure, which is 18px out on a two-line cell. A fourth read the cell's own answer where the CELL itself
-    # scrolls, which is a different question again (`atomic_baseline_of`).
+    # `measure_table`'s `self_sizes`, not the line's) and its baseline its FIRST row's (CSS 2.1 §10.8.1): the one the
+    # row's `vertical-align: baseline` cells share, else the lowest content edge of its cells (CSS Box Alignment 3
+    # §9.1) — whatever text is in them, and whether one of them, or the table, scrolls.
     #
     # EVERY SHAPE HERE PUTS A MARKER BOX ON THE LINE, and that is the point: a text run is not a box, so a line
     # whose ascent is wrong moves nothing a box comparison looks at. Measured on the rule this replaced (it read
     # the cell's FIRST line): the `inlinetable` sweep reported 240 mismatches with the markers in and 0 with every
     # one of them stripped — strip them and the next wrong rule moves no box.
-    it 'lays out an inline-table on a line, from the figure an atomic asks for' do
+    it 'lays out an inline-table on a line, from its first row' do
       marker = '<span style="display:inline-block;width:4px;height:4px"></span>'
       ['<table style="display:inline-table"><tr><td>cell</td></tr></table>',
        '<span style="display:inline-table"><span style="display:table-row"><span style="display:table-cell">cell</span></span></span>',
@@ -634,9 +627,9 @@ RSpec.describe 'native layout inline-atomic' do
        # …a MULTI-LINE last cell, which is the only way first-vs-last LINE inside that cell shows
        '<div style="display:inline-table"><div style="display:table-row"><div style="display:table-cell">a</div><div style="display:table-cell">x<br>y</div></div></div>',
        '<div style="display:inline-table"><div style="display:table-row"><div style="display:table-cell"><div>p</div><div>q</div></div></div></div>',
-       # …a SCROLLER in the last cell, which the atomic figure answers differently from the flex one
+       # …a SCROLLER in the last cell
        '<div style="display:inline-table"><div style="display:table-row"><div style="display:table-cell">c</div><div style="display:table-cell"><div style="overflow:hidden;height:12px">s</div></div></div></div>',
-       # …and a nested table in a cell, which gives the atomic no baseline at all
+       # …and a nested table in a cell
        '<div style="display:inline-table"><div style="display:table-row"><div style="display:table-cell"><div style="display:table"><div style="display:table-row"><div style="display:table-cell">n</div></div></div></div></div></div>'].each do |table|
         expect_layout(%(<div style="width:400px">x #{table}#{marker} y</div>))
       end
@@ -645,17 +638,16 @@ RSpec.describe 'native layout inline-atomic' do
       expect_layout(%(<div style="width:400px">x <span style="display:inline-flex"><table style="display:inline-table"><tr><td>c</td></tr></table></span>#{marker} y</div>))
     end
     # …and it is laid out natively however its rows are ordered and whatever they declare:
-    #   * a `<tfoot>` renders after the body whatever its position in the markup (§17.2.1), so its "last" row is
-    #     not the last DOM child;
+    #   * a `<tfoot>` renders after the body whatever its position in the markup (§17.2.1), so its first row is
+    #     not the first DOM child;
     #   * a CAPTION is not one of a table's baseline candidates, whether written before the rows or after them;
     #   * a table-internal box's own bottom MARGIN adds nothing, as the table algorithm and Chrome give it none.
-    #     SHARED: an inline-table's baseline sits lower than Chrome's (14 where Chrome says 10 here, the general gap).
     it 'lays out an inline-table natively whatever order and margins its rows have' do
       marker = '<span id="m" style="display:inline-block;width:4px;height:4px"></span>'
       margin = '<div style="display:inline-table"><div style="display:table-row;overflow:hidden;height:12px;margin-bottom:10px"><div style="display:table-cell">s</div></div></div>'
       body = %(<div style="width:400px">x #{margin}#{marker} y</div>)
       expect_layout(body)
-      expect_shared_gap(laid_out_rect(body)[1], shared: 14, chrome: 10, what: body)
+      expect(laid_out_rect(body)[1]).to be_within(0.5).of(10), body # (…Chrome's)
       ['<div style="display:inline-table"><div style="display:table-row;overflow:hidden;height:12px;margin-bottom:10%"><div style="display:table-cell">s</div></div></div>',
        '<table style="display:inline-table"><tfoot><tr><td>f</td></tr></tfoot><tbody><tr><td>b</td></tr></tbody></table>',
        '<table style="display:inline-table"><tr><td>a</td></tr><caption style="font-size:30px">C</caption></table>',
@@ -867,13 +859,10 @@ RSpec.describe 'native layout inline-atomic' do
 
   # Where an atomic's own box or its place on the line differs from Chrome's, one shape a family, Chrome's figure
   # beside the layout's:
-  #   * the marker after an inline-table with a `<thead>` sits at 35, on the second row's baseline, where Chrome's sits
-  #     at 17, on the header's;
   #   * a wrapping inline-flex capped at `max-width: 40px` is as wide as its 80px item, Chrome's is 40;
   #   * an inline list box is 35.83 wide, Chrome's 20.83 (its options' rows 15 tall where Chrome's are 17).
   it 'places an atomic where Chrome does not, one family at a time' do
     [
-      [1, 35, 17, '<div style="width:400px">x <table style="display:inline-table"><thead><tr><td>h</td></tr></thead><tbody><tr><td>b</td></tr></tbody></table><span id="m" style="display:inline-block;width:4px;height:4px"></span> y</div>'],
       [2, 80, 40, '<div style="width:400px">text <span id="m" style="display:inline-flex;flex-wrap:wrap;max-width:40px"><div style="width:80px;height:10px;flex-shrink:0"></div></span> after</div>'],
       [2, 35.83, 20.83, '<div style="width:400px">text <select id="m" multiple size="3" style="display:inline"><option>a</option><option>bb</option></select> after</div>']
     ].each do |index, shared, chrome, body|

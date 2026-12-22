@@ -897,45 +897,41 @@ RSpec.describe 'native layout table' do
     expect(session.evaluate_script("document.getElementById('t').getBoundingClientRect().y")).to eq(118)
   end
 
-  # A table flex item on a BASELINE-aligned line. Native stamps a table's first and last baselines in
-  # `measure_table`, and a CAPTION is not one of its baseline candidates.
-  #
-  # Chrome's figures are pinned too, because the gap is REAL: a table hands a flex line a baseline
-  # ~9px higher here than in Chrome. The plain-block CONTROL agrees exactly (13 in both), which is what
-  # says this is a table rule and not a font or a harness difference. Recorded, not fixed — moving it is its own
-  # increment.
-  it 'matches a table flex item aligned on the baseline (Chrome: the marker is 9px lower)' do
+  # A table flex item on a BASELINE-aligned line: a table's first and last baselines are its first and its last row's, and
+  # that of a row of `vertical-align: middle` cells the lowest content edge of them (CSS Box Alignment 3 §9.1), not the
+  # text in one. A CAPTION is not one of its baseline candidates. The figures are Chrome's.
+  it 'aligns a table flex item by the content edges of its rows' do
     marker = '<b id="m" style="display:inline-block;width:4px;height:4px"></b>'
     row    = '<table style="border-spacing:2px"><tr><td style="height:30px">a</td></tr></table>'
     rows2  = '<table style="border-spacing:2px"><tr><td>a</td></tr><tr><td style="height:30px">b</td></tr></table>'
     {
-      ['align-items:baseline', row]                                                              => [20, 29],
-      ['align-items:baseline', '<table style="border-spacing:2px"><caption>cap</caption><tr><td style="height:30px">a</td></tr></table>'] => [42, 51],
-      ['align-items:baseline', '<table style="border-spacing:2px;caption-side:bottom"><caption>cap</caption><tr><td style="height:30px">a</td></tr></table>'] => [20, 29],
-      ['align-items:baseline', rows2]                                                            => [16, 21],
-      ['align-items:last baseline', rows2]                                                       => [46, 55],
-      ['align-items:baseline', '<table style="border-spacing:2px"></table>']                      => [0, 0]
-    }.each do |(align, table), (shared_y, chrome_y)|
+      ['align-items:baseline', row]                                                              => 29,
+      ['align-items:baseline', '<table style="border-spacing:2px"><caption>cap</caption><tr><td style="height:30px">a</td></tr></table>'] => 51,
+      ['align-items:baseline', '<table style="border-spacing:2px;caption-side:bottom"><caption>cap</caption><tr><td style="height:30px">a</td></tr></table>'] => 29,
+      ['align-items:baseline', rows2]                                                            => 21,
+      ['align-items:last baseline', rows2]                                                       => 55,
+      ['align-items:baseline', '<table style="border-spacing:2px"></table>']                      => 0
+    }.each do |(align, table), marker_y|
       body = %(<div style="display:flex;width:300px;font:16px monospace;#{align}">#{table}#{marker}</div>)
       expect_layout(body)
       session = simulated_session(page(body))
       session.visit '/'
       y = session.evaluate_script("document.getElementById('m').getBoundingClientRect().y")
-      expect_shared_gap(y, shared: shared_y, chrome: chrome_y, what: "#{body}: marker y")
+      expect(y).to be_within(0.5).of(marker_y), "#{body}: marker y #{y}"
     end
     # …and a table whose ROW GROUPS are written out of source order, which is where "the table's FIRST row" can
     # be read two ways. `table_grid` sorts header / body / footer the way §17.2.1 renders them and native takes
     # its baseline off that sorted grid; a walk of the DOM would take a `<tfoot>` written before its `<tbody>`
-    # for the first row — the FOOTER's baseline, 46, where native (and Chrome, to within the shared gap) say 16.
+    # for the first row — the FOOTER's baseline, where native and Chrome say 21.
     # HTML 4.01 REQUIRED that order, so this is legacy markup and not an edge.
     {
-      ['align-items:baseline', :tfoot_first]      => [16, 21],
-      ['align-items:last baseline', :tfoot_first] => [46, 55],
-      ['align-items:baseline', :thead_last]       => [20, 29],
-      ['align-items:last baseline', :thead_last]  => [50, 55],
-      ['align-items:baseline', :thead_mid]        => [20, 29],
-      ['align-items:last baseline', :thead_mid]   => [76, 81]
-    }.each do |(align, which), (shared_y, chrome_y)|
+      ['align-items:baseline', :tfoot_first]      => 21,
+      ['align-items:last baseline', :tfoot_first] => 55,
+      ['align-items:baseline', :thead_last]       => 29,
+      ['align-items:last baseline', :thead_last]  => 55,
+      ['align-items:baseline', :thead_mid]        => 29,
+      ['align-items:last baseline', :thead_mid]   => 81
+    }.each do |(align, which), marker_y|
       table = case which
               when :tfoot_first then '<table style="border-spacing:2px"><tfoot><tr><td style="height:30px">f</td></tr></tfoot><tbody><tr><td style="height:10px">b</td></tr></tbody></table>'
               when :thead_last  then '<table style="border-spacing:2px"><tbody><tr><td style="height:10px">b</td></tr></tbody><thead><tr><td style="height:30px">h</td></tr></thead></table>'
@@ -946,11 +942,10 @@ RSpec.describe 'native layout table' do
       session = simulated_session(page(body))
       session.visit '/'
       y = session.evaluate_script("document.getElementById('m').getBoundingClientRect().y")
-      expect_shared_gap(y, shared: shared_y, chrome: chrome_y, what: "#{body}: marker y")
+      expect(y).to be_within(0.5).of(marker_y), "#{body}: marker y #{y}"
     end
-    # …and the same table spelled with `display: table-*` divs, where native and Chrome agree EXACTLY (15 and
-    # 39). That is the control that says the residual gap above is the `<td>` UA rule and not the ordering:
-    # these divs carry no UA `vertical-align`, and with it gone so is the gap.
+    # …and the same table spelled with `display: table-*` divs, which have no UA `vertical-align: middle`: their rows'
+    # baselines are their text's.
     divs = '<div style="display:table;border-spacing:2px"><div style="display:table-footer-group"><div style="display:table-row"><div style="display:table-cell;height:30px">f</div></div></div><div style="display:table-row-group"><div style="display:table-row"><div style="display:table-cell;height:10px">b</div></div></div></div>'
     {'align-items:baseline' => 15, 'align-items:last baseline' => 39}.each do |align, chrome_y|
       body = %(<div style="display:flex;width:300px;font:16px monospace;#{align}">#{divs}#{marker}</div>)
@@ -959,8 +954,7 @@ RSpec.describe 'native layout table' do
       session.visit '/'
       expect(session.evaluate_script("document.getElementById('m').getBoundingClientRect().y")).to be_within(0.05).of(chrome_y), body
     end
-    # …and the CONTROL, where the item is a plain block: native and Chrome agree, so the gap above is the
-    # table's baseline and nothing else.
+    # …and the CONTROL, where the item is a plain block.
     control = %(<div style="display:flex;width:300px;font:16px monospace;align-items:baseline"><div style="height:30px">a</div>#{marker}</div>)
     expect_layout(control)
     session = simulated_session(page(control))
@@ -1026,33 +1020,24 @@ RSpec.describe 'native layout table' do
     expect(w).to be_within(0.05).of(40), "#{w}: 100 means it resolved against the TABLE, not the anonymous cell"
   end
 
-  # KNOWN DIVERGENCE, older than this: an `inline-table` hangs from its FIRST row's baseline
-  # (CSS 2.1 §10.8.1) and this engine hangs it from its LAST, because every atomic inline is asked for its last
-  # baseline and a table is not told apart. Chrome 153 puts the word beside a two-row
-  # inline-table at 0 when the tall row is second and 23 when it is first; native says 41 and 47.
-  # Pinned here because the anonymous-cell path agrees with the real-row path rather than being half-corrected.
-  # Two of the four reach the anonymous-cell FALLBACK and two do not, which is the point: the shapes with
-  # element children (`display:table-row`) never empty the candidate list, so they go the way they always did.
-  # Written the other way round first — `<div>A</div><div>B</div>` for the anonymous pair — the fallback could
-  # be deleted outright and all four still passed: a block child is not inline-level, so it survives the
-  # filter and the list is never empty. A guard that cannot fail is the third one this campaign has shipped.
+  # An `inline-table` hangs from its FIRST row's baseline (CSS 2.1 §10.8.1) — Chrome's figures — with rows of its own and
+  # with the anonymous one its stray text is put in.
   [
     ['real rows, the tall one second', '<div style="display:table-row"><div style="display:table-cell">A</div></div>' \
-                                       '<div style="display:table-row"><div style="display:table-cell;font-size:40px">B</div></div>', 41, 0],
+                                       '<div style="display:table-row"><div style="display:table-cell;font-size:40px">B</div></div>', 0],
     ['real rows, the tall one first',  '<div style="display:table-row"><div style="display:table-cell;font-size:40px">A</div></div>' \
-                                       '<div style="display:table-row"><div style="display:table-cell">B</div></div>', 47, 23],
-    ['anonymous, the tall one second', 'A<br><span style="font-size:40px">B</span>', 41, 0],
-    ['anonymous, the tall one first',  '<span style="font-size:40px">A</span><br>B', 47, 23]
-  ].each do |name, inner, ours, chrome|
-    it "hangs a two-row inline-table from its LAST row, where Chrome uses the first: #{name}" do
+                                       '<div style="display:table-row"><div style="display:table-cell">B</div></div>', 23],
+    ['anonymous, the tall one second', 'A<br><span style="font-size:40px">B</span>', 0],
+    ['anonymous, the tall one first',  '<span style="font-size:40px">A</span><br>B', 23]
+  ].each do |name, inner, offset|
+    it "hangs a two-row inline-table from its first row: #{name}" do
       body = %(<div id="w" style="width:600px"><span style="display:inline-table;border-spacing:0">#{inner}</span><span id="p">p</span></div>)
       session = simulated_session(page(body))
       session.visit '/'
       off = session.evaluate_script(
         "document.getElementById('p').getBoundingClientRect().y - document.getElementById('w').getBoundingClientRect().y"
       )
-      expect(off).to be_within(0.05).of(ours), "#{off}: Chrome 153 says #{chrome} — the FIRST row"
-      # …and the table's own height IS Chrome's (65), so the divergence really is the baseline alone.
+      expect(off).to be_within(0.05).of(offset)
       h = session.evaluate_script("document.getElementById('w').getBoundingClientRect().height")
       expect(h).to be_within(0.05).of(65)
     end

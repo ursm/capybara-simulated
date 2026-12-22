@@ -3,6 +3,7 @@
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
 require_relative 'support/layout_measure'
+require_relative 'support/chrome_figures'
 
 # `align-items: baseline` was not modelled: a baseline item was placed where `flex-start` puts it,
 # so a 32px heading beside a 16px label sat on the label's top edge instead of on its baseline —
@@ -234,5 +235,16 @@ RSpec.describe 'flex baseline alignment' do
   end
   it 'does not move a baseline with a relative child\'s offset' do
     expect(ascent_of(item('<p style="position:relative;top:10px;margin:0">a</p>'))).to eq(ascent_of(item('<p style="margin:0">a</p>')))
+  end
+
+  # A flex line in a grid row is measured before it has a height, which an item that stretches to it waits for: its
+  # baseline, which nothing is aligned with, is not asked. Chrome's and Firefox's figures.
+  it 'aligns on the baselines of the items aligned so alone' do
+    expect_boxes(
+      '<div style="display:grid;height:120px"><div class="m" style="display:flex"><div class="m" style="overflow:hidden;width:50px">a</div><div class="m" style="align-self:last baseline;width:50px">b</div></div></div>' =>
+        [[0, 0, 300, 120], [0, 0, 50, 120], [50, 98, 50, 22]],
+      '<div style="display:grid;height:120px"><div class="m" style="display:flex"><div class="m" style="overflow:hidden;width:50px">a</div><div class="m" style="align-self:baseline;width:50px">b</div></div></div>' =>
+        [[0, 0, 300, 120], [0, 0, 50, 120], [50, 0, 50, 22]]
+    )
   end
 end

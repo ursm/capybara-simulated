@@ -1251,4 +1251,17 @@ RSpec.describe 'table layout' do
         [[0, 0, 100, 62], [0, 0, 80, 62]]
     )
   end
+
+  # The baseline of an inline-table is that of its first row, a cell's content edge where nothing in the row is aligned by its
+  # baseline (§17.5.3, CSS Box Alignment 3 §9.1).
+  it 'sets a table on a line, or in a flex row, by its first row' do
+    expect_boxes(
+      '<div style="line-height:40px"><canvas class="m" width=10 height=5></canvas><table style="display:inline-table;border-spacing:0"><tr><td class="m" style="padding:0;width:20px">a</td></tr><tr><td class="m" style="padding:0">b</td></tr></table></div>' =>
+        [[0, 35, 10, 5], [10, 0, 20, 40], [10, 40, 20, 40]],
+      '<div><canvas class="m" width=10 height=5></canvas><table style="display:inline-table;border-spacing:0"><tr><td class="m" style="padding:0;width:20px;height:50px">a</td></tr></table></div>' =>
+        [[0, 45, 10, 5], [10, 0, 20, 50]],
+      '<div style="display:flex;align-items:baseline"><div class="m" style="width:20px">a</div><table style="border-spacing:0"><tr><td class="m" style="padding:0;width:20px;height:50px">a</td></tr></table></div>' =>
+        [[0, 33, 20, 22], [20, 0, 20, 50]]
+    )
+  end
 end

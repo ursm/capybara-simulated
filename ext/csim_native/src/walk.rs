@@ -989,11 +989,17 @@ enum Kw {
     SpaceEvenly,
     Other,
 }
+// Whether the lines of a box of writing mode `wm` and style `style` align on the central baseline (`Walk::central_baseline`).
+fn central_lines(wm: u8, style: &ComputedValues) -> bool {
+    use crate::writing_modes::{WM_VERTICAL_LR, WM_VERTICAL_RL};
+    use style::computed_values::text_orientation::T as TextOrientation;
+    matches!(wm, WM_VERTICAL_RL | WM_VERTICAL_LR) && style.get_inherited_box().text_orientation != TextOrientation::Sideways
+}
 // A box's self-alignment keyword in one axis as layout.rs `GRID_*`, a PHYSICAL side of the room it is aligned in: `normal`
 // stretch but on a box that keeps its own size (`sized`), at the start. Whether that axis runs back from the right:
 // `reversed` the room's, `own_reversed` the box's.
 fn self_code(kw: Kw, sized: bool, reversed: bool, own_reversed: bool) -> u8 {
-    use crate::layout::{GRID_BASELINE, GRID_CENTER, GRID_END, GRID_START, GRID_STRETCH};
+    use crate::layout::{GRID_BASELINE, GRID_CENTER, GRID_END, GRID_LAST, GRID_SAFE, GRID_START, GRID_STRETCH};
     let side = |end: bool| if end { GRID_END } else { GRID_START };
     match kw {
         Kw::Stretch => GRID_STRETCH,
@@ -1002,8 +1008,9 @@ fn self_code(kw: Kw, sized: bool, reversed: bool, own_reversed: bool) -> u8 {
         Kw::Left => GRID_START,
         Kw::Right => GRID_END,
         Kw::End | Kw::FlexEnd => side(!reversed),
-        Kw::Baseline => side(reversed) | GRID_BASELINE,
-        Kw::LastBaseline => side(!reversed) | GRID_BASELINE,
+        // (…falling back to `safe self-start` and `safe self-end`, §4.2)
+        Kw::Baseline => side(own_reversed) | GRID_SAFE | GRID_BASELINE,
+        Kw::LastBaseline => side(!own_reversed) | GRID_SAFE | GRID_BASELINE | GRID_LAST,
         Kw::SelfStart => side(own_reversed),
         Kw::SelfEnd => side(!own_reversed),
         _ => side(reversed),
@@ -2216,9 +2223,7 @@ impl<'a> Walk<'a> {
     // `mixed` or `upright` — where every other mode's is the alphabetic one (CSS Inline 3 §4.1 `dominant-baseline: auto`;
     // Chrome and Firefox line up the middles of a 16px and a 32px run's boxes there).
     fn central_baseline(&self, idx: i32, style: &ComputedValues) -> bool {
-        use crate::writing_modes::{WM_VERTICAL_LR, WM_VERTICAL_RL};
-        use style::computed_values::text_orientation::T as TextOrientation;
-        matches!(self.inputs[idx as usize].wm, WM_VERTICAL_RL | WM_VERTICAL_LR) && style.get_inherited_box().text_orientation != TextOrientation::Sideways
+        central_lines(self.inputs[idx as usize].wm, style)
     }
     // The principal writing mode's flow, the initial containing block's, in the frame of writing mode `frame`.
     fn principal_flow(&self, frame: u8) -> Flow {
@@ -2665,6 +2670,7 @@ impl<'a> Walk<'a> {
         rec.rtl = rtl as u8;
         // (…and its writing mode, and whether that makes it an orthogonal flow root, sized the other way round in its parent)
         rec.wm = self.wm(id);
+        rec.central_lines = central_lines(rec.wm, &style);
         rec.orthogonal = crate::writing_modes::orthogonal(rec.wm, self.outer_wm(id));
         [rec.scrolls_x, rec.scrolls_y] = used_overflow(&style).map(scrolls);
         rec.clip = self.clip_flags(id, &style);
@@ -5972,6 +5978,8 @@ pub(crate) fn fresh_record() -> Input {
         self_sizes: false,
         orthogonal: false,
         wm: 0,
+        subgrid_tracks: 0,
+        central_lines: false,
         orth_room: f64::NAN,
         decl_edges_x: 0.0,
         decl_edges_y: 0.0,

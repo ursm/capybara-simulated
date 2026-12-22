@@ -62,7 +62,8 @@ RSpec.describe 'grid baseline alignment' do
         [[0, 0, 300, 20], [0, 0, 60, 22], [60, 5, 60, 22]],
       %(<div class="m" style="#{grid};align-items:baseline;grid-template-rows:20px"><div class="m" style="height:50px"></div><div class="m" style="font-size:30px">a</div></div>) =>
         [[0, 0, 300, 20], [0, 0, 60, 50], [60, 28, 60, 22]],
-      # (…a last baseline is not `safe`: the group overflows the row's start)
+      # (…a last baseline is not `safe`: the group overflows the row's start, as WPT's grid-minimum-contribution-baseline-
+      # shim-vertical-rl has it do across a column too)
       %(<div class="m" style="#{grid};align-items:last baseline;grid-template-rows:20px"><div class="m" style="height:50px"></div><div class="m" style="font-size:30px">a</div></div>) =>
         [[0, 0, 300, 20], [0, -30, 60, 50], [60, -2, 60, 22]],
       # (…a spanning item in the group of a fixed row: its shim in the auto row it also spans)
@@ -123,6 +124,62 @@ RSpec.describe 'grid baseline alignment' do
       # (…Firefox's x is 16: its `monospace` is another face)
       %(x<div class="m" style="display:inline-grid;grid-template-columns:repeat(2,60px);align-items:baseline"><div class="m" style="font-size:30px;margin-top:10px">a</div><div class="m">b</div></div>) =>
         [[10, 0, 120, 37], [10, 10, 60, 22], [70, 15, 60, 22]]
+    )
+  end
+
+  # `justify-self: baseline` lines the items of a COLUMN up, the ones whose block axis runs along it by their own
+  # baselines, the rest by the ones synthesized from their edges (CSS Box Alignment 3 §9.3).
+  it 'aligns the items of a column by their baselines along the inline axis' do
+    expect_boxes(
+      '<div style="display:grid;grid-template-columns:100px;justify-items:baseline"><canvas class="m" width=20 height=5 style="margin-left:12px"></canvas><canvas class="m" width=30 height=5></canvas></div>' =>
+        [[12, 0, 20, 5], [12, 5, 30, 5]],
+      '<div style="display:grid;grid-template-columns:auto;justify-content:start"><div class="m" style="writing-mode:vertical-lr;text-orientation:sideways;justify-self:baseline;height:20px;padding-left:15px">a</div><div class="m" style="writing-mode:vertical-lr;text-orientation:sideways;justify-self:baseline;height:20px">a</div></div>' =>
+        [[0, 0, 37, 20], [15, 20, 22, 20]],
+      '<div style="display:grid;grid-template-columns:90px"><div class="m" style="writing-mode:vertical-rl;text-orientation:sideways;justify-self:baseline;height:20px;padding-right:15px">a</div><div class="m" style="writing-mode:vertical-rl;text-orientation:sideways;justify-self:baseline;height:20px">a</div></div>' =>
+        [[53, 0, 37, 20], [53, 20, 22, 20]],
+      '<div style="display:grid;grid-template-columns:90px"><div class="m" style="writing-mode:vertical-rl;text-orientation:sideways;justify-self:last baseline;height:20px;padding-left:15px">a</div><div class="m" style="writing-mode:vertical-rl;text-orientation:sideways;justify-self:last baseline;height:20px">a</div></div>' =>
+        [[0, 0, 37, 20], [15, 20, 22, 20]]
+    )
+  end
+
+  # A table's first baseline is its first row's and its last its last row's, its captions none of them (CSS 2.2 §17.5.3).
+  it 'aligns a table by the baselines of its rows' do
+    expect_boxes(
+      '<div style="display:grid;grid-template-columns:50px 50px;align-items:last baseline"><div class="m">a</div><table style="border-spacing:0"><tr><td class="m" style="padding:0;width:20px">a</td></tr><tr><td class="m" style="padding:0 0 9px">b</td></tr></table></div>' =>
+        [[0, 27, 50, 22], [50, 0, 50, 22], [50, 22, 50, 31]],
+      '<div style="display:grid;grid-template-columns:50px 50px;align-items:baseline"><div class="m">a</div><table style="border-spacing:0"><caption style="height:30px">c</caption><tr><td class="m" style="padding:9px 0 0;width:20px">a</td></tr></table></div>' =>
+        [[0, 44, 50, 22], [50, 30, 50, 31]]
+    )
+  end
+
+  # The rendered legend is none of the contents a fieldset takes its baselines from: Chrome and Firefox alike.
+  it 'takes no baseline from the rendered legend of a fieldset' do
+    expect_boxes(
+      '<div style="display:grid;grid-template-columns:100px 100px;align-items:baseline"><b class="m">a</b><fieldset style="margin:0;border:0;padding:0"><legend>l</legend><div class="m" style="padding-top:9px">a</div></fieldset></div>' =>
+        [[0, 31, 100, 22], [100, 22, 100, 31]]
+    )
+  end
+
+  # A horizontal item has the baseline of an axis-compatible writing mode in its column, "vertical-lr if direction is ltr and
+  # vertical-rl if direction is rtl" (CSS Box Alignment 3 §9.1), its own: an rtl one's group is on the right, the side its
+  # `safe self-start` fallback is on (§4.2). Chrome and Firefox line it up with the ltr ones, at the side the grid's columns
+  # start — the second box of each of the first two at 150 and 240, of the third at 281, and those of the last at 0 — which
+  # they are to change: "the spec is right, change all the implementations" (csswg-drafts #13539).
+  it 'aligns an item of a column by its baseline from the side its own direction starts at' do
+    expect_boxes(
+      '<div class="m" style="display:grid;grid-template-columns:auto auto;justify-items:baseline"><div class="m">b</div><div class="m" style="direction:rtl">b</div></div>' =>
+        [[0, 0, 300, 22], [0, 0, 10, 22], [290, 0, 10, 22]],
+      '<div class="m" style="display:grid;grid-template-columns:50px 90px;direction:rtl;justify-items:baseline"><div class="m">a</div><div class="m" style="direction:ltr">b</div></div>' =>
+        [[0, 0, 300, 22], [290, 0, 10, 22], [160, 0, 10, 22]],
+      '<div class="m" style="display:grid;justify-items:last baseline"><div class="m">b</div><div class="m" style="direction:rtl">b</div><div class="m" style="margin-left:9px">cc</div></div>' =>
+        [[0, 0, 300, 66], [281, 0, 10, 22], [0, 22, 10, 22], [281, 44, 19, 22]],
+      '<div class="m" style="display:grid;justify-items:baseline"><div class="m" style="direction:rtl;margin-right:9px">b</div><div class="m" style="direction:rtl">b</div></div>' =>
+        [[0, 0, 300, 44], [281, 0, 10, 22], [281, 22, 10, 22]],
+      # (…overflowing its column past the start, as a `vertical-rl` item does in both: theirs is at 50, on the other side)
+      '<div class="m" style="display:grid;grid-template-columns:50px 90px"><div class="m" style="width:211px;grid-column:2;justify-self:baseline;direction:rtl">x</div></div>' =>
+        [[0, 0, 300, 22], [-71, 0, 211, 22]],
+      '<div class="m" style="display:grid;grid-template-columns:50px 90px"><div class="m" style="width:211px;grid-column:2;justify-self:baseline;writing-mode:vertical-rl">x</div></div>' =>
+        [[0, 0, 300, 10], [-71, 0, 211, 10]]
     )
   end
 end

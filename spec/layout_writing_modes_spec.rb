@@ -10,6 +10,7 @@
 require 'capybara/simulated'
 require 'rack'
 require_relative 'support/session_teardown'
+require_relative 'support/chrome_figures'
 require_relative 'support/engine_global'
 
 RSpec.describe 'vertical writing modes', engine_global: true do
@@ -323,6 +324,76 @@ RSpec.describe 'vertical writing modes', engine_global: true do
       '<div id="c" style="writing-mode:vertical-rl;float:left">aa bb</div><div id="t" style="writing-mode:vertical-lr">x</div>',
       'c' => [0, 0, 16, 40.05],
       't' => [16, 0, 16, 8]
+    )
+  end
+
+  # The line-over side of a `vertical-lr` line is its block END (§6.4), so an atomic box stands on the baseline by its line-under
+  # edge, its left one.
+  it 'stands the atomic boxes of a vertical-lr line on its baseline' do
+    expect_boxes(
+      '<div class="m" style="writing-mode:vertical-lr;line-height:40px"><canvas class="m" width=50 height=20></canvas><canvas class="m" width=70 height=20 style="vertical-align:top"></canvas><canvas class="m" width=60 height=20 style="vertical-align:bottom"></canvas></div>' =>
+        [[0, 0, 70, 60], [20, 0, 50, 20], [0, 20, 70, 20], [0, 40, 60, 20]]
+    )
+  end
+
+  # Boxes share an alignment context's baseline only of "the same block flow direction and same baseline alignment
+  # preference", or both of them opposite (CSS Box Alignment 3 §9.2): the item of the other direction is aligned alone.
+  it 'aligns the flex items of opposed block flow directions in groups of their own' do
+    expect_boxes(
+      '<div class="m" style="display:flex;align-items:baseline;writing-mode:vertical-rl;text-orientation:sideways;height:90px;width:80px"><div class="m" style="padding-right:15px;height:20px">a</div><div class="m" style="height:20px">a</div><div class="m" style="height:20px;writing-mode:vertical-lr;padding-left:7px">a</div></div>' =>
+        [[0, 0, 80, 90], [43, 0, 37, 20], [43, 20, 22, 20], [0, 40, 29, 20]],
+      '<div class="m" style="display:flex;align-items:baseline;writing-mode:vertical-lr;height:90px;width:80px"><canvas class="m" width=20 height=20 style="margin-left:9px"></canvas><canvas class="m" width=30 height=20></canvas><div class="m" style="height:20px;writing-mode:vertical-rl;padding-right:7px">a</div></div>' =>
+        [[0, 0, 80, 90], [9, 0, 20, 20], [4, 20, 30, 20], [51, 40, 29, 20]],
+      '<div class="m" style="display:flex;align-items:last baseline;writing-mode:vertical-lr;text-orientation:sideways;height:90px;width:80px"><div class="m" style="padding-left:15px;height:20px">a</div><div class="m" style="height:20px;writing-mode:vertical-rl;padding-right:7px">a</div></div>' =>
+        [[0, 0, 80, 90], [43, 0, 37, 20], [0, 20, 29, 20]]
+    )
+  end
+
+  # An orthogonal item's contributions to a row are its min-content and max-content inline sizes (CSS Grid 2 §11.5).
+  it 'sizes the row of a grid by an orthogonal item, whose inline size it is' do
+    expect_boxes(
+      '<div class="m" style="display:inline-grid;grid-template-rows:min-content"><div class="m" style="writing-mode:vertical-lr;line-height:20px"><canvas width=5 height=60></canvas> <canvas width=5 height=60></canvas></div></div>' =>
+        [[0, 0, 40, 60], [0, 0, 40, 60]],
+      '<div class="m" style="display:inline-grid;grid-template-rows:auto"><div class="m" style="writing-mode:vertical-lr;line-height:20px"><canvas width=5 height=60></canvas><wbr><canvas width=5 height=60></canvas></div></div>' =>
+        [[0, 0, 20, 120], [0, 0, 20, 120]],
+      '<div class="m" style="display:grid;height:70px;grid-template-rows:1fr auto"><div class="m" style="writing-mode:vertical-lr;line-height:20px"><canvas width=5 height=60></canvas><wbr><canvas width=5 height=60></canvas></div><div class="m" style="height:10px"></div></div>' =>
+        [[0, 0, 300, 70], [0, 0, 300, 60], [0, 60, 300, 10]]
+    )
+  end
+
+  # A percentage of a size not known yet is `auto` in what a box contributes to its parent's intrinsic widths, and resolves
+  # once that size is known (CSS Sizing 3 §5.2.1) — the block size of an orthogonal box as the width of any other.
+  it 'takes a percentage of an orthogonal box\'s block size for auto in its contribution' do
+    expect_boxes(
+      '<div class="m" style="display:grid;grid-template-columns:auto;justify-content:start"><div class="m" style="writing-mode:vertical-lr;width:50%"><canvas width=100 height=10></canvas></div></div>' =>
+        [[0, 0, 300, 10], [0, 0, 50, 10]],
+      '<div class="m" style="display:grid;grid-template-columns:auto;justify-content:start"><div class="m" style="writing-mode:vertical-lr;width:50%"><div style="width:100px;height:10px"></div></div></div>' =>
+        [[0, 0, 300, 10], [0, 0, 50, 10]],
+      '<div class="m" style="display:grid;grid-template-columns:auto;justify-content:start"><div class="m" style="writing-mode:vertical-lr;max-width:50%"><div style="width:100px;height:10px"></div></div></div>' =>
+        [[0, 0, 300, 10], [0, 0, 50, 10]],
+      '<div class="m" style="float:left;writing-mode:horizontal-tb"><div class="m" style="writing-mode:vertical-lr;width:50%"><div style="width:100px;height:10px"></div></div></div>' =>
+        [[0, 0, 100, 10], [0, 0, 50, 10]],
+      '<div class="m" style="display:inline-flex"><div class="m" style="writing-mode:vertical-lr;width:50%"><div style="width:100px;height:10px"></div></div></div>' =>
+        [[0, 7, 100, 10], [0, 7, 50, 10]]
+    )
+  end
+
+  # The row of a vertical item is as tall as the item where its content is not what says so: its ratio, the percentages of
+  # its edges, and a table too short for its cells. Chrome's and Firefox's figures.
+  it 'sizes the row of a vertical item by its ratio, its edges and its table' do
+    expect_boxes(
+      '<div class="m" style="display:grid;grid-template-columns:60px"><div class="m" style="writing-mode:vertical-rl;aspect-ratio:1"></div><div class="m">next</div></div>' =>
+        [[0, 0, 300, 82], [0, 0, 60, 60], [0, 60, 60, 22]],
+      '<div class="m" style="display:grid;grid-template-rows:min-content"><div class="m" style="writing-mode:vertical-rl;aspect-ratio:1/2;min-width:40px">aa bb</div></div>' =>
+        [[0, 0, 300, 600], [0, 0, 300, 600]],
+      '<div class="m" style="display:grid"><div class="m" style="writing-mode:vertical-lr;padding:10%">aa</div></div>' =>
+        [[0, 0, 300, 79], [0, 0, 300, 79]],
+      '<div class="m" style="display:grid;grid-template-columns:auto 1fr"><div class="m" style="writing-mode:vertical-lr;padding:calc(5px + 5%)">aa bb</div><p class="m">x</p></div>' =>
+        [[0, 0, 300, 61], [0, 0, 32, 61], [32, 16, 268, 29]],
+      '<div class="m" style="display:grid"><table class="m" style="height:19px;writing-mode:vertical-lr"><tr><td>bb<td>a</table></div>' =>
+        [[0, 0, 300, 39], [0, 0, 300, 39]],
+      '<div class="m" style="display:grid;writing-mode:vertical-rl;float:left"><table class="m" style="writing-mode:horizontal-tb;width:10px"><tr><td>bb<td>a</table></div>' =>
+        [[0, 0, 39, 28], [0, 0, 39, 28]]
     )
   end
 end

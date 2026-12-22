@@ -24,7 +24,7 @@
 use std::cell::Cell;
 
 pub(crate) mod grid;
-use grid::{GridMemo, TrackStore, align_frac, grid_intrinsic_widths, item_place, measure_grid, store_tracks, tracks_in};
+use grid::{GridMemo, TrackStore, align_frac, grid_intrinsic_widths, hand_again, handed_to, item_place, measure_grid, store_tracks, tracks_in};
 
 // Sentinels in the input record: a used value that is `auto` / `none` arrives as f64::NAN (the walk writes
 // NaN for auto width/height/margin and for absent min/max), distinguished from a real 0.
@@ -80,9 +80,11 @@ pub(crate) const GRID_SPACE_EVENLY: u8 = 6;
 // …and a grid item's `align-self: normal` where it has a preferred aspect ratio: as tall as its ratio makes it of its
 // width, at the start — but stretched where its width is what is asked.
 pub(crate) const GRID_BY_RATIO: u8 = 7;
-// …a flag on the side a `baseline` or `last baseline` one falls back to: a grid item's block axis is aligned from there by
-// its baseline (`grid.rs` `baseline_shims`), and its container's baseline is its.
+// …a flag on the side a `baseline` or `last baseline` one falls back to: a grid item is aligned in that axis by its baseline
+// (`grid.rs` `baseline_shims`), and its container's baseline is its.
 pub(crate) const GRID_BASELINE: u8 = 8;
+// …with this one, `last baseline`: by its last.
+pub(crate) const GRID_LAST: u8 = 128;
 // …and one on any of them: `safe`, the start where there is no room for it.
 pub(crate) const GRID_SAFE: u8 = 16;
 // …and two on an out-of-flow box's (`Input::inset_self`): its containing block's axis runs back from the far side, and it keeps
@@ -414,6 +416,9 @@ pub(crate) struct Input {
     // …and its writing mode (writing_modes.rs `WM_*`): the frame its content is laid out in, which `place` turns into the
     // page's.
     pub(crate) wm: u8,
+    // …and whether its dominant baseline is the CENTRAL one (walk.rs `central_baseline`): what is synthesized for an item of
+    // a flex or grid container, or a row of a table, that has none (`item_baseline`, `synthesized_baseline`).
+    pub(crate) central_lines: bool,
     // An orthogonal flow root's available INLINE space as its containing block gives it — that block's definite size
     // along the root's inline axis (its parent's block axis), resolved where its percentages are (`on_basis`), or the
     // initial containing block's where that is not definite (CSS Writing Modes 4 §7.3.1) — written into the record so a
@@ -463,6 +468,10 @@ pub(crate) struct Input {
     pub(crate) grid_justify: u8,
     // …and its `align-content`, the same for its rows.
     pub(crate) grid_align: u8,
+    // …and what the grid it is an item of hands it of its own tracks, where it is a SUBGRID of it (CSS Grid 2 §9): the key of
+    // that in the pass's store (`grid::Handed`), made of all it holds — so a record that is the same has the same tracks.
+    // 0 for any other box.
+    pub(crate) subgrid_tracks: u64,
     // TABLE CELL: how its content sits in the row-tall box (§17.5.3) — 0 baseline (its first baseline meets the
     // row's), 1 top, 2 middle, 3 bottom.
     pub(crate) cell_valign: u8,
@@ -626,7 +635,7 @@ impl BitEq for f64 {
 macro_rules! bit_eq_by_eq {
     ($($t:ty),*) => { $(impl BitEq for $t { fn bit_eq(&self, o: &$t) -> bool { self == o } })* };
 }
-bit_eq_by_eq!(bool, u8, i32, u32, usize);
+bit_eq_by_eq!(bool, u8, i32, u32, u64, usize);
 impl<T: BitEq, const N: usize> BitEq for [T; N] {
     fn bit_eq(&self, o: &[T; N]) -> bool {
         self.iter().zip(o).all(|(a, b)| a.bit_eq(b))
@@ -661,7 +670,7 @@ impl InlineBox {
 }
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, orthogonal, wm, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, orthogonal, wm, central_lines, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -769,6 +778,7 @@ impl Input {
             && self_sizes.bit_eq(&o.self_sizes)
             && orthogonal.bit_eq(&o.orthogonal)
             && wm.bit_eq(&o.wm)
+            && central_lines.bit_eq(&o.central_lines)
             && orth_room.bit_eq(&o.orth_room)
             && decl_edges_x.bit_eq(&o.decl_edges_x)
             && decl_edges_y.bit_eq(&o.decl_edges_y)
@@ -784,6 +794,7 @@ impl Input {
             && inset_self.bit_eq(&o.inset_self)
             && grid_justify.bit_eq(&o.grid_justify)
             && grid_align.bit_eq(&o.grid_align)
+            && subgrid_tracks.bit_eq(&o.subgrid_tracks)
             && cell_valign.bit_eq(&o.cell_valign)
             && cell_pct_h_child.bit_eq(&o.cell_pct_h_child)
             && anon_group.bit_eq(&o.anon_group)
@@ -1059,6 +1070,41 @@ impl Input {
     fn pct_edges_x(&self) -> f64 {
         self.edges_x() - self.decl_edges_x
     }
+    // Whether the OVER side of its lines is their block-END one: `vertical-lr`'s, whose lines go from left to right and
+    // whose line-over is on the right as `vertical-rl`'s is (CSS Writing Modes 4 §6.4).
+    fn over_is_end(&self) -> bool {
+        self.wm == crate::writing_modes::WM_VERTICAL_LR
+    }
+    // Whether its blocks stack the opposite way to those of `outer`, the box it is laid out in, along the same axis: what
+    // is measured from its own block-start is then measured back from the far side there.
+    fn opposes(&self, outer: &Input) -> bool {
+        !self.orthogonal && crate::writing_modes::blocks_from_far(self.wm, outer.wm)
+    }
+    // The baseline its lines align on, synthesized from the block-start and the block-end edges of a box in it (CSS Box
+    // Alignment 3 §9): the middle of them where it is the central one, else the edge that is their line-under one.
+    fn synthesized_baseline(&self, [start, end]: [f64; 2]) -> f64 {
+        match () {
+            _ if self.central_lines => (start + end) / 2.0,
+            _ if self.over_is_end() => start,
+            _ => end,
+        }
+    }
+    // The writing mode the baselines of an item of flex or grid container `n` that lie across its `axis` (0 its inline one, 1
+    // its block one) are of (CSS Box Alignment 3 §9.1): the item's own, where its blocks stack along that axis, else — "an
+    // axis-compatible writing mode must be assumed" — the container's along its block axis, and along its inline one
+    // `horizontal-tb` for a vertical item and, for a horizontal one, `vertical-lr` or, right to left, `vertical-rl`: the side
+    // its `safe self-start` fallback is on (§4.2). Chrome and Firefox take the side the container starts at for both, which
+    // the CSS WG has them change ("the spec is right, change all the implementations", csswg-drafts #13539).
+    fn baseline_mode(&self, n: &Input, axis: usize) -> u8 {
+        use crate::writing_modes::{WM_HORIZONTAL_TB, WM_VERTICAL_LR, WM_VERTICAL_RL};
+        match axis {
+            _ if self.orthogonal == (axis == 0) => self.wm,
+            1 => n.wm,
+            _ if self.wm != WM_HORIZONTAL_TB => WM_HORIZONTAL_TB,
+            _ if self.from_right() => WM_VERTICAL_RL,
+            _ => WM_VERTICAL_LR,
+        }
+    }
     // Whether the box lays its own content out from the RIGHT of its frame: its inline axis runs backwards (`direction:
     // rtl`) — in a vertical writing mode up from the bottom, which `place` turns the frame's right into.
     fn from_right(&self) -> bool {
@@ -1143,6 +1189,32 @@ impl Input {
         }
         let edge = |i: usize| bounded(self.edge_px[i] + self.edge_frac[i] * cb_w, self.edge_math[i], cb_w);
         Input { mt: edge(0), mr: edge(1), mb: edge(2), ml: edge(3), pt: edge(4), pr: edge(5), pb: edge(6), pl: edge(7), ..self }
+    }
+    // The record of a SUBGRID of its grid's columns or of its rows, or of both: "always stretched in its subgridded
+    // dimension(s): the align-self/justify-self properties on it are ignored, as are any specified width/height constraints"
+    // (CSS Grid 2 §9).
+    pub(crate) fn subgridded(self, [columns, rows]: [bool; 2]) -> Input {
+        let mut n = self;
+        let unsized_ = |n: &mut Input, sizes: [usize; 3]| {
+            for k in sizes {
+                (n.pct_sizes[k], n.pct_px[k], n.pct_math[k]) = (f64::NAN, 0.0, NO_MATH);
+            }
+        };
+        if columns {
+            [n.width, n.min_w, n.max_w, n.decl_w, n.decl_min_w, n.decl_max_w] = [f64::NAN; 6];
+            (n.width_kw, n.bound_kw) = (0, [0; 2]);
+            unsized_(&mut n, [0, 2, 3]);
+            n.grid_self[0] = GRID_STRETCH;
+            n.auto_margins &= !3;
+        }
+        if rows {
+            [n.height, n.min_h, n.max_h, n.decl_h, n.decl_min_h, n.decl_max_h] = [f64::NAN; 6];
+            (n.height_kw, n.height_bound_kw) = (0, [0; 2]);
+            unsized_(&mut n, [1, 4, 5]);
+            n.grid_self[1] = GRID_STRETCH;
+            n.auto_margins &= !12;
+        }
+        n
     }
     // An ORTHOGONAL FLOW ROOT's record the way the flow it sits in reads it: its sizes and edges turned out of its own frame
     // into its parent's — its width the parent's height, its inline padding and borders the parent's block ones (their sums
@@ -1243,9 +1315,9 @@ impl Input {
         let icb = ICB.with(Cell::get);
         if crate::writing_modes::is_vertical(self.wm) { icb[1] } else { icb[0] }
     }
-    // …and its heights alone.
+    // …and its heights alone, of the size `cb_h` its containing block has along them (an orthogonal flow root's its width).
     fn with_percent_heights(self, cb_h: f64) -> Input {
-        let Input { height, min_h, max_h, .. } = self.with_percent_sizes(0.0, cb_h);
+        let Input { height, min_h, max_h, .. } = self.with_percent_sizes(cb_h, cb_h);
         Input { height, min_h, max_h, ..self }
     }
     // …or, for a box with no percentage to resolve, only the note of the basis it was laid out on (`basis_w`): a record
@@ -1380,6 +1452,9 @@ pub(crate) struct Box {
     // down the tree (CSS2 §10.8.1: a box whose `overflow` is not visible hangs from its bottom margin edge): a
     // SCROLL-CONTAINER child gives its bottom MARGIN edge, not its lines.
     pub(crate) inline_block_baseline: Option<f64>,
+    // An ORTHOGONAL FLOW ROOT's first and last baselines, from its own block-start side: they lie across its parent's inline
+    // axis, along which a grid's column aligns them (`item_baseline`), and it has none along the block one.
+    pub(crate) orthogonal_baselines: [Option<f64>; 2],
     // A TABLE CELL's natural flow height (`height_is_floor`): what its content alone came to, before its own
     // declared floor or min/max raised the box and before the row stretched it — the slack `vertical-align`
     // distributes against. None for every other box.
@@ -1439,9 +1514,15 @@ impl Box {
     fn of(n: &Input) -> Box {
         Box { clip: n.clip, ..Box::at(n.nid, [0.0; 4]) }
     }
+    // An orthogonal flow root's box, laid out in its own frame, as its parent has it: the other way round.
+    fn turn(&mut self) {
+        (self.w, self.h) = (self.h, self.w);
+        self.orthogonal_baselines = [self.first_baseline, self.last_baseline];
+        (self.first_baseline, self.last_baseline, self.inline_block_baseline, self.natural_h) = (None, None, None, None);
+    }
     // …and the box of node `nid` at `[x, y, w, h]`, and nothing else about it.
     pub(crate) fn at(nid: f64, [x, y, w, h]: [f64; 4]) -> Box {
-        Box { nid, x, y, w, h, first_baseline: None, last_baseline: None, inline_block_baseline: None, natural_h: None, clamped_h: false, cb_w: None, used_margins: None, rel: [0.0; 2], edges: None, out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None }
+        Box { nid, x, y, w, h, first_baseline: None, last_baseline: None, inline_block_baseline: None, orthogonal_baselines: [None; 2], natural_h: None, clamped_h: false, cb_w: None, used_margins: None, rel: [0.0; 2], edges: None, out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None }
     }
 }
 pub(crate) const CLIP_X: u8 = 1;
@@ -1666,8 +1747,8 @@ fn pieces_in(rows: &[TextRow], rs: usize, dx: f64, dy: f64) -> Vec<TextRow> {
 
 // One line an inline box's content landed on: the leftmost extent it reached there (`min_x`, which starts past the
 // box's own opening margin), the right edge of what it placed, and of what HANGS at the line's end (a collapsible
-// space a break may still eat). `top` / `asc` are the line's own, stamped when it closes, which is what puts the
-// fragment on the line's baseline.
+// space a break may still eat). `top` / `base` are the line's own, where it starts and how far its baseline is from
+// there, stamped when it closes, which is what puts the fragment on the line's baseline.
 struct FragLine {
     line_no: usize,
     top: f64,
@@ -1675,14 +1756,14 @@ struct FragLine {
     max_right: f64,
     hang_right: f64,
     hang_pending: bool,
-    asc: f64,
+    base: f64,
     // …and, on a line that reorders (bidi.rs `LineOrder`), the pieces the box's stretch of it lies in once it has, each a
     // fragment of its own: one for each run of one bidi level it holds, in logical order (`LineOrder::interval`).
     pieces: Vec<[f64; 2]>,
 }
 // …and the box itself as the line layout sees it: where it OPENED (`open_x` / `open_top` / `open_line`, which an
-// EMPTY box's fragment is read off), and — where the line it opened on became a line — that line's ascent (`on_line`),
-// which hangs it from the baseline like any fragment.
+// EMPTY box's fragment is read off), and — where the line it opened on became a line — how far that line's baseline is
+// from its start (`on_line`), which hangs it from the baseline like any fragment.
 struct Frag {
     idx: usize,
     ib: InlineBox,
@@ -1905,13 +1986,13 @@ fn control_lines(i: usize, n: &Input, w: f64, chrome: Option<f64>, runs: &[Run],
     let (rs, re) = (n.run_start.max(0) as usize, (n.run_start + n.run_count).max(0) as usize);
     let content_w = n.content_w(w);
     let indent = (bounded(n.indent_px + n.indent_frac * content_w, n.indent_math, content_w), n.indent_hanging, n.indent_each_line, n.indent_spent);
-    let style = LineStyle { ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), unicode_bidi: n.unicode_bidi, indent, pct_h: f64::NAN };
+    let style = LineStyle { ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), unicode_bidi: n.unicode_bidi, indent, pct_h: f64::NAN, over_is_end: n.over_is_end() };
     let Some(ll) = line_layout(&runs[rs..re], &run_texts[rs..re], n.strut_lh, n.strut_asc, content_w, &mut Vec::new(), &[], 0.0, content_w, 0.0, style) else {
         failed.set(true);
         return;
     };
     let top = match (n.control_baseline, chrome, ll.first) {
-        (1, Some(baseline), Some((line_top, asc))) => baseline - line_top - asc,
+        (1, Some(baseline), Some((line_top, base))) => baseline - line_top - base,
         _ => n.bt + n.pt,
     };
     let left = n.bl + n.pl;
@@ -2177,6 +2258,9 @@ struct LineStyle {
     // The block's content height where definite (NaN where not): what a relative inline box's — or an out-of-flow
     // marker's — vertical percentage offset resolves against.
     pct_h:   f64,
+    // Whether the line's OVER side is its block-END one (`Input::over_is_end`): the line is laid out from its over side down,
+    // as every line is, and what it leaves — its baseline, the boxes on it — is counted from its other side.
+    over_is_end: bool,
 }
 
 // Greedy line layout for a text block's run/marker STREAM (`runs` / `run_texts` parallel, this block's slice). TEXT
@@ -2188,7 +2272,7 @@ struct LineStyle {
 // max(ascent)+max(descent) over the STRUT (`strut_lh` / `strut_asc`) and the runs on it (each run's descent =
 // line_height - asc), §10.8 — so a taller-metric run grows the box even under a fixed line-height; an empty line (a
 // lone/leading `<br>`) is the bare strut (asc + desc == strut_lh). Returns a `LineLayout`: the content height (Σ line
-// heights), the first / last line's (top, ascent), and where every atomic, out-of-flow marker, inline float, inline
+// heights), the first / last line's (top, baseline from there), and where every atomic, out-of-flow marker, inline float, inline
 // fragment and text piece landed. None when a construct isn't modelled — a `\r` / `\f` in preserved white space, an
 // unknown run kind or `white-space` code, a bad font handle — so the caller declines the pass.
 //
@@ -2213,7 +2297,7 @@ fn line_layout(
     top: f64,
     style: LineStyle,
 ) -> Option<LineLayout> {
-    let LineStyle {ws_mode, align, rtl, unicode_bidi, indent, pct_h} = style;
+    let LineStyle {ws_mode, align, rtl, unicode_bidi, indent, pct_h, over_is_end} = style;
     let plaintext = unicode_bidi == crate::bidi::BIDI_PLAINTEXT;
     // The direction of the bidi paragraph the line is in: the block's — or, where its paragraphs find their own
     // (`plaintext`), the first strong character's of each, left-to-right where it has none (UAX #9 P3, whatever the
@@ -2384,7 +2468,7 @@ fn line_layout(
                     max_right: f64::NEG_INFINITY,
                     hang_right: f64::NEG_INFINITY,
                     hang_pending: false,
-                    asc: 0.0,
+                    base: 0.0,
                     pieces: Vec::new(),
                 });
                 line_frags.push(fi);
@@ -2564,7 +2648,7 @@ fn line_layout(
     // between-words wrap, a break before an atomic — where no pending space or after-atomic break carries over);
     // `break_line!` adds the resets a HARD break needs (a <br>, a preserved/pre-line newline, an empty line's
     // bare strut) so a queued space / atomic opportunity does not survive it. Capture the surrounding line state.
-    // The first / last line CLOSED, as (top, ascent) — a line a `<br>` left empty is a line too (its bare strut).
+    // The first / last line CLOSED, as (top, baseline from there) — a line a `<br>` left empty is a line too (its bare strut).
     let mut first_line: Option<(f64, f64)> = None;
     let mut last_line: Option<(f64, f64)> = None;
     // How far the lines' content reaches across, `[left, right]` from the content box's left edge: what of it overflows
@@ -2734,19 +2818,21 @@ fn line_layout(
                 }
             }
             let line_h = line_asc + line_desc;
+            // (…how far its baseline is from the side it starts at)
+            let line_base = if over_is_end { line_desc } else { line_asc };
             for &fi in &line_empties {
-                frags[fi].on_line = on_line.then_some(line_asc);
+                frags[fi].on_line = on_line.then_some(line_base);
             }
             for o in &open {
                 let f = &mut frags[o.frag];
                 if f.lines.is_empty() && f.open_line == line_no {
-                    f.on_line = on_line.then_some(line_asc);
+                    f.on_line = on_line.then_some(line_base);
                 }
             }
             if first_line.is_none() {
-                first_line = Some((total, line_asc));
+                first_line = Some((total, line_base));
             }
-            last_line = Some((total, line_asc));
+            last_line = Some((total, line_base));
             // The collapsible hang comes off EVERY line's end, the preserved one only a wrapped line's. (A forced
             // close has a collapsible hang to take off only where a space pending at an edge went down BEFORE the
             // edge.)
@@ -2814,7 +2900,7 @@ fn line_layout(
                     Some(o) => o.place(item) + base,
                     None => x + shift_box(before),
                 };
-                atomics.push(PlacedAtomic { run, x, line_top: total, line_asc, line_h });
+                atomics.push(PlacedAtomic { run, x, line_top: total, line_base, line_h });
             }
             // A marker's Y was frozen where it was recorded (its static position is read as one corner, and only
             // its x is ever shifted afterwards): a line that later DROPS below a float moves `total`, and the box
@@ -2910,7 +2996,7 @@ fn line_layout(
             }
             for &fi in &line_frags {
                 if let Some(l) = frags[fi].lines.last_mut().filter(|l| l.line_no == line_no) {
-                    l.asc = line_asc;
+                    l.base = line_base;
                 }
             }
             line_frags.clear();
@@ -2927,7 +3013,7 @@ fn line_layout(
             }
             tail_gaps.clear();
             if on_line && counts_lines {
-                counted_lines.push((total + line_asc, total + line_h));
+                counted_lines.push((total + line_base, total + line_h));
             }
             total += line_h;
             line_no += 1;
@@ -4208,7 +4294,9 @@ fn line_layout(
     for f in &frags {
         let ib = f.ib;
         let h = ib.own_h + ib.top + ib.bottom;
-        let top_of = |l: &FragLine| l.top + l.asc - ib.own_asc - ib.top;
+        // (…how far its own box reaches from that baseline towards the side its line starts at)
+        let own_base = if over_is_end { ib.own_h - ib.own_asc } else { ib.own_asc };
+        let top_of = |l: &FragLine| l.top + l.base - own_base - ib.top;
         let at = inline_frags.len();
         for l in &f.lines {
             if !l.pieces.is_empty() {
@@ -4225,7 +4313,7 @@ fn line_layout(
             let r = match f.lines.first() {
                 Some(l) => [l.min_x, top_of(l), 0.0, h],
                 None => match f.on_line {
-                    Some(asc) => [f.open_x, f.open_top + asc - ib.own_asc - ib.top, 0.0, h],
+                    Some(base) => [f.open_x, f.open_top + base - own_base - ib.top, 0.0, h],
                     None => [f.open_x + empty, f.open_top, 0.0, 0.0],
                 },
             };
@@ -4366,17 +4454,17 @@ struct PendingMarker {
 }
 // Where one ATOMIC run landed on its line, in the frame the text arm places boxes in. `x` is its margin box
 // from the content edge, with its float band and the line's alignment already applied. The three line figures
-// are the LINE's, not the box's: a baseline-aligned box needs `line_asc`, one hanging from a line EDGE
+// are the LINE's, not the box's: a baseline-aligned box needs `line_base`, one hanging from a line EDGE
 // (`vertical-align: top` / `bottom`) needs `line_h` instead, and neither can be recovered afterwards because
 // the line is gone by then.
 struct PlacedAtomic {
     run: usize,
     x: f64,
     line_top: f64,
-    line_asc: f64,
+    line_base: f64,
     line_h: f64,
 }
-// What `line_layout` lays out: the line count, the content height, and the first / last line as (top, ascent)
+// What `line_layout` lays out: the line count, the content height, and the first / last line as (top, baseline from there)
 // within the content box — the baselines a box hands its container.
 struct LineLayout {
     height: f64,
@@ -4935,6 +5023,8 @@ pub(crate) struct Measured {
     runs_at: usize,
     // …and the tracks of the grids in it (`grid::UsedTracks`).
     tracks: Vec<(usize, grid::UsedTracks)>,
+    // …and what the subgrids in it were handed, which their records name.
+    handed: Vec<(u64, grid::HandedAxes)>,
     indef: u64,
     // …and the pass that last kept it or put it back (`MeasureCache::pass`).
     used: std::cell::Cell<u64>,
@@ -4949,6 +5039,7 @@ impl Measured {
             + self.floats.len()
             + self.left.len()
             + self.tracks.len()
+            + self.handed.len()
     }
 }
 #[derive(Default)]
@@ -5099,12 +5190,13 @@ impl Drop for MeasureCacheGuard<'_> {
         }
     }
 }
-// A subtree's layout state, for the check: its records, boxes, fragments, grid tracks and the indefinite-percentage
-// count.
+// A subtree's layout state, for the check and for a layout that is a question (`orthogonal_box`): its records, boxes,
+// fragments, text pieces, grid tracks and the indefinite-percentage count.
 struct MeasureState {
     inputs: Vec<Input>,
     boxes: Vec<Box>,
     frags: Vec<Vec<FragRow>>,
+    texts: Vec<Vec<TextRow>>,
     tracks: Vec<(usize, grid::UsedTracks)>,
     indef: u64,
 }
@@ -5114,6 +5206,7 @@ impl MeasureState {
             inputs: (i..i + n).map(|c| inputs[c].get()).collect(),
             boxes: boxes[i..i + n].to_vec(),
             frags: (i..i + n).map(frags_of).collect(),
+            texts: (i..i + n).map(texts_of).collect(),
             tracks: tracks_in(i..i + n),
             indef: INDEF_PCT_H_READS.with(|c| c.get()),
         }
@@ -5125,6 +5218,9 @@ impl MeasureState {
         boxes[i..i + self.boxes.len()].copy_from_slice(&self.boxes);
         for (k, rows) in self.frags.iter().enumerate() {
             store_frags(i + k, rows.clone());
+        }
+        for (k, rows) in self.texts.iter().enumerate() {
+            store_texts(i + k, rows.clone());
         }
         put_back_tracks(i, self.boxes.len(), &self.tracks);
         INDEF_PCT_H_READS.with(|c| c.set(self.indef));
@@ -5524,9 +5620,7 @@ fn measure_orthogonal(
     if !definite && w.is_finite() && (boxes[i].h - w).abs() > LINE_FIT_EPS {
         answer = measure(w, boxes);
     }
-    let b = &mut boxes[i];
-    (b.w, b.h) = (b.h, b.w);
-    (b.first_baseline, b.last_baseline, b.inline_block_baseline, b.natural_h) = (None, None, None, None);
+    boxes[i].turn();
     answer
 }
 // The used INLINE size of orthogonal flow root `i` (its own frame's width) where its parent imposes none: a declared one,
@@ -5551,38 +5645,50 @@ fn orthogonal_inline_size(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_te
     };
     Some(own_used_width(&n, auto))
 }
-// …and what such a root contributes to its parent's intrinsic widths: its block size, laid out at that inline size (in a
-// layout of its own, its boxes discarded: none of the boxes of the pass is written, and the answers it leaves stand for
-// no contents, `contents_moved`).
+// …and what such a root contributes to its parent's intrinsic widths: its block size.
 fn orthogonal_contribution(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Widths {
+    let block = orthogonal_box(i, inputs, runs, run_texts, grids, children)?.w;
+    Some((block, block))
+}
+// …that is its box, its parent's way round, laid out at that inline size.
+fn orthogonal_box(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Option<Box> {
     // (…a percentage of its edges of nothing, as anyone's are in an intrinsic contribution: Chrome's and Firefox's
-    // `padding-left: 10%` vertical item of an `auto` column sizes it 16, its text's, and is 17.6 wide in it)
+    // `padding-left: 10%` vertical item of an `auto` column sizes it 16, its text's, and is 17.6 wide in it — and a
+    // percentage of its block size `auto`, whatever an earlier layout resolved it to: css-sizing-3 §5.2.1)
     let mut held = Held::new(inputs);
-    held.hold(i, inputs[i].get().with_percent_edges(0.0));
+    held.hold(i, inputs[i].get().with_percent_edges(0.0).with_percent_heights(f64::NAN));
     let inline = orthogonal_inline_size(i, inputs, runs, run_texts, grids, children)?;
-    // (…its subtree's boxes as the pass starts them, and what is laid out into them standing for nothing afterwards)
-    let mut scratch = ORTHOGONAL_SCRATCH.with(|s| std::mem::take(&mut *s.borrow_mut()));
-    scratch.resize(inputs.len(), Box::at(0.0, [0.0; 4]));
-    let mut subtree = vec![i];
-    let mut k = 0;
-    while let Some(&at) = subtree.get(k) {
-        scratch[at] = Box::of(&inputs[at].get());
-        subtree.extend_from_slice(&children[at]);
-        k += 1;
-    }
     let failed = Cell::new(false);
-    measure_in_frame(true, i, inline, f64::NAN, inputs, runs, run_texts, grids, children, &mut scratch, &failed, &mut FloatCtx::new(), 0.0, 0.0);
-    drop(held);
-    let block = scratch[i].h;
-    ORTHOGONAL_SCRATCH.with(|s| *s.borrow_mut() = scratch);
-    subtree.into_iter().for_each(contents_moved);
-    (!failed.get()).then_some((block, block))
+    let laid = in_scratch(i, inputs, children, |boxes| {
+        measure_in_frame(true, i, inline, f64::NAN, inputs, runs, run_texts, grids, children, boxes, &failed, &mut FloatCtx::new(), 0.0, 0.0);
+        let mut laid = boxes[i];
+        laid.turn();
+        laid
+    });
+    (!failed.get()).then_some(laid)
+}
+// What `lay` says of a layout of box `i` of its own, its boxes discarded and all else it writes put back as it was: none of
+// the boxes of the pass is written, no contents laid out in those stand for these, and the answers it leaves stand for none
+// (`contents_moved`).
+fn in_scratch<T>(i: usize, inputs: &[Cell<Input>], children: &[Vec<usize>], lay: impl FnOnce(&mut [Box]) -> T) -> T {
+    // (…its subtree's boxes as the pass starts them: records are in tree order, so from it to the last of its last children)
+    let end = std::iter::successors(Some(i), |&at| children[at].last().copied()).last().unwrap_or(i) + 1;
+    let mut scratch = SCRATCH.with(|s| std::mem::take(&mut *s.borrow_mut()));
+    scratch.resize(inputs.len(), Box::at(0.0, [0.0; 4]));
+    (i..end).for_each(|at| scratch[at] = Box::of(&inputs[at].get()));
+    let before = MeasureState::of(i, end - i, inputs, &scratch);
+    (i..end).for_each(contents_moved);
+    let answer = lay(&mut scratch);
+    before.restore(i, inputs, &mut scratch);
+    SCRATCH.with(|s| *s.borrow_mut() = scratch);
+    (i..end).for_each(contents_moved);
+    answer
 }
 thread_local! {
     // The initial containing block's size, `[width, height]`, for the pass (`IcbGuard`).
     static ICB: Cell<[f64; 2]> = const { Cell::new([f64::NAN; 2]) };
-    // The boxes an orthogonal root's contribution is laid out into (`orthogonal_contribution`), kept for the next one.
-    static ORTHOGONAL_SCRATCH: std::cell::RefCell<Vec<Box>> = const { std::cell::RefCell::new(Vec::new()) };
+    // The boxes a layout to answer a question is laid out into (`in_scratch`), kept for the next one.
+    static SCRATCH: std::cell::RefCell<Vec<Box>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 struct IcbGuard([f64; 2]);
 impl IcbGuard {
@@ -5714,7 +5820,8 @@ fn measure_chunk(
                 // (…an index into the pass's inline entries, as those of its fragment rows below)
                 block_part: now.block_part,
                 area_start: now.area_start,
-                cb_rect: if now.area_start >= 0 { kept_in.cb_rect } else { now.cb_rect },
+                // (…of a grid the chunk holds, that one's as its measure left it)
+                cb_rect: if now.area_start >= 0 && now.cb_index >= i as i32 { kept_in.cb_rect } else { now.cb_rect },
                 ..*kept_in
             });
         }
@@ -5727,6 +5834,7 @@ fn measure_chunk(
             store_texts(i + off, rows.iter().map(|r| { let mut r = *r; r[0] += shift; r }).collect());
         }
         put_back_tracks(i, root.n, &k.tracks);
+        hand_again(&k.handed);
         INDEF_PCT_H_READS.with(|n| n.set(n.get() + k.indef));
         Some(k.info)
     });
@@ -5792,6 +5900,7 @@ fn measure_chunk(
         return info;
     }
     let reaches_up = reaches_up(i, inputs, children);
+    let written: Vec<Input> = (i + 1..i + root.n).map(|c| inputs[c].get()).collect();
     let kept = Measured {
         root: at_rest,
         w: wb,
@@ -5803,7 +5912,8 @@ fn measure_chunk(
         left: fc.items[floats_at..].to_vec(),
         info,
         boxes: boxes[i..i + root.n].to_vec(),
-        inputs: (i + 1..i + root.n).map(|c| inputs[c].get()).collect(),
+        handed: handed_to(&written),
+        inputs: written,
         frags: (0..root.n).filter_map(|off| {
             let rows = frags_of(i + off);
             (!rows.is_empty()).then_some((off, rows))
@@ -5927,10 +6037,14 @@ fn measure_uncached(
         // What it hands the line it sits on is its control baseline (`control_baseline`), which for a control that draws no
         // text is its border-box bottom (a checkbox, a radio, a range) — no other replaced box has one, and one that
         // SCROLLS is answered before this (a `<textarea>`).
+        // (…counted from the block-start side, as a line's own is: from the over side of its line's font box, whichever that is)
+        let (over, content_h) = (n.over_is_end(), (h - n.edges_y()).max(0.0));
+        let ascent = if over { n.control_font_box - n.control_font_asc } else { n.control_font_asc };
         let chrome = match n.control_baseline {
-            1 => Some(n.pt + n.bt + ((h - n.edges_y()).max(0.0) - n.control_font_box) / 2.0 + n.control_font_asc),
+            1 => Some(n.pt + n.bt + (content_h - n.control_font_box) / 2.0 + ascent),
+            2 if over => Some(n.pt + n.bt),
             2 => Some((h - n.pb - n.bb).max(0.0)),
-            4 => Some(n.pt + n.bt + n.control_font_asc),
+            4 => Some(n.pt + n.bt + ascent),
             _ => None,
         };
         boxes[i].first_baseline = chrome;
@@ -6023,7 +6137,9 @@ fn measure_uncached(
                 // that have none (an image, a chromeless control) and the CHROME's baseline for the ones
                 // that do. Refusing it here would hang a text-drawing control from its bottom margin edge and grow
                 // every line it sat on by its descent.
-                let own = if hangs_by_edge(&k) {
+                // (…nor is there one the line can read where its blocks stack the opposite way to the line's: Chrome and
+                // Firefox synthesize it)
+                let own = if hangs_by_edge(&k) || k.opposes(&n) {
                     None
                 } else if k.replaced {
                     // The line takes the control baseline of a control: its border-box bottom where it draws no text
@@ -6034,6 +6150,8 @@ fn measure_uncached(
                     match k.control_baseline {
                         0 => None,
                         3 if r.central => None,
+                        // (…the side its line-under is on)
+                        3 | 4 if n.over_is_end() => Some(0.0),
                         3 | 4 => Some(boxes[c].h),
                         _ => boxes[c].inline_block_baseline.filter(|_| !k.contained),
                     }
@@ -6044,14 +6162,15 @@ fn measure_uncached(
                 // The run's `line_height` / `metric` slots arrive as the alignment code and the parent-font figure
                 // it reads (the walk's `vertical_align`), and leave as the box's outer height and advance.
                 let outer = h + mt + mb;
+                // (…its baseline's distance from its margin box's OVER side, its bottom one where the line's is)
+                let ascent = |b: f64| if n.over_is_end() { outer - mt - b } else { mt + b };
                 let parent_figure = r.metric;
                 r.asc += match r.line_height as u8 {
                     VA_MIDDLE => outer / 2.0 + parent_figure,
                     VA_TEXT_TOP => parent_figure,
                     VA_TEXT_BOTTOM => outer - parent_figure,
                     VA_BASELINE_MIDDLE => outer / 2.0,
-                    _ if r.central => mt + own.unwrap_or((h + mb - mt) / 2.0),
-                    _ => mt + own.unwrap_or(h + mb),
+                    _ => own.map_or(if r.central { outer / 2.0 } else { outer }, ascent),
                 };
                 r.metric = w + ml + mr;
                 r.line_height = outer;
@@ -6078,11 +6197,11 @@ fn measure_uncached(
                 .map(|r| measure_float(r.font as usize, content_w, inputs, runs, run_texts, grids, children, boxes, failed))
                 .collect();
             let floats_before = fc.items.len();
-            match line_layout(local, &run_texts[rs..re], n.strut_lh, n.strut_asc, content_w, &mut fc.items, &inline_floats, cl, cr, bfc_top, LineStyle {ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), unicode_bidi: n.unicode_bidi, indent: (bounded(n.indent_px + n.indent_frac * content_w, n.indent_math, content_w), n.indent_hanging, n.indent_each_line, n.indent_spent), pct_h: pct_h_basis}) {
+            match line_layout(local, &run_texts[rs..re], n.strut_lh, n.strut_asc, content_w, &mut fc.items, &inline_floats, cl, cr, bfc_top, LineStyle {ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), unicode_bidi: n.unicode_bidi, indent: (bounded(n.indent_px + n.indent_frac * content_w, n.indent_math, content_w), n.indent_hanging, n.indent_each_line, n.indent_spent), pct_h: pct_h_basis, over_is_end: n.over_is_end()}) {
                 Some(mut ll) => {
                     if n.keeps_line && ll.last.is_none() {
                         ll.height = n.strut_lh;
-                        ll.first = Some((0.0, n.strut_asc));
+                        ll.first = Some((0.0, if n.over_is_end() { n.strut_lh - n.strut_asc } else { n.strut_asc }));
                         ll.last = ll.first;
                     }
                     // The inline boxes' fragments, into this box's border-box frame (`place` moves them on).
@@ -6090,8 +6209,8 @@ fn measure_uncached(
                     // …and the text pieces, their runs numbered in the pass's stream.
                     store_texts(i, pieces_in(&ll.texts, rs, n.bl + n.pl, content_top_rel));
                     boxes[i].line_rect = ll.reach.map(|[l, r]| [n.bl + n.pl + l, content_top_rel, n.bl + n.pl + r, content_top_rel + ll.height]);
-                    boxes[i].first_baseline = ll.first.map(|(top, asc)| content_top_rel + top + asc);
-                    boxes[i].last_baseline = ll.last.map(|(top, asc)| content_top_rel + top + asc);
+                    boxes[i].first_baseline = ll.first.map(|(top, base)| content_top_rel + top + base);
+                    boxes[i].last_baseline = ll.last.map(|(top, base)| content_top_rel + top + base);
                     boxes[i].inline_block_baseline = boxes[i].last_baseline;
                     // Where a line-clamp container's clamp point falls after one of these lines, the content height ends there,
                     // a float it holds left out with the rest, the last baseline is that line's, the suppressed lines "not
@@ -6116,10 +6235,12 @@ fn measure_uncached(
                         let k = inputs[c].get();
                         // …by its own baseline, or — `vertical-align: top` / `bottom` — against the edge of the
                         // line box the close settled.
+                        let over_is_end = n.over_is_end();
                         let dy = match r.line_mode {
-                            1 => 0.0,
-                            2 => a.line_h - r.line_height,
-                            _ => a.line_asc - r.asc,
+                            1 | 2 if (r.line_mode == 1) != over_is_end => 0.0,
+                            1 | 2 => a.line_h - r.line_height,
+                            _ if over_is_end => a.line_base - (r.line_height - r.asc),
+                            _ => a.line_base - r.asc,
                         };
                         boxes[c].x = n.bl + n.pl + a.x + Input::m(k.ml);
                         boxes[c].y = content_top_rel + a.line_top + dy + Input::m(k.mt);
@@ -6658,7 +6779,7 @@ fn measure_uncached(
 
     // The block's baselines: the first / last in-flow, non-floated child that has one (`child_baselines`) — of the
     // children before the clamp point, the boxes it suppresses "not taken into account" (CSS Overflow 4 §5.3.1).
-    let (fb, lb, ib) = child_baselines(children[i][..kept].iter().copied(), inputs, boxes);
+    let (fb, lb, ib) = child_baselines(&n, children[i][..kept].iter().copied(), inputs, boxes);
     boxes[i].first_baseline = fb;
     boxes[i].last_baseline = lb;
     boxes[i].inline_block_baseline = ib;
@@ -7560,7 +7681,9 @@ fn measure_flex(
     // hangs from, reused at placement.
     // There are up to two baseline GROUPS on a line: `baseline` items share a FIRST baseline anchored at the
     // cross-START, `last baseline` items share a LAST baseline anchored at the cross-END (measured in an 80px
-    // line: a 37px item sits at 0 for `baseline`, at 43 for `last baseline`). Each group's extent is
+    // line: a 37px item sits at 0 for `baseline`, at 43 for `last baseline`) — and an item whose blocks stack the
+    // opposite way to the container's is in the other one: its `baseline` starts from the cross-END (CSS Align 3 §9.2,
+    // `line_end_group`). Each group's extent is
     // max(ascent) + max(outer - ascent) over its members; the line's natural cross is the deepest of the plain
     // outers and the two group extents. line_first_asc / line_last_asc + line_last_extent feed placement.
     let mut line_cross = vec![0.0f64; nlines];
@@ -7579,12 +7702,20 @@ fn measure_flex(
     let bl_asc: Vec<f64> = if !any_baseline { Vec::new() } else { (0..cnt).map(|p| {
         let c = kids[p];
         let k = inputs[c].get();
-        own_baseline(&k, &boxes[c], k.flex_cross_align == CROSS_BASELINE_LAST).unwrap_or(boxes[c].h) + Input::m(k.mt)
+        // (…of those alone: one that stretches may be laid out only once its line has a height, `owed`, and has none yet)
+        if !matches!(k.flex_cross_align, CROSS_BASELINE | CROSS_BASELINE_LAST) {
+            return 0.0;
+        }
+        item_baseline(&n, &k, &boxes[c], 1, k.flex_cross_align == CROSS_BASELINE_LAST) + Input::m(k.mt)
     }).collect() };
     // …so the table is EMPTY when no item hangs from a baseline, and the readers say so themselves rather than
     // leaning on that (an index would panic if the two ever disagreed): every arm that uses an ascent is an
     // arm a baseline align reached, where the table is filled.
     let asc_of = |p: usize| bl_asc.get(p).copied().unwrap_or(0.0);
+    let line_end_group = |p: usize| {
+        let k = inputs[kids[p]].get();
+        (k.flex_cross_align == CROSS_BASELINE_LAST) != k.opposes(&n)
+    };
     for (li, line) in lines.iter().enumerate() {
         // (…what a group's items hold above and below its baseline, which may be past the top or the bottom of them all)
         let mut plain = 0.0f64;
@@ -7592,8 +7723,8 @@ fn measure_flex(
         for &p in line {
             let asc = asc_of(p);
             match inputs[kids[p]].get().flex_cross_align {
-                CROSS_BASELINE => { fa = fa.max(asc); fb = fb.max(co[p] - asc); }
-                CROSS_BASELINE_LAST => { la = la.max(asc); lb = lb.max(co[p] - asc); }
+                CROSS_BASELINE | CROSS_BASELINE_LAST if line_end_group(p) => { la = la.max(asc); lb = lb.max(co[p] - asc); }
+                CROSS_BASELINE | CROSS_BASELINE_LAST => { fa = fa.max(asc); fb = fb.max(co[p] - asc); }
                 // (…one stretched to the one line of a row as tall as its ratio makes it is as tall as that, and only another
                 // item's height makes the row grow: Chrome's and Firefox's 10px wide `aspect-ratio: 1` row of a 22px line is
                 // 10 tall)
@@ -7786,17 +7917,15 @@ fn measure_flex(
                     // member's own baseline coincides at line_first_asc. The FIRST-baseline group anchors at
                     // the cross-START and the LAST-baseline one at the cross-END — which physical edge each of
                     // those is is what a REVERSED cross swaps.
-                    // (Only a ROW ever arrives here with the keyword: a real COLUMN's baseline mode is the axis,
-                    // so the walk's `cross_align` resolved it away, and a VERTICAL writing mode's row — which
-                    // lays out along Y and has no baseline geometry to offer — is sent as `flex-start` by the
-                    // walk.)
-                    CROSS_BASELINE => {
-                        let group_top = if cross_far { lc - line_first_extent[li] } else { 0.0 };
-                        group_top + line_first_asc[li] - asc_of(p)
-                    }
-                    CROSS_BASELINE_LAST => {
+                    // (Only a ROW ever arrives here with the keyword: a COLUMN's baseline mode is the axis, so the walk's
+                    // `cross_align` resolved it away.)
+                    CROSS_BASELINE | CROSS_BASELINE_LAST if line_end_group(p) => {
                         let group_top = if cross_far { 0.0 } else { lc - line_last_extent[li] };
                         group_top + line_last_asc[li] - asc_of(p)
+                    }
+                    CROSS_BASELINE | CROSS_BASELINE_LAST => {
+                        let group_top = if cross_far { lc - line_first_extent[li] } else { 0.0 };
+                        group_top + line_first_asc[li] - asc_of(p)
                     }
                     _ => 0.0,                // start / stretch
                 };
@@ -7849,7 +7978,7 @@ fn measure_flex(
     let baseline = |last: bool| {
         let line = if last != n.flex_cross_flip { lines.last()? } else { lines.first()? };
         let end = if last != n.flex_dir_reverse { line.last()? } else { line.first()? };
-        items_baseline(line.iter().map(|&p| kids[p]), kids[*end], last, aligned, inputs, boxes)
+        items_baseline(&n, line.iter().map(|&p| kids[p]), kids[*end], last, aligned, inputs, boxes)
     };
     let (first, last) = (baseline(false), baseline(true));
 
@@ -8786,10 +8915,10 @@ fn measure_table(
     // content by (the content's NATURAL height, not the floored box — a `middle` cell whose declared height
     // already exceeds its content still centres that content). The box stays at the row top either way, so the
     // shift moves the cell's own children (their subtrees follow through `place`).
-    let (mut table_first_base, mut table_last_base): (Option<f64>, Option<f64>) = (None, None);
-    // …and the table takes the LAST of its own top-level children that answers — a row group, or a row written
-    // outside one — each in the table's coordinates.
-    let mut atomic_by_child: Vec<(usize, Option<f64>)> = Vec::new();
+    let mut table_baselines = None;
+    let held = |edges: Option<[f64; 2]>, [top, bottom]: [f64; 2]| Some(edges.map_or([top, bottom], |[highest, lowest]| [highest.min(top), lowest.max(bottom)]));
+    // (…the content edges of the cells that span down to the last row, of which it may have none of its own)
+    let mut reaching = None;
     for (ri, &r) in rows.iter().enumerate() {
         let (gx, gy) = match row_group[ri] {
             Some(g) => (boxes[g].x, boxes[g].y),
@@ -8800,7 +8929,7 @@ fn measure_table(
         boxes[r].y = row_top[ri] - gy;
         boxes[r].w = row_w;
         boxes[r].h = row_h[ri];
-        let (mut row_first_base, mut row_last_base, mut row_atomic_base): (Option<f64>, Option<f64>, Option<f64>) = (None, None, None);
+        let (mut aligned, mut content, mut spanning) = (false, None, None);
         for &c in &children[r] {
             let k = inputs[c].get();
             let (col, rs) = (k.cell_col, k.cell_rowspan);
@@ -8822,29 +8951,15 @@ fn measure_table(
             let ltr_rel = col_x[col] - row_x;
             boxes[c].x = if n.rtl != 0 { row_w - ltr_rel - boxes[c].w } else { ltr_rel };
             boxes[c].y = 0.0;
-            // …and the ROW's own baselines, for the TABLE to hand its container. NOT `row_baseline[ri]`, which
-            // is the baseline GROUP's figure and exists only for cells that align on it — every default `<td>`
-            // computes `vertical-align: inherit`, so a real table's rows have none. The row's baseline is the
-            // first answer among its CELLS, whatever their alignment.
-            //
-            // FIRST and LAST are different cells AND different lines inside them, because a last-baseline search
-            // runs the children backwards at every level: the first is the first cell's FIRST line, the last the
-            // last cell's LAST line. An atomic on a line reads the last; a flex line and a baseline cell read the
-            // first.
-            if row_first_base.is_none() {
-                if let Some(b) = boxes[c].first_baseline {
-                    row_first_base = Some(shift + b);
+            aligned |= k.cell_valign == 0 && boxes[c].first_baseline.is_some();
+            let edges = [k.pt + k.bt, h - k.pb - k.bb];
+            if rs == 1 {
+                content = held(content, edges);
+            } else {
+                spanning = held(spanning, edges);
+                if ri + rs == r_count {
+                    reaching = held(reaching, edges.map(|e| row_top[ri] + e));
                 }
-            }
-            if let Some(b) = boxes[c].last_baseline {
-                row_last_base = Some(shift + b);
-            }
-            // …and a THIRD figure, for an atomic: what this CELL hands the row under the atomic rules — its
-            // own bottom margin edge if it scrolls, else what its children gave it (a scroll container inside
-            // it gives ITS bottom margin edge, a table inside it gives nothing) — the atomic rules hold down the
-            // whole subtree, not just at the cell.
-            if let Some(b) = atomic_baseline_of(c, boxes[c].inline_block_baseline, inputs, boxes) {
-                row_atomic_base = Some(shift + b);
             }
             if shift > 0.0 {
                 for &ch in &children[c] {
@@ -8855,38 +8970,20 @@ fn measure_table(
                 contents_moved(c);
             }
         }
-        table_first_base = table_first_base.or(row_first_base.map(|b| row_top[ri] + b));
-        if let Some(b) = row_last_base {
-            table_last_base = Some(row_top[ri] + b);
-        }
-        // …the ROW's own answer, then its GROUP's: each may scroll and mask what is under it, and the row is
-        // only a top-level child of the table when it is written outside a group.
-        let row_atomic = atomic_baseline_of(r, row_atomic_base, inputs, boxes).map(|b| row_top[ri] + b);
-        let child = row_group[ri].unwrap_or(r);
-        match atomic_by_child.last_mut() {
-            Some(slot) if slot.0 == child => { if row_atomic.is_some() { slot.1 = row_atomic; } }
-            _ => atomic_by_child.push((child, row_atomic))
-        }
+        // …and the ROW's baseline (CSS Box Alignment 3 §9.1): the one its baseline-aligned cells share, else the one
+        // synthesized from the highest and the lowest content edges of its cells — the lowest, as Chrome and Firefox have
+        // it, whatever text they hold: a row of the UA's `middle` cells has no baseline of text — those of one that spans
+        // rows only where all its cells do — else, for a row of none, its top.
+        let content = content.or(spanning).or(reaching.filter(|_| ri + 1 == r_count).map(|edges| edges.map(|e| e - row_top[ri])));
+        let baseline = row_top[ri] + if aligned { row_baseline[ri] } else { content.map_or(0.0, |edges| n.synthesized_baseline(edges)) };
+        table_baselines = Some((table_baselines.map_or(baseline, |(first, _)| first), baseline));
     }
 
-    // A table's OWN baselines, offset into its border box — read by a flex line, a baseline-aligned cell and
-    // an `inline-table` on a line. A table with no row that answers has none, and hangs from its bottom margin
-    // edge. KNOWN GAPS, recorded rather than fixed: Chrome takes an inline-table's baseline from its FIRST row
-    // and asks a CELL for its FIRST line whatever the direction, where the first / last split below is neither
-    // Chrome's rule nor the specs' (CSS 2.1 §10.8.1 / §17.5.4); and for a row whose cells are not
-    // baseline-aligned Chrome falls back to the bottom of that row's cell CONTENT box, where this takes a
-    // cell's text baseline — a plain `<table>` inline-table is line 24 / baseline 17 here, 25 / 21 in Chrome.
-    // A SCROLLING inline-table is the same rule again: this hangs it from its bottom margin edge (line 24 /
-    // baseline 20) where Chrome still reads its first row's first line (20 / 14).
-    boxes[i].first_baseline = table_first_base;
-    boxes[i].last_baseline = table_last_base;
-    boxes[i].inline_block_baseline = atomic_by_child
-        .iter()
-        .filter_map(|&(child, base)| {
-            let inner = base.map(|b| b - boxes[child].y);
-            atomic_baseline_of(child, inner, inputs, boxes).map(|b| boxes[child].y + b)
-        })
-        .last();
+    // A table's OWN baselines, its first and its last row's, in its border box — read by a flex line, a baseline-aligned cell
+    // and, its first (CSS 2.1 §10.8.1), the line an `inline-table` is on. One of no row has none.
+    boxes[i].first_baseline = table_baselines.map(|(first, _)| first);
+    boxes[i].last_baseline = table_baselines.map(|(_, last)| last);
+    boxes[i].inline_block_baseline = boxes[i].first_baseline;
 
     let top = CMargin::of(Input::m(n.mt));
     MInfo { top, top_only: top, bottom: CMargin::of(Input::m(n.mb)), collapse_through: false }
@@ -8933,10 +9030,11 @@ impl IwMemo {
     fn install(len: usize) -> Self {
         IwMemo(IW_MEMO.with(|m| m.borrow_mut().replace(IwAnswers { first: vec![None; len], others: Default::default() })))
     }
-    // The height a record is asked at, its bounds with it — a group's the one it hands its items — in one figure.
+    // The height a record is asked at, its bounds with it — a group's the one it hands its items, a subgrid's the tracks it is
+    // handed — in one figure.
     fn key(n: &Input) -> u64 {
         let mix = |h: u64, v: u64| (h ^ v).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(31);
-        [n.height.to_bits(), n.min_h.to_bits(), n.max_h.to_bits(), n.item_auto_height as u64, n.group_pct_h.to_bits()].into_iter().fold(0, mix)
+        [n.height.to_bits(), n.min_h.to_bits(), n.max_h.to_bits(), n.item_auto_height as u64, n.group_pct_h.to_bits(), n.subgrid_tracks].into_iter().fold(0, mix)
     }
 }
 impl Drop for IwMemo {
@@ -9850,18 +9948,10 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
 }
 
 // Whether a box hangs from a line by its bottom margin edge whatever is in it: a scroll container (CSS 2.1 §10.8.1), but
-// for a BUTTON, which is a button however it scrolls, and a flex or grid container, which has its items'
-// (`set_item_baselines`).
+// for a BUTTON, which is a button however it scrolls, a flex or grid container, which has its items'
+// (`set_item_baselines`), and a table, which has its first row's.
 fn hangs_by_edge(k: &Input) -> bool {
-    k.scrolls_y && !k.is_button && !matches!(k.display, DISPLAY_FLEX | DISPLAY_GRID)
-}
-// What a box hands its PARENT under the ATOMIC rules (CSS 2.1 §10.8.1's inline-block baseline), applied at every
-// level of the recursion: one that hangs by its edge masks everything inside it, anything else hands over what its own
-// children gave it. `Box::inline_block_baseline` is only that second half, so a table's CELL, ROW or ROW GROUP that is
-// itself a scroll container needs this on top of it (the line is 22 tall, not 18).
-fn atomic_baseline_of(b: usize, inner: Option<f64>, inputs: &[Cell<Input>], boxes: &[Box]) -> Option<f64> {
-    let k = inputs[b].get();
-    if hangs_by_edge(&k) { Some(boxes[b].h + Input::m(k.mb)) } else { inner }
+    k.scrolls_y && !k.is_button && !matches!(k.display, DISPLAY_FLEX | DISPLAY_GRID | DISPLAY_TABLE)
 }
 // The baseline box `b` of record `k` gives by itself, its first or its `last`: within its border box where it scrolls,
 // and none where its contents give none.
@@ -9869,13 +9959,31 @@ fn own_baseline(k: &Input, b: &Box, last: bool) -> Option<f64> {
     let own = if last { b.last_baseline } else { b.first_baseline };
     own.filter(|_| !k.contained).map(|o| if k.scrolls_y { o.clamp(0.0, b.h) } else { o })
 }
+// …as flex or grid container `n`, which it is an item of, aligns it by along its `axis` (0 its inline one, 1 its block one),
+// from the near side of its border box there: its own, where its blocks stack along that axis, else the one synthesized
+// from that box (CSS Box Alignment 3 §9.1) — its line-under edge, or the middle of it where the baseline `n`'s lines align
+// on is the central one.
+fn item_baseline(n: &Input, k: &Input, b: &Box, axis: usize, last: bool) -> f64 {
+    let own = match axis {
+        0 => b.orthogonal_baselines[last as usize].filter(|_| !k.contained).map(|o| if k.scrolls_y { o.clamp(0.0, b.w) } else { o }),
+        _ => own_baseline(k, b, last),
+    };
+    let (size, wm) = (if axis == 0 { b.w } else { b.h }, k.baseline_mode(n, axis));
+    match own {
+        Some(own) if crate::writing_modes::blocks_from_far(wm, n.wm) => size - own,
+        Some(own) => own,
+        None if n.central_lines => size / 2.0,
+        None if crate::writing_modes::under_is_far(wm, n.wm) => size,
+        None => 0.0,
+    }
+}
 // What the `items` of a flex container's line, or of a grid's row, make its baseline, its first or its `last`, in its
 // coordinates: the one those `aligned` by such a baseline share, else by the other one, else item `end`'s — the first or
-// the last — the bottom edge of one with none.
-fn items_baseline(items: impl Iterator<Item = usize> + Clone, end: usize, last: bool, aligned: impl Fn(usize, bool) -> bool, inputs: &[Cell<Input>], boxes: &[Box]) -> Option<f64> {
+// the last (`item_baseline`).
+fn items_baseline(n: &Input, items: impl Iterator<Item = usize> + Clone, end: usize, last: bool, aligned: impl Fn(usize, bool) -> bool, inputs: &[Cell<Input>], boxes: &[Box]) -> Option<f64> {
     let sharing = |last: bool| items.clone().find(|&c| aligned(c, last)).map(|c| (c, last));
     let (c, by_last) = sharing(last).or_else(|| sharing(!last)).unwrap_or((end, last));
-    Some(boxes[c].y + own_baseline(&inputs[c].get(), &boxes[c], by_last).unwrap_or(boxes[c].h))
+    Some(boxes[c].y + item_baseline(n, &inputs[c].get(), &boxes[c], 1, by_last))
 }
 // The baselines a FLEX or GRID container `n` takes from its items — and the one it hangs from a line by, its first — within
 // its border box where it scrolls (CSS Align 3 §9.1).
@@ -9888,14 +9996,15 @@ fn set_item_baselines(n: &Input, container: &mut Box, first: Option<f64>, last: 
 }
 // A container's first / last baseline from its children in the given order — the first that has a first
 // baseline and the last that has a last baseline, each offset by the child's relative top; out-of-flow and
-// floated children give none.
-fn child_baselines(order: impl Iterator<Item = usize> + Clone, inputs: &[Cell<Input>], boxes: &[Box]) -> (Option<f64>, Option<f64>, Option<f64>) {
+// floated children give none, nor does one whose blocks stack the opposite way to those of the container, `n`, nor the
+// rendered legend of a fieldset, which is outside the box its contents are in (HTML §15.3.13).
+fn child_baselines(n: &Input, order: impl Iterator<Item = usize> + Clone, inputs: &[Cell<Input>], boxes: &[Box]) -> (Option<f64>, Option<f64>, Option<f64>) {
     let mut first = None;
     let mut last = None;
     let mut inline_block = None;
     for c in order {
         let cn = inputs[c].get();
-        if cn.out_of_flow != 0 || cn.float_kind != 0 || cn.contained {
+        if cn.out_of_flow != 0 || cn.float_kind != 0 || cn.contained || cn.opposes(n) || cn.legend_align != 0 {
             continue;
         }
         if first.is_none() {
@@ -10333,10 +10442,11 @@ fn place_out_of_flow(
         if declared.area_start < 0 {
             (x, y, w, h)
         } else {
-            // (…the area of a grid the box names lines of)
+            // (…the area of a grid the box names lines of, in the grid's own frame)
+            let size = if crate::writing_modes::is_vertical(cbn.wm) { [h, w] } else { [w, h] };
             let [left, top, right, bottom] = declared.cb_rect;
-            let [(left, right), (top, bottom)] = [(left, right, w), (top, bottom, h)].map(|(start, end, full)| (if is_auto(start) { 0.0 } else { start }, if is_auto(end) { full } else { end }));
-            let rect = [left, top, (right - left).max(0.0), (bottom - top).max(0.0)];
+            let [(left, right), (top, bottom)] = [(left, right, size[0]), (top, bottom, size[1])].map(|(start, end, full)| (if is_auto(start) { 0.0 } else { start }, if is_auto(end) { full } else { end }));
+            let rect = crate::writing_modes::physical_rect(cbn.wm, [left, top, (right - left).max(0.0), (bottom - top).max(0.0)], size);
             area = Some(rect);
             (x + rect[0], y + rect[1], rect[2], rect[3])
         }
@@ -10893,6 +11003,8 @@ mod tests {
             self_sizes: false,
             orthogonal: false,
             wm: 0,
+            subgrid_tracks: 0,
+            central_lines: false,
             orth_room: f64::NAN,
             decl_edges_x: 0.0,
             decl_edges_y: 0.0,
@@ -10971,8 +11083,8 @@ mod tests {
         b.height = 30.0;
         let inputs = vec![blk(0.0, -1), a, b];
         let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
-        assert_eq!(bx[1], Box { nid: 1.0, x: 0.0, y: 0.0, w: 800.0, h: 50.0, first_baseline: None, last_baseline: None, inline_block_baseline: None, natural_h: None, clamped_h: false, cb_w: Some(800.0), used_margins: None, rel: [0.0; 2], edges: Some([0.0; 12]), out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None });
-        assert_eq!(bx[2], Box { nid: 2.0, x: 0.0, y: 50.0, w: 800.0, h: 30.0, first_baseline: None, last_baseline: None, inline_block_baseline: None, natural_h: None, clamped_h: false, cb_w: Some(800.0), used_margins: None, rel: [0.0; 2], edges: Some([0.0; 12]), out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None });
+        assert_eq!(bx[1], Box { nid: 1.0, x: 0.0, y: 0.0, w: 800.0, h: 50.0, first_baseline: None, last_baseline: None, inline_block_baseline: None, orthogonal_baselines: [None; 2], natural_h: None, clamped_h: false, cb_w: Some(800.0), used_margins: None, rel: [0.0; 2], edges: Some([0.0; 12]), out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None });
+        assert_eq!(bx[2], Box { nid: 2.0, x: 0.0, y: 50.0, w: 800.0, h: 30.0, first_baseline: None, last_baseline: None, inline_block_baseline: None, orthogonal_baselines: [None; 2], natural_h: None, clamped_h: false, cb_w: Some(800.0), used_margins: None, rel: [0.0; 2], edges: Some([0.0; 12]), out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None });
         assert_eq!(bx[0].h, 80.0); // root auto height = 50 + 30
     }
 
@@ -11145,7 +11257,7 @@ mod tests {
         let inputs = vec![blk(0.0, -1), owner, f];
         let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!(bx[1].h, 120.0); // owner contains the float
-        assert_eq!(bx[2], Box { nid: 2.0, x: 0.0, y: 0.0, w: 80.0, h: 120.0, first_baseline: None, last_baseline: None, inline_block_baseline: None, natural_h: None, clamped_h: false, cb_w: Some(800.0), used_margins: None, rel: [0.0; 2], edges: Some([0.0; 12]), out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None });
+        assert_eq!(bx[2], Box { nid: 2.0, x: 0.0, y: 0.0, w: 80.0, h: 120.0, first_baseline: None, last_baseline: None, inline_block_baseline: None, orthogonal_baselines: [None; 2], natural_h: None, clamped_h: false, cb_w: Some(800.0), used_margins: None, rel: [0.0; 2], edges: Some([0.0; 12]), out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None });
     }
 
     #[test]
