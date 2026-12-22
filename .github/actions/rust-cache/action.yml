@@ -1,0 +1,40 @@
+name: Rust build cache
+description: The extension's cargo build carried across runs, V8's prebuilt library included
+
+inputs:
+  key:
+    description: What tells this job's build from another's (rust-cache's `key`)
+    default: ''
+  save-if:
+    description: Whether this job saves the build (rust-cache's `save-if`)
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    - uses: Swatinem/rust-cache@v2
+      with:
+        key: ${{ inputs.key }}
+        save-if: ${{ inputs.save-if }}
+
+    # The v8 crate's build script downloads V8's prebuilt library to a gn_out directory three levels above its OUT_DIR
+    # (target/release, or target/release/build as newer cargos lay it out), which rust-cache deletes before
+    # it saves. A warm build does without it, the crate's rlib holding a copy — until something the crate depends
+    # on is built anew (a changed Cargo.lock): it is then compiled again, its build script not run again, and there is no
+    # library to link. So the library has a cache of its own (saved before rust-cache cleans up: a job's post steps run
+    # last to first)…
+    - id: version
+      shell: bash
+      run: echo "v8=$(grep -A1 '^name = "v8"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')" >> "$GITHUB_OUTPUT"
+    - id: library
+      uses: actions/cache@v6
+      with:
+        path: |
+          target/release/gn_out
+          target/release/build/gn_out
+        key: rusty-v8-${{ steps.version.outputs.v8 }}-${{ runner.os }}-${{ runner.arch }}
+
+    # …and where that has none, the crate is built from the start, download included.
+    - if: steps.library.outputs.cache-hit != 'true'
+      shell: bash
+      run: cargo clean --release -p v8

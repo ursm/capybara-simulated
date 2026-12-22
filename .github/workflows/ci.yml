@@ -43,7 +43,7 @@ jobs:
       # none for the gem's own checkout — with the runner's Rust toolchain; the v8 crate downloads its prebuilt V8. The
       # build's target directory is cached across runs, so a warm one recompiles only what changed; the three shards of
       # a Ruby build the same thing, so one of them saves it.
-      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/rust-cache
         with:
           key: ruby-${{ matrix.ruby }}
           save-if: ${{ matrix.shard == 1 }}
@@ -107,7 +107,7 @@ jobs:
 
       # The run loads the csim_native extension (V8 + the native DOM), which `bundle install` does not build for the
       # gem's own checkout — `rake compile` does.
-      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/rust-cache
       - run: bundle exec rake compile
 
       # A bare `rspec` (no ci-rspec retry): the counts are deterministic, so a red is a real
@@ -126,7 +126,7 @@ jobs:
         with:
           ruby-version: '4.0'
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/rust-cache
         with:
           key: native-tests
       - run: cargo test --release --locked -p csim_native
