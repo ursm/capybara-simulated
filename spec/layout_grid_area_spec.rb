@@ -175,4 +175,17 @@ RSpec.describe 'an out-of-flow box in the area of a grid' do
       %w[0px 174.9px -10px 20.5px]    # Chrome: 0px 174.891px -10px 20.5px
     ])
   end
+
+  # The columns of a vertical grid run down the page and its rows across it, from its right edge in `vertical-rl`: the area an
+  # absolutely positioned box of it is placed in is theirs (CSS Grid 2 §10.1). Chrome's and Firefox's figures.
+  it 'lays an absolutely positioned box in the area of a vertical grid' do
+    expect_boxes(
+      '<div style="display:grid;position:relative;writing-mode:vertical-rl;width:200px;height:150px;grid-template-columns:40px 60px;grid-template-rows:30px 50px"><div class="m" style="position:absolute;grid-column:2;grid-row:2;inset:0"></div><div class="m" style="position:absolute;grid-column:1;grid-row:2/4;inset:5px"></div></div>' =>
+        [[0, 40, 170, 110], [5, 5, 160, 140]],
+      '<div style="display:grid;position:relative;writing-mode:vertical-lr;width:200px;height:150px;grid-template-columns:40px 60px;grid-template-rows:30px 50px"><div class="m" style="position:absolute;grid-column:2;grid-row:2;inset:0"></div><div class="m" style="position:absolute;grid-column:2;grid-row:1;width:10px;height:10px;align-self:end;justify-self:end"></div></div>' =>
+        [[30, 40, 170, 110], [190, 140, 10, 10]],
+      '<div style="display:grid;position:relative;direction:rtl;writing-mode:vertical-rl;width:200px;height:150px;grid-template-columns:40px 60px;grid-template-rows:30px 50px"><div class="m" style="position:absolute;grid-column:2;grid-row:2;inset:0"></div></div>' =>
+        [[0, 0, 170, 110]]
+    )
+  end
 end

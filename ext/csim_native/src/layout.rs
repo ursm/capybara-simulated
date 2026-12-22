@@ -10333,10 +10333,11 @@ fn place_out_of_flow(
         if declared.area_start < 0 {
             (x, y, w, h)
         } else {
-            // (…the area of a grid the box names lines of)
+            // (…the area of a grid the box names lines of, in the grid's own frame)
+            let size = if crate::writing_modes::is_vertical(cbn.wm) { [h, w] } else { [w, h] };
             let [left, top, right, bottom] = declared.cb_rect;
-            let [(left, right), (top, bottom)] = [(left, right, w), (top, bottom, h)].map(|(start, end, full)| (if is_auto(start) { 0.0 } else { start }, if is_auto(end) { full } else { end }));
-            let rect = [left, top, (right - left).max(0.0), (bottom - top).max(0.0)];
+            let [(left, right), (top, bottom)] = [(left, right, size[0]), (top, bottom, size[1])].map(|(start, end, full)| (if is_auto(start) { 0.0 } else { start }, if is_auto(end) { full } else { end }));
+            let rect = crate::writing_modes::physical_rect(cbn.wm, [left, top, (right - left).max(0.0), (bottom - top).max(0.0)], size);
             area = Some(rect);
             (x + rect[0], y + rect[1], rect[2], rect[3])
         }
