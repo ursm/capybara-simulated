@@ -444,6 +444,9 @@ legend[align=left i] { justify-self: left; }
 legend[align=center i] { justify-self: center; }
 legend[align=right i] { justify-self: right; }
 
+/* 15.6 Frames and framesets: laid out by their grid whatever they declare (walk.rs `frameset`; Chrome and Firefox). */
+frameset, frame { display: block !important; float: none !important; position: static !important; }
+
 /* 15.4 Replaced elements */
 iframe { border: 2px inset; }
 img:is([sizes="auto" i], [sizes^="auto," i]) { contain: size !important; contain-intrinsic-size: 300px 150px; }

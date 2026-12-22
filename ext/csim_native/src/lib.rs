@@ -190,6 +190,7 @@ mod mutation_observers;
 mod foreign_observations;
 mod frame_navigation;
 mod frame_response;
+mod framesets;
 mod worker_import;
 mod load_gates;
 mod navigables;

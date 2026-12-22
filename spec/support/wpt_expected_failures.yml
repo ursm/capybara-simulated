@@ -56704,16 +56704,8 @@ html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-tal
 html/rendering/non-replaced-elements/the-frameset-and-frame-elements/frameset-visibility-hidden.html:
 - "== html/rendering/non-replaced-elements/the-frameset-and-frame-elements/reference/empty-ref.html
   (both renderings blank)"
-html/rendering/non-replaced-elements/the-frameset-and-frame-elements/large-cols-abssize.html:
-- "== html/rendering/non-replaced-elements/the-frameset-and-frame-elements/reference/green-ref.html"
-html/rendering/non-replaced-elements/the-frameset-and-frame-elements/large-cols-percentage.html:
-- "== html/rendering/non-replaced-elements/the-frameset-and-frame-elements/reference/green-ref.html"
 html/rendering/non-replaced-elements/the-frameset-and-frame-elements/large-cols-relsize.html:
 - A large relative value should not produce weird sizes.
-html/rendering/non-replaced-elements/the-frameset-and-frame-elements/large-rows-abssize.html:
-- "== html/rendering/non-replaced-elements/the-frameset-and-frame-elements/reference/green-ref.html"
-html/rendering/non-replaced-elements/the-frameset-and-frame-elements/large-rows-percentage.html:
-- "== html/rendering/non-replaced-elements/the-frameset-and-frame-elements/reference/green-ref.html"
 html/rendering/non-replaced-elements/the-frameset-and-frame-elements/large-rows-relsize.html:
 - A large relative value should not produce weird sizes.
 html/rendering/replaced-elements/attributes-for-embedded-content-and-images/canvas-aspect-ratio.html:
