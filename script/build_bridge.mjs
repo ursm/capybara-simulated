@@ -6,11 +6,15 @@
 // `globalThis` it still reaches there. `Date` is not among them: the platform's own is the virtual clock's (timers.js
 // puts it in place), which a bare `Date` has to keep meaning. Nor is one an engine exposes only behind a runtime flag
 // (`Float16Array`) or installs after the snapshot the bundle is built into (`SharedArrayBuffer`, `WebAssembly`): it
-// would be captured as undefined.
+// would be captured as undefined. The packages it bundles — none, today — are recorded for the third-party notices
+// (bundled_packages.mjs).
 import * as esbuild from 'esbuild';
 import { INTRINSICS, intrinsicArguments } from './bundle_intrinsics.mjs';
+import { recordBundledPackages } from './bundled_packages.mjs';
 
-await esbuild.build({
+const OUTFILE = 'lib/capybara/simulated/js/bridge.bundle.js';
+
+const { metafile } = await esbuild.build({
   entryPoints: ['lib/capybara/simulated/js/src/bridge.entry.js'],
   bundle:      true,
   format:      'iife',
@@ -19,7 +23,8 @@ await esbuild.build({
   // and the generated bindings' — while the `__name` it calls for every function made, at every call that makes one
   // (`listOf`'s on each walk), defined a property through the page's `Object.prototype`: a page's `get` or `set` there
   // made every one of them throw)
-  outfile:     'lib/capybara/simulated/js/bridge.bundle.js',
+  outfile:     OUTFILE,
+  metafile:    true,
   logLevel:    'warning',
   // (…one an engine lacks passed as undefined, as a bare reference to it would have thrown)
   // Strict, as the ES modules it is made of are: in sloppy code a page's `Error.prepareStackTrace` reads each frame's
@@ -29,3 +34,5 @@ await esbuild.build({
   banner: {js: `((${INTRINSICS.join(', ')}) => (() => {\n'use strict';`},
   footer: {js: `})())(${intrinsicArguments()});`}
 });
+
+recordBundledPackages(metafile, OUTFILE);

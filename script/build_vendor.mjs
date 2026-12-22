@@ -18,12 +18,14 @@
 // its own step, as it goes, is written there, so that the destination's backpressure is still asked before the next.
 //
 // A build that finds no file of the polyfill's to patch, or no literal, microtask queuing or pipe step in one to patch,
-// fails: a version that moved them would otherwise go out unpatched.
+// fails: a version that moved them would otherwise go out unpatched. The packages it bundles are recorded for the
+// third-party notices (bundled_packages.mjs).
 import * as esbuild from 'esbuild';
 import { parse } from 'acorn';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { INTRINSICS, intrinsicArguments } from './bundle_intrinsics.mjs';
+import { recordBundledPackages } from './bundled_packages.mjs';
 
 const INTERNAL_LIST = fileURLToPath(new URL('../vendor/src/internal-list.js', import.meta.url));
 const PLATFORM = fileURLToPath(new URL('../vendor/src/platform.js', import.meta.url));
@@ -142,7 +144,8 @@ const polyfillPatches = {
   }
 };
 
-await esbuild.build({
+const OUTFILE = 'vendor/js/vendor.bundle.js';
+const { metafile } = await esbuild.build({
   entryPoints: ['vendor/src/vendor.entry.js'],
   bundle:      true,
   format:      'iife',
@@ -151,9 +154,11 @@ await esbuild.build({
   globalName:  '__csimVendor',
   banner:      { js: `globalThis.__csimVendor = ((${INTRINSICS.join(', ')}, queueMicrotask) => {` },
   footer:      { js: `return __csimVendor; })(${intrinsicArguments()});` },
-  outfile:     'vendor/js/vendor.bundle.js',
+  outfile:     OUTFILE,
   plugins:     [polyfillPatches],
+  metafile:    true,
   logLevel:    'warning'
 });
 
 if (rewritten.size === 0) throw new Error('build_vendor: no file of web-streams-polyfill was loaded to patch');
+recordBundledPackages(metafile, OUTFILE);

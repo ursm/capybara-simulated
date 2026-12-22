@@ -134,7 +134,8 @@ jobs:
   # The gem as a user gets it: built, installed from the .gem — its extension compiled by RubyGems through
   # extconf.rb, as a source install compiles it — and required from outside the checkout, where nothing of the tree is
   # on the load path. `rake compile` (above) builds into the tree, which is how an extension installed where the
-  # require cannot find it went unnoticed. And the third-party notices the platform gems carry, held to Cargo.lock.
+  # require cannot find it went unnoticed. And the third-party notices the gems carry, held to Cargo.lock and to the
+  # packages the bundles record (pnpm-lock.yaml's versions).
   install:
     runs-on: ubuntu-latest
     # A cold build of the extension (no cache reaches RubyGems' build directory).
@@ -190,5 +191,5 @@ jobs:
 
       - run: pnpm run build
 
-      - name: The checked-in bundles must match their sources
-        run: git diff --exit-code vendor/js lib/capybara/simulated/js/bridge.bundle.js
+      - name: The checked-in bundles, and the packages they record for the notices, must match their sources
+        run: git diff --exit-code vendor/js lib/capybara/simulated/js/bridge.bundle.js script/third_party_notices/js

@@ -66,10 +66,11 @@ source gem, which compiles the extension during `bundle install`. That machine n
 
 ### Licenses
 
-The gem is MIT-licensed. A platform gem's extension statically links third-party code — V8 (BSD-3-Clause) and the
-libraries it is built with, the stylo style engine and its selector matcher (MPL-2.0), html5ever, the rav1d AV1 decoder
-(BSD-2-Clause), the OpenH264 decoder (BSD-2-Clause) and more: their notices are in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), which every gem carries. OpenH264 is compiled from its source, and
+The gem is MIT-licensed. Every gem's JavaScript bundles third-party code — web-streams-polyfill (MIT) — and a platform
+gem's extension statically links more — V8 (BSD-3-Clause) and the libraries it is built with, the stylo style engine
+and its selector matcher (MPL-2.0), html5ever, the rav1d AV1 decoder (BSD-2-Clause), the OpenH264 decoder
+(BSD-2-Clause) and others: their notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), which every gem
+carries. OpenH264 is compiled from its source, and
 Cisco's royalty-free H.264 patent license covers only the binaries Cisco itself distributes — so it does not cover this
 decoder; weigh that where H.264 patents matter to you.
 

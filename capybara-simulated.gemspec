@@ -34,7 +34,7 @@ Gem::Specification.new do |spec|
     'README.md',
     'CHANGELOG.md',
     'LICENSE',
-    'THIRD_PARTY_NOTICES.md'                        # what a platform gem's extension links in (script/third_party_notices.rb)
+    'THIRD_PARTY_NOTICES.md'                        # the JavaScript every gem bundles, and what a platform gem's extension links in (script/third_party_notices.rb)
   ]
   spec.bindir        = 'exe'
   spec.executables   = ['capybara-simulated']
