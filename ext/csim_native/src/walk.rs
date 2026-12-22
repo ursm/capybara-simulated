@@ -5978,6 +5978,7 @@ pub(crate) fn fresh_record() -> Input {
         self_sizes: false,
         orthogonal: false,
         wm: 0,
+        subgrid_tracks: 0,
         central_lines: false,
         orth_room: f64::NAN,
         decl_edges_x: 0.0,

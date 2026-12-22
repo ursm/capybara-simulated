@@ -195,6 +195,11 @@ RSpec.describe 'logical properties' do
     expect(computed('#f { display: flex }',
                     '<div id="f"><div id="t" style="min-width:auto"></div></div>', %w[minWidth]))
       .to eq(['auto'])
+    # …and a child with no box is no item: Chrome's, `none` and `contents` alike.
+    %w[none contents].each do |display|
+      expect(computed('#f { display: grid }', %(<div id="f"><div id="t" style="display:#{display}"></div></div>), %w[minWidth]))
+        .to eq(['0px'])
+    end
   end
 
   it 'agrees between a physical inset and its flow-relative twin' do

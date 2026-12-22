@@ -403,4 +403,18 @@ RSpec.describe 'grid track sizing' do
         [[0, 0, 60, 300], [0, 0, 82, 82]]
     )
   end
+
+  # A percentage of an item's edges is of nothing in what it asks of its column (CSS Sizing 3 §5.2.1), whatever its last
+  # layout resolved it to: `aspect-ratio: 2` in an 80px row is 160 of column, not twice what the padding left of the 80.
+  # Chrome's and Firefox's figures.
+  it 'takes a percentage of the edges of an item of a ratio for nothing in its contribution' do
+    expect_boxes(
+      '<div class="m" style="display:grid;width:300px;grid-template-columns:auto 1fr;grid-template-rows:80px"><div class="m" style="padding:10%;aspect-ratio:2">a</div><div class="m">x</div></div>' =>
+        [[0, 0, 300, 80], [0, 0, 160, 96], [160, 0, 140, 80]],
+      '<div class="m" style="display:grid;width:300px;grid-template-columns:auto auto;grid-template-rows:80px;justify-content:start"><div class="m" style="padding-top:10%;aspect-ratio:2">a</div><div class="m">x</div></div>' =>
+        [[0, 0, 300, 80], [0, 0, 160, 96], [160, 0, 10, 80]],
+      '<div class="m" style="display:grid;width:300px;grid-template-columns:auto 1fr;grid-template-rows:80px"><div class="m" style="margin-top:10%;aspect-ratio:2">a</div><div class="m">x</div></div>' =>
+        [[0, 0, 300, 80], [0, 16, 160, 80], [160, 0, 140, 80]]
+    )
+  end
 end

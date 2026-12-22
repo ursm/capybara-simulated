@@ -24,7 +24,7 @@
 use std::cell::Cell;
 
 pub(crate) mod grid;
-use grid::{GridMemo, TrackStore, align_frac, grid_intrinsic_widths, item_place, measure_grid, store_tracks, tracks_in};
+use grid::{GridMemo, TrackStore, align_frac, grid_intrinsic_widths, hand_again, handed_to, item_place, measure_grid, store_tracks, tracks_in};
 
 // Sentinels in the input record: a used value that is `auto` / `none` arrives as f64::NAN (the walk writes
 // NaN for auto width/height/margin and for absent min/max), distinguished from a real 0.
@@ -468,6 +468,10 @@ pub(crate) struct Input {
     pub(crate) grid_justify: u8,
     // …and its `align-content`, the same for its rows.
     pub(crate) grid_align: u8,
+    // …and what the grid it is an item of hands it of its own tracks, where it is a SUBGRID of it (CSS Grid 2 §9): the key of
+    // that in the pass's store (`grid::Handed`), made of all it holds — so a record that is the same has the same tracks.
+    // 0 for any other box.
+    pub(crate) subgrid_tracks: u64,
     // TABLE CELL: how its content sits in the row-tall box (§17.5.3) — 0 baseline (its first baseline meets the
     // row's), 1 top, 2 middle, 3 bottom.
     pub(crate) cell_valign: u8,
@@ -631,7 +635,7 @@ impl BitEq for f64 {
 macro_rules! bit_eq_by_eq {
     ($($t:ty),*) => { $(impl BitEq for $t { fn bit_eq(&self, o: &$t) -> bool { self == o } })* };
 }
-bit_eq_by_eq!(bool, u8, i32, u32, usize);
+bit_eq_by_eq!(bool, u8, i32, u32, u64, usize);
 impl<T: BitEq, const N: usize> BitEq for [T; N] {
     fn bit_eq(&self, o: &[T; N]) -> bool {
         self.iter().zip(o).all(|(a, b)| a.bit_eq(b))
@@ -666,7 +670,7 @@ impl InlineBox {
 }
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, orthogonal, wm, central_lines, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, orthogonal, wm, central_lines, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -790,6 +794,7 @@ impl Input {
             && inset_self.bit_eq(&o.inset_self)
             && grid_justify.bit_eq(&o.grid_justify)
             && grid_align.bit_eq(&o.grid_align)
+            && subgrid_tracks.bit_eq(&o.subgrid_tracks)
             && cell_valign.bit_eq(&o.cell_valign)
             && cell_pct_h_child.bit_eq(&o.cell_pct_h_child)
             && anon_group.bit_eq(&o.anon_group)
@@ -1087,14 +1092,16 @@ impl Input {
     // The writing mode the baselines of an item of flex or grid container `n` that lie across its `axis` (0 its inline one, 1
     // its block one) are of (CSS Box Alignment 3 §9.1): the item's own, where its blocks stack along that axis, else — "an
     // axis-compatible writing mode must be assumed" — the container's along its block axis, and along its inline one
-    // `horizontal-tb` for a vertical item and, for a horizontal one, `vertical-lr` or, right to left, `vertical-rl`.
+    // `horizontal-tb` for a vertical item and, for a horizontal one, `vertical-lr` or, right to left, `vertical-rl`. (…as the
+    // container runs: "if direction is rtl" is of the box itself there, where Chrome and Firefox both line an rtl item up
+    // with the ltr ones of its column, at the side the column starts.)
     fn baseline_mode(&self, n: &Input, axis: usize) -> u8 {
         use crate::writing_modes::{WM_HORIZONTAL_TB, WM_VERTICAL_LR, WM_VERTICAL_RL};
         match axis {
             _ if self.orthogonal == (axis == 0) => self.wm,
             1 => n.wm,
             _ if self.wm != WM_HORIZONTAL_TB => WM_HORIZONTAL_TB,
-            _ if self.rtl != 0 => WM_VERTICAL_RL,
+            _ if n.from_right() => WM_VERTICAL_RL,
             _ => WM_VERTICAL_LR,
         }
     }
@@ -1182,6 +1189,32 @@ impl Input {
         }
         let edge = |i: usize| bounded(self.edge_px[i] + self.edge_frac[i] * cb_w, self.edge_math[i], cb_w);
         Input { mt: edge(0), mr: edge(1), mb: edge(2), ml: edge(3), pt: edge(4), pr: edge(5), pb: edge(6), pl: edge(7), ..self }
+    }
+    // The record of a SUBGRID of its grid's columns or of its rows, or of both: "always stretched in its subgridded
+    // dimension(s): the align-self/justify-self properties on it are ignored, as are any specified width/height constraints"
+    // (CSS Grid 2 §9).
+    pub(crate) fn subgridded(self, [columns, rows]: [bool; 2]) -> Input {
+        let mut n = self;
+        let unsized_ = |n: &mut Input, sizes: [usize; 3]| {
+            for k in sizes {
+                (n.pct_sizes[k], n.pct_px[k], n.pct_math[k]) = (f64::NAN, 0.0, NO_MATH);
+            }
+        };
+        if columns {
+            [n.width, n.min_w, n.max_w, n.decl_w, n.decl_min_w, n.decl_max_w] = [f64::NAN; 6];
+            (n.width_kw, n.bound_kw) = (0, [0; 2]);
+            unsized_(&mut n, [0, 2, 3]);
+            n.grid_self[0] = GRID_STRETCH;
+            n.auto_margins &= !3;
+        }
+        if rows {
+            [n.height, n.min_h, n.max_h, n.decl_h, n.decl_min_h, n.decl_max_h] = [f64::NAN; 6];
+            (n.height_kw, n.height_bound_kw) = (0, [0; 2]);
+            unsized_(&mut n, [1, 4, 5]);
+            n.grid_self[1] = GRID_STRETCH;
+            n.auto_margins &= !12;
+        }
+        n
     }
     // An ORTHOGONAL FLOW ROOT's record the way the flow it sits in reads it: its sizes and edges turned out of its own frame
     // into its parent's — its width the parent's height, its inline padding and borders the parent's block ones (their sums
@@ -1282,9 +1315,9 @@ impl Input {
         let icb = ICB.with(Cell::get);
         if crate::writing_modes::is_vertical(self.wm) { icb[1] } else { icb[0] }
     }
-    // …and its heights alone.
+    // …and its heights alone, of the size `cb_h` its containing block has along them (an orthogonal flow root's its width).
     fn with_percent_heights(self, cb_h: f64) -> Input {
-        let Input { height, min_h, max_h, .. } = self.with_percent_sizes(0.0, cb_h);
+        let Input { height, min_h, max_h, .. } = self.with_percent_sizes(cb_h, cb_h);
         Input { height, min_h, max_h, ..self }
     }
     // …or, for a box with no percentage to resolve, only the note of the basis it was laid out on (`basis_w`): a record
@@ -4990,6 +5023,8 @@ pub(crate) struct Measured {
     runs_at: usize,
     // …and the tracks of the grids in it (`grid::UsedTracks`).
     tracks: Vec<(usize, grid::UsedTracks)>,
+    // …and what the subgrids in it were handed, which their records name.
+    handed: Vec<(u64, grid::HandedAxes)>,
     indef: u64,
     // …and the pass that last kept it or put it back (`MeasureCache::pass`).
     used: std::cell::Cell<u64>,
@@ -5004,6 +5039,7 @@ impl Measured {
             + self.floats.len()
             + self.left.len()
             + self.tracks.len()
+            + self.handed.len()
     }
 }
 #[derive(Default)]
@@ -5154,12 +5190,13 @@ impl Drop for MeasureCacheGuard<'_> {
         }
     }
 }
-// A subtree's layout state, for the check: its records, boxes, fragments, grid tracks and the indefinite-percentage
-// count.
+// A subtree's layout state, for the check and for a layout that is a question (`orthogonal_box`): its records, boxes,
+// fragments, text pieces, grid tracks and the indefinite-percentage count.
 struct MeasureState {
     inputs: Vec<Input>,
     boxes: Vec<Box>,
     frags: Vec<Vec<FragRow>>,
+    texts: Vec<Vec<TextRow>>,
     tracks: Vec<(usize, grid::UsedTracks)>,
     indef: u64,
 }
@@ -5169,6 +5206,7 @@ impl MeasureState {
             inputs: (i..i + n).map(|c| inputs[c].get()).collect(),
             boxes: boxes[i..i + n].to_vec(),
             frags: (i..i + n).map(frags_of).collect(),
+            texts: (i..i + n).map(texts_of).collect(),
             tracks: tracks_in(i..i + n),
             indef: INDEF_PCT_H_READS.with(|c| c.get()),
         }
@@ -5180,6 +5218,9 @@ impl MeasureState {
         boxes[i..i + self.boxes.len()].copy_from_slice(&self.boxes);
         for (k, rows) in self.frags.iter().enumerate() {
             store_frags(i + k, rows.clone());
+        }
+        for (k, rows) in self.texts.iter().enumerate() {
+            store_texts(i + k, rows.clone());
         }
         put_back_tracks(i, self.boxes.len(), &self.tracks);
         INDEF_PCT_H_READS.with(|c| c.set(self.indef));
@@ -5609,8 +5650,9 @@ fn orthogonal_contribution(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_t
     let block = orthogonal_box(i, inputs, runs, run_texts, grids, children)?.w;
     Some((block, block))
 }
-// …that is its box, its parent's way round, laid out at that inline size (in a layout of its own, its boxes discarded:
-// none of the boxes of the pass is written, and the answers it leaves stand for no contents, `contents_moved`).
+// …that is its box, its parent's way round, laid out at that inline size (in a layout of its own, its boxes discarded, and
+// all else it writes put back as it was: none of the boxes of the pass is written, no contents laid out in those stand for
+// these, and the answers it leaves stand for none, `contents_moved`).
 fn orthogonal_box(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Option<Box> {
     // (…a percentage of its edges of nothing, as anyone's are in an intrinsic contribution: Chrome's and Firefox's
     // `padding-left: 10%` vertical item of an `auto` column sizes it 16, its text's, and is 17.6 wide in it — and a
@@ -5618,23 +5660,20 @@ fn orthogonal_box(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[R
     let mut held = Held::new(inputs);
     held.hold(i, inputs[i].get().with_percent_edges(0.0).with_percent_heights(f64::NAN));
     let inline = orthogonal_inline_size(i, inputs, runs, run_texts, grids, children)?;
-    // (…its subtree's boxes as the pass starts them, and what is laid out into them standing for nothing afterwards)
+    // (…its subtree's boxes as the pass starts them: records are in tree order, so from it to the last of its last children)
+    let end = std::iter::successors(Some(i), |&at| children[at].last().copied()).last().unwrap_or(i) + 1;
     let mut scratch = ORTHOGONAL_SCRATCH.with(|s| std::mem::take(&mut *s.borrow_mut()));
     scratch.resize(inputs.len(), Box::at(0.0, [0.0; 4]));
-    let mut subtree = vec![i];
-    let mut k = 0;
-    while let Some(&at) = subtree.get(k) {
-        scratch[at] = Box::of(&inputs[at].get());
-        subtree.extend_from_slice(&children[at]);
-        k += 1;
-    }
+    (i..end).for_each(|at| scratch[at] = Box::of(&inputs[at].get()));
+    let before = MeasureState::of(i, end - i, inputs, &scratch);
+    (i..end).for_each(contents_moved);
     let failed = Cell::new(false);
     measure_in_frame(true, i, inline, f64::NAN, inputs, runs, run_texts, grids, children, &mut scratch, &failed, &mut FloatCtx::new(), 0.0, 0.0);
-    drop(held);
     let mut laid = scratch[i];
     laid.turn();
+    before.restore(i, inputs, &mut scratch);
     ORTHOGONAL_SCRATCH.with(|s| *s.borrow_mut() = scratch);
-    subtree.into_iter().for_each(contents_moved);
+    (i..end).for_each(contents_moved);
     (!failed.get()).then_some(laid)
 }
 thread_local! {
@@ -5773,7 +5812,8 @@ fn measure_chunk(
                 // (…an index into the pass's inline entries, as those of its fragment rows below)
                 block_part: now.block_part,
                 area_start: now.area_start,
-                cb_rect: if now.area_start >= 0 { kept_in.cb_rect } else { now.cb_rect },
+                // (…of a grid the chunk holds, that one's as its measure left it)
+                cb_rect: if now.area_start >= 0 && now.cb_index >= i as i32 { kept_in.cb_rect } else { now.cb_rect },
                 ..*kept_in
             });
         }
@@ -5786,6 +5826,7 @@ fn measure_chunk(
             store_texts(i + off, rows.iter().map(|r| { let mut r = *r; r[0] += shift; r }).collect());
         }
         put_back_tracks(i, root.n, &k.tracks);
+        hand_again(&k.handed);
         INDEF_PCT_H_READS.with(|n| n.set(n.get() + k.indef));
         Some(k.info)
     });
@@ -5851,6 +5892,7 @@ fn measure_chunk(
         return info;
     }
     let reaches_up = reaches_up(i, inputs, children);
+    let written: Vec<Input> = (i + 1..i + root.n).map(|c| inputs[c].get()).collect();
     let kept = Measured {
         root: at_rest,
         w: wb,
@@ -5862,7 +5904,8 @@ fn measure_chunk(
         left: fc.items[floats_at..].to_vec(),
         info,
         boxes: boxes[i..i + root.n].to_vec(),
-        inputs: (i + 1..i + root.n).map(|c| inputs[c].get()).collect(),
+        handed: handed_to(&written),
+        inputs: written,
         frags: (0..root.n).filter_map(|off| {
             let rows = frags_of(i + off);
             (!rows.is_empty()).then_some((off, rows))
@@ -7651,6 +7694,10 @@ fn measure_flex(
     let bl_asc: Vec<f64> = if !any_baseline { Vec::new() } else { (0..cnt).map(|p| {
         let c = kids[p];
         let k = inputs[c].get();
+        // (…of those alone: one that stretches may be laid out only once its line has a height, `owed`, and has none yet)
+        if !matches!(k.flex_cross_align, CROSS_BASELINE | CROSS_BASELINE_LAST) {
+            return 0.0;
+        }
         item_baseline(&n, &k, &boxes[c], 1, k.flex_cross_align == CROSS_BASELINE_LAST) + Input::m(k.mt)
     }).collect() };
     // …so the table is EMPTY when no item hangs from a baseline, and the readers say so themselves rather than
@@ -8975,10 +9022,11 @@ impl IwMemo {
     fn install(len: usize) -> Self {
         IwMemo(IW_MEMO.with(|m| m.borrow_mut().replace(IwAnswers { first: vec![None; len], others: Default::default() })))
     }
-    // The height a record is asked at, its bounds with it — a group's the one it hands its items — in one figure.
+    // The height a record is asked at, its bounds with it — a group's the one it hands its items, a subgrid's the tracks it is
+    // handed — in one figure.
     fn key(n: &Input) -> u64 {
         let mix = |h: u64, v: u64| (h ^ v).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(31);
-        [n.height.to_bits(), n.min_h.to_bits(), n.max_h.to_bits(), n.item_auto_height as u64, n.group_pct_h.to_bits()].into_iter().fold(0, mix)
+        [n.height.to_bits(), n.min_h.to_bits(), n.max_h.to_bits(), n.item_auto_height as u64, n.group_pct_h.to_bits(), n.subgrid_tracks].into_iter().fold(0, mix)
     }
 }
 impl Drop for IwMemo {
@@ -10947,6 +10995,7 @@ mod tests {
             self_sizes: false,
             orthogonal: false,
             wm: 0,
+            subgrid_tracks: 0,
             central_lines: false,
             orth_room: f64::NAN,
             decl_edges_x: 0.0,

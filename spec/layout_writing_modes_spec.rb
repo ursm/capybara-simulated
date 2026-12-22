@@ -360,4 +360,40 @@ RSpec.describe 'vertical writing modes', engine_global: true do
         [[0, 0, 300, 70], [0, 0, 300, 60], [0, 60, 300, 10]]
     )
   end
+
+  # A percentage of a size not known yet is `auto` in what a box contributes to its parent's intrinsic widths, and resolves
+  # once that size is known (CSS Sizing 3 §5.2.1) — the block size of an orthogonal box as the width of any other.
+  it 'takes a percentage of an orthogonal box\'s block size for auto in its contribution' do
+    expect_boxes(
+      '<div class="m" style="display:grid;grid-template-columns:auto;justify-content:start"><div class="m" style="writing-mode:vertical-lr;width:50%"><canvas width=100 height=10></canvas></div></div>' =>
+        [[0, 0, 300, 10], [0, 0, 50, 10]],
+      '<div class="m" style="display:grid;grid-template-columns:auto;justify-content:start"><div class="m" style="writing-mode:vertical-lr;width:50%"><div style="width:100px;height:10px"></div></div></div>' =>
+        [[0, 0, 300, 10], [0, 0, 50, 10]],
+      '<div class="m" style="display:grid;grid-template-columns:auto;justify-content:start"><div class="m" style="writing-mode:vertical-lr;max-width:50%"><div style="width:100px;height:10px"></div></div></div>' =>
+        [[0, 0, 300, 10], [0, 0, 50, 10]],
+      '<div class="m" style="float:left;writing-mode:horizontal-tb"><div class="m" style="writing-mode:vertical-lr;width:50%"><div style="width:100px;height:10px"></div></div></div>' =>
+        [[0, 0, 100, 10], [0, 0, 50, 10]],
+      '<div class="m" style="display:inline-flex"><div class="m" style="writing-mode:vertical-lr;width:50%"><div style="width:100px;height:10px"></div></div></div>' =>
+        [[0, 7, 100, 10], [0, 7, 50, 10]]
+    )
+  end
+
+  # The row of a vertical item is as tall as the item where its content is not what says so: its ratio, the percentages of
+  # its edges, and a table too short for its cells. Chrome's and Firefox's figures.
+  it 'sizes the row of a vertical item by its ratio, its edges and its table' do
+    expect_boxes(
+      '<div class="m" style="display:grid;grid-template-columns:60px"><div class="m" style="writing-mode:vertical-rl;aspect-ratio:1"></div><div class="m">next</div></div>' =>
+        [[0, 0, 300, 82], [0, 0, 60, 60], [0, 60, 60, 22]],
+      '<div class="m" style="display:grid;grid-template-rows:min-content"><div class="m" style="writing-mode:vertical-rl;aspect-ratio:1/2;min-width:40px">aa bb</div></div>' =>
+        [[0, 0, 300, 600], [0, 0, 300, 600]],
+      '<div class="m" style="display:grid"><div class="m" style="writing-mode:vertical-lr;padding:10%">aa</div></div>' =>
+        [[0, 0, 300, 79], [0, 0, 300, 79]],
+      '<div class="m" style="display:grid;grid-template-columns:auto 1fr"><div class="m" style="writing-mode:vertical-lr;padding:calc(5px + 5%)">aa bb</div><p class="m">x</p></div>' =>
+        [[0, 0, 300, 61], [0, 0, 32, 61], [32, 16, 268, 29]],
+      '<div class="m" style="display:grid"><table class="m" style="height:19px;writing-mode:vertical-lr"><tr><td>bb<td>a</table></div>' =>
+        [[0, 0, 300, 39], [0, 0, 300, 39]],
+      '<div class="m" style="display:grid;writing-mode:vertical-rl;float:left"><table class="m" style="writing-mode:horizontal-tb;width:10px"><tr><td>bb<td>a</table></div>' =>
+        [[0, 0, 39, 28], [0, 0, 39, 28]]
+    )
+  end
 end

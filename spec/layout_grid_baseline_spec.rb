@@ -158,4 +158,20 @@ RSpec.describe 'grid baseline alignment' do
         [[0, 31, 100, 22], [100, 22, 100, 31]]
     )
   end
+
+  # A horizontal item is lined up in its column with those of the other direction, at the side the grid's columns start:
+  # Chrome's and Firefox's figures. (CSS Box Alignment 3 §9.1 would "assume vertical-lr if direction is ltr and vertical-rl
+  # if direction is rtl" of the item itself, which puts the two in groups at opposite sides.)
+  it 'aligns the items of a column by their baselines whatever their direction' do
+    expect_boxes(
+      '<div class="m" style="display:grid;grid-template-columns:auto auto;justify-items:baseline"><div class="m">b</div><div class="m" style="direction:rtl">b</div></div>' =>
+        [[0, 0, 300, 22], [0, 0, 10, 22], [150, 0, 10, 22]],
+      '<div class="m" style="display:grid;grid-template-columns:50px 90px;direction:rtl;justify-items:baseline"><div class="m">a</div><div class="m" style="direction:ltr">b</div></div>' =>
+        [[0, 0, 300, 22], [290, 0, 10, 22], [240, 0, 10, 22]],
+      '<div class="m" style="display:grid;justify-items:last baseline"><div class="m">b</div><div class="m" style="direction:rtl">b</div><div class="m" style="margin-left:9px">cc</div></div>' =>
+        [[0, 0, 300, 66], [281, 0, 10, 22], [281, 22, 10, 22], [281, 44, 19, 22]],
+      '<div class="m" style="display:grid;grid-template-columns:50px 90px"><div class="m" style="width:211px;grid-column:2;justify-self:baseline;direction:rtl">x</div></div>' =>
+        [[0, 0, 300, 22], [50, 0, 211, 22]]
+    )
+  end
 end

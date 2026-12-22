@@ -1,9 +1,11 @@
 // CSS Grid 2: the grid a container declares (`GridSpec`, which the walk writes into the pass's `grids` stream and the
 // layout reads back from there), where its items go in it (§8, `Placement`), the sizing of its tracks (§11 and §12,
-// `size_tracks`: one algorithm, columns and rows alike), and the container's layout (`measure_grid`).
+// `size_tracks`: one algorithm, columns and rows alike), the tracks a SUBGRID has of it (§9, `Handed`), and the
+// container's layout (`measure_grid`).
 //
-// Not modelled: a `subgrid`'s ROWS (its columns the walk gives it as its parent's tracks).
+// Not modelled: a subgrid of another writing mode than its grid's, which is laid out as `none` (`walk/grid.rs` `subgridded`).
 use super::*;
+use std::rc::Rc;
 
 // ── the stream ───────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -30,7 +32,7 @@ pub(crate) const NAME_IN_TEMPLATE: f64 = 0.0;
 pub(crate) const NAME_IN_REPEAT: f64 = 1.0;
 pub(crate) const NAME_OF_AREA: f64 = 2.0;
 
-// An `auto-fill` / `auto-fit` repeat's kind, 0 where the template has none.
+// An `auto-fill` / `auto-fit` repeat's kind, 0 where the template has none. (A subgrid's is of its LINES' names, §7.2.8.)
 pub(crate) const REPEAT_FILL: f64 = 1.0;
 pub(crate) const REPEAT_FIT: f64 = 2.0;
 
@@ -40,13 +42,14 @@ pub(crate) struct AxisSpec {
     // The template's tracks, its auto repeat as one copy — starting at `repeat[0]`, `repeat[1]` long, of kind `repeat[2]`.
     pub(crate) tracks: Vec<[Side; 2]>,
     pub(crate) repeat: [f64; 3],
-    // The tracks `grid-template-areas` makes at least.
+    // The tracks `grid-template-areas` makes at least — a subgrid's, how many lines its `subgrid` names, its auto repeat
+    // as one copy.
     pub(crate) areas: usize,
     // `grid-auto-columns` / `grid-auto-rows`; none for `auto`.
     pub(crate) auto: Vec<[Side; 2]>,
-    // The gap, `[px, fraction, program]`.
+    // The gap, `[px, fraction, program]` — a NaN px a subgrid's `normal` one, which is its grid's.
     pub(crate) gap: [f64; 3],
-    // The named lines an item names: `[name, where, index]`.
+    // The named lines an item names, or a subgrid may: `[name, where, index]`, an area's two one after the other.
     pub(crate) names: Vec<[f64; 3]>,
 }
 // One of an item's two lines in an axis (§8.3): `[span, number, name]` — all 0 for `auto`, the number 0 for a name
@@ -57,8 +60,7 @@ pub(crate) struct GridSpec {
     // `grid-auto-flow`: whether it fills column by column, and whether it goes back for the holes it left.
     pub(crate) by_column: bool,
     pub(crate) dense: bool,
-    // Whether each axis is a SUBGRID's where the container is an item of a grid (§9) — which the grid it is in tells the
-    // lines it spans (`UsedAxis::subgrid`, `measure_grid`).
+    // Whether each axis is a SUBGRID's of the grid the container is an item of (§9), which hands it its tracks there.
     pub(crate) subgrid: [bool; 2],
     // Columns, then rows.
     pub(crate) axes: [AxisSpec; 2],
@@ -104,15 +106,15 @@ fn read_area(stream: &[f64]) -> ([Line; 2], &[f64], &[f64]) {
     ([line(0), line(3)], names, rest)
 }
 
-// One axis read back from the stream.
-#[derive(Clone, Copy)]
+// One axis read back from the stream — and what the grid hands it, a subgrid's.
+#[derive(Clone)]
 struct Axis<'a> {
     head: &'a [f64],
     tracks: &'a [f64],
     auto: &'a [f64],
     names: &'a [f64],
+    handed: Option<Rc<Handed>>,
 }
-#[derive(Clone, Copy)]
 struct Grid<'a> {
     by_column: bool,
     dense: bool,
@@ -121,8 +123,9 @@ struct Grid<'a> {
     items: &'a [f64],
 }
 impl<'a> Grid<'a> {
-    // The grid written at `at`, its `items` items; None where the stream does not hold it.
-    fn read(stream: &'a [f64], at: usize, items: usize) -> Option<Grid<'a>> {
+    // The grid written at `at`, its `items` items, a subgrid's axes with what it is `handed`; None where the stream does not
+    // hold it.
+    fn read(stream: &'a [f64], at: usize, items: usize, handed: HandedAxes) -> Option<Grid<'a>> {
         let mut rest = stream.get(at..)?;
         let mut take = |n: usize| {
             let (taken, left) = rest.split_at_checked(n)?;
@@ -132,9 +135,12 @@ impl<'a> Grid<'a> {
         let flow = take(GRID_HEAD)?;
         let mut axis = || {
             let head = take(AXIS_HEAD)?;
-            Some(Axis { head, tracks: take(head[0] as usize * TRACK_STRIDE)?, auto: take(head[1] as usize * TRACK_STRIDE)?, names: take(head[2] as usize * NAME_STRIDE)? })
+            Some(Axis { head, tracks: take(head[0] as usize * TRACK_STRIDE)?, auto: take(head[1] as usize * TRACK_STRIDE)?, names: take(head[2] as usize * NAME_STRIDE)?, handed: None })
         };
-        let axes = [axis()?, axis()?];
+        let mut axes = [axis()?, axis()?];
+        for (axis, handed) in axes.iter_mut().zip(handed) {
+            axis.handed = handed;
+        }
         Some(Grid { by_column: flow[0] != 0.0, dense: flow[1] != 0.0, holds_areas: flow[GRID_HOLDS_AREAS] != 0.0, axes, items: take(items * ITEM_STRIDE)? })
     }
     fn line(&self, item: usize, axis: usize, end: usize) -> Line {
@@ -145,10 +151,14 @@ impl<'a> Grid<'a> {
 impl Axis<'_> {
     fn has_percentage(&self) -> bool {
         let sides = self.tracks.chunks_exact(3).chain(self.auto.chunks_exact(3));
-        self.head[8] != 0.0 || !self.head[9].is_nan() || sides.map(|side| side[0]).any(|kind| matches!(kind, SIDE_PERCENT | SIDE_MATH | SIDE_FIT_PERCENT | SIDE_FIT_MATH))
+        self.handed.is_none() && (self.head[8] != 0.0 || !self.head[9].is_nan() || sides.map(|side| side[0]).any(|kind| matches!(kind, SIDE_PERCENT | SIDE_MATH | SIDE_FIT_PERCENT | SIDE_FIT_MATH)))
     }
+    // (…a subgrid's `normal` one 0 where it is no subgrid)
     fn gap(&self, basis: f64) -> f64 {
         let [px, frac, prog] = [self.head[7], self.head[8], self.head[9]];
+        if px.is_nan() {
+            return 0.0;
+        }
         bounded(px + if frac != 0.0 { frac * basis } else { 0.0 }, math_ref(prog), basis).max(0.0)
     }
     // The auto repeat — where its copy starts and how long that is — where the template has one.
@@ -159,6 +169,10 @@ impl Axis<'_> {
     // size, or a definite maximum (`max`); else as few as reach a definite minimum (`min`); else one.
     fn copies(&self, Room { size, min, max }: Room, gap: f64) -> usize {
         let Some((start, len)) = self.repeat() else { return 0 };
+        // (…a subgrid's as many as its lines leave room for beside the names it writes out)
+        if let Some(handed) = &self.handed {
+            return (handed.tracks.len() + 1).saturating_sub(self.head[3] as usize - len) / len;
+        }
         let basis = size;
         let fixed = |at: usize| {
             let t = Track::read(&self.tracks[at * TRACK_STRIDE..], basis);
@@ -185,6 +199,9 @@ impl Axis<'_> {
     // The explicit grid's tracks in this axis with `copies` copies of the auto repeat: how many the template makes, and
     // how many there are with the ones `grid-template-areas` adds.
     fn explicit(&self, copies: usize) -> [usize; 2] {
+        if let Some(handed) = &self.handed {
+            return [handed.tracks.len(); 2];
+        }
         let literal = self.tracks.len() / TRACK_STRIDE;
         let template = self.repeat().map_or(literal, |(_, len)| literal - len + copies * len);
         [template, template.max(self.head[3] as usize)]
@@ -210,22 +227,96 @@ impl Axis<'_> {
         let from = if at < 0 { at } else { at - template as i32 };
         Track::read(&self.auto[from.rem_euclid(autos as i32) as usize * TRACK_STRIDE..], basis)
     }
+    // The lines the template and its areas name, `(name, line, whether an area's)`: an area's two one after the other.
+    fn own_lines(&self, copies: usize) -> impl Iterator<Item = NamedLine> + '_ {
+        let repeat = self.repeat();
+        // (…a subgrid's names past its last line dropped, §7.2.8)
+        let last = self.handed.as_ref().map_or(i32::MAX, |handed| handed.tracks.len() as i32);
+        let lines = self.names.chunks_exact(NAME_STRIDE).flat_map(move |n| {
+            let at = n[2] as i32;
+            let (from, times, step) = match (n[1], repeat) {
+                (NAME_IN_REPEAT, Some((start, len))) => (start as i32 + at, copies, len as i32),
+                // (…after the repeat, which the index counts one copy of)
+                (NAME_IN_TEMPLATE, Some((start, len))) if at as usize >= start + len => (at + (copies as i32 - 1) * len as i32, 1, 0),
+                _ => (at, 1, 0),
+            };
+            (0..times as i32).map(move |k| (n[0], from + k * step, n[1] == NAME_OF_AREA))
+        });
+        lines.filter(move |&(_, line, area)| area || line <= last)
+    }
+    // …and those of the grid it is a subgrid of.
+    fn named_lines(&self, copies: usize) -> impl Iterator<Item = NamedLine> + '_ {
+        self.own_lines(copies).chain(self.handed.iter().flat_map(|handed| handed.names.iter().copied()))
+    }
     // The lines of the explicit grid called `name`, in order.
     fn lines_named(&self, name: f64, copies: usize) -> Vec<i32> {
-        let repeat = self.repeat();
-        let mut lines = Vec::new();
-        for n in self.names.chunks_exact(NAME_STRIDE).filter(|n| n[0] == name) {
-            let at = n[2] as i32;
-            match (n[1], repeat) {
-                (NAME_IN_REPEAT, Some((start, len))) => lines.extend((0..copies).map(|k| (start + k * len) as i32 + at)),
-                // (…after the repeat, which the index counts one copy of)
-                (NAME_IN_TEMPLATE, Some((start, len))) if at as usize >= start + len => lines.push(at + ((copies - 1) * len) as i32),
-                _ => lines.push(at),
-            }
-        }
+        let mut lines: Vec<i32> = self.named_lines(copies).filter(|n| n.0 == name).map(|n| n.1).collect();
         lines.sort_unstable();
         lines.dedup();
         lines
+    }
+}
+
+// ── subgrids (§9) ────────────────────────────────────────────────────────────────────────────────────────────────
+
+// A named line: its name, which one it is, and whether it is an area's.
+type NamedLine = (f64, i32, bool);
+// What a grid hands an item that is a SUBGRID of it in one axis: the tracks it spans there, in the subgrid's own order.
+#[derive(Debug)]
+pub(super) struct Handed {
+    // …as they are specified, and whether they are of a definite size's (`by_baseline`)
+    tracks: Vec<Track>,
+    definite: bool,
+    // …the gutter between them, which is the grid's gap before they are sized, and their sizes once they are
+    gutter: f64,
+    sizes: Option<Vec<f64>>,
+    // …the lines the grid names there: "the subgridded lines automatically receive the explicitly-assigned line names
+    // specified on the corresponding lines of the parent grid"
+    names: Vec<NamedLine>,
+    // …and, once the items are laid out, the most a member of each baseline-sharing group holds (`Laid::shims`).
+    deepest: Option<Vec<f64>>,
+}
+// …in each axis.
+pub(super) type HandedAxes = [Option<Rc<Handed>>; 2];
+impl Handed {
+    fn write(&self, key: &mut rustc_hash::FxHasher) {
+        use std::hash::Hash;
+        let bits = |v: &[f64]| v.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+        self.tracks.iter().map(Track::bits).collect::<Vec<_>>().hash(key);
+        (self.definite, self.gutter.to_bits()).hash(key);
+        self.sizes.as_deref().map(bits).hash(key);
+        self.deepest.as_deref().map(bits).hash(key);
+        self.names.len().hash(key);
+        self.names.iter().for_each(|(name, line, area)| (name.to_bits(), line, area).hash(key));
+    }
+}
+// What the pass has handed its subgrids, by a key made of all of it: a kept measure whose record carries the same key was
+// made with the same tracks, whichever pass that was in (and it holds what the subgrids in it were handed, for the pass it
+// is put back in: `handed_to`).
+thread_local! {
+    static HANDED: std::cell::RefCell<rustc_hash::FxHashMap<u64, HandedAxes>> = Default::default();
+}
+fn hand(axes: HandedAxes) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut key = rustc_hash::FxHasher::default();
+    for axis in &axes {
+        axis.is_some().hash(&mut key);
+        axis.iter().for_each(|axis| axis.write(&mut key));
+    }
+    let key = key.finish().max(1);
+    HANDED.with(|handed| handed.borrow_mut().insert(key, axes));
+    key
+}
+fn handed(key: u64) -> HandedAxes {
+    if key == 0 { [None, None] } else { HANDED.with(|handed| handed.borrow().get(&key).cloned()).unwrap_or_default() }
+}
+// …what the subgrids among `records` have been, each by its key — and those handed to them again, in another pass.
+pub(super) fn handed_to(records: &[Input]) -> Vec<(u64, HandedAxes)> {
+    records.iter().map(|record| record.subgrid_tracks).filter(|&key| key != 0).map(|key| (key, handed(key))).collect()
+}
+pub(super) fn hand_again(kept: &[(u64, HandedAxes)]) {
+    if !kept.is_empty() {
+        HANDED.with(|handed| handed.borrow_mut().extend(kept.iter().cloned()));
     }
 }
 
@@ -247,6 +338,17 @@ pub(crate) fn repeat_copies(n: i32, before: usize, body: usize) -> usize {
 struct Span {
     start: Option<i32>,
     len: i32,
+}
+impl Span {
+    // …in a subgrid of `count` tracks, which has no implicit ones: "each grid item's grid area is clamped to the subgrid's
+    // explicit grid" (§9), one outside it to its nearest track. (…one placed automatically along the major axis not before it
+    // is, "hypothetical implicit grid lines [being] used to resolve placement as usual": `Placement::within`. Chrome and
+    // Firefox.)
+    fn within(self, count: i32) -> Span {
+        let start = self.start.map(|start| start.clamp(0, count - 1));
+        let end = self.start.map_or(count, |start| (start + self.len).min(count));
+        Span { start, len: start.map_or(self.len.min(count), |start| (end - start).max(1)) }
+    }
 }
 // Line `n`'s position among `lines`, the named ones, or among the `count + 1` there are; one past them an implicit line,
 // which has every name (§8.3: "if not enough lines with that name exist, all implicit lines are assumed to have it").
@@ -373,7 +475,13 @@ impl Placement {
         // The auto-placement's axes: it fills the MINOR one and moves on along the MAJOR.
         let axes = if grid.by_column { [0, 1] } else { [1, 0] };
         let spans: Vec<[Span; 2]> = (0..items)
-            .map(|k| axes.map(|a| item_span(&grid.axes[a], grid.line(k, a, 0), grid.line(k, a, 1), copies[a], explicit[a])))
+            .map(|k| {
+                [0, 1].map(|m| {
+                    let a = axes[m];
+                    let span = item_span(&grid.axes[a], grid.line(k, a, 0), grid.line(k, a, 1), copies[a], explicit[a]);
+                    if grid.axes[a].handed.is_some() && (m == 1 || span.start.is_some()) { span.within(explicit[a]) } else { span }
+                })
+            })
             .collect();
         let bounds = |m: usize| {
             let lo = spans.iter().filter_map(|s| s[m].start).min().unwrap_or(0).min(0);
@@ -393,7 +501,7 @@ impl Placement {
                 .collect();
             let mut count = [0; 2];
             [count[axes[0]], count[axes[1]]] = [(major_hi as usize).max(items.div_ceil(minors)), if items == 0 { minor_hi as usize } else { minors }];
-            return Placement { origin: [0; 2], count, cells };
+            return Placement { origin: [0; 2], count, cells }.within(grid);
         }
         let mut taken = Taken { origin: [major_lo, minor_lo], majors: Vec::new() };
         let mut at: Vec<Option<[i32; 2]>> = spans.iter().map(|s| s[0].start.zip(s[1].start).map(|(a, b)| [a, b])).collect();
@@ -414,7 +522,10 @@ impl Placement {
                 minor += 1;
             }
             *cursor = minor + len[1];
-            minor_hi = minor_hi.max(minor + len[1]);
+            // (…a subgrid's no more than they were)
+            if grid.axes[axes[1]].handed.is_none() {
+                minor_hi = minor_hi.max(minor + len[1]);
+            }
             taken.take([major, minor], len);
             *at = Some([major, minor]);
         }
@@ -461,7 +572,20 @@ impl Placement {
                 placed.cells[k][axes[m]] = Tracks { start: (at.map_or(lo, |at| at[m]) - lo) as usize, len: spans[k][m].len as usize };
             }
         }
-        placed
+        placed.within(grid)
+    }
+    // …in the tracks there are, where the grid is a subgrid: an item placed automatically past the last of them is in it.
+    fn within(mut self, grid: &Grid) -> Placement {
+        for (a, axis) in grid.axes.iter().enumerate() {
+            let Some(handed) = &axis.handed else { continue };
+            let count = handed.tracks.len();
+            self.count[a] = count;
+            for cell in &mut self.cells {
+                let start = cell[a].start.min(count - 1);
+                cell[a] = Tracks { start, len: cell[a].len.min(count - start) };
+            }
+        }
+        self
     }
     // Which tracks of one axis there are, counted from the explicit grid's first: not the ones an `auto-fit` repeat made
     // and no item is in, which collapse with the gap beside them (§7.2.3.2) — the items' cells are counted without them
@@ -481,18 +605,6 @@ impl Placement {
         (0..self.count[axis]).filter(|&at| kept[at]).map(|at| at as i32 + self.origin[axis]).collect()
     }
 }
-// Which columns item `item` of the grid in `stream` takes, the first and how many — for a subgrid's walk, which takes its
-// parent's tracks from there. (A template with an auto repeat has no such answer before it is laid out: None.)
-pub(crate) fn item_columns(stream: &[f64], items: usize, item: usize) -> Option<(i32, usize)> {
-    let grid = Grid::read(stream, 0, items)?;
-    if grid.axes.iter().any(|a| a.repeat().is_some()) {
-        return None;
-    }
-    let placed = Placement::of(&grid, [0; 2], items);
-    let cell = placed.cells[item][0];
-    Some((cell.start as i32 + placed.origin[0], cell.len))
-}
-
 // ── track sizing (§12) ───────────────────────────────────────────────────────────────────────────────────────────
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -518,6 +630,27 @@ struct Track {
     max: Max,
 }
 impl Track {
+    const fn fixed(size: f64) -> Track {
+        Track { min: Min::Fixed(size), max: Max::Fixed(size) }
+    }
+    // What tells it from any other.
+    fn bits(&self) -> [u64; 4] {
+        let (min, least) = match self.min {
+            Min::Fixed(v) => (0, v),
+            Min::Auto => (1, 0.0),
+            Min::MinContent => (2, 0.0),
+            Min::MaxContent => (3, 0.0),
+        };
+        let (max, most) = match self.max {
+            Max::Fixed(v) => (0, v),
+            Max::Auto => (1, 0.0),
+            Max::MinContent => (2, 0.0),
+            Max::MaxContent => (3, 0.0),
+            Max::FitContent(v) => (4, v),
+            Max::Flex(v) => (5, v),
+        };
+        [min, least.to_bits(), max, most.to_bits()]
+    }
     // A track of the stream in an axis `basis` long: a percentage of an indefinite one is `auto` (§7.2.1).
     fn read(spec: &[f64], basis: f64) -> Track {
         let resolved = |kind: f64, val: f64, px: f64| {
@@ -579,6 +712,9 @@ struct Contribution {
     minimum: f64,
     min_content: f64,
     max_content: f64,
+    // …of an edge of a subgrid (`Member::is_edge`): what its track holds at least, and no limit of it — items across that one
+    // and others grow it as one with no item in it alone (Chrome and Firefox).
+    is_edge: bool,
 }
 // What an axis is sized under: a layout, or the container's own min-content or max-content size.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -675,6 +811,7 @@ impl Sizing<'_> {
             };
             self.base[at] = self.base[at].max(base);
             let limit = match track.max {
+                _ if item.is_edge => continue,
                 Max::MinContent => item.min_content,
                 Max::Auto | Max::MaxContent | Max::FitContent(_) => item.max_content.min(track.cap()),
                 Max::Fixed(_) | Max::Flex(_) => continue,
@@ -901,6 +1038,7 @@ fn distribute(code: u8, free: f64, n: usize) -> (f64, f64) {
 }
 // One axis of the grid, sized: its tracks and the gutter between them — the gap, and the space its content distribution
 // puts there, which an item across two tracks is as much wider by (§11.1).
+#[derive(Clone)]
 struct Sized {
     tracks: Vec<f64>,
     // …where each starts
@@ -918,7 +1056,8 @@ impl Sized {
         Sized { tracks, starts, gutter }
     }
     fn area(&self, tracks: Tracks) -> f64 {
-        self.tracks[tracks.range()].iter().sum::<f64>() + self.gutter * (tracks.len as f64 - 1.0)
+        // (…none where a subgrid's edges are more than the tracks at them)
+        (self.tracks[tracks.range()].iter().sum::<f64>() + self.gutter * (tracks.len as f64 - 1.0)).max(0.0)
     }
 }
 // How long `tracks` are with `gap` between them.
@@ -1009,6 +1148,7 @@ thread_local! {
 pub(super) struct GridMemo(Option<HeightReaders>);
 impl GridMemo {
     pub(super) fn install() -> Self {
+        HANDED.with(|handed| handed.borrow_mut().clear());
         GridMemo(HEIGHT_READERS.with(|m| m.borrow_mut().replace(None)))
     }
 }
@@ -1077,6 +1217,12 @@ struct Pass<'a> {
     children: &'a [Vec<usize>],
 }
 impl Pass<'_> {
+    // In which axes box `c` is a subgrid, where it is one in any.
+    fn subgrid_axes(&self, c: usize) -> Option<[bool; 2]> {
+        let item = self.inputs[c].get();
+        let at = usize::try_from(item.grid_start).ok().filter(|_| item.display == DISPLAY_GRID)?;
+        self.grids.get(at + GRID_SUBGRID).map(|&flags| [flags as u8 & 1 != 0, flags as u8 & 2 != 0]).filter(|flags| flags.contains(&true))
+    }
     // Item `c` with its percentages and its keyword bounds against its area (a NaN height: not known), as it is written
     // back — an orthogonal one's percentage heights, its inline sizing, `auto` against a height not known, as anyone's
     // are, where the inline space it has is the initial containing block's (CSS Writing Modes 4 §7.3.1): Chrome's and
@@ -1105,11 +1251,15 @@ impl Pass<'_> {
             return ask();
         }
         let raw = self.inputs[c].get();
-        if is_auto(area_h) && !raw.orthogonal {
-            return ask();
-        }
-        let held = raw.through_outer(|item| {
+        // (…whatever an earlier layout resolved its percentages to: those of its edges of nothing, as in any intrinsic
+        // contribution — css-sizing-3 §5.2.1; `orthogonal_box` for an orthogonal one — and of its heights `auto` against one
+        // not known)
+        let told = if raw.orthogonal { raw } else { raw.with_percent_edges(0.0) };
+        let held = told.through_outer(|item| {
             let item = item.with_percent_heights(area_h);
+            if is_auto(area_h) && !raw.orthogonal {
+                return item;
+            }
             let by_ratio = item.grid_self[1] == GRID_BY_RATIO && !(item.display == DISPLAY_TABLE && item.clip != 0);
             let stretched = is_auto(item.height) && item.height_kw == 0 && (item.grid_self[1] == GRID_STRETCH || by_ratio);
             if stretched { item.with_imposed_height(stretched_height(&item, area_h)) } else { item }
@@ -1131,9 +1281,16 @@ impl Pass<'_> {
         }
         self.in_area(c, area_h, || intrinsic_widths(c, self.inputs, self.runs, self.run_texts, self.grids, self.children))
     }
-    // …and an orthogonal one's min-content and max-content heights, its own inline axis.
+    // …and an orthogonal one's min-content and max-content heights, its own inline axis, where they are its content's: None
+    // where a layout says how tall it is — of a size it declares or its ratio makes, which its content may not fit in.
     fn orthogonal_heights(&self, c: usize) -> Widths {
-        frame_widths(c, self.inputs, self.runs, self.run_texts, self.grids, self.children)
+        let item = self.inputs[c].get();
+        if item.replaced || !is_auto(item.width) || item.aspect > 0.0 {
+            return None;
+        }
+        // (…with the percentages of its edges, of its area's width, which its intrinsic ones leave out)
+        let edges = item.pct_edges_x();
+        frame_widths(c, self.inputs, self.runs, self.run_texts, self.grids, self.children).map(|(min, max)| (min + edges, max + edges))
     }
 }
 // An item's MINIMUM contribution (§12.5, §6.6), outer sizes all: its min-content one where it declares its size, else its
@@ -1185,17 +1342,20 @@ struct Lines<'a> {
 impl<'a> Lines<'a> {
     fn of(placed: &mut Placement, axis: usize, spec: &Axis<'a>, copies: usize) -> Lines<'a> {
         let from = placed.origin[axis];
-        Lines { axis: *spec, copies, at: placed.collapse(axis, spec, copies), range: [from, from + placed.count[axis] as i32] }
+        Lines { axis: spec.clone(), copies, at: placed.collapse(axis, spec, copies), range: [from, from + placed.count[axis] as i32] }
     }
-    // Its tracks, with their percentages of `basis` — read off again where the rows' find a height to be of
-    // (`Laid::resolve_rows`).
+    // Its tracks — a subgrid's its grid's — with their percentages of `basis`, read off again where the rows' find a height to
+    // be of (`Laid::resolve_rows`).
     fn tracks(&self, basis: f64) -> Vec<Track> {
+        if let Some(handed) = &self.axis.handed {
+            return handed.tracks.clone();
+        }
         self.at.iter().map(|&at| self.axis.track(at, self.copies, basis)).collect()
     }
     // Where an out-of-flow box's `lines` are, the axis `sized`, from its content edge: NaN for an `auto` one, as one that
     // is not in the implicit grid is (§10.1).
     fn area(&self, lines: [Line; 2], names: &[f64], sized: &Sized) -> [f64; 2] {
-        let axis = Axis { names, ..self.axis };
+        let axis = Axis { names, ..self.axis.clone() };
         let span = item_span(&axis, lines[0], lines[1], self.copies, axis.explicit(self.copies)[1] as i32);
         let Some(start) = span.start else { return [f64::NAN; 2] };
         let end_of = |k: usize| sized.starts[k] + sized.tracks[k];
@@ -1227,7 +1387,42 @@ struct Laid<'a> {
     // …and how each item is aligned in its columns, and in its rows, by a baseline, where it is (`by_baseline`) — empty where
     // none is.
     baselines: [Vec<Option<Baseline>>; 2],
+    // …the items that are subgrids of it, by their place among `kids`, and in which axes (§9) — and, where it is one itself,
+    // its tracks in the axes it is handed them sized in.
+    subgrids: Vec<(usize, [bool; 2])>,
+    sized: [Option<Sized>; 2],
+    // …what it takes of the tracks at its edges in each axis, `[near, far]`: its margin, border and padding there; and of
+    // each side of a gutter, half of what its own gap is more than its grid's.
+    edges: [[f64; 2]; 2],
+    half_gap: [f64; 2],
+    from_right: bool,
     pass: Pass<'a>,
+}
+// A grid item as one axis of the grid sees it: one of its own, or — where a subgrid is in its place — one of that one's
+// (§9: "The subgrid's own grid items participate in the sizing of its parent grid in the subgridded dimension(s) and are
+// aligned to it in those dimensions").
+#[derive(Clone, Copy)]
+struct Member {
+    c: usize,
+    // …where it is among the grid's own items, None for a subgrid's.
+    own: Option<usize>,
+    tracks: Tracks,
+    // …what the subgrids it is in take of the tracks round it, `[near, far]`: "an extra layer of (potentially negative)
+    // margin".
+    outer: [f64; 2],
+    // …the size of its area in the other axis, a subgrid's: NaN where it is not known.
+    across: f64,
+    baseline: Option<Baseline>,
+    // …and whether it is no item but an edge of a subgrid: `outer` is all it asks for.
+    is_edge: bool,
+}
+// When a grid asks for its members: to size its columns (its rows given where they are known), to size its rows in its
+// columns, or laid out.
+#[derive(Clone, Copy)]
+enum Stage<'s> {
+    Columns(Option<&'s Sized>),
+    Rows(&'s Sized),
+    LaidOut,
 }
 // An item's baseline alignment in its column or its row (CSS Box Alignment 3 §9.2, §9.3): by its first baseline or its
 // `last`, and the baseline-sharing group it is in — the track's whose alignment context it takes part in, of the ones it
@@ -1244,7 +1439,7 @@ impl<'a> Laid<'a> {
     fn of(i: usize, n: &Input, content_w: f64, pass: Pass<'a>) -> Option<Laid<'a>> {
         // The in-flow items, in record order — the out-of-flow children join no track.
         let kids: Vec<usize> = pass.children[i].iter().copied().filter(|&c| pass.inputs[c].get().out_of_flow == 0).collect();
-        let grid = Grid::read(pass.grids, usize::try_from(n.grid_start).ok()?, kids.len())?;
+        let grid = Grid::read(pass.grids, usize::try_from(n.grid_start).ok()?, kids.len(), handed(n.subgrid_tracks))?;
         let room = |size: f64, min: f64, max: f64, edges: f64| {
             let inner = |v: f64| if is_auto(v) { v } else if n.border_box { (v - edges).max(0.0) } else { v };
             // (…the least winning where they cross: a NaN one bounds nothing)
@@ -1254,13 +1449,221 @@ impl<'a> Laid<'a> {
         let height = n.definite_content_h().unwrap_or(f64::NAN);
         let rows_room = room(height, n.min_h, n.max_h, n.edges_y());
         // (…a percentage gap of an indefinite size is nothing)
-        let gaps = [0, 1].map(|a| grid.axes[a].gap(if a == 0 { if is_auto(content_w) { 0.0 } else { content_w } } else { n.definite_content_h().unwrap_or(0.0) }));
+        let own_gaps = [0, 1].map(|a| grid.axes[a].gap(if a == 0 { if is_auto(content_w) { 0.0 } else { content_w } } else { n.definite_content_h().unwrap_or(0.0) }));
+        let half_gap = [0, 1].map(|a| match &grid.axes[a].handed {
+            Some(handed) if !grid.axes[a].head[7].is_nan() => (own_gaps[a] - handed.gutter) / 2.0,
+            _ => 0.0,
+        });
+        let gaps = [0, 1].map(|a| grid.axes[a].handed.as_ref().map_or(own_gaps[a], |handed| handed.gutter + 2.0 * half_gap[a]));
         let copies = [grid.axes[0].copies(columns_room, gaps[0]), grid.axes[1].copies(rows_room, gaps[1])];
         let mut placed = Placement::of(&grid, copies, kids.len());
         let lines = [0, 1].map(|a| Lines::of(&mut placed, a, &grid.axes[a], copies[a]));
         let tracks = [lines[0].tracks(content_w), lines[1].tracks(height)];
-        let baselines = [(0, content_w), (1, height)].map(|(a, size)| by_baseline(n, &kids, &placed.cells, a, &tracks[a], !is_auto(size), pass.inputs));
-        Some(Laid { kids, cells: placed.cells, tracks, lines, holds_areas: grid.holds_areas, gaps, rows_room, baselines, pass })
+        let baselines = [(0, content_w), (1, height)].map(|(a, size)| {
+            let definite = grid.axes[a].handed.as_ref().map_or(!is_auto(size), |handed| handed.definite);
+            by_baseline(n, &kids, &placed.cells, a, &tracks[a], definite, pass.inputs)
+        });
+        let subgrids = kids.iter().enumerate().filter_map(|(k, &c)| Some((k, pass.subgrid_axes(c)?))).collect();
+        let edges = [[Input::m(n.ml) + n.bl + n.pl, Input::m(n.mr) + n.br + n.pr], [Input::m(n.mt) + n.bt + n.pt, Input::m(n.mb) + n.bb + n.pb]];
+        let from_right = n.from_right();
+        let mut laid = Laid { kids, cells: placed.cells, tracks, lines, holds_areas: grid.holds_areas, gaps, rows_room, baselines, subgrids, sized: [None, None], edges, half_gap, from_right, pass };
+        for a in [0, 1] {
+            // (…its grid's, less what it takes of each: "the parent's grid tracks will be sized as specified, and … the
+            // subgrid's gutters will visually center-align with the parent grid's gutters", §9)
+            let Some(sizes) = laid.lines[a].axis.handed.as_ref().and_then(|handed| handed.sizes.as_ref()) else { continue };
+            let less = |(at, size): (usize, &f64)| size - laid.taken(a, Tracks { start: at, len: 1 }).iter().sum::<f64>();
+            let sizes: Vec<f64> = sizes.iter().enumerate().map(less).collect();
+            laid.tracks[a] = sizes.iter().map(|size| Track::fixed(size.max(0.0))).collect();
+            laid.sized[a] = Some(Sized::new(sizes, laid.gaps[a], f64::NAN, GRID_START));
+        }
+        Some(laid)
+    }
+    // What the grid, a subgrid, takes on each side of an item across its `tracks`, `[near, far]`: its edge at its first and
+    // its last track, else its half of the gutter (§9). Nothing in an axis of its own.
+    fn taken(&self, axis: usize, tracks: Tracks) -> [f64; 2] {
+        let Some(handed) = &self.lines[axis].axis.handed else { return [0.0; 2] };
+        let (first, last) = (tracks.start == 0, tracks.start + tracks.len == handed.tracks.len());
+        let at_edge = if axis == 0 && self.from_right { [last, first] } else { [first, last] };
+        [0, 1].map(|side| if at_edge[side] { self.edges[axis][side] } else { self.half_gap[axis] })
+    }
+    // Item `k`, a subgrid in the axes `flags`, handed the tracks it spans there: sized where they are, with the `deepest` of
+    // their baseline-sharing groups once that is known.
+    fn hand(&self, k: usize, flags: [bool; 2], sized: [Option<&Sized>; 2], deepest: [Option<&[f64]>; 2]) {
+        let cell = &self.pass.inputs[self.kids[k]];
+        let item = cell.get();
+        let axes = [0, 1].map(|a| {
+            flags[a].then(|| {
+                let Lines { axis, copies, at, .. } = &self.lines[a];
+                let range = self.cells[k][a].range();
+                let len = range.len() as i32;
+                // (…its columns run the other way where its direction is not the grid's)
+                let back = a == 0 && item.from_right() != self.from_right;
+                let order = |j: usize| if back { range.end - 1 - j } else { range.start + j };
+                let (tracks, definite) = match &axis.handed {
+                    Some(handed) => (&handed.tracks, handed.definite),
+                    None => (&self.tracks[a], a == 0 || !is_auto(self.rows_room.size)),
+                };
+                // (…a line by where it stands among the tracks there are, an `auto-fit` repeat's empty ones collapsed)
+                let first = range.start as i32;
+                let place = |line: i32| at.partition_point(|&track| track < line) as i32 - first;
+                let turned = |line: i32| if back { len - line } else { line };
+                let all: Vec<NamedLine> = axis.named_lines(*copies).collect();
+                let mut names = Vec::new();
+                let mut rest = &all[..];
+                while let [one, after @ ..] = rest {
+                    rest = after;
+                    let (name, line, area) = *one;
+                    if !area {
+                        names.extend(Some(place(line)).filter(|at| (0..=len).contains(at)).map(|at| (name, turned(at), false)));
+                    } else if let [(end_name, end, _), after @ ..] = after {
+                        // (…"its implicitly-assigned line names will be assigned to the first and/or last line of the subgrid
+                        // such that a named grid area exists representing that partially overlapped area")
+                        rest = after;
+                        let (start, end) = (place(line).max(0), place(*end).min(len));
+                        if start < end {
+                            let (start, end) = if back { (len - end, len - start) } else { (start, end) };
+                            names.extend([(name, start, true), (*end_name, end, true)]);
+                        }
+                    }
+                }
+                Rc::new(Handed {
+                    tracks: (0..range.len()).map(|j| tracks[order(j)]).collect(),
+                    definite,
+                    gutter: sized[a].map_or(self.gaps[a], |sized| sized.gutter),
+                    sizes: sized[a].map(|sized| (0..range.len()).map(|j| sized.tracks[order(j)]).collect()),
+                    names,
+                    // (…as the subgrid holds them itself, without what this one takes round it)
+                    deepest: deepest[a].map(|deepest| {
+                        (0..range.len()).flat_map(|j| [0, 1].map(|far| deepest[order(j) * 2 + far] - self.taken(a, Tracks { start: order(j), len: 1 })[far])).collect()
+                    }),
+                })
+            })
+        });
+        cell.set(Input { subgrid_tracks: hand(axes), ..item });
+    }
+    // The items `axis` is sized by and aligns, those of its subgrids for the subgrids.
+    fn members(&self, axis: usize, stage: Stage, failed: &Cell<bool>) -> Vec<Member> {
+        let mut members = Vec::with_capacity(self.kids.len());
+        let mut subgrids = self.subgrids.iter().peekable();
+        for (k, &c) in self.kids.iter().enumerate() {
+            let flags = subgrids.next_if(|subgrid| subgrid.0 == k).map(|subgrid| subgrid.1);
+            // (…laid out, it holds the tracks it was handed last)
+            match (flags, stage) {
+                (Some(flags), Stage::Columns(rows)) => self.hand(k, flags, [None, rows], [None; 2]),
+                (Some(flags), Stage::Rows(columns)) => self.hand(k, flags, [Some(columns), None], [None; 2]),
+                _ => {}
+            }
+            match flags.filter(|flags| flags[axis]) {
+                Some(_) => self.members_of(k, axis, stage, &mut members, failed),
+                None => members.push(Member {
+                    c,
+                    own: Some(k),
+                    tracks: self.cells[k][axis],
+                    outer: [0.0; 2],
+                    across: f64::NAN,
+                    baseline: self.baselines[axis].get(k).copied().flatten(),
+                    is_edge: false,
+                }),
+            }
+        }
+        members
+    }
+    // …those of item `k`, a subgrid in `axis`.
+    fn members_of(&self, k: usize, axis: usize, stage: Stage, members: &mut Vec<Member>, failed: &Cell<bool>) {
+        let Pass { inputs, .. } = self.pass;
+        let c = self.kids[k];
+        let (n, content_w) = match stage {
+            Stage::Columns(_) => (inputs[c].get().with_percent_edges(0.0), f64::NAN),
+            Stage::Rows(columns) => {
+                let area = [columns.area(self.cells[k][0]), f64::NAN];
+                let own = self.pass.on_area(c, area, failed);
+                (own, own.content_w(item_width(c, &own, area, self.pass, failed)))
+            }
+            Stage::LaidOut => (inputs[c].get(), f64::NAN),
+        };
+        let Some(grid) = Laid::of(c, &n, content_w, self.pass) else { return failed.set(true) };
+        let columns = match stage {
+            Stage::Rows(_) => match grid.column_contributions_ahead(&n, true) {
+                Some(asked) => Some(grid.size_columns(&n, &asked, content_w)),
+                None => return failed.set(true),
+            },
+            _ => None,
+        };
+        if !matches!(stage, Stage::LaidOut) {
+            grid.tell_rooms_ahead(&n);
+        }
+        // (…its items about to be laid out as the rows ask, which is none of its own layout)
+        if matches!(stage, Stage::Rows(_)) {
+            contents_moved(c);
+        }
+        let (across, inner) = match (stage, &columns) {
+            (Stage::Rows(_), Some(columns)) => (Some(columns), Stage::Rows(columns)),
+            (Stage::Columns(_), _) => (grid.sized[1].as_ref(), Stage::Columns(grid.sized[1].as_ref())),
+            _ => (None, Stage::LaidOut),
+        };
+        let [cell, count] = [self.cells[k][axis].start, self.cells[k][axis].len];
+        // (…what it takes at each edge the track there has room for, whatever is in it: Chrome and Firefox. §9 has a
+        // hypothetical item stand for it where that track is empty, as large as the closest one that is in a track with the
+        // edge added, across the empty tracks to that edge — which leaves the edge no room where one of its tracks is flexible
+        // or fixed, the others taking none: a `1fr auto` subgrid of one item would have it lie over the padding it is there
+        // "to account for".)
+        let back = axis == 0 && grid.from_right != self.from_right;
+        let place = |tracks: Tracks| cell + if back { count - tracks.start - tracks.len } else { tracks.start };
+        let [near, far] = grid.edges[axis];
+        let edge = |at: usize, outer: [f64; 2]| {
+            let tracks = Tracks { start: place(Tracks { start: at, len: 1 }), len: 1 };
+            (outer != [0.0; 2]).then_some(Member { c, own: None, tracks, outer, across: f64::NAN, baseline: None, is_edge: true })
+        };
+        let [at_near, at_far] = if axis == 0 && grid.from_right { [count - 1, 0] } else { [0, count - 1] };
+        if count == 1 {
+            members.extend(edge(0, [near, far]));
+        } else {
+            members.extend(edge(at_near, [near, 0.0]).into_iter().chain(edge(at_far, [0.0, far])));
+        }
+        members.extend(grid.members(axis, inner, failed).into_iter().map(|m| {
+            let [near, far] = grid.taken(axis, m.tracks);
+            Member {
+                own: None,
+                across: m.own.map_or(m.across, |k| across.map_or(f64::NAN, |across| across.area(grid.cells[k][1 - axis]))),
+                tracks: Tracks { start: place(m.tracks), ..m.tracks },
+                outer: [m.outer[0] + near, m.outer[1] + far],
+                baseline: m.baseline.map(|b| Baseline { track: place(Tracks { start: b.track, len: 1 }), ..b }),
+                ..m
+            }
+        }));
+    }
+    // The records a question about the columns writes in put back once it is answered: those told of the room they have
+    // (`tell_room_ahead`), those of its subgrids, handed their tracks, and of the items of theirs.
+    fn held(&self) -> Held<'a> {
+        let Pass { inputs, children, .. } = self.pass;
+        let mut held = Held::new(inputs);
+        let hold = |held: &mut Held, c: usize| held.hold(c, inputs[c].get());
+        self.kids.iter().filter(|&&c| inputs[c].get().orthogonal).for_each(|&c| hold(&mut held, c));
+        let mut within: Vec<usize> = self.subgrids.iter().map(|&(k, _)| self.kids[k]).collect();
+        within.iter().for_each(|&c| hold(&mut held, c));
+        while let Some(grid) = within.pop() {
+            for &c in &children[grid] {
+                hold(&mut held, c);
+                within.extend(self.pass.subgrid_axes(c).map(|_| c));
+            }
+        }
+        held
+    }
+    // Whether an item of item `k`, a subgrid in `axis`, is aligned there by a baseline.
+    fn aligns_within(&self, k: usize, axis: usize) -> bool {
+        let Pass { inputs, children, .. } = self.pass;
+        let mut within = vec![self.kids[k]];
+        while let Some(grid) = within.pop() {
+            for &c in children[grid].iter().filter(|&&c| inputs[c].get().out_of_flow == 0) {
+                let item = inputs[c].get();
+                if self.pass.subgrid_axes(c).is_some_and(|flags| flags[axis]) {
+                    within.push(c);
+                } else if item.grid_self[axis] & GRID_BASELINE != 0 {
+                    return true;
+                }
+            }
+        }
+        false
     }
     // The rows' percentages, and their gap's, of `height`, the one they came to as `auto` (§7.2.1; CSS Box Alignment 3
     // §8.3): whether there are any.
@@ -1293,74 +1696,83 @@ impl<'a> Laid<'a> {
             }
         }
     }
-    // The shims of items `ks` of grid `n` in `axis` (CSS Box Alignment 3 §9.3), each as `sized` says, by its place among them: how far each one
-    // aligned by a baseline is from the side of its area its group is aligned from, for its baseline to line up with the
-    // deepest of the group. 0 for each other item; empty where no item is aligned by one.
-    fn baseline_shims(&self, n: &Input, axis: usize, ks: &[usize], sized: &dyn Fn(usize) -> Box) -> Vec<f64> {
-        let baselines = &self.baselines[axis];
-        if baselines.is_empty() {
-            return Vec::new();
+    // The shims of `members` of grid `n` in `axis` (CSS Box Alignment 3 §9.3), each as `laid` says, by its place among them:
+    // how far each one aligned by a baseline is from the side of its area its group is aligned from, for its baseline to line
+    // up with the deepest of the group — and those deepest ones. 0 for each other item; empty where no item is aligned by one.
+    fn shims(&self, n: &Input, axis: usize, members: &[Member], laid: &dyn Fn(usize) -> Box) -> [Vec<f64>; 2] {
+        if members.iter().all(|m| m.baseline.is_none()) {
+            return [Vec::new(), Vec::new()];
         }
-        // (…what an item holds on that side of its baseline, its margin there with it)
-        let held = |(at, &k): (usize, &usize)| {
-            let item = self.pass.inputs[self.kids[k]].get();
-            baselines[k].map(|b| {
-                let laid = sized(at);
+        // (…what an item holds on that side of its baseline, its margin there with it, and what the subgrids it is in take)
+        let held = |(at, m): (usize, &Member)| {
+            let item = self.pass.inputs[m.c].get();
+            m.baseline.map(|b| {
+                let laid = laid(at);
                 let baseline = item_baseline(n, &item, &laid, axis, b.last);
                 let (size, [near, far]) = if axis == 0 { (laid.w, [item.ml, item.mr]) } else { (laid.h, [item.mt, item.mb]) };
-                (b, if b.far { size - baseline + Input::m(far) } else { baseline + Input::m(near) })
+                let own = if b.far { size - baseline + Input::m(far) } else { baseline + Input::m(near) };
+                let side = b.far as usize;
+                (b, own + m.outer[side] + self.taken(axis, Tracks { start: b.track, len: 1 })[side])
             })
         };
-        let held: Vec<_> = ks.iter().enumerate().map(held).collect();
+        let held: Vec<_> = members.iter().enumerate().map(held).collect();
         // (…the deepest of each group, by track, the ones aligned from its near side then its far: one a negative margin
-        // leaves holding less than nothing is the deepest of a group of its own all the same)
+        // leaves holding less than nothing is the deepest of a group of its own all the same. A subgrid's are its grid's.)
         let group = |b: Baseline| b.track * 2 + b.far as usize;
-        let mut deepest = vec![f64::NEG_INFINITY; self.tracks[axis].len() * 2];
+        let known = self.lines[axis].axis.handed.as_ref().and_then(|handed| handed.deepest.clone());
+        let mut deepest = known.unwrap_or_else(|| vec![f64::NEG_INFINITY; self.tracks[axis].len() * 2]);
         for &(b, v) in held.iter().flatten() {
             deepest[group(b)] = deepest[group(b)].max(v);
         }
-        held.iter().map(|h| h.map_or(0.0, |(b, v)| deepest[group(b)] - v)).collect()
+        [held.iter().map(|h| h.map_or(0.0, |(b, v)| deepest[group(b)] - v)).collect(), deepest]
     }
-    // What the items ask of the columns they span, each one's area as tall as `area_h` says. None where a width is not
-    // measured.
-    fn column_contributions(&self, n: &Input, definite: bool, area_h: &dyn Fn(usize) -> f64) -> Option<Vec<Contribution>> {
-        let widths = |k: usize| Some((k, self.pass.item_widths(self.kids[k], area_h(k))?));
-        let items = self.asking(0, definite).map(widths).collect::<Option<Vec<_>>>()?;
-        // (…an item whose blocks stack across the grid's lines aligned by the baselines of its own, any other by its edges)
-        let mut laid = vec![None; if self.baselines[0].is_empty() { 0 } else { self.kids.len() }];
-        let Pass { inputs, runs, run_texts, grids, children } = self.pass;
-        for &(k, _) in items.iter().filter(|&&(k, _)| self.baselines[0].get(k).is_some_and(Option::is_some)) {
-            let c = self.kids[k];
-            if inputs[c].get().orthogonal {
-                laid[k] = Some(self.pass.in_area(c, area_h(k), || orthogonal_box(c, inputs, runs, run_texts, grids, children))?);
+    // What the items ask of the columns they span, each one's area as tall as `area_h` says — a subgrid's, as the `rows` make
+    // it where they are known. None where a width is not measured.
+    fn column_contributions(&self, n: &Input, definite: bool, rows: Option<&Sized>, area_h: &dyn Fn(usize) -> f64) -> Option<Vec<Contribution>> {
+        let failed = Cell::new(false);
+        let _held = self.held();
+        let mut members = self.members(0, Stage::Columns(rows), &failed);
+        self.keep_asking(0, definite, &mut members);
+        let tall = |m: &Member| m.own.map_or(m.across, area_h);
+        let widths = |m: &Member| {
+            if m.is_edge {
+                return Some((0.0, 0.0));
             }
+            self.pass.item_widths(m.c, tall(m))
+        };
+        let sizes = members.iter().map(widths).collect::<Option<Vec<_>>>()?;
+        // (…an item whose blocks stack across the grid's lines aligned by the baselines of its own, any other by its edges)
+        let mut laid = vec![None; if members.iter().any(|m| m.baseline.is_some()) { members.len() } else { 0 }];
+        let Pass { inputs, runs, run_texts, grids, children } = self.pass;
+        for (m, laid) in members.iter().zip(&mut laid).filter(|(m, _)| m.baseline.is_some() && inputs[m.c].get().orthogonal) {
+            *laid = Some(self.pass.in_area(m.c, tall(m), || orthogonal_box(m.c, inputs, runs, run_texts, grids, children))?);
         }
-        Some(self.contributions(n, 0, &items, &|k| laid.get(k).copied().flatten()))
+        (!failed.get()).then(|| self.contributions(n, 0, &members, &sizes, &|at| laid.get(at).copied().flatten()))
     }
-    // What `items` ask of the tracks they span in `axis`, their least and their most there given, margins aside — those
+    // What `members` ask of the tracks they span in `axis`, their least and their most in `sizes`, margins aside — those
     // aligned by a baseline with their shims, as a margin on the side their group is aligned from (§12.5 step 1), by the
     // baselines of their boxes as `laid`, or of one of each of those sizes.
-    fn contributions(&self, n: &Input, axis: usize, items: &[(usize, (f64, f64))], laid: &dyn Fn(usize) -> Option<Box>) -> Vec<Contribution> {
+    fn contributions(&self, n: &Input, axis: usize, members: &[Member], sizes: &[(f64, f64)], laid: &dyn Fn(usize) -> Option<Box>) -> Vec<Contribution> {
         let shims = [0, 1].map(|most| {
-            if self.baselines[axis].is_empty() {
-                return Vec::new();
-            }
             let sized = |at: usize| {
-                let (k, (min, max)) = items[at];
-                let size = if most == 1 { max } else { min };
-                laid(k).unwrap_or(Box::at(0.0, if axis == 0 { [0.0, 0.0, size, 0.0] } else { [0.0, 0.0, 0.0, size] }))
+                let size = if most == 1 { sizes[at].1 } else { sizes[at].0 };
+                laid(at).unwrap_or(Box::at(0.0, if axis == 0 { [0.0, 0.0, size, 0.0] } else { [0.0, 0.0, 0.0, size] }))
             };
-            let ks: Vec<usize> = items.iter().map(|&(k, _)| k).collect();
-            self.baseline_shims(n, axis, &ks, &sized)
+            let [shims, _] = self.shims(n, axis, members, &sized);
+            shims
         });
         let shim = |most: usize, at: usize| shims[most].get(at).copied().unwrap_or(0.0);
-        items.iter().enumerate().map(|(at, &(k, sizes))| self.contribution(k, axis, sizes, [shim(0, at), shim(1, at)])).collect()
+        members.iter().zip(sizes).enumerate().map(|(at, (m, &sizes))| self.contribution(m, axis, sizes, [shim(0, at), shim(1, at)])).collect()
     }
-    // …and item `k`, its shims `shims`.
-    fn contribution(&self, k: usize, axis: usize, (min, max): (f64, f64), shims: [f64; 2]) -> Contribution {
-        let tracks = self.cells[k][axis];
+    // …and one of them, its shims `shims`.
+    fn contribution(&self, m: &Member, axis: usize, (min, max): (f64, f64), shims: [f64; 2]) -> Contribution {
+        let tracks = m.tracks;
+        if m.is_edge {
+            let edges = m.outer[0] + m.outer[1];
+            return Contribution { tracks, minimum: edges, min_content: edges, max_content: edges, is_edge: true };
+        }
         // (…read as the grid's axes run, an orthogonal one's: `Input::outer`)
-        let item = self.pass.inputs[self.kids[k]].get().outer();
+        let item = self.pass.inputs[m.c].get().outer();
         let (declared, floor, edges, margins, scrolls) = if axis == 0 {
             let floor = if item.pct_size(2) { 0.0 } else { item.decl_min_w };
             let floor = if is_auto(floor) || item.decl_border_box { floor } else { floor + item.decl_edges_x };
@@ -1372,26 +1784,29 @@ impl<'a> Laid<'a> {
             let floor = if is_auto(floor) || item.border_box { floor } else { floor + item.edges_y() };
             (!is_auto(item.height) || item.height_kw != 0, floor, item.edges_y(), Input::m(item.mt) + Input::m(item.mb), item.scrolls_y)
         };
-        let [margins, most] = shims.map(|shim| margins + shim);
+        let [margins, most] = shims.map(|shim| margins + m.outer[0] + m.outer[1] + shim);
         let floor = (!is_auto(floor)).then(|| floor.max(edges) + margins);
         let minimum = minimum_contribution(min + margins, declared, floor, scrolls, edges + margins, tracks, &self.tracks[axis], self.gaps[axis]);
-        Contribution { tracks, minimum, min_content: min + margins, max_content: max + most }
+        Contribution { tracks, minimum, min_content: min + margins, max_content: max + most, is_edge: false }
     }
-    // Which items the tracks of `axis` are sized by.
-    fn asking(&self, axis: usize, definite: bool) -> impl Iterator<Item = usize> + '_ {
-        (0..self.kids.len()).filter(move |&k| self.tracks[axis][self.cells[k][axis].range()].iter().any(|t| t.asks(definite)))
+    // Those of `members` the tracks of `axis` are sized by.
+    fn keep_asking(&self, axis: usize, definite: bool, members: &mut Vec<Member>) {
+        members.retain(|m| self.tracks[axis][m.tracks.range()].iter().any(|t| t.asks(definite)));
     }
-    // The rows as they come to without a layout, where each item they are sized by has a height of its own: one it
-    // declares, a replaced box's, or an orthogonal one's inline size. None where some item's height is its content's. A grid of no definite height is no
-    // room for them yet, whatever its `min-height` and `max-height`: no row is a size the container gives it before the
-    // columns are sized (§12.1 step 1) — Chrome's and Firefox's `1fr` row of a 20x10 picture in a `min-height: 90px` grid
-    // leaves the grid 20 wide. (Those aligned by a baseline unshimmed: a first look, which the rows sized after correct.)
+    // The rows as they come to without a layout, where each item they are sized by has a height of its own: one it declares,
+    // a replaced box's, or an orthogonal one's inline size. None where some item's height is its content's. A grid of no
+    // definite height is no room for them yet, whatever its `min-height` and `max-height`: no row is a size the container
+    // gives it before the columns are sized (§12.1 step 1) — Chrome's and Firefox's `1fr` row of a 20x10 picture in a `min-
+    // height: 90px` grid leaves the grid 20 wide. (Those aligned by a baseline unshimmed: a first look, which the rows sized
+    // after correct.)
     fn rows_of_themselves(&self, n: &Input) -> Option<Sized> {
-        let ask = |k: usize| {
-            let c = self.kids[k];
+        let ask = |&Member { c, is_edge, .. }: &Member| {
+            if is_edge {
+                return Some((0.0, 0.0));
+            }
             let raw = self.pass.inputs[c].get();
-            if raw.orthogonal && !raw.replaced {
-                return Some((k, self.pass.orthogonal_heights(c)?));
+            if raw.orthogonal && !raw.replaced && is_auto(raw.width) {
+                return self.pass.orthogonal_heights(c);
             }
             let item = raw.outer().with_percent_heights(f64::NAN);
             let height = if item.replaced {
@@ -1399,10 +1814,13 @@ impl<'a> Laid<'a> {
             } else {
                 item.definite_content_h()? + item.edges_y()
             };
-            Some((k, (height, height)))
+            Some((height, height))
         };
-        let sizes = self.asking(1, !is_auto(self.rows_room.size)).map(ask).collect::<Option<Vec<_>>>()?;
-        let items: Vec<_> = sizes.iter().map(|&(k, size)| self.contribution(k, 1, size, [0.0; 2])).collect();
+        let failed = Cell::new(false);
+        let mut members = self.members(1, Stage::Columns(None), &failed);
+        self.keep_asking(1, !is_auto(self.rows_room.size), &mut members);
+        let sizes = members.iter().map(ask).collect::<Option<Vec<_>>>().filter(|_| !failed.get())?;
+        let items: Vec<_> = members.iter().zip(sizes).map(|(m, size)| self.contribution(m, 1, size, [0.0; 2])).collect();
         let room = if is_auto(self.rows_room.size) { Room { size: f64::NAN, min: f64::NAN, max: f64::NAN } } else { self.rows_room };
         Some(self.rows_in(n, &items, room))
     }
@@ -1410,16 +1828,15 @@ impl<'a> Laid<'a> {
     fn column_contributions_ahead(&self, n: &Input, definite: bool) -> Option<Vec<Contribution>> {
         let [_, rows] = &self.tracks;
         let open = self.open_row();
-        for k in 0..self.kids.len() {
-            self.tell_room_ahead(k, n, open);
-        }
+        let _held = self.held();
+        self.tell_rooms_ahead(n);
         // (…an intrinsic width has no second look, so it takes the first one at the rows as they come to, where that is
         // known)
         let ahead = if !definite && self.kids.iter().any(|&c| reads_height(c, self.pass.inputs)) { self.rows_of_themselves(n) } else { None };
         if let Some(rows) = ahead {
-            return self.column_contributions(n, definite, &|k| rows.area(self.cells[k][1]));
+            return self.column_contributions(n, definite, Some(&rows), &|k| rows.area(self.cells[k][1]));
         }
-        self.column_contributions(n, definite, &|k| {
+        self.column_contributions(n, definite, None, &|k| {
             // (…not a replaced item's, whose own height may be what its row is sized by — where the rows are sized after,
             // and the columns again)
             if definite && self.pass.inputs[self.kids[k]].get().replaced && rows[self.cells[k][1].range()].iter().any(|t| t.definite_max().is_none()) {
@@ -1447,7 +1864,15 @@ impl<'a> Laid<'a> {
             cell.set(Input { orth_room: self.height_ahead(k, n, open), ..item });
         }
     }
+    // …each of them.
+    fn tell_rooms_ahead(&self, n: &Input) {
+        let open = self.open_row();
+        (0..self.kids.len()).for_each(|k| self.tell_room_ahead(k, n, open));
+    }
     fn size_columns(&self, n: &Input, items: &[Contribution], content_w: f64) -> Sized {
+        if let Some(sized) = &self.sized[0] {
+            return sized.clone();
+        }
         let room = Room { size: content_w, min: f64::NAN, max: f64::NAN };
         let tracks = size_tracks(&self.tracks[0], self.gaps[0], items, room, Constraint::Layout, n.grid_justify == GRID_STRETCH);
         Sized::new(tracks, self.gaps[0], content_w, n.grid_justify)
@@ -1458,6 +1883,9 @@ impl<'a> Laid<'a> {
     }
     // …in `room`.
     fn rows_in(&self, n: &Input, items: &[Contribution], room: Room) -> Sized {
+        if let Some(sized) = &self.sized[1] {
+            return sized.clone();
+        }
         let tracks = size_tracks(&self.tracks[1], self.gaps[1], items, room, Constraint::Layout, n.grid_align == GRID_STRETCH);
         Sized::new(tracks, self.gaps[1], room.size, n.grid_align)
     }
@@ -1465,31 +1893,46 @@ impl<'a> Laid<'a> {
     fn size_rows(&self, n: &Input, columns: &Sized, laid_out: &mut [Option<LaidItem>], boxes: &mut [Box], failed: &std::cell::Cell<bool>) -> (Vec<Contribution>, Sized) {
         let pass @ Pass { inputs, runs, run_texts, grids, children } = self.pass;
         let open = self.open_row();
-        let mut heights = Vec::with_capacity(self.kids.len());
-        for k in self.asking(1, !is_auto(self.rows_room.size)) {
-            let c = self.kids[k];
-            let area_w = columns.area(self.cells[k][0]);
+        let mut members = self.members(1, Stage::Rows(columns), failed);
+        self.keep_asking(1, !is_auto(self.rows_room.size), &mut members);
+        let mut heights = Vec::with_capacity(members.len());
+        for m in &members {
+            let c = m.c;
+            if m.is_edge {
+                heights.push((0.0, 0.0));
+                continue;
+            }
             // (…its area's height is what is asked, so a percentage of it is `auto` here — but the inline space an orthogonal
             // one has is as tall as the area is known to be, §12.1)
-            self.tell_room_ahead(k, n, open);
-            let item = pass.on_area(c, [area_w, f64::NAN], failed);
-            // (…and that one's height is its inline size, which no layout makes: Chrome's and Firefox's vertical `aa bb cc dd`
-            // makes a `min-content` row as tall as its longest word)
-            if item.orthogonal && !item.replaced {
-                match pass.orthogonal_heights(c) {
-                    Some(sizes) => heights.push((k, sizes)),
-                    None => failed.set(true),
+            let area_w = match m.own {
+                Some(k) => {
+                    self.tell_room_ahead(k, n, open);
+                    columns.area(self.cells[k][0])
                 }
+                None => m.across,
+            };
+            let item = pass.on_area(c, [area_w, f64::NAN], failed);
+            // (…and that one's height is its inline size, its content's narrowest to its widest: Chrome's and Firefox's
+            // vertical `aa bb cc dd` makes a `min-content` row as tall as its longest word)
+            if item.orthogonal
+                && let Some(range) = pass.orthogonal_heights(c)
+            {
+                heights.push(range);
                 continue;
             }
             let w = item_width(c, &item, [area_w, f64::NAN], pass, failed);
             let reads = INDEF_PCT_H_READS.with(|n| n.get());
             let (_, stands) = measure_box(c, w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed);
-            laid_out[k] = Some(LaidItem { stands, w, indefinite: INDEF_PCT_H_READS.with(|n| n.get()) != reads });
-            heights.push((k, (boxes[c].h, boxes[c].h)));
+            if let Some(k) = m.own {
+                laid_out[k] = Some(LaidItem { stands, w, indefinite: INDEF_PCT_H_READS.with(|n| n.get()) != reads });
+            }
+            heights.push((boxes[c].h, boxes[c].h));
         }
-        let laid = |k: usize| laid_out[k].map(|_| boxes[self.kids[k]]);
-        let items = self.contributions(n, 1, &heights, &laid);
+        let laid = |at: usize| {
+            let item = inputs[members[at].c].get();
+            (!item.orthogonal || item.replaced).then(|| boxes[members[at].c])
+        };
+        let items = self.contributions(n, 1, &members, &heights, &laid);
         let rows = self.rows_round(n, &items);
         (items, rows)
     }
@@ -1580,7 +2023,7 @@ pub(super) fn measure_grid(
     let (mut asked, mut rows) = laid.size_rows(&n, &columns, &mut laid_out, boxes, failed);
     // (…again where an item's width hangs on its area's height, at the heights the rows have now)
     if !wanted.is_empty() && laid.kids.iter().any(|&c| reads_height(c, inputs)) {
-        let Some(again) = laid.column_contributions(&n, true, &|k| rows.area(laid.cells[k][1])) else {
+        let Some(again) = laid.column_contributions(&n, true, Some(&rows), &|k| rows.area(laid.cells[k][1])) else {
             failed.set(true);
             return margins(&n);
         };
@@ -1604,6 +2047,11 @@ pub(super) fn measure_grid(
         }
     }
     let from_right = n.from_right();
+    // (…the deepest of each baseline-sharing group, where it is known before the items are laid out: a subgrid's)
+    let known = laid.lines.each_ref().map(|lines| lines.axis.handed.as_ref().and_then(|handed| handed.deepest.as_deref()));
+    for &(k, flags) in &laid.subgrids {
+        laid.hand(k, flags, [Some(&columns), Some(&rows)], known);
+    }
     for (k, &c) in laid.kids.iter().enumerate() {
         let [across, down] = laid.cells[k];
         let [area_w, area_h] = [columns.area(across), rows.area(down)];
@@ -1616,7 +2064,7 @@ pub(super) fn measure_grid(
         // (…laid out as it was to size the rows where it comes out the same: at the same width, with no percentage in it
         // that its area's height now answers, and as tall as its area stretches it — or a block of flow content, whose
         // height places nothing in it)
-        let as_was = laid_out[k].filter(|laid| laid.w == item_w && !laid.indefinite && !item.pct_h_decl);
+        let as_was = laid_out[k].filter(|laid| laid.w == item_w && !laid.indefinite && !item.pct_h_decl && item.subgrid_tracks == 0);
         let flows = matches!(item.display, DISPLAY_BLOCK | DISPLAY_TEXT_BLOCK) && !item.replaced && !(item.aspect > 0.0) && !own.orthogonal;
         if stretched && !(as_was.is_some() && (flows || boxes[c].h == room)) {
             measure_stretched(c, item_w, room, inputs, runs, run_texts, grids, children, boxes, failed);
@@ -1647,36 +2095,52 @@ pub(super) fn measure_grid(
         boxes[c].y = content_top + rows.starts[down.start] + y;
         boxes[c].used_margins = (auto != 0).then_some([mt, mr, mb, ml]);
     }
-    // …those aligned by a baseline moved off that side by their shims, at the sizes they came to
+    // …those aligned by a baseline moved off that side by their shims, at the sizes they came to — the items of a subgrid by
+    // that one's own layout, told how deep the groups they share are
+    let aligning: Vec<(usize, [bool; 2])> = laid.subgrids.iter().map(|&(k, flags)| (k, [0, 1].map(|a| flags[a] && laid.aligns_within(k, a)))).filter(|(_, aligns)| aligns.contains(&true)).collect();
+    let mut deepest = [None, None];
     for a in [0, 1] {
-        if laid.baselines[a].is_empty() {
+        let within = aligning.iter().any(|(_, aligns)| aligns[a]);
+        if laid.baselines[a].is_empty() && !within {
             continue;
         }
-        let all: Vec<usize> = (0..laid.kids.len()).collect();
-        let shims = laid.baseline_shims(&n, a, &all, &|k| boxes[laid.kids[k]]);
-        for (k, shim) in shims.into_iter().enumerate() {
-            let moved = if laid.baselines[a][k].is_some_and(|b| b.far) { -shim } else { shim };
-            let at = &mut boxes[laid.kids[k]];
-            *(if a == 0 { &mut at.x } else { &mut at.y }) += moved;
+        let members = laid.members(a, Stage::LaidOut, failed);
+        let [shims, groups] = laid.shims(&n, a, &members, &|at| boxes[members[at].c]);
+        for (m, shim) in members.iter().zip(shims) {
+            let (Some(_), Some(b)) = (m.own, m.baseline) else { continue };
+            let at = &mut boxes[m.c];
+            *(if a == 0 { &mut at.x } else { &mut at.y }) += if b.far { -shim } else { shim };
         }
+        // (…none where no item of theirs is left in a group: `by_baseline`)
+        deepest[a] = Some(groups).filter(|groups| within && known[a].is_none() && !groups.is_empty());
+    }
+    for (k, aligns) in aligning {
+        if !(0..2).any(|a| aligns[a] && deepest[a].is_some()) {
+            continue;
+        }
+        let c = laid.kids[k];
+        let flags = laid.subgrids.iter().find(|subgrid| subgrid.0 == k).map_or([false; 2], |subgrid| subgrid.1);
+        laid.hand(k, flags, [Some(&columns), Some(&rows)], [0, 1].map(|a| deepest[a].as_deref().or(known[a])));
+        let Box { x, y, w, h, used_margins, clamped_h, .. } = boxes[c];
+        let item = inputs[c].get();
+        if item.grid_self[1] == GRID_STRETCH && is_auto(item.height) && item.height_kw == 0 {
+            measure_stretched(c, w, h, inputs, runs, run_texts, grids, children, boxes, failed);
+        } else {
+            measure(c, w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
+        }
+        boxes[c] = Box { x, y, used_margins, clamped_h, ..boxes[c] };
     }
     if laid.holds_areas {
         laid.place_areas(i, &n, content_w, [&columns, &rows]);
     }
     store_tracks(i, Some(laid.used([&columns, &rows])));
-    // …and each item that is a subgrid told how many lines of it it spans in each of its subgridded axes (§9), which its
-    // own layout cannot tell — a subgrid's rows are laid out as its own
-    for (k, &c) in laid.kids.iter().enumerate() {
-        let item = inputs[c].get();
-        let flags = usize::try_from(item.grid_start).ok().filter(|_| item.display == DISPLAY_GRID).and_then(|at| grids.get(at + GRID_SUBGRID));
-        let Some(&flags) = flags.filter(|&&flags| flags != 0.0) else { continue };
+    // …and each item that is a subgrid how many lines of it it spans in each of its subgridded axes (§9)
+    for &(k, flags) in &laid.subgrids {
         USED_TRACKS.with(|m| {
             let mut store = m.borrow_mut();
-            let Some(tracks) = store.as_mut().and_then(|store| store.get_mut(&c)) else { return };
-            for (a, axis) in tracks.axes.iter_mut().enumerate() {
-                if flags as u8 >> a & 1 != 0 {
-                    axis.subgrid = Some(laid.cells[k][a].len + 1);
-                }
+            let Some(tracks) = store.as_mut().and_then(|store| store.get_mut(&laid.kids[k])) else { return };
+            for (a, axis) in tracks.axes.iter_mut().enumerate().filter(|&(a, _)| flags[a]) {
+                axis.subgrid = Some(laid.cells[k][a].len + 1);
             }
         });
     }
@@ -1769,14 +2233,14 @@ mod tests {
     use super::*;
 
     fn fixed(v: f64) -> Track {
-        Track { min: Min::Fixed(v), max: Max::Fixed(v) }
+        Track::fixed(v)
     }
     const AUTO: Track = Track { min: Min::Auto, max: Max::Auto };
     fn fr(factor: f64) -> Track {
         Track { min: Min::Auto, max: Max::Flex(factor) }
     }
     fn item(start: usize, len: usize, min: f64, max: f64) -> Contribution {
-        Contribution { tracks: Tracks { start, len }, minimum: min, min_content: min, max_content: max }
+        Contribution { tracks: Tracks { start, len }, minimum: min, min_content: min, max_content: max, is_edge: false }
     }
     fn room(size: f64) -> Room {
         Room { size, min: f64::NAN, max: f64::NAN }
@@ -1833,7 +2297,7 @@ mod tests {
     fn placed(spec: &GridSpec, copies: [usize; 2]) -> Vec<[usize; 4]> {
         let mut stream = Vec::new();
         spec.write(&mut stream);
-        let grid = Grid::read(&stream, 0, spec.items.len()).expect("a grid");
+        let grid = Grid::read(&stream, 0, spec.items.len(), [None, None]).expect("a grid");
         let placed = Placement::of(&grid, copies, spec.items.len());
         placed.cells.iter().map(|[c, r]| [c.start, c.len, r.start, r.len]).collect()
     }
@@ -1858,7 +2322,7 @@ mod tests {
             let spec = GridSpec { axes: [spec, AxisSpec::default()], ..Default::default() };
             let mut stream = Vec::new();
             spec.write(&mut stream);
-            let grid = Grid::read(&stream, 0, 0).expect("a grid");
+            let grid = Grid::read(&stream, 0, 0, [None, None]).expect("a grid");
             let count = grid.axes[0].explicit(copies)[1] as i32;
             item_span(&grid.axes[0], start, end, copies, count)
         };
@@ -1887,7 +2351,7 @@ mod tests {
             let spec = GridSpec { axes: [axis(tracks, repeat, &[]), AxisSpec::default()], ..Default::default() };
             let mut stream = Vec::new();
             spec.write(&mut stream);
-            Grid::read(&stream, 0, 0).expect("a grid").axes[0].copies(Room { size, min, max: f64::NAN }, gap)
+            Grid::read(&stream, 0, 0, [None, None]).expect("a grid").axes[0].copies(Room { size, min, max: f64::NAN }, gap)
         };
         let fill = [0.0, 1.0, REPEAT_FILL];
         assert_eq!(copies(400.0, f64::NAN, 0.0, 1, fill), 8);
