@@ -91,26 +91,25 @@
     return Promise.resolve(computedRole(element));
   };
 
-  // `test_driver.bless(intent, fn)` grants transient user activation (a real
-  // automation backend does this via a trusted click): the activation
-  // notification steps a user's click runs (`activationNotify`), read by
-  // navigator.userActivation and consumed by activation-gated APIs like
-  // HTMLInputElement.showPicker(). An optional 3rd `context` argument blesses
-  // ANOTHER window (a cross-window proxy) — that window's own steps.
   // `test_driver.set_permission`: the clipboard's, the session's to say (the rest of the Permissions API's answer no
   // test's setting here).
   window.test_driver.set_permission = function (descriptor, state) {
     RustyRacer.steps.setClipboardPermission(descriptor.name, state);
     return Promise.resolve();
   };
+  // `test_driver.bless(intent, fn)`: the transient activation of a real click — on a button of the bless's own, as
+  // upstream's (which so takes the focus, by a pointer) — then `fn`. An optional 3rd `context` argument blesses ANOTHER
+  // window, whose document the button is in.
   window.test_driver.bless = function (intent, fn, context) {
-    const target = context && context !== window && typeof context === 'object' ? context : globalThis;
-    try { target.RustyRacer.steps.activationNotify(); } catch (e) {}
-    try {
-      return Promise.resolve(typeof fn === 'function' ? fn() : undefined);
-    } catch (e) {
-      return Promise.reject(e);
-    }
+    const doc    = (context || window).document;
+    const button = doc.createElement('button');
+    button.textContent = `This test requires user interaction. Please click here to allow ${intent}.`;
+    (doc.body || doc.documentElement).appendChild(button);
+    const clicked = new Promise((resolve) => button.addEventListener('click', resolve));
+    return window.test_driver.click(button).then(() => clicked).then(() => {
+      button.remove();
+      return typeof fn === 'function' ? fn() : null;
+    });
   };
 
   // `test_driver.click` / `test_driver.send_keys` drive a trusted UA action on
