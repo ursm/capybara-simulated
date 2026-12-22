@@ -1427,6 +1427,7 @@ module WptRunner
           # results stand — a worker's harness error hid every regression of the window's run of the file)
           return {completed: false, error: r[:error]} if i.zero?
           merged << name.(HARNESS_ERROR)
+          merged_tests << {'name' => name.(HARNESS_ERROR), 'status' => 1, 'message' => r[:error]}
           next
         end
         merged.concat(r[:failing].map(&name))
@@ -1681,13 +1682,15 @@ module WptRunner
 
     # Full per-subtest detail (name / status / message) is kept on `tests`; the
     # gate only consumes `failing` (the non-PASS names), but `wpt_diag` and any
-    # other diagnostic surfaces the messages the gate discards.
-    tests   = res['tests']
-    failing = tests.reject {|t| t['status'].to_i.zero? }.map {|t| t['name'] }
-    status  = HARNESS_STATUSES[res.dig('harness', 'status').to_i]
-    failing << "[harness] #{status}" if status
-    failing << NO_SUBTESTS if tests.empty?
-    {completed: true, failing: failing, tests: tests}
+    # other diagnostic surfaces the messages the gate discards — the pseudo-subtests'
+    # too, a harness error's message the one thing that says what went wrong.
+    tests  = res['tests']
+    status = HARNESS_STATUSES[res.dig('harness', 'status').to_i]
+    pseudo = []
+    pseudo << {'name' => "[harness] #{status}", 'status' => 1, 'message' => res.dig('harness', 'message')} if status
+    pseudo << {'name' => NO_SUBTESTS, 'status' => 1, 'message' => nil} if tests.empty?
+    tests += pseudo
+    {completed: true, failing: tests.reject {|t| t['status'].to_i.zero? }.map {|t| t['name'] }, tests: tests}
   rescue StandardError => e
     # A file that errored may have left the shared session in a bad state;
     # rebuild it so the next file (and the result) doesn't depend on run order.
