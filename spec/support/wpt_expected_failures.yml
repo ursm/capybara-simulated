@@ -91,16 +91,6 @@ content-security-policy/base-uri/base-uri_iframe_sandbox.sub.html:
 - base-uri 'self' blocks foreign-origin sandboxed iframes.
 content-security-policy/base-uri/report-uri-does-not-respect-base-uri.sub.html:
 - Violation report status OK.
-content-security-policy/blob/frame-src-self-does-not-match-blob.sub.html:
-- 'Expecting logs: ["violated-directive=frame-src"]'
-content-security-policy/child-src/child-src-blocked.sub.html:
-- 'Expecting logs: ["PASS IFrame #1 generated a load event.", "violated-directive=frame-src"]'
-content-security-policy/child-src/child-src-conflicting-frame-src.sub.html:
-- 'Expecting logs: ["PASS IFrame #1 generated a load event.", "violated-directive=frame-src"]'
-content-security-policy/child-src/child-src-cross-origin-load.sub.html:
-- Two of the three iframe are expected to load.
-content-security-policy/child-src/child-src-redirect-blocked.sub.html:
-- 'Expecting logs: ["PASS IFrame #1 generated a load event.", "violated-directive=frame-src"]'
 content-security-policy/connect-src/connect-src-webtransport-allowed.sub.https.html:
 - CSP connect-src url vs WebTransport. Expecting connect-src
 - CSP connect-src url vs WebTransport. Expecting undefined
@@ -156,35 +146,12 @@ content-security-policy/frame-ancestors/report-blocked-frame.sub.html:
 - Violation report status OK.
 content-security-policy/frame-ancestors/report-only-frame.sub.html:
 - Violation report status OK.
-content-security-policy/frame-src/frame-src-blocked-path-matching.sub.html:
-- Cross-origin frame with other path is blocked
-- Cross-origin frame with other path is blocked even after replacing the already loaded
-  URL
-- "[harness] TIMEOUT"
-content-security-policy/frame-src/frame-src-blocked.sub.html:
-- 'Expecting logs: ["PASS IFrame #1 generated a load event.","violated-directive=frame-src"]'
 content-security-policy/frame-src/frame-src-cross-origin-same-document-navigation.window.js:
 - frame-src-cross-origin-same-document-navigation
 content-security-policy/frame-src/frame-src-redirect.html:
 - Redirected iframe src should evaluate both enforced and report-only policies on
   both original request and when following redirect
 - "[harness] TIMEOUT"
-content-security-policy/frame-src/frame-src-same-document-meta.sub.html:
-- Same-document navigations in an iframe blocked by CSP frame-src dynamically using
-  the <meta> tag
-- "[harness] TIMEOUT"
-content-security-policy/frame-src/frame-src-same-document.sub.html:
-- Same-document navigation in an iframe blocked by CSP frame-src
-- "[harness] TIMEOUT"
-content-security-policy/frame-src/frame-src-self-unique-origin.html:
-- Iframe's url must not match with 'self'. It must be blocked.
-- "[harness] TIMEOUT"
-content-security-policy/gen/top.http-rp/script-src-self/script-tag.http.html:
-- 'Content Security Policy: Expects blocked for script-tag to same-http origin and
-  swap-origin redirection from http context.: securitypolicyviolation'
-content-security-policy/gen/top.http-rp/script-src-self/script-tag.https.html:
-- 'Content Security Policy: Expects blocked for script-tag to same-https origin and
-  swap-origin redirection from https context.: securitypolicyviolation'
 content-security-policy/gen/top.http-rp/script-src-self/worklet-animation-import-data.https.html:
 - 'Content Security Policy: Expects blocked for worklet-animation-import-data to cross-https
   origin and keep-origin redirection from https context.: securitypolicyviolation'
@@ -705,12 +672,6 @@ content-security-policy/gen/top.http-rp/worker-src-wildcard/worklet-paint.https.
   and no-redirect redirection from https context.'
 - 'Content Security Policy: Expects allowed for worklet-paint to same-https origin
   and swap-origin redirection from https context.'
-content-security-policy/gen/top.meta/script-src-self/script-tag.http.html:
-- 'Content Security Policy: Expects blocked for script-tag to same-http origin and
-  swap-origin redirection from http context.: securitypolicyviolation'
-content-security-policy/gen/top.meta/script-src-self/script-tag.https.html:
-- 'Content Security Policy: Expects blocked for script-tag to same-https origin and
-  swap-origin redirection from https context.: securitypolicyviolation'
 content-security-policy/gen/top.meta/script-src-self/worklet-animation-import-data.https.html:
 - 'Content Security Policy: Expects blocked for worklet-animation-import-data to cross-https
   origin and keep-origin redirection from https context.: securitypolicyviolation'
@@ -1246,8 +1207,6 @@ content-security-policy/generic/no-default-src.sub.html:
 - Violation report status OK.
 content-security-policy/generic/policy-inherited-correctly-by-plznavigate.html:
 - Violation report status OK.
-- "[harness] TIMEOUT"
-- iframe still inherits correct CSP
 content-security-policy/img-src/icon-blocked.sub.html:
 - Test that spv event is fired
 - "[harness] TIMEOUT"
@@ -1255,10 +1214,6 @@ content-security-policy/inheritance/blob-url-in-child-frame-self-navigate-inheri
 - Violation report status OK.
 content-security-policy/inheritance/blob-url-in-main-window-self-navigate-inherits.sub.html:
 - Violation report status OK.
-content-security-policy/inheritance/frame-src-javascript-url.html:
-- "<iframe src='javascript:...'>'s inherits policy (dynamically inserted <iframe>
-  is blocked)"
-- "[harness] TIMEOUT"
 content-security-policy/inheritance/history.sub.html:
 - 'History navigation: blob URL document is navigated back from history (without bfcache
   on Firefox) cross-origin.'
@@ -1287,9 +1242,6 @@ content-security-policy/inheritance/inheritance-from-initiator.sub.html:
   javascript:, which keeps target policies).'
 content-security-policy/inheritance/javascript-url-open-in-main-window.html:
 - Executing Javascript URL keeps enforcing previous CSPs of the document.
-- "[harness] TIMEOUT"
-content-security-policy/inheritance/javascript-url-srcdoc-cross-origin-iframe-inheritance.html:
-- Nested cross-origin iframe should be blocked by frame-src 'self'.
 - "[harness] TIMEOUT"
 content-security-policy/inheritance/sandboxed-blob-scheme.html:
 - Violation report status OK.
@@ -1458,9 +1410,7 @@ content-security-policy/reporting-api/reporting-api-works-on-frame-ancestors.htt
 - No report to parent.
 - Violation report status OK.
 content-security-policy/reporting-api/reporting-api-works-on-frame-src.https.sub.html:
-- Event is fired
 - Violation report status OK.
-- "[harness] TIMEOUT"
 content-security-policy/reporting/link-preload-from-header-report-only-nonce.sub.html:
 - Report should not be sent for an allowed link preload
 content-security-policy/reporting/link-preload-report-only-nonce.sub.html:
@@ -1505,9 +1455,7 @@ content-security-policy/reporting/report-multiple-violations-02.html:
 - Test number of sent reports.
 - Violation report status OK.
 content-security-policy/reporting/report-only-cross-origin-frame.sub.html:
-- The securitypolicyviolation is triggered.
 - Violation report status OK.
-- "[harness] TIMEOUT"
 content-security-policy/reporting/report-only-in-meta.sub.html:
 - Violation report status OK.
 content-security-policy/reporting/report-only-unsafe-eval.html:
@@ -1589,7 +1537,6 @@ content-security-policy/securitypolicyviolation/targeting.html:
 - "[harness] TIMEOUT"
 content-security-policy/securitypolicyviolation/upgrade-insecure-requests-reporting.https.html:
 - Navigated iframe is upgraded and reported
-- Upgraded iframe is reported
 - "[harness] TIMEOUT"
 content-security-policy/style-src/inline-style-allowed-while-cloning-objects.sub.html:
 - non-HTML namespace
@@ -56023,9 +55970,6 @@ html/browsers/browsing-the-web/navigating-across-documents/cross-origin-top-navi
 - Cross-origin top navigation is blocked without user activation
 html/browsers/browsing-the-web/navigating-across-documents/failure-check-sequence.https.html:
 - COEP check precedes X-Frame-Options check
-- CSP check precedes COEP check - COEP header first
-- CSP check precedes COEP check - CSP header first
-- CSP check precedes X-Frame-Options check
 html/browsers/browsing-the-web/navigating-across-documents/grandparent_location_aboutsrcdoc.sub.window.js:
 - "[harness] ERROR"
 - cross-origin grandparent sets location in same-doc navigation

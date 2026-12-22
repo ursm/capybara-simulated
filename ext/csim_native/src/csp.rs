@@ -6,8 +6,7 @@
 // nothing. A document with no policy pays nothing: every check asks `Csp::is_empty` first, the code generation hook an
 // isolate flag.
 //
-// Not checked yet: a frame's navigations (frame-src, child-src); frame-ancestors,
-// form-action and base-uri; and report delivery (report-uri, report-to). The driver requests no web app manifest. A module
+// Not checked yet: frame-ancestors, form-action and base-uri; and report delivery (report-uri, report-to). The driver requests no web app manifest. A module
 // graph's requests past its entry are checked by what the module map knows of them (`Request::inherited`).
 
 use std::collections::{BTreeMap, HashMap};
@@ -371,7 +370,7 @@ fn path_part_matches(a: &str, b: &str) -> bool {
     list_a.iter().zip(&list_b).all(|(x, y)| decode(x) == decode(y))
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub(crate) struct Origin {
     scheme: String,
     host: String,
@@ -510,9 +509,22 @@ fn script_request_allowed(list: &[Expression], r: &Request<'_>, origin: Option<&
 #[derive(Debug)]
 pub(crate) enum Resource {
     Url(String),
+    Origin(String),
     Inline,
     Eval,
     WasmEval,
+}
+impl Resource {
+    // A blocked request's, for `url`: a frame's of another origin its origin alone, as WPT frame-src has it, and Chrome
+    // and Firefox — the document whose policy blocks it need not be the one that navigates it, and is to learn no
+    // more of where it goes (w3c/webappsec-csp#509).
+    fn of_request(url: &str, directive: &str, origin: Option<&Origin>) -> Resource {
+        let other = |url: &str| crate::referrer::http_origin(url).filter(|of| Origin::of(of).as_ref() != origin);
+        match (directive == "frame-src").then(|| other(url)).flatten() {
+            Some(origin) => Resource::Origin(origin),
+            None => Resource::Url(url.to_owned()),
+        }
+    }
 }
 #[derive(Debug)]
 pub(crate) struct Violation {
@@ -619,7 +631,7 @@ impl Csp {
     pub(crate) fn request_blocked(&mut self, r: &Request<'_>, origin: Option<&Origin>) -> bool {
         let mut blocked = false;
         for (i, directive) in violated(&self.policies, r, origin, 0) {
-            blocked |= self.violate(i, directive, Resource::Url(r.url.to_owned()), None, None);
+            blocked |= self.violate(i, directive, Resource::of_request(r.url, directive, origin), None, None);
         }
         if !blocked {
             self.settle(r, origin);
@@ -762,7 +774,7 @@ impl RequestCheck {
         let mut blocked = false;
         for (i, directive) in violated(&self.policies, r, self.origin.as_ref(), settled) {
             let p = &self.policies[i];
-            lock(&self.found).push(p.violation(directive, Resource::Url(url.to_owned())));
+            lock(&self.found).push(p.violation(directive, Resource::of_request(url, directive, self.origin.as_ref())));
             FOUND.fetch_add(1, Ordering::Release);
             blocked |= p.disposition == Disposition::Enforce;
         }
@@ -934,6 +946,7 @@ pub(crate) fn flush(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
     for v in pending {
         let blocked = match &v.resource {
             Resource::Url(url) => strip_for_report(url),
+            Resource::Origin(origin) => origin.clone(),
             Resource::Inline => "inline".to_owned(),
             Resource::Eval => "eval".to_owned(),
             Resource::WasmEval => "wasm-eval".to_owned(),
@@ -1011,6 +1024,20 @@ pub(crate) fn request_blocked(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &
     let origin = arena.csp_self_origin();
     let request = Request { url, destination, nonce: &nonce, integrity: &integrity, prefetch, ..Request::default() };
     let blocked = arena.csp.request_blocked(&request, origin.as_ref());
+    flush(scope, cid);
+    blocked
+}
+
+// …for a navigation of the navigable of `container`, of realm `cid`'s document, to a `data:` or `blob:` URL, which no
+// request of the host's makes (navigate.rs `embedder_blocks`).
+pub(crate) fn frame_blocked(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &str, container: NodeId) -> bool {
+    let arena = crate::dom::realm(scope, cid);
+    if arena.csp.is_empty() {
+        return false;
+    }
+    let destination = crate::frame_navigation::destination(arena, container);
+    let origin = arena.csp_self_origin();
+    let blocked = arena.csp.request_blocked(&Request { url, destination, ..Request::default() }, origin.as_ref());
     flush(scope, cid);
     blocked
 }

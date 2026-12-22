@@ -170,6 +170,7 @@ module Capybara
               secure_ancestors: r['secureAncestors'] == true,
               defer_ok:         true,
               dest:             r['dest'],
+              embedder:         r['embedder'],
               container_realm:  r['containerRealm'],
               referrer_policy:  r['referrerPolicy'],
               initiator_realm:  r['initiatorRealm'],

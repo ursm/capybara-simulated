@@ -31,9 +31,11 @@
 // 9. the step the host takes (`commit`): the document it makes, a download, none.
 
 use std::cell::RefCell;
+use std::sync::Arc;
 
 use magnus::{function, method, prelude::*, Error, IntoValue, RArray, RHash, RModule, RString, Ruby, TryConvert, Value};
 
+use crate::csp::RequestCheck;
 use crate::navigation_commit::{Commit, Handling, Step};
 use crate::navigation_fetch::{blob_load, made_for_ruby, start, step_for_ruby, FetchRequest, Hop, NavigationFetch, Outcome};
 use crate::referrer::http_origin;
@@ -125,6 +127,9 @@ struct Machine {
     leaving_origin: Option<String>,
     opened: bool,
     ancestors: Option<Vec<Option<String>>>,
+    // (…a frame's: the check of the requests its container's document makes, which its navigations are asked of whoever
+    // begins them — `embedder_blocks`)
+    embedder: Option<Arc<RequestCheck>>,
     dest: String,
     jar: u64,
     blob: Option<(String, Vec<u8>)>,
@@ -200,7 +205,8 @@ impl Machine {
     // none: the bindings park it), `client_space` (the window's prefix of reserved client ids), `client` (the
     // navigable's own document, as `initiator`: a replay's of no initiator's client), `replaces` ([client id, origin]
     // of the document it replaces), `leaving_origin` / `opened` (a top-level one's: navigation_commit.rs
-    // `Commit::new`), `ancestors` / `dest` (a frame's), `jar` (the cookie jar), `blob` ([type, bytes] of a `blob:`
+    // `Commit::new`), `ancestors` / `dest` / `embedder` (a frame's: the documents above it, its container's destination and
+    // the number of its container's document's CSP check), `jar` (the cookie jar), `blob` ([type, bytes] of a `blob:`
     // URL's blob as its navigation began) and `flushes` (whether the page's tasks run first) and `superseded` (a
     // frame's a form superseded after its fetch began: its request made, its response discarded).
     fn new(ruby: &Ruby, params: RHash) -> Result<Self, Error> {
@@ -278,6 +284,7 @@ impl Machine {
             leaving_origin: text("leaving_origin")?,
             opened: get("opened")?.to_bool(),
             ancestors,
+            embedder: Option::<u64>::try_convert(get("embedder")?)?.and_then(crate::csp::request_check),
             dest: text("dest")?.unwrap_or_else(|| if kind.top_level() { "document".to_owned() } else { "iframe".to_owned() }),
             jar: Option::<u64>::try_convert(get("jar")?)?.unwrap_or(0),
             blob,
@@ -407,7 +414,7 @@ impl Machine {
             origin,
             origin_null: opaque,
             initiator_cross_site_ancestor: cross_site_ancestor,
-            ancestors: self.ancestors.take(),
+            ancestors: self.ancestors.clone(),
             dest: self.dest.clone(),
             user_activated: self.activated,
             jar: self.jar,
@@ -600,6 +607,9 @@ impl Machine {
                             return Ok(Some(cmd(ruby, "wait_sw", &[target.into_value_with(ruby), site.into_value_with(ruby)])));
                         }
                     }
+                    if self.embedder_blocks() {
+                        end_hops!(Outcome::Fail);
+                    }
                     return self.hop(ruby, now);
                 }
                 Phase::Answered => {
@@ -728,6 +738,17 @@ impl Machine {
         }
         self.mark = Some((self.history.as_ref().and_then(|h| h.ongoing_navigation(self.nav)), None));
         Some(cmd(ruby, "awaited", &[]))
+    }
+
+    // Whether the Content Security Policy of its container's document — frame-src, or what stands for it — blocks its next
+    // hop. (…whoever began the navigation. CSP's text asks the policy container of the request, its initiator's, where
+    // §6.1.5 says "The frame-src directive restricts the URLs which may be loaded into child navigables" and Chrome and
+    // Firefox ask the container's document of one the frame, a link or another document begins: the draft's to fix,
+    // w3c/webappsec-csp#400 and #624)
+    fn embedder_blocks(&self) -> bool {
+        let Some(check) = &self.embedder else { return false };
+        let fetch = self.fetch.as_ref().expect("made");
+        if fetch.redirected() { check.blocks_redirect(&self.url, &fetch.target(), &self.dest) } else { check.blocks(&self.url, &self.dest) }
     }
 
     // A hop made: to the service worker that controls it where one may (`sw_fetch`, its client reserved in the registry

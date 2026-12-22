@@ -6999,6 +6999,7 @@ module Capybara
         secure_ancestors: true,
         defer_ok: false,
         dest: 'iframe',
+        embedder: nil,
         referrer_policy: nil,
         initiator_realm: nil,
         sandbox: nil,
@@ -7022,7 +7023,8 @@ module Capybara
           reload:       is_reload,
           defers:       defer_ok,
           ancestors:    @runtime.realm_direct_call(0, 'ancestorDocuments', container_realm.to_i, true),
-          dest:         dest.to_s
+          dest:         dest.to_s,
+          embedder:     embedder
         }) {
           replaced = replaces_realm ? sw_replaced_document(replaces_realm) : [mint_resulting_client_id, document_origin(container_realm)]
           [secure_ancestors, blob_partition_site(container_realm.to_i), replaced]
@@ -11483,7 +11485,8 @@ module Capybara
       # ancestor (`sw_may_control_frame_navigation?`), its reserved client adopted by the rebuilt realm.
       private def navigate_realm_self(realm_id, url, body = nil, content_type = nil, handling:, initiator:, referrer: nil, user_activated: false, replayed: nil, restored: {}, superseded: false)
         nav, _, _, history = frame_navigable(realm_id)
-        navigation = new_navigation({
+        dest, embedder     = @runtime.realm_direct_call(0, 'frameNavigationContainer', realm_id.to_i)
+        navigation         = new_navigation({
           kind:         'frame',
           url:          url.to_s,
           body:         body&.b,
@@ -11499,7 +11502,8 @@ module Capybara
           defers:       true,
           client:       (navigation_source(realm_id) if initiator.nil?),
           ancestors:    @runtime.realm_direct_call(0, 'ancestorDocuments', realm_id.to_i),
-          dest:         @runtime.realm_direct_call(0, 'frameDestination', realm_id.to_i),
+          dest:         dest,
+          embedder:     embedder,
           superseded:   superseded
         }) { [sw_may_control_frame_navigation?(realm_id), blob_partition_site(realm_id), sw_replaced_document(realm_id)] }
         navigate_with(navigation, NavigationHost.new(kind: :frame, realm: realm_id, history: history, restored: restored))

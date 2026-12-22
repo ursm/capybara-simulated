@@ -108,7 +108,14 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
     let mut r = Response { url: String::new(), body: empty, content_type: "text/html".to_owned(), javascript: None, client_id: None, referrer: None, policy: None, refresh: None, csp: None, origin_agent_cluster: false, last_modified: None, language: None, error: false, later: 0.0, failed: false };
     let (carried, srcdoc) = (matches!(source, FrameSource::Navigation(_)), matches!(source, FrameSource::Srcdoc(_)));
     let mut error_document: Option<ErrorDocument> = None;
+    // (…a `data:` or `blob:` URL's this document's Content Security Policy blocks a network error, as one the host fetches
+    // comes to: `navigate`)
+    let blocked = local_url(&source).filter(|url| crate::csp::frame_blocked(scope, cid, url, container));
     match source {
+        _ if blocked.is_some() => {
+            r.error = true;
+            r.url = blocked.unwrap_or_default();
+        }
         // (…a scripted navigation's: its response's as it carried it)
         FrameSource::Navigation(content) => {
             r.url = String::from_utf16_lossy(&content.url);
@@ -312,6 +319,15 @@ fn record<'s>(scope: &mut v8::PinScope<'s, '_>, fields: &[(&str, v8::Local<'s, v
     v8::Object::with_prototype_and_properties(scope, null, &keys, &values).into()
 }
 
+// The `data:` or `blob:` URL a build's `source` is of, its content carried or not — none of any other.
+fn local_url(source: &FrameSource) -> Option<String> {
+    match source {
+        FrameSource::Data(url) | FrameSource::Blob(url) => Some(url.clone()),
+        FrameSource::Navigation(content) => Some(String::from_utf16_lossy(&content.url)).filter(|url| url.starts_with("data:") || url.starts_with("blob:")),
+        _ => None,
+    }
+}
+
 // The network's response to the frame's navigation — ONE host call owning the whole chain, a service worker's per hop
 // across every window's registrations (a redirect out of one's scope entering another's) with the network after
 // (browser.rb `frame_navigation_fetch`) — filed as its Resource Timing entry, and what it says of the document: none
@@ -333,7 +349,7 @@ fn navigate<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Functi
     };
     let arena = realm(scope, cid);
     let node = arena.get(container);
-    let dest = if node.is_some_and(|n| n.is_html_named("frame")) { "frame" } else { "iframe" };
+    let dest = crate::frame_navigation::destination(arena, container);
     let policy = node.map_or("", crate::url_ops::referrer_policy_attribute);
     let sandbox = arena.frame_sandbox(container);
     let activated = arena.frame_navigation_activated(container);
@@ -342,6 +358,7 @@ fn navigate<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Functi
     // (…a reload's made by the document reloading, referred as its entry's request was: session_history.rs
     // `frame_reload_referrer` — another's by the container's document, under the policy its `referrerpolicy` sets)
     let referrer = reloaded.map(|id| crate::session_history::frame_reload_referrer(arena, id));
+    let embedder = arena.csp_request_check();
     let controlled = crate::dom::dom(scope).arena.sw_may_control_navigation(cid, Some(container));
     // (…the host's request of it, by name: host_fns.rb `frameNavigationFetch`)
     let fields = [
@@ -356,6 +373,7 @@ fn navigate<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Functi
         }),
         ("secureAncestors", v8::Boolean::new(scope, controlled).into()),
         ("dest", text(scope, dest)),
+        ("embedder", crate::referrer::csp_check_value(scope, embedder)),
         ("containerRealm", v8::Integer::new(scope, cid).into()),
         ("referrerPolicy", text(scope, policy)),
         ("initiatorRealm", reloaded.map_or_else(|| v8::null(scope).into(), |id| v8::Integer::new(scope, id).into())),
@@ -376,6 +394,8 @@ fn navigate<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Functi
         return Ok(FRAME_KEPT);
     }
     let resp = resp.and_then(|resp| v8::Local::<v8::Object>::try_from(resp).ok());
+    // (…the violations of its hops the host found, before what its container makes of the response: its `load`)
+    crate::csp::collect(scope);
     let slept = resp.filter(|_| fresh && defer).and_then(|resp| member(scope, resp, "slept")).and_then(|s| s.number_value(scope)).filter(|ms| *ms > 0.0);
     if let (Some(slept), Some(held)) = (slept, resp) {
         let held = v8::Global::new(scope, v8::Local::<v8::Value>::from(held));

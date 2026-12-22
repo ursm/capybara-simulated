@@ -621,4 +621,110 @@ RSpec.describe 'Content Security Policy' do
       expect(log).to contain_exactly('/sw.js', 'worker-src', 'SecurityError')
     end
   end
+
+  # (…Chrome 159 and Firefox 162 measured 2026-12-22, alike but where a comment says)
+  describe 'of frames' do
+    before { Capybara.app_host = 'http://www.example.com' }
+    after { Capybara.app_host = nil }
+
+    # What a page under `headers` logs that runs `script`: a violation by its blocked URL, directive and disposition, a
+    # frame `frame(name, url)` makes `<name> <what it shows>` 200 ms on — its document's text, 'refused' of an error
+    # document — and `requests` the paths asked for. Every path of the app shows its name, under the headers `pages`
+    # gives it; `/hop` redirects to `other.example.com`'s `/away`.
+    def frame_log(script, headers = {}, pages = {})
+      requests = []
+      app      = lambda {|env|
+        path = env['PATH_INFO']
+        requests << "#{env['HTTP_HOST']}#{path}"
+        next [302, {'location' => 'http://other.example.com/away'}, []] if path == '/hop'
+        next [200, {'content-type' => 'text/html'}.merge(pages.fetch(path, {})), ["<!doctype html><p>#{path[1..]}</p><a href='http://other.example.com/away'>away</a>"]] unless path == '/'
+
+        [200, {'content-type' => 'text/html'}.merge(headers), [<<~HTML]]
+          <!doctype html><meta charset="utf-8">
+          <body>
+          <script>
+            window.log = [];
+            document.addEventListener('securitypolicyviolation', (e) => {
+              log.push(['violation', e.blockedURI.replace('http://www.example.com', ''), e.effectiveDirective, e.disposition].join(':'));
+            });
+            const text = (frame) => {
+              const doc = frame.contentDocument;
+              return doc ? doc.body.textContent.replace('away', '').trim() || doc.URL : 'refused';
+            };
+            const frame = (name, url, attributes = {}) => {
+              const frame = Object.assign(document.createElement('iframe'), {name, src: url, ...attributes});
+              setTimeout(() => log.push(`${name} ${text(frame)}`), 200);
+              return document.body.appendChild(frame);
+            };
+            #{script}
+          </script>
+        HTML
+      }
+      session = simulated_session(app)
+      session.visit '/'
+      log = session.evaluate_async_script('const done = arguments[0]; setTimeout(() => done(log), 300)')
+      [log, requests.drop(1).map {|r| r.delete_prefix('www.example.com') }]
+    end
+
+    # (…Firefox leaves the frame the document it had, an initial about:blank here, and fires `error` for the `load` Chrome
+    # and WPT child-src-blocked have it fire: HTML makes its error document)
+    it "loads none its document's frame-src doesn't match" do
+      script = <<~JS
+        frame('own', '/own');
+        frame('other', 'http://other.example.com/away?q').addEventListener('load', () => log.push('load'));
+        frame('data', 'data:text/html,shown');
+        frame('blob', URL.createObjectURL(new Blob(['shown'], {type: 'text/html'})));
+      JS
+      log, requests = frame_log(script, 'content-security-policy' => "frame-src 'self'")
+      # (…another origin's by its origin alone: WPT frame-src-blocked-path-matching — and a `data:` URL's by '' in Chrome)
+      expect(log).to contain_exactly(
+        'violation:http://other.example.com:frame-src:enforce', 'violation:data:frame-src:enforce', 'violation:blob:frame-src:enforce',
+        'load', 'own own', 'other refused', 'data refused', 'blob refused'
+      )
+      expect(requests).to eq(['/own'])
+    end
+
+    it 'takes child-src and default-src for a frame-src it has none of, and reports what a report-only one blocks' do
+      ["child-src 'none'", "default-src 'none'; script-src 'unsafe-inline'"].each do |policy|
+        expect(frame_log("frame('own', '/own')", 'content-security-policy' => policy)).to eq([['violation:/own:frame-src:enforce', 'own refused'], []])
+      end
+      # (…reported twice by Chrome)
+      expect(frame_log("frame('own', '/own')", 'content-security-policy-report-only' => "frame-src 'none'")).to eq([['violation:/own:frame-src:report', 'own own'], ['/own']])
+    end
+
+    it 'asks it of no about: or javascript: URL, and no srcdoc' do
+      script = <<~JS
+        frame('none', 'about:blank');
+        frame('srcdoc', '', {srcdoc: 'shown'});
+        frame('script', 'javascript:"shown"');
+      JS
+      log, = frame_log(script, 'content-security-policy' => "frame-src 'none'")
+      expect(log).to eq(['none about:blank', 'srcdoc shown', 'script shown'])
+    end
+
+    # §2.4.2: "We use request's url, and not its current url, as the latter might contain information about redirect
+    # targets to which the page MUST NOT be given access" — as Firefox reports it; Chrome, and WPT frame-src-redirect, the
+    # target's origin.
+    it 'asks it of each URL a navigation is redirected to' do
+      log, requests = frame_log("frame('hop', '/hop')", 'content-security-policy' => "frame-src 'self'")
+      expect(log).to eq(['violation:/hop:frame-src:enforce', 'hop refused'])
+      expect(requests).to eq(['/hop'])
+    end
+
+    # (…CSP asks the policy of the document that navigates, which here has none: w3c/webappsec-csp#400 and #624, where
+    # Chrome and Firefox ask the container's document. Firefox leaves the frame its document)
+    it 'asks it of a navigation the frame, a link or a script begins' do
+      {
+        'the frame' => "f.contentDocument.querySelector('a').click()",
+        'a link'    => "Object.assign(f.contentDocument.links[0], {target: 'own'}); document.body.append(f.contentDocument.links[0]); document.links[0].click()",
+        'a script'  => "open('http://other.example.com/away', 'own')",
+        'its src'   => "f.src = 'http://other.example.com/away'"
+      }.each do |by, navigate|
+        script        = "const f = frame('own', '/own'); f.addEventListener('load', () => { log.push('load'); if (log.length < 2) { #{navigate}; } });"
+        log, requests = frame_log(script, 'content-security-policy' => "frame-src 'self'")
+        expect(log).to contain_exactly('load', 'load', 'violation:http://other.example.com:frame-src:enforce', 'own refused'), by
+        expect(requests).to eq(['/own']), by
+      end
+    end
+  end
 end
