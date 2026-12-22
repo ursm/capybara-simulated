@@ -678,8 +678,10 @@ def handle(handler_path, method, url, headers, doc_root, body):
         if _accum_sleep[0] > HORIZON_SECONDS:
             raise _PastTheHorizon()
     _time_mod.sleep = _virtual_sleep
-    # (…and the clock it reads as far on: a handler that sleeps until some time has gone by — reporting report.py)
-    _time_mod.time = lambda: _real_time() + _accum_sleep[0]
+    # (…and the clock it reads as far on, by its sleeps alone, none of the real time a busy machine takes it: a handler
+    # that sleeps until some time has gone by — reporting report.py)
+    _started = _real_time()
+    _time_mod.time = lambda: _started + _accum_sleep[0]
     # wptserve runs handlers with the WPT root on sys.path, so a handler can do the
     # package-style `from cookies.resources.helpers import …` (namespace packages —
     # no __init__.py needed). Mirror that here or any such import 500s the handler.

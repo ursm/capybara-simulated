@@ -394,7 +394,7 @@ module WptRunner
         if late || taken != @reports_taken
           taken = @reports_taken
           slept = 0
-          status, headers, body = run_py_handler(pyfile, req, env) {|s| slept = s }
+          status, headers, body = run_py_handler(pyfile, req, env) {|s| slept = s } || [500, {}, []]
           break io.write(http_response(status, headers, body.join)) if late || slept < timeout
         end
         sleep 0.002
