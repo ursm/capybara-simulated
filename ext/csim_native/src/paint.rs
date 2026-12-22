@@ -746,6 +746,7 @@ impl Painter<'_> {
         let (x, y, width) = (band[0] + self.dx, band[1] + BAND + self.dy, r[3]);
         let text = String::from_utf16_lossy(&painted.texts[row]);
         let steps = (r[8] > 0.0).then(|| &painted.steps[r[7] as usize..r[7] as usize + 3 * r[8] as usize]);
+        let upright = steps.map_or_else(Vec::new, |_| self.upright(owner, &text));
         self.clipped(box_owner, (m != IDENTITY).then_some(m), true, |p| {
             let color = p.text_color(owner);
             let Some(color) = p.color(&color) else { return };
@@ -762,7 +763,16 @@ impl Painter<'_> {
                     let (adv, step) = (steps.get(3 * k).copied().unwrap_or(0.0), steps.get(3 * k + 1).copied().unwrap_or(0.0));
                     let at = if rtl { pen - step } else { pen };
                     if adv > 0.0 && !matches!(ch, ' ' | '\u{a0}' | '\t') {
-                        p.list.cmds.push(Cmd::Text { color, font, rtl, text: ch.to_string(), at: [at, y], max: Some(adv) });
+                        let glyph = Cmd::Text { color, font, rtl, text: ch.to_string(), at: [at, y], max: Some(adv) };
+                        if upright.get(k) == Some(&true) {
+                            // (…turned back about the middle of its em box, which the line's central baseline goes through)
+                            let (cx, cy) = (at - p.dx + adv / 2.0, y - p.dy - EM_MIDDLE * font.size);
+                            p.list.matrix(Some(&affine_product(&m, &[0.0, -1.0, 1.0, 0.0, cx - cy, cy + cx])), p.dx, p.dy);
+                            p.list.cmds.push(glyph);
+                            p.list.matrix(Some(&m), p.dx, p.dy);
+                        } else {
+                            p.list.cmds.push(glyph);
+                        }
                     }
                     pen = if rtl { pen - step } else { pen + step };
                 }
@@ -772,6 +782,17 @@ impl Painter<'_> {
             // it wins where the canvas shapes the piece a little differently (it kerns; the flow sums advances).
             p.list.cmds.push(Cmd::Text { color, font, rtl, text, at: [x, y], max: (width > 0.0).then_some(width) });
         });
+    }
+
+    // Which of the characters of `text`, written in `owner`, stand upright in its line: none but in a vertical one, all of
+    // them under `text-orientation: upright`, and those of `mixed` UAX #50 says (CSS Writing Modes 4 §5.1).
+    fn upright(&mut self, owner: Owner, text: &str) -> Vec<bool> {
+        let Some(style) = self.engine.computed_style(self.arena, owner.element, owner.pseudo, self.now) else { return Vec::new() };
+        let mode = style.writing_mode;
+        if !mode.is_vertical() || mode.is_sideways() {
+            return Vec::new();
+        }
+        text.chars().map(|c| mode.is_upright() || crate::unicode::upright_in_vertical(c)).collect()
     }
 
     // Where the piece `row` of `box_owner`'s paints: the band it can ink — its advance, and the ascent and descent slack
@@ -829,6 +850,9 @@ impl Painter<'_> {
 const IDENTITY: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 // How far above and below its baseline a text piece may ink, px: what a piece out of the frame is culled by.
 const BAND: f64 = 40.0;
+// How far above the alphabetic baseline the middle of an ideographic em box is, in ems: the box's 0.88 over it and 0.12
+// under it.
+const EM_MIDDLE: f64 = 0.38;
 const SIDES: [&str; 4] = ["top", "right", "bottom", "left"];
 
 // The part of the convex polygon `poly` where `a x + b y + c <= 0` (Sutherland–Hodgman, one edge).

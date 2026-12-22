@@ -506,6 +506,17 @@ struct Sprite {
     image: image::GrayImage,
 }
 
+impl Sprite {
+    // Its alpha at a point of the line, 0 outside its box.
+    fn alpha(&self, (x, y): (f64, f64)) -> u8 {
+        let (u, v) = ((x - self.left) / self.width, (y - self.top) / self.height);
+        if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
+            return 0;
+        }
+        self.image.get_pixel((u * f64::from(self.image.width())) as u32, (v * f64::from(self.image.height())) as u32)[0]
+    }
+}
+
 // The glyph `g`'s bitmap at its size, as a sprite — None where its face has none for it.
 fn sprite(font: &FontRef, g: &Placed, upem: f64) -> Option<Sprite> {
     let strikes = skrifa::bitmap::BitmapStrikes::new(font);
@@ -632,12 +643,14 @@ pub(crate) struct Mask {
 }
 
 // Where a line is drawn (HTML §4.12.5.1.4, the text preparation algorithm's anchor point), in device pixels: its anchor
-// (fillText's x, y through the CTM), the fraction of its advance `textAlign` puts left of that (0, ½ or 1), its
+// (fillText's x, y through the CTM), the CTM's linear part where the line is not upright (`turn`: canvas_text.rs), the
+// fraction of its advance `textAlign` puts left of that (0, ½ or 1), its
 // `textBaseline`, the width `maxWidth` condenses it to (0: none), and the window of device pixels that can reach the
 // canvas (left, top, right, bottom) — the canvas's own, and where the shadow's offset brings the rest from — which a
 // shadow's blur (`shadow_blur`, its `shadowBlur`; 0 for none) widens by its reach.
 pub(crate) struct Placement {
     pub(crate) anchor: (f64, f64),
+    pub(crate) turn: Option<[f64; 4]>,
     pub(crate) align: f64,
     pub(crate) baseline: Baseline,
     pub(crate) max_width: f64,
@@ -696,18 +709,27 @@ pub(crate) fn line(text: &str, handle: i32, size: f64, kerning: bool, rtl: bool,
         mask: None,
     };
     if let Some(place) = place.filter(|_| l.is_finite()) {
-        line.mask = line.draw(place, (l, t, r, b), &rings, &sprites);
+        line.mask = match place.turn {
+            None => line.draw(place, (l, t, r, b), &rings, &sprites),
+            Some(turn) => line.draw_turned(place, turn, rings, &sprites),
+        };
     }
     Some(line)
 }
 
+impl Placement {
+    // The window, a shadow's blur widening it.
+    fn shown(&self) -> [f64; 4] {
+        let [l, t, r, b] = self.window;
+        let reach = crate::canvas::blur_reach(crate::canvas::blur_radius(self.shadow_blur), (r - l).max(0.0) as usize, (b - t).max(0.0) as usize) as f64;
+        [l - reach, t - reach, r + reach, b + reach]
+    }
+}
+
 impl Line {
-    // The coverage of the line's ink — `rings` and `sprites`, inside `bounds` (left, top, right, bottom: px from the pen's
-    // start and the baseline) — placed where `place` puts it, of which only what lies in its window is rasterized: a
-    // line at 30000px, or far off the canvas, costs the pixels it shows.
-    fn draw(&self, place: &Placement, bounds: (f64, f64, f64, f64), rings: &[Ring], sprites: &[Sprite]) -> Option<Mask> {
-        let (l, t, r, b) = bounds;
-        // (…maxWidth condenses the line horizontally, never wraps; alignment goes by its advance as condensed)
+    // How much `maxWidth` condenses the line — horizontally, never wrapped — and where its pen starts from the anchor
+    // `place` puts it at: alignment goes by its advance as condensed.
+    fn pen(&self, place: &Placement) -> (f64, (f64, f64)) {
         let squeeze = if place.max_width > 0.0 && self.advance > place.max_width { place.max_width / self.advance } else { 1.0 };
         let above = match place.baseline {
             Baseline::Top => self.em.0,
@@ -717,7 +739,49 @@ impl Line {
             Baseline::Ideographic if self.baselines.is_some() => self.baselines.map_or(0.0, |(_, ideo)| ideo),
             Baseline::Ideographic | Baseline::Bottom => -self.em.1,
         };
-        let origin = (place.anchor.0 - self.advance * squeeze * place.align, place.anchor.1 + above);
+        (squeeze, (-self.advance * squeeze * place.align, above))
+    }
+    // The coverage of the line's ink turned, slanted, stretched or mirrored about its anchor by `turn` — of what lies in the
+    // window alone, as `draw`'s. None for one flattened onto a line, or out of the window.
+    fn draw_turned(&self, place: &Placement, [a, b, c, d]: [f64; 4], mut rings: Vec<Ring>, sprites: &[Sprite]) -> Option<Mask> {
+        let det = a * d - b * c;
+        if det == 0.0 {
+            return None;
+        }
+        let (squeeze, (x0, y0)) = self.pen(place);
+        let map = |(x, y): (f64, f64)| {
+            let (x, y) = (x * squeeze + x0, y + y0);
+            (a * x + c * y + place.anchor.0, b * x + d * y + place.anchor.1)
+        };
+        rings.iter_mut().flatten().for_each(|p| *p = map(*p));
+        let corners = sprites.iter().flat_map(|s| [(0.0, 0.0), (s.width, 0.0), (s.width, s.height), (0.0, s.height)].map(|(x, y)| map((s.left + x, s.top + y))));
+        let [wl, wt, wr, wb] = place.shown();
+        let (mut l, mut t, mut r, mut b1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+        for (x, y) in rings.iter().flatten().copied().chain(corners) {
+            (l, t, r, b1) = (l.min(x), t.min(y), r.max(x), b1.max(y));
+        }
+        let (left, top, right, bottom) = (l.max(wl).floor(), t.max(wt).floor(), r.min(wr).ceil(), b1.min(wb).ceil());
+        if !(right > left && bottom > top) {
+            return None;
+        }
+        let (width, height) = ((right - left) as usize, (bottom - top) as usize);
+        let mut bytes = vec![0u8; width * height];
+        let _ = crate::canvas::cover_rings(&rings, false, width, height, (-left, -top), &mut |x, y, c| bytes[y * width + x] = (c * 255.0).round() as u8);
+        // (…a bitmap glyph's alpha, sampled where each pixel's centre comes from)
+        for (at, cell) in bytes.iter_mut().enumerate().filter(|_| !sprites.is_empty()) {
+            let (x, y) = (left + (at % width) as f64 + 0.5 - place.anchor.0, top + (at / width) as f64 + 0.5 - place.anchor.1);
+            let from = (((d * x - c * y) / det - x0) / squeeze, (a * y - b * x) / det - y0);
+            *cell = sprites.iter().fold(*cell, |cell, s| cell.max(s.alpha(from)));
+        }
+        Some(Mask { x: left as i64, y: top as i64, width, height, bytes })
+    }
+    // The coverage of the line's ink — `rings` and `sprites`, inside `bounds` (left, top, right, bottom: px from the pen's
+    // start and the baseline) — placed where `place` puts it, of which only what lies in its window is rasterized: a
+    // line at 30000px, or far off the canvas, costs the pixels it shows.
+    fn draw(&self, place: &Placement, bounds: (f64, f64, f64, f64), rings: &[Ring], sprites: &[Sprite]) -> Option<Mask> {
+        let (l, t, r, b) = bounds;
+        let (squeeze, (x, y)) = self.pen(place);
+        let origin = (place.anchor.0 + x, place.anchor.1 + y);
         // (…the ink in whole pixels, its left edge squeezed with the line, then what of it falls in the window: output
         // columns and rows, and the source columns those sample — the glyphs at the fraction of a pixel across the pen puts
         // them, as Chrome's canvas does (`fillText('l', 10.25, …)` is not the one at 10), so a line drawn in pieces — a
@@ -730,9 +794,7 @@ impl Line {
         let (ink_x, ink_y) = (if squeeze == 1.0 { ink_left.floor() } else { ink_left.round() }, (origin.1 + y0).round());
         let frac = if squeeze == 1.0 { ink_left - ink_x } else { 0.0 };
         let span = |lo: f64, hi: f64, at: f64, n: usize| ((lo.floor() - at).clamp(0.0, n as f64) as usize, (hi.ceil() - at).clamp(0.0, n as f64) as usize);
-        let [wl, wt, wr, wb] = place.window;
-        let reach = crate::canvas::blur_reach(crate::canvas::blur_radius(place.shadow_blur), (wr - wl).max(0.0) as usize, (wb - wt).max(0.0) as usize) as f64;
-        let [wl, wt, wr, wb] = [wl - reach, wt - reach, wr + reach, wb + reach];
+        let [wl, wt, wr, wb] = place.shown();
         let ((j0, j1), (i0, i1)) = (span(wl, wr, ink_x, out_w), span(wt, wb, ink_y, h));
         if j0 >= j1 || i0 >= i1 {
             return None;
@@ -745,18 +807,9 @@ impl Line {
         let _ = crate::canvas::cover_rings(rings, false, sw, rows, (frac - left, -top), &mut |x, y, c| bytes[y * sw + x] = (c * 255.0).round() as u8);
         // (…a bitmap glyph's alpha, sampled at each pixel's centre, where it covers more)
         for s in sprites {
-            let (iw, ih) = (s.image.width(), s.image.height());
             for (py, row) in bytes.chunks_exact_mut(sw).enumerate() {
-                let v = (top + py as f64 + 0.5 - s.top) / s.height;
-                if !(0.0..1.0).contains(&v) {
-                    continue;
-                }
                 for (px, cell) in row.iter_mut().enumerate() {
-                    let u = (left + px as f64 + 0.5 - frac - s.left) / s.width;
-                    if (0.0..1.0).contains(&u) {
-                        let a = s.image.get_pixel((u * f64::from(iw)) as u32, (v * f64::from(ih)) as u32)[0];
-                        *cell = (*cell).max(a);
-                    }
+                    *cell = (*cell).max(s.alpha((left + px as f64 + 0.5 - frac, top + py as f64 + 0.5)));
                 }
             }
         }

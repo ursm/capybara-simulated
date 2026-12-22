@@ -196,4 +196,32 @@ RSpec.describe 'canvas text' do
     JS
     expect(got).to be_within(600).of(6275)
   end
+
+  # A line is drawn under the whole of the context's matrix — turned, mirrored, stretched along one axis, flattened to
+  # nothing — its alignment, its `maxWidth`, its spacing and its shadow with it: an "L"'s stem and foot where Chrome 159 and
+  # Firefox 161 have them.
+  it 'draws a line under the matrix of its context' do
+    s = simulated_session(app)
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const g = Object.assign(document.createElement('canvas'), {width: 400, height: 300}).getContext('2d');
+        g.font = '60px "Liberation Sans"';
+        g.textBaseline = 'top';
+        const at = (m, draw) => { g.setTransform(...m); draw(); };
+        at([0, 1, -1, 0, 140, 10], () => g.fillText('L', 0, 0));
+        at([-1, 0, 0, 1, 210, 10], () => g.fillText('L', 0, 0));
+        at([1, 0, 0, -1, 230, 70], () => g.fillText('L', 0, 0));
+        at([2, 0, 0, 1, 300, 10], () => g.fillText('L', 0, 0));
+        at([0, 1, -1, 0, 80, 100], () => { g.textAlign = 'center'; g.fillText('L', 30, 0, 20); g.textAlign = 'start'; });
+        at([0, 1, -1, 0, 180, 100], () => { g.shadowColor = '#f00'; g.shadowOffsetX = 40; g.fillText('L', 0, 0); g.shadowColor = 'transparent'; });
+        at([0, 1, -1, 0, 300, 100], () => { g.fillStyle = '#00f'; g.letterSpacing = '10px'; g.fillText('LL', 0, 0); });
+        at([1, 1, 2, 2, 300, 200], () => g.fillText('L', 0, 0));
+        const px = (x, y) => Array.from(g.getImageData(x, y, 1, 1).data).join();
+        return [[110, 17], [202, 40], [237, 40], [315, 40], [350, 55], [55, 124], [150, 107], [190, 107], [280, 107], [280, 151], [125, 30], [60, 60], [320, 220]].map((at) => px(...at));
+      })()
+    JS
+    black, red, blue, blank = '0,0,0,255', '255,0,0,255', '0,0,255,255', '0,0,0,0'
+    expect(got).to eq([black, black, black, black, black, black, black, red, blue, blue, blank, blank, blank])
+  end
 end

@@ -758,6 +758,28 @@ RSpec.describe 'save_screenshot', engine_global: true do
     expect([before, statuses.call]).to eq([%w[unloaded loaded], %w[unloaded loaded]])
   end
 
+  # Text turned, slanted, stretched or mirrored with its box, the glyphs of a vertical line standing as UAX #50 and
+  # `text-orientation` say (CSS Writing Modes 4 §5.1): an "L"'s stem and foot, and the strokes of a "日", where Chrome 159
+  # and Firefox 161 both have them.
+  it 'draws text under the transform and the writing mode of its box' do
+    s = page_with(<<~HTML, css: 'body{font:60px/60px "Liberation Sans"}div{position:absolute;width:60px;height:60px}')
+      <div style="left:10px;top:10px;transform:rotate(90deg)">L</div>
+      <div style="left:80px;top:10px;transform:scaleX(-1)">L</div>
+      <div style="left:160px;top:10px;transform:scaleY(-1)">L</div>
+      <div style="left:230px;top:10px;transform-origin:0 0;transform:scale(1.5,1)">L</div>
+      <div style="left:10px;top:100px;transform:skewX(-45deg)">L</div>
+      <div style="left:80px;top:100px;writing-mode:vertical-rl;height:120px">L&#x65e5;</div>
+      <div style="left:160px;top:100px;writing-mode:sideways-lr;height:120px">&#x65e5;L</div>
+      <div style="left:240px;top:100px;transform:rotate(180deg);letter-spacing:10px">LL</div>
+    HTML
+    ink   = [[40, 17], [22, 35], [132, 40], [120, 57], [167, 40], [180, 22], [241, 40], [270, 58], [20, 128], [110, 107], [92, 125], [117, 162], [208, 140], [180, 152], [185, 190], [235, 112], [294, 130]]
+    blank = [[17, 40], [97, 40], [180, 57], [117, 150], [117, 177], [245, 150]]
+    shot(s) do |_img, px, _path|
+      expect(ink.reject {|at| px.call(*at).max < 100 }).to eq([])
+      expect(blank.reject {|at| px.call(*at) == [255, 255, 255] }).to eq([])
+    end
+  end
+
   # `unicode-bidi: plaintext` takes a paragraph's direction from its first strong character outside any isolate (UAX #9
   # P2), as CSS Writing Modes says: an RLI…PDI around Latin text, then Hebrew, is a right-to-left paragraph — the
   # isolate first from the right, its Latin drawn left to right, the Hebrew left of it right to left.
