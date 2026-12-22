@@ -1169,6 +1169,18 @@ RSpec.describe 'Content Security Policy' do
       expect(shown(cases, ->(frames) { frames.gsub('<iframe', "<iframe sandbox='allow-scripts'") })).to eq(cases.keys)
     end
 
+    # (…an iframe's attribute alone: HTML has none for a frame, which Chrome 159 and Firefox 162 show in its own origin)
+    it "reads no sandbox attribute of a frame element" do
+      app = lambda {|env|
+        next [200, {'content-type' => 'text/html'}, ['<script>top.shown = origin</script>']] if env['PATH_INFO'] == '/framed'
+
+        [200, {'content-type' => 'text/html'}, ['<!doctype html><frameset cols="*"><frame sandbox="allow-scripts" src="/framed"></frameset>']]
+      }
+      session = simulated_session(app)
+      session.visit '/'
+      expect(session.evaluate_script('window.shown')).to eq('http://www.example.com')
+    end
+
     it 'asks a page neither' do
       app     = ->(_env) { [200, {'content-type' => 'text/html', 'x-frame-options' => 'DENY', 'content-security-policy' => "frame-ancestors 'none'"}, ['<p>shown</p>']] }
       session = simulated_session(app)

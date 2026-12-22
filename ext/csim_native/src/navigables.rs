@@ -1596,7 +1596,7 @@ impl RealmArena {
         // (…the document the frame is in, for a frame's — its own realm's container's for a realm's own navigation)
         let frame = container.or_else(|| self.live_container(realm)).and_then(|c| self.get(c));
         let around = frame.map(|n| n.realm);
-        let own = container.or_else(|| self.live_container(realm)).filter(|_| frame.is_some_and(|n| n.is_html_named("iframe"))).and_then(|c| self.frame_sandbox(c));
+        let own = container.or_else(|| self.live_container(realm)).and_then(|c| self.frame_sandbox(c));
         if !self.secure_context(around.unwrap_or(realm)) {
             return false;
         }

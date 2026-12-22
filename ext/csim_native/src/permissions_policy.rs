@@ -46,7 +46,7 @@ pub(crate) fn allowed_to_use(arena: &mut RealmArena, realm: i32, feature: &str) 
         let container = arena.frame_container(parent, frame);
         let base = container.and_then(|c| arena.get(c)).and_then(|_| arena.realm_document(parent)).map(|doc| arena.document_base_url(doc)).unwrap_or_default();
         let node = container.and_then(|c| arena.get(c));
-        let declared = node.and_then(|c| declared_origin(&parent_origin, c.plain_attr("sandbox"), c.plain_attr("srcdoc").is_some(), c.plain_attr("src"), &base));
+        let declared = node.and_then(|c| declared_origin(&parent_origin, container.and_then(|c| arena.sandbox_attribute(c)), c.plain_attr("srcdoc").is_some(), c.plain_attr("src"), &base));
         let named = node.and_then(|c| c.plain_attr("allow")).and_then(|allow| allow_attribute_grants(allow, feature, &own, &parent_origin, declared.as_deref()));
         if !named.unwrap_or(same_origin) {
             return false;
