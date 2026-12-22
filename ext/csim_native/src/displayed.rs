@@ -192,7 +192,7 @@ impl Displayedness<'_> {
             return true;
         }
         if named(n, "path") && (w > 0.0 || h > 0.0) {
-            return self.style(id).is_some_and(|s| 2.0 * half_stroke(s.get_inherited_svg(), [100.0; 2]) >= 1.0);
+            return self.style(id).is_some_and(|s| 2.0 * half_stroke(&s, [100.0; 2]) >= 1.0);
         }
         let hides = self.own_overflow(id) == [Overflow::Hidden; 2];
         !hides

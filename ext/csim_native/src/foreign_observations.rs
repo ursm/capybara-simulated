@@ -1,10 +1,11 @@
 // The realms whose ResizeObservers or IntersectionObservers observe another realm's node — a page's of a frame's
 // element, a frame's of the page's, one frame's of a sibling's, a target adopted into another document since it was
-// observed — whose updates a change in ANY realm may owe a report, though it moves none of their own generations. A
-// realm joins as one of its observers observes such a target, or a gather finds one (an adoption since), and leaves as
-// its gathers, unobserves and disconnects leave none; it is asked once — its observations owed (observations.rs
-// `observationsChanged`) — until its update runs. Every realm's bindings read whether there are any with no call
-// (`__dom.foreignObserved`), so a page with none pays a load of the word per change.
+// observed — or, against the implicit root, observe a frame's through the documents it is nested in: whose updates a
+// change in ANY realm may owe a report, though it moves none of their own generations. A realm joins as one of its
+// observers observes such a target, or a gather finds one (an adoption since), and leaves as its gathers, unobserves
+// and disconnects leave none; it is asked once — its observations owed (observations.rs `observationsChanged`) — until
+// its update runs. Every realm's bindings read whether there are any with no call (`__dom.foreignObserved`), so a page
+// with none pays a load of the word per change.
 
 use crate::dom::{NodeId, RealmArena};
 
@@ -67,6 +68,10 @@ impl RealmArena {
         let ask: Vec<i32> = fo.realms.iter().map(|&(r, _)| r).filter(|&r| r != cid && !fo.asked.contains(&r)).collect();
         fo.asked.extend(&ask);
         ask
+    }
+    // …and those whose IntersectionObservers do.
+    pub(crate) fn foreign_intersection_observers(&self) -> Vec<i32> {
+        self.foreign_observations.realms.iter().filter(|&&(_, kinds)| kinds & INTERSECTION != 0).map(|&(r, _)| r).collect()
     }
     // …realm `cid`'s update ran: a change after it asks it again.
     pub(crate) fn foreign_observations_ran(&mut self, cid: i32) {

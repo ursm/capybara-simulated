@@ -47,15 +47,15 @@ fn note_scrolled_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbac
     note_scrolled(scope, cid);
 }
 // Realm `cid`'s scroll generation moved, and the rendering update asked for that answers it, as in a browser: the
-// intersection observations it owes — and the loop woken for one that resumes a lazy image the scroll brought near, a
-// frame's among them.
+// intersection observations it owes, and those of the realms that observe through it (observations.rs `scrolled`) — and
+// the loop woken for one that resumes a lazy image the scroll brought near, a frame's among them.
 pub(crate) fn note_scrolled(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
     let arena = realm(scope, cid);
     arena.generations.bump(GEN_SCROLL);
     if arena.lazy_pending(None) {
         crate::timers::wake(scope);
     }
-    crate::observations::owe(scope, cid, crate::observations::INTERSECTION);
+    crate::observations::scrolled(scope, cid);
 }
 
 // __dom.ensureLayout(records): the realm's document styled and laid out as it stands — what a read of its geometry is in
@@ -78,10 +78,11 @@ pub(crate) fn lay_out_realm(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Resul
 }
 // Realm `cid`'s document — where it has a document element — styled as it stands (`styled`) and laid out where what a pass
 // reads moved since the last (`laid_out`): by the Rust walk from its root element, its boxes kept in the arena for the
-// geometry (geometry.rs `store_layout`). What the walk lays nothing out for — an SVG or other XML document's root, which
-// is no box it lays out, or a page it declined, counted by reason (`LayoutCounts`) — has the root's box alone. Every pass
-// records where its text landed (text_geometry.rs), which a query of the text reads off: one of its own was one pass in
-// sixteen of an Avo run's, each laid out nearly whole, as the measures a pass kept without the text pieces held none.
+// geometry (geometry.rs `store_layout`). What the walk lays nothing out for — the root of an XML document that is neither
+// an HTML element nor an `<svg>`, or a page it declined, counted by reason (`LayoutCounts`) — has the root's box
+// alone. Every pass records where its text landed (text_geometry.rs), which a query of the text reads off: one of its
+// own was one pass in sixteen of an Avo run's, each laid out nearly whole, as the measures a pass kept without the
+// text pieces held none.
 pub(crate) fn lay_out(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Result<(), Terminated> {
     pass(scope, cid, false)
 }
@@ -106,7 +107,12 @@ fn pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, paints: bool) -> Result<(), 
     }
     arena.laid_out_at = Some(layout_state(arena));
     arena.layout_counts.passes += 1;
-    if arena.get(root).is_some_and(|n| n.is_html()) {
+    // (…a root of `display: none` has no box, and nothing below it one: no page the walk declines, but an empty one)
+    if crate::style::primary_style(arena, root).is_some_and(|s| s.get_box().clone_display().is_none()) {
+        crate::geometry::lay_out_nothing(scope, cid, root);
+        return Ok(());
+    }
+    if arena.get(root).is_some_and(|n| n.is_html() || crate::svg_geometry::is_viewport(n)) {
         let declined = walk_pass(scope, cid, root, paints)?;
         let counts = &mut realm(scope, cid).layout_counts;
         match declined {

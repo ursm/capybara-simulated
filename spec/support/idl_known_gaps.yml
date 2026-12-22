@@ -46,7 +46,6 @@ Element:
   - convertPointFromNode
   - convertQuadFromNode
   - convertRectFromNode
-  - currentCSSZoom
   - elementTiming
   - focusableAreas
   - getBoxQuads

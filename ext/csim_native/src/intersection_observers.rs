@@ -7,8 +7,9 @@
 // until its notify task or `takeRecords()` takes them. The observers' objects, their callbacks and the entry objects are
 // the bindings' (observers.js), which name each by the number `ioCreate` gave it.
 
+use crate::clip_path::Clips;
 use crate::dom::{nid_arg, realm_id, NodeId, NodeKind, RealmArena};
-use crate::intersection::{Margin, Observation};
+use crate::intersection::{Margin, Observation, NO_MARGIN};
 use crate::observation_list::ObservationList;
 
 struct Registration {
@@ -23,10 +24,12 @@ struct Registration {
 
 struct Observer {
     id: u32,
-    // Its root (none: the implicit root, the document's viewport), the margin grown around it, its thresholds ascending,
+    // Its root (none: the implicit root, the document's viewport), the margin grown around it and the one around each
+    // scrollport its targets are clipped to, its thresholds ascending,
     // its delay, and whether it tracks visibility — as its constructor made them (intersection.rs `ioOptions`).
     root: Option<NodeId>,
     margin: [Margin; 4],
+    scroll_margin: [Margin; 4],
     thresholds: Vec<f64>,
     delay: f64,
     track_visibility: bool,
@@ -76,9 +79,11 @@ impl IntersectionObservers {
 
 impl RealmArena {
     // Whether any of realm `cid`'s registrations' targets is another realm's node, as they now stand — an update finds
-    // an adoption since, an unobserve or a disconnect may leave none.
+    // an adoption since, an unobserve or a disconnect may leave none — or is observed from a frame against the implicit
+    // root, which the documents it is nested in move.
     pub(crate) fn note_intersection_foreign(&mut self, cid: i32) {
-        let foreign = self.intersection_observers.observing.iter().any(|o| o.targets.iter().any(|(_, t, _)| self.get(t).is_some_and(|n| n.realm != cid)));
+        let nested = self.live_container(cid).is_some();
+        let foreign = self.intersection_observers.observing.iter().any(|o| nested && o.root.is_none() || o.targets.iter().any(|(_, t, _)| self.get(t).is_some_and(|n| n.realm != cid)));
         self.note_foreign(cid, crate::foreign_observations::INTERSECTION, foreign);
     }
     // Realm `cid`'s context disposed: its registrations' targets held no more, nor what they reach of its heap — and its
@@ -117,11 +122,11 @@ fn io_create(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArgume
     rv.set_uint32(id);
 }
 
-// __dom.ioObserve(id, targetNid, target, rootNid, margin, thresholds, trackVisibility, delay) -> whether the observer
+// __dom.ioObserve(id, targetNid, target, rootNid, margins, thresholds, trackVisibility, delay) -> whether the observer
 // observes the target anew — not where it does already, nor where the realm's context is gone (its target would root
 // it) — its initial notification owed at the next rendering update, never inside observe(). Its options are its
-// constructor's (`ioOptions`: the margin `[top, topPercent, right, …]`, the thresholds ascending), its root -1 for the
-// implicit one.
+// constructor's (`ioOptions`: the root margin and the scroll margin `[top, topPercent, right, …]`, the thresholds
+// ascending), its root -1 for the implicit one.
 fn io_observe(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = args.get(0).uint32_value(scope) else { return rv.set_bool(false) };
     let Some(target) = nid_arg(scope, &args, 1) else { return rv.set_bool(false) };
@@ -132,7 +137,9 @@ fn io_observe(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     }
     let root = nid_arg(scope, &args, 3);
     let flat = numbers(scope, args.get(4));
-    let margin: [Margin; 4] = std::array::from_fn(|i| Margin { value: flat.get(i * 2).copied().unwrap_or(0.0), percent: flat.get(i * 2 + 1).is_some_and(|&p| p != 0.0) });
+    let [margin, scroll_margin]: [[Margin; 4]; 2] = [0, 4].map(|from| {
+        std::array::from_fn(|i| 2 * (from + i)).map(|at| Margin { value: flat.get(at).copied().unwrap_or(0.0), percent: flat.get(at + 1).is_some_and(|&p| p != 0.0) })
+    });
     let thresholds = numbers(scope, args.get(5));
     let track_visibility = args.get(6).is_true();
     let delay = args.get(7).number_value(scope).unwrap_or(0.0);
@@ -142,7 +149,7 @@ fn io_observe(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     let observers = &mut arena.intersection_observers;
     if observers.observer(id).is_none() {
         let at = observers.observing.partition_point(|o| o.id < id);
-        observers.observing.insert(at, Observer { id, root, margin, thresholds, delay, track_visibility, targets: ObservationList::default() });
+        observers.observing.insert(at, Observer { id, root, margin, scroll_margin, thresholds, delay, track_visibility, targets: ObservationList::default() });
     }
     let observer = observers.observer(id).expect("inserted above");
     if observer.targets.contains(target) {
@@ -253,12 +260,25 @@ fn io_update(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     // (…every document they are in laid out first: its realm's)
     let mut nodes: Vec<NodeId> = due.iter().flat_map(|(_, ts)| ts.iter().map(|(t, _)| *t)).collect();
     nodes.extend(due.iter().filter_map(|(id, _)| crate::dom::realm(scope, cid).intersection_observers.observing.iter().find(|o| o.id == *id)?.root));
+    // (…and those a target's is nested in, which an implicit root is measured through)
+    let arena = &crate::dom::dom(scope).arena;
+    let mut realms: Vec<i32> = Vec::new();
+    for k in 0..nodes.len() {
+        let mut at = arena.get(nodes[k]).map(|n| n.realm);
+        while let Some(realm) = at.filter(|realm| !realms.contains(realm)) {
+            realms.push(realm);
+            let container = arena.live_container(realm);
+            nodes.extend(container);
+            at = container.and_then(|c| arena.get(c)).map(|n| n.realm);
+        }
+    }
     crate::geometry::lay_out_realms_of(scope, cid, &nodes);
+    let kept = Clips::default();
     let mut measured: Vec<(u32, Vec<Measured>)> = Vec::with_capacity(due.len());
     for (id, targets) in due {
-        let observer = crate::dom::realm(scope, cid).intersection_observers.observing.iter().find(|o| o.id == id).map(|o| (o.root, o.margin, o.thresholds.clone(), o.track_visibility));
-        let Some((root, margin, thresholds, track)) = observer else { continue };
-        let list = targets.into_iter().map(|(t, held)| measure(scope, cid, root, &margin, &thresholds, track, t, held)).collect();
+        let observer = crate::dom::realm(scope, cid).intersection_observers.observing.iter().find(|o| o.id == id).map(|o| (o.root, [o.margin, o.scroll_margin], o.thresholds.clone(), o.track_visibility));
+        let Some((root, margins, thresholds, track)) = observer else { continue };
+        let list = targets.into_iter().map(|(t, held)| measure(scope, root, &margins, &thresholds, track, t, held, &kept)).collect();
         measured.push((id, list));
     }
     // (…the visibility of every tracked intersecting target, one painting of each realm)
@@ -339,8 +359,11 @@ struct Measured {
     visible: bool,
 }
 impl Measured {
+    // (…true where it "intersects or is edge-adjacent" by the text, whatever the ratio — but WPT, Chrome and Firefox alike
+    // hold it false below the first threshold, and the text to say so is an open issue, w3c/IntersectionObserver#432:
+    // initial-observation-with-threshold.html)
     fn intersecting(&self) -> bool {
-        self.observation.intersection.is_some()
+        self.observation.threshold_index > 0
     }
     fn entry(self, time: f64) -> Entry {
         let rect = |r: Option<[f64; 4]>| r.unwrap_or([f64::NAN; 4]);
@@ -351,38 +374,46 @@ impl Measured {
         numbers[1..5].copy_from_slice(&rect(self.root_rect));
         numbers[5..9].copy_from_slice(&zero(o.target));
         numbers[9..13].copy_from_slice(&zero(o.intersection));
-        numbers[13] = f64::from(u8::from(o.intersection.is_some()));
+        numbers[13] = f64::from(u8::from(self.intersecting()));
         numbers[14] = f64::from(u8::from(self.visible));
         numbers[15] = o.ratio;
         Entry { target: self.held, numbers }
     }
 }
 // …`target` against `root` (none: the viewport of the document `target` is in): in the layout of `target`'s realm, the
-// root's rectangle that of the realm the root is in — its document's viewport for a document root.
+// root's rectangle that of the realm the root is in — its document's viewport for a document root. A target it skips —
+// one with no box, not under its root — or a root of none has its root bounds zeros too: the text keeps the root's, WPT,
+// Chrome and Firefox do not, and w3c/IntersectionObserver#137 is open on it (display-none.html, remove-element.html).
 #[allow(clippy::too_many_arguments)]
-fn measure(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: Option<NodeId>, margin: &[Margin; 4], thresholds: &[f64], track: bool, target: NodeId, held: v8::Global<v8::Value>) -> Measured {
-    let none = |root_rect| Measured { target, held: held.clone(), root_rect, observation: Observation { target: None, intersection: None, ratio: 0.0, threshold_index: 0 }, tracked: false, visible: false };
+fn measure(scope: &mut v8::PinScope<'_, '_>, root: Option<NodeId>, [margin, scroll]: &[[Margin; 4]; 2], thresholds: &[f64], track: bool, target: NodeId, held: v8::Global<v8::Value>, kept: &Clips) -> Measured {
+    let none = || Measured { target, held: held.clone(), root_rect: Some([0.0; 4]), observation: Observation { target: None, intersection: None, ratio: 0.0, threshold_index: 0 }, tracked: false, visible: false };
     let realm_of = |scope: &mut v8::PinScope<'_, '_>, n: NodeId| crate::dom::dom(scope).arena.get(n).map(|n| n.realm);
-    let root_el = root.filter(|&r| crate::dom::dom(scope).arena.get(r).is_some_and(|n| n.kind == NodeKind::Element));
-    let root_doc = match (root, root_el) {
-        (Some(_), Some(el)) => crate::dom::node_document(scope, el),
-        (r, _) => r,
+    let Some(target_realm) = realm_of(scope, target) else { return none() };
+    let measured = |observation: Observation, root_rect: Option<[f64; 4]>| {
+        let root_rect = if observation.target.is_some() { root_rect } else { Some([0.0; 4]) };
+        Measured { target, held: held.clone(), root_rect, tracked: track && observation.threshold_index > 0, observation, visible: false }
     };
-    // (…the root's rectangle: the root element's, or the viewport of the root document's realm — this realm's for none)
-    let root_realm = match root {
-        Some(r) => realm_of(scope, r),
-        None => Some(cid),
+    let Some(root) = root else {
+        // (…"root margin … only applies when the target is … a same-origin-domain target", nor does the scroll margin,
+        // and a cross-origin-domain one's entry has no root bounds)
+        let arena = &crate::dom::dom(scope).arena;
+        let top = arena.top_level_realm(target_realm);
+        let same = arena.realms_same_origin_domain(target_realm, top);
+        let (margin, scroll) = if same { (margin, scroll) } else { (&NO_MARGIN, &NO_MARGIN) };
+        let observed = crate::intersection::observe_in_top_viewport(scope, target, margin, scroll, thresholds, kept);
+        return observed.map_or_else(none, |(observation, bounds)| measured(observation, Some(bounds).filter(|_| same)));
     };
-    let root_rect = root_realm.and_then(|r| crate::dom::realm(scope, r).root_intersection_rect(root_el, margin));
-    let Some(target_realm) = realm_of(scope, target) else { return none(root_rect) };
-    if root.is_some() && crate::dom::node_document(scope, target) != root_doc {
-        return none(root_rect);
+    let root_el = Some(root).filter(|&r| crate::dom::dom(scope).arena.get(r).is_some_and(|n| n.kind == NodeKind::Element));
+    let root_doc = root_el.map_or(Some(root), |el| crate::dom::node_document(scope, el));
+    if crate::dom::node_document(scope, target) != root_doc {
+        return none();
     }
-    let arena = crate::dom::realm(scope, target_realm);
-    let rect = arena.root_intersection_rect(root_el, margin);
-    let observation = arena.observe_intersection(target, root_el, rect, thresholds);
-    let tracked = track && observation.intersection.is_some();
-    Measured { target, held, root_rect, observation, tracked, visible: false }
+    // (…the root's rectangle: the root element's, or the viewport of the document)
+    let (observation, root_rect) = crate::rendered::measured_in(scope, target_realm, kept, |arena| {
+        let rect = arena.root_intersection_rect(root_el, margin, Some(scroll));
+        (arena.observe_intersection(target, root_el, rect, scroll, thresholds, kept), arena.root_intersection_rect(root_el, margin, None))
+    });
+    measured(observation, root_rect)
 }
 // …and which of `targets` a painting of its realm shows at its box (hit_test.rs `visible`).
 fn visible_targets(scope: &mut v8::PinScope<'_, '_>, targets: &[NodeId]) -> Vec<NodeId> {

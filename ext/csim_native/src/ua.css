@@ -100,7 +100,7 @@ rt { display: ruby-text; }
 :visited { color: #551A8B; }
 :link:active, :visited:active { color: #FF0000; }
 :link, :visited { text-decoration: underline; cursor: pointer; }
-:focus-visible { outline: auto; }
+:focus-visible { outline: 1px auto; }
 
 mark { background: yellow; color: black; }
 abbr[title], acronym[title] { text-decoration: dotted underline; }
@@ -417,6 +417,8 @@ svg|defs, svg|clipPath, svg|mask, svg|marker, svg|desc, svg|title, svg|metadata,
 svg|linearGradient, svg|radialGradient, svg|script, svg|style, svg|symbol {
   display: none !important;
 }
+/* (…its box a block container's whatever it declares: Chrome's sheet says so, where Firefox's computes `inline`) */
+svg|foreignObject { display: block; }
 svg|a:any-link { cursor: pointer; }
 /* (…an SVG element's transform origin its user space's, an outer `<svg>`'s its box's centre as any CSS box's) */
 svg|*:not(svg|svg), svg|*:not(svg|foreignObject) > svg|svg { transform-origin: 0 0; }

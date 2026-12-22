@@ -8,12 +8,13 @@ require_relative 'wpt_runner'
 #
 # This is the behavioural counterpart to idl_coverage_spec: that gate asserts
 # an API *exists*; this one asserts it *behaves* per the WHATWG DOM spec, using
-# the same tests Chromium and Firefox hold themselves to. Both kinds of WPT test
-# run here: a harness file reports its own subtests, and a REFTEST is judged by
+# the same tests Chromium and Firefox hold themselves to. Three kinds of WPT test
+# run here: a harness file reports its own subtests; a REFTEST is judged by
 # rendering it and its reference through the painter and comparing the two images
-# (WptRunner#run_reftest), reported as one pseudo-subtest per reference so
-# everything below applies to it unchanged. Each file's expected non-PASS
-# subtests are split across two allowlists:
+# (WptRunner#run_reftest), reported as one pseudo-subtest per reference; and a
+# CRASHTEST by loading and painting without a crash (WptRunner#run_crashtest), one
+# pseudo-subtest too — so everything below applies to them unchanged. Each file's
+# expected non-PASS subtests are split across two allowlists:
 #
 #   - spec/support/wpt_expected_failures.yml — IN-SCOPE backlog (real driver gaps
 #     we intend to fix; shrinking this is the roadmap)

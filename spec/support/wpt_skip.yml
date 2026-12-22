@@ -126,6 +126,13 @@
   so it spins before the abort can fire — the whole file hangs uninterruptibly (same class
   as infinite_backtracking). Needs an abortable streaming-fetch runtime.
 
+"dom/nodes/crashtests/multiple-append-mutated-in-unload.https.html": >-
+  A crashtest that never loads: its frame's `load` moves the frame, which loads it again, without end — and the parent's
+  own `load` waits for the frame's document each time ("is delaying load events", HTML the-iframe-element), so it is
+  never reached; Firefox's never comes either, where Chrome fires it after the first (measured 2026-12-22). The driver
+  goes round within one visit, whose discarded realms are let go only as it ends: 23 s and 5 GB, to the isolate's limit.
+  Skipped to keep the gate cheap.
+
 # websockets helper DOCUMENTS driven by a parent test via window.open / an opener /
 # parent reference — they carry no `<script src=/resources/testharness.js>` of their own and
 # never call `done()` when visited standalone, so the runner's completion wait times out. The

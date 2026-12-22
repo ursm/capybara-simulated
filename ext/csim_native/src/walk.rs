@@ -450,16 +450,18 @@ pub(crate) struct Extent {
 // What the walk of a container's child box (`Part`) reads from outside the child's subtree, which splicing it back from
 // the last pass needs to be what it was (`Walk::splice`): the floats its formatting context had placed on each side when
 // it began (whether its `clear` separates it), its ancestors' `align` / `<center>` (`legacy_align`), the parent's
-// direction, and the one a flow-relative `float` / `clear` of its own is read in (`flow_relative_rtl`: no box between is
-// its parent — an anonymous cell's is the row's, a `display: contents` element's is none), whether it makes its children items, each of a context of its own, though it
-// skips them and lays them out as blocks (`establishes_bfc`), the kind of box its record is (whether a table sizes itself,
-// `self_sizes`), what the child is to it, the viewport (a fixed box's containing block) and the flow it has, the principal
-// one, and the root font size (an `<svg>`'s em attributes).
+// direction, its writing mode (whether the child, of a `writing-mode` of its own, is an orthogonal flow in it), and the
+// one a flow-relative `float` / `clear` of its own is read in (`flow_relative_rtl`: no box between is its parent — an
+// anonymous cell's is the row's, a `display: contents` element's is none), whether it makes its children items, each
+// of a context of its own, though it skips them and lays them out as blocks (`establishes_bfc`), the kind of box its
+// record is (whether a table sizes itself, `self_sizes`), what the child is to it, the viewport (a fixed box's
+// containing block) and the flow it has, the principal one, and the root font size (an `<svg>`'s em attributes).
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Ctx {
     saw_in: (bool, bool),
     legacy_align: u8,
     parent_rtl: bool,
+    parent_wm: u8,
     flow_rtl: bool,
     items: bool,
     parent_display: u8,
@@ -517,6 +519,12 @@ pub(crate) struct Prior {
 pub(crate) struct Basis {
     pub(crate) w: f64,
     pub(crate) h: f64,
+}
+impl Basis {
+    // …in the frame of writing mode `wm`: its inline size `w`, its block size `h`.
+    fn in_frame(self, wm: u8) -> Basis {
+        if crate::writing_modes::is_vertical(wm) { Basis { w: self.h, h: self.w } } else { self }
+    }
 }
 
 pub(crate) enum Outcome {
@@ -2127,20 +2135,10 @@ impl<'a> Walk<'a> {
                 _ => crate::layout::ROOT_FLOAT_LEFT,
             }
         };
-        let (w, h) = (self.basis.w, self.basis.h);
-        let pos = style.get_position();
-        let mut insets = [f64::NAN; 4];
         if positioned {
-            for (k, (inset, basis)) in [(&pos.top, h), (&pos.right, w), (&pos.bottom, h), (&pos.left, w)].into_iter().enumerate() {
-                if let Some(lp) = inset_lp(inset)? {
-                    insets[k] = lp.resolve(style::values::computed::Length::new(basis as f32)).px() as f64;
-                }
-            }
+            self.positioned(root, 0, None, &style)?;
         }
-        let r = &mut self.inputs[0];
-        r.fits_content = fits;
-        [r.inset_top, r.inset_right, r.inset_bottom, r.inset_left] = insets;
-        r.cb_rect = [0.0, 0.0, w, h];
+        self.inputs[0].fits_content = fits;
         Ok(())
     }
 
@@ -2402,7 +2400,8 @@ impl<'a> Walk<'a> {
     // …and no table box what can be none: a REPLACED element or a control with a table display is an inline-level box
     // (CSS Tables 3 §2.1, "a breaking change from CSS 2.1 but matches implementations" — Chrome and Firefox put an
     // `<img style="display: table-cell">` on the line, 20 x 20), and a `<button>` or a `<fieldset>` the flow-root
-    // block HTML lays one out as whatever display is not inline-level.
+    // block HTML lays one out as whatever display is not inline-level. An `<svg>`'s `<foreignObject>` is a flow root
+    // whatever it declares (Chrome and Firefox stack the children of a `display: flex` one).
     fn laid_display(&self, id: NodeId, b: &style::properties::style_structs::Box) -> Display {
         // (…an OUTSIDE marker is a block container of its own beside its item's lines, sized to its content: CSS Lists 3
         // §3.5 — Chrome's and Firefox's an inline-block's box)
@@ -2410,6 +2409,9 @@ impl<'a> Walk<'a> {
             return Display::InlineBlock;
         }
         let node = self.node(id);
+        if crate::svg_geometry::is_foreign_object(node) {
+            return Display::FlowRoot;
+        }
         let d = b.walk_display(node.rendering_tag());
         // (…a table display included: no anonymous table takes a rendered legend in)
         if matches!(d.outside(), DisplayOutside::Inline | DisplayOutside::InternalTable | DisplayOutside::TableCaption)
@@ -2565,7 +2567,6 @@ impl<'a> Walk<'a> {
         // (…a CELL's percentage sizes are none of its box's: its column takes a width's, a height's resolves against no
         // basis until its row does, as for every part a table lays out)
         let native_basis = parent >= 0 && role != Role::Cell;
-        let edge_basis = parent >= 0;
         // An intrinsic-size KEYWORD width (`width_kw`: 1 min-content, 2 max-content, 3 fit-content) — not on the pass
         // root, sized from the width it is handed with no parent to mark it measured.
         use style::values::generics::length::GenericSize as Size;
@@ -2580,13 +2581,15 @@ impl<'a> Walk<'a> {
         rec.bound_kw = [size_kw(&pos.min_width), max_size_kw(&pos.max_width)];
         rec.height_bound_kw = [size_kw(&pos.min_height), max_size_kw(&pos.max_height)];
         rec.is_button = tag == "button" || (tag == "input" && fallback_text(self.arena, id, node).is_some());
+        // (…the root's percentages of the viewport, in its own frame)
+        let room = self.basis.in_frame(self.wm(id));
         let sizes: [(Option<&LengthPercentage>, f64); 6] = [
-            (size_lp(&pos.width), self.basis.w),
-            (size_lp(&pos.height), self.basis.h),
-            (size_lp(&pos.min_width), self.basis.w),
-            (max_size_lp(&pos.max_width), self.basis.w),
-            (size_lp(&pos.min_height), self.basis.h),
-            (max_size_lp(&pos.max_height), self.basis.h),
+            (size_lp(&pos.width), room.w),
+            (size_lp(&pos.height), room.h),
+            (size_lp(&pos.min_width), room.w),
+            (max_size_lp(&pos.max_width), room.w),
+            (size_lp(&pos.min_height), room.h),
+            (max_size_lp(&pos.max_height), room.h),
         ];
         let mut slots = [f64::NAN; 6];
         for (k, (lp, basis)) in sizes.iter().enumerate() {
@@ -2632,26 +2635,7 @@ impl<'a> Walk<'a> {
             [declared(0)?, declared(1)?, declared(2)?, declared(3)?, declared(4)?, declared(5)?];
         rec.pct_offset_y = position == Position::Relative && [&pos.top, &pos.bottom].iter().any(|i| inset_lp(i).ok().flatten().is_some_and(|lp| lp.has_percentage()));
         rec.pct_h_decl = [1, 4, 5].iter().any(|&k| sizes[k].0.is_some_and(|lp| lp.has_percentage())) || rec.pct_offset_y;
-        // The margins and padding, likewise — against the containing block's WIDTH, all eight.
-        let (edges, auto) = edge_lps(&style)?;
-        rec.auto_margins = auto;
-        let parts = if !edges.iter().flatten().any(|lp| lp.has_percentage()) {
-            EdgeParts::at(&edges, 0.0)?
-        } else if !edge_basis && self.basis.w.is_nan() {
-            // (…and a percentage edge against no basis resolves to 0)
-            EdgeParts::at(&edges, 0.0)?
-        } else if !edge_basis {
-            EdgeParts::at(&edges, self.basis.w)?
-        } else {
-            EdgeParts::linear(&edges)?.map_or_else(|| EdgeParts::clamped(&edges), Ok)?
-        };
-        [rec.mt, rec.mr, rec.mb, rec.ml, rec.pt, rec.pr, rec.pb, rec.pl] = parts.px;
-        rec.edge_px = parts.px;
-        rec.edge_frac = parts.frac;
-        for k in 0..8 {
-            rec.edge_math[k] = self.math(parts.prog[k].as_deref());
-        }
-        [rec.bt, rec.br, rec.bb, rec.bl] = self.collapse.get(&id).copied().unwrap_or_else(|| used_borders(&style));
+        let edges = self.box_edges(id, &mut rec, &style, parent >= 0)?;
         // (…and the padding and borders at NO basis, what an intrinsic measure reads, and the horizontal margins: a
         // percentage in them is none.)
         let bare = |lp: Option<&LengthPercentage>, floor: bool| match lp {
@@ -2853,6 +2837,7 @@ impl<'a> Walk<'a> {
             saw_in: self.saw_float,
             legacy_align: self.parent_of(c).map_or(0, |p| self.legacy_align(p)),
             parent_rtl: parent_style.get_inherited_box().direction == Direction::Rtl,
+            parent_wm: self.outer_wm(c),
             flow_rtl: self.style(c).is_ok_and(|s| flow_relative(s.get_box())) && self.flow_relative_rtl(c)?,
             items: parent_style.get_box().clone_display().is_item_container() || legacy_box(parent_style),
             parent_display: self.inputs[parent as usize].display,
@@ -3310,7 +3295,12 @@ impl<'a> Walk<'a> {
             }
             "svg" => {
                 self.svg_text_faces(id);
-                Intrinsic::of(self.svg_natural(id)?)
+                // (…a document's root as large as the initial containing block where nothing sizes it, whatever its
+                // view box: Chrome and Firefox)
+                match id == self.root {
+                    true => Intrinsic { w: self.basis.w, h: self.basis.h, ratio: false, ratio_only: false },
+                    false => Intrinsic::of(self.svg_natural(id)?),
+                }
             }
             "select" => {
                 // (…a drop-down is its widest option and an arrow, in whole px; a LIST BOX has no arrow and no rounding,
@@ -3476,7 +3466,7 @@ impl<'a> Walk<'a> {
             let Some(child) = self.arena.get(c).filter(|n| crate::svg_geometry::is_svg(n)) else { continue };
             if &*child.local_name == "text" {
                 self.svg_text_content_faces(c);
-            } else if crate::svg_geometry::CONTAINERS.contains(&&*child.local_name) {
+            } else if crate::svg_geometry::renders_children(child) {
                 self.svg_text_faces(c);
             }
         }
@@ -3573,7 +3563,81 @@ impl<'a> Walk<'a> {
             None if r.form_control && !is_input(node, &["image"]) => r.control_baseline = 3,
             None => {}
         }
+        if tag == "svg" {
+            for object in crate::svg_geometry::foreign_objects(self.arena, id) {
+                self.foreign_object(object, id, idx)?;
+            }
+        }
         self.control_text(id, idx, style)
+    }
+
+    // The record of a `<foreignObject>` of the `<svg>` `svg`, at record `parent`, and its content's: a block container that
+    // is a formatting context of its own, out of the flow of a box that has none, its border box where its `x`, `y`,
+    // `width` and `height` put it (`svg_geometry::foreign_rect`; its padding and borders inside it, Chrome's — Firefox
+    // gives it none) and under no other property of its box: no margin, no bound, no inset. (…each figure what it is
+    // at no size of the `<svg>` and what it takes of that size, both off two sizes — or, one a `min()` or a `max()`
+    // with a percentage in it bends between them, its program: in a viewport of another size than that of the
+    // `<svg>`'s content box, an inner `<svg>`'s, such a one is not followed)
+    fn foreign_object(&mut self, id: NodeId, svg: NodeId, parent: i32) -> Step {
+        const SIZE: f64 = 1024.0;
+        let rect = |size: f64| crate::svg_geometry::foreign_rect(self.arena, id, svg, [size; 2]);
+        let (Some(near), Some(far)) = (rect(SIZE), rect(2.0 * SIZE)) else { return Ok(()) };
+        let style = self.style(id)?;
+        let idx = self.inputs.len() as i32;
+        let mut rec = fresh_record();
+        rec.nid = id.to_f64();
+        rec.parent = parent;
+        rec.run_start = -1;
+        rec.out_of_flow = crate::layout::OOF_FOREIGN;
+        rec.cb_index = parent;
+        [rec.width, rec.height, rec.min_w, rec.max_w, rec.min_h, rec.max_h] = [f64::NAN; 6];
+        rec.cb_rect = std::array::from_fn(|k| 2.0 * near[k] - far[k]);
+        rec.inset_frac = std::array::from_fn(|k| (far[k] - near[k]) / SIZE);
+        if let Some(figures) = crate::svg_geometry::foreign_lengths(self.arena, id, svg, &style) {
+            for (math, lp) in rec.inset_math.iter_mut().zip(&figures) {
+                *math = self.math(spec(lp)?.prog.as_deref());
+            }
+        }
+        rec.border_box = true;
+        rec.decl_border_box = true;
+        rec.starts_bfc = true;
+        self.box_edges(id, &mut rec, &style, true)?;
+        rec.rtl = (style.get_inherited_box().direction == Direction::Rtl) as u8;
+        rec.wm = self.wm(id);
+        [rec.scrolls_x, rec.scrolls_y] = used_overflow(&style).map(scrolls);
+        rec.clip = self.clip_flags(id, &style);
+        let outer = std::mem::take(&mut self.saw_float);
+        self.push_record(rec);
+        self.rec_index.insert(id, idx);
+        let kids: Vec<NodeId> = self.children(id).collect();
+        let done = self.block_contents(&kids, idx, &style);
+        self.saw_float = outer;
+        done
+    }
+
+    // The margins, padding and borders of a box's record, a percentage among them against the containing block's INLINE SIZE,
+    // all eight — here where the record has no parent to resolve them against (`edge_basis`) — and the values they are.
+    fn box_edges<'s>(&mut self, id: NodeId, rec: &mut Input, style: &'s ComputedValues, edge_basis: bool) -> Result<[Option<&'s LengthPercentage>; 8], &'static str> {
+        let (edges, auto) = edge_lps(style)?;
+        rec.auto_margins = auto;
+        let parts = if !edges.iter().flatten().any(|lp| lp.has_percentage()) {
+            EdgeParts::at(&edges, 0.0)?
+        } else if !edge_basis && self.basis.w.is_nan() {
+            // (…and a percentage edge against no basis resolves to 0)
+            EdgeParts::at(&edges, 0.0)?
+        } else if !edge_basis {
+            EdgeParts::at(&edges, self.basis.in_frame(self.outer_wm(id)).w)?
+        } else {
+            EdgeParts::linear(&edges)?.map_or_else(|| EdgeParts::clamped(&edges), Ok)?
+        };
+        [rec.mt, rec.mr, rec.mb, rec.ml, rec.pt, rec.pr, rec.pb, rec.pl] = parts.px;
+        rec.edge_px = parts.px;
+        rec.edge_frac = parts.frac;
+        for k in 0..8 {
+            rec.edge_math[k] = self.math(parts.prog[k].as_deref());
+        }
+        [rec.bt, rec.br, rec.bb, rec.bl] = self.collapse.get(&id).copied().unwrap_or_else(|| used_borders(style));
+        Ok(edges)
     }
 
     // The text a form control SHOWS (`RealmArena::shown_text`) as its record's runs, which the layout lays out as lines in
@@ -4726,6 +4790,21 @@ impl<'a> Walk<'a> {
         };
         let at = self.inputs.len() as i32;
         self.record_as(id, parent, Role::OutOfFlow)?;
+        let r = &mut self.inputs[at as usize];
+        r.out_of_flow = if fixed { crate::layout::OOF_FIXED } else { 1 };
+        r.block_level = !matches!(style.get_box().original_display.outside(), DisplayOutside::Inline);
+        r.item_auto_height = false;
+        r.area_start = area_start;
+        r.flex_cross_align = 0;
+        r.rel_x = 0.0;
+        r.rel_y = 0.0;
+        self.positioned(id, at, cb, &style)?;
+        Ok(at)
+    }
+
+    // What places the absolutely positioned box `id`, of record `at` — the root's too — in its containing block, `cb`'s or the
+    // viewport: which that is, its insets, and its own alignment between them.
+    fn positioned(&mut self, id: NodeId, at: i32, cb: Option<NodeId>, style: &ComputedValues) -> Step {
         let mut insets = [(f64::NAN, 0.0, crate::layout::NO_MATH); 4];
         let pos = style.get_position();
         for (k, inset) in [&pos.top, &pos.right, &pos.bottom, &pos.left].into_iter().enumerate() {
@@ -4734,17 +4813,15 @@ impl<'a> Walk<'a> {
                 insets[k] = (s.px, s.frac, self.math(s.prog.as_deref()));
             }
         }
-        let principal_right = self.principal_flow(crate::writing_modes::WM_HORIZONTAL_TB).starts[0] == Side::Right;
+        // (…all of it in the frame of the parent it is laid out in, as layout.rs `place_out_of_flow` places it)
+        let frame = self.outer_wm(id);
+        let principal_right = self.principal_flow(frame).starts[0] == Side::Right;
         let r = &mut self.inputs[at as usize];
-        r.out_of_flow = if fixed { crate::layout::OOF_FIXED } else { 1 };
-        r.block_level = !matches!(style.get_box().original_display.outside(), DisplayOutside::Inline);
         r.static_corner = match () {
-            _ if !self.arena.in_top_layer(id) => 0,
+            _ if id != self.root && !self.arena.in_top_layer(id) => 0,
             _ if principal_right => crate::layout::STATIC_CORNER_RIGHT,
             _ => crate::layout::STATIC_CORNER_LEFT,
         };
-        r.item_auto_height = false;
-        r.area_start = area_start;
         match cb {
             Some(cb) => match self.rec_index.get(&cb) {
                 Some(&at) => r.cb_index = at,
@@ -4762,16 +4839,11 @@ impl<'a> Walk<'a> {
         [r.inset_top, r.inset_right, r.inset_bottom, r.inset_left] = insets.map(|i| i.0);
         r.inset_frac = insets.map(|i| i.1);
         r.inset_math = insets.map(|i| i.2);
-        r.flex_cross_align = 0;
-        r.rel_x = 0.0;
-        r.rel_y = 0.0;
         // (…in the containing block's axes, where its own alignment is not `auto`, which is `normal` there: CSS Box Alignment 3
         // §6.1.1, §6.2.1 — `justify-self` along its lines, `align-self` across them, whichever way those run)
         // (…and `normal` fits a table to its content, §6.1.2 there)
         // (…the ROOT's the principal writing mode, the body's, which it uses — CSS Writing Modes 3 §8 — and not its own
         // computed one: Chrome and Firefox drop `left` for `right` in a relative root with an `rtl` body)
-        // (…both in the frame of the parent it is laid out in, as layout.rs `place_out_of_flow` places it)
-        let frame = self.outer_wm(id);
         let flow = match cb.filter(|&cb| cb != self.root).map(|cb| self.raw_style(cb)) {
             Some(Ok(cb)) => Flow::in_frame(&cb, frame),
             _ => self.principal_flow(frame),
@@ -4793,7 +4865,7 @@ impl<'a> Walk<'a> {
         };
         self.inputs[at as usize].cb_block_axis_is_x = flow.vertical;
         self.inputs[at as usize].inset_self = [code(0), code(1)];
-        Ok(at)
+        Ok(())
     }
 
     // The element an out-of-flow box's insets measure against: the nearest positioned ancestor — a fixed one's only
@@ -4842,7 +4914,7 @@ impl<'a> Walk<'a> {
         let rtl = self.flow_relative_rtl(id)?;
         let keep_right = right.is_some() && (left.is_none() || rtl);
         if root || ![top, right, bottom, left].iter().flatten().any(|lp| lp.has_percentage()) {
-            let (w, h) = (self.basis.w, self.basis.h);
+            let Basis { w, h } = self.basis.in_frame(self.outer_wm(id));
             let px = |lp: Option<&LengthPercentage>, basis: f64| match lp {
                 None => Ok(0.0),
                 Some(lp) if root => Ok(lp.resolve(Length::new(basis as f32)).px() as f64),
@@ -5697,14 +5769,17 @@ impl<'a> Walk<'a> {
     // How the box clips its content (`Input::clip`): per axis, where its overflow is not `visible` once the viewport has
     // taken the root's, and the body's where the root has none of its own (CSS Overflow 3 §3.3) — and whether it is a
     // SCROLL CONTAINER, which is not the same question: `clip` clips and forbids all scrolling, script included, so it is
-    // neither the scrollport a sticky box sticks within nor one a script can scroll. The axes are kept apart because
+    // neither the scrollport a sticky box sticks within nor one a script can scroll — an `<svg>`'s `hidden`, a replaced
+    // element's, is `clip` (CSS Overflow 4 §3.1: "the used values of all computed values other than visible is clip";
+    // Chrome and Firefox scroll none). The axes are kept apart because
     // `clip` beside `visible` stays so, and a child hanging off the SIDE of an `overflow-y: clip` box is visible.
     fn clip_flags(&self, id: NodeId, style: &ComputedValues) -> u8 {
         use crate::layout::{CLIP_SCROLLS, CLIP_X, CLIP_Y};
         let node = self.node(id);
         // (…`overflow` applies to no inline box — one broken around the block it holds among them)
         let d = self.laid_display(id, style.get_box());
-        if matches!(d.outside(), DisplayOutside::Inline) && matches!(d.inside(), DisplayInside::Flow) {
+        let svg = crate::svg_geometry::is_viewport(node);
+        if !svg && matches!(d.outside(), DisplayOutside::Inline) && matches!(d.inside(), DisplayInside::Flow) {
             return 0;
         }
         let visible = |s: &ComputedValues| s.get_box().overflow_x == Overflow::Visible && s.get_box().overflow_y == Overflow::Visible;
@@ -5726,7 +5801,7 @@ impl<'a> Walk<'a> {
         if y != Overflow::Visible {
             flags |= CLIP_Y;
         }
-        if scrolls(x) || scrolls(y) {
+        if !svg && (scrolls(x) || scrolls(y)) {
             flags |= CLIP_SCROLLS;
         }
         flags
@@ -6115,9 +6190,13 @@ pub(crate) fn inset_lp(v: &style::values::computed::position::Inset) -> Result<O
 // the current browsing context", Filter Effects 1 §5 and 2 §2 for `backdrop-filter` — Chrome places a fixed child of a
 // filtered `<html>` against the viewport; Firefox, against the root, departs from the text, but not for a `will-change:
 // filter` one. A transform or containment has no such exception, and both engines contain there.)
+// (…and an `<svg>`'s `<foreignObject>`, whatever it declares: Chrome and Firefox)
 pub(crate) fn contains_out_of_flow(style: &ComputedValues, arena: &RealmArena, id: NodeId, node: &crate::dom::NodeData) -> bool {
     use style::values::computed::Contain;
     use style::values::specified::box_::WillChangeBits;
+    if crate::svg_geometry::is_foreign_object(node) {
+        return true;
+    }
     let root = node.parent.and_then(|p| arena.get(p)).is_some_and(|p| p.kind == crate::dom::NodeKind::Document);
     let effects = style.get_effects();
     if !root && (!effects.filter.0.is_empty() || !effects.backdrop_filter.0.is_empty()) {

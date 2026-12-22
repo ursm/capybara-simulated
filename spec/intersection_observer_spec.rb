@@ -106,21 +106,17 @@ RSpec.describe 'IntersectionObserver', engine_global: true do
     observe(s, "new IntersectionObserver(window.__rec, {threshold: 0.75}).observe(document.getElementById('below'));")
     expect(entries(s)).to eq(['below:false:0.00'])
 
-    # Half visible — below the 0.75 threshold, but intersecting where it was not, which the spec
-    # notifies too ("or if isIntersecting does not equal previousIsIntersecting"; Chrome does not).
+    # Half visible, below the 0.75 threshold: not intersecting yet for Chrome, Firefox and WPT
+    # (initial-observation-with-threshold.html), where the text has an `isIntersecting` of any overlap —
+    # w3c/IntersectionObserver#432, open.
     s.execute_script('window.scrollTo(0, 1332)')
     pump(s)
-    expect(entries(s)).to eq(['below:false:0.00', 'below:true:0.50'])
-
-    # A little more of it, still under the threshold and still intersecting: nothing.
-    s.execute_script('window.scrollTo(0, 1350)')
-    pump(s)
-    expect(entries(s)).to eq(['below:false:0.00', 'below:true:0.50'])
+    expect(entries(s)).to eq(['below:false:0.00'])
 
     # Fully visible — crosses it. (Clamped to 1482, which shows all of it.)
     s.execute_script('window.scrollTo(0, 2050)')
     pump(s)
-    expect(entries(s)).to eq(['below:false:0.00', 'below:true:0.50', 'below:true:1.00'])
+    expect(entries(s)).to eq(['below:false:0.00', 'below:true:1.00'])
   end
 
   # The delivery model is FRAME-PACED: every producer (observe()'s initial
@@ -192,6 +188,6 @@ RSpec.describe 'IntersectionObserver', engine_global: true do
     expect(s.evaluate_script('window.__probe.records')).to eq([])
     # Invalid arguments throw, as the constructor's WebIDL says.
     expect(s.evaluate_script("(() => { try { new IntersectionObserver(() => {}, {threshold: 2}); return 'no-throw'; } catch (e) { return e.name; } })()")).to eq('RangeError')
-    expect(s.evaluate_script("(() => { try { new IntersectionObserver(() => {}, {rootMargin: '1em'}); return 'no-throw'; } catch (e) { return e.name; } })()")).to eq('SyntaxError')
+    expect(s.evaluate_script("(() => { try { new IntersectionObserver(() => {}, {rootMargin: '1em'}); return 'no-throw'; } catch (e) { return e.name + (e instanceof DOMException); } })()")).to eq('SyntaxErrortrue')
   end
 end

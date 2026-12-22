@@ -411,7 +411,8 @@ RSpec.describe 'Observer bindings' do
 
   # A target observed again is observed by a new observation (§3.1 `observe`), whose first report the broadcast of the
   # old one's active entry leaves owed — the old one's size it reports, the new one none yet — so it comes at the next
-  # update (spec; Blink keeps a same-box re-observation as it was and reports once).
+  # update (Chrome and Firefox too, the box another's; the same box's re-observation both keep as it was:
+  # resize_observation_spec.rb).
   it "owes a ResizeObserver's new observation of an active target its first report" do
     session.execute_script(<<~JS)
       document.body.innerHTML = '<div id=a style="width: 10px; height: 10px"></div>';

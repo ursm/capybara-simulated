@@ -179,6 +179,27 @@ RSpec.describe 'a value an animation declares reaches layout' do
     expect(rect(s)).to eq([110, 0, 100, 50])
   end
 
+  # An element an animated `display` (or a custom property it is made of) shows has its content styled then: it had none
+  # while it was `display: none`, and the page was laid out as its root alone. What it shows may be shown so itself. The
+  # figures are Chrome's; Firefox's agree but for its 17px lines.
+  it 'lays out what an animated display shows' do
+    s = page_with(<<~CSS, <<~HTML)
+      :root { --d: block }
+      @keyframes via { 0% { --d: none } 100% { --d: block } }
+      @keyframes show { 0% { display: none } 50% { display: block } 100% { display: block } }
+      .via { animation: via 1s; display: var(--d) } .show { animation: show 1s } .shown { animation: show 1s -.2s }
+      .shown p { margin: 16px 0 }
+    CSS
+      <div class="b via" id="v"><div id="vc">x</div></div><div class="b show" id="s"><div id="sc">x</div></div>
+      <div class="shown" id="n1">a<div class="shown" id="n2">b<div class="shown" id="n3">c<p id="p">x</p></div></div></div>
+    HTML
+    expect(s.evaluate_script('[n1, n2, n3, p].map((e) => e.getBoundingClientRect().y - n1.getBoundingClientRect().y)')).to eq([0, 18, 36, 70])
+    expect(rect(s, 'vc')).to eq([0, 0, 0, 0])
+    40.times { s.driver.run_event_loop_frame(16) }
+    expect(rect(s, 'vc')).to eq([0, 0, 100, 18])
+    expect(rect(s, 'sc')).to eq([0, 50, 100, 18])
+  end
+
   # …and a keyframe list replaced through the effect has to move it too.
   it 'follows setKeyframes' do
     s = page_with('', '<div class=b id=t></div>')

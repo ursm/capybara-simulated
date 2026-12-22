@@ -404,6 +404,20 @@ RSpec.describe 'root box + computed initial values' do
     expect(s.evaluate_script('Math.round(document.documentElement.getBoundingClientRect().height)')).to eq(0)
   end
 
+  # A root of `display: none` renders nothing, which is an empty layout and no page the walk declines — and the viewport's
+  # scrolling area is the initial containing block's all the same: CSSOM View §6 `scrollWidth` answers the root before it
+  # asks for a box — Chrome's figures; Firefox's scroll size is 0 x 0. A point hits the root element where nothing else is
+  # there, §5's last step: Firefox's answer (Chrome's elementFromPoint null, its elementsFromPoint `html`).
+  it 'lays out an undisplayed root as nothing, its scrolling area the viewport' do
+    s = session('<!DOCTYPE html><html style="display:none"><body><p id="p">hi</p></body></html>')
+    figures = <<~JS
+      [document.documentElement, p].flatMap((e) => { const r = e.getBoundingClientRect(); return [r.width, r.height, e.scrollWidth, e.scrollHeight]; })
+        .concat(document.elementFromPoint(12, 24)?.localName ?? null, document.elementsFromPoint(12, 24).map((e) => e.localName).join())
+    JS
+    expect(s.evaluate_script(figures)).to eq([0, 0, 1024, 768, 0, 0, 0, 0, 'html', 'html'])
+    expect(s.evaluate_script("document.documentElement.style.display = '', #{figures}")).to eq([1024, 50, 1024, 768, 1008, 18, 1008, 18, 'p', 'p,body,html'])
+  end
+
   it 'does not let the root element clip out-of-flow content' do
     s = session(<<~HTML)
       <!DOCTYPE html>
@@ -895,5 +909,21 @@ RSpec.describe 'root box + computed initial values' do
     JS
     expect(got).to eq([516, 'ltr', 3008, -1984])
     expect(page.call(' dir="rtl"', ' dir="ltr"').evaluate_script('document.body.getBoundingClientRect().x')).to eq(8)
+  end
+
+  # An absolutely positioned box is placed at the size it is laid out at, which a table's columns can take past its declared
+  # width — the root as any — and a root's percentages are of the viewport in its writing mode's axes, all of its edges' of
+  # its inline size, the height of a vertical one (Chrome and Firefox, each figure).
+  it 'places an absolutely positioned table by the width its columns come to, and sizes a vertical root of percentages' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, ['<!doctype html><meta charset=utf-8><style>body{margin:0}</style><body><div id=t><div style="width:300px;height:30px"></div></div>']] })
+    s.visit '/'
+    at = ->(id, css) { s.evaluate_script("(() => { #{id}.style.cssText = '#{css}'; const r = #{id}.getBoundingClientRect(); #{id}.style.cssText = ''; return [r.x, r.y, r.width, r.height].map((v) => Math.round(v * 10) / 10); })()") }
+    %w[t document.documentElement].each do |id|
+      expect(at.call(id, 'position:absolute;display:table;width:100px;right:10px')).to eq([714, 0, 300, 30]), id
+      expect(at.call(id, 'position:absolute;display:table;width:100px;inset:0;margin:auto')[0]).to eq(362), id
+    end
+    vertical = 'position:absolute;writing-mode:vertical-lr;'
+    expect(at.call('document.documentElement', "#{vertical}inset:10%;width:30%;height:20%")).to eq([102.4, 76.8, 307.2, 153.6])
+    expect(at.call('document.documentElement', "#{vertical}margin-left:10%")).to eq([76.8, 0, 300, 30])
   end
 end

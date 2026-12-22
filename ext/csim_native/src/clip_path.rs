@@ -5,13 +5,16 @@
 // And the same region as rings, which a screenshot clips what the element and its group paint to (paint.rs `clipped`),
 // so what is painted of a box is where a point finds it.
 
+use std::cell::RefCell;
+
 use rustc_hash::FxHashMap;
 
 use crate::canvas::Region;
 use crate::canvas_path::Ring;
 use crate::dom::{NodeId, RealmArena};
 use crate::geometry::{box_style, edges, is_boxless, laid_frags, laid_out_box, render_parent};
-use crate::svg_geometry::Shape;
+use crate::intersection::intersect;
+use crate::svg_geometry::{Shape, Within};
 use style::properties::ComputedValues;
 use style::values::computed::basic_shape::{BasicShape, ClipPath, ShapeCommand, ShapeRadius};
 use style::values::computed::url::ComputedUrl;
@@ -46,11 +49,81 @@ impl ClippedOff {
     }
 }
 // What clips what `id` paints: each region its own `clip` and `clip-path` and its groups' leave (`own_region`), outermost
-// first, with the element whose box it is laid out with — the clip of a box's group as the hit test asks it of a point.
+// first, with the element whose box it is laid out with — the clip of a box's group as the hit test asks it of a point —
+// and what the containers a `<foreignObject>` is in leave of it, which have no box (svg_geometry.rs `clip_regions`).
 pub(crate) fn group_regions(arena: &RealmArena, id: NodeId) -> Vec<(NodeId, Region)> {
-    let mut out: Vec<(NodeId, Region)> = std::iter::successors(Some(id), |&at| render_parent(arena, at)).filter_map(|at| Some((at, own_region(arena, at)?))).collect();
+    let mut out: Vec<(NodeId, Region)> = Vec::new();
+    for at in std::iter::successors(Some(id), |&at| render_parent(arena, at)) {
+        out.extend(own_region(arena, at).map(|region| (at, region)));
+        if arena.get(at).is_some_and(crate::svg_geometry::is_foreign_object) {
+            out.extend(crate::svg_geometry::clip_regions(arena, at));
+        }
+    }
     out.reverse();
     out
+}
+
+// The rectangle around what `id`'s own `clip` and `clip-path` leave, `[x, y, w, h]` in the viewport under its transforms:
+// no area at the corner of its box where they leave nothing (Chrome), None where they clip nothing — made another by
+// `grow` before its transforms.
+pub(crate) fn clip_bounds(arena: &RealmArena, id: NodeId, kept: &Clips, grow: impl FnOnce([f64; 4]) -> [f64; 4]) -> Option<[f64; 4]> {
+    if !has_clip(arena, id) {
+        return None;
+    }
+    let bounds = grow((*kept.boxes.borrow_mut().entry(id).or_insert_with(|| own_bounds(arena, id)))?);
+    Some(crate::geometry::transform_chain(arena, id).map_or(bounds, |m| crate::geometry::transformed_rect(&m, bounds)))
+}
+
+// …before them.
+fn own_bounds(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
+    let left = own_region(arena, id)?.bounds().map(|[left, top, right, bottom]| [left, top, right - left, bottom - top]).filter(|r| r[2] > 0.0 && r[3] > 0.0);
+    let [x, y, ..] = laid_out_box(arena, id)?;
+    Some(left.unwrap_or([x, y, 0.0, 0.0]))
+}
+
+// What each box that clips, and each container of SVG content, leaves of what is in it, kept for one measuring pass over
+// many targets: a `<clipPath>`'s region is all of its content's geometry, a container's reference box all of its own.
+// Forgotten where a pass measures again (rendered.rs `measured_in`).
+#[derive(Default)]
+pub(crate) struct Clips {
+    boxes: RefCell<FxHashMap<NodeId, Option<[f64; 4]>>>,
+    containers: RefCell<FxHashMap<NodeId, Within>>,
+}
+impl Clips {
+    pub(crate) fn container(&self, id: NodeId) -> Option<Within> {
+        self.containers.borrow().get(&id).copied()
+    }
+    pub(crate) fn keep_container(&self, id: NodeId, within: Within) {
+        self.containers.borrow_mut().insert(id, within);
+    }
+    pub(crate) fn forget(&self) {
+        self.boxes.borrow_mut().clear();
+        self.containers.borrow_mut().clear();
+    }
+}
+// What clips leave, as a rectangle around it.
+#[derive(Clone, Copy)]
+pub(crate) enum Left {
+    All,
+    Rect([f64; 4]),
+    Nothing,
+}
+impl Left {
+    // …of this and `other`, both.
+    pub(crate) fn meet(self, other: Left) -> Left {
+        match (self, other) {
+            (Left::All, left) | (left, Left::All) => left,
+            (Left::Rect(a), Left::Rect(b)) => intersect(a, b).map_or(Left::Nothing, Left::Rect),
+            _ => Left::Nothing,
+        }
+    }
+    pub(crate) fn of(self, rect: [f64; 4]) -> Option<[f64; 4]> {
+        match self {
+            Left::All => Some(rect),
+            Left::Rect(left) => intersect(rect, left),
+            Left::Nothing => None,
+        }
+    }
 }
 
 // Whether a style has a `clip-path`…
@@ -78,15 +151,25 @@ fn clips_away(arena: &RealmArena, id: NodeId, [x, y]: [f64; 2]) -> bool {
     }
     let reference = |of: Reference| reference_box(&s, border, edges(arena, id).unwrap_or([0.0; 12]), of);
     !path_leaves(arena, id, &s.get_svg().clip_path, reference, p, |clip| {
-        // (…the user space of a `<clipPath>` a CSS box refers to: from the top left corner of its border box)
+        // (…the user space of a `<clipPath>` a CSS box refers to: from the top left corner of its border box, unzoomed)
+        let zoom = f64::from(s.effective_zoom.value());
         let [bx, by, bw, bh] = border;
-        crate::svg_geometry::clip_path_holds(arena, clip, [p[0] - bx, p[1] - by], [0.0, 0.0, bw, bh])
+        crate::svg_geometry::clip_path_holds(arena, clip, [(p[0] - bx) / zoom, (p[1] - by) / zoom], || [0.0, 0.0, bw / zoom, bh / zoom])
     })
 }
 
+// Whether `id` has either: most boxes have neither, which the style as the engine lends it says — asked of every ancestor
+// of a target.
+fn has_clip(arena: &RealmArena, id: NodeId) -> bool {
+    let clipped = |s: &ComputedValues| clips(s) || clip_applies(s);
+    arena.get(id).is_some_and(|n| n.generated_of.is_some() || crate::style::element_styles(arena, id).is_some_and(|d| d.styles.get_primary().is_some_and(|s| clipped(s))))
+}
 // The region `id`'s own `clip` and `clip-path` leave of the viewport, before its transform — what `clips_away` asks of a
 // point, as rings — or None where they clip nothing.
 fn own_region(arena: &RealmArena, id: NodeId) -> Option<Region> {
+    if !has_clip(arena, id) {
+        return None;
+    }
     let s = box_style(arena, id).filter(|s| (clips(s) || clip_applies(s)) && !is_boxless(arena, id, s))?;
     let border @ [bx, by, bw, bh] = laid_out_box(arena, id)?;
     let mut regions = Vec::new();
@@ -97,9 +180,10 @@ fn own_region(arena: &RealmArena, id: NodeId) -> Option<Region> {
         regions.push(Region::Fill(Shape::Rect([bx + left, by + top, (right - left).max(0.0), (bottom - top).max(0.0)]).rings(), false));
     }
     let reference = |of: Reference| reference_box(&s, border, edges(arena, id).unwrap_or([0.0; 12]), of);
-    // (…a `<clipPath>`'s user space from the top left corner of the border box)
+    // (…a `<clipPath>`'s user space from the top left corner of the border box, unzoomed)
+    let zoom = f64::from(s.effective_zoom.value());
     let clip_path = path_region(arena, id, &s.get_svg().clip_path, reference, |clip| {
-        crate::svg_geometry::clip_path_region(arena, clip, [0.0, 0.0, bw, bh]).map(&|(x, y)| (x + bx, y + by))
+        crate::svg_geometry::clip_path_region(arena, clip, || [0.0, 0.0, bw / zoom, bh / zoom]).map(&|(x, y)| (x * zoom + bx, y * zoom + by))
     });
     regions.extend(clip_path);
     if regions.len() > 1 { Some(Region::All(regions)) } else { regions.pop() }

@@ -1149,6 +1149,22 @@ pub(crate) fn with_engine_in<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, ask:
     });
     answer
 }
+// What `ask` measures in realm `cid`'s layout, the engine at hand for the content of a `<clipPath>` or a `<use>`'s
+// instance, which nothing else styles (svg_geometry.rs `with_instance_styles`) — asked again once a face its text is
+// measured with, which nothing measured before, is told (font_resolve.rs `teach_style_faces`), what the pass `kept`
+// forgotten.
+pub(crate) fn measured_in<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, kept: &crate::clip_path::Clips, ask: impl Fn(&RealmArena) -> R) -> R {
+    let read = |scope: &mut v8::PinScope<'_, '_>| {
+        let styled = with_engine_in(scope, cid, |engine, arena, _| crate::svg_geometry::with_instance_styles(engine, || ask(arena)));
+        styled.unwrap_or_else(|| ask(crate::dom::realm(scope, cid)))
+    };
+    let answer = read(scope);
+    if !crate::font_resolve::teach_style_faces(scope, cid) {
+        return answer;
+    }
+    kept.forget();
+    read(scope)
+}
 
 // The generations of a realm that a style read's answer keys on (`Answered`, canvas_state.rs `inherited_rtl`): the
 // settle generation, the rule set's, the style state's, the tree's — the parser's changes too — the layout dirty

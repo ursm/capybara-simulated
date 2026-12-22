@@ -1300,6 +1300,19 @@ impl Region {
             Region::All(regions) => Region::All(regions.iter().map(|r| r.map(f)).collect()),
         }
     }
+    // The rectangle around the region, `[left, top, right, bottom]`: None for one of no point — and one as wide as any
+    // page for one nothing bounds.
+    pub(crate) fn bounds(&self) -> Option<[f64; 4]> {
+        match self {
+            Region::Fill(rings, _) => rings.iter().flatten().map(|&(x, y)| [x, y, x, y]).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]),
+            Region::Any(regions) => regions.iter().filter_map(Region::bounds).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]),
+            Region::All(regions) => {
+                const FAR: f64 = 1e7;
+                let all: Option<Vec<[f64; 4]>> = regions.iter().map(Region::bounds).collect();
+                all?.into_iter().reduce(|a, b| [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]).or(Some([-FAR, -FAR, FAR, FAR])).filter(|b| b[0] <= b[2] && b[1] <= b[3])
+            }
+        }
+    }
     // Mark the region's pixels of a `cw` × `ch` bitmap in `mask` — 1, or inside `within` its byte there — leaving every
     // other as it is: a pixel is the fill's where it is at least half covered.
     fn mark(&self, mask: &mut [u8], cw: usize, ch: usize, within: Option<&[u8]>) -> Result<(), Oom> {
