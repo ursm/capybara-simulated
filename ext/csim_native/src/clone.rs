@@ -95,17 +95,15 @@ pub(crate) struct Serialized {
     realm: Option<v8::Global<v8::Context>>,
 }
 
-impl Serialized {
-    // The MessagePorts it moved.
-    fn ports<'s>(&self, scope: &mut v8::PinScope<'s, '_>) -> Vec<v8::Local<'s, v8::Value>> {
-        self.held
-            .iter()
-            .filter_map(|h| match h {
-                Held::Moved { object, port: true } => Some(v8::Local::new(scope, object)),
-                _ => None,
-            })
-            .collect()
-    }
+// What a transfer moved that holds MessagePorts — a MessagePort, a stream's ports — which are closed where it is let go
+// of unread.
+fn holding_ports<'s>(scope: &mut v8::PinScope<'s, '_>, held: &[Held]) -> Vec<v8::Local<'s, v8::Value>> {
+    held.iter()
+        .filter_map(|h| match h {
+            Held::Moved { object, kind } if kind.holds_ports() => Some(v8::Local::new(scope, object)),
+            _ => None,
+        })
+        .collect()
 }
 
 // A serialization's number as the bindings pass it — none for anything but a number (undefined is no serialization 0).
@@ -113,11 +111,11 @@ fn number_arg(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>)
     if value.is_number() { value.uint32_value(scope) } else { None }
 }
 
-// A transfer data holder: an ArrayBuffer's memory, or the counterpart a transferable of the bindings' was moved onto —
-// whether it is a MessagePort, which a message event lists in its `ports`.
+// A transfer data holder: an ArrayBuffer's memory, or the counterpart a transferable of the bindings' was moved onto, of
+// its kind.
 enum Held {
     Buffer(v8::SharedRef<v8::BackingStore>),
-    Moved { object: v8::Global<v8::Value>, port: bool },
+    Moved { object: v8::Global<v8::Value>, kind: Transferable },
 }
 
 type Shared = RefCell<Vec<v8::SharedRef<v8::BackingStore>>>;
@@ -837,14 +835,35 @@ fn read<'s>(
     read_value(scope, &written.main, buffers, received, made, shared, modules)
 }
 
-// A transferable of the transfer list: an ArrayBuffer, or an object the bindings move — a MessagePort or another.
+// A transferable of the transfer list: an ArrayBuffer, or an object the bindings move, of its kind.
 enum Listed<'s> {
     Buffer(v8::Local<'s, v8::ArrayBuffer>),
-    Object { object: v8::Local<'s, v8::Object>, port: bool },
+    Object { object: v8::Local<'s, v8::Object>, kind: Transferable },
 }
 
-// What the bindings' `transferCheck` answers of a transferable of theirs: a MessagePort, or another.
-const PORT: u32 = 1;
+// What the bindings' `transferCheck` answers of a transferable of theirs: a MessagePort, which a message event lists in
+// its `ports`; a stream, moved onto the MessagePorts of its cross-realm transform; or another (an ImageBitmap, an
+// OffscreenCanvas). A MessagePort and a stream hold ports: closed where what moved them is let go of unread (`abandon`),
+// and given up to the host last as a serialization leaves the isolate, taken back and closed where it cannot (`take_back`,
+// `close_imported`) — a port left open would hold its peer, and a stream's its pipe, for good.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Transferable {
+    Port = 1,
+    Stream = 2,
+    Other = 3,
+}
+impl Transferable {
+    fn answered(answer: Option<u32>) -> Self {
+        match answer {
+            Some(n) if n == Transferable::Port as u32 => Transferable::Port,
+            Some(n) if n == Transferable::Stream as u32 => Transferable::Stream,
+            _ => Transferable::Other,
+        }
+    }
+    fn holds_ports(self) -> bool {
+        self != Transferable::Other
+    }
+}
 
 // StructuredSerializeWithTransfer's checks of the transfer list `list` (an array, none for anything else), before the
 // value is serialized: each a transferable — not a SharedArrayBuffer — listed once, and not detached; None where one is
@@ -878,19 +897,18 @@ fn listed<'s>(
             checked.push(Listed::Buffer(buffer));
         } else {
             let kind = check.call(scope, &[item])?;
-            checked.push(Listed::Object { object, port: kind.uint32_value(scope) == Some(PORT) });
+            checked.push(Listed::Object { object, kind: Transferable::answered(kind.uint32_value(scope)) });
         }
     }
     Some(checked)
 }
 
 // …and the transfer itself, once the value is serialized: each checked again — a getter of the value's may have moved
-// or detached one — and moved, in the list's order: an ArrayBuffer's memory taken and the buffer detached (DetachArray-
-// Buffer's TypeError for one that cannot be, a WebAssembly.Memory's), any other moved by the bindings onto its
-// counterpart. One that fails leaves those before it moved, and those after it not.
-fn transfer(scope: &mut v8::PinScope<'_, '_>, list: Vec<Listed<'_>>, check: &Step) -> Option<Vec<Held>> {
+// or detached one — and moved, in the list's order, into `held`: an ArrayBuffer's memory taken and the buffer detached
+// (DetachArrayBuffer's TypeError for one that cannot be, a WebAssembly.Memory's), any other moved by the bindings onto
+// its counterpart. One that fails leaves those before it moved, and those after it not.
+fn transfer(scope: &mut v8::PinScope<'_, '_>, list: Vec<Listed<'_>>, check: &Step, held: &mut Vec<Held>) -> Option<()> {
     let moving = Step::named("transferMove");
-    let mut held = Vec::with_capacity(list.len());
     for listed in list {
         match listed {
             Listed::Buffer(buffer) => {
@@ -908,14 +926,14 @@ fn transfer(scope: &mut v8::PinScope<'_, '_>, list: Vec<Listed<'_>>, check: &Ste
                 buffer.detach(None);
                 held.push(Held::Buffer(store));
             }
-            Listed::Object { object, port } => {
+            Listed::Object { object, kind } => {
                 check.call(scope, &[object.into()])?;
                 let moved = moving.call(scope, &[object.into()])?;
-                held.push(Held::Moved { object: v8::Global::new(scope, moved), port });
+                held.push(Held::Moved { object: v8::Global::new(scope, moved), kind });
             }
         }
     }
-    Some(held)
+    Some(())
 }
 
 // __dom.structuredSerialize(value, transfer, mode) -> the serialization's number: StructuredSerializeWithTransfer of
@@ -947,7 +965,20 @@ fn structured_serialize(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     let modules = Modules::default();
     let rule = if mode == Mode::Storage { ModuleRule::Refuse } else { ModuleRule::Share(&modules) };
     let Some(written) = write(scope, args.get(0), &buffers, &objects, shared.as_ref(), rule) else { return };
-    let Some(held) = transfer(scope, list, &check) else { return };
+    // (…one that fails leaves the ports those before it moved — a MessagePort's new one, a stream's — to be closed, after
+    // it, with its exception caught, as a serialization no realm reads back; and then its exception thrown again)
+    let mut held = Vec::with_capacity(list.len());
+    {
+        v8::tc_scope!(let tc, scope);
+        if transfer(tc, list, &check, &mut held).is_none() {
+            if !tc.has_terminated() {
+                let moved = holding_ports(tc, &held);
+                abandon(tc, &moved);
+            }
+            tc.rethrow();
+            return;
+        }
+    }
     let shared = shared.map(RefCell::into_inner).unwrap_or_default();
     let modules = modules.into_inner();
     let cluster = (!modules.is_empty() || !shared.is_empty()).then(|| crate::realm_location::agent_cluster_key(scope, cid));
@@ -965,11 +996,14 @@ fn keep(scope: &mut v8::PinScope<'_, '_>, serialized: Serialized) -> u32 {
     number
 }
 
-// The MessagePorts a serialization moved let go of — closed, through the bindings — as it is read back in no realm.
-fn abandon(scope: &mut v8::PinScope<'_, '_>, ports: &[v8::Local<'_, v8::Value>]) {
+// What a serialization moved that holds MessagePorts let go of — each port closed, through the bindings — as it is read
+// back in no realm. (…under a TryCatch of its own, which a step's exception — the bindings' throw only as a script is
+// terminated — goes no further than: a caller that lets go of one as an exception of its own is thrown keeps that one)
+fn abandon(scope: &mut v8::PinScope<'_, '_>, holding: &[v8::Local<'_, v8::Value>]) {
     let abandon = Step::named("transferAbandon");
-    for &port in ports {
-        abandon.call(scope, &[port]);
+    v8::tc_scope!(let tc, scope);
+    for &object in holding {
+        abandon.call(tc, &[object]);
     }
 }
 
@@ -988,21 +1022,22 @@ fn structured_deserialize(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
     let Some(serialized) = dom(scope).serialized.remove(&number) else { return };
     if let Some(cluster) = &serialized.cluster {
         if crate::realm_location::agent_cluster_key(scope, cid) != *cluster {
-            let ports = serialized.ports(scope);
-            abandon(scope, &ports);
+            let holding = holding_ports(scope, &serialized.held);
+            abandon(scope, &holding);
             let what = if serialized.modules.is_empty() { "SharedArrayBuffer" } else { "WebAssembly.Module" };
             return throw_data_clone_error(scope, &format!("A {what} could not be read back in another agent cluster."));
         }
     }
-    // (…a step that throws leaves the ports received so far to be closed — after it, with its exception caught: no
-    // script runs with one pending — and then its exception thrown again; a script terminated meanwhile, none run)
-    let mut ports = Vec::new();
+    // (…a step that throws leaves the ports the serialization holds — a MessagePort's, a stream's, received or not — to be
+    // closed, after it, with its exception caught: no script runs with one pending — and then its exception thrown again;
+    // a script terminated meanwhile, none run)
+    let mut holding = Vec::new();
     let read = {
         v8::tc_scope!(let tc, scope);
-        let read = receive_and_read(tc, serialized, &mut ports).map(|value| v8::Global::new(tc, value));
+        let read = receive_and_read(tc, serialized, &mut holding).map(|value| v8::Global::new(tc, value));
         if read.is_none() && !tc.has_terminated() {
-            let held: Vec<v8::Local<v8::Value>> = ports.iter().map(|p| v8::Local::new(tc, p)).collect();
-            abandon(tc, &held);
+            let holding: Vec<v8::Local<v8::Value>> = holding.iter().map(|(object, _)| v8::Local::new(tc, object)).collect();
+            abandon(tc, &holding);
         }
         if read.is_none() {
             tc.rethrow();
@@ -1011,7 +1046,11 @@ fn structured_deserialize(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
     };
     let Some(value) = read else { return };
     let value = v8::Local::new(scope, value);
-    let ports: Vec<v8::Local<v8::Value>> = ports.iter().map(|p| v8::Local::new(scope, p)).collect();
+    let ports: Vec<v8::Local<v8::Value>> = holding
+        .iter()
+        .filter(|(_, kind)| *kind == Transferable::Port)
+        .map(|(port, _)| v8::Local::new(scope, port))
+        .collect();
     if with_ports {
         let ports = v8::Array::new_with_elements(scope, &ports).into();
         rv.set(v8::Array::new_with_elements(scope, &[value, ports]).into());
@@ -1019,26 +1058,40 @@ fn structured_deserialize(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
         rv.set(value);
     }
 }
-// …its transferables received, each MessagePort put in `ports` as it is, and the value read.
-fn receive_and_read<'s>(scope: &mut v8::PinScope<'s, '_>, serialized: Serialized, ports: &mut Vec<v8::Global<v8::Value>>) -> Option<v8::Local<'s, v8::Value>> {
+// …its transferables received, each that holds ports — a MessagePort, a stream — put in `holding` as it is, of its kind,
+// and the value read; where a step fails, the moved forms it did not receive put there too, the one it failed on and
+// those after it, so that every port the serialization holds is closed.
+fn receive_and_read<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    serialized: Serialized,
+    holding: &mut Vec<(v8::Global<v8::Value>, Transferable)>,
+) -> Option<v8::Local<'s, v8::Value>> {
     let context = scope.get_current_context();
     let here = serialized.realm.as_ref().is_some_and(|realm| v8::Local::new(scope, realm) == context);
     let here = v8::Boolean::new(scope, here).into();
     let receive = Step::named("transferReceive");
     let mut buffers = Vec::new();
     let mut received = Vec::with_capacity(serialized.held.len());
-    for (place, held) in serialized.held.into_iter().enumerate() {
-        match held {
+    let mut held = serialized.held.into_iter().enumerate();
+    while let Some((place, h)) = held.next() {
+        match h {
             Held::Buffer(store) => {
                 buffers.push((place as u32, v8::ArrayBuffer::with_backing_store(scope, &store)));
                 received.push(None);
             }
-            Held::Moved { object, port } => {
-                let object = v8::Local::new(scope, object);
-                let object = receive.call(scope, &[object, here])?;
+            Held::Moved { object, kind } => {
+                let moved = v8::Local::new(scope, &object);
+                let Some(object) = receive.call(scope, &[moved, here]) else {
+                    let unreceived = held.filter_map(|(_, h)| match h {
+                        Held::Moved { object, kind } => Some((object, kind)),
+                        Held::Buffer(_) => None,
+                    });
+                    holding.extend(std::iter::once((object, kind)).chain(unreceived).filter(|(_, kind)| kind.holds_ports()));
+                    return None;
+                };
                 let object = v8::Global::new(scope, object);
-                if port {
-                    ports.push(object.clone());
+                if kind.holds_ports() {
+                    holding.push((object.clone(), kind));
                 }
                 received.push(Some(object));
             }
@@ -1048,12 +1101,12 @@ fn receive_and_read<'s>(scope: &mut v8::PinScope<'s, '_>, serialized: Serialized
 }
 
 // __dom.structuredDiscard(number): a serialization let go of unread — a message the target origin turned away, one held
-// for a port that went on — the ports it moved closed.
+// for a port that went on — the ports it moved closed, a stream's too.
 fn structured_discard(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(number) = number_arg(scope, args.get(0)) else { return };
     if let Some(serialized) = dom(scope).serialized.remove(&number) {
-        let ports = serialized.ports(scope);
-        abandon(scope, &ports);
+        let holding = holding_ports(scope, &serialized.held);
+        abandon(scope, &holding);
     }
 }
 
@@ -1115,7 +1168,7 @@ struct Exported {
 
 enum Carried {
     Buffer(SendStore),
-    Form { port: bool },
+    Form { kind: Transferable },
 }
 
 // An ArrayBuffer's memory between isolates. A SharedRef<BackingStore> is not Send — a BackingStore is Send but not Sync
@@ -1141,10 +1194,10 @@ fn exports() -> MutexGuard<'static, Exports> {
 // channels, whenever each is reached, which no registry here could count off — is no token but the serialization itself,
 // the wire's to hold and let go of (`broadcast_wire`).
 //
-// The forms are made those of the transferables but MessagePorts first — the steps that can fail — and each port's
-// channel end last, which gives the port up to the host: a step that fails before closes the ports, one after takes each
-// end given back into this isolate and closes it, so no end is left with the host that no isolate will take; its
-// exception thrown again (a script terminated meanwhile, nothing run).
+// The forms are made those of the transferables that hold no MessagePort first — the steps that can fail — and each
+// port's channel end last, a MessagePort's or a stream's, which gives the port up to the host: a step that fails before
+// closes the ports, one after takes each end given back into this isolate and closes it, so no end is left with the host
+// that no isolate will take; its exception thrown again (a script terminated meanwhile, nothing run).
 fn structured_export(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(number) = number_arg(scope, args.get(0)) else { return };
     let partition = args.get(1).integer_value(scope).unwrap_or(0) as u64;
@@ -1171,7 +1224,7 @@ fn structured_export(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
         .into_iter()
         .map(|h| match h {
             Held::Buffer(store) => Carried::Buffer(SendStore(store)),
-            Held::Moved { port, .. } => Carried::Form { port },
+            Held::Moved { kind, .. } => Carried::Form { kind },
         })
         .collect();
     let exported = Exported { partition, written, modules, cluster, carried, forms };
@@ -1192,8 +1245,8 @@ fn export_forms(scope: &mut v8::PinScope<'_, '_>, held: &[Held], forms: &mut [Op
     let form = Step::named("transferForm");
     for ports in [false, true] {
         for (place, h) in held.iter().enumerate() {
-            if let Held::Moved { object, port } = h {
-                if *port == ports {
+            if let Held::Moved { object, kind } = h {
+                if kind.holds_ports() == ports {
                     let object = v8::Local::new(scope, object);
                     let made = form.call(scope, &[object])?;
                     forms[place] = Some(v8::Global::new(scope, made));
@@ -1206,22 +1259,26 @@ fn export_forms(scope: &mut v8::PinScope<'_, '_>, held: &[Held], forms: &mut [Op
     let forms = v8::Array::new_with_elements(scope, &forms).into();
     write(scope, forms, &[], &[], None, ModuleRule::Refuse)
 }
-// …and, where they could not all be made, each MessagePort closed: one whose channel end was given up taken back first.
+// …and, where they could not all be made, each MessagePort closed, a stream's too: one whose channel end was given up
+// taken back first.
 fn take_back(scope: &mut v8::PinScope<'_, '_>, held: &[Held], forms: &[Option<v8::Global<v8::Value>>]) {
     let from_form = Step::named("transferFromForm");
-    let mut ports = Vec::new();
+    let mut holding = Vec::new();
     for (h, form) in held.iter().zip(forms) {
-        let Held::Moved { object, port: true } = h else { continue };
-        let port = match form {
+        let Held::Moved { object, kind } = h else { continue };
+        if !kind.holds_ports() {
+            continue;
+        }
+        let object = match form {
             Some(form) => {
                 let form = v8::Local::new(scope, form);
                 from_form.call(scope, &[form])
             }
             None => Some(v8::Local::new(scope, object)),
         };
-        ports.extend(port);
+        holding.extend(object);
     }
-    abandon(scope, &ports);
+    abandon(scope, &holding);
 }
 
 // A broadcast's wire (`structured_export`): its serialization as one run of bytes, base64 — the key of the agent cluster
@@ -1272,8 +1329,8 @@ fn broadcast_read(scope: &mut v8::PinScope<'_, '_>, text: &str) -> Option<Serial
 // __dom.structuredImport(token) -> the number of the serialization another isolate carried out under `token` (a
 // broadcast's, its wire's own text: `broadcast_read`), brought into this one as if this realm had made it: its
 // transferred ArrayBuffers' memory, and each other transferable made of the form it crossed in (`transferFromForm`) —
-// MessagePorts last, each taking its channel end: one that fails closes every port, taking the end of each not made
-// yet, so none is left with the host. -1 for a token no longer held — read already, or its session ended — which is a
+// MessagePorts and streams last, each taking its channel ends: one that fails closes every port, taking the end of each
+// not made yet, so none is left with the host. -1 for a token no longer held — read already, or its session ended — which is a
 // message that cannot be read back.
 fn structured_import(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     if args.get(0).is_string() {
@@ -1303,7 +1360,7 @@ fn structured_import(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
             .zip(made)
             .map(|(c, made)| match (c, made) {
                 (Carried::Buffer(store), _) => Held::Buffer(store.0),
-                (Carried::Form { port }, Some(object)) => Held::Moved { object, port },
+                (Carried::Form { kind }, Some(object)) => Held::Moved { object, kind },
                 (Carried::Form { .. }, None) => unreachable!("every form is made once import_forms completes"),
             })
             .collect()
@@ -1322,8 +1379,8 @@ fn import_forms(
     let from_form = Step::named("transferFromForm");
     for ports in [false, true] {
         for (place, c) in carried.iter().enumerate() {
-            if let Carried::Form { port } = c {
-                if *port == ports {
+            if let Carried::Form { kind } = c {
+                if kind.holds_ports() == ports {
                     let form = forms?.get_index(scope, place as u32)?;
                     let object = from_form.call(scope, &[form])?;
                     made[place] = Some(v8::Global::new(scope, object));
@@ -1333,7 +1390,8 @@ fn import_forms(
     }
     Some(())
 }
-// …and, where they could not all be made, every MessagePort closed — one not made yet first taking its end.
+// …and, where they could not all be made, every MessagePort closed, a stream's too — one not made yet first taking its
+// end.
 fn close_imported(
     scope: &mut v8::PinScope<'_, '_>,
     carried: &[Carried],
@@ -1341,18 +1399,18 @@ fn close_imported(
     made: &[Option<v8::Global<v8::Value>>],
 ) {
     let from_form = Step::named("transferFromForm");
-    let mut ports = Vec::new();
+    let mut holding = Vec::new();
     for (place, (c, made)) in carried.iter().zip(made).enumerate() {
-        if !matches!(c, Carried::Form { port: true }) {
+        if !matches!(c, Carried::Form { kind } if kind.holds_ports()) {
             continue;
         }
-        let port = match made {
-            Some(port) => Some(v8::Local::new(scope, port)),
+        let object = match made {
+            Some(object) => Some(v8::Local::new(scope, object)),
             None => forms.and_then(|f| f.get_index(scope, place as u32)).and_then(|form| from_form.call(scope, &[form])),
         };
-        ports.extend(port);
+        holding.extend(object);
     }
-    abandon(scope, &ports);
+    abandon(scope, &holding);
 }
 
 // A message's wire let go of unread — at a closed port's end, in the inbox of a worker that ended, to a service worker

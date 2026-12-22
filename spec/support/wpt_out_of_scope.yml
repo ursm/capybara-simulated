@@ -80731,6 +80731,28 @@ shadow-dom/untriaged/user-interaction/ranges-and-selections/test-002.html:
     — so a range in a shadow tree selects nothing, and ShadowRoot has no getSelection
     in any current spec. Chrome and Firefox (measured) still take the range, but the
     explicit spec text wins over both (CLAUDE.md rule 1).'
+streams/readable-streams/from.any.js:
+- name: ReadableStream.from accepts a string
+  reason: Holds the withdrawn `from(any asyncIterable)` signature, under which a string
+    iterated its code points; whatwg/streams#1372 (merged 2026-07-17) made it `static
+    ReadableStream from(async_sequence<any> asyncIterable);` — "`ReadableStream.from("abc")`
+    used to iterate over the Unicode code points of the string ... but this will now
+    throw a `TypeError` instead" — and upstream WPT (#59594) moved `['a string', 'ab']`
+    to its `badIterables`. Chrome 159 throws; Firefox 162 still accepts it.
+- name: "[dedicatedworker] ReadableStream.from accepts a string"
+  reason: Holds the withdrawn `from(any asyncIterable)` signature, under which a string
+    iterated its code points; whatwg/streams#1372 (merged 2026-07-17) made it `static
+    ReadableStream from(async_sequence<any> asyncIterable);` — "`ReadableStream.from("abc")`
+    used to iterate over the Unicode code points of the string ... but this will now
+    throw a `TypeError` instead" — and upstream WPT (#59594) moved `['a string', 'ab']`
+    to its `badIterables`. Chrome 159 throws; Firefox 162 still accepts it.
+- name: "[serviceworker] ReadableStream.from accepts a string"
+  reason: Holds the withdrawn `from(any asyncIterable)` signature, under which a string
+    iterated its code points; whatwg/streams#1372 (merged 2026-07-17) made it `static
+    ReadableStream from(async_sequence<any> asyncIterable);` — "`ReadableStream.from("abc")`
+    used to iterate over the Unicode code points of the string ... but this will now
+    throw a `TypeError` instead" — and upstream WPT (#59594) moved `['a string', 'ab']`
+    to its `badIterables`. Chrome 159 throws; Firefox 162 still accepts it.
 streams/readable-streams/owning-type-message-port.tentative.any.js:
 - name: Second branch of owning ReadableStream tee should end up into errors with
     transfer only values

@@ -58323,11 +58323,6 @@ editing/whitespaces/forwarddelete-chars-following-collapsible-white-space.html:
 editing/whitespaces/keep-typed-collapsible-white-space-visible-after-muation.html:
 - Even after mutation, the inserted white-space should be visible
 encoding/streams/realms.window.js:
-- TypeError for chunk with the wrong type should come from constructor realm of TextDecoderStream
-- TypeError for incomplete input should come from constructor realm of TextDecoderStream
-- TypeError for invalid chunk should come from constructor realm of TextDecoderStream
-- TypeError for unconvertable chunk should come from constructor realm of TextEncoderStream
-- "[harness] ERROR"
 - the output chunks when write is called with a pending read should come from the
   same realm as the constructor of TextEncoderStream
 - the result object when read is called after write should come from the same realm
@@ -63184,20 +63179,8 @@ shadow-dom/shadow-style-invalidation-vw-units.html:
 - "== shadow-dom/shadow-style-invalidation-vw-units-ref.html"
 shadow-dom/wheel-event-related-target.html:
 - wheel relatedTarget should be retargeted to shadow host when entering shadow DOM
-streams/piping/general-addition.any.js:
-- "[dedicatedworker] enqueue() must not synchronously call write algorithm"
-- "[serviceworker] enqueue() must not synchronously call write algorithm"
-- enqueue() must not synchronously call write algorithm
-streams/readable-streams/cross-realm-crash.window.js:
-- should not crash on reading from stream cancelled in destroyed realm
 streams/readable-streams/global.html:
-- Can enqueue chunks from multiple globals
-- Cancel promise is created in same global as stream
-- Closed Promise in correct global
-- Desired size can be grafted from one prototype to another
 - Reader objects in correct global
-- Stream objects created in expected globals
-- Tee Branches in correct global
 # IN SCOPE, against the test: it asserts that both of two `javascript:` URL navigations begun in one task run
 # ("Property is ... once the navigation happened" after a second `anchor.click()` to
 # `javascript:globalThis.verify()`). Current HTML "navigate" sets the ongoing navigation before its `javascript:`

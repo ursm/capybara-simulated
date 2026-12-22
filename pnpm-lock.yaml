@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       web-streams-polyfill:
-        specifier: ^4.3.0
-        version: 4.3.0
+        specifier: ^4.5.1
+        version: 4.5.1
     devDependencies:
       '@webref/elements':
         specifier: ^2.9.2
@@ -225,8 +225,8 @@ packages:
     resolution: {integrity: sha512-MMdARuVEQziNTeJD8DgMqmhwR11BRQ/cBP+pLtYdSTnf3MIO8fFeiINEbX36ZdNlfU/7A9f3gUw49B3oQsvwBA==}
     engines: {node: '>=4.0'}
 
-  web-streams-polyfill@4.3.0:
-    resolution: {integrity: sha512-/Gnggvj9oSrEvJbDyyPtAnxBt5fGQM2iWOKQNu7ie1OxDgK40iZpyV3TKaRiEzVj1oA1UxKnEy9XPXh6PW3eVw==}
+  web-streams-polyfill@4.5.1:
+    resolution: {integrity: sha512-pFmV/G8K9uKW3I3xx3vqpKYLBer7K1wZej5uU66zhtjzG1bfE6e+OHNxhmGb9UsXe+geX4/lndxJDgs7wbYO9g==}
     engines: {node: '>= 8'}
 
   webidl2@24.5.0:
@@ -367,6 +367,6 @@ snapshots:
 
   estraverse@5.3.0: {}
 
-  web-streams-polyfill@4.3.0: {}
+  web-streams-polyfill@4.5.1: {}
 
   webidl2@24.5.0: {}

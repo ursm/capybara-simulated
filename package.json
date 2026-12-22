@@ -15,7 +15,7 @@
     "vendor:wpt": "node script/vendor_wpt.mjs"
   },
   "dependencies": {
-    "web-streams-polyfill": "^4.3.0"
+    "web-streams-polyfill": "^4.5.1"
   },
   "devDependencies": {
     "@webref/elements": "^2.9.2",
