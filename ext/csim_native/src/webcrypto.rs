@@ -1168,8 +1168,13 @@ fn rsa_jwk_alg(alg: Alg, hash: Hash) -> String {
         _ => format!("RSA-OAEP-{}", hash.digits()),
     }
 }
+// A JWK's Base64urlUInt: a number in the fewest octets that represent it (RFC 7518 §2).
 fn big(member: &Option<String>) -> Outcome<BoxedUint> {
-    Jwk::bytes(member).map(|b| BoxedUint::from_be_slice_vartime(&b))
+    let bytes = Jwk::bytes(member)?;
+    if bytes.len() > 1 && bytes[0] == 0 {
+        return data_error("a JWK's number has no leading zero octet");
+    }
+    Ok(BoxedUint::from_be_slice_vartime(&bytes))
 }
 fn spki_der<K: spki::EncodePublicKey>(key: &K) -> Outcome<Vec<u8>> {
     key.to_public_key_der().map(|d| d.as_bytes().to_vec()).or_else(|_| data_error("the key cannot be encoded"))
@@ -1180,11 +1185,11 @@ fn pkcs8_der<K: pkcs8::EncodePrivateKey>(key: &K) -> Outcome<Vec<u8>> {
 
 // The longest modulus a key has, in bits: as Chrome takes.
 const MAX_RSA_BITS: u32 = 16384;
-// An RSA public key from its SubjectPublicKeyInfo (rsaEncryption's) — of up to MAX_RSA_BITS: the crate's own parse
+// An RSA public key from its SubjectPublicKeyInfo (rsaEncryption's, its parameters NULL: RFC 3279 §2.3.1) — of up to MAX_RSA_BITS: the crate's own parse
 // refuses one over 8192, and one under 1024.
 fn rsa_public_key(der: &[u8]) -> Option<rsa::PublicKey> {
     let info = spki::SubjectPublicKeyInfoRef::try_from(der).ok()?;
-    if info.algorithm.oid != rsa::pkcs1::ALGORITHM_OID {
+    if info.algorithm != rsa::pkcs1::ALGORITHM_ID {
         return None;
     }
     let key = rsa::pkcs1::RsaPublicKeyRef::try_from(info.subject_public_key.as_bytes()?).ok()?;
@@ -1314,8 +1319,13 @@ fn rsa_sign(p: &Params, key: &Key, data: &[u8]) -> Outcome<Vec<u8>> {
     let hash = key.hash.unwrap_or(Hash::Sha256);
     let private = rsa_private_key(&key.material).map_or_else(|| operation_error("not an RSA key"), Ok)?;
     let digest = hash.digest(data);
+    let salt_len = p.salt_length.unwrap_or(0) as usize;
+    // (…a salt its encoded message has no room for refused before it is drawn: EMSA-PSS-ENCODE step 3, RFC 8017 §9.1.1)
+    if p.alg == Alg::RsaPss && digest.len() + salt_len + 2 > (private.n().bit_width() as usize - 1).div_ceil(8) {
+        return operation_error("the key is too short for the digest and the salt");
+    }
     let signed = with_digest!(hash, D => if p.alg == Alg::RsaPss {
-        private.sign(rsa::Pss::<D>::new_with_salt(p.salt_length.unwrap_or(0) as usize), &digest)
+        private.sign(rsa::Pss::<D>::new_with_salt(salt_len), &digest)
     } else {
         private.sign(rsa::Pkcs1v15Sign::new::<D>(), &digest)
     });
@@ -2408,6 +2418,40 @@ mod tests {
         let key = pkcs8::PrivateKeyInfoRef::try_from(private.material.as_slice()).unwrap().private_key;
         let pss = spki::AlgorithmIdentifierRef { oid: spki::ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.10"), parameters: None };
         assert_eq!(rsa_pkcs8(pkcs8::PrivateKeyInfoRef::new(pss, key).to_der().unwrap()).unwrap_err().name, "DataError");
+    }
+
+    #[test]
+    fn rsa_public_keys_are_encoded_as_their_specs_say() {
+        use der::Encode as _;
+        let (public, _) = rsa_pair(Alg::RsaPkcs1, 512);
+        let mut p = Params::new(Alg::RsaPkcs1);
+        p.hash = Some(Hash::Sha256);
+        let imported = |format: &str, data: KeyData| import_key(format, data, &p, true, Usages::VERIFY).map(|k| k.material).map_err(|f| f.name);
+        assert_eq!(imported("spki", KeyData::Bytes(public.material.clone())), Ok(public.material.clone()));
+        // (…its algorithm without the NULL parameters)
+        let mut info = spki::SubjectPublicKeyInfoRef::try_from(public.material.as_slice()).unwrap();
+        info.algorithm.parameters = None;
+        assert_eq!(imported("spki", KeyData::Bytes(info.to_der().unwrap())), Err("DataError"));
+        // (…a JWK's number with a leading zero octet)
+        let Exported::Jwk(jwk) = export_key("jwk", &public).unwrap() else { panic!() };
+        assert_eq!(imported("jwk", KeyData::Jwk(jwk.clone())), Ok(public.material.clone()));
+        let padded = Jwk { e: Some("AAEAAQ".to_owned()), ..jwk };
+        assert_eq!(imported("jwk", KeyData::Jwk(padded)), Err("DataError"));
+    }
+
+    #[test]
+    fn rsa_pss_salts_fit_their_key() {
+        // 512 bits hold a SHA-256 digest and a salt of 30 bytes — and one of 4 GB is refused before it is drawn.
+        let (public, private) = rsa_pair(Alg::RsaPss, 512);
+        let salted = |length: u32| Params { salt_length: Some(length), ..Params::new(Alg::RsaPss) };
+        let signature = sign(&salted(30), &private, b"data").unwrap();
+        assert!(verify(&salted(30), &public, &signature, b"data").unwrap());
+        assert!(!verify(&salted(u32::MAX), &public, &signature, b"data").unwrap());
+        let started = std::time::Instant::now();
+        for length in [31, u32::MAX] {
+            assert_eq!(sign(&salted(length), &private, b"data").unwrap_err().name, "OperationError");
+        }
+        assert!(started.elapsed().as_secs() < 1);
     }
 
     #[test]
