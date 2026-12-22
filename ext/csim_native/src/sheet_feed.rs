@@ -180,7 +180,12 @@ fn document_of(arena: &RealmArena, owner: NodeId) -> Option<NodeId> {
 // A `<style>`'s sheet (`make`), of its block at its document's base URL under its `media`, its `@import`s handed over.
 fn style_sheet(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, style: NodeId) -> Result<Option<(u32, u32)>, Terminated> {
     let arena = realm(scope, cid);
-    let Some(media) = arena.get(style).map(|n| n.plain_attr("media").unwrap_or("").to_owned()) else { return Ok(None) };
+    let Some((media, count)) = arena.get(style).map(|n| (n.plain_attr("media").unwrap_or("").to_owned(), n.sheet_gen)) else { return Ok(None) };
+    // (…none of a block its document's policy refuses — asked as the sheet is made: one it has is no policy's to take)
+    if arena.made_sheets.get(&style).is_none_or(|m| m.count != count) && crate::sheet_fetch::sheet_refused(scope, cid, style, None) {
+        return Ok(None);
+    }
+    let arena = realm(scope, cid);
     let doc = document_of(arena, style);
     let base = doc.map(|d| arena.document_base_url(d)).unwrap_or_default();
     let quirks = arena.document_mode(doc).0;
@@ -243,6 +248,7 @@ fn fetched_sheet(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_,
         }
         None => {
             let sheet = match &url {
+                Some(url) if crate::sheet_fetch::sheet_refused(scope, cid, owner, Some(url)) => None,
                 Some(url) => Some(crate::sheet_fetch::fetch(scope, cid, host, (!pi).then_some(crate::sheet_fetch::Owner { id: owner, doc }), url, None, None)?),
                 None => None,
             };

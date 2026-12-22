@@ -128,15 +128,11 @@ content-security-policy/connect-src/connect-src-fetch-keepalive-blocked.sub.html
 - 'Expecting logs: ["Pass", "violated-directive=connect-src"]'
 content-security-policy/connect-src/connect-src-fetch-keepalive-redirect-to-blocked.sub.html:
 - 'Expecting logs: ["Pass", "violated-directive=connect-src"]'
-content-security-policy/connect-src/connect-src-json-import-blocked.sub.html:
-- connect-src-json-import-blocked
 content-security-policy/connect-src/connect-src-syncxmlhttprequest-blocked.sub.html:
 - 'Expecting logs: ["Pass","violated-directive=connect-src"]'
 content-security-policy/connect-src/connect-src-syncxmlhttprequest-redirect-to-blocked.sub.html:
 - 'Expecting logs: ["PASS Sync XMLHttpRequest.send() did not follow the disallowed
   redirect.","TEST COMPLETE","violated-directive=connect-src"]'
-content-security-policy/connect-src/connect-src-text-import-blocked.sub.html:
-- connect-src-text-import-blocked
 content-security-policy/connect-src/connect-src-websocket-blocked.sub.html:
 - 'Expecting logs: ["blocked","violated-directive=connect-src"]'
 content-security-policy/connect-src/connect-src-webtransport-allowed.sub.https.html:
@@ -3513,16 +3509,7 @@ content-security-policy/securitypolicyviolation/securitypolicyviolation-block-im
 content-security-policy/securitypolicyviolation/source-file.html:
 - "[harness] ERROR"
 - "[harness] no subtests"
-content-security-policy/securitypolicyviolation/style-sample-no-opt-in.html:
-- Inline style attributes should not have a sample.
-- Inline style blocks should not have a sample.
-- "[harness] TIMEOUT"
-content-security-policy/securitypolicyviolation/style-sample.html:
-- Inline style attributes should have a sample.
-- Inline style blocks should have a sample.
-- "[harness] TIMEOUT"
 content-security-policy/securitypolicyviolation/targeting.html:
-- Correct targeting inside shadow tree (style).
 - Elements created in this document, but pushed into a same-origin frame trigger on
   that frame's document, not on this frame's document.
 - Inline violations target the right element.
@@ -3533,108 +3520,16 @@ content-security-policy/securitypolicyviolation/upgrade-insecure-requests-report
 - Upgraded iframe is reported
 - Upgraded image is reported
 - "[harness] TIMEOUT"
-content-security-policy/style-src-attr-elem/style-src-attr-blocked-src-allowed.html:
-- Should fire a security policy violation event
-- The attribute style should not be applied
-- "[harness] TIMEOUT"
-content-security-policy/style-src-attr-elem/style-src-elem-allowed-attr-blocked.html:
-- Should fire a security policy violation for the attribute
-- The attribute style should not be applied and the inline style should be applied
-- "[harness] TIMEOUT"
-content-security-policy/style-src-attr-elem/style-src-elem-blocked-attr-allowed.html:
-- Should fire a security policy violation for the inline block
-- The inline style should not be applied and the attribute style should be applied
-- "[harness] TIMEOUT"
-content-security-policy/style-src-attr-elem/style-src-elem-blocked-src-allowed.html:
-- Should fire a security policy violation event
-- The inline style should not be applied
-- "[harness] TIMEOUT"
-content-security-policy/style-src/import-style-blocked.sub.html:
-- import-style-blocked
-content-security-policy/style-src/injected-inline-style-blocked.sub.html:
-- 'Expecting logs: ["violated-directive=style-src-elem","violated-directive=style-src-elem","PASS"]'
 content-security-policy/style-src/inline-style-allowed-while-cloning-objects.sub.html:
-- Test that violation report event was fired
-- "[harness] TIMEOUT"
-- inline-style-allowed-while-cloning-objects 12
-- inline-style-allowed-while-cloning-objects 14
 - non-HTML namespace
-content-security-policy/style-src/inline-style-attribute-blocked.sub.html:
-- 'Expecting logs: ["violated-directive=style-src-attr","PASS"]'
-content-security-policy/style-src/inline-style-blocked.sub.html:
-- Inline style element is blocked by CSP.
-- Triggers securitypolicyviolation.
-- "[harness] TIMEOUT"
 content-security-policy/style-src/style-allowed.sub.html:
 - 'Expecting logs: ["PASS"]'
 content-security-policy/style-src/style-blocked.html:
-- Violated directive is script-src-elem.
-- "[harness] TIMEOUT"
 - document.styleSheets should contain an item for the blocked CSS.
-content-security-policy/style-src/style-src-error-event-fires.html:
-- Test error event fires on inline style
-- Test error event fires on stylesheet link
-- "[harness] TIMEOUT"
-content-security-policy/style-src/style-src-hash-blocked.html:
-- Should fire a securitypolicyviolation event
-- Should not load style that does not match hash
-- "[harness] TIMEOUT"
-content-security-policy/style-src/style-src-imported-style-blocked.html:
-- Should fire a securitypolicyviolation event
-- "[harness] TIMEOUT"
-content-security-policy/style-src/style-src-injected-inline-style-blocked.html:
-- Injected style attributes should not be applied
-- Should fire a securitypolicyviolation event
-- "[harness] TIMEOUT"
-content-security-policy/style-src/style-src-injected-stylesheet-blocked.sub.html:
-- Programatically injected stylesheet should not load
-- Should fire a securitypolicyviolation event
-- "[harness] TIMEOUT"
-content-security-policy/style-src/style-src-inline-style-attribute-blocked.html:
-- Inline style attribute should not be applied without 'unsafe-inline'
-- Should fire a securitypolicyviolation event
-- "[harness] TIMEOUT"
-content-security-policy/style-src/style-src-inline-style-blocked.html:
-- Inline style element should not load without 'unsafe-inline'
-- Should fire a securitypolicyviolation event
-- "[harness] TIMEOUT"
-content-security-policy/style-src/style-src-inline-style-nonce-blocked-error-event.html:
-- Should fire a securitypolicyviolation event
-- Test that paragraph remains unmodified and error events received.
-- "[harness] TIMEOUT"
-content-security-policy/style-src/style-src-inline-style-nonce-blocked.html:
-- Should fire a securitypolicyviolation event
-- Should not load inline style element with invalid nonce
-- "[harness] TIMEOUT"
 content-security-policy/style-src/style-src-multiple-policies-multiple-hashing-algorithms.html:
 - Violation report status OK.
-content-security-policy/style-src/style-src-none-blocked.html:
-- Should fire a securitypolicyviolation event
-- Should not stylesheet when style-src is 'none'
-- "[harness] TIMEOUT"
-content-security-policy/style-src/style-src-stylesheet-nonce-blocked.html:
-- Should fire a securitypolicyviolation event
-- Should not load stylesheet without correct nonce
-- "[harness] TIMEOUT"
-content-security-policy/style-src/stylehash-basic-blocked.sub.html:
-- 'Expecting alerts: ["PASS: The ''p'' element''s text is green, which means the style
-  was correctly applied.", "violated-directive=style-src-elem"]'
-content-security-policy/style-src/stylenonce-allowed.sub.html:
-- Should fire securitypolicyviolation
-- "[harness] TIMEOUT"
-- stylenonce-allowed
-content-security-policy/style-src/stylenonce-blocked.sub.html:
-- Should fire securitypolicyviolation
-- "[harness] TIMEOUT"
-- stylenonce-blocked
 content-security-policy/svg/object-in-svg-foreignobject.sub.html:
 - Should throw a securitypolicyviolation
-- "[harness] TIMEOUT"
-content-security-policy/unsafe-hashes/style_attribute_denied_missing_unsafe_hashes.html:
-- Test that the inline style attribute is blocked
-- "[harness] TIMEOUT"
-content-security-policy/unsafe-hashes/style_attribute_denied_wrong_hash.html:
-- Test that the inline style attribute is blocked
 - "[harness] TIMEOUT"
 content-security-policy/wasm-unsafe-eval/default-src-blocks-wasm-streaming.any.js:
 - "[dedicatedworker] WebAssembly.compileStreaming() is blocked"
@@ -58068,8 +57963,10 @@ fetch/metadata/redirect/redirect-https-downgrade.sub.html:
 - Https downgrade track
 - "[harness] TIMEOUT"
 fetch/metadata/report.https.sub.html:
-- "[harness] TIMEOUT"
-- "[harness] no subtests"
+- "[harness] ERROR"
+- cross-site report
+- same-origin report
+- same-site report
 fetch/metadata/track.https.sub.html:
 - Cross-Site track
 - Same-Origin track
@@ -61018,13 +60915,6 @@ html/webappapis/scripting/events/event-handler-idl-attribute-realm.window.js:
   global
 - Event handler IDL attributes must return a function from the element's document's
   realm
-import-maps/csp/applied-to-target.sub.html:
-- The URL after mapping violates CSP (but not the URL before mapping)
-- The URL before mapping violates CSP (but not the URL after mapping)
-import-maps/csp/hash-failure.html:
-- Importmap should not be accepted due to wrong hash
-import-maps/csp/nonce-failure.html:
-- Importmap should be rejected due to nonce
 import-maps/http-url-like-specifiers.sub.html:
 - "{{location[server]}}/import-maps/resources/log.js?pipe=sub&name=cross-origin-foo:
   <script src type=module>"

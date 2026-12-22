@@ -172,7 +172,13 @@ fn declarative_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     let mut out: Vec<v8::Local<v8::Value>> = Vec::new();
     for specifier in names.split_ascii_whitespace() {
         let Some(url) = crate::module_map::resolve(scope, cid, specifier, &base) else { continue };
-        let Ok(css) = crate::sheet_fetch::css_module_text(scope, cid, host, &url) else { return };
+        // (…a network error, of one its document's Content Security Policy blocks)
+        let css = if crate::csp::module_request_blocked(scope, cid, &url, "style", "") {
+            None
+        } else {
+            let Ok(css) = crate::sheet_fetch::css_module_text(scope, cid, host, &url) else { return };
+            css
+        };
         let network = !matches!(crate::fetch_rules::fetch_route(&url, 0, ""), crate::fetch_rules::ROUTE_DATA | crate::fetch_rules::ROUTE_BLOB);
         let Some(css) = css.or_else(|| network.then(String::new)) else { continue };
         out.push(crate::subresource_obtain::text(scope, &css));

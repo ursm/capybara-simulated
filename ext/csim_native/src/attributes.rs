@@ -545,6 +545,12 @@ fn change(
             arena.dialog_cleanup_steps(id);
         }
     }
+    // (…a `style` attribute its document's CSP list has a say in)
+    if plain && local == "style" && value.is_some() && crate::dom::dom(scope).csp_seen {
+        crate::dom::realm(scope, cid).csp_style_attribute_set(id);
+        crate::csp::flush_of(scope, id);
+    }
+    let arena = realm(scope, cid);
     // (…a `nonce` set or removed sets the element's nonce: HTML §2.6.4)
     if plain && local == "nonce" {
         arena.set_nonce(id, value.map(<[u16]>::to_vec).unwrap_or_default());

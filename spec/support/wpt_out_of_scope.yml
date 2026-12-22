@@ -29956,6 +29956,17 @@ content-security-policy/script-src/tentative/url-hash-in-header-and-meta.https.h
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+content-security-policy/style-src/inline-style-allowed-while-cloning-objects.sub.html:
+- name: inline-style-allowed-while-cloning-objects 19
+  reason: 'The test contradicts itself: subtest 13 wants `ops.style.background` empty,
+    its `style` attribute blocked by `style-src ''self''`, and 19 / 20 the computed
+    background of the same element equal to that of one whose background a script
+    set. No engine can pass both; Chrome 159 fails the same two (measured 2026-12-22).'
+- name: inline-style-allowed-while-cloning-objects 20
+  reason: 'The test contradicts itself: subtest 13 wants `ops.style.background` empty,
+    its `style` attribute blocked by `style-src ''self''`, and 19 / 20 the computed
+    background of the same element equal to that of one whose background a script
+    set. No engine can pass both; Chrome 159 fails the same two (measured 2026-12-22).'
 content-security-policy/unsafe-eval/tentative/eval-allowed-by-hash-long-script.sub.html:
 - name: 'Expecting alerts: ["PASS, long text that exceeds the 40 character limit used
     for report snippets"]'

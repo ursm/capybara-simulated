@@ -72,8 +72,8 @@ enum Step {
     Link(Box<LinkLoad>),
     // An owner's `@import` tree's next level landing.
     Imports,
-    // A `<style>`'s load, its sheet importing nothing.
-    Style,
+    // A `<style>`'s load, its sheet importing nothing — or its `error`, where it has none.
+    Style(bool),
     // A modulepreload's graph landing — none where it could not begin, its `error` all the same.
     ModulePreload(Option<u32>),
 }
@@ -236,7 +236,9 @@ fn link_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8
 // `STYLE_LOAD_FIRED`): its sheet made, the parse that makes it asking for its `@import`s, each fetched in parallel from
 // now (sheet_feed.rs `imports_due`), its load task as late as the last of them comes in, a failed one its `error`
 // (Chrome and Firefox `serr`, rv-sh-probe `q11_import_fail`); a block that imports nothing has no critical subresource,
-// its load the next task's.
+// its load the next task's — and one its document's content security policy refuses has no sheet, its `error` the next
+// task's (sheet_fetch.rs `sheet_refused`): HTML returns there and says nothing of an event; Chrome 159 fires `error`, as
+// WPT content-security-policy/style-src/style-src-error-event-fires.html asks, and Firefox 162 none.
 fn style_load_begin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (Some(el), Ok(host)) = (nid_arg(scope, &args, 0), v8::Local::<v8::Function>::try_from(args.get(1))) else { return };
     let cid = realm_id(scope);
@@ -263,10 +265,11 @@ fn style_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v
             loads.owners.remove(&el);
         }
         crate::sheet_fetch::imports_forget(arena, cid, el);
+        let ok = !crate::sheet_fetch::request_of(arena, el).made_none;
         if blocking != 0 {
             steps.push(Action::EndBlock(el, blocking));
         }
-        let id = queue_task(scope, cid, Task { el, blocking: 0, owned: false, step: Step::Style });
+        let id = queue_task(scope, cid, Task { el, blocking: 0, owned: false, step: Step::Style(ok) });
         steps.push(Action::QueueGated(el, id, 0.0, false));
     }
     Ok(())
@@ -347,9 +350,9 @@ fn run(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Funct
                 }
             }
         },
-        Step::Style => {
+        Step::Style(ok) => {
             if connected(scope) {
-                steps.push(Action::Fire(el, true));
+                steps.push(Action::Fire(el, ok));
             }
         }
         Step::ModulePreload(gid) => {

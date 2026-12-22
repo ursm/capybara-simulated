@@ -79,6 +79,14 @@ impl ModuleType {
             _ => ModuleType::JavaScript,
         }
     }
+    fn destination(self) -> &'static str {
+        match self {
+            ModuleType::JavaScript => "script",
+            ModuleType::Json => "json",
+            ModuleType::Css => "style",
+            ModuleType::Text => "text",
+        }
+    }
     fn of_code(code: u32) -> ModuleType {
         match code {
             1 => ModuleType::Json,
@@ -91,12 +99,7 @@ impl ModuleType {
 // Capybara::Simulated::Native.module_destination(type) -> the destination a module of the module type `code` is fetched
 // with (HTML "fetch destination from module type").
 pub(crate) fn destination(code: u32) -> &'static str {
-    match ModuleType::of_code(code) {
-        ModuleType::JavaScript => "script",
-        ModuleType::Json => "json",
-        ModuleType::Css => "style",
-        ModuleType::Text => "text",
-    }
+    ModuleType::of_code(code).destination()
 }
 
 // Capybara::Simulated::Native.module_response(body, content_type, type, integrity) -> whether a response of `body` and
@@ -539,11 +542,10 @@ fn ensure_fetch(scope: &mut v8::PinScope<'_, '_>, cid: i32, key: &Key, plan: u32
         return Ok(());
     }
     let integrity = integrity.unwrap_or_else(|| map.integrity(&key.0).to_owned());
-    // (…a JavaScript one its document's Content Security Policy blocks a network error, the fetch failed — checked here
-    // with what the map knows of it, but for a script element's entry, `checked` with its element's nonce and parser
-    // metadata before it came here: script_lists.rs `fetch`; a JSON, CSS or text one's directive, not script-src's, is
-    // none checked yet: csp.rs)
-    if !checked && key.1 == ModuleType::JavaScript && crate::csp::module_request_blocked(scope, cid, &key.0, &integrity) {
+    // (…one its document's Content Security Policy blocks a network error, the fetch failed — checked here with what the
+    // map knows of it, but for a script element's entry, `checked` with its element's nonce and parser metadata before it
+    // came here: script_lists.rs `fetch`)
+    if !checked && crate::csp::module_request_blocked(scope, cid, &key.0, key.1.destination(), &integrity) {
         if let Some(map) = map_of(scope, cid) {
             map.entries.insert(key.clone(), Entry::Failed);
         }

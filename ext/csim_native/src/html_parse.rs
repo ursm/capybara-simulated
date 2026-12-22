@@ -877,13 +877,14 @@ const OBSERVED: u32 = 1 << 2;
 const IN_BROWSING_CONTEXT: u32 = 1 << 3;
 // What `htmlRunBuilt` answers for a build that PAUSED (`Pause`), the rest of its batch built once the bindings have
 // acted and ask for it: a custom element it constructed went in — they connect what it inserted — a customizable
-// select's node went in or was popped — they run its selectedness and mirror it into its `<selectedcontent>` — or a
-// frame container went in — they connect what it inserted, its load fired at once where it navigates to about:blank — or
+// select's node went in or was popped — they run its selectedness and mirror it into its `<selectedcontent>` — or an
+// element that connects now went in (`connects_now`) — they connect what it inserted, a frame's load fired at once where
+// it navigates to about:blank — or
 // an XML document turned out not well-formed — they take out what was made of it.
 const CUSTOM_ELEMENT_INSERTED: i32 = -2;
 const SELECT_NODE_INSERTED: i32 = -3;
 const SELECT_NODE_POPPED: i32 = -4;
-const FRAME_INSERTED: i32 = -5;
+const CONNECT_INSERTED: i32 = -5;
 const MALFORMED: i32 = -6;
 
 // Whether a token's attributes hold `customelementregistry` (no namespace): the element's registry the null one, and no
@@ -1004,7 +1005,7 @@ fn html_run_built(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
         }
         let (status, stepped) = match paused {
             Some(Pause::CustomElement) => (CUSTOM_ELEMENT_INSERTED, None),
-            Some(Pause::Frame) => (FRAME_INSERTED, None),
+            Some(Pause::Connect) => (CONNECT_INSERTED, None),
             Some(Pause::Select(node, false)) => (SELECT_NODE_INSERTED, Some(node)),
             Some(Pause::Select(node, true)) => (SELECT_NODE_POPPED, Some(node)),
             Some(Pause::Script(handle)) => (handle, None),
@@ -1356,16 +1357,23 @@ pub(crate) struct Build<'s> {
 // Where a live document's build pauses for the bindings: after a custom element it constructed went in — connected
 // before the next start tag's constructor runs — at a customizable select's node (`select_node`), inserted or popped
 // (`true`): the select's selectedness run and its `<selectedcontent>` made to mirror it as the parser goes, the steps
-// the bindings' (custom-elements.js) — or after a frame container went in: its post-connection steps run before the
-// parser goes on, a load they fire at once (HTML "process the iframe attributes") seeing none of what follows it — or at
+// the bindings' (custom-elements.js) — or after an element whose connection steps run before the parser goes on
+// (`connects_now`) went in: a frame container's, a load they fire at once (HTML "process the iframe attributes") seeing
+// none of what follows it; a policy's, which governs no element before it — or at
 // the end tag of an XML document's script, its handle (an HTML document's parse stops there itself).
 enum Pause {
     CustomElement,
     Select(crate::dom::NodeId, bool),
-    Frame,
+    Connect,
     Script(i32),
     // …or at the first error of an XML document that is not well-formed, whose tree so far the bindings take out
     Malformed,
+}
+
+// Whether the parser goes on only once `n`, which it inserted, is connected (`Pause::Connect`): a frame container, or a
+// `<meta http-equiv=Content-Security-Policy>`, whose policy governs what comes after it alone.
+fn connects_now(n: &crate::dom::NodeData) -> bool {
+    n.is_html_named("iframe") || n.is_html_named("frame") || (n.is_html_named("meta") && crate::csp::sets_policy(n))
 }
 
 // Whether `node`, just inserted or `popped`, is a customizable select's node the bindings act on: a `<selectedcontent>`
@@ -1597,6 +1605,9 @@ impl<'s> Build<'s> {
             list.push((name, value));
         }
         crate::dom::replace_attributes(scope, self.cid, id, list, exact, Some((namespaced, Vec::new())));
+        if crate::dom::dom(scope).csp_seen {
+            crate::dom::realm(scope, self.cid).csp_style_attribute_set(id);
+        }
         if media {
             crate::dom::realm(scope, self.cid).media_created(id);
         }
@@ -1629,8 +1640,8 @@ impl<'s> Build<'s> {
                     self.paused = Some(Pause::CustomElement);
                 } else if live.browsing_context && select_node(arena, child, false) {
                     self.paused = Some(Pause::Select(child, false));
-                } else if live.browsing_context && arena.get(child).is_some_and(|n| n.is_html_named("iframe") || n.is_html_named("frame")) {
-                    self.paused = Some(Pause::Frame);
+                } else if live.browsing_context && arena.get(child).is_some_and(connects_now) {
+                    self.paused = Some(Pause::Connect);
                 }
             }
         }
@@ -2241,6 +2252,8 @@ impl<'s> Build<'s> {
             out.push(crate::cloning::names_value(scope, names));
             out.push(v8::Integer::new_from_unsigned(scope, *flags).into());
         }
+        // (…and what its elements' `style` attributes violated reported)
+        crate::csp::flush(scope, self.cid);
         Some(out)
     }
 }

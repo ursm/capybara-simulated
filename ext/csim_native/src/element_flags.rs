@@ -3,7 +3,7 @@
 // selection; a select's and a selectedcontent's "connected before" (a re-insertion re-snapshots); a select's "update
 // running", which an update it causes waits out; a `<form>`'s "constructing entry list", "firing submission events"
 // and "locked for reset" (HTML §4.10.21.3, §4.10.21.4, §4.10.22); a `<style>`'s queued `load`; a `<script>`'s resource
-// timing entry filed. A clone starts without any. (A custom element state is a state's: dom.rs `STATE_PRECUSTOMIZED`.)
+// timing entry filed; a `style` attribute a content security policy blocked. A clone starts without any but the last. (A custom element state is a state's: dom.rs `STATE_PRECUSTOMIZED`.)
 
 use crate::dom::nid_arg;
 
@@ -30,6 +30,9 @@ pub(crate) const FORM_LOCKED_FOR_RESET: u16 = 1 << 5;
 pub(crate) const STYLE_LOAD_FIRED: u16 = 1 << 6;
 // A classic script's Resource Timing entry filed (element-flags.js `SCRIPT_TIMING_FILED`): an element's once.
 pub(crate) const SCRIPT_TIMING_FILED: u16 = 1 << 9;
+// A `style` attribute whose declarations its document's CSP list blocked (csp.rs `csp_style_attribute_set`): the
+// engine's alone, until the attribute is written again — and a clone's too, which no check of its own is made of.
+pub(crate) const STYLE_ATTRIBUTE_BLOCKED: u16 = 1 << 10;
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     crate::dom::register(scope, ns, "elementFlags", element_flags);

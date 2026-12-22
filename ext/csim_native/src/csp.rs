@@ -6,10 +6,10 @@
 // nothing. A document with no policy pays nothing: every check asks `Csp::is_empty` first, the code generation hook an
 // isolate flag.
 //
-// Not checked yet: the requests past a redirect's first hop (`Request::redirected` is never set); the directives other
-// than script-src's family — style-src, connect-src, img-src and the other fetch directives, worker-src (a worker's
-// scripts, `importScripts`, a service worker's registration), frame-src, frame-ancestors; and report delivery
-// (report-uri, report-to). A module graph's requests past its entry are checked by what the module map knows of them
+// Not checked yet: the requests past a redirect's first hop (`Request::redirected` is never set); the fetch directives
+// other than script-src's and style-src's families — connect-src, img-src, …, worker-src (a worker's scripts,
+// `importScripts`, a service worker's registration), frame-src; frame-ancestors; and report delivery (report-uri,
+// report-to). A module graph's requests past its entry are checked by what the module map knows of them
 // (`Request::inherited`).
 
 use crate::dom::{NodeId, RealmArena};
@@ -392,12 +392,13 @@ fn has_keyword(list: &[Expression], k: Keyword) -> bool {
 fn nonce_matches(nonce: &str, list: &[Expression]) -> bool {
     !nonce.is_empty() && list.iter().any(|e| matches!(e, Expression::Nonce(n) if n == nonce))
 }
-fn allows_all_inline(list: &[Expression]) -> bool {
+// "Does a source list allow all inline behavior for type?" (§6.7.3.2)
+fn allows_all_inline(list: &[Expression], ty: InlineType) -> bool {
     let mut allow = false;
     for e in list {
         match e {
             Expression::Nonce(_) | Expression::Hash(..) => return false,
-            Expression::Keyword(Keyword::StrictDynamic) => return false,
+            Expression::Keyword(Keyword::StrictDynamic) if !ty.styles() => return false,
             Expression::Keyword(Keyword::UnsafeInline) => allow = true,
             _ => {}
         }
@@ -413,23 +414,35 @@ pub(crate) enum InlineType {
     Script,
     ScriptAttribute,
     Navigation,
+    Style,
+    StyleAttribute,
 }
 impl InlineType {
+    fn styles(self) -> bool {
+        matches!(self, InlineType::Style | InlineType::StyleAttribute)
+    }
+    // …an element's own text, which a nonce or a hash can allow: a script's, a style's
+    fn block(self) -> bool {
+        matches!(self, InlineType::Script | InlineType::Style)
+    }
     fn directive(self) -> &'static str {
         match self {
             InlineType::Script | InlineType::Navigation => "script-src-elem",
             InlineType::ScriptAttribute => "script-src-attr",
+            InlineType::Style => "style-src-elem",
+            InlineType::StyleAttribute => "style-src-attr",
         }
     }
 }
+// "Does element match source list for type and source?" (§6.7.3.3)
 fn element_matches(list: &[Expression], ty: InlineType, nonce: Option<&str>, parser_inserted: bool, source: &str) -> bool {
-    if allows_all_inline(list) {
+    if allows_all_inline(list, ty) {
         return true;
     }
-    if ty == InlineType::Script && nonce.is_some_and(|n| nonce_matches(n, list)) {
+    if ty.block() && nonce.is_some_and(|n| nonce_matches(n, list)) {
         return true;
     }
-    if ty == InlineType::Script || has_keyword(list, Keyword::UnsafeHashes) {
+    if ty.block() || has_keyword(list, Keyword::UnsafeHashes) {
         // (…'strict-dynamic' matching a script no parser inserted)
         if ty == InlineType::Script && !parser_inserted && has_keyword(list, Keyword::StrictDynamic) {
             return true;
@@ -551,7 +564,12 @@ impl Csp {
         let mut blocked = false;
         for i in 0..self.policies.len() {
             let Some(d) = self.policies[i].governing(directive) else { continue };
-            let allowed = if script_like(r.destination) { script_request_allowed(&d.sources, r, origin, &url) } else { list_matches(&url, &d.sources, origin, r.redirected) };
+            let allowed = match r.destination {
+                destination if script_like(destination) => script_request_allowed(&d.sources, r, origin, &url),
+                // (…a nonce no directive but script-src's and style-src's asks for: §6.1.13.1)
+                "style" if nonce_matches(r.nonce, &d.sources) || r.inherited && d.sources.iter().any(|e| matches!(e, Expression::Nonce(_))) => true,
+                _ => list_matches(&url, &d.sources, origin, r.redirected),
+            };
             if !allowed {
                 blocked |= self.violate(i, directive, Resource::Url(r.url.to_owned()), None, None);
             }
@@ -609,6 +627,28 @@ impl RealmArena {
     // The event handler content attribute of `id` set to `value`: HTML's attribute change steps, step 4.
     pub(crate) fn csp_handler_blocked(&mut self, id: NodeId, value: &str) -> bool {
         self.in_csp_realm_of(id, |arena| arena.csp.inline_blocked(Some(id), InlineType::ScriptAttribute, None, false, value))
+    }
+    // The `<style>` `id`'s block's check, its text its child text: HTML "update a style block", step 4.
+    pub(crate) fn csp_style_block_blocked(&mut self, id: NodeId) -> bool {
+        self.in_csp_realm_of(id, |arena| {
+            let nonce = arena.csp_nonce(id);
+            let text = String::from_utf16_lossy(&arena.child_text(id));
+            arena.csp.inline_blocked(Some(id), InlineType::Style, nonce.as_deref(), false, &text)
+        })
+    }
+    // The `style` attribute of `id`, just added or changed, checked (HTML §3.2.6.5: "if the Should element's inline
+    // behavior be blocked by Content Security Policy? algorithm returns "Blocked" when executed upon the attribute's
+    // element, "style attribute", and the attribute's value, then the style rules defined in the attribute's value must
+    // not be applied to the element"): a blocked one keeps its text and declares nothing (`STYLE_ATTRIBUTE_BLOCKED`).
+    // One a CSSOM write made (`NodeData::written_style`) is none of the page's markup — "various CSSOM's cssText setters"
+    // are what 'unsafe-eval' would gate (§6.1.13), and no browser does — nor is a clone's, whose source was checked.
+    pub(crate) fn csp_style_attribute_set(&mut self, id: NodeId) {
+        let Some(css) = self.get(id).filter(|n| n.written_style.is_none()).and_then(|n| n.plain_attr("style")).map(str::to_owned) else { return };
+        if self.in_csp_realm_of(id, |arena| arena.csp.inline_blocked(Some(id), InlineType::StyleAttribute, None, false, &css)) {
+            if let Some(n) = self.get_mut_quietly(id) {
+                n.element_flags |= crate::element_flags::STYLE_ATTRIBUTE_BLOCKED;
+            }
+        }
     }
     // `check` run against the CSP list of the realm of the node `id`'s node document, false where that list is empty:
     // the realm entered, and left again after.
@@ -731,15 +771,30 @@ pub(crate) fn script_element_request_blocked(scope: &mut v8::PinScope<'_, '_>, e
     blocked
 }
 
-// "Should request be blocked by Content Security Policy?" for a module graph's request of realm `cid` for `url` with
-// `integrity` past its entry's (`Request::inherited`) — its violations reported.
-pub(crate) fn module_request_blocked(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &str, integrity: &str) -> bool {
+// "Should request be blocked by Content Security Policy?" for realm `cid`'s request for `url` of `destination`, its
+// cryptographic nonce metadata the nonce of `el` where an element makes it, and no script's — its violations reported.
+pub(crate) fn request_blocked(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &str, destination: &str, el: Option<NodeId>) -> bool {
+    let arena = crate::dom::realm(scope, cid);
+    if arena.csp.is_empty() {
+        return false;
+    }
+    let nonce = el.map(|el| String::from_utf16_lossy(&arena.nonce(el))).unwrap_or_default();
+    let origin = arena.csp_self_origin();
+    let request = Request { url, destination, nonce: &nonce, integrity: "", parser_inserted: false, redirected: false, inherited: false };
+    let blocked = arena.csp.request_blocked(&request, origin.as_ref());
+    flush(scope, cid);
+    blocked
+}
+
+// "Should request be blocked by Content Security Policy?" for a module graph's request of realm `cid` for `url`, of
+// `destination` and with `integrity`, past its entry's (`Request::inherited`) — its violations reported.
+pub(crate) fn module_request_blocked(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &str, destination: &str, integrity: &str) -> bool {
     let arena = crate::dom::realm(scope, cid);
     if arena.csp.is_empty() {
         return false;
     }
     let origin = arena.csp_self_origin();
-    let request = Request { url, destination: "script", nonce: "", integrity, parser_inserted: false, redirected: false, inherited: true };
+    let request = Request { url, destination, nonce: "", integrity, parser_inserted: false, redirected: false, inherited: true };
     let blocked = arena.csp.request_blocked(&request, origin.as_ref());
     flush(scope, cid);
     blocked

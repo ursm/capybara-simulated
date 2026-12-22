@@ -689,13 +689,20 @@ impl NodeData {
         self.attr_changed(Some(name));
     }
 
+    // The declarations of the element's `style` attribute as text: none of one a CSP list blocked.
+    pub(crate) fn style_declarations(&self) -> Option<&str> {
+        self.plain_attr("style").filter(|_| self.element_flags & crate::element_flags::STYLE_ATTRIBUTE_BLOCKED == 0)
+    }
+
     // The attribute `name` changed (None: any may have) — what the style engine keeps of the attributes follows, and
     // the block a CSSOM write made of the `style` attribute stops being the attribute's once it holds any other text.
+    // (…and a CSP list's verdict on the attribute it held: csp.rs `csp_style_attribute_set`)
     fn attr_changed(&mut self, name: Option<&str>) {
-        if name.is_none_or(|n| n == "style") &&
-            self.written_style.as_ref().is_some_and(|w| self.plain_attr("style") != Some(w.text()))
-        {
-            self.written_style = None;
+        if name.is_none_or(|n| n == "style") {
+            self.element_flags &= !crate::element_flags::STYLE_ATTRIBUTE_BLOCKED;
+            if self.written_style.as_ref().is_some_and(|w| self.plain_attr("style") != Some(w.text())) {
+                self.written_style = None;
+            }
         }
         if self.style.get().is_none() {
             return;
@@ -3747,6 +3754,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     register(scope, ns, "styleProperties", style_properties);
     // CSSOM's declaration blocks, over the engine's (cssom_decl.rs): each takes the block's TEXT, its kind and the
     // document's mode.
+    register(scope, ns, "styleDeclarations", style_declarations);
     register(scope, ns, "declValue", decl_value);
     register(scope, ns, "declImportant", decl_important);
     register(scope, ns, "declText", decl_text);
@@ -6038,6 +6046,12 @@ fn set_str(scope: &mut v8::PinScope<'_, '_>, rv: &mut v8::ReturnValue<'_, v8::Va
     if let Some(s) = v8::String::new(scope, s) {
         rv.set(s.into());
     }
+}
+// __dom.styleDeclarations(nid) -> the text an element's `style` attribute declares: '' for none, and for one a CSP list
+// blocked (`NodeData::style_declarations`).
+fn style_declarations(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let text = nid_arg(scope, &args, 0).and_then(|id| dom(scope).arena.get(id)).and_then(NodeData::style_declarations).unwrap_or_default().to_owned();
+    set_str(scope, &mut rv, &text);
 }
 // __dom.declValue(text, kind, docNid, base, name, nid) -> `getPropertyValue(name)`.
 fn decl_value(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
