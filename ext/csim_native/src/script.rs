@@ -376,7 +376,8 @@ fn script_enter_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
             let text = crate::dom::utf16_arg(scope, body.into());
             let line = crate::dom::realm(scope, cid).script_lines.remove(&el).unwrap_or(0);
             let label = format!("inline://{:x}{}", text_hash(&text), if line > 1 { format!("@{line}") } else { String::new() });
-            let referring = if may_import(&text) { crate::module_map::classic_referring(scope, cid, el, None) } else { Default::default() };
+            let imports = may_import(&text) || crate::dom::realm(scope, cid).csp.asks_evaluated_imports();
+            let referring = if imports { crate::module_map::classic_referring(scope, cid, el, None) } else { Default::default() };
             (label, referring, None)
         }
     };
@@ -390,7 +391,9 @@ fn text_hash(text: &[u16]) -> u32 {
     text.iter().fold(5381u32, |h, &c| h.wrapping_shl(5).wrapping_add(h).wrapping_add(u32::from(c)))
 }
 // Whether a script's text may make an `import()` — `import` as a word, white space, then `(` (or a comment's `/` there):
-// one that cannot is compiled with no referring script.
+// one that cannot is compiled with no referring script, which is part of what V8 keys its code by, and names its document's
+// URL: a page's inline scripts would be compiled anew at each URL that has them. (…but where a policy asks what an import's
+// nonce is and lets strings be evaluated, one of which may import: csp.rs `asks_evaluated_imports`)
 fn may_import(text: &[u16]) -> bool {
     const IMPORT: [u16; 6] = [b'i' as u16, b'm' as u16, b'p' as u16, b'o' as u16, b'r' as u16, b't' as u16];
     let word = |c: u16| c < 0x80 && (c as u8).is_ascii_alphanumeric() || c == u16::from(b'_');

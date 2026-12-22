@@ -373,6 +373,8 @@ RSpec.describe 'Content Security Policy' do
       'one of a nonce, its element given another'               => [only, %(<script nonce="n0" id="s">s.nonce = 'other'; #{dynamic}</script>), true],
       "a nonce's evaluated string"                              => ["#{only} 'unsafe-eval'", %(<script nonce="n0">eval(`#{dynamic}`)</script>), true],
       "a nonce's function of a string"                          => ["#{only} 'unsafe-eval'", %(<script nonce="n0">new Function(`#{dynamic}`)()</script>), true],
+      "a nonce's string put together"                           => ["#{only} 'unsafe-eval'", %(<script nonce="n0">eval('imp' + `#{dynamic.delete_prefix('imp')}`)</script>), true],
+      "a nonce's string its frame evaluates"                    => ["#{only} 'unsafe-eval'", %(<iframe srcdoc='<script nonce="n0">parent.eval(`#{dynamic.tr("'", '"')}`)</script>'></iframe>), true],
       "a callback of a nonce's evaluated string"                => ["#{only} 'unsafe-eval'", %(<script nonce="n0">eval(`setTimeout(() => { #{dynamic} }, 1)`)</script>), true],
       "a string timer of a nonce's"                             => ["#{only} 'unsafe-eval'", %(<script nonce="n0">setTimeout("#{dynamic}", 1)</script>), true],
       "a string timer's string timer"                           => ["#{only} 'unsafe-eval'", %(<script nonce="n0">setTimeout("setTimeout(`#{dynamic}`, 1)", 1)</script>), true],
@@ -391,6 +393,18 @@ RSpec.describe 'Content Security Policy' do
         log = page_log(body, 'content-security-policy' => policy)
         expect(log - ['importer', 'refused']).to eq([imported ? 'm' : 'violation:http://www.example.com/js/m.js:script-src-elem:enforce'])
       end
+    end
+
+    # (…each import asked of its own script, whichever has the URL first: Chrome 159 and Firefox 162 alike)
+    it 'refuses the import of a hashed script a nonced one makes too, in the same task' do
+      handler = "addEventListener('go', () => import('/js/m.js').then(() => log.push('hash imported'), () => log.push('hash refused')))"
+      nonced  = "import('/js/m.js').then(() => log.push('nonce imported'), () => log.push('nonce refused'))"
+      log     = page_log(
+        %(<script>#{handler}</script><script nonce="n0">dispatchEvent(new Event('go')); #{nonced}</script>),
+        'content-security-policy' => "#{only} #{hash.(handler)}"
+      )
+      expect(log).to include('hash refused', 'm', 'nonce imported')
+      expect(log).not_to include('hash imported')
     end
 
     # (…a modulepreload's its link's nonce, and never parser-inserted: HTML "fetch and process the linked resource")

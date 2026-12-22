@@ -755,6 +755,12 @@ impl Csp {
         }
         blocked
     }
+    // Whether a script's evaluated strings may run, and an `import()` they make be one a policy refuses: what the script's
+    // own text shows none of (script.rs `script_enter_op`).
+    pub(crate) fn asks_evaluated_imports(&self) -> bool {
+        self.policies.iter().any(|p| p.governing("script-src-elem").is_some())
+            && self.policies.iter().filter(|p| p.disposition == Disposition::Enforce).all(|p| p.governing("script-src").is_none_or(|d| has_keyword(&d.sources, Keyword::UnsafeEval)))
+    }
 }
 
 // The policies of `policies` the request `r` violates (§6.7.2.1 "Does request violate policy?"), each with the directive
@@ -1591,5 +1597,9 @@ mod tests {
         assert!(!list("script-src 'unsafe-eval'").compilation_blocked("1", false));
         assert!(!list("img-src 'none'").compilation_blocked("1", false));
         assert!(!list("script-src 'wasm-unsafe-eval'").compilation_blocked("", true));
+        // (…and the imports of what is compiled so asked of a script-src)
+        assert!(list("script-src 'nonce-n0' 'unsafe-eval'").asks_evaluated_imports());
+        assert!(!list("script-src 'nonce-n0'").asks_evaluated_imports());
+        assert!(!list("img-src 'none'").asks_evaluated_imports());
     }
 }
