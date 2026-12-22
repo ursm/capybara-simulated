@@ -1,5 +1,6 @@
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
+require_relative 'support/engine_global'
 require_relative 'support/poll_until'
 require_relative 'support/every_host_local'
 
@@ -306,6 +307,29 @@ RSpec.describe 'Structured clone of platform objects' do
       return [err(() => structuredClone(div)), err(() => structuredClone({ bare }))];
     JS
     expect(out).to eq(%w[DataCloneError DataCloneError])
+  end
+
+  # A stream's transfer no realm reads back closes the ports of its cross-realm transform, as a MessagePort's closes the
+  # port — else the far one held the pipe, and the stream it reads, for good: a transfer list that fails after the stream
+  # moved (a WebAssembly.Memory's buffer, which DetachArrayBuffer refuses), and a message its target origin turns away.
+  # No page sees a port it closes: the engine's step that closes them is watched (`RustyRacer.steps`).
+  it "closes the ports of a stream's transfer no realm reads back", engine_global: true do
+    session.visit '/'
+    got = session.evaluate_async_script(<<~JS)
+      const done = arguments[0], steps = RustyRacer.steps, abandon = steps.transferAbandon, closed = [];
+      steps.transferAbandon = (moved) => {
+        closed.push(moved.ports ? moved.ports.length : 'port');
+        return abandon(moved);
+      };
+      const buffer = new WebAssembly.Memory({ initial: 1 }).buffer;
+      const failed = new TransformStream(), port = new MessageChannel().port1;
+      let thrown;
+      try { structuredClone(failed, { transfer: [failed, port, buffer] }); } catch (e) { thrown = e.name; }
+      const turned = new ReadableStream();
+      postMessage(turned, 'https://elsewhere.example', [turned]);
+      setTimeout(() => { steps.transferAbandon = abandon; done([thrown, failed.readable.locked, closed]); }, 0);
+    JS
+    expect(got).to eq(['TypeError', true, [2, 'port', 1]])
   end
 
   # A stream's readers, writers, controllers and queuing strategies are no [Serializable] interface's: each a DataCloneError
