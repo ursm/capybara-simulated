@@ -144,6 +144,163 @@ RSpec.describe 'vertical writing modes', engine_global: true do
     )
   end
 
+  # …and a vertical picture of a row read through its ratio the row's way round: a `flex: 0 0 30px` 16x16 canvas is 30x30,
+  # its main size its block size and its inline size what the ratio makes of that, and one stretched across a 40px row
+  # within its `max-height: 10px` is 10x10, its width the ratio's of the 10 (Chrome and Firefox alike).
+  it 'sizes an orthogonal picture of a flex row through its ratio' do
+    expect_rects(
+      '<div style="display:flex;width:40px;height:40px;align-items:flex-start"><canvas id="p1" width="16" height="16" ' \
+      'style="writing-mode:vertical-lr;flex:0 0 30px;min-width:0;min-height:0"></canvas></div>' \
+      '<div style="display:flex;width:40px;height:40px"><canvas id="p2" width="16" height="16" ' \
+      'style="writing-mode:vertical-rl;max-height:10px;min-width:0;min-height:0"></canvas></div>',
+      'p1' => [0, 0, 30, 30],
+      'p2' => [0, 40, 10, 10]
+    )
+  end
+
+  # A grid sizes its tracks round an orthogonal item the grid's way round (CSS Grid 2 §12): its declared `width: 60px` — its
+  # block size — and its margin are its column's minimum contribution, a `minmax(auto, 0px)` column 65 wide (a sibling
+  # stretched across it); its `height: 10px`, its inline size, its row's, 10 tall. It is aligned by its OWN start side for
+  # `self-start` / `self-end`, its block-start across a horizontal grid — the left of a `vertical-lr` one, `self-end` its
+  # right — and its inline-start down it, the bottom of an rtl one. And its `height: 100%` of an area of an `auto` row is
+  # `auto` while the row is sized — the 32px grid's row stays 32 — and then of that 32, its ratio of 1/2 making it 16 wide.
+  # Chrome and Firefox alike.
+  it 'sizes and aligns the tracks of a grid round an orthogonal item' do
+    expect_rects(
+      '<div style="display:grid;width:100px;grid:10px 10px / minmax(auto,0px)">' \
+      '<div id="a1" style="writing-mode:vertical-lr;width:60px;margin-left:5px"></div><div id="a2"></div></div>' \
+      '<div style="display:grid;width:100px;grid-template-rows:minmax(auto,0px)">' \
+      '<div id="b1" style="writing-mode:vertical-lr;height:10px">XXXXXXXXXX</div><div></div></div>' \
+      '<div style="display:grid;grid:20px / 20px;width:20px"><div id="c1" ' \
+      'style="writing-mode:vertical-lr;width:10px;height:10px;justify-self:self-end;align-self:self-end"></div></div>' \
+      '<div style="display:grid;grid:20px / 20px;width:20px"><div id="c2" ' \
+      'style="writing-mode:vertical-lr;direction:rtl;width:10px;height:10px;justify-self:self-start;align-self:self-start"></div></div>' \
+      '<div style="display:grid;height:32px;width:24px"><div id="d1" ' \
+      'style="writing-mode:vertical-rl;height:100%;aspect-ratio:1/2;justify-self:start"></div></div>',
+      'a1' => [5, 0, 60, 10],
+      'a2' => [0, 10, 65, 10],
+      'b1' => [0, 20, 100, 10],
+      'c1' => [10, 40, 10, 10],
+      'c2' => [0, 60, 10, 10],
+      'd1' => [0, 70, 16, 32]
+    )
+  end
+
+  # An orthogonal item's contribution to an `auto` column is its block size with a percentage of its edges of nothing, as
+  # anyone's is (CSS Sizing 3 §5.2.1): `padding-left: 10%` is 16 of column, its text's, and the item 17.6 wide in it, the
+  # padding a tenth of the 16 then; a float's shrink-to-fit block size puts the padding back, a tenth of its 200px
+  # container (36). Before the rows are sized the inline space it has is its area's height as far as that is known — the
+  # one `auto` row of a 60px-tall grid stretched to it (CSS Grid 2 §12.1) — so `aa bb cc dd` breaks into two lines of 60,
+  # 32 wide, where the initial containing block's 768 would leave it one line. Chrome and Firefox alike.
+  it 'sizes an orthogonal item from its percentage edges and the room its area is known to give it' do
+    expect_rects(
+      '<div style="display:grid;width:200px;grid-template-columns:auto 1fr">' \
+      '<div id="a" style="writing-mode:vertical-rl;padding-left:10%;justify-self:start">aa bb</div><div id="b"></div></div>' \
+      '<div style="display:grid;width:200px;grid-template-columns:auto 1fr;height:60px">' \
+      '<div id="c" style="writing-mode:vertical-rl;padding-top:10%">aa bb cc dd</div><div id="d"></div></div>' \
+      '<div style="width:200px"><div id="e" style="writing-mode:vertical-rl;padding-left:10%;float:left">aa bb</div></div>',
+      'a' => [0, 0, 17.6, 40.05],
+      'b' => [16, 0, 184, 40.05],
+      'c' => [0, 40.05, 32, 60],
+      'd' => [32, 40.05, 168, 60],
+      'e' => [0, 100.05, 36, 40.05]
+    )
+  end
+
+  # A vertical typographic mode's lines align on the CENTRAL baseline (CSS Inline 3 §4.1: `dominant-baseline: auto` is
+  # `central` in `vertical-rl` / `vertical-lr` under `text-orientation: mixed` or `upright`), the middle of each box's
+  # content box: a 16px and a 32px run's middles meet (`s`, 17 wide at 76, beside `g`, 36 wide at 66, the odd pixel of the
+  # 17 over the middle as Blink's font metrics split it), and an atomic with no baseline of its own is centred between its
+  # MARGIN edges (§A.3) — `a`, `p`, `i`, and `c`, whose 6px left margin moves it 3 right of `p`. `sideways` keeps the
+  # alphabetic baseline (`w`, hung from its bottom). `text-top` hangs a box from the over side of the parent's text (`t`),
+  # and a shift moves it off the central baseline (`h`). Chrome's figures; Firefox sets this text in another face, a 16px
+  # run 22 wide, and lines up the same middles — but for `c`, which it puts at 76, centred on neither edge (§A.3 says the
+  # margin box's middle, and Chrome agrees).
+  #
+  # `vertical-align: middle` puts the box's middle on the parent's x-middle baseline, half its x-height over the
+  # ALPHABETIC baseline (§4.1 "Use the x-middle baselines"; the central one only under `upright`): `m` at 85.23. The
+  # engines disagree with each other, so it is the spec's figure: Chrome puts it half the x-height over the CENTRAL
+  # baseline (90.23), Firefox about on the central baseline (84.5, in its face). Likewise `text-bottom` (`b`): the parent's
+  # text-under edge, 8 under the central baseline of its 17px box, at 82.5, where Chrome measures 8.5 (82) and Firefox
+  # sets it at 78 (in its face).
+  it 'aligns the lines of a vertical typographic mode on the central baseline' do
+    expect_rects(
+      '<div style="writing-mode:vertical-rl;height:300px;width:100px;font:16px monospace">aa ' \
+      '<span id="a" style="display:inline-block;width:9px;height:4px"></span></div>' \
+      '<div style="writing-mode:vertical-rl;height:300px;width:100px">aa <span id="g" style="font-size:32px">BB</span> ' \
+      '<span id="s">cc</span> <canvas id="p" width="10" height="10"></canvas> ' \
+      '<span id="c" style="display:inline-block;width:10px;height:10px;margin-left:6px"></span></div>' \
+      '<div style="writing-mode:vertical-lr;height:300px;width:100px">aa <span id="i" style="display:inline-block;width:9px;height:4px"></span></div>' \
+      '<div style="writing-mode:vertical-rl;text-orientation:sideways;height:300px;width:100px">aa ' \
+      '<span id="w" style="display:inline-block;width:9px;height:4px"></span></div>' \
+      '<div style="writing-mode:vertical-rl;height:300px;width:100px">aa ' \
+      '<span id="m" style="vertical-align:middle;display:inline-block;width:9px;height:4px"></span> ' \
+      '<span id="t" style="vertical-align:text-top;display:inline-block;width:9px;height:4px"></span> ' \
+      '<span id="b" style="vertical-align:text-bottom;display:inline-block;width:9px;height:4px"></span> ' \
+      '<span id="h" style="vertical-align:5px;display:inline-block;width:9px;height:4px"></span></div>',
+      'a' => [84.5, 28.81, 9, 4],
+      'g' => [66, 322.25, 36, 42.69],
+      's' => [76, 369.39, 17, 16],
+      'p' => [79, 389.84, 10, 10],
+      'c' => [82, 404.3, 10, 10],
+      'i' => [3.5, 622.25, 9, 4],
+      'w' => [87, 922.25, 9, 4],
+      'm' => [85.23, 1222.25, 9, 4],
+      't' => [90.5, 1230.7, 9, 4],
+      'b' => [82.5, 1239.16, 9, 4],
+      'h' => [91, 1247.61, 9, 4]
+    )
+  end
+
+  # …a control on such a line likewise: a text field's and a drop-down's baseline is the middle of the content box of the
+  # text they draw (`t`, `l`, beside `s`), and one that draws no text has no baseline of its own, so it is centred between
+  # its margin edges as any such box is (`r`, `k`, a radio and a checkbox on a 60px line) — under `sideways` hung from its
+  # bottom (`w`). And under `text-orientation: upright` a `middle` box is centred on the central baseline itself, where
+  # "the alphabetic and x-height baselines are essentially meaningless" (§4.1): `u`. Chrome's figures; Firefox's are the
+  # same but for its face (its 16px run 22 wide) and its radio (14 square), and it puts `u` at 75.5 too, where Chrome
+  # puts it half an x-height off (86.06).
+  it 'aligns a control on the central baseline of a vertical line' do
+    expect_rects(
+      '<div style="writing-mode:vertical-rl;height:300px;width:100px">aa <input id="t" value="xy"></div>' \
+      '<div style="writing-mode:vertical-rl;height:300px;width:100px">aa <span id="s">bb</span> <select id="l"><option>x</option></select></div>' \
+      '<div style="writing-mode:vertical-rl;height:300px;width:100px;line-height:60px">aa <input type="radio" id="r" style="margin:0"> ' \
+      '<input type="checkbox" id="k" style="margin:0;width:30px;height:30px"></div>' \
+      '<div style="writing-mode:vertical-rl;text-orientation:sideways;height:300px;width:100px;line-height:60px">aa ' \
+      '<input type="checkbox" id="w" style="margin:0;width:30px;height:30px"></div>' \
+      '<div style="writing-mode:vertical-rl;text-orientation:upright;height:300px;width:100px;font-size:40px">' \
+      '<span id="u" style="vertical-align:middle;display:inline-block;width:9px;height:4px"></span></div>',
+      't' => [79, 22.25, 21, 185],
+      's' => [82, 322.25, 17, 17.8],
+      'l' => [81, 344.5, 19, 29],
+      'r' => [63.5, 622.25, 13, 13],
+      'k' => [55, 639.7, 30, 30],
+      'w' => [65, 922.25, 30, 30],
+      'u' => [75.5, 1200, 9, 4]
+    )
+  end
+
+  # An orthogonal item's percentage height and keyword bounds are of the inline space it has, its area's height (CSS
+  # Writing Modes 4 §7.3.1): in the one `auto` row of a 200px-tall grid, `height: 50%` is 100 — laid out again at that
+  # once the row is sized, not left as the `auto` it was while it was — and `max-height: 30%` 60; `min-height: stretch`
+  # fills its 100px row, and `max-height: fit-content` is of the 100px grid's row, not of the grid's width. Chrome's
+  # figures; Firefox's too, but for `c`, whose `stretch` it leaves 10 tall.
+  it 'resolves an orthogonal grid item\'s inline sizes against its area\'s height' do
+    expect_rects(
+      '<div style="display:grid;height:200px;width:300px;grid-template-columns:auto 1fr">' \
+      '<div id="a" style="writing-mode:vertical-rl;height:50%;align-self:start">aa bb cc dd ee ff gg hh</div><div>x</div></div>' \
+      '<div style="display:grid;height:200px;width:300px;grid-template-columns:auto 1fr">' \
+      '<div id="b" style="writing-mode:vertical-rl;max-height:30%;align-self:start">aa bb cc dd ee ff gg hh</div><div>x</div></div>' \
+      '<div style="display:grid;width:50px;height:200px;grid-template-columns:auto 1fr;grid-template-rows:100px">' \
+      '<div id="c" style="writing-mode:vertical-rl;min-height:stretch;align-self:start;height:10px">aa</div><div>x</div></div>' \
+      '<div style="display:grid;width:300px;height:100px;grid-template-columns:auto 1fr">' \
+      '<div id="d" style="writing-mode:vertical-rl;max-height:fit-content;align-self:start">aaaa bb cc dd ee ff gg hh ii jj kk</div><div>x</div></div>',
+      'a' => [0, 0, 32, 100],
+      'b' => [0, 200, 64, 60],
+      'c' => [0, 400, 16, 100],
+      'd' => [0, 600, 48, 100]
+    )
+  end
+
   # A scroller of `vertical-rl` scrolls from the RIGHT: its content overflows to the left, `scrollLeft` is 0 at rest and
   # negative into the overflow (CSSOM View §4's scrolling area origin), and the child moves with it (Chrome and Firefox:
   # 306 wide, the child at -196 and then -146).

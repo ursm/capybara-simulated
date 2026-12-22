@@ -338,16 +338,15 @@ RSpec.describe 'margin collapsing' do
   end
 
   # In a VERTICAL writing mode a percentage edge resolves against the containing block's INLINE size — its HEIGHT there
-  # (CSS Writing Modes 4 §7.1): Chrome and Firefox give the mid box's 10% margins 20, ten percent of the 200.
-  # KNOWN DIVERGENCE, and not the margin's: the box is 84 wide here and 80 in both, whose vertical line aligns the
-  # inline-block on the CENTRAL baseline (CSS Inline 3 §4.1, `text-orientation: mixed`), where this engine still hangs it
-  # from the alphabetic one and adds the strut's descent below it.
+  # (CSS Writing Modes 4 §7.1): Chrome and Firefox give the mid box's 10% margins 20, ten percent of the 200. The box is
+  # 80 wide, as in both: its vertical line aligns the inline-block on the CENTRAL baseline (CSS Inline 3 §4.1,
+  # `text-orientation: mixed`), so the strut's box is centred on it rather than adding its descent below it.
   it 'resolves a percentage margin against the HEIGHT in a vertical writing mode' do
     body = '<div id="a" style="writing-mode:vertical-rl;height:200px"><div id="b" style="margin:10% 0">' \
            '<i style="display:inline-block;width:80px;height:10px"></i></div></div>'
     boxes, = measure(%(<div id="cb" style="width:300px">#{body}</div>), ['#a', '#b'])
     (a_w, a_h) = boxes.first.values_at(2, 3).map {|v| v.round(2) }
-    expect([a_w, a_h]).to eq([84, 200])        # Chrome and Firefox: 80 x 200
+    expect([a_w, a_h]).to eq([80, 200])        # Chrome and Firefox: 80 x 200
     expect(boxes.last[1].round(2)).to eq(20)   # …10% of its HEIGHT, as theirs
   end
 end

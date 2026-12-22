@@ -24,16 +24,20 @@
 //   measures it in its own frame and hands the parent the size turned round. Its inline size, where it is `auto`, is
 //   the shrink-to-fit size (§7.3.2) in the available space of §7.3.1 — the containing block's size in that axis where it
 //   is fixed, else the initial containing block's. A parent algorithm that reads an item's sizes itself (a flex line
-//   distributing its main size) reads them through `Input::outer`, the record turned into the parent's frame, and a
-//   height it imposes is the root's inline size (`Input::with_outer_height`).
+//   distributing its main size, a grid sizing its tracks round its items' contributions) reads them through
+//   `Input::outer`, the record turned into the parent's frame — its sizes, declared and used, its edges, its keywords, its
+//   ratio — and a change it makes to them is made there and turned back (`Input::through_outer`): a height it imposes is
+//   the root's inline size (`Input::with_outer_height`).
 // - The GEOMETRY is physical. `place` turns each box's frame-relative position into the page's as it walks down
 //   (`physical_rect`), so a box's border box, its inline fragments, its text pieces and its edges are read by
 //   getBoundingClientRect, the hit test and the painter exactly as a horizontal page's are.
 //
 // What is not modelled yet (each a staged gap, not an exclusion): the vertical metrics of an UPRIGHT glyph (`vmtx`; a
 // run's advance is its horizontal one, which is what a `sideways` / rotated glyph advances by, and what an upright CJK
-// glyph's 1em advance usually equals), the central baseline and `vertical-lr`'s line-over side being its block-END
-// (lines are laid out as a horizontal line turned, its over side the block-start one), the `text-combine-upright`
+// glyph's 1em advance usually equals), `vertical-lr`'s line-over side being its block-END (lines are laid out as a
+// horizontal line turned, its over side the block-start one: only the painter mirrors a piece across its line, so a
+// box aligned off the central baseline — which its lines do align on, walk.rs `central_baseline` — sits on the wrong
+// side of it, and the odd pixel of a box split round it too), the `text-combine-upright`
 // box, an inline box of another writing mode (an inline-block in Chrome), insets of an out-of-flow box whose
 // containing block's frame is not its parent's, and percentages of an orthogonal box's margins (against its parent's
 // inline size, which is the spec's).

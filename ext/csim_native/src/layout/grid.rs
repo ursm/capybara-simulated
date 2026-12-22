@@ -1029,7 +1029,7 @@ fn by_baseline(kids: &[usize], cells: &[[Tracks; 2]], rows: &[Track], definite: 
         return Vec::new();
     }
     let of = |(k, &c): (usize, &usize)| {
-        let item = inputs[c].get();
+        let item = inputs[c].get().outer();
         let down = cells[k][1];
         let depends = [1, 4, 5].iter().any(|&at| item.pct_size(at)) && rows[down.range()].iter().any(|t| t.asks(definite));
         (item.grid_self[1] & GRID_BASELINE != 0 && !depends).then(|| {
@@ -1050,7 +1050,8 @@ fn reads_height(i: usize, inputs: &[Cell<Input>]) -> bool {
             for (k, n) in inputs.iter().enumerate().rev() {
                 let n = n.get();
                 let ratio = n.aspect > 0.0 || (n.replaced && n.ratio);
-                reads[k] |= n.pct_h_decl || (ratio && (n.flex_stretch || matches!(n.grid_self[1], GRID_STRETCH | GRID_BY_RATIO)));
+                // (…and an orthogonal flow root's, whose inline size is laid out in its area's height: §7.3.1)
+                reads[k] |= n.orthogonal || n.pct_h_decl || (ratio && (n.flex_stretch || matches!(n.grid_self[1], GRID_STRETCH | GRID_BY_RATIO)));
                 if reads[k] && n.parent >= 0 && n.out_of_flow == 0 {
                     reads[n.parent as usize] = true;
                 }
@@ -1072,25 +1073,44 @@ struct Pass<'a> {
 }
 impl Pass<'_> {
     // Item `c` with its percentages and its keyword bounds against its area (a NaN height: not known), as it is written
-    // back.
+    // back — an orthogonal one's percentage heights, its inline sizing, `auto` against a height not known, as anyone's
+    // are, where the inline space it has is the initial containing block's (CSS Writing Modes 4 §7.3.1): Chrome's and
+    // Firefox's `height: 100%` vertical item of a 32px-tall grid's `auto` row is 32 tall.
+    // The inline space an orthogonal one has, which its keyword bounds are of too, is its area's height, and where that is
+    // not known the space it was told it has before the rows are sized (`Laid::tell_room_ahead`).
     fn on_area(&self, c: usize, [area_w, area_h]: [f64; 2], failed: &Cell<bool>) -> Input {
         let Pass { inputs, runs, run_texts, grids, children } = *self;
-        inputs[c].set(inputs[c].get().on_basis(area_w, area_h));
+        let told = inputs[c].get();
+        let item = told.on_basis(area_w, area_h);
+        inputs[c].set(if item.orthogonal && is_auto(area_h) {
+            Input { orth_room: told.orth_room, ..item.through_outer(|o| o.with_percent_heights(area_h)) }
+        } else {
+            item
+        });
         resolve_keyword_bounds(c, area_w, inputs, runs, run_texts, grids, children, failed);
         inputs[c].get()
     }
     // What `ask` says of item `c`'s width in an area `area_h` tall (NaN: not known): its percentage heights resolved
     // against that, and an automatic height stretched to it — or taken for it, that of a box its ratio makes tall, which is
     // the automatic minimum of its width: none where it clips its overflow, as a table alone has one all the same, its rows'.
+    // (…an orthogonal flow root's heights its inline sizing, and that height the inline space it has, CSS Writing Modes 4
+    // §7.3.1 — where it is not known, the space it was told it has before the rows are sized: `Laid::room_ahead`)
     fn in_area<T>(&self, c: usize, area_h: f64, ask: impl FnOnce() -> T) -> T {
-        if is_auto(area_h) || !reads_height(c, self.inputs) {
+        if !reads_height(c, self.inputs) {
             return ask();
         }
-        let item = self.inputs[c].get().with_percent_heights(area_h);
-        let by_ratio = item.grid_self[1] == GRID_BY_RATIO && !(item.display == DISPLAY_TABLE && item.clip != 0);
-        let stretched = is_auto(item.height) && !item.height_kw && (item.grid_self[1] == GRID_STRETCH || by_ratio);
-        let mut held = Held::new(self.inputs);
-        held.hold(c, if stretched { item.with_imposed_height(stretched_height(&item, area_h)) } else { item });
+        let raw = self.inputs[c].get();
+        if is_auto(area_h) && !raw.orthogonal {
+            return ask();
+        }
+        let held = raw.through_outer(|item| {
+            let item = item.with_percent_heights(area_h);
+            let by_ratio = item.grid_self[1] == GRID_BY_RATIO && !(item.display == DISPLAY_TABLE && item.clip != 0);
+            let stretched = is_auto(item.height) && item.height_kw == 0 && (item.grid_self[1] == GRID_STRETCH || by_ratio);
+            if stretched { item.with_imposed_height(stretched_height(&item, area_h)) } else { item }
+        });
+        let mut hold = Held::new(self.inputs);
+        hold.hold(c, if raw.orthogonal && !is_auto(area_h) { Input { orth_room: area_h, ..held } } else { held });
         ask()
     }
     // What each item asks of the columns it spans, its area as tall as `area_h` says; None where a width is not
@@ -1105,14 +1125,15 @@ impl Pass<'_> {
             // (…of its size, whatever its alignment: an item stretched across its area asks of it what its ratio makes of
             // its height as an unstretched one does — Chrome's and Firefox's `justify-self: stretch; aspect-ratio: 1;
             // min-height: 82px` item grows its `auto` column to 82)
+            // (…an orthogonal one's read as the grid's axes run, its block size across: `Input::outer`)
             let n = self.inputs[c].get();
             let mut unstretched = Held::new(self.inputs);
-            if n.stretch_x {
-                unstretched.hold(c, Input { stretch_x: false, ..n });
+            if n.outer().stretch[0] {
+                unstretched.hold(c, n.through_outer(|n| Input { stretch: [false, n.stretch[1]], ..n }));
             }
             let (min, max) = self.in_area(c, area_h(k), || intrinsic_widths(c, self.inputs, self.runs, self.run_texts, self.grids, self.children))?;
             drop(unstretched);
-            let n = self.inputs[c].get();
+            let n = self.inputs[c].get().outer();
             let (min, max) = (min + n.decl_margin_x, max + n.decl_margin_x);
             let to_border = |v: f64| if n.decl_border_box { v.max(n.decl_edges_x) } else { v + n.decl_edges_x };
             let declared = !is_auto(n.decl_w) || n.width_kw != 0 || n.bound_kw[0] != 0;
@@ -1304,14 +1325,15 @@ impl<'a> Laid<'a> {
         }
         held.iter().map(|h| h.map_or(0.0, |(b, v)| deepest[group(b)] - v)).collect()
     }
-    // What an item asks of the rows it spans, `height` tall in its margins.
+    // What an item asks of the rows it spans, `height` tall in its margins — `item` read as the grid's axes run
+    // (`Input::outer`).
     fn row_contribution(&self, k: usize, item: &Input, height: f64) -> Contribution {
         let tracks = self.cells[k][1];
         let margins = Input::m(item.mt) + Input::m(item.mb);
         let outer = height + margins;
         let to_border = |v: f64| if item.border_box { v.max(item.edges_y()) } else { v + item.edges_y() };
         let floor = if item.pct_size(4) { 0.0 } else { item.min_h };
-        let minimum = minimum_contribution(outer, !is_auto(item.height) || item.height_kw, (!is_auto(floor)).then(|| to_border(floor) + margins), item.scrolls_y, item.edges_y() + margins, tracks, &self.tracks[1], self.gaps[1]);
+        let minimum = minimum_contribution(outer, !is_auto(item.height) || item.height_kw != 0, (!is_auto(floor)).then(|| to_border(floor) + margins), item.scrolls_y, item.edges_y() + margins, tracks, &self.tracks[1], self.gaps[1]);
         Contribution { tracks, minimum, min_content: outer, max_content: outer }
     }
     // The rows as they come to without a layout, where each item they are sized by has a height of its own: one it
@@ -1323,7 +1345,7 @@ impl<'a> Laid<'a> {
         let rows = &self.tracks[1];
         let sized = |&(k, _): &(usize, &usize)| rows[self.cells[k][1].range()].iter().any(|t| t.asks(!is_auto(self.rows_room.size)));
         let ask = |(k, &c): (usize, &usize)| {
-            let item = self.pass.inputs[c].get().with_percent_heights(f64::NAN);
+            let item = self.pass.inputs[c].get().outer().with_percent_heights(f64::NAN);
             let height = if item.replaced {
                 replaced_height(&item, used_width(&item, replaced_own_width(&item, None)?))
             } else {
@@ -1338,23 +1360,43 @@ impl<'a> Laid<'a> {
     // The columns' contributions before the rows are sized.
     fn column_contributions_ahead(&self, n: &Input, definite: bool) -> Option<Vec<Contribution>> {
         let [columns, rows] = &self.tracks;
+        let open = self.open_row();
+        for k in 0..self.kids.len() {
+            self.tell_room_ahead(k, n, open);
+        }
         // (…an intrinsic width has no second look, so it takes the first one at the rows as they come to, where that is
         // known)
         let ahead = if !definite && self.kids.iter().any(|&c| reads_height(c, self.pass.inputs)) { self.rows_of_themselves(n) } else { None };
         if let Some(rows) = ahead {
             return self.pass.column_contributions(&self.kids, &self.cells, columns, self.gaps[0], definite, &|k| rows.area(self.cells[k][1]));
         }
-        let mut open = (0..rows.len()).filter(|&at| rows[at].definite_max().is_none());
-        let open = open.next().filter(|_| open.next().is_none());
         self.pass.column_contributions(&self.kids, &self.cells, columns, self.gaps[0], definite, &|k| {
-            let tracks = self.cells[k][1];
             // (…not a replaced item's, whose own height may be what its row is sized by — where the rows are sized after,
             // and the columns again)
-            if definite && self.pass.inputs[self.kids[k]].get().replaced && rows[tracks.range()].iter().any(|t| t.definite_max().is_none()) {
+            if definite && self.pass.inputs[self.kids[k]].get().replaced && rows[self.cells[k][1].range()].iter().any(|t| t.definite_max().is_none()) {
                 return f64::NAN;
             }
-            area_height_ahead(tracks, rows, open, self.gaps[1], self.rows_room.size, n.grid_align == GRID_STRETCH)
+            self.height_ahead(k, n, open)
         })
+    }
+    // The one row of no definite maximum, where there is one alone (`area_height_ahead`).
+    fn open_row(&self) -> Option<usize> {
+        let rows = &self.tracks[1];
+        let mut open = (0..rows.len()).filter(|&at| rows[at].definite_max().is_none());
+        open.next().filter(|_| open.next().is_none())
+    }
+    // How tall item `k`'s area is known to be before the rows are sized (`area_height_ahead`), `open` that row.
+    fn height_ahead(&self, k: usize, n: &Input, open: Option<usize>) -> f64 {
+        area_height_ahead(self.cells[k][1], &self.tracks[1], open, self.gaps[1], self.rows_room.size, n.grid_align == GRID_STRETCH)
+    }
+    // Item `k` told, where it is an orthogonal flow root, the inline space it has before the rows are sized: as tall as its
+    // area is known to be then, else the initial containing block (CSS Grid 2 §12.1 step 1, CSS Writing Modes 4 §7.3.1).
+    fn tell_room_ahead(&self, k: usize, n: &Input, open: Option<usize>) {
+        let cell = &self.pass.inputs[self.kids[k]];
+        let item = cell.get();
+        if item.orthogonal {
+            cell.set(Input { orth_room: self.height_ahead(k, n, open), ..item });
+        }
     }
     fn size_columns(&self, n: &Input, items: &[Contribution], content_w: f64) -> Sized {
         let room = Room { size: content_w, min: f64::NAN, max: f64::NAN };
@@ -1374,6 +1416,7 @@ impl<'a> Laid<'a> {
     fn size_rows(&self, n: &Input, columns: &Sized, laid_out: &mut [Option<LaidItem>], boxes: &mut [Box], failed: &std::cell::Cell<bool>) -> (Vec<Contribution>, Sized) {
         let pass @ Pass { inputs, runs, run_texts, grids, children } = self.pass;
         let rows = &self.tracks[1];
+        let open = self.open_row();
         let mut items = Vec::with_capacity(self.kids.len());
         // (…and which they are, where an item is aligned by a baseline)
         let mut asking = Vec::new();
@@ -1386,13 +1429,16 @@ impl<'a> Laid<'a> {
                 asking.push(k);
             }
             let area_w = columns.area(across);
-            // (…its area's height is what is asked, so a percentage of it is `auto` here)
+            // (…its area's height is what is asked, so a percentage of it is `auto` here — but the inline space an orthogonal
+            // one has is as tall as the area is known to be, §12.1: Chrome's and Firefox's vertical `aa bb cc dd` in the one
+            // `auto` row of a 60px-tall grid is two lines of 60)
+            self.tell_room_ahead(k, n, open);
             let item = pass.on_area(c, [area_w, f64::NAN], failed);
             let w = item_width(c, &item, [area_w, f64::NAN], pass, failed);
             let reads = INDEF_PCT_H_READS.with(|n| n.get());
             let (_, stands) = measure_box(c, w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed);
             laid_out[k] = Some(LaidItem { stands, w, indefinite: INDEF_PCT_H_READS.with(|n| n.get()) != reads });
-            items.push(self.row_contribution(k, &item, boxes[c].h));
+            items.push(self.row_contribution(k, &item.outer(), boxes[c].h));
         }
         // (…each aligned by a baseline with its shim, as a margin on the side its group is aligned from: §12.5 step 1)
         for (item, shim) in items.iter_mut().zip(self.baseline_shims(&asking, boxes)) {
@@ -1517,15 +1563,17 @@ pub(super) fn measure_grid(
     for (k, &c) in laid.kids.iter().enumerate() {
         let [across, down] = laid.cells[k];
         let [area_w, area_h] = [columns.area(across), rows.area(down)];
-        let item = pass.on_area(c, [area_w, area_h], failed);
-        let item_w = item_width(c, &item, [area_w, area_h], pass, failed);
-        let stretched = item.grid_self[1] == GRID_STRETCH && is_auto(item.height) && !item.height_kw;
+        let own = pass.on_area(c, [area_w, area_h], failed);
+        let item_w = item_width(c, &own, [area_w, area_h], pass, failed);
+        // (…read as the grid's axes run, an orthogonal one's inline size its height: `Input::outer`)
+        let item = own.outer();
+        let stretched = item.grid_self[1] == GRID_STRETCH && is_auto(item.height) && item.height_kw == 0;
         let room = stretched_height(&item, area_h);
         // (…laid out as it was to size the rows where it comes out the same: at the same width, with no percentage in it
         // that its area's height now answers, and as tall as its area stretches it — or a block of flow content, whose
         // height places nothing in it)
         let as_was = laid_out[k].filter(|laid| laid.w == item_w && !laid.indefinite && !item.pct_h_decl);
-        let flows = matches!(item.display, DISPLAY_BLOCK | DISPLAY_TEXT_BLOCK) && !item.replaced && !(item.aspect > 0.0);
+        let flows = matches!(item.display, DISPLAY_BLOCK | DISPLAY_TEXT_BLOCK) && !item.replaced && !(item.aspect > 0.0) && !own.orthogonal;
         if stretched && !(as_was.is_some() && (flows || boxes[c].h == room)) {
             measure_stretched(c, item_w, room, inputs, runs, run_texts, grids, children, boxes, failed);
         } else {
@@ -1626,9 +1674,11 @@ struct LaidItem {
     w: f64,
     indefinite: bool,
 }
-// The border-box width of an item in an area `[wide, tall]` (NaN: not known yet).
-fn item_width(c: usize, item: &Input, [area_w, area_h]: [f64; 2], pass: Pass, failed: &std::cell::Cell<bool>) -> f64 {
+// The border-box width of an item in an area `[wide, tall]` (NaN: not known yet) — `own` its record, which an orthogonal
+// one's sizing is read off as the grid's axes run (`Input::outer`), its block size what is asked.
+fn item_width(c: usize, own: &Input, [area_w, area_h]: [f64; 2], pass: Pass, failed: &std::cell::Cell<bool>) -> f64 {
     let Pass { inputs, runs, run_texts, grids, children } = pass;
+    let item = &own.outer();
     let room = (area_w - Input::m(item.ml) - Input::m(item.mr)).max(0.0);
     // (…a keyword's, on a box of a preferred aspect ratio whose `normal` alignment is `start` (§6.2), whatever height its
     // area has: its ratio makes no width of one it isn't stretched to)
@@ -1641,7 +1691,7 @@ fn item_width(c: usize, item: &Input, [area_w, area_h]: [f64; 2], pass: Pass, fa
         // (…an intrinsic-size KEYWORD is the item's own content measured against that area: `fit-content` is the room the
         // area leaves clamped between its min- and max-content, as `block_child_width` gives a block child the room its
         // containing block leaves)
-        used_width(item, of_content())
+        used_width(own, of_content())
     } else if (item.form_control || item.replaced) && item.grid_self[0] == GRID_STRETCH && is_auto(item.width) {
         // (…a form control, or a picture that says so, STRETCHED across its area fills it, as a box does — its replaced
         // size set aside: Chrome's list box in a 100px track is 100 wide)
@@ -1650,7 +1700,7 @@ fn item_width(c: usize, item: &Input, [area_w, area_h]: [f64; 2], pass: Pass, fa
     } else if item.grid_self[0] != GRID_STRETCH && is_auto(item.width) && !item.replaced {
         // (…one aligned in its area rather than stretched across it is as wide as its content wants there, the
         // shrink-to-fit width: CSS Box Alignment 3 §6.1 — Chrome's `place-items: center` span is its text wide)
-        ratio_floor(c, used_width(item, of_content()), inputs, runs, run_texts, grids, children)
+        ratio_floor(c, used_width(own, of_content()), inputs, runs, run_texts, grids, children)
     } else if item.replaced && !is_auto(area_h) && is_auto(item.height) && item.grid_self[1] == GRID_STRETCH {
         // (…a replaced box stretched down its area as wide as its ratio makes it of that: Chrome's 2:1 picture in a 60px
         // row is 120 wide)

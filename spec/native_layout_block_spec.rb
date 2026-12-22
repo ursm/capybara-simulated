@@ -964,9 +964,8 @@ x</div>))
     # to left from `x` 300. 400 of the 4,032 shapes in `sweeps/genvwmmix.rb`, the cross of a writing mode with a MIXED
     # BLOCK, which no generator here had.
     #
-    # All THREE figures are pinned, Chrome's beside each: `x` is 1.5 short of Chrome's because Chrome aligns the atomic on
-    # the CENTRAL baseline of a vertical line (CSS Inline 3 §4.1), where this layout still hangs it from the alphabetic
-    # one; `y` is Chrome's but for its 1/64 px.
+    # All THREE figures are pinned, Chrome's beside each: `x` is Chrome's — the atomic sits on the CENTRAL baseline of a
+    # vertical line (CSS Inline 3 §4.1), halfway between its margin edges (§A.3) — and `y` is Chrome's but for its 1/64 px.
     it "gives a mixed block's anonymous group the parent's inline size (Chrome: 262.5 / 28.81)" do
       atomic = '<span id="m" style="display:inline-block;width:9px;height:4px"></span>'
       mixed  = %(<div style="height:120px"><div style="font:16px monospace;width:300px;writing-mode:vertical-rl;text-align:center"><div style="height:6px">B</div>aa #{atomic} bb</div></div>)
@@ -977,8 +976,8 @@ x</div>))
       horiz  = %(<div style="height:120px"><div style="font:16px monospace;width:300px;text-align:center"><div style="height:6px">B</div>aa #{atomic} bb</div></div>)
       # …both axes pinned, and a tripwire on BOTH.
       {
-        mixed => [[261, 28.8], [262.5, 28.81]],
-        plain => [[283, 28.8], [284.5, 28.81]],
+        mixed => [[262.5, 28.8], [262.5, 28.81]],
+        plain => [[284.5, 28.8], [284.5, 28.81]],
         horiz => [[145.5, 19], [145.5, 19]]
       }.each do |body, (shared, chrome)|
         expect_layout(body)

@@ -18,6 +18,12 @@ use skrifa::instance::{LocationRef, Size};
 use skrifa::metrics::GlyphMetrics;
 use skrifa::{FontRef, MetadataProvider};
 
+// The part of a content box `h` tall — a face's rounded ascent and descent — above its CENTRAL baseline (CSS Inline 3 §3.2,
+// halfway between its over and under edges), the odd pixel above it as Blink's `FontMetrics` splits it.
+pub(crate) fn central_ascent(h: f64) -> f64 {
+    h - (h / 2.0).floor()
+}
+
 // One font's measured advances: printable ASCII (32..=126) as em-fractions (advance units / units-per-em), indexed
 // by byte; None where the font maps no glyph or a non-positive advance. `avg` is the mean of the present ASCII
 // advances.
@@ -404,8 +410,9 @@ impl FontMetrics {
     // in Arial, where the mark alone is the colour emoji face's), as a variation selector or an emoji modifier after a
     // pictograph is that one's (`rides`) and the joiners of a sequence draw no glyph of their own (text.rs `fallback_for`); a
     // combining mark is asked for itself, which a face that lacks it falls back for (Chrome raises `-\u{093E}` to Noto Sans
-    // Devanagari). None where the face sets every character itself.
-    pub(crate) fn run_vmax(&self, text: &[u16], size: f64) -> Option<(f64, f64)> {
+    // Devanagari). None where the face sets every character itself. On a line whose baseline is `central` the ascent and
+    // descent are around the middle of each face's box (`central_ascent`).
+    pub(crate) fn run_vmax(&self, text: &[u16], size: f64, central: bool) -> Option<(f64, f64)> {
         if self.sets_whole(text) {
             return None;
         }
@@ -428,7 +435,7 @@ impl FontMetrics {
             let v = self.glyph_metrics.borrow()[at as usize - 1];
             let bx = round(v.asc * size) + round(v.desc * size);
             let lh = bx + round(v.gap * size);
-            let asc = ((lh - bx) / 2.0).floor() + round(v.asc * size);
+            let asc = ((lh - bx) / 2.0).floor() + if central { central_ascent(bx) } else { round(v.asc * size) };
             let (a, d) = most.unwrap_or((0.0, 0.0));
             most = Some((a.max(asc), d.max(lh - asc)));
         }
