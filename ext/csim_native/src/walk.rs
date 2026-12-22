@@ -18,6 +18,7 @@
 
 mod grid;
 
+use crate::font::central_ascent;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::collections::HashMap;
@@ -1015,7 +1016,10 @@ fn size_kw(size: &style::values::computed::Size) -> u8 {
         _ => 0,
     }
 }
-// …that keyword where it is one of the content's, `stretch` none.
+// …that keyword where it is one of the content's, `stretch` none: a `stretch` size, in either spelling, is taken for an
+// `auto` one, which is what it is for a block in normal flow — filling its containing block — and not for a flex item or
+// an out-of-flow box (a gap). `fit-content(<length>)` is the `auto` Chrome and Firefox give it: CSS Sizing 3's
+// min(max-content, max(min-content, <length>)) wants its argument on the record, which has none.
 fn content_kw(kw: u8) -> u8 {
     if kw == 4 { 0 } else { kw }
 }
@@ -1961,10 +1965,6 @@ impl FontInfo {
         if self.central { self.content_asc - central_ascent(self.content_h) } else { 0.0 }
     }
 }
-// The part of a content box `h` tall above its central baseline.
-pub(crate) fn central_ascent(h: f64) -> f64 {
-    h - (h / 2.0).floor()
-}
 
 // The white-space modes a record and a run carry.
 const WS_NORMAL: u8 = 0;
@@ -2573,10 +2573,6 @@ impl<'a> Walk<'a> {
             // (…a fieldset's RENDERED LEGEND sizes an auto width as `fit-content`, shrink-to-fit whatever its display —
             // `isRenderedLegend`)
             Size::Auto if self.rendered_legend(id) => 3,
-            // (…`stretch`, in either spelling, is taken for an auto width, which is what it is for a block in normal
-            // flow — filling its containing block — and not for a flex item or an out-of-flow box: a gap)
-            // (…and `fit-content(<length>)` the `auto` Chrome and Firefox give it, which take the declaration for invalid:
-            // CSS Sizing 3's min(max-content, max(min-content, <length>)) wants its argument on the record, which has none)
             ref size => content_kw(size_kw(size)),
         };
         rec.height_kw = content_kw(size_kw(&pos.height));
@@ -2634,8 +2630,8 @@ impl<'a> Walk<'a> {
         let declared = |k: usize| sizes[k].0.filter(|lp| !lp.has_percentage()).map_or(Ok(f64::NAN), |lp| length(lp));
         [rec.decl_w, rec.decl_h, rec.decl_min_w, rec.decl_max_w, rec.decl_min_h, rec.decl_max_h] =
             [declared(0)?, declared(1)?, declared(2)?, declared(3)?, declared(4)?, declared(5)?];
-        rec.pct_h_decl = [1, 4, 5].iter().any(|&k| sizes[k].0.is_some_and(|lp| lp.has_percentage()))
-            || (position == Position::Relative && [&pos.top, &pos.bottom].iter().any(|i| inset_lp(i).ok().flatten().is_some_and(|lp| lp.has_percentage())));
+        rec.pct_offset_y = position == Position::Relative && [&pos.top, &pos.bottom].iter().any(|i| inset_lp(i).ok().flatten().is_some_and(|lp| lp.has_percentage()));
+        rec.pct_h_decl = [1, 4, 5].iter().any(|&k| sizes[k].0.is_some_and(|lp| lp.has_percentage())) || rec.pct_offset_y;
         // The margins and padding, likewise — against the containing block's WIDTH, all eight.
         let (edges, auto) = edge_lps(&style)?;
         rec.auto_margins = auto;
@@ -3543,8 +3539,10 @@ impl<'a> Walk<'a> {
                     Some("checkbox" | "radio" | "range" | "image")
                 ));
         let baseline = if draws_text {
+            // (…its text on its own lines' baseline: the middle of its content box on a `central` one)
             let face = self.face(style)?;
-            Some((content_height(style, &face), content_ascent(style, &face)))
+            let h = content_height(style, &face);
+            Some((h, if self.central_baseline(idx, style) { central_ascent(h) } else { content_ascent(style, &face) }))
         } else {
             None
         };
@@ -5482,7 +5480,8 @@ impl<'a> Walk<'a> {
     // The one figure of the parent's font an alignment against it reads: half its x-height for
     // `middle`, its ascent for `text-top`, its descent for `text-bottom` — each off its alphabetic baseline, and so, on a
     // line that aligns the `central` one, moved by the distance between the two (CSS Inline 3 §4.1: the x-middle,
-    // text-over and text-under baselines, whatever the dominant one).
+    // text-over and text-under baselines, whatever the dominant one) — but `middle` the central baseline itself under
+    // `text-orientation: upright`, where "the alphabetic and x-height baselines are essentially meaningless".
     fn parent_figure(&mut self, id: NodeId, mode: VaMode, central: bool) -> Result<f64, &'static str> {
         let p = self.parent_of(id).filter(|&p| self.node(p).kind == NodeKind::Element).unwrap_or(id);
         let ps = self.style(p)?;
@@ -5490,7 +5489,9 @@ impl<'a> Walk<'a> {
         let size = font_size(&ps);
         let (asc, desc) = (js_round(face.asc * size), js_round(face.desc * size));
         let drop = if central { asc - central_ascent(asc + desc) } else { 0.0 };
+        use style::computed_values::text_orientation::T as TextOrientation;
         Ok(match mode {
+            VaMode::Middle if central && ps.get_inherited_box().text_orientation == TextOrientation::Upright => 0.0,
             VaMode::Middle => size * face.xh / 2.0 - drop,
             VaMode::TextTop => asc - drop,
             VaMode::TextBottom => desc + drop,
@@ -5892,6 +5893,7 @@ pub(crate) fn fresh_record() -> Input {
         anon_group: false,
         group_pct_h: nan,
         pct_h_decl: false,
+        pct_offset_y: false,
         row_height: nan,
         row_pct: nan,
         row_rank: 0,
@@ -6004,6 +6006,7 @@ fn edge_run(kind: u8, inline: usize, plain: f64, ws: u8) -> Run {
 // Two runs' fonts one run can hold.
 fn same_font(a: &FontInfo, b: &FontInfo) -> bool {
     a.face == b.face && a.size == b.size && a.ls == b.ls && a.ws == b.ws && a.lh == b.lh && a.lh_normal == b.lh_normal && a.tab_px == b.tab_px && a.tab_min == b.tab_min
+        && a.central == b.central
 }
 // The face's content box at the element's size (ascent + descent, each rounded) and its ascent (what `inline_ascent`
 // answers of a box on the baseline).

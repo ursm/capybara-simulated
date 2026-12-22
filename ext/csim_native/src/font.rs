@@ -18,6 +18,12 @@ use skrifa::instance::{LocationRef, Size};
 use skrifa::metrics::GlyphMetrics;
 use skrifa::{FontRef, MetadataProvider};
 
+// The part of a content box `h` tall — a face's rounded ascent and descent — above its CENTRAL baseline (CSS Inline 3 §3.2,
+// halfway between its over and under edges), the odd pixel above it as Blink's `FontMetrics` splits it.
+pub(crate) fn central_ascent(h: f64) -> f64 {
+    h - (h / 2.0).floor()
+}
+
 // One font's measured advances: printable ASCII (32..=126) as em-fractions (advance units / units-per-em), indexed
 // by byte; None where the font maps no glyph or a non-positive advance. `avg` is the mean of the present ASCII
 // advances.
@@ -429,7 +435,7 @@ impl FontMetrics {
             let v = self.glyph_metrics.borrow()[at as usize - 1];
             let bx = round(v.asc * size) + round(v.desc * size);
             let lh = bx + round(v.gap * size);
-            let asc = ((lh - bx) / 2.0).floor() + if central { crate::walk::central_ascent(bx) } else { round(v.asc * size) };
+            let asc = ((lh - bx) / 2.0).floor() + if central { central_ascent(bx) } else { round(v.asc * size) };
             let (a, d) = most.unwrap_or((0.0, 0.0));
             most = Some((a.max(asc), d.max(lh - asc)));
         }

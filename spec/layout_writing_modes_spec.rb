@@ -252,6 +252,55 @@ RSpec.describe 'vertical writing modes', engine_global: true do
     )
   end
 
+  # …a control on such a line likewise: a text field's and a drop-down's baseline is the middle of the content box of the
+  # text they draw (`t`, `l`, beside `s`), and one that draws no text has no baseline of its own, so it is centred between
+  # its margin edges as any such box is (`r`, `k`, a radio and a checkbox on a 60px line) — under `sideways` hung from its
+  # bottom (`w`). And under `text-orientation: upright` a `middle` box is centred on the central baseline itself, where
+  # "the alphabetic and x-height baselines are essentially meaningless" (§4.1): `u`. Chrome's figures; Firefox's are the
+  # same but for its face (its 16px run 22 wide) and its radio (14 square), and it puts `u` at 75.5 too, where Chrome
+  # puts it half an x-height off (86.06).
+  it 'aligns a control on the central baseline of a vertical line' do
+    expect_rects(
+      '<div style="writing-mode:vertical-rl;height:300px;width:100px">aa <input id="t" value="xy"></div>' \
+      '<div style="writing-mode:vertical-rl;height:300px;width:100px">aa <span id="s">bb</span> <select id="l"><option>x</option></select></div>' \
+      '<div style="writing-mode:vertical-rl;height:300px;width:100px;line-height:60px">aa <input type="radio" id="r" style="margin:0"> ' \
+      '<input type="checkbox" id="k" style="margin:0;width:30px;height:30px"></div>' \
+      '<div style="writing-mode:vertical-rl;text-orientation:sideways;height:300px;width:100px;line-height:60px">aa ' \
+      '<input type="checkbox" id="w" style="margin:0;width:30px;height:30px"></div>' \
+      '<div style="writing-mode:vertical-rl;text-orientation:upright;height:300px;width:100px;font-size:40px">' \
+      '<span id="u" style="vertical-align:middle;display:inline-block;width:9px;height:4px"></span></div>',
+      't' => [79, 22.25, 21, 185],
+      's' => [82, 322.25, 17, 17.8],
+      'l' => [81, 344.5, 19, 29],
+      'r' => [63.5, 622.25, 13, 13],
+      'k' => [55, 639.7, 30, 30],
+      'w' => [65, 922.25, 30, 30],
+      'u' => [75.5, 1200, 9, 4]
+    )
+  end
+
+  # An orthogonal item's percentage height and keyword bounds are of the inline space it has, its area's height (CSS
+  # Writing Modes 4 §7.3.1): in the one `auto` row of a 200px-tall grid, `height: 50%` is 100 — laid out again at that
+  # once the row is sized, not left as the `auto` it was while it was — and `max-height: 30%` 60; `min-height: stretch`
+  # fills its 100px row, and `max-height: fit-content` is of the 100px grid's row, not of the grid's width. Chrome's
+  # figures; Firefox's too, but for `c`, whose `stretch` it leaves 10 tall.
+  it 'resolves an orthogonal grid item\'s inline sizes against its area\'s height' do
+    expect_rects(
+      '<div style="display:grid;height:200px;width:300px;grid-template-columns:auto 1fr">' \
+      '<div id="a" style="writing-mode:vertical-rl;height:50%;align-self:start">aa bb cc dd ee ff gg hh</div><div>x</div></div>' \
+      '<div style="display:grid;height:200px;width:300px;grid-template-columns:auto 1fr">' \
+      '<div id="b" style="writing-mode:vertical-rl;max-height:30%;align-self:start">aa bb cc dd ee ff gg hh</div><div>x</div></div>' \
+      '<div style="display:grid;width:50px;height:200px;grid-template-columns:auto 1fr;grid-template-rows:100px">' \
+      '<div id="c" style="writing-mode:vertical-rl;min-height:stretch;align-self:start;height:10px">aa</div><div>x</div></div>' \
+      '<div style="display:grid;width:300px;height:100px;grid-template-columns:auto 1fr">' \
+      '<div id="d" style="writing-mode:vertical-rl;max-height:fit-content;align-self:start">aaaa bb cc dd ee ff gg hh ii jj kk</div><div>x</div></div>',
+      'a' => [0, 0, 32, 100],
+      'b' => [0, 200, 64, 60],
+      'c' => [0, 400, 16, 100],
+      'd' => [0, 600, 48, 100]
+    )
+  end
+
   # A scroller of `vertical-rl` scrolls from the RIGHT: its content overflows to the left, `scrollLeft` is 0 at rest and
   # negative into the overflow (CSSOM View §4's scrolling area origin), and the child moves with it (Chrome and Firefox:
   # 306 wide, the child at -196 and then -146).

@@ -1076,10 +1076,17 @@ impl Pass<'_> {
     // back — an orthogonal one's percentage heights, its inline sizing, `auto` against a height not known, as anyone's
     // are, where the inline space it has is the initial containing block's (CSS Writing Modes 4 §7.3.1): Chrome's and
     // Firefox's `height: 100%` vertical item of a 32px-tall grid's `auto` row is 32 tall.
+    // The inline space an orthogonal one has, which its keyword bounds are of too, is its area's height, and where that is
+    // not known the space it was told it has before the rows are sized (`Laid::tell_room_ahead`).
     fn on_area(&self, c: usize, [area_w, area_h]: [f64; 2], failed: &Cell<bool>) -> Input {
         let Pass { inputs, runs, run_texts, grids, children } = *self;
-        let item = inputs[c].get().on_basis(area_w, area_h);
-        inputs[c].set(if item.orthogonal && is_auto(area_h) { item.through_outer(|o| o.with_percent_heights(area_h)) } else { item });
+        let told = inputs[c].get();
+        let item = told.on_basis(area_w, area_h);
+        inputs[c].set(if item.orthogonal && is_auto(area_h) {
+            Input { orth_room: told.orth_room, ..item.through_outer(|o| o.with_percent_heights(area_h)) }
+        } else {
+            item
+        });
         resolve_keyword_bounds(c, area_w, inputs, runs, run_texts, grids, children, failed);
         inputs[c].get()
     }
@@ -1089,8 +1096,11 @@ impl Pass<'_> {
     // (…an orthogonal flow root's heights its inline sizing, and that height the inline space it has, CSS Writing Modes 4
     // §7.3.1 — where it is not known, the space it was told it has before the rows are sized: `Laid::room_ahead`)
     fn in_area<T>(&self, c: usize, area_h: f64, ask: impl FnOnce() -> T) -> T {
+        if !reads_height(c, self.inputs) {
+            return ask();
+        }
         let raw = self.inputs[c].get();
-        if (is_auto(area_h) && !raw.orthogonal) || !reads_height(c, self.inputs) {
+        if is_auto(area_h) && !raw.orthogonal {
             return ask();
         }
         let held = raw.through_outer(|item| {
@@ -1352,7 +1362,7 @@ impl<'a> Laid<'a> {
         let [columns, rows] = &self.tracks;
         let open = self.open_row();
         for k in 0..self.kids.len() {
-            self.room_ahead(k, n, open);
+            self.tell_room_ahead(k, n, open);
         }
         // (…an intrinsic width has no second look, so it takes the first one at the rows as they come to, where that is
         // known)
@@ -1380,14 +1390,13 @@ impl<'a> Laid<'a> {
         area_height_ahead(self.cells[k][1], &self.tracks[1], open, self.gaps[1], self.rows_room.size, n.grid_align == GRID_STRETCH)
     }
     // Item `k` told, where it is an orthogonal flow root, the inline space it has before the rows are sized: as tall as its
-    // area is known to be then, else the initial containing block (CSS Grid 2 §12.1 step 1, CSS Writing Modes 4 §7.3.1) —
-    // as it is written back.
-    fn room_ahead(&self, k: usize, n: &Input, open: Option<usize>) -> Input {
-        let (cell, item) = (&self.pass.inputs[self.kids[k]], self.pass.inputs[self.kids[k]].get());
+    // area is known to be then, else the initial containing block (CSS Grid 2 §12.1 step 1, CSS Writing Modes 4 §7.3.1).
+    fn tell_room_ahead(&self, k: usize, n: &Input, open: Option<usize>) {
+        let cell = &self.pass.inputs[self.kids[k]];
+        let item = cell.get();
         if item.orthogonal {
-            cell.set(Input { orth_room: item.orthogonal_room(self.height_ahead(k, n, open)), ..item });
+            cell.set(Input { orth_room: self.height_ahead(k, n, open), ..item });
         }
-        cell.get()
     }
     fn size_columns(&self, n: &Input, items: &[Contribution], content_w: f64) -> Sized {
         let room = Room { size: content_w, min: f64::NAN, max: f64::NAN };
@@ -1423,8 +1432,8 @@ impl<'a> Laid<'a> {
             // (…its area's height is what is asked, so a percentage of it is `auto` here — but the inline space an orthogonal
             // one has is as tall as the area is known to be, §12.1: Chrome's and Firefox's vertical `aa bb cc dd` in the one
             // `auto` row of a 60px-tall grid is two lines of 60)
-            pass.on_area(c, [area_w, f64::NAN], failed);
-            let item = self.room_ahead(k, n, open);
+            self.tell_room_ahead(k, n, open);
+            let item = pass.on_area(c, [area_w, f64::NAN], failed);
             let w = item_width(c, &item, [area_w, f64::NAN], pass, failed);
             let reads = INDEF_PCT_H_READS.with(|n| n.get());
             let (_, stands) = measure_box(c, w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed);

@@ -481,6 +481,8 @@ pub(crate) struct Input {
     // INDEFINITE basis as nothing, which the layout around it counts (`INDEF_PCT_H_READS`), so a flex column lays an
     // item out again at its flexed height wherever its subtree read one: that measure cannot be reused at a definite basis.
     pub(crate) pct_h_decl: bool,
+    // …the vertical percentage offset alone, which is the parent's frame's however the box is turned (`Input::turned`).
+    pub(crate) pct_offset_y: bool,
     // TABLE ROW: the height it declares as a MINIMUM — the px length, or the `%` fraction resolved against what
     // the rows share out (each NaN where it declares none) — and its group's rank: 0 header, 1 body, 2 footer,
     // which decides who takes a declared table height's surplus.
@@ -659,7 +661,7 @@ impl InlineBox {
 }
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, orthogonal, wm, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, self_sizes, orthogonal, wm, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -787,6 +789,7 @@ impl Input {
             && anon_group.bit_eq(&o.anon_group)
             && group_pct_h.bit_eq(&o.group_pct_h)
             && pct_h_decl.bit_eq(&o.pct_h_decl)
+            && pct_offset_y.bit_eq(&o.pct_offset_y)
             && row_height.bit_eq(&o.row_height)
             && row_pct.bit_eq(&o.row_pct)
             && row_rank.bit_eq(&o.row_rank)
@@ -1218,6 +1221,8 @@ impl Input {
             stretch: [stretch[1], stretch[0]],
             // (…a ratio of width to height the other way up)
             aspect: if aspect > 0.0 { 1.0 / aspect } else { aspect },
+            // (…and a percentage height its turned sizes declare, its relative offsets being the parent's already)
+            pct_h_decl: [1, 4, 5].iter().any(|&k| !across(pct_sizes)[k].is_nan() || across(pct_math)[k] != NO_MATH) || self.pct_offset_y,
             ..self
         }
     }
@@ -6060,9 +6065,12 @@ fn measure_uncached(
                 } else if k.replaced {
                     // The line takes the control baseline of a control: its border-box bottom where it draws no text
                     // (kind 3) or scrolls what it draws (kind 4) — not the box scan's answer — under layout containment
-                    // too (Chrome and Firefox). One that is no control (kind 0) has no baseline at all.
+                    // too (Chrome and Firefox). One that is no control (kind 0) has no baseline at all, nor one that
+                    // draws no text on a `central` line, which centres it between its margin edges as it does any box
+                    // of no baseline (Chrome: a radio, a range, a checkbox).
                     match k.control_baseline {
                         0 => None,
+                        3 if r.central => None,
                         3 | 4 => Some(boxes[c].h),
                         _ => boxes[c].inline_block_baseline.filter(|_| !k.contained),
                     }
@@ -9114,7 +9122,10 @@ fn resolve_keyword_bounds(c: usize, room: f64, inputs: &[Cell<Input>], runs: &[R
     // subtree past the memo)
     let own = if n.content_bound(0) || n.content_bound(1) { own_widths(c, inputs, runs, run_texts, grids, children) } else { Some((f64::NAN, f64::NAN)) };
     let Some((min, max)) = own else { return failed.set(true) };
-    let room = (room - Input::m(n.ml) - Input::m(n.mr)).max(0.0);
+    // (…an orthogonal flow root's inline sizes of the inline space it has, its margins along that axis the parent's
+    // vertical ones, CSS Writing Modes 4 §7.3.1)
+    let room = if n.orthogonal { n.orthogonal_room(n.orth_room) - Input::m(n.mt) - Input::m(n.mb) } else { room - Input::m(n.ml) - Input::m(n.mr) };
+    let room = room.max(0.0);
     let bound = |kw: u8, declared: f64| {
         if kw == 0 {
             return declared;
@@ -10907,6 +10918,7 @@ mod tests {
             anon_group: false,
             group_pct_h: f64::NAN,
             pct_h_decl: false,
+            pct_offset_y: false,
             row_height: f64::NAN,
             row_pct: f64::NAN,
             row_rank: 1,
