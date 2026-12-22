@@ -520,6 +520,27 @@ RSpec.describe 'Content Security Policy' do
       expect(log).to contain_exactly('base-uri 7', 'style-src-elem 10', 'worker-src 11', 'another')
     end
 
+    # (…the frame an error document, whose `load` is a task after the violation's: Chrome 159, where Firefox 162 fires none)
+    it 'loads a frame it blocks after the event that says why' do
+      log, asked = request_log(<<~HTML, 'content-security-policy' => "frame-src 'self'")
+        <body>
+        <script>
+          const frame = document.createElement('iframe');
+          frame.src = 'http://made.example.com/';
+          document.body.append(on(frame, 'made'));
+          Promise.resolve().then(() => log.push('microtask'));
+          onload = () => log.push('page load');
+        </script>
+        <iframe src="http://parsed.example.com/" onload="log.push('parsed load')"></iframe>
+        <iframe src="data:text/html,x" onload="log.push('data load')"></iframe>
+      HTML
+      expect(asked).to eq([])
+      expect([log.first, log.last]).to eq(['microtask', 'page load'])
+      expect(log.grep(/made/)).to eq(['violation:http://made.example.com:frame-src:enforce', 'made load'])
+      expect(log.grep(/parsed/)).to eq(['violation:http://parsed.example.com:frame-src:enforce', 'parsed load'])
+      expect(log.grep(/data/)).to eq(['violation:data:frame-src:enforce', 'data load'])
+    end
+
     it 'fails an XMLHttpRequest after the event that says why' do
       log, = request_log(<<~HTML, 'content-security-policy' => "connect-src 'none'")
         <script>

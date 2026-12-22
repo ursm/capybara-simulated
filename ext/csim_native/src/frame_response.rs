@@ -8,7 +8,7 @@
 
 use crate::dom::{realm, realm_id, NodeId};
 use crate::font_files::Terminated;
-use crate::frame_navigation::{Content, FrameSource, COMMIT_PENDING, DEFERRED_SW, LOAD_FIRED};
+use crate::frame_navigation::{Content, FrameSource, COMMIT_PENDING, DEFERRED_SW, ERROR_LOADED, LOAD_FIRED};
 use crate::dom::member;
 use crate::frame_navigation::ErrorDocument;
 use crate::subresource_obtain::{call, now, text, text_or_null, H_FILE, H_FRAME_NAVIGATION, H_LOAD_BLOCKER_SETTLED};
@@ -112,6 +112,7 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
     // (…a `data:` or `blob:` URL's this document's Content Security Policy blocks a network error, as one the host fetches
     // comes to: `navigate`)
     let blocked = local_url(&source).filter(|url| crate::csp::frame_blocked(scope, cid, url, container));
+    realm(scope, cid).set_frame_nav(container, ERROR_LOADED, blocked.is_some());
     match source {
         _ if blocked.is_some() => {
             r.error = true;
@@ -449,6 +450,7 @@ fn navigate<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Functi
     let Some(resp) = resp else {
         r.error = true;
         r.failed = true;
+        realm(scope, cid).set_frame_nav(container, ERROR_LOADED, true);
         if let Some(url) = failed_at {
             r.url = url;
         }
