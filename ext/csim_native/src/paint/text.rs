@@ -13,7 +13,7 @@ use style::values::specified::box_::{DisplayInside, DisplayOutside};
 use style::values::specified::text::{TextDecorationLine, TextDecorationSkipInk, TextUnderlinePosition};
 
 use super::borders::broken_line;
-use super::{affine_product, grown, inked, Cmd, Font, Group, Owner, Painted, Painter, IDENTITY, ROW};
+use super::{affine_product, grown, inked, rect_region, Cmd, Font, Group, Owner, Painted, Painter, IDENTITY, ROW};
 use crate::canvas_path::{line_rings, Ring};
 use crate::canvas_state::Color;
 use crate::dom::{NodeId, RealmArena};
@@ -129,7 +129,12 @@ impl Painter<'_> {
         let baselines: Vec<f64> = decorations.iter().map(|d| self.baseline_of(painted, rows[0], owner, d, &piece)).collect();
         let shadows = &style.get_inherited_text().text_shadow.0;
         let skips = style.get_inherited_text().text_decoration_skip_ink != TextDecorationSkipInk::None;
+        // (…a drop-down's beside its arrow)
+        let room = super::widgets::text_room(self.arena, box_owner).filter(|r| band[0] < r[0] || band[0] + band[2] > r[0] + r[2]);
         self.clipped(box_owner, (m != IDENTITY).then_some(m), true, |p| {
+            if let Some(room) = room {
+                p.list.cmds.extend([Cmd::Save, Cmd::Clip(rect_region(room))]);
+            }
             let draw = |p: &mut Self| {
                 for (d, &baseline) in decorations.iter().zip(&baselines) {
                     p.paint_lines(&piece, d, baseline, TextDecorationLine::UNDERLINE | TextDecorationLine::OVERLINE, skips);
@@ -151,6 +156,9 @@ impl Painter<'_> {
                 }
             }
             draw(p);
+            if room.is_some() {
+                p.list.cmds.push(Cmd::Restore);
+            }
         });
     }
     // The place of a text's colour among the list's: black for one drawn for its shape alone, whatever its colour.
@@ -392,7 +400,7 @@ impl Painter<'_> {
 }
 
 // How far a line of text of style `s` reaches over and under its baseline, in whole px.
-fn ascent(arena: &RealmArena, s: &ComputedValues) -> Option<(f64, f64)> {
+pub(super) fn ascent(arena: &RealmArena, s: &ComputedValues) -> Option<(f64, f64)> {
     let f = s.get_font();
     let size = f64::from(f.font_size.computed_size().px());
     let face = arena.faces.with(|faces| faces.laid_out(&crate::walk::face_key(f)))?;

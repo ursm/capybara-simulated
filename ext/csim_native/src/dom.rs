@@ -984,6 +984,8 @@ pub(crate) struct RealmArena {
     parser_form_owners: rustc_hash::FxHashMap<NodeId, NodeId>,
     // A custom element's custom states (`ElementInternals.states`, `:state()`), for the few elements that have any.
     custom_states: rustc_hash::FxHashMap<NodeId, Vec<String>>,
+    // What a file input shows of the files chosen for it (paint/widgets.rs), for those that have any.
+    pub(crate) chosen_files: rustc_hash::FxHashMap<NodeId, String>,
     // An element's custom validity (validity.rs `set_custom_validity`), for the few that have one.
     pub(crate) custom_validity: rustc_hash::FxHashMap<NodeId, crate::validity::CustomValidity>,
     // Each document's and shadow root's `adoptedStyleSheets` (CSSOM §6.6: the list the bindings' ObservableArray reads
@@ -1713,6 +1715,7 @@ impl RealmArena {
             live(slots, form) && !past.is_empty()
         });
         self.custom_states.retain(|id, _| live(slots, id));
+        self.chosen_files.retain(|id, _| live(slots, id));
         self.custom_validity.retain(|id, _| live(slots, id));
         self.script_lines.retain(|id, _| live(slots, id));
         self.adopted_sheets.retain(|id, _| live(slots, id));
@@ -2053,6 +2056,9 @@ impl RealmArena {
         }
         if !self.custom_states.is_empty() {
             self.custom_states.remove(&id);
+        }
+        if !self.chosen_files.is_empty() {
+            self.chosen_files.remove(&id);
         }
         if !self.custom_validity.is_empty() {
             self.custom_validity.remove(&id);

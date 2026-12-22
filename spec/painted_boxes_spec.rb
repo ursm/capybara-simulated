@@ -377,4 +377,69 @@ RSpec.describe 'painted boxes' do
       [5, 27] => black
     )
   end
+
+  # Chrome's look, which the driver paints them in — a control of a page's own border or background without its frame, one
+  # of `appearance: none` with nothing of it. Firefox draws each of the same parts in its own colours and rounder.
+  it 'paints a form control and what is in it: ticks, dots, bars, arrows, swatches, dates and file names' do
+    css     = 'body>*{position:absolute;margin:0;font:10px/1 Ahem}input[type=file]::file-selector-button{font:10px/1 Ahem}'
+    session = visit(<<~HTML, css: css)
+      <input type=checkbox style="left:10px;top:10px;width:26px;height:26px">
+      <input type=checkbox checked style="left:50px;top:10px;width:26px;height:26px">
+      <input type=checkbox id=some style="left:90px;top:10px;width:26px;height:26px">
+      <input type=checkbox checked style="left:130px;top:10px;width:26px;height:26px;accent-color:green">
+      <input type=radio style="left:170px;top:10px;width:26px;height:26px">
+      <input type=radio checked style="left:210px;top:10px;width:26px;height:26px">
+      <input type=checkbox checked disabled style="left:250px;top:10px;width:26px;height:26px">
+      <input type=checkbox checked style="left:290px;top:10px;width:26px;height:26px;appearance:none;background:lime">
+      <input type=range value=50 style="left:10px;top:50px;width:100px;height:16px">
+      <progress value=.25 style="left:120px;top:50px;width:100px;height:16px"></progress>
+      <meter value=.5 style="left:230px;top:50px;width:100px;height:16px"></meter>
+      <select style="left:10px;top:80px;width:80px;height:30px"><option>xxx</select>
+      <select style="left:100px;top:80px;width:80px;height:30px;border:1px solid red;background:lime"><option>xxx</select>
+      <select style="left:190px;top:80px;width:60px;height:30px"><option>xxxxxxxxxx</select>
+      <select size=2 style="left:260px;top:80px;width:60px;height:40px"><option>x<option selected>x</select>
+      <input value="xxx" style="left:10px;top:130px;width:80px;height:30px">
+      <button style="left:100px;top:130px;width:80px;height:30px">x</button>
+      <input type=color value=#ff8800 style="left:190px;top:130px;width:60px;height:30px">
+      <input disabled style="left:260px;top:130px;width:60px;height:30px">
+      <input type=date value=2026-12-23 style="left:10px;top:170px;width:140px;height:24px">
+      <textarea style="left:160px;top:170px;width:80px;height:40px"></textarea>
+      <input type=file id=file style="left:10px;top:220px;width:300px;height:30px">
+      <input type=file multiple style="left:10px;top:260px;width:300px;height:30px">
+      <script>some.indeterminate=true</script>
+    HTML
+    accent, line, face = [0, 117, 255], [118, 118, 118], [239, 239, 239]
+    image              = shot(session)
+    expect_pixels(image, {
+      # Checkboxes: empty, checked, indeterminate, in an accent of the page's, and of no native look; radio buttons.
+      [10, 23] => line, [23, 23] => white, [53, 20] => accent, [58, 26] => white, [103, 23] => white, [103, 17] => accent,
+      [133, 30] => green, [303, 23] => lime, [183, 23] => white, [223, 23] => accent, [213, 23] => white,
+      # A range, a progress bar and a meter, as much of each filled as it holds.
+      [30, 58] => accent, [60, 51] => accent, [90, 58] => face, [130, 58] => accent, [200, 58] => face,
+      [250, 58] => [16, 124, 16], [310, 58] => face,
+      # Selects: the arrow, a frame of the page's own, a text cut short of the arrow, and a list box's selected option.
+      [40, 80] => line, [20, 95] => black, [81, 96] => black, [81, 88] => white, [150, 88] => lime, [100, 95] => red,
+      [171, 96] => black, [225, 95] => black, [300, 100] => [206, 206, 206], [300, 85] => white,
+      # A text field, a button and a colour's swatch.
+      [50, 130] => line, [70, 150] => white, [110, 150] => face, [140, 130] => line, [220, 145] => [255, 136, 0],
+      [195, 145] => [119, 119, 119], [192, 145] => face,
+      # A date's fields, with a gap between two of them; a file input's button, and what it says of its files.
+      [20, 186] => black, [90, 186] => black, [34, 186] => white,
+      [14, 227] => face, [30, 227] => black, [137, 227] => page, [150, 227] => black
+    })
+  end
+
+  it 'names the file chosen in a file input, and counts several' do
+    session = visit(<<~HTML, css: 'input{position:absolute;left:0;margin:0;width:380px;font:10px/1 Ahem}::file-selector-button{display:none}')
+      <input type=file id=one style="top:0"><input type=file id=many multiple style="top:40px">
+    HTML
+    Dir.mktmpdir {|dir|
+      paths = %w[abcdefgh.txt b.txt].map {|name| File.join(dir, name).tap {|path| File.write(path, 'x') } }
+      session.attach_file 'one', paths.first
+      session.attach_file 'many', paths
+    }
+    image = shot(session)
+    # (…`abcdefgh.txt`, twelve letters, and `2 files`, seven with a space among them)
+    expect_pixels(image, {[5, 5] => black, [115, 5] => black, [125, 5] => page, [5, 45] => black, [15, 45] => page, [65, 45] => black, [75, 45] => page})
+  end
 end

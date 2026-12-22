@@ -3204,7 +3204,7 @@ impl<'a> Walk<'a> {
     fn natural_intrinsic(&mut self, id: NodeId) -> Result<Option<Intrinsic>, &'static str> {
         let Some(content) = self.content_intrinsic(id)? else { return Ok(None) };
         let empty = match self.node(id).rendering_tag() {
-            "select" => self.empty_select(id),
+            "select" => self.empty_select(id)?,
             _ if sized_by_content(self.node(id)) => [0.0; 2],
             _ => [content.w, content.h],
         };
@@ -3221,9 +3221,23 @@ impl<'a> Walk<'a> {
         let [w, h] = [0, 1].map(|axis| if contained[axis].is_nan() { natural[axis] } else { contained[axis] });
         Ok(Some(Intrinsic { w, h, ratio: false, ratio_only: false }))
     }
-    // A `<select>`'s content box with no option in it: a drop-down's arrow on its line, a list box's rows.
-    fn empty_select(&self, id: NodeId) -> [f64; 2] {
-        if self.arena.is_list_box(id) { [0.0, 17.0 * self.arena.select_display_size(id) as f64] } else { [SELECT_ARROW, 17.0] }
+    // A `<select>`'s content box with no option in it: a drop-down's arrow on its line — a `normal` one, in 1px of padding,
+    // whatever its `line-height`, and a line of its own with no arrow in one of `appearance: none` (Chrome) — and a list
+    // box's rows, as tall as its options' (ua.css).
+    fn empty_select(&mut self, id: NodeId) -> Result<[f64; 2], &'static str> {
+        let style = self.style(id)?;
+        let zoom = f64::from(style.effective_zoom.value());
+        let font = self.font_info(&style, &style)?;
+        if self.arena.is_list_box(id) {
+            // (…a row in the whole 64ths of a px the rows themselves are laid out in)
+            let row = ((1.2 * font.size + zoom) * 64.0).round() / 64.0;
+            return Ok([0.0, row * self.arena.select_display_size(id) as f64]);
+        }
+        if style.get_box().clone_appearance() == style::values::computed::Appearance::None {
+            return Ok([0.0, font.lh]);
+        }
+        let face = self.face(&style)?;
+        Ok([SELECT_ARROW * zoom, normal_line_height(font.size, face.asc, face.desc, face.gap) + 2.0 * zoom])
     }
     // The content size of a replaced element in its box's frame (writing_modes.rs): a control's as its lines run — its
     // inline size the width, so one of a vertical writing mode stands on its end (HTML §15.5.1) — and any other's, an
@@ -3244,6 +3258,11 @@ impl<'a> Walk<'a> {
     fn content_along_lines(&mut self, id: NodeId) -> Result<Option<Intrinsic>, &'static str> {
         let sized = |w: f64, h: f64| Intrinsic { w, h, ratio: false, ratio_only: false };
         let node = self.node(id);
+        // (…a control's own size with its text's)
+        let zoomed = |w: f64, h: f64| -> Result<Intrinsic, &'static str> {
+            let zoom = f64::from(self.style(id)?.effective_zoom.value());
+            Ok(sized(w * zoom, h * zoom))
+        };
         Ok(Some(match node.rendering_tag() {
             "iframe" | "frame" => sized(300.0, 150.0),
             // (…a video's playback area its resource's natural size, its ratio too, once known — else the default: HTML §4.8.12)
@@ -3267,16 +3286,12 @@ impl<'a> Walk<'a> {
             "input" => {
                 let ty = node.get_attr("type").map(|t| t.to_ascii_lowercase()).filter(|t| !t.is_empty()).unwrap_or_else(|| "text".into());
                 match ty.as_str() {
-                    "checkbox" | "radio" => sized(13.0, 13.0),
+                    "checkbox" | "radio" => zoomed(13.0, 13.0)?,
                     "file" => self.file_size(id)?,
-                    "range" => {
-                        let zoom = self.style(id)?.effective_zoom.value() as f64;
-                        // (…taller where its `list` names a `<datalist>`, empty or not, by the room of the tick marks it draws:
-                        // Chrome's 22, Firefox's as tall either way)
-                        let height = if self.arena.list_attribute(id).is_some() { 22.0 } else { 16.0 };
-                        sized(129.0 * zoom, height * zoom)
-                    }
-                    "color" => sized(44.0, 23.0),
+                    // (…taller where its `list` names a `<datalist>`, empty or not, by the room of the tick marks it draws:
+                    // Chrome's 22, Firefox's as tall either way)
+                    "range" => zoomed(129.0, if self.arena.list_attribute(id).is_some() { 22.0 } else { 16.0 })?,
+                    "color" => zoomed(44.0, 23.0)?,
                     // (…an image button's its decoded image's, as an `<img>`'s: Chrome and Firefox, a 100x50 one 100x50)
                     "image" => node.natural_size.map_or(sized(0.0, 0.0), Intrinsic::of),
                     "date" | "time" | "datetime-local" | "month" | "week" => self.temporal_size(id)?,
@@ -3314,8 +3329,8 @@ impl<'a> Walk<'a> {
                 // (…a drop-down is its widest option and an arrow, in whole px; a LIST BOX has no arrow and no rounding,
                 // and a row per displayed row)
                 let widest = self.widest_option(id, id, 0.0, 0.0)?;
-                let [_, rows] = self.empty_select(id);
-                if self.arena.is_list_box(id) { sized(widest + 19.0, rows) } else { sized((widest + SELECT_ARROW).ceil(), rows) }
+                let [arrow, rows] = self.empty_select(id)?;
+                if self.arena.is_list_box(id) { sized(widest + 19.0, rows) } else { sized((widest + arrow).ceil(), rows) }
             }
             // (…its `cols` characters of its average width and its `rows` lines, and a scroll bar beside them, HTML
             // §15.5.17 — whatever its `overflow`, no scroll bar here taking room of its own. The one it adds below them too
@@ -3327,8 +3342,8 @@ impl<'a> Walk<'a> {
                 sized((cols * avg).ceil() + SCROLL_BAR, rows * line)
             }
             "audio" => sized(300.0, 54.0),
-            "meter" => sized(80.0, 16.0),
-            "progress" => sized(160.0, 16.0),
+            "meter" => zoomed(80.0, 16.0)?,
+            "progress" => zoomed(160.0, 16.0)?,
             _ => return Ok(None),
         }))
     }
@@ -3383,7 +3398,7 @@ impl<'a> Walk<'a> {
                 // flex item of that space alone takes none, `letter-spacing: 10px` making a time field 70 wider, not 80)
                 Part::Text("\u{202f}") => wide(&FontInfo { ls: 0.0, ..font }, "\u{202f}"),
                 Part::Text(text) => wide(&font, text),
-                Part::Field(shown) => shown.iter().map(|text| wide(&font, text)).fold(0.0, f64::max) + 2.0 * zoom,
+                Part::Field { shown, .. } => shown.iter().map(|text| wide(&font, text)).fold(0.0, f64::max) + 2.0 * zoom,
             })
             .sum();
         let (button, gap) = if ty == "time" { (1.05 * font.size + 6.0 * zoom, 8.0 * zoom) } else { (font.size + 4.0 * zoom, 0.0) };
@@ -3678,13 +3693,15 @@ impl<'a> Walk<'a> {
         let strut = self.font_info(style, style)?.centred(central);
         let (indent, indent_bits) = indent(style)?;
         let indent_math = self.math(indent.prog.as_deref());
+        // (…a drop-down's, by the inside of its frame: Chrome)
+        let drop_down = self.node(id).is_html_named("select") && style.get_box().clone_appearance() != style::values::computed::Appearance::None;
         let r = &mut self.inputs[idx as usize];
         r.strut_lh = strut.lh;
         r.strut_asc = strut.asc;
         r.ws_mode = ws_mode;
         r.text_align = line_align(style);
         r.unicode_bidi = unicode_bidi(style);
-        r.indent_px = indent.px;
+        r.indent_px = indent.px + if drop_down { 4.0 * f64::from(style.effective_zoom.value()) } else { 0.0 };
         r.indent_frac = indent.frac;
         r.indent_math = indent_math;
         r.indent_hanging = indent_bits & 256 != 0;

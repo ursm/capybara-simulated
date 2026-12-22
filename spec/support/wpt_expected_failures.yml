@@ -57437,10 +57437,6 @@ html/rendering/replaced-elements/the-select-element/customizable-select/min-size
 - "== html/rendering/replaced-elements/the-select-element/customizable-select/min-size-empty-001-ref.html"
 html/rendering/replaced-elements/the-select-element/customizable-select/min-size-empty-002.html:
 - "== html/rendering/replaced-elements/the-select-element/customizable-select/min-size-empty-002-ref.html"
-html/rendering/replaced-elements/the-select-element/select-1-block-size-001.html:
-- "== html/rendering/replaced-elements/the-select-element/select-1-block-size-001-ref.html"
-html/rendering/replaced-elements/the-select-element/select-1-block-size.html:
-- "== html/rendering/replaced-elements/the-select-element/select-1-block-size-ref.html"
 html/rendering/replaced-elements/the-select-element/select-1-line-height.html:
 - "== html/rendering/replaced-elements/the-select-element/select-1-line-height-ref.html"
 html/rendering/replaced-elements/the-select-element/select-empty.html:
@@ -57468,9 +57464,6 @@ html/rendering/widgets/appearance/appearance-animation-002.html:
 - "== html/rendering/widgets/appearance/appearance-animation-002-ref.html"
 html/rendering/widgets/appearance/appearance-transition-003.html:
 - "== html/rendering/widgets/appearance/appearance-animation-002-ref.html"
-html/rendering/widgets/appearance/default-styles.html:
-- "<meter>"
-- "<progress>"
 html/rendering/widgets/button-layout/anonymous-button-content-box.html:
 - "== html/rendering/widgets/button-layout/anonymous-button-content-box-ref.html"
 html/rendering/widgets/button-layout/display-other.html:
@@ -57544,12 +57537,8 @@ html/rendering/widgets/field-sizing-textarea.html:
 - Text caret is shorter than the placeholder
 - Text caret is taller than the placeholder
 - Update field-sizing property dynamically
-html/rendering/widgets/input-checkbox-disabled-checked.html:
-- "!= html/rendering/widgets/input-checkbox-disabled-checked-notref.html"
 html/rendering/widgets/input-checkbox-no-centering.html:
 - "== html/rendering/widgets/input-no-centering-ref.html"
-html/rendering/widgets/input-radio-disabled-checked.html:
-- "!= html/rendering/widgets/input-radio-disabled-checked-notref.html"
 html/rendering/widgets/input-radio-no-centering.html:
 - "== html/rendering/widgets/input-no-centering-ref.html"
 html/rendering/widgets/placeholder-text-overflow-ellipsis.html:
@@ -57640,40 +57629,8 @@ html/semantics/forms/the-input-element/input-type-change-value.html:
 - Without focus
 html/semantics/forms/the-input-element/radio-focused-and-scrolled-into-view.html:
 - Focusing offscreen radio via keyboard should scroll it into view
-html/semantics/forms/the-input-element/range-list-added-repaint.html:
-- "== html/semantics/forms/the-input-element/range-tick-marks-05-ref.html (both renderings
-  blank)"
-html/semantics/forms/the-input-element/range-list-change-repaint.html:
-- "== html/semantics/forms/the-input-element/range-tick-marks-05-ref.html (both renderings
-  blank)"
-html/semantics/forms/the-input-element/range-list-duplicate-id-repaint.html:
-- "== html/semantics/forms/the-input-element/range-tick-marks-05-ref.html (both renderings
-  blank)"
 html/semantics/forms/the-input-element/range-list-nonexistent.html:
-- "== html/semantics/forms/the-input-element/range-tick-marks-05-ref.html (both renderings
-  blank)"
-html/semantics/forms/the-input-element/range-option-add-repaint.html:
-- "== html/semantics/forms/the-input-element/range-tick-marks-05-ref.html (both renderings
-  blank)"
-html/semantics/forms/the-input-element/range-option-remove-repaint.html:
-- "== html/semantics/forms/the-input-element/range-tick-marks-05-ref.html (both renderings
-  blank)"
-html/semantics/forms/the-input-element/range-option-value-change-repaint.html:
-- "== html/semantics/forms/the-input-element/range-tick-marks-05-ref.html (both renderings
-  blank)"
-html/semantics/forms/the-input-element/range-tick-marks-01.html:
-- "!= html/semantics/forms/the-input-element/range-tick-marks-01-notref.html"
-html/semantics/forms/the-input-element/range-tick-marks-02.html:
-- "== html/semantics/forms/the-input-element/range-tick-marks-02-ref.html (both renderings
-  blank)"
-html/semantics/forms/the-input-element/range-tick-marks-03.html:
-- "!= html/semantics/forms/the-input-element/range-tick-marks-03-notref.html"
-html/semantics/forms/the-input-element/range-tick-marks-04.html:
-- "== html/semantics/forms/the-input-element/range-tick-marks-04-ref.html (both renderings
-  blank)"
-html/semantics/forms/the-input-element/range-tick-marks-05.html:
-- "== html/semantics/forms/the-input-element/range-tick-marks-05-ref.html (both renderings
-  blank)"
+- "== html/semantics/forms/the-input-element/range-tick-marks-05-ref.html"
 html/semantics/forms/the-input-element/selection-pointer.html:
 - Selecting texts across <input type=button> should not cancel selection
 - Selecting texts across <input type=checkbox> should not cancel selection
@@ -57696,17 +57653,6 @@ html/semantics/forms/the-input-element/selection-pointer.html:
 - Selecting texts across <input type=time> should not cancel selection
 - Selecting texts across <input type=url> should not cancel selection
 - Selecting texts across <input type=week> should not cancel selection
-html/semantics/forms/the-meter-element/meter-appearance-none-even-less-good-value-rendering.html:
-- "!= html/semantics/forms/the-meter-element/reference/meter-appearance-auto-even-less-good-value-rendering.html"
-html/semantics/forms/the-meter-element/meter-appearance-none-optimum-value-rendering.html:
-- "!= html/semantics/forms/the-meter-element/reference/meter-appearance-auto-optimum-value-rendering.html"
-html/semantics/forms/the-meter-element/meter-appearance-none-rendering.html:
-- "!= html/semantics/forms/the-meter-element/reference/meter-appearance-auto-rendering-ref.html"
-html/semantics/forms/the-meter-element/meter-appearance-none-suboptimum-value-rendering.html:
-- "!= html/semantics/forms/the-meter-element/reference/meter-appearance-auto-suboptimum-value-rendering-ref.html"
-html/semantics/forms/the-meter-element/meter-min-rendering.html:
-- "== html/semantics/forms/the-meter-element/meter-min-rendering-ref.html (both renderings
-  blank)"
 html/semantics/forms/the-select-element/customizable-select-listbox/customizable-select-listbox-appearance-focused.html:
 - "== html/semantics/forms/the-select-element/customizable-select-listbox/customizable-select-listbox-appearance-focused-ref.html"
 html/semantics/forms/the-select-element/customizable-select-listbox/customizable-select-listbox-appearance-grid.html:
@@ -58015,8 +57961,6 @@ html/semantics/forms/the-select-element/customizable-select/switch-picker-appear
   while the picker is open
 - The select picker is closed if the <select> inline appearance value is changed while
   the picker is open
-html/semantics/forms/the-select-element/list-box-important-colors.html:
-- "== html/semantics/forms/the-select-element/list-box-important-colors-ref.html"
 html/semantics/forms/the-select-element/select-listbox-touch.optional.html:
 - Using touch inputs should not deselect other options in a listbox <select multiple>.
 html/semantics/forms/the-select-element/select-multiple-resize-does-not-autoscroll.html:

@@ -947,6 +947,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "validityFlags", validity_flags);
     crate::dom::register(scope, ns, "willValidate", will_validate);
     crate::dom::register(scope, ns, "setCustomValidity", set_custom_validity);
+    crate::dom::register(scope, ns, "setChosenFiles", set_chosen_files);
     crate::dom::register(scope, ns, "validationMessage", validation_message);
     crate::dom::register(scope, ns, "actuallyDisabled", actually_disabled);
     crate::dom::register(scope, ns, "listOfOptions", list_of_options);
@@ -1449,6 +1450,22 @@ fn set_custom_validity(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     let flags = args.get(1).uint32_value(scope).unwrap_or(0) as u16;
     let message = crate::dom::utf16_arg(scope, args.get(2));
     rv.set_bool(crate::dom::realm(scope, cid).set_custom_validity(id, flags, &message));
+}
+
+// __dom.setChosenFiles(nid, count, name): the file input holds `count` files, the only one called `name`.
+fn set_chosen_files(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
+    let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
+    let shown = match args.get(1).uint32_value(scope).unwrap_or(0) {
+        0 => None,
+        1 => Some(args.get(2).to_rust_string_lossy(scope)),
+        count => Some(format!("{count} files")),
+    };
+    let chosen = &mut crate::dom::realm(scope, cid).chosen_files;
+    match shown {
+        Some(shown) => chosen.insert(id, shown),
+        None => chosen.remove(&id),
+    };
 }
 
 // __dom.validationMessage(nid) -> the element's validation message (`validation_message`).

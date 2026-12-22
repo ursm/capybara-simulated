@@ -21,8 +21,8 @@
 // layers of a box of some `opacity`, or masked, are one picture likewise, drawn at it and through the mask (paint/masks.rs).
 //
 // What a box is decorated with is each of paint/'s: its background (background.rs, of the images of images.rs and
-// gradients.rs), its borders and outline (borders.rs), its shadows (shadows.rs) and a table's shared borders (tables.rs),
-// all of them round the pieces of edges.rs; and its text, with its decorations and shadows, text.rs's.
+// gradients.rs), its borders and outline (borders.rs), its shadows (shadows.rs), a table's shared borders (tables.rs) and a
+// form control's widget (widgets.rs), all of them round the pieces of edges.rs; and its text, with its decorations and shadows, text.rs's.
 //
 // A frame's document is a display list of its own, painted by its realm (`paint_frames`) and drawn where the frame's
 // content comes in its page's order, under the frame's matrix and clips — not a picture: it is as sharp in a scaled frame as
@@ -44,6 +44,7 @@ mod masks;
 mod shadows;
 mod tables;
 pub(crate) mod text;
+mod widgets;
 
 pub(crate) use images::Pictures;
 
@@ -540,13 +541,17 @@ impl Painter<'_> {
     }
 
     // One box — or, of an inline one broken over lines, each of its pieces (paint/edges.rs): its shadows (CSS Backgrounds 3
-    // §7: under its background, or, inset, over it), its background and its borders.
+    // §7: under its background, or, inset, over it), its background and its borders, and a form control's widget.
     fn paint_box(&mut self, page: &Page<'_>, el: NodeId) {
         let Some(s) = self.style(el, None).filter(|s| visible(s)) else { return };
-        let (background, borders) = (self.propagated != Some(el) && background::has_background(&s), borders::has_borders(&s) && tables::owns_borders(self.arena, el, &s));
+        let (widget, grip) = (widgets::widget(self.arena, el, &s), widgets::has_grip(&s));
+        // (…a control's own look in place of both)
+        let plain = !widget.is_some_and(|w| w.framed);
+        let background = plain && self.propagated != Some(el) && background::has_background(&s);
+        let borders = plain && borders::has_borders(&s) && tables::owns_borders(self.arena, el, &s);
         let past = shadows::shadow_reach(&s);
         let inset = shadows::has_inset_shadow(&s);
-        if !(background || borders || past > 0.0 || inset) || self.skipped.node(self.arena, el) {
+        if !(background || borders || past > 0.0 || inset || widget.is_some() || grip) || self.skipped.node(self.arena, el) {
             return;
         }
         let Some((r, m)) = self.inked_frame(el, past) else { return };
@@ -565,6 +570,12 @@ impl Painter<'_> {
             }
             if borders {
                 p.paint_borders(&s, &pieces, &map);
+            }
+            if let (Some(widget), [piece]) = (widget, &pieces[..]) {
+                p.paint_widget(el, &s, widget, piece);
+            }
+            if let (true, [piece]) = (grip, &pieces[..]) {
+                p.paint_grip(piece);
             }
         });
     }
