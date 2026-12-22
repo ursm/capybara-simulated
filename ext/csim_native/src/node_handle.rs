@@ -586,13 +586,19 @@ pub(crate) fn base_function<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<v8::
 // What a dispatch asks before it asks for its path's listener stores: the event types a node has ever had a listener of,
 // and a count of the stores and types nodes have gained (`listenersGen`, a view on one buffer each realm's bindings read
 // without a call) — the isolate's, as a node's store is: a node adopted from a frame keeps its listeners, and a
-// listener one realm adds is one any other's dispatch fires.
+// listener one realm adds is one any other's dispatch fires. Beside the count in that buffer, whether any object has
+// ever had a listener of a LEGACY event type (`legacyListened`: `webkitAnimationEnd` and the others DOM "invoke" falls
+// back to, events.js `LEGACY_EVENT_TYPES`) — set for good, never cleared — which every walk reads first: until a page
+// adds one, the fallback costs a dispatch that one read.
 #[derive(Default)]
 pub(crate) struct ListenerTypes {
     types: std::collections::HashSet<String>,
     gained: u32,
     view: Option<v8::SharedRef<v8::BackingStore>>,
 }
+
+// (…the buffer: the count, then the legacy flag, a u32 each)
+const LEGACY_LISTENED_AT: usize = 4;
 
 impl ListenerTypes {
     fn gained(&mut self) {
@@ -612,6 +618,7 @@ pub(crate) fn install_listeners(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<
     crate::dom::register(scope, ns, "dispatchPath", dispatch_path);
     crate::dom::register(scope, ns, "noteListenerType", note_listener_type);
     crate::dom::register(scope, ns, "listenerTypeKnown", listener_type_known);
+    crate::dom::register(scope, ns, "noteLegacyListener", note_legacy_listener);
     crate::dom::register(scope, ns, "rareData", rare_data);
     crate::dom::register(scope, ns, "nidOf", nid_of_op);
     crate::dom::register(scope, ns, "collectGarbage", collect_garbage);
@@ -626,10 +633,17 @@ pub(crate) fn install_listeners(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<
     let store = {
         let types = &mut crate::dom::dom(scope).arena.listener_types;
         let gained = types.gained;
-        types.view.get_or_insert_with(|| v8::ArrayBuffer::new_backing_store_from_vec(gained.to_ne_bytes().to_vec()).make_shared()).clone()
+        types.view.get_or_insert_with(|| {
+            let mut bytes = gained.to_ne_bytes().to_vec();
+            bytes.extend_from_slice(&0u32.to_ne_bytes());
+            v8::ArrayBuffer::new_backing_store_from_vec(bytes).make_shared()
+        }).clone()
     };
     let buffer = v8::ArrayBuffer::with_backing_store(scope, &store);
     if let (Some(view), Some(key)) = (v8::Uint32Array::new(scope, buffer, 0, 1), v8::String::new(scope, "listenersGen")) {
+        ns.set(scope, key.into(), view.into());
+    }
+    if let (Some(view), Some(key)) = (v8::Uint32Array::new(scope, buffer, LEGACY_LISTENED_AT, 1), v8::String::new(scope, "legacyListened")) {
         ns.set(scope, key.into(), view.into());
     }
 }
@@ -999,6 +1013,13 @@ fn note_listener_type(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     let types = &mut crate::dom::dom(scope).arena.listener_types;
     if types.types.insert(ty) {
         types.gained();
+    }
+}
+
+// `__dom.noteLegacyListener()`: an object has a listener of a legacy event type — `legacyListened` set, for good.
+fn note_legacy_listener(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    if let Some(view) = &crate::dom::dom(scope).arena.listener_types.view {
+        view[LEGACY_LISTENED_AT].set(1);
     }
 }
 

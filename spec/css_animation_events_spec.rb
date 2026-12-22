@@ -401,4 +401,32 @@ RSpec.describe 'CSS animation and transition events' do
       })()
     JS
   end
+
+  # DOM "invoke" steps 8-10: a trusted `animationend` that finds no listener of its own type at an object runs that
+  # object's `webkitAnimationEnd` ones, its `type` the legacy one while they do — and only there: `#a`, with an
+  # `animationend` listener of its own, hears that alone (and so does the document, whose `animationend` listener
+  # `watch` added), and an event a script dispatches never falls back. Every legacy listener is added by a FRAME's
+  # script, which is the case an "is there a legacy listener" flag kept per realm would miss.
+  it "runs an object's legacy-type listeners where it has none of the event's own" do
+    s = page('<div id="w"><div id="a"></div></div><iframe></iframe>')
+    watch(s)
+    s.execute_script(<<~JS)
+      window.legacy = [];
+      const a = document.getElementById('a');
+      a.addEventListener('animationend', (e) => window.legacy.push(`a ${e.type} ${e.isTrusted}`));
+      frames[0].eval(`
+        const note = (who) => (e) => parent.legacy.push(who + ' ' + e.type + ' ' + e.isTrusted);
+        for (const id of ['a', 'w']) parent.document.getElementById(id).addEventListener('webkitAnimationEnd', note(id));
+        parent.document.addEventListener('webkitAnimationEnd', note('document'));
+      `);
+      a.dispatchEvent(new AnimationEvent('animationend', { bubbles: true }));
+      a.className = 'go';
+    JS
+    drain(s)
+    expect(s.evaluate_script('window.legacy')).to eq([
+      'a animationend false',
+      'a animationend true',
+      'w webkitAnimationEnd true'
+    ])
+  end
 end
