@@ -1133,7 +1133,7 @@ module WptRunner
   # (…and each single test file a markup page outside every vendored tree: a `.any.js` one would be scanned as markup and
   # dropped without a word, one inside a tree run twice)
   VENDORED_TEST_FILES.each do |rel|
-    raise "WPT_VERSION's test files name #{rel}, which is no markup page" unless rel.match?(/\.(html|htm|xhtml|xht)\z/)
+    raise "WPT_VERSION's test files name #{rel}, which is no markup page" unless rel.match?(/\.(html|htm|xhtml|xht|svg)\z/)
     raise "WPT_VERSION's test files name #{rel}, which a vendored tree holds" if VENDORED_TREES.any? {|v| rel.start_with?("#{v}/") }
   end
 
@@ -1145,7 +1145,7 @@ module WptRunner
   # files and listed driver crashers are not. Split below by HOW each is judged —
   # a harness file reports its own subtests, a reftest is judged by its rendering.
   def candidate_files
-    @candidate_files ||= (Dir.glob("#{TREES}/**/*.{html,htm,xhtml,xht}", base: ROOT) + VENDORED_TEST_FILES).reject {|rel|
+    @candidate_files ||= (Dir.glob("#{TREES}/**/*.{html,htm,xhtml,xht,svg}", base: ROOT) + VENDORED_TEST_FILES).reject {|rel|
       # (…a `tools/` directory none either, as WPT's manifest has it: fetch/metadata's are its generator's templates)
       reference_or_manual?(rel) ||
         (rel.split('/') & %w[support resources reftest reference tools]).any? ||
@@ -1169,9 +1169,11 @@ module WptRunner
 
   # Harness tests: they pull in testharness.js and report subtests of their own. WPT's manifest asks for a
   # `<script src="/resources/testharness.js">` ELEMENT (sourcefile.py `testharness_nodes`), not the text: a page
-  # that only shows the tag (content-security-policy/README.html, as `&lt;script src=…`) is no test. The pattern
-  # script/vendor_wpt.mjs keeps a harness-only tree's tests by is this one: keep the two alike.
-  TESTHARNESS_SCRIPT = %r{<script\b[^>]*\ssrc\s*=\s*["']?/resources/testharness\.js["'\s>]}in
+  # that only shows the tag (content-security-policy/README.html, as `&lt;script src=…`) is no test. In an XML document
+  # — an `.svg` test's, an `.xhtml` one's — that is an XHTML `script` however its tag is prefixed (`<h:script …/>`, the
+  # SVG tests' own spelling). The pattern script/vendor_wpt.mjs keeps a harness-only tree's tests by is this one: keep
+  # the two alike.
+  TESTHARNESS_SCRIPT = %r{<(?:[\w.-]+:)?script\b[^>]*\ssrc\s*=\s*["']?/resources/testharness\.js["'\s>]}in
   def harness_files
     @harness_files ||= candidate_files.select {|rel|
       File.binread(File.join(ROOT, rel)).match?(TESTHARNESS_SCRIPT)
@@ -1970,9 +1972,11 @@ module WptRunner
 
   # The `<link>` grammar itself, over the head text and the test's directory (hrefs
   # are relative to it). Kept separate from the file read so spec/wpt_reftest_spec.rb
-  # can pin the parse without a vendored file standing behind every case.
+  # can pin the parse without a vendored file standing behind every case. An XML
+  # document's link is an XHTML one however its tag is prefixed (`<h:link …/>` in an
+  # SVG reftest), as TESTHARNESS_SCRIPT's script is.
   def parse_reftest_refs(head, dir)
-    strip_html_comments(head).scan(/<link\b([^>]*\brel\s*=\s*["']?(?:match|mismatch)\b[^>]*)>/i).flatten.filter_map {|attrs|
+    strip_html_comments(head).scan(/<(?:[\w.-]+:)?link\b([^>]*\brel\s*=\s*["']?(?:match|mismatch)\b[^>]*)>/i).flatten.filter_map {|attrs|
       href = attr_value(attrs, 'href')
       next if href.nil?
       op = attrs.match?(/\brel\s*=\s*["']?mismatch\b/i) ? '!=' : '=='

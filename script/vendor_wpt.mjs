@@ -605,15 +605,15 @@ function keepInHarnessOnlyTree(path, buf) {
   if (segments.includes('support') || segments.includes('resources')) {
     return !HARNESS_ONLY_WITHOUT_SUPPORT.some((t) => path.startsWith(`${t}/`));
   }
-  if (!/\.(html|htm|xht|xhtml)$/i.test(path)) return false;
+  if (!/\.(html|htm|xht|xhtml|svg)$/i.test(path)) return false;
   // The same names `WptRunner.test_files` rejects, rejected here too, so a file it would never
   // visit is never committed either.
   // (…its type flag what comes after the last `-` up to the first `.`, as sourcefile.py reads it: `-manual.https.html`)
-  if (/-(ref|notref|manual)(\.[^/.]+)*\.(html|htm|xht|xhtml)$/i.test(path)) return false;
+  if (/-(ref|notref|manual)(\.[^/.]+)*\.(html|htm|xht|xhtml|svg)$/i.test(path)) return false;
   // A `<script src="/resources/testharness.js">` element, as WPT's manifest and `WptRunner#harness_files` ask — not
   // the text, which a page about the harness shows too. The same pattern as WptRunner::TESTHARNESS_SCRIPT: keep the two
   // alike.
-  return /<script\b[^>]*\ssrc\s*=\s*["']?\/resources\/testharness\.js["'\s>]/i.test(buf.toString('latin1'));
+  return /<(?:[\w.-]+:)?script\b[^>]*\ssrc\s*=\s*["']?\/resources\/testharness\.js["'\s>]/i.test(buf.toString('latin1'));
 }
 
 let skipped = 0;

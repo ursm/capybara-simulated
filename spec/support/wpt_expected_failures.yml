@@ -62550,6 +62550,8 @@ resize-observer/scrollbars.html:
 - ResizeObserver content-box size and scrollbars
 resize-observer/svg-with-css-box-001.html:
 - 'test0: observe `foreignObject` SVG in HTML document'
+resize-observer/svg-with-css-box-002.svg:
+- 'test1: `foreignObject` SVG resize observed'
 resize-observer/svg.html:
 - "[harness] TIMEOUT"
 - guard

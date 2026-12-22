@@ -20,6 +20,12 @@ RSpec.describe WptRunner do
         .to eq([['==', 'css/reference/blank.html']])
     end
 
+    # An SVG reftest is an XML document, whose XHTML link carries a prefix (`<h:link …/>`).
+    it 'reads an XML document\'s prefixed link' do
+      expect(described_class.parse_reftest_refs('<h:link rel="match" href="ref.svg"/>', 'svg/x'))
+        .to eq([['==', 'svg/x/ref.svg']])
+    end
+
     it 'reads rel=mismatch as "these must DIFFER"' do
       expect(described_class.parse_reftest_refs("<link rel='mismatch' href='x-notref.html'>", 'dom'))
         .to eq([['!=', 'dom/x-notref.html']])
