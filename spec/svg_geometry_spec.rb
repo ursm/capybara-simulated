@@ -343,4 +343,158 @@ RSpec.describe 'SVG geometry' do
     s.visit '/'
     expect(s.evaluate_script('[5, 15].map((x) => document.elementFromPoint(x, 30).id)')).to eq(%w[svg rect])
   end
+
+  # `display: contents` (CSS Display 3 Appendix B): a rendered container, a `<use>` and a text content child are replaced by
+  # their contents, none of their own geometry or transform theirs; any other element's, an outer `<svg>`'s among them,
+  # computes to `none`, as an `<img>`'s does. Every line Chrome 158's.
+  it 'has no box for a display: contents, and renders the content of a container alone' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><style>body{margin:0;font:20px "Liberation Sans"}svg{display:block} .c{display:contents}</style>
+      <svg width=300 height=100><g id=g class=c transform="translate(50)"><rect id=gr x=5 width=30 height=30 /></g><svg id=in class=c x=100 width=10 height=10><rect id=ir x=60 width=20 height=20 /></svg>
+      <use id=u class=c href="#gr" x=9 /><rect id=r class=c width=5 height=5 /><text y=80><tspan id=t class=c>ab</tspan></text></svg>
+      <svg id=o class=c width=50 height=50><rect id=or width=20 height=20 /></svg><img id=i class=c><button id=b class=c>x</button>
+      <svg width=100 height=20><foreignObject width=100 height=20><svg id=f class=c width=10 height=10 /></foreignObject></svg>
+    HTML
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      ['g', 'gr', 'in', 'ir', 'u', 'r', 't', 'o', 'or', 'i', 'b', 'f'].map((i) => {
+        const e = document.getElementById(i), b = e.getBoundingClientRect();
+        return [i, getComputedStyle(e).display, e.checkVisibility(), e.getClientRects().length, b.x, b.width].join(' ');
+      })
+    JS
+    expect(got).to eq([
+      'g contents false 0 0 0',
+      'gr inline true 1 5 30',
+      'in contents false 0 0 0',
+      'ir inline true 1 60 20',
+      'u contents false 0 0 0',
+      'r none false 0 0 0',
+      't contents false 0 0 0',
+      'o none false 0 0 0',
+      'or inline false 0 0 0',
+      'i none false 0 0 0',
+      'b contents false 0 0 0',
+      'f none false 0 0 0'
+    ])
+    expect(s.evaluate_script('document.elementFromPoint(70, 10).id')).to eq('ir')
+  end
+
+  # What conditional processing excludes (SVG 2 §5.6) is not visible, nor anything in it (Chrome and Firefox).
+  it 'answers checkVisibility() of conditionally excluded content' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><svg width=200 height=100><switch><g id=a requiredExtensions="x:y"><rect id=ar width=9 height=9 /></g><g id=b><rect id=br width=9 height=9 /></g><g id=c><rect id=cr width=9 height=9 /></g></switch>
+      <rect id=d systemLanguage=fr width=9 height=9 /><rect id=e systemLanguage=en width=9 height=9 />
+      <foreignObject id=f requiredExtensions="http://www.w3.org/1999/xhtml" width=9 height=9><p id=fp>x</p></foreignObject><foreignObject id=g requiredExtensions=q width=9 height=9><p id=gp>x</p></foreignObject></svg>
+    HTML
+    s.visit '/'
+    expect(s.evaluate_script('[...document.querySelectorAll("[id]")].filter((e) => e.checkVisibility()).map((e) => e.id)')).to eq(%w[b br e f fp])
+  end
+
+  # An instance inherits from its `<use>` (SVG 2 §5.6.1: the 10px `<text>` is 40px in one, 20px in the other); a text's
+  # characters stand off the baseline, apart and turned as its attributes say (§11.4, §11.10). Chrome 158's figures.
+  it "measures a use's instance in the use's style, and a text by its characters' positions" do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><style>body{margin:0;font:20px "Liberation Sans"}svg{display:block} .s{font-size:40px}</style>
+      <svg style="display:none"><symbol id=ic viewBox="0 0 10 10"><rect width=5 height=5 /></symbol><g style="font-size:10px"><text id=tx y=0>HHHH</text></g></svg>
+      <svg width=600 height=400 style="font-size:20px"><use id=u1 href="#ic" x=10 width=20 height=20 /><use id=u2 class=s href="#tx" y=60 /><use id=u3 href="#tx" y=60 />
+      <text id=mid x=10 y=100 dominant-baseline=middle>HH</text><text id=hang x=10 y=100 dominant-baseline=hanging>HH</text><text id=sub x=10 y=100><tspan id=ts baseline-shift=sub>HH</tspan></text><text x=10 y=100><tspan id=tp baseline-shift=5>HH</tspan></text>
+      <text id=dy x=10 y=100 dy=10>HH</text><text id=xs x="10 50 90" y=100>HHH</text><text id=rot x=50 y=100 rotate=90>H</text><text id=end x=100 y=100 text-anchor=end>H<tspan id=e2 x=200>HH</tspan></text></svg>
+    HTML
+    s.visit '/'
+    expected = {
+      'u1'   => [10, 0, 10, 10],
+      'u2'   => [0, 24, 115.5, 44],
+      'u3'   => [0, 42, 57.8, 22],
+      'mid'  => [10, 87.3, 28.9, 22],
+      'hang' => [10, 96.4, 28.9, 22],
+      'ts'   => [10, 93, 28.9, 22],
+      'tp'   => [10, 77, 28.9, 22],
+      'dy'   => [10, 92, 28.9, 22],
+      'xs'   => [10, 82, 94.5, 22],
+      'rot'  => [46, 100, 22, 14.5],
+      'end'  => [85.5, 82, 114.5, 22],
+      'e2'   => [171.1, 82, 28.9, 22]
+    }
+    got = s.evaluate_script("#{expected.keys.to_json}.map((i) => { const b = document.getElementById(i).getBBox(); return [b.x, b.y, b.width, b.height]; })")
+    expect(expected.keys.zip(got).to_h).to match(expected.transform_values {|box| box.map {|v| be_within(0.15).of(v) } })
+    # (…and the symbol's instance where it is drawn, no empty rect)
+    expect(s.evaluate_script('(({x, width, height}) => [x, width, height])(u1.getBoundingClientRect())')).to eq([10, 10, 10])
+  end
+
+  # A `transform` attribute is transformed as the property is (SVG 2 §8.5): about its `transform-origin` in its
+  # `transform-box`, after the individual properties — one its grammar does not take no transform at all, an outer `<svg>`'s
+  # a CSS box's. (WPT svgbox-stroke-box-003: the stroke box of a stroke that does not scale is the fill box.) Chrome's figures.
+  it 'transforms by the attribute as by the property' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><style>body{margin:0}svg{display:block}rect{width:40px;height:20px;x:20px;y:10px}</style>
+      <svg width=300 height=200>
+        <rect id=origin transform="rotate(90)" style="transform-origin:20px 10px"/>
+        <rect id=box transform="scale(2)" style="transform-box:fill-box;transform-origin:center"/>
+        <rect id=both transform="translate(10,0)" style="translate:0 50px;scale:2"/>
+        <rect id=units transform="translate(10px,5px)"/>
+        <rect id=count transform="rotate(90,20)"/>
+        <rect id=stroke transform="scale(.5)" stroke=black stroke-width=20 style="transform-box:stroke-box;transform-origin:0 0"/>
+        <rect id=still transform="scale(.5)" stroke=black stroke-width=20 vector-effect=non-scaling-stroke style="transform-box:stroke-box;transform-origin:0 0"/>
+      </svg>
+      <svg id=outer width=100 height=50 transform="translate(20) rotate(90)"></svg>
+    HTML
+    s.visit '/'
+    expected = {
+      'origin' => [0, 10, 20, 40],
+      'box'    => [0, 0, 80, 40],
+      'both'   => [60, 70, 80, 40],
+      'units'  => [20, 10, 40, 20],
+      'count'  => [20, 10, 40, 20],
+      'stroke' => [15, 5, 20, 10],
+      'still'  => [20, 10, 20, 10],
+      'outer'  => [45, 175, 50, 100]
+    }
+    rects = "#{expected.keys.to_json}.map((i) => { const b = document.getElementById(i).getBoundingClientRect(); return [b.x, b.y, b.width, b.height]; })"
+    expect(expected.keys.zip(s.evaluate_script(rects)).to_h).to match(expected.transform_values {|box| box.map {|v| be_within(0.01).of(v) } })
+    s.execute_script("outer.removeAttribute('transform')")
+    expect(s.evaluate_script('outer.getBoundingClientRect().width')).to eq(100)
+  end
+
+  # A text's stretches stand in visual order (UAX #9), on its `direction` (Chrome 158's figures, within its kerning).
+  it 'lays the elements of a right-to-left text out in visual order' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><style>body{margin:0;font:20px "Liberation Sans"}svg{display:block}</style>
+      <svg width=300 height=100><text x=290 y=20 direction=rtl>שלום <tspan id=r>עולם</tspan> טוב</text><text x=10 y=50>שלום <tspan id=l>עולם</tspan> טוב</text><text x=290 y=80 direction=rtl>abc <tspan id=e>def</tspan> שלום</text></svg>
+    HTML
+    s.visit '/'
+    lefts = s.evaluate_script('[r, l, e].map((el) => el.getBoundingClientRect().x)')
+    expect(lefts).to match([be_within(0.5).of(199.88), be_within(0.5).of(45.78), be_within(0.5).of(262.19)])
+  end
+
+  # A transform about the element's own box: a text's, whose metrics go by its scale; a `<use>`'s and an inner `<svg>`'s
+  # without the `x` and `y` they are moved by after it (Chrome's figures; Firefox's matrices are the same).
+  it 'transforms a text, a use and an inner svg about their own boxes' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><style>body{margin:0;font:20px "Liberation Sans"}svg{display:block} .b{transform-box:fill-box;transform-origin:center}</style>
+      <svg width=400 height=300><defs><rect id=q width=30 height=30 /></defs>
+        <text id=t class=b x=50 y=100 transform="rotate(90)">Hello</text><g id=g class=b transform="rotate(90)"><text x=150 y=100>Hello</text></g>
+        <use id=u class=b href="#q" x=100 transform="rotate(90)"/><svg id=i class=b x=200 y=100 width=40 height=40 transform="rotate(90)"><rect width=20 height=20 /></svg>
+      </svg>
+    HTML
+    s.visit '/'
+    rects = s.evaluate_script('[t, g, u, i].map((el) => { const b = el.getBoundingClientRect(); return [b.x, b.y, b.width, b.height]; })')
+    expect(rects).to match([
+      [61.79, 70.21, 22, 45.58],
+      [161.79, 70.21, 22, 45.58],
+      [0, 100, 30, 30],
+      [-100, 200, 20, 20]
+    ].map {|box| box.map {|v| be_within(0.5).of(v) } })
+  end
+
+  # A `dx` moves what follows it in logical order, and the text is anchored where that leaves it (Chrome 158, Firefox).
+  it 'moves a right-to-left text by its dx' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><style>body{margin:0;font:16px "Liberation Sans"}</style>
+      <svg width=600 height=200><text id=a x=300 y=20>שלום <tspan dx=8>שלום</tspan></text><text id=b x=300 y=50>שלום<tspan dx=-8>שלום</tspan></text>
+      <text id=c x=300 y=80 direction=rtl>שלום <tspan dx=8>שלום</tspan> שלום</text><text id=d x=300 y=110 direction=rtl text-anchor=end>שלום <tspan dx=20>abc</tspan></text></svg>
+    HTML
+    s.visit '/'
+    boxes = s.evaluate_script('[a, b, c, d].map((el) => [el.getBBox().x, el.getBBox().width])')
+    expect(boxes).to match([[300, 66.78], [300, 78.34], [193.61, 106.39], [300, 45.41]].map {|box| box.map {|v| be_within(0.5).of(v) } })
+  end
 end

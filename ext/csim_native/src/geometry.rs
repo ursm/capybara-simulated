@@ -18,6 +18,8 @@ use style::values::specified::box_::{Display, DisplayInside, DisplayOutside};
 
 // A node's parent in the FLAT tree (the style engine's `traversal_parent`): a slotted node's slot, a
 // shadow tree's top-level node's host — none for a host's child no slot takes — and a generated box's element.
+// (…`#[inline]`: the ancestor walks of every pass step through it — called, it came to 0.3% of the instructions of a suite)
+#[inline]
 pub(crate) fn flat_parent(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
     let node = arena.get(id)?;
     if let Some((origin, _)) = node.generated_of {

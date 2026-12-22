@@ -93,6 +93,15 @@ impl<'s> ImageSource<'s, 's> {
         let context = if kind == CANVAS { crate::canvas_state::context_of(scope, el) } else { None };
         ImageSource { kind, object: v8::undefined(scope).into(), node: Some(el), context }
     }
+    // Its pixels as a PNG, for the SVG renderer to draw (svg_paint.rs): None where it has none.
+    pub(crate) fn png(&self, scope: &mut v8::PinScope<'_, '_>) -> Option<std::sync::Arc<Vec<u8>>> {
+        let judged = judge(scope, self);
+        if judged.verdict != GOOD || judged.blank {
+            return None;
+        }
+        let (pixels, _, _) = views_of(scope, self);
+        crate::svg_paint::png(judged.size, &bytes_read(pixels, None)?)
+    }
     // Whether this is a canvas never drawn on — of no context, or one that has drawn nothing: transparent black.
     pub(crate) fn blank_canvas(&self, scope: &mut v8::PinScope<'_, '_>) -> bool {
         self.kind == CANVAS && self.context.is_none_or(|c| !c.source_facts(scope).1)
@@ -292,6 +301,15 @@ pub(crate) fn draw_image(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle
         h.taint();
     }
     GOOD
+}
+
+// RGBA pixels put on the canvas as they are, in the rectangle of it they are the size of — the painter's (paint.rs) picture
+// of an `<svg>`.
+pub(crate) fn draw_pixels(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, rgba: Vec<u8>, rect @ [_, _, w, hgt]: [f64; 4]) {
+    let pixels = crate::dom::u8_clamped_array(scope, rgba);
+    let paint = [6.0, w, hgt, f64::from(SRGB), 0.0, 0.0, w, hgt, rect[0], rect[1], w, hgt, 0.0];
+    let corners = [rect[0], rect[1], rect[0] + w, rect[1] + hgt];
+    draw(scope, h, false, &Shape::Box(corners), &paint, pixels);
 }
 
 // Why `canvasCreatePattern` makes none, past the source's verdicts: a repetition that is no keyword's a SyntaxError.

@@ -732,6 +732,17 @@ const CONTENTS_IS_NONE: [&str; 16] = [
     "br", "wbr", "meter", "progress", "canvas", "embed", "object", "audio", "iframe", "img", "video", "frame", "frameset",
     "input", "textarea", "select",
 ];
+// …whether `id`'s does, an SVG element's too: an `<svg>`'s with a CSS box, and any's but a rendered container's, a `<use>`'s
+// and a text content child's; and every MathML element's.
+// (…the style engine's own adjustment for it is compiled for Gecko alone, so what it computes stays `contents`)
+pub(crate) fn contents_is_none(arena: &RealmArena, id: NodeId) -> bool {
+    use crate::svg_geometry::{has_css_box, is_svg, renders_children};
+    let Some(n) = arena.get(id) else { return false };
+    if is_svg(n) {
+        return has_css_box(arena, n) || !(renders_children(n) || matches!(&*n.local_name, "use" | "tspan" | "textPath"));
+    }
+    n.ns == web_atoms::ns!(mathml) || CONTENTS_IS_NONE.contains(&n.rendering_tag())
+}
 // The elements that generate no content whatever they declare (`NO_GENERATED_CONTENT`): the replaced ones, the
 // controls, and the breaks — and a `<progress>` / `<meter>`, which the walk lays out as a leaf of its own size, so no
 // box it could generate is ever there (Chrome draws none either).
@@ -2271,11 +2282,6 @@ impl<'a> Walk<'a> {
             if self.not_rendered(c) {
                 continue;
             }
-            // (…`display: contents` on an element whose contents no box lays out — a replaced one, a control — is `none`:
-            // CSS Display 3 Appendix B; an `<img>`'s alt text, a `<canvas>`'s fallback spliced in by it is no content)
-            if self.boxless(c) && CONTENTS_IS_NONE.contains(&self.node(c).rendering_tag()) {
-                continue;
-            }
             if self.boxless(c) {
                 // (…what a closed `<details>` skips in a box of no size, where it has one of its own: none here)
                 let from = out.len();
@@ -2290,10 +2296,12 @@ impl<'a> Walk<'a> {
         }
     }
     // An element no UA renders though its style says it is there (`uaNotRendered`): an `<embed>` with no resource, which
-    // Chrome gives no box at all while its computed `display` stays `inline` — so it is no child of any box here.
+    // Chrome gives no box at all while its computed `display` stays `inline` — so it is no child of any box here. Nor is
+    // one whose `display: contents` computes to `none` (`contents_is_none`): an `<img>`'s alt text, a `<canvas>`'s fallback
+    // spliced in by it is no content.
     fn not_rendered(&self, c: NodeId) -> bool {
         let n = self.node(c);
-        n.rendering_tag() == "embed" && n.get_attr("src").is_none()
+        (n.rendering_tag() == "embed" && n.get_attr("src").is_none()) || (self.boxless(c) && contents_is_none(self.arena, c))
     }
     // The `white-space` a text node collapses by: the box-less element's it is spliced out of where it is (the one
     // inherited property it takes from there that decides whether its white space is content), else `ws_mode`, its box's.

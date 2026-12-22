@@ -61905,6 +61905,11 @@ html/canvas/element/filters/2d.filter.canvasFilterObject.dropShadow.tentative.ht
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+html/canvas/element/filters/2d.filter.canvasFilterObject.gaussianBlur.tentative.html:
+- name: "== html/canvas/element/filters/2d.filter.canvasFilterObject.gaussianBlur.tentative-expected.html"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 html/canvas/element/filters/2d.filter.canvasFilterObject.tentative.html:
 - name: Test CanvasFilter() object
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -61960,8 +61965,38 @@ html/canvas/element/filters/2d.filter.layers.dropShadow.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+html/canvas/element/filters/2d.filter.layers.gaussianBlur.tentative.html:
+- name: "== html/canvas/element/filters/2d.filter.layers.gaussianBlur.tentative-expected.html"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 html/canvas/element/filters/2d.filter.layers.turbulence.inputTypes.tentative.html:
 - name: Test exceptions on CanvasFilter() turbulence object
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+html/canvas/element/layers/2d.layer.anisotropic-blur.isotropic.tentative.html:
+- name: "== html/canvas/element/layers/2d.layer.anisotropic-blur.isotropic.tentative-expected.html"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+html/canvas/element/layers/2d.layer.anisotropic-blur.mostly-x.tentative.html:
+- name: "== html/canvas/element/layers/2d.layer.anisotropic-blur.mostly-x.tentative-expected.html"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+html/canvas/element/layers/2d.layer.anisotropic-blur.mostly-y.tentative.html:
+- name: "== html/canvas/element/layers/2d.layer.anisotropic-blur.mostly-y.tentative-expected.html"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+html/canvas/element/layers/2d.layer.anisotropic-blur.x-only.tentative.html:
+- name: "== html/canvas/element/layers/2d.layer.anisotropic-blur.x-only.tentative-expected.html"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+html/canvas/element/layers/2d.layer.anisotropic-blur.y-only.tentative.html:
+- name: "== html/canvas/element/layers/2d.layer.anisotropic-blur.y-only.tentative-expected.html"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -61990,11 +62025,31 @@ html/canvas/element/layers/2d.layer.blur-from-outside-canvas.with-clipping.layer
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+html/canvas/element/layers/2d.layer.css-filters.blur-and-shadow.tentative.html:
+- name: "== html/canvas/element/layers/2d.layer.css-filters.blur-and-shadow.tentative-expected.html"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+html/canvas/element/layers/2d.layer.css-filters.blur.tentative.html:
+- name: "== html/canvas/element/layers/2d.layer.css-filters.blur.tentative-expected.html"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+html/canvas/element/layers/2d.layer.css-filters.shadow.tentative.html:
+- name: "== html/canvas/element/layers/2d.layer.css-filters.shadow.tentative-expected.html"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 html/canvas/element/layers/2d.layer.ctm.getTransform.html:
 - name: Tests getTransform inside layers.
   reason: Canvas Layers (beginLayer/endLayer) — an unshipped WICG proposal and a nested
     compositing-layer subsystem (layer-scoped filter/shadow/alpha) we don't model
     (rule 1). No shipping library or app uses it.
+html/canvas/element/layers/2d.layer.ctm.layer-filter.tentative.html:
+- name: "== html/canvas/element/layers/2d.layer.ctm.layer-filter.tentative-expected.html"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 html/canvas/element/layers/2d.layer.exceptions-are-no-op.tentative.html:
 - name: Checks that the context state is left unchanged if beginLayer throws.
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux

@@ -274,12 +274,16 @@ fn svg(bytes: &[u8]) -> Result<Bitmap, Decoded> {
     let tree = usvg::Tree::from_str(&sized, &options).map_err(|_| Decoded::Broken)?;
     let mut pixmap = tiny_skia::Pixmap::new(w, h).ok_or(Decoded::Broken)?;
     resvg::render(&tree, tiny_skia::Transform::default(), &mut pixmap.as_mut());
-    // (…tiny-skia's pixels are premultiplied)
+    Ok(Bitmap { width: w, height: h, natural, rgba: unpremultiplied(&pixmap), rgba_p3: None, display_p3: false, orientation: 1 })
+}
+
+// A rendered picture's RGBA pixels, which tiny-skia keeps premultiplied.
+pub(crate) fn unpremultiplied(pixmap: &tiny_skia::Pixmap) -> Vec<u8> {
     let rgba = pixmap.pixels().iter().flat_map(|p| {
         let c = p.demultiply();
         [c.red(), c.green(), c.blue(), c.alpha()]
     });
-    Ok(Bitmap { width: w, height: h, natural, rgba: rgba.collect(), rgba_p3: None, display_p3: false, orientation: 1 })
+    rgba.collect()
 }
 
 // The faces an SVG image's text is set in: each family's system face, as a page's CSS family's is (system_fonts.rs) — a

@@ -237,6 +237,7 @@ mod subresource_obtain;
 mod subresource_plan;
 mod subresources;
 mod svg_geometry;
+mod svg_paint;
 mod tables;
 mod attributes;
 mod selected_content;
