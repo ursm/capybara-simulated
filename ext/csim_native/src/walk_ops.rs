@@ -47,15 +47,15 @@ fn note_scrolled_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbac
     note_scrolled(scope, cid);
 }
 // Realm `cid`'s scroll generation moved, and the rendering update asked for that answers it, as in a browser: the
-// intersection observations it owes — and the loop woken for one that resumes a lazy image the scroll brought near, a
-// frame's among them.
+// intersection observations it owes, and those of the realms that observe through it (observations.rs `scrolled`) — and
+// the loop woken for one that resumes a lazy image the scroll brought near, a frame's among them.
 pub(crate) fn note_scrolled(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
     let arena = realm(scope, cid);
     arena.generations.bump(GEN_SCROLL);
     if arena.lazy_pending(None) {
         crate::timers::wake(scope);
     }
-    crate::observations::owe(scope, cid, crate::observations::INTERSECTION);
+    crate::observations::scrolled(scope, cid);
 }
 
 // __dom.ensureLayout(records): the realm's document styled and laid out as it stands — what a read of its geometry is in

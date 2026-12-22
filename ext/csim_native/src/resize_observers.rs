@@ -260,7 +260,7 @@ fn measure(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Vec<([f64; 10], f64)> 
             // (…the style engine at hand for a `<use>`'s, whose instance it styles)
             let sizes = match laid_out {
                 true if crate::dom::dom(scope).arena.get(t).is_some_and(crate::svg_geometry::is_svg) => {
-                    crate::rendered::measured_in(scope, realm, |arena| arena.observed_box_sizes(t, ratio))
+                    crate::rendered::measured_in(scope, realm, &Default::default(), |arena| arena.observed_box_sizes(t, ratio))
                 }
                 true => crate::dom::realm(scope, realm).observed_box_sizes(t, ratio),
                 false => [0.0; 10],

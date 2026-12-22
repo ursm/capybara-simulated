@@ -58892,120 +58892,30 @@ input-events/select-event-drag-remove.html:
 - "[harness] TIMEOUT"
 intersection-observer/clip-path-animation.html:
 - clip-path-animation
-intersection-observer/clip-path.html:
-- clip-path
-intersection-observer/cross-document-root.html:
-- First rAF.
-intersection-observer/cross-origin-iframe.sub.html:
-- First rAF
-- iframeDocument.scrollingElement.scrollTop = 250
-- topDocument.scrollingElement.scrollTop = 100
-- topDocument.scrollingElement.scrollTop = 200
 intersection-observer/cross-origin-tall-iframe-rendering.sub.html:
 - "== intersection-observer/cross-origin-tall-iframe-rendering-ref.html"
-intersection-observer/cross-origin-tall-iframe.sub.html:
-- Intersection observer with cross-origin iframe and tall viewport
-intersection-observer/display-none.html:
-- display-none
-intersection-observer/iframe-no-root-with-wrapping-scroller.html:
-- document.scrollingElement.scrollTop = 100
-- iframe.contentDocument.scrollingElement.scrollTop = 250
-intersection-observer/iframe-no-root.html:
-- document.scrollingElement.scrollTop = 100
-- iframe.contentDocument.scrollingElement.scrollTop = 250
-intersection-observer/iframe-root-with-overflow-propagation.html:
-- Scroll the iframe container to show the target element.
-intersection-observer/initial-observation-with-threshold.html:
-- First rAF
-intersection-observer/isIntersecting-threshold.html:
-- Scrolled to half way through target element
 intersection-observer/nested-cross-origin-iframe.sub.html:
 - IntersectionObserver with `implicit root` in a nested cross-origin iframe works
-intersection-observer/observer-exceptions.html:
-- 'IntersectionObserver constructor with { rootMargin: "1" }'
-- 'IntersectionObserver constructor with { rootMargin: "1px !important" }'
-- 'IntersectionObserver constructor with { rootMargin: "1px 1px 1px 1px 1px" }'
-- 'IntersectionObserver constructor with { rootMargin: "2em" }'
-- 'IntersectionObserver constructor with { rootMargin: "auto" }'
-- 'IntersectionObserver constructor with { rootMargin: "calc(1px + 2px)" }'
-intersection-observer/remove-element.html:
-- root.removeChild(target).
-intersection-observer/root-margin-rounding.html:
-- IntersectionObserver root margin cannot end up with negative rect (and thus non-intersecting)
-  due to rounding
 intersection-observer/root-margin.html:
 - First rAF.
 - document.scrollingElement.scrollLeft = 100
 - document.scrollingElement.scrollTop = document.documentElement.clientHeight + 300
-intersection-observer/same-origin-grand-child-iframe.sub.html:
-- rootBounds in a same-origin iframe in the case where there is a cross-origin iframe
-  in between the top document and the same origin iframe
-intersection-observer/scroll-and-root-margin.html:
-- Test scroll margin intersection
-intersection-observer/scroll-margin-4-val.html:
-- Test scroll margin intersection
-intersection-observer/scroll-margin-clip-path.html:
-- Test scroll margin intersection
-intersection-observer/scroll-margin-dynamic.html:
-- Test scroll margin intersection after scrolling
-intersection-observer/scroll-margin-horizontal.html:
-- Test scroll margin intersection
-intersection-observer/scroll-margin-iframe.html:
-- Test scroll margin intersection
-intersection-observer/scroll-margin-nested-2.html:
-- Test scroll margin intersection
-intersection-observer/scroll-margin-nested-3.html:
-- Test scroll margin intersection
-intersection-observer/scroll-margin-nested.html:
-- Test scroll margin intersection
-intersection-observer/scroll-margin-percent.html:
-- Test scroll margin intersection
 intersection-observer/scroll-margin-propagation.html:
 - Scroll margin is applied to iframe 2, because it's same-origin-domain with iframe
   3
-- Scroll margin is not applied to iframe 1, because it's cross-origin-domain with
-  iframe 3
-- Scroll margin is not applied to top page, because scroll margin doesn't propagate
-  past cross-origin-domain iframe 1
-intersection-observer/scroll-margin-with-border-outline.html:
-- Test scroll margin intersection
-intersection-observer/scroll-margin.html:
-- Test scroll margin intersection
-intersection-observer/svg-clipped-rect-target.html:
-- document.scrollingElement.scrollTop = 300
-intersection-observer/svg-group-target.html:
-- descendant rect translated down by 100 units
-- descendant rect translated down by 150 units (out of SVG viewport)
-intersection-observer/svg-stroke-change.html:
-- change stroke
-intersection-observer/svg-transformed-rect-target.html:
-- translated down by 150 units (out of SVG viewport)
-- translated down by 50 units
 intersection-observer/target-in-detached-document.html:
 - First rAF.
-intersection-observer/timestamp.html:
-- Generate notifications.
 intersection-observer/transformed-iframe-001-cross-origin.html:
 - Scroll such that target is just out of view, target is not visible
-- Scroll to end of page, target is not visible
 intersection-observer/transformed-iframe-001-same-origin.html:
 - Scroll such that target is just out of view, target is not visible
-- Scroll to end of page, target is not visible
-intersection-observer/transformed-iframe-002-cross-origin.html:
-- Scroll such that target is just out of view, target is not visible
-intersection-observer/transformed-iframe-002-same-origin.html:
-- Scroll such that target is just out of view, target is not visible
 intersection-observer/transformed-iframe-003-cross-origin.html:
-- Scroll down a bit, target is still not visible
 - Target is not visible as it's rotated perpendicularly to viewport
 intersection-observer/transformed-iframe-003-same-origin.html:
-- Scroll down a bit, target is still not visible
 - Target is not visible as it's rotated perpendicularly to viewport
 intersection-observer/transformed-iframe-004-cross-origin.html:
-- Scroll down a bit, target is still not visible
 - Target is not visible as it's rotated perpendicularly to viewport
 intersection-observer/transformed-iframe-004-same-origin.html:
-- Scroll down a bit, target is still not visible
 - Target is not visible as it's rotated perpendicularly to viewport
 preload/dynamic-adding-preload-imagesrcset.html:
 - Makes sure that a dynamically added preload with imagesrcset works

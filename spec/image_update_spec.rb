@@ -171,6 +171,20 @@ RSpec.describe 'update the image data' do
     expect(requests).to eq(['/b.png'])
   end
 
+  # HTML's lazy load margin is a SCROLL margin: an image just below a scroller's scrollport is near enough, one below an
+  # `overflow: clip` box is clipped away, one far below the scrollport waits (Chrome and Firefox).
+  it 'loads a lazy image near the scrollport of a scroller it is in' do
+    requests = []
+    s = image_session(png, small, requests)
+    s.execute_script(<<~'JS')
+      const boxed = (id, overflow, top) => `<div style="width: 100px; height: 100px; overflow: ${overflow}"><div style="height: ${top}px"></div><img loading=lazy src="/${id}.png"></div>`;
+      document.body.innerHTML = boxed('a', 'auto', 600) + boxed('b', 'clip', 600) + boxed('c', 'auto', 3500);
+    JS
+    s.execute_script("setTimeout(() => { document.body.id = 'later'; }, 500)")
+    poll_until { s.evaluate_script("document.body.id === 'later'") }
+    expect(requests).to eq(['/a.png'])
+  end
+
   # `sizes` gives the width-described candidates their density: at an 800px viewport, `sizes="(min-width: 600px) 25vw"`
   # is 200px, so a `400w` is 2x and a `200w` 1x — the 1x taken (HTML "parse a sizes attribute").
   it 'selects among width descriptors by the source size sizes gives' do
@@ -239,6 +253,21 @@ RSpec.describe 'update the image data' do
     s.execute_script('far.scrollIntoView()')
     poll_until { s.evaluate_script('log.length') >= 1 }
     expect(requests).to include('/b.png')
+  end
+
+  # A lazy image is as near as its ancestors' `clip-path` leaves it, the content of a `<clipPath>` styled as it is
+  # measured — a text a face nothing measured before sets, a size the style sheet gives — and one that leaves nothing keeps
+  # it from loading (Chrome; Firefox loads all three).
+  it 'loads a lazy image a clip-path shows some of' do
+    requests = []
+    s = image_session(png, small, requests)
+    s.execute_script(<<~'JS')
+      document.body.innerHTML = `<style>.sized { width: 30px; height: 15px; font-size: 30px }</style>
+        <svg width=0 height=0><clipPath id=text><text class=sized y=20>hey</text></clipPath><clipPath id=rect><rect class=sized /></clipPath></svg>` +
+        ['inset(100%)', 'url(#text)', 'url(#rect)'].map((path, i) => `<div style="clip-path: ${path}"><img loading=lazy width=10 height=10 src="/${i}.png"></div>`).join('');
+    JS
+    s.evaluate_script('new Promise((r) => setTimeout(r, 300))')
+    expect(requests.grep(/[012]/)).to contain_exactly('/1.png', '/2.png')
   end
 
   # A test's `sleep` while an image is in flight costs its own time once: the clock it moves already waited that long in

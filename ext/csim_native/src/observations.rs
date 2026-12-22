@@ -5,8 +5,8 @@
 // read by its bindings with no call before they ask the engine anything (generations.js `observationsAskable`).
 //
 // Owed by whatever can move what they observe: an `observe()` (its first notification is owed whatever the geometry),
-// a scroll (`INTERSECTION`), a DOM mutation or a viewport change (both, here and in the realms whose observers observe a
-// node of this one's: foreign_observations.rs); and by an intersection observer's delay running out. The update runs
+// a scroll (`INTERSECTION`), a DOM mutation or a viewport change (both) — each here and in the realms whose observers
+// observe a node of this one's, or through it (foreign_observations.rs); and by an intersection observer's delay running out. The update runs
 // a kind's only where it is owed or the layout moved since it last did (`due`).
 
 use crate::dom::{realm_id, RealmState, GEN_OBSERVATIONS, GEN_OBSERVERS};
@@ -63,8 +63,17 @@ pub(crate) fn due(scope: &mut v8::PinScope<'_, '_>, cid: i32, kind: u32, last: i
 
 // …kinds owed in the calling realm, the event loop woken where one was not owed before.
 pub(crate) fn owe(scope: &mut v8::PinScope<'_, '_>, cid: i32, kinds: u32) {
-    if crate::dom::realm(scope, cid).owe_observations(kinds) {
+    if crate::dom::dom(scope).arena.realm_state(cid).is_some_and(|st| st.owe_observations(kinds)) {
         crate::timers::wake(scope);
+    }
+}
+
+// …realm `cid`'s scrolling: the intersection observations owed, by it and by each realm whose intersection observers
+// observe another realm's node or through its viewport.
+pub(crate) fn scrolled(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
+    owe(scope, cid, INTERSECTION);
+    for realm in crate::dom::dom(scope).arena.foreign_intersection_observers() {
+        owe(scope, realm, INTERSECTION);
     }
 }
 

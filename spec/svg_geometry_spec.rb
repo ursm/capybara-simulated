@@ -1,4 +1,6 @@
 require 'capybara/simulated'
+require 'tmpdir'
+require_relative 'support/raster'
 require_relative 'support/session_teardown'
 
 # SVG geometry (svg_geometry.rs): an SVG element's client rect through its viewports (`viewBox`, a nested `<svg>`) and
@@ -318,6 +320,21 @@ RSpec.describe 'SVG geometry' do
     hits = "[[5, 5], [25, 25], [5, 55], [5, 110], [5, 145], [105, 5]].map(([x, y]) => document.elementFromPoint(x, y).id)"
     expect(s.evaluate_script(hits)).to eq(['first', '', '', 'content', 'other', ''])
     expect(s.evaluate_script('[first, second, deep].map((e) => e.getBBox().width)')).to eq([20, 0, 0])
+  end
+
+  # What the containers a foreignObject is in clip away of it is not painted either: a `clip-path`'s, an inner `<svg>`'s.
+  it "paints a foreignObject's content inside the clips of its containers" do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><style>body{margin:0} svg{display:block} div{height:50px;background:#f00}</style>
+      <svg width=100 height=100><g transform="translate(10 0)" clip-path="polygon(0 0, 20px 0, 20px 50px, 0 50px)"><foreignObject width=50 height=50><div></div></foreignObject></g>
+      <svg x=10 y=50 width=20 height=20><foreignObject width=50 height=50><div></div></foreignObject></svg></svg>
+    HTML
+    s.visit '/'
+    Dir.mktmpdir do |dir|
+      img = Raster.read(s.save_screenshot(File.join(dir, 'shot.png')))
+      red = [[5, 10], [15, 10], [35, 10], [15, 60], [35, 60], [15, 75]].map {|x, y| img[x, y].first(3) == [255, 0, 0] }
+      expect(red).to eq([false, true, false, true, false, false])
+    end
   end
 
   # What a shape draws past the content box of an `<svg>` that clips takes no point there (Chrome; Firefox clips the same).

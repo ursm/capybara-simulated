@@ -12,6 +12,7 @@
 // element in the arena (`RealmArena::images`), from its first update.
 
 use crate::dom::{NaturalSize, NodeId, RealmArena};
+use crate::intersection::{Margin, NO_MARGIN};
 
 // A request's state: nothing obtained yet (a fetch under way, or none made), the image whole, or no image.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -579,9 +580,9 @@ fn resume(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, host: v8::Loca
     let (Some(url), Some(doc)) = (url, crate::dom::node_document(scope, id)) else { return };
     crate::subresource_obtain::obtain_image(scope, host, cid, id, doc, url, load);
 }
-// The margin a lazy image's intersection with the viewport is taken with (HTML's "lazy load root margin", the user
+// The margin a lazy image's intersection with the viewport is taken with (HTML's "lazy load scroll margin", the user
 // agent's to choose): Chrome's on a fast connection.
-const LAZY_ROOT_MARGIN: f64 = 1250.0;
+const LAZY_SCROLL_MARGIN: f64 = 1250.0;
 
 impl RealmArena {
     // Whether an image of realm `of`'s document — or, None, of any document's, a frame's among them — has a fetch its lazy
@@ -597,7 +598,8 @@ fn lazy_pending(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArg
     rv.set_bool(crate::dom::realm(scope, cid).lazy_pending(Some(cid)));
 }
 // __dom.imageLazyResume(host) — at the rendering update, its layout current: the lazy load intersection observer's steps
-// for the calling realm's lazy images — each that intersects the viewport, grown by `LAZY_ROOT_MARGIN`, its fetch made
+// for the calling realm's lazy images — each that intersects the viewport, it and every scrollport on the way
+// up to it grown by `LAZY_SCROLL_MARGIN`, its fetch made
 // (`resume`); one gone, or whose request a later one aborted, forgotten.
 fn lazy_resume(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(host) = v8::Local::<v8::Function>::try_from(args.get(0)) else { return };
@@ -606,42 +608,16 @@ fn lazy_resume(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     let mut lazy = std::mem::take(&mut arena.lazy_images);
     lazy.retain(|&(el, load)| arena.get(el).is_some() && arena.image(el).is_some_and(|r| r.live(load)));
     arena.lazy_images = lazy;
-    let margin = [crate::intersection::Margin { value: LAZY_ROOT_MARGIN, percent: false }; 4];
+    let margin = [Margin { value: LAZY_SCROLL_MARGIN, percent: false }; 4];
     // (…the observer's root the top-level viewport: a frame's images none while its container, or one of its ancestors'
     // up the frame tree, is that far from its document's viewport — Chrome and Firefox, rv `lazy2`)
-    if !frame_in_view(scope, cid, &margin) {
-        return;
-    }
     let arena = crate::dom::realm(scope, cid);
-    let root = arena.root_intersection_rect(None, &margin);
-    let due: Vec<NodeId> = arena
-        .lazy_images
-        .iter()
-        .map(|&(el, _)| el)
-        .filter(|&el| arena.get(el).is_some_and(|n| n.realm == cid) && arena.observe_intersection(el, None, root, &[0.0]).intersection.is_some())
-        .collect();
+    let mut due: Vec<NodeId> = arena.lazy_images.iter().map(|&(el, _)| el).filter(|&el| arena.get(el).is_some_and(|n| n.realm == cid)).collect();
+    let kept = Default::default();
+    due.retain(|&el| crate::intersection::observe_in_top_viewport(scope, el, &NO_MARGIN, &margin, &[0.0], &kept).is_some_and(|(seen, _)| seen.intersection.is_some()));
     for el in due {
         resume(scope, cid, el, host);
     }
-}
-
-// Whether realm `cid`'s document is within `margin` of the top-level viewport: each container up its frame tree
-// intersecting its own document's viewport grown by it (a top-level document's always).
-fn frame_in_view(scope: &mut v8::PinScope<'_, '_>, cid: i32, margin: &[crate::intersection::Margin; 4]) -> bool {
-    let mut realm = cid;
-    let seen = loop {
-        let arena = crate::dom::realm(scope, realm);
-        let Some(container) = arena.live_container(realm) else { break true };
-        let Some(parent) = arena.get(container).map(|n| n.realm) else { break true };
-        let arena = crate::dom::realm(scope, parent);
-        let root = arena.root_intersection_rect(None, margin);
-        if arena.observe_intersection(container, None, root, &[0.0]).intersection.is_none() {
-            break false;
-        }
-        realm = parent;
-    };
-    crate::dom::realm(scope, cid);
-    seen
 }
 
 // What an element task of an image's carries out (`run_task`): a request's response landed — its data shown, its `load`

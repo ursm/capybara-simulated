@@ -2,12 +2,14 @@
 // the root intersection rectangle — the viewport for a document root, a root element's padding box where it clips its
 // content (in both axes: Chrome and Firefox take the border box of one clipping in one), else its border box, grown by
 // the observer's margin — and each target's intersection with it, "computed" as the spec says:
-// the target's bounding box clipped by every box up its containing-block chain that clips its overflow, up to the root
+// the target's bounding box clipped by every box up its containing-block chain that clips its overflow — a scroll
+// container's scrollport grown by the scroll margin — or has a `clip-path`, up to the root
 // (none where the root is an element the target is not under), then by the root's rectangle — edge-adjacent rectangles
 // intersecting, with no area. The ratio of that area to the target's, and the threshold index it reaches. The update
 // that measures and what it keeps — each target's previous index and state, the entries — are
 // intersection_observers.rs'.
 
+use crate::clip_path::Clips;
 use crate::dom::{NodeId, RealmArena};
 
 // A margin side: a length (px) or a percentage of the root rectangle's width (left, right) or height (top, bottom).
@@ -16,6 +18,8 @@ pub(crate) struct Margin {
     pub(crate) value: f64,
     pub(crate) percent: bool,
 }
+// …and none on any side.
+pub(crate) const NO_MARGIN: [Margin; 4] = [Margin { value: 0.0, percent: false }; 4];
 
 // One target's observation.
 #[derive(Debug, PartialEq)]
@@ -26,7 +30,19 @@ pub(crate) struct Observation {
     pub(crate) threshold_index: usize,
 }
 
-fn intersect(a: [f64; 4], b: [f64; 4]) -> Option<[f64; 4]> {
+// "To apply scroll margin to a scrollport" (§2.2), and the root margin to the root's: `rect` with each edge moved out by
+// its margin. (…a percentage at the top or the bottom of the height, as Chrome and Firefox both have it, where the text
+// has all four "relative to the width of the undilated rectangle")
+fn grown([x, y, w, h]: [f64; 4], margin: &[Margin; 4]) -> [f64; 4] {
+    let side = |m: &Margin, basis: f64| if m.percent { m.value / 100.0 * basis } else { m.value };
+    let [t, r, b, l] = [side(&margin[0], h), side(&margin[1], w), side(&margin[2], h), side(&margin[3], w)];
+    // (…a size a hair under 0, what two percentages that add up to it leave of it in floating point, is 0: a browser's
+    // fixed-point layout has no such sliver — root-margin-rounding.html)
+    let sized = |size: f64| if size > -1.0 / 64.0 { size.max(0.0) } else { size };
+    [x - l, y - t, sized(w + l + r), sized(h + t + b)]
+}
+
+pub(crate) fn intersect(a: [f64; 4], b: [f64; 4]) -> Option<[f64; 4]> {
     let (x, y) = (a[0].max(b[0]), a[1].max(b[1]));
     let (right, bottom) = ((a[0] + a[2]).min(b[0] + b[2]), (a[1] + a[3]).min(b[1] + b[3]));
     (right >= x && bottom >= y).then_some([x, y, right - x, bottom - y])
@@ -101,57 +117,173 @@ fn split_number(token: &str) -> Option<(f64, &str)> {
 
 impl RealmArena {
     // The root intersection rectangle of `root` (None: the document's viewport) grown by `margin` — None where the root
-    // element has no box.
-    pub(crate) fn root_intersection_rect(&self, root: Option<NodeId>, margin: &[Margin; 4]) -> Option<[f64; 4]> {
+    // element has no box — as an entry's `rootBounds` give it; and with `scroll`, by that scroll margin too where the root
+    // is a scrollport, as a target is clipped to it: "Both the scrollMargin and the rootMargin are applied to a scrollable
+    // intersection root's rectangle" (Chrome; Firefox grows an implicit root's `rootBounds` by both, and an element's by
+    // neither).
+    pub(crate) fn root_intersection_rect(&self, root: Option<NodeId>, margin: &[Margin; 4], scroll: Option<&[Margin; 4]>) -> Option<[f64; 4]> {
+        let scrolled = |rect: [f64; 4]| scroll.map_or(rect, |scroll| grown(rect, scroll));
         let base = match root {
-            None => [0.0, 0.0, self.viewport[0], self.viewport[1]],
+            None => scrolled([0.0, 0.0, self.viewport[0], self.viewport[1]]),
             Some(r) => {
-                use crate::layout::{CLIP_X, CLIP_Y};
-                let clips = self.get(r).and_then(|n| crate::geometry::laid(self, n)).is_some_and(|b| b.clip & (CLIP_X | CLIP_Y) == CLIP_X | CLIP_Y);
-                if clips { crate::hit_test::clip_rect(self, r)? } else { crate::geometry::rendered_box(self, r)? }
+                use crate::layout::{CLIP_SCROLLS, CLIP_X, CLIP_Y};
+                let clip = self.get(r).and_then(|n| crate::geometry::laid(self, n)).map_or(0, |b| b.clip);
+                match clip & (CLIP_X | CLIP_Y) == CLIP_X | CLIP_Y {
+                    true if clip & CLIP_SCROLLS != 0 => crate::hit_test::clip_rect_grown(self, r, scrolled)?,
+                    true => crate::hit_test::clip_rect(self, r)?,
+                    false => crate::geometry::rendered_box(self, r)?,
+                }
             }
         };
-        let side = |m: &Margin, basis: f64| if m.percent { m.value / 100.0 * basis } else { m.value };
-        let [t, r, b, l] = [side(&margin[0], base[3]), side(&margin[1], base[2]), side(&margin[2], base[3]), side(&margin[3], base[2])];
-        Some([base[0] - l, base[1] - t, base[2] + l + r, base[3] + t + b])
+        Some(grown(base, margin))
     }
 
-    // One target's observation against `root_rect` (`root_intersection_rect`) of `root`, its thresholds ascending.
-    pub(crate) fn observe_intersection(&self, target: NodeId, root: Option<NodeId>, root_rect: Option<[f64; 4]>, thresholds: &[f64]) -> Observation {
-        let bounds = crate::geometry::rendered_box(self, target);
-        let mut rect = bounds;
+    // A target's bounding box: an SVG graphics element's its stroke's too (svg-stroke-change.html, Chrome and Firefox).
+    fn intersection_bounds(&self, target: NodeId) -> Option<[f64; 4]> {
+        match crate::svg_geometry::outer_svg(self, target) {
+            Some(_) => crate::svg_geometry::rect_in_viewport(self, target, true),
+            None => crate::geometry::rendered_box(self, target),
+        }
+    }
+
+    // `rect`, of what is in the box of `from`, clipped by every box up to `root` — the viewport, for none — each
+    // scrollport on the way grown by `scroll`, and whether it is under that root.
+    fn clipped_up(&self, from: NodeId, mut rect: Option<[f64; 4]>, root: Option<NodeId>, scroll: &[Margin; 4], kept: &Clips) -> (Option<[f64; 4]>, bool) {
         let mut reached_root = root.is_none();
-        if rect.is_some() {
-            crate::hit_test::clipping_ancestors(self, target, |at, clip| {
-                if Some(at) == root {
-                    reached_root = true;
-                    return false;
-                }
-                if clip != 0 {
-                    rect = rect.zip(crate::hit_test::clip_rect(self, at)).and_then(|(r, c)| {
-                        let (cx, cw) = if clip & crate::layout::CLIP_X != 0 { (c[0], c[2]) } else { (f64::NEG_INFINITY, f64::INFINITY) };
-                        let (cy, ch) = if clip & crate::layout::CLIP_Y != 0 { (c[1], c[3]) } else { (f64::NEG_INFINITY, f64::INFINITY) };
-                        intersect(r, [cx, cy, cw, ch])
-                    });
-                }
-                rect.is_some()
-            });
+        if rect.is_none() {
+            return (None, reached_root);
         }
-        // (…a target not under its root is skipped: no box, no intersection — the spec's zeros, Chrome's)
-        if !reached_root {
-            return Observation { target: None, intersection: None, ratio: 0.0, threshold_index: 0 };
+        // (…what clips an SVG element inside its outer `<svg>`)
+        let in_svg = |id: NodeId, rect: Option<[f64; 4]>| rect.and_then(|r| crate::svg_geometry::clip_rect(self, id, kept).of(r));
+        rect = in_svg(from, rect);
+        crate::hit_test::clipping_ancestors(self, from, |at, clip| {
+            if Some(at) == root {
+                reached_root = true;
+                return false;
+            }
+            // (…clipped away whole, whether it is under the root still asked)
+            if rect.is_none() {
+                return !reached_root;
+            }
+            let scrollport = clip != 0 && self.get(at).and_then(|n| crate::geometry::laid(self, n)).is_some_and(|b| b.clip & crate::layout::CLIP_SCROLLS != 0);
+            if clip != 0 {
+                let port = crate::hit_test::clip_rect_grown(self, at, |port| if scrollport { grown(port, scroll) } else { port });
+                rect = rect.zip(port).and_then(|(r, c)| {
+                    let (cx, cw) = if clip & crate::layout::CLIP_X != 0 { (c[0], c[2]) } else { (f64::NEG_INFINITY, f64::INFINITY) };
+                    let (cy, ch) = if clip & crate::layout::CLIP_Y != 0 { (c[1], c[3]) } else { (f64::NEG_INFINITY, f64::INFINITY) };
+                    intersect(r, [cx, cy, cw, ch])
+                });
+            }
+            if let Some(left) = crate::clip_path::clip_bounds(self, at, kept, |edge| if scrollport { grown(edge, scroll) } else { edge }) {
+                rect = rect.and_then(|r| intersect(r, left));
+            }
+            rect = in_svg(at, rect);
+            rect.is_some() || !reached_root
+        });
+        (rect, reached_root)
+    }
+
+    // One target's observation against `root_rect` (`root_intersection_rect`) of `root`, in its own document, its
+    // thresholds ascending, the scrollports between them grown by `scroll`.
+    pub(crate) fn observe_intersection(&self, target: NodeId, root: Option<NodeId>, root_rect: Option<[f64; 4]>, scroll: &[Margin; 4], thresholds: &[f64], kept: &Clips) -> Observation {
+        let bounds = self.intersection_bounds(target);
+        match self.clipped_up(target, bounds, root, scroll, kept) {
+            (rect, true) => Observation::of(bounds, rect.zip(root_rect).and_then(|(r, root)| intersect(r, root)), thresholds),
+            // (…a target not under its root is skipped: no box, no intersection — the spec's zeros, Chrome's)
+            (_, false) => Observation { target: None, intersection: None, ratio: 0.0, threshold_index: 0 },
         }
-        let intersection = rect.zip(root_rect).and_then(|(r, root)| intersect(r, root));
-        let area = bounds.map_or(0.0, |b| b[2] * b[3]);
+    }
+}
+
+impl Observation {
+    fn of(target: Option<[f64; 4]>, intersection: Option<[f64; 4]>, thresholds: &[f64]) -> Observation {
+        let area = target.map_or(0.0, |b| b[2] * b[3]);
         let ratio = match intersection {
-            Some(i) if area > 0.0 => i[2] * i[3] / area,
+            // (…at most all of it, which the rectangle around a rotated frame's part of it can be larger than: Chrome and
+            // Firefox)
+            Some(i) if area > 0.0 => (i[2] * i[3] / area).min(1.0),
             Some(_) => 1.0,
             None => 0.0,
         };
         // (…its threshold index 0 where it does not intersect, whatever thresholds sit at 0)
         let threshold_index = if intersection.is_some() { thresholds.iter().filter(|&&t| t <= ratio).count() } else { 0 };
-        Observation { target: bounds, intersection, ratio, threshold_index }
+        Observation { target, intersection, ratio, threshold_index }
     }
+}
+
+// Where a frame's document is drawn in the viewport of its container's: from the container's content box, under what
+// transforms that.
+struct FrameMap {
+    origin: [f64; 2],
+    chain: Option<crate::geometry::M4>,
+}
+impl FrameMap {
+    fn out(&self, [x, y, w, h]: [f64; 4]) -> [f64; 4] {
+        let rect = [x + self.origin[0], y + self.origin[1], w, h];
+        self.chain.as_ref().map_or(rect, |m| crate::geometry::transformed_rect(m, rect))
+    }
+    // (…one drawn on edge, or at no size, has no way back: the rectangle stays where it is drawn, as Chrome and Firefox
+    // leave it)
+    fn back(&self, rect: [f64; 4]) -> [f64; 4] {
+        let [x, y, w, h] = match self.chain.as_ref().map(crate::geometry::inverse_homography) {
+            Some(Some(inverse)) => crate::geometry::transformed_rect(&inverse, rect),
+            Some(None) => return rect,
+            None => rect,
+        };
+        [x - self.origin[0], y - self.origin[1], w, h]
+    }
+}
+
+// One target's observation against the IMPLICIT root, its top-level document's viewport grown by `margin` and then
+// `scroll`: "If container is the document of a nested browsing context, update intersectionRect by clipping to the
+// viewport of the document, and update container to be the browsing context container of container" (§3.2.7, "compute
+// the intersection"), a frame's viewport grown by `scroll` as any scrollport — and "map intersectionRect to the
+// coordinate space of the viewport of the document containing target". With it the root's rectangle, grown by `margin`.
+// None where the target has no place in it: its document is in no browsing context now — a frame removed, a window
+// closed, or either gone on to its next document — or in a frame of no box (`display: none`): Firefox, whose entries are
+// then of zeros, the root's bounds too, as Chrome's are of the second (Chrome notifies nothing of the first). (Every
+// document on the way laid out already; `kept` the pass's.)
+pub(crate) fn observe_in_top_viewport(scope: &mut v8::PinScope<'_, '_>, target: NodeId, margin: &[Margin; 4], scroll: &[Margin; 4], thresholds: &[f64], kept: &Clips) -> Option<(Observation, [f64; 4])> {
+    let mut realm = crate::dom::dom(scope).arena.get(target)?.realm;
+    let (bounds, mut rect) = crate::rendered::measured_in(scope, realm, kept, |arena| {
+        let bounds = arena.intersection_bounds(target);
+        (bounds, arena.clipped_up(target, bounds, None, scroll, kept).0)
+    });
+    let mut frames = Vec::new();
+    let viewport = loop {
+        let arena = crate::dom::realm(scope, realm);
+        let viewport = [0.0, 0.0, arena.viewport[0], arena.viewport[1]];
+        let Some((container, parent)) = arena.live_container(realm).and_then(|c| Some((c, arena.get(c)?.realm))) else {
+            // (…a window's document, or one of no navigable: a frame's, or a closed or navigated window's)
+            let nav = &arena.navigables;
+            if arena.top_level_realm(realm) != realm || !nav.fully_active(realm) || nav.lost_navigable(realm) {
+                return None;
+            }
+            break viewport;
+        };
+        rect = rect.and_then(|r| intersect(r, grown(viewport, scroll)));
+        let arena = crate::dom::realm(scope, parent);
+        let [x, y, ..] = crate::geometry::frame_viewport(arena, container)?;
+        let map = FrameMap { origin: [x, y], chain: crate::geometry::transform_chain(arena, container) };
+        rect = rect.map(|r| map.out(r));
+        rect = crate::rendered::measured_in(scope, parent, kept, |arena| {
+            // (…by its own `clip-path` too, "container" being the frame's element from here on: Chrome)
+            let left = crate::clip_path::clip_bounds(arena, container, kept, |edge| edge);
+            let rect = left.map_or(rect, |left| rect.and_then(|r| intersect(r, left)));
+            arena.clipped_up(container, rect, None, scroll, kept).0
+        });
+        frames.push(map);
+        realm = parent;
+    };
+    let seen = rect.and_then(|r| intersect(r, grown(grown(viewport, scroll), margin)));
+    let seen = frames.iter().rev().fold(seen, |r, map| r.map(|r| map.back(r)));
+    // (…an edge the way there and back moved by a hair is the target's own: a whole target's ratio is 1)
+    let seen = seen.zip(bounds).map(|(s, b)| {
+        let edge = |v: f64, own: f64| if (v - own).abs() < 1e-6 { own } else { v };
+        let [l, t, r, d] = [edge(s[0], b[0]), edge(s[1], b[1]), edge(s[0] + s[2], b[0] + b[2]), edge(s[1] + s[3], b[1] + b[3])];
+        [l, t, if (l, r) == (b[0], b[0] + b[2]) { b[2] } else { r - l }, if (t, d) == (b[1], b[1] + b[3]) { b[3] } else { d - t }]
+    });
+    Some((Observation::of(bounds, seen, thresholds), grown(viewport, margin)))
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
@@ -171,9 +303,10 @@ const BAD_THRESHOLD: i32 = 3;
 
 // __dom.ioOptions(rootMargin, scrollMargin, threshold, trackVisibility, delay) -> an IntersectionObserver's options as
 // its constructor (§3.2.1 "initialize a new IntersectionObserver") makes them: [margin, rootMargin, scrollMargin,
-// thresholds, delay] — the root margin parsed, [top, topPercent, right, …] (a side's value, and 1 for a percentage), as
-// an observer keeps it (intersection_observers.rs `ioObserve`), then both margins serialized; the thresholds (a number or a list) ascending, [0] for
-// none; the delay at least 100 where it tracks visibility. Or what refuses them (`BAD_*`).
+// thresholds, delay] — the root margin and then the scroll margin parsed, [top, topPercent, right, …] each (a side's
+// value, and 1 for a percentage), as an observer keeps them (intersection_observers.rs `ioObserve`), then both
+// serialized; the thresholds (a number or a list) ascending, [0] for none; the delay at least 100 where it tracks
+// visibility. Or what refuses them (`BAD_*`).
 fn io_options_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let margins = [0, 1].map(|i| parse_margin(&args.get(i).to_rust_string_lossy(scope)));
     let [Some(root_margin), Some(scroll_margin)] = margins else {
@@ -193,7 +326,7 @@ fn io_options_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     }
     let delay = args.get(4).number_value(scope).unwrap_or(0.0);
     let delay = if args.get(3).is_true() { delay.max(100.0) } else { delay };
-    let flat: Vec<f64> = root_margin.iter().flat_map(|m| [m.value, f64::from(u8::from(m.percent))]).collect();
+    let flat: Vec<f64> = root_margin.iter().chain(&scroll_margin).flat_map(|m| [m.value, f64::from(u8::from(m.percent))]).collect();
     // (…the thresholds a list, which the bindings freeze: the attribute's FrozenArray)
     let thresholds: Vec<v8::Local<v8::Value>> = thresholds.into_iter().map(|t| v8::Number::new(scope, t).into()).collect();
     let values: Vec<v8::Local<v8::Value>> = vec![
