@@ -385,6 +385,10 @@ impl CanvasStateHandle {
             self.state.borrow_mut().m = m;
         }
     }
+    // Its `globalAlpha`, set.
+    pub(crate) fn set_alpha(&self, alpha: f64) {
+        self.state.borrow_mut().alpha = alpha;
+    }
     // The fill style set to a colour, as `fillStyle` does: its gradient or pattern, where it had one, let go of.
     pub(crate) fn set_fill(&self, scope: &mut v8::PinScope<'_, '_>, color: Color) {
         self.state.borrow_mut().fill = color;

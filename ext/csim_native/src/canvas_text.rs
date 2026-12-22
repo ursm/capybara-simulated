@@ -204,7 +204,8 @@ pub(crate) fn draw_text(
 }
 
 // A line drawn: its anchor (x, y) through the CTM, the fraction of it left of that `align` — at the CTM's scale, the
-// larger of its two axes', so it stays sharp in device pixels — within the window the canvas and its shadow's offset
+// larger of its two axes', so it stays sharp in device pixels, and turned, slanted, stretched or mirrored as the CTM has it
+// — within the window the canvas and its shadow's offset
 // make; a line with no ink on the canvas compositing all the same (a transparent source clears what a whole-canvas
 // operator — copy, source-in, … — clears outside a shape).
 #[allow(clippy::too_many_arguments)]
@@ -219,6 +220,7 @@ fn draw_line(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, slot: usiz
     let [w, hgt] = h.size().map(|v| v as f64);
     let place = Placement {
         anchor: (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]),
+        turn: turn(&m, scale),
         align,
         baseline: s.baseline,
         max_width: max_width.map_or(0.0, |mw| mw * scale),
@@ -234,6 +236,14 @@ fn draw_line(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, slot: usiz
         return;
     }
     crate::canvas::draw_style(scope, h, slot, &crate::canvas::Shape::Mask { mask: &mask, w, h: hgt, x, y });
+}
+
+// The CTM `m` over its `scale`, less its translation, where it does more to a line than set its size — None for one that
+// does not, a whole turn's rounding aside.
+fn turn(m: &[f64; 6], scale: f64) -> Option<[f64; 4]> {
+    let linear = [m[0], m[1], m[2], m[3]].map(|v| v / scale);
+    let upright = linear.iter().zip([1.0, 0.0, 0.0, 1.0]).all(|(v, one)| (v - one).abs() < 1e-6);
+    (!upright).then_some(linear)
 }
 
 // A spaced line drawn a character at a time, each at the pen position the previous one's advance plus the spacing

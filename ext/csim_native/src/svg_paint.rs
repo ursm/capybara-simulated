@@ -50,7 +50,7 @@ pub(crate) fn document(arena: &RealmArena, engine: &crate::style::StyleEngine, s
                 return None;
             }
             // (…its effects those of a CSS box: in its pixels whatever its `viewBox`, and of that box)
-            let effects = writer.effects(svg, &s, At { m: page, vp: [w, h] }, false);
+            let effects = writer.effects(svg, &s, At { m: page, vp: [w, h] }, true);
             let clip = if clipped { writer.clipping([0.0, 0.0, w, h]) } else { String::new() };
             writer.group(&page, &effects, |writer| {
                 if !effects.is_empty() {
@@ -187,7 +187,7 @@ impl<'a> Writer<'a> {
         }
         let (own, vp) = geometry::into(arena, id, n, Some(&s), at.vp);
         let at = At { m: geometry::then(&at.m, &own), vp };
-        let effects = self.effects(id, &s, at, true);
+        let effects = self.effects(id, &s, at, false);
         match &*n.local_name {
             "g" | "a" | "switch" => self.group(&own, &effects, |w| w.children(Some(n), at)),
             "svg" => {
@@ -249,7 +249,7 @@ impl<'a> Writer<'a> {
                     return w.element(target, at, size);
                 }
                 let Some(ts) = geometry::style(arena, target) else { return };
-                let effects = w.effects(target, &ts, at, true);
+                let effects = w.effects(target, &ts, at, false);
                 w.group(&IDENTITY, &effects, |w| w.viewport(tn, &ts, [0.0, 0.0, size[0].unwrap_or(vp[0]), size[1].unwrap_or(vp[1])], at));
             });
         });
@@ -383,14 +383,14 @@ impl<'a> Writer<'a> {
             _ => none,
         }
     }
-    // …and as a whole (its group's attributes): its opacity, blending, clip, mask and filters. (An outer `<svg>`'s clip is
-    // its box's, which the painter lays down: not `clipped` here.)
-    fn effects(&mut self, id: NodeId, s: &ComputedValues, At { m, vp }: At, clipped: bool) -> String {
+    // …and as a whole (its group's attributes): its opacity, blending, clip, mask and filters. (An `outer` `<svg>`'s
+    // opacity and clip are its box's, which the painter lays down.)
+    fn effects(&mut self, id: NodeId, s: &ComputedValues, At { m, vp }: At, outer: bool) -> String {
         use style::computed_values::isolation::T as Isolation;
         use style::computed_values::mix_blend_mode::T as Blend;
         let mut out = String::new();
         let effects = s.get_effects();
-        if effects.opacity != 1.0 {
+        if effects.opacity != 1.0 && !outer {
             let _ = write!(out, r#" opacity="{}""#, effects.opacity);
         }
         if effects.mix_blend_mode != Blend::Normal {
@@ -398,7 +398,7 @@ impl<'a> Writer<'a> {
         } else if s.get_box().isolation == Isolation::Isolate {
             out.push_str(r#" style="isolation:isolate""#);
         }
-        if clipped {
+        if !outer {
             if let Some(clip) = self.clip(id, s, vp) {
                 let _ = write!(out, r#" clip-path="url(#{clip})""#);
             }

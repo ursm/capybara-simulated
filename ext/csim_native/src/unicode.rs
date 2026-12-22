@@ -87,6 +87,13 @@ pub(crate) fn script(cp: u32) -> Option<icu_properties::props::Script> {
         script => Some(script),
     }
 }
+// Whether `c` stands upright in a vertical line of `text-orientation: mixed` (UAX #50, its Vertical_Orientation U or Tu:
+// CSS Writing Modes 4 §5.1).
+pub(crate) fn upright_in_vertical(c: char) -> bool {
+    use icu_properties::props::VerticalOrientation;
+    let orientation = icu_properties::CodePointMapData::<VerticalOrientation>::new().get(c);
+    matches!(orientation, VerticalOrientation::Upright | VerticalOrientation::TransformedUpright)
+}
 // Whether `cp`'s script is written without spaces between its words, which a dictionary finds (ICU4X's segmenter):
 // Han, Hiragana, Katakana, Thai, Lao, Khmer, Myanmar.
 pub(crate) fn segmented_by_dictionary(cp: u32) -> bool {

@@ -758,6 +758,107 @@ RSpec.describe 'save_screenshot', engine_global: true do
     expect([before, statuses.call]).to eq([%w[unloaded loaded], %w[unloaded loaded]])
   end
 
+  # CSS Color 4 §4: what a box of some `opacity` and all in it draw is faded as one picture — a stacking context's, a top layer
+  # element's no part of it — an `<svg>`'s among them. The canvas takes the body's background once, over the whole of
+  # it (CSS Backgrounds 3 §2.11.2), and a replaced element's content keeps to its rounded corners (§4.3). Chrome 159's and
+  # Firefox 161's colours.
+  it 'fades a box and what is in it as one' do
+    s = page_with(<<~HTML, css: 'body{background:rgba(255,0,0,.5);height:50px}.a{position:absolute}::backdrop{background:#00f;opacity:0}')
+      <div class=a style="left:10px;top:10px;width:80px;height:60px;background:#0f0;opacity:.8"><div style="margin:10px;background:#00f;height:30px;opacity:.5"></div><div class=a style="z-index:5;left:40px;top:40px;width:80px;height:20px;background:#ff0"></div></div>
+      <div class=a style="z-index:-1;left:130px;top:10px;width:60px;height:60px;background:#00f;opacity:.5"></div>
+      <div class=a style="left:200px;top:10px;opacity:.5;overflow:hidden;width:60px;height:60px;border-radius:30px"><div style="width:100px;height:100px;background:#00f"></div></div>
+      <div class=a style="left:270px;top:10px;width:40px;height:60px;background:#00f;opacity:0"><i style="position:fixed;left:280px;top:20px;width:9px;height:9px;background:#000"></i></div>
+      <div class=a style="left:10px;top:100px;opacity:.1"><dialog id=d style="margin:0;border:0;padding:0;left:10px;top:100px;width:60px;height:40px;background:#fff"></dialog></div>
+      <p class=a style="left:80px;top:100px;margin:0;opacity:.5;font:200px/20px 'Liberation Sans'">|</p>
+      <svg class=a style="left:140px;top:100px;opacity:.5;background:#ff0" width=60 height=60><rect width=30 height=60 fill=#00f /></svg>
+      <svg class=a style="left:210px;top:100px" width=40 height=60><foreignObject width=40 height=60><div style="width:30px;height:50px;background:#00f;opacity:.5"></div></foreignObject></svg>
+      <canvas id=c class=a style="left:255px;top:100px;border-radius:50%" width=60 height=60></canvas>
+    HTML
+    s.execute_script("d.showModal(); const g = c.getContext('2d'); g.fillStyle = '#00f'; g.fillRect(0, 0, 60, 60)")
+    pink, blue = [255, 127, 127], [127, 63, 191]
+    expected = {
+      [15, 15]   => [50, 229, 25],
+      [30, 30]   => [50, 127, 127],
+      [70, 60]   => [255, 229, 25],
+      [124, 60]  => [255, 229, 25],
+      [160, 40]  => blue,
+      [203, 13]  => pink,
+      [230, 40]  => blue,
+      [290, 60]  => pink,
+      [284, 24]  => pink,
+      [40, 120]  => [255, 255, 255],
+      [106, 40]  => [127, 63, 63],
+      [155, 130] => blue,
+      [185, 130] => [255, 191, 63],
+      [225, 125] => blue,
+      [257, 102] => pink,
+      [285, 130] => [0, 0, 255],
+      [5, 235]   => pink
+    }
+    shot(s) do |_img, px, _path|
+      off = expected.reject {|at, color| px.call(*at).zip(color).all? {|a, b| (a - b).abs <= 2 } }
+      expect(off.to_h {|at, color| [at, {is: px.call(*at), browsers: color}] }).to eq({})
+    end
+  end
+
+  # Text turned, slanted, stretched or mirrored with its box, the glyphs of a vertical line standing as UAX #50 and
+  # `text-orientation` say (CSS Writing Modes 4 §5.1): an "L"'s stem and foot, and the strokes of a "日", where Chrome 159
+  # and Firefox 161 both have them.
+  it 'draws text under the transform and the writing mode of its box' do
+    s = page_with(<<~HTML, css: 'body{font:60px/60px "Liberation Sans"}div{position:absolute;width:60px;height:60px}')
+      <div style="left:10px;top:10px;transform:rotate(90deg)">L</div>
+      <div style="left:80px;top:10px;transform:scaleX(-1)">L</div>
+      <div style="left:160px;top:10px;transform:scaleY(-1)">L</div>
+      <div style="left:230px;top:10px;transform-origin:0 0;transform:scale(1.5,1)">L</div>
+      <div style="left:10px;top:100px;transform:skewX(-45deg)">L</div>
+      <div style="left:80px;top:100px;writing-mode:vertical-rl;height:120px">L&#x65e5;</div>
+      <div style="left:160px;top:100px;writing-mode:sideways-lr;height:120px">&#x65e5;L</div>
+      <div style="left:240px;top:100px;transform:rotate(180deg);letter-spacing:10px">LL</div>
+    HTML
+    ink   = [[40, 17], [22, 35], [132, 40], [120, 57], [167, 40], [180, 22], [241, 40], [270, 58], [20, 128], [110, 107], [92, 125], [117, 162], [208, 140], [180, 152], [185, 190], [235, 112], [294, 130]]
+    blank = [[17, 40], [97, 40], [180, 57], [117, 150], [117, 177], [245, 150]]
+    shot(s) do |_img, px, _path|
+      expect(ink.reject {|at| px.call(*at).max < 100 }).to eq([])
+      expect(blank.reject {|at| px.call(*at) == [255, 255, 255] }).to eq([])
+    end
+  end
+
+  # A mark is drawn on the letter it follows though the line is placed a character at a time — a vertical one, a spaced
+  # one: "É" as "E" and U+0301, more ink over the letter than an "E" alone.
+  it 'draws the marks of a line placed a character at a time' do
+    ink = ->(style, text) {
+      s = page_with(%(<div style="font:60px/80px 'Liberation Sans';position:absolute;left:20px;top:20px;#{style}">#{text}</div>))
+      shot(s) {|img, px, _path| (0...img.height).sum {|y| (0...160).count {|x| px.call(x, y)[0] < 128 } } }
+    }
+    ['writing-mode:vertical-rl', 'writing-mode:sideways-lr', 'letter-spacing:5px'].each do |style|
+      expect(ink.call(style, 'E&#x301;')).to be > ink.call(style, 'E') + 20
+    end
+  end
+
+  # The canvas's background, the body's here, is in the root's group (Compositing 1 §8.3), what overlaps in it not showing
+  # through — Chrome's colours: Firefox leaves the canvas's unfaded — as are the root's own borders.
+  it 'fades the canvas with its root' do
+    s = page_with('<div style="width:50px;height:50px;background:#00f"></div>', css: 'html{opacity:.5;border-left:20px solid #0f0}body{margin:0;background:#f00}')
+    shot(s) do |_img, px, _path|
+      expect([[10, 25], [45, 25], [150, 150]].map {|at| px.call(*at) }).to eq([[128, 255, 128], [128, 128, 255], [255, 128, 128]])
+    end
+  end
+
+  # A placeholder's `opacity`, authors' way of greying one: black at .3 over white is 178 (Chrome and Firefox).
+  it 'fades a placeholder' do
+    s = page_with('<input placeholder="&#x2588;&#x2588;&#x2588;">', css: 'input{border:0;padding:0;margin:0;font:40px/40px "DejaVu Sans Mono"}input::placeholder{color:#000;opacity:.3}')
+    shot(s) {|_img, px, _path| expect(px.call(30, 20)).to all(be_within(2).of(178)) }
+  end
+
+  # …all of it, a glyph that reaches past its advance or is larger than its input's font too: as many pixels as unfaded.
+  it 'fades a placeholder whole' do
+    ink = ->(opacity) {
+      s = page_with('<input placeholder="&#xc5;f">', css: "input{border:0;padding:0;margin:0;width:200px;height:100px;font:10px serif}input::placeholder{color:#000;font:italic 60px/100px serif;opacity:#{opacity}}")
+      shot(s) {|img, px, _path| (0...100).sum {|y| (0...img.width).count {|x| px.call(x, y)[0] < 250 } } }
+    }
+    expect(ink.call(0.5)).to be_within(40).of(ink.call(1))
+  end
+
   # `unicode-bidi: plaintext` takes a paragraph's direction from its first strong character outside any isolate (UAX #9
   # P2), as CSS Writing Modes says: an RLI…PDI around Latin text, then Hebrew, is a right-to-left paragraph — the
   # isolate first from the right, its Latin drawn left to right, the Hebrew left of it right to left.

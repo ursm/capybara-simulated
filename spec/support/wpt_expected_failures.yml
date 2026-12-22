@@ -3039,18 +3039,11 @@ css/css-scroll-anchoring/history-restore-anchors.html:
 - Verify scroll anchoring interaction with history restoration
 css/css-scroll-anchoring/multicol-fragmented-anchor.html:
 - An element in a fragmented div should be able to be selected as an anchor node.
-css/css-scroll-anchoring/nested-overflow-subtree-layout-vertical.html:
-- "== css/css-scroll-anchoring/nested-overflow-subtree-layout-vertical-ref.html (both
-  renderings blank)"
 css/css-scroll-anchoring/reading-scroll-forces-anchoring.html:
 - Reading scroll position forces scroll anchoring adjustment.
 - "[harness] ERROR"
 css/css-scroll-anchoring/text-anchor-in-vertical-rl.html:
 - Line at edge of scrollport shouldn't jump visually when content is inserted before
-css/css-scroll-anchoring/vertical-rl-viewport-size-change-000.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-scroll-anchoring/vertical-rl-viewport-size-change-001.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
 css/css-scroll-anchoring/wrapped-text.html:
 - Anchoring with text wrapping changes.
 css/css-shadow/part/exportparts-layered.html:
@@ -3151,8 +3144,6 @@ css/css-sizing/aspect-ratio/intrinsic-size-010.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-sizing/aspect-ratio/quirks-mode-003.html:
 - 'body height should match documentElement due to min-height: auto'
-css/css-sizing/aspect-ratio/replaced-element-002.html:
-- "== css/reference/ref-filled-green-100px-square.xht (a frame the painter never enters)"
 css/css-sizing/aspect-ratio/replaced-element-005.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-sizing/aspect-ratio/replaced-element-006.html:
@@ -3678,12 +3669,6 @@ css/css-transforms/transform-fixed-bg-007.html:
 - "== css/css-transforms/transform-fixed-bg-ref.html (both renderings blank)"
 css/css-transforms/transform-hit-testing.html:
 - hit testing of square with 'scale'
-css/css-transforms/transform-iframe-001.html:
-- "== css/css-transforms/transform-iframe-ref.html (a frame the painter never enters)"
-css/css-transforms/transform-iframe-002.html:
-- "== css/reference/ref-filled-green-100px-square-only.html"
-css/css-transforms/transform-iframe-scroll-position.html:
-- "== css/css-transforms/transform-iframe-scroll-position-ref.html"
 css/css-transforms/transform-origin-013.html:
 - "== css/css-transforms/transform-origin-013-ref.html"
 css/css-transforms/transform-origin-014.html:
@@ -3903,8 +3888,6 @@ css/selectors/focus-visible-025.html:
 - ":focus-visible matches after accesskey on DIV after previous mouse focus"
 css/selectors/focus-within-004.html:
 - "== css/selectors/focus-within-001-ref.html"
-css/selectors/focus-within-013.html:
-- "== css/selectors/focus-within-013-ref.html (a frame the painter never enters)"
 css/selectors/invalidation/has-pseudo-element.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 custom-elements/form-associated/ElementInternals-reportValidity-bubble.html:
@@ -4099,8 +4082,6 @@ dom/nodes/moveBefore/selection-preserve.html:
 - moveBefore resets selection that enters a subtree, when the whole selection is moved
 - moveBefore selection is not preserved, especially when underlying range gets inverted
 - moveBefore should not reset selection with preceding text
-dom/nodes/remove-from-shadow-host-and-adopt-into-iframe.html:
-- "== dom/nodes/remove-from-shadow-host-and-adopt-into-iframe-ref.html"
 dom/processing-instruction-attributes.html:
 - 'Distinct attribute name (source: html-parser): ABC and abc'
 - 'Distinct attribute name (source: html-parser): abC and abc'
@@ -55936,9 +55917,6 @@ html/browsers/sandboxing/sandbox-inherited-from-required-csp.html:
 - initial empty document
 - same-origin
 - srcdoc
-html/browsers/sandboxing/sandbox-parse-noscript.html:
-- "== html/browsers/sandboxing/sandbox-parse-noscript-ref.html (a frame the painter
-  never enters)"
 html/browsers/sandboxing/window-open-blank-from-different-initiator.html:
 - No pending navigation
 - One pending navigation
@@ -56250,12 +56228,6 @@ html/browsers/windows/embedded-opener-remove-frame.html:
 - opener of discarded nested browsing context
 html/browsers/windows/embedded-opener.html:
 - opener and embedded documents; using window.open()
-html/browsers/windows/iframe-cross-origin-print.sub.html:
-- "== html/browsers/windows/iframe-nested-print-ref.html"
-html/browsers/windows/iframe-cross-origin-scaled-print.sub.html:
-- "== html/browsers/windows/iframe-nested-scaled-print-ref.html (both renderings blank)"
-html/browsers/windows/iframe-nested-print.html:
-- "== html/browsers/windows/iframe-nested-print-ref.html"
 html/browsers/windows/nested-browsing-contexts/frameElement.sub.html:
 - The window's frameElement attribute must return its container element if it is a
   nested browsing context
@@ -56380,18 +56352,16 @@ html/canvas/element/manual/fill-and-stroke-styles/conic-gradient-rotation.html:
 - "== html/canvas/element/manual/fill-and-stroke-styles/conic-gradient-rotation-expected.html"
 html/canvas/element/manual/fill-and-stroke-styles/conic-gradient.html:
 - "== html/canvas/element/manual/fill-and-stroke-styles/conic-gradient-expected.html"
-html/canvas/element/manual/filters/canvas-fillStyle-opacity.html:
-- "== html/canvas/element/manual/filters/canvas-opacity-expected.html"
 html/canvas/element/manual/filters/canvas-filter-opacity-alpha-and-fillStyle.html:
 - "== html/canvas/element/manual/filters/canvas-filter-opacity-alpha-and-fillStyle-expected.html"
+html/canvas/element/manual/filters/canvas-filter-opacity.html:
+- "== html/canvas/element/manual/filters/canvas-opacity-expected.html"
 html/canvas/element/manual/filters/canvas-filter-shadow-and-properties-blur.html:
 - "== html/canvas/element/manual/filters/canvas-filter-shadow-and-properties-blur-expected.html"
 html/canvas/element/manual/filters/canvas-filter-shadow-and-properties.html:
 - "== html/canvas/element/manual/filters/canvas-filter-shadow-and-properties-expected.html"
 html/canvas/element/manual/filters/canvas-filter-shadow.html:
 - "== html/canvas/element/manual/filters/canvas-filter-shadow-expected.html"
-html/canvas/element/manual/filters/canvas-globalAlpha.html:
-- "== html/canvas/element/manual/filters/canvas-opacity-expected.html"
 html/canvas/element/manual/filters/canvas-opacity-blend-modes.html:
 - "== html/canvas/element/manual/filters/canvas-opacity-blend-modes-expected.html"
 html/canvas/element/manual/filters/svg-diffuse-filter-visited-color-taints.html:
@@ -57522,9 +57492,6 @@ html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-pos
 - "== html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-position-relative-ref.html"
 html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-tall.html:
 - "== html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-tall-ref.html"
-html/rendering/non-replaced-elements/the-frameset-and-frame-elements/different-writing-modes.html:
-- "== html/rendering/non-replaced-elements/the-frameset-and-frame-elements/reference/different-writing-modes-ref.html
-  (both renderings blank)"
 html/rendering/non-replaced-elements/the-frameset-and-frame-elements/frameset-visibility-hidden.html:
 - "== html/rendering/non-replaced-elements/the-frameset-and-frame-elements/reference/empty-ref.html
   (both renderings blank)"
@@ -57540,84 +57507,6 @@ html/rendering/non-replaced-elements/the-frameset-and-frame-elements/large-rows-
 - "== html/rendering/non-replaced-elements/the-frameset-and-frame-elements/reference/green-ref.html"
 html/rendering/non-replaced-elements/the-frameset-and-frame-elements/large-rows-relsize.html:
 - A large relative value should not produce weird sizes.
-html/rendering/non-replaced-elements/the-page/body-margin-1a.html:
-- "== html/rendering/non-replaced-elements/the-page/body-margin-1-ref.html (a frame
-  the painter never enters)"
-html/rendering/non-replaced-elements/the-page/body-margin-1b.html:
-- "== html/rendering/non-replaced-elements/the-page/body-margin-1-ref.html (a frame
-  the painter never enters)"
-html/rendering/non-replaced-elements/the-page/body-margin-1c.html:
-- "== html/rendering/non-replaced-elements/the-page/body-margin-1-ref.html (a frame
-  the painter never enters)"
-html/rendering/non-replaced-elements/the-page/body-margin-1d.html:
-- "== html/rendering/non-replaced-elements/the-page/body-margin-1-ref.html (a frame
-  the painter never enters)"
-html/rendering/non-replaced-elements/the-page/body-margin-1e.html:
-- "== html/rendering/non-replaced-elements/the-page/body-margin-1-ref.html (a frame
-  the painter never enters)"
-html/rendering/non-replaced-elements/the-page/body-margin-1f.html:
-- "== html/rendering/non-replaced-elements/the-page/body-margin-1-ref.html (a frame
-  the painter never enters)"
-html/rendering/non-replaced-elements/the-page/body-margin-1g.html:
-- "== html/rendering/non-replaced-elements/the-page/body-margin-1-ref.html (a frame
-  the painter never enters)"
-html/rendering/non-replaced-elements/the-page/body-margin-1h.html:
-- "== html/rendering/non-replaced-elements/the-page/body-margin-1-ref.html (a frame
-  the painter never enters)"
-html/rendering/non-replaced-elements/the-page/body-margin-1i.html:
-- "== html/rendering/non-replaced-elements/the-page/body-margin-1-ref.html (a frame
-  the painter never enters)"
-html/rendering/non-replaced-elements/the-page/body-margin-1j.html:
-- "== html/rendering/non-replaced-elements/the-page/body-margin-1-ref.html (a frame
-  the painter never enters)"
-html/rendering/non-replaced-elements/the-page/body-margin-1k.html:
-- "== html/rendering/non-replaced-elements/the-page/body-margin-1-ref.html (a frame
-  the painter never enters)"
-html/rendering/non-replaced-elements/the-page/body-margin-1l.html:
-- "== html/rendering/non-replaced-elements/the-page/body-margin-1-ref.html (a frame
-  the painter never enters)"
-html/rendering/non-replaced-elements/the-page/body-margin-2a.html:
-- "== html/rendering/non-replaced-elements/the-page/body-margin-2-ref.html (a frame
-  the painter never enters)"
-html/rendering/non-replaced-elements/the-page/body-margin-2b.html:
-- "== html/rendering/non-replaced-elements/the-page/body-margin-2-ref.html (a frame
-  the painter never enters)"
-html/rendering/non-replaced-elements/the-page/body-margin-2c.html:
-- "== html/rendering/non-replaced-elements/the-page/body-margin-2-ref.html (a frame
-  the painter never enters)"
-html/rendering/non-replaced-elements/the-page/body-margin-2d.html:
-- "== html/rendering/non-replaced-elements/the-page/body-margin-2-ref.html (a frame
-  the painter never enters)"
-html/rendering/non-replaced-elements/the-page/body-margin-2e.html:
-- "== html/rendering/non-replaced-elements/the-page/body-margin-2-ref.html (a frame
-  the painter never enters)"
-html/rendering/non-replaced-elements/the-page/body-margin-2f.html:
-- "== html/rendering/non-replaced-elements/the-page/body-margin-2-ref.html (a frame
-  the painter never enters)"
-html/rendering/non-replaced-elements/the-page/body-margin-2g.html:
-- "== html/rendering/non-replaced-elements/the-page/body-margin-2-ref.html (a frame
-  the painter never enters)"
-html/rendering/non-replaced-elements/the-page/body-margin-2h.html:
-- "== html/rendering/non-replaced-elements/the-page/body-margin-2-ref.html (a frame
-  the painter never enters)"
-html/rendering/non-replaced-elements/the-page/body-margin-2i.html:
-- "== html/rendering/non-replaced-elements/the-page/body-margin-2-ref.html (a frame
-  the painter never enters)"
-html/rendering/non-replaced-elements/the-page/body-margin-2j.html:
-- "== html/rendering/non-replaced-elements/the-page/body-margin-2-ref.html (a frame
-  the painter never enters)"
-html/rendering/non-replaced-elements/the-page/body-margin-2k.html:
-- "== html/rendering/non-replaced-elements/the-page/body-margin-2-ref.html (a frame
-  the painter never enters)"
-html/rendering/non-replaced-elements/the-page/body-margin-2l.html:
-- "== html/rendering/non-replaced-elements/the-page/body-margin-2-ref.html (a frame
-  the painter never enters)"
-html/rendering/non-replaced-elements/the-page/iframe-scrolling-attribute-values.html:
-- "== html/rendering/non-replaced-elements/the-page/iframe-scrolling-attribute-values-ref.html
-  (a frame the painter never enters)"
-html/rendering/non-replaced-elements/the-page/iframe-scrolling-attribute.html:
-- "== html/rendering/non-replaced-elements/the-page/iframe-scrolling-attribute-ref.html
-  (a frame the painter never enters)"
 html/rendering/replaced-elements/attributes-for-embedded-content-and-images/canvas-aspect-ratio.html:
 - 'Computed style test: canvas with {"width":"0.5","height":"1.5"}'
 - 'Computed style test: canvas with {"width":"10%","height":"20"}'
@@ -57632,15 +57521,6 @@ html/rendering/replaced-elements/embedded-content-rendering-rules/audio-controls
 html/rendering/replaced-elements/embedded-content/change-src-while-not-displayed.html:
 - "== html/rendering/replaced-elements/embedded-content/change-src-while-not-displayed-ref.html
   (both renderings blank)"
-html/rendering/replaced-elements/embedded-content/cross-domain-iframe-in-multicol.sub.html:
-- "== html/rendering/replaced-elements/embedded-content/cross-domain-iframe-in-multicol.sub-ref.html
-  (a frame the painter never enters)"
-html/rendering/replaced-elements/embedded-content/cross-domain-iframe.sub.html:
-- "== html/rendering/replaced-elements/embedded-content/cross-domain-iframe.sub-ref.html
-  (a frame the painter never enters)"
-html/rendering/replaced-elements/embedded-content/tall-cross-domain-iframe-in-scrolled.sub.html:
-- "== html/rendering/replaced-elements/embedded-content/tall-cross-domain-iframe-in-scrolled.sub-ref.html
-  (a frame the painter never enters)"
 html/rendering/replaced-elements/embedded-content/video-controls-vertical-writing-mode.html:
 - "== html/rendering/replaced-elements/embedded-content/video-controls-vertical-writing-mode-ref.html
   (both renderings blank)"
@@ -57664,9 +57544,6 @@ html/rendering/replaced-elements/the-select-element/select-1-block-size.html:
 - "== html/rendering/replaced-elements/the-select-element/select-1-block-size-ref.html"
 html/rendering/replaced-elements/the-select-element/select-1-line-height.html:
 - "== html/rendering/replaced-elements/the-select-element/select-1-line-height-ref.html"
-html/rendering/replaced-elements/the-select-element/select-adopted.html:
-- "== html/rendering/replaced-elements/the-select-element/select-adopted-ref.html
-  (a frame the painter never enters)"
 html/rendering/replaced-elements/the-select-element/select-empty.html:
 - "== html/rendering/replaced-elements/the-select-element/select-empty-ref.html"
 html/rendering/sections/headingoffset-and-headingreset.html:
@@ -57682,6 +57559,8 @@ html/rendering/the-details-element/details-pseudo-elements-001.html:
 - "== html/rendering/the-details-element/details-pseudo-elements-001-ref.html"
 html/rendering/the-details-element/details-pseudo-elements-002.html:
 - "== html/rendering/the-details-element/details-pseudo-elements-002-ref.html"
+html/rendering/the-details-element/details-pseudo-elements-003.html:
+- "== html/rendering/the-details-element/details-pseudo-elements-003-ref.html"
 html/rendering/the-details-element/details-pseudo-elements-004.html:
 - "== html/rendering/the-details-element/details-pseudo-elements-004-ref.html"
 html/rendering/the-details-element/details-pseudo-elements-005.html:
@@ -58012,29 +57891,21 @@ html/semantics/forms/the-select-element/customizable-select/select-appearance-di
 html/semantics/forms/the-select-element/customizable-select/select-appearance-disabled.html:
 - "== html/semantics/forms/the-select-element/customizable-select/select-appearance-disabled-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-bottom-left-scroller.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-bottom-left-scroller-ref.html
-  (a frame the painter never enters)"
+- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-bottom-left-scroller-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-bottom-left.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-bottom-left-ref.html
-  (a frame the painter never enters)"
+- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-bottom-left-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-bottom-right-scroller.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-bottom-right-scroller-ref.html
-  (a frame the painter never enters)"
+- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-bottom-right-scroller-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-bottom-right.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-bottom-right-ref.html
-  (a frame the painter never enters)"
+- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-bottom-right-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-top-left-scroller.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-top-left-scroller-ref.html
-  (a frame the painter never enters)"
+- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-top-left-scroller-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-top-left.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-top-left-ref.html
-  (a frame the painter never enters)"
+- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-top-left-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-top-right-scroller.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-top-right-scroller-ref.html
-  (a frame the painter never enters)"
+- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-top-right-scroller-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-top-right.html:
-- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-top-right-ref.html
-  (a frame the painter never enters)"
+- "== html/semantics/forms/the-select-element/customizable-select/select-appearance-fallback-top-right-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-appearance-font-inheriting.html:
 - "== html/semantics/forms/the-select-element/customizable-select/select-appearance-font-inheriting-ref.html"
 html/semantics/forms/the-select-element/customizable-select/select-appearance-hover.html:
@@ -58314,9 +58185,6 @@ html/semantics/interactive-elements/the-dialog-element/inertness-with-modal-dial
   of the outer iframe aren't marked as inert.
 html/semantics/interactive-elements/the-dialog-element/modal-dialog-generated-content.html:
 - "== html/semantics/interactive-elements/the-dialog-element/modal-dialog-generated-content-ref.html"
-html/semantics/interactive-elements/the-dialog-element/modal-dialog-in-iframe.html:
-- "== html/semantics/interactive-elements/the-dialog-element/modal-dialog-in-iframe-ref.html
-  (a frame the painter never enters)"
 html/semantics/interactive-elements/the-dialog-element/modal-dialog-in-object.html:
 - "== html/semantics/interactive-elements/the-dialog-element/modal-dialog-in-object-ref.html
   (both renderings blank)"
@@ -58353,9 +58221,6 @@ html/semantics/popovers/popover-focus-slotted.html:
 - Tabbing forward out of a <slot popover> should not hang.
 html/semantics/popovers/popover-hidden-appearance.html:
 - "== compat/green-ref.html (reference not vendored)"
-html/semantics/popovers/popover-iframe-backdrop.html:
-- "== html/semantics/popovers/popover-img-backdrop-ref.html (a frame the painter never
-  enters)"
 html/semantics/popovers/popover-light-dismiss-contextmenu.html:
 - Popovers should not be light dismissed during contextmenu event.
 html/semantics/popovers/popover-light-dismiss-scroll-within.html:
@@ -58560,8 +58425,6 @@ input-events/select-event-drag-remove.html:
 # the test or the text changes.
 intersection-observer/clip-path-animation.html:
 - clip-path-animation
-intersection-observer/cross-origin-tall-iframe-rendering.sub.html:
-- "== intersection-observer/cross-origin-tall-iframe-rendering-ref.html"
 intersection-observer/nested-cross-origin-iframe.sub.html:
 - IntersectionObserver with `implicit root` in a nested cross-origin iframe works
 intersection-observer/root-margin.html:
@@ -58683,8 +58546,6 @@ preload/preload-imagesrcset-no-href.html:
 - Dynamically added preload with imagesrcset (x descriptors) and no href
 - Inline preload link with imagesrcset and no href fires load event
 - "[harness] TIMEOUT"
-preload/preload-in-data-doc.html:
-- "== preload/preload-in-data-doc-ref.html (a frame the painter never enters)"
 preload/preload-referrer-policy.html:
 - "[harness] TIMEOUT"
 - referrer policy ( -> , header, cross-origin)
@@ -59038,8 +58899,6 @@ resize-observer/fragments.html:
 - Adding 2nd fragment
 - Resizing 2nd fragment
 - Resizing all fragments
-resize-observer/iframe-same-origin.html:
-- "== resize-observer/iframe-same-origin-ref.html (a frame the painter never enters)"
 resize-observer/scrollbars.html:
 - ResizeObserver content-box size and scrollbars
 resource-timing/SO-XO-SO-redirect-chain-tao.https.html:
@@ -59515,8 +59374,7 @@ service-workers/service-worker/static-router-mutiple-conditions.https.html:
 - Multiple conditions including requestDestination work with `and` operation
 - "[harness] TIMEOUT"
 service-workers/service-worker/svg-target-reftest.https.html:
-- "== service-workers/service-worker/resources/svg-target-reftest-001.html (a frame
-  the painter never enters)"
+- "== service-workers/service-worker/resources/svg-target-reftest-001.html"
 service-workers/service-worker/unregister-immediately-during-extendable-events.https.html:
 - Clear-Site-Data must fail pending subresource fetch events.
 - "[harness] TIMEOUT"
@@ -59628,8 +59486,6 @@ shadow-dom/scroll-to-the-fragment-in-shadow-tree.html:
 - The user agent should scroll to an element with an ID exactly equal to the decoded
   fragid in the document tree even if there was another element with the same ID inside
   an open shadow tree earlier in tree order
-shadow-dom/shadow-style-invalidation-vw-units.html:
-- "== shadow-dom/shadow-style-invalidation-vw-units-ref.html"
 shadow-dom/wheel-event-related-target.html:
 - wheel relatedTarget should be retargeted to shadow host when entering shadow DOM
 streams/readable-streams/global.html:
@@ -59808,15 +59664,10 @@ web-animations/interfaces/TimelineTrigger/constructor.html:
 - Multiple timelines not supported
 web-animations/responsive/animation-on-pseudo-to-display-none.html:
 - display:none via a CSS animation on a pseudo-element does not cancel the animation.
-web-animations/responsive/background-color-animation-plus-opacity.html:
-- "== web-animations/responsive/background-color-animation-plus-opacity-ref.html"
 web-animations/responsive/fontSize.html:
 - Font size initial responsive to style changes
 web-animations/responsive/shapeOutside.html:
 - Neutral path() keyframes invalidate when the underlying <shape-box> changes
-web-animations/responsive/toggle-animated-iframe-visibility.html:
-- "== web-animations/responsive/toggle-animated-iframe-visibility-ref.html (a frame
-  the painter never enters)"
 web-animations/timing-model/animations/invalidating-animation-before-start-time-synced.html:
 - Animation invalidated before startTime is set doesn't affect startTime
 web-animations/timing-model/animations/reversing-an-animation.html:

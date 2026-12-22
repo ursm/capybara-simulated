@@ -22,6 +22,9 @@ input[type=hidden i] { display: none !important; }
 /* 15.4.2 Embedded content: an `<audio>` with no controls renders nothing. */
 audio:not([controls]) { display: none !important; }
 
+/* The initial value of `color` is `CanvasText` (CSS Color 4 § 9.1), the root's in its own colour scheme. */
+:root { color: CanvasText; }
+
 /* 15.3.2 The page */
 html, body { display: block; }
 

@@ -29780,12 +29780,6 @@ content-security-policy/embedded-enforcement/subsumption_algorithm-unsafe_inline
     Working Draft untouched since 2018 that only Chromium ships — Firefox and Safari
     never implemented `<iframe csp>` / `Sec-Required-CSP`). Out of scope per CLAUDE.md
     rule 1 ("Unratified specs default OUT"); re-audit if a second engine ships it.'
-content-security-policy/generic/image-document-ignores-csp-for-loading-main-image.tentative.html:
-- name: "== content-security-policy/generic/image-document-ignores-csp-for-loading-main-image-ref.html
-    (a frame the painter never enters)"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 content-security-policy/img-src/css-filter-blocked.tentative.html:
 - name: 'Blocked CSS filter: SVG'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -71610,16 +71604,6 @@ html/rendering/non-replaced-elements/the-page/Document-documentElement-remove-cl
     blank-comparison guard (WptRunner::REFTEST_BLANK_SUFFIX) cannot tell this apart
     from a painter that drew nothing — which is exactly the case that comment says
     belongs here with this reason. No driver fix can ever clear it.'
-html/rendering/replaced-elements/the-textarea-element/textarea-padding-bstart-moves-content-001.tentative.html:
-- name: "== html/rendering/replaced-elements/the-textarea-element/textarea-padding-bstart-moves-content-001-ref.html"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-html/rendering/replaced-elements/the-textarea-element/textarea-padding-istart-moves-content-001.tentative.html:
-- name: "== html/rendering/replaced-elements/the-textarea-element/textarea-padding-istart-moves-content-001-ref.html"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 html/rendering/widgets/baseline-alignment-and-overflow.tentative.html:
 - name: '<input type="checkbox" style="overflow: hidden; appearance: auto;">'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
