@@ -268,7 +268,7 @@ module WptRunner
   # fall through (handler missing / python3 unavailable / malformed output) so the
   # caller serves the source as text as before. The request goes as one JSON line and
   # its body's bytes; the answer comes as one JSON metadata line then the raw body
-  # bytes — binary-safe.
+  # bytes — binary-safe. The seconds it slept are the server's (`SleepHook.slept`), or the block's where one is given.
   def run_py_handler(pyfile, req, env)
     input = env['rack.input']
     body  = input ? input.read.to_s : ''
@@ -359,10 +359,56 @@ module WptRunner
     # which the driver takes from the request's env (Browser::REASON_PHRASE_ENV).
     req.env[REASON_PHRASE_ENV] ||= meta['status_text'].to_s if meta['status_text']
     # (…the time its `time.sleep`s modeled the server's, as an app's sleep is)
-    Capybara::Simulated::SleepHook.slept(meta['slept'].to_f) if meta['slept'].to_f.positive?
+    slept = meta['slept'].to_f
+    if block_given?
+      yield slept
+    elsif slept.positive?
+      Capybara::Simulated::SleepHook.slept(slept)
+    end
     [meta['status'].to_i, hdrs, [rbody]]
   rescue StandardError, JSON::ParserError
     nil
+  end
+
+  # The reports a test's pages had sent, asked of the handler that takes them (`report.py`): it sleeps until as many as it
+  # is asked for are in, `timeout` seconds at most, while the page that asks goes on to have them sent. So an XHR, which a
+  # response may come to later (`rack.hijack`), is answered as they are in, or once the page's clock has gone that far on —
+  # the handler asked again as each report comes — and any other request with what is in once those on their way are.
+  def report_handler(pyfile, req, env)
+    unless req.get?
+      answer = run_py_handler(pyfile, req, env)
+      @reports_taken = @reports_taken.to_i + 1
+      return answer
+    end
+    session.driver.await_reports
+    return run_py_handler(pyfile, req, env) unless env['rack.hijack?']
+
+    timeout = req.GET['timeout'].to_f
+    drain   = @drain
+    over    = drain.ms + timeout * 1000
+    io      = env['rack.hijack'].call
+    Thread.new do
+      taken = nil
+      while drain.equal?(@drain)
+        late = drain.ms >= over
+        if late || taken != @reports_taken
+          taken = @reports_taken
+          slept = 0
+          status, headers, body = run_py_handler(pyfile, req, env) {|s| slept = s }
+          break io.write(http_response(status, headers, body.join)) if late || slept < timeout
+        end
+        sleep 0.002
+      end
+    rescue SystemCallError, IOError
+      nil # (…the page gone, and its request with it)
+    ensure
+      io.close
+    end
+    [200, {}, []]
+  end
+  def http_response(status, headers, body)
+    fields = headers.merge('content-length' => body.bytesize, 'connection' => 'close')
+    "HTTP/1.1 #{status} \r\n#{fields.map {|name, value| "#{name}: #{value}\r\n" }.join}\r\n".b << body.b
   end
 
   # wptserve's `header(name,value[,append])` pipe: a response header set. (…a `\,` in its value a comma, as wptserve's pipe
@@ -533,6 +579,7 @@ module WptRunner
       # needs a valid wss port to route to the same WS server (scheme/port ignored on dispatch).
       when /\Aports\[h2\]\[\d+\]\z/    then SUB_WSS_PORT
       when 'location[scheme]'          then scheme
+      when 'location[server]'          then "#{scheme}://#{loc_host}"
       when 'location[host]'            then loc_host
       when 'location[port]'            then cur_port
       when 'location[path]'            then req_path
@@ -1011,7 +1058,7 @@ module WptRunner
         if path.end_with?('.py')
           pyfile = File.expand_path(File.join(WptRunner::ROOT, path))
           if pyfile.start_with?(WptRunner::ROOT + '/') && File.file?(pyfile)
-            resp = WptRunner.run_py_handler(pyfile, req, env)
+            resp = path.end_with?('/reporting/resources/report.py') ? WptRunner.report_handler(pyfile, req, env) : WptRunner.run_py_handler(pyfile, req, env)
             next resp if resp
           end
         end
@@ -1130,7 +1177,7 @@ module WptRunner
   # under a hard `timeout -s KILL` and found crasher-free — the earlier
   # infinite-loop concern was in dom/ HTML files, not this JS slice. (.tentative
   # files auto-route to out-of-scope, so a tentative window.js here self-excludes.)
-  JS_TREES = '{clipboard-apis,editing/plaintext-only,editing/whitespaces,editing/other,editing/run,dom,hr-time,resource-timing,css/css-font-loading,url,encoding,FileAPI,html/webappapis/timers,html/webappapis/microtask-queuing,html/webappapis/dynamic-markup-insertion,html/webappapis/scripting/events,xhr,html/dom,html/semantics/interactive-elements,html/semantics/popovers,close-watcher,html/interaction/focus,html/semantics/forms,custom-elements,html/rendering,html/webappapis/atob,html/webappapis/structured-clone,webmessaging,input-events,fetch/api,fetch/data-urls,fetch/h1-parsing,fetch/content-length,fetch/metadata,html/semantics/document-metadata/the-meta-element,cookies,urlpattern,service-workers,webstorage,websockets,eventsource,web-animations,WebCryptoAPI,css/geometry,selection,IndexedDB,web-locks,streams,requestidlecallback,wasm/serialization,wasm/webapi,html/browsers/windows,html/browsers/the-window-object,html/browsers/the-windowproxy-exotic-object,html/browsers/history/the-location-interface,html/browsers/history/the-history-interface,html/browsers/origin/cross-origin-objects,html/browsers/browsing-the-web/navigating-across-documents,html/cross-origin-opener-policy,html/semantics/scripting-1/the-script-element/module,html/semantics/scripting-1/the-script-element/import-attributes,html/semantics/scripting-1/the-script-element/json-module,html/semantics/scripting-1/the-script-element/css-module,html/semantics/scripting-1/the-script-element/text-module,import-maps,fetch/http-cache,content-security-policy,html/browsers/sandboxing,intersection-observer,resize-observer}'
+  JS_TREES = '{clipboard-apis,editing/plaintext-only,editing/whitespaces,editing/other,editing/run,dom,hr-time,resource-timing,css/css-font-loading,url,encoding,FileAPI,html/webappapis/timers,html/webappapis/microtask-queuing,html/webappapis/dynamic-markup-insertion,html/webappapis/scripting/events,xhr,html/dom,html/semantics/interactive-elements,html/semantics/popovers,close-watcher,html/interaction/focus,html/semantics/forms,custom-elements,html/rendering,html/webappapis/atob,html/webappapis/structured-clone,webmessaging,input-events,fetch/api,fetch/data-urls,fetch/h1-parsing,fetch/content-length,fetch/metadata,html/semantics/document-metadata/the-meta-element,cookies,urlpattern,service-workers,webstorage,websockets,eventsource,web-animations,WebCryptoAPI,css/geometry,selection,IndexedDB,web-locks,streams,requestidlecallback,wasm/serialization,wasm/webapi,html/browsers/windows,html/browsers/the-window-object,html/browsers/the-windowproxy-exotic-object,html/browsers/history/the-location-interface,html/browsers/history/the-history-interface,html/browsers/origin/cross-origin-objects,html/browsers/browsing-the-web/navigating-across-documents,html/cross-origin-opener-policy,html/semantics/scripting-1/the-script-element/module,html/semantics/scripting-1/the-script-element/import-attributes,html/semantics/scripting-1/the-script-element/json-module,html/semantics/scripting-1/the-script-element/css-module,html/semantics/scripting-1/the-script-element/text-module,import-maps,fetch/http-cache,content-security-policy,html/browsers/sandboxing,intersection-observer,resize-observer,reporting}'
   # (…each a vendored tree, or inside one: a name that is neither would scan nothing and say so nowhere)
   JS_TREES[1..-2].split(',').each do |tree|
     raise "JS_TREES names #{tree}, which is not vendored" unless VENDORED_TREES.any? {|v| tree == v || tree.start_with?("#{v}/") || v.start_with?("#{tree}/") }
@@ -1543,6 +1590,8 @@ module WptRunner
     FileUtils.rm_f(Dir.glob(File.join(stash_dir, '*')))
   end
 
+  Drain = Struct.new(:ms)
+
   # Run a SINGLE (rel, variant-query) pair. `query` is '' for a no-variant file.
   # (`page` the one it is visited at — a JS test's wrapper for one of its globals)
   def run_one(rel, query = '', page = js_test?(rel) ? any_js_pages(rel).first.last : rel)
@@ -1550,6 +1599,8 @@ module WptRunner
     cross   = !origin.nil?
     drop_session! if cross
     prepare_session!
+    # (…how far the run has taken the page's clock, for a handler that answers by it: `report_handler`)
+    @drain = Drain.new(0)
     s = session
     # A variant query (if any) is appended to the visited URL.
     visit = "#{page}#{query}"
@@ -1584,6 +1635,7 @@ module WptRunner
       # it each frame doesn't perturb the cadence the loop maintains.
       frame  = s.driver.run_event_loop_frame(advance ? FRAME_MS : 0)
       steps += 1 if advance
+      @drain.ms = steps * FRAME_MS
       # Read OUR completion sentinel (the reporter's `__wptResults`) with the same
       # clock-free `peek_script` — returns the results object once set, nil before —
       # so polling it each frame doesn't perturb the cadence the loop maintains.

@@ -299,6 +299,10 @@
     // only those of the active document's address, which is all a test that starts from none tells apart.
     delete_all_cookies: function () {
       try { W.RustyRacer.host.deleteAllCookies(); return Promise.resolve(); } catch (e) { return Promise.reject(e); }
+    },
+    // WebDriver "Generate Test Report" (Reporting API §7.1): the engine's own (reporting.js), once the command gets there.
+    generate_test_report: function (message) {
+      return settled().then(function () { W.RustyRacer.steps.generateTestReport(String(message)); });
     }
   };
 

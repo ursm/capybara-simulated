@@ -78,8 +78,6 @@ clipboard-apis/permissions-policy/clipboard-read/clipboard-read-enabled-by-permi
 : - Permissions-Policy header clipboard-write=* allows cross-origin iframes.
 clipboard-apis/permissions/readText-granted.https.html:
 - navigator.clipboard.readText() succeeds when permission granted
-content-security-policy/base-uri/report-uri-does-not-respect-base-uri.sub.html:
-- Violation report status OK.
 content-security-policy/connect-src/connect-src-webtransport-allowed.sub.https.html:
 - CSP connect-src url vs WebTransport. Expecting connect-src
 - CSP connect-src url vs WebTransport. Expecting undefined
@@ -99,10 +97,6 @@ content-security-policy/frame-ancestors/frame-ancestors-nested-cross-in-cross-st
 content-security-policy/frame-ancestors/frame-ancestors-nested-cross-in-cross-url-allow.html:
 - A 'frame-ancestors' CSP directive with a URL value should block or allow rendering
   in nested frames as appropriate.
-content-security-policy/frame-ancestors/report-blocked-frame.sub.html:
-- Violation report status OK.
-content-security-policy/frame-ancestors/report-only-frame.sub.html:
-- Violation report status OK.
 content-security-policy/frame-src/frame-src-cross-origin-same-document-navigation.window.js:
 - frame-src-cross-origin-same-document-navigation
 content-security-policy/frame-src/frame-src-redirect.html:
@@ -1160,17 +1154,9 @@ content-security-policy/generic/filesystem-urls-match-filesystem.sub.html:
 - 'Expecting logs: ["PASS (1/1)"]'
 content-security-policy/generic/image-document-applies-csp.html:
 - Image document correctly applies CSP to other subresources.
-content-security-policy/generic/no-default-src.sub.html:
-- Violation report status OK.
-content-security-policy/generic/policy-inherited-correctly-by-plznavigate.html:
-- Violation report status OK.
 content-security-policy/img-src/icon-blocked.sub.html:
 - Test that spv event is fired
 - "[harness] TIMEOUT"
-content-security-policy/inheritance/blob-url-in-child-frame-self-navigate-inherits.sub.html:
-- Violation report status OK.
-content-security-policy/inheritance/blob-url-in-main-window-self-navigate-inherits.sub.html:
-- Violation report status OK.
 content-security-policy/inheritance/history.sub.html:
 - 'History navigation: blob URL document is navigated back from history (without bfcache
   on Firefox) cross-origin.'
@@ -1178,13 +1164,6 @@ content-security-policy/inheritance/history.sub.html:
   on Firefox) same-origin.'
 - 'History navigation: blob URL document is navigated back from history cross-origin.'
 - 'History navigation: blob URL document is navigated back from history same-origin.'
-content-security-policy/inheritance/iframe-all-local-schemes-inherit-self.sub.html:
-- "<iframe sandbox src='blob:...'>'s inherits policy. (opaque origin sandbox)"
-- "<iframe src='blob:...'>'s inherits policy."
-- "<iframe src='data:...'>'s inherits policy."
-- "<iframe src='javascript:...'>'s inherits policy."
-- "<iframe srcdoc>'s inherits policy."
-- "<iframe>'s about:blank inherits policy."
 content-security-policy/inheritance/inheritance-from-initiator.sub.html:
 - 'blob: Changing contentWindow.location inherits from who changed it (apart from
   javascript:, which keeps target policies, and blob:, which always inherits from
@@ -1200,45 +1179,6 @@ content-security-policy/inheritance/inheritance-from-initiator.sub.html:
 content-security-policy/inheritance/javascript-url-open-in-main-window.html:
 - Executing Javascript URL keeps enforcing previous CSPs of the document.
 - "[harness] TIMEOUT"
-content-security-policy/inheritance/sandboxed-blob-scheme.html:
-- Violation report status OK.
-content-security-policy/inheritance/sandboxed-data-scheme.html:
-- Violation report status OK.
-content-security-policy/inheritance/unsandboxed-blob-scheme.html:
-- Violation report status OK.
-content-security-policy/inheritance/unsandboxed-data-scheme.html:
-- Violation report status OK.
-content-security-policy/inside-worker/dedicatedworker-connect-src.html:
-- "[harness] TIMEOUT"
-- dedicatedworker-connect-src
-content-security-policy/inside-worker/dedicatedworker-report-only.html:
-- "[harness] TIMEOUT"
-- "[harness] no subtests"
-content-security-policy/inside-worker/dedicatedworker-script-src.html:
-- "[harness] TIMEOUT"
-- dedicatedworker-script-src
-content-security-policy/inside-worker/dedicatedworker-worker-src.html:
-- "[harness] TIMEOUT"
-- "[harness] no subtests"
-content-security-policy/inside-worker/serviceworker-connect-src.https.sub.html:
-- serviceworker-connect-src
-- serviceworker-connect-src 1
-- serviceworker-connect-src 2
-content-security-policy/inside-worker/serviceworker-report-only.https.sub.html:
-- serviceworker-report-only
-content-security-policy/inside-worker/serviceworker-script-src.https.sub.html:
-- serviceworker-script-src
-- serviceworker-script-src 1
-- serviceworker-script-src 2
-content-security-policy/inside-worker/sharedworker-connect-src.sub.html:
-- "[harness] TIMEOUT"
-- sharedworker-connect-src
-content-security-policy/inside-worker/sharedworker-report-only.sub.html:
-- "[harness] TIMEOUT"
-- "[harness] no subtests"
-content-security-policy/inside-worker/sharedworker-script-src.sub.html:
-- "[harness] TIMEOUT"
-- sharedworker-script-src
 content-security-policy/media-src/media-src-7_1.html:
 - In-policy async video source element
 - In-policy async video src
@@ -1259,8 +1199,6 @@ content-security-policy/media-src/media-src-redir-bug.sub.html:
 - Should not fire policy violation events
 - "[harness] TIMEOUT"
 - in-policy async video src w/redir
-content-security-policy/navigation/javascript-url-navigation-evaluated-to-string-inherits-csp.html:
-- Violation report status OK.
 content-security-policy/navigation/to-javascript-parent-initiated-child-csp.html:
 - |-
   Should not have executed the javascript URL for
@@ -1285,8 +1223,6 @@ content-security-policy/nonce-hiding/dangling-html-or-body.html:
 - Nonces don't leak via CSS side-channels when a dangling html is injected.
 content-security-policy/nonce-hiding/script-nonces-hidden.html:
 - Custom elements expose the correct events.
-content-security-policy/object-src/object-src-no-url-allowed.html:
-- Violation report status OK.
 content-security-policy/object-src/object-src-no-url-blocked.html:
 - Should block the object and fire a spv
 - "[harness] TIMEOUT"
@@ -1299,20 +1235,6 @@ content-security-policy/object-src/object-src-no-url-empty-source-list-blocked.h
 content-security-policy/object-src/object-src-no-url-empty-source-list-embed-blocked.html:
 - Empty object-src source list should block the embed and fire a spv
 - "[harness] TIMEOUT"
-content-security-policy/object-src/object-src-url-allowed-img-src-none.html:
-- Violation report status OK.
-content-security-policy/object-src/object-src-url-allowed.html:
-- Violation report status OK.
-content-security-policy/object-src/object-src-url-embed-allowed-img-src-none.html:
-- Violation report status OK.
-content-security-policy/object-src/object-src-url-embed-allowed.html:
-- Violation report status OK.
-content-security-policy/object-src/object-src-url-redirect-allowed.html:
-- Violation report status OK.
-content-security-policy/plugin-types/plugin-types-does-not-block-pdf-embed.html:
-- Violation report status OK.
-content-security-policy/plugin-types/plugin-types-ignored.html:
-- Violation report status OK.
 content-security-policy/report-hash/default-src.https.window.js:
 - "[harness] ERROR"
 - "[harness] no subtests"
@@ -1340,53 +1262,14 @@ content-security-policy/report-hash/script-src-sha512.https.window.js:
 content-security-policy/report-hash/script-src.https.window.js:
 - "[harness] ERROR"
 - "[harness] no subtests"
-content-security-policy/reporting-api/dedicated-worker-correct-url-in-report.html:
-- "[harness] TIMEOUT"
-- dedicated-worker-correct-url-in-report
-- dedicated-worker-correct-url-in-report 1
-content-security-policy/reporting-api/report-to-directive-allowed-in-meta.https.sub.html:
-- Report is observable to ReportingObserver
-- Violation report status OK.
-content-security-policy/reporting-api/reporting-api-doesnt-send-reports-without-violation.https.sub.html:
-- Violation report status OK.
-content-security-policy/reporting-api/reporting-api-report-only-sends-reports-on-violation.https.sub.html:
-- Violation report status OK.
-content-security-policy/reporting-api/reporting-api-report-to-only-sends-reports-to-first-endpoint.https.sub.html:
-- Violation report status OK.
-content-security-policy/reporting-api/reporting-api-report-to-overrides-report-uri-1.https.sub.html:
-- Violation report status OK.
-content-security-policy/reporting-api/reporting-api-report-to-overrides-report-uri-2.https.sub.html:
-- Violation report status OK.
 content-security-policy/reporting-api/reporting-api-sends-reports-on-violation-2.https.sub.html:
 - Report is observable to ReportingObserver
-- Violation report status OK.
-content-security-policy/reporting-api/reporting-api-sends-reports-on-violation.https.sub.html:
-- Report is observable to ReportingObserver
-- Violation report status OK.
 content-security-policy/reporting-api/reporting-api-works-on-frame-ancestors.https.sub.html:
-- No report to parent.
 - Violation report status OK.
-content-security-policy/reporting-api/reporting-api-works-on-frame-src.https.sub.html:
-- Violation report status OK.
-content-security-policy/reporting/link-preload-from-header-report-only-nonce.sub.html:
-- Report should not be sent for an allowed link preload
-content-security-policy/reporting/link-preload-report-only-nonce.sub.html:
-- Report should not be sent for an allowed link preload
-content-security-policy/reporting/multiple-report-policies.html:
-- 1-Violation report status OK
-- 2-Violation report status OK
 content-security-policy/reporting/post-redirect-stacktrace.https.html:
 - CSP report do not leak cross-origin post-redirect URL
 - CSP report do not leak cross-site post-redirect URL
-- "[harness] ERROR"
-content-security-policy/reporting/report-and-enforce.html:
-- Violation report status OK.
-content-security-policy/reporting/report-blocked-data-uri.html:
-- Violation report status OK.
-content-security-policy/reporting/report-blocked-uri-cross-origin.sub.html:
-- Violation report status OK.
-content-security-policy/reporting/report-blocked-uri.html:
-- Violation report status OK.
+- "[harness] TIMEOUT"
 content-security-policy/reporting/report-clips-sample.https.html:
 - Async Function constructor is also clipped.
 - AsyncGenerator Function constructor is also clipped.
@@ -1395,50 +1278,9 @@ content-security-policy/reporting/report-clips-sample.https.html:
 - Trusted Types violation sample is clipped to 40 characters excluded the sink name.
 - Unsafe eval violation sample is clipped to 40 characters.
 - Unsafe indirect eval violation sample is clipped to 40 characters.
-content-security-policy/reporting/report-cross-origin-no-cookies.sub.html:
-- Test report cookies.
-- Violation report status OK.
-content-security-policy/reporting/report-frame-ancestors-no-parent-cookies.sub.html:
-- Test report cookies.
-- Violation report status OK.
-content-security-policy/reporting/report-frame-ancestors-with-x-frame-options.sub.html:
-- Violation report status OK.
-content-security-policy/reporting/report-frame-ancestors.sub.html:
-- Violation report status OK.
-content-security-policy/reporting/report-multiple-violations-01.html:
-- Test number of sent reports.
-- Violation report status OK.
 content-security-policy/reporting/report-multiple-violations-02.html:
 - Test number of sent reports.
-- Violation report status OK.
-content-security-policy/reporting/report-only-cross-origin-frame.sub.html:
-- Violation report status OK.
-content-security-policy/reporting/report-only-in-meta.sub.html:
-- Violation report status OK.
-content-security-policy/reporting/report-only-unsafe-eval.html:
-- Violation report status OK.
 content-security-policy/reporting/report-original-url-on-mixed-content-frame.https.sub.html:
-- Violation report status OK.
-content-security-policy/reporting/report-original-url.sub.html:
-- Violation report status OK.
-content-security-policy/reporting/report-preload-and-consume.https.html:
-- Reporting endpoints received credentials.
-content-security-policy/reporting/report-same-origin-with-cookies.html:
-- Test report cookies.
-- Violation report status OK.
-content-security-policy/reporting/report-uri-effective-directive.html:
-- Violation report status OK.
-content-security-policy/reporting/report-uri-from-child-frame.html:
-- Violation report status OK.
-content-security-policy/reporting/report-uri-from-inline-javascript.html:
-- Violation report status OK.
-content-security-policy/reporting/report-uri-from-javascript.html:
-- Violation report status OK.
-content-security-policy/reporting/report-uri-multiple-reversed.html:
-- Violation report status OK.
-content-security-policy/reporting/report-uri-multiple.html:
-- Violation report status OK.
-content-security-policy/reporting/report-uri-scheme-relative.html:
 - Violation report status OK.
 content-security-policy/sandbox/autoplay-disabled-by-csp.html:
 - "[harness] ERROR"
@@ -1447,8 +1289,6 @@ content-security-policy/script-src/audioworklet-eval-blocked.https.html:
 - eval() in an AudioWorklet should be blocked by CSP
 content-security-policy/script-src/audioworklet-trusted-types-eval-blocked.https.html:
 - eval() in an AudioWorklet should be blocked by CSP
-content-security-policy/script-src/eval-allowed-in-report-only-mode-and-sends-report.html:
-- Violation report status OK.
 content-security-policy/script-src/nonce-enforce-blocked.html:
 - Unnonced scripts generate reports.
 content-security-policy/script-src/script-src-trusted_types_eval_DedicatedWorker.html:
@@ -1501,8 +1341,6 @@ content-security-policy/style-src/style-allowed.sub.html:
 - 'Expecting logs: ["PASS"]'
 content-security-policy/style-src/style-blocked.html:
 - document.styleSheets should contain an item for the blocked CSS.
-content-security-policy/style-src/style-src-multiple-policies-multiple-hashing-algorithms.html:
-- Violation report status OK.
 content-security-policy/wasm-unsafe-eval/postMessage-wasm-module.html:
 - Got the expected securitypolicyviolation in the iframe
 - "[harness] TIMEOUT"
@@ -1552,10 +1390,6 @@ cookies/samesite/get_all_cookies-default-samesite.html:
 - Get all cookies w/ default SameSite
 cookies/samesite/get_named_cookie-default-samesite.html:
 - Get Named cookie  w/ default SameSite
-cookies/secure/set-from-dom.https.sub.html:
-- "'secure' cookie visible in HTTP request"
-cookies/secure/set-from-http.https.sub.html:
-- "'secure' cookie sent in HTTP request"
 cookies/secure/set-from-wss.https.sub.html:
 - "'secure' cookie not sent in HTTP request"
 cookies/value/value-ctl.html:
@@ -55781,11 +55615,6 @@ fetch/metadata/redirect/redirect-http-upgrade.sub.html:
 fetch/metadata/redirect/redirect-https-downgrade.sub.html:
 - Https downgrade track
 - "[harness] TIMEOUT"
-fetch/metadata/report.https.sub.html:
-- "[harness] ERROR"
-- cross-site report
-- same-origin report
-- same-site report
 fetch/metadata/track.https.sub.html:
 - Cross-Site track
 - Same-Origin track
@@ -58695,40 +58524,6 @@ html/webappapis/scripting/events/event-handler-idl-attribute-realm.window.js:
   global
 - Event handler IDL attributes must return a function from the element's document's
   realm
-import-maps/http-url-like-specifiers.sub.html:
-- "{{location[server]}}/import-maps/resources/log.js?pipe=sub&name=cross-origin-foo:
-  <script src type=module>"
-- "{{location[server]}}/import-maps/resources/log.js?pipe=sub&name=cross-origin-foo:
-  <script src type=text/javascript>"
-- "{{location[server]}}/import-maps/resources/log.js?pipe=sub&name=cross-origin-foo:
-  dynamic import (from module)"
-- "{{location[server]}}/import-maps/resources/log.js?pipe=sub&name=cross-origin-foo:
-  dynamic import (from text/javascript)"
-- "{{location[server]}}/import-maps/resources/log.js?pipe=sub&name=cross-origin-foo:
-  static import"
-- "{{location[server]}}/import-maps/resources/log.js?pipe=sub&name=foo: <script src
-  type=module>"
-- "{{location[server]}}/import-maps/resources/log.js?pipe=sub&name=foo: <script src
-  type=text/javascript>"
-- "{{location[server]}}/import-maps/resources/log.js?pipe=sub&name=foo: dynamic import
-  (from module)"
-- "{{location[server]}}/import-maps/resources/log.js?pipe=sub&name=foo: dynamic import
-  (from text/javascript)"
-- "{{location[server]}}/import-maps/resources/log.js?pipe=sub&name=foo: static import"
-- "{{location[server]}}/import-maps/resources/log.js?pipe=sub&name=to-bare: <script
-  src type=module>"
-- "{{location[server]}}/import-maps/resources/log.js?pipe=sub&name=to-bare: <script
-  src type=text/javascript>"
-- "{{location[server]}}/import-maps/resources/log.js?pipe=sub&name=to-data: <script
-  src type=module>"
-- "{{location[server]}}/import-maps/resources/log.js?pipe=sub&name=to-data: <script
-  src type=text/javascript>"
-- "{{location[server]}}/import-maps/resources/log.js?pipe=sub&name=to-data: dynamic
-  import (from module)"
-- "{{location[server]}}/import-maps/resources/log.js?pipe=sub&name=to-data: dynamic
-  import (from text/javascript)"
-- "{{location[server]}}/import-maps/resources/log.js?pipe=sub&name=to-data: static
-  import"
 import-maps/multiple-import-maps/already-resolved-dropped.html:
 - Rules for already resolved modules are dropped
 import-maps/not-overridden/dynamic.html:
@@ -58863,56 +58658,17 @@ preload/onerror-event.html:
 - Makes sure that preloaded resources trigger the onerror event
 preload/onload-event.html:
 - Makes sure that preloaded resources trigger the onload event
-preload/prefetch-accept.html:
-- Document prefetch should send the exact Accept header as navigation
-preload/prefetch-cache.html:
-- Prefetch should populate the HTTP cache
-- 'Prefetch should respect cache-control: max-age=0'
-- 'Prefetch should respect cache-control: no-cache'
-- 'Prefetch should respect cache-control: no-store'
 preload/prefetch-document.html:
-- Document prefetch should send the exact Accept header as navigation
-- different-site document prefetch with 'as=document' should not be consumed
-- different-site document prefetch without 'as' should not be consumed
 - same origin document prefetch without 'as' should be consumed
-- same-site different-origin document prefetch without 'as' should not be consumed
 preload/prefetch-events.html:
 - Prefetch should do nothing with an invalid href
 preload/prefetch-headers.https.html:
 - Prefetch should include Sec-Purpose=prefetch and Sec-Fetch-Dest=empty headers
-- Prefetch should not include proprietary headers (X-moz/Purpose)
-- Prefetch should respect CORS mode
 preload/prefetch-load-event.html:
 - Prefetch should not block the load event
 - "[harness] TIMEOUT"
 preload/prefetch-time-to-fetch.https.html:
 - Changing a prefetch crossorigin attribute does not trigger a fetch
-preload/prefetch-types.https.html:
-- Prefetch as= should work when consumed as  (https://web-platform.test:8443)
-- Prefetch as= should work when consumed as document (https://web-platform.test:8443)
-- Prefetch as= should work when consumed as image (https://web-platform.test:8443)
-- Prefetch as= should work when consumed as script (https://web-platform.test:8443)
-- Prefetch as= should work when consumed as style (https://web-platform.test:8443)
-- Prefetch as=document should work when consumed as  (https://web-platform.test:8443)
-- Prefetch as=document should work when consumed as document (https://web-platform.test:8443)
-- Prefetch as=document should work when consumed as image (https://web-platform.test:8443)
-- Prefetch as=document should work when consumed as script (https://web-platform.test:8443)
-- Prefetch as=document should work when consumed as style (https://web-platform.test:8443)
-- Prefetch as=image should work when consumed as  (https://web-platform.test:8443)
-- Prefetch as=image should work when consumed as document (https://web-platform.test:8443)
-- Prefetch as=image should work when consumed as image (https://web-platform.test:8443)
-- Prefetch as=image should work when consumed as script (https://web-platform.test:8443)
-- Prefetch as=image should work when consumed as style (https://web-platform.test:8443)
-- Prefetch as=script should work when consumed as  (https://web-platform.test:8443)
-- Prefetch as=script should work when consumed as document (https://web-platform.test:8443)
-- Prefetch as=script should work when consumed as image (https://web-platform.test:8443)
-- Prefetch as=script should work when consumed as script (https://web-platform.test:8443)
-- Prefetch as=script should work when consumed as style (https://web-platform.test:8443)
-- Prefetch as=style should work when consumed as  (https://web-platform.test:8443)
-- Prefetch as=style should work when consumed as document (https://web-platform.test:8443)
-- Prefetch as=style should work when consumed as image (https://web-platform.test:8443)
-- Prefetch as=style should work when consumed as script (https://web-platform.test:8443)
-- Prefetch as=style should work when consumed as style (https://web-platform.test:8443)
 preload/preload-connect-to-doc.html:
 - preload links only work for documents within browsing contexts
 preload/preload-error.sub.html:

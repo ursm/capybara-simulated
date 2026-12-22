@@ -25,6 +25,7 @@ import sys
 sys.dont_write_bytecode = sys.pycache_prefix is None
 import os, json, io, re, base64, hashlib, importlib.util, pickle, posixpath
 import time as _time_mod
+_real_time = _time_mod.time
 from email.utils import formatdate
 from urllib.parse import urlsplit, parse_qsl
 
@@ -272,6 +273,7 @@ class Stash:
         except OSError:
             pass
 
+    @property
     def lock(self):
         return _NullLock()
 
@@ -338,9 +340,14 @@ class _H2Frame:
 
 class CookieValue:
     """wptserve request.cookies value: `.value` is the cookie's bytes — and, as wptserve's, it compares equal to
-    those bytes (eventsource status-reconnect.py: `request.cookies.first(name, b"") == status_code`)."""
-    def __init__(self, value):
+    those bytes (eventsource status-reconnect.py: `request.cookies.first(name, b"") == status_code`) and is
+    `name=value` in a list written out (reporting report.py: `str(request.cookies.get_list(name))`)."""
+    def __init__(self, name, value):
+        self.name = name
         self.value = value
+
+    def __repr__(self):
+        return (self.name + b'=' + self.value).decode('latin-1')
 
     def __eq__(self, other):
         if isinstance(other, CookieValue):
@@ -361,10 +368,14 @@ class Cookies:
             if not part:
                 continue
             name, _, value = part.partition(b'=')
-            self._d[name.strip()] = CookieValue(value.strip())
+            name = name.strip()
+            self._d[name] = CookieValue(name, value.strip())
 
     def __iter__(self):
         return iter(self._d)
+
+    def keys(self):
+        return self._d.keys()
 
     def get(self, name, default=None):
         return self._d.get(_b(name), default)
@@ -667,6 +678,8 @@ def handle(handler_path, method, url, headers, doc_root, body):
         if _accum_sleep[0] > HORIZON_SECONDS:
             raise _PastTheHorizon()
     _time_mod.sleep = _virtual_sleep
+    # (…and the clock it reads as far on: a handler that sleeps until some time has gone by — reporting report.py)
+    _time_mod.time = lambda: _real_time() + _accum_sleep[0]
     # wptserve runs handlers with the WPT root on sys.path, so a handler can do the
     # package-style `from cookies.resources.helpers import …` (namespace packages —
     # no __init__.py needed). Mirror that here or any such import 500s the handler.

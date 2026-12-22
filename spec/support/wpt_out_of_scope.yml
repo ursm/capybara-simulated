@@ -78226,6 +78226,184 @@ preload/preload-referrer-policy-subresource-header.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+reporting/crashReport-test.html:
+- name: Calling crashReport.initialize() a second time throws InvalidStateError
+  reason: 'Unratified: `window.crashReport`, the Crash Reporting proposal''s (wicg.github.io/crash-reporting),
+    which only Chromium ships. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT").'
+- name: crashReport getter returns null in detached Documents
+  reason: 'Unratified: `window.crashReport`, the Crash Reporting proposal''s (wicg.github.io/crash-reporting),
+    which only Chromium ships. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT").'
+- name: crashReport initialize() throws InvalidStateError in detached Documents
+  reason: 'Unratified: `window.crashReport`, the Crash Reporting proposal''s (wicg.github.io/crash-reporting),
+    which only Chromium ships. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT").'
+- name: crashReport.delete() properly frees memory, and allows you to invoke set()
+    again, assigning bytes to memory that was previously full
+  reason: 'Unratified: `window.crashReport`, the Crash Reporting proposal''s (wicg.github.io/crash-reporting),
+    which only Chromium ships. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT").'
+- name: crashReport.delete() throws InvalidStateError in detached Documents
+  reason: 'Unratified: `window.crashReport`, the Crash Reporting proposal''s (wicg.github.io/crash-reporting),
+    which only Chromium ships. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT").'
+- name: crashReport.initialize() with size > 5MB rejects with NotAllowedError
+  reason: 'Unratified: `window.crashReport`, the Crash Reporting proposal''s (wicg.github.io/crash-reporting),
+    which only Chromium ships. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT").'
+- name: crashReport.set() and .remove() succeed after initialize() resolves
+  reason: 'Unratified: `window.crashReport`, the Crash Reporting proposal''s (wicg.github.io/crash-reporting),
+    which only Chromium ships. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT").'
+- name: crashReport.set() throws InvalidStateError in detached Documents
+  reason: 'Unratified: `window.crashReport`, the Crash Reporting proposal''s (wicg.github.io/crash-reporting),
+    which only Chromium ships. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT").'
+- name: crashReport.set() throws before initialize() resolves
+  reason: 'Unratified: `window.crashReport`, the Crash Reporting proposal''s (wicg.github.io/crash-reporting),
+    which only Chromium ships. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT").'
+- name: crashReport.set() throws when there is not enough memory
+  reason: 'Unratified: `window.crashReport`, the Crash Reporting proposal''s (wicg.github.io/crash-reporting),
+    which only Chromium ships. Out of scope per CLAUDE.md rule 1 ("Unratified specs
+    default OUT").'
+reporting/document-reporting-bypass-report-to.https.sub.html:
+- name: Only the Reporting-Endpoints configured endpoint received reports.
+  reason: 'Unratified: a report of a type the Reporting API leaves to another spec,
+    Document Policy''s `document-policy-violation` (wicg.github.io/document-policy)
+    — a WICG draft that only Chromium ships. Out of scope per CLAUDE.md rule 1 ("Unratified
+    specs default OUT"): what the test asks of the endpoints themselves, a Content
+    Security Policy violation''s report asks too (spec/csp_reports_spec.rb).'
+- name: "[harness] TIMEOUT"
+  reason: 'Unratified: a report of a type the Reporting API leaves to another spec,
+    Document Policy''s `document-policy-violation` (wicg.github.io/document-policy)
+    — a WICG draft that only Chromium ships. Out of scope per CLAUDE.md rule 1 ("Unratified
+    specs default OUT"): what the test asks of the endpoints themselves, a Content
+    Security Policy violation''s report asks too (spec/csp_reports_spec.rb).'
+- name: document policy violation observed
+  reason: 'Unratified: a report of a type the Reporting API leaves to another spec,
+    Document Policy''s `document-policy-violation` (wicg.github.io/document-policy)
+    — a WICG draft that only Chromium ships. Out of scope per CLAUDE.md rule 1 ("Unratified
+    specs default OUT"): what the test asks of the endpoints themselves, a Content
+    Security Policy violation''s report asks too (spec/csp_reports_spec.rb).'
+reporting/document-reporting-default-endpoint.https.sub.html:
+- name: Reporting-Endpoints defined endpoint received reports.
+  reason: 'Unratified: a report of a type the Reporting API leaves to another spec,
+    `deprecation` (wicg.github.io/deprecation-reporting) — a WICG draft that only
+    Chromium ships. Out of scope per CLAUDE.md rule 1 ("Unratified specs default OUT"):
+    what the test asks of the endpoints themselves, a Content Security Policy violation''s
+    report asks too (spec/csp_reports_spec.rb).'
+- name: "[harness] TIMEOUT"
+  reason: 'Unratified: a report of a type the Reporting API leaves to another spec,
+    `deprecation` (wicg.github.io/deprecation-reporting) — a WICG draft that only
+    Chromium ships. Out of scope per CLAUDE.md rule 1 ("Unratified specs default OUT"):
+    what the test asks of the endpoints themselves, a Content Security Policy violation''s
+    report asks too (spec/csp_reports_spec.rb).'
+- name: report generated
+  reason: 'Unratified: a report of a type the Reporting API leaves to another spec,
+    `deprecation` (wicg.github.io/deprecation-reporting) — a WICG draft that only
+    Chromium ships. Out of scope per CLAUDE.md rule 1 ("Unratified specs default OUT"):
+    what the test asks of the endpoints themselves, a Content Security Policy violation''s
+    report asks too (spec/csp_reports_spec.rb).'
+reporting/document-reporting-destroy-after-document-close.https.sub.html:
+- name: No more reports received after navigation to same document without endpoint
+    header
+  reason: 'Unratified: a report of a type the Reporting API leaves to another spec,
+    `deprecation` (wicg.github.io/deprecation-reporting) — a WICG draft that only
+    Chromium ships. Out of scope per CLAUDE.md rule 1 ("Unratified specs default OUT"):
+    what the test asks of the endpoints themselves, a Content Security Policy violation''s
+    report asks too (spec/csp_reports_spec.rb).'
+reporting/document-reporting-named-endpoints.https.sub.html:
+- name: Reporting endpoints received reports.
+  reason: 'Unratified: a report of a type the Reporting API leaves to another spec,
+    Document Policy''s `document-policy-violation` (wicg.github.io/document-policy)
+    — a WICG draft that only Chromium ships. Out of scope per CLAUDE.md rule 1 ("Unratified
+    specs default OUT"): what the test asks of the endpoints themselves, a Content
+    Security Policy violation''s report asks too (spec/csp_reports_spec.rb).'
+- name: "[harness] TIMEOUT"
+  reason: 'Unratified: a report of a type the Reporting API leaves to another spec,
+    Document Policy''s `document-policy-violation` (wicg.github.io/document-policy)
+    — a WICG draft that only Chromium ships. Out of scope per CLAUDE.md rule 1 ("Unratified
+    specs default OUT"): what the test asks of the endpoints themselves, a Content
+    Security Policy violation''s report asks too (spec/csp_reports_spec.rb).'
+- name: document policy violation observed
+  reason: 'Unratified: a report of a type the Reporting API leaves to another spec,
+    Document Policy''s `document-policy-violation` (wicg.github.io/document-policy)
+    — a WICG draft that only Chromium ships. Out of scope per CLAUDE.md rule 1 ("Unratified
+    specs default OUT"): what the test asks of the endpoints themselves, a Content
+    Security Policy violation''s report asks too (spec/csp_reports_spec.rb).'
+reporting/document-reporting-not-batch-different-document.https.html:
+- name: Reports are not batched for same url in different document.
+  reason: 'Unratified: a report of a type the Reporting API leaves to another spec,
+    `deprecation` (wicg.github.io/deprecation-reporting) — a WICG draft that only
+    Chromium ships. Out of scope per CLAUDE.md rule 1 ("Unratified specs default OUT"):
+    what the test asks of the endpoints themselves, a Content Security Policy violation''s
+    report asks too (spec/csp_reports_spec.rb).'
+reporting/document-reporting-override-endpoint.https.sub.html:
+- name: Only the second reporting endpoint received reports.
+  reason: 'Unratified: a report of a type the Reporting API leaves to another spec,
+    Document Policy''s `document-policy-violation` (wicg.github.io/document-policy)
+    — a WICG draft that only Chromium ships. Out of scope per CLAUDE.md rule 1 ("Unratified
+    specs default OUT"): what the test asks of the endpoints themselves, a Content
+    Security Policy violation''s report asks too (spec/csp_reports_spec.rb).'
+- name: "[harness] TIMEOUT"
+  reason: 'Unratified: a report of a type the Reporting API leaves to another spec,
+    Document Policy''s `document-policy-violation` (wicg.github.io/document-policy)
+    — a WICG draft that only Chromium ships. Out of scope per CLAUDE.md rule 1 ("Unratified
+    specs default OUT"): what the test asks of the endpoints themselves, a Content
+    Security Policy violation''s report asks too (spec/csp_reports_spec.rb).'
+- name: document policy violation observed
+  reason: 'Unratified: a report of a type the Reporting API leaves to another spec,
+    Document Policy''s `document-policy-violation` (wicg.github.io/document-policy)
+    — a WICG draft that only Chromium ships. Out of scope per CLAUDE.md rule 1 ("Unratified
+    specs default OUT"): what the test asks of the endpoints themselves, a Content
+    Security Policy violation''s report asks too (spec/csp_reports_spec.rb).'
+reporting/document-reporting-path-absolute.https.sub.html:
+- name: Reporting-Endpoints defined endpoint received reports.
+  reason: 'Unratified: a report of a type the Reporting API leaves to another spec,
+    `deprecation` (wicg.github.io/deprecation-reporting) — a WICG draft that only
+    Chromium ships. Out of scope per CLAUDE.md rule 1 ("Unratified specs default OUT"):
+    what the test asks of the endpoints themselves, a Content Security Policy violation''s
+    report asks too (spec/csp_reports_spec.rb).'
+- name: "[harness] TIMEOUT"
+  reason: 'Unratified: a report of a type the Reporting API leaves to another spec,
+    `deprecation` (wicg.github.io/deprecation-reporting) — a WICG draft that only
+    Chromium ships. Out of scope per CLAUDE.md rule 1 ("Unratified specs default OUT"):
+    what the test asks of the endpoints themselves, a Content Security Policy violation''s
+    report asks too (spec/csp_reports_spec.rb).'
+- name: report generated
+  reason: 'Unratified: a report of a type the Reporting API leaves to another spec,
+    `deprecation` (wicg.github.io/deprecation-reporting) — a WICG draft that only
+    Chromium ships. Out of scope per CLAUDE.md rule 1 ("Unratified specs default OUT"):
+    what the test asks of the endpoints themselves, a Content Security Policy violation''s
+    report asks too (spec/csp_reports_spec.rb).'
+reporting/generateTestReport.html:
+- name: Generate Test Report
+  reason: 'Withdrawn text: the test calls `reports[0].toJSON()`, of the interface
+    earlier drafts had ("[Exposed=(Window,Worker)] interface Report { [Default] object
+    toJSON(); readonly attribute DOMString type; …"). The Reporting API''s current
+    draft (§4.1) has "dictionary Report { DOMString type; DOMString url; ReportBody?
+    body; }", a plain object of no methods. Chrome 159 and Firefox 162 still ship
+    the interface (measured 2026-12-22). Out of scope per CLAUDE.md rule 1, case 3;
+    re-check when the test is updated.'
+reporting/same-origin-cross-site-credentials.https.sub.html:
+- name: Reporting endpoints received credentials.
+  reason: 'Holds RFC 6265bis''s Lax by default, draft -22 (IESG-approved, in the RFC
+    Editor queue): §5.8.3 excludes a cookie whose same-site-flag is not "None" from
+    a cross-site retrieval "unless … The same-site-flag is ''Lax'' or ''Default''"
+    and the request "uses a ''safe'' method", and §4.1.2.7 makes a SameSite value
+    it does not know "subject to a default enforcement mode that is equivalent to
+    ''Lax''"; the test asserts it ("Same-site unspecified cookies should not be sent").
+    Out of scope by the user''s ruling of 2026-10-31, not by a withdrawal: the driver
+    follows Fetch''s "determine the same-site mode" and its normative [COOKIES] reference,
+    draft-ietf-httpbis-layered-cookies, whose "Retrieve Cookies" includes a cookie
+    whose same-site is "unset" under every mode ("cookie''s same-site is ''unset''
+    and sameSite is one of ''strict-or-less'', ''lax-or-less'', or ''unset-or-less''")
+    and which obsoletes 6265bis if approved ("Obsoletes: 6265 (if approved)"; "This
+    document obsoletes RFC 6265 and 6265bis"). Chrome 156 ships Lax by default, with
+    a two-minute exception for a cross-site top-level POST; Firefox 159 sends the
+    cookie with a cross-site image and POST (measured 2026-10-31).'
 resource-timing/delivery-type.tentative.any.js:
 - name: PerformanceResourceTiming deliveryType test, cross origin, TAO passes.
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
