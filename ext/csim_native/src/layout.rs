@@ -5711,6 +5711,8 @@ fn measure_chunk(
                 run_start: now.run_start,
                 grid_start: now.grid_start,
                 cb_index: now.cb_index,
+                // (…an index into the pass's inline entries, as those of its fragment rows below)
+                block_part: now.block_part,
                 area_start: now.area_start,
                 cb_rect: if now.area_start >= 0 { kept_in.cb_rect } else { now.cb_rect },
                 ..*kept_in

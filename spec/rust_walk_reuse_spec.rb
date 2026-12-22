@@ -487,6 +487,32 @@ RSpec.describe 'the Rust walk puts back what did not change', engine_global: tru
     end
   end
 
+  # What is put back of an inline box broken around a block, once the inline boxes before it are others, is its rect as
+  # laying it out again gives it: the run of blocks in it is a fragment of it, found by its place among the pass's inline
+  # boxes — on the page, and in a `<foreignObject>`.
+  it 'puts back an inline box broken around a block where the inline boxes before it moved' do
+    broken = '<div style="height:100px"><span id=s><div>x</div></span></div>'
+    [
+      ["<div><div id=u><p>x</p></div></div>#{broken}<br id=br>", "u.style.display = 'inline'"],
+      ["<div><div id=u><p>x</p></div></div><svg width=300 height=100 style=\"display:block\"><foreignObject width=200 height=50>#{broken}</foreignObject></svg><br id=br>", "u.style.display = 'inline'"]
+    ].each do |body, change|
+      s = session(body)
+      got, fresh = s.evaluate_script(<<~JS)
+        (() => {
+          const boxes = () => [...document.body.querySelectorAll('*')].map((e) => { const r = e.getBoundingClientRect(); return [e.localName, r.x, r.y, r.width, r.height].join(','); });
+          boxes();
+          br.remove();
+          boxes();
+          #{change};
+          const got = boxes();
+          document.body.replaceWith(document.body.cloneNode(true));
+          return [got, boxes()];
+        })()
+      JS
+      expect(got).to eq(fresh), "#{body} after #{change}"
+    end
+  end
+
   # …nor is a subtree put back whose absolute or fixed box, placed against the viewport, has an ancestor outside it that
   # contains it now — or one that did and no longer does (Chrome's and Firefox's figures of `#m`).
   it 'places an out-of-flow box against the containing block it has now' do
