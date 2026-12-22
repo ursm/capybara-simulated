@@ -13,8 +13,9 @@ use crate::dom::{nid_arg, realm_id, NodeData, NodeId, NodeKind, RealmArena, STAT
 // media element told of it, a frame's browsing context made, a `<meta http-equiv=default-style>`'s stylesheet set
 // chosen, a `<meta name="referrer">`'s policy set (url_ops.rs `meta_referrer_steps`), a `<meta http-equiv=refresh>`'s
 // refresh, a `<meta http-equiv=content-language>`'s pragma-set default language set (language.rs
-// `content_language_steps`), a `<meta http-equiv=content-security-policy>`'s policy added (csp.rs), a `nonce` hidden (nonce.rs), a custom element upgraded or called back. Each is an element of its exact local
-// name in its own namespace — HTML's, a `<use>` SVG's, a `<script>` or `<style>` either — as Chrome fires no `load` for
+// `content_language_steps`), a `<meta http-equiv=content-security-policy>`'s policy added (csp.rs), a `<base>`'s URL
+// frozen (csp.rs), a `nonce` hidden (nonce.rs), a custom element upgraded or called back. Each is an element of its exact
+// local name in its own namespace — HTML's, a `<use>` SVG's, a `<script>` or `<style>` either — as Chrome fires no `load` for
 // a MathML `<style>` or an HTML `STYLE`.
 pub(crate) const CONNECT_OPTION: u32 = 1;
 pub(crate) const CONNECT_SELECT: u32 = 1 << 1;
@@ -34,6 +35,7 @@ pub(crate) const CONNECT_META_REFERRER: u32 = 1 << 15;
 pub(crate) const CONNECT_REFRESH: u32 = 1 << 16;
 pub(crate) const CONNECT_CONTENT_LANGUAGE: u32 = 1 << 17;
 pub(crate) const CONNECT_CSP: u32 = 1 << 18;
+pub(crate) const CONNECT_BASE: u32 = 1 << 19;
 
 // What connecting `n` runs (`CONNECT_*`); none for a node that is no element.
 pub(crate) fn connection_steps(n: &NodeData) -> u32 {
@@ -55,6 +57,7 @@ pub(crate) fn connection_steps(n: &NodeData) -> u32 {
         "video" | "audio" | "embed" | "object" => CONNECT_MEDIA,
         "link" => CONNECT_LINK,
         "source" => CONNECT_SOURCE,
+        "base" => CONNECT_BASE,
         "iframe" | "frame" => CONNECT_FRAME,
         "meta" => {
             let pragma = |name: &str| n.plain_attr("http-equiv").is_some_and(|v| v.eq_ignore_ascii_case(name));

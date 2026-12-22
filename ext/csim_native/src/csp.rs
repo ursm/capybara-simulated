@@ -6,7 +6,7 @@
 // nothing. A document with no policy pays nothing: every check asks `Csp::is_empty` first, the code generation hook an
 // isolate flag.
 //
-// Not checked yet: frame-ancestors, form-action and base-uri; and report delivery (report-uri, report-to). The driver requests no web app manifest. A module
+// Not checked yet: frame-ancestors and form-action; and report delivery (report-uri, report-to). The driver requests no web app manifest. A module
 // graph's requests past its entry are checked by what the module map knows of them (`Request::inherited`).
 
 use std::collections::{BTreeMap, HashMap};
@@ -704,7 +704,7 @@ fn violated(policies: &[Policy], r: &Request<'_>, origin: Option<&Origin>, settl
 // ── A request's check off its document's thread ──
 
 // What checks the requests the host makes for a document or a worker, on whichever thread it runs — a worker's script, a
-// frame's navigation — and the redirects of any fetch of its (Fetch "HTTP-redirect fetch" is a main fetch again, its step 7
+// frame's navigation — a `<base>` as its document's base URL is read, and the redirects of any fetch of its (Fetch "HTTP-redirect fetch" is a main fetch again, its step 7
 // asking the CSP list of each URL: fetch_plan.rs): its policies, known by a number, and what they find, which its own thread
 // reports (`collect`).
 #[derive(Debug)]
@@ -769,16 +769,26 @@ impl RequestCheck {
         let r = Request { url: target, destination, redirected: true, prefetch: settled.prefetch, parser_inserted: true, ..Request::default() };
         self.find(url, &r, settled.policies)
     }
+    // "Is base allowed for document?" (§6.3.1.1), of the URL `url` a `<base>` names: whether it is blocked. (…its violation's
+    // resource that URL, as WPT base-uri-deny has it, and Chrome and Firefox, where the draft says "inline")
+    fn blocks_base(&self, url: &str) -> bool {
+        let matches = |d: &Directive| UrlParts::of(url).is_some_and(|url| list_matches(&url, &d.sources, self.origin.as_ref(), false));
+        let violated = self.policies.iter().filter(|p| p.directive("base-uri").is_some_and(|d| !matches(d)));
+        self.found(violated.map(|p| p.violation("base-uri", Resource::Url(url.to_owned()))))
+    }
+    // `violations` kept for its thread: whether one blocks.
+    fn found(&self, violations: impl Iterator<Item = Violation>) -> bool {
+        let mut found = lock(&self.found);
+        let before = found.len();
+        found.extend(violations);
+        FOUND.fetch_add(found.len() - before, Ordering::Release);
+        found[before..].iter().any(|v| v.disposition == Disposition::Enforce)
+    }
     // What the policies find of `r` kept for its thread, `url` the resource: whether one blocks it.
     fn find(&self, url: &str, r: &Request<'_>, settled: u64) -> bool {
-        let mut blocked = false;
-        for (i, directive) in violated(&self.policies, r, self.origin.as_ref(), settled) {
-            let p = &self.policies[i];
-            lock(&self.found).push(p.violation(directive, Resource::of_request(url, directive, self.origin.as_ref())));
-            FOUND.fetch_add(1, Ordering::Release);
-            blocked |= p.disposition == Disposition::Enforce;
-        }
-        blocked
+        let origin = self.origin.as_ref();
+        let violated = violated(&self.policies, r, origin, settled).into_iter();
+        self.found(violated.map(|(i, directive)| self.policies[i].violation(directive, Resource::of_request(url, directive, origin))))
     }
     fn settle(&self, r: &Request<'_>, settled: Option<Settled>) {
         if let Some(settled) = settled {
@@ -903,9 +913,20 @@ impl RealmArena {
         let Some(n) = self.get(id) else { return };
         let in_head = n.parent.and_then(|p| self.get(p)).is_some_and(|p| p.is_html_named("head"));
         let Some(content) = n.plain_attr("content").filter(|c| in_head && !c.is_empty()).map(str::to_owned) else { return };
-        if self.realm_document(realm) == Some(self.root_of(id)) {
+        let root = self.root_of(id);
+        if self.realm_document(realm) == Some(root) {
+            // (…a `<base>` before it frozen under the list as it was)
+            self.document_base_url(root);
             self.csp.add_meta(&content);
         }
+    }
+    // Whether the CSP list of the document `doc` blocks a `<base>` of its naming `url` (`RequestCheck::blocks_base`) — a
+    // realm's own document's alone, as `csp_meta_inserted`'s — its violations found (`collect`).
+    pub(crate) fn csp_base_blocked(&mut self, doc: NodeId, url: &str) -> bool {
+        self.in_csp_realm_of(doc, |arena| {
+            let origin = arena.csp_self_origin();
+            arena.realm_document(arena.cur()) == Some(doc) && arena.csp.request_check(origin.as_ref()).is_some_and(|(check, _)| check.blocks_base(url))
+        })
     }
 }
 
@@ -1087,6 +1108,7 @@ pub(crate) fn flush_of(scope: &mut v8::PinScope<'_, '_>, el: NodeId) {
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     crate::dom::register(scope, ns, "cspMetaSteps", meta_steps_op);
+    crate::dom::register(scope, ns, "baseSteps", base_steps_op);
     crate::dom::register(scope, ns, "cspStringCompilationBlocked", string_compilation_op);
     crate::dom::register(scope, ns, "trustedCompile", trusted_compile_op);
     crate::dom::register(scope, ns, "cspCollect", collect_op);
@@ -1107,6 +1129,14 @@ fn meta_steps_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     if !arena.csp.is_empty() {
         crate::dom::dom(scope).csp_seen = true;
     }
+}
+
+// __dom.baseSteps(nid): a connected `<base>`'s steps — its document's base URL frozen, which its Content Security Policy
+// may block (document_state.rs `base_blocked`).
+fn base_steps_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
+    let arena = &mut crate::dom::dom(scope).arena;
+    arena.document_base_url(arena.root_of(id));
 }
 
 // __dom.cspStringCompilationBlocked(code) -> whether the calling realm's CSP list blocks compiling the string `code` — a

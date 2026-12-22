@@ -551,6 +551,10 @@ fn change(
         crate::csp::flush_of(scope, id);
     }
     let arena = realm(scope, cid);
+    // (…a `<base>`'s `href`, its document's base URL frozen anew: csp.rs `base_steps_op`)
+    if plain && local == "href" && arena.get(id).is_some_and(|n| n.is_html_named("base")) {
+        arena.document_base_url(arena.root_of(id));
+    }
     // (…a `nonce` set or removed sets the element's nonce: HTML §2.6.4)
     if plain && local == "nonce" {
         arena.set_nonce(id, value.map(<[u16]>::to_vec).unwrap_or_default());

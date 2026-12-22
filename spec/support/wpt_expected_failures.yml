@@ -77,18 +77,6 @@ clipboard-apis/permissions-policy/clipboard-read/clipboard-read-enabled-by-permi
 : - Permissions-Policy header clipboard-write=* allows cross-origin iframes.
 clipboard-apis/permissions/readText-granted.https.html:
 - navigator.clipboard.readText() succeeds when permission granted
-content-security-policy/base-uri/base-uri-deny-url-encoded-host.sub.html:
-- Check that baseURI fires a securitypolicyviolation event when it does not match
-  the csp directive due to a url encoded host character.
-- Check that the baseURI is not set when it does not match the csp directive
-- "[harness] TIMEOUT"
-content-security-policy/base-uri/base-uri-deny.sub.html:
-- Check that baseURI fires a securitypolicyviolation event when it does not match
-  the csp directive
-- Check that the baseURI is not set when it does not match the csp directive
-- "[harness] TIMEOUT"
-content-security-policy/base-uri/base-uri_iframe_sandbox.sub.html:
-- base-uri 'self' blocks foreign-origin sandboxed iframes.
 content-security-policy/base-uri/report-uri-does-not-respect-base-uri.sub.html:
 - Violation report status OK.
 content-security-policy/connect-src/connect-src-webtransport-allowed.sub.https.html:

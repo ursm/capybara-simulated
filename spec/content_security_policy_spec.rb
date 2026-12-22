@@ -4,8 +4,8 @@ require_relative 'support/session_teardown'
 
 # Content Security Policy (CSP Level 3): a document's policies — a header's, a report-only header's, a
 # `<meta http-equiv>`'s from its insertion — govern the scripts it runs, the handlers it compiles, the strings it
-# compiles, the `javascript:` URLs it navigates to and the styles it applies, and every violation is a
-# `securitypolicyviolation` event.
+# compiles, the `javascript:` URLs it navigates to, the styles it applies, the requests it makes, its frames, workers and
+# base URL; and every violation is a `securitypolicyviolation` event.
 RSpec.describe 'Content Security Policy' do
   # A page served with the headers `headers`, its scripts under `/js/<name>.js` each logging its name — one under
   # `/js/import/<name>.js` importing `/js/<name>.js` first — its style sheet at `/css/<name>.css` giving `.<name>` the
@@ -725,6 +725,48 @@ RSpec.describe 'Content Security Policy' do
         expect(log).to contain_exactly('load', 'load', 'violation:http://other.example.com:frame-src:enforce', 'own refused'), by
         expect(requests).to eq(['/own']), by
       end
+    end
+  end
+
+  # CSP §6.3.1: a base element's href blocked, its document's base URL falls back to its URL. (…its violation's URL the base's,
+  # as WPT base-uri-deny and both engines have it, where the draft names no resource)
+  describe 'of base elements' do
+    # What a page under `headers` logs that `body` is of, `b(name)` its base URL now.
+    def base_log(body, headers = {'content-security-policy' => "base-uri 'self'"})
+      page_log(<<~HTML, headers)
+        <script>const b = (name) => log.push(name + ' ' + document.baseURI);</script>
+        #{body}
+      HTML
+    end
+    let(:away) { "<base href='http://other.example.com/x?q#f'>" }
+    let(:violation) { 'violation:http://other.example.com/x?q:base-uri:enforce' }
+
+    # (…a blocked one reported again by Chrome as another is inserted)
+    it "takes no base URL its document's base-uri doesn't match, the first base element still the one it asks" do
+      expect(base_log("#{away}<base href='/ok/'><script>b('after')</script>")).to eq(['after http://www.example.com/', violation])
+      expect(base_log("<base href='/ok/'>#{away}<script>b('after')</script>")).to eq(['after http://www.example.com/ok/'])
+      expect(base_log("<base href='/ok/'><script>b('after')</script>", 'content-security-policy' => "base-uri 'none'")).to eq(
+        ['after http://www.example.com/', 'violation:http://www.example.com/ok/:base-uri:enforce']
+      )
+    end
+
+    it 'asks it as the first base element comes to be another, and as its href is written' do
+      expect(base_log("<base id='x' href='/ok/'>#{away}<script>b('before'); x.remove(); b('removed');</script>")).to eq(
+        ['before http://www.example.com/ok/', 'removed http://www.example.com/', violation]
+      )
+      # (…of one no script asks the base URL of, too)
+      expect(base_log("<script>document.head.append(Object.assign(document.createElement('base'), {href: 'http://other.example.com/x?q'}));</script>")).to eq([violation])
+      expect(base_log("<base id='x' href='/ok/'><script>x.href = 'http://other.example.com/x?q'; b('away'); x.href = '/ok2/'; b('own');</script>")).to eq(
+        ['away http://www.example.com/', 'own http://www.example.com/ok2/', violation]
+      )
+    end
+
+    it 'keeps the base URL of an element before its meta policy, and what a report-only policy only reports' do
+      meta = %q(<meta http-equiv="content-security-policy" content="base-uri 'self'">)
+      expect(base_log("#{away}#{meta}<script>b('after')</script>", {})).to eq(['after http://other.example.com/x?q#f'])
+      expect(base_log("#{away}<script>b('after')</script>", 'content-security-policy-report-only' => "base-uri 'none'")).to eq(
+        ['after http://other.example.com/x?q#f', 'violation:http://other.example.com/x?q:base-uri:report']
+      )
     end
   end
 end
