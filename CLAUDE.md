@@ -153,10 +153,9 @@ earned-out before as "a subsystem we don't model", then reverted):
   percentage-sized pseudos — with the Chrome figures in the
   file, because an argument that lives only in a commit message is the "memory
   of a measurement" this list exists to replace.
-  The allowlist still holds subtests mentioning `display: contents` — form
-  controls' computed `display` and a wheel-event target change. Neither is a
-  layout gap, and each is re-tested every run: the gate turns RED on an
-  allowlisted subtest that starts passing.
+  The allowlist still holds one subtest mentioning `display: contents`, a
+  wheel-event target change. It is no layout gap, and it is re-tested every
+  run: the gate turns RED on an allowlisted subtest that starts passing.
 - **IDNA, Streams, Workers, EventSource are MODELED** (the `idna` crate /
   web-streams-polyfill / thread / TCPSocket). A failing IDNA test is usually
   a driver over-/under-rejection bug to fix (e.g. an `xn--` A-label browsers
