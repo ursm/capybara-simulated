@@ -6259,11 +6259,11 @@ fn measure_contents(
                 } else if !is_auto(k.outer().width) {
                     0.0 // a declared width discards it — and asking would walk a subtree for nothing (see place_out_of_flow)
                 } else {
-                    // …else it shrink-to-fits in the block's own content width (both the room and the percentage
-                    // basis) — and an intrinsic-size KEYWORD takes the figure it names. (For min / max-content that is
-                    // the figure the shrink-to-fit width was already pinned to; `fit-content` clamps the shrink-to-fit
-                    // width again.)
-                    let sized = shrink_to_fit_width(c, content_w, inputs, runs, run_texts, grids, children).and_then(|stf| {
+                    // …else it shrink-to-fits in the block's own content width less its margins (CSS 2.2 §10.3.9) — and an
+                    // intrinsic-size KEYWORD takes the figure it names. (For min / max-content that is the figure the
+                    // shrink-to-fit width was already pinned to; `fit-content` clamps the shrink-to-fit width again.)
+                    let room = (content_w - ml - mr).max(0.0);
+                    let sized = shrink_to_fit_width(c, room, inputs, runs, run_texts, grids, children).and_then(|stf| {
                         if k.width_kw == 0 { Some(stf) } else { content_sized_width(c, stf, inputs, runs, run_texts, grids, children) }
                     });
                     match sized {
@@ -10746,7 +10746,20 @@ fn place_out_of_flow(
     // Between BOTH insets the room is what they leave less the box's own margins — what an auto width fills and what an
     // intrinsic-size keyword measures against. A keyword width is no `auto`, though: it takes its own figure of that
     // room rather than filling it.
-    let fill_w = (avail_w - ml - mr).max(0.0);
+    // (…and with neither inset given, what is left past its static position: "set 'left' to the static position", CSS 2.2
+    // §10.3.7 — the edge the content of a flex or grid container starts at, wherever its alignment puts the box in that:
+    // Firefox, and Chrome where it is the start)
+    let pn = inputs[parent].get();
+    let past_static = if n.static_corner != 0 || !is_auto(left) || !is_auto(right) || (pn.display == DISPLAY_GRID && n.cb_index == parent as i32) {
+        avail_w
+    } else {
+        let boxed = matches!(pn.display, DISPLAY_FLEX | DISPLAY_GRID);
+        match pn.from_right() && pn.display != DISPLAY_TABLE {
+            true => (if boxed { frame.size[0] - pn.br - pn.pr } else { static_rx }) - cb_x,
+            false => cb_x + cb_w - if boxed { pn.bl + pn.pl } else { static_rx },
+        }
+    };
+    let fill_w = (past_static - ml - mr).max(0.0);
     // A box with a preferred aspect ratio takes its height through it from a width it has — declared, or between its
     // insets — whatever its block insets say (Chrome and Firefox: `top: 0; bottom: 0; width: 40px; aspect-ratio: 2` is
     // 40 x 20); with neither, its width through it from the height its block insets stretch it to (`top: 0; bottom: 0;
@@ -10784,9 +10797,8 @@ fn place_out_of_flow(
     } else {
         // …an AUTO width shrinks to fit the room its insets leave, and an intrinsic-size KEYWORD asks its own
         // figure of it (`content_sized_width`: `fit-content` is the room clamped between the box's min- and
-        // max-content) — of `fill_w` where both insets are given, as above.
-        let room = if between { fill_w } else { avail_w };
-        match content_sized_width(c, room, inputs, runs, run_texts, grids, children) {
+        // max-content), less its margins (CSS 2.2 §10.3.7).
+        match content_sized_width(c, fill_w, inputs, runs, run_texts, grids, children) {
             Some(w) => w,
             None => {
                 failed.set(true);
