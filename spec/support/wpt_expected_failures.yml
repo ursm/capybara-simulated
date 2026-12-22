@@ -5480,7 +5480,6 @@ css/css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-p
 css/css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-001.html:
 - ".inline-grid 10"
 - ".inline-grid 11"
-- ".inline-grid 12"
 - ".inline-grid 7"
 - ".inline-grid 8"
 - ".inline-grid 9"
