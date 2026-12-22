@@ -16,8 +16,6 @@
 
 use std::sync::Mutex;
 
-use rand_core::RngCore as _;
-
 const CONTINUATION: u8 = 0x0;
 const TEXT: u8 = 0x1;
 const BINARY: u8 = 0x2;
@@ -165,7 +163,7 @@ fn frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
         }
     }
     let mut key = [0u8; 4];
-    rand_core::OsRng.fill_bytes(&mut key);
+    crate::webcrypto::fill_random(&mut key);
     out.extend_from_slice(&key);
     out.extend(payload.iter().enumerate().map(|(i, b)| b ^ key[i & 3]));
     out

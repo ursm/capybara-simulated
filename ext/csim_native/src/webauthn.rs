@@ -21,6 +21,7 @@ use std::sync::{LazyLock, Mutex, MutexGuard};
 
 use p256::ecdsa::signature::Signer as _;
 use p256::ecdsa::{DerSignature, SigningKey};
+use p256::elliptic_curve::Generate as _;
 use pkcs8::{DecodePrivateKey as _, EncodePublicKey as _};
 use serde_json::{json, Value};
 use sha2::{Digest as _, Sha256};
@@ -392,7 +393,7 @@ fn cbor_map(out: &mut Vec<u8>, size: u64) {
 
 // A credential public key as a COSE_Key (§6.5.1.1): EC2, ES256, P-256, its coordinates.
 fn cose_key(key: &SigningKey) -> Vec<u8> {
-    let point = key.verifying_key().to_encoded_point(false);
+    let point = key.verifying_key().to_sec1_point(false);
     let (x, y) = (point.x().expect("an uncompressed point"), point.y().expect("an uncompressed point"));
     let mut out = Vec::with_capacity(77);
     cbor_map(&mut out, 5);
@@ -503,7 +504,7 @@ fn make_credential(authenticator: &mut Authenticator, request: &Creation) -> Out
     if !authenticator.is_user_consenting || (authenticator.has_user_verification && !authenticator.is_user_verified) {
         return fail("NotAllowedError", "The user did not consent, or was not verified.");
     }
-    let key = SigningKey::random(&mut rand_core::OsRng);
+    let key = SigningKey::generate();
     let public_key = match key.verifying_key().to_public_key_der() {
         Ok(der) => der.as_bytes().to_vec(),
         Err(_) => return fail("UnknownError", "The key cannot be encoded."),
@@ -1314,7 +1315,7 @@ mod tests {
 
     #[test]
     fn a_cose_key_says_es256_on_p256() {
-        let key = SigningKey::random(&mut rand_core::OsRng);
+        let key = SigningKey::generate();
         let cose = cose_key(&key);
         assert_eq!(cose[..7], [0xa5, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01]);
         assert_eq!(cose[7..10], [0x21, 0x58, 32]);
