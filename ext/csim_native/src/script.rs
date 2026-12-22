@@ -112,7 +112,8 @@ impl RealmArena {
     // reckoning), and does nothing as a classic script marked `nomodule`, fires `error` with an empty `src` — an import
     // map with any, there being no external import maps — and else runs, or registers its import map.
     // (…and, `scripting` false — its node document has no browsing context — or its document sandboxed against scripts,
-    // "already started" and nothing more: step 19, "scripting is disabled")
+    // "already started" and nothing more: step 19, "scripting is disabled"; so too an inline one its document's Content
+    // Security Policy blocks, step 20 — its violation left for the op to report: csp.rs `flush`)
     // (…the parser's script at its end tag — `BY_PARSER`, not `BY_SCRIPT` — is "already started" here from its creation, as
     // the insertion the parser makes prepares nothing, so what says it has been prepared is its having run; one it lists,
     // `list_parser_script` prepares there, and "the end" takes what that decided: `take_listed`)
@@ -140,7 +141,9 @@ impl RealmArena {
         if let Some(n) = self.get_mut_quietly(id) {
             n.script_flags |= SCRIPT_ALREADY_STARTED | SCRIPT_RUN | if src.is_some() { SCRIPT_FROM_EXTERNAL_FILE } else { 0 };
         }
-        match (nomodule || !scripting, src, ty) {
+        // (…an inline one whose behavior its document's Content Security Policy blocks, nothing more: step 20)
+        let skipped = nomodule || !scripting || (src.is_none() && self.csp_inline_script_blocked(id, by != BY_SCRIPT));
+        match (skipped, src, ty) {
             (true, _, _) => PREPARE_NONE,
             (_, Some(true), _) | (_, Some(false), IMPORT_MAP) => PREPARE_ERROR,
             (_, _, MODULE) => PREPARE_MODULE,
@@ -233,6 +236,7 @@ impl RealmArena {
         // (…an inline module script `async` too: HTML "prepare the script element" lists it as soon as possible)
         let is_async = (src.is_some() || ty == MODULE) && n.plain_attr("async").is_some();
         let skipped = (ty == CLASSIC && is_nomodule(n)) || !scripting || self.scripts_sandboxed(n.realm);
+        let skipped = skipped || (src.is_none() && self.csp_inline_script_blocked(id, true));
         if let Some(n) = self.get_mut_quietly(id) {
             n.script_flags |= SCRIPT_ALREADY_STARTED | if src.is_some() { SCRIPT_FROM_EXTERNAL_FILE } else { 0 };
             if skipped || src.as_deref() == Some("") {
@@ -278,7 +282,7 @@ impl RealmArena {
 // host's `<eval>` its script runners are compiled under, none at all — and, where it is, whether it is code the page's
 // document compiled (an inline script, a handler content attribute, a string timer: `inline://…`, `csim-eval…`), whose
 // URL is the document's.
-fn page_script(url: &str) -> Option<bool> {
+pub(crate) fn page_script(url: &str) -> Option<bool> {
     if url.is_empty() || url.contains(char::is_whitespace) || url == "<snapshot>" || url == "<eval>" {
         return None;
     }
@@ -337,7 +341,7 @@ fn thrown_at(scope: &mut v8::PinScope<'_, '_>, e: v8::Local<'_, v8::Value>) -> O
 
 // The line of its document a `line` of the code named `url` is: an inline script's counted from the line its text begins
 // on (`inline://…@N`: bridge.entry.js `executeClassicScript`, where the parser made it), any other's its own.
-fn document_line(url: &str, line: u32) -> u32 {
+pub(crate) fn document_line(url: &str, line: u32) -> u32 {
     let start = url.strip_prefix("inline://").and_then(|r| r.split_once('@')).and_then(|(_, n)| n.split('~').next()?.parse::<u32>().ok());
     start.map_or(line, |s| line + s.saturating_sub(1))
 }
@@ -941,6 +945,9 @@ fn prepare_script_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     };
     let items = [v8::Integer::new_from_unsigned(scope, what).into(), url, text];
     rv.set(v8::Array::new_with_elements(scope, &items).into());
+    if let Some(id) = id {
+        crate::csp::flush_of(scope, id);
+    }
 }
 
 #[cfg(test)]

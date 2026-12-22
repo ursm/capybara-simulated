@@ -94,9 +94,6 @@ content-security-policy/base-uri/report-uri-does-not-respect-base-uri.sub.html:
 - Test that image does not load
 - Violation report status OK.
 - "[harness] TIMEOUT"
-content-security-policy/blob/blob-urls-do-not-match-self.sub.html:
-- 'Expecting logs: ["violated-directive=script-src-elem"]'
-- blob-urls-do-not-match-self
 content-security-policy/blob/frame-src-self-does-not-match-blob.sub.html:
 - 'Expecting logs: ["violated-directive=frame-src"]'
 content-security-policy/blob/self-doesnt-match-blob.sub.html:
@@ -164,16 +161,6 @@ content-security-policy/connect-src/worker-connect-src-blocked.sub.html:
 - 'Expecting logs: ["xhr blocked","TEST COMPLETE"]'
 content-security-policy/connect-src/worker-from-guid.sub.html:
 - 'Expecting logs: ["violated-directive=connect-src","xhr blocked","TEST COMPLETE"]'
-content-security-policy/default-src/default-src-inline-blocked.sub.html:
-- 'Expecting logs: ["violated-directive=script-src-elem","violated-directive=script-src-elem"]'
-- default-src-inline-blocked
-- default-src-inline-blocked 1
-content-security-policy/default-src/default-src-sri_hash.sub.html:
-- no integrity
-- partially matching integrity
-content-security-policy/default-src/default-src-strict_dynamic_and_unsafe_inline.html:
-- Should fire a security policy violation for the inline block
-- "[harness] ERROR"
 content-security-policy/font-src/font-mismatch-blocked.sub.html:
 - Test font does not load if it does not match font-src.
 content-security-policy/font-src/font-none-blocked.sub.html:
@@ -246,35 +233,11 @@ content-security-policy/frame-src/frame-src-self-unique-origin.html:
 - Iframe's url must not match with 'self'. It must be blocked.
 - "[harness] TIMEOUT"
 content-security-policy/gen/top.http-rp/script-src-self/script-tag.http.html:
-- 'Content Security Policy: Expects blocked for script-tag to cross-http origin and
-  keep-origin redirection from http context.'
-- 'Content Security Policy: Expects blocked for script-tag to cross-http origin and
-  keep-origin redirection from http context.: securitypolicyviolation'
-- 'Content Security Policy: Expects blocked for script-tag to cross-http origin and
-  no-redirect redirection from http context.'
-- 'Content Security Policy: Expects blocked for script-tag to cross-http origin and
-  no-redirect redirection from http context.: securitypolicyviolation'
-- 'Content Security Policy: Expects blocked for script-tag to cross-http origin and
-  swap-origin redirection from http context.'
-- 'Content Security Policy: Expects blocked for script-tag to cross-http origin and
-  swap-origin redirection from http context.: securitypolicyviolation'
 - 'Content Security Policy: Expects blocked for script-tag to same-http origin and
   swap-origin redirection from http context.'
 - 'Content Security Policy: Expects blocked for script-tag to same-http origin and
   swap-origin redirection from http context.: securitypolicyviolation'
 content-security-policy/gen/top.http-rp/script-src-self/script-tag.https.html:
-- 'Content Security Policy: Expects blocked for script-tag to cross-https origin and
-  keep-origin redirection from https context.'
-- 'Content Security Policy: Expects blocked for script-tag to cross-https origin and
-  keep-origin redirection from https context.: securitypolicyviolation'
-- 'Content Security Policy: Expects blocked for script-tag to cross-https origin and
-  no-redirect redirection from https context.'
-- 'Content Security Policy: Expects blocked for script-tag to cross-https origin and
-  no-redirect redirection from https context.: securitypolicyviolation'
-- 'Content Security Policy: Expects blocked for script-tag to cross-https origin and
-  swap-origin redirection from https context.'
-- 'Content Security Policy: Expects blocked for script-tag to cross-https origin and
-  swap-origin redirection from https context.: securitypolicyviolation'
 - 'Content Security Policy: Expects blocked for script-tag to same-https origin and
   swap-origin redirection from https context.'
 - 'Content Security Policy: Expects blocked for script-tag to same-https origin and
@@ -1608,35 +1571,11 @@ content-security-policy/gen/top.http-rp/worker-src-wildcard/worklet-paint.https.
 - 'Content Security Policy: Expects allowed for worklet-paint to same-https origin
   and swap-origin redirection from https context.'
 content-security-policy/gen/top.meta/script-src-self/script-tag.http.html:
-- 'Content Security Policy: Expects blocked for script-tag to cross-http origin and
-  keep-origin redirection from http context.'
-- 'Content Security Policy: Expects blocked for script-tag to cross-http origin and
-  keep-origin redirection from http context.: securitypolicyviolation'
-- 'Content Security Policy: Expects blocked for script-tag to cross-http origin and
-  no-redirect redirection from http context.'
-- 'Content Security Policy: Expects blocked for script-tag to cross-http origin and
-  no-redirect redirection from http context.: securitypolicyviolation'
-- 'Content Security Policy: Expects blocked for script-tag to cross-http origin and
-  swap-origin redirection from http context.'
-- 'Content Security Policy: Expects blocked for script-tag to cross-http origin and
-  swap-origin redirection from http context.: securitypolicyviolation'
 - 'Content Security Policy: Expects blocked for script-tag to same-http origin and
   swap-origin redirection from http context.'
 - 'Content Security Policy: Expects blocked for script-tag to same-http origin and
   swap-origin redirection from http context.: securitypolicyviolation'
 content-security-policy/gen/top.meta/script-src-self/script-tag.https.html:
-- 'Content Security Policy: Expects blocked for script-tag to cross-https origin and
-  keep-origin redirection from https context.'
-- 'Content Security Policy: Expects blocked for script-tag to cross-https origin and
-  keep-origin redirection from https context.: securitypolicyviolation'
-- 'Content Security Policy: Expects blocked for script-tag to cross-https origin and
-  no-redirect redirection from https context.'
-- 'Content Security Policy: Expects blocked for script-tag to cross-https origin and
-  no-redirect redirection from https context.: securitypolicyviolation'
-- 'Content Security Policy: Expects blocked for script-tag to cross-https origin and
-  swap-origin redirection from https context.'
-- 'Content Security Policy: Expects blocked for script-tag to cross-https origin and
-  swap-origin redirection from https context.: securitypolicyviolation'
 - 'Content Security Policy: Expects blocked for script-tag to same-https origin and
   swap-origin redirection from https context.'
 - 'Content Security Policy: Expects blocked for script-tag to same-https origin and
@@ -2970,15 +2909,12 @@ content-security-policy/gen/top.meta/worker-src-wildcard/worklet-paint.https.htm
 - 'Content Security Policy: Expects allowed for worklet-paint to same-https origin
   and swap-origin redirection from https context.'
 content-security-policy/generic/304-response-should-update-csp.sub.html:
-- Test that the first frame does not use nonce def
 - Test that the second frame does not use nonce abc
 - Test that the second frame uses nonce def
 content-security-policy/generic/directive-name-case-insensitive.sub.html:
 - Test that the www2 image is not allowed to load
 - Test that the www2 image throws a violation event
 - "[harness] TIMEOUT"
-content-security-policy/generic/eval-typecheck-callout-order.html:
-- eval of a string should be checked by CSP
 content-security-policy/generic/filesystem-urls-do-not-match-self.sub.html:
 - 'Expecting logs: ["violated-directive=script-src-elem"]'
 - "[harness] TIMEOUT"
@@ -2988,22 +2924,6 @@ content-security-policy/generic/filesystem-urls-match-filesystem.sub.html:
 content-security-policy/generic/generic-0_1-img-src.html:
 - Should fire violation events for every failed violation
 - Verify cascading of default-src to img-src policy
-- "[harness] TIMEOUT"
-content-security-policy/generic/generic-0_1-script-src.html:
-- Should fire violation events for every failed violation
-- 'Verify cascading of default-src to script-src policy: block'
-- "[harness] TIMEOUT"
-content-security-policy/generic/generic-0_10_1.sub.html:
-- Prevents access to external scripts.
-- Should fire violation events for every failed violation
-- "[harness] TIMEOUT"
-content-security-policy/generic/generic-0_2_2.sub.html:
-- Prevents access to external scripts.
-- Should fire violation events for every failed violation
-- "[harness] TIMEOUT"
-content-security-policy/generic/generic-0_2_3.html:
-- Prevents access to external scripts.
-- Should fire violation events for every failed violation
 - "[harness] TIMEOUT"
 content-security-policy/generic/image-document-applies-csp.html:
 - Image document correctly applies CSP to other subresources.
@@ -3076,9 +2996,6 @@ content-security-policy/inheritance/blob-url-in-child-frame-self-navigate-inheri
 - Violation report status OK.
 content-security-policy/inheritance/blob-url-in-main-window-self-navigate-inherits.sub.html:
 - Violation report status OK.
-content-security-policy/inheritance/blob-url-inherits-from-initiator.sub.html:
-- Initiator is cross-origin with target frame.
-- Initiator is same-origin with target frame.
 content-security-policy/inheritance/document-write-iframe.html:
 - document.open() keeps inherited CSPs on initial about:blank.
 - document.open() keeps inherited CSPs on transient about:blank.
@@ -3274,29 +3191,6 @@ content-security-policy/meta/meta-modified.html:
 - 'Expecting logs: ["PASS", "PASS","TEST COMPLETE"]'
 content-security-policy/navigation/javascript-url-navigation-evaluated-to-string-inherits-csp.html:
 - Violation report status OK.
-content-security-policy/navigation/to-javascript-parent-initiated-check-csp-order.html:
-- |-
-  Executing the javascript URL should violate the parent's CSP for
-            a[target=iframeWithScriptSrcNone].href
-- |-
-  Executing the javascript URL should violate the parent's CSP for
-            a[target=otherTabWithScriptSrcNone].href
-- |-
-  Executing the javascript URL should violate the parent's CSP for
-            area[target=iframeWithScriptScrcNone].href
-- |-
-  Executing the javascript URL should violate the parent's CSP for
-            area[target=otherTabWithScriptSrcNone].href
-- |-
-  Executing the javascript URL should violate the parent's CSP for
-            iframe.contentWindow.location.href
-- |-
-  Executing the javascript URL should violate the parent's CSP for
-            iframe.src
-- |-
-  Executing the javascript URL should violate the parent's CSP for
-            otherTabWithScriptSrcNone.location.href
-- "[harness] TIMEOUT"
 content-security-policy/navigation/to-javascript-parent-initiated-child-csp.html:
 - |-
   Should not have executed the javascript URL for
@@ -3317,54 +3211,10 @@ content-security-policy/navigation/to-javascript-parent-initiated-child-csp.html
   Should not have executed the javascript URL for
           otherTabWithScriptSrcNone.location.href with child's CSP "script-src 'none'"
 - "[harness] TIMEOUT"
-content-security-policy/navigation/to-javascript-parent-initiated-parent-csp.html:
-- |-
-  Should not have executed the javascript url for
-        a[target=iframe].href
-- |-
-  Should not have executed the javascript url for
-        a[target=otherTab].href
-- |-
-  Should not have executed the javascript url for
-        area[target=iframe].href
-- |-
-  Should not have executed the javascript url for
-        area[target=otherTab].href
-- |-
-  Should not have executed the javascript url for
-        iframe.contentWindow.location.href
-- |-
-  Should not have executed the javascript url for
-        iframe.src
-- |-
-  Should not have executed the javascript url for
-        otherTab.location.href
-- "[harness] TIMEOUT"
-content-security-policy/navigation/to-javascript-url-script-src.html:
-- "<iframe src='...'> with 'unsafe-inline' navigated to 'javascript:' blocked in this
-  document"
-- "<iframe src='...'> without 'unsafe-inline' navigated to 'javascript:' blocked in
-  this document."
-- "<iframe src='javascript:'> blocked without 'unsafe-inline'."
-- "<iframe> navigated to 'javascript:' blocked without 'unsafe-inline'."
 content-security-policy/nonce-hiding/dangling-html-or-body.html:
 - Nonces don't leak via CSS side-channels when a dangling html is injected.
-content-security-policy/nonce-hiding/script-nonces-hidden-meta.sub.html:
-- Cloned node retains nonce when inserted.
-- Cloned node retains nonce.
-- Document-written script's nonce value.
-- Nonces leak via CSS side-channels.
-- Reading 'nonce' content attribute and IDL attribute.
-- createElement.setAttribute.
-- setAttribute('nonce') overwrites '.nonce' upon insertion.
 content-security-policy/nonce-hiding/script-nonces-hidden.html:
 - Custom elements expose the correct events.
-content-security-policy/nonce-hiding/svgscript-nonces-hidden-meta.sub.html:
-- Cloned node retains nonce when inserted.
-- Cloned node retains nonce.
-- Document-written script's nonce value.
-- Reading 'nonce' content attribute and IDL attribute.
-- createElement.setAttribute.
 content-security-policy/object-src/object-src-no-url-allowed.html:
 - Violation report status OK.
 content-security-policy/object-src/object-src-no-url-blocked.html:
@@ -3538,7 +3388,6 @@ content-security-policy/reporting/report-only-cross-origin-frame.sub.html:
 content-security-policy/reporting/report-only-in-meta.sub.html:
 - Violation report status OK.
 content-security-policy/reporting/report-only-unsafe-eval.html:
-- SPV event is still raised
 - Violation report status OK.
 content-security-policy/reporting/report-original-url-on-mixed-content-frame.https.sub.html:
 - Violation report status OK.
@@ -3591,130 +3440,14 @@ content-security-policy/resource-hints/prefetch-ignores-prefetch-src.sub.html:
 content-security-policy/sandbox/autoplay-disabled-by-csp.html:
 - "[harness] ERROR"
 - csp-derived sandboxing flags prevent autoplay.
-content-security-policy/sandbox/iframe-self-blocks-cross-origin.sub.html:
-- 'Expecting logs: ["PASS same-origin script allowed in sandboxed iframe", "PASS cross-origin
-  script blocked in sandboxed iframe"]'
-content-security-policy/script-src-attr-elem/script-src-attr-blocked-src-allowed.html:
-- Should fire a security policy violation event
-- "[harness] TIMEOUT"
-content-security-policy/script-src-attr-elem/script-src-elem-allowed-attr-blocked.html:
-- Should fire a security policy violation for the attribute
-- "[harness] TIMEOUT"
-content-security-policy/script-src-attr-elem/script-src-elem-blocked-attr-allowed.html:
-- Should fire a security policy violation for the attribute
-- "[harness] TIMEOUT"
-content-security-policy/script-src-attr-elem/script-src-elem-blocked-src-allowed.html:
-- Should fire a spv event
-- "[harness] TIMEOUT"
-content-security-policy/script-src-attr-elem/strict-dynamic-elem-blocked-src-allowed.sub.html:
-- Should fire a security policy violation event
 content-security-policy/script-src/audioworklet-eval-blocked.https.html:
 - eval() in an AudioWorklet should be blocked by CSP
 content-security-policy/script-src/audioworklet-trusted-types-eval-blocked.https.html:
 - eval() in an AudioWorklet should be blocked by CSP
 content-security-policy/script-src/eval-allowed-in-report-only-mode-and-sends-report.html:
 - Violation report status OK.
-content-security-policy/script-src/injected-inline-script-blocked.sub.html:
-- 'Expecting logs: ["violated-directive=script-src-elem","blocked-uri=inline"]'
-content-security-policy/script-src/javascript-window-open-blocked.html:
-- Check that a securitypolicyviolation event is fired
-- "[harness] TIMEOUT"
-content-security-policy/script-src/non-nonceable-elements.html:
-- Non-nonceable script element 1
-- Non-nonceable script element 2
-- Non-nonceable script element 3
-- Non-nonceable script element 4
-- Non-nonceable script element 5
-- Non-nonceable script element 6
-- Non-nonceable script element 7
-- Non-nonceable script element 8
-- Non-nonceable script element 9
 content-security-policy/script-src/nonce-enforce-blocked.html:
 - Unnonced scripts generate reports.
-content-security-policy/script-src/script-src-1_1.html:
-- Inline event handler
-- Inline script block
-- Should fire policy violation events
-- "[harness] TIMEOUT"
-content-security-policy/script-src/script-src-1_10.html:
-- Test that securitypolicyviolation event is fired
-- 'Verify that data: as script src doesn''t run with this policy'
-- "[harness] TIMEOUT"
-content-security-policy/script-src/script-src-1_2.html:
-- Inline event handler
-- Inline script block
-- Should fire policy violation events
-- "[harness] TIMEOUT"
-content-security-policy/script-src/script-src-1_2_1.html:
-- Test that securitypolicyviolation event is fired
-- "[harness] ERROR"
-content-security-policy/script-src/script-src-1_4.html:
-- Test that securitypolicyviolation event is fired
-- "[harness] TIMEOUT"
-- eval() should not run without 'unsafe-eval' script-src directive.
-- eval() should throw without 'unsafe-eval' keyword source in script-src directive.
-content-security-policy/script-src/script-src-1_4_1.html:
-- Test that securitypolicyviolation event is fired
-- "[harness] TIMEOUT"
-content-security-policy/script-src/script-src-1_4_2.html:
-- Test that securitypolicyviolation event is fired
-- Unsafe eval ran in Function() constructor.
-- "[harness] TIMEOUT"
-content-security-policy/script-src/script-src-report-only-policy-works-with-external-hash-policy.html:
-- Should fire securitypolicyviolation event
-- "[harness] TIMEOUT"
-content-security-policy/script-src/script-src-report-only-policy-works-with-hash-policy.html:
-- Test that the securitypolicyviolation event is fired
-- "[harness] TIMEOUT"
-content-security-policy/script-src/script-src-sri_hash.sub.html:
-- no integrity
-- partially matching integrity
-content-security-policy/script-src/script-src-strict_dynamic_discard_source_expressions.html:
-- Allowed scripts without a correct nonce are not permitted with `strict-dynamic`.
-content-security-policy/script-src/script-src-strict_dynamic_double_policy_different_nonce.html:
-- Unnonced script injected via `appendChild` is not allowed with `strict-dynamic`
-  + a nonce-only double policy.
-content-security-policy/script-src/script-src-strict_dynamic_double_policy_honor_source_expressions.sub.html:
-- Non-allowed script injected via `appendChild` is not permitted with `strict-dynamic`
-  + a nonce+allowed double policy.
-- "[harness] TIMEOUT"
-content-security-policy/script-src/script-src-strict_dynamic_eval.html:
-- Script injected via `eval` is not allowed with `strict-dynamic` without `unsafe-eval`.
-content-security-policy/script-src/script-src-strict_dynamic_javascript_uri.html:
-- Script injected via `javascript:` URIs are not allowed with `strict-dynamic`.
-- "[harness] TIMEOUT"
-content-security-policy/script-src/script-src-strict_dynamic_new_function.html:
-- Script injected via 'eval' is not allowed with 'strict-dynamic' without 'unsafe-eval'.
-content-security-policy/script-src/script-src-strict_dynamic_non_parser_inserted_incorrect_nonce.html:
-- All the expected CSP violation reports have been fired.
-- "[harness] ERROR"
-content-security-policy/script-src/script-src-strict_dynamic_parser_inserted.html:
-- Parser-inserted async script via `document.write` without a correct nonce is not
-  allowed with `strict-dynamic`.
-- Parser-inserted async script via `document.writeln` without a correct nonce is not
-  allowed with `strict-dynamic`.
-- Parser-inserted deferred async script via `document.write` without a correct nonce
-  is not allowed with `strict-dynamic`.
-- Parser-inserted deferred async script via `document.writeln` without a correct nonce
-  is not allowed with `strict-dynamic`.
-- Parser-inserted deferred script via `document.write` without a correct nonce is
-  not allowed with `strict-dynamic`.
-- Parser-inserted deferred script via `document.writeln` without a correct nonce is
-  not allowed with `strict-dynamic`.
-- Parser-inserted script via `document.write` without a correct nonce is not allowed
-  with `strict-dynamic`.
-- Parser-inserted script via `document.writeln` without a correct nonce is not allowed
-  with `strict-dynamic`.
-- Script injected via `innerHTML` is not allowed with `strict-dynamic`.
-- Script injected via `insertAdjacentHTML` is not allowed with `strict-dynamic`.
-- "[harness] TIMEOUT"
-content-security-policy/script-src/script-src-strict_dynamic_parser_inserted_module.html:
-- Parser-inserted external module script in markup without a correct nonce is not
-  allowed with `strict-dynamic`.
-- Parser-inserted external module script via `document.write` without a correct nonce
-  is not allowed with `strict-dynamic`.
-- Parser-inserted external module script via `document.writeln` without a correct
-  nonce is not allowed with `strict-dynamic`.
 content-security-policy/script-src/script-src-trusted_types_eval_DedicatedWorker.html:
 - "[harness] TIMEOUT"
 - "[harness] no subtests"
@@ -3724,38 +3457,9 @@ content-security-policy/script-src/script-src-trusted_types_eval_with_report_onl
 content-security-policy/script-src/script-src-trusted_types_eval_with_require_trusted_types_eval.html:
 - "[harness] ERROR"
 - "[harness] no subtests"
-content-security-policy/script-src/script-src-trusted_types_eval_without_require_trusted_types_eval.html:
-- Scripts injected via `new Function` are not allowed with `trusted-types-eval` without
-  `require-trusted-types-for 'script'`.
-- Scripts injected via `setTimeout` are not allowed with `trusted-types-eval` without
-  `require-trusted-types-for 'script'`.
-- Scripts injected via direct `eval` are not allowed with `trusted-types-eval` without
-  `require-trusted-types-for 'script'`.
-- Scripts injected via indirect `eval` are not allowed with `trusted-types-eval` without
-  `require-trusted-types-for 'script'`.
-- "[harness] TIMEOUT"
-content-security-policy/script-src/script-src-wildcards-disallowed.html:
-- 'blob: URIs should not match *'
-- 'data: URIs should not match *'
-content-security-policy/script-src/scripthash-basic-blocked-error-event.html:
-- "[harness] ERROR"
-content-security-policy/script-src/scripthash-changed-2.html:
-- scr2.innerText before modification should be blocked
-content-security-policy/script-src/scripthash-unicode-normalization.sub.html:
-- Only matching content runs even with NFC normalization.
-- Should fire securitypolicyviolation
-- "[harness] TIMEOUT"
-content-security-policy/script-src/scriptnonce-and-scripthash.sub.html:
-- 'Expecting alerts: ["PASS (1/3)","PASS (2/3)","PASS (3/3)"]'
 content-security-policy/script-src/scriptnonce-basic-blocked.sub.html:
 - 'Expecting alerts: ["PASS (closely-quoted nonce)","PASS (nonce w/whitespace)", "violated-directive=script-src-elem",
   "violated-directive=script-src-elem", "violated-directive=script-src-elem"]'
-content-security-policy/script-src/scriptnonce-changed-2.html:
-- scr2 nonce before modification should be blocked
-content-security-policy/script-src/scriptnonce-ignore-unsafeinline.sub.html:
-- 'Expecting alerts: ["PASS (1/2)","PASS (2/2)", "violated-directive=script-src-elem"]'
-content-security-policy/script-src/srcdoc-doesnt-bypass-script-src.sub.html:
-- 'Expecting logs: ["violated-directive=script-src-elem"]'
 content-security-policy/script-src/worker-data-set-timeout.sub.html:
 - 'Shared worker with data: url inherits CSP'
 content-security-policy/script-src/worker-eval-blocked.sub.html:
@@ -3767,81 +3471,14 @@ content-security-policy/script-src/worker-importscripts.sub.html:
 content-security-policy/script-src/worker-set-timeout.sub.html:
 - Dedicated worker delivers its own CSP
 - Shared worker delivers its own CSP
-content-security-policy/securitypolicyviolation/blockeduri-eval.html:
-- Eval violations have a blockedURI of 'eval'
 content-security-policy/securitypolicyviolation/blockeduri-inline.html:
-- Blocked script shouldn't execute.
 - Inline violations have a blockedURI of 'inline'
-- "[harness] TIMEOUT"
 content-security-policy/securitypolicyviolation/blockeduri-ws-wss-scheme.html:
 - "[harness] TIMEOUT"
 - cross-origin
 - redirect
 - ws
 - wss
-content-security-policy/securitypolicyviolation/constructor-required-fields.html:
-- SecurityPolicyViolationEvent constructor does not require blockedURI
-- SecurityPolicyViolationEvent constructor does not require columnNumber
-- SecurityPolicyViolationEvent constructor does not require disposition
-- SecurityPolicyViolationEvent constructor does not require documentURI
-- SecurityPolicyViolationEvent constructor does not require effectiveDirective
-- SecurityPolicyViolationEvent constructor does not require lineNumber
-- SecurityPolicyViolationEvent constructor does not require originalPolicy
-- SecurityPolicyViolationEvent constructor does not require referrer
-- SecurityPolicyViolationEvent constructor does not require sample
-- SecurityPolicyViolationEvent constructor does not require sourceFile
-- SecurityPolicyViolationEvent constructor does not require statusCode
-- SecurityPolicyViolationEvent constructor does not require violatedDirective
-- SecurityPolicyViolationEvent constructor should throw with no parameters
-- SecurityPolicyViolationEvent constructor works with an init dict
-content-security-policy/securitypolicyviolation/idlharness.window.js:
-- SecurityPolicyViolationEvent interface object length
-- SecurityPolicyViolationEvent interface object name
-- 'SecurityPolicyViolationEvent interface: attribute blockedURI'
-- 'SecurityPolicyViolationEvent interface: attribute columnNumber'
-- 'SecurityPolicyViolationEvent interface: attribute disposition'
-- 'SecurityPolicyViolationEvent interface: attribute documentURI'
-- 'SecurityPolicyViolationEvent interface: attribute effectiveDirective'
-- 'SecurityPolicyViolationEvent interface: attribute lineNumber'
-- 'SecurityPolicyViolationEvent interface: attribute originalPolicy'
-- 'SecurityPolicyViolationEvent interface: attribute referrer'
-- 'SecurityPolicyViolationEvent interface: attribute sample'
-- 'SecurityPolicyViolationEvent interface: attribute sourceFile'
-- 'SecurityPolicyViolationEvent interface: attribute statusCode'
-- 'SecurityPolicyViolationEvent interface: attribute violatedDirective'
-- 'SecurityPolicyViolationEvent interface: existence and properties of interface object'
-- 'SecurityPolicyViolationEvent interface: existence and properties of interface prototype
-  object'
-- 'SecurityPolicyViolationEvent interface: existence and properties of interface prototype
-  object''s "constructor" property'
-- 'SecurityPolicyViolationEvent interface: existence and properties of interface prototype
-  object''s @@unscopables property'
-- 'SecurityPolicyViolationEvent interface: new SecurityPolicyViolationEvent("securitypolicyviolation")
-  must inherit property "blockedURI" with the proper type'
-- 'SecurityPolicyViolationEvent interface: new SecurityPolicyViolationEvent("securitypolicyviolation")
-  must inherit property "columnNumber" with the proper type'
-- 'SecurityPolicyViolationEvent interface: new SecurityPolicyViolationEvent("securitypolicyviolation")
-  must inherit property "disposition" with the proper type'
-- 'SecurityPolicyViolationEvent interface: new SecurityPolicyViolationEvent("securitypolicyviolation")
-  must inherit property "documentURI" with the proper type'
-- 'SecurityPolicyViolationEvent interface: new SecurityPolicyViolationEvent("securitypolicyviolation")
-  must inherit property "effectiveDirective" with the proper type'
-- 'SecurityPolicyViolationEvent interface: new SecurityPolicyViolationEvent("securitypolicyviolation")
-  must inherit property "lineNumber" with the proper type'
-- 'SecurityPolicyViolationEvent interface: new SecurityPolicyViolationEvent("securitypolicyviolation")
-  must inherit property "originalPolicy" with the proper type'
-- 'SecurityPolicyViolationEvent interface: new SecurityPolicyViolationEvent("securitypolicyviolation")
-  must inherit property "referrer" with the proper type'
-- 'SecurityPolicyViolationEvent interface: new SecurityPolicyViolationEvent("securitypolicyviolation")
-  must inherit property "sample" with the proper type'
-- 'SecurityPolicyViolationEvent interface: new SecurityPolicyViolationEvent("securitypolicyviolation")
-  must inherit property "sourceFile" with the proper type'
-- 'SecurityPolicyViolationEvent interface: new SecurityPolicyViolationEvent("securitypolicyviolation")
-  must inherit property "statusCode" with the proper type'
-- 'SecurityPolicyViolationEvent interface: new SecurityPolicyViolationEvent("securitypolicyviolation")
-  must inherit property "violatedDirective" with the proper type'
-- SecurityPolicyViolationEvent must be primary interface of new SecurityPolicyViolationEvent("securitypolicyviolation")
-- Stringification of new SecurityPolicyViolationEvent("securitypolicyviolation")
 content-security-policy/securitypolicyviolation/img-src-redirect-upgrade-reporting.https.html:
 - Image that redirects to http:// URL prohibited by Report-Only must generate a violation
   report, even with upgrade-insecure-requests
@@ -3861,20 +3498,6 @@ content-security-policy/securitypolicyviolation/inside-shared-worker.html:
 - SecurityPolicyViolation event fired on global with the correct blockedURI.
 - SecurityPolicyViolation event fired on global.
 - "[harness] TIMEOUT"
-content-security-policy/securitypolicyviolation/script-sample-no-opt-in.html:
-- Inline event handlers should not have a sample.
-- Inline script should not have a sample.
-- JavaScript URLs in iframes should not have a sample.
-- "[harness] ERROR"
-- eval()-alikes should not have a sample.
-content-security-policy/securitypolicyviolation/script-sample.html:
-- Inline event handlers should have a sample.
-- Inline script should have a sample.
-- JavaScript URLs in iframes should have a sample.
-- "[harness] ERROR"
-- eval() should have a sample.
-- setInterval() should have a sample.
-- setTimeout() should have a sample.
 content-security-policy/securitypolicyviolation/securitypolicyviolation-block-cross-origin-image-from-script.sub.html:
 - Non-redirected cross-origin URLs are not stripped.
 - "[harness] TIMEOUT"
@@ -3887,12 +3510,6 @@ content-security-policy/securitypolicyviolation/securitypolicyviolation-block-im
 content-security-policy/securitypolicyviolation/securitypolicyviolation-block-image.sub.html:
 - Non-redirected same-origin URLs are not stripped.
 - "[harness] TIMEOUT"
-content-security-policy/securitypolicyviolation/source-file-blob-scheme.html:
-- Violations from data:-URL scripts have a sourceFile of 'blob'
-- "[harness] ERROR"
-content-security-policy/securitypolicyviolation/source-file-data-scheme.html:
-- Violations from data:-URL scripts have a sourceFile of 'data'
-- "[harness] ERROR"
 content-security-policy/securitypolicyviolation/source-file.html:
 - "[harness] ERROR"
 - "[harness] no subtests"
@@ -3905,13 +3522,12 @@ content-security-policy/securitypolicyviolation/style-sample.html:
 - Inline style blocks should have a sample.
 - "[harness] TIMEOUT"
 content-security-policy/securitypolicyviolation/targeting.html:
-- Correct targeting inside shadow tree (inline handler).
 - Correct targeting inside shadow tree (style).
 - Elements created in this document, but pushed into a same-origin frame trigger on
   that frame's document, not on this frame's document.
 - Inline violations target the right element.
 - These tests should not fail.
-- "[harness] ERROR"
+- "[harness] TIMEOUT"
 content-security-policy/securitypolicyviolation/upgrade-insecure-requests-reporting.https.html:
 - Navigated iframe is upgraded and reported
 - Upgraded iframe is reported
@@ -4014,65 +3630,6 @@ content-security-policy/style-src/stylenonce-blocked.sub.html:
 content-security-policy/svg/object-in-svg-foreignobject.sub.html:
 - Should throw a securitypolicyviolation
 - "[harness] TIMEOUT"
-content-security-policy/svg/svg-inline.sub.html:
-- Should fire violation event
-- "[harness] TIMEOUT"
-content-security-policy/svg/svg-policy-resource-doc-includes.html:
-- svg-policy-with-resource
-content-security-policy/svg/svg-policy-with-resource.html:
-- svg-policy-with-resource
-content-security-policy/unsafe-eval/eval-blocked-and-sends-report.sub.html:
-- 'Expecting logs: ["PASS: eval() blocked.","violated-directive=script-src"]'
-- eval-blocked-and-sends-report
-content-security-policy/unsafe-eval/eval-blocked-in-about-blank-iframe.html:
-- eval-blocked-in-about-blank-iframe
-content-security-policy/unsafe-eval/eval-blocked.sub.html:
-- 'Expecting logs: ["PASS EvalError","PASS EvalError", "violated-directive=script-src"]'
-- eval-blocked
-- eval-blocked 1
-content-security-policy/unsafe-eval/eval-in-iframe.html:
-- "(default-src) Eval code should not execute from iframe in iframe"
-- "(default-src) Eval code should not execute from parent in iframe"
-- "(script-src) Eval code should not execute from iframe in iframe"
-- "(script-src) Eval code should not execute from parent in iframe"
-content-security-policy/unsafe-eval/eval-scripts-setInterval-blocked.sub.html:
-- 'Expecting logs: ["PASS","violated-directive=script-src"]'
-- eval-scripts-setInterval-blocked
-content-security-policy/unsafe-eval/eval-scripts-setTimeout-blocked.sub.html:
-- 'Expecting logs: ["PASS","violated-directive=script-src"]'
-- eval-scripts-setTimeout-blocked
-content-security-policy/unsafe-eval/function-constructor-blocked.sub.html:
-- 'Expecting logs: ["PASS EvalError","violated-directive=script-src"]'
-content-security-policy/unsafe-hashes/javascript_src_denied_missing_unsafe_hashes-href.html:
-- 'javascript: navigation using <a href> should be refused due to missing unsafe-hashes'
-content-security-policy/unsafe-hashes/javascript_src_denied_missing_unsafe_hashes-href_blank-script-src-elem.html:
-- 'javascript: navigation using <a href target=_blank> should be refused due to missing
-  unsafe-hashes'
-content-security-policy/unsafe-hashes/javascript_src_denied_missing_unsafe_hashes-href_blank.html:
-- 'javascript: navigation using <a href target=_blank> should be refused due to missing
-  unsafe-hashes'
-content-security-policy/unsafe-hashes/javascript_src_denied_missing_unsafe_hashes-window_location.html:
-- 'Test that the javascript: src is not allowed to run'
-content-security-policy/unsafe-hashes/javascript_src_denied_missing_unsafe_hashes-window_open.html:
-- 'Test that the javascript: src is not allowed to run'
-content-security-policy/unsafe-hashes/javascript_src_denied_wrong_hash-href.html:
-- 'javascript: navigation using <a href> should be refused due to wrong hash'
-content-security-policy/unsafe-hashes/javascript_src_denied_wrong_hash-href_blank-script-src-elem.html:
-- 'javascript: navigation using <a href target=_blank> should be refused due to wrong
-  hash'
-content-security-policy/unsafe-hashes/javascript_src_denied_wrong_hash-href_blank.html:
-- 'javascript: navigation using <a href target=_blank> should be refused due to wrong
-  hash'
-content-security-policy/unsafe-hashes/javascript_src_denied_wrong_hash-window_location.html:
-- 'Test that the javascript: src is not allowed to run'
-content-security-policy/unsafe-hashes/javascript_src_denied_wrong_hash-window_open.html:
-- 'Test that the javascript: src is not allowed to run'
-content-security-policy/unsafe-hashes/script_event_handlers_denied_missing_unsafe_hashes.html:
-- Test that the inline event handler is not allowed to run
-- "[harness] TIMEOUT"
-content-security-policy/unsafe-hashes/script_event_handlers_denied_wrong_hash.html:
-- Test that the inline event handler is not allowed to run
-- "[harness] TIMEOUT"
 content-security-policy/unsafe-hashes/style_attribute_denied_missing_unsafe_hashes.html:
 - Test that the inline style attribute is blocked
 - "[harness] TIMEOUT"
@@ -4080,47 +3637,35 @@ content-security-policy/unsafe-hashes/style_attribute_denied_wrong_hash.html:
 - Test that the inline style attribute is blocked
 - "[harness] TIMEOUT"
 content-security-policy/wasm-unsafe-eval/default-src-blocks-wasm-streaming.any.js:
-- WebAssembly.compileStreaming() is blocked
-- WebAssembly.instantiateStreaming() is blocked
 - "[dedicatedworker] WebAssembly.compileStreaming() is blocked"
 - "[dedicatedworker] WebAssembly.instantiateStreaming() is blocked"
 - "[serviceworker] WebAssembly.compileStreaming() is blocked"
 - "[serviceworker] WebAssembly.instantiateStreaming() is blocked"
 content-security-policy/wasm-unsafe-eval/default-src-blocks-wasm.any.js:
-- WebAssembly.compile() is blocked
-- WebAssembly.instantiate() is blocked
 - "[dedicatedworker] WebAssembly.compile() is blocked"
 - "[dedicatedworker] WebAssembly.instantiate() is blocked"
 - "[dedicatedworker] new WebAssembly.Module() is blocked"
 - "[serviceworker] WebAssembly.compile() is blocked"
 - "[serviceworker] WebAssembly.instantiate() is blocked"
 - "[serviceworker] new WebAssembly.Module() is blocked"
-- new WebAssembly.Module() is blocked
 content-security-policy/wasm-unsafe-eval/postMessage-wasm-module.html:
 - Got the expected securitypolicyviolation in the iframe
 - "[harness] TIMEOUT"
 content-security-policy/wasm-unsafe-eval/script-src-blocks-wasm-streaming.any.js:
-- WebAssembly.compileStreaming() is blocked
-- WebAssembly.instantiateStreaming() is blocked
 - "[dedicatedworker] WebAssembly.compileStreaming() is blocked"
 - "[dedicatedworker] WebAssembly.instantiateStreaming() is blocked"
 - "[serviceworker] WebAssembly.compileStreaming() is blocked"
 - "[serviceworker] WebAssembly.instantiateStreaming() is blocked"
 content-security-policy/wasm-unsafe-eval/script-src-blocks-wasm.any.js:
-- WebAssembly.compile() is blocked
-- WebAssembly.instantiate() is blocked
 - "[dedicatedworker] WebAssembly.compile() is blocked"
 - "[dedicatedworker] WebAssembly.instantiate() is blocked"
 - "[dedicatedworker] new WebAssembly.Module() is blocked"
 - "[serviceworker] WebAssembly.compile() is blocked"
 - "[serviceworker] WebAssembly.instantiate() is blocked"
 - "[serviceworker] new WebAssembly.Module() is blocked"
-- new WebAssembly.Module() is blocked
 content-security-policy/wasm-unsafe-eval/script-src-spv-asynch.any.js:
-- Securitypolicyviolation event looks like it should
 - "[dedicatedworker] Securitypolicyviolation event looks like it should"
 - "[dedicatedworker] [harness] TIMEOUT"
-- "[harness] TIMEOUT"
 - "[serviceworker] Securitypolicyviolation event looks like it should"
 - "[serviceworker] [harness] TIMEOUT"
 content-security-policy/webrtc/webrtc-allowed-default-src-none.html:
@@ -60745,8 +60290,6 @@ html/semantics/document-metadata/the-meta-element/color-scheme/meta-color-scheme
 - Meta color-scheme in head applies.
 html/semantics/document-metadata/the-meta-element/http-equiv-and-name-1.html:
 - "<meta> set the color-scheme to dark"
-html/semantics/document-metadata/the-meta-element/pragma-directives/http-equiv-enumerated-ascii-case-insensitive.html:
-- keyword content-security-policy
 html/semantics/forms/customizable-combobox/customizable-combobox-appearance.html:
 - "== html/semantics/forms/customizable-combobox/customizable-combobox-appearance-ref.html"
 html/semantics/forms/customizable-combobox/customizable-combobox-option-attributes.html:
@@ -61475,9 +61018,6 @@ html/webappapis/scripting/events/event-handler-idl-attribute-realm.window.js:
   global
 - Event handler IDL attributes must return a function from the element's document's
   realm
-import-maps/csp/applied-to-target-dynamic.sub.html:
-- The URL after mapping violates CSP (but not the URL before mapping)
-- The URL before mapping violates CSP (but not the URL after mapping)
 import-maps/csp/applied-to-target.sub.html:
 - The URL after mapping violates CSP (but not the URL before mapping)
 - The URL before mapping violates CSP (but not the URL after mapping)

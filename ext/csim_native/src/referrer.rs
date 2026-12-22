@@ -212,7 +212,7 @@ fn parent(arena: &RealmArena, r: i32) -> i32 {
 // page's for a realm unknown, as `document` reads it.
 pub(crate) fn policy_container(arena: &mut RealmArena, r: i32) -> (String, Option<String>) {
     let doc = document(arena, r);
-    let csp = arena.enter(doc.realm).location.csp.clone();
+    let csp = arena.enter(doc.realm).csp.list().map(str::to_owned);
     (doc.policy.to_owned(), csp)
 }
 // The referrer source and policy of a request the document of realm `r` makes (Referrer Policy "determine request's
@@ -281,7 +281,7 @@ fn navigation_source_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     let policy = navigation_policy(&doc, own, &element_policy);
     let url = creator_url(arena, doc.realm, referrer.clone());
     let cross_site_ancestor = has_cross_site_ancestor(&document_chain(arena, doc.realm, true, known_origin_key));
-    let csp = arena.enter(doc.realm).location.csp.clone();
+    let csp = arena.enter(doc.realm).csp.list().map(str::to_owned);
     let container = container_value(scope, doc.policy, csp);
     let items = [
         v8::String::new(scope, &url).unwrap().into(),

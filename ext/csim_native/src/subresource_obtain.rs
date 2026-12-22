@@ -1113,6 +1113,11 @@ pub(crate) fn classic_script_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, h
     };
     let client = realm(scope, cid).get(el).map(|n| n.realm);
     let mut r = Request { cid, kind: J_CLASSIC_SCRIPT, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity, preload: None, load: 0, asked: None, initiator: "script", started: 0.0 };
+    // (…one its document's Content Security Policy blocks a network error, before anything answers it: Fetch "main fetch"
+    // step 7)
+    if crate::csp::script_element_request_blocked(scope, el, &r.url, |_| r.integrity.clone(), parser) {
+        return Ok(ClassicFetch { request: r, parser, leg: Leg::Answered((false, ScriptText::Decoded(String::new()), None)) });
+    }
     // (…a scheme URL's: its response scheme fetch makes, none where that is a network error, or refused)
     if src.as_deref().is_some_and(|u| matches!(fetch_route(u, 0, ""), ROUTE_DATA | ROUTE_BLOB)) {
         let none = (false, ScriptText::Decoded(String::new()), None);

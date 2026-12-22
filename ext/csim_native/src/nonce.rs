@@ -7,7 +7,7 @@ use crate::dom::{NodeData, NodeId, NodeKind, RealmArena};
 
 impl RealmArena {
     // `id`'s nonce: its slot, else its `nonce` attribute, else empty.
-    fn nonce(&self, id: NodeId) -> Vec<u16> {
+    pub(crate) fn nonce(&self, id: NodeId) -> Vec<u16> {
         match self.nonces.get(&id) {
             Some(nonce) => nonce.clone(),
             None => self.get(id).and_then(|n| n.plain_attr_units("nonce")).unwrap_or_default(),
@@ -56,12 +56,16 @@ fn set_nonce(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     crate::dom::realm(scope, cid).set_nonce(id, value);
 }
 
-// __dom.hideNonce(element) — an element with a nonce connected (HTML "becomes browsing-context connected"): its `nonce`
-// attribute emptied, so no selector can read it, its nonce kept. The attribute is emptied quietly — no record, no
-// reaction.
+// __dom.hideNonce(element) — an element with a nonce connected (HTML "becomes browsing-context connected"), its document's
+// CSP list holding a policy a header delivered: its `nonce` attribute emptied, so no selector can read it, its nonce
+// kept; none hidden on a page no header gave a policy (Chrome and Firefox keep `getAttribute('nonce')` there). The
+// attribute is emptied quietly — no record, no reaction.
 fn hide_nonce(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some((id, cid)) = element(scope, args.get(0)) else { return };
     let arena = crate::dom::realm(scope, cid);
+    if !arena.csp.has_header_policy() {
+        return;
+    }
     let Some(key) = arena.get(id).filter(|n| hides_nonce(n)).and_then(|n| n.key_by_ns("", "nonce")).map(str::to_owned) else { return };
     let nonce = arena.nonce(id);
     arena.set_nonce(id, nonce);

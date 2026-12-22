@@ -1375,6 +1375,8 @@ pub(crate) struct RealmState {
     pub(crate) target: Option<DocumentTarget>,
     // The realm's URL, as its `Location` reads it, and its document's target fragment (realm_location.rs).
     pub(crate) location: crate::realm_location::RealmLocation,
+    // Its document's CSP list, and the violations its checks found still to be reported (csp.rs).
+    pub(crate) csp: crate::csp::Csp,
     // The font files its faces' sources gave (font_files.rs).
     pub(crate) font_files: crate::font_files::FontFiles,
     // The realm's style sheets, parsed under the arena's lock (sheets.rs): what its engine cascades and CSSOM reads.
@@ -3025,6 +3027,10 @@ pub(crate) struct Dom {
     // …and the streams a `compileStreaming()` awaits the bytes of.
     pub(crate) wasm_streams: rustc_hash::FxHashMap<u32, crate::wasm::Stream>,
     pub(crate) next_wasm_stream: u32,
+    // Whether any document of the isolate has had a CSP list, and how many strings compiled next are the driver's own
+    // (csp.rs `csim_codegen_blocked`, `trustedCompile`): what lets `eval` on a page with no policy ask nothing more.
+    pub(crate) csp_seen: bool,
+    pub(crate) trusted_compiles: u32,
     // Every live range's boundary points (ranges.rs).
     pub(crate) ranges: crate::ranges::Ranges,
     // Each realm's hook a clone of a shadow host attaches the copy's shadow root through (cloning.rs
@@ -3887,6 +3893,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::attributes::install(scope, ns);
     crate::selected_content::install(scope, ns);
     crate::nonce::install(scope, ns);
+    crate::csp::install(scope, ns);
     crate::popovers::install(scope, ns);
     crate::close_watchers::install(scope, ns);
     crate::activation::install(scope, ns);

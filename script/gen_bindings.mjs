@@ -589,6 +589,7 @@ const INTERFACES = [
   ['html', 'PopStateEvent', { event: {} }],
   ['html', 'HashChangeEvent', { event: {} }],
   ['html', 'PageTransitionEvent', { event: {} }],
+  ['CSP', 'SecurityPolicyViolationEvent', { event: {} }],
   ['html', 'BeforeUnloadEvent', { event: {} }],
   ['html', 'ErrorEvent', { event: {} }],
   ['html', 'PromiseRejectionEvent', { event: {} }],

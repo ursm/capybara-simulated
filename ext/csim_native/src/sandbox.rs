@@ -54,22 +54,6 @@ fn flags(tokens: &str) -> u32 {
     set
 }
 
-// The `sandbox` directives a Content-Security-Policy header value declares: one per policy — its comma-separated
-// policies all apply — the first `sandbox` of its `;`-separated directives, its value ('' for a bare one: every
-// restriction, nothing granted).
-fn csp_sandbox_directives(header: &str) -> Vec<&str> {
-    header
-        .split(',')
-        .filter_map(|policy| {
-            policy.split(';').find_map(|directive| {
-                let directive = directive.trim_matches(ASCII_WS);
-                let (name, value) = directive.split_once(ASCII_WS).unwrap_or((directive, ""));
-                name.eq_ignore_ascii_case("sandbox").then(|| value.trim_matches(ASCII_WS))
-            })
-        })
-        .collect()
-}
-
 // The popup sandboxing flag set of a window a document whose active sandboxing flag set is `own` opens: those flags,
 // where they propagate to the auxiliary browsing contexts it opens — no `allow-popups-to-escape-sandbox` — else none
 // (HTML "the rules for choosing a navigable").
@@ -80,7 +64,8 @@ pub(crate) fn popup_flags(own: u32) -> u32 {
 // The flags a document its container's `sandbox` attribute (None for none) and its response's CSP (None for none)
 // sandbox has of them — none where neither sandboxes it.
 pub(crate) fn sandboxing(csp: Option<&str>, attribute: Option<&str>) -> u32 {
-    csp.map(csp_sandbox_directives).unwrap_or_default().into_iter().chain(attribute).fold(0, |set, s| set | flags(s))
+    let directives = csp.map(crate::csp::sandbox_values).unwrap_or_default();
+    directives.iter().map(String::as_str).chain(attribute).fold(0, |set, s| set | flags(s))
 }
 
 // …and whether its origin is an opaque one of them.
@@ -92,15 +77,20 @@ pub(crate) fn opaque_origin(csp: Option<&str>, attribute: Option<&str>) -> bool 
 mod tests {
     use super::*;
 
+    // A Content-Security-Policy header's CSP list.
+    fn header(value: &str) -> Option<String> {
+        crate::csp::header_list(&[value.to_owned()], &[])
+    }
+
     #[test]
     fn a_sandbox_restricts_unless_every_source_grants_the_origin() {
         assert!(!opaque_origin(None, None));
         assert!(opaque_origin(None, Some("")));
         assert!(!opaque_origin(None, Some("allow-scripts ALLOW-SAME-ORIGIN")));
-        assert!(opaque_origin(Some("default-src 'self'; SANDBOX allow-scripts"), None));
-        assert!(!opaque_origin(Some("sandbox allow-same-origin; sandbox"), None));
-        assert!(opaque_origin(Some("sandbox allow-same-origin, sandbox"), Some("allow-same-origin")));
-        assert!(!opaque_origin(Some("script-src 'none'"), None));
+        assert!(opaque_origin(header("default-src 'self'; SANDBOX allow-scripts").as_deref(), None));
+        assert!(!opaque_origin(header("sandbox allow-same-origin; sandbox").as_deref(), None));
+        assert!(opaque_origin(header("sandbox allow-same-origin, sandbox").as_deref(), Some("allow-same-origin")));
+        assert!(!opaque_origin(header("script-src 'none'").as_deref(), None));
     }
 
     #[test]
@@ -113,6 +103,6 @@ mod tests {
         assert!(scripts & FORMS != 0 && scripts & ORIGIN != 0 && scripts & NAVIGATION != 0);
         assert_eq!(sandboxing(None, Some("allow-top-navigation")) & (TOP_LEVEL_NAVIGATION | TOP_LEVEL_NAVIGATION_BY_USER_ACTIVATION), 0);
         // (…two sources, their union: what either restricts)
-        assert!(sandboxing(Some("sandbox allow-scripts"), Some("allow-forms")) & (SCRIPTS | FORMS) == SCRIPTS | FORMS);
+        assert!(sandboxing(header("sandbox allow-scripts").as_deref(), Some("allow-forms")) & (SCRIPTS | FORMS) == SCRIPTS | FORMS);
     }
 }

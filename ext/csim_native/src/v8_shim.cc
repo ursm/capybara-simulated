@@ -166,13 +166,16 @@ extern "C" void csim_watch_checkpoints(v8::Isolate* isolate, const v8::Context* 
 // each `eval` and `Function` call a string and a script id: an eval loop of short sources ran 3.3 times as long, a direct
 // eval's 5 times, +27% and +24% instructions — csim-bench pp15 `ab_all.txt`, 2026-12-08.)
 // (…Blink's hook for the same: V8 calls it for a context that does not allow code generation from strings, which
-// `csim_key_generated_code` makes every realm's — and allows it all, WebAssembly's too.)
+// `csim_key_generated_code` makes every realm's — and asks the realm's Content Security Policy whether it allows it,
+// WebAssembly's too: csp.rs `csim_codegen_blocked`, which answers at once for an isolate no policy was ever seen in.)
 #include "v8-callbacks.h"
 #include "v8-debug.h"
 #include "v8-primitive.h"
 
 #include <cstdio>
 #include <string_view>
+
+extern "C" bool csim_codegen_blocked(v8::Isolate* isolate, const v8::Context* context, const v8::Value* source, bool wasm);
 
 namespace {
 // Whether `source` names `import`: its characters read where they are (a flat string's in place; one built of pieces
@@ -187,8 +190,9 @@ bool names_import(v8::Isolate* isolate, v8::Local<v8::String> source) {
 }
 
 v8::ModifyCodeGenerationFromStringsResult generated_code(v8::Local<v8::Context> context, v8::Local<v8::Value> source, bool) {
-  if (!source->IsString()) return {true, {}};
   v8::Isolate* isolate = v8::Isolate::GetCurrent();
+  if (source->IsString() && csim_codegen_blocked(isolate, *context, *source, false)) return {false, {}};
+  if (!source->IsString()) return {true, {}};
   v8::Local<v8::String> text = source.As<v8::String>();
   if (!names_import(isolate, text)) return {true, {}};
   char maker[48];
@@ -198,7 +202,9 @@ v8::ModifyCodeGenerationFromStringsResult generated_code(v8::Local<v8::Context> 
   return {true, v8::String::Concat(isolate, text, tail)};
 }
 
-bool wasm_code(v8::Local<v8::Context>, v8::Local<v8::String>) { return true; }
+bool wasm_code(v8::Local<v8::Context> context, v8::Local<v8::String> source) {
+  return !csim_codegen_blocked(v8::Isolate::GetCurrent(), *context, *source, true);
+}
 }  // namespace
 
 // Key the code `context`'s scripts generate from strings by the script that makes it (`generated_code`): the isolate's

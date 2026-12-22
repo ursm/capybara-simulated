@@ -175,9 +175,12 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
             r.url = url;
         }
         // (…a javascript: URL's document the initial about:blank one, the script it runs run in the frame's realm once
-        // its parent and top are wired, a string result replacing the document: HTML "evaluate a javascript: URL")
+        // its parent and top are wired, a string result replacing the document: HTML "evaluate a javascript: URL" — none
+        // where this document's Content Security Policy blocks it, the initial about:blank all there is)
         FrameSource::Javascript(url) => {
-            r.javascript = Some(crate::url_ops::javascript_url_source(&url));
+            if !crate::javascript_urls::blocked(scope, cid, &url, Some(container)) {
+                r.javascript = Some(crate::url_ops::javascript_url_source(&url));
+            }
             r.url = url;
         }
         FrameSource::Fetch(url) => {

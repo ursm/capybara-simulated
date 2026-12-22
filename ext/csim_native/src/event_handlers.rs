@@ -36,13 +36,24 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "handlerForwarded", handler_forwarded_op);
 }
 
-// __dom.inlineHandler(nid, name) -> [eventType, forwarded] for the element's event handler content attribute `name`
-// (`inline_handler`), or null where it is none.
+// __dom.inlineHandler(nid, name, value) -> [eventType, forwarded] for the element's event handler content attribute `name`
+// (`inline_handler`) set to `value` (null: removed), or null where it is none — or where its node document's Content
+// Security Policy blocks that value, the handler left as it was (HTML's attribute change steps, step 4), its violation
+// reported.
 fn inline_handler_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = nid_arg(scope, &args, 0) else { return rv.set_null() };
     let name = args.get(1).to_rust_string_lossy(scope);
     let cid = realm_id(scope);
     let Some(forwarded) = inline_handler(crate::dom::realm(scope, cid), id, &name) else { return rv.set_null() };
+    let node_realm = crate::dom::dom(scope).arena.get(id).map(|n| n.realm);
+    if args.get(2).is_string() && crate::dom::dom(scope).csp_seen && node_realm.is_some_and(|r| !crate::dom::realm(scope, r).csp.is_empty()) {
+        let value = args.get(2).to_rust_string_lossy(scope);
+        let blocked = crate::dom::realm(scope, cid).csp_handler_blocked(id, &value);
+        crate::csp::flush_of(scope, id);
+        if blocked {
+            return rv.set_null();
+        }
+    }
     let ty = v8::String::new(scope, event_type(&name)).unwrap().into();
     let forwarded = v8::Boolean::new(scope, forwarded).into();
     rv.set(v8::Array::new_with_elements(scope, &[ty, forwarded]).into());

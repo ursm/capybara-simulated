@@ -132,7 +132,7 @@ fn navigate(scope: &mut v8::PinScope<'_, '_>, cid: i32, begun: Begun) -> Option<
         return Some(());
     }
     if begun.url.starts_with("javascript:") {
-        return crate::javascript_urls::run(scope, cid, &begun.url);
+        return crate::javascript_urls::run(scope, cid, &begun.url, Some(begun.initiator.unwrap_or(cid)));
     }
     if fragment(scope, cid, &begun.url, begun.replace)? {
         return Some(());

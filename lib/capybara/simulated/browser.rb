@@ -10630,13 +10630,13 @@ module Capybara
         @runtime.call('applyOwnTraversals', true)
         consume_planned_traversal
       end
-      # …the response it is recorded as having, HTML's: `text/html;charset=utf-8`, the policy container it is made with
-      # (`container`, the document's it replaces: document_init.rs `javascript`) given as its headers — what a later
-      # `javascript:` URL's document of it reads none of, taking its own live one.
+      # …the response it is recorded as having, HTML's: `text/html;charset=utf-8`, the referrer policy of the policy container
+      # it is made with (`container`, the document's it replaces: document_init.rs `javascript`) given as its header — what a
+      # later `javascript:` URL's document of it reads none of, taking its own live one. Its CSP list is no header's: the
+      # container it is made with outright carries it (a header would make every policy in it a header's).
       private def javascript_document_headers(container)
-        policy, csp = container
+        policy, _csp = container
         response = {'content-type' => 'text/html;charset=utf-8'}
-        response['content-security-policy'] = csp if csp
         response['referrer-policy'] = policy unless policy.to_s.empty?
         response
       end
