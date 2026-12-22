@@ -95,17 +95,15 @@ pub(crate) struct Serialized {
     realm: Option<v8::Global<v8::Context>>,
 }
 
-impl Serialized {
-    // What it moved that holds MessagePorts — a MessagePort, a stream's ports — which are closed where it is let go of.
-    fn holding_ports<'s>(&self, scope: &mut v8::PinScope<'s, '_>) -> Vec<v8::Local<'s, v8::Value>> {
-        self.held
-            .iter()
-            .filter_map(|h| match h {
-                Held::Moved { object, kind } if kind.holds_ports() => Some(v8::Local::new(scope, object)),
-                _ => None,
-            })
-            .collect()
-    }
+// What a transfer moved that holds MessagePorts — a MessagePort, a stream's ports — which are closed where it is let go
+// of unread.
+fn holding_ports<'s>(scope: &mut v8::PinScope<'s, '_>, held: &[Held]) -> Vec<v8::Local<'s, v8::Value>> {
+    held.iter()
+        .filter_map(|h| match h {
+            Held::Moved { object, kind } if kind.holds_ports() => Some(v8::Local::new(scope, object)),
+            _ => None,
+        })
+        .collect()
 }
 
 // A serialization's number as the bindings pass it — none for anything but a number (undefined is no serialization 0).
@@ -857,8 +855,8 @@ enum Transferable {
 impl Transferable {
     fn answered(answer: Option<u32>) -> Self {
         match answer {
-            Some(1) => Transferable::Port,
-            Some(2) => Transferable::Stream,
+            Some(n) if n == Transferable::Port as u32 => Transferable::Port,
+            Some(n) if n == Transferable::Stream as u32 => Transferable::Stream,
             _ => Transferable::Other,
         }
     }
@@ -974,13 +972,7 @@ fn structured_serialize(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
         v8::tc_scope!(let tc, scope);
         if transfer(tc, list, &check, &mut held).is_none() {
             if !tc.has_terminated() {
-                let moved: Vec<v8::Local<v8::Value>> = held
-                    .iter()
-                    .filter_map(|h| match h {
-                        Held::Moved { object, kind } if kind.holds_ports() => Some(v8::Local::new(tc, object)),
-                        _ => None,
-                    })
-                    .collect();
+                let moved = holding_ports(tc, &held);
                 abandon(tc, &moved);
             }
             tc.rethrow();
@@ -1005,11 +997,13 @@ fn keep(scope: &mut v8::PinScope<'_, '_>, serialized: Serialized) -> u32 {
 }
 
 // What a serialization moved that holds MessagePorts let go of — each port closed, through the bindings — as it is read
-// back in no realm.
+// back in no realm. (…under a TryCatch of its own, which a step's exception — the bindings' throw only as a script is
+// terminated — goes no further than: a caller that lets go of one as an exception of its own is thrown keeps that one)
 fn abandon(scope: &mut v8::PinScope<'_, '_>, holding: &[v8::Local<'_, v8::Value>]) {
     let abandon = Step::named("transferAbandon");
+    v8::tc_scope!(let tc, scope);
     for &object in holding {
-        abandon.call(scope, &[object]);
+        abandon.call(tc, &[object]);
     }
 }
 
@@ -1028,21 +1022,21 @@ fn structured_deserialize(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
     let Some(serialized) = dom(scope).serialized.remove(&number) else { return };
     if let Some(cluster) = &serialized.cluster {
         if crate::realm_location::agent_cluster_key(scope, cid) != *cluster {
-            let holding = serialized.holding_ports(scope);
+            let holding = holding_ports(scope, &serialized.held);
             abandon(scope, &holding);
             let what = if serialized.modules.is_empty() { "SharedArrayBuffer" } else { "WebAssembly.Module" };
             return throw_data_clone_error(scope, &format!("A {what} could not be read back in another agent cluster."));
         }
     }
-    // (…a step that throws leaves the ports received so far — a MessagePort, a stream's — to be closed, after it, with
-    // its exception caught: no script runs with one pending — and then its exception thrown again; a script terminated
-    // meanwhile, none run)
-    let mut received = Vec::new();
+    // (…a step that throws leaves the ports the serialization holds — a MessagePort's, a stream's, received or not — to be
+    // closed, after it, with its exception caught: no script runs with one pending — and then its exception thrown again;
+    // a script terminated meanwhile, none run)
+    let mut holding = Vec::new();
     let read = {
         v8::tc_scope!(let tc, scope);
-        let read = receive_and_read(tc, serialized, &mut received).map(|value| v8::Global::new(tc, value));
+        let read = receive_and_read(tc, serialized, &mut holding).map(|value| v8::Global::new(tc, value));
         if read.is_none() && !tc.has_terminated() {
-            let holding: Vec<v8::Local<v8::Value>> = received.iter().map(|(object, _)| v8::Local::new(tc, object)).collect();
+            let holding: Vec<v8::Local<v8::Value>> = holding.iter().map(|(object, _)| v8::Local::new(tc, object)).collect();
             abandon(tc, &holding);
         }
         if read.is_none() {
@@ -1052,7 +1046,7 @@ fn structured_deserialize(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
     };
     let Some(value) = read else { return };
     let value = v8::Local::new(scope, value);
-    let ports: Vec<v8::Local<v8::Value>> = received
+    let ports: Vec<v8::Local<v8::Value>> = holding
         .iter()
         .filter(|(_, kind)| *kind == Transferable::Port)
         .map(|(port, _)| v8::Local::new(scope, port))
@@ -1064,12 +1058,13 @@ fn structured_deserialize(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
         rv.set(value);
     }
 }
-// …its transferables received, each that holds ports — a MessagePort, a stream — put in `received` as it is, of its kind,
-// and the value read.
+// …its transferables received, each that holds ports — a MessagePort, a stream — put in `holding` as it is, of its kind,
+// and the value read; where a step fails, the moved forms it did not receive put there too, the one it failed on and
+// those after it, so that every port the serialization holds is closed.
 fn receive_and_read<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     serialized: Serialized,
-    received_holding: &mut Vec<(v8::Global<v8::Value>, Transferable)>,
+    holding: &mut Vec<(v8::Global<v8::Value>, Transferable)>,
 ) -> Option<v8::Local<'s, v8::Value>> {
     let context = scope.get_current_context();
     let here = serialized.realm.as_ref().is_some_and(|realm| v8::Local::new(scope, realm) == context);
@@ -1077,18 +1072,26 @@ fn receive_and_read<'s>(
     let receive = Step::named("transferReceive");
     let mut buffers = Vec::new();
     let mut received = Vec::with_capacity(serialized.held.len());
-    for (place, held) in serialized.held.into_iter().enumerate() {
-        match held {
+    let mut held = serialized.held.into_iter().enumerate();
+    while let Some((place, h)) = held.next() {
+        match h {
             Held::Buffer(store) => {
                 buffers.push((place as u32, v8::ArrayBuffer::with_backing_store(scope, &store)));
                 received.push(None);
             }
             Held::Moved { object, kind } => {
-                let object = v8::Local::new(scope, object);
-                let object = receive.call(scope, &[object, here])?;
+                let moved = v8::Local::new(scope, &object);
+                let Some(object) = receive.call(scope, &[moved, here]) else {
+                    let unreceived = held.filter_map(|(_, h)| match h {
+                        Held::Moved { object, kind } => Some((object, kind)),
+                        Held::Buffer(_) => None,
+                    });
+                    holding.extend(std::iter::once((object, kind)).chain(unreceived).filter(|(_, kind)| kind.holds_ports()));
+                    return None;
+                };
                 let object = v8::Global::new(scope, object);
                 if kind.holds_ports() {
-                    received_holding.push((object.clone(), kind));
+                    holding.push((object.clone(), kind));
                 }
                 received.push(Some(object));
             }
@@ -1102,7 +1105,7 @@ fn receive_and_read<'s>(
 fn structured_discard(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(number) = number_arg(scope, args.get(0)) else { return };
     if let Some(serialized) = dom(scope).serialized.remove(&number) {
-        let holding = serialized.holding_ports(scope);
+        let holding = holding_ports(scope, &serialized.held);
         abandon(scope, &holding);
     }
 }
