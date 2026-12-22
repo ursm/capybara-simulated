@@ -7,7 +7,8 @@
 # The allowlist is SPLIT across two files:
 #   - spec/support/wpt_expected_failures.yml — IN-SCOPE backlog (bare name lists,
 #     plus the HARNESS_ERROR sentinel for files whose harness never completes; a
-#     harness status other than OK is a pseudo-subtest, `[harness] ERROR`, …)
+#     harness status other than OK is a pseudo-subtest, `[harness] ERROR`, …, and a
+#     crashtest's failure its one, `[crashtest] never loaded`, …)
 #   - spec/support/wpt_out_of_scope.yml      — EARNED non-goals ({name, reason}
 #     lists; needs a subsystem we deliberately don't model, per CLAUDE.md rule 1)
 #
@@ -139,6 +140,12 @@ IN_SCOPE_NOTES = {
     'runs nothing. The text is not withdrawn (whatwg/html#2590 and #12120, "Browsers only cancel pending js url navigations ' \
     'in form submission", are open); the user ruled for the text over Chrome and ' \
     'Firefox. Re-check when the test or the text changes.',
+  'service-workers/cache-storage/crashtests/cache-response-clone.https.html' =>
+    'IN SCOPE, against the test: it takes `resp1.body`, clones `resp1`, and drops `test-wait` once the stream it took has ' \
+    'been read. Current Fetch "clone a body" tees that stream — "Let « out1, out2 » be the result of teeing body\'s stream. ' \
+    'Set body\'s stream to out1." — which locks it to the tee, so `readStream.getReader()` throws a TypeError. The driver ' \
+    'and Chrome 159 throw it; Firefox keeps the same stream, unlocked (measured 2026-12-22). The text is not withdrawn. ' \
+    'Re-check when the test or the text changes.',
   'html/semantics/forms/form-submission-0/form-double-submit-requestsubmit.html' =>
     'IN SCOPE, against the test: its four runTest2 cases with callSubmit and passSubmitter call `form.submit()` inside ' \
     'the `submit` event a `form.requestSubmit(submitter)` fired, and assert that the inner submission is the one that ' \
@@ -396,8 +403,9 @@ in_hdr = <<~H
   #
   # Each entry is one file: a list of not-yet-passing subtest names, or the string
   # HARNESS_ERROR if the harness never completed. A harness status other than OK is a
-  # pseudo-subtest of its own (`[harness] ERROR`, `[harness] no subtests`). Shrinking
-  # THIS file is the roadmap.
+  # pseudo-subtest of its own (`[harness] ERROR`, `[harness] no subtests`), and so is
+  # what became of a crashtest that failed (`[crashtest] never dropped test-wait`).
+  # Shrinking THIS file is the roadmap.
   #
   # Regenerate after a driver fix:  bundle exec ruby script/regen_wpt_expected_failures.rb
   #

@@ -7,8 +7,9 @@
 #
 # Each entry is one file: a list of not-yet-passing subtest names, or the string
 # HARNESS_ERROR if the harness never completed. A harness status other than OK is a
-# pseudo-subtest of its own (`[harness] ERROR`, `[harness] no subtests`). Shrinking
-# THIS file is the roadmap.
+# pseudo-subtest of its own (`[harness] ERROR`, `[harness] no subtests`), and so is
+# what became of a crashtest that failed (`[crashtest] never dropped test-wait`).
+# Shrinking THIS file is the roadmap.
 #
 # Regenerate after a driver fix:  bundle exec ruby script/regen_wpt_expected_failures.rb
 #
@@ -1907,6 +1908,8 @@ css/css-conditional/container-queries/container-units-typed-om.html:
 - Set value with cqmin unit (string)
 - Set value with cqw unit (CSS.cqw)
 - Set value with cqw unit (string)
+css/css-conditional/container-queries/crashtests/chrome-bug-439886903-crash.html:
+- "[crashtest] never dropped test-wait"
 css/css-conditional/container-queries/custom-layout-container-001.https.html:
 - "== css/reference/ref-filled-green-100px-square-only.html"
 css/css-conditional/container-queries/custom-property-style-query-multiline-var.html:
@@ -3201,6 +3204,8 @@ css/css-scroll-anchoring/abspos-in-multicol-003.html:
 - Anchoring with text wrapping changes.
 css/css-scroll-anchoring/fragment-scrolling-anchors.html:
 - Verify scroll anchoring interaction with fragment scrolls
+css/css-scroll-anchoring/fullscreen-crash.html:
+- "[crashtest] never dropped test-wait"
 css/css-scroll-anchoring/history-restore-anchors.html:
 - Verify scroll anchoring interaction with history restoration
 css/css-scroll-anchoring/multicol-fragmented-anchor.html:
@@ -3831,12 +3836,6 @@ css/css-transforms/skewY/svg-skewy-with-units.html:
 - "== css/css-transforms/skewY/reference/svg-skewy-ref.html"
 css/css-transforms/subpixel-perspective-translate-z-0.html:
 - "== css/css-transforms/subpixel-perspective-translate-z-0-ref.html"
-css/css-transforms/transform-3d-scales-different-x-y-dynamic-001.html:
-- "== css/css-transforms/transform-3d-scales-different-x-y-dynamic-001-ref.html (never
-  ready to capture)"
-css/css-transforms/transform-3d-scales-different-x-y-dynamic-002.html:
-- "== css/css-transforms/transform-3d-scales-different-x-y-dynamic-002-ref.html (never
-  ready to capture)"
 css/css-transforms/transform-background-001.html:
 - "== css/css-transforms/transform-background-ref-1.html (both renderings blank)"
 css/css-transforms/transform-background-002.html:
@@ -4021,6 +4020,8 @@ css/css-transitions/animations/animate-with-color-mix.html:
 - Transition from srgb to color-mix
 css/css-transitions/animations/transition-timing-function.html:
 - Ensure that transition easing functions are properly applied.
+css/css-transitions/crashtests/transition-shape-outside-crash.html:
+- "[crashtest] never dropped test-wait"
 css/css-transitions/disconnected-element-001.html:
 - Transitions are canceled when an element is re-parented
 - Transitions are canceled when an element is re-parented to the same node
@@ -4345,6 +4346,8 @@ dom/nodes/moveBefore/hover-style-update.html:
 - Element loses hover when moved to different position
 dom/nodes/moveBefore/iframe-document-preserve.window.js:
 - window.frames ordering does not change due to moveBefore()
+dom/nodes/moveBefore/moveBefore-range-iframe-crash.html:
+- "[crashtest] never dropped test-wait"
 dom/nodes/moveBefore/pointer-events.html:
 - Pointer capture should not be released when moving
 dom/nodes/moveBefore/preserve-render-blocking-script.html:
@@ -56848,15 +56851,6 @@ html/cross-origin-opener-policy/coep-blob-popup.https.html:
 - 'COOP+COEP blob URL popup: <a rel=noopener>'
 - 'COOP+COEP blob URL popup: <a>'
 - 'COOP+COEP blob URL popup: window.open()'
-html/dom/elements/global-attributes/dir-auto-dynamic-simple-dataChange.html:
-- "== html/dom/elements/global-attributes/dir-auto-dynamic-simple-ref.html (never
-  ready to capture)"
-html/dom/elements/global-attributes/dir-auto-dynamic-simple-replace.html:
-- "== html/dom/elements/global-attributes/dir-auto-dynamic-simple-ref.html (never
-  ready to capture)"
-html/dom/elements/global-attributes/dir-auto-dynamic-simple-textContent.html:
-- "== html/dom/elements/global-attributes/dir-auto-dynamic-simple-ref.html (never
-  ready to capture)"
 html/dom/elements/global-attributes/dir-shadow-39.html:
 - "== html/dom/elements/global-attributes/dir-shadow-39-ref.html"
 html/dom/elements/the-innertext-and-outertext-properties/getter.html:
@@ -58216,9 +58210,6 @@ html/semantics/forms/the-meter-element/meter-appearance-none-suboptimum-value-re
 html/semantics/forms/the-meter-element/meter-min-rendering.html:
 - "== html/semantics/forms/the-meter-element/meter-min-rendering-ref.html (both renderings
   blank)"
-html/semantics/forms/the-option-element/dynamic-content-change-rendering.html:
-- "== html/semantics/forms/the-option-element/dynamic-content-change-rendering-ref.html
-  (never ready to capture)"
 html/semantics/forms/the-select-element/customizable-select-listbox/customizable-select-listbox-appearance-focused.html:
 - "== html/semantics/forms/the-select-element/customizable-select-listbox/customizable-select-listbox-appearance-focused-ref.html"
 html/semantics/forms/the-select-element/customizable-select-listbox/customizable-select-listbox-appearance-grid.html:
@@ -58535,14 +58526,8 @@ html/semantics/forms/the-select-element/customizable-select/switch-picker-appear
   while the picker is open
 - The select picker is closed if the <select> inline appearance value is changed while
   the picker is open
-html/semantics/forms/the-select-element/customizable-select/uses-label-dynamic.html:
-- "== html/semantics/forms/the-select-element/customizable-select/uses-label-dynamic-ref.html
-  (never ready to capture)"
 html/semantics/forms/the-select-element/list-box-important-colors.html:
 - "== html/semantics/forms/the-select-element/list-box-important-colors-ref.html"
-html/semantics/forms/the-select-element/reset-algorithm-rendering.html:
-- "== html/semantics/forms/the-select-element/reset-algorithm-rendering-ref.html (never
-  ready to capture)"
 html/semantics/forms/the-select-element/select-listbox-touch.optional.html:
 - Using touch inputs should not deselect other options in a listbox <select multiple>.
 html/semantics/forms/the-select-element/select-multiple-resize-does-not-autoscroll.html:
@@ -59635,6 +59620,8 @@ selection/contenteditable/collapse.html:
 - Selection.collapse() must succeed across siblings
 - Selection.collapse() must succeed for the ancestor
 - Selection.collapse() must succeed for the descendant
+selection/crashtests/selectall-and-find-svg-text-on-selectstart.html:
+- "[crashtest] never dropped test-wait"
 selection/drag-selection-extend-to-user-select-none.html:
 - Select user-select:text content and then extend selection to the next user-select:text
   element by crossing the user-select:none element.
@@ -59670,6 +59657,13 @@ service-workers/cache-storage/cache-storage-buckets.https.any.js:
 - "[dedicatedworker] [harness] no subtests"
 - "[serviceworker] [harness] ERROR"
 - "[serviceworker] [harness] no subtests"
+# IN SCOPE, against the test: it takes `resp1.body`, clones `resp1`, and drops `test-wait` once the stream it took
+# has been read. Current Fetch "clone a body" tees that stream — "Let « out1, out2 » be the result of teeing body's
+# stream. Set body's stream to out1." — which locks it to the tee, so `readStream.getReader()` throws a TypeError.
+# The driver and Chrome 159 throw it; Firefox keeps the same stream, unlocked (measured 2026-12-22). The text is not
+# withdrawn. Re-check when the test or the text changes.
+service-workers/cache-storage/crashtests/cache-response-clone.https.html:
+- "[crashtest] never dropped test-wait"
 service-workers/cache-storage/credentials.https.html:
 - Cache API matching includes credentials
 service-workers/service-worker/ServiceWorkerGlobalScope/error-message-event.https.html:

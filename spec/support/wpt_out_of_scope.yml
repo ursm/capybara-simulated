@@ -62466,6 +62466,16 @@ html/canvas/element/manual/draw-element-image/fullscreen-canvas.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+html/canvas/element/manual/draw-element-image/fullscreen-child-crash.tentative.html:
+- name: "[crashtest] never dropped test-wait"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+html/canvas/element/manual/draw-element-image/fullscreen-crash.tentative.html:
+- name: "[crashtest] never dropped test-wait"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 html/canvas/element/manual/draw-element-image/get-element-transform.tentative.html:
 - name: Element transform for identity draw transform should be an identity matrix
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -63292,39 +63302,6 @@ html/canvas/element/manual/imagebitmap/createImageBitmap-flipY.html:
     (BT.709 with a gamut conversion) — beyond the test''s 3-unit tolerance either
     way. The spec leaves an untagged stream''s colour to the UA, and other browsers
     diverge (rule 2).'
-html/canvas/element/manual/wide-gamut-canvas/imagedata-no-color-settings-crash.html:
-- name: Putting a float-32 ImageData with no color settings on a context 2D should
-    not crash.
-  reason: 'In no spec, and Chrome throws on it too: both subtests call `ctx.createImageData(new
-    Float32Array(4), 1, 1, {})` (a Uint16Array in the second) and expect it to return
-    an ImageData that putImageData takes — a buffer-source overload from a Chromium
-    high-bit-depth experiment. HTML gives CanvasImageData two: `ImageData createImageData([EnforceRange]
-    long sw, [EnforceRange] long sh, optional ImageDataSettings settings = {})` and
-    `ImageData createImageData(ImageData imageData)`; with three arguments the first
-    is chosen, and a Float32Array converted to an [EnforceRange] long is NaN, a TypeError
-    (Web IDL, ConvertToInt: "If x is NaN, +inf, or -inf, then throw a TypeError").
-    The driver throws that TypeError; Chrome 159 throws it too ("Value is not of type
-    long", measured 2026-12-22). Passing would take an overload HTML does not have:
-    the spec says, and a WPT asserting past it is not a contract (CLAUDE.md rule 1''s
-    caveat, where the spec says it wins), with Chrome agreeing. WPT''s manifest makes
-    the file a crashtest (`-crash`), judged only on not crashing, which the runner does
-    not tell apart yet. Re-check if HTML adds such an overload.'
-- name: Putting a uint-16 ImageData with no color settings on a context 2D should
-    not crash.
-  reason: 'In no spec, and Chrome throws on it too: both subtests call `ctx.createImageData(new
-    Float32Array(4), 1, 1, {})` (a Uint16Array in the second) and expect it to return
-    an ImageData that putImageData takes — a buffer-source overload from a Chromium
-    high-bit-depth experiment. HTML gives CanvasImageData two: `ImageData createImageData([EnforceRange]
-    long sw, [EnforceRange] long sh, optional ImageDataSettings settings = {})` and
-    `ImageData createImageData(ImageData imageData)`; with three arguments the first
-    is chosen, and a Float32Array converted to an [EnforceRange] long is NaN, a TypeError
-    (Web IDL, ConvertToInt: "If x is NaN, +inf, or -inf, then throw a TypeError").
-    The driver throws that TypeError; Chrome 159 throws it too ("Value is not of type
-    long", measured 2026-12-22). Passing would take an overload HTML does not have:
-    the spec says, and a WPT asserting past it is not a contract (CLAUDE.md rule 1''s
-    caveat, where the spec says it wins), with Chrome agreeing. WPT''s manifest makes
-    the file a crashtest (`-crash`), judged only on not crashing, which the runner does
-    not tell apart yet. Re-check if HTML adds such an overload.'
 html/canvas/element/pixel-manipulation/2d.imageData.object.ctor.basics.html:
 - name: Testing different type of ImageData constructor
   reason: 'Holds `new ImageData(1 << 31, 1 << 31)` to an IndexSizeError (Chrome''s

@@ -14,6 +14,7 @@ require 'securerandom'
 require 'cgi/escape'
 # The reftest raster diff reads both renderings' PNGs with the driver's own decoder.
 require_relative 'raster'
+require_relative 'layout_declines'
 require_relative 'engine_global'
 
 # Drives the vendored web-platform-tests (spec/wpt/) through the :simulated
@@ -32,6 +33,9 @@ require_relative 'engine_global'
 # `run_reftest`). It reports in the same shape as a harness file — one
 # pseudo-subtest per reference — so the gate, the allowlists and wpt_diag treat
 # the two kinds identically.
+#
+# A CRASHTEST asserts nothing: it passes when it loads, and paints, without a crash
+# (see `run_crashtest`) — one pseudo-subtest again, whatever is in the file.
 module WptRunner
   ROOT              = File.expand_path('../wpt', __dir__)
   REASON_PHRASE_ENV = Capybara::Simulated::Browser::REASON_PHRASE_ENV
@@ -1139,12 +1143,13 @@ module WptRunner
   end
 
   def test_files
-    @test_files ||= (harness_files + js_files + reftest_files).sort
+    @test_files ||= (harness_files + js_files + reftest_files + crashtest_files).sort
   end
 
   # Every vendored document that could be a test: reference / manual / support
   # files and listed driver crashers are not. Split below by HOW each is judged —
-  # a harness file reports its own subtests, a reftest is judged by its rendering.
+  # a harness file reports its own subtests, a reftest is judged by its rendering, a
+  # crashtest by getting there.
   def candidate_files
     @candidate_files ||= (Dir.glob("#{TREES}/**/*.{html,htm,xhtml,xht,svg}", base: ROOT) + VENDORED_TEST_FILES).reject {|rel|
       # (…a `tools/` directory none either, as WPT's manifest has it: fetch/metadata's are its generator's templates)
@@ -1162,10 +1167,24 @@ module WptRunner
 
   # (…its type flag what comes after the basename's last `-`, up to the first `.` after that: `-manual.https.html` a manual
   # test, `2d.shadow.blur.high-manual.html` too — sourcefile.py's `type_flag`)
-  def reference_or_manual?(rel)
+  def type_flag(rel)
     base = File.basename(rel, '.*')
-    flag = base.include?('-') && base.rpartition('-').last.split('.').first
-    flag == 'manual' || %w[ref notref].include?(flag) || base.match?(REFERENCE_NAME)
+    base.include?('-') ? base.rpartition('-').last.split('.').first : nil
+  end
+
+  def reference_or_manual?(rel)
+    %w[manual ref notref].include?(type_flag(rel)) || File.basename(rel, '.*').match?(REFERENCE_NAME)
+  end
+
+  # Crashtests, by WPT's own rule (sourcefile.py `name_is_crashtest`): a markup document whose type flag is `crash`, or
+  # one under a `crashtests/` directory. The NAME decides, before anything in the file is looked at — one that includes
+  # testharness.js, or names a reference, is a crashtest all the same — and a `-crash.any.js` is none, but a harness test.
+  def crashtest?(rel)
+    !rel.end_with?('.js') && (type_flag(rel) == 'crash' || rel.split('/')[..-2].include?('crashtests'))
+  end
+
+  def crashtest_files
+    @crashtest_files ||= candidate_files.select {|rel| crashtest?(rel) }
   end
 
   # Harness tests: they pull in testharness.js and report subtests of their own. WPT's manifest asks for a
@@ -1176,7 +1195,7 @@ module WptRunner
   # the two alike.
   TESTHARNESS_SCRIPT = %r{<(?:[\w.-]+:)?script\b[^>]*\ssrc\s*=\s*["']?/resources/testharness\.js["'\s>]}in
   def harness_files
-    @harness_files ||= candidate_files.select {|rel|
+    @harness_files ||= (candidate_files - crashtest_files).select {|rel|
       File.binread(File.join(ROOT, rel)).match?(TESTHARNESS_SCRIPT)
     }
   end
@@ -1198,7 +1217,7 @@ module WptRunner
   # test isolates. A file carrying both a reference and testharness.js reports
   # subtests, so it stays a harness test and is not run twice.
   def reftest_files
-    @reftest_files ||= (candidate_files - harness_files).select {|rel| reftest_refs(rel).any? }
+    @reftest_files ||= (candidate_files - crashtest_files - harness_files).select {|rel| reftest_refs(rel).any? }
   end
 
   def reftest?(rel)
@@ -1415,6 +1434,7 @@ module WptRunner
   # (…and a JS test in each of its globals, every variant in each: the first global's results named as they are,
   # another's after it — `any_js_pages`)
   def run_variants(rel)
+    return run_crashtest(rel) if crashtest?(rel)
     return run_reftest(rel) if reftest?(rel)
     queries = variant_queries(rel)
     queries = [''] if queries.empty?
@@ -1723,7 +1743,7 @@ module WptRunner
   # ~2 s of virtual time — far above any legitimate in-page wait, and a page that
   # never clears it is a driver gap the comparison should then expose, not hang on.
   REFTEST_WAIT_FRAMES = 120
-  # …and the frames it gets once it has: wptrunner's `wait_paints` (see `render_page`).
+  # …and the frames it gets before each look at it: wptrunner's `wait_paints` (see `await_ready`).
   REFTEST_SETTLE_FRAMES = 2
 
   # A `==` comparison whose two renderings are both the BLANK page PROVES NOTHING: two empty pages
@@ -1803,7 +1823,7 @@ module WptRunner
     fuzzy = reftest_fuzzy(rel)
     test  = render_page(rel)
     # Reported against the first reference, since a never-ready TEST page is judged against none.
-    return reftest_result("#{refs.first.join(' ')} #{REFTEST_TIMEOUT_SUFFIX}", REFTEST_TIMEOUT_MESSAGE) unless test[:ready]
+    return pseudo_result("#{refs.first.join(' ')} #{REFTEST_TIMEOUT_SUFFIX}", REFTEST_TIMEOUT_MESSAGE) unless test[:ready]
 
     attempts = []
     refs.each do |op, ref_rel|
@@ -1825,12 +1845,12 @@ module WptRunner
                 elsif blank_render?(test[:png])     then [REFTEST_BLANK_SUFFIX, REFTEST_BLANK_MESSAGE]
                 elsif test[:frames] || ref[:frames] then [REFTEST_FRAME_SUFFIX, REFTEST_FRAME_MESSAGE]
                 end
-      return reftest_result(name, nil) if message.nil? && inert.nil?
+      return pseudo_result(name, nil) if message.nil? && inert.nil?
 
       reftest_dump(rel, ref_rel, test[:png], ref[:png])
       attempts << (inert ? ["#{name} #{inert[0]}", inert[1]] : [name, message])
     end
-    reftest_result(*attempts.first)
+    pseudo_result(*attempts.first)
   rescue StandardError => e
     # Same contract as run_one: a file that errored may have left the shared
     # session in a bad state, so rebuild it rather than let the next file inherit it.
@@ -1838,8 +1858,9 @@ module WptRunner
     {completed: false, error: e.message}
   end
 
-  # One reference comparison, in the harness result shape the gate consumes.
-  def reftest_result(name, message)
+  # One verdict the runner reached itself — a reference comparison, a crashtest — in the harness result shape the gate
+  # consumes: failed with `message`, passed with none.
+  def pseudo_result(name, message)
     {
       completed: true,
       failing:   message ? [name] : [],
@@ -1898,54 +1919,118 @@ module WptRunner
     Raster.new(png).white?
   end
 
-  # Render one document the way a reftest is captured: a fresh browsing context,
-  # the page's own load handlers run, then one event-loop frame so the work they
-  # queue (a microtask, a rAF) lands in the image — and, for a page that declares
-  # `class="reftest-wait"`, frames until it clears the class. Returns the PNG and whether the page
-  # ever became READY: one still holding reftest-wait when the budget runs out is captured (the
-  # bytes still help a dump) but its rendering means nothing — see REFTEST_TIMEOUT_SUFFIX.
+  # Render one document the way a reftest is captured: a fresh browsing context at the size WPT's
+  # runners screenshot at, stepped until the page is ready (`await_ready`). Returns the PNG and
+  # whether the page ever became READY: one still holding reftest-wait when the budget runs out is
+  # captured (the bytes still help a dump) but its rendering means nothing — see
+  # REFTEST_TIMEOUT_SUFFIX.
   def render_page(rel)
     # `about:blank` is a page in its own right — the empty one a `mismatch` against it asserts the
     # test does NOT look like. WPT's own blank reference is vendored, and rendering that puts both
     # sides of the comparison through the same painter.
     rel = BLANK_REFERENCE if rel == 'about:blank'
+    visit_page(rel) do |s|
+      ready = await_ready(s, 'reftest-wait', REFTEST_WAIT_FRAMES) == :ready
+      # Whether the picture has a hole in it: see REFTEST_FRAME_SUFFIX.
+      frames = s.driver.peek_script('!!document.querySelector("iframe, frame")')
+      {png: painted(s, rel), ready: ready, frames: frames}
+    end
+  end
+
+  # The page `rel` visited in a fresh browsing context of the reftest viewport, for the block to look at.
+  def visit_page(rel)
     origin = origin_for(rel)
     drop_session! if origin
     prepare_session!
     s = session
     s.current_window.resize_to(*REFTEST_VIEWPORT)
     s.visit(origin ? "#{origin}/#{rel}" : "/#{rel}")
-    ready = false
-    REFTEST_WAIT_FRAMES.times do
-      s.driver.run_event_loop_frame(FRAME_MS)
-      # A test may REMOVE documentElement (Document-documentElement-remove-clears-content), so the
-      # probe has to survive a document with no root: no root, nothing to wait for.
-      ready = !s.driver.peek_script(
-        "!!(document.documentElement && document.documentElement.classList.contains('reftest-wait'))"
-      )
-      break if ready
-    end
-    # …and then the two animation frames wptrunner's own wait gives the page once the class is gone, before it
-    # captures (tools/wptrunner/wptrunner/executors/test-wait.js at web-platform-tests/wpt 864e30c49c13, lines 18-33:
-    # `wait_paints` — `requestAnimationFrame` twice, then `screenshot_if_ready`; its `document.fonts.ready` wait,
-    # lines 7-16, is the one after `load`, before the class is looked at). A face first used by what the page drew
-    # last — cdata-001's Ahem, set on a container filled only as `fonts.ready` fulfils — begins loading at the first
-    # of those renderings, and is otherwise captured in its fallback. (These passed only after another test of the
-    # process had downloaded the same font, while a font's file outlived its session.)
-    # (…each a rendering of the page, which lays it out: the driver lays out only as something reads)
-    if ready
-      REFTEST_SETTLE_FRAMES.times do
-        s.driver.peek_script('document.documentElement && document.documentElement.offsetHeight')
-        s.driver.run_event_loop_frame(FRAME_MS)
-      end
-    end
-    # Whether the picture has a hole in it: see REFTEST_FRAME_SUFFIX.
-    frames = s.driver.peek_script('!!document.querySelector("iframe, frame")')
-    png    = s.driver.browser.screenshot_png(full: false)
-    raise "the painter produced no rendering for #{rel}" unless png
-    {png: png, ready: ready, frames: frames}
+    yield s
   ensure
     drop_session! if origin
+  end
+
+  def painted(s, rel)
+    s.driver.browser.screenshot_png(full: false) || raise("the painter produced no rendering for #{rel}")
+  end
+
+  # Step the page's event loop until it is ready to be looked at, `frames` of them at most: loaded, and its root without
+  # the class `wait` that says "not yet" — what wptrunner's own wait does (tools/wptrunner/wptrunner/executors/test-wait.js
+  # at web-platform-tests/wpt 864e30c49c13). Two animation frames before each look (`wait_paints`; its
+  # `document.fonts.ready` wait is the one after `load`), and a `TestRendered` event at the root the first time the class
+  # is still there: what a test waits for to change what has been painted. Answers :ready, or what it was still at —
+  # :loading, :waiting.
+  # (…those frames matter to a face first used by what the page drew last: cdata-001's Ahem, set on a container filled
+  # only as `fonts.ready` fulfils, begins loading at the first of those renderings, and is otherwise captured in its
+  # fallback.)
+  def await_ready(s, wait, frames)
+    told = false
+    at   = :loading
+    frames.times do
+      frame = s.driver.run_event_loop_frame(FRAME_MS)
+      # (…a worker's or a fetch's thread given the time to run: `run_one`)
+      Capybara::Simulated.pause 0.001 if frame['async']
+      at = page_at(s, wait)
+      next if at == :loading || (told && at == :waiting)
+      paint_frames s
+      at = page_at(s, wait)
+      return at if at == :ready
+      next if told
+      told = true
+      s.driver.peek_script("document.documentElement.dispatchEvent(new Event('TestRendered', {bubbles: true})), null")
+    end
+    at
+  end
+
+  # (…a test may REMOVE documentElement, Document-documentElement-remove-clears-content: no root, nothing to wait for)
+  def page_at(s, wait)
+    s.driver.peek_script(<<~JS).to_sym
+      document.readyState !== 'complete' ? 'loading' : document.documentElement?.classList.contains('#{wait}') ? 'waiting' : 'ready'
+    JS
+  end
+
+  # (…each a rendering of the page, which lays it out: the driver lays out only as something reads)
+  def paint_frames(s)
+    REFTEST_SETTLE_FRAMES.times do
+      s.driver.peek_script('document.documentElement && document.documentElement.offsetHeight')
+      s.driver.run_event_loop_frame(FRAME_MS)
+    end
+  end
+
+  # --- Crashtests --------------------------------------------------------------
+
+  # Why a crashtest failed, each the name of its one pseudo-subtest. (An engine crash V8 or Rust cannot be caught at ends
+  # the process, and the run with it; a driver exception is the file's HARNESS_ERROR, as any other test's.)
+  CRASHTEST_FAILURES = {
+    loading:  '[crashtest] never loaded',
+    waiting:  '[crashtest] never dropped test-wait',
+    panicked: '[crashtest] engine panicked',
+    declined: '[crashtest] layout declined'
+  }.freeze
+
+  # Run a crashtest: "The test passes if the load event is reached, and the browser finishes painting, without
+  # terminating" — once the root has dropped `class=test-wait`, where it has it
+  # (https://web-platform-tests.org/writing-tests/crashtest.html). What the page itself says — an uncaught error, a
+  # harness it includes — is no part of it. A panic the engine caught is a crash, and so is a page the walk declines,
+  # which is not laid out at all.
+  def run_crashtest(rel)
+    panics  = Capybara::Simulated::Native.panics
+    failure = visit_page(rel) {|s|
+      # (…the test's own page, not an error's in its place, which would load as well)
+      raise "answered #{s.status_code}" unless s.status_code == 200
+      at = await_ready(s, 'test-wait', source_of(rel).match?(LONG_TIMEOUT) ? DRAIN_MAX_STEPS * 6 : DRAIN_MAX_STEPS)
+      painted s, rel if at == :ready
+      declines = LayoutDeclines.of(s.driver)
+      if    Capybara::Simulated::Native.panics > panics then [:panicked, 'its message is on stderr']
+      elsif at != :ready                                then [at, "still #{at} after the frame budget"]
+      elsif declines                                    then [:declined, declines]
+      end
+    }
+    failure ? pseudo_result(CRASHTEST_FAILURES.fetch(failure[0]), failure[1]) : pseudo_result('[crashtest]', nil)
+  rescue StandardError => e
+    # (…as in run_one: the session may be in a bad state)
+    drop_session!
+    {completed: false, error: e.message}
   end
 
   # Set CSIM_REFTEST_DUMP=<dir> to write the two renderings of every failing
