@@ -380,13 +380,14 @@ fn update_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     }
     let Some(kind) = arena.get(id).and_then(kind_of) else { return };
     let source = own_source(arena, id, kind);
+    let url = source.as_deref().filter(|s| !s.is_empty()).and_then(|s| arena.parse_document_url(doc, s));
     if kind == Kind::Img && source.as_deref().is_none_or(str::is_empty) && !uses_srcset_or_picture(arena, id) {
         // (…an `<img>` that never had a source has nothing to drop, nor an `error` to fire: it stays as it was made)
         if arena.image(id).is_none() && source.is_none() {
             return;
         }
         abort_all(scope, cid, id, State::Broken);
-    } else if let Some(url) = source.filter(|s| !s.is_empty()).and_then(|s| arena.parse_document_url(doc, &s)) {
+    } else if let Some(url) = &url {
         let mode = cors_mode(arena, id);
         if let Some(data) = arena.available_images.get(cid, mode, url.href()).cloned() {
             take_available(scope, cid, id, url.href().to_owned(), mode, data);
@@ -400,19 +401,25 @@ fn update_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         stable_state(scope, cid, id, update, host);
         return;
     }
+    // (…the violation of a policy that blocks it this script's, as Firefox and WPT have it — Chrome's of no script)
+    let place = crate::csp::asking_place(scope, cid, url.as_ref().map(|u| u.href()), "image");
+    let place = crate::csp::place_value(scope, place);
     let el = crate::dom::node_value(scope, Some(id));
     let (n, host, realm) = (v8::Integer::new_from_unsigned(scope, update).into(), host.into(), v8::Integer::new(scope, cid).into());
-    let data = v8::Array::new_with_elements(scope, &[el, n, host, realm]);
+    let data = v8::Array::new_with_elements(scope, &[el, n, host, realm, place]);
     let Some(step) = v8::Function::builder(run_stable_state).data(data.into()).build(scope) else { return };
     crate::dom::call_host_step(scope, "queueMicrotask", &[step.into()]);
 }
 // (…the microtask: the stable state come)
 fn run_stable_state(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(data) = v8::Local::<v8::Array>::try_from(args.data()) else { return };
-    let [el, n, host, realm] = [0, 1, 2, 3].map(|i| data.get_index(scope, i).unwrap_or_else(|| v8::undefined(scope).into()));
+    let [el, n, host, realm, place] = [0, 1, 2, 3, 4].map(|i| data.get_index(scope, i).unwrap_or_else(|| v8::undefined(scope).into()));
     let (Some(id), Ok(host)) = (element(scope, el), v8::Local::<v8::Function>::try_from(host)) else { return };
     let (update, cid) = (n.uint32_value(scope).unwrap_or(0), realm.int32_value(scope).unwrap_or(0));
+    let place = crate::csp::place_of(scope, place);
+    crate::csp::asked_from(crate::dom::realm(scope, cid), place);
     stable_state(scope, cid, id, update, host);
+    crate::csp::asked_from(crate::dom::realm(scope, cid), None);
 }
 // The element's CORS mode, as the list of available images keys it: its `crossorigin` state.
 fn cors_mode(arena: &RealmArena, id: NodeId) -> Mode {

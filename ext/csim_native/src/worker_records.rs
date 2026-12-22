@@ -224,6 +224,7 @@ struct Identity {
     referrer_policy: &'static str,
     creator_policy: &'static str,
     csp: Option<String>,
+    reporting: Option<String>,
     csp_check: Option<u64>,
     creator_check: Option<std::sync::Arc<crate::csp::RequestCheck>>,
 }
@@ -365,21 +366,27 @@ impl WorkerHost {
         // (…held while the worker may ask it: a shared one's creator may be gone by then)
         let creator_check = check.and_then(crate::csp::request_check);
         let identity =
-            Identity { partition, site_for_cookies, creator_key, cluster_key, isolated, secure, referrer_policy, creator_policy: referrer_policy, csp, csp_check: None, creator_check };
+            Identity { partition, site_for_cookies, creator_key, cluster_key, isolated, secure, referrer_policy, creator_policy: referrer_policy, csp, reporting: None, csp_check: None, creator_check };
         records.identities.insert(handle, identity);
     }
-    // #worker_script_policy(handle, policy, csp) — its script came of a response that sets referrer policy `policy` ('' none)
-    // and the CSP list `csp` (nil none): its policy container is made of that response.
-    fn worker_script_policy(&self, handle: i64, policy: String, csp: Option<String>) {
+    // #worker_script_policy(handle, policy, csp, reporting) — its script came of a response that sets referrer policy `policy`
+    // ('' none) and the CSP list `csp` (nil none): its policy container is made of that response — and `reporting` names the
+    // endpoints of its reports (nil none).
+    fn worker_script_policy(&self, handle: i64, policy: String, csp: Option<String>, reporting: Option<String>) {
         if let Some(i) = self.records().identities.get_mut(&handle) {
             i.referrer_policy = crate::url_ops::known_policy(&policy);
             i.csp = csp;
+            i.reporting = reporting;
         }
     }
     // #worker_csp(handle) -> its CSP list, nil for none — which its realm answers the number of its requests' check for
     // (#worker_csp_checked(handle, number)): #worker_csp_check(handle), nil for none.
     fn worker_csp(&self, handle: i64) -> Option<String> {
         self.identity(handle, None, |i| i.csp.clone())
+    }
+    // #worker_reporting(handle) -> the endpoints its script's response names, as its header has them (reporting.rs).
+    fn worker_reporting(&self, handle: i64) -> Option<String> {
+        self.identity(handle, None, |i| i.reporting.clone())
     }
     fn worker_csp_checked(&self, handle: i64, number: Option<u64>) {
         if let Some(i) = self.records().identities.get_mut(&handle) {
@@ -1009,7 +1016,8 @@ pub(crate) fn define(class: magnus::RClass) -> Result<(), magnus::Error> {
     class.define_method("workers_clear", method!(WorkerHost::workers_clear, 0))?;
     class.define_method("worker_kind", method!(WorkerHost::worker_kind, 1))?;
     class.define_method("worker_identity", method!(WorkerHost::worker_identity, 9))?;
-    class.define_method("worker_script_policy", method!(WorkerHost::worker_script_policy, 3))?;
+    class.define_method("worker_script_policy", method!(WorkerHost::worker_script_policy, 4))?;
+    class.define_method("worker_reporting", method!(WorkerHost::worker_reporting, 1))?;
     class.define_method("worker_csp", method!(WorkerHost::worker_csp, 1))?;
     class.define_method("worker_csp_checked", method!(WorkerHost::worker_csp_checked, 2))?;
     class.define_method("worker_csp_check", method!(WorkerHost::worker_csp_check, 1))?;

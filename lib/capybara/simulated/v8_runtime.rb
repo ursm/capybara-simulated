@@ -1331,7 +1331,7 @@ module Capybara
       # record's members: 'url', 'body'; 'parent' the realm of its container's document, 'container' that container (its
       # nid: a new realm's, linked to its navigable), 'margins' what it gives its body; 'init' what the engine makes its
       # document of (document_init.rs: its type, its origins, its base URL, its sandboxing, its referrer, the fields of its
-      # response, its initiator's policy container, whether it is a PDF's viewer), 'headers' a host fetch's; 'clientId' the
+      # response, its initiator's policy container, whether it is a PDF's viewer), 'status' and 'headers' a host fetch's; 'clientId' the
       # client its navigation reserved; 'jsUrlSource' a `javascript:` URL's script, 'historyState' a traversal's `[state]`.
       def create_frame_realm(parent_ctx, load)
         parent_id, link = load['parent'].to_i, load['container']
@@ -1421,7 +1421,7 @@ module Capybara
         # What it is made of — its policy container (its entry's, where that kept one), its referrer, its Refresh, its
         # controller: Browser#frame_document_init (document_init.rs) — and its classic history API state, a traversal's to
         # its entry (`reload_frame_realm`). (…asked as its navigable is linked: its entry the navigable's)
-        init = @browser.frame_document_init(url, parent_id, realm.id, headers: load['headers'], **load['init'])
+        init = @browser.frame_document_init(url, parent_id, realm.id, status: load['status'], headers: load['headers'], **load['init'])
         init['historyState'] = load['historyState'][0] if load['historyState']
         load_document(realm, load['body'], init) do
           # The frame's viewport is its container's content box, which it takes itself (layout.js

@@ -187,6 +187,8 @@ pub(crate) const LOAD_IN_PROGRESS: u32 = 1 << 9;
 const BUILD_QUEUED: u32 = 1 << 10;
 // Its document still to be asked whether it may be unloaded (frame-nav.js `FN_PROMPT_OWED`).
 const PROMPT_OWED: u32 = 1 << 12;
+// The document its navigation made a network error's: its `load` on a task of its own (`LOAD_PHASE_QUEUE_LOAD`).
+pub(crate) const ERROR_LOADED: u32 = 1 << 15;
 // (…a navigation of its navigable to a URL its document or another made — not its attributes' processing: `frame_source`)
 const URL_NAV: u32 = 1 << 14;
 
@@ -1986,6 +1988,12 @@ fn load_next(scope: &mut v8::PinScope<'_, '_>, cid: i32, container: NodeId, id: 
                     return done;
                 }
                 update(arena, &|r| r.load_queued = true);
+                // (…an error document's on a task, as HTML fires every one: after that of the violation of the policy that
+                // blocked it, queued as its request was made — Chrome, measured 2026-12-22, where Firefox fires no `load`)
+                if arena.frame_nav_has(container, ERROR_LOADED) {
+                    arena.set_frame_nav(container, ERROR_LOADED, false);
+                    return (LOAD_QUEUE, LOAD_PHASE_FIRE, 0);
+                }
                 return (LOAD_MICROTASK, LOAD_PHASE_RUN, 0);
             }
             // (…none while its build is under way: after it)

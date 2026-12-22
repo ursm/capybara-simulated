@@ -76,8 +76,25 @@ WICG_OUT = {
 # ending in `/` names a directory, every file under it. Unlike WICG_OUT there's no `<link>`
 # drift signal, so a re-audit is manual — revisit when the feature lands in the published
 # spec, or a second engine ships it. CLAUDE.md rule 1 ("Unratified specs default OUT"),
-# ruled per entry by the user (2026-12-21 for the three below). Map: rel or dir/ => reason.
+# ruled per entry by the user (2026-12-21 for the three directories below). Map: rel or dir/ => reason.
+WICG_REPORTS = lambda {|what|
+  "Unratified: a report of a type the Reporting API leaves to another spec, #{what} — a WICG draft that only Chromium " \
+    'ships. Out of scope per CLAUDE.md rule 1 ("Unratified specs default OUT"): what the test asks of the endpoints ' \
+    'themselves, a Content Security Policy violation\'s report asks too (spec/csp_reports_spec.rb).'
+}
+DOCUMENT_POLICY_REPORTS = WICG_REPORTS.call("Document Policy's `document-policy-violation` (wicg.github.io/document-policy)")
+DEPRECATION_REPORTS     = WICG_REPORTS.call('`deprecation` (wicg.github.io/deprecation-reporting)')
 PROPOSAL_OUT = {
+  'reporting/crashReport-test.html' =>
+    'Unratified: `window.crashReport`, the Crash Reporting proposal\'s (wicg.github.io/crash-reporting), which only ' \
+    'Chromium ships. Out of scope per CLAUDE.md rule 1 ("Unratified specs default OUT").',
+  'reporting/document-reporting-bypass-report-to.https.sub.html'            => DOCUMENT_POLICY_REPORTS,
+  'reporting/document-reporting-named-endpoints.https.sub.html'             => DOCUMENT_POLICY_REPORTS,
+  'reporting/document-reporting-override-endpoint.https.sub.html'           => DOCUMENT_POLICY_REPORTS,
+  'reporting/document-reporting-default-endpoint.https.sub.html'            => DEPRECATION_REPORTS,
+  'reporting/document-reporting-destroy-after-document-close.https.sub.html' => DEPRECATION_REPORTS,
+  'reporting/document-reporting-not-batch-different-document.https.html'    => DEPRECATION_REPORTS,
+  'reporting/document-reporting-path-absolute.https.sub.html'               => DEPRECATION_REPORTS,
   'content-security-policy/embedded-enforcement/' =>
     'Unratified: CSP Embedded Enforcement (w3c.github.io/webappsec-cspee, a Working Draft untouched since 2018 that only ' \
     'Chromium ships — Firefox and Safari never implemented `<iframe csp>` / `Sec-Required-CSP`). Out of scope per ' \

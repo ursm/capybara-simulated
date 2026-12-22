@@ -28,6 +28,9 @@ const DESTINATIONS: [&str; 23] = [
 ];
 // …bit 14 its initiator `prefetch` (a `<link rel=prefetch>`'s), whose `Accept` that says before its destination does.
 const PREFETCH: u32 = 1 << 14;
+// …bit 15 a script's parser metadata, "parser-inserted" (HTML "script fetch options"): what a Content Security Policy's
+// 'strict-dynamic' asks of it and of the scripts it imports.
+const PARSER_INSERTED: u32 = 1 << 15;
 // …its request's fields alone, its mode and credentials mode: what tells two requests of one URL apart (a preload key's).
 pub(crate) const PLAN_REQUEST: u32 = 15;
 
@@ -142,7 +145,9 @@ pub(crate) fn plan_in(realm: &crate::dom::RealmArena, kind: u32, el: Option<crat
         J_LINK => (kind >> 8) & crate::link_resource::OBTAINS_PREFETCH != 0,
         _ => false,
     };
-    plan(kind, crossorigin, worker, attr, noted, document, opaque) | destination_bits(destination) | if prefetch { PREFETCH } else { 0 }
+    let parsed = kind & 0xff == J_MODULE_SCRIPT && node.is_some_and(|n| n.script_flags & crate::script::SCRIPT_PARSER_INSERTED != 0);
+    let flags = if prefetch { PREFETCH } else { 0 } | if parsed { PARSER_INSERTED } else { 0 };
+    plan(kind, crossorigin, worker, attr, noted, document, opaque) | destination_bits(destination) | flags
 }
 // …and the destination of it, by its consumer's `kind` — a link's by what it obtains (its `kind`'s high bits) of the
 // destinations its `as` names, a timed resource's by its code (subresources.rs `timed_code`) — and its index in a plan.
@@ -182,6 +187,9 @@ pub(crate) fn accept(plan: u32) -> &'static str {
     crate::fetch_rules::default_accept(if prefetch(plan) { "document" } else { destination(plan) })
 }
 // …and whether a plan is of a `no-cors` request (its mode's bits: `MODES`), of a `navigate` one.
+pub(crate) fn parser_inserted(plan: u32) -> bool {
+    plan & PARSER_INSERTED != 0
+}
 pub(crate) fn no_cors(plan: u32) -> bool {
     plan & 3 == 0
 }

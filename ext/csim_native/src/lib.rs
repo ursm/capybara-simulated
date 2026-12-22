@@ -254,6 +254,7 @@ mod keepalive;
 mod civil;
 mod cors;
 mod csp;
+mod reporting;
 mod counter_styles;
 mod counters;
 mod text;
@@ -419,7 +420,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     native.define_module_function("message_length", magnus::function!(headers::message_length_for_ruby, 1))?;
     native.define_module_function("link_noopener", magnus::function!(token_list::noopener_for_ruby, 2))?;
     native.define_module_function("site", magnus::function!(realm_location::site_for_ruby, 1))?;
-    native.define_module_function("document_response", magnus::function!(response_headers::document_response, 1))?;
+    native.define_module_function("document_response", magnus::function!(response_headers::document_response, 2))?;
     native.define_module_function("document_commit_order", magnus::function!(document_init::commit_order_for_ruby, 0))?;
     native.define_module_function("header_map", magnus::function!(response_headers::header_map_for_ruby, 1))?;
     native.define_module_function("location_fields", magnus::function!(response_headers::location_fields_for_ruby, 1))?;

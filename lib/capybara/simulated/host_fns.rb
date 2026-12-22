@@ -27,6 +27,8 @@ module Capybara
         'assetDocumentStarted'         => ->(b) { b.asset_document_started },
         # fetch(…, {keepalive}) — dispatched on a detached host thread, its answer delivered as it comes (Browser#keepalive_answered).
         'keepaliveStart'               => ->(b, request, body) { b.keepalive_start(request, body) },
+        # A report on its way to its endpoint (Browser#send_report): nothing of the page's waits for it.
+        'sendReport'                   => ->(b, request, body) { b.send_report(request, body); nil },
         # A controlled document's subresource → its controller's fetch event, synchronously, its request the plan's (its
         # destination too). See sw_script_subresource_fetch.
         'swScriptFetch'                => lambda {|b, r|

@@ -356,6 +356,77 @@ RSpec.describe 'Content Security Policy' do
     end
   end
 
+  # A script's nonce and its parser metadata are those of every script it imports, statically or by an `import()` (HTML
+  # "descendant script fetch options", CSP §6.7.2.3) — an event handler's `import()` the default options', no nonce and
+  # not parser-inserted. Chrome 159 and Firefox 162 alike, measured 2026-12-22, but for a string timer's, which HTML gives
+  # the options of the script that set it: Firefox imports it, Chrome refuses it.
+  describe "of a module script's imports" do
+    dynamic = "import('/js/m.js').catch(() => log.push('refused'))"
+    static  = "import '/js/m.js';"
+    hash    = ->(text) { "'sha256-#{Digest::SHA256.base64digest(text)}'" }
+    insert  = ->(text, type) { %(<script nonce="n0">const s = document.createElement('script'); s.type = '#{type}'; s.textContent = "#{text}"; document.head.append(s);</script>) }
+    only    = "script-src 'nonce-n0'"
+    {
+      'one of a nonce, statically'                              => [only, %(<script nonce="n0" type="module">#{static}</script>), true],
+      'one of a nonce'                                          => [only, %(<script nonce="n0">#{dynamic}</script>), true],
+      'one of a nonce, from a callback'                         => [only, %(<script nonce="n0">setTimeout(() => { #{dynamic} }, 1)</script>), true],
+      'one of a nonce, its element given another'               => [only, %(<script nonce="n0" id="s">s.nonce = 'other'; #{dynamic}</script>), true],
+      "a nonce's evaluated string"                              => ["#{only} 'unsafe-eval'", %(<script nonce="n0">eval(`#{dynamic}`)</script>), true],
+      "a nonce's function of a string"                          => ["#{only} 'unsafe-eval'", %(<script nonce="n0">new Function(`#{dynamic}`)()</script>), true],
+      "a nonce's string put together"                           => ["#{only} 'unsafe-eval'", %(<script nonce="n0">eval('imp' + `#{dynamic.delete_prefix('imp')}`)</script>), true],
+      "a nonce's string its frame evaluates"                    => ["#{only} 'unsafe-eval'", %(<iframe srcdoc='<script nonce="n0">parent.eval(`#{dynamic.tr("'", '"')}`)</script>'></iframe>), true],
+      "a callback of a nonce's evaluated string"                => ["#{only} 'unsafe-eval'", %(<script nonce="n0">eval(`setTimeout(() => { #{dynamic} }, 1)`)</script>), true],
+      "a string timer of a nonce's"                             => ["#{only} 'unsafe-eval'", %(<script nonce="n0">setTimeout("#{dynamic}", 1)</script>), true],
+      "a string timer's string timer"                           => ["#{only} 'unsafe-eval'", %(<script nonce="n0">setTimeout("setTimeout(`#{dynamic}`, 1)", 1)</script>), true],
+      'one of a hash, statically'                               => ["#{only} #{hash.(static)}", %(<script type="module">#{static}</script>), false],
+      'one of a hash'                                           => ["#{only} #{hash.(dynamic)}", "<script>#{dynamic}</script>", false],
+      'one of a hash, a nonced one importing before it'         => ["#{only} #{hash.(dynamic)}", %(<script nonce="n0">log.x = () => import('/x')</script><script>#{dynamic}</script>), false],
+      "one of a hash under 'strict-dynamic', statically"        => ["#{only} 'strict-dynamic' #{hash.(static)}", %(<script type="module">#{static}</script>), false],
+      "one of a hash under 'strict-dynamic'"                    => ["#{only} 'strict-dynamic' #{hash.(dynamic)}", "<script>#{dynamic}</script>", false],
+      'one of its URL, statically'                              => ["#{only} http://www.example.com/js/import/", '<script type="module" src="/js/import/m.js"></script>', false],
+      "one a script inserted under 'strict-dynamic'"            => ["#{only} 'strict-dynamic'", insert.(dynamic, ''), true],
+      "one a script inserted under 'strict-dynamic', statically" => ["#{only} 'strict-dynamic'", insert.(static, 'module'), true],
+      'an event handler'                                        => ["#{only} 'unsafe-hashes' #{hash.(dynamic)}", %(<img src="data:," onerror="#{dynamic}">), false],
+      "an event handler under 'strict-dynamic'"                 => ["#{only} 'strict-dynamic' 'unsafe-hashes' #{hash.(dynamic)}", %(<img src="data:," onerror="#{dynamic}">), true]
+    }.each do |name, (policy, body, imported)|
+      it "#{imported ? 'allows' : 'refuses'} what #{name} imports" do
+        log = page_log(body, 'content-security-policy' => policy)
+        expect(log - ['importer', 'refused']).to eq([imported ? 'm' : 'violation:http://www.example.com/js/m.js:script-src-elem:enforce'])
+      end
+    end
+
+    # (…each import asked of its own script, whichever has the URL first: Chrome 159 and Firefox 162 alike)
+    it 'refuses the import of a hashed script a nonced one makes too, in the same task' do
+      handler = "addEventListener('go', () => import('/js/m.js').then(() => log.push('hash imported'), () => log.push('hash refused')))"
+      nonced  = "import('/js/m.js').then(() => log.push('nonce imported'), () => log.push('nonce refused'))"
+      log     = page_log(
+        %(<script>#{handler}</script><script nonce="n0">dispatchEvent(new Event('go')); #{nonced}</script>),
+        'content-security-policy' => "#{only} #{hash.(handler)}"
+      )
+      expect(log).to include('hash refused', 'm', 'nonce imported')
+      expect(log).not_to include('hash imported')
+    end
+
+    # (…a modulepreload's its link's nonce, and never parser-inserted: HTML "fetch and process the linked resource")
+    it "allows a modulepreload by its link's nonce, or 'strict-dynamic'" do
+      loads = ->(attributes, policy) {
+        page_log(%(<link rel="modulepreload" href="/js/m.js" #{attributes}><script nonce="n0">document.querySelector('link').addEventListener('load', () => log.push('load'))</script>), 'content-security-policy' => policy)
+      }
+      expect(loads.('nonce="n0"', only)).to eq(['load'])
+      expect(loads.('', "#{only} 'strict-dynamic'")).to eq(['load'])
+      expect(loads.('', only)).to eq(['violation:http://www.example.com/js/m.js:script-src-elem:enforce'])
+    end
+
+    it "asks a CSS module's style-src of the script's nonce, a JSON one's connect-src of its URL alone" do
+      import = ->(type, policy) {
+        page_log(%(<script nonce="n0">import('/css/a.css', {with: {type: '#{type}'}}).then(() => log.push('imported'), () => log.push('refused'))</script>), 'content-security-policy' => "#{only}; #{policy}")
+      }
+      expect(import.('css', "style-src 'nonce-n0'")).to eq(['imported'])
+      expect(import.('css', "style-src 'nonce-n1'")).to contain_exactly('violation:http://www.example.com/css/a.css:style-src-elem:enforce', 'refused')
+      expect(import.('json', "connect-src 'nonce-n0'")).to contain_exactly('violation:http://www.example.com/css/a.css:connect-src:enforce', 'refused')
+    end
+  end
+
   # (…Chrome 159 and Firefox 162 measured 2026-12-22, alike but where a comment says)
   describe 'of requests' do
     # (…as the app's own host, whose siblings reach the app too)
@@ -425,6 +496,13 @@ RSpec.describe 'Content Security Policy' do
       expect(log).to eq(['violation:http://other.example.com:object-src:enforce'] * 2)
     end
 
+    it 'reports a script on the first line of its document as there' do
+      app     = ->(_env) { [200, {'content-type' => 'text/html', 'content-security-policy' => "script-src 'nonce-n'"}, ["<script nonce=\"n\">addEventListener('securitypolicyviolation', (e) => { window.line = e.lineNumber; });</script><script>1</script>"]] }
+      session = simulated_session(app)
+      session.visit '/'
+      expect(session.evaluate_async_script('const done = arguments[0]; setTimeout(() => done(window.line), 50)')).to eq(1)
+    end
+
     # (…the lines as Chrome 159 reports them; Firefox 162 the same but for the worker's, 0)
     it 'reports the line of the script that made what it refuses' do
       app = lambda {|env|
@@ -454,6 +532,81 @@ RSpec.describe 'Content Security Policy' do
       session.visit '/'
       log = session.evaluate_async_script('const done = arguments[0]; setTimeout(() => done(log), 100)')
       expect(log).to contain_exactly('base-uri 7', 'style-src-elem 10', 'worker-src 11', 'another')
+    end
+
+    # (…as Chrome 159 counts a line where Firefox 162 reports one of an image a script sets, and Chrome none: WPT's
+    # reporting-api-sends-reports-on-violation-2 has it)
+    it 'reports the script that asked for a request made after it' do
+      app = lambda {|env|
+        path = env['PATH_INFO']
+        next [200, {'content-type' => 'text/javascript', 'content-security-policy' => "connect-src 'none'"}, [<<~JS]] if path == '/w.js'
+          const log = [];
+          addEventListener('securitypolicyviolation', (e) => log.push([e.sourceFile.split('/').pop(), e.lineNumber].join(' ')));
+          onconnect = onmessage = (e) => setTimeout(() => (e.source ?? e.ports?.[0] ?? self).postMessage(log), 20);
+          function ask() {
+            const xhr = new XMLHttpRequest();
+            xhr.open('GET', '/x');
+            xhr.send();
+          }
+          if (self.XMLHttpRequest) ask();
+          else fetch('/x').catch(() => {});
+        JS
+
+        [200, {'content-type' => 'text/html', 'content-security-policy' => "img-src 'none'; connect-src 'none'"}, [<<~HTML]]
+          <!doctype html><meta charset="utf-8"><link rel="icon" href="data:,">
+          <script>
+            window.log = [];
+            document.addEventListener('securitypolicyviolation', (e) => { if (e.blockedURI !== 'data') log.push([e.blockedURI.split('/').pop(), e.sourceFile.split('/').pop(), e.lineNumber].join(' ')); });
+          </script>
+          <img id="i">
+          <script>
+            i.src = '/set.png';
+            new Image().srcset = '/srcset.png 1x';
+            const twice = new Image();
+            twice.src = '/first.png';
+            twice.src = '/twice.png';
+            const xhr = new XMLHttpRequest();
+            xhr.open('GET', '/xhr');
+            xhr.send();
+          </script>
+          <img src="/parsed.png">
+          <script>
+            navigator.serviceWorker.onmessage = (e) => { window.service = e.data; };
+            navigator.serviceWorker.register('/w.js').then((r) => (r.installing ?? r.active).postMessage(1));
+            const worker = new Worker('/w.js');
+            worker.onmessage = (e) => { window.dedicated = e.data; };
+            worker.postMessage(1);
+          </script>
+        HTML
+      }
+      # (…at the driver's own host, a loopback stand-in: a service worker's page is of a secure context)
+      Capybara.app_host = nil
+      session = simulated_session(app)
+      session.visit '/page'
+      session.evaluate_async_script('setTimeout(arguments[0], 300)')
+      expect(session.evaluate_script('log')).to contain_exactly('set.png page 8', 'srcset.png page 9', 'twice.png page 12', 'xhr page 15', 'parsed.png  0')
+      expect(session.evaluate_script('[dedicated, service]')).to eq([['w.js 7'], ['w.js 10']])
+    end
+
+    # (…the frame an error document, whose `load` is a task after the violation's: Chrome 159, where Firefox 162 fires none)
+    it 'loads a frame it blocks after the event that says why' do
+      log, asked = request_log(<<~HTML, 'content-security-policy' => "frame-src 'self'")
+        <body>
+        <script>
+          const frame = document.createElement('iframe');
+          frame.src = 'http://made.example.com/';
+          document.body.append(on(frame, 'made'));
+          Promise.resolve().then(() => log.push('microtask'));
+          onload = () => log.push('page load');
+        </script>
+        <iframe src="http://parsed.example.com/" onload="log.push('parsed load')"></iframe>
+        <iframe src="data:text/html,x" onload="log.push('data load')"></iframe>
+      HTML
+      expect(asked).to eq([])
+      expect([log.first, log.last]).to eq(['microtask', 'page load'])
+      expect(log.grep(/made/)).to eq(['violation:http://made.example.com:frame-src:enforce', 'made load'])
+      expect(log.grep(/parsed/)).to eq(['violation:http://parsed.example.com:frame-src:enforce', 'parsed load'])
+      expect(log.grep(/data/)).to eq(['violation:data:frame-src:enforce', 'data load'])
     end
 
     it 'fails an XMLHttpRequest after the event that says why' do

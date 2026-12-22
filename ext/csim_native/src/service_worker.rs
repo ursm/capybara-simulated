@@ -295,7 +295,7 @@ impl ServiceWorkerUpdate {
     // 'scope' (SecurityErrors), which update() rejects with — or `{'changed' => false}`, or `{'changed' => true, 'body' => the
     // main script's bytes, 'imports' => the new version's script resource map, 'referrer_policy' => the one its response's
     // `Referrer-Policy` sets the worker's policy container to ('' none: "Run Service Worker", a policy container made of
-    // the script resource's response), 'csp' => its CSP list}`, nil where nothing is in it; `'checked'` whether that was an update check of the
+    // the script resource's response), 'csp' => its CSP list, 'reporting' => the endpoints it names for reports}`, nil where nothing is in it; `'checked'` whether that was an update check of the
     // network's.
     fn outcome(ruby: &magnus::Ruby, rb_self: &Self) -> Result<magnus::RHash, magnus::Error> {
         let progress = rb_self.progress.borrow();
@@ -315,6 +315,7 @@ impl ServiceWorkerUpdate {
             };
             out.aset("referrer_policy", crate::url_ops::policy_of_header(&fields("referrer-policy").join(",")).unwrap_or(""))?;
             out.aset("csp", crate::csp::header_list(&fields("content-security-policy"), &fields("content-security-policy-report-only")))?;
+            out.aset("reporting", Some(fields("reporting-endpoints").join(", ")).filter(|header| !header.is_empty()))?;
             let imports = ruby.hash_new();
             for (url, response) in &progress.imports {
                 imports.aset(url.as_str(), response.map_entry(ruby)?)?;

@@ -413,6 +413,9 @@ struct Traversable {
     // activating service worker: navigate.rs `defer`) are judged by.
     ongoing: FxHashMap<u32, u64>,
     next_ongoing: u64,
+    // …the page's one a traversal that kept its document ended, which its hyperlink still is followed by
+    // (`is_page_navigation_ongoing`).
+    ended_within: Option<u64>,
     // The session history traversal queue (HTML §7.4.1.2): the traversals a page's `history` asked for, each applied as
     // its task runs, in order (`applyTraversal`) — and the token the next one is given.
     queued: Vec<Queued>,
@@ -1152,11 +1155,15 @@ impl Traversable {
     // application that marked it (`Traversable::applied`), which may be under way still.
     fn go_to(&mut self, step: i64) {
         let build = self.build;
-        let before = self.state.current_entries(build);
+        let page_document = |t: &Self| t.state.current_entry(TOP, build).map(|e| e.doc);
+        let (before, document) = (self.state.current_entries(build), page_document(self));
         self.state.release_moved(step, build);
         self.state.current = step;
         self.state.drop_stale_holds(build);
         let after = self.state.current_entries(build);
+        if after.get(&TOP) != before.get(&TOP) && page_document(self) == document {
+            self.ended_within = self.ongoing.get(&TOP).copied().or(self.ended_within);
+        }
         for (nav, id) in before {
             if after.get(&nav) != Some(&id) {
                 self.ongoing.remove(&nav);
@@ -1707,6 +1714,15 @@ impl SessionHistory {
     fn flush_end(&self) {
         self.lock().flush_mark = None;
     }
+    // #page_navigation_ongoing?(id) -> whether the hyperlink's navigation of its page numbered `id` is to be gone on with:
+    // still its ongoing one — or one a traversal within its document alone ended, no other begun since, which the browsers
+    // follow all the same (`<a onclick="history.back()">` at an entry `pushState` made: Chrome 159 and Firefox 162 both end
+    // on the link's document, where HTML's "apply the history step" would have its navigation ended). True of one with no
+    // number (0).
+    fn is_page_navigation_ongoing(&self, id: u64) -> bool {
+        let t = self.lock();
+        id == 0 || t.navigation_ongoing(TOP, id) || (t.ended_within == Some(id) && !t.ongoing.contains_key(&TOP))
+    }
     // #hold_traversals(on): its traversals wait (`holding`), or go on.
     fn hold_traversals(&self, on: bool) {
         self.lock().holding = on;
@@ -2232,6 +2248,7 @@ pub(crate) fn define(native: magnus::RModule, ruby: &magnus::Ruby) -> Result<(),
     class.define_method("note_url_changes", method!(SessionHistory::note_url_changes, 1))?;
     class.define_method("flush_begin", method!(SessionHistory::flush_begin, 0))?;
     class.define_method("flush_end", method!(SessionHistory::flush_end, 0))?;
+    class.define_method("page_navigation_ongoing?", method!(SessionHistory::is_page_navigation_ongoing, 1))?;
     class.define_method("hold_traversals", method!(SessionHistory::hold_traversals, 1))?;
     class.define_method("traversal_planned?", method!(SessionHistory::is_traversal_planned, 0))?;
     class.define_method("queued?", method!(SessionHistory::is_queued, 0))?;
@@ -2656,6 +2673,23 @@ mod tests {
         let third = h.begin_navigation(TOP);
         h.go_to(0);
         assert!(h.navigation_ongoing(TOP, third));
+    }
+
+    // A page's hyperlink is followed past a traversal within its document, and past none that makes another.
+    #[test]
+    fn a_hyperlink_is_followed_past_a_traversal_within_its_document() {
+        let h = history();
+        h.push(TOP, TOP, "/a".into(), false, Data::default());
+        h.push(TOP, TOP, "/a#x".into(), true, Data::default());
+        let link = h.begin_navigation(TOP);
+        h.go_to(0);
+        assert!(!h.navigation_ongoing(TOP, link) && h.is_page_navigation_ongoing(link));
+        h.begin_navigation(TOP);
+        assert!(!h.is_page_navigation_ongoing(link));
+        h.push(TOP, TOP, "/b".into(), false, Data::default());
+        let other = h.begin_navigation(TOP);
+        h.go_to(0);
+        assert!(!h.is_page_navigation_ongoing(other));
     }
 
     #[test]

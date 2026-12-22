@@ -39,6 +39,10 @@ pub(crate) struct ResponseFields {
     // The one language its Content-Language header names (language.rs `language_of_header`): none for no header, or
     // one naming none or more than one.
     pub(crate) language: Option<String>,
+    // The Reporting-Endpoints header's fields, combined (reporting.rs).
+    pub(crate) reporting_endpoints: Option<String>,
+    // The status of the response a document is made of, where the host says it (`document_response`).
+    pub(crate) status: Option<u32>,
 }
 
 // A Last-Modified header's time (HTML "initialize the document object": the document's last modified time is the one
@@ -226,7 +230,7 @@ impl ResponseFields {
         let Some(headers) = headers else { return Ok(out) };
         let headers = header_map(&Ruby::get_with(headers), headers)?;
         let (mut location, mut policy, mut disposition, mut coop, mut coep, mut content_type, mut refresh, mut cookie) = (false, false, false, false, false, false, false, false);
-        let (mut origin_agent_cluster, mut last_modified, mut language, mut x_frame_options) = (false, false, false, false);
+        let (mut origin_agent_cluster, mut last_modified, mut language, mut x_frame_options, mut reporting) = (false, false, false, false, false);
         let (mut csp, mut csp_report): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
         headers.foreach(|k: Value, v: Value| {
             let name = ruby_bytes(k.funcall("to_s", ())?);
@@ -278,6 +282,9 @@ impl ResponseFields {
             } else if is("x-frame-options") && !x_frame_options {
                 x_frame_options = true;
                 out.x_frame_options = text(v)?;
+            } else if is("reporting-endpoints") && !reporting {
+                reporting = true;
+                out.reporting_endpoints = text(v)?;
             } else if is("content-security-policy") {
                 csp.extend(text(v)?);
             } else if is("content-security-policy-report-only") {
@@ -302,6 +309,7 @@ impl ResponseFields {
             content_type: header("content-type").filter(|s| !s.is_empty()),
             last_modified: header("last-modified").as_deref().and_then(last_modified),
             language: header("content-language").as_deref().and_then(crate::language::language_of_header),
+            reporting_endpoints: header("reporting-endpoints"),
             ..ResponseFields::default()
         }
     }
@@ -371,17 +379,17 @@ impl ResponseFields {
     }
 }
 
-// Native.document_response(headers) -> [Content-Type, Content-Security-Policy, referrer policy, Refresh, origin-keyed,
-// Cross-Origin-Opener-Policy, Cross-Origin-Embedder-Policy, Last-Modified time, Content-Language]: the fields of a
-// response of header map `headers` (nil none) the document it makes is made of (HTML "create and initialize a Document
+// Native.document_response(status, headers) -> [Content-Type, Content-Security-Policy, referrer policy, Refresh, origin-keyed,
+// Cross-Origin-Opener-Policy, Cross-Origin-Embedder-Policy, Last-Modified time, Content-Language, Reporting-Endpoints, status]: the
+// fields of a response of status `status` and header map `headers` (nil none) the document it makes is made of (HTML "create and initialize a Document
 // object": its MIME type and charset, its policy container's CSP list and referrer policy, its declarative refresh,
 // whether it asks for an origin-keyed agent cluster, its last modified time; "obtain an opener policy"; "the language of
-// a node": its language from the higher-level protocol) — nil each it has none of — as the
+// a node": its language from the higher-level protocol; its reporting endpoints) — nil each it has none of — as the
 // engine's decision of that reads them, in the isolate
 // (document_init.rs `documentInit`'s `response`).
-pub(crate) fn document_response(ruby: &Ruby, headers: Option<Value>) -> Result<RArray, Error> {
+pub(crate) fn document_response(ruby: &Ruby, status: Option<u32>, headers: Option<Value>) -> Result<RArray, Error> {
     let fields = ResponseFields::read(headers)?;
-    let out = ruby.ary_new_capa(9);
+    let out = ruby.ary_new_capa(11);
     out.push(fields.content_type.filter(|t| !t.is_empty()))?;
     out.push(fields.csp)?;
     out.push(fields.referrer_policy)?;
@@ -391,6 +399,8 @@ pub(crate) fn document_response(ruby: &Ruby, headers: Option<Value>) -> Result<R
     out.push(fields.coep)?;
     out.push(fields.last_modified)?;
     out.push(fields.language)?;
+    out.push(fields.reporting_endpoints)?;
+    out.push(status)?;
     Ok(out)
 }
 

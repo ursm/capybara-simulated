@@ -173,7 +173,7 @@ fn declarative_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     for specifier in names.split_ascii_whitespace() {
         let Some(url) = crate::module_map::resolve(scope, cid, specifier, &base) else { continue };
         // (…a network error, of one its document's Content Security Policy blocks)
-        let css = if crate::csp::module_request_blocked(scope, cid, &url, "style", "") {
+        let css = if crate::csp::module_request_blocked(scope, cid, &crate::csp::Request { url: &url, destination: "style", ..Default::default() }) {
             None
         } else {
             let Ok(css) = crate::sheet_fetch::css_module_text(scope, cid, host, &url) else { return };

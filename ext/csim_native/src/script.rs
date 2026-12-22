@@ -21,6 +21,9 @@ pub(crate) const SCRIPT_RUN: u8 = 1 << 2;
 // …and HTML's "from an external file": whether it had a source URL as it was prepared, whatever became of that since,
 // which says whether it fires `load` once it has run ("execute the script element").
 pub(crate) const SCRIPT_FROM_EXTERNAL_FILE: u8 = 1 << 3;
+// …and whether a parser prepared it: its parser metadata, which the scripts it imports are fetched with (module_map.rs
+// `Options`).
+pub(crate) const SCRIPT_PARSER_INSERTED: u8 = 1 << 4;
 
 // The JavaScript MIME type essences (MIME Sniffing §4.6), each matched ASCII case-insensitively.
 const JAVASCRIPT_MIME_TYPES: [&str; 16] = [
@@ -140,6 +143,7 @@ impl RealmArena {
         let scripting = scripting && !self.scripts_sandboxed(n.realm);
         if let Some(n) = self.get_mut_quietly(id) {
             n.script_flags |= SCRIPT_ALREADY_STARTED | SCRIPT_RUN | if src.is_some() { SCRIPT_FROM_EXTERNAL_FILE } else { 0 };
+            n.script_flags |= if by == BY_SCRIPT { 0 } else { SCRIPT_PARSER_INSERTED };
         }
         // (…an inline one whose behavior its document's Content Security Policy blocks, nothing more: step 20)
         let skipped = nomodule || !scripting || (src.is_none() && self.csp_inline_script_blocked(id, by != BY_SCRIPT));
@@ -238,7 +242,7 @@ impl RealmArena {
         let skipped = (ty == CLASSIC && is_nomodule(n)) || !scripting || self.scripts_sandboxed(n.realm);
         let skipped = skipped || (src.is_none() && self.csp_inline_script_blocked(id, true));
         if let Some(n) = self.get_mut_quietly(id) {
-            n.script_flags |= SCRIPT_ALREADY_STARTED | if src.is_some() { SCRIPT_FROM_EXTERNAL_FILE } else { 0 };
+            n.script_flags |= SCRIPT_ALREADY_STARTED | SCRIPT_PARSER_INSERTED | if src.is_some() { SCRIPT_FROM_EXTERNAL_FILE } else { 0 };
             if skipped || src.as_deref() == Some("") {
                 n.script_flags |= SCRIPT_RUN;
             }
@@ -351,7 +355,7 @@ pub(crate) fn document_line(url: &str, line: u32) -> u32 {
 // What it runs as (`label`): its URL, an inline one's `inline://<hash>` — named by its text, hashed for it alone: an
 // external one's, a bundle of megabytes, is its URL — with the line of its document its text begins on where the parser
 // made it, which its errors are counted from (`script_lines`, taken: it runs once; `exceptionSite`); the referring script
-// number an `import()` it makes is of (module_map.rs `classic_referring`) where its text may make one — an external one's
+// an `import()` it makes is of (module_map.rs `classic_referring`, `ReferringScript::to_value`) where its text may make one — an external one's
 // whatever its text, unscanned; and the URL its text's `sourceMappingURL` comment names, an external one's (`mapping_url`),
 // else null.
 fn script_enter_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -372,12 +376,13 @@ fn script_enter_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
             let text = crate::dom::utf16_arg(scope, body.into());
             let line = crate::dom::realm(scope, cid).script_lines.remove(&el).unwrap_or(0);
             let label = format!("inline://{:x}{}", text_hash(&text), if line > 1 { format!("@{line}") } else { String::new() });
-            let referring = if may_import(&text) { crate::module_map::classic_referring(scope, cid, el, None) } else { 0 };
+            let imports = may_import(&text) || crate::dom::realm(scope, cid).csp.asks_evaluated_imports();
+            let referring = if imports { crate::module_map::classic_referring(scope, cid, el, None) } else { Default::default() };
             (label, referring, None)
         }
     };
     let label = v8::String::new(scope, &label).unwrap().into();
-    let referring = v8::Number::new(scope, referring as f64).into();
+    let referring = referring.to_value(scope);
     let map = map.map_or_else(|| v8::null(scope).into(), |m| v8::String::new_from_two_byte(scope, &m, v8::NewStringType::Normal).unwrap().into());
     rv.set(v8::Array::new_with_elements(scope, &[label, referring, map]).into());
 }
@@ -386,7 +391,9 @@ fn text_hash(text: &[u16]) -> u32 {
     text.iter().fold(5381u32, |h, &c| h.wrapping_shl(5).wrapping_add(h).wrapping_add(u32::from(c)))
 }
 // Whether a script's text may make an `import()` — `import` as a word, white space, then `(` (or a comment's `/` there):
-// one that cannot is compiled with no referring script.
+// one that cannot is compiled with no referring script, which is part of what V8 keys its code by, and names its document's
+// URL: a page's inline scripts would be compiled anew at each URL that has them. (…but where a policy asks what an import's
+// nonce is and lets strings be evaluated, one of which may import: csp.rs `asks_evaluated_imports`)
 fn may_import(text: &[u16]) -> bool {
     const IMPORT: [u16; 6] = [b'i' as u16, b'm' as u16, b'p' as u16, b'o' as u16, b'r' as u16, b't' as u16];
     let word = |c: u16| c < 0x80 && (c as u8).is_ascii_alphanumeric() || c == u16::from(b'_');
@@ -692,14 +699,14 @@ pub(crate) fn count_compilation_cache_clears(isolate: &mut v8::Isolate) {
 // was compared with it in full on every page.
 fn run_classic_script_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(source) = v8::Local::<v8::String>::try_from(args.get(1)) else { return };
-    let referring = args.get(2).number_value(scope).filter(|&n| n != 0.0).map(|n| {
+    let referring = crate::module_map::ReferringScript::of_value(scope, args.get(2));
+    let host_defined = (referring.number != 0).then(|| {
         let options = v8::PrimitiveArray::new(scope, 1);
-        let number = v8::Number::new(scope, n);
+        let number = v8::Number::new(scope, referring.number as f64);
         options.set(scope, 0, number.into());
         options.into()
     });
-    let number = args.get(2).number_value(scope).unwrap_or(0.0) as i64;
-    let origin = v8::ScriptOrigin::new(scope, args.get(0), 0, 0, false, -1, None, false, false, false, referring);
+    let origin = v8::ScriptOrigin::new(scope, args.get(0), 0, 0, false, -1, None, false, false, false, host_defined);
     let compiled = match v8::Local::<v8::Uint8Array>::try_from(args.get(3)) {
         Ok(cache) => {
             // (…read where the array keeps it, which `args` keeps alive through the compile: a host's blob is never on
@@ -725,10 +732,10 @@ fn run_classic_script_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
     };
     if let Some(script) = compiled {
         // (…its code's script id the referring script a frame of it is: module_map.rs `activeScript`)
-        if number != 0 {
+        if referring.number != 0 {
             let cid = crate::dom::realm_id(scope);
             let id = unsafe { csim_script_id(&*script) };
-            crate::module_map::note_referring_script(scope, cid, id, number);
+            crate::module_map::note_referring_script(scope, cid, id, referring);
         }
         script.run(scope);
     }

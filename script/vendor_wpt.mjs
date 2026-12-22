@@ -341,8 +341,9 @@ const TREES = [
   'fetch/http-cache',                  // the HTTP cache (RFC 9111): freshness, validation, Vary, invalidation —
                                        // what the driver's cache keeps and reuses across a session's loads.
   'content-security-policy',           // CSP: the fetch, document and navigation directives, script and style, their
-                                       // violation events; report delivery the backlog's, allowlisted as in-scope
-                                       // failures.
+                                       // violation events and the delivery of their reports.
+  'reporting',                         // the Reporting API: `Reporting-Endpoints`, ReportingObserver, and the report
+                                       // collector (resources/report.py) the CSP and Fetch Metadata tests read theirs of.
   'x-frame-options',                   // X-Frame-Options (HTML §7.7): which documents may frame a response.
 ];
 

@@ -134,4 +134,48 @@ RSpec.describe 'a navigation, a close and beforeunload' do
     expect(session.windows.size).to eq(2)
     expect(other.closed?).to be(false)
   end
+
+  # One handed to external software asks too — HTML "navigate" checks if unloading is canceled before it attempts to
+  # create a non-fetch scheme document, a frame's as a page's — and unloads nothing. Chrome 159: `beforeunload` of the
+  # frame and of the frame in it for every one of these, no `load` after; Firefox 162 the same, but for a link's and a
+  # form's, which fire none.
+  describe 'to a URL external software takes, in a frame' do
+    let(:handed) {
+      watched = ->(name) { "<script>for (const t of ['beforeunload', 'pagehide', 'unload']) addEventListener(t, () => top.log.push('#{name} ' + t));</script>" }
+      simulated_session(lambda {|env|
+        body = case env['PATH_INFO']
+               when '/' then "<script>log = []</script><iframe name=n src=/child onload='log.push(`load`)'></iframe><a id=l target=n href=mailto:a@b.test>l</a>"
+               when '/child'
+                 "#{watched.('child')}<a id=l href=mailto:a@b.test>l</a><form id=f action=mailto:a@b.test></form><iframe src=/inner></iframe>"
+               when '/bare' then "<script>log = []</script><iframe src=mailto:a@b.test onload='log.push(`load`)'></iframe><script>onload = () => log.push('page load')</script>"
+               else watched.('inner')
+               end
+        [200, {'content-type' => 'text/html'}, ["<!doctype html><meta charset=\"utf-8\"><body>#{body}"]]
+      })
+    }
+
+    {
+      'its own location'          => "frames[0].eval(`location = 'mailto:a@b.test'`)",
+      "an app's scheme"           => "frames[0].eval(`location = 'myapp://cb'`)",
+      'its own link'              => 'frames[0].l.click()',
+      "its own form's submission" => 'frames[0].f.submit()',
+      "its parent's link"         => 'l.click()',
+      'its location, its parent'  => "frames[0].location = 'mailto:a@b.test'",
+      "its container's src"       => "document.querySelector('iframe').src = 'mailto:a@b.test'"
+    }.each do |name, js|
+      it "asks its documents by #{name}, and leaves them" do
+        handed.visit('/')
+        handed.execute_script("log.length = 0; #{js}")
+        handed.has_no_css?('absent')
+        expect(handed.evaluate_script('log')).to eq(['child beforeunload', 'inner beforeunload'])
+        expect(handed.evaluate_script('frames[0].location.pathname')).to eq('/child')
+      end
+    end
+
+    # (…a container's first navigation: its initial about:blank kept, its `load` none's)
+    it 'leaves a new frame at its initial about:blank' do
+      handed.visit('/bare')
+      expect(handed.evaluate_script('[log, frames[0].location.href]')).to eq([['page load'], 'about:blank'])
+    end
+  end
 end

@@ -20,6 +20,9 @@ pub(crate) struct Navigation {
     // Whether the realm's window had transient activation as it was planned: HTML's source snapshot params' "has
     // transient activation", which the navigation's request carries (its user-activation: Fetch's `Sec-Fetch-User`).
     activated: bool,
+    // …the number of the navigation it is, its navigable's ongoing one as it was planned (`Location::ongoing`) — 0 of one
+    // no document of the page's planned: what a navigation begun before the host goes on with it ends it by.
+    ongoing: u64,
     // (…and the order it was planned in: `plannedNext`)
     planned: u64,
 }
@@ -360,11 +363,13 @@ fn plan_navigation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     if page && arena.navigation_plan.traversal_planned() {
         return;
     }
-    if page {
+    let ongoing = if page {
         arena.navigation_plan.supersede();
-        begin_navigation_of(arena, cid, None);
-    }
-    arena.navigation_plan.navigation = Some(Navigation { url, referrer_policy, blob, activated, planned: next_planned() });
+        begin_navigation_of(arena, cid, None)
+    } else {
+        0
+    };
+    arena.navigation_plan.navigation = Some(Navigation { url, referrer_policy, blob, activated, ongoing, planned: next_planned() });
 }
 
 // …a form's request told whether its realm's window had transient activation as it was submitted.
@@ -397,19 +402,19 @@ pub(crate) fn navigation_planned(arena: &crate::dom::RealmArena, cid: i32) -> bo
         || arena.realm_state(cid).is_some_and(|st| st.navigation_plan.navigation.is_some() || st.navigation_plan.submission.is_some())
 }
 
-// __dom.takeNavigation() -> [url, referrerPolicy, blob, activated] of the navigation planned, which the realm plans no
-// more — or null.
+// __dom.takeNavigation() -> [url, referrerPolicy, blob, activated, ongoing] of the navigation planned, which the realm
+// plans no more — or null.
 fn take_navigation(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
     if let Some(values) = navigation_taken(scope) {
         rv.set(v8::Array::new_with_elements(scope, &values).into());
     }
 }
-fn navigation_taken<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<[v8::Local<'s, v8::Value>; 4]> {
+fn navigation_taken<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<[v8::Local<'s, v8::Value>; 5]> {
     let n = plan(scope).navigation.take()?;
     let blob = n.blob.map_or_else(|| v8::undefined(scope).into(), |b| v8::Local::new(scope, b));
     let (url, policy) = (v8::String::new(scope, &n.url)?, v8::String::new(scope, &n.referrer_policy)?);
-    Some([url.into(), policy.into(), blob, v8::Boolean::new(scope, n.activated).into()])
+    Some([url.into(), policy.into(), blob, v8::Boolean::new(scope, n.activated).into(), v8::Number::new(scope, n.ongoing as f64).into()])
 }
 
 // __dom.takeSubmission() -> the request of the submission planned, which the realm plans no more, or null.
@@ -460,10 +465,9 @@ fn take_click_intent(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallba
     }
     let navigation = navigation_taken(scope);
     let download = download_taken(scope);
-    let Some((kind, values)) = navigation.map(|n| (CLICK_NAVIGATE, n)).or(download.map(|d| (CLICK_DOWNLOAD, d))) else { return };
+    let Some((kind, values)) = navigation.map(|n| (CLICK_NAVIGATE, n.to_vec())).or(download.map(|d| (CLICK_DOWNLOAD, d.to_vec()))) else { return };
     let kind = v8::Integer::new_from_unsigned(scope, kind).into();
-    let [a, b, c, d] = values;
-    rv.set(v8::Array::new_with_elements(scope, &[kind, a, b, c, d]).into());
+    rv.set(v8::Array::new_with_elements(scope, &[vec![kind], values].concat()).into());
 }
 
 // The navigation of realm `cid`'s top-level document to `url` planned (`Location`), superseding what it planned before —
