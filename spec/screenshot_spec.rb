@@ -506,7 +506,7 @@ RSpec.describe 'save_screenshot', engine_global: true do
     shot(s) do |_img, px, _path|
       expect(px.call(50, 50)).to eq([255, 0, 0])
       expect(px.call(4, 4)).to   eq([255, 255, 255])   # a corner of the box, outside the circle
-      expect((0...100).map {|x| px.call(x, 50) == [255, 0, 0] }).to eq(hits)
+      expect((0...100).map {|x| px.call(x, 50)[1] < 128 }).to eq(hits)
     end
   end
 

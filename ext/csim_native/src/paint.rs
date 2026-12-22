@@ -12,13 +12,13 @@
 // each, the SAME comparison `elementFromPoint` makes — so what a screenshot shows on top is what a click lands on, box
 // for box. A box's CONTENT — its text, a replaced element's bitmap — is a layer of its own there, painted in the inline
 // phase rather than with the box's background. (Hit-testing does not see TEXT: a point over a paragraph's words that
-// overlap a float hits the float here and the paragraph in Chrome — it has no line geometry to ask. A box's `filter`,
-// its `mix-blend-mode` and a `<mask>` it names are not modelled outside an `<svg>`.)
+// overlap a float hits the float here and the paragraph in Chrome — it has no line geometry to ask.)
 //
 // An `<svg>`'s content is one picture among those, which svg_paint.rs writes as a document and the SVG images' renderer
 // rasterises — each `<foreignObject>` in it a picture of its own first, its layers painted as the page's are on a surface
 // the size of what shows of it, so that the opacity, the masks and the clips of the containers it is in are of it too. The
-// layers of a box of some `opacity`, or masked, are one picture likewise, drawn at it and through the mask (paint/masks.rs).
+// layers of a box with a graphical effect — an `opacity`, a filter, a blend mode, a mask — are one picture likewise, drawn
+// with it (paint/effects.rs, masks.rs).
 //
 // What a box is decorated with is each of paint/'s: its background (background.rs, of the images of images.rs and
 // gradients.rs), its borders and outline (borders.rs), its shadows (shadows.rs), a table's shared borders (tables.rs) and a
@@ -31,13 +31,14 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use style::color::AbsoluteColor;
 use style::properties::ComputedValues;
 
 mod background;
 mod borders;
 mod edges;
+mod effects;
 mod gradients;
 mod images;
 mod masks;
@@ -47,6 +48,8 @@ pub(crate) mod text;
 mod widgets;
 
 pub(crate) use images::Pictures;
+
+use effects::isolated_by;
 
 use crate::canvas::{Blurred, Region};
 use crate::canvas_path::Ring;
@@ -102,8 +105,10 @@ enum Cmd {
     Image(NodeId, [f64; 4]),
     // An `<svg>`'s content (the list's `svgs`), in the canvas's own pixels.
     Svg(usize),
-    // What a box of some `opacity` and what is in it draw (the list's `groups`), as one, in the canvas's own pixels.
+    // What a box and what is in it draw (the list's `groups`), as one, in the canvas's own pixels.
     Group(usize),
+    // The operator what is drawn from there on is composited by: one of a canvas's (canvas_state.rs `COMPOSITE_OPS`).
+    Op(&'static str),
     // The document a frame holds (the list's `frames`), inside the clips and the `save()` around it.
     Frame(usize),
     // Text drawn from its left edge in a colour and a font, right to left or not, at a point, condensed to a width where
@@ -120,23 +125,24 @@ struct Svg {
 }
 
 // A group of layers drawn as one at its opacity (CSS Color 4 §4: "the element (including its content) is rendered into an
-// off-screen image"): its list, and the rectangle of the canvas it is the picture of, `[left, top, width, height]` — of
+// off-screen image"): its list, over what is `behind` it on the canvas where a `backdrop-filter` shows that, and the
+// rectangle of the canvas it is the picture of, `[left, top, width, height]` — taken through the `steps` of a filter, and of
 // which only what is under the ink of `mask`, a list for the same rectangle, shows — or, where that is so marked, only what is
 // not.
 struct Group {
     list: List,
     rect: [f64; 4],
+    behind: Option<effects::Backdrop>,
+    steps: Vec<effects::Step>,
     opacity: f64,
     mask: Option<(List, bool)>,
     // …or, of a text's shadow, whose shape alone is drawn: a colour of the list the group is in, and how far it blurs in px
     // of the canvas (a shadow's blur radius, twice the deviation).
     shadow: Option<(usize, f64)>,
-    // …and whether it shows only where nothing is drawn yet, and what is only where it does not (`mask-composite: exclude`).
-    excludes: bool,
 }
 impl Group {
     fn of(list: List, rect: [f64; 4]) -> Group {
-        Group { list, rect, opacity: 1.0, mask: None, shadow: None, excludes: false }
+        Group { list, rect, behind: None, steps: Vec::new(), opacity: 1.0, mask: None, shadow: None }
     }
 }
 
@@ -151,12 +157,14 @@ struct Frame {
 }
 
 // Where a document is painted: the map from its viewport to the canvas — for a full-page paint, which undoes the root's
-// own scroll, or a frame's — the canvas's size, and the part of it the paint can reach, `[left, top, right, bottom]`.
+// own scroll, or a frame's — the canvas's size, the part of it the paint can reach, `[left, top, right, bottom]`, and how far
+// past that a filter's picture of what is around it goes (paint/effects.rs `made`).
 #[derive(Clone, Copy)]
 struct View {
     map: [f64; 6],
     canvas: [f64; 2],
     reach: [f64; 4],
+    limit: [f64; 4],
 }
 
 // A text's font as layout measured it: the face its style's text was laid out with (walk.rs `Faces::laid_out`, -1 for
@@ -254,11 +262,7 @@ impl List {
     }
     // …on a surface of its own, `w` × `h`: its RGBA pixels, None for one nothing drew on.
     fn pixels(&self, scope: &mut v8::PinScope<'_, '_>, w: f64, h: f64) -> Option<Vec<u8>> {
-        v8::scope!(let scope, scope);
-        let (_surface, g) = crate::canvas_state::surface(scope, w, h)?;
-        self.draw(scope, g);
-        let pixels = g.readable_bitmap(scope);
-        Some(crate::canvas::bytes_read(pixels, None)?.into_owned())
+        drawn_on(scope, [w, h], |scope, g| self.draw(scope, g))
     }
     fn command(&self, scope: &mut v8::PinScope<'_, '_>, g: &CanvasStateHandle, cmd: &Cmd) {
         match cmd {
@@ -294,24 +298,37 @@ impl List {
                 }
             }
             Cmd::Group(at) => {
-                let Group { list, rect, opacity, mask, shadow, excludes } = &self.groups[*at];
-                let mask = mask.as_ref().map(|(mask, out)| (mask.pixels(scope, rect[2], rect[3]).unwrap_or_default(), *out));
-                if let Some(mut rgba) = list.pixels(scope, rect[2], rect[3]) {
+                let Group { list, rect: rect @ [left, top, w, h], behind, steps, opacity, mask, shadow } = &self.groups[*at];
+                let behind = behind.as_ref().and_then(|behind| Some((behind, behind.shown(scope, g)?)));
+                let mask = mask.as_ref().map(|(mask, out)| (mask.pixels(scope, *w, *h).unwrap_or_default(), *out));
+                // (…what is behind the box under the picture of its group, and not in it: nothing in the box sees it, or blends
+                // with it — a Backdrop Root's ancestors are no part of its image, Filter Effects 2 §3; Chrome)
+                let content = list.pixels(scope, *w, *h);
+                let drawn = match behind {
+                    Some((behind, rgba)) => drawn_on(scope, [*w, *h], |scope, g| {
+                        behind.draw(scope, g, rgba, [*left, *top]);
+                        if let Some(content) = content {
+                            crate::canvas_image::draw_pixels(scope, g, content, 1.0, [0.0, 0.0, *w, *h]);
+                        }
+                    }),
+                    None => content,
+                };
+                // (…a `<filter>` drawing something of nothing: a flood)
+                let made = || steps.iter().any(effects::Step::makes_ink).then(|| vec![0; (w * h) as usize * 4]);
+                if let Some(mut rgba) = drawn.or_else(made) {
+                    if effects::filtered(&mut rgba, *w as usize, steps, crate::canvas::Edges::Held).is_err() {
+                        return crate::canvas::throw_oom(scope);
+                    }
                     if let Some((mask, out)) = mask {
                         masked(&mut rgba, &mask, out);
                     }
                     if let Some((color, blur)) = shadow {
-                        crate::canvas::shadow_of(&mut rgba, rect[2] as usize, *blur, self.colors[*color].rgb);
-                    }
-                    if *excludes {
-                        g.set_op("xor");
+                        crate::canvas::shadow_of(&mut rgba, *w as usize, *blur, self.colors[*color].rgb);
                     }
                     crate::canvas_image::draw_pixels(scope, g, rgba, *opacity, *rect);
-                    if *excludes {
-                        g.set_op("source-over");
-                    }
                 }
             }
+            Cmd::Op(op) => g.set_op(op),
             Cmd::Frame(at) => {
                 if let Some(list) = &self.frames[*at].list {
                     list.draw(scope, g);
@@ -338,6 +355,14 @@ impl List {
     }
 }
 
+// What `draw` draws on a surface of its own, `w` × `h`: its RGBA pixels, None where that is nothing.
+fn drawn_on(scope: &mut v8::PinScope<'_, '_>, [w, h]: [f64; 2], draw: impl FnOnce(&mut v8::PinScope<'_, '_>, &CanvasStateHandle)) -> Option<Vec<u8>> {
+    v8::scope!(let scope, scope);
+    let (_surface, g) = crate::canvas_state::surface(scope, w, h)?;
+    draw(scope, g);
+    let pixels = g.readable_bitmap(scope);
+    Some(crate::canvas::bytes_read(pixels, None)?.into_owned())
+}
 // RGBA pixels as deep as those of `mask` are, or (`out`) are not — none past its end.
 fn masked(rgba: &mut [u8], mask: &[u8], out: bool) {
     for (i, px) in rgba.chunks_exact_mut(4).enumerate() {
@@ -358,6 +383,12 @@ struct Owner {
     pseudo: Option<&'static str>,
 }
 
+// The boxes drawn as one picture that a layer is of, or in, outermost first — and where among them those with a filter are.
+struct Groups {
+    of: Vec<NodeId>,
+    filters: Vec<usize>,
+}
+
 struct Painter<'a> {
     arena: &'a RealmArena,
     engine: &'a mut StyleEngine,
@@ -370,8 +401,16 @@ struct Painter<'a> {
     root: Option<NodeId>,
     // The element whose background the canvas took (`paint_root`), which paints none itself.
     propagated: Option<NodeId>,
-    // The nearest box of some `opacity`, or masked, each box asked about is, or is in (`Painter::grouped_by`).
+    // The nearest box drawn as one picture each box asked about is, or is in (`Painter::grouped_by`), and those that are for
+    // what is in them (`Painter::isolate`).
     grouped: FxHashMap<NodeId, Option<NodeId>>,
+    isolated: FxHashSet<NodeId>,
+    // The bounding box of each box a `<filter>` applies to (`Painter::measure`).
+    boxes: FxHashMap<NodeId, [f64; 4]>,
+    // The box whose group is being painted that the clips it is under are laid round, not in it (`Painter::composite`).
+    within: Option<NodeId>,
+    // …and those whose own `clip` and `clip-path` alone are laid round theirs.
+    cut: Vec<NodeId>,
     // The blurred boxes the shadows drawn so far are of, by their corners and blur (paint/shadows.rs).
     blurs: HashMap<Vec<u64>, Rc<Blurred>>,
     // Whether text is drawn for the shape of it alone: opaque, whatever its colour (paint/background.rs `in_text`).
@@ -435,33 +474,11 @@ impl Painter<'_> {
     // `clip` and `clip-path` of the element and of its groups leave of it (clip_path.rs `group_regions`) — the region
     // the hit test leaves it too.
     fn clipped(&mut self, el: NodeId, m: Option<[f64; 6]>, content: bool, draw: impl FnOnce(&mut Self)) {
-        let boxes = crate::geometry::clip_boxes(self.arena, el, content);
+        let mut chain = self.clip_chain(el, content);
         // …and the element's own PROJECTED QUAD where its map is one a canvas cannot draw: the affine the painter falls
         // back to carries three of the four corners and puts the fourth at `p1 + p2 - p0`, a parallelogram where the
         // truth is a trapezoid. Clipping to the real quad keeps the ink inside the shape.
-        let quad = crate::geometry::paint_quad(self.arena, el);
-        // (…a `<clipPath>`'s content styled as the hit test styles it: `with_instance_styles`)
-        let arena = self.arena;
-        let regions = crate::svg_geometry::with_instance_styles(self.engine, || crate::clip_path::group_regions(arena, el));
-        let mut chain = Vec::new();
-        for b in &boxes {
-            chain.push(self.under(Some(&b.m)));
-            // (…the curve of its padding edge where its corners are rounded: CSS Backgrounds 3 §4.3, as the hit test's)
-            let rounded = b.both.then(|| crate::clip_path::rounded_edges(self.arena, b.clipper)).flatten();
-            // (…and a fieldset's its content box too, whose legend lies over that edge)
-            if rounded.is_none() || self.arena.get(b.clipper).and_then(|n| crate::geometry::laid(self.arena, n)).is_some_and(|b| b.legend_spill != 0.0) {
-                chain.push(Cmd::Clip(rect_region(b.rect)));
-            }
-            if let Some((_, padding)) = rounded {
-                chain.push(Cmd::Clip(Region::Fill(padding, false)));
-            }
-        }
-        for (clipper, region) in regions {
-            let cm = crate::geometry::paint_transform(self.arena, clipper).flatten();
-            chain.push(self.under(cm.as_ref()));
-            chain.push(Cmd::Clip(region));
-        }
-        if let Some(q) = quad {
+        if let Some(q) = crate::geometry::paint_quad(self.arena, el) {
             // (…already in viewport coordinates)
             chain.push(self.under(None));
             chain.push(Cmd::Clip(Region::Fill(vec![q.chunks_exact(2).map(|p| (p[0], p[1])).collect()], false)));
@@ -481,6 +498,42 @@ impl Painter<'_> {
         if !clipped {
             self.list.cmds.push(Cmd::Restore);
         }
+    }
+    // …the clips themselves, but for those laid round a group being painted (`within`, `cut`).
+    fn clip_chain(&self, el: NodeId, content: bool) -> Vec<Cmd> {
+        let arena = self.arena;
+        let inside = |at: NodeId, itself: bool| {
+            self.within.is_none_or(|group| if at == group { itself } else { std::iter::successors(Some(at), |&at| crate::geometry::render_parent(arena, at)).any(|at| at == group) })
+        };
+        let boxes = crate::geometry::clip_boxes(arena, el, content);
+        // (…a `<clipPath>`'s content styled as the hit test styles it: `with_instance_styles`)
+        let regions = crate::svg_geometry::with_instance_styles(self.engine, || crate::clip_path::group_regions(arena, el));
+        let mut chain = Vec::new();
+        for b in boxes.iter().filter(|b| inside(b.clipper, true)) {
+            chain.push(self.under(Some(&b.m)));
+            // (…the curve of its padding edge where its corners are rounded: CSS Backgrounds 3 §4.3, as the hit test's)
+            let rounded = b.both.then(|| crate::clip_path::rounded_edges(self.arena, b.clipper)).flatten();
+            // (…and a fieldset's its content box too, whose legend lies over that edge)
+            if rounded.is_none() || self.arena.get(b.clipper).and_then(|n| crate::geometry::laid(self.arena, n)).is_some_and(|b| b.legend_spill != 0.0) {
+                chain.push(Cmd::Clip(Region::rect(b.rect)));
+            }
+            if let Some((_, padding)) = rounded {
+                chain.push(Cmd::Clip(Region::rounded(padding)));
+            }
+        }
+        for (clipper, region) in regions.into_iter().filter(|&(clipper, _)| inside(clipper, false) && !self.cut.contains(&clipper)) {
+            chain.extend(self.cutting(clipper, region));
+        }
+        chain
+    }
+    // …those of `el`'s own `clip` and `clip-path`.
+    fn own_clips(&self, el: NodeId) -> Vec<Cmd> {
+        let regions = crate::svg_geometry::with_instance_styles(self.engine, || crate::clip_path::group_regions(self.arena, el));
+        regions.into_iter().filter(|&(clipper, _)| clipper == el).flat_map(|(_, region)| self.cutting(el, region)).collect()
+    }
+    fn cutting(&self, clipper: NodeId, region: Region) -> [Cmd; 2] {
+        let m = crate::geometry::paint_transform(self.arena, clipper).flatten();
+        [self.under(m.as_ref()), Cmd::Clip(region)]
     }
 
     // Where a box paints in the frame: its rectangle as layout placed it, and the transform the canvas draws it under —
@@ -538,19 +591,24 @@ impl Painter<'_> {
     // fades it, Firefox does not), and the root's borders.
     fn paint_root(&mut self, page: &Page<'_>, root: NodeId) {
         let arena = self.arena;
-        let body = arena.realm_document(self.cid).and_then(|doc| arena.body_element(doc));
-        for el in [Some(root), body].into_iter().flatten().filter(|&el| crate::geometry::laid_out_box(arena, el).is_some()) {
-            let Some(s) = self.style(el, None).filter(|s| background::has_background(s)) else { continue };
+        self.propagated = self.canvas_source(root);
+        if let Some(s) = self.propagated.and_then(|el| self.style(el, None)) {
             // (…placed as the root's own, whichever's it is)
             if let (Some(rect), Some(root_style)) = (crate::geometry::laid_out_box(arena, root), self.style(root, None)) {
                 if let Some(piece) = edges::pieces(arena, root, &root_style, rect, &self.view.map).first() {
-                    self.paint_canvas_background(&s, piece);
+                    // (…which the root's own `clip-path` clips, if none of the boxes in it does)
+                    self.clipped(root, None, false, |p| p.paint_canvas_background(&s, piece));
                 }
             }
-            self.propagated = Some(el);
-            break;
         }
         self.paint_box(page, root);
+    }
+    // The element whose background is the canvas's.
+    fn canvas_source(&mut self, root: NodeId) -> Option<NodeId> {
+        let arena = self.arena;
+        let body = arena.realm_document(self.cid).and_then(|doc| arena.body_element(doc));
+        let has_background = |el: &NodeId| crate::geometry::laid_out_box(arena, *el).is_some() && self.style(*el, None).is_some_and(|s| background::has_background(&s));
+        [Some(root), body].into_iter().flatten().find(has_background)
     }
 
     // One box — or, of an inline one broken over lines, each of its pieces (paint/edges.rs): its shadows (CSS Backgrounds 3
@@ -608,13 +666,14 @@ impl Painter<'_> {
     // A top layer element's `::backdrop`: its background over the whole viewport — the UA sheet's `inset: 0`, as the
     // hit test takes it; a backdrop's own sizes and borders are not modelled.
     fn paint_backdrop(&mut self, el: NodeId) {
-        let Some(s) = self.style(el, Some("backdrop")).filter(|s| visible(s) && !s.get_box().clone_display().is_none() && background::has_background(s)) else { return };
-        let opacity = f64::from(s.get_effects().opacity);
+        let paints = |s: &ComputedValues| background::has_background(s) || effects::filters_backdrop(s);
+        let Some(s) = self.style(el, Some("backdrop")).filter(|s| visible(s) && !s.get_box().clone_display().is_none() && paints(s)) else { return };
         let [w, h] = self.arena.viewport;
         let rect = [0.0, 0.0, w, h];
         let fill = |p: &mut Self| p.paint_background(None, el, &s, &[edges::Piece::unbroken(&s, rect, [0.0; 4], [0.0; 4])], None);
-        if opacity < 1.0 {
-            self.group(opacity, None, self.bounds(rect, IDENTITY), fill);
+        if effects::groups(&s) {
+            let of = effects::Subject { el, of_box: false, s: &s, rect, m: IDENTITY, map: self.view.map, bbox: None };
+            self.composite(&of, self.bounds(rect, IDENTITY), fill);
         } else {
             self.list.clips(Vec::new());
             fill(self);
@@ -638,8 +697,8 @@ impl Painter<'_> {
                 let [dx, dy, dw, dh] = p.object_rect(el, cw, ch);
                 // (…clipped to the content box where it overflows it — `cover`, `none` — or that has rounded corners)
                 let overflows = dx < 0.0 || dy < 0.0 || dx + dw > cw || dy + dh > ch;
-                let rounded = crate::clip_path::rounded_content(p.arena, el).map(|rings| Region::Fill(rings, false));
-                let clip = rounded.or_else(|| overflows.then(|| rect_region([x + left, y + top, cw, ch])));
+                let rounded = crate::clip_path::rounded_content(p.arena, el).map(Region::rounded);
+                let clip = rounded.or_else(|| overflows.then(|| Region::rect([x + left, y + top, cw, ch])));
                 let image = Cmd::Image(el, [x + left + dx, y + top + dy, dw, dh]);
                 match clip {
                     Some(clip) => p.list.cmds.extend([Cmd::Save, Cmd::Clip(clip), image, Cmd::Restore]),
@@ -693,7 +752,7 @@ impl Painter<'_> {
             return;
         }
         let arena = self.arena;
-        let Some(SvgFrame { content, map, clips, filtered, bounds }) = self.svg_frame(el) else { return };
+        let Some(SvgFrame { content, map, clips, bounds }) = self.svg_frame(el) else { return };
         if bounds.is_some_and(|b| self.off_frame(b)) {
             return;
         }
@@ -711,12 +770,12 @@ impl Painter<'_> {
             }
         }
         // (…clipped by its document where its content box is not what `limit` is)
-        let inside = clips && (filtered || map[1] != 0.0 || map[2] != 0.0);
+        let inside = clips && (map[1] != 0.0 || map[2] != 0.0);
         let Some(document) = crate::svg_paint::document(arena, self.engine, el, map, self.view.canvas, inside, &at) else { return };
         // (…its pixels the canvas's: no matrix of its own — nor its overflow's clip, but for its corners, where `limit` is
         // the clip's on whole pixels)
         let rounded = !upright || crate::clip_path::rounded_edges(arena, el).is_some();
-        self.clipped(el, None, !filtered && rounded, |p| {
+        self.clipped(el, None, rounded, |p| {
             p.list.cmds.push(Cmd::Svg(p.list.svgs.len()));
             p.list.svgs.push(Svg { document, limit, objects });
         });
@@ -727,18 +786,14 @@ impl Painter<'_> {
         let content = crate::svg_geometry::content_box(arena, el).filter(|b| b[2] > 0.0 && b[3] > 0.0)?;
         let m = crate::geometry::paint_transform(arena, el).unwrap_or(Some(IDENTITY)).filter(|m| !singular(m))?;
         let map = affine_product(&self.view.map, &m);
-        let style = crate::style::primary_style(arena, el);
-        let clips = style.as_ref().is_none_or(|s| s.get_box().overflow_x != style::computed_values::overflow_x::T::Visible);
-        let filtered = style.is_some_and(|s| !s.get_effects().filter.0.is_empty());
-        let bounds = if filtered {
-            None
-        } else if clips {
+        let clips = crate::style::primary_style(arena, el).is_none_or(|s| s.get_box().overflow_x != style::computed_values::overflow_x::T::Visible);
+        let bounds = if clips {
             Some(if map[..4] == [1.0, 0.0, 0.0, 1.0] { snapped(&map, content).1 } else { transformed_bounds(&map, content) })
         } else {
             let drawn = crate::svg_geometry::with_instance_styles(self.engine, || crate::svg_geometry::content_rect(arena, el));
             drawn.map(|r| self.bounds(r, IDENTITY))
         };
-        Some(SvgFrame { content, map, clips, filtered, bounds })
+        Some(SvgFrame { content, map, clips, bounds })
     }
     // The content of the `<foreignObject>` `el`, its `layers` in order, painted as a list of its own for the rectangle of
     // the canvas it shows in: its box, or, with a visible `overflow`, all it reaches. None where that is out of the frame.
@@ -748,44 +803,53 @@ impl Painter<'_> {
             let r = crate::geometry::laid_out_box(self.arena, el)?;
             self.bounds(r, crate::geometry::paint_transform(self.arena, el).unwrap_or(Some(IDENTITY))?)
         } else {
-            self.reached(page, layers)?
+            let groups = self.groups_in(page, layers);
+            self.reached(page, layers, &groups, 0)?
         };
         self.apart(reach, |p| p.paint_layers(page, layers))
     }
-    // The rectangle of the canvas around all that `layers` can ink: None for nothing.
-    fn reached(&mut self, page: &Page<'_>, layers: &[usize]) -> Option<[f64; 4]> {
-        let everywhere = {
-            let [left, top, right, bottom] = self.view.reach;
-            [left, top, right - left, bottom - top]
-        };
+    // The rectangle of the canvas around all that `layers` can ink, each in the `groups` named for it, whose filters from
+    // `depth` on spread it: None for nothing.
+    fn reached(&mut self, page: &Page<'_>, layers: &[usize], groups: &[Groups], depth: usize) -> Option<[f64; 4]> {
+        let everywhere = self.everywhere();
         let mut reach: Option<[f64; 4]> = None;
-        let mut reaches = |b: [f64; 4]| reach = Some(reach.map_or(b, |r| around(r, b)));
-        for &i in layers {
-            let (Layer::Box(el) | Layer::Content(el) | Layer::Outline(el) | Layer::Collapsed(el)) = page.layers[i] else { continue };
-            if self.root == Some(el) {
-                reaches(everywhere);
-            }
-            if let Some(m) = crate::geometry::paint_transform(self.arena, el).unwrap_or(Some(IDENTITY)) {
-                // (…its shadows, its border image and its outline with it)
-                let past = crate::geometry::box_style(self.arena, el).map_or(0.0, |s| match page.layers[i] {
-                    Layer::Box(_) => shadows::shadow_reach(&s).max(borders::image_reach(&s)),
-                    Layer::Outline(_) => borders::outline_reach(&s),
-                    _ => 0.0,
-                });
-                crate::geometry::laid_out_box(self.arena, el).map(|r| self.bounds(grown(r, past), m)).into_iter().for_each(&mut reaches);
-            }
-            let Some(content) = page.contents.get(&el).filter(|_| matches!(page.layers[i], Layer::Content(_))) else { continue };
-            for &(row, owner) in &content.rows {
-                if let Some((band, m)) = self.run_frame(page.painted, row, owner, el) {
-                    let past = self.text_shadow_reach(owner);
-                    reaches(self.bounds(grown(inked(band), past), m));
-                }
-            }
-            if let (Some(Replaced::Svg), Some(frame)) = (content.replaced, self.svg_frame(el)) {
-                reaches(frame.bounds.unwrap_or(everywhere));
-            }
+        for (&i, groups) in layers.iter().zip(groups) {
+            let mut inked: Option<[f64; 4]> = None;
+            self.reached_by(page, i, everywhere, false, &mut |b| inked = Some(inked.map_or(b, |r| around(r, b))));
+            let Some(inked) = inked else { continue };
+            let spread = groups.filters.iter().rev().take_while(|&&at| at >= depth).fold(inked, |r, &at| self.spread_by(groups.of[at], r));
+            reach = Some(reach.map_or(spread, |r| around(r, spread)));
         }
         reach
+    }
+    // …layer `i`, each rectangle of it told to `reaches` — its text's no more than its lines', where that is `measured`.
+    fn reached_by(&mut self, page: &Page<'_>, i: usize, everywhere: [f64; 4], measured: bool, reaches: &mut impl FnMut([f64; 4])) {
+        let (Layer::Box(el) | Layer::Content(el) | Layer::Outline(el) | Layer::Collapsed(el)) = page.layers[i] else { return };
+        if self.root == Some(el) {
+            reaches(everywhere);
+        }
+        if let Some(m) = crate::geometry::paint_transform(self.arena, el).unwrap_or(Some(IDENTITY)) {
+            // (…its shadows, its border image and its outline with it)
+            if let Some((r, s)) = crate::geometry::laid_out_box(self.arena, el).zip(crate::geometry::box_style(self.arena, el)) {
+                let ink = match page.layers[i] {
+                    Layer::Box(_) => around(shadows::shadowed(&s, r), grown(r, borders::image_reach(&s))),
+                    Layer::Outline(_) => grown(r, borders::outline_reach(&s)),
+                    _ => r,
+                };
+                reaches(self.bounds(ink, m));
+            }
+        }
+        let Some(content) = page.contents.get(&el).filter(|_| matches!(page.layers[i], Layer::Content(_))) else { return };
+        for &(row, owner) in &content.rows {
+            if let Some((band, m)) = self.run_frame(page.painted, row, owner, el) {
+                let past = self.text_shadow_reach(owner);
+                let ink = if measured { self.line_of(owner, band) } else { inked(band) };
+                reaches(self.bounds(grown(ink, past), m));
+            }
+        }
+        if let (Some(Replaced::Svg), Some(frame)) = (content.replaced, self.svg_frame(el)) {
+            reaches(frame.bounds.unwrap_or(everywhere));
+        }
     }
     // What the paint can reach, in the space `map` puts on the canvas: nothing of one that puts all of it on a line.
     fn reach_under(&self, map: &[f64; 6]) -> [f64; 4] {
@@ -795,13 +859,17 @@ impl Painter<'_> {
     // What `paint` paints as a list of its own, for a surface the size of what of the rectangle `reach` of the canvas the
     // paint can reach: with it that rectangle, in whole pixels — None for one of nothing.
     fn apart(&mut self, reach: [f64; 4], paint: impl FnOnce(&mut Self)) -> Option<(List, [f64; 4])> {
-        let [left, top, right, bottom] = overlap(self.view.reach, whole_pixels(reach));
+        self.picture(overlap(self.view.reach, whole_pixels(reach)), paint)
+    }
+    // …for a surface of the rectangle of the canvas between these edges, out of the paint's reach or not.
+    fn picture(&mut self, [left, top, right, bottom]: [f64; 4], paint: impl FnOnce(&mut Self)) -> Option<(List, [f64; 4])> {
         let (width, height) = (right - left, bottom - top);
         if !(width > 0.0 && height > 0.0) {
             return None;
         }
         let map = affine_product(&[1.0, 0.0, 0.0, 1.0, -left, -top], &self.view.map);
-        let outer = std::mem::replace(&mut self.view, View { map, canvas: [width, height], reach: [0.0, 0.0, width, height] });
+        let limit = moved_edges(self.view.limit, [-left, -top]);
+        let outer = std::mem::replace(&mut self.view, View { map, canvas: [width, height], reach: [0.0, 0.0, width, height], limit });
         let list = std::mem::replace(&mut self.list, List::under(map));
         paint(self);
         self.view = outer;
@@ -825,43 +893,52 @@ impl Painter<'_> {
         }
         let map = affine_product(&to_canvas, &[1.0, 0.0, 0.0, 1.0, x, y]);
         let (under, edge) = match crate::clip_path::rounded_content(self.arena, el) {
-            Some(rings) => (to_canvas, Region::Fill(rings, false)),
-            None if upright => (IDENTITY, rect_region(bounds)),
-            None => (to_canvas, rect_region([x, y, w, h])),
+            Some(rings) => (to_canvas, Region::rounded(rings)),
+            None if upright => (IDENTITY, Region::rect(bounds)),
+            None => (to_canvas, Region::rect([x, y, w, h])),
         };
         self.clipped(el, m, true, |p| {
             p.list.cmds.extend([Cmd::Save, Cmd::Matrix(under), Cmd::Clip(edge), Cmd::Matrix(map), Cmd::Frame(p.list.frames.len()), Cmd::Restore]);
             let dark = p.dark(el);
-            p.list.frames.push(Frame { container: el, view: View { map, canvas: p.view.canvas, reach }, dark, list: None });
+            p.list.frames.push(Frame { container: el, view: View { map, canvas: p.view.canvas, reach, limit: p.view.limit }, dark, list: None });
         });
     }
-    // The page's layers `order` names, in it: those of a box of some `opacity`, or masked — each a run of them, as such a
-    // box is a stacking context — as a group.
+    // The page's layers `order` names, in it: those of a box with a graphical effect — each a run of them, as such a box is a
+    // stacking context — as a group.
     fn paint_layers(&mut self, page: &Page<'_>, order: &[usize]) {
-        let groups: Vec<Vec<NodeId>> = order.iter().map(|&i| self.groups_of(page.layers[i])).collect();
+        let groups = self.groups_in(page, order);
         self.paint_grouped(page, order, &groups, 0);
         self.list.clips(Vec::new());
     }
+    fn groups_in(&mut self, page: &Page<'_>, order: &[usize]) -> Vec<Groups> {
+        let arena = self.arena;
+        let filters = |&el: &NodeId| crate::geometry::box_style(arena, el).is_some_and(|s| !s.get_effects().filter.0.is_empty());
+        let mut filtering: FxHashMap<NodeId, bool> = FxHashMap::default();
+        let groups = |of: Vec<NodeId>| {
+            let filters = (0..of.len()).filter(|&depth| *filtering.entry(of[depth]).or_insert_with_key(filters)).collect();
+            Groups { of, filters }
+        };
+        order.iter().map(|&i| self.groups_of(page.layers[i])).map(groups).collect()
+    }
     // …each of the layers in the `groups` named for it, outermost first, the first `depth` of them being painted.
-    fn paint_grouped(&mut self, page: &Page<'_>, order: &[usize], groups: &[Vec<NodeId>], depth: usize) {
+    fn paint_grouped(&mut self, page: &Page<'_>, order: &[usize], groups: &[Groups], depth: usize) {
         let mut at = 0;
         while at < order.len() {
-            let group = groups[at].get(depth);
-            let run = groups[at..].iter().take_while(|g| g.get(depth) == group).count();
+            let group = groups[at].of.get(depth);
+            let run = groups[at..].iter().take_while(|g| g.of.get(depth) == group).count();
             let (layers, groups) = (&order[at..at + run], &groups[at..at + run]);
             at += run;
             let Some(&el) = group else {
                 self.paint_each(page, layers);
                 continue;
             };
-            if let Some(reach) = self.reached(page, layers) {
-                let mask = self.mask_of(el, reach);
-                self.group(opacity(self.arena, el), mask, reach, |p| p.paint_grouped(page, layers, groups, depth + 1));
+            if let Some(ink) = self.reached(page, layers, groups, depth + 1) {
+                self.paint_group(el, ink, |p| p.paint_grouped(page, layers, groups, depth + 1));
             }
         }
     }
-    // What `paint` paints in the rectangle `reach` of the canvas, as one picture drawn at `opacity`, under `mask`.
-    fn group(&mut self, opacity: f64, mask: Option<List>, reach: [f64; 4], paint: impl FnOnce(&mut Self)) {
+    // What `paint` paints in the rectangle `reach` of the canvas, as one picture drawn at `opacity`.
+    fn group(&mut self, opacity: f64, reach: [f64; 4], paint: impl FnOnce(&mut Self)) {
         if opacity <= 0.0 {
             return;
         }
@@ -871,10 +948,10 @@ impl Painter<'_> {
         });
         if let Some((list, rect)) = made {
             self.list.clips(Vec::new());
-            self.list.group(Group { opacity, mask: mask.map(|mask| (mask, false)), ..Group::of(list, rect) });
+            self.list.group(Group { opacity, ..Group::of(list, rect) });
         }
     }
-    // The boxes of some `opacity`, or masked, a layer is of, or in, outermost first.
+    // The boxes drawn as one picture a layer is of, or in, outermost first.
     fn groups_of(&mut self, layer: Layer) -> Vec<NodeId> {
         let (Layer::Box(el) | Layer::Content(el) | Layer::Outline(el) | Layer::Collapsed(el)) = layer else { return Vec::new() };
         let mut out = Vec::new();
@@ -886,7 +963,7 @@ impl Painter<'_> {
         out.reverse();
         out
     }
-    // The nearest of `el` and the boxes it is in of some `opacity`, or masked — inside a `<foreignObject>`, whose own is its `<svg>`'s
+    // The nearest of `el` and the boxes it is in drawn as one picture — inside a `<foreignObject>`, whose own is its `<svg>`'s
     // picture's to draw, as are those around it.
     fn grouped_by(&mut self, el: NodeId) -> Option<NodeId> {
         let arena = self.arena;
@@ -897,7 +974,7 @@ impl Painter<'_> {
             if let Some(&known) = self.grouped.get(&id) {
                 break known;
             }
-            let grouped = |s: &ComputedValues| s.get_effects().opacity < 1.0 || masks::has_mask(arena, id, s);
+            let grouped = |s: &ComputedValues| effects::groups(s) || self.isolated.contains(&id);
             if crate::geometry::box_style(arena, id).is_some_and(|s| grouped(&s)) && crate::geometry::laid_out_box(arena, id).is_some() {
                 self.grouped.insert(id, Some(id));
                 break Some(id);
@@ -1060,11 +1137,6 @@ fn half_plane(poly: &[(f64, f64)], [a, b, c]: [f64; 3]) -> Vec<(f64, f64)> {
     out
 }
 
-// A rectangle `[x, y, w, h]` as a region.
-fn rect_region([x, y, w, h]: [f64; 4]) -> Region {
-    Region::Fill(vec![vec![(x, y), (x + w, y), (x + w, y + h), (x, y + h)]], false)
-}
-
 // The affine map `a` after `b`.
 fn affine_product(a: &[f64; 6], b: &[f64; 6]) -> [f64; 6] {
     [
@@ -1104,9 +1176,12 @@ fn transformed_bounds(m: &[f64; 6], r: [f64; 4]) -> [f64; 4] {
     [min_x, min_y, max_x - min_x, max_y - min_y]
 }
 // The rectangle `[x, y, w, h]` rounded out to whole pixels, as its edges `[left, top, right, bottom]`; what two of those
-// have in common; and the rectangle around two rectangles.
+// have in common; those moved; and the rectangle around two rectangles.
 fn whole_pixels([x, y, w, h]: [f64; 4]) -> [f64; 4] {
     [x.floor(), y.floor(), (x + w).ceil(), (y + h).ceil()]
+}
+fn moved_edges([left, top, right, bottom]: [f64; 4], [dx, dy]: [f64; 2]) -> [f64; 4] {
+    [left + dx, top + dy, right + dx, bottom + dy]
 }
 fn overlap(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
     [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]
@@ -1116,21 +1191,15 @@ fn around(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
     [x, y, (a[0] + a[2]).max(b[0] + b[2]) - x, (a[1] + a[3]).max(b[1] + b[3]) - y]
 }
 
-// The `opacity` of a box.
-fn opacity(arena: &RealmArena, id: NodeId) -> f64 {
-    crate::geometry::box_style(arena, id).map_or(1.0, |s| f64::from(s.get_effects().opacity))
-}
 // `Canvas` in a light colour scheme and in a dark one, as the style engine has it.
 const CANVAS: [[u8; 3]; 2] = [[255; 3], [30; 3]];
 
 // Where an outer `<svg>`'s content is drawn: its content box, the map from the viewport to the canvas it is drawn under,
-// whether its overflow clips it and whether a filter of its own is drawn over it, wherever that falls — and the rectangle of
-// the canvas its content can ink, None for one nothing bounds.
+// whether its overflow clips it, and the rectangle of the canvas its content can ink, None for one nothing bounds.
 struct SvgFrame {
     content: [f64; 4],
     map: [f64; 6],
     clips: bool,
-    filtered: bool,
     bounds: Option<[f64; 4]>,
 }
 
@@ -1183,7 +1252,7 @@ fn foreign_object_of(arena: &RealmArena, layer: Layer) -> Option<NodeId> {
 // a container whose used colour scheme is dark or not (`framed`), any other's for None.
 fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted, cid: i32, view: View, framed: Option<bool>, now: f64) -> List {
     let root = arena.realm_document(cid).and_then(|doc| arena.first_element_child(doc));
-    let mut p = Painter { arena, engine, now, view, list: List::under(view.map), skipped: Default::default(), cid, root, propagated: None, grouped: Default::default(), blurs: HashMap::new(), stencil: false, texts_in: None, baselines: None };
+    let mut p = Painter { arena, engine, now, view, list: List::under(view.map), skipped: Default::default(), cid, root, propagated: None, grouped: Default::default(), isolated: Default::default(), boxes: Default::default(), within: None, cut: Vec::new(), blurs: HashMap::new(), stencil: false, texts_in: None, baselines: None };
     p.paint_canvas(framed);
 
     // The layers, in the order they paint.
@@ -1213,6 +1282,8 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
             content(&mut layers, &mut contents, box_owner).rows.push((row, owner));
         }
     }
+    // (…and the boxes blended with what is behind them, those that show it filtered, and those drawn through a `<filter>`)
+    let (mut blended, mut through, mut referring) = (Vec::new(), Vec::new(), Vec::new());
     if let Some(root) = root {
         // (…in tree order, a shadow tree before its host's children; the root's box is under them all: below)
         let mut stack = vec![root];
@@ -1227,6 +1298,15 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
                     }
                     if tables::is_collapsing(arena, n, &s) {
                         layers.push(Layer::Collapsed(n));
+                    }
+                    if effects::blends(&s) {
+                        blended.push(n);
+                    }
+                    if effects::filters_backdrop(&s) {
+                        through.push(n);
+                    }
+                    if effects::refers(&s) {
+                        referring.push(n);
                     }
                 }
                 if let Some(replaced) = replaced(arena, n) {
@@ -1244,12 +1324,25 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
             stack.extend(before);
         }
     }
+    let mut isolated = FxHashSet::default();
     let order = {
         let mut painting = crate::hit_test::Painting::new(arena, Some(&*p.engine));
         // (…and the `::backdrop` of each element in the top layer)
         layers.extend(painting.backdrops().into_iter().map(Layer::Backdrop));
-        painting.sort(&layers)
+        let order = painting.sort(&layers);
+        if !(blended.is_empty() && through.is_empty()) {
+            isolated = isolated_by(arena, &painting, root, framed.is_some(), &blended, &through);
+        }
+        order
     };
+    // (…the root's group the canvas itself where that is opaque: what is under it shows nowhere)
+    if let Some(root) = root.filter(|root| isolated.contains(root)) {
+        let opaque = |p: &mut Painter<'_>, el: NodeId| p.style(el, None).is_some_and(|s| s.resolve_color(&s.get_background().background_color).alpha >= 1.0);
+        if p.canvas_source(root).is_some_and(|el| opaque(&mut p, el)) {
+            isolated.remove(&root);
+        }
+    }
+    p.isolated = isolated;
     let mut inside: FxHashMap<NodeId, Vec<usize>> = FxHashMap::default();
     let mut own = order;
     // (…first of all: CSS 2.1 appendix E.2, steps 1 and 2)
@@ -1266,7 +1359,9 @@ fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted,
             None => true,
         });
     }
-    p.paint_layers(&Page { painted, layers, contents, inside }, &own);
+    let page = Page { painted, layers, contents, inside };
+    p.measure(&page, &referring);
+    p.paint_layers(&page, &own);
     p.list
 }
 
@@ -1323,7 +1418,10 @@ fn paint_page(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 }
 fn paint_page_unguarded(scope: &mut v8::PinScope<'_, '_>, cid: i32, args: &v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let [width, height, dx, dy] = [0, 1, 2, 3].map(|i| args.get(i).number_value(scope).unwrap_or(0.0));
-    let view = View { map: [1.0, 0.0, 0.0, 1.0, dx, dy], canvas: [width, height], reach: [0.0, 0.0, width, height] };
+    // (…a filter's picture of what is around the page, a page more each way at most)
+    let past = [width, height].map(|v| v.min(effects::PAST));
+    let limit = [-past[0], -past[1], width + past[0], height + past[1]];
+    let view = View { map: [1.0, 0.0, 0.0, 1.0, dx, dy], canvas: [width, height], reach: [0.0, 0.0, width, height], limit };
     let Some(list) = list_of(scope, cid, view, None) else { return };
     let Some((_surface, g)) = crate::canvas_state::surface(scope, width, height) else { return };
     list.draw(scope, g);

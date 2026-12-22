@@ -588,7 +588,7 @@ impl Shape {
         }
     }
     // Its area as rings to fill (by the same rule `holds` takes): a rect's corners, an ellipse a polygon whose sides
-    // stray from its curve by no more than a tenth of a pixel, a path's subpaths.
+    // stray from its curve by no more than a hundredth of a pixel, a path's subpaths.
     pub(crate) fn rings(&self) -> Vec<Ring> {
         match *self {
             Shape::Rect([x, y, w, h]) => vec![vec![(x, y), (x + w, y), (x + w, y + h), (x, y + h)]],
@@ -596,8 +596,8 @@ impl Shape {
                 if !(rx > 0.0 && ry > 0.0) {
                     return Vec::new();
                 }
-                // (…a side of a circle of radius r strays r (1 - cos(π / n)) ≈ r π² / 2n² from its curve)
-                let n = (std::f64::consts::PI * (rx.max(ry) / 0.2).sqrt()).ceil().clamp(16.0, 1024.0) as usize;
+                // (…the points a box's round corners have: a circle of one is of the other's pixels)
+                let n = 4 * arc_steps([rx, ry], std::f64::consts::FRAC_PI_2, STEPS);
                 let at = |i: usize| (i as f64 / n as f64 * std::f64::consts::TAU).sin_cos();
                 vec![(0..n).map(at).map(|(sin, cos)| (cx + rx * cos, cy + ry * sin)).collect()]
             }
@@ -1489,9 +1489,9 @@ fn container(arena: &RealmArena, p: NodeId, space: Option<Space>) -> (Option<Spa
     let s = borrowed(&styles);
     let (own, vp) = into(arena, p, n, s, vp);
     let m = then(&m, &own);
-    clips.extend(clip_region(arena, p, s, vp).map(|region| (m, region)));
+    clips.extend(clip_region(arena, p, s, vp, None).map(|region| (m, region)));
     if &*n.local_name == "svg" && clips_viewport(s) {
-        clips.push((m, Region::Fill(Shape::Rect(inner_viewport(n, s, vp)).rings(), false)));
+        clips.push((m, Region::rect(inner_viewport(n, s, vp))));
     }
     (Some(content_space(n, s, (m, vp))).filter(|_| renders_children(n)), clips)
 }
@@ -1542,7 +1542,7 @@ fn hit_in(arena: &RealmArena, svg: NodeId, x: f64, y: f64) -> Option<Vec<NodeId>
         let (own, vp) = into(arena, id, n, s, vp);
         let m = then(&parent_map, &own);
         // (…nor anything of one its `clip-path` leaves nothing of there)
-        if s.is_some_and(|s| crate::clip_path::clips(s) && !boxless(s)) && !invert(&m).is_some_and(|inv| clip_leaves(arena, id, s, apply(&inv, px, py), vp)) {
+        if s.is_some_and(|s| crate::clip_path::clips(s) && !boxless(s)) && !invert(&m).is_some_and(|inv| clip_leaves(arena, id, s, apply(&inv, px, py), vp, None)) {
             continue;
         }
         if renders_children(n) {
@@ -1577,22 +1577,25 @@ fn hit_in(arena: &RealmArena, svg: NodeId, x: f64, y: f64) -> Option<Vec<NodeId>
 
 // Whether the `clip-path` of the SVG element `id` leaves the point `p` of its user space: its reference boxes its
 // geometry's and its viewport's (CSS Masking 1 §5.1) — each, and the point, multiplied by its zoom as the shape's lengths
-// are.
-fn clip_leaves(arena: &RealmArena, id: NodeId, s: Option<&ComputedValues>, p: [f64; 2], vp: [f64; 2]) -> bool {
+// are — or, of a `<clipPath>`, those of what refers to it, of the bounding box `referring`.
+fn clip_leaves(arena: &RealmArena, id: NodeId, s: Option<&ComputedValues>, p: [f64; 2], vp: [f64; 2], referring: Option<&dyn Fn() -> [f64; 4]>) -> bool {
     use style::values::generics::basic_shape::{ShapeBox, ShapeGeometryBox as Reference};
     let Some(s) = s else { return true };
     let zoom = zoom_of(Some(s));
-    let boxed = |b: Option<[f64; 4]>| b.map_or([0.0; 4], |[x0, y0, x1, y1]| [x0, y0, x1 - x0, y1 - y0]);
+    let boxed = |extent| {
+        let own = || bbox_in(arena, id, vp, extent).map_or([0.0; 4], |[x0, y0, x1, y1]| [x0, y0, x1 - x0, y1 - y0]);
+        referring.map_or_else(own, |bbox| bbox())
+    };
     let reference = |of: Reference| {
         let rect = match of {
-            Reference::StrokeBox | Reference::ShapeBox(ShapeBox::BorderBox | ShapeBox::MarginBox) => boxed(bbox_in(arena, id, vp, Extent::STROKED)),
+            Reference::StrokeBox | Reference::ShapeBox(ShapeBox::BorderBox | ShapeBox::MarginBox) => boxed(Extent::STROKED),
             Reference::ViewBox => [0.0, 0.0, vp[0], vp[1]],
-            _ => boxed(local_bbox(arena, id, vp)),
+            _ => boxed(Extent::DRAWN),
         };
         (rect.map(|v| v * zoom), [[0.0; 2]; 4])
     };
-    crate::clip_path::path_leaves(arena, id, &s.get_svg().clip_path, reference, p.map(|v| v * zoom), |clip| {
-        clip_path_holds(arena, clip, p, || boxed(local_bbox(arena, id, vp)))
+    crate::clip_path::path_leaves(arena, id, s, reference, p.map(|v| v * zoom), |clip| {
+        clip_path_holds(arena, clip, p, &|| boxed(Extent::DRAWN))
     })
 }
 // Whether the `<clipPath>` `clip` leaves the point `p` of what refers to it, whose user space `p` is in and whose
@@ -1600,14 +1603,14 @@ fn clip_leaves(arena: &RealmArena, id: NodeId, s: Option<&ComputedValues>, p: [f
 // itself in): inside one of its children — a shape's fill by its `clip-rule`, a text's box, or the one a `<use>` of it
 // names — each clipped by its own `clip-path`, as the `<clipPath>` is by its. One that comes back to itself clips
 // nothing. Its content is never rendered, and styled as a `<use>`'s instance is (`instance_style`).
-pub(crate) fn clip_path_holds(arena: &RealmArena, clip: NodeId, p: [f64; 2], bbox: impl Fn() -> [f64; 4]) -> bool {
+pub(crate) fn clip_path_holds(arena: &RealmArena, clip: NodeId, p: [f64; 2], bbox: &dyn Fn() -> [f64; 4]) -> bool {
     expanding(clip) || expand(clip, || clip_content_holds(arena, clip, p, bbox))
 }
-fn clip_content_holds(arena: &RealmArena, clip: NodeId, p: [f64; 2], bbox: impl Fn() -> [f64; 4]) -> bool {
+fn clip_content_holds(arena: &RealmArena, clip: NodeId, p: [f64; 2], bbox: &dyn Fn() -> [f64; 4]) -> bool {
     let Some(n) = arena.get(clip) else { return true };
-    let vp = clip_viewport(arena, clip, &bbox);
+    let vp = clip_viewport(arena, clip, bbox);
     let s = style(arena, clip);
-    if !clip_leaves(arena, clip, s.as_deref(), p, vp) {
+    if !clip_leaves(arena, clip, s.as_deref(), p, vp, Some(bbox)) {
         return false;
     }
     let Some(inverse) = invert(&element_transform(arena, clip, n, s.as_deref(), vp)) else { return false };
@@ -1663,40 +1666,43 @@ fn clip_child_holds(arena: &RealmArena, id: NodeId, p: [f64; 2], vp: [f64; 2]) -
             sh.holds(p, !evenodd)
         }),
     };
-    inside && clip_leaves(arena, id, s, p, vp)
+    inside && clip_leaves(arena, id, s, p, vp, None)
 }
 
 // The region the `clip-path` of the SVG element `id` leaves in its user space — what `clip_leaves` asks of a point, as
 // rings — or None where it clips nothing.
-pub(crate) fn clip_region(arena: &RealmArena, id: NodeId, s: Option<&ComputedValues>, vp: [f64; 2]) -> Option<Region> {
+pub(crate) fn clip_region(arena: &RealmArena, id: NodeId, s: Option<&ComputedValues>, vp: [f64; 2], referring: Option<&dyn Fn() -> [f64; 4]>) -> Option<Region> {
     use style::values::generics::basic_shape::{ShapeBox, ShapeGeometryBox as Reference};
     let s = s.filter(|s| crate::clip_path::clips(s) && !boxless(s))?;
     let zoom = zoom_of(Some(s));
-    let boxed = |b: Option<[f64; 4]>| b.map_or([0.0; 4], |[x0, y0, x1, y1]| [x0, y0, x1 - x0, y1 - y0]);
+    let boxed = |extent| {
+        let own = || bbox_in(arena, id, vp, extent).map_or([0.0; 4], |[x0, y0, x1, y1]| [x0, y0, x1 - x0, y1 - y0]);
+        referring.map_or_else(own, |bbox| bbox())
+    };
     let reference = |of: Reference| {
         let rect = match of {
-            Reference::StrokeBox | Reference::ShapeBox(ShapeBox::BorderBox | ShapeBox::MarginBox) => boxed(bbox_in(arena, id, vp, Extent::STROKED)),
+            Reference::StrokeBox | Reference::ShapeBox(ShapeBox::BorderBox | ShapeBox::MarginBox) => boxed(Extent::STROKED),
             Reference::ViewBox => [0.0, 0.0, vp[0], vp[1]],
-            _ => boxed(local_bbox(arena, id, vp)),
+            _ => boxed(Extent::DRAWN),
         };
         (rect.map(|v| v * zoom), [[0.0; 2]; 4])
     };
-    let region_of = |clip| clip_path_region(arena, clip, || boxed(local_bbox(arena, id, vp))).map(&|(x, y)| (x * zoom, y * zoom));
-    crate::clip_path::path_region(arena, id, &s.get_svg().clip_path, reference, region_of).map(|r| r.map(&|(x, y)| (x / zoom, y / zoom)))
+    let region_of = |clip| clip_path_region(arena, clip, &|| boxed(Extent::DRAWN)).map(&|(x, y)| (x * zoom, y * zoom));
+    crate::clip_path::path_region(arena, id, s, reference, region_of).map(|r| r.map(&|(x, y)| (x / zoom, y / zoom)))
 }
 // The region the `<clipPath>` `clip` leaves of what refers to it, in that user space — what `clip_path_holds` asks of a
 // point, as rings: its children's regions, each under its transform and its own `clip-path`, all of it under the
 // `<clipPath>`'s transform, units and `clip-path`. One that comes back to itself clips nothing.
-pub(crate) fn clip_path_region(arena: &RealmArena, clip: NodeId, bbox: impl Fn() -> [f64; 4]) -> Region {
+pub(crate) fn clip_path_region(arena: &RealmArena, clip: NodeId, bbox: &dyn Fn() -> [f64; 4]) -> Region {
     if expanding(clip) {
         return Region::All(Vec::new());
     }
     expand(clip, || clip_content_region(arena, clip, bbox))
 }
-fn clip_content_region(arena: &RealmArena, clip: NodeId, bbox: impl Fn() -> [f64; 4]) -> Region {
+fn clip_content_region(arena: &RealmArena, clip: NodeId, bbox: &dyn Fn() -> [f64; 4]) -> Region {
     let nothing = || Region::Any(Vec::new());
     let Some(n) = arena.get(clip) else { return Region::All(Vec::new()) };
-    let vp = clip_viewport(arena, clip, &bbox);
+    let vp = clip_viewport(arena, clip, bbox);
     let s = style(arena, clip);
     let units = if n.plain_attr("clipPathUnits") == Some("objectBoundingBox") {
         let [x, y, w, h] = bbox();
@@ -1713,7 +1719,7 @@ fn clip_content_region(arena: &RealmArena, clip: NodeId, bbox: impl Fn() -> [f64
     }
     let m = then(&m, &units);
     let children = Region::Any(n.children.iter().filter_map(|&c| clip_child_region(arena, c, vp)).map(|r| r.map(&mapped(m))).collect());
-    match clip_region(arena, clip, s.as_deref(), vp) {
+    match clip_region(arena, clip, s.as_deref(), vp, Some(bbox)) {
         Some(own) => Region::All(vec![own, children]),
         None => children,
     }
@@ -1745,7 +1751,7 @@ fn clip_child_region(arena: &RealmArena, id: NodeId, vp: [f64; 2]) -> Option<Reg
             Region::Fill(shape(n, s, vp)?.rings(), evenodd)
         }
     };
-    let region = match clip_region(arena, id, s, vp) {
+    let region = match clip_region(arena, id, s, vp, None) {
         Some(own) => Region::All(vec![inside, own]),
         None => inside,
     };
@@ -2082,9 +2088,16 @@ fn bbox_of(segs: &[Seg]) -> Option<[f64; 4]> {
     }
     union_points(pts.into_iter())
 }
-// …and its subpaths as polylines, each curve in 16 steps, an arc in steps of its sweep.
+// How many steps an arc of these radii and this sweep is taken in, no fewer than `least`: a side of a circle of radius r that
+// is an angle a wide strays r (1 - cos(a / 2)) ≈ r a² / 8 from its curve.
+fn arc_steps([rx, ry]: [f64; 2], sweep: f64, least: usize) -> usize {
+    const STRAY: f64 = 0.01;
+    ((sweep.abs() * (rx.max(ry) / (8.0 * STRAY)).sqrt()).ceil().min(1024.0) as usize).max(least)
+}
+// …and its subpaths as polylines, each curve in `STEPS` steps, an arc in as many as keep to it.
+const STEPS: usize = 16;
 fn flatten(segs: &[Seg]) -> Vec<(Vec<[f64; 2]>, bool)> {
-    flatten_in(segs, 16)
+    flatten_in(segs, STEPS)
 }
 // …in `steps` steps each.
 fn flatten_in(segs: &[Seg], steps: usize) -> Vec<(Vec<[f64; 2]>, bool)> {
@@ -2119,6 +2132,7 @@ fn flatten_in(segs: &[Seg], steps: usize) -> Vec<(Vec<[f64; 2]>, bool)> {
             }
             Seg::Arc(centre, r, sc, theta1, delta, p) => {
                 let poly = &mut out.last_mut().unwrap().0;
+                let steps = arc_steps(r, delta, steps);
                 for i in 1..steps {
                     poly.push(arc_point(centre, r, sc, theta1 + delta * i as f64 / steps as f64));
                 }
