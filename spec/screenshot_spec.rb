@@ -763,7 +763,7 @@ RSpec.describe 'save_screenshot', engine_global: true do
   # it (CSS Backgrounds 3 §2.11.2), and a replaced element's content keeps to its rounded corners (§4.3). Chrome 159's and
   # Firefox 161's colours.
   it 'fades a box and what is in it as one' do
-    s = page_with(<<~HTML, css: 'body{background:rgba(255,0,0,.5);height:50px}.a{position:absolute}::backdrop{background:none}')
+    s = page_with(<<~HTML, css: 'body{background:rgba(255,0,0,.5);height:50px}.a{position:absolute}::backdrop{background:#00f;opacity:0}')
       <div class=a style="left:10px;top:10px;width:80px;height:60px;background:#0f0;opacity:.8"><div style="margin:10px;background:#00f;height:30px;opacity:.5"></div><div class=a style="z-index:5;left:40px;top:40px;width:80px;height:20px;background:#ff0"></div></div>
       <div class=a style="z-index:-1;left:130px;top:10px;width:60px;height:60px;background:#00f;opacity:.5"></div>
       <div class=a style="left:200px;top:10px;opacity:.5;overflow:hidden;width:60px;height:60px;border-radius:30px"><div style="width:100px;height:100px;background:#00f"></div></div>

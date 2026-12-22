@@ -606,10 +606,21 @@ impl Painter<'_> {
         if !self.visible(el, PSEUDO) || self.value(el, "display", PSEUDO).is_none_or(|d| d == "none") {
             return;
         }
-        let Some(c) = self.paint_color(el, "background-color", PSEUDO).and_then(|bg| self.color(&bg)) else { return };
+        let Some(background) = self.paint_color(el, "background-color", PSEUDO) else { return };
+        let opacity = self.engine.computed_style(self.arena, el, PSEUDO, self.now).map_or(1.0, |s| f64::from(s.get_effects().opacity));
         let [w, h] = self.arena.viewport;
-        self.list.clips(Vec::new());
-        self.list.cmds.push(Cmd::FillRect(c, [0.0, 0.0, w, h]));
+        let rect = [0.0, 0.0, w, h];
+        let fill = |p: &mut Self| {
+            if let Some(c) = p.color(&background) {
+                p.list.cmds.push(Cmd::FillRect(c, rect));
+            }
+        };
+        if opacity < 1.0 {
+            self.group(opacity, self.bounds(rect, IDENTITY), fill);
+        } else {
+            self.list.clips(Vec::new());
+            fill(self);
+        }
     }
 
     // A replaced element's bitmap, which fills its CONTENT box — the border box less its own borders and padding, where
@@ -822,20 +833,24 @@ impl Painter<'_> {
                 self.paint_each(page, layers);
                 continue;
             };
-            let opacity = opacity(self.arena, el);
-            if opacity <= 0.0 {
-                continue;
+            if let Some(reach) = self.reached(page, layers) {
+                self.group(opacity(self.arena, el), reach, |p| p.paint_grouped(page, layers, groups, depth + 1));
             }
-            let Some(reach) = self.reached(page, layers) else { continue };
-            let made = self.apart(reach, |p| {
-                p.paint_grouped(page, layers, groups, depth + 1);
-                p.list.clips(Vec::new());
-            });
-            if let Some((list, rect)) = made {
-                self.list.clips(Vec::new());
-                self.list.cmds.push(Cmd::Group(self.list.groups.len()));
-                self.list.groups.push(Group { list, rect, opacity });
-            }
+        }
+    }
+    // What `paint` paints in the rectangle `reach` of the canvas, as one picture drawn at `opacity`.
+    fn group(&mut self, opacity: f64, reach: [f64; 4], paint: impl FnOnce(&mut Self)) {
+        if opacity <= 0.0 {
+            return;
+        }
+        let made = self.apart(reach, |p| {
+            paint(p);
+            p.list.clips(Vec::new());
+        });
+        if let Some((list, rect)) = made {
+            self.list.clips(Vec::new());
+            self.list.cmds.push(Cmd::Group(self.list.groups.len()));
+            self.list.groups.push(Group { list, rect, opacity });
         }
     }
     // The boxes of some `opacity` a layer is of, or in, outermost first.
