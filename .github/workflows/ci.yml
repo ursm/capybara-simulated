@@ -10,20 +10,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The full suite including the WPT conformance gate, across the supported Ruby
-  # versions.
-  test:
+  # The full suite including the WPT conformance gate, across the supported Ruby versions, each split into three
+  # shards that run side by side: a runner has 4 vCPUs, which one flatware pool already fills, so the suite's ~15-19
+  # min only comes down by spreading it over more runners. Each shard builds the extension itself (3-4 min warm) —
+  # handing one build's .so to the others would put an upload and a download in series for about the same time.
+  # `bin/ci-shard` picks a shard's files from the committed weights, the same split in every shard (its header says
+  # why that matters), so `test-shard` jobs together run exactly what one `rspec spec` would.
+  test-shard:
+    name: test (${{ matrix.ruby }}, ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
-    # Runs in 15-25 min: about 15 with the Rust build cache warm, 8 more for the native extension's cold build (a branch's
-    # first run). The cap is there for the runner-side hangs (an apt mirror that never answers has stalled this step for
-    # 20+ min more than once), which GitHub would otherwise let sit for its 6-hour default before anyone can
-    # `gh run rerun --failed`.
-    timeout-minutes: 35
+    # Runs in about 10-12 min: setup and a warm build of the extension, then a third of the suite; 8 min more for the
+    # extension's cold build (a branch's first run). The cap is there for the runner-side hangs (an apt mirror that
+    # never answers has stalled a step for 20+ min more than once), which GitHub would otherwise let sit for its 6-hour
+    # default before anyone can `gh run rerun --failed`.
+    timeout-minutes: 30
 
     strategy:
       fail-fast: false
       matrix:
         ruby: ['3.3', '3.4', '4.0']
+        shard: [1, 2, 3]
 
     steps:
       - uses: actions/checkout@v7
@@ -35,10 +41,12 @@ jobs:
 
       # The native extension (csim_native: V8, the native DOM, layout) is built from source — `bundle install` builds
       # none for the gem's own checkout — with the runner's Rust toolchain; the v8 crate downloads its prebuilt V8. The
-      # build's target directory is cached across runs, so a warm one recompiles only what changed.
+      # build's target directory is cached across runs, so a warm one recompiles only what changed; the three shards of
+      # a Ruby build the same thing, so one of them saves it.
       - uses: Swatinem/rust-cache@v2
         with:
           key: ruby-${{ matrix.ruby }}
+          save-if: ${{ matrix.shard == 1 }}
       - run: bundle exec rake compile
 
       # Multi-process run (worker count = vCPUs). The WPT and capybara-shared
@@ -47,12 +55,12 @@ jobs:
       # serial `bundle exec rspec` remains equivalent. flatware balances its
       # per-worker buckets from the RSpec example-status file (see
       # spec/support/example_persistence.rb), carried across runs by the cache
-      # step — a cold cache only costs round-robin balance for that run.
+      # step, one per shard — a cold cache only costs round-robin balance for that run.
       - uses: actions/cache@v6
         with:
           path: tmp/rspec_examples_v8.txt
-          key: rspec-examples-v8-${{ matrix.ruby }}-${{ github.sha }}
-          restore-keys: rspec-examples-v8-${{ matrix.ruby }}-
+          key: rspec-examples-v8-${{ matrix.ruby }}-${{ matrix.shard }}-${{ github.sha }}
+          restore-keys: rspec-examples-v8-${{ matrix.ruby }}-${{ matrix.shard }}-
 
       # `bin/ci-rspec`, not the bare runner: the suite, then ONE retry of the examples this run
       # itself reported as failures. The header on that script has the measurements, and — the part
@@ -63,7 +71,22 @@ jobs:
       # tests in sibling workers (it flaked the ActionCable subscription test) and where CPU
       # contention wrecks its own wall ratio. It runs alone in the dedicated `perf-gate` job below —
       # the same reason bench/dom_scaling isn't in the default rspec run.
-      - run: bin/ci-rspec spec --tag '~perf'
+      - run: |
+          mapfile -t files < <(bin/ci-shard ${{ matrix.shard }}/3)
+          bin/ci-rspec "${files[@]}" --tag '~perf'
+
+  # One check per Ruby over its shards, under the names the branch ruleset requires. `needs` sees the shard matrix as
+  # one job, so a red shard of any Ruby turns all three red — the shard's own check says which.
+  test:
+    name: test (${{ matrix.ruby }})
+    needs: test-shard
+    if: always()
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        ruby: ['3.3', '3.4', '4.0']
+    steps:
+      - run: test "${{ needs.test-shard.result }}" = success
 
   # Performance regression gate — its OWN job (not a step in `test`) so a perf red is a
   # distinct, obvious check rather than one red example buried in the functional matrix.

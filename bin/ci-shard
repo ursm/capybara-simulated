@@ -1,0 +1,64 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# The spec files one CI shard runs: `bin/ci-shard 2/3` prints the second of three disjoint sets that
+# together are every file `rspec spec` loads, balanced by the run times in spec/support/ci_shard_weights.txt.
+#
+# Every shard of a run computes its set on its own, so the split has to come from what is IN THE
+# CHECKOUT, not from a cache: two shards that restored different timing files would split the suite
+# two different ways, and a file each believed was the other's would run nowhere — a hole no red
+# would ever show. The weights file is committed for that reason; stale weights cost balance only.
+# A file it doesn't know (a new spec) weighs the median of those it does.
+#
+# `bin/ci-shard --weights` rewrites the weights file from tmp/rspec_examples_v8.txt (the RSpec
+# example-status file, spec/support/example_persistence.rb) after a full local run.
+
+ROOT        = File.expand_path('..', __dir__)
+WEIGHTS     = File.join(ROOT, 'spec/support/ci_shard_weights.txt')
+STATUS_FILE = ENV.fetch('CSIM_STATUS_FILE', File.join(ROOT, 'tmp/rspec_examples_v8.txt'))
+
+def spec_files
+  Dir.chdir(ROOT) { Dir['spec/**/*_spec.rb'] }.sort
+end
+
+def write_weights
+  times = Hash.new(0.0)
+  File.foreach(STATUS_FILE).drop(2).each do |line|
+    id, _status, run_time = line.split('|').map(&:strip)
+    times[id[/\A\.\/([^\[]+)/, 1]] += run_time.to_f
+  end
+  lines = spec_files.filter_map {|file| format('%.1f %s', times[file], file) if times.key?(file) }
+  File.write(WEIGHTS, "# seconds per spec file, for bin/ci-shard — regenerate with `bin/ci-shard --weights`\n" + lines.join("\n") + "\n")
+  warn "#{lines.size} of #{spec_files.size} spec files weighed"
+end
+
+def shard(index, total)
+  known = File.readlines(WEIGHTS).grep_v(/\A#/).to_h {|line|
+    seconds, file = line.split(' ', 2)
+    [file.chomp, seconds.to_f]
+  }
+  timed = known.values.sort
+  median = timed.empty? ? 1.0 : timed[timed.size / 2]
+  weight = ->(file) { known.fetch(file, median) }
+
+  # Longest first, each file to the lightest shard so far (ties to the lowest index) — every
+  # shard computes the same assignment from the same inputs.
+  loads = Array.new(total, 0.0)
+  sets  = Array.new(total) { [] }
+  spec_files.sort_by {|file| [-weight.(file), file] }.each do |file|
+    lightest = loads.each_with_index.min_by {|load, i| [load, i] }.last
+    loads[lightest] += weight.(file)
+    sets[lightest] << file
+  end
+  sets[index - 1].sort
+end
+
+if ARGV == ['--weights']
+  write_weights
+elsif ARGV.size == 1 && (m = ARGV.first.match(%r{\A(\d+)/(\d+)\z}))
+  index, total = m.captures.map(&:to_i)
+  abort "bin/ci-shard: no shard #{index} of #{total}" unless total.positive? && (1..total).cover?(index)
+  puts shard(index, total)
+else
+  abort 'usage: bin/ci-shard INDEX/TOTAL | --weights'
+end
