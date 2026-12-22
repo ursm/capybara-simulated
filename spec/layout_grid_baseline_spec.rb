@@ -62,7 +62,8 @@ RSpec.describe 'grid baseline alignment' do
         [[0, 0, 300, 20], [0, 0, 60, 22], [60, 5, 60, 22]],
       %(<div class="m" style="#{grid};align-items:baseline;grid-template-rows:20px"><div class="m" style="height:50px"></div><div class="m" style="font-size:30px">a</div></div>) =>
         [[0, 0, 300, 20], [0, 0, 60, 50], [60, 28, 60, 22]],
-      # (…a last baseline is not `safe`: the group overflows the row's start)
+      # (…a last baseline is not `safe`: the group overflows the row's start, as WPT's grid-minimum-contribution-baseline-
+      # shim-vertical-rl has it do across a column too)
       %(<div class="m" style="#{grid};align-items:last baseline;grid-template-rows:20px"><div class="m" style="height:50px"></div><div class="m" style="font-size:30px">a</div></div>) =>
         [[0, 0, 300, 20], [0, -30, 60, 50], [60, -2, 60, 22]],
       # (…a spanning item in the group of a fixed row: its shim in the auto row it also spans)
@@ -159,19 +160,26 @@ RSpec.describe 'grid baseline alignment' do
     )
   end
 
-  # A horizontal item is lined up in its column with those of the other direction, at the side the grid's columns start:
-  # Chrome's and Firefox's figures. (CSS Box Alignment 3 §9.1 would "assume vertical-lr if direction is ltr and vertical-rl
-  # if direction is rtl" of the item itself, which puts the two in groups at opposite sides.)
-  it 'aligns the items of a column by their baselines whatever their direction' do
+  # A horizontal item has the baseline of an axis-compatible writing mode in its column, "vertical-lr if direction is ltr and
+  # vertical-rl if direction is rtl" (CSS Box Alignment 3 §9.1), its own: an rtl one's group is on the right, the side its
+  # `safe self-start` fallback is on (§4.2). Chrome and Firefox line it up with the ltr ones, at the side the grid's columns
+  # start — the second box of each of the first two at 150 and 240, of the third at 281, and those of the last at 0 — which
+  # they are to change: "the spec is right, change all the implementations" (csswg-drafts #13539).
+  it 'aligns an item of a column by its baseline from the side its own direction starts at' do
     expect_boxes(
       '<div class="m" style="display:grid;grid-template-columns:auto auto;justify-items:baseline"><div class="m">b</div><div class="m" style="direction:rtl">b</div></div>' =>
-        [[0, 0, 300, 22], [0, 0, 10, 22], [150, 0, 10, 22]],
+        [[0, 0, 300, 22], [0, 0, 10, 22], [290, 0, 10, 22]],
       '<div class="m" style="display:grid;grid-template-columns:50px 90px;direction:rtl;justify-items:baseline"><div class="m">a</div><div class="m" style="direction:ltr">b</div></div>' =>
-        [[0, 0, 300, 22], [290, 0, 10, 22], [240, 0, 10, 22]],
+        [[0, 0, 300, 22], [290, 0, 10, 22], [160, 0, 10, 22]],
       '<div class="m" style="display:grid;justify-items:last baseline"><div class="m">b</div><div class="m" style="direction:rtl">b</div><div class="m" style="margin-left:9px">cc</div></div>' =>
-        [[0, 0, 300, 66], [281, 0, 10, 22], [281, 22, 10, 22], [281, 44, 19, 22]],
+        [[0, 0, 300, 66], [281, 0, 10, 22], [0, 22, 10, 22], [281, 44, 19, 22]],
+      '<div class="m" style="display:grid;justify-items:baseline"><div class="m" style="direction:rtl;margin-right:9px">b</div><div class="m" style="direction:rtl">b</div></div>' =>
+        [[0, 0, 300, 44], [281, 0, 10, 22], [281, 22, 10, 22]],
+      # (…overflowing its column past the start, as a `vertical-rl` item does in both: theirs is at 50, on the other side)
       '<div class="m" style="display:grid;grid-template-columns:50px 90px"><div class="m" style="width:211px;grid-column:2;justify-self:baseline;direction:rtl">x</div></div>' =>
-        [[0, 0, 300, 22], [50, 0, 211, 22]]
+        [[0, 0, 300, 22], [-71, 0, 211, 22]],
+      '<div class="m" style="display:grid;grid-template-columns:50px 90px"><div class="m" style="width:211px;grid-column:2;justify-self:baseline;writing-mode:vertical-rl">x</div></div>' =>
+        [[0, 0, 300, 10], [-71, 0, 211, 10]]
     )
   end
 end

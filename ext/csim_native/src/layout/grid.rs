@@ -1699,6 +1699,9 @@ impl<'a> Laid<'a> {
     // The shims of `members` of grid `n` in `axis` (CSS Box Alignment 3 §9.3), each as `laid` says, by its place among them:
     // how far each one aligned by a baseline is from the side of its area its group is aligned from, for its baseline to line
     // up with the deepest of the group — and those deepest ones. 0 for each other item; empty where no item is aligned by one.
+    // (…a group larger than its area goes past the start of it on the far side: WPT's grid-minimum-contribution-baseline-shim-
+    // vertical-rl, Chrome and Firefox. The text would keep it within: it is placed "according to its fallback alignment", a
+    // `safe` one, as csswg-drafts #1611 resolved for `last baseline` and #13539, not closed yet, found right.)
     fn shims(&self, n: &Input, axis: usize, members: &[Member], laid: &dyn Fn(usize) -> Box) -> [Vec<f64>; 2] {
         if members.iter().all(|m| m.baseline.is_none()) {
             return [Vec::new(), Vec::new()];

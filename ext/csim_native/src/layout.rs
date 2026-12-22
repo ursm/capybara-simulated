@@ -1092,16 +1092,16 @@ impl Input {
     // The writing mode the baselines of an item of flex or grid container `n` that lie across its `axis` (0 its inline one, 1
     // its block one) are of (CSS Box Alignment 3 §9.1): the item's own, where its blocks stack along that axis, else — "an
     // axis-compatible writing mode must be assumed" — the container's along its block axis, and along its inline one
-    // `horizontal-tb` for a vertical item and, for a horizontal one, `vertical-lr` or, right to left, `vertical-rl`. (…as the
-    // container runs: "if direction is rtl" is of the box itself there, where Chrome and Firefox both line an rtl item up
-    // with the ltr ones of its column, at the side the column starts.)
+    // `horizontal-tb` for a vertical item and, for a horizontal one, `vertical-lr` or, right to left, `vertical-rl`: the side
+    // its `safe self-start` fallback is on (§4.2). Chrome and Firefox take the side the container starts at for both, which
+    // the CSS WG has them change ("the spec is right, change all the implementations", csswg-drafts #13539).
     fn baseline_mode(&self, n: &Input, axis: usize) -> u8 {
         use crate::writing_modes::{WM_HORIZONTAL_TB, WM_VERTICAL_LR, WM_VERTICAL_RL};
         match axis {
             _ if self.orthogonal == (axis == 0) => self.wm,
             1 => n.wm,
             _ if self.wm != WM_HORIZONTAL_TB => WM_HORIZONTAL_TB,
-            _ if n.from_right() => WM_VERTICAL_RL,
+            _ if self.from_right() => WM_VERTICAL_RL,
             _ => WM_VERTICAL_LR,
         }
     }
