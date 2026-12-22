@@ -258,6 +258,30 @@ RSpec.describe 'members a page overrides', engine_global: true do
     expect(s.evaluate_script('got')).to eq(%w[A B])
   end
 
+  # …nor what it made of the intrinsics the polyfill reads as it runs (vendor/src/platform.js): a stream's brand checks
+  # ask no `Object.prototype.hasOwnProperty`, its controllers are made with no `Object.create`, and its source's
+  # callbacks are called with no `Function.prototype.apply` of the page's.
+  it "reads a stream whatever a page made of hasOwnProperty, Object.create and Function.prototype.apply" do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><body>']] })
+    s.visit '/'
+    got = s.evaluate_async_script(<<~JS)
+      const done = arguments[0], calls = [];
+      const saved = [Object.prototype.hasOwnProperty, Object.create, Function.prototype.apply];
+      Object.prototype.hasOwnProperty = function () { calls.push('hasOwnProperty'); return false; };
+      Object.create = function () { calls.push('create'); return {}; };
+      Function.prototype.apply = function () { calls.push('apply'); };
+      const restore = () => { [Object.prototype.hasOwnProperty, Object.create, Function.prototype.apply] = saved; };
+      try {
+        const reader = new ReadableStream({ pull(c) { c.enqueue('A'); c.close(); } }).getReader();
+        reader.read().then((r) => { restore(); done([r.value, calls]); }, (e) => { restore(); done(String(e)); });
+      } catch (e) {
+        restore();
+        done(String(e));
+      }
+    JS
+    expect(got).to eq(['A', []])
+  end
+
   # …nor what a page made of the realm's own promises: resolving one with a thenable reads no `constructor` off it, so a
   # page's getter there (a species hook) stops neither a microtask nor a mutation record.
   it "queues its microtasks whatever a page made of Promise.prototype.constructor" do

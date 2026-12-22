@@ -308,6 +308,20 @@ RSpec.describe 'Structured clone of platform objects' do
     expect(out).to eq(%w[DataCloneError DataCloneError])
   end
 
+  # (…a stream told by its brand, which only the polyfill's classes stamp: a page's object of a stream's slots, a
+  # controller's back-reference to it too, is no stream, and so no transferable object at all — of a frame's realm or this)
+  it "transfers no page's object of a stream's slots" do
+    session.visit '/'
+    out = probe(<<~JS)
+      const fake = {}, writable = {}, transform = {};
+      fake._readableStreamController = { _controlledReadableStream: fake };
+      writable._writableStreamController = { _controlledWritableStream: writable };
+      transform._transformStreamController = { _controlledTransformStream: transform };
+      return [fake, writable, transform].map((o) => err(() => structuredClone(o, { transfer: [o] })));
+    JS
+    expect(out).to eq(%w[DataCloneError DataCloneError DataCloneError])
+  end
+
   # (…a ReadableStream transferred within the agent is read through a pipe that releases its reader as it ends, as a
   # pipeTo does: the source no longer locked once drained — Chrome 158, Firefox 161)
   it 'unlocks a transferred stream once it is drained' do
@@ -370,27 +384,30 @@ RSpec.describe 'Structured clone of platform objects' do
   end
 
   # (…and one of a frame since removed moved too, no error thrown, as Chrome 159 and Firefox 162 move it — the port listed
-  # beside it moved with it; Chrome reads the moved stream's chunks, Firefox and csim settle no read)
-  it "transfers a removed frame's stream" do
+  # beside it moved with it — and its chunks piped on as Streams and Chrome pipe them, through this realm's cross-realm
+  # transform: Firefox settles no read of it)
+  it "transfers a removed frame's stream, its chunks read back" do
     session.visit '/'
     session.evaluate_script('new Promise((resolve) => (frames[0].document.readyState === "complete" ? resolve() : frames[0].onload = resolve))')
-    got = session.evaluate_script(<<~JS)
-      (() => {
-        const F = frames[0];
-        const streams = [new F.ReadableStream(), new F.WritableStream(), new F.TransformStream()];
-        document.querySelector('iframe').remove();
-        return streams.map((stream) => {
-          const { port1 } = new MessageChannel();
-          try {
-            const [moved, port] = structuredClone([stream, port1], { transfer: [stream, port1] });
-            return [moved.constructor.name, port instanceof MessagePort];
-          } catch (e) {
-            return e.name;
-          }
-        });
-      })()
+    got = session.evaluate_async_script(<<~JS)
+      const done = arguments[0];
+      const F = frames[0];
+      const streams = [new F.ReadableStream({ start(c) { c.enqueue('kept'); c.close(); } }), new F.WritableStream(), new F.TransformStream()];
+      document.querySelector('iframe').remove();
+      const moved = streams.map((stream) => {
+        const { port1 } = new MessageChannel();
+        try {
+          return structuredClone([stream, port1], { transfer: [stream, port1] });
+        } catch (e) {
+          return e.name;
+        }
+      });
+      const reader = moved[0][0].getReader();
+      reader.read().then((first) => reader.read().then((last) => {
+        done([moved.map(([stream, port]) => [stream.constructor.name, port instanceof MessagePort]), first.value, last.done]);
+      }));
     JS
-    expect(got).to eq([['ReadableStream', true], ['WritableStream', true], ['TransformStream', true]])
+    expect(got).to eq([[['ReadableStream', true], ['WritableStream', true], ['TransformStream', true]], 'kept', true])
   end
 
   it "carries a stream's chunks to a worker and back as clones" do

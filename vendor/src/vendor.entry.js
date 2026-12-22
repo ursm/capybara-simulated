@@ -19,3 +19,5 @@
 // TransformStream + our existing TextDecoder/TextEncoder).
 import * as streams from 'web-streams-polyfill';
 export { streams };
+// …and its objects' brands, which the bindings tell a stream of any realm's by (platform.js).
+export { hasBrand } from './platform.js';
