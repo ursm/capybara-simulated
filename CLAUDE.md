@@ -8,6 +8,9 @@ out (`walk.rs` builds the records from the computed styles, `layout.rs` lays
 them out). The codebase has a few load-bearing rules; deviations have
 repeatedly cost us regressions or paint us into a corner.
 
+The Ruby side supports Ruby 3.3, so name block parameters (`{|x| … }`): the
+implicit `it` is Ruby 3.4+, and on 3.3 it raises only when the block runs.
+
 ## 1. Spec conformance is the bar; real-browser behavior is how we check it
 
 This driver exists to run real app suites in-process, so it has to
@@ -150,11 +153,10 @@ earned-out before as "a subsystem we don't model", then reverted):
   percentage-sized pseudos — with the Chrome figures in the
   file, because an argument that lives only in a commit message is the "memory
   of a measurement" this list exists to replace.
-  The allowlist still holds nine subtests mentioning `display: contents`: an
-  animation inside one, a flex item's computed `min-width`, five form controls'
-  computed `display`, a wheel-event target change, and `commitStyles` in a
-  `display: none` subtree. None is a layout gap. All nine are re-tested every
-  run — the gate turns RED on an allowlisted subtest that starts passing.
+  The allowlist still holds subtests mentioning `display: contents` — form
+  controls' computed `display` and a wheel-event target change. Neither is a
+  layout gap, and each is re-tested every run: the gate turns RED on an
+  allowlisted subtest that starts passing.
 - **IDNA, Streams, Workers, EventSource are MODELED** (the `idna` crate /
   web-streams-polyfill / thread / TCPSocket). A failing IDNA test is usually
   a driver over-/under-rejection bug to fix (e.g. an `xn--` A-label browsers
