@@ -448,8 +448,13 @@ impl Painter<'_> {
             chain.push(self.under(Some(&b.m)));
             // (…the curve of its padding edge where its corners are rounded: CSS Backgrounds 3 §4.3, as the hit test's)
             let rounded = b.both.then(|| crate::clip_path::rounded_edges(self.arena, b.clipper)).flatten();
-            let region = rounded.map_or_else(|| rect_region(b.rect), |(_, padding)| Region::Fill(padding, false));
-            chain.push(Cmd::Clip(region));
+            // (…and a fieldset's its content box too, whose legend lies over that edge)
+            if rounded.is_none() || self.arena.get(b.clipper).and_then(|n| crate::geometry::laid(self.arena, n)).is_some_and(|b| b.legend_spill != 0.0) {
+                chain.push(Cmd::Clip(rect_region(b.rect)));
+            }
+            if let Some((_, padding)) = rounded {
+                chain.push(Cmd::Clip(Region::Fill(padding, false)));
+            }
         }
         for (clipper, region) in regions {
             let cm = crate::geometry::paint_transform(self.arena, clipper).flatten();
@@ -592,7 +597,7 @@ impl Painter<'_> {
         }
         let Some((r, m)) = self.inked_frame(el, borders::outline_reach(&s)) else { return };
         let map = m.map_or(self.view.map, |m| affine_product(&self.view.map, &m));
-        let pieces = edges::pieces(self.arena, el, &s, r, &map);
+        let pieces = edges::outlined_pieces(self.arena, el, &s, r, &map);
         self.clipped(el, m, false, |p| p.paint_outline(&s, &pieces, &map));
     }
 

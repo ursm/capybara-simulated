@@ -56,7 +56,7 @@ pub(crate) fn flat_children<'a>(arena: &'a RealmArena, node: &'a crate::dom::Nod
     }
 }
 
-// Whether `id` is a fieldset's RENDERED LEGEND (HTML §15.3.13): the first child box of the fieldset's box that is a
+// Whether `id` is a fieldset's RENDERED LEGEND (HTML §15.3.12): the first child box of the fieldset's box that is a
 // `<legend>`, neither floated nor absolutely positioned — so one that generates no box is passed over, one reached
 // through a `display: contents` wrapper or a slot counts, and a box-less fieldset has none (Chrome and Firefox).
 pub(crate) fn rendered_legend(arena: &RealmArena, id: NodeId) -> bool {
@@ -160,20 +160,32 @@ pub(crate) fn scroll_shift(arena: &RealmArena, id: NodeId) -> [f64; 2] {
     if Some(id) == arena.layout_root {
         return node.scroll;
     }
-    let mut shift = scrolled_by(arena, id).map_or([0.0; 2], |p| shift_below(arena, p));
+    let mut shift = shift_around(arena, id);
     unstick(&mut shift, sticky_delta(arena, id));
     shift
+}
+// …the part of it that comes of what is around the box.
+fn shift_around(arena: &RealmArena, id: NodeId) -> [f64; 2] {
+    match scrolled_by(arena, id) {
+        Some((p, true)) => shift_below(arena, p),
+        Some((p, false)) => scroll_shift(arena, p),
+        None => [0.0; 2],
+    }
 }
 // …the box whose scrolling carries `id`'s: its parent, or an out-of-flow box's CONTAINING BLOCK — the initial one, the
 // root's, where it names none — so a scroll container between an absolutely positioned box and the block it is placed
 // in moves it no more than it clips it (Chrome: an `absolute` box at `top: 4px` inside an unpositioned scroller stays
-// at 4 however far that scroller scrolls).
-pub(crate) fn scrolled_by(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
+// at 4 however far that scroller scrolls) — and whether that box's OWN scrolling moves it: not a fieldset's its rendered
+// legend, which it carries no less, as `overflow` is its anonymous content box's (HTML §15.3.12; Chrome and Firefox: the
+// legend stays where it is in a fieldset scrolled 30 down).
+pub(crate) fn scrolled_by(arena: &RealmArena, id: NodeId) -> Option<(NodeId, bool)> {
     let node = arena.get(id)?;
-    match laid(arena, node) {
+    let b = laid(arena, node);
+    let by = match b {
         Some(b) if b.out_of_flow != 0 => node.containing_block.or(arena.layout_root),
         _ => flat_parent(arena, id),
-    }
+    };
+    Some((by?, !b.is_some_and(|b| b.legend)))
 }
 // …the shift of the boxes `p` holds: its own scroll where it is the root or a scroll container, less what it has stuck
 // if it is sticky, and its ancestors' — none past a FIXED one, whose own scroll still moves its content.
@@ -190,7 +202,14 @@ pub(crate) fn shift_below(arena: &RealmArena, p: NodeId) -> [f64; 2] {
         let Some(node) = arena.get(of) else { break };
         let b = laid(arena, node);
         pending.push((of, node, b.is_some_and(|b| b.clip & CLIP_SCROLLS != 0)));
-        next = if b.is_some_and(is_fixed) { None } else { scrolled_by(arena, of) };
+        next = match scrolled_by(arena, of).filter(|_| !b.is_some_and(is_fixed)) {
+            Some((p, true)) => Some(p),
+            Some((p, false)) => {
+                shift = scroll_shift(arena, p);
+                None
+            }
+            None => None,
+        };
     }
     for (of, node, scrolls) in pending.into_iter().rev() {
         if scrolls || Some(of) == arena.layout_root {
@@ -481,7 +500,7 @@ pub(crate) fn offsets(arena: &RealmArena, id: NodeId) -> Option<[f64; 5]> {
             // (…and a NON-ATOMIC inline offsetParent's BORDER edge: a positioned `<span style="border: 5px">` puts a child
             // at its own border edge 5 from it, where an `inline-block` in the same shape says 0)
             let inline = box_style(arena, p).is_some_and(|s| non_replaced_inline(arena, p, &s));
-            let e = if inline { [0.0; 12] } else { edges(arena, p).unwrap_or([0.0; 12]) };
+            let e = if inline { [0.0; 12] } else { declared_edges(arena, p).unwrap_or([0.0; 12]) };
             [bx + e[7], by + e[4]]
         }
         _ => [0.0, 0.0],
@@ -917,7 +936,7 @@ pub(crate) fn client_box(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
         return None;
     }
     let [_, _, w, h] = placed_box(arena, id)?;
-    let e = edges(arena, id).unwrap_or([0.0; 12]);
+    let e = declared_edges(arena, id).unwrap_or([0.0; 12]);
     let zoom = zoom_of(arena, id);
     let round = |v: f64| crate::walk::js_round(v / zoom);
     let [w, h] = if is_table_box(arena, id, &style) { [w, h] } else { [w - e[5] - e[7], h - e[4] - e[6]] };
@@ -937,7 +956,7 @@ pub(crate) fn observed_sizes(arena: &RealmArena, id: NodeId) -> Option<[f64; 10]
         return None;
     }
     let [x, y, w, h] = placed_box(arena, id)?;
-    let e = edges(arena, id).unwrap_or([0.0; 12]);
+    let e = declared_edges(arena, id).unwrap_or([0.0; 12]);
     let at = [x + e[3] + e[7], y + e[0] + e[4]];
     let [cw, ch] = [(w - e[1] - e[3] - e[5] - e[7]).max(0.0), (h - e[0] - e[2] - e[4] - e[6]).max(0.0)];
     let zoom = style.effective_zoom.value();
@@ -1112,26 +1131,21 @@ pub(crate) struct ClipBox {
 pub(crate) fn clip_boxes(arena: &RealmArena, id: NodeId, own: bool) -> Vec<ClipBox> {
     use crate::layout::{CLIP_X, CLIP_Y};
     const OPEN: f64 = 1e7;
-    let clip_parent = |at: NodeId| {
-        let node = arena.get(at)?;
-        match laid(arena, node) {
-            Some(b) if b.out_of_flow != 0 => node.containing_block,
-            _ => crate::hit_test::box_parent(arena, at),
-        }
-    };
     let mut out = Vec::new();
-    let mut at = if own { Some(id) } else { clip_parent(id) };
-    while let Some(p) = at {
-        let b = arena.get(p).and_then(|n| laid(arena, n)).copied();
-        if let (Some(b), Some([x, y, w, h])) = (b.filter(|b| b.clip & (CLIP_X | CLIP_Y) != 0), laid_out_box(arena, p)) {
-            let [px, py, pw, ph] = clip_edge(arena, p, [x, y, w, h]);
-            let [cx, cw] = if b.clip & CLIP_X != 0 { [px, pw] } else { [-OPEN, 2.0 * OPEN] };
-            let [cy, ch] = if b.clip & CLIP_Y != 0 { [py, ph] } else { [-OPEN, 2.0 * OPEN] };
+    let mut take = |p: NodeId, clip: u8| {
+        if let Some(border) = (clip != 0).then(|| laid_out_box(arena, p)).flatten() {
+            let [px, py, pw, ph] = clip_edge(arena, p, border);
+            let [cx, cw] = if clip & CLIP_X != 0 { [px, pw] } else { [-OPEN, 2.0 * OPEN] };
+            let [cy, ch] = if clip & CLIP_Y != 0 { [py, ph] } else { [-OPEN, 2.0 * OPEN] };
             let m = paint_transform(arena, p).flatten().unwrap_or([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
-            out.push(ClipBox { clipper: p, rect: [cx, cy, cw, ch], m, both: b.clip & (CLIP_X | CLIP_Y) == CLIP_X | CLIP_Y });
+            out.push(ClipBox { clipper: p, rect: [cx, cy, cw, ch], m, both: clip == CLIP_X | CLIP_Y });
         }
-        at = clip_parent(p);
+        true
+    };
+    if own {
+        take(id, crate::hit_test::clip_axes(arena, id));
     }
+    crate::hit_test::clipping_ancestors(arena, id, take);
     out
 }
 
@@ -1170,6 +1184,7 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
         union(&mut e.kids, reach);
         union(&mut e.inflow, reach);
     }
+    let scrolls = laid(arena, node).is_some_and(|b| b.clip & CLIP_SCROLLS != 0);
     let children = box_children(arena, id);
     // (…what it skips is clipped to a box of no room: paint containment, CSS Contain 2 §3.3)
     let skips = if children.is_empty() { Skips::None } else { contents_skipped(arena, id) };
@@ -1183,6 +1198,11 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
         // one at `top: 900px` exactly one viewport tall — and an element in the top layer is the root's content, not its
         // ancestors')
         if b.is_some_and(is_fixed) || arena.in_top_layer(c) {
+            continue;
+        }
+        // (…nor is a fieldset's rendered legend content its scrolling moves, `scrolled_by`: Chrome and Firefox scroll a 200px
+        // one under a 400px legend nowhere)
+        if scrolls && b.is_some_and(|b| b.legend) {
             continue;
         }
         let Some(reach) = clipped_reach(arena, c, b) else { continue };
@@ -1407,7 +1427,7 @@ fn zoomed_used_value(arena: &RealmArena, id: NodeId, property: &str) -> Option<f
         };
     }
     let [_, _, w, h] = placed_box(arena, id)?;
-    let e = edges(arena, id)?;
+    let e = declared_edges(arena, id)?;
     // (…a `<foreignObject>`'s box the one its `width` and `height` give it: walk.rs `foreign_object`)
     let border_box = style.get_position().box_sizing == style::computed_values::box_sizing::T::BorderBox || arena.get(id).is_some_and(crate::svg_geometry::is_foreign_object);
     let margin = |k: usize| {
@@ -1624,7 +1644,7 @@ fn padding_edge_origin_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
         // (…past its borders, laid out as they are — none for a box-less one, a non-replaced inline one: `client_box`)
         let style = box_style(arena, id)?;
         let bordered = !(is_boxless(arena, id, &style) || non_replaced_inline(arena, id, &style));
-        let e = if bordered { edges(arena, id).unwrap_or([0.0; 12]) } else { [0.0; 12] };
+        let e = if bordered { declared_edges(arena, id).unwrap_or([0.0; 12]) } else { [0.0; 12] };
         Some([x + crate::walk::js_round(e[7]), y + crate::walk::js_round(e[4])])
     });
 }
@@ -1688,6 +1708,64 @@ pub(crate) fn edges(arena: &RealmArena, id: NodeId) -> Option<[f64; 12]> {
     let [bt, br, bb, bl] = crate::walk::used_borders(&style);
     let pad = |k: usize| px(lps[k]).max(0.0);
     Some([pad(4), pad(5), pad(6), pad(7), bt, br, bb, bl, px(lps[0]), px(lps[1]), px(lps[2]), px(lps[3])])
+}
+// …with the block-start border of a fieldset the one it DECLARES, less the room its rendered legend takes past it: what
+// CSSOM reports of its box — `clientTop` "the computed value of the 'border-top-width' property" (CSSOM View §6), its
+// client box and its used height all it holds within that border (Chrome, and Firefox but for the client box of one that
+// scrolls: a legend 30 tall on a 2px border over a 22px line in 4px of padding is a clientHeight of 58, a height of 50).
+fn declared_edges(arena: &RealmArena, id: NodeId) -> Option<[f64; 12]> {
+    let mut e = edges(arena, id)?;
+    if let Some(b) = arena.get(id).and_then(|n| laid(arena, n)).filter(|b| b.legend_spill != 0.0) {
+        e[4 + block_start_side(arena, id)] -= b.legend_spill;
+    }
+    Some(e)
+}
+// The side `id`'s blocks start from — 0 its top, 1 its right, 3 its left.
+fn block_start_side(arena: &RealmArena, id: NodeId) -> usize {
+    match box_style(arena, id).map(|s| crate::walk::flow_sides(&s)[0]) {
+        Some(crate::walk::Side::Right) => 1,
+        Some(crate::walk::Side::Left) => 3,
+        _ => 0,
+    }
+}
+// Where a box paints its background and its borders, `[x, y, w, h]` with the borders' widths — `border`, its border box,
+// all of it but a fieldset's, whose rendered legend its block-start border is centred on — and the part of it the
+// borders are not painted in, "behind the rectangle" the legend's box gives (HTML §15.3.12): along the block axis its
+// margin box and the border's, along the inline one its border box, at its static position. (The text has that
+// rectangle reach the fieldset's own inline edges, which would leave the side no border at all: WPT
+// `legend-position-relative.html`, Chrome and Firefox leave the gap at the legend.)
+pub(crate) struct BorderArea {
+    pub(crate) rect: [f64; 4],
+    pub(crate) edges: [f64; 12],
+    pub(crate) gap: Option<[f64; 4]>,
+}
+pub(crate) fn border_area(arena: &RealmArena, id: NodeId, border: [f64; 4]) -> BorderArea {
+    let edges = declared_edges(arena, id).unwrap_or([0.0; 12]);
+    let fieldset = arena.get(id).filter(|n| n.is_html_named("fieldset")).and_then(|n| laid(arena, n));
+    let legend = || box_children(arena, id).into_iter().find_map(|c| laid(arena, arena.get(c)?).filter(|b| b.legend));
+    let Some((b, l)) = fieldset.and_then(|b| Some((b, legend()?))) else { return BorderArea { rect: border, edges, gap: None } };
+    let side = block_start_side(arena, id);
+    // (…the legend's place in the border box, and the axis — 0 its x, 1 its y — the blocks run along)
+    let at = [l.x - l.rel[0] - b.x, l.y - l.rel[1] - b.y];
+    let [axis, across] = if side == 0 { [1, 0] } else { [0, 1] };
+    let (len, size) = ([b.w, b.h][axis], [l.w, l.h]);
+    let from_start = if side == 1 { len - at[axis] - size[axis] } else { at[axis] };
+    let width = edges[4 + side];
+    let offset = (from_start + (size[axis] - width) / 2.0).max(0.0).min(b.legend_spill);
+    let mut rect = border;
+    rect[2 + axis] -= offset;
+    if side != 1 {
+        rect[axis] += offset;
+    }
+    let margin = l.edges.map_or([0.0; 4], |e| [e[8], e[9], e[10], e[11]]);
+    let [before, after] = [margin[side], margin[(side + 2) % 4]];
+    let (start, end) = ((from_start - before).min(offset), (from_start + size[axis] + after).max(offset + width));
+    let mut gap = [0.0; 4];
+    gap[axis] = border[axis] + if side == 1 { len - end } else { start };
+    gap[2 + axis] = end - start;
+    gap[across] = border[across] + at[across];
+    gap[2 + across] = size[across];
+    BorderArea { rect, edges, gap: Some(gap) }
 }
 // __dom.clientBox(nid, out) / frameViewport(nid, out) -> whether `nid` has one: its client box (`client_box`), and the
 // viewport a frame element gives the document inside it (`frame_viewport`) — written to the Float64Array `out`.

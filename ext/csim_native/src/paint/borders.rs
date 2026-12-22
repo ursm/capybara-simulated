@@ -14,7 +14,7 @@ use style::values::specified::BorderStyle;
 
 use super::edges::{Piece, Rounded};
 use super::images::{source, Tile};
-use super::{grown, half_plane, Cmd, Painter, Region};
+use super::{around, grown, half_plane, Cmd, Painter, Region};
 use crate::canvas_path::{line_rings, Ring};
 use crate::canvas_state::Color;
 
@@ -227,7 +227,16 @@ pub(super) fn image_reach(s: &ComputedValues) -> f64 {
 }
 
 impl Painter<'_> {
+    // The borders of `pieces`, or the border image in their place — a fieldset's all but what is behind its legend.
     pub(super) fn paint_borders(&mut self, s: &ComputedValues, pieces: &[Piece], map: &[f64; 6]) {
+        let [Piece { gap: Some(gap), edge, .. }] = pieces else { return self.paint_whole_borders(s, pieces, map) };
+        let reached = grown(around(edge.rect, *gap), image_reach(s));
+        let rings = [reached, *gap].into_iter().flat_map(|r| Rounded::square(r).rings()).collect();
+        self.list.cmds.extend([Cmd::Save, Cmd::Clip(Region::Fill(rings, true))]);
+        self.paint_whole_borders(s, pieces, map);
+        self.list.cmds.push(Cmd::Restore);
+    }
+    fn paint_whole_borders(&mut self, s: &ComputedValues, pieces: &[Piece], map: &[f64; 6]) {
         if has_border_image(s) && pieces.iter().fold(false, |painted, piece| self.paint_border_image(s, piece, map) || painted) {
             return;
         }

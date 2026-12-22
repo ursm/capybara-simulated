@@ -216,7 +216,8 @@ fn rounded_edge(arena: &RealmArena, id: NodeId, s: &ComputedValues, edge: Refere
     if arena.get(id).and_then(|n| laid_frags(arena, n)).is_some_and(|f| f.len() > 1) {
         return None;
     }
-    let (rect, corners) = reference_box(s, laid_out_box(arena, id)?, edges(arena, id).unwrap_or([0.0; 12]), edge);
+    let area = crate::geometry::border_area(arena, id, laid_out_box(arena, id)?);
+    let (rect, corners) = reference_box(s, area.rect, area.edges, edge);
     Some(Shape::rounded(rect, corners))
 }
 // …the border and padding edges of `id`'s box as rings, where it has rounded corners: what the painter fills its

@@ -657,4 +657,22 @@ RSpec.describe 'layout box model' do
         [[0, 0, 200, 0], [0, 0, 200, 50]]
     )
   end
+
+  # "Furthermore, the inner size is always floored at zero" (CSS Box Sizing 3 §3.1): a border box is its padding and borders
+  # at least, a flex or grid container's as a block's.
+  it 'keeps a box capped below its padding and borders as tall as they are, whatever lays its content out' do
+    capped = 'padding:10px;border:1px solid;max-height:5px;box-sizing:border-box'
+    expect_boxes(
+      %(<div class="m" style="display:block;#{capped}"><div class="m">x</div></div>) =>
+        [[0, 0, 300, 22], [11, 11, 278, 22]],
+      %(<div class="m" style="display:grid;#{capped}"><div class="m">x</div></div>) =>
+        [[0, 0, 300, 22], [11, 11, 278, 22]],
+      %(<div class="m" style="display:flex;#{capped}"><div class="m">x</div></div>) =>
+        [[0, 0, 300, 22], [11, 11, 10, 0]],
+      %(<div class="m" style="display:flex;flex-direction:column;#{capped}"><div class="m">x</div></div>) =>
+        [[0, 0, 300, 22], [11, 11, 278, 22]],
+      %(<div class="m" style="display:grid"><div class="m" style="display:block;#{capped}"><div class="m">x</div></div></div>) =>
+        [[0, 0, 300, 22], [0, 0, 300, 22], [11, 11, 278, 22]]
+    )
+  end
 end

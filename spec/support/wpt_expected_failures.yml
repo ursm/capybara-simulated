@@ -2074,14 +2074,6 @@ css/css-flexbox/alignment/flex-align-baseline-006.html:
 css/css-flexbox/alignment/flex-align-baseline-007.html:
 - "#target > div 2"
 - "#target > div 3"
-css/css-flexbox/alignment/flex-align-baseline-fieldset-001.html:
-- ".target > * 1"
-- ".target > * 3"
-css/css-flexbox/alignment/flex-align-baseline-fieldset-002.html:
-- ".target > * 3"
-css/css-flexbox/alignment/flex-align-baseline-fieldset-003.html:
-- ".target > * 1"
-- ".target > * 3"
 css/css-flexbox/alignment/flex-align-baseline-multicol-001.html:
 - ".target > * 11"
 - ".target > * 3"
@@ -2306,14 +2298,6 @@ css/css-fonts/variations/at-font-face-descriptors.html:
 - 'font-style(valid): Simple range with former default angle for both bounds: oblique
   20deg 20deg'
 - 'font-weight(valid): ''auto'' keyword inside @font-face: auto'
-css/css-grid/alignment/grid-align-baseline-fieldset-001.html:
-- ".target > * 1"
-- ".target > * 3"
-css/css-grid/alignment/grid-align-baseline-fieldset-002.html:
-- ".target > * 3"
-css/css-grid/alignment/grid-align-baseline-fieldset-003.html:
-- ".target > * 1"
-- ".target > * 3"
 css/css-grid/alignment/grid-align-baseline-multicol-001.html:
 - ".target > * 11"
 - ".target > * 3"
@@ -56638,67 +56622,14 @@ html/rendering/non-replaced-elements/tables/table-attribute.html:
 - td height attribute pixel is correct
 html/rendering/non-replaced-elements/tables/table-row-pagination-001-print.html:
 - "== html/rendering/non-replaced-elements/tables/table-row-pagination-001-print-ref.html"
-html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-block-size.html:
-- Test content's block-size
-html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-border-gap-negative-margin.html:
-- "== html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/no-red-ref.html"
-html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-border-gap-position-relative.html:
-- "== html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-border-gap-position-relative-ref.html"
-html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-border-radius-with-alpha.html:
-- "== html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-border-radius-with-alpha-ref.html"
 html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-containing-block.html:
 - "== html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-containing-block-ref.html"
-html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-content-before-legend.html:
-- fieldset content before legend
-html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-generated-content.html:
-- fieldset generated content
-html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-overflow-cssomview.html:
-- Test cssom-view API for FIELDSET
-html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-overflow-hidden.html:
-- "== html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-overflow-hidden-ref.html"
-html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-overflow.html:
-- "== html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-overflow-ref.html"
 html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-painting-order.html:
 - "== html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-painting-order-ref.html"
-html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-percentage-block-size.html:
-- 'div (writing-mode: horizontal-tb)'
-- 'div (writing-mode: vertical-lr)'
-- 'div (writing-mode: vertical-rl)'
-- 'second legend (writing-mode: horizontal-tb)'
-- 'second legend (writing-mode: vertical-lr)'
-- 'second legend (writing-mode: vertical-rl)'
-html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-vertical.html:
-- "== html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-vertical-ref.html"
-html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/flex-legend-float-abspos.html:
-- dynamic changes to float
-- dynamic changes to position
-- inserting a new legend and removing it again
-- no dynamic changes
-html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-auto-margins.html:
-- "== html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-auto-margins-ref.html"
-html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-block-formatting-context.html:
-- in-fieldset-descendant
-- in-fieldset-second-child
-- rendered-legend
-html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-block-margins-2.html:
-- "== html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-block-margins-2-ref.html"
-html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-block-margins.html:
-- "== html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-block-margins-ref.html"
-html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-block-position-centering.html:
-- Legend's border-box should be centere on the fieldset border
 html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-display-rendering.html:
 - "== html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-display-rendering-ref.html"
-html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-float-abspos.html:
-- dynamic changes to float
-- dynamic changes to position
-- inserting a new legend and removing it again
-- no dynamic changes
 html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-grid-flex-multicol.html:
 - multicol
-html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-list-item-numbering.html:
-- "== html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-list-item-numbering-ref.html"
-html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-position-relative.html:
-- "== html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-position-relative-ref.html"
 html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-tall.html:
 - "== html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-tall-ref.html"
 html/rendering/non-replaced-elements/the-frameset-and-frame-elements/frameset-visibility-hidden.html:

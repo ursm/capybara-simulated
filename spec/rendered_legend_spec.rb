@@ -3,7 +3,7 @@
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
 
-# A fieldset's RENDERED LEGEND (HTML §15.3.13) is the first child BOX of the fieldset's box that is a `<legend>`, neither
+# A fieldset's RENDERED LEGEND (HTML §15.3.12) is the first child BOX of the fieldset's box that is a `<legend>`, neither
 # floated nor absolutely positioned — a shrink-to-fit block. Boxes, not DOM children: each shape below, decided on the
 # DOM tree, lays the legend out 300px wide (or, for the box-less fieldset, shrinks it). The figures are Chrome's
 # (Firefox agrees on the first).

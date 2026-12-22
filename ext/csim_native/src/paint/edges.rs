@@ -11,6 +11,7 @@ use super::IDENTITY;
 use crate::canvas_path::Ring;
 use crate::clip_path::border_radii;
 use crate::dom::{NodeId, RealmArena};
+use crate::geometry::BorderArea;
 use crate::svg_geometry::Shape;
 use crate::walk::WalkDisplay;
 
@@ -66,7 +67,7 @@ impl Rounded {
 // One of the boxes: its border edge; the borders and the padding inside it, top / right / bottom / left, none on a side the
 // box was broken at; and the box whole, as if it had not been — its pieces "rendered with no breaks present" one after the
 // other — which its backgrounds are placed in (CSS Fragmentation 3 §5.4.1, `box-decoration-break: slice`), with all its
-// borders and padding.
+// borders and padding. A fieldset's borders have a gap in them behind its legend (geometry.rs `BorderArea`).
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Piece {
     pub(super) edge: Rounded,
@@ -75,10 +76,11 @@ pub(super) struct Piece {
     pub(super) cut: [bool; 4],
     pub(super) whole: [f64; 4],
     pub(super) sides: [[f64; 4]; 2],
+    pub(super) gap: Option<[f64; 4]>,
 }
 impl Piece {
     pub(super) fn unbroken(s: &ComputedValues, rect: [f64; 4], border: [f64; 4], padding: [f64; 4]) -> Piece {
-        Piece { edge: Rounded { rect, corners: border_radii(s, rect) }, border, padding, cut: [false; 4], whole: rect, sides: [border, padding] }
+        Piece { edge: Rounded { rect, corners: border_radii(s, rect) }, border, padding, cut: [false; 4], whole: rect, sides: [border, padding], gap: None }
     }
     pub(super) fn padding_edge(&self) -> Rounded {
         self.edge.inset(self.border)
@@ -91,13 +93,20 @@ impl Piece {
 // The pieces of `el`'s box `rect`, which it is laid out at in the viewport, of style `s`: moved onto the whole pixels of
 // the canvas where the `map` it is drawn under only moves it, as Chrome and Firefox snap a box's edges.
 pub(super) fn pieces(arena: &RealmArena, el: NodeId, s: &ComputedValues, rect: [f64; 4], map: &[f64; 6]) -> Vec<Piece> {
-    let edges = crate::geometry::edges(arena, el).unwrap_or([0.0; 12]);
+    pieces_of(arena, el, s, crate::geometry::border_area(arena, el, rect), map)
+}
+// …the pieces its outline goes round: a fieldset's border box, its legend with it (Chrome and Firefox).
+pub(super) fn outlined_pieces(arena: &RealmArena, el: NodeId, s: &ComputedValues, rect: [f64; 4], map: &[f64; 6]) -> Vec<Piece> {
+    pieces_of(arena, el, s, BorderArea { rect, edges: [0.0; 12], gap: None }, map)
+}
+fn pieces_of(arena: &RealmArena, el: NodeId, s: &ComputedValues, area: BorderArea, map: &[f64; 6]) -> Vec<Piece> {
+    let edges = area.edges;
     let of = |k: usize| -> [f64; 4] { std::array::from_fn(|i| edges[k + i]) };
     let (padding, border) = (of(0), of(4));
     let snap = |r: [f64; 4]| if map[..4] == IDENTITY[..4] { snapped(r, [map[4], map[5]]) } else { r };
     let fragments = arena.get(el).and_then(|n| crate::geometry::laid_frags(arena, n)).filter(|f| f.len() > 1);
     let Some(fragments) = fragments else {
-        return vec![Piece::unbroken(s, snap(rect), border, padding)];
+        return vec![Piece { gap: area.gap.map(snap), ..Piece::unbroken(s, snap(area.rect), border, padding) }];
     };
     // (…a run of blocks the box is broken around is one of its client rects, and none of its boxes)
     let blocks = blocks_in(arena, el);

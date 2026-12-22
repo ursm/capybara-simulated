@@ -573,6 +573,14 @@ pub(crate) struct Input {
     // its own margins as a block does, 2 left, 3 center, 4 right (its `justify-self`) — never by its container's legacy
     // alignment.
     pub(crate) legend_align: u8,
+    // …and, on a FIELDSET, how much of the space its block-start border takes (`bt`) its rendered legend added: "the
+    // element's 'border-block-start-width' or the rendered legend's margin box size in the fieldset's block-flow
+    // direction, whichever is greater" (HTML §15.3.12), which each measure of it settles (`lay_legend`) and keeps with its
+    // box (`Box::legend_spill`): the record has it while the fieldset's contents are measured and once they are placed,
+    // and is as the fieldset declares it whenever its parent asks about it in between. A height it
+    // declares holds that much of it: "the space allocated for the rendered legend's margin box that spills out past the
+    // border, if any, is expected to be subtracted from the 'block-size'".
+    pub(crate) legend_spill: f64,
     // `text-indent` on a TEXT BLOCK: the px the indent narrows a line by, from the line's START edge (the
     // right one in rtl). Which LINES take it: the first, or with `hanging` every line BUT the first, and with
     // `each_line` the first after every forced break as well.
@@ -675,7 +683,7 @@ impl InlineBox {
 }
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, self_sizes, orthogonal, wm, central_lines, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, self_sizes, orthogonal, wm, central_lines, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, legend_spill, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -835,6 +843,7 @@ impl Input {
             && auto_margins.bit_eq(&o.auto_margins)
             && legacy_align.bit_eq(&o.legacy_align)
             && legend_align.bit_eq(&o.legend_align)
+            && legend_spill.bit_eq(&o.legend_spill)
             && indent_px.bit_eq(&o.indent_px)
             && indent_frac.bit_eq(&o.indent_frac)
             && indent_hanging.bit_eq(&o.indent_hanging)
@@ -861,6 +870,9 @@ pub(crate) const CB_INLINE: i32 = -3;
 pub(crate) const OOF_FIXED: u8 = 2;
 // …and one that is an `<svg>`'s `<foreignObject>` (`place_foreign`).
 pub(crate) const OOF_FOREIGN: u8 = 3;
+// …and one that is a fieldset's rendered legend, laid out with the fieldset itself (`lay_legend`): out of the flow of its
+// contents alone, and a box in flow to everything outside the layout (`Box::out_of_flow`).
+pub(crate) const OOF_LEGEND: u8 = 4;
 pub(crate) const STATIC_BLOCK: u8 = 1;
 pub(crate) const STATIC_INLINE: u8 = 2;
 // …and the corner of its containing block a box takes its static position at (`Input::static_corner`).
@@ -995,7 +1007,7 @@ impl Input {
             n.item_auto_height = true;
             return n;
         }
-        n.height = if n.border_box { h } else { (h - n.edges_y()).max(0.0) };
+        n.height = n.declared_height(h);
         n.item_auto_height = false;
         n
     }
@@ -1018,7 +1030,7 @@ impl Input {
             return None;
         }
         let content = self.aspect_content || !self.border_box;
-        Some(if content { self.content_w(w) / self.aspect + self.edges_y() } else { w / self.aspect })
+        Some(if content { self.content_w(w) / self.aspect + self.sized_edges_y() } else { w / self.aspect })
     }
     // This record with its automatic height through its preferred aspect ratio from the border-box width `w` it is laid
     // out at (CSS Sizing 4 §4.2) — a non-replaced box's: a replaced one's is its intrinsic size's — the box-sizing box's
@@ -1029,7 +1041,7 @@ impl Input {
         let Some(border_h) = self.ratio_height(w) else { return self };
         let mut n = self;
         n.item_auto_height = false;
-        let h = if n.border_box { border_h } else { (border_h - n.edges_y()).max(0.0) };
+        let h = n.declared_height(border_h);
         // (…a single-line flex COLUMN's a MIN-HEIGHT its content grows past, as the automatic minimum is — its auto height
         // laid out as one, so it flexes its items into its content, not into the ratio: Chrome's `aspect-ratio: 2`
         // column of a 300px item is 300 tall — where a wrapping one breaks its lines at the ratio's, a definite main
@@ -1045,7 +1057,7 @@ impl Input {
     }
     // The border-box height its contents' flow came to, or the one size containment gives it in its place.
     fn flow_height(&self, flowed: f64) -> f64 {
-        if is_auto(self.contain_size[1]) { flowed } else { self.contain_size[1] + self.edges_y() }
+        if is_auto(self.contain_size[1]) { flowed } else { self.contain_size[1] + self.sized_edges_y() }
     }
     // This record with the height size containment gives an automatic one: what a flex or a grid container lays its items
     // out in.
@@ -1054,7 +1066,7 @@ impl Input {
         if is_auto(h) || !is_auto(self.height) {
             return self;
         }
-        Input { height: if self.border_box { h + self.edges_y() } else { h }, item_auto_height: false, ..self }
+        Input { height: if self.border_box { h + self.sized_edges_y() } else { h }, item_auto_height: false, ..self }
     }
     // Sum of the horizontal / vertical non-content edges (padding + border), used to convert between
     // content-box and border-box widths/heights.
@@ -1130,8 +1142,7 @@ impl Input {
         if is_auto(self.height) || self.item_auto_height {
             return None;
         }
-        let to_border = |v: f64| if is_auto(v) || self.border_box { v } else { v + self.edges_y() };
-        let border_h = clamp_min_max(to_border(self.height), to_border(self.min_h), to_border(self.max_h));
+        let border_h = clamp_min_max(self.border_height(self.height), self.border_height(self.min_h), self.border_height(self.max_h));
         Some((border_h.max(0.0) - self.edges_y()).max(0.0))
     }
     // The content height percentages of this box's are of: its definite one, or the one its aspect ratio gives a single-line
@@ -1147,8 +1158,7 @@ impl Input {
         if let Some(h) = self.definite_content_h() {
             return h;
         }
-        let to_border = |v: f64| if is_auto(v) || self.border_box { v } else { v + self.edges_y() };
-        if is_auto(self.min_h) || (self.min_h <= 0.0 && !(self.aspect > 0.0)) { f64::NAN } else { (to_border(self.min_h) - self.edges_y()).max(0.0) }
+        if is_auto(self.min_h) || (self.min_h <= 0.0 && !(self.aspect > 0.0)) { f64::NAN } else { (self.border_height(self.min_h) - self.edges_y()).max(0.0) }
     }
     // This box with its percentage sizes resolved against a containing block of `cb_w` × `cb_h` (NaN = an
     // indefinite height: a percentage height is then `auto`, a percentage min / max-height no clamp).
@@ -1424,14 +1434,40 @@ impl Input {
         let bound = |k: usize, v: f64| transferred.filter(|_| self.content_bound(k)).unwrap_or(to_border(v));
         (bound(0, self.min_w), bound(1, self.max_w))
     }
+    // Whether it is laid out apart from its container's contents and after them — an absolutely positioned box, a
+    // `<foreignObject>` — which a rendered legend, laid out with its fieldset's border (`lay_legend`), is not.
+    pub(crate) fn placed_after(&self) -> bool {
+        !matches!(self.out_of_flow, 0 | OOF_LEGEND)
+    }
+    // This record, a fieldset's, with its block-start border `spill` wider for its legend, or that much less again below 0.
+    fn with_legend_spill(self, spill: f64) -> Input {
+        Input { bt: self.bt + spill, legend_spill: self.legend_spill + spill, ..self }
+    }
     fn edges_y(&self) -> f64 {
         self.pt + self.pb + self.bt + self.bb
+    }
+    // …those a height it declares leaves out, where its `box-sizing` is `content-box` (`legend_spill`),
+    fn sized_edges_y(&self) -> f64 {
+        self.edges_y() - self.legend_spill
+    }
+    // the least border-box height it has whatever it declares — its border and padding — a legend being one of the contents
+    // size containment lays out as if there were none (CSS Contain 2 §3.1; Chrome's and Firefox's `contain: size` fieldset
+    // with a 2px border and no padding is 4 tall, its legend over it as always) —
+    fn least_height(&self) -> f64 {
+        if is_auto(self.contain_size[1]) { self.edges_y() } else { self.sized_edges_y() }
+    }
+    // the border-box height a declared one, `v`, is — `auto` as it is —
+    fn border_height(&self, v: f64) -> f64 {
+        if is_auto(v) || self.border_box { v } else { v + self.sized_edges_y() }
+    }
+    // and the height it would declare to be `h` tall as a border box.
+    fn declared_height(&self, h: f64) -> f64 {
+        if self.border_box { h } else { (h - self.sized_edges_y()).max(0.0) }
     }
     // Its least and most border-box height, where `content` is what an `auto` one comes to — which a keyword is
     // (`height_bound_kw`): its lines, or a floor above them, a ratio's.
     pub(crate) fn height_bounds(&self, content: f64) -> [f64; 2] {
-        let to_border = |v: f64| if is_auto(v) || self.border_box { v } else { v + self.edges_y() };
-        [(0, self.min_h), (1, self.max_h)].map(|(k, v)| if self.content_height_bound(k) { content } else { to_border(v) })
+        [(0, self.min_h), (1, self.max_h)].map(|(k, v)| if self.content_height_bound(k) { content } else { self.border_height(v) })
     }
     // A used margin, `auto` counted as 0 for block flow's vertical stacking (horizontal auto margins
     // take the slack where the placement distributes it — `auto_margins`).
@@ -1514,6 +1550,11 @@ pub(crate) struct Box {
     // …and, an out-of-flow box in the area of a grid that is its containing block, that area — `[left, top, width, height]`
     // from the grid's padding box — which its insets are of (CSS Grid 2 §10.1).
     pub(crate) area: Option<[f64; 4]>,
+    // Whether it is a fieldset's RENDERED LEGEND (HTML §15.3.12, `OOF_LEGEND`) — a box of the fieldset's border, which the
+    // fieldset neither clips nor scrolls — and, of a fieldset, how much of its block-start border in `edges` is the room
+    // its legend takes past the border it declares (`Input::legend_spill`).
+    pub(crate) legend: bool,
+    pub(crate) legend_spill: f64,
 }
 impl Box {
     // A box as a pass starts it for record `n`: nowhere yet, clipping as the record says.
@@ -1528,7 +1569,7 @@ impl Box {
     }
     // …and the box of node `nid` at `[x, y, w, h]`, and nothing else about it.
     pub(crate) fn at(nid: f64, [x, y, w, h]: [f64; 4]) -> Box {
-        Box { nid, x, y, w, h, first_baseline: None, last_baseline: None, inline_block_baseline: None, orthogonal_baselines: [None; 2], natural_h: None, clamped_h: false, cb_w: None, used_margins: None, rel: [0.0; 2], edges: None, out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None }
+        Box { nid, x, y, w, h, first_baseline: None, last_baseline: None, inline_block_baseline: None, orthogonal_baselines: [None; 2], natural_h: None, clamped_h: false, cb_w: None, used_margins: None, rel: [0.0; 2], edges: None, out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None, legend: false, legend_spill: 0.0 }
     }
 }
 pub(crate) const CLIP_X: u8 = 1;
@@ -2148,8 +2189,9 @@ pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_text
         if crate::writing_modes::is_vertical(n.wm) {
             b.clip = b.clip & !(CLIP_X | CLIP_Y) | if b.clip & CLIP_X != 0 { CLIP_Y } else { 0 } | if b.clip & CLIP_Y != 0 { CLIP_X } else { 0 };
         }
-        b.out_of_flow = n.out_of_flow;
-        if n.out_of_flow != 0 {
+        b.legend = n.out_of_flow == OOF_LEGEND;
+        b.out_of_flow = if b.legend { 0 } else { n.out_of_flow };
+        if b.out_of_flow != 0 {
             b.cb = n.cb_index;
             b.cb_inline = if n.cb_index == CB_INLINE { n.cb_rect[0] as i32 } else { -1 };
             b.static_axes = if is_auto(n.inset_top) && is_auto(n.inset_bottom) { STATIC_BLOCK } else { 0 }
@@ -5766,6 +5808,52 @@ fn measure_flowed(
     measure_chunk(i, w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, fc, 0.0, 0.0)
 }
 
+// The RENDERED LEGEND of box `i`, where it is a fieldset with one, laid out over its block-start border for a layout of it
+// `w` wide — and the space that border takes with it, which the rest of that layout reads (`Input::legend_spill`): "the
+// element's 'border-block-start-width' or the rendered legend's margin box size in the fieldset's block-flow direction,
+// whichever is greater" (HTML §15.3.12). Its containing block is the fieldset's content box, "as if it had used its computed
+// inline padding", its percentages of the height the fieldset declares, none of it spilled over yet: Chrome's and Firefox's
+// `height: 50%` legend of a `height: 200px` fieldset is 100 tall.
+// (…across, "as is normal for blocks"; down, "such that its border box is centered over the border": in the middle of a
+// border its margin box fits in, else at its own margin, the border painted behind the middle of it. A taller box negative
+// margins take back into the border's width reaches out of it by no more than they take, as WPT's legend-block-margins-2
+// and Firefox have it, whose figures the margins' are; Chrome counts no block-start margin at all)
+#[allow(clippy::too_many_arguments)]
+fn lay_legend(
+    i: usize,
+    w: f64,
+    imposed_h: f64,
+    inputs: &[Cell<Input>],
+    runs: &[Run],
+    run_texts: &[RunText],
+    grids: &[f64],
+    children: &[Vec<usize>],
+    boxes: &mut [Box],
+    failed: &std::cell::Cell<bool>,
+) {
+    let Some(&c) = children[i].first().filter(|&&c| inputs[c].get().out_of_flow == OOF_LEGEND) else { return };
+    let n = inputs[i].get();
+    let (content_w, content_h) = (n.content_w(w), n.with_imposed_height(imposed_h).with_ratio_height(w).percentage_h());
+    if inputs[c].get().pct_h_decl && content_h.is_nan() {
+        INDEF_PCT_H_READS.with(|n| n.set(n.get() + 1));
+    }
+    inputs[c].set(inputs[c].get().on_basis(content_w, content_h));
+    resolve_keyword_bounds(c, content_w, inputs, runs, run_texts, grids, children, failed);
+    let legend_w = block_child_width(c, content_w, inputs, runs, run_texts, grids, children, failed);
+    measure(c, legend_w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
+    let legend = inputs[c].get();
+    let content_left = n.bl + n.pl;
+    boxes[c].place_across(block_child_across(&n, &legend, content_left, content_left + content_w, boxes[c].w));
+    let (margin, h) = (Input::m(legend.mt), boxes[c].h);
+    let space = n.bt.max(margin + h + Input::m(legend.mb));
+    boxes[c].y = match n.bt - h {
+        _ if space > n.bt => margin,
+        spare if spare >= 0.0 => spare / 2.0,
+        spare => margin.clamp(spare, 0.0),
+    };
+    inputs[i].set(n.with_legend_spill(space - n.bt));
+}
+
 // Lay node `i` out — put back where it is a chunk's root measured under these conditions before (see above), laid out
 // afresh (`measure_uncached`) otherwise, and kept — which one laid out inside a chunk whose measure is being kept never
 // is (see `MEASURED_ROWS_PER_PASS_ROW`).
@@ -5960,7 +6048,8 @@ fn measure_chunk(
 // return `i`'s collapsed margins. Implements block-flow margin collapsing: adjoining sibling margins
 // collapse; a parent's top/bottom margin collapses with its first/last in-flow child's when that edge
 // is "open" (no border, no padding — and, for the bottom, an auto height); an empty block collapses
-// through.
+// through. A fieldset's rendered legend goes first, which settles the space its block-start border takes (`lay_legend`).
+#[allow(clippy::too_many_arguments)]
 fn measure_uncached(
     i: usize,
     w: f64,
@@ -5975,6 +6064,31 @@ fn measure_uncached(
     fc: &mut FloatCtx,
     // This node's border-box origin in the frame of the float context `fc` (its owner's border-box).
     // Used only by the text-block branch to place its lines around the floats; 0 when `fc` is empty.
+    bfc_x: f64,
+    bfc_y: f64,
+) -> MInfo {
+    lay_legend(i, w, imposed_h, inputs, runs, run_texts, grids, children, boxes, failed);
+    let info = measure_contents(i, w, imposed_h, inputs, runs, run_texts, grids, children, boxes, failed, fc, bfc_x, bfc_y);
+    let n = inputs[i].get();
+    boxes[i].legend_spill = n.legend_spill;
+    if n.legend_spill != 0.0 {
+        inputs[i].set(n.with_legend_spill(-n.legend_spill));
+    }
+    info
+}
+#[allow(clippy::too_many_arguments)]
+fn measure_contents(
+    i: usize,
+    w: f64,
+    imposed_h: f64,
+    inputs: &[Cell<Input>],
+    runs: &[Run],
+    run_texts: &[RunText],
+    grids: &[f64],
+    children: &[Vec<usize>],
+    boxes: &mut [Box],
+    failed: &std::cell::Cell<bool>,
+    fc: &mut FloatCtx,
     bfc_x: f64,
     bfc_y: f64,
 ) -> MInfo {
@@ -6295,11 +6409,9 @@ fn measure_uncached(
         let box_h = if is_auto(n.height) {
             flow_h
         } else if n.height_is_floor {
-            flow_h.max(if n.border_box { n.height.max(n.edges_y()) } else { n.height + n.edges_y() })
-        } else if n.border_box {
-            n.height.max(n.edges_y())   // a border box is never smaller than its border+padding (content ≥ 0)
+            flow_h.max(n.border_height(n.height).max(n.least_height()))
         } else {
-            n.height + n.edges_y()
+            n.border_height(n.height).max(n.least_height())   // a border box is never smaller than its border+padding (content ≥ 0)
         };
         // (A table CELL's block-axis min/max are none on the record — Chrome leaves a `min-height: 40px` cell at its
         // 20px line, and a `max-height: 5px` one uncapped: its height is a floor and its row decides the rest.)
@@ -6307,7 +6419,7 @@ fn measure_uncached(
         let [least, most] = n.height_bounds(if n.height_is_floor { box_h } else { flow_h });
         // (…its border and padding a floor AFTER the clamp, as a width's are: `box-sizing: border-box; padding: 10px 0;
         // max-height: 5px` is 20 tall in Chrome)
-        let box_h = clamp_min_max(box_h, least, most).max(n.edges_y());
+        let box_h = clamp_min_max(box_h, least, most).max(n.least_height());
         boxes[i].nid = n.nid;
         boxes[i].w = w;
         boxes[i].h = box_h;
@@ -6368,7 +6480,10 @@ fn measure_uncached(
 
     for &c in &children[i] {
         let cn = inputs[c].get();
-        if cn.out_of_flow != 0 {
+        if cn.out_of_flow == OOF_LEGEND {
+            continue;
+        }
+        if cn.placed_after() {
             // §4.1: an absolute/fixed child neither sizes nor shifts the flow. Positioned NATIVELY, it only records
             // its STATIC position here — where the flow has reached, the MARGIN still open above it included (the
             // content's right edge for an rtl flow) — and is sized and placed by `place_out_of_flow` once every
@@ -6827,16 +6942,14 @@ fn measure_uncached(
         flow_h
     } else if n.height_is_floor {
         // A TABLE CELL: the declared height is a floor the content grows past (§17.5.3).
-        flow_h.max(if n.border_box { n.height.max(n.edges_y()) } else { n.height + n.edges_y() })
-    } else if n.border_box {
-        n.height.max(n.edges_y())   // a border box is never smaller than its border+padding (content box ≥ 0)
+        flow_h.max(n.border_height(n.height).max(n.least_height()))
     } else {
-        n.height + n.edges_y()
+        n.border_height(n.height).max(n.least_height())   // a border box is never smaller than its border+padding (content ≥ 0)
     };
     // (A table CELL's block-axis min/max are none on the record — see the text arm.)
     let flowed = box_h;
     let [least, most] = n.height_bounds(if n.height_is_floor { box_h } else { flow_h });
-    let box_h = clamp_min_max(box_h, least, most).max(n.edges_y());   // (…the edges a floor after it, as in the text arm)
+    let box_h = clamp_min_max(box_h, least, most).max(n.least_height());   // (…the edges a floor after it, as in the text arm)
     // …and a `min-height` or `max-height` that MOVED that auto height keeps the last child's trailing margin from the
     // bottom edge after all: it stays inside, and takes no room there (Chrome and Firefox: a body of `min-height: 60px`
     // around a 50px child with a 20px bottom margin is 60 tall, and the root 76 — 78 had the margin passed out). CSS 2.1
@@ -7240,10 +7353,8 @@ fn flex_column_sizes(
         if k.replaced {
             decl_h[p] = replaced_height(&k, width[p]); // a replaced item's height is definite (its size, at that width)
         } else if !is_auto(k.height) {
-            let edges_y = k.edges_y();
-            let h = if k.border_box { k.height.max(edges_y) } else { k.height + edges_y };
-            let to_border = |v: f64| if is_auto(v) || k.border_box { v } else { v + edges_y };
-            decl_h[p] = clamp_min_max(h, to_border(k.min_h), to_border(k.max_h)).max(0.0);
+            let h = k.border_height(k.height).max(k.least_height());
+            decl_h[p] = clamp_min_max(h, k.border_height(k.min_h), k.border_height(k.max_h)).max(0.0);
         }
     }
     // The width a replaced item or one of a preferred aspect ratio has whatever height it declares: the one it is stretched
@@ -7288,7 +7399,7 @@ fn flex_column_sizes(
     let mut base_measured = vec![false; cnt];
     for &p in flow {
         let k = item(p);
-        let extra = if k.border_box { 0.0 } else { k.edges_y() };
+        let extra = if k.border_box { 0.0 } else { k.sized_edges_y() };
         let basis = k.flex_basis_at(percentage_h);
         // (…a percentage of an indefinite size is `content`, not `auto`, whatever height the item declares, §7.2.3 — and
         // `auto` in an inline size, which is of its content only to become definite)
@@ -7352,7 +7463,7 @@ fn flex_column_sizes(
                 out = out.max(floors[p].unwrap_or(0.0));
             }
         }
-        let extra = if k.border_box { 0.0 } else { k.edges_y() };
+        let extra = if k.border_box { 0.0 } else { k.sized_edges_y() };
         if !is_auto(k.max_h) && k.max_h >= 0.0 {
             out = out.min(k.max_h + extra);
         }
@@ -7425,7 +7536,7 @@ fn flex_column_sizes(
         let bases: Vec<f64> = line.iter().map(|&p| base[p]).collect();
         let inner: Vec<f64> = line.iter().map(|&p| {
             let k = item(p);
-            (base[p] - if k.border_box { 0.0 } else { k.edges_y() }).max(0.0)
+            k.declared_height(base[p]).max(0.0)
         }).collect();
         let grow_f: Vec<f64> = line.iter().map(|&p| item(p).flex_grow).collect();
         let shrink_f: Vec<f64> = line.iter().map(|&p| item(p).flex_shrink).collect();
@@ -7613,13 +7724,12 @@ fn measure_flex(
     if !main_is_x {
         // The column's main size: its definite content height, else a min-height FLOOR (NaN = none); lines break
         // against the definite height or a max-height CAP (NaN = one line).
-        let to_border_y = |v: f64| if is_auto(v) || n.border_box { v } else { v + edges_y };
         // Definite: a declared or imposed height — not a column measured for its content height
         // (`item_auto_height`), whose main size is its content whatever it declares.
         let height_definite = n.definite_content_h().is_some();
         // (…never below the min-height: where the two conflict the minimum wins, CSS 2.2 §10.7.)
-        let min_main = if is_auto(n.min_h) || n.min_h < 0.0 { 0.0 } else { (to_border_y(n.min_h) - edges_y).max(0.0) };
-        let cap_main = if is_auto(n.max_h) || n.max_h < 0.0 { f64::NAN } else { (to_border_y(n.max_h) - edges_y).max(0.0).max(min_main) };
+        let min_main = if is_auto(n.min_h) || n.min_h < 0.0 { 0.0 } else { (n.border_height(n.min_h) - edges_y).max(0.0) };
+        let cap_main = if is_auto(n.max_h) || n.max_h < 0.0 { f64::NAN } else { (n.border_height(n.max_h) - edges_y).max(0.0).max(min_main) };
         let main = n.content_h_or_floor();
         let capacity = if height_definite { main } else { cap_main };
         let sizes = match flex_column_sizes(&kids, &flow, &mut lines, &mut col_line_crosses, content_w, main, main_basis, height_definite, capacity, cap_main, gap, cross_gap, n.flex_wrap, n.flex_align_content, inputs, runs, run_texts, grids, children, boxes, failed) {
@@ -7643,7 +7753,7 @@ fn measure_flex(
                 Some(Relaid::AtBase(h)) => lay(h, boxes),
                 Some(Relaid::AsTall(h)) => {
                     let k = inputs[kids[p]].get();
-                    let h = if k.border_box { h } else { (h - k.edges_y()).max(0.0) };
+                    let h = k.declared_height(h);
                     let mut held = Held::new(inputs);
                     held.hold(kids[p], Input { min_h: h, max_h: h, ..k });
                     lay(MEASURE_AUTO_HEIGHT, boxes);
@@ -7701,7 +7811,6 @@ fn measure_flex(
     }
 
     // min/max-height (content-box in CSS unless border-box) as a border-box figure, for the clamps below.
-    let to_border_y = |v: f64| if is_auto(v) || n.border_box { v } else { v + edges_y };
 
     // The container's MAIN content extent (the wrap capacity + the per-line justify basis): a row's is its
     // content width; a column's is its declared content height (clamped by min/max-height), or (auto) the
@@ -7714,8 +7823,8 @@ fn measure_flex(
     // against a max-height has as many extents as lines, the box is the TALLEST, and each line justifies within its
     // own — one extent for all the items would make the box the capacity (30 where Chrome says 20, the tallest
     // line).
-    let col_floor = if is_auto(n.min_h) { 0.0 } else { (to_border_y(n.min_h) - edges_y).max(0.0) };
-    let col_cap = if is_auto(n.max_h) { f64::INFINITY } else { (to_border_y(n.max_h) - edges_y).max(0.0).max(col_floor) }; // (min wins, §10.7)
+    let col_floor = if is_auto(n.min_h) { 0.0 } else { (n.border_height(n.min_h) - edges_y).max(0.0) };
+    let col_cap = if is_auto(n.max_h) { f64::INFINITY } else { (n.border_height(n.max_h) - edges_y).max(0.0).max(col_floor) }; // (min wins, §10.7)
     let col_extent = |used: f64| if used > col_cap { col_cap } else { used.max(col_floor) };
     let content_main = if main_is_x {
         content_w
@@ -7727,7 +7836,7 @@ fn measure_flex(
         // the items as one line; a wrapping column's lines each justify within their own, below.)
         col_extent(used_main)
     } else {
-        (clamp_min_max(to_border_y(n.height), to_border_y(n.min_h), to_border_y(n.max_h)).max(0.0) - edges_y).max(0.0)
+        (clamp_min_max(n.border_height(n.height), n.border_height(n.min_h), n.border_height(n.max_h)).max(0.0) - edges_y).max(0.0)
     };
 
     let nlines = lines.len();
@@ -7822,14 +7931,14 @@ fn measure_flex(
         // so does a height its preferred aspect ratio gave it, a FLOOR the content grows past (`height_is_floor`). A
         // genuinely DEFINITE height (declared, or imposed by a stretch or an inset box) takes the else branch below.
         if !definite_row {
-            let floor = if n.height_is_floor { to_border_y(n.height) } else { 0.0 };
+            let floor = if n.height_is_floor { n.border_height(n.height) } else { 0.0 };
             let flowed = (lines_cross_sum + edges_y).max(floor);
-            let bh = clamp_min_max(flowed, to_border_y(n.min_h), to_border_y(n.max_h)).max(0.0);
+            let bh = clamp_min_max(flowed, n.border_height(n.min_h), n.border_height(n.max_h)).max(n.least_height());
             clamped = bh != flowed;
             (w, bh, (bh - edges_y).max(0.0), false)
         } else {
             // A declared height is never smaller than the box's own border+padding (the border-box floor).
-            let bh = clamp_min_max(to_border_y(n.height), to_border_y(n.min_h), to_border_y(n.max_h)).max(edges_y).max(0.0);
+            let bh = clamp_min_max(n.border_height(n.height), n.border_height(n.min_h), n.border_height(n.max_h)).max(n.least_height()).max(0.0);
             (w, bh, (bh - edges_y).max(0.0), true)
         }
     } else {
@@ -7843,12 +7952,12 @@ fn measure_flex(
                 col_extent(lm).max(lm)
             }).fold(0.0f64, f64::max);
             let content_ext = if main_is_x { content_main.max(used_main) } else { tallest };
-            let flowed = (content_ext + edges_y).max(if n.height_is_floor { to_border_y(n.height) } else { 0.0 });
-            let bh = clamp_min_max(flowed, to_border_y(n.min_h), to_border_y(n.max_h)).max(0.0);
+            let flowed = (content_ext + edges_y).max(if n.height_is_floor { n.border_height(n.height) } else { 0.0 });
+            let bh = clamp_min_max(flowed, n.border_height(n.min_h), n.border_height(n.max_h)).max(n.least_height());
             clamped = bh != flowed;
             bh
         } else {
-            clamp_min_max(to_border_y(n.height), to_border_y(n.min_h), to_border_y(n.max_h)).max(edges_y).max(0.0)
+            clamp_min_max(n.border_height(n.height), n.border_height(n.min_h), n.border_height(n.max_h)).max(n.least_height()).max(0.0)
         };
         (w, bh, content_w, true) // a column's cross (width) is always definite
     };
@@ -8022,7 +8131,7 @@ fn measure_flex(
     // OUT-OF-FLOW children (§4.1): removed from the flow above. Each box is reset to the container's origin, and
     // positioned from there by `place_out_of_flow`.
     for &c in &kids {
-        if inputs[c].get().out_of_flow != 0 {
+        if inputs[c].get().placed_after() {
             boxes[c].x = 0.0;
             boxes[c].y = 0.0;
         }
@@ -9314,7 +9423,7 @@ fn content_intrinsic(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: 
             held.hold(c, k.with_percent_heights(pct_h_basis));
         }
     }
-    match n.display {
+    let (min, max) = match n.display {
         DISPLAY_TEXT_BLOCK => runs_intrinsic(&n, inputs, runs, run_texts, grids, children),
         // …a LIST BOX excepted: its rows ARE CSS content, and its min-content width (`min_content_width`) is
         // theirs rather than the control's own width.
@@ -9356,13 +9465,16 @@ fn content_intrinsic(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: 
             // content, so a float, or a child that declares a wrapping mode of its own, keeps its min-content there
             // — the only cases where this pin changes anything, each pinned as a gap in the specs. (A child with
             // no mode of its own already pinned itself.)
-            if matches!(n.ws_mode, 1 | 2) {
-                return Some((max, max));
-            }
-            Some((min, max))
+            Some((if matches!(n.ws_mode, 1 | 2) { max } else { min }, max))
         }
         _ => None,
-    }
+    }?;
+    // (…"the greater of the min-content inline size of the rendered legend and the min-content inline size of the anonymous
+    // fieldset content box", and of their max-content ones: HTML §15.3.12)
+    let Some(&legend) = children[i].first().filter(|&&c| inputs[c].get().out_of_flow == OOF_LEGEND) else { return Some((min, max)) };
+    let (legend_min, legend_max) = intrinsic_widths(legend, inputs, runs, run_texts, grids, children)?;
+    let margins = inputs[legend].get().decl_margin_x;
+    Some((min.max(legend_min + margins), max.max(legend_max + margins)))
 }
 
 // A text block's own run stream measured as INLINE content (`text_intrinsic`).
@@ -10050,15 +10162,14 @@ fn set_item_baselines(n: &Input, container: &mut Box, first: Option<f64>, last: 
 }
 // A container's first / last baseline from its children in the given order — the first that has a first
 // baseline and the last that has a last baseline, each offset by the child's relative top; out-of-flow and
-// floated children give none, nor does one whose blocks stack the opposite way to those of the container, `n`, nor the
-// rendered legend of a fieldset, which is outside the box its contents are in (HTML §15.3.13).
+// floated children give none, nor does one whose blocks stack the opposite way to those of the container, `n`.
 fn child_baselines(n: &Input, order: impl Iterator<Item = usize> + Clone, inputs: &[Cell<Input>], boxes: &[Box]) -> (Option<f64>, Option<f64>, Option<f64>) {
     let mut first = None;
     let mut last = None;
     let mut inline_block = None;
     for c in order {
         let cn = inputs[c].get();
-        if cn.out_of_flow != 0 || cn.float_kind != 0 || cn.contained || cn.opposes(n) || cn.legend_align != 0 {
+        if cn.out_of_flow != 0 || cn.float_kind != 0 || cn.contained || cn.opposes(n) {
             continue;
         }
         if first.is_none() {
@@ -10227,13 +10338,16 @@ fn place_contents(
     boxes: &mut [Box],
     failed: &std::cell::Cell<bool>,
 ) {
+    if boxes[i].legend_spill != 0.0 {
+        inputs[i].set(inputs[i].get().with_legend_spill(boxes[i].legend_spill));
+    }
     place_frags(i, own);
     if let (true, Some([l, t, r, b])) = (own.turns(), boxes[i].line_rect) {
         let [x, y, w, h] = crate::writing_modes::physical_rect(own.wm, [l, t, r - l, b - t], own.size);
         boxes[i].line_rect = Some([x, y, x + w, y + h]);
     }
     for &c in &children[i] {
-        if inputs[c].get().out_of_flow != 0 {
+        if inputs[c].get().placed_after() {
             place_out_of_flow(c, i, own, inputs, runs, run_texts, grids, children, boxes, failed);
         } else {
             place(c, own, inputs, runs, run_texts, grids, children, boxes, failed);
@@ -10740,7 +10854,7 @@ fn resolve_width(n: &Input, cb_w: f64) -> f64 {
 fn flow_right(c: usize, inputs: &[Cell<Input>], children: &[Vec<usize>], boxes: &[Box]) -> f64 {
     let mut reach = boxes[c].w;
     for &k in &children[c] {
-        if inputs[k].get().out_of_flow != 0 {
+        if inputs[k].get().placed_after() {
             continue;
         }
         reach = reach.max(boxes[k].x + inputs[k].get().rel_x + flow_right(k, inputs, children, boxes));
@@ -10863,10 +10977,9 @@ fn ratio_width(n: &Input) -> Option<f64> {
     if !(n.aspect > 0.0) || is_auto(n.height) || n.item_auto_height || n.stretch[0] {
         return None;
     }
-    let to_border = |v: f64| if is_auto(v) || n.border_box { v } else { v + n.edges_y() };
-    let border_h = clamp_min_max(to_border(n.height), to_border(n.min_h), to_border(n.max_h)).max(n.edges_y());
+    let border_h = clamp_min_max(n.border_height(n.height), n.border_height(n.min_h), n.border_height(n.max_h)).max(n.least_height());
     Some(if n.aspect_content || !n.border_box {
-        (border_h - n.edges_y()).max(0.0) * n.aspect + n.edges_x()
+        (border_h - n.sized_edges_y()).max(0.0) * n.aspect + n.edges_x()
     } else {
         border_h * n.aspect
     })
@@ -11114,6 +11227,7 @@ mod tests {
             auto_margins: 0,
             legacy_align: 0,
             legend_align: 0,
+            legend_spill: 0.0,
             indent_px: 0.0,
             indent_hanging: false,
             indent_each_line: false,
@@ -11141,8 +11255,8 @@ mod tests {
         b.height = 30.0;
         let inputs = vec![blk(0.0, -1), a, b];
         let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
-        assert_eq!(bx[1], Box { nid: 1.0, x: 0.0, y: 0.0, w: 800.0, h: 50.0, first_baseline: None, last_baseline: None, inline_block_baseline: None, orthogonal_baselines: [None; 2], natural_h: None, clamped_h: false, cb_w: Some(800.0), used_margins: None, rel: [0.0; 2], edges: Some([0.0; 12]), out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None });
-        assert_eq!(bx[2], Box { nid: 2.0, x: 0.0, y: 50.0, w: 800.0, h: 30.0, first_baseline: None, last_baseline: None, inline_block_baseline: None, orthogonal_baselines: [None; 2], natural_h: None, clamped_h: false, cb_w: Some(800.0), used_margins: None, rel: [0.0; 2], edges: Some([0.0; 12]), out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None });
+        assert_eq!(bx[1], Box { cb_w: Some(800.0), edges: Some([0.0; 12]), ..Box::at(1.0, [0.0, 0.0, 800.0, 50.0]) });
+        assert_eq!(bx[2], Box { cb_w: Some(800.0), edges: Some([0.0; 12]), ..Box::at(2.0, [0.0, 50.0, 800.0, 30.0]) });
         assert_eq!(bx[0].h, 80.0); // root auto height = 50 + 30
     }
 
@@ -11315,7 +11429,7 @@ mod tests {
         let inputs = vec![blk(0.0, -1), owner, f];
         let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
         assert_eq!(bx[1].h, 120.0); // owner contains the float
-        assert_eq!(bx[2], Box { nid: 2.0, x: 0.0, y: 0.0, w: 80.0, h: 120.0, first_baseline: None, last_baseline: None, inline_block_baseline: None, orthogonal_baselines: [None; 2], natural_h: None, clamped_h: false, cb_w: Some(800.0), used_margins: None, rel: [0.0; 2], edges: Some([0.0; 12]), out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None });
+        assert_eq!(bx[2], Box { cb_w: Some(800.0), edges: Some([0.0; 12]), ..Box::at(2.0, [0.0, 0.0, 80.0, 120.0]) });
     }
 
     #[test]

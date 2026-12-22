@@ -1451,14 +1451,14 @@ impl<'a> Laid<'a> {
         // The in-flow items, in record order — the out-of-flow children join no track.
         let kids: Vec<usize> = pass.children[i].iter().copied().filter(|&c| pass.inputs[c].get().out_of_flow == 0).collect();
         let grid = Grid::read(pass.grids, usize::try_from(n.grid_start).ok()?, kids.len(), handed(n.subgrid_tracks))?;
-        let room = |size: f64, min: f64, max: f64, edges: f64| {
-            let inner = |v: f64| if is_auto(v) { v } else if n.border_box { (v - edges).max(0.0) } else { v };
+        let room = |size: f64, min: f64, max: f64, outside: f64| {
+            let inner = |v: f64| if is_auto(v) { v } else { (v - outside).max(0.0) };
             // (…the least winning where they cross: a NaN one bounds nothing)
             Room { size, min: inner(min), max: if is_auto(max) { max } else { inner(max).max(inner(min)) } }
         };
-        let columns_room = room(content_w, n.min_w, n.max_w, n.edges_x());
+        let columns_room = room(content_w, n.min_w, n.max_w, if n.border_box { n.edges_x() } else { 0.0 });
         let height = n.definite_content_h().unwrap_or(f64::NAN);
-        let rows_room = room(height, n.min_h, n.max_h, n.edges_y());
+        let rows_room = room(height, n.min_h, n.max_h, if n.border_box { n.edges_y() } else { n.legend_spill });
         // (…a percentage gap of an indefinite size is nothing)
         let own_gaps = [0, 1].map(|a| grid.axes[a].gap(if a == 0 { if is_auto(content_w) { 0.0 } else { content_w } } else { n.definite_content_h().unwrap_or(0.0) }));
         let half_gap = [0, 1].map(|a| match &grid.axes[a].handed {
@@ -1834,7 +1834,7 @@ impl<'a> Laid<'a> {
             // (…its area's height is what is asked, so a percentage of it is `auto` here)
             let item = item.with_percent_heights(f64::NAN);
             let floor = if item.pct_size(4) { 0.0 } else { item.min_h };
-            let floor = if is_auto(floor) || item.border_box { floor } else { floor + item.edges_y() };
+            let floor = item.border_height(floor);
             (!is_auto(item.height) || item.height_kw != 0, floor, item.edges_y(), Input::m(item.mt) + Input::m(item.mb), item.scrolls_y)
         };
         let [margins, most] = shims.map(|shim| margins + m.outer[0] + m.outer[1] + shim);
@@ -2105,7 +2105,7 @@ pub(super) fn measure_grid(
     let content_w = n.content_w(w);
     let [content_left, content_top] = [n.bl + n.pl, n.bt + n.pt];
     for &c in &children[i] {
-        if inputs[c].get().out_of_flow != 0 {
+        if inputs[c].get().placed_after() {
             // (…sized, and aligned in the content box, by `place_out_of_flow`)
             [boxes[c].x, boxes[c].y] = [content_left, content_top];
         }
@@ -2162,7 +2162,7 @@ pub(super) fn measure_grid(
                 if flows {
                     // (…its auto height, as it was just laid out, what a keyword bound is)
                     let [least, most] = item.height_bounds(boxes[c].h);
-                    boxes[c].h = clamp_min_max(room, least, most).max(0.0);
+                    boxes[c].h = clamp_min_max(room, least, most).max(item.with_legend_spill(boxes[c].legend_spill).least_height());
                 }
                 boxes[c].clamped_h = false;
             }
@@ -2249,18 +2249,17 @@ pub(super) fn measure_grid(
     let (first, last) = (baseline(false), baseline(true));
     boxes[i].nid = n.nid;
     boxes[i].w = w;
-    let to_border = |v: f64| if is_auto(v) || n.border_box { v } else { v + n.edges_y() };
-    let content = height + n.edges_y();
+    let content = height + n.least_height();
     let box_h = if is_auto(n.height) {
         content
     } else if n.height_is_floor {
         // (…a height its preferred aspect ratio gave it, a FLOOR its rows grow past)
-        content.max(to_border(n.height).max(n.edges_y()))
+        content.max(n.border_height(n.height).max(n.least_height()))
     } else {
-        to_border(n.height).max(n.edges_y())
+        n.border_height(n.height).max(n.least_height())
     };
     let [least, most] = n.height_bounds(if n.height_is_floor { box_h } else { content });
-    boxes[i].h = clamp_min_max(box_h, least, most).max(0.0);
+    boxes[i].h = clamp_min_max(box_h, least, most).max(n.least_height());
     boxes[i].clamped_h = is_auto(n.height) && boxes[i].h != box_h;
     set_item_baselines(&n, &mut boxes[i], first, last);
     margins(&n)
