@@ -50,8 +50,13 @@ impl Painter<'_> {
         // (…the colour under the last layer, clipped as it is: §2.6)
         let clip = *nth(&bg.background_clip.0, images.len() - 1);
         let through_text = |clip: BackgroundClip| clip == BackgroundClip::Text;
-        if let Some(color) = self.color(s.resolve_color(&bg.background_color)) {
-            let fill = |p: &mut Self| pieces.iter().for_each(|piece| p.fill_box(color, &edge(piece, clip)));
+        let color = s.resolve_color(&bg.background_color);
+        if color.alpha > 0.0 {
+            // (…a colour of the list it is drawn in, the text's own where that is one)
+            let fill = |p: &mut Self| {
+                let Some(color) = p.color(color) else { return };
+                pieces.iter().for_each(|piece| p.fill_box(color, &edge(piece, clip)));
+            };
             if through_text(clip) { self.in_text(page, el, m, pieces, fill) } else { fill(self) }
         }
         if !has_images(s) {

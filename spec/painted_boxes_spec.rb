@@ -83,6 +83,7 @@ RSpec.describe 'painted boxes' do
       <i style="left:80px;top:110px;background:linear-gradient(blue,blue);border-radius:20px"></i>
       <i style="left:150px;top:110px;background:linear-gradient(red 100px,blue 100px) fixed"></i>
       <i style="left:220px;top:110px;background:linear-gradient(red,red);-webkit-background-clip:text;color:transparent;font:40px/40px Ahem">XX</i>
+      <i style="left:220px;top:160px;background:red;-webkit-background-clip:text;color:transparent;font:40px/40px Ahem">X</i>
       <i style="left:290px;top:110px;background:image-set(url(/t.png) 2x)"></i>
       <i id=p style="left:10px;top:160px"></i><style>#p::before{content:"";position:absolute;inset:0;background:linear-gradient(teal,teal) 0 0/50% 100% no-repeat}</style>
     HTML
@@ -122,6 +123,8 @@ RSpec.describe 'painted boxes' do
       [110, 130] => blue,
       [155, 130] => blue,           # …the viewport's
       [230, 130] => red,            # …in the shape of the text
+      [230, 180] => red,
+      [270, 180] => page,
       [292, 115] => blue,           # …at half its size
       [15, 165]  => [0, 128, 128],  # …a generated box's
       [55, 165]  => page
@@ -266,12 +269,14 @@ RSpec.describe 'painted boxes' do
   end
 
   it "paints a table's collapsed borders, and its rows' and columns' backgrounds in their cells" do
-    session = visit(<<~HTML, css: 'table{position:absolute;border-collapse:collapse}td{width:30px;height:20px;padding:0}')
+    session = visit(<<~HTML, css: 'table{position:absolute;border-collapse:collapse}td{width:30px;height:20px;padding:0}.rows tr{border-bottom:4px solid red}')
       <table style="left:10px;top:10px"><tr><td style="border:2px solid red"><td style="border:4px solid blue"><tr><td><td></table>
       <table style="left:100px;top:10px"><tr style="border-bottom:4px solid lime"><td><td><tr><td><td></table>
       <table style="left:200px;top:10px;border:6px solid #000"><tr><td style="border-left:hidden"><td><tr><td><td></table>
       <table style="left:300px;top:10px;border-collapse:separate;border-spacing:10px;background:#ccc"><tr style="background:#f80"><td><td><tr style="background:linear-gradient(90deg,red 50%,blue 50%)"><td><td></table>
       <table style="left:10px;top:100px;border-collapse:separate;border-spacing:10px"><col style="background:#0ff"><col><tr><td><td><tr><td><td></table>
+      <div class=rows><table style="left:100px;top:100px"><tr><td><td rowspan=2><tr><td></table>
+      <table style="left:200px;top:100px"><tr><td><td><tr><td></table></div>
     HTML
     expect_pixels(
       shot(session),
@@ -294,7 +299,12 @@ RSpec.describe 'painted boxes' do
       [345, 55] => [204, 204, 204],
       [25, 115] => [0, 255, 255],
       [65, 115] => page,
-      [25, 145] => [0, 255, 255]
+      [25, 145] => [0, 255, 255],
+      [115, 122] => red,            # (…a row's, but where a cell spans it)
+      [145, 122] => page,
+      [145, 146] => red,
+      [215, 146] => red,            # (…and where it has no cell)
+      [245, 146] => red
     )
   end
 

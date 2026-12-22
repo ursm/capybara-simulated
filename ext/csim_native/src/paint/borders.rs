@@ -8,6 +8,7 @@ use style::properties::ComputedValues;
 use style::values::computed::{Image as CssImage, Length};
 use style::values::generics::border::GenericBorderImageSideWidth;
 use style::values::specified::border::BorderImageRepeatKeyword;
+use style::values::specified::box_::DisplayInside;
 use style::values::specified::outline::OutlineStyle;
 use style::values::specified::BorderStyle;
 
@@ -196,11 +197,12 @@ fn luminance(rgb: [u8; 3]) -> f64 {
     });
     0.2126 * r + 0.7152 * g + 0.0722 * b
 }
-// The colour of a border: an engraved one that names none in the shades of a light gray, whatever its text's (Chrome — an
-// `<hr>`'s, a frame's).
-pub(super) fn border_color(s: &ComputedValues, color: &style::values::computed::Color, style: BorderStyle) -> Color {
+// The colour of a border: an engraved one that names none in the shades of a light gray, whatever its text's, but a table's
+// or a cell's (Chrome — an `<hr>`'s, a frame's).
+fn border_color(s: &ComputedValues, color: &style::values::computed::Color, style: BorderStyle) -> Color {
     let engraved = matches!(style, BorderStyle::Inset | BorderStyle::Outset | BorderStyle::Groove | BorderStyle::Ridge);
-    if engraved && color.is_currentcolor() { Color::rgba([238; 3], 1.0) } else { Color::of(s.resolve_color(color)) }
+    let of_table = matches!(s.get_box().clone_display().inside(), DisplayInside::Table | DisplayInside::TableCell);
+    if engraved && !of_table && color.is_currentcolor() { Color::rgba([238; 3], 1.0) } else { Color::of(s.resolve_color(color)) }
 }
 
 pub(super) fn has_borders(s: &ComputedValues) -> bool {
