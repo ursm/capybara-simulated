@@ -128,7 +128,6 @@ pub(crate) struct Sink {
     created: std::cell::Cell<Option<u32>>,
 }
 
-#[derive(Default)]
 struct DocumentLines {
     at: std::cell::Cell<u64>,
     written: std::cell::Cell<u64>,
@@ -138,6 +137,10 @@ struct DocumentLines {
 }
 
 impl DocumentLines {
+    // (…at the document's first line, which the tokenizer tells the tree builder of only as it leaves it)
+    fn new() -> Self {
+        DocumentLines { at: std::cell::Cell::new(1), written: Default::default(), in_written: Default::default(), written_cr: Default::default() }
+    }
     // `text` written: its breaks as html5ever counts them — an LF, a CR, a CR LF one — added up.
     fn write(&self, text: &str) {
         let (mut breaks, mut cr) = (0, self.written_cr.get());
@@ -156,7 +159,7 @@ impl Sink {
         let mut nodes = vec![Node::default(), Node::default(), Node::default()];
         nodes[1].name = context.map(Box::new);
         nodes[2].name = Some(Box::new(QualName::new(None, html5ever::ns!(html), html5ever::local_name!("form"))));
-        Sink { nodes: RefCell::new(nodes), ops: RefCell::new(Vec::new()), declarative, lines: lines.then(DocumentLines::default), popped: Default::default(), created: Default::default() }
+        Sink { nodes: RefCell::new(nodes), ops: RefCell::new(Vec::new()), declarative, lines: lines.then(DocumentLines::new), popped: Default::default(), created: Default::default() }
     }
     fn push(&self, items: impl IntoIterator<Item = Operand>) {
         self.ops.borrow_mut().extend(items);
@@ -2275,7 +2278,7 @@ mod tests {
     // writes one too.
     #[test]
     fn counts_written_breaks_as_the_tokenizer_does() {
-        let lines = DocumentLines::default();
+        let lines = DocumentLines::new();
         lines.write("a\nb\r\nc\rd");
         assert_eq!(lines.written.get(), 3);
         lines.write("<p>\r");

@@ -356,7 +356,6 @@ RSpec.describe 'Content Security Policy' do
     end
   end
 
-  # (…Chrome 159 and Firefox 162 measured 2026-12-22, alike but where a comment says)
   # A script's nonce and its parser metadata are those of every script it imports, statically or by an `import()` (HTML
   # "descendant script fetch options", CSP §6.7.2.3) — an event handler's `import()` the default options', no nonce and
   # not parser-inserted. Chrome 159 and Firefox 162 alike, measured 2026-12-22, but for a string timer's, which HTML gives
@@ -414,6 +413,7 @@ RSpec.describe 'Content Security Policy' do
     end
   end
 
+  # (…Chrome 159 and Firefox 162 measured 2026-12-22, alike but where a comment says)
   describe 'of requests' do
     # (…as the app's own host, whose siblings reach the app too)
     before { Capybara.app_host = 'http://www.example.com' }
@@ -480,6 +480,13 @@ RSpec.describe 'Content Security Policy' do
         <object data="http://other.example.com/a.png"></object><embed src="http://other.example.com/b.png"><img src="http://other.example.com/c.png">
       HTML
       expect(log).to eq(['violation:http://other.example.com:object-src:enforce'] * 2)
+    end
+
+    it 'reports a script on the first line of its document as there' do
+      app     = ->(_env) { [200, {'content-type' => 'text/html', 'content-security-policy' => "script-src 'nonce-n'"}, ["<script nonce=\"n\">addEventListener('securitypolicyviolation', (e) => { window.line = e.lineNumber; });</script><script>1</script>"]] }
+      session = simulated_session(app)
+      session.visit '/'
+      expect(session.evaluate_async_script('const done = arguments[0]; setTimeout(() => done(window.line), 50)')).to eq(1)
     end
 
     # (…the lines as Chrome 159 reports them; Firefox 162 the same but for the worker's, 0)
