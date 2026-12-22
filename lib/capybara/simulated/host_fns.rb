@@ -105,6 +105,8 @@ module Capybara
             client_url:        r['clientUrl'],
             client_origin:     r['clientOrigin'],
             policy:            r['policy'],
+            csp:               r['csp'],
+            csp_check:         r['cspCheck'],
             creator_key:       r['creatorKey'],
             cluster_key:       r['cluster'],
             site:              r['site'],

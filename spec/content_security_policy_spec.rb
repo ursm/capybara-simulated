@@ -471,4 +471,154 @@ RSpec.describe 'Content Security Policy' do
       expect(log).to eq([1])
     end
   end
+
+  # (…Chrome 159 and Firefox 162 measured 2026-12-22, alike but where a comment says)
+  describe 'of workers' do
+    # (…as the app's own host, whose siblings reach the app too)
+    before { Capybara.app_host = 'http://www.example.com' }
+    after { Capybara.app_host = nil }
+
+    # A page of `body` under `headers`, its log as `page_log`'s and, by a worker's name, what each it made by
+    # `make(name, url, options)` posted — a violation in its global with its document URL and whether that global is its target —
+    # or its `error`. A script at `/ping.js` posts `ping`; one at another path `scripts` gives as
+    # `{path => [headers, source]}`, `VIOLATIONS` in it the listener that posts them.
+    def worker_log(body, headers = {}, scripts = {})
+      listener = <<~JS
+        addEventListener('securitypolicyviolation', (e) => {
+          postMessage(['violation', e.blockedURI, e.effectiveDirective, e.disposition, e.documentURI, e.target === self].join(':'));
+        });
+      JS
+      app = lambda {|env|
+        path = env['PATH_INFO']
+        next [200, {'content-type' => 'text/javascript', 'access-control-allow-origin' => '*'}, ['postMessage("ping")']] if path == '/ping.js'
+
+        if (own, source = scripts[path])
+          next [200, {'content-type' => 'text/javascript'}.merge(own), [source.sub('VIOLATIONS', listener)]]
+        end
+        next [200, {'content-type' => 'text/plain'}, ['ok']] unless path == '/'
+
+        [200, {'content-type' => 'text/html'}.merge(headers), [<<~HTML]]
+          <!doctype html><meta charset="utf-8">
+          <script nonce="n0">
+            window.log = [];
+            const violations = #{listener.to_json};
+            document.addEventListener('securitypolicyviolation', (e) => {
+              if (e.effectiveDirective !== 'img-src') log.push(['violation', e.blockedURI.replace('http://www.example.com', ''), e.effectiveDirective, e.disposition].join(':'));
+            });
+            const make = (name, url, options) => {
+              const worker = new Worker(url, options);
+              worker.onmessage = (e) => log.push(name + ' ' + e.data);
+              worker.onerror = (e) => { e.preventDefault(); log.push(name + ' error'); };
+            };
+          </script>
+          #{body}
+        HTML
+      }
+      session = simulated_session(app)
+      session.visit '/'
+      session.evaluate_async_script('const done = arguments[0]; setTimeout(() => done(log), 300)')
+    end
+
+    it "starts none its creator's worker-src doesn't match, its violation before its error" do
+      body = <<~HTML
+        <script>
+          make('own', '/ping.js');
+          make('data', 'data:text/javascript,postMessage("ping")');
+          make('blob', URL.createObjectURL(new Blob(['postMessage("ping")'])));
+          new SharedWorker('/ping.js').onerror = () => log.push('shared error');
+        </script>
+      HTML
+      log = worker_log(body, 'content-security-policy' => "worker-src 'none'")
+      expect(log).to contain_exactly(
+        'violation:/ping.js:worker-src:enforce', 'violation:data:worker-src:enforce', 'violation:blob:worker-src:enforce', 'violation:/ping.js:worker-src:enforce',
+        'own error', 'data error', 'blob error', 'shared error'
+      )
+      expect(log.index('violation:/ping.js:worker-src:enforce')).to be < log.index('own error')
+
+      # (…child-src stands for a worker-src it has none of)
+      log = worker_log(%(<script>make('own', '/ping.js'); make('data', 'data:text/javascript,postMessage("ping")')</script>), 'content-security-policy' => "child-src 'self'")
+      expect(log).to contain_exactly('own ping', 'violation:data:worker-src:enforce', 'data error')
+    end
+
+    it "asks script-src of a worker's script as of a script, where it stands for worker-src" do
+      probe = %(<script nonce="n0">make('own', '/ping.js')</script>)
+      expect(worker_log(probe, 'content-security-policy' => "script-src 'nonce-n0'")).to eq(['violation:/ping.js:worker-src:enforce', 'own error'])
+      expect(worker_log(probe, 'content-security-policy' => "script-src 'nonce-n0' 'strict-dynamic'")).to eq(['own ping'])
+    end
+
+    # (…Chrome reports a report-only policy's violation twice)
+    it "governs its global by its script response's policies, not by its creator's" do
+      source = <<~JS
+        VIOLATIONS
+        try { eval('1'); postMessage('eval'); } catch (e) { postMessage('eval ' + e.name); }
+        try { importScripts('/imported.js'); } catch (e) { postMessage('import ' + e.name); }
+        try { importScripts('http://other.example.com/ping.js'); } catch (e) { postMessage('import ' + e.name); }
+        fetch('/fetch').then(() => postMessage('fetch'), (e) => postMessage('fetch ' + e.name));
+      JS
+      scripts = {
+        '/bound.js'    => [{'content-security-policy' => "default-src 'none'; script-src 'self'"}, source],
+        '/free.js'     => [{}, source],
+        '/reported.js' => [{'content-security-policy-report-only' => "connect-src 'none'"}, source],
+        '/imported.js' => [{}, 'postMessage("imported")']
+      }
+      log = worker_log(<<~HTML, {'content-security-policy' => "connect-src 'none'; script-src 'self' 'unsafe-inline'"}, scripts)
+        <script>make('bound', '/bound.js'); make('free', '/free.js'); make('reported', '/reported.js');</script>
+      HTML
+      bound = ->(blocked, directive) { "bound violation:#{blocked}:#{directive}:enforce:http://www.example.com/bound.js:true" }
+      expect(log).to contain_exactly(
+        'bound eval EvalError', 'bound imported', 'bound import NetworkError', 'bound fetch TypeError',
+        bound.call('eval', 'script-src'), bound.call('http://other.example.com/ping.js', 'script-src-elem'), bound.call('http://www.example.com/fetch', 'connect-src'),
+        *%w[free reported].flat_map {|name| ["#{name} eval", "#{name} imported", "#{name} ping", "#{name} fetch"] },
+        'reported violation:http://www.example.com/fetch:connect-src:report:http://www.example.com/reported.js:true'
+      )
+    end
+
+    # (…its violations' document URL its creator's in Firefox)
+    it "governs a blob: or a data: worker's global by its creator's policies" do
+      log = worker_log(<<~HTML, 'content-security-policy' => "connect-src 'none'; worker-src blob: data:")
+        <script>
+          const source = violations + 'fetch("http://www.example.com/fetch").catch((e) => postMessage("fetch " + e.name));';
+          make('blob', URL.createObjectURL(new Blob([source])));
+          make('data', 'data:text/javascript,' + encodeURIComponent(source));
+        </script>
+      HTML
+      expect(log).to contain_exactly(
+        *%w[blob data].flat_map {|name| ["#{name} violation:http://www.example.com/fetch:connect-src:enforce:#{name}:true", "#{name} fetch TypeError"] }
+      )
+    end
+
+    # (…Firefox asks a module worker's own policies of its static imports, not its creator's; Chrome reports the violation
+    # in neither global)
+    it "asks its creator's worker-src of a module worker's static imports, its own script-src of what it imports as it runs" do
+      other   = 'http://other.example.com/ping.js'
+      scripts = {
+        '/static.js'  => [{}, "import '#{other}';"],
+        '/dynamic.js' => [{'content-security-policy' => "script-src 'self'"}, "VIOLATIONS import('#{other}').catch((e) => postMessage(e.name));"]
+      }
+      body = %(<script>make('static', '/static.js', {type: 'module'}); make('dynamic', '/dynamic.js', {type: 'module'});</script>)
+      log  = worker_log(body, {'content-security-policy' => "worker-src 'self'"}, scripts)
+      expect(log).to contain_exactly(
+        "violation:#{other}:worker-src:enforce", 'static error',
+        "dynamic violation:#{other}:script-src-elem:enforce:http://www.example.com/dynamic.js:true", 'dynamic TypeError'
+      )
+      expect(worker_log(body, {'content-security-policy' => "worker-src 'self' http://other.example.com"}, scripts)).to include('static ping')
+    end
+
+    it "registers no service worker its client's worker-src doesn't match" do
+      Capybara.app_host = 'https://www.example.com'
+      app = lambda {|env|
+        next [200, {'content-type' => 'text/javascript'}, ['']] if env['PATH_INFO'] == '/sw.js'
+
+        [200, {'content-type' => 'text/html', 'content-security-policy' => "worker-src 'none'"}, ['<!doctype html><meta charset="utf-8">']]
+      }
+      session = simulated_session(app)
+      session.visit '/'
+      log = session.evaluate_async_script(<<~JS)
+        const done = arguments[0], log = [];
+        document.addEventListener('securitypolicyviolation', (e) => log.push(new URL(e.blockedURI).pathname, e.effectiveDirective));
+        navigator.serviceWorker.register('/sw.js').catch((e) => log.push(e.name)).then(() => setTimeout(() => done(log), 50));
+      JS
+      expect(log).to contain_exactly('/sw.js', 'worker-src', 'SecurityError')
+    end
+  end
 end

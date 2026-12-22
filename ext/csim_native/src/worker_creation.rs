@@ -15,6 +15,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 //   worker's handle, whose isolate its messages go back through (sw_objects.rs `client_tag`);
 // - `clientUrl`, `policy` what its script's request refers by, the creator its client (referrer.rs `client_referrer`) — and
 //   `clientOrigin` that request's origin, an opaque one's `null`;
+// - `csp` its CSP list, which a worker of a local URL has for its own, and `cspCheck` what that list checks the worker's
+//   script by (csp.rs `RequestCheck`, null for none);
 // - `creatorKey` its origin's key, which a blob: worker, whose script's URL has no origin of its own, takes for its own
 //   (worker_records.rs `worker_origin_key`), and `cluster` its agent cluster's, a dedicated worker's too;
 // - `site` its storage key's top-level site, `siteForCookies` its document's site for cookies (none a worker's: the host's
@@ -35,6 +37,7 @@ fn worker_creation_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     let controller = if shared { 0 } else { crate::sw_registry::controller_of(arena, cid, false) };
     let (isolated, secure) = (arena.location.cross_origin_isolated(), arena.secure_context(cid));
     let (client_url, policy) = crate::referrer::client_referrer(arena, cid);
+    let (csp, csp_check) = (arena.csp_container_list(), arena.csp_request_check());
     let fields = [
         ("url", v8::Local::new(scope, args.get(0))),
         ("shared", v8::Boolean::new(scope, shared).into()),
@@ -45,6 +48,8 @@ fn worker_creation_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
         ("clientUrl", text(scope, &client_url)),
         ("clientOrigin", text(scope, crate::realm_location::key_origin(&creator_key))),
         ("policy", text(scope, policy)),
+        ("csp", text_or_null(scope, csp.as_deref())),
+        ("cspCheck", crate::referrer::csp_check_value(scope, csp_check)),
         ("creatorKey", text(scope, &creator_key)),
         ("cluster", text(scope, &cluster)),
         ("site", text(scope, &site)),

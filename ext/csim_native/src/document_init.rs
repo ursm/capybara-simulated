@@ -552,13 +552,10 @@ fn document_create_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
         arena.document_states.set_text(doc, crate::document_state::TEXT_ABOUT_BASE, about_base);
     }
     crate::document_lifecycle::pend_document(arena, cid, referrer, policy, last_modified, language);
-    arena.csp.set(csp);
-    let has_policy = !arena.csp.is_empty();
     arena.origin_keyed_cluster(cid, requests_origin_keyed);
+    crate::csp::set_list(scope, cid, csp);
     // (…and no compile of the driver's left over from a script a navigation cut short)
-    let d = crate::dom::dom(scope);
-    d.csp_seen |= has_policy;
-    d.trusted_compiles = 0;
+    crate::dom::dom(scope).trusted_compiles = 0;
 }
 
 #[cfg(test)]

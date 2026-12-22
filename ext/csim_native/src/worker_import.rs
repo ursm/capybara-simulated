@@ -71,6 +71,11 @@ fn worker_import<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::F
     if worker.as_ref().is_some_and(|g| g.installed()) {
         return Ok(None);
     }
+    // (…its fetch's: Fetch "main fetch" step 7, what of the worker's own policies blocks it)
+    if crate::csp::request_blocked(scope, cid, url, crate::subresource_plan::destination_bits("script"), None) {
+        return Ok(None);
+    }
+    let worker = realm(scope, cid).realm_state_mut(cid).and_then(|s| s.service_worker.as_mut());
     let cache_mode = worker.as_ref().and_then(|g| g.import_cache_mode());
     let probed = worker.and_then(|g| g.take_probed_import(url));
     let probed_none = probed.is_none();

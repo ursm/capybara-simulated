@@ -306,7 +306,7 @@ fn container_value<'s>(scope: &mut v8::PinScope<'s, '_>, policy: &str, csp: Opti
 // else its document's; `no-referrer` for one of an opaque origin, which no element lifts — whether that origin is
 // opaque, the realm it is, the URL it refers by (`referrer_source`), its "has cross-site ancestor"
 // (`has_cross_site_ancestor`, which Fetch's "determine the same-site mode" reads of a request's client), and the number
-// its CSP list checks the request's redirects by (csp.rs `HopCheck`, null for none). A realm gone
+// its CSP list checks the request's redirects by (csp.rs `RequestCheck`, null for none). A realm gone
 // answers the page's URLs, and is still the realm the request is of: one of no document known, cross-site for cookies
 // (its `ancestorDocuments` entry None). `opaque` a boolean where the bindings tell it (an image's load, which names the
 // policy its document had as the element was inserted): the URL alone is the realm's then, and the document's policy
@@ -332,7 +332,7 @@ fn request_client_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     let url = creator_url(arena, doc.realm, if told.is_none() { source.clone() } else { doc.url });
     let cross_site_ancestor = has_cross_site_ancestor(&document_chain(arena, doc.realm, true, known_origin_key));
     let policy = if opaque { "no-referrer" } else if element_policy.is_empty() { policy } else { element_policy.as_str() };
-    let csp = arena.enter(doc.realm).csp_hop_check();
+    let csp = arena.enter(doc.realm).csp_request_check();
     let items = [
         v8::String::new(scope, &url).unwrap().into(),
         v8::String::new(scope, policy).unwrap().into(),
@@ -340,12 +340,12 @@ fn request_client_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
         v8::Integer::new(scope, r).into(),
         v8::String::new(scope, &source).unwrap().into(),
         v8::Boolean::new(scope, cross_site_ancestor).into(),
-        hop_check_value(scope, csp),
+        csp_check_value(scope, csp),
     ];
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 // The number a request's client checks its redirects by, as the host is handed it: null for none.
-pub(crate) fn hop_check_value<'s>(scope: &mut v8::PinScope<'s, '_>, number: Option<u64>) -> v8::Local<'s, v8::Value> {
+pub(crate) fn csp_check_value<'s>(scope: &mut v8::PinScope<'s, '_>, number: Option<u64>) -> v8::Local<'s, v8::Value> {
     number.map_or_else(|| v8::null(scope).into(), |n| v8::Number::new(scope, n as f64).into())
 }
 // Whether realm `r` is a worker's global (the host told it its handle: realm_identity.rs), which has no document.

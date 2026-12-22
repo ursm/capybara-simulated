@@ -29903,10 +29903,6 @@ content-security-policy/script-src/tentative/script-url-allowed-by-hash.https.ht
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 content-security-policy/script-src/tentative/script-url-blocked-report-contains-hash-dedicated-worker.https.html:
-- name: "[harness] TIMEOUT"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: script-specific violation report contains correct urlHash in dedicated worker
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
@@ -29921,10 +29917,6 @@ content-security-policy/script-src/tentative/script-url-blocked-report-contains-
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 content-security-policy/script-src/tentative/script-url-blocked-report-contains-hash-shared-worker.https.html:
-- name: "[harness] TIMEOUT"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 - name: script-specific violation report contains correct urlHash in shared worker
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative

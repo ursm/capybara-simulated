@@ -5033,15 +5033,15 @@ module Capybara
       # worker's `workerPostMessage` host fn closes over its
       # handle and routes outgoing messages onto a shared outbox the
       # main settle drains.
-      # (…what it takes of the context that makes it — `realm_id`, `client_url`, `client_origin`, `policy`, `creator_key`,
-      # `cluster_key`, `site`, `site_for_cookies`, `controller_handle`, `isolated`, `secure`, `origin` — that context's to
+      # (…what it takes of the context that makes it — `realm_id`, `client_url`, `client_origin`, `policy`, `csp`, `csp_check`,
+      # `creator_key`, `cluster_key`, `site`, `site_for_cookies`, `controller_handle`, `isolated`, `secure`, `origin` — that context's to
       # say: worker_creation.rs. A service worker's are its job's: its registration's site, its job's client's policy, and no
       # `origin`, the window's time now its own)
       # (…`credentials` the credentials mode its options name: a module worker's script and imports are fetched by it, and
       # a shared one's is the mode another connecting to it must be of; a classic one's script is `same-origin`'s)
       def worker_spawn(target, site:, creator_key:, policy:, shared: false, service: false, realm_id: 0, client_url: nil, client_origin: nil, cluster_key: nil, site_for_cookies: nil, controller_handle: 0,
-                       script_type: nil, name: '', credentials: nil, isolated: false, secure: true, origin: nil,
-                       sw_scope: nil, sw_registration: 0, update_via_cache: nil, sw_body: nil, sw_imports: nil, sw_policy: nil)
+                       script_type: nil, name: '', credentials: nil, isolated: false, secure: true, origin: nil, csp: nil, csp_check: nil,
+                       sw_scope: nil, sw_registration: 0, update_via_cache: nil, sw_body: nil, sw_imports: nil, sw_policy: nil, sw_csp: nil)
         # A NEGATIVE realm_id is the worker-parent convention (a NESTED worker — `new
         # Worker` inside a worker isolate tags -(its own handle)): the spawn runs on the
         # PARENT WORKER's thread, so record the creator, route the child's messages back
@@ -5076,6 +5076,9 @@ module Capybara
           return worker_fail(handle, 'The shared worker is of a secure context where its caller is none, or the other way') if found == -2
           return found unless found == handle
         end
+        # (…its script's request blocked by its creator's Content Security Policy — of any URL, a blob: or a data: one's too — a
+        # network error: Fetch "main fetch" step 7. A service worker's its job asked of: `sw_update_fetch`)
+        return worker_fail(handle, 'The worker is blocked by Content Security Policy', parent_worker) if !service && Native.csp_request_blocked(csp_check, target, shared ? 'sharedworker' : 'worker')
         # (…its controller a worker client's: sw_registry.rs `worker_client_controller_for_ruby`)
         ctrl = service ? 0 : Native.sw_worker_client_controller(@sw_partition, site, target, shared, controller_handle).to_i
         # A module worker's scripts are requested in the credentials mode its options give — its main script and its
@@ -5088,7 +5091,7 @@ module Capybara
         # (…`policy` its creator's referrer policy, its policy container's, which its script's request and its module graph
         # are made under, and a blob: script's worker keeps as its own; a service worker's its job's client's, its own its
         # script resource's response's, `sw_policy`)
-        script_fetch = ({client_url: client_url, client_origin: client_origin, referrer_policy: policy} if !service && http_url?(target))
+        script_fetch = ({client_url: client_url, client_origin: client_origin, referrer_policy: policy, csp: csp_check} if !service && http_url?(target))
         # Any other's bytes are at hand: a service worker's the ones its job fetched and byte-checked (`sw_body`:
         # sw_update_fetch) — exactly those, not a re-fetch that could hit the HTTP cache or a newer server response; its
         # import PROBE results ride along as its script resource map (`sw_imports`: importScripts consume them instead of
@@ -5146,9 +5149,9 @@ module Capybara
             next unless @worker_host.worker_new(handle, kind, parent_worker, parent_worker ? 0 : realm_id, target, at, window_now, epoch.to_f, shift.to_f, travel.to_f)
 
             # (…what its requests and its realm carry, as it was made: worker_records.rs `Identity`)
-            @worker_host.worker_identity(handle, site, site_for_cookies, creator_key, cluster_key, @browsing_context_group.name, isolated, secure, policy)
+            @worker_host.worker_identity(handle, site, site_for_cookies, creator_key, cluster_key, @browsing_context_group.name, isolated, secure, [policy, csp, csp_check])
             # (…a service worker's policy container its script resource's response's, its creator's its job's client's)
-            @worker_host.worker_script_policy(handle, sw_policy.to_s) if service
+            @worker_host.worker_script_policy(handle, sw_policy.to_s, sw_csp) if service
             # …and the registry's worker, its script URL and TYPE what every realm's ServiceWorker of it reflects (an
             # update()/re-register from any realm parse-checks and respawns as its newest worker's type).
             # (…its bytes the first of its script resource map, which an update is byte-checked against: sw_registry.rs)
@@ -5333,18 +5336,18 @@ module Capybara
       # `client_origin` (its creator's, which an about:blank creator's URL does not say; 'null' for an opaque one — a
       # sandboxed frame's — which no script is same-origin with: a network error).
       #
-      # Returns {body:, url:, controller:, policy:, timing:} — `url` the FINAL RESPONSE URL, which becomes the worker's
+      # Returns {body:, url:, controller:, policy:, csp:, timing:} — `url` the FINAL RESPONSE URL, which becomes the worker's
       # self.location and the base its importScripts()/fetch() resolve against (a SW respondWith(fetch(elsewhere)) moves
       # it — Case #3's subdir); `controller` the SW that got the LAST fetch event, which controls the worker even where the
-      # final URL left every scope, nil for none; `policy` the referrer policy its response sets ('' none); `timing` the
+      # final URL left every scope, nil for none; `policy` the referrer policy its response sets ('' none), `csp` its CSP list; `timing` the
       # facts of the response — the network's, a service worker's answer's — where its creator files a Resource Timing
       # entry of it (`WorkerScriptFetch#timed?`, `#answer_timing`) — nil where the final response is no script (an HTTP
       # error, a redirect it cannot follow: the worker fails to load), or :error where the load is BLOCKED (a network
       # error, a network-error respondWith, a response type same-origin mode forbids, a cross-origin / non-http Location, a
       # redirect loop) — it must fail the worker start, never fall back to the network.
       # (…`site` the top-level site of its storage key: its record's)
-      def worker_script_fetch(url, client_handle, site:, client_url:, client_origin:, credentials:, referrer_policy:, shared: false, creator_client: nil)
-        fetch = Native::WorkerScriptFetch.new(url.to_s, client_origin.to_s.empty? ? url_origin(client_url).to_s : client_origin.to_s, shared)
+      def worker_script_fetch(url, client_handle, site:, client_url:, client_origin:, credentials:, referrer_policy:, csp:, shared: false, creator_client: nil)
+        fetch = Native::WorkerScriptFetch.new(url.to_s, client_origin.to_s.empty? ? url_origin(client_url).to_s : client_origin.to_s, shared, csp)
         loop do
           current = fetch.begin_hop or return :error
           sw = worker_hop_controller(current, site, client_handle) or break
@@ -5355,19 +5358,23 @@ module Capybara
           next if step == 'follow'
           break unless step
 
-          return worker_script_answer(step) { {body: body, url: fetch.target, controller: fetch.controller, policy: fetch.referrer_policy, timing: fetch.answer_timing} }
+          return worker_script_answer(step) { {body: body, url: fetch.target, controller: fetch.controller, policy: fetch.referrer_policy, csp: fetch.csp, timing: fetch.answer_timing} }
         end
         res = rack_fetch('GET', fetch.target, '', {}, 'follow', 'same-origin', credentials: credentials, client_url: client_url, client_origin: client_origin,
-                                                                               referrer_policy: referrer_policy, dest: shared ? 'sharedworker' : 'worker',
+                                                                               referrer_policy: referrer_policy, csp: csp, dest: shared ? 'sharedworker' : 'worker',
                                                                                redirected: fetch.redirected?, redirects: fetch.redirects)
         return :error unless resource_loaded?(res)
 
-        worker_script_answer(fetch.network(res['status'].to_i, res['url'].to_s, Array(header_field(res['headers'] || {}, 'referrer-policy')).join(','))) {
+        headers = res['headers'] || {}
+        policy  = Array(header_field(headers, 'referrer-policy')).join(',')
+        csp     = %w[content-security-policy content-security-policy-report-only].map {|name| Array(header_field(headers, name)).map(&:to_s) }
+        worker_script_answer(fetch.network(res['status'].to_i, res['url'].to_s, policy, *csp)) {
           {
             body:       res['body'].to_s,
             url:        fetch.target,
             controller: fetch.controller,
             policy:     fetch.referrer_policy,
+            csp:        fetch.csp,
             timing:     (Native.resource_timing_meta(res) if fetch.timed?)
           }
         }
@@ -6024,7 +6031,7 @@ module Capybara
 
         id, cmds = Native.sw_schedule_job(
           @sw_partition,
-          *job.values_at('kind', 'site', 'scope', 'scriptURL', 'updateViaCache', 'type', 'registration', 'realm', 'creatorKey', 'referrer', 'policy')
+          *job.values_at('kind', 'site', 'scope', 'scriptURL', 'updateViaCache', 'type', 'registration', 'realm', 'creatorKey', 'referrer', 'policy', 'csp')
         )
         sw_run_here(cmds) if id
         id
@@ -6094,11 +6101,11 @@ module Capybara
       # …its script fetched and byte-checked (sw_update_fetch), and a changed one's worker spawned, the job
       # waiting for its evaluation (sw_job_evaluated).
       private def sw_fetch_job(id)
-        scope, script_url, update_via_cache, script_type, creator_key, site, client_referrer, client_policy = Native.sw_job(@sw_partition, id)
+        scope, script_url, update_via_cache, script_type, creator_key, site, client_referrer, client_policy, client_csp = Native.sw_job(@sw_partition, id)
         return unless scope
 
         fetched = begin
-          sw_update_fetch(Native::ServiceWorkerUpdate.new(@sw_partition, id, cookie_now), script_url, script_type, client_referrer, client_policy)
+          sw_update_fetch(Native::ServiceWorkerUpdate.new(@sw_partition, id, cookie_now), script_url, script_type, client_referrer, client_policy, client_csp)
         rescue Exception => e # rubocop:disable Lint/RescueException
           # (…a fetch that raised fetched nothing: the job fails as one the network failed does, its promises rejected and its
           # scope's queue let go, before the raise goes on — as a spawn that raised does, below — that raise, whatever
@@ -6126,7 +6133,9 @@ module Capybara
             sw_body:          fetched['body'],
             sw_imports:       fetched['imports'],
             sw_policy:        fetched['referrer_policy'],
-            policy:           client_policy
+            sw_csp:           fetched['csp'],
+            policy:           client_policy,
+            csp_check:        client_csp
           ).to_i
         rescue Exception => e # rubocop:disable Lint/RescueException
           # (…a spawn that raised made no worker — none of it is left: `worker_spawn` — so the job fails as Run Service
@@ -6560,8 +6569,12 @@ module Capybara
       # policy container, `client_policy`, a module worker's imports by its script (KNOWN LIMIT: by the module that imports
       # each, HTML's — the ones noted do not say which), in the credentials mode of its type. What they made of it,
       # `fetch.outcome`.
-      private def sw_update_fetch(fetch, script_url, script_type, client_referrer, client_policy)
+      private def sw_update_fetch(fetch, script_url, script_type, client_referrer, client_policy, client_csp)
         credentials = sw_script_credentials(script_type)
+        # (…blocked by its client's Content Security Policy — `client_csp`, the check of its requests, nil for none — a
+        # SecurityError, as WPT, Chrome and Firefox have it, where Update makes any network error a TypeError)
+        return {'error' => 'blocked'} if Native.csp_request_blocked(client_csp, script_url.to_s, 'serviceworker')
+
         fetch.script_response(rack_fetch('GET', script_url.to_s, '', {'Service-Worker' => 'script'}, 'manual', 'same-origin', cache_mode: fetch.cache_mode, client_origin: url_origin(script_url.to_s).to_s,
                                                                                                                              referrer: client_referrer, referrer_policy: client_policy, credentials: credentials, dest: 'serviceworker'))
         referrer = script_type.to_s == 'module' ? script_url.to_s : client_referrer
@@ -9447,9 +9460,6 @@ module Capybara
         # worker hop by hop, network fall-back included — its server's sleeps counted, run on no event loop; and the time
         # its window's clock went on meanwhile, as it does while a service worker activates or answers (this worker
         # blocked, out of the lockstep: worker_records.rs `blocked`), which the fetch took no less.
-        # (…a data: script's policy container made of its response, which sets none: its creator's is cloned for a blob:
-        # script's alone — HTML "initialize a worker global scope's policy container")
-        @worker_host.worker_script_policy(handle, '') if url.to_s.start_with?('data:')
         took  = 0.0
         slept = 0.0
         if body.nil? && script_fetch
@@ -9460,7 +9470,7 @@ module Capybara
           raise "worker script blocked: #{url}" if fetched == :error
           raise "worker script not found: #{url}" unless fetched
           # (…its policy container made of its response: HTML "run a worker")
-          @worker_host.worker_script_policy(handle, fetched[:policy])
+          @worker_host.worker_script_policy(handle, fetched[:policy], fetched[:csp])
 
           # (…its fetch's Resource Timing entry its creator's to file, in the realm its Worker is of, named by the URL it
           # requested: workers.js `deliverWorkerEvent`)
@@ -9492,6 +9502,8 @@ module Capybara
         end
         # Its policy container's referrer policy, what its own requests are made under where they name none (realm_identity.rs).
         rt.call('realmIdentify', 'referrerPolicy', @worker_host.worker_referrer_policy(handle))
+        # …and its CSP list, by which its own requests, and what it compiles, are checked (csp.rs).
+        @worker_host.worker_csp_checked(handle, rt.call('workerPolicies', @worker_host.worker_csp(handle))&.to_i)
         # Booted: its script runs from here, what a window's wait on it is counted against (worker_records.rs
         # `Record::deadline`).
         @worker_host.worker_script_began(handle)
@@ -9531,11 +9543,14 @@ module Capybara
               sw_import_fetch = lambda do |abs, _type, referrer|
                 response = sw_imports_map && sw_imports_map[abs]
                 unless response
+                  csp = @worker_host.worker_module_csp_check(handle)
+                  raise "module import blocked: #{abs}" if Native.csp_request_blocked(csp, abs, 'serviceworker')
+
                   # (…of the worker's destination, a module script's CORS request: HTML's fetch of a module worker script graph)
                   # (…its server's sleeps counted: the time the worker's clock moves on by as its graph comes in)
                   response, slept = server_timed_sleeps {
                     rack_fetch('GET', abs, '', {}, 'follow', 'cors', cache_mode: sw_uvc == 'none' ? 'no-cache' : 'default', client_url: url.to_s, referrer: referrer,
-                                                                    referrer_policy: @worker_host.worker_module_policy(handle), credentials: sw_script_credentials('module'), dest: 'serviceworker')
+                                                                    referrer_policy: @worker_host.worker_module_policy(handle), credentials: sw_script_credentials('module'), csp: csp, dest: 'serviceworker')
                   }
                 end
                 source, from, type = Native.fetched_module(response, abs)
@@ -9571,9 +9586,9 @@ module Capybara
         else
           # (…a module worker's graph of the worker's destination — HTML's fetch of its module worker script graph —
           # an `import()` of a script's, whatever script it is in)
-          rt.accept_dynamic_imports(worker_module_fetch(handle, controller.to_i, url.to_s, 'script', credentials, @worker_host.worker_referrer_policy(handle)))
+          rt.accept_dynamic_imports(worker_module_fetch(handle, controller.to_i, url.to_s, 'script', credentials, @worker_host.worker_referrer_policy(handle), @worker_host.worker_csp_check(handle)))
           if module_worker
-            graph_fetch = worker_module_fetch(handle, controller.to_i, url.to_s, shared ? 'sharedworker' : 'worker', credentials, @worker_host.worker_module_policy(handle))
+            graph_fetch = worker_module_fetch(handle, controller.to_i, url.to_s, shared ? 'sharedworker' : 'worker', credentials, @worker_host.worker_module_policy(handle), @worker_host.worker_module_csp_check(handle))
             run_worker_module(rt, body, url.to_s, handle, outbox, graph_fetch)
           else
             run_worker_script(rt, body, url.to_s)
@@ -9969,21 +9984,24 @@ module Capybara
       # against and its `import.meta.url` reports.
       # (…`credentials` the worker's credentials mode, its module scripts' — a classic worker's `same-origin`; `policy`
       # the referrer policy its requests are made under: an `import()`'s its global's, its module graph's
-      # `WorkerHost#worker_module_policy`, the graph's fetch client its creator's environment; `referrer` the base URL of the
+      # `WorkerHost#worker_module_policy`, the graph's fetch client its creator's environment; `csp` the check of its
+      # requests by that client's Content Security Policy — csp.rs `RequestCheck` —; `referrer` the base URL of the
       # script that imports it)
-      private def worker_module_fetch(handle, controller, worker_url, dest, credentials, policy)
-        fetch = worker_module_fetch_leg(handle, controller, worker_url, dest, credentials, policy)
+      private def worker_module_fetch(handle, controller, worker_url, dest, credentials, policy, csp)
+        fetch = worker_module_fetch_leg(handle, controller, worker_url, dest, credentials, policy, csp)
         # (…and how long its server took, its sleeps counted, run on no event loop: what the module lands after)
         lambda do |abs, type, referrer|
           answer, slept = server_timed_sleeps { fetch.call(abs, type, referrer) }
           [*answer, slept]
         end
       end
-      private def worker_module_fetch_leg(handle, controller, worker_url, dest, credentials, policy)
+      private def worker_module_fetch_leg(handle, controller, worker_url, dest, credentials, policy, csp)
         origin = @worker_host.worker_request_client(handle)&.[](1)
         lambda do |abs, type, referrer|
           # (…a JSON, CSS or text module's of its type's destination: HTML "fetch destination from module type")
           destination = type.positive? ? Native.module_destination(type) : dest
+          raise ModuleScriptUnavailable, abs if Native.csp_request_blocked(csp, abs, destination)
+
           if abs.start_with?('blob:')
             bytes, blob_type = worker_blob(abs, worker_url)
             raise ModuleScriptUnavailable, abs unless bytes
@@ -9999,7 +10017,7 @@ module Capybara
           # (…its controller's answer first, hop by hop — the engine's to judge: one of no ok status none to use — the
           # network's where it lets the first through)
           if controller.positive? && http_url?(abs)
-            answer = sw_worker_chain(controller, handle, kind: 'module', url: abs, destination: destination, credentials: credentials, referrer_source: referrer, referrer_policy: policy) {|request| rack_fetch_request(request, '') }
+            answer = sw_worker_chain(controller, handle, kind: 'module', url: abs, destination: destination, credentials: credentials, referrer_source: referrer, referrer_policy: policy) {|request| rack_fetch_request(request.merge('csp' => csp), '') }
           end
           if answer
             raise ModuleScriptUnavailable, abs if answer['blocked']
@@ -10007,7 +10025,7 @@ module Capybara
             next [answer['body'].to_s, answer['url'].to_s.empty? ? abs : answer['url'].to_s, answer['contentType'].to_s]
           end
           response = rack_fetch('GET', abs, '', {}, 'follow', 'cors', credentials: credentials, client_url: worker_url, client_origin: origin, initiator: origin,
-                                                                      referrer: referrer, referrer_policy: policy, dest: destination)
+                                                                      referrer: referrer, referrer_policy: policy, csp: csp, dest: destination)
           Native.fetched_module(response, abs) or raise ModuleScriptUnavailable, abs
         end
       end
@@ -11187,7 +11205,7 @@ module Capybara
       #   request names one of its own: a font's sheet's location, an imported module's referring script's base URL, its
       #   initiator (Sec-Fetch-Site, Origin) the client's origin all the same — under the policy the request's element
       #   sets (`element_policy`), else its document's; an opaque one none;
-      # - what its Content Security Policy checks the request's redirects by (csp.rs `HopCheck`, nil for none).
+      # - what its Content Security Policy checks the request's redirects by (csp.rs `RequestCheck`, nil for none).
       # Or, a negative `realm`, worker -`realm`'s: its script's URL under the default policy (a worker no document's realm
       # the host may ask from its thread).
       def client_for(realm, element_policy = nil, referrer: nil, opaque: nil)
@@ -11199,7 +11217,7 @@ module Capybara
           url, origin = @worker_host.worker_request_client(-realm)
           url    = nil unless http_url?(url)
           policy = element_policy.to_s.empty? ? @worker_host.worker_referrer_policy(-realm) : element_policy.to_s
-          return {url: url, policy: policy, origin: origin, realm: nil, referrer: referrer || url, initiator: referrer && origin}
+          return {url: url, policy: policy, origin: origin, realm: nil, referrer: referrer || url, initiator: referrer && origin, csp: @worker_host.worker_csp_check(-realm)}
         end
         url, policy, opaque, realm, source, _ancestor, csp = request_client(realm, element_policy, opaque)
         origin = opaque ? 'null' : nil

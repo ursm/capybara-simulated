@@ -208,8 +208,9 @@ impl Record {
 // its site for cookies (a dedicated or shared worker's, its owner document's — none, `null`, of an opaque origin's; a
 // service worker's not kept: its script's URL's), its creator's origin key and agent cluster key, whether it is
 // cross-origin isolated and a secure context, its referrer policy (its global's policy container's: HTML "initialize a
-// worker global scope's policy container" — its script's response's, a blob: script's its creator's) and its creator's,
-// which its module graph is fetched under where a module names none. Kept apart from the record, past its leaving the registry: a request its
+// worker global scope's policy container" — its script's response's, a local URL's its creator's) and its creator's,
+// which its module graph is fetched under where a module names none — and its CSP list, that container's too, what the
+// requests its global makes are checked by (csp.rs `RequestCheck`), and what its creator's are, its module graph's among them. Kept apart from the record, past its leaving the registry: a request its
 // thread — or a thread its thread spawned, a keepalive fetch's — still has in flight is the worker's all the same, until
 // the session's reset.
 #[derive(Clone, Debug, Default)]
@@ -222,6 +223,9 @@ struct Identity {
     secure: bool,
     referrer_policy: &'static str,
     creator_policy: &'static str,
+    csp: Option<String>,
+    csp_check: Option<u64>,
+    creator_check: Option<(u64, std::sync::Arc<crate::csp::RequestCheck>)>,
 }
 
 #[derive(Default)]
@@ -335,14 +339,15 @@ impl WorkerHost {
         self.stirred.notify_all();
     }
     // #worker_identity(handle, partition, site_for_cookies, creator_key, cluster_key, group, isolated, secure,
-    // referrer_policy) — what its requests and its realm carry, as it was made (`Identity`): its site for cookies its
+    // [referrer_policy, csp, csp_check]) — what its requests and its realm carry, as it was made (`Identity`): its site for cookies its
     // creator's document's, `site_for_cookies` (nil for an opaque one's) — a nested worker's its parent's — none where its
     // creator's origin is opaque (a sandboxed frame's), and none of its own a service worker's; its agent cluster (HTML "obtain a dedicated/shared worker agent") a dedicated worker's its creator's, `cluster_key`, a
     // shared or service worker's one of its own in the browsing context group `group` (its record made first:
-    // `#worker_new`); `referrer_policy` its creator's, which a blob: script's worker keeps (its policy container a clone
-    // of its creator's) and the response of any other's replaces (`worker_script_policy`).
+    // `#worker_new`); `container` its creator's policy container — its referrer
+    // policy, its CSP list and what that checks its requests by (nil for none) — which a worker of a local URL keeps a clone
+    // of, and the response of any other's replaces (`worker_script_policy`).
     #[allow(clippy::too_many_arguments)]
-    fn worker_identity(&self, handle: i64, partition: String, site_for_cookies: Option<String>, creator_key: Option<String>, cluster_key: Option<String>, group: String, isolated: bool, secure: bool, referrer_policy: String) {
+    fn worker_identity(&self, handle: i64, partition: String, site_for_cookies: Option<String>, creator_key: Option<String>, cluster_key: Option<String>, group: String, isolated: bool, secure: bool, container: (String, Option<String>, Option<u64>)) {
         let mut records = self.records();
         let (kind, parent) = records.map.get(&handle).map_or((None, None), |r| (Some(r.kind), r.parent));
         let site_for_cookies = match (kind, parent) {
@@ -355,16 +360,39 @@ impl WorkerHost {
             Some(Kind::Shared | Kind::Service) => Some(format!("{group}|worker:{handle}")),
             _ => cluster_key,
         };
+        let (referrer_policy, csp, check) = container;
         let referrer_policy = crate::url_ops::known_policy(&referrer_policy);
-        let identity = Identity { partition, site_for_cookies, creator_key, cluster_key, isolated, secure, referrer_policy, creator_policy: referrer_policy };
+        // (…held while the worker may ask it: a shared one's creator may be gone by then)
+        let creator_check = check.and_then(|number| Some((number, crate::csp::request_check(number)?)));
+        let identity =
+            Identity { partition, site_for_cookies, creator_key, cluster_key, isolated, secure, referrer_policy, creator_policy: referrer_policy, csp, csp_check: None, creator_check };
         records.identities.insert(handle, identity);
     }
-    // #worker_script_policy(handle, policy) — its script came of a response that sets referrer policy `policy` ('' none):
-    // its policy container is made of that response (a data: script's too, which sets none).
-    fn worker_script_policy(&self, handle: i64, policy: String) {
+    // #worker_script_policy(handle, policy, csp) — its script came of a response that sets referrer policy `policy` ('' none)
+    // and the CSP list `csp` (nil none): its policy container is made of that response.
+    fn worker_script_policy(&self, handle: i64, policy: String, csp: Option<String>) {
         if let Some(i) = self.records().identities.get_mut(&handle) {
             i.referrer_policy = crate::url_ops::known_policy(&policy);
+            i.csp = csp;
         }
+    }
+    // #worker_csp(handle) -> its CSP list, nil for none — which its realm answers the number of its requests' check for
+    // (#worker_csp_checked(handle, number)): #worker_csp_check(handle), nil for none.
+    fn worker_csp(&self, handle: i64) -> Option<String> {
+        self.identity(handle, None, |i| i.csp.clone())
+    }
+    fn worker_csp_checked(&self, handle: i64, number: Option<u64>) {
+        if let Some(i) = self.records().identities.get_mut(&handle) {
+            i.csp_check = number;
+        }
+    }
+    fn worker_csp_check(&self, handle: i64) -> Option<u64> {
+        self.identity(handle, None, |i| i.csp_check)
+    }
+    // #worker_module_csp_check(handle) -> the number of the check of its module graph's requests, its creator's: the graph's
+    // fetch client (`#worker_module_policy`).
+    fn worker_module_csp_check(&self, handle: i64) -> Option<u64> {
+        self.identity(handle, None, |i| i.creator_check.as_ref().map(|(number, _)| *number))
     }
     // #worker_referrer_policy(handle) -> its policy container's referrer policy, '' for none — what its requests are made
     // under where they name none, a nested worker's script's among them.
@@ -981,7 +1009,11 @@ pub(crate) fn define(class: magnus::RClass) -> Result<(), magnus::Error> {
     class.define_method("workers_clear", method!(WorkerHost::workers_clear, 0))?;
     class.define_method("worker_kind", method!(WorkerHost::worker_kind, 1))?;
     class.define_method("worker_identity", method!(WorkerHost::worker_identity, 9))?;
-    class.define_method("worker_script_policy", method!(WorkerHost::worker_script_policy, 2))?;
+    class.define_method("worker_script_policy", method!(WorkerHost::worker_script_policy, 3))?;
+    class.define_method("worker_csp", method!(WorkerHost::worker_csp, 1))?;
+    class.define_method("worker_csp_checked", method!(WorkerHost::worker_csp_checked, 2))?;
+    class.define_method("worker_csp_check", method!(WorkerHost::worker_csp_check, 1))?;
+    class.define_method("worker_module_csp_check", method!(WorkerHost::worker_module_csp_check, 1))?;
     class.define_method("worker_referrer_policy", method!(WorkerHost::worker_referrer_policy, 1))?;
     class.define_method("worker_module_policy", method!(WorkerHost::worker_module_policy, 1))?;
     class.define_method("worker_origin_key", method!(WorkerHost::worker_origin_key, 2))?;
@@ -1264,14 +1296,14 @@ mod tests {
     #[test]
     fn a_worker_s_identity_outlives_its_record_until_the_reset() {
         let host = host_with("dedicated");
-        host.worker_identity(1, "https://a.test".into(), None, Some("https://a.test".into()), None, String::new(), false, true, String::new());
+        host.worker_identity(1, "https://a.test".into(), None, Some("https://a.test".into()), None, String::new(), false, true, (String::new(), None, None));
         host.worker_drop(1);
         assert_eq!(host.worker_partition(1).as_deref(), Some("https://a.test"));
         assert_eq!(host.worker_site_for_cookies(1), Some((None,)));
         // (…a service worker keeps none; a nested worker its parent's, none of an opaque origin's creator)
         let identity = |handle, kind: &str, parent, site: Option<&str>, creator_key: &str| {
             host.worker_new(handle, kind.into(), parent, 0, "u".into(), 0.0, 0.0, 0.0, 0.0, 0.0);
-            host.worker_identity(handle, String::new(), site.map(Into::into), Some(creator_key.into()), None, String::new(), false, true, String::new());
+            host.worker_identity(handle, String::new(), site.map(Into::into), Some(creator_key.into()), None, String::new(), false, true, (String::new(), None, None));
             host.worker_site_for_cookies(handle)
         };
         assert_eq!(identity(2, "service", None, Some("x"), "https://a.test"), None);

@@ -1191,6 +1191,7 @@ fn timer_task_end(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackA
 // (`Timer::not_early`) — a repeating one's next counted from now. A page's (`page`) is the timer task
 // running from here, a platform task none. (A task a terminated handler never ended is ended here first.)
 fn timer_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    crate::csp::collect(scope);
     let limit = args.get(0).number_value(scope).unwrap_or(f64::INFINITY);
     let cid = realm_id(scope);
     let d = dom(scope);
