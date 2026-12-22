@@ -318,6 +318,50 @@ RSpec.describe "a form submission's request", :app_answers_every_host do
     end
   end
 
+  # …a form's own `mailto:` action too, whatever its method (HTML "form submission algorithm", "Mail with headers" and
+  # "Mail as body": each plans to navigate to the URL, which external software takes): nothing requested, a window it
+  # opens left at its initial about:blank.
+  %w[get post].product(['', ' target="_blank"']).each do |method, target|
+    it "hands a mailto: #{method} submission#{target} to no app" do
+      seen    = []
+      session = simulated_session(
+        lambda {|env|
+          seen << env['PATH_INFO']
+          html.(%(<form method="#{method}"#{target} action="mailto:a@b.test"><input name="q"><button>send</button></form>))
+        }
+      )
+      session.visit '/'
+      session.click_button('send')
+      expect(session).to have_button('send')
+      urls = session.windows.map {|window| session.within_window(window) { session.current_url } }
+      expect(urls).to eq(['http://www.example.com/', *('about:blank' unless target.empty?)])
+      expect(seen).to eq(['/'])
+    end
+  end
+
+  # …once its document's unloading was asked of, as before any navigation (HTML "navigate"; Firefox 162, and Chrome 159 for
+  # a link and a script's), and what the page then does left to it.
+  it 'fires beforeunload before it hands a navigation off' do
+    page = <<~HTML
+      <script>
+        window.log = [];
+        onbeforeunload = () => { log.push('beforeunload'); };
+        setTimeout(() => log.push('timer'), 5);
+      </script>
+      <a href="mailto:a@b.test">link</a>
+      <form action="mailto:a@b.test"><button>get</button></form>
+      <form action="mailto:a@b.test" method="post"><button>post</button></form>
+      <button onclick="location = 'myapp://b'">script</button>
+    HTML
+    session = simulated_session(->(_env) { html.(page) })
+    %w[link get post script].each do |control|
+      session.visit '/'
+      session.click_on control
+      session.evaluate_async_script('setTimeout(arguments[0], 20)')
+      expect(session.evaluate_script('log').sort).to eq(%w[beforeunload timer]), control
+    end
+  end
+
   # …and one past the redirect limit fails as well: twenty redirects followed, the twenty-first not, the last URL
   # requested the error document's (Fetch "HTTP-redirect fetch"'s redirect count; Firefox — Chrome follows nineteen).
   it 'fails a navigation past its redirect limit' do

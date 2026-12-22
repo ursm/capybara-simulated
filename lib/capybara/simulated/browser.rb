@@ -607,7 +607,8 @@ module Capybara
         # `initiator` referred as that document refers: navigate.rs `Machine::new`)
         # (…one to a fragment of the page's document navigated in it, no request made — HTML "navigate", the realm's to say:
         # location_navigation.rs `navigateToFragment`)
-        url = resolve_visit_url(url)
+        # (…a document's navigation of an absolute URL as it is: a `mailto:` one is no path)
+        url = resolve_visit_url(url) unless initiator
         return if window_has_document? && in_top_context { @runtime.call('fragmentNavigate', url, replace) } == true
 
         navigate(

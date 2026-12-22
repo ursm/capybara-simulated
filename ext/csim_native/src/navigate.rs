@@ -37,7 +37,7 @@ use magnus::{function, method, prelude::*, Error, IntoValue, RArray, RHash, RMod
 
 use crate::csp::RequestCheck;
 use crate::navigation_commit::{Commit, Handling, Step};
-use crate::navigation_fetch::{blob_load, made_for_ruby, start, step_for_ruby, FetchRequest, Hop, NavigationFetch, Outcome};
+use crate::navigation_fetch::{blob_load, hands_off, made_for_ruby, start, step_for_ruby, FetchRequest, Hop, NavigationFetch, Outcome};
 use crate::referrer::http_origin;
 use crate::response_headers::ResponseFields;
 use crate::session_history::{Data, Initiator, SessionHistory};
@@ -453,7 +453,8 @@ impl Machine {
             match self.phase {
                 Phase::Start => {
                     let replay = self.replays();
-                    if self.kind.top_level() && !replay && !self.by_user && start(&self.url, self.method(), true) == "refused" {
+                    let begins = || start(&self.url, self.method(), true) != "refused";
+                    if self.kind.top_level() && !replay && !self.by_user && !begins() {
                         self.phase = Phase::Done;
                         return Ok(None);
                     }
@@ -477,6 +478,12 @@ impl Machine {
                 // where a navigation its handlers began ended it)
                 Phase::Prompted => {
                     if !given.truthy() || (self.kind == Kind::Frame && !self.ongoing()) {
+                        self.phase = Phase::Done;
+                        return Ok(None);
+                    }
+                    // (…nor one handed to external software, a `mailto:` URL's: HTML "navigate" checks if unloading is
+                    // canceled before it attempts to create a non-fetch scheme document. Firefox 162 fires `beforeunload`)
+                    if self.kind.top_level() && !self.replays() && !self.by_user && hands_off(&self.url) {
                         self.phase = Phase::Done;
                         return Ok(None);
                     }
