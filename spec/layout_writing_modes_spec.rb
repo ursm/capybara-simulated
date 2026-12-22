@@ -106,6 +106,32 @@ RSpec.describe 'vertical writing modes', engine_global: true do
     )
   end
 
+  # …and one of a declared HEIGHT, its inline size, still shrinks to fit across — as a float, an inline-block and an
+  # out-of-flow box, whose block insets stretch its inline size (Chrome and Firefox: each 16 wide; the stretched one 300
+  # tall).
+  it 'sizes an orthogonal float, inline-block and out-of-flow box of a declared inline size' do
+    expect_rects(
+      '<div style="width:500px;height:120px"><div id="fl" style="float:left;writing-mode:vertical-rl;height:100px">aa bb</div></div>' \
+      '<div style="height:120px"><span id="ib" style="display:inline-block;writing-mode:vertical-rl;height:100px">aa bb</span></div>' \
+      '<div style="position:relative;width:500px;height:300px"><div id="ab" style="position:absolute;top:0;bottom:0;writing-mode:vertical-rl">a</div>' \
+      '<div id="ad" style="position:absolute;left:100px;top:0;writing-mode:vertical-rl;height:100px;width:40px">a</div></div>',
+      'fl' => [0, 0, 16, 100],
+      'ib' => [0, 120, 16, 100],
+      'ab' => [0, 240, 16, 300],
+      'ad' => [100, 240, 40, 100]
+    )
+  end
+
+  # The padding box an out-of-flow box is positioned in is its containing block's, whose borders stay on the physical sides
+  # they name: a `vertical-rl` block's 20px `border-top` puts a `top: 0; left: 0` child 20 down (Chrome and Firefox).
+  it 'positions an out-of-flow box in the padding box of a vertical containing block' do
+    expect_rects(
+      '<div style="position:relative;writing-mode:vertical-rl;border-top:20px solid;width:200px;height:200px">' \
+      '<div id="cb" style="position:absolute;top:0;left:0;width:10px;height:10px"></div></div>',
+      'cb' => [0, 20, 10, 10]
+    )
+  end
+
   # A vertical item of a horizontal flex row is stretched across the row like any (Chrome and Firefox: 16 by 300) — and a
   # horizontal one of a column is flexed along ITS inline axis, which the column runs down: `height: 100%` of 300 shrinks to
   # the 100 its sibling leaves, its content's least inline size being a letter's (Chrome and Firefox).

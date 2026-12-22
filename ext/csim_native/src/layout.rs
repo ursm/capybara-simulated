@@ -409,8 +409,9 @@ pub(crate) struct Input {
     // page's.
     pub(crate) wm: u8,
     // An orthogonal flow root's available INLINE space as its containing block gives it — that block's definite size
-    // along the root's inline axis (its parent's block axis), resolved where its percentages are (`on_basis`) — NaN where
-    // it is not definite, and then the initial containing block's (CSS Writing Modes 4 §7.3.1). NaN on every other box.
+    // along the root's inline axis (its parent's block axis), resolved where its percentages are (`on_basis`), or the
+    // initial containing block's where that is not definite (CSS Writing Modes 4 §7.3.1) — written into the record so a
+    // kept measure is keyed on it. NaN on every other box, and on a root not yet resolved.
     pub(crate) orth_room: f64,
     // The horizontal EDGES with NO percentage basis — padding + border (`decl_edges_x`) and the margins
     // (`decl_margin_x`, `auto` counted as 0) as an INTRINSIC measure reads them, a percentage resolving to
@@ -1106,7 +1107,7 @@ impl Input {
             n.bottom_adjoins = is_auto(n.height);
         }
         n.basis_w = cb_w;
-        n.orth_room = if self.orthogonal { cb_h } else { f64::NAN };
+        n.orth_room = if self.orthogonal { self.orthogonal_room(cb_h) } else { f64::NAN };
         let edge = |i: usize| bounded(self.edge_px[i] + self.edge_frac[i] * cb_w, self.edge_math[i], cb_w);
         if self.has_percent_edges() {
             (n.mt, n.mr, n.mb, n.ml) = (edge(0), edge(1), edge(2), edge(3));
@@ -1184,7 +1185,7 @@ impl Input {
         if self.has_percent_sizes() {
             self.with_percent_sizes(cb_w, cb_h)
         } else {
-            Input { basis_w: cb_w, orth_room: if self.orthogonal { cb_h } else { f64::NAN }, ..self }
+            Input { basis_w: cb_w, orth_room: if self.orthogonal { self.orthogonal_room(cb_h) } else { f64::NAN }, ..self }
         }
     }
     // …and a `position: relative` box's percentage insets, onto the base the record carried — apart from the sizes
@@ -4758,7 +4759,8 @@ fn measure_float(
     failed: &std::cell::Cell<bool>,
 ) -> FloatBox {
     let cn = inputs[c].get();
-    let fw = if is_auto(cn.width) || cn.width_kw != 0 {
+    // (…its width the parent's, an orthogonal one's its block size: `Input::outer`)
+    let fw = if is_auto(cn.outer().width) || cn.width_kw != 0 {
         let room = (content_w - Input::m(cn.ml) - Input::m(cn.mr)).max(0.0);
         match content_sized_width(c, room, inputs, runs, run_texts, grids, children) {
             Some(w) => ratio_floor(c, used_width(&cn, w), inputs, runs, run_texts, grids, children),
@@ -5954,7 +5956,7 @@ fn measure_uncached(
                 let (ml, mr, mt, mb) = (Input::m(k.ml), Input::m(k.mr), Input::m(k.mt), Input::m(k.mb));
                 let auto_w = if k.replaced && k.ratio_only {
                     (content_w - ml - mr).max(0.0)
-                } else if !is_auto(k.width) {
+                } else if !is_auto(k.outer().width) {
                     0.0 // a declared width discards it — and asking would walk a subtree for nothing (see place_out_of_flow)
                 } else {
                     // …else it shrink-to-fits in the block's own content width (both the room and the percentage
@@ -10274,8 +10276,10 @@ fn place_out_of_flow(
     } else {
         let cb_i = declared.cb_index as usize;
         let cbn = inputs[cb_i].get();
-        let (w, h) = ((boxes[cb_i].w - cbn.bl - cbn.br).max(0.0), (boxes[cb_i].h - cbn.bt - cbn.bb).max(0.0));
-        let (x, y) = (boxes[cb_i].x + cbn.bl, boxes[cb_i].y + cbn.bt);
+        // (…its border box placed on the page, its borders still in its own frame)
+        let [bt, br, bb, bl] = crate::writing_modes::physical_sides(cbn.wm, [cbn.bt, cbn.br, cbn.bb, cbn.bl]);
+        let (w, h) = ((boxes[cb_i].w - bl - br).max(0.0), (boxes[cb_i].h - bt - bb).max(0.0));
+        let (x, y) = (boxes[cb_i].x + bl, boxes[cb_i].y + bt);
         if declared.area_start < 0 {
             (x, y, w, h)
         } else {
@@ -10312,6 +10316,8 @@ fn place_out_of_flow(
     let avail_h = if between_v { (cb_h - top - bottom).max(0.0) } else { 0.0 };
     resolve_keyword_bounds(c, avail_w, inputs, runs, run_texts, grids, children, failed);
     let n = inputs[c].get();
+    // (…its sizes as its containing block's flow reads them, an orthogonal box's turned: `Input::outer`)
+    let o = n.outer();
     // The static position its parent recorded (relative to the parent's border box), read before the box is sized.
     let (static_rx, static_ry) = (boxes[c].x, boxes[c].y);
     // Between BOTH insets the room is what they leave less the box's own margins — what an auto width fills and what an
@@ -10322,12 +10328,12 @@ fn place_out_of_flow(
     // insets — whatever its block insets say (Chrome and Firefox: `top: 0; bottom: 0; width: 40px; aspect-ratio: 2` is
     // 40 x 20); with neither, its width through it from the height its block insets stretch it to (`top: 0; bottom: 0;
     // aspect-ratio: 1` in a 300px box is 300 x 300).
-    let ratio_sets_height = n.aspect > 0.0 && (!is_auto(n.width) || stretched);
+    let ratio_sets_height = n.aspect > 0.0 && (!is_auto(o.width) || stretched);
     // …a REPLACED box excepted: its height is its own intrinsic size, which §10.6.5 keeps whatever the insets say
     // (an inset `<input>` / list box keeps its own height rather than stretching to the inset one). An intrinsic-size
     // KEYWORD height is no `auto` either: it is the content's, between the insets or not, and the auto margins centre it in
     // what is left.
-    let fills_v = stretched_v && is_auto(n.height) && !n.height_kw && !n.replaced && !ratio_sets_height;
+    let fills_v = stretched_v && is_auto(o.height) && !n.height_kw && !n.replaced && !ratio_sets_height;
     let imposed = if fills_v { (avail_h - mt - mb).max(0.0) } else { f64::NAN };
     // (…no shorter than its content where it has a ratio and its `min-height` is `auto`: the automatic minimum, CSS Sizing 4
     // §4.3 — Chrome's and Firefox's `top: 0; bottom: 0; aspect-ratio: 1` box of a 22px line in a 10px block is 10 x 22)
@@ -10335,14 +10341,14 @@ fn place_out_of_flow(
         inputs[c].set(Input { height_is_floor: true, ..n });
     }
     // (…the height it has while its width is asked, which a percentage in it may hang on)
-    let sized = n.with_imposed_height(imposed);
+    let sized = n.with_outer_height(imposed);
     let mut held = Held::new(inputs);
     if !is_auto(imposed) {
         held.hold(c, sized);
     }
     let auto_w = if (stretched && n.width_kw == 0) || (n.replaced && n.ratio_only) {
-        within_height_bounds(&n, fill_w)
-    } else if !is_auto(n.width) {
+        within_height_bounds(&o, fill_w)
+    } else if !is_auto(o.width) {
         // A DECLARED width: `used_width` answers from the declaration and discards `auto_w`, so the
         // shrink-to-fit measure is not merely wasted work (an O(subtree) walk per out-of-flow box) — asked, it
         // can fail the pass over a figure nobody reads. The record's `decl_w` is basis-less, so a PERCENTAGE
@@ -10642,7 +10648,7 @@ fn stretched_width(n: &Input, room: f64) -> f64 {
 // …as its PARENT lays it out: an orthogonal flow root's width there is its block size (its own frame's height), declared
 // or `auto_w`, within its min / max-height.
 fn used_width(n: &Input, auto_w: f64) -> f64 {
-    own_used_width(&n.outer(), auto_w)
+    if n.orthogonal { own_used_width(&n.outer(), auto_w) } else { own_used_width(n, auto_w) }
 }
 // …and in its own frame.
 fn own_used_width(n: &Input, auto_w: f64) -> f64 {

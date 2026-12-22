@@ -2246,8 +2246,9 @@ impl<'a> Walk<'a> {
         }
     }
     // Is `c` an element that generates no box of its own, but whose children stand in for it (`display: contents`)?
+    // (…its display, which no frame turns, read off the style as computed: the frame's view asks for the box's parent)
     fn boxless(&self, c: NodeId) -> bool {
-        self.node(c).kind == NodeKind::Element && self.style(c).is_ok_and(|s| s.get_box().walk_display(self.node(c).rendering_tag()).is_contents())
+        self.node(c).kind == NodeKind::Element && self.raw_style(c).is_ok_and(|s| s.get_box().walk_display(self.node(c).rendering_tag()).is_contents())
     }
     // …and the box that lays an element out: its nearest ancestor that generates one (`layoutParent`).
     fn layout_parent(&self, id: NodeId) -> Option<NodeId> {
