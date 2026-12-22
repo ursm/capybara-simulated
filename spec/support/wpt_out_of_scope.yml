@@ -71604,16 +71604,6 @@ html/rendering/non-replaced-elements/the-page/Document-documentElement-remove-cl
     blank-comparison guard (WptRunner::REFTEST_BLANK_SUFFIX) cannot tell this apart
     from a painter that drew nothing — which is exactly the case that comment says
     belongs here with this reason. No driver fix can ever clear it.'
-html/rendering/replaced-elements/the-textarea-element/textarea-padding-bstart-moves-content-001.tentative.html:
-- name: "== html/rendering/replaced-elements/the-textarea-element/textarea-padding-bstart-moves-content-001-ref.html"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-html/rendering/replaced-elements/the-textarea-element/textarea-padding-istart-moves-content-001.tentative.html:
-- name: "== html/rendering/replaced-elements/the-textarea-element/textarea-padding-istart-moves-content-001-ref.html"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 html/rendering/widgets/baseline-alignment-and-overflow.tentative.html:
 - name: '<input type="checkbox" style="overflow: hidden; appearance: auto;">'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
