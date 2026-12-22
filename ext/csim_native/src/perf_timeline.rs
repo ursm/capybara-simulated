@@ -99,8 +99,7 @@ impl PerfTimeline {
     // "Generate an id" (§5.7): the last performance entry id, starting at a random integer between 100 and 10000 and
     // raised by one for each entry — drawn when the first is asked for.
     fn generate_id(&mut self) -> u64 {
-        use rand_core::RngCore as _;
-        let id = self.last_entry_id.get_or_insert_with(|| 100 + u64::from(rand_core::OsRng.next_u32() % 9900));
+        let id = self.last_entry_id.get_or_insert_with(|| 100 + u64::from(crate::webcrypto::random_u32() % 9900));
         *id += 1;
         *id
     }

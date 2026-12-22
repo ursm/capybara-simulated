@@ -5,10 +5,11 @@
 // slots and settle the promises. A key's material is this module's, opaque to them: a secret key's bytes, an RSA key's
 // SPKI / PKCS #8, an EC key's point (SEC 1, uncompressed) or scalar, an Ed25519 / X25519 key's 32 bytes.
 
-use hmac::Mac as _;
+use aes::cipher::{BlockCipherDecrypt as _, BlockCipherEncBackend, BlockCipherEncClosure, BlockCipherEncrypt as _, BlockSizeUser};
+use hmac::{KeyInit as _, Mac as _};
 use pkcs8::DecodePrivateKey as _;
-use rand_core::RngCore as _;
 use rsa::traits::{PrivateKeyParts as _, PublicKeyParts as _};
+use rsa::BoxedUint;
 use sha2::Digest as _;
 use spki::DecodePublicKey as _;
 
@@ -365,11 +366,11 @@ impl Key {
     }
     // An RSA key's modulus length in bits and public exponent (big-endian), which its `algorithm` reports.
     pub(crate) fn rsa_info(&self) -> Option<(u32, Vec<u8>)> {
-        let (n, e) = match self.kind {
-            Kind::Private => rsa::RsaPrivateKey::from_pkcs8_der(&self.material).ok().map(|k| (k.n().clone(), k.e().clone()))?,
-            _ => rsa_public_key(&self.material).map(|k| (k.n().clone(), k.e().clone()))?,
+        let public = match self.kind {
+            Kind::Private => rsa_private_key(&self.material)?.to_public_key(),
+            _ => rsa_public_key(&self.material)?,
         };
-        Some((n.bits() as u32, e.to_bytes_be()))
+        Some((public.n().bit_width(), public.e_bytes().into_vec()))
     }
 }
 
@@ -549,9 +550,18 @@ pub(crate) fn base64url_decode(text: &str) -> Option<Vec<u8>> {
 pub(crate) fn random_hex(n: usize) -> String {
     random_bytes(n).iter().map(|x| format!("{x:02x}")).collect()
 }
+// `out` filled by the operating system's generator.
+pub(crate) fn fill_random(out: &mut [u8]) {
+    getrandom::fill(out).expect("the operating system's random generator answers");
+}
+pub(crate) fn random_u32() -> u32 {
+    let mut out = [0u8; 4];
+    fill_random(&mut out);
+    u32::from_ne_bytes(out)
+}
 pub(crate) fn random_bytes(n: usize) -> Vec<u8> {
     let mut out = vec![0u8; n];
-    rand_core::OsRng.fill_bytes(&mut out);
+    fill_random(&mut out);
     out
 }
 
@@ -895,40 +905,79 @@ fn aes_generate(p: &Params, usages: Usages) -> Outcome<Key> {
     Ok(Key { length: Some(bits), usages, ..Key::new(Kind::Secret, p.alg, random_bytes(bits as usize / 8)) })
 }
 
-// The AES block cipher keyed with a key's bytes.
+// The AES block cipher keyed with a key's bytes. A call has a cost of its own, many blocks' worth on some machines (it
+// readies the round keys for the widest instructions there), so a mode hands it as many blocks at once as it can.
 enum Aes {
     A128(aes::Aes128),
     A192(aes::Aes192),
     A256(aes::Aes256),
 }
+// A body run with `$c` the cipher of the key's length.
+macro_rules! with_aes {
+    ($aes:expr, $c:ident => $body:expr) => {
+        match $aes {
+            Aes::A128($c) => $body,
+            Aes::A192($c) => $body,
+            Aes::A256($c) => $body,
+        }
+    };
+}
 impl Aes {
     fn new(key: &[u8]) -> Outcome<Aes> {
-        use aes::cipher::KeyInit as _;
-        Ok(match key.len() {
-            16 => Aes::A128(aes::Aes128::new(key.into())),
-            24 => Aes::A192(aes::Aes192::new(key.into())),
-            32 => Aes::A256(aes::Aes256::new(key.into())),
-            _ => return operation_error("an AES key is 128, 192 or 256 bits"),
-        })
+        let aes = match key.len() {
+            16 => aes::Aes128::new_from_slice(key).map(Aes::A128),
+            24 => aes::Aes192::new_from_slice(key).map(Aes::A192),
+            _ => aes::Aes256::new_from_slice(key).map(Aes::A256),
+        };
+        aes.or_else(|_| operation_error("an AES key is 128, 192 or 256 bits"))
     }
-    fn encrypt(&self, block: &mut [u8; 16]) {
-        use aes::cipher::BlockEncrypt as _;
-        let block = block.into();
-        match self {
-            Aes::A128(c) => c.encrypt_block(block),
-            Aes::A192(c) => c.encrypt_block(block),
-            Aes::A256(c) => c.encrypt_block(block),
+    fn encrypt(&self, blocks: &mut [[u8; 16]]) {
+        let blocks = aes::Block::cast_slice_from_core_mut(blocks);
+        with_aes!(self, c => c.encrypt_blocks(blocks))
+    }
+    fn decrypt(&self, blocks: &mut [[u8; 16]]) {
+        let blocks = aes::Block::cast_slice_from_core_mut(blocks);
+        with_aes!(self, c => c.decrypt_blocks(blocks))
+    }
+    // CBC's encryption: each block XORed with the one encrypted before it, the first with `iv`.
+    fn encrypt_chained(&self, blocks: &mut [[u8; 16]], iv: [u8; 16]) {
+        let chained = Chained { blocks: aes::Block::cast_slice_from_core_mut(blocks), iv: iv.into() };
+        with_aes!(self, c => c.encrypt_with_backend(chained))
+    }
+}
+struct Chained<'a> {
+    blocks: &'a mut [aes::Block],
+    iv: aes::Block,
+}
+impl BlockSizeUser for Chained<'_> {
+    type BlockSize = <aes::Aes128 as BlockSizeUser>::BlockSize;
+}
+impl BlockCipherEncClosure for Chained<'_> {
+    fn call<B: BlockCipherEncBackend<BlockSize = Self::BlockSize>>(self, backend: &B) {
+        let mut chain = self.iv;
+        for block in self.blocks {
+            xor_into(block, &chain);
+            backend.encrypt_block_inplace(block);
+            chain = *block;
         }
     }
-    fn decrypt(&self, block: &mut [u8; 16]) {
-        use aes::cipher::BlockDecrypt as _;
-        let block = block.into();
-        match self {
-            Aes::A128(c) => c.decrypt_block(block),
-            Aes::A192(c) => c.decrypt_block(block),
-            Aes::A256(c) => c.decrypt_block(block),
+}
+// `data` XORed with the keystream of the counter blocks `counter` numbers from 0 (as CTR and GCM encrypt, and decrypt).
+fn aes_keystream(aes: &Aes, data: &[u8], counter: impl Fn(u128) -> u128) -> Vec<u8> {
+    const BATCH: usize = 256;
+    let mut out = data.to_vec();
+    let mut index = 0;
+    for chunk in out.chunks_mut(BATCH * 16) {
+        let mut stream = [[0u8; 16]; BATCH];
+        let stream = &mut stream[..chunk.len().div_ceil(16)];
+        for block in stream.iter_mut() {
+            *block = counter(index).to_be_bytes();
+            index += 1;
         }
+        aes.encrypt(stream);
+        xor_into(chunk, stream.as_flattened());
     }
+    out
 }
 fn xor_into(out: &mut [u8], with: &[u8]) {
     out.iter_mut().zip(with).for_each(|(o, w)| *o ^= w);
@@ -938,31 +987,22 @@ fn xor_into(out: &mut [u8], with: &[u8]) {
 fn aes_cbc(p: &Params, key: &Key, data: &[u8], encrypting: bool) -> Outcome<Vec<u8>> {
     let iv: [u8; 16] = p.iv.as_deref().and_then(|iv| iv.try_into().ok()).map_or_else(|| operation_error("an AES-CBC iv is 16 bytes"), Ok)?;
     let aes = Aes::new(&key.material)?;
-    let mut chain = iv;
     if encrypting {
         let pad = 16 - data.len() % 16;
         let mut out = Vec::with_capacity(data.len() + pad);
         out.extend_from_slice(data);
         out.resize(data.len() + pad, pad as u8);
-        for block in out.chunks_exact_mut(16) {
-            xor_into(block, &chain);
-            let block: &mut [u8; 16] = block.try_into().unwrap();
-            aes.encrypt(block);
-            chain = *block;
-        }
+        aes.encrypt_chained(out.as_chunks_mut().0, iv);
         return Ok(out);
     }
     if data.is_empty() || data.len() % 16 != 0 {
         return operation_error("AES-CBC ciphertext is a whole number of blocks");
     }
     let mut out = data.to_vec();
-    for block in out.chunks_exact_mut(16) {
-        let block: &mut [u8; 16] = block.try_into().unwrap();
-        let next = *block;
-        aes.decrypt(block);
-        xor_into(block, &chain);
-        chain = next;
-    }
+    aes.decrypt(out.as_chunks_mut().0);
+    // (…each block then XORed with the ciphertext's before it, the first with the iv)
+    xor_into(&mut out[..16], &iv);
+    xor_into(&mut out[16..], data);
     let pad = *out.last().unwrap_or(&0) as usize;
     if pad == 0 || pad > 16 || !out[out.len() - pad..].iter().all(|&b| b as usize == pad) {
         return operation_error("the AES-CBC padding is not valid");
@@ -986,14 +1026,7 @@ fn aes_ctr(p: &Params, key: &Key, data: &[u8]) -> Outcome<Vec<u8>> {
     let aes = Aes::new(&key.material)?;
     let mask = if length == 128 { u128::MAX } else { (1u128 << length) - 1 };
     let start = u128::from_be_bytes(counter);
-    let mut out = data.to_vec();
-    for (i, chunk) in out.chunks_mut(16).enumerate() {
-        let value = (start & !mask) | (start.wrapping_add(i as u128) & mask);
-        let mut block = value.to_be_bytes();
-        aes.encrypt(&mut block);
-        xor_into(chunk, &block);
-    }
-    Ok(out)
+    Ok(aes_keystream(&aes, data, |i| (start & !mask) | (start.wrapping_add(i) & mask)))
 }
 
 // AES-GCM (NIST SP 800-38D), with any IV length and any of the tag lengths WebCrypto allows: the tag truncated.
@@ -1006,9 +1039,9 @@ fn gcm_tag_length(p: &Params) -> Outcome<usize> {
 }
 // The ciphertext of `data` (encrypting and decrypting alike: GCM is a counter mode) and its full tag.
 fn gcm(aes: &Aes, iv: &[u8], aad: &[u8], data: &[u8], ciphertext_is_input: bool) -> (Vec<u8>, [u8; 16]) {
-    use ghash::universal_hash::{KeyInit as _, UniversalHash as _};
+    use ghash::universal_hash::UniversalHash as _;
     let mut h = [0u8; 16];
-    aes.encrypt(&mut h);
+    aes.encrypt(std::slice::from_mut(&mut h));
     let ghash_of = |parts: &[&[u8]], lengths: [u64; 2]| -> [u8; 16] {
         let mut g = ghash::GHash::new(&h.into());
         for part in parts {
@@ -1028,19 +1061,13 @@ fn gcm(aes: &Aes, iv: &[u8], aad: &[u8], data: &[u8], ciphertext_is_input: bool)
     } else {
         ghash_of(&[iv], [0, iv.len() as u64 * 8])
     };
-    let mut out = data.to_vec();
-    let mut counter = j0;
-    for chunk in out.chunks_mut(16) {
-        let low = u32::from_be_bytes(counter[12..].try_into().unwrap()).wrapping_add(1);
-        counter[12..].copy_from_slice(&low.to_be_bytes());
-        let mut block = counter;
-        aes.encrypt(&mut block);
-        xor_into(chunk, &block);
-    }
+    // (…from the block after J0, only its last 32 bits incrementing)
+    let start = u128::from_be_bytes(j0);
+    let out = aes_keystream(aes, data, |i| (start & !0xffff_ffff) | (start.wrapping_add(1 + i) & 0xffff_ffff));
     let ciphertext = if ciphertext_is_input { data } else { &out };
     let mut tag = ghash_of(&[aad, ciphertext], [aad.len() as u64 * 8, ciphertext.len() as u64 * 8]);
     let mut e_j0 = j0;
-    aes.encrypt(&mut e_j0);
+    aes.encrypt(std::slice::from_mut(&mut e_j0));
     xor_into(&mut tag, &e_j0);
     (out, tag)
 }
@@ -1089,7 +1116,7 @@ fn aes_kw_wrap(key: &Key, data: &[u8]) -> Outcome<Vec<u8>> {
             let mut b = [0u8; 16];
             b[..8].copy_from_slice(&a);
             b[8..].copy_from_slice(ri);
-            aes.encrypt(&mut b);
+            aes.encrypt(std::slice::from_mut(&mut b));
             let t = (n * j + i + 1) as u64;
             a = (u64::from_be_bytes(b[..8].try_into().unwrap()) ^ t).to_be_bytes();
             ri.copy_from_slice(&b[8..]);
@@ -1111,7 +1138,7 @@ fn aes_kw_unwrap(key: &Key, data: &[u8]) -> Outcome<Vec<u8>> {
             let mut b = [0u8; 16];
             b[..8].copy_from_slice(&(u64::from_be_bytes(a) ^ t).to_be_bytes());
             b[8..].copy_from_slice(&r[i]);
-            aes.decrypt(&mut b);
+            aes.decrypt(std::slice::from_mut(&mut b));
             a.copy_from_slice(&b[..8]);
             r[i].copy_from_slice(&b[8..]);
         }
@@ -1141,8 +1168,13 @@ fn rsa_jwk_alg(alg: Alg, hash: Hash) -> String {
         _ => format!("RSA-OAEP-{}", hash.digits()),
     }
 }
-fn big(member: &Option<String>) -> Outcome<rsa::BigUint> {
-    Jwk::bytes(member).map(|b| rsa::BigUint::from_bytes_be(&b))
+// A JWK's Base64urlUInt: a number in the fewest octets that represent it (RFC 7518 §2).
+fn big(member: &Option<String>) -> Outcome<BoxedUint> {
+    let bytes = Jwk::bytes(member)?;
+    if bytes.len() > 1 && bytes[0] == 0 {
+        return data_error("a JWK's number has no leading zero octet");
+    }
+    Ok(BoxedUint::from_be_slice_vartime(&bytes))
 }
 fn spki_der<K: spki::EncodePublicKey>(key: &K) -> Outcome<Vec<u8>> {
     key.to_public_key_der().map(|d| d.as_bytes().to_vec()).or_else(|_| data_error("the key cannot be encoded"))
@@ -1151,21 +1183,51 @@ fn pkcs8_der<K: pkcs8::EncodePrivateKey>(key: &K) -> Outcome<Vec<u8>> {
     key.to_pkcs8_der().map(|d| d.as_bytes().to_vec()).or_else(|_| data_error("the key cannot be encoded"))
 }
 
-// An RSA public key from its SubjectPublicKeyInfo (rsaEncryption's) — of up to 16384 bits, as Chrome takes: the
-// crate's own parse refuses one over 4096.
-const RSA_ENCRYPTION: spki::ObjectIdentifier = spki::ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.1");
-fn rsa_public_key(der: &[u8]) -> Option<rsa::RsaPublicKey> {
+// The longest modulus a key has, in bits: as Chrome takes.
+const MAX_RSA_BITS: u32 = 16384;
+// An RSA public key from its SubjectPublicKeyInfo (rsaEncryption's, its parameters NULL: RFC 3279 §2.3.1) — of up to MAX_RSA_BITS: the crate's own parse
+// refuses one over 8192, and one under 1024.
+fn rsa_public_key(der: &[u8]) -> Option<rsa::PublicKey> {
     let info = spki::SubjectPublicKeyInfoRef::try_from(der).ok()?;
-    if info.algorithm.oid != RSA_ENCRYPTION {
+    if info.algorithm != rsa::pkcs1::ALGORITHM_ID {
         return None;
     }
-    let key = rsa::pkcs1::RsaPublicKey::try_from(info.subject_public_key.as_bytes()?).ok()?;
-    rsa_public_from(rsa::BigUint::from_bytes_be(key.modulus.as_bytes()), rsa::BigUint::from_bytes_be(key.public_exponent.as_bytes()))
+    let key = rsa::pkcs1::RsaPublicKeyRef::try_from(info.subject_public_key.as_bytes()?).ok()?;
+    let [n, e] = [key.modulus, key.public_exponent].map(|x| BoxedUint::from_be_slice_vartime(x.as_bytes()));
+    rsa_public_from(n, e)
 }
-// …and from its modulus and exponent: a modulus odd and of up to 16384 bits, an exponent odd, from 3 and below it.
-fn rsa_public_from(n: rsa::BigUint, e: rsa::BigUint) -> Option<rsa::RsaPublicKey> {
-    let odd = |x: &rsa::BigUint| x.to_bytes_be().last().is_some_and(|b| b & 1 == 1);
-    (n.bits() <= 16384 && odd(&n) && odd(&e) && e >= rsa::BigUint::from(3u32) && e < n).then(|| rsa::RsaPublicKey::new_unchecked(n, e))
+// …and from its modulus and exponent: a modulus odd and of up to MAX_RSA_BITS, an exponent odd, from 3 and below it.
+fn rsa_public_from(n: BoxedUint, e: BoxedUint) -> Option<rsa::PublicKey> {
+    let odd = |x: &BoxedUint| x.as_odd_vartime().is_some();
+    (n.bit_width() <= MAX_RSA_BITS && odd(&n) && odd(&e) && e >= BoxedUint::from(3u32) && e < n).then(|| rsa::PublicKey::new_unchecked(n, e))
+}
+// An RSA private key from its PrivateKeyInfo (rsaEncryption's: the crate's own parse takes an id-RSASSA-PSS one too).
+fn rsa_private_key(der: &[u8]) -> Option<rsa::PrivateKey> {
+    let info = pkcs8::PrivateKeyInfoRef::try_from(der).ok()?;
+    if info.algorithm != rsa::pkcs1::ALGORITHM_ID {
+        return None;
+    }
+    let key = rsa::pkcs1::RsaPrivateKeyRef::try_from(info.private_key.as_bytes()).ok()?;
+    if key.version() != rsa::pkcs1::Version::TwoPrime {
+        return None;
+    }
+    let parts = [key.modulus, key.public_exponent, key.private_exponent, key.prime1, key.prime2, key.exponent1, key.exponent2, key.coefficient];
+    rsa_private_from(parts.map(|x| BoxedUint::from_be_slice_vartime(x.as_bytes())))
+}
+// …and from its components, each checked against the others (RFC 8017 §3.2). Its primes may be of any lengths, as Chrome
+// and Firefox take them: the crate keeps each in half the modulus's bits, and in all of them, at the cost of slower
+// operations, only where it is asked to.
+fn rsa_private_from([n, e, d, p, q, dp, dq, qi]: [BoxedUint; 8]) -> Option<rsa::PrivateKey> {
+    // (…its size first: the checks' cost grows with its square and more)
+    if n.bit_width() > MAX_RSA_BITS || [&e, &d, &p, &q, &dp, &dq, &qi].into_iter().any(|x| x >= &n) {
+        return None;
+    }
+    let half = n.bit_width().div_ceil(2);
+    let balanced = p.bit_width() <= half && q.bit_width() <= half;
+    let from_components = if balanced { rsa::PrivateKey::from_components } else { rsa::PrivateKey::from_components_with_wide_primes };
+    let key = from_components(n, e, d, vec![p, q]).ok()?;
+    let crt = (key.dp()?, key.dq()?, &key.qinv()?.retrieve());
+    (crt == (&dp, &dq, &qi)).then_some(key)
 }
 
 fn rsa_import(alg: Alg, format: &str, data: KeyData, p: &Params, extractable: bool, usages: Usages) -> Outcome<Key> {
@@ -1179,8 +1241,7 @@ fn rsa_import(alg: Alg, format: &str, data: KeyData, p: &Params, extractable: bo
         }
         ("pkcs8", KeyData::Bytes(der)) => {
             allow(usages, private_usages)?;
-            let key = rsa::RsaPrivateKey::from_pkcs8_der(&der).or_else(|_| data_error("not an RSA PrivateKeyInfo"))?;
-            key.validate().or_else(|_| data_error("not a valid RSA key"))?;
+            let key = rsa_private_key(&der).map_or_else(|| data_error("not an RSA PrivateKeyInfo"), Ok)?;
             (Kind::Private, pkcs8_der(&key)?)
         }
         ("jwk", KeyData::Jwk(jwk)) => {
@@ -1200,15 +1261,8 @@ fn rsa_import(alg: Alg, format: &str, data: KeyData, p: &Params, extractable: bo
                 let key = rsa_public_from(n, e).map_or_else(|| data_error("not a valid RSA public key"), Ok)?;
                 (Kind::Public, spki_der(&key)?)
             } else {
-                let d = big(&jwk.d)?;
-                let primes = vec![big(&jwk.p)?, big(&jwk.q)?];
-                let (dp, dq, qi) = (big(&jwk.dp)?, big(&jwk.dq)?, big(&jwk.qi)?);
-                let key = rsa::RsaPrivateKey::from_components(n, e, d, primes).or_else(|_| data_error("not a valid RSA private key"))?;
-                key.validate().or_else(|_| data_error("not a valid RSA private key"))?;
-                let qinv = key.crt_coefficient();
-                if key.dp() != Some(&dp) || key.dq() != Some(&dq) || qinv.as_ref() != Some(&qi) {
-                    return data_error("the JWK's CRT parameters are not the key's");
-                }
+                let parts = [n, e, big(&jwk.d)?, big(&jwk.p)?, big(&jwk.q)?, big(&jwk.dp)?, big(&jwk.dq)?, big(&jwk.qi)?];
+                let key = rsa_private_from(parts).map_or_else(|| data_error("not a valid RSA private key"), Ok)?;
                 (Kind::Private, pkcs8_der(&key)?)
             }
         }
@@ -1223,13 +1277,13 @@ fn rsa_export(format: &str, key: &Key) -> Outcome<Exported> {
         "pkcs8" if key.kind == Kind::Private => Ok(Exported::Bytes(key.material.clone())),
         "spki" | "pkcs8" => fail("InvalidAccessError", format!("a {} key cannot be exported as {format}", key.kind.name())),
         "jwk" => {
-            let b = |n: &rsa::BigUint| Some(base64url_encode(&n.to_bytes_be()));
+            let b = |n: &BoxedUint| Some(base64url_encode(&n.to_be_bytes_trimmed_vartime()));
             let mut jwk = Jwk { alg: key.hash.map(|h| rsa_jwk_alg(key.alg, h)), ..Jwk::of(key, "RSA") };
             if key.kind == Kind::Private {
-                let k = rsa::RsaPrivateKey::from_pkcs8_der(&key.material).or_else(|_| data_error("not an RSA key"))?;
+                let k = rsa_private_key(&key.material).map_or_else(|| data_error("not an RSA key"), Ok)?;
                 let [p, q] = [&k.primes()[0], &k.primes()[1]];
                 (jwk.n, jwk.e, jwk.d, jwk.p, jwk.q) = (b(k.n()), b(k.e()), b(k.d()), b(p), b(q));
-                (jwk.dp, jwk.dq, jwk.qi) = (k.dp().and_then(b), k.dq().and_then(b), k.crt_coefficient().as_ref().and_then(b));
+                (jwk.dp, jwk.dq, jwk.qi) = (k.dp().and_then(b), k.dq().and_then(b), k.qinv().and_then(|qi| b(&qi.retrieve())));
             } else {
                 let k = rsa_public_key(&key.material).map_or_else(|| data_error("not an RSA key"), Ok)?;
                 (jwk.n, jwk.e) = (b(k.n()), b(k.e()));
@@ -1245,82 +1299,17 @@ fn rsa_generate(p: &Params, usages: Usages) -> Outcome<Generated> {
     allow(usages, public_usages | private_usages)?;
     let hash = p.hash()?;
     let bits = p.modulus_length.unwrap_or(0);
-    let exponent = p.public_exponent.as_deref().unwrap_or_default();
-    // (…an exponent an odd integer from 3, and a modulus Chrome generates — 256 to 16384 bits, a whole number of bytes)
-    let odd_from_3 = exponent.last().is_some_and(|&b| b & 1 == 1) && (exponent.iter().rev().skip(1).any(|&b| b != 0) || exponent.last() >= Some(&3));
-    if !odd_from_3 || !(256..=16384).contains(&bits) || bits % 8 != 0 {
+    let exponent = BoxedUint::from_be_slice_vartime(p.public_exponent.as_deref().unwrap_or_default());
+    // (…an exponent odd, from 3 and of those a private key may have, and a modulus Chrome generates — 256 to 16384 bits,
+    // a whole number of bytes)
+    let valid_exponent = exponent.as_odd_vartime().is_some() && exponent >= BoxedUint::from(3u32) && exponent <= BoxedUint::from(rsa::PublicKey::MAX_PUB_EXPONENT);
+    if !valid_exponent || !(256..=MAX_RSA_BITS).contains(&bits) || bits % 8 != 0 {
         return operation_error("the RSA parameters cannot be generated");
     }
-    let private = rsa_private_key(bits as usize, &rsa::BigUint::from_bytes_be(exponent)).map_or_else(|| operation_error("the RSA key could not be generated"), Ok)?;
-    let public = Key { hash: Some(hash), extractable: true, usages: usages & public_usages, ..Key::new(Kind::Public, p.alg, spki_der(&private.to_public_key())?) };
+    let private = rsa::PrivateKey::new_with_exp_unchecked(&mut getrandom::SysRng, bits as usize, exponent).or_else(|_| operation_error("the RSA key could not be generated"))?;
+    let public = Key { hash: Some(hash), extractable: true, usages: usages & public_usages, ..Key::new(Kind::Public, p.alg, spki_der(private.as_public_key())?) };
     let private = Key { hash: Some(hash), usages: usages & private_usages, ..Key::new(Kind::Private, p.alg, pkcs8_der(&private)?) };
     Ok(Generated::Pair(public, private))
-}
-
-// An RSA key of `bits` (a whole number of bytes) and exponent `e`: two primes of half the bits each — again where they
-// make no key of `e` (an exponent sharing a factor with p - 1) — None where the exponent makes none at all.
-fn rsa_private_key(bits: usize, e: &rsa::BigUint) -> Option<rsa::RsaPrivateKey> {
-    for _ in 0..64 {
-        let (p, q) = (random_prime(bits / 2), random_prime(bits - bits / 2));
-        if let Ok(key) = rsa::RsaPrivateKey::from_p_q(p, q, e.clone()) {
-            if key.n().bits() == bits {
-                return Some(key);
-            }
-        }
-    }
-    None
-}
-// The odd primes below 2^16, which a prime candidate is sieved by.
-fn small_primes() -> &'static [u32] {
-    static PRIMES: std::sync::OnceLock<Vec<u32>> = std::sync::OnceLock::new();
-    PRIMES.get_or_init(|| {
-        let mut composite = vec![false; 1 << 16];
-        (3..1u32 << 16).step_by(2).filter(|&n| {
-            if composite[n as usize] {
-                return false;
-            }
-            (n * n..1 << 16).step_by(2 * n as usize).for_each(|m| composite[m as usize] = true);
-            true
-        }).collect()
-    })
-}
-// A random prime of `bits` bits, its top two set (so that two make a modulus of twice the bits): the odd numbers of a
-// window from a random start, those with a factor below 2^16 sieved out, the rest tested — Fermat to base 2 first,
-// which turns nearly every composite away at one modular exponentiation, then Miller–Rabin and Lucas. (num-bigint-dig's
-// own `gen_prime`, which `RsaPrivateKey::new` takes its primes from, sieves only to 53 and draws a new start at every
-// failure: three times the exponentiations, an RSA-2048 key in 79 ms where OpenSSL takes 24.)
-fn random_prime(bits: usize) -> rsa::BigUint {
-    use num_bigint_dig::ToBigUint as _;
-    const WINDOW: usize = 1 << 12;
-    let two = 2u32.to_biguint().unwrap();
-    loop {
-        let mut bytes = random_bytes(bits.div_ceil(8));
-        let top = bits - (bytes.len() - 1) * 8;
-        bytes[0] &= ((1u16 << top) - 1) as u8;
-        bytes[0] |= (3u16 << top >> 2) as u8;
-        *bytes.last_mut().unwrap() |= 1;
-        let start = rsa::BigUint::from_bytes_be(&bytes);
-        let mut composite = vec![false; WINDOW];
-        for &p in small_primes() {
-            let r = bytes.iter().fold(0u64, |r, &b| (r << 8 | b as u64) % p as u64);
-            // (…the first k with p | start + 2k: 2k ≡ -start, k ≡ -start · 2⁻¹ (mod p))
-            let mut k = ((p as u64 - r) % p as u64 * (p as u64 + 1) / 2 % p as u64) as usize;
-            while k < WINDOW {
-                composite[k] = true;
-                k += p as usize;
-            }
-        }
-        for k in (0..WINDOW).filter(|&k| !composite[k]) {
-            let candidate = &start + rsa::BigUint::from(2 * k as u64);
-            if candidate.bits() != bits {
-                break;
-            }
-            let minus_one = &candidate - 1u32;
-            if two.modpow(&minus_one, &candidate) == 1u32.to_biguint().unwrap() && num_bigint_dig::prime::probably_prime(&candidate, 5) {
-                return candidate;
-            }
-        }
-    }
 }
 
 fn rsa_sign(p: &Params, key: &Key, data: &[u8]) -> Outcome<Vec<u8>> {
@@ -1328,10 +1317,15 @@ fn rsa_sign(p: &Params, key: &Key, data: &[u8]) -> Outcome<Vec<u8>> {
         return fail("InvalidAccessError", "only a private key signs");
     }
     let hash = key.hash.unwrap_or(Hash::Sha256);
-    let private = rsa::RsaPrivateKey::from_pkcs8_der(&key.material).or_else(|_| operation_error("not an RSA key"))?;
+    let private = rsa_private_key(&key.material).map_or_else(|| operation_error("not an RSA key"), Ok)?;
     let digest = hash.digest(data);
+    let salt_len = p.salt_length.unwrap_or(0) as usize;
+    // (…a salt its encoded message has no room for refused before it is drawn: EMSA-PSS-ENCODE step 3, RFC 8017 §9.1.1)
+    if p.alg == Alg::RsaPss && digest.len() + salt_len + 2 > (private.n().bit_width() as usize - 1).div_ceil(8) {
+        return operation_error("the key is too short for the digest and the salt");
+    }
     let signed = with_digest!(hash, D => if p.alg == Alg::RsaPss {
-        private.sign_with_rng(&mut rand_core::OsRng, rsa::Pss::new_with_salt::<D>(p.salt_length.unwrap_or(0) as usize), &digest)
+        private.sign(rsa::Pss::<D>::new_with_salt(salt_len), &digest)
     } else {
         private.sign(rsa::Pkcs1v15Sign::new::<D>(), &digest)
     });
@@ -1346,7 +1340,7 @@ fn rsa_verify(p: &Params, key: &Key, signature: &[u8], data: &[u8]) -> Outcome<b
     let public = rsa_public_key(&key.material).map_or_else(|| operation_error("not an RSA key"), Ok)?;
     let digest = hash.digest(data);
     Ok(with_digest!(hash, D => if p.alg == Alg::RsaPss {
-        public.verify(rsa::Pss::new_with_salt::<D>(p.salt_length.unwrap_or(0) as usize), &digest, signature)
+        public.verify(rsa::Pss::<D>::new_with_salt(p.salt_length.unwrap_or(0) as usize), &digest, signature)
     } else {
         public.verify(rsa::Pkcs1v15Sign::new::<D>(), &digest, signature)
     })
@@ -1364,7 +1358,8 @@ fn mgf1(hash: Hash, seed: &[u8], len: usize) -> Vec<u8> {
     out.truncate(len);
     out
 }
-// RSAES-OAEP (RFC 8017 §7.1), its label any bytes.
+// RSAES-OAEP (RFC 8017 §7.1), over the crate's bare RSA: its own refuses a public exponent of more than 33 bits, and
+// takes a message whose first octet is not zero, which step 3.g makes a decryption error.
 fn rsa_oaep_encrypt(p: &Params, key: &Key, data: &[u8]) -> Outcome<Vec<u8>> {
     if key.kind != Kind::Public {
         return fail("InvalidAccessError", "only a public key encrypts");
@@ -1384,15 +1379,15 @@ fn rsa_oaep_encrypt(p: &Params, key: &Key, data: &[u8]) -> Outcome<Vec<u8>> {
     let mut masked_seed = seed;
     xor_into(&mut masked_seed, &mgf1(hash, &db, h_len));
     let em = [&[0u8][..], &masked_seed, &db].concat();
-    let c = rsa::hazmat::rsa_encrypt(&public, &rsa::BigUint::from_bytes_be(&em)).or_else(|_| operation_error("the RSA encryption failed"))?;
-    Ok(left_pad(c.to_bytes_be(), k))
+    let c = rsa::hazmat::rsa_encrypt(&public, &BoxedUint::from_be_slice_vartime(&em)).or_else(|_| operation_error("the RSA encryption failed"))?;
+    Ok(octets(&c, k))
 }
 fn rsa_oaep_decrypt(p: &Params, key: &Key, data: &[u8]) -> Outcome<Vec<u8>> {
     if key.kind != Kind::Private {
         return fail("InvalidAccessError", "only a private key decrypts");
     }
     let hash = key.hash.unwrap_or(Hash::Sha1);
-    let private = rsa::RsaPrivateKey::from_pkcs8_der(&key.material).or_else(|_| operation_error("not an RSA key"))?;
+    let private = rsa_private_key(&key.material).map_or_else(|| operation_error("not an RSA key"), Ok)?;
     let (k, h_len) = (private.size(), hash.digest(b"").len());
     fn failed<T>() -> Outcome<T> {
         operation_error("the RSA decryption failed")
@@ -1400,12 +1395,9 @@ fn rsa_oaep_decrypt(p: &Params, key: &Key, data: &[u8]) -> Outcome<Vec<u8>> {
     if data.len() != k || k < 2 * h_len + 2 {
         return failed();
     }
-    let c = rsa::BigUint::from_bytes_be(data);
-    if &c >= private.n() {
-        return failed();
-    }
-    let m = rsa::hazmat::rsa_decrypt_and_check(&private, Some(&mut rand_core::OsRng), &c).or_else(|_| failed())?;
-    let em = left_pad(m.to_bytes_be(), k);
+    let c = BoxedUint::from_be_slice(data, private.n_bits_precision()).or_else(|_| failed())?;
+    let m = rsa::hazmat::rsa_decrypt_and_check(&private, Some(&mut getrandom::SysRng), &c).or_else(|_| failed())?;
+    let em = octets(&m, k);
     let (masked_seed, masked_db) = em[1..].split_at(h_len);
     let mut seed = masked_seed.to_vec();
     xor_into(&mut seed, &mgf1(hash, masked_db, h_len));
@@ -1419,8 +1411,10 @@ fn rsa_oaep_decrypt(p: &Params, key: &Key, data: &[u8]) -> Outcome<Vec<u8>> {
     }
     Ok(rest[one.unwrap_or(0) + 1..].to_vec())
 }
-fn left_pad(bytes: Vec<u8>, len: usize) -> Vec<u8> {
-    if bytes.len() >= len { bytes } else { [vec![0u8; len - bytes.len()], bytes].concat() }
+// A number below the modulus as its `k` octets (I2OSP, RFC 8017 §4.1): its storage is whole words, no shorter.
+fn octets(x: &BoxedUint, k: usize) -> Vec<u8> {
+    let bytes = x.to_be_bytes();
+    bytes[bytes.len() - k..].to_vec()
 }
 
 // ── the NIST curves (ECDSA, ECDH) ──
@@ -1436,15 +1430,15 @@ fn ec_point(curve: Curve, sec1: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     on_curve!(curve, m => {
-        use m::elliptic_curve::sec1::ToEncodedPoint as _;
-        m::PublicKey::from_sec1_bytes(sec1).ok().map(|k| k.to_encoded_point(false).as_bytes().to_vec())
+        use m::elliptic_curve::sec1::ToSec1Point as _;
+        m::PublicKey::from_sec1_bytes(sec1).ok().map(|k| k.to_sec1_point(false).as_bytes().to_vec())
     })
 }
 // A private key's scalar (`field_len` bytes) and its public point (uncompressed) — None for no scalar of the curve.
 fn ec_secret(curve: Curve, scalar: &[u8]) -> Option<Vec<u8>> {
     on_curve!(curve, m => {
-        use m::elliptic_curve::sec1::ToEncodedPoint as _;
-        m::SecretKey::from_slice(scalar).ok().map(|k| k.public_key().to_encoded_point(false).as_bytes().to_vec())
+        use m::elliptic_curve::sec1::ToSec1Point as _;
+        m::SecretKey::from_slice(scalar).ok().map(|k| k.public_key().to_sec1_point(false).as_bytes().to_vec())
     })
 }
 // The public point of an EC key: its own, or its private scalar's.
@@ -1554,28 +1548,26 @@ fn ec_generate(p: &Params, usages: Usages) -> Outcome<Generated> {
     let (public_usages, private_usages) = ec_usages(p.alg);
     allow(usages, public_usages | private_usages)?;
     let curve = p.named_curve.as_deref().and_then(Curve::named).map_or_else(|| fail("NotSupportedError", "not a supported curve"), Ok)?;
-    let scalar = on_curve!(curve, m => m::SecretKey::random(&mut rand_core::OsRng).to_bytes().to_vec());
+    let scalar = on_curve!(curve, m => {
+        use m::elliptic_curve::Generate as _;
+        m::SecretKey::generate().to_bytes().to_vec()
+    });
     let point = ec_secret(curve, &scalar).map_or_else(|| operation_error("the key could not be generated"), Ok)?;
     let public = Key { curve: Some(curve), extractable: true, usages: usages & public_usages, ..Key::new(Kind::Public, p.alg, point) };
     let private = Key { curve: Some(curve), usages: usages & private_usages, ..Key::new(Kind::Private, p.alg, scalar) };
     Ok(Generated::Pair(public, private))
 }
 
-// The digest ECDSA signs, as a field element's bytes: a shorter one padded on the left (the integer it is), a longer one
-// left to the curve's truncation.
-fn ecdsa_prehash(curve: Curve, p: &Params, data: &[u8]) -> Outcome<Vec<u8>> {
-    Ok(left_pad(p.hash()?.digest(data), curve.field_len()))
-}
 fn ecdsa_sign(p: &Params, key: &Key, data: &[u8]) -> Outcome<Vec<u8>> {
     if key.kind != Kind::Private {
         return fail("InvalidAccessError", "only a private key signs");
     }
     let curve = key.curve()?;
-    let prehash = ecdsa_prehash(curve, p, data)?;
+    let digest = p.hash()?.digest(data);
     let signed = on_curve!(curve, m => {
         use m::ecdsa::signature::hazmat::PrehashSigner as _;
         m::ecdsa::SigningKey::from_slice(&key.material).ok().and_then(|k| {
-            let s: Result<m::ecdsa::Signature, _> = k.sign_prehash(&prehash);
+            let s: Result<m::ecdsa::Signature, _> = k.sign_prehash(&digest);
             s.ok().map(|s| s.to_bytes().to_vec())
         })
     });
@@ -1586,11 +1578,11 @@ fn ecdsa_verify(p: &Params, key: &Key, signature: &[u8], data: &[u8]) -> Outcome
         return fail("InvalidAccessError", "only a public key verifies");
     }
     let curve = key.curve()?;
-    let prehash = ecdsa_prehash(curve, p, data)?;
+    let digest = p.hash()?.digest(data);
     Ok(on_curve!(curve, m => {
         use m::ecdsa::signature::hazmat::PrehashVerifier as _;
         match (m::ecdsa::VerifyingKey::from_sec1_bytes(&key.material), m::ecdsa::Signature::from_slice(signature)) {
-            (Ok(k), Ok(s)) => k.verify_prehash(&prehash, &s).is_ok(),
+            (Ok(k), Ok(s)) => k.verify_prehash(&digest, &s).is_ok(),
             _ => false,
         }
     }))
@@ -1665,11 +1657,11 @@ fn okp_import(alg: Alg, format: &str, data: KeyData, extractable: bool, usages: 
         }
         ("pkcs8", KeyData::Bytes(der)) => {
             allow(usages, private_usages)?;
-            let info = pkcs8::PrivateKeyInfo::try_from(der.as_slice()).or_else(|_| data_error("not a PrivateKeyInfo"))?;
+            let info = pkcs8::PrivateKeyInfoRef::try_from(der.as_slice()).or_else(|_| data_error("not a PrivateKeyInfo"))?;
             if info.algorithm.oid != okp_oid(alg) || info.algorithm.parameters.is_some() {
                 return data_error("not a key of the algorithm");
             }
-            let curve_private_key = OctetStringRef::from_der(info.private_key).or_else(|_| data_error("not a CurvePrivateKey"))?;
+            let curve_private_key = <&OctetStringRef>::from_der(info.private_key.as_bytes()).or_else(|_| data_error("not a CurvePrivateKey"))?;
             (Kind::Private, bytes32(curve_private_key.as_bytes())?.to_vec())
         }
         ("raw", KeyData::Bytes(bytes)) => {
@@ -1719,7 +1711,7 @@ fn okp_export(format: &str, key: &Key) -> Outcome<Exported> {
         }
         "pkcs8" if key.kind == Kind::Private => {
             let inner = encoded(OctetStringRef::new(&key.material).and_then(|o| o.to_der()))?;
-            encoded(pkcs8::PrivateKeyInfo::new(algorithm, &inner).to_der()).map(Exported::Bytes)
+            encoded(OctetStringRef::new(&inner).and_then(|key| pkcs8::PrivateKeyInfoRef::new(algorithm, key).to_der())).map(Exported::Bytes)
         }
         "spki" | "raw" | "pkcs8" => fail("InvalidAccessError", format!("a {} key cannot be exported as {format}", key.kind.name())),
         "jwk" => {
@@ -2217,7 +2209,7 @@ fn random_fill_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     let (ptr, n) = (view.data() as *mut u8, view.byte_length());
     if n != 0 && !ptr.is_null() {
         // SAFETY: the view's own bytes, written while the op runs.
-        rand_core::OsRng.fill_bytes(unsafe { std::slice::from_raw_parts_mut(ptr, n) });
+        fill_random(unsafe { std::slice::from_raw_parts_mut(ptr, n) });
     }
 }
 // __dom.cryptoRandomUUID() -> a version 4 UUID (RFC 9562 §5.4), lowercase.
@@ -2285,6 +2277,46 @@ mod tests {
     }
 
     #[test]
+    fn aes_counters_wrap_within_their_bits() {
+        // CTR over 700 blocks, the counter's low 8 bits wrapping (at most 256 blocks) or its low 12, each block as it is
+        // encrypted alone.
+        let key = secret(Alg::AesCtr, hex("2b7e151628aed2a6abf7158809cf4f3c"), Usages::ENCRYPT);
+        let mut p = Params::new(Alg::AesCtr);
+        for (length, blocks) in [(8, 256usize), (12, 700)] {
+            let counter = |i: usize| hex(&format!("f0f1f2f3f4f5f6f7f8f9fafbfcfd{:04x}", (0x0ff0 + i) % (1 << length)));
+            (p.length, p.counter) = (Some(length), Some(counter(0)));
+            let data: Vec<u8> = (0..blocks * 16 - 5).map(|i| i as u8).collect();
+            let whole = encrypt(&p, &key, &data).unwrap();
+            let alone: Vec<u8> = data.chunks(16).enumerate().flat_map(|(i, block)| {
+                p.counter = Some(counter(i));
+                encrypt(&p, &key, block).unwrap()
+            }).collect();
+            assert!(whole == alone);
+        }
+        // GCM of an iv whose J0 ends in fffffffe: only its last 32 bits wrap (the ciphertext and tag OpenSSL's).
+        let key = secret(Alg::AesGcm, hex("feffe9928665731c6d6a8f9467308308"), Usages::ENCRYPT);
+        let mut p = Params::new(Alg::AesGcm);
+        p.iv = Some(hex("7aefb2a1276c674c995d8175b1000d4b"));
+        let out = encrypt(&p, &key, &[0; 48]).unwrap();
+        assert_eq!(out, hex("0efc8e6b5fa1957e7bf329bd5729a61684884385d4fc3966f21d0f13adbf2bdad0e5236edbe501b33c2d65742b085d0184c9cf352dbecbc0c2a323642dc40eec"));
+    }
+
+    #[test]
+    fn aes_cbc_chains_every_block() {
+        // Each block as it is encrypted alone, the ciphertext before it its iv.
+        let key = secret(Alg::AesCbc, hex("2b7e151628aed2a6abf7158809cf4f3c"), Usages::ENCRYPT | Usages::DECRYPT);
+        let with_iv = |iv: &[u8]| Params { iv: Some(iv.to_vec()), ..Params::new(Alg::AesCbc) };
+        let data: Vec<u8> = (0..1600).map(|i| i as u8).collect();
+        let whole = encrypt(&with_iv(&[9; 16]), &key, &data).unwrap();
+        let mut iv = vec![9; 16];
+        for (block, encrypted) in data.chunks(16).zip(whole.chunks(16)) {
+            iv = encrypt(&with_iv(&iv), &key, block).unwrap()[..16].to_vec();
+            assert_eq!(iv, encrypted);
+        }
+        assert!(decrypt(&with_iv(&[9; 16]), &key, &whole).unwrap() == data);
+    }
+
+    #[test]
     fn aes_kw_matches_rfc_3394() {
         let kek = secret(Alg::AesKw, hex("000102030405060708090a0b0c0d0e0f"), Usages::WRAP_KEY | Usages::UNWRAP_KEY);
         let wrapped = aes_kw_wrap(&kek, &hex("00112233445566778899aabbccddeeff")).unwrap();
@@ -2295,13 +2327,21 @@ mod tests {
         assert!(aes_kw_unwrap(&kek, &bad).is_err());
     }
 
+    // An RSA key pair of `bits`, over SHA-256 and of the exponent 65537, with every usage its algorithm's keys have.
+    fn rsa_pair(alg: Alg, bits: u32) -> (Key, Key) {
+        let mut p = Params::new(alg);
+        (p.hash, p.modulus_length, p.public_exponent) = (Some(Hash::Sha256), Some(bits), Some(vec![1, 0, 1]));
+        let (public_usages, private_usages) = rsa_usages(alg);
+        match generate_key(&p, true, public_usages | private_usages).unwrap() {
+            Generated::Pair(public, private) => (public, private),
+            Generated::One(_) => unreachable!(),
+        }
+    }
+
     #[test]
     fn rsa_oaep_round_trips_with_any_label() {
+        let (public, private) = rsa_pair(Alg::RsaOaep, 1024);
         let mut p = Params::new(Alg::RsaOaep);
-        p.hash = Some(Hash::Sha256);
-        p.modulus_length = Some(1024);
-        p.public_exponent = Some(vec![1, 0, 1]);
-        let Generated::Pair(public, private) = generate_key(&p, true, Usages::ENCRYPT | Usages::DECRYPT).unwrap() else { panic!() };
         p.label = Some(vec![0xff, 0x00, 0xfe]);
         let c = encrypt(&p, &public, b"hello").unwrap();
         assert_eq!(decrypt(&p, &private, &c).unwrap(), b"hello");
@@ -2311,14 +2351,138 @@ mod tests {
 
     #[test]
     fn rsa_keys_are_their_size_and_sign() {
-        let t = std::time::Instant::now();
         for bits in [512, 1024, 2048] {
-            let key = rsa_private_key(bits, &rsa::BigUint::from(65537u32)).unwrap();
-            assert_eq!(key.n().bits(), bits);
-            key.validate().unwrap();
+            let (public, private) = rsa_pair(Alg::RsaPkcs1, bits);
+            assert_eq!(public.rsa_info(), Some((bits, vec![1, 0, 1])));
+            assert_eq!(private.rsa_info(), public.rsa_info());
+            let p = Params::new(Alg::RsaPkcs1);
+            let signature = sign(&p, &private, b"data").unwrap();
+            assert_eq!(signature.len(), bits as usize / 8);
+            assert!(verify(&p, &public, &signature, b"data").unwrap());
+            assert!(!verify(&p, &public, &signature, b"date").unwrap());
         }
-        eprintln!("three keys in {:?}", t.elapsed());
-        assert!(rsa_private_key(512, &rsa::BigUint::from(4u32)).is_none());
+    }
+
+    #[test]
+    fn rsa_keys_are_generated_of_a_valid_exponent_and_size() {
+        let made = |bits: u32, exponent: &[u8]| {
+            let mut p = Params::new(Alg::RsaPkcs1);
+            (p.hash, p.modulus_length, p.public_exponent) = (Some(Hash::Sha256), Some(bits), Some(exponent.to_vec()));
+            generate_key(&p, true, Usages::SIGN).map(|_| ()).map_err(|f| f.name)
+        };
+        assert_eq!(made(512, &[3]), Ok(()));
+        assert_eq!(made(512, &[0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1]), Ok(()));
+        // (…none, 1, 4, one of 34 bits and one longer than the modulus)
+        for exponent in [&[][..], &[1], &[4], &[2, 0, 0, 0, 1], &[1; 80]] {
+            assert_eq!(made(512, exponent), Err("OperationError"));
+        }
+        for bits in [0, 248, 1001, 16392] {
+            assert_eq!(made(bits, &[1, 0, 1]), Err("OperationError"));
+        }
+    }
+
+    // An RSA key's PKCS #8 imported for signing.
+    fn rsa_pkcs8(der: Vec<u8>) -> Outcome<Key> {
+        let mut p = Params::new(Alg::RsaPkcs1);
+        p.hash = Some(Hash::Sha256);
+        import_key("pkcs8", KeyData::Bytes(der), &p, true, Usages::SIGN)
+    }
+
+    #[test]
+    fn rsa_primes_may_be_of_unequal_lengths() {
+        // A 512-bit modulus of a 320-bit prime and a 192-bit one, either first (Chrome and Firefox import and sign with both).
+        let n = hex("e2b4be4a80bb6b54a8913396e3fab046b2d02dca4e02f7d1e9db9cbe4c292995a8bc28c5104d1a0c03d7fb39f465c5d0321a06459e8a150827042c63e5debaaf");
+        let p = hex("feb1c4f9af87d49e6b6b0b2fe60f84b6850c593044ba9c8d2d2ce75c9438df8c049a74f17d7b60d7");
+        let q = hex("e3de3eca43ee8d6082b5858d91a800a974414f1b324b41e9");
+        let d = hex("6911e7d7d3ce09329565a6895a64076adcd90b3fe5e40e42ef9ad6fbb2b43b12d38252b99d78294baafa36b360156c1210d3ffe99b04a10cbbd6d275090725a1");
+        for primes in [[&p, &q], [&q, &p]] {
+            let [n, d, p, q] = [&n, &d, primes[0], primes[1]].map(|x| BoxedUint::from_be_slice_vartime(x));
+            let made = rsa::PrivateKey::from_components_with_wide_primes(n, BoxedUint::from(65537u32), d, vec![p, q]).unwrap();
+            let public = Key { usages: Usages::VERIFY, ..Key::new(Kind::Public, Alg::RsaPkcs1, spki_der(made.as_public_key()).unwrap()) };
+            let private = rsa_pkcs8(pkcs8_der(&made).unwrap()).unwrap();
+            let signature = sign(&Params::new(Alg::RsaPkcs1), &private, b"data").unwrap();
+            assert!(verify(&Params::new(Alg::RsaPkcs1), &public, &signature, b"data").unwrap());
+        }
+    }
+
+    #[test]
+    fn rsa_private_keys_are_checked() {
+        let (_, private) = rsa_pair(Alg::RsaPkcs1, 512);
+        assert_eq!(rsa_pkcs8(private.material.clone()).unwrap().material, private.material);
+        // (…its last component, the CRT coefficient, off by a bit)
+        let mut coefficient = private.material.clone();
+        *coefficient.last_mut().unwrap() ^= 1;
+        assert_eq!(rsa_pkcs8(coefficient).unwrap_err().name, "DataError");
+        // (…the same key under id-RSASSA-PSS)
+        use der::Encode as _;
+        let key = pkcs8::PrivateKeyInfoRef::try_from(private.material.as_slice()).unwrap().private_key;
+        let pss = spki::AlgorithmIdentifierRef { oid: spki::ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.10"), parameters: None };
+        assert_eq!(rsa_pkcs8(pkcs8::PrivateKeyInfoRef::new(pss, key).to_der().unwrap()).unwrap_err().name, "DataError");
+    }
+
+    #[test]
+    fn rsa_public_keys_are_encoded_as_their_specs_say() {
+        use der::Encode as _;
+        let (public, _) = rsa_pair(Alg::RsaPkcs1, 512);
+        let mut p = Params::new(Alg::RsaPkcs1);
+        p.hash = Some(Hash::Sha256);
+        let imported = |format: &str, data: KeyData| import_key(format, data, &p, true, Usages::VERIFY).map(|k| k.material).map_err(|f| f.name);
+        assert_eq!(imported("spki", KeyData::Bytes(public.material.clone())), Ok(public.material.clone()));
+        // (…its algorithm without the NULL parameters)
+        let mut info = spki::SubjectPublicKeyInfoRef::try_from(public.material.as_slice()).unwrap();
+        info.algorithm.parameters = None;
+        assert_eq!(imported("spki", KeyData::Bytes(info.to_der().unwrap())), Err("DataError"));
+        // (…a JWK's number with a leading zero octet)
+        let Exported::Jwk(jwk) = export_key("jwk", &public).unwrap() else { panic!() };
+        assert_eq!(imported("jwk", KeyData::Jwk(jwk.clone())), Ok(public.material.clone()));
+        let padded = Jwk { e: Some("AAEAAQ".to_owned()), ..jwk };
+        assert_eq!(imported("jwk", KeyData::Jwk(padded)), Err("DataError"));
+    }
+
+    #[test]
+    fn rsa_pss_salts_fit_their_key() {
+        // 512 bits hold a SHA-256 digest and a salt of 30 bytes — and one of 4 GB is refused before it is drawn.
+        let (public, private) = rsa_pair(Alg::RsaPss, 512);
+        let salted = |length: u32| Params { salt_length: Some(length), ..Params::new(Alg::RsaPss) };
+        let signature = sign(&salted(30), &private, b"data").unwrap();
+        assert!(verify(&salted(30), &public, &signature, b"data").unwrap());
+        assert!(!verify(&salted(u32::MAX), &public, &signature, b"data").unwrap());
+        let started = std::time::Instant::now();
+        for length in [31, u32::MAX] {
+            assert_eq!(sign(&salted(length), &private, b"data").unwrap_err().name, "OperationError");
+        }
+        assert!(started.elapsed().as_secs() < 1);
+    }
+
+    #[test]
+    fn rsa_private_keys_up_to_16384_bits() {
+        // Of two Mersenne primes, 2^9689 - 1 and one that makes the modulus 14112 bits or 19630.
+        let mersenne = |bits: usize| BoxedUint::from_be_slice_vartime(&[&[(1u8 << (bits % 8)) - 1][..], &vec![0xff; bits / 8]].concat());
+        for (other, bits) in [(4423, 14112), (9941, 19630)] {
+            use p256::elliptic_curve::bigint::{ConcatenatingMul as _, Resize as _};
+            let (p, q, e, one) = (mersenne(9689), mersenne(other), BoxedUint::from(65537u32), BoxedUint::one());
+            let totient = (&p - &one).concatenating_mul(&(&q - &one));
+            let d = e.clone().resize_unchecked(totient.bits_precision()).invert_mod(&totient.to_nz().unwrap()).unwrap();
+            let key = rsa::PrivateKey::from_components_with_wide_primes(p.concatenating_mul(&q), e, d, vec![p, q]).unwrap();
+            let imported = rsa_pkcs8(pkcs8_der(&key).unwrap()).map(|k| k.rsa_info().unwrap().0).map_err(|f| f.name);
+            assert_eq!(imported, if bits <= MAX_RSA_BITS { Ok(bits) } else { Err("DataError") });
+        }
+    }
+
+    #[test]
+    fn rsa_oaep_refuses_a_nonzero_first_octet() {
+        let (public, private) = rsa_pair(Alg::RsaOaep, 1024);
+        let p = Params::new(Alg::RsaOaep);
+        let c = encrypt(&p, &public, b"hello").unwrap();
+        let key = rsa_private_key(&private.material).unwrap();
+        let number = |bytes: &[u8]| BoxedUint::from_be_slice(bytes, 1024).unwrap();
+        let mut em = rsa::hazmat::rsa_decrypt_and_check(&key, Some(&mut getrandom::SysRng), &number(&c)).unwrap().to_be_bytes();
+        for first in [0, 1] {
+            em[0] = first;
+            let c = rsa::hazmat::rsa_encrypt(&key, &number(&em)).unwrap().to_be_bytes();
+            let outcome = decrypt(&p, &private, &c);
+            if first == 0 { assert_eq!(outcome.unwrap(), b"hello") } else { assert_eq!(outcome.unwrap_err().name, "OperationError") }
+        }
     }
 
     #[test]
@@ -2348,10 +2512,10 @@ mod tests {
 
     #[test]
     fn rsa_public_keys_up_to_16384_bits() {
-        let big = |bits: usize| rsa::BigUint::from_bytes_be(&[&[0xc0u8][..], &vec![0u8; bits / 8 - 2], &[1u8][..]].concat());
-        assert!(rsa_public_from(big(8192), rsa::BigUint::from(65537u32)).is_some());
-        assert!(rsa_public_from(big(16392), rsa::BigUint::from(65537u32)).is_none());
-        assert!(rsa_public_from(big(2048), rsa::BigUint::from(1u64 << 40 | 1)).is_some());
-        assert!(rsa_public_from(big(2048), rsa::BigUint::from(4u32)).is_none());
+        let big = |bits: usize| BoxedUint::from_be_slice_vartime(&[&[0xc0u8][..], &vec![0u8; bits / 8 - 2], &[1u8][..]].concat());
+        assert!(rsa_public_from(big(8192), BoxedUint::from(65537u32)).is_some());
+        assert!(rsa_public_from(big(16392), BoxedUint::from(65537u32)).is_none());
+        assert!(rsa_public_from(big(2048), BoxedUint::from(1u64 << 40 | 1)).is_some());
+        assert!(rsa_public_from(big(2048), BoxedUint::from(4u32)).is_none());
     }
 }
