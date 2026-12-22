@@ -35,7 +35,10 @@ RSpec.describe '<meta name=color-scheme>' do
     'purple"><meta name="color-scheme" content="dark'     => 'light',
     '"><meta name="color-scheme" content="dark'           => 'dark',
     'dark,"><meta name="color-scheme" content="dark'      => 'dark',
-    'dark"><style>html { color-scheme: light }</style><i' => 'light'
+    'dark"><style>html { color-scheme: light }</style><i' => 'light',
+    # (…a declared `normal` the page's too, and a list of no scheme there is the default one's: Chrome)
+    'dark"><style>html { color-scheme: normal }</style><i' => 'dark',
+    'dark"><style>html { color-scheme: purple }</style><i' => 'light'
   }.each do |content, shown|
     context "of #{content}" do
       let(:head) { %(<meta name="Color-Scheme" content="#{content}">) }

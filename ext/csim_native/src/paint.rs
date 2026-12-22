@@ -513,11 +513,15 @@ impl Painter<'_> {
         x > right || y > bottom || x + w < left || y + h < top
     }
 
+    // Whether `el` is shown in a dark colour scheme (CSS Color Adjustment 1 §2.2).
+    fn dark(&self, el: NodeId) -> bool {
+        crate::style::primary_style(self.arena, el).is_some_and(|s| self.engine.device().is_dark_color_scheme(s.get_inherited_ui().color_scheme_bits()))
+    }
     // What is under the canvas's background: an opaque `Canvas` of the root's colour scheme. A frame's document has none:
     // what is behind the frame shows through — but in a container of another colour scheme (CSS Color Adjustment 1 §2.4:
     // "to ensure that the content remains legible"), an about:blank's aside (Chrome's and Firefox's initial one).
     fn paint_canvas(&mut self, framed: Option<bool>) {
-        let dark = self.root.and_then(|root| crate::style::primary_style(self.arena, root)).is_some_and(|s| dark_scheme(&s));
+        let dark = self.root.is_some_and(|root| self.dark(root));
         let blank = self.arena.location.href() == "about:blank";
         if framed.is_none_or(|behind| self.root.is_some() && !blank && behind != dark) {
             let color = self.list.color(Color::rgba(CANVAS[usize::from(dark)], 1.0));
@@ -827,7 +831,7 @@ impl Painter<'_> {
         };
         self.clipped(el, m, true, |p| {
             p.list.cmds.extend([Cmd::Save, Cmd::Matrix(under), Cmd::Clip(edge), Cmd::Matrix(map), Cmd::Frame(p.list.frames.len()), Cmd::Restore]);
-            let dark = crate::style::primary_style(p.arena, el).is_some_and(|s| dark_scheme(&s));
+            let dark = p.dark(el);
             p.list.frames.push(Frame { container: el, view: View { map, canvas: p.view.canvas, reach }, dark, list: None });
         });
     }
@@ -1115,13 +1119,6 @@ fn around(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
 // The `opacity` of a box.
 fn opacity(arena: &RealmArena, id: NodeId) -> f64 {
     crate::geometry::box_style(arena, id).map_or(1.0, |s| f64::from(s.get_effects().opacity))
-}
-// Whether the used colour scheme of an element of style `s` is a dark one: `dark`, with no `light` the user would sooner
-// have (CSS Color Adjustment 1 §2.2).
-fn dark_scheme(s: &style::properties::ComputedValues) -> bool {
-    use style::values::specified::color::ColorSchemeFlags;
-    let scheme = s.get_inherited_ui().color_scheme_bits();
-    scheme.contains(ColorSchemeFlags::DARK) && !scheme.contains(ColorSchemeFlags::LIGHT)
 }
 // `Canvas` in a light colour scheme and in a dark one, as the style engine has it.
 const CANVAS: [[u8; 3]; 2] = [[255; 3], [30; 3]];
