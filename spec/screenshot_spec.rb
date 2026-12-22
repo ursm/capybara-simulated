@@ -841,6 +841,15 @@ RSpec.describe 'save_screenshot', engine_global: true do
     shot(s) {|_img, px, _path| expect(px.call(30, 20)).to all(be_within(2).of(178)) }
   end
 
+  # …all of it, a glyph that reaches past its advance or is larger than its input's font too: as many pixels as unfaded.
+  it 'fades a placeholder whole' do
+    ink = ->(opacity) {
+      s = page_with('<input placeholder="&#xc5;f">', css: "input{border:0;padding:0;margin:0;width:200px;height:100px;font:10px serif}input::placeholder{color:#000;font:italic 60px/100px serif;opacity:#{opacity}}")
+      shot(s) {|img, px, _path| (0...100).sum {|y| (0...img.width).count {|x| px.call(x, y)[0] < 250 } } }
+    }
+    expect(ink.call(0.5)).to be_within(40).of(ink.call(1))
+  end
+
   # `unicode-bidi: plaintext` takes a paragraph's direction from its first strong character outside any isolate (UAX #9
   # P2), as CSS Writing Modes says: an RLI…PDI around Latin text, then Hebrew, is a right-to-left paragraph — the
   # isolate first from the right, its Latin drawn left to right, the Hebrew left of it right to left.

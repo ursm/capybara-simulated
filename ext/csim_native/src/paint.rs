@@ -765,7 +765,7 @@ impl Painter<'_> {
         self.apart(reach, |p| p.paint_layers(page, layers))
     }
     // The rectangle of the canvas around all that `layers` can ink: None for nothing.
-    fn reached(&self, page: &Page<'_>, layers: &[usize]) -> Option<[f64; 4]> {
+    fn reached(&mut self, page: &Page<'_>, layers: &[usize]) -> Option<[f64; 4]> {
         let everywhere = {
             let [left, top, right, bottom] = self.view.reach;
             [left, top, right - left, bottom - top]
@@ -778,9 +778,10 @@ impl Painter<'_> {
                 crate::geometry::laid_out_box(self.arena, el).map(|r| self.bounds(r, m)).into_iter().for_each(&mut reaches);
             }
             let Some(content) = page.contents.get(&el).filter(|_| matches!(page.layers[i], Layer::Content(_))) else { continue };
-            for ([x, y, w, h], m) in content.rows.iter().filter_map(|&(row, owner)| self.run_frame(page.painted, row, owner, el)) {
-                // (…its glyphs reaching past their advances: a slanted one's top, a swash)
-                reaches(self.bounds([x - h / 2.0, y, w + h, h], m));
+            for &(row, owner) in &content.rows {
+                if let Some((band, m)) = self.run_frame(page.painted, row, owner, el) {
+                    reaches(self.bounds(inked(band), m));
+                }
             }
             if let (Some(Replaced::Svg), Some(frame)) = (content.replaced, self.svg_frame(el)) {
                 reaches(frame.bounds.unwrap_or(everywhere));
@@ -944,7 +945,7 @@ impl Painter<'_> {
             return;
         }
         let Some((band, m)) = self.run_frame(painted, row, owner, box_owner) else { return };
-        let bounds = self.bounds(band, m);
+        let bounds = self.bounds(inked(band), m);
         if self.off_frame(bounds) {
             return;
         }
@@ -1028,7 +1029,7 @@ impl Painter<'_> {
     // Where the piece `row` of `box_owner`'s paints: the band it can ink — its advance, and the ascent and descent slack
     // of `BAND` ems either side of its baseline — and the matrix it is drawn under, which puts it in the viewport; None for
     // one that paints nothing.
-    fn run_frame(&self, painted: &Painted, row: usize, owner: Owner, box_owner: NodeId) -> Option<([f64; 4], [f64; 6])> {
+    fn run_frame(&mut self, painted: &Painted, row: usize, owner: Owner, box_owner: NodeId) -> Option<([f64; 4], [f64; 6])> {
         crate::geometry::laid_out_box(self.arena, box_owner)?;
         let r = &painted.rows[row * ROW..][..ROW];
         // The piece was recorded in DOCUMENT coordinates by the flow; the box's shift is the same a rect read applies,
@@ -1040,7 +1041,8 @@ impl Painter<'_> {
         let (x, baseline) = if turn.is_some() { (r[0], r[2]) } else { (r[0] - sx, r[2] - sy) };
         let m = crate::geometry::paint_transform(self.arena, box_owner).unwrap_or(Some(IDENTITY)).filter(|m| !singular(m))?;
         let m = turn.map_or(m, |[a, b, c, d, e, f]| affine_product(&m, &[a, b, c, d, e - sx, f - sy]));
-        let em = crate::geometry::box_style(self.arena, owner.node).map_or(16.0, |s| f64::from(s.get_font().font_size.computed_size().px()));
+        let style = self.engine.computed_style(self.arena, owner.element, owner.pseudo, self.now);
+        let em = style.map_or(16.0, |s| f64::from(s.get_font().font_size.computed_size().px()));
         Some(([x, baseline - BAND * em, if r[3] != 0.0 { r[3] } else { 1.0 }, 2.0 * BAND * em], m))
     }
 
@@ -1084,6 +1086,10 @@ const BAND: f64 = 2.0;
 // How far above the alphabetic baseline the middle of an ideographic em box is, in ems: the box's 0.88 over it and 0.12
 // under it.
 const EM_MIDDLE: f64 = 0.38;
+// The rectangle the glyphs of a piece of that band ink, which reach past their advances: a slanted one's top, a swash.
+fn inked([x, y, w, h]: [f64; 4]) -> [f64; 4] {
+    [x - h / 2.0, y, w + h, h]
+}
 const SIDES: [&str; 4] = ["top", "right", "bottom", "left"];
 
 // The part of the convex polygon `poly` where `a x + b y + c <= 0` (Sutherland–Hodgman, one edge).
