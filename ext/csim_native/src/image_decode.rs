@@ -233,6 +233,10 @@ fn adobe_app14(bytes: &[u8]) -> bool {
 // pixels. It is an image: it loads nothing (`<image href>` to a file or a URL draws nothing; a `data:` one does), and
 // its text is set in the faces fontconfig resolves its families to (`TextFonts`).
 fn svg(bytes: &[u8]) -> Result<Bitmap, Decoded> {
+    svg_at(bytes, None)
+}
+// …or drawn at the size and into the pixels `at` says: a background's tile (paint/images.rs), sharp however it is scaled.
+fn svg_at(bytes: &[u8], at: Option<([f64; 2], [u32; 2])>) -> Result<Bitmap, Decoded> {
     let text = std::str::from_utf8(bytes).map_err(|_| Decoded::Broken)?;
     let options = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
     let doc = roxmltree::Document::parse_with_options(text, options).map_err(|_| Decoded::Broken)?;
@@ -244,8 +248,10 @@ fn svg(bytes: &[u8]) -> Result<Bitmap, Decoded> {
     // Chrome's largest layout unit, 33554428px, is that)
     let length = |name: &str| root.attribute(name).and_then(|v| crate::walk::svg_length(v, 16.0, 16.0)).map(|v| v.clamp(0.0, 33_554_428.0));
     let natural = NaturalSize { width: length("width"), height: length("height"), view_box: root.attribute("viewBox").and_then(crate::walk::view_box) };
-    let (width, height) = natural.concrete();
-    let (w, h) = (width.round() as u32, height.round() as u32);
+    let ([width, height], [w, h]) = at.unwrap_or_else(|| {
+        let (width, height) = natural.concrete();
+        ([width, height], [width.round() as u32, height.round() as u32])
+    });
     if w == 0 || h == 0 || !fits(w, h) {
         return Ok(Bitmap { width: w, height: h, natural, rgba: Vec::new(), rgba_p3: None, display_p3: false, orientation: 1 });
     }
@@ -273,7 +279,8 @@ fn svg(bytes: &[u8]) -> Result<Bitmap, Decoded> {
     };
     let tree = usvg::Tree::from_str(&sized, &options).map_err(|_| Decoded::Broken)?;
     let mut pixmap = tiny_skia::Pixmap::new(w, h).ok_or(Decoded::Broken)?;
-    resvg::render(&tree, tiny_skia::Transform::default(), &mut pixmap.as_mut());
+    let scale = at.map_or_else(tiny_skia::Transform::default, |_| tiny_skia::Transform::from_scale((f64::from(w) / width) as f32, (f64::from(h) / height) as f32));
+    resvg::render(&tree, scale, &mut pixmap.as_mut());
     Ok(Bitmap { width: w, height: h, natural, rgba: unpremultiplied(&pixmap), rgba_p3: None, display_p3: false, orientation: 1 })
 }
 
@@ -372,7 +379,53 @@ fn shrink_to_fit(b: Bitmap, max_w: u32, max_h: u32) -> Bitmap {
     Bitmap { width: w, height: h, rgba: scale(b.rgba), rgba_p3: b.rgba_p3.map(scale), ..b }
 }
 
+// The SVG image `bytes` drawn at `size` into `pixels`: None for bytes that are none.
+pub(crate) fn svg_picture(bytes: &[u8], size: [f64; 2], pixels: [u32; 2]) -> Option<Bitmap> {
+    image::guess_format(bytes).err()?;
+    svg_at(bytes, Some((size, pixels))).ok()
+}
 impl Bitmap {
+    // It with its pixels in sRGB, whatever its profile.
+    pub(crate) fn in_srgb(mut self) -> Bitmap {
+        if std::mem::take(&mut self.display_p3) {
+            crate::canvas::convert_buffer(crate::canvas::Space::of_name("display-p3"), crate::canvas::Space::of_name("srgb"), &mut self.rgba);
+        }
+        self
+    }
+    // …no larger than `w` × `h` each way: each pixel the mean of those it is of, as a browser's mipmaps make a
+    // picture drawn smaller than it is.
+    pub(crate) fn shrunk(&self, w: u32, h: u32) -> Bitmap {
+        let (w, h) = (w.clamp(1, self.width), h.clamp(1, self.height));
+        let spans = |from: u32, to: u32| -> Vec<Vec<(usize, f32)>> {
+            let step = f64::from(from) / f64::from(to);
+            let span = |i: u32| {
+                let (a, b) = (f64::from(i) * step, f64::from(i + 1) * step);
+                (a.floor() as usize..(b.ceil() as usize).min(from as usize)).map(|p| (p, ((b.min(p as f64 + 1.0) - a.max(p as f64)) / step) as f32)).collect()
+            };
+            (0..to).map(span).collect()
+        };
+        let (across, down) = (spans(self.width, w), spans(self.height, h));
+        let mut rows: Vec<Vec<[f32; 4]>> = Vec::with_capacity(self.height as usize);
+        for row in self.rgba.chunks_exact(self.width as usize * 4) {
+            let mean = |span: &Vec<(usize, f32)>| {
+                span.iter().fold([0f32; 4], |sum, &(x, share)| {
+                    let [r, g, b, a]: [f32; 4] = std::array::from_fn(|k| f32::from(row[x * 4 + k]));
+                    let a = a * share;
+                    [sum[0] + r * a, sum[1] + g * a, sum[2] + b * a, sum[3] + a]
+                })
+            };
+            rows.push(across.iter().map(mean).collect());
+        }
+        let mut rgba = Vec::with_capacity(w as usize * h as usize * 4);
+        for span in &down {
+            for x in 0..w as usize {
+                let [r, g, b, a] = span.iter().fold([0f32; 4], |sum, &(y, share)| std::array::from_fn(|k| sum[k] + rows[y][x][k] * share));
+                let own = |c: f32| if a > 0.0 { (c / a).round() as u8 } else { 0 };
+                rgba.extend([own(r), own(g), own(b), a.round() as u8]);
+            }
+        }
+        Bitmap { width: w, height: h, natural: self.natural, rgba, rgba_p3: None, display_p3: self.display_p3, orientation: 1 }
+    }
     // Its natural size as four numbers — width, height, view box width and height — NaN for one it has not.
     fn natural_numbers(&self) -> [f64; 4] {
         let n = self.natural;

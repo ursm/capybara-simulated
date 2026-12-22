@@ -259,6 +259,10 @@ fn reference_box(s: &ComputedValues, [x, y, w, h]: [f64; 4], e: [f64; 12], of: R
     let rect = [x + left, y + top, (w - left - right).max(0.0), (h - top - bottom).max(0.0)];
     (rect, fitted(rect, corners))
 }
+// The used radii of the corners of a border box of style `s` at `rect`, from the top left clockwise.
+pub(crate) fn border_radii(s: &ComputedValues, rect: [f64; 4]) -> [[f64; 2]; 4] {
+    reference_box(s, rect, [0.0; 12], Reference::StrokeBox).1
+}
 // Corner radii that overlap along a side, all reduced by the one factor that makes them fit (CSS Backgrounds 3 §4.5).
 fn fitted([_, _, w, h]: [f64; 4], corners: [[f64; 2]; 4]) -> [[f64; 2]; 4] {
     let [tl, tr, br, bl] = corners;

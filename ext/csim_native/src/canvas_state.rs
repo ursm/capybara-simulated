@@ -80,7 +80,7 @@ const SYSTEM_FONTS: [&str; 6] = ["caption", "icon", "menu", "message-box", "smal
 
 // A colour as a canvas keeps it: its sRGB bytes and alpha — and, for one written in a CSS Color 4 form, the
 // serialization it reads back as.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct Color {
     pub(crate) rgb: [u8; 3],
     pub(crate) a: f64,
@@ -93,15 +93,19 @@ impl Color {
         use style_traits::ToCss;
         let srgb = color.to_color_space(style::color::ColorSpace::Srgb);
         let [r, g, b, _] = *srgb.raw_components();
-        let byte = |c: f32| (f64::from(c).clamp(0.0, 1.0) * 255.0).round() as u8;
+        // (…in its own precision, as its serialization rounds it)
+        let byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
         let css = (!color.is_legacy_syntax()).then(|| color.to_css_string());
         Color { rgb: [byte(r), byte(g), byte(b)], a: f64::from(color.alpha).clamp(0.0, 1.0), css }
     }
+    pub(crate) const fn rgba(rgb: [u8; 3], a: f64) -> Color {
+        Color { rgb, a, css: None }
+    }
     const fn opaque_black() -> Color {
-        Color { rgb: [0, 0, 0], a: 1.0, css: None }
+        Color::rgba([0, 0, 0], 1.0)
     }
     const fn transparent_black() -> Color {
-        Color { rgb: [0, 0, 0], a: 0.0, css: None }
+        Color::rgba([0, 0, 0], 0.0)
     }
     // HTML "serialization of a color" as a canvas writes it: a Color 4 one as written; an opaque one (its alpha byte 255)
     // `#rrggbb`; else `rgba(r, g, b, a)`, its alpha the shortest decimal of its byte (Chrome and Firefox: `#ff000080`
@@ -388,6 +392,10 @@ impl CanvasStateHandle {
     // Its `globalAlpha`, set.
     pub(crate) fn set_alpha(&self, alpha: f64) {
         self.state.borrow_mut().alpha = alpha;
+    }
+    // …and its `globalCompositeOperation`, one of `COMPOSITE_OPS`.
+    pub(crate) fn set_op(&self, op: &str) {
+        self.state.borrow_mut().composite = COMPOSITE_OPS.iter().position(|o| *o == op).unwrap_or(0) as u8;
     }
     // The fill style set to a colour, as `fillStyle` does: its gradient or pattern, where it had one, let go of.
     pub(crate) fn set_fill(&self, scope: &mut v8::PinScope<'_, '_>, color: Color) {

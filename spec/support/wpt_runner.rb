@@ -1817,17 +1817,13 @@ module WptRunner
                           'whatever the test was about — nothing it depends on was painted'
   # The blank check catches the case where NEITHER side was painted at all. It cannot catch the
   # other vacuity class, which is per-FEATURE: both sides render real content, and render it
-  # identically, because the one property under test is something the painter ignores. Two measured
-  # examples — `dom/nodes/moveBefore/focus-preserve-render` is `:focus-visible { outline: 2px solid
-  # green }` on both sides and the painter draws no `outline` at all, so it passes with zero green
-  # pixels and would pass just as well if moveBefore destroyed focus; and the `dir_auto*` family
-  # compares `dir=auto` against `dir=rtl` over the same string, where `direction` has no effect on
-  # paint (no reordering, no RTL alignment), so 44 of those 51 pass without measuring anything.
+  # identically, because the one property under test is something the painter ignores — a `filter`
+  # on a box of no `<svg>`, say, declared on both sides.
   #
   # These are left passing deliberately. The pass is INERT — it hides no regression in anything we
-  # do model — and the day the painter learns `outline`, or any part of `direction`, those greens go
-  # red and get re-audited, which is this project's standard tripwire (the same one the WICG-drift
-  # check provides). What it does mean is that a reftest pass count is an upper bound: quote it with
+  # do model — and the day the painter learns the property, those greens go red where they should and
+  # get re-audited, which is this project's standard tripwire (the same one the WICG-drift check
+  # provides), as they did when it learned `outline`. What it does mean is that a reftest pass count is an upper bound: quote it with
   # this caveat, and don't read a green reftest as proof the feature works.
   # A reference the vendor manifest doesn't ship can't be compared against. It rides in the NAME,
   # not just the message, so it can't hide in the allowlist looking like an ordinary rendering gap.

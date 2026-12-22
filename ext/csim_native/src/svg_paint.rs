@@ -6,8 +6,8 @@
 // faces the layout measured, and the document's units are the picture's pixels. It is left with what is a renderer's:
 // the paint servers, strokes, markers, clips, masks, filters and groups.
 //
-// Not painted: the text of a `<textPath>` along its path, `text-decoration`, a bitmap glyph (a colour emoji), a `<use>` of
-// another document, a `mask-image` that is no `<mask>`, `<image>`s inside a filter (`<feImage>`).
+// Not painted: the text of a `<textPath>` along its path, a bitmap glyph (a colour emoji), a `<use>` of
+// another document, a `mask-image` that is no `<mask>` inside the `<svg>`, `<image>`s inside a filter (`<feImage>`).
 
 use std::fmt::Write;
 
@@ -16,6 +16,7 @@ use rustc_hash::FxHashMap;
 use style::properties::ComputedValues;
 use style::servo_arc::Arc;
 use style::values::computed::url::ComputedUrl;
+use style::values::specified::text::TextDecorationLine;
 use style_traits::ToCss;
 
 use crate::canvas::Region;
@@ -323,7 +324,25 @@ impl<'a> Writer<'a> {
             let inside = std::iter::successors(Some(fragment.owner), |&at| arena.get(at)?.parent).take_while(|&at| at != id);
             let faded: f32 = inside.filter_map(|at| geometry::style(arena, at)).map(|s| s.get_effects().opacity).product();
             let faded = if faded == 1.0 { String::new() } else { format!(r#" opacity="{faded}""#) };
+            self.decorate(fragment, space, TextDecorationLine::UNDERLINE | TextDecorationLine::OVERLINE, &faded);
             let _ = write!(self.out, r#"<path d="{d}"{fill}{paint}{line}{hints}{faded}/>"#);
+            self.decorate(fragment, space, TextDecorationLine::LINE_THROUGH, &faded);
+        }
+    }
+    // The lines among `which` that decorate a fragment, the outermost element's first, each filled and stroked as the element
+    // that declares it is (SVG 2 §11.13). (Each a whole one, whatever its `text-decoration-style`, that skips no ink.)
+    fn decorate(&mut self, fragment: &geometry::Fragment, space: Space, which: TextDecorationLine, faded: &str) {
+        let arena = self.arena;
+        let inside = std::iter::successors(Some(fragment.owner), |&at| arena.get(at)?.parent).take_while(|&at| at != self.svg);
+        let styles: Vec<Arc<ComputedValues>> = inside.filter_map(|at| geometry::style(arena, at)).filter(|s| s.get_text().text_decoration_line.intersects(which)).collect();
+        for s in styles.iter().rev() {
+            for line in crate::paint::text::lines(arena, s, which) {
+                // (…its figures those of the font as it is zoomed, where the text's space is not)
+                let [top, bottom] = [line.top, line.top + line.thickness].map(|y| y / f64::from(s.effective_zoom.value()));
+                let rect = Ring::from([(0.0, top), (fragment.advance, top), (fragment.advance, bottom), (0.0, bottom)]);
+                let (d, fill, (paint, stroke)) = (rings_path(&[rect], 1.0, &fragment.map()), self.fill(s, space), self.stroke(s, space, 1.0));
+                let _ = write!(self.out, r#"<path d="{d}"{fill}{paint}{stroke}{faded}/>"#);
+            }
         }
     }
 

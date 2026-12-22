@@ -103,7 +103,7 @@ rt { display: ruby-text; }
 :visited { color: #551A8B; }
 :link:active, :visited:active { color: #FF0000; }
 :link, :visited { text-decoration: underline; cursor: pointer; }
-:focus-visible { outline: 1px auto; }
+:focus-visible { outline: 1px auto rgb(16, 16, 16); }
 
 mark { background: yellow; color: black; }
 abbr[title], acronym[title] { text-decoration: dotted underline; }

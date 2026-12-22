@@ -6219,12 +6219,7 @@ pub(crate) fn contains_out_of_flow(style: &ComputedValues, arena: &RealmArena, i
     if !transformable {
         return false;
     }
-    if !b.transform.0.is_empty()
-        || !matches!(b.perspective, style::values::generics::box_::GenericPerspective::None)
-        || !matches!(b.translate, style::values::generics::transform::GenericTranslate::None)
-        || !matches!(b.rotate, style::values::generics::transform::GenericRotate::None)
-        || !matches!(b.scale, style::values::generics::transform::GenericScale::None)
-    {
+    if is_transformed(b) || !matches!(b.perspective, style::values::generics::box_::GenericPerspective::None) {
         return true;
     }
     if b.contain.intersects(Contain::LAYOUT | Contain::PAINT) {
@@ -6237,6 +6232,14 @@ pub(crate) fn contains_out_of_flow(style: &ComputedValues, arena: &RealmArena, i
     // (…`FIXPOS_CB_NON_SVG` is the filters' promise alone, stylo's `change_bits_for_longhand`)
     let filters = if root { WillChangeBits::empty() } else { WillChangeBits::FIXPOS_CB_NON_SVG };
     b.will_change.bits.intersects(filters | WillChangeBits::TRANSFORM | WillChangeBits::PERSPECTIVE | WillChangeBits::CONTAIN)
+}
+
+// Whether a box declares a transform, one that moves nothing included (`translate(0)`).
+pub(crate) fn is_transformed(b: &style::properties::style_structs::Box) -> bool {
+    !b.transform.0.is_empty()
+        || !matches!(b.translate, style::values::generics::transform::GenericTranslate::None)
+        || !matches!(b.rotate, style::values::generics::transform::GenericRotate::None)
+        || !matches!(b.scale, style::values::generics::transform::GenericScale::None)
 }
 
 // The content size SIZE CONTAINMENT gives a box of `style` that takes it, `[width, height]`: its

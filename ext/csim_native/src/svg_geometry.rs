@@ -989,6 +989,11 @@ pub(crate) fn use_target(arena: &RealmArena, id: NodeId, n: &NodeData) -> Option
 // The SVG element a same-document reference names, in `from`'s tree: `#id`, whatever the document's base URL (SVG 2
 // §3.1.1), or a URL that is the document's but for its fragment (`url(${location.href}#id)`).
 pub(crate) fn referenced(arena: &RealmArena, from: NodeId, reference: &str) -> Option<NodeId> {
+    let units: Vec<u16> = own_fragment(arena, from, reference)?.encode_utf16().collect();
+    arena.element_by_id(arena.root_of(from), &units).filter(|&id| arena.get(id).is_some_and(is_svg))
+}
+// The fragment of a `reference` into the document `from` is of: None for one into another, or of none.
+pub(crate) fn own_fragment<'u>(arena: &RealmArena, from: NodeId, reference: &'u str) -> Option<&'u str> {
     let (document, id) = reference.split_once('#')?;
     if !document.is_empty() {
         let doc = arena.shadow_including_root(from);
@@ -1001,8 +1006,7 @@ pub(crate) fn referenced(arena: &RealmArena, from: NodeId, reference: &str) -> O
             }
         }
     }
-    let units: Vec<u16> = id.encode_utf16().collect();
-    arena.element_by_id(arena.root_of(from), &units).filter(|&id| arena.get(id).is_some_and(is_svg))
+    Some(id)
 }
 pub(crate) fn url_target(arena: &RealmArena, from: NodeId, url: &style::values::computed::url::ComputedUrl) -> Option<NodeId> {
     use style::values::computed::url::ComputedUrl;

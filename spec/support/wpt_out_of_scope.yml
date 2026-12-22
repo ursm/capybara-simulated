@@ -38685,6 +38685,10 @@ css/css-sizing/aspect-ratio/replaced-element-048.tentative.html:
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 css/css-transforms/transform-fixed-bg-008.tentative.html:
+- name: "== css/css-transforms/transform-fixed-bg-ref.html"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 - name: "== css/css-transforms/transform-fixed-bg-ref.html (both renderings blank)"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative

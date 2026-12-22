@@ -242,7 +242,7 @@ pub(crate) fn own_hints(node: &NodeData, container: &[Option<String>; 2], out: &
         // border dropped with it.
         let size = attr("size").and_then(integer);
         let color = attr("color").and_then(legacy_color);
-        if color.is_some() || attr("noshade").is_some() {
+        if attr("color").is_some() || attr("noshade").is_some() {
             decl("border-style", "solid");
             if let Some(c) = &color {
                 decl("border-color", c);

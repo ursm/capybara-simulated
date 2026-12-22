@@ -11,7 +11,7 @@
 
 use crate::dom::{member, realm, realm_id, register, NodeId, RealmArena};
 use crate::font_files::Terminated;
-use crate::subresource_plan::{destination, fields, plan_in, J_CSS_IMAGE, J_EMBED, J_TIMED};
+use crate::subresource_plan::{destination, fields, plan_in, J_EMBED, J_TIMED};
 
 // The host's steps (subresource-host.js `H_*`) — one series with module_map.rs's `H_MODULE_*`, which the same host
 // function answers (34 to 36).
@@ -281,15 +281,15 @@ fn entry_desc(scope: &mut v8::PinScope<'_, '_>, r: &Request, answered: Answered)
 // __dom.fetchCssImages(doc, host): the images the rendering update owes (rendered.rs `take_owed_css_images`) fetched for
 // `doc`, each for its `css` (or `body`) Resource Timing entry — none where `doc` is none (a document with no root now,
 // the images let go all the same). A browser fetches a `background-image` / `cursor` / `list-style-image` `url()` when a
-// rendered element uses it; the driver paints no background yet, so the fetch is for what a page observes of it: its
-// service worker's `fetch` event (destination `image`) and its entry.
+// rendered element uses it, whether anything looks at the page or not: a page observes it by its service worker's `fetch`
+// event (destination `image`) and its entry, and a screenshot draws it (paint/images.rs).
 fn fetch_css_images_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let doc = crate::dom::nid_arg(scope, &args, 0);
     let owed = crate::rendered::take_owed_css_images(scope);
     let (Some(doc), Ok(host)) = (doc, v8::Local::<v8::Function>::try_from(args.get(1))) else { return };
     let cid = realm_id(scope);
-    for (initiator, url, referrer) in owed {
-        if fetch_css_image(scope, cid, doc, host, initiator, url, referrer).is_err() {
+    for (kind, initiator, url, referrer) in owed {
+        if fetch_css_image(scope, cid, doc, host, kind, initiator, url, referrer).is_err() {
             return;
         }
     }
@@ -298,20 +298,35 @@ fn fetch_css_images_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
 // …one of them, referred by the sheet that declared it — `referrer` its location, None its document's (CSS Values 4 "fetch
 // a style resource": no-cors, credentials `include`, under that sheet's referrer policy where its response set one —
 // Referrer Policy §7). Its answer is a controlling service worker's first, whose network error is no image and whose
-// fall-through goes to the network; the network's is fetched for its entry alone: nothing paints it, so nothing decodes
-// it.
-fn fetch_css_image(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, host: v8::Local<'_, v8::Function>, initiator: &'static str, url: String, referrer: Option<String>) -> Result<(), Terminated> {
+// fall-through goes to the network. What it obtained is kept as it came: only a screenshot decodes it.
+fn fetch_css_image(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, host: v8::Local<'_, v8::Function>, kind: u32, initiator: &'static str, url: String, referrer: Option<String>) -> Result<(), Terminated> {
     let started = now(scope, host)?;
-    let plan = plan_in(realm(scope, cid), J_CSS_IMAGE, None, Some(doc), referrer.as_deref());
-    let r = Request { cid, kind: J_CSS_IMAGE, url, el: None, doc: Some(doc), plan, client: None, referrer, integrity: String::new(), preload: None, load: 0, asked: None, initiator, started };
-    if blocked(scope, host, &r)? || preloaded(scope, host, &r)?.is_some() {
+    let plan = plan_in(realm(scope, cid), kind, None, Some(doc), referrer.as_deref());
+    let r = Request { cid, kind, url, el: None, doc: Some(doc), plan, client: None, referrer, integrity: String::new(), preload: None, load: 0, asked: None, initiator, started };
+    if blocked(scope, host, &r)? {
         return Ok(());
     }
-    let args = request_args(scope, &r);
-    match call(scope, host, H_SW_ANSWER, &args)? {
-        Some(answer) => file(scope, host, &r, Answered::Worker(answer)),
-        None => from_network(scope, host, &r).map(drop),
+    let body = if let Some(preload) = preloaded(scope, host, &r)? {
+        preload.as_ref().map(|response| response.body().to_vec())
+    } else {
+        let args = request_args(scope, &r);
+        match call(scope, host, H_SW_ANSWER, &args)? {
+            Some(answer) => {
+                let body = worker_body(scope, &answer);
+                file(scope, host, &r, Answered::Worker(answer))?;
+                body
+            }
+            // (…a `blob:` URL's its entry's in the blob URL store)
+            None => match network_body(scope, host, &r)? {
+                None if crate::fetch_rules::fetch_route(&r.url, 0, "") == crate::fetch_rules::ROUTE_BLOB => scheme_response(scope, host, &r.url)?.map(|(body, _)| body),
+                body => body,
+            },
+        }
+    };
+    if let Some(body) = body.filter(|b| !b.is_empty()) {
+        realm(scope, cid).css_images.get_mut().pictures.obtained(r.url, body);
     }
+    Ok(())
 }
 
 // __dom.fetchTimedResources(el, doc, host): the resources connecting `el` (of document `doc`) fetches for no consumer —
@@ -355,11 +370,21 @@ fn fetch_timed(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, doc: Node
     let Some(r) = dispatch(scope, host, r)? else { return Ok(()) };
     timed_from_network(scope, host, &r)
 }
+// The body a service worker answered with, asked for as bytes.
+fn worker_body(scope: &mut v8::PinScope<'_, '_>, answer: &v8::Global<v8::Value>) -> Option<Vec<u8>> {
+    let answer = v8::Local::<v8::Object>::try_from(v8::Local::new(scope, answer)).ok()?;
+    member(scope, answer, "bytes").and_then(|b| view_bytes(scope, b))
+}
+// The network's answer to a request, filed: the body the host hands with the facts of an image's response, none for any
+// other.
+fn network_body(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, r: &Request) -> Result<Option<Vec<u8>>, Terminated> {
+    let resp = from_network(scope, host, r)?.map(|resp| v8::Local::new(scope, resp));
+    Ok(resp.and_then(|resp| v8::Local::<v8::Object>::try_from(resp).ok()).and_then(|resp| member(scope, resp, "body")).and_then(|b| view_bytes(scope, b)))
+}
 // …the network's answer to one, and what it obtained (`timed_obtained`): the body the host hands with the facts of an
 // image's response (Browser#resource_timing_fetch).
 fn timed_from_network(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, r: &Request) -> Result<(), Terminated> {
-    let resp = from_network(scope, host, r)?.map(|resp| v8::Local::new(scope, resp));
-    let body = resp.and_then(|resp| v8::Local::<v8::Object>::try_from(resp).ok()).and_then(|resp| member(scope, resp, "body")).and_then(|b| view_bytes(scope, b));
+    let body = network_body(scope, host, r)?;
     timed_obtained(scope, r, body.as_deref());
     Ok(())
 }
@@ -593,7 +618,7 @@ pub(crate) fn font_fetch_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: 
     if let Some(answer) = call(scope, host, H_SW_ANSWER, &args)? {
         let local = v8::Local::new(scope, &answer);
         let answer_obj = v8::Local::<v8::Object>::try_from(local).ok();
-        let bytes = answer_obj.and_then(|a| member(scope, a, "bytes")).and_then(|b| view_bytes(scope, b));
+        let bytes = worker_body(scope, &answer);
         let facts = facts_of(scope, answer_obj, J_FONT, SRC_SW_SYNC);
         let ok = judge(&consumer, SRC_SW_SYNC | bytes.as_deref().map_or(S_EMPTY, empty), &facts) & V_OK != 0;
         file(scope, host, &r, Answered::Worker(answer))?;

@@ -90,10 +90,10 @@ impl Op {
 
 // A colour: straight `r`, `g`, `b` on the byte scale (not necessarily whole), the alpha apart.
 #[derive(Clone, Copy)]
-struct Rgb {
-    r: f64,
-    g: f64,
-    b: f64,
+pub(crate) struct Rgb {
+    pub(crate) r: f64,
+    pub(crate) g: f64,
+    pub(crate) b: f64,
 }
 
 // Each byte as a fraction of 255 — the same quotient a division gives, without one per channel per pixel.
@@ -561,47 +561,76 @@ fn ring_rows(rings: &[Ring], even_odd: bool, cw: usize, ch: usize, shift: (f64, 
 }
 
 // ── the paint ──
-struct Stop {
-    offset: f64,
-    r: f64,
-    g: f64,
-    b: f64,
-    a: f64,
+#[derive(Clone, Copy)]
+pub(crate) struct Stop {
+    pub(crate) offset: f64,
+    pub(crate) r: f64,
+    pub(crate) g: f64,
+    pub(crate) b: f64,
+    pub(crate) a: f64,
 }
-enum Gradient {
+#[derive(Clone, Copy)]
+pub(crate) enum Gradient {
     Linear { x0: f64, y0: f64, dx: f64, dy: f64, len2: f64 },
     Radial { x0: f64, y0: f64, r0: f64, dcx: f64, dcy: f64, dr: f64, a: f64 },
     Conic { a0: f64, x: f64, y: f64 },
+    // A CSS radial gradient's: 0 at its centre, 1 on the ellipse of its semi-axes.
+    Ellipse { x: f64, y: f64, rx: f64, ry: f64 },
+}
+// How a gradient goes from stop to stop: a canvas's, straight alpha, "the RGBA components … linearly interpolated"; or a
+// CSS one's, premultiplied — repeating past its end stops or not.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Blending {
+    Canvas,
+    Css { repeats: bool },
 }
 
-enum Paint<'a> {
+pub(crate) enum Paint<'a> {
     Solid { col: Rgb, a: f64 },
     // clearRect: what it covers cleared, an edge in proportion.
     Clear,
     // A gradient: its stops, sorted, in the bitmap's space, where it interpolates them.
-    Gradient { kind: Gradient, stops: Vec<Stop> },
+    Gradient { kind: Gradient, stops: Vec<Stop>, blending: Blending },
     // A pattern's tile, in the bitmap's space already, tiled on the axes it repeats; sampled through `inv` (its own
     // transform, inverted).
     Pattern { px: Cow<'a, [u8]>, w: usize, h: usize, rep_x: bool, rep_y: bool, inv: Matrix },
     // drawImage: the image's (sx, sy, sw, sh) drawn into the user-space rectangle (dx, dy, dw, dh) — nearest, or with
     // `smooth`, bilinear.
     Image(Image<'a>),
+    // The painter's (paint.rs): the rectangle `size` of a paint from its point `from` on, `scale` of its units a px, laid at
+    // `at` — and again every `step` on an axis it repeats on — with none between two or around them.
+    Tiled { paint: Box<Paint<'a>>, from: [f64; 2], scale: [f64; 2], at: [f64; 2], size: [f64; 2], step: [Option<f64>; 2] },
+    // …and a colour as deep as a blurred box is there, or as it is not (`inset`).
+    Blurred { mask: &'a Blurred, at: [f64; 2], inset: bool, col: Rgb, a: f64 },
 }
 
-struct Image<'a> {
-    px: Cow<'a, [u8]>,
-    iw: usize,
-    ih: usize,
-    src: [f64; 4],
-    dst: [f64; 4],
+pub(crate) struct Image<'a> {
+    pub(crate) px: Cow<'a, [u8]>,
+    pub(crate) iw: usize,
+    pub(crate) ih: usize,
+    pub(crate) src: [f64; 4],
+    pub(crate) dst: [f64; 4],
     // The source pixels per user-space unit, each axis (negative: mirrored).
-    scale: (f64, f64),
-    smooth: bool,
+    pub(crate) scale: (f64, f64),
+    pub(crate) smooth: bool,
+    // What a point next to its edge is mixed with, each axis.
+    pub(crate) past: [Past; 2],
 }
-
-// An index held in `0..n`, `n` above 0.
-fn held(v: i64, n: usize) -> usize {
-    v.clamp(0, n as i64 - 1) as usize
+// …past an image's edge: the pixel at the edge of these of its columns or rows, the first to the one after the last, or its
+// other side's, where it is laid out again beside itself.
+#[derive(Clone, Copy)]
+pub(crate) enum Past {
+    Held(usize, usize),
+    Around(usize),
+}
+impl Past {
+    // The column or row an index names.
+    fn at(self, v: i64) -> usize {
+        match self {
+            Past::Held(first, end) => v.clamp(first as i64, end as i64 - 1) as usize,
+            Past::Around(n) => v.rem_euclid(n as i64) as usize,
+        }
+    }
 }
 
 impl Image<'_> {
@@ -616,7 +645,7 @@ impl Image<'_> {
     // have a centre past it, and such a pixel takes the edge's colour in proportion to its coverage.
     fn nearest(&self, ux: f64, uy: f64) -> usize {
         let (sx, sy) = self.source(ux, uy);
-        (held(floor(sy) as i64, self.ih) * self.iw + held(floor(sx) as i64, self.iw)) * 4
+        (self.past[1].at(floor(sy) as i64) * self.iw + self.past[0].at(floor(sx) as i64)) * 4
     }
     // The colour and alpha at the user-space point; `whole` as `Paint::sample`.
     fn sample(&self, ux: f64, uy: f64, whole: bool) -> Option<(Rgb, f64)> {
@@ -638,8 +667,8 @@ impl Image<'_> {
         let (fx, fy) = (floor(gx), floor(gy));
         let (tx, ty) = (gx - fx, gy - fy);
         let (x0, y0) = (fx as i64, fy as i64);
-        let xs = [held(x0, self.iw), held(x0 + 1, self.iw)];
-        let ys = [held(y0, self.ih), held(y0 + 1, self.ih)];
+        let xs = [self.past[0].at(x0), self.past[0].at(x0 + 1)];
+        let ys = [self.past[1].at(y0), self.past[1].at(y0 + 1)];
         let (mut r, mut g, mut b, mut a) = (0.0, 0.0, 0.0, 0.0);
         for k in 0..4 {
             let w = (if k & 1 == 1 { tx } else { 1.0 - tx }) * (if k >> 1 == 1 { ty } else { 1.0 - ty });
@@ -674,7 +703,7 @@ impl Paint<'_> {
         match self {
             Paint::Solid { col, a } => Some((*col, *a)),
             Paint::Clear => None,
-            Paint::Gradient { kind, stops } => Some(stop_colour(stops, gradient_t(kind, ux, uy)?)),
+            Paint::Gradient { kind, stops, blending } => Some(stop_colour(stops, gradient_t(kind, ux, uy)?, *blending)),
             &Paint::Pattern { ref px, w, h, rep_x, rep_y, inv } => {
                 let (x, y) = apply(&inv, ux, uy);
                 let (ix, iy) = (floor(x), floor(y));
@@ -684,6 +713,19 @@ impl Paint<'_> {
                 Some((Rgb { r: f64::from(px[i]), g: f64::from(px[i + 1]), b: f64::from(px[i + 2]) }, unit(px[i + 3])))
             }
             Paint::Image(image) => image.sample(ux, uy, whole),
+            Paint::Tiled { paint, from, scale, at, size, step } => {
+                let on = |p: f64, k: usize| {
+                    let p = p - at[k];
+                    let p = step[k].map_or(p, |step| p - floor(p / step) * step);
+                    (p >= 0.0 && p < size[k]).then_some(p * scale[k] + from[k])
+                };
+                paint.sample(on(ux, 0)?, on(uy, 1)?, whole)
+            }
+            Paint::Blurred { mask, at, inset, col, a } => {
+                let depth = mask.depth(ux - at[0], uy - at[1]);
+                let depth = if *inset { 1.0 - depth } else { depth };
+                (depth > 0.0).then_some((*col, a * depth))
+            }
         }
     }
 
@@ -708,6 +750,7 @@ fn gradient_t(kind: &Gradient, ux: f64, uy: f64) -> Option<f64> {
             }
             Some(ang / tau)
         }
+        Gradient::Ellipse { x, y, rx, ry } => Some(((ux - x) / rx).hypot((uy - y) / ry)),
         // The largest ω that puts the point on the circle interpolated from the start circle to the end one, with a
         // radius ≥ 0 (§4.12.5.1.9).
         Gradient::Radial { x0, y0, r0, dcx, dcy, dr, a } => {
@@ -738,10 +781,13 @@ fn gradient_t(kind: &Gradient, ux: f64, uy: f64) -> Option<f64> {
         }
     }
 }
-// The colour at `t`: interpolated between the stops around it, the end stops' outside them.
-fn stop_colour(stops: &[Stop], t: f64) -> (Rgb, f64) {
+// The colour at `t`: interpolated between the stops around it, the end stops' outside them — or, repeating, theirs over
+// again.
+fn stop_colour(stops: &[Stop], t: f64, blending: Blending) -> (Rgb, f64) {
     let own = |s: &Stop| (Rgb { r: s.r, g: s.g, b: s.b }, s.a);
     let (first, last) = (&stops[0], &stops[stops.len() - 1]);
+    let length = last.offset - first.offset;
+    let t = if blending == (Blending::Css { repeats: true }) && length > 0.0 { t - floor((t - first.offset) / length) * length } else { t };
     if t <= first.offset {
         return own(first);
     }
@@ -750,14 +796,105 @@ fn stop_colour(stops: &[Stop], t: f64) -> (Rgb, f64) {
     }
     for pair in stops.windows(2) {
         let (p, q) = (&pair[0], &pair[1]);
-        if t <= q.offset {
+        // (…at a CSS one's hard edge, the colour after it: "the last color stop" there)
+        if t + 1e-9 < q.offset || (blending == Blending::Canvas && t <= q.offset) {
             let span = q.offset - p.offset;
             let f = (t - p.offset) / if span == 0.0 { 1.0 } else { span };
+            let a = p.a + (q.a - p.a) * f;
+            if blending != Blending::Canvas {
+                let mix = |c: f64, d: f64| if a > 0.0 { (c * p.a * (1.0 - f) + d * q.a * f) / a } else { 0.0 };
+                return (Rgb { r: mix(p.r, q.r), g: mix(p.g, q.g), b: mix(p.b, q.b) }, a);
+            }
             let lerp = |a: f64, b: f64| js_round(a + (b - a) * f);
-            return (Rgb { r: lerp(p.r, q.r), g: lerp(p.g, q.g), b: lerp(p.b, q.b) }, p.a + (q.a - p.a) * f);
+            return (Rgb { r: lerp(p.r, q.r), g: lerp(p.g, q.g), b: lerp(p.b, q.b) }, a);
         }
     }
     own(last)
+}
+
+// How deep a box's blurred coverage is at each point of the plane: the painter's shadows (paint/shadows.rs). Its middle is
+// as deep all along a side longer than the blur reaches, so it is kept for a box no longer than that — one for every box of
+// the same corners and blur — at a resolution the blur leaves nothing finer than.
+pub(crate) struct Blurred {
+    depths: std::rc::Rc<Vec<f32>>,
+    columns: usize,
+    rows: usize,
+    // How far around the box it goes, and its samples a px.
+    reach: f64,
+    scale: f64,
+    // The box's own size, and that of the one it is kept for.
+    size: [f64; 2],
+    kept: [f64; 2],
+}
+impl Blurred {
+    // How far a blur of the standard deviation `sigma` reaches.
+    pub(crate) fn reach(sigma: f64) -> f64 {
+        (3.0 * sigma).ceil()
+    }
+    // The size the box `size` of these `corners` (their radii from the top left clockwise) is kept at.
+    pub(crate) fn kept(size: [f64; 2], corners: &[[f64; 2]; 4], sigma: f64) -> [f64; 2] {
+        std::array::from_fn(|k| size[k].min(2.0 * (Blurred::reach(sigma) + corners.iter().map(|c| c[k]).fold(0.0, f64::max).ceil() + 1.0)))
+    }
+    // …blurred by the Gaussian of `sigma`: `rings` is the outline of a box of its `kept` size at the origin, `scale` how
+    // many samples a px it is worth at the most.
+    pub(crate) fn new(rings: &[Ring], size: [f64; 2], kept: [f64; 2], sigma: f64, scale: f64) -> Blurred {
+        // (…a blur is as smooth sampled at an eighth of its deviation)
+        const FINEST: f64 = 8.0;
+        let longest = kept[0].max(kept[1]) + 2.0 * Blurred::reach(sigma);
+        let most = if sigma >= 2.0 { 512.0 } else { 4096.0 } / longest;
+        let scale = if sigma > 0.0 { scale.min(FINEST / sigma) } else { scale }.min(most);
+        let reach = Blurred::reach(sigma) + 1.0 / scale;
+        let [columns, rows] = kept.map(|k| ((k + 2.0 * reach) * scale).ceil() as usize + 1);
+        let mut depths = vec![0f32; columns * rows];
+        let placed: Vec<Ring> = rings.iter().map(|ring| ring.iter().map(|&(x, y)| ((x + reach) * scale, (y + reach) * scale)).collect()).collect();
+        let _ = cover_rings(&placed, false, columns, rows, (0.0, 0.0), &mut |x, y, cov| depths[y * columns + x] = cov as f32);
+        let depths = std::rc::Rc::new(gaussian(depths, columns, rows, sigma * scale));
+        Blurred { depths, columns, rows, reach, scale, size, kept }
+    }
+    // …with the size of another box it is kept for.
+    pub(crate) fn sized(&self, size: [f64; 2]) -> Blurred {
+        Blurred { depths: self.depths.clone(), size, ..*self }
+    }
+    // The depth at a point from the box's top left corner: 1 where only the box reaches, 0 where it does not.
+    fn depth(&self, x: f64, y: f64) -> f64 {
+        let at = |p: f64, k: usize| {
+            let half = self.kept[k] / 2.0;
+            let p = if p > self.size[k] - half { p - self.size[k] + self.kept[k] } else { p.min(half) };
+            (p + self.reach) * self.scale - 0.5
+        };
+        let (x, y) = (at(x, 0), at(y, 1));
+        let (left, top) = (floor(x), floor(y));
+        let (tx, ty) = (x - left, y - top);
+        let sample = |x: f64, y: f64| {
+            let inside = x >= 0.0 && y >= 0.0 && x < self.columns as f64 && y < self.rows as f64;
+            if inside { f64::from(self.depths[y as usize * self.columns + x as usize]) } else { 0.0 }
+        };
+        let row = |y: f64| sample(left, y) * (1.0 - tx) + sample(left + 1.0, y) * tx;
+        row(top) * (1.0 - ty) + row(top + 1.0) * ty
+    }
+}
+
+// A plane blurred by a Gaussian of `sigma` samples, nothing beyond its edges.
+fn gaussian(plane: Vec<f32>, columns: usize, rows: usize, sigma: f64) -> Vec<f32> {
+    if sigma <= 0.0 {
+        return plane;
+    }
+    let radius = (3.0 * sigma).ceil() as isize;
+    let weights: Vec<f32> = (-radius..=radius).map(|i| (-(i * i) as f64 / (2.0 * sigma * sigma)).exp() as f32).collect();
+    let sum: f32 = weights.iter().sum();
+    let pass = |plane: &[f32], lines: usize, length: usize, line_step: usize, step: usize| {
+        let mut out = vec![0f32; plane.len()];
+        for line in 0..lines {
+            let base = line * line_step;
+            for i in 0..length as isize {
+                let (first, last) = ((i - radius).max(0), (i + radius).min(length as isize - 1));
+                let total: f32 = (first..=last).map(|j| plane[base + j as usize * step] * weights[(j - i + radius) as usize]).sum();
+                out[base + i as usize * step] = total / sum;
+            }
+        }
+        out
+    };
+    pass(&pass(&plane, rows, columns, columns, 1), columns, rows, 1, columns)
 }
 
 // ── one drawing operation ──
@@ -873,7 +1010,7 @@ impl Draw<'_> {
                 }
             }
         })?;
-        let plane = blur(plane, pw, ph, shadow.radius)?;
+        let plane = blur(plane, pw, ph, shadow.width)?;
         let op = if self.op.whole_canvas() { Op::SourceOver } else { self.op };
         let (cx0, cy0) = (x0.max(0.0) as usize, y0.max(0.0) as usize);
         let (cx1, cy1) = (x1.min(cw as f64) as usize, y1.min(ch as f64) as usize);
@@ -895,56 +1032,72 @@ struct Shadow {
     col: Rgb,
     a: f64,
     offset: (f64, f64),
-    radius: usize,
+    width: usize,
 }
 
 impl Shadow {
     fn reach(&self, cw: usize, ch: usize) -> usize {
-        blur_reach(self.radius, cw, ch)
+        blur_reach(self.width, cw, ch)
     }
 }
 
-// The box radius whose three passes blur as the Gaussian a `shadowBlur` of `blur` asks for (§4.12.5.1.17: σ is half the
-// blur): three boxes of width w have a variance of 3 (w² − 1) / 12, which is σ² where w = √(4σ² + 1).
-pub(crate) fn blur_radius(blur: f64) -> usize {
+// The width of the box whose three passes blur as the Gaussian a `shadowBlur` of `blur` asks for (§4.12.5.1.17: σ is half
+// the blur): the one Filter Effects 1 gives `feGaussianBlur`, and Skia and Firefox take for a shadow's blur too.
+pub(crate) fn blur_box(blur: f64) -> usize {
     let sigma = blur.max(0.0) / 2.0;
-    js_round(((4.0 * sigma * sigma + 1.0).sqrt() - 1.0) / 2.0) as usize
+    (sigma * 3.0 * std::f64::consts::TAU.sqrt() / 4.0 + 0.5).floor() as usize
 }
-// How far a blur of `radius` carries coverage onto a `cw` × `ch` canvas, px: its three box passes, `radius` each — no
+// How far a blur by boxes `width` wide carries coverage onto a `cw` × `ch` canvas, px: half a box in each pass — no
 // further than the canvas is long, past which a blur that wide has spread whatever lies there thinner than it shows.
-pub(crate) fn blur_reach(radius: usize, cw: usize, ch: usize) -> usize {
-    (3 * radius).min(cw.max(ch))
+pub(crate) fn blur_reach(width: usize, cw: usize, ch: usize) -> usize {
+    (3 * width.div_ceil(2)).min(cw.max(ch))
 }
 
-// A Gaussian approximated by three separable box blurs of `radius`.
-fn blur(plane: Vec<f32>, w: usize, h: usize, radius: usize) -> Result<Vec<f32>, Oom> {
-    if radius == 0 {
+// A Gaussian approximated by three separable box blurs `width` wide: where that is even, one half a pixel to the left, one
+// half a pixel to the right, and one a pixel wider.
+fn blur(plane: Vec<f32>, w: usize, h: usize, width: usize) -> Result<Vec<f32>, Oom> {
+    if width < 2 {
         return Ok(plane);
     }
     let (mut a, mut b) = (plane, zeroed(w * h, 0f32)?);
-    for _ in 0..3 {
-        box_blur(&a, &mut b, w, h, radius, true);
+    let half = width / 2;
+    let boxes = if width % 2 == 1 { [(half, half); 3] } else { [(half, half - 1), (half - 1, half), (half, half)] };
+    for reach in boxes {
+        box_blur(&a, &mut b, w, h, reach, true);
         std::mem::swap(&mut a, &mut b);
-        box_blur(&a, &mut b, w, h, radius, false);
+        box_blur(&a, &mut b, w, h, reach, false);
         std::mem::swap(&mut a, &mut b);
     }
     Ok(a)
 }
-// One box-blur pass along rows (`horiz`) or columns, a sliding window, edges clamped.
-fn box_blur(src: &[f32], dst: &mut [f32], w: usize, h: usize, radius: usize, horiz: bool) {
-    let win = (radius * 2 + 1) as f64;
+// RGBA pixels, rows of `w`, made the shadow of what they show: as deep as they are, blurred by a shadow's `blur`, in one
+// colour — a text's for the painter (paint/text.rs), which its line and its decorations cast together. As they are where
+// that is too large to allocate.
+pub(crate) fn shadow_of(rgba: &mut [u8], w: usize, amount: f64, rgb: [u8; 3]) {
+    let h = rgba.len() / 4 / w.max(1);
+    let plane: Vec<f32> = rgba.chunks_exact(4).map(|px| f32::from(px[3])).collect();
+    let Ok(plane) = blur(plane, w, h, blur_box(amount)) else { return };
+    for (px, depth) in rgba.chunks_exact_mut(4).zip(plane) {
+        px[..3].copy_from_slice(&rgb);
+        px[3] = depth.round() as u8;
+    }
+}
+// One box-blur pass along rows (`horiz`) or columns, a window of so many samples `before` and `after` each sliding along
+// them, edges clamped.
+fn box_blur(src: &[f32], dst: &mut [f32], w: usize, h: usize, (before, after): (usize, usize), horiz: bool) {
+    let win = (before + after + 1) as f64;
     let (lines, len, step) = if horiz { (h, w, 1) } else { (w, h, w) };
-    let r = radius as isize;
+    let (before, after) = (before as isize, after as isize);
     let at = |base: usize, i: isize| f64::from(src[base + step * i.clamp(0, len as isize - 1) as usize]);
     for line in 0..lines {
         let base = if horiz { line * w } else { line };
         let mut sum = 0.0;
-        for i in -r..=r {
+        for i in -before..=after {
             sum += at(base, i);
         }
         for i in 0..len as isize {
             dst[base + step * i as usize] = (sum / win) as f32;
-            sum += at(base, i + r + 1) - at(base, i - r);
+            sum += at(base, i + after + 1) - at(base, i - before);
         }
     }
 }
@@ -1121,6 +1274,10 @@ pub(crate) fn draw_style(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle
 // its state (canvas_state.rs) — its clip, CTM, `globalAlpha`, compositing operator and shadow — or, `plain`, opaque and
 // source-over with no shadow, the clip still applying. `pixels` a pattern's or an image's.
 pub(crate) fn draw(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, plain: bool, shape: &Shape<'_>, paint: &[f64], pixels: v8::Local<'_, v8::Value>) {
+    draw_with(scope, h, plain, shape, |to| to.paint_of(paint, pixels));
+}
+// …with the paint `paint` makes for it.
+fn draw_with<'p>(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, plain: bool, shape: &Shape<'_>, paint: impl FnOnce(&Target) -> Option<Paint<'p>>) {
     let bitmap = match h.drawable_bitmap(scope) {
         Ok(Some(bitmap)) => bitmap,
         Ok(None) => return,
@@ -1142,77 +1299,7 @@ pub(crate) fn draw(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, plai
     }
     let written = bytes_span(bitmap);
     let clip = clip_object.and_then(|c| bytes_read(c.into(), written));
-    // (…a pattern's or an image's pixels, copied where they share the bitmap's bytes or need converting)
-    let pixels = |space: f64| {
-        let mut px = bytes_read(pixels, written).unwrap_or_default();
-        let from = Space::of_code(space as u8);
-        if from != own {
-            convert_buffer(from, own, px.to_mut());
-        }
-        px
-    };
-    let Some((&kind, p)) = paint.split_first() else { return };
-    let paint = match kind as i32 {
-        0 if p.len() >= 4 => {
-            let col = in_space(own, Rgb { r: p[0], g: p[1], b: p[2] });
-            // (…a transparent one paints nothing, but under a whole-canvas operator, where it clears)
-            if clamp01(p[3] * alpha) <= 0.0 && !op.whole_canvas() {
-                return;
-            }
-            Paint::Solid { col, a: p[3] }
-        }
-        1 => Paint::Clear,
-        kind @ 2..=4 => {
-            let (kind, rest) = match kind {
-                2 if p.len() >= 4 => {
-                    let (dx, dy) = (p[2] - p[0], p[3] - p[1]);
-                    (Gradient::Linear { x0: p[0], y0: p[1], dx, dy, len2: dx * dx + dy * dy }, &p[4..])
-                }
-                3 if p.len() >= 6 => {
-                    let (dcx, dcy, dr) = (p[3] - p[0], p[4] - p[1], p[5] - p[2]);
-                    (Gradient::Radial { x0: p[0], y0: p[1], r0: p[2], dcx, dcy, dr, a: dcx * dcx + dcy * dcy - dr * dr }, &p[6..])
-                }
-                4 if p.len() >= 3 => (Gradient::Conic { a0: p[0], x: p[1], y: p[2] }, &p[3..]),
-                _ => return,
-            };
-            let stops = stops_of(rest, own);
-            // (…no stops, or a linear one of zero length, paints nothing)
-            if stops.is_empty() || matches!(kind, Gradient::Linear { len2, .. } if len2 == 0.0) {
-                return;
-            }
-            Paint::Gradient { kind, stops }
-        }
-        5 if p.len() >= 11 => {
-            let (w, h) = (p[0] as usize, p[1] as usize);
-            let px = pixels(p[4]);
-            if w == 0 || h == 0 || px.len() < w * h * 4 {
-                return;
-            }
-            let own: Matrix = p[5..11].try_into().unwrap();
-            Paint::Pattern { px, w, h, rep_x: p[2] != 0.0, rep_y: p[3] != 0.0, inv: invert(&own).unwrap_or([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]) }
-        }
-        6 if p.len() >= 12 => {
-            let (iw, ih) = (p[0] as usize, p[1] as usize);
-            if iw == 0 || ih == 0 || !p[3..11].iter().all(|v| v.is_finite()) {
-                return;
-            }
-            let px = pixels(p[2]);
-            if px.len() < iw * ih * 4 {
-                return;
-            }
-            let (src, dst) = ([p[3], p[4], p[5], p[6]], [p[7], p[8], p[9], p[10]]);
-            // Bilinear only where smoothing is on AND the image is scaled or rotated on its way to the bitmap: an
-            // aligned 1:1 (or mirrored) draw samples the same either way.
-            let m = &ctm;
-            let smooth = p[11] != 0.0
-                && (m[1] != 0.0
-                    || m[2] != 0.0
-                    || (dst[2].abs() * m[0].hypot(m[1]) - src[2].abs()).abs() > 1e-3
-                    || (dst[3].abs() * m[2].hypot(m[3]) - src[3].abs()).abs() > 1e-3);
-            Paint::Image(Image { px, iw, ih, src, dst, scale: (src[2] / dst[2], src[3] / dst[3]), smooth })
-        }
-        _ => return,
-    };
+    let Some(paint) = paint(&Target { own, written, ctm, alpha, op }) else { return };
     let inv = invert(&ctm);
     if paint.sampled() && inv.is_none() {
         return;
@@ -1221,7 +1308,7 @@ pub(crate) fn draw(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, plai
         col: in_space(own, Rgb { r: f64::from(shadow_color[0]), g: f64::from(shadow_color[1]), b: f64::from(shadow_color[2]) }),
         a: shadow_a,
         offset: (js_round(shadow_offset.0), js_round(shadow_offset.1)),
-        radius: blur_radius(shadow_blur),
+        width: blur_box(shadow_blur),
     });
     let Some(buf) = bytes_mut(bitmap) else { return };
     if buf.len() < cw * ch * 4 {
@@ -1239,6 +1326,91 @@ pub(crate) fn draw(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, plai
         for row in pixel_rows(buf, cw, ch, reach) {
             over_black(row);
         }
+    }
+}
+
+// What a drawing op's paint is made for: the bitmap's colour space and its bytes, and the state it draws under.
+struct Target {
+    own: Space,
+    written: Option<(*mut u8, usize)>,
+    ctm: Matrix,
+    alpha: f64,
+    op: Op,
+}
+impl Target {
+    // …the paint a flat array and its pixels are; None for one that paints nothing.
+    fn paint_of<'p>(&self, paint: &[f64], pixels: v8::Local<'p, v8::Value>) -> Option<Paint<'p>> {
+        // (…a pattern's or an image's pixels, copied where they share the bitmap's bytes or need converting)
+        let pixels = |space: f64| {
+            let mut px = bytes_read(pixels, self.written).unwrap_or_default();
+            let from = Space::of_code(space as u8);
+            if from != self.own {
+                convert_buffer(from, self.own, px.to_mut());
+            }
+            px
+        };
+        let (&kind, p) = paint.split_first()?;
+        Some(match kind as i32 {
+            0 if p.len() >= 4 => {
+                let col = in_space(self.own, Rgb { r: p[0], g: p[1], b: p[2] });
+                // (…a transparent one paints nothing, but under a whole-canvas operator, where it clears)
+                if clamp01(p[3] * self.alpha) <= 0.0 && !self.op.whole_canvas() {
+                    return None;
+                }
+                Paint::Solid { col, a: p[3] }
+            }
+            1 => Paint::Clear,
+            kind @ 2..=4 => {
+                let (kind, rest) = match kind {
+                    2 if p.len() >= 4 => {
+                        let (dx, dy) = (p[2] - p[0], p[3] - p[1]);
+                        (Gradient::Linear { x0: p[0], y0: p[1], dx, dy, len2: dx * dx + dy * dy }, &p[4..])
+                    }
+                    3 if p.len() >= 6 => {
+                        let (dcx, dcy, dr) = (p[3] - p[0], p[4] - p[1], p[5] - p[2]);
+                        (Gradient::Radial { x0: p[0], y0: p[1], r0: p[2], dcx, dcy, dr, a: dcx * dcx + dcy * dcy - dr * dr }, &p[6..])
+                    }
+                    4 if p.len() >= 3 => (Gradient::Conic { a0: p[0], x: p[1], y: p[2] }, &p[3..]),
+                    _ => return None,
+                };
+                let stops = stops_of(rest, self.own);
+                // (…no stops, or a linear one of zero length, paints nothing)
+                if stops.is_empty() || matches!(kind, Gradient::Linear { len2, .. } if len2 == 0.0) {
+                    return None;
+                }
+                Paint::Gradient { kind, stops, blending: Blending::Canvas }
+            }
+            5 if p.len() >= 11 => {
+                let (w, h) = (p[0] as usize, p[1] as usize);
+                let px = pixels(p[4]);
+                if w == 0 || h == 0 || px.len() < w * h * 4 {
+                    return None;
+                }
+                let own: Matrix = p[5..11].try_into().unwrap();
+                Paint::Pattern { px, w, h, rep_x: p[2] != 0.0, rep_y: p[3] != 0.0, inv: invert(&own).unwrap_or([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]) }
+            }
+            6 if p.len() >= 12 => {
+                let (iw, ih) = (p[0] as usize, p[1] as usize);
+                if iw == 0 || ih == 0 || !p[3..11].iter().all(|v| v.is_finite()) {
+                    return None;
+                }
+                let px = pixels(p[2]);
+                if px.len() < iw * ih * 4 {
+                    return None;
+                }
+                let (src, dst) = ([p[3], p[4], p[5], p[6]], [p[7], p[8], p[9], p[10]]);
+                // Bilinear only where smoothing is on AND the image is scaled or rotated on its way to the bitmap: an
+                // aligned 1:1 (or mirrored) draw samples the same either way.
+                let m = &self.ctm;
+                let smooth = p[11] != 0.0
+                    && (m[1] != 0.0
+                        || m[2] != 0.0
+                        || (dst[2].abs() * m[0].hypot(m[1]) - src[2].abs()).abs() > 1e-3
+                        || (dst[3].abs() * m[2].hypot(m[3]) - src[3].abs()).abs() > 1e-3);
+                Paint::Image(Image { px, iw, ih, src, dst, scale: (src[2] / dst[2], src[3] / dst[3]), smooth, past: [Past::Held(0, iw), Past::Held(0, ih)] })
+            }
+            _ => return None,
+        })
     }
 }
 
@@ -1362,6 +1534,12 @@ pub(crate) fn fill_rings(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle
     let m = h.state().m;
     let rings = rings.iter().map(|ring| ring.iter().map(|&(x, y)| apply(&m, x, y)).collect()).collect();
     draw_style(scope, h, crate::canvas_state::FILL, &Shape::Rings { rings, even_odd });
+}
+// …with a paint of the painter's own, in the same space.
+pub(crate) fn paint_rings(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, rings: &[Ring], even_odd: bool, paint: Paint<'_>) {
+    let m = h.state().m;
+    let rings = rings.iter().map(|ring| ring.iter().map(|&(x, y)| apply(&m, x, y)).collect()).collect();
+    draw_with(scope, h, false, &Shape::Rings { rings, even_odd }, |_| Some(paint));
 }
 // The clip mask (1 inside) a region in device space makes of the context's bitmap, intersected with its clip and made its
 // clip from then on. Nothing on a bitmap of no area.
@@ -1842,7 +2020,7 @@ mod tests {
     #[test]
     fn samples_past_the_source_rectangle_and_holds_at_the_image_s_edge() {
         let px: Cow<'_, [u8]> = Cow::Owned(vec![255, 0, 0, 255, 0, 0, 255, 255]);
-        let image = Image { px, iw: 2, ih: 1, src: [0.0, 0.0, 1.0, 1.0], dst: [0.0, 0.0, 40.0, 40.0], scale: (1.0 / 40.0, 1.0 / 40.0), smooth: true };
+        let image = Image { px, iw: 2, ih: 1, src: [0.0, 0.0, 1.0, 1.0], dst: [0.0, 0.0, 40.0, 40.0], scale: (1.0 / 40.0, 1.0 / 40.0), smooth: true, past: [Past::Held(0, 2), Past::Held(0, 1)] };
         let (c, a) = image.sample(39.5, 20.0, false).unwrap();
         assert!((c.r - 130.7).abs() < 0.1 && (c.b - 124.3).abs() < 0.1 && (a - 1.0).abs() < 1e-9, "{} {} {a}", c.r, c.b);
         let (c, _) = image.sample(0.5, 20.0, false).unwrap();
