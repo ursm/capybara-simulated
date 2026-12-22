@@ -11465,8 +11465,13 @@ module Capybara
       # (…`superseded` one a form's submission superseded after its fetch began: its request made, nothing made of its
       # response — none at all of a URL no request is made of)
       def navigate_frame_realm(realm_id, url, post = nil, handling: :push, referrer: nil, initiator: realm_id, user_activated: false, sandbox: nil, superseded: false, form_check: nil)
+        return unless @runtime.frame_realm_alive?(realm_id)
+
         route = Native.frame_route(url.to_s, post ? 'POST' : 'GET')
-        return if route == 'none' || !@runtime.frame_realm_alive?(realm_id)
+        if route == 'none'
+          prompt_to_unload_frame(realm_id) unless superseded
+          return
+        end
         return commit_failed_frame_form(realm_id, url) if route == 'fail'
 
         if route == 'fetch'

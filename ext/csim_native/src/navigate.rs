@@ -483,7 +483,12 @@ impl Machine {
                     }
                     // (…nor one handed to external software, a `mailto:` URL's: HTML "navigate" checks if unloading is
                     // canceled before it attempts to create a non-fetch scheme document. Firefox 162 fires `beforeunload`)
-                    if self.kind.top_level() && !self.replays() && !self.by_user && hands_off(&self.url) {
+                    // (…a container's asked by its bindings, whose response says that it made none — a frame's own ends before
+                    // it is one of these: browser.rb `navigate_frame_realm`)
+                    if self.kind != Kind::Frame && !self.replays() && !self.by_user && hands_off(&self.url) {
+                        if self.kind == Kind::Container {
+                            return Ok(Some(self.commit(ruby, Step::None)));
+                        }
                         self.phase = Phase::Done;
                         return Ok(None);
                     }
