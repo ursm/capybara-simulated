@@ -636,7 +636,11 @@ pub(crate) struct Csp {
     // What its requests the host makes are checked by (`RequestCheck`), the list's as it is now last: none before a request
     // asks for it.
     checks: Checks,
+    // Where the script that asked for the request made now was, one made on a task or a microtask after it (`asked_from`).
+    asked_from: Option<Place>,
 }
+// A place in a script: its source file, stripped for reports (§5.4), its line and its column.
+pub(crate) type Place = (String, u32, u32);
 impl Csp {
     // The list as a clone of the policy container of the document of the URL `url` has it, that URL with it — a list of no
     // policy too, to which the clone's document may add one (a `<meta>`).
@@ -1086,7 +1090,7 @@ pub(crate) fn sets_policy(n: &crate::dom::NodeData) -> bool {
 struct Report {
     document: String,
     referrer: String,
-    source: Option<(String, u32, u32)>,
+    source: Option<Place>,
     status: u32,
     violation: Violation,
 }
@@ -1155,7 +1159,8 @@ fn endpoint_urls<'u>(uris: &'u [String], base: &'u str) -> impl Iterator<Item = 
 
 // The violations realm `cid`'s checks found reported: "report a violation" (§5.5) — a task queued for each, the bindings'
 // `securityPolicyViolation` (csp.js), which fires the event at its element, or at its document where it has none or the
-// element is in another tree by then, and then has its reports sent (`Delivery`). Its source location the page script's running now, where one is.
+// element is in another tree by then, and then has its reports sent (`Delivery`). Its source location
+// the page script's running now, or that asked for what is done now (`asked_from`), where one is.
 pub(crate) fn flush(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
     let pending = std::mem::take(&mut crate::dom::realm(scope, cid).csp.pending);
     report(scope, cid, pending, true);
@@ -1170,7 +1175,7 @@ fn report(scope: &mut v8::PinScope<'_, '_>, cid: i32, pending: Vec<Violation>, b
     let status = if http_scheme(href.split(':').next().unwrap_or("")) { 200 } else { 0 };
     let document = strip_url(&href);
     let referrer = arena.realm_document(cid).and_then(|doc| arena.document_states.referrer(doc)).map(strip_url).unwrap_or_default();
-    let here = if by_script { current_location(scope, &href) } else { None };
+    let here = if by_script { current_location(scope, &href).or_else(|| crate::dom::realm(scope, cid).csp.asked_from.clone()) } else { None };
     let Some(step) = crate::dom::host_step(scope, "securityPolicyViolation") else { return };
     for violation in pending {
         // (…an element's the line its text began on, where the parser made it and no script is running)
@@ -1215,7 +1220,7 @@ fn delivery_value<'s>(scope: &mut v8::PinScope<'s, '_>, cid: i32, r: &Report, hr
 }
 // The source file, line and column of the page script running now — its innermost frame of the page's: one from a URL
 // its URL's, code its document compiled (an inline script, a handler, `eval`) its document's `document` — or none.
-fn current_location(scope: &mut v8::PinScope<'_, '_>, document: &str) -> Option<(String, u32, u32)> {
+fn current_location(scope: &mut v8::PinScope<'_, '_>, document: &str) -> Option<Place> {
     let trace = v8::StackTrace::current_stack_trace(scope, 32)?;
     for i in 0..trace.get_frame_count() {
         let Some(frame) = trace.get_frame(scope, i) else { continue };
@@ -1228,6 +1233,21 @@ fn current_location(scope: &mut v8::PinScope<'_, '_>, document: &str) -> Option<
         }
     }
     None
+}
+
+// Where the script running now is, for a request it asks realm `cid` for that is made after it: none in a realm of no
+// policy, whose requests violate none.
+pub(crate) fn asking_place(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<Place> {
+    let arena = crate::dom::realm(scope, cid);
+    if arena.csp.is_empty() {
+        return None;
+    }
+    let href = arena.location.href().to_owned();
+    current_location(scope, &href)
+}
+// …and as it is made: the violations it finds `place`'s, up to the next one's.
+pub(crate) fn asked_from(arena: &mut RealmArena, place: Option<Place>) {
+    arena.csp.asked_from = place;
 }
 
 // "Should request be blocked by Content Security Policy?" (§4.1.2) for the request of the script element `el` for `url`,
@@ -1356,6 +1376,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "trustedCompile", trusted_compile_op);
     crate::dom::register(scope, ns, "asDriverScript", as_driver_script);
     crate::dom::register(scope, ns, "cspCollect", collect_op);
+    crate::dom::register(scope, ns, "cspAskingPlace", asking_place_op);
+    crate::dom::register(scope, ns, "cspAskedFrom", asked_from_op);
 }
 
 // __dom.formActionBlocked(request) -> `form_blocked`, for the calling realm's document: a submission the host makes.
@@ -1368,6 +1390,24 @@ fn form_action_blocked_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCa
 // __dom.cspCollect(): what the host found violated, of what the script running now asked it for, reported now (`collect`).
 fn collect_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     collect_found(scope, true);
+}
+
+// __dom.cspAskingPlace() -> `[file, line, column]`, where the script asking for a request to be made on a task after it is
+// (`asking_place`), or undefined; __dom.cspAskedFrom(place): what is made from here on is asked for from there, undefined
+// ending it.
+fn asking_place_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
+    let Some((file, line, column)) = asking_place(scope, cid) else { return };
+    let items = [crate::subresource_obtain::text(scope, &file), v8::Integer::new_from_unsigned(scope, line).into(), v8::Integer::new_from_unsigned(scope, column).into()];
+    rv.set(v8::Array::new_with_elements(scope, &items).into());
+}
+fn asked_from_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let place = v8::Local::<v8::Array>::try_from(args.get(0)).ok().map(|place| {
+        let [file, line, column] = [0, 1, 2].map(|i| place.get_index(scope, i).unwrap_or_else(|| v8::undefined(scope).into()));
+        (file.to_rust_string_lossy(scope), line.uint32_value(scope).unwrap_or(0), column.uint32_value(scope).unwrap_or(0))
+    });
+    let cid = crate::dom::realm_id(scope);
+    asked_from(crate::dom::realm(scope, cid), place);
 }
 
 // __dom.cspMetaSteps(nid): a connected `<meta http-equiv=Content-Security-Policy>`'s steps (`csp_meta_inserted`), in

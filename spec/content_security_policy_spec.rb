@@ -520,6 +520,57 @@ RSpec.describe 'Content Security Policy' do
       expect(log).to contain_exactly('base-uri 7', 'style-src-elem 10', 'worker-src 11', 'another')
     end
 
+    # (…as Chrome 159 counts a line where Firefox 162 reports one of an image a script sets, and Chrome none: WPT's
+    # reporting-api-sends-reports-on-violation-2 has it)
+    it 'reports the script that asked for a request made after it' do
+      app = lambda {|env|
+        path = env['PATH_INFO']
+        next [200, {'content-type' => 'text/javascript', 'content-security-policy' => "connect-src 'none'"}, [<<~JS]] if path == '/w.js'
+          const log = [];
+          addEventListener('securitypolicyviolation', (e) => log.push([e.sourceFile.split('/').pop(), e.lineNumber].join(' ')));
+          onconnect = onmessage = (e) => setTimeout(() => (e.source ?? e.ports?.[0] ?? self).postMessage(log), 20);
+          function ask() {
+            const xhr = new XMLHttpRequest();
+            xhr.open('GET', '/x');
+            xhr.send();
+          }
+          if (self.XMLHttpRequest) ask();
+          else fetch('/x').catch(() => {});
+        JS
+
+        [200, {'content-type' => 'text/html', 'content-security-policy' => "img-src 'none'; connect-src 'none'"}, [<<~HTML]]
+          <!doctype html><meta charset="utf-8"><link rel="icon" href="data:,">
+          <script>
+            window.log = [];
+            document.addEventListener('securitypolicyviolation', (e) => { if (e.blockedURI !== 'data') log.push([e.blockedURI.split('/').pop(), e.sourceFile.split('/').pop(), e.lineNumber].join(' ')); });
+          </script>
+          <img id="i">
+          <script>
+            i.src = '/set.png';
+            new Image().srcset = '/srcset.png 1x';
+            const xhr = new XMLHttpRequest();
+            xhr.open('GET', '/xhr');
+            xhr.send();
+          </script>
+          <img src="/parsed.png">
+          <script>
+            navigator.serviceWorker.onmessage = (e) => { window.service = e.data; };
+            navigator.serviceWorker.register('/w.js').then((r) => (r.installing ?? r.active).postMessage(1));
+            const worker = new Worker('/w.js');
+            worker.onmessage = (e) => { window.dedicated = e.data; };
+            worker.postMessage(1);
+          </script>
+        HTML
+      }
+      # (…at the driver's own host, a loopback stand-in: a service worker's page is of a secure context)
+      Capybara.app_host = nil
+      session = simulated_session(app)
+      session.visit '/page'
+      session.evaluate_async_script('setTimeout(arguments[0], 300)')
+      expect(session.evaluate_script('log')).to contain_exactly('set.png page 8', 'srcset.png page 9', 'xhr page 12', 'parsed.png  0')
+      expect(session.evaluate_script('[dedicated, service]')).to eq([['w.js 7'], ['w.js 10']])
+    end
+
     # (…the frame an error document, whose `load` is a task after the violation's: Chrome 159, where Firefox 162 fires none)
     it 'loads a frame it blocks after the event that says why' do
       log, asked = request_log(<<~HTML, 'content-security-policy' => "frame-src 'self'")

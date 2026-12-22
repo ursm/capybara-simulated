@@ -9604,7 +9604,7 @@ module Capybara
                 record[:clock_moved_by] = followed if record
               end
             else
-              rt.eval_void(body)
+              rt.eval_void(body, filename: url.to_s)
             end
           rescue StandardError => e
             sw_job_event({handle: handle, ok: false, msg: "#{e.class}: #{e.message}", after: moved.to_f})

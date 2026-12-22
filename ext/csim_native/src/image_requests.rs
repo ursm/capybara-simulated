@@ -99,7 +99,8 @@ impl Pixels {
 }
 
 // An image element's requests: its current one, its pending one, the last instance of "update the image data" begun and
-// the last whose stable state came, and the number of the last request made.
+// the last whose stable state came, the number of the last request made, and where the script that began the last instance
+// was (csp.rs `asking_place`).
 #[derive(Clone)]
 pub(crate) struct ImageRequest {
     current: Request,
@@ -107,11 +108,12 @@ pub(crate) struct ImageRequest {
     update: u32,
     stable: u32,
     made: u32,
+    asked_from: Option<crate::csp::Place>,
 }
 
 impl Default for ImageRequest {
     fn default() -> ImageRequest {
-        ImageRequest { current: Request::new(0, String::new(), 1.0), pending: None, update: 0, stable: 0, made: 0 }
+        ImageRequest { current: Request::new(0, String::new(), 1.0), pending: None, update: 0, stable: 0, made: 0, asked_from: None }
     }
 }
 
@@ -400,6 +402,9 @@ fn update_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
         stable_state(scope, cid, id, update, host);
         return;
     }
+    // (…the violation of a policy that blocks it its script's, as Firefox and WPT have it — Chrome's of no script)
+    let place = crate::csp::asking_place(scope, cid);
+    crate::dom::realm(scope, cid).image_mut(id).asked_from = place;
     let el = crate::dom::node_value(scope, Some(id));
     let (n, host, realm) = (v8::Integer::new_from_unsigned(scope, update).into(), host.into(), v8::Integer::new(scope, cid).into());
     let data = v8::Array::new_with_elements(scope, &[el, n, host, realm]);
@@ -412,7 +417,11 @@ fn run_stable_state(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let [el, n, host, realm] = [0, 1, 2, 3].map(|i| data.get_index(scope, i).unwrap_or_else(|| v8::undefined(scope).into()));
     let (Some(id), Ok(host)) = (element(scope, el), v8::Local::<v8::Function>::try_from(host)) else { return };
     let (update, cid) = (n.uint32_value(scope).unwrap_or(0), realm.int32_value(scope).unwrap_or(0));
+    let arena = crate::dom::realm(scope, cid);
+    let place = arena.images.get_mut(&id).and_then(|r| r.asked_from.take());
+    crate::csp::asked_from(arena, place);
     stable_state(scope, cid, id, update, host);
+    crate::csp::asked_from(crate::dom::realm(scope, cid), None);
 }
 // The element's CORS mode, as the list of available images keys it: its `crossorigin` state.
 fn cors_mode(arena: &RealmArena, id: NodeId) -> Mode {
