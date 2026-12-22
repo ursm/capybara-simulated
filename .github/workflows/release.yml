@@ -73,7 +73,7 @@ jobs:
           ruby-version: '3.3'
           bundler-cache: true
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/rust-cache
 
       # pkg/capybara-simulated-<version>-<platform>.gem (a build per Ruby ABI, `extensions` cleared) and the source gem,
       # uploaded as the artifact stage-<os>-<arch>.
