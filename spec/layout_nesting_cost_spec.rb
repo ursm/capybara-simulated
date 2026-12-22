@@ -31,7 +31,11 @@ RSpec.describe 'what a nest of containers costs to lay out', engine_global: true
     'a block that clears a float'              => '<div><div style="float:left">f</div><p>a</p><div style="clear:both">',
     'a row of a ratio'                         => '<div style="display:flex;aspect-ratio:1">',
     'a column in a row of a height'            => '<div style="display:flex;height:100%"><div style="display:flex;flex-direction:column;flex:1">',
-    'a scrolling row in a capped column'       => '<div style="display:flex;flex-direction:column;flex:0 0 auto;max-height:80%"><div style="height:50%">q</div><div style="display:flex;flex:1 1 auto;min-height:0;height:100%;overflow:auto"><div style="flex:1">b</div>'
+    'a scrolling row in a capped column'       => '<div style="display:flex;flex-direction:column;flex:0 0 auto;max-height:80%"><div style="height:50%">q</div><div style="display:flex;flex:1 1 auto;min-height:0;height:100%;overflow:auto"><div style="flex:1">b</div>',
+    'a vertical block'                         => '<div style="writing-mode:vertical-rl"><div style="writing-mode:horizontal-tb">',
+    'a vertical flex item'                     => '<div style="writing-mode:vertical-rl;display:flex"><div style="writing-mode:horizontal-tb">',
+    'a vertical grid item'                     => '<div style="writing-mode:vertical-rl;display:grid"><div style="writing-mode:horizontal-tb;display:grid">',
+    'a vertical block of a percentage height'  => '<div style="writing-mode:vertical-rl;height:90%"><div style="writing-mode:horizontal-tb;max-width:max-content">'
   }.freeze
 
   # How many times the boxes of `nest`, `depth` deep, are laid out: the page's first layout, then one at another width.

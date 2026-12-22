@@ -1322,6 +1322,19 @@ impl Input {
             ..self
         }
     }
+    // The space an orthogonal flow root in this box has along its height, `h` where that is definite: "the smallest of … the
+    // containing block's inner max size (if that is fixed) floored by its inner min size (if that is fixed)" and "the
+    // initial containing block's size" where it is not (§7.3.1) — NaN for the last alone, which the root knows
+    // (`orthogonal_room`). (KNOWN GAP: "the nearest ancestor scrollport's inner size" is not among them.)
+    fn block_room(&self, h: f64) -> f64 {
+        if h.is_finite() || !self.max_h.is_finite() || self.content_height_bound(1) {
+            return h;
+        }
+        let inner = |v: f64| (self.border_height(v) - self.edges_y()).max(0.0);
+        let least = if self.min_h.is_finite() && !self.content_height_bound(0) { inner(self.min_h) } else { 0.0 };
+        let icb = ICB.with(Cell::get)[usize::from(!crate::writing_modes::is_vertical(self.wm))];
+        inner(self.max_h).max(least).min(icb)
+    }
     // The available inline space of an orthogonal flow root whose containing block's size along it is `room` (§7.3.1):
     // that, where it is definite, else the initial containing block's.
     fn orthogonal_room(&self, room: f64) -> f64 {
@@ -1335,6 +1348,13 @@ impl Input {
     fn with_percent_heights(self, cb_h: f64) -> Input {
         let Input { height, min_h, max_h, .. } = self.with_percent_sizes(cb_h, cb_h);
         Input { height, min_h, max_h, ..self }
+    }
+    // …and, for an orthogonal flow root, its inline sizes, along that height of its containing block's, and the room it has
+    // there: what its contribution to an intrinsic width of that block is laid out in, as its layout will be (Chrome and
+    // Firefox: a flex item 4px tall is as wide as the lines its vertical text breaks into in 4px).
+    fn with_inline_room(self, cb_h: f64) -> Input {
+        let Input { width, min_w, max_w, orth_room, .. } = self.with_percent_sizes(f64::NAN, cb_h);
+        Input { width, min_w, max_w, orth_room, ..self }
     }
     // …or, for a box with no percentage to resolve, only the note of the basis it was laid out on (`basis_w`): a record
     // whose percentages the walk already resolved still reports the width a geometry read resolves them against.
@@ -5663,11 +5683,14 @@ fn measure_orthogonal(
             }
         }
     };
-    let measure = |imposed: f64, boxes: &mut [Box]| measure_in_frame(contents, i, inline, imposed, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
-    let mut answer = measure(if definite { w } else { f64::NAN }, boxes);
-    if !definite && w.is_finite() && (boxes[i].h - w).abs() > LINE_FIT_EPS {
-        answer = measure(w, boxes);
-    }
+    let measure = |contents: bool, imposed: f64, boxes: &mut [Box]| measure_in_frame(contents, i, inline, imposed, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
+    // (…its contents laid out once, at the block size it has in the end)
+    let stretched = |boxes: &mut [Box]| {
+        measure(false, f64::NAN, boxes);
+        (boxes[i].h - w).abs() > LINE_FIT_EPS
+    };
+    let imposed = if definite || (w.is_finite() && stretched(boxes)) { w } else { f64::NAN };
+    let answer = measure(contents, imposed, boxes);
     boxes[i].turn();
     answer
 }
@@ -5705,10 +5728,11 @@ fn orthogonal_box(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[R
     // percentage of its block size `auto`, whatever an earlier layout resolved it to: css-sizing-3 §5.2.1)
     let mut held = Held::new(inputs);
     held.hold(i, inputs[i].get().with_percent_edges(0.0).with_percent_heights(f64::NAN));
-    let inline = orthogonal_inline_size(i, inputs, runs, run_texts, grids, children)?;
     let failed = Cell::new(false);
+    resolve_keyword_bounds(i, f64::NAN, inputs, runs, run_texts, grids, children, &failed);
+    let inline = orthogonal_inline_size(i, inputs, runs, run_texts, grids, children)?;
     let laid = in_scratch(i, inputs, children, |boxes| {
-        measure_in_frame(true, i, inline, f64::NAN, inputs, runs, run_texts, grids, children, boxes, &failed, &mut FloatCtx::new(), 0.0, 0.0);
+        measure_in_frame(false, i, inline, f64::NAN, inputs, runs, run_texts, grids, children, boxes, &failed, &mut FloatCtx::new(), 0.0, 0.0);
         let mut laid = boxes[i];
         laid.turn();
         laid
@@ -6139,7 +6163,9 @@ fn measure_contents(
             inputs[c].set(Input { group_pct_h: pct_h_basis, ..k });
         } else if k.out_of_flow == 0 {
             // (…a GRID's item's is its area's height, which `grid.rs` hands it)
-            inputs[c].set(k.on_basis(content_w, if n.display == DISPLAY_GRID { f64::NAN } else { pct_h_basis }));
+            let on_basis = k.on_basis(content_w, if n.display == DISPLAY_GRID { f64::NAN } else { pct_h_basis });
+            let roomed = k.orthogonal && pct_h_basis.is_nan() && n.display != DISPLAY_GRID;
+            inputs[c].set(if roomed { on_basis.with_inline_room(n.block_room(pct_h_basis)) } else { on_basis });
             resolve_keyword_bounds(c, content_w, inputs, runs, run_texts, grids, children, failed);
         }
     }
@@ -7414,7 +7440,7 @@ fn flex_column_sizes(
             measure_of(p, &width, &mut measured, boxes)?
         };
     }
-    // The automatic minimum: the item's content height (zero when it scrolls down), memoised in `auto_min`.
+    // The automatic minimum: the item's min-content height (zero when it scrolls down), memoised in `auto_min`.
     let mut auto_min: Vec<Option<f64>> = vec![None; cnt];
     let auto_min_of = |p: usize, width: &Vec<f64>, measured: &mut Vec<Option<Measure>>, auto_min: &mut Vec<Option<f64>>, boxes: &mut [Box]| -> Option<f64> {
         if auto_min[p].is_none() {
@@ -7422,7 +7448,15 @@ fn flex_column_sizes(
             auto_min[p] = Some(if k.scrolls_y {
                 0.0
             } else {
-                let m = if !k.replaced {
+                let n = inputs[kids[p]].get();
+                let m = if n.orthogonal && !k.replaced {
+                    // (…its min-content INLINE size where its lines run down the column, whatever height it declares — or
+                    // the one its ratio makes of the width it is stretched to)
+                    let mut held = Held::new(inputs);
+                    let across = if k.aspect > 0.0 && k.flex_stretch { n.with_imposed_height(width[p]) } else { n };
+                    held.hold(kids[p], Input { width: f64::NAN, decl_w: f64::NAN, width_kw: 0, ..across });
+                    frame_widths(kids[p], inputs, runs, run_texts, grids, children)?.0
+                } else if !k.replaced {
                     // (…within what its ratio makes of its `min-width` and `max-width`, §4.5)
                     let own = k.with_imposed_height(MEASURE_AUTO_HEIGHT);
                     let (least, most) = own.width_bounds();
@@ -9270,7 +9304,7 @@ fn intrinsic_widths_of(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts
                 (min.max(least), max.min(most).max(least))
             }
         };
-        return if n.bound_kw == [0; 2] { Some((min, max)) } else { within_bounds(i, (min, max), inputs, runs, run_texts, grids, children) };
+        return if n.bound_kw == [0; 2] { Some((min, max)) } else { within_bounds(i, &n, (min, max), inputs, runs, run_texts, grids, children) };
     } else {
         content_intrinsic(i, inputs, runs, run_texts, grids, children)?
     };
@@ -9301,16 +9335,16 @@ fn intrinsic_widths_of(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts
         2 => (inner_max, inner_max),
         _ => (inner_min, inner_max),
     };
-    within_bounds(i, (inner_min + extra, inner_max + extra), inputs, runs, run_texts, grids, children)
+    within_bounds(i, &n, (inner_min + extra, inner_max + extra), inputs, runs, run_texts, grids, children)
 }
 // The OUTER contributions `(min, max)` of box `i`, clamped by its own min/max-width (CSS Sizing 3 §5.1) in its box-sizing
-// model — a keyword's being the box's own two figures, `fit-content` the one that is asked.
-fn within_bounds(i: usize, (min, max): (f64, f64), inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Widths {
-    let n = inputs[i].get();
+// model — a keyword's being the box's own two figures, `fit-content` the one that is asked
+// — as `n` has them, its record in its own frame or, for its contribution to its parent, that one's way round.
+fn within_bounds(i: usize, n: &Input, (min, max): (f64, f64), inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Widths {
     let to_border = |v: f64| if is_auto(v) || n.decl_border_box { v } else { v + n.decl_edges_x };
     let declared = [n.decl_min_w, n.decl_max_w].map(|v| [to_border(v); 2]);
     // (…no bound where a ratio makes its width of a height: every intrinsic size of it is that one)
-    let [least, most] = if !(n.content_bound(0) || n.content_bound(1)) || (!n.replaced && ratio_width(&n).is_some()) {
+    let [least, most] = if !(n.content_bound(0) || n.content_bound(1)) || (!n.replaced && ratio_width(n).is_some()) {
         declared
     } else {
         let (min, max) = own_widths(i, inputs, runs, run_texts, grids, children)?;
@@ -9414,13 +9448,20 @@ fn content_intrinsic(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: 
     } else {
         n.definite_content_h().unwrap_or(f64::NAN)
     };
+    // (…a grid's items of their areas, which its own sizing tells them, but for a legend, no item: `lay_legend`)
+    let by_area = |k: &Input| n.display == DISPLAY_GRID && k.out_of_flow != OOF_LEGEND;
+    let height_for = |k: &Input| if k.out_of_flow == OOF_LEGEND { n.percentage_h() } else { pct_h_basis };
     let mut held = Held::new(inputs);
     for &c in &children[i] {
         let k = inputs[c].get();
         if k.anon_group && !k.group_pct_h.bit_eq(&pct_h_basis) {
             held.hold(c, Input { group_pct_h: pct_h_basis, ..k });
-        } else if k.pct_h_decl && k.out_of_flow == 0 {
-            held.hold(c, k.with_percent_heights(pct_h_basis));
+        } else if k.placed_after() {
+            continue;
+        } else if k.orthogonal && !by_area(&k) {
+            held.hold(c, k.with_inline_room(n.block_room(height_for(&k))));
+        } else if k.pct_h_decl {
+            held.hold(c, k.with_percent_heights(height_for(&k)));
         }
     }
     let (min, max) = match n.display {
@@ -9542,7 +9583,7 @@ fn flex_intrinsic_widths(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_tex
     let (mut min, mut max) = (0.0f64, 0.0f64);
     let mut count = 0usize;
     for &c in &children[i] {
-        let k = inputs[c].get();
+        let k = inputs[c].get().outer();
         if k.out_of_flow != 0 {
             continue; // out of flow: sizes nothing
         }
@@ -9559,7 +9600,7 @@ fn flex_intrinsic_widths(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_tex
                     imax = fixed;
                 }
             }
-            (imin, imax) = within_bounds(c, (imin, imax), inputs, runs, run_texts, grids, children)?;
+            (imin, imax) = within_bounds(c, &k, (imin, imax), inputs, runs, run_texts, grids, children)?;
         }
         let m = k.decl_margin_x;
         count += 1;

@@ -2151,8 +2151,6 @@ css/css-flexbox/flex-basis-intrinsics-001.html:
 - ".flex-item 9"
 css/css-flexbox/flex-item-compressible-002.html:
 - ".flexbox 12"
-css/css-flexbox/flex-minimum-height-flex-items-025.html:
-- ".outer-column-flexbox > div 2"
 css/css-flexbox/flex-minimum-size-001.html:
 - ".flexbox, .inline-flexbox 6"
 css/css-flexbox/flex-minimum-size-single-axis-scroll-container.html:

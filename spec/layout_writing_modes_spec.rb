@@ -396,4 +396,55 @@ RSpec.describe 'vertical writing modes', engine_global: true do
         [[0, 0, 39, 28], [0, 0, 39, 28]]
     )
   end
+
+  # A shrink-to-fit box is as wide as its vertical content is in the room it lays it out in: its own height, the most it
+  # may be tall where that is `auto` (CSS Writing Modes 4 §7.3.1: "the containing block's inner max size (if that is
+  # fixed) floored by its inner min size (if that is fixed)"), a percentage of either. Chrome's and Firefox's figures.
+  it 'shrinks a box to its vertical content as its height breaks that' do
+    text = 'a b c d e f g h i j k l m'
+    expect_boxes(
+      %(<div class="m" style="float:left;height:44px"><div class="m" style="writing-mode:vertical-lr">#{text}</div></div>) =>
+        [[0, 0, 154, 44], [0, 0, 154, 44]],
+      %(<div class="m" style="display:flex"><div class="m" style="height:44px"><div class="m" style="writing-mode:vertical-lr">#{text}</div></div></div>) =>
+        [[0, 0, 300, 44], [0, 0, 154, 44], [0, 0, 154, 44]],
+      %(<div class="m" style="float:left;height:44px"><div class="m" style="writing-mode:vertical-lr;height:50%">#{text}</div></div>) =>
+        [[0, 0, 286, 44], [0, 0, 286, 22]],
+      %(<div class="m" style="float:left;max-height:44px"><div class="m" style="writing-mode:vertical-lr">#{text}</div></div>) =>
+        [[0, 0, 154, 44], [0, 0, 154, 44]],
+      %(<div class="m" style="float:left;max-height:22px;min-height:44px"><div class="m" style="writing-mode:vertical-lr">#{text}</div></div>) =>
+        [[0, 0, 154, 44], [0, 0, 154, 44]],
+      %(<div class="m" style="float:left;max-height:44px"><div class="m" style="writing-mode:vertical-lr;height:50%">#{text}</div></div>) =>
+        [[0, 0, 286, 22], [0, 0, 286, 22]]
+    )
+  end
+
+  # A vertical item down a flex column: its automatic minimum is its min-content inline size (CSS Flexbox 1 §4.5), not
+  # the length of its one line, and its ratio's height where it is stretched. Chrome's and Firefox's figures.
+  it 'floors a vertical item of a flex column at its min-content inline size' do
+    item = 'writing-mode:vertical-rl;padding:5px'
+    expect_boxes(
+      %(<div class="m" style="display:flex;flex-direction:column"><div class="m" style="#{item};flex-basis:50px">aaaa bb cc</div></div>) =>
+        [[0, 0, 300, 60], [0, 0, 300, 60]],
+      %(<div class="m" style="display:flex;flex-direction:column;height:60px"><div class="m" style="#{item};height:90px">aaaa bb cc</div><div class="m">z</div></div>) =>
+        [[0, 0, 300, 60], [0, 0, 300, 48], [0, 48, 300, 22]],
+      %(<div class="m" style="display:flex;flex-direction:column;height:60px"><div class="m" style="#{item};aspect-ratio:1">aaaa bb cc</div><div class="m">z</div></div>) =>
+        [[0, 0, 300, 60], [0, 0, 300, 300], [0, 300, 300, 22]]
+    )
+  end
+
+  # …and along a row, its share of the container's width is within its own `min-width` and `max-width`, its `min-height`
+  # and `max-height` bounding its lines. Chrome's and Firefox's figures.
+  it 'bounds what a vertical item of a flex row gives its container by the bounds across' do
+    item = 'writing-mode:vertical-rl;padding:5px'
+    expect_boxes(
+      %(<div class="m" style="display:inline-flex"><div class="m" style="#{item};max-height:20px">aaaa bb cc</div></div>) =>
+        [[0, 0, 76, 30], [0, 0, 76, 30]],
+      %(<div class="m" style="display:inline-flex"><div class="m" style="#{item};min-height:120px">aaaa bb cc</div></div>) =>
+        [[0, 0, 32, 130], [0, 0, 32, 130]],
+      %(<div class="m" style="display:inline-flex"><div class="m" style="#{item};max-height:min-content">aaaa bb cc</div></div>) =>
+        [[0, 0, 76, 48], [0, 0, 76, 48]],
+      %(<div class="m" style="display:inline-flex"><div class="m" style="#{item};flex-basis:50px;min-width:70px">aaaa bb cc</div></div>) =>
+        [[0, 0, 80, 106], [0, 0, 80, 106]]
+    )
+  end
 end
