@@ -481,11 +481,12 @@ module WptRunner
     https_port   = sub_family ? SUB_HTTPS_PORT  : '443'
     http_port2   = sub_family ? SUB_HTTP_PORT2  : '81'
     https_port2  = sub_family ? SUB_HTTPS_PORT2 : '444'
-    cur_port     = scheme == 'https' ? https_port : http_port
+    # (…the request's own port, either of a scheme's two)
+    cur_port     = headers['SERVER_PORT'] || (scheme == 'https' ? https_port : http_port)
     # `location[…]` tokens reflect the REQUEST's own location (real wptserve reads the
     # Host header), so they keep the requesting host even when `{{host}}` below is
     # canonicalized to the family root.
-    loc_host     = (scheme == 'https' ? https_port == '443' : http_port == '80') ? host : "#{host}:#{cur_port}"
+    loc_host     = cur_port == (scheme == 'https' ? '443' : '80') ? host : "#{host}:#{cur_port}"
     # (…`hosts[alt]` another SITE, as wptserve's alt domain is: `not-` before the host's registrable domain — the last
     # two labels, realm_location.rs `site` — so a NOTSAMESITE origin is cross-site to the page, not a subdomain of it)
     alt_host     = sub_family ? SUB_ALT_HOST : "not-#{host.split('.').last(2).join('.')}"

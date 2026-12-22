@@ -98,11 +98,6 @@ content-security-policy/frame-ancestors/frame-ancestors-nested-cross-in-cross-st
 content-security-policy/frame-ancestors/frame-ancestors-nested-cross-in-cross-url-allow.html:
 - A 'frame-ancestors' CSP directive with a URL value should block or allow rendering
   in nested frames as appropriate.
-content-security-policy/frame-ancestors/frame-ancestors-nested-same-in-cross-star-allow.html:
-- A 'frame-ancestors' CSP directive with a value '*' should render in nested frames.
-content-security-policy/frame-ancestors/frame-ancestors-nested-same-in-cross-url-allow.html:
-- A 'frame-ancestors' CSP directive with a URL value should block or allow rendering
-  in nested frames as appropriate.
 content-security-policy/frame-ancestors/report-blocked-frame.sub.html:
 - Violation report status OK.
 content-security-policy/frame-ancestors/report-only-frame.sub.html:
