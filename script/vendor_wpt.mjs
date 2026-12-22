@@ -240,6 +240,9 @@ const TREES = [
                                        // driver's own `uaDefault` / `DEFAULT_DISPLAY` / control
                                        // chrome tables were written against Chrome measurements
                                        // taken by hand, and this is the objective bar for them.
+  'html/semantics/embedded-content/the-object-element', // <object> and <embed>: what their resource's type makes of
+  'html/semantics/embedded-content/the-embed-element',  // them (a document of their own, an image, fallback content),
+                                       // and the events that says so by.
   'css/css-flexbox',                   // CSS Flexbox — the objective bar for the flex layout the driver
                                        // resolves on both axes (§9.7 bases / grow / shrink / the automatic
                                        // minimum / gaps / auto margins / justify / align). Vendored

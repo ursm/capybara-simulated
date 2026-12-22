@@ -56938,6 +56938,57 @@ html/semantics/document-metadata/the-meta-element/color-scheme/meta-color-scheme
 - Meta color-scheme in head applies.
 html/semantics/document-metadata/the-meta-element/http-equiv-and-name-1.html:
 - "<meta> set the color-scheme to dark"
+html/semantics/embedded-content/the-embed-element/embed-document-under-content-visibility-focus.html:
+- ensure onload happens
+html/semantics/embedded-content/the-embed-element/embed-document-under-content-visibility-gbcr.html:
+- ensure onload happens
+html/semantics/embedded-content/the-embed-element/embed-document.html:
+- Test document type embedding
+html/semantics/embedded-content/the-embed-element/embed-in-object-fallback-2.html:
+- Test <embed> nesting inside <object>
+html/semantics/embedded-content/the-embed-element/embed-in-object-fallback.html:
+- Check that the right things loaded
+html/semantics/embedded-content/the-embed-element/embed-javascript-url.html:
+- 'javascript: in src attribute should do nothing'
+- location.href = 'javascript:"test"' should fire a load event
+- location.href = 'javascript:1' should not fire a load event
+html/semantics/embedded-content/the-embed-element/embed-network-error.sub.html:
+- 'navigating an existing embed: X-Frame-Options prevents embedding'
+- 'navigating an existing embed: nonexistent host'
+html/semantics/embedded-content/the-object-element/historical.html:
+- object's codebase content attribute should not be supported
+- object's typemustmatch content attribute should not be supported
+html/semantics/embedded-content/the-object-element/object-attributes.html:
+- object.contentWindow
+- object.contentWindow.name
+html/semantics/embedded-content/the-object-element/object-events.html:
+- "[harness] TIMEOUT"
+- error event (using 'http:' protocol)
+- load event of about:blank
+html/semantics/embedded-content/the-object-element/object-handler.html:
+- The nested browsing context must be navigated to the resource specified by the data
+  attribute.
+- The object.data must not be updated if the browsing context gets further navigated.
+- "[harness] TIMEOUT"
+html/semantics/embedded-content/the-object-element/object-image-display-none-loading-for-print.html:
+- "== html/semantics/embedded-content/the-object-element/object-image-display-none-loading-for-print-ref.html"
+html/semantics/embedded-content/the-object-element/object-image-display-none-loading.html:
+- Test that object image not displayed is not loaded unnecessarily.
+html/semantics/embedded-content/the-object-element/object-image-only-for-print.html:
+- "== html/semantics/embedded-content/the-object-element/object-image-only-for-print-ref.html"
+html/semantics/embedded-content/the-object-element/object-in-display-none-load-event.html:
+- Load event triggered on window without the object element load
+html/semantics/embedded-content/the-object-element/object-in-object-fallback-2.html:
+- Test <object> nesting inside <object>
+html/semantics/embedded-content/the-object-element/object-javascript-url.html:
+- "[harness] TIMEOUT"
+- location.href = 'javascript:"test"' should fire a load event
+- location.href = 'javascript:1' should not fire a load event
+html/semantics/embedded-content/the-object-element/object-param-url.html:
+- "== html/semantics/embedded-content/the-object-element/object-param-url-ref.html
+  (never ready to capture)"
+html/semantics/embedded-content/the-object-element/object-svg-only-for-print.html:
+- "== html/semantics/embedded-content/the-object-element/object-image-only-for-print-ref.html"
 html/semantics/forms/customizable-combobox/customizable-combobox-appearance.html:
 - "== html/semantics/forms/customizable-combobox/customizable-combobox-appearance-ref.html"
 html/semantics/forms/customizable-combobox/customizable-combobox-option-attributes.html:
