@@ -81,7 +81,8 @@ fn wire_headers(list: &crate::headers::HeaderList, destination: &str, challenge:
 // The client a request realm `cid` makes is of (Fetch "request client"): the realm, its URL, its origin, its policy
 // container's referrer policy ('' for none: a worker's is not modeled), the referrer source a request whose referrer is
 // `about:client` refers by (referrer.rs `client_referrer_source`), and its document's ancestors' document origins, which
-// its cookies are judged by (`request_ancestors`; none in a worker, which has no document).
+// its cookies are judged by (`request_ancestors`; none in a worker, which has no document), and what its CSP list checks
+// the request's redirects by (csp.rs `HopCheck`).
 struct Client {
     realm: i32,
     url: String,
@@ -89,15 +90,17 @@ struct Client {
     policy: &'static str,
     referrer: Option<String>,
     ancestors: Vec<Option<String>>,
+    csp: Option<u64>,
 }
 impl Client {
     fn of(arena: &mut RealmArena, cid: i32) -> Client {
         let realm = arena.enter(cid);
         let (url, origin) = (realm.location.href().to_owned(), realm.location.origin().to_owned());
         let policy = realm.container_referrer_policy(cid);
+        let csp = realm.csp_hop_check();
         let referrer = crate::referrer::client_referrer_source(arena, cid);
         let ancestors = crate::referrer::request_ancestors(arena, cid);
-        Client { realm: cid, url, origin, policy, referrer, ancestors }
+        Client { realm: cid, url, origin, policy, referrer, ancestors, csp }
     }
 }
 // The referrer policy a request is made under (Fetch "main fetch" step 8, Referrer Policy §3): its own, else its
@@ -113,6 +116,7 @@ fn host_record<'s>(scope: &mut v8::PinScope<'s, '_>, mut fields: Vec<(&str, v8::
     fields.push(("clientUrl", text(scope, &client.url)));
     fields.push(("clientOrigin", text(scope, &client.origin)));
     fields.push(("ancestors", v8::Array::new_with_elements(scope, &ancestors).into()));
+    fields.push(("csp", crate::referrer::hop_check_value(scope, client.csp)));
     record(scope, &fields)
 }
 // …its header list as the host takes it: a map of each name to its value, made on no prototype (no name of the page's

@@ -73,6 +73,9 @@ pub(crate) struct FetchPlan {
     // The headers the user agent set itself where a CORS-preflight would not ask about them (lowercased names): an
     // EventSource reconnection's `Last-Event-ID` (`ua_headers`).
     ua_headers: Vec<String>,
+    // What its client's Content Security Policy asks of the URLs it is redirected to, and the destination it asks by.
+    csp: Option<std::sync::Arc<crate::csp::HopCheck>>,
+    destination: String,
     // The request's use-CORS-preflight flag (an XHR's whose upload has listeners): a preflight to another origin
     // whatever its method and headers (Fetch main fetch step 12).
     preflight: bool,
@@ -144,6 +147,7 @@ impl FetchPlan {
     // follows: nil none), `cors_preflight` (its use-CORS-preflight flag), `client_url`, `client_origin`,
     // `ancestors`, `cookie_cross_site`, `navigation_cross_site`, `nav_dest`, `dest`, `top_url` (the page's document's URL,
     // which a load whose `ancestors` are nil, not known, is under), `worker` ([its site for cookies], nil for none),
+    // `csp` (the number of its client's CSP list's check of its redirects: csp.rs `HopCheck`, nil none),
     // `ua_headers` (the names of headers the user agent set itself that no CORS-preflight asks about, nil for none);
     // `sessions` [preflight cache, authentication entries].
     fn new(ruby: &Ruby, request: RHash, sessions: (u64, u64)) -> Result<Option<Self>, Error> {
@@ -235,6 +239,8 @@ impl FetchPlan {
             ranged,
             challenge,
             ua_headers,
+            csp: Option::<u64>::try_convert(get("csp")?)?.and_then(crate::csp::hop_check),
+            destination: text("nav_dest")?.or(text("dest")?).unwrap_or_default(),
             followed: flag("redirected")?,
             preflight: flag("cors_preflight")?,
             preflight_cache: sessions.0,
@@ -340,6 +346,12 @@ impl FetchPlan {
         st.tainted |= plan.client_origin.as_deref() == Some("null") || target_origin.as_deref() != plan.client_origin.as_deref();
         if plan.same_origin && st.crossed {
             return Some(command(ruby, "error", &[ruby.qnil().as_value()]));
+        }
+        // (…its first hop checked as the request was made, before any leg of it)
+        if let Some(csp) = plan.csp.as_ref().filter(|_| plan.followed || st.chain.redirected()) {
+            if csp.blocks(st.chain.passed.first().unwrap_or(&st.chain.target), &st.chain.target, &plan.destination) {
+                return Some(command(ruby, "error", &[ruby.qnil().as_value()]));
+            }
         }
         // Fetch "fetch" step 12-13 / "HTTP-network-or-cache fetch": a bodyless request sends Content-Length: 0 only where
         // its method is POST or PUT (send-entity-body-none, request-headers custom-method).

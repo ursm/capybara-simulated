@@ -1548,6 +1548,7 @@ module Capybara
           client_url:      client[:url],
           client_origin:   client[:origin],
           client_realm:    client[:realm],
+          csp:             client[:csp],
           dest:            '',
           body_raw:        true
         )
@@ -3935,12 +3936,12 @@ module Capybara
         mode, credentials, policy, dest, accept = request_of_plan(plan)
         client = client_for(realm, policy)
         rack_fetch('GET', url, '', {'Accept' => accept}, 'follow', mode, credentials: credentials, referrer_policy: client[:policy], referrer: client[:referrer], client_url: client[:url], dest: dest,
-                                                  client_origin: client[:origin], client_realm: client[:realm])
+                                                  client_origin: client[:origin], client_realm: client[:realm], csp: client[:csp])
       end
-      def rack_fetch_body(url, cors_mode: nil, credentials: 'same-origin', client_url: nil, client_origin: nil, referrer: nil, referrer_policy: nil, client_realm: nil,
+      def rack_fetch_body(url, cors_mode: nil, credentials: 'same-origin', client_url: nil, client_origin: nil, referrer: nil, referrer_policy: nil, client_realm: nil, csp: nil,
                           initiator: nil, dest: nil)
         result = rack_fetch('GET', url, '', {}, 'follow', cors_mode, credentials: credentials, client_url: client_url, client_origin: client_origin, referrer: referrer,
-                                                                     referrer_policy: referrer_policy, client_realm: client_realm, initiator: initiator, dest: dest)
+                                                                     referrer_policy: referrer_policy, client_realm: client_realm, csp: csp, initiator: initiator, dest: dest)
         # The URLs its redirects went through and the one it came from at last, whose stored responses what is made of it
         # is kept with (`durable_source`).
         Thread.current[:csim_asset_url_list] = result && result['url_list']
@@ -4025,7 +4026,7 @@ module Capybara
         image = %w[embed object image].include?(dest.to_s)
         result = rack_fetch('GET', key, '', {'Accept' => accept}, 'follow', mode,
                             credentials: credentials, client_url: client[:url], referrer: client[:referrer], referrer_policy: client[:policy],
-                            initiator: client[:initiator], client_origin: client[:origin], client_realm: client[:realm], dest: dest, body_raw: image)
+                            initiator: client[:initiator], client_origin: client[:origin], client_realm: client[:realm], csp: client[:csp], dest: dest, body_raw: image)
         meta = result && Native.resource_timing_meta(result)
         meta['body'] = document_payload(result['body_raw']) if meta && image && image_response?(meta)
         meta
@@ -4044,7 +4045,7 @@ module Capybara
       def durable_source(url, realm = 0, element_policy = nil, referrer: nil, dest: nil, mode: nil, credentials: 'same-origin',
                          client: client_for(realm, element_policy, referrer: referrer))
         body = rack_fetch_body(url, cors_mode: mode, credentials: credentials, client_url: client[:url], referrer: client[:referrer], referrer_policy: client[:policy],
-                                    client_origin: client[:origin], client_realm: client[:realm], initiator: client[:initiator], dest: dest)
+                                    client_origin: client[:origin], client_realm: client[:realm], csp: client[:csp], initiator: client[:initiator], dest: dest)
         return [nil, nil] unless body
         [body, Thread.current[:csim_asset_url_list] || [url]]
       end
@@ -4154,7 +4155,7 @@ module Capybara
         # where a browser's HTTP cache answers: the source the cache keeps of a response it still has, fresh (http_cache.rs
         # `source`) — across visits and `reset!`s alike. (…none for a request the session refuses now: a memo of a response
         # it was let fetch then)
-        if !network_refused?(key) && (kept = @http_cache.source(shared_key))
+        if !network_refused?(key) && (kept = @http_cache.source(shared_key)) && !redirect_unchecked?(client, kept[1])
           Thread.current[:csim_asset_meta] = kept[1]
           return kept
         end
@@ -8606,7 +8607,7 @@ module Capybara
         mode, credentials, policy, dest, accept = request_of_plan(slot[:plan])
         client = client_for(slot[:realm], policy)
         rack_fetch('GET', slot[:url].to_s, '', {'Accept' => accept}, 'follow', mode, credentials: credentials, referrer_policy: client[:policy], referrer: client[:referrer],
-                                                                                   client_url: client[:url], dest: dest, client_origin: client[:origin], client_realm: client[:realm])
+                                                                                   client_url: client[:url], dest: dest, client_origin: client[:origin], client_realm: client[:realm], csp: client[:csp])
       end
       # …and its answer, taken as it lands (the slot let go of), the cookies its responses set stored now: the network's
       # response (a font's file, `web_font_fetch`), or the asset cache's answer — kept by the memos it is kept by — nil for
@@ -8743,7 +8744,7 @@ module Capybara
           # Sec-Fetch-Site does not compare)
           result = rack_fetch('GET', key, '', {}, 'follow', cors ? 'cors' : nil, credentials: credentials, client_url: client[:url],
                               referrer: client[:referrer], referrer_policy: client[:policy], body_raw: true, initiator: client[:initiator],
-                              ancestors: client[:ancestors], client_origin: client[:origin], dest: 'image')
+                              ancestors: client[:ancestors], client_origin: client[:origin], csp: client[:csp], dest: 'image')
           # What the image's Resource Timing entry reports of the response — its content type,
           # whether it was redirected to, its status and size — read back on this thread right
           # after; a 404 is a response too, the entry keeping its status. And whether it taints a canvas it is drawn
@@ -8783,7 +8784,7 @@ module Capybara
 
         client = client_for(realm, policy, referrer: referrer)
         cached = font_cache_key(client, key)
-        known = font_file_cached(key, cached)
+        known = font_file_cached(key, cached, client)
         return known if known
 
         Thread.current[:csim_font_meta] = Thread.current[:csim_font_url_list] = nil
@@ -8794,7 +8795,8 @@ module Capybara
         # for once)
         url_list = Thread.current[:csim_font_url_list]
         @http_cache.keep_font(cached, path, meta, url_list) if path && url_list
-        @font_files_fetched[cached] = [path, meta]
+        # (…a failure its client's Content Security Policy made perhaps no other document's)
+        @font_files_fetched[cached] = [path, meta] if path || client[:csp].nil?
         [path, meta]
       end
 
@@ -8804,7 +8806,8 @@ module Capybara
         key = resolve_against_current(url.to_s)
         return [nil, nil] unless key.is_a?(String)
 
-        font_file_cached(key, font_cache_key(client_for(realm, policy, referrer: referrer), key))
+        client = client_for(realm, policy, referrer: referrer)
+        font_file_cached(key, font_cache_key(client, key), client)
       end
       # (…its file kept by the origin of the client it was fetched as, whose CORS check it passed or failed: another origin's
       # request of it is a fetch of its own — CSS Fonts 4 §4.9.1)
@@ -8812,10 +8815,15 @@ module Capybara
         "#{client_origin_of(client)} #{key}"
       end
       # (…none of the cache's for a request the session refuses, as an asset's source: `asset_request`)
-      private def font_file_cached(key, cached)
+      private def font_file_cached(key, cached, client)
         kept = @http_cache.font(cached) unless network_refused?(key)
-        kept || (@font_files_fetched ||= {})[cached]
+        kept ||= (@font_files_fetched ||= {})[cached]
+        kept unless kept && redirect_unchecked?(client, kept[1])
       end
+      # Whether what is kept of a response of the facts `meta` is no answer to a request of `client` as it is: one redirects
+      # led to, each of which the client's Content Security Policy is asked about (its fetch's hops, the HTTP cache's to
+      # answer: fetch_plan.rs `begin_hop`), where what is kept was fetched by a client of another policy perhaps.
+      private def redirect_unchecked?(client, meta) = !client[:csp].nil? && !meta.nil? && meta['redirected'] == true
 
       private def build_font_file(key, client)
         bytes = font_source_bytes(key, client)
@@ -8851,7 +8859,7 @@ module Capybara
           # A font is a CORS fetch (CSS Fonts 4 §4.9.1): a cross-origin face without
           # `Access-Control-Allow-Origin` fails, as in Chrome.
           result = rack_fetch('GET', key, '', {}, 'follow', 'cors', credentials: 'same-origin', client_url: client[:url], referrer: client[:referrer],
-                                                                 referrer_policy: client[:policy], client_origin: client[:origin], client_realm: client[:realm],
+                                                                 referrer_policy: client[:policy], client_origin: client[:origin], client_realm: client[:realm], csp: client[:csp],
                                                                  initiator: client[:initiator], body_raw: true, dest: 'font')
           # The fetch's facts for the font's Resource Timing entry (read back by the caller
           # on this thread), a 404 included.
@@ -9125,7 +9133,7 @@ module Capybara
         cors, credentials, client = planned_request(plan, realm)
         result = rack_fetch('GET', url, '', {}, 'follow', cors ? 'cors' : nil, credentials: credentials, client_url: client[:url],
                             referrer: client[:referrer], referrer_policy: client[:policy], body_raw: true,
-                            ancestors: client[:ancestors], client_origin: client[:origin], dest: request_of_plan(plan)[3])
+                            ancestors: client[:ancestors], client_origin: client[:origin], csp: client[:csp], dest: request_of_plan(plan)[3])
         # (…and the response's facts, its Resource Timing entry's, whether its bytes load or not: none of a network error)
         meta = result && Native.resource_timing_meta(result)
         bytes = result['body_raw'].to_s if resource_loaded?(result) && result['status'].to_i < 400
@@ -10150,6 +10158,7 @@ module Capybara
           client_url:            r['clientUrl'],
           client_origin:         r['clientOrigin'],
           ancestors:             r['ancestors'] || [],
+          csp:                   r['csp'],
           cookie_cross_site:     r['cookieCrossSite'] == true,
           navigation_cross_site: r['navigationCrossSite'] == true,
           nav_dest:              r['navDest'],
@@ -10214,7 +10223,7 @@ module Capybara
       # (open-method-case-sensitive).
       # (…the same for a WebSocket's opening handshake, whose response is the socket it speaks the protocol on: ws_open)
       private def fetch_plan(method, target, body, headers, redirect_mode, cors_mode, credentials: 'same-origin', referrer_policy: nil, referrer: nil, cache_mode: 'default', initiator: nil, site_seed: nil, redirect_taint: nil, redirected: false, redirects: nil, cors_preflight: false, origin_null: false, client_url: nil, client_origin: nil, ancestors: nil,
-                             client_realm: nil, cookie_cross_site: false, navigation_cross_site: false, nav_dest: nil, dest: nil, ua_headers: nil)
+                             client_realm: nil, csp: nil, cookie_cross_site: false, navigation_cross_site: false, nav_dest: nil, dest: nil, ua_headers: nil)
         worker = Thread.current[:csim_worker_record]
         Native::FetchPlan.new(
           {
@@ -10240,6 +10249,7 @@ module Capybara
             # (…the page's realm asked where the caller names the client's realm rather than its ancestors; none where it
             # cannot answer: a context being torn down)
             ancestors:             ancestors || (@runtime.realm_direct_call(0, 'ancestorDocuments', client_realm.to_i) if client_realm.to_i.positive?),
+            csp:                   csp,
             cookie_cross_site:     cookie_cross_site == true,
             navigation_cross_site: navigation_cross_site == true,
             nav_dest:              nav_dest,
@@ -10262,7 +10272,7 @@ module Capybara
       # (…`transport` what sends each hop where it is not the app's or Net::HTTP's — `dispatch_rack_or_http` — and
       # `stream` whether the response is answered with its body unread, `[status, headers, body, url]`, for a reader that
       # takes it as it comes: an event stream's)
-      def rack_fetch(method, url, body, headers, redirect_mode, cors_mode = nil, credentials: 'same-origin', env_extras: nil, referrer_policy: nil, referrer: nil, cache_mode: 'default', initiator: nil, site_seed: nil, redirect_taint: nil, redirected: false, cors_preflight: false, origin_null: false, client_url: nil, cookie_cross_site: false, navigation_cross_site: false, nav_dest: nil, body_raw: false, client_origin: nil, client_realm: nil, dest: nil,
+      def rack_fetch(method, url, body, headers, redirect_mode, cors_mode = nil, credentials: 'same-origin', env_extras: nil, referrer_policy: nil, referrer: nil, cache_mode: 'default', initiator: nil, site_seed: nil, redirect_taint: nil, redirected: false, cors_preflight: false, origin_null: false, client_url: nil, cookie_cross_site: false, navigation_cross_site: false, nav_dest: nil, body_raw: false, client_origin: nil, client_realm: nil, csp: nil, dest: nil,
                      ancestors: nil, ua_headers: nil, transport: nil, stream: false, redirects: nil)
         # NB: a relative fetch/XHR URL is resolved against the document's API base URL
         # at OPEN time (XHR open() / fetch()), in JS, NOT here — resolving at send time
@@ -10276,7 +10286,7 @@ module Capybara
         plan = fetch_plan(
           method, target, body, headers, redirect_mode, cors_mode,
           credentials:, referrer_policy:, referrer:, cache_mode:, initiator:, site_seed:, redirect_taint:, redirected:, redirects:,
-          cors_preflight:, origin_null:, client_url:, client_origin:, ancestors:, client_realm:, cookie_cross_site:,
+          cors_preflight:, origin_null:, client_url:, client_origin:, ancestors:, client_realm:, csp:, cookie_cross_site:,
           navigation_cross_site:, nav_dest:, dest:, ua_headers:
         ) or return nil
         loop do
@@ -11176,7 +11186,8 @@ module Capybara
       # - the referrer and policy it refers by: its document's URL (a srcdoc one's container's) — or `referrer` where the
       #   request names one of its own: a font's sheet's location, an imported module's referring script's base URL, its
       #   initiator (Sec-Fetch-Site, Origin) the client's origin all the same — under the policy the request's element
-      #   sets (`element_policy`), else its document's; an opaque one none.
+      #   sets (`element_policy`), else its document's; an opaque one none;
+      # - what its Content Security Policy checks the request's redirects by (csp.rs `HopCheck`, nil for none).
       # Or, a negative `realm`, worker -`realm`'s: its script's URL under the default policy (a worker no document's realm
       # the host may ask from its thread).
       def client_for(realm, element_policy = nil, referrer: nil, opaque: nil)
@@ -11190,14 +11201,15 @@ module Capybara
           policy = element_policy.to_s.empty? ? @worker_host.worker_referrer_policy(-realm) : element_policy.to_s
           return {url: url, policy: policy, origin: origin, realm: nil, referrer: referrer || url, initiator: referrer && origin}
         end
-        url, policy, opaque, realm, source = request_client(realm, element_policy, opaque)
+        url, policy, opaque, realm, source, _ancestor, csp = request_client(realm, element_policy, opaque)
         origin = opaque ? 'null' : nil
-        {url: url, policy: policy, origin: origin, realm: realm.zero? ? nil : realm, referrer: referrer || source, initiator: referrer && (origin || url_origin(url))}
+        {url: url, policy: policy, origin: origin, realm: realm.zero? ? nil : realm, referrer: referrer || source, initiator: referrer && (origin || url_origin(url)), csp: csp}
       end
-      # …as the engine answers it: [url, policy, opaque, realm, source] — the page's URL alone before the page has a realm
-      # to ask. Asked on the page's context directly, as a frame's parser-time requests ask it from inside a V8 callback.
+      # …as the engine answers it: [url, policy, opaque, realm, source, cross-site ancestor, CSP check] — the page's URL
+      # alone before the page has a realm to ask. Asked on the page's context directly, as a frame's parser-time requests
+      # ask it from inside a V8 callback.
       private def request_client(realm, element_policy = nil, opaque = nil)
-        @runtime.realm_direct_call(0, 'requestClient', realm.to_i, element_policy.to_s, opaque) || [page_url, '', false, 0, page_url, false]
+        @runtime.realm_direct_call(0, 'requestClient', realm.to_i, element_policy.to_s, opaque) || [page_url, '', false, 0, page_url, false, nil]
       end
       # The origin a request of client `client` is made as — the one it says (an opaque one's, a worker's), else its URL's,
       # the page's for a client of no http(s) URL — as its fetch's plan judges it (fetch_plan.rs `request_client`).

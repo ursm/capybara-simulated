@@ -295,6 +295,10 @@ RSpec.describe 'Content Security Policy' do
 
   # (…Chrome 159 and Firefox 162 measured 2026-12-22, alike but where a comment says)
   describe 'of requests' do
+    # (…as the app's own host, whose siblings reach the app too)
+    before { Capybara.app_host = 'http://www.example.com' }
+    after { Capybara.app_host = nil }
+
     # A page of `body` under `headers`, its log as `page_log`'s, and the paths its server was asked for past the page:
     # an image at `*.png`, a redirect to `to` at `/redirect`, text elsewhere.
     def request_log(body, headers = {})
@@ -387,6 +391,49 @@ RSpec.describe 'Content Security Policy' do
         </script>
       HTML
       expect(log).to contain_exactly('data', 'blob refused', 'self', 'violation:blob:connect-src:enforce')
+    end
+
+    it "checks each redirect by its URL without its path, reporting the request's own" do
+      to_other = "/redirect?to=#{CGI.escape('http://other.example.com/image.png')}"
+      violated = ->(directive) { "violation:#{to_other}:#{directive}:enforce" }
+      log, asked = request_log(<<~HTML, 'content-security-policy' => 'img-src http://www.example.com/redirect; connect-src http://www.example.com')
+        <img src="#{to_other}" onerror="log.push('image error')">
+        <img src="/redirect?to=/image.png" onload="log.push('image load')">
+        <script>fetch('#{to_other}').catch((e) => log.push('fetch ' + e.name));</script>
+      HTML
+      expect(log).to contain_exactly('image error', 'image load', 'fetch TypeError', violated.call('img-src'), violated.call('connect-src'))
+      expect(asked).to contain_exactly('www/redirect', 'www/redirect', 'www/redirect', 'www/image.png')
+    end
+
+    it "follows a nonced script's redirect, its nonce the request's" do
+      log, = request_log(<<~HTML, 'content-security-policy' => "script-src 'nonce-n0' http://www.example.com/redirect")
+        <script src="/redirect?to=http://www.example.com:80/script.js"></script>
+        <script nonce="n0" src="/redirect?to=/script.js&nonced"></script>
+      HTML
+      expect(log).to eq(%w[script script])
+      log, = request_log(<<~HTML, 'content-security-policy' => "script-src 'nonce-n0'")
+        <script nonce="n0" src="/redirect?to=/script.js"></script>
+      HTML
+      expect(log).to eq(['script'])
+    end
+
+    # (…Chrome's cache answers the second page too)
+    it 'asks of a redirect kept from a page of no policy' do
+      app = lambda {|env|
+        path = env['PATH_INFO']
+        kept = {'cache-control' => 'max-age=1000'}
+        next [302, kept.merge('location' => 'http://other.example.com/script.js'), []] if path == '/redirect'
+        next [200, kept.merge('content-type' => 'text/javascript'), ['self.ran = true']] if path == '/script.js'
+
+        policy = path == '/bound' ? {'content-security-policy' => "script-src 'unsafe-inline' http://www.example.com"} : {}
+        [200, {'content-type' => 'text/html'}.merge(policy), ['<!doctype html><meta charset="utf-8"><script src="/redirect"></script>']]
+      }
+      session = simulated_session(app)
+      ran = %w[free bound free].map {|page|
+        session.visit "/#{page}"
+        session.evaluate_script('self.ran === true')
+      }
+      expect(ran).to eq([true, false, true])
     end
 
     # (…Firefox reports no violation of a preload's)

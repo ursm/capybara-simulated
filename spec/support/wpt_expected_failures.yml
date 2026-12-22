@@ -112,16 +112,6 @@ content-security-policy/child-src/child-src-worker-blocked.sub.html:
   'child-src'
 - Should throw a securitypolicyviolation event
 - "[harness] ERROR"
-content-security-policy/connect-src/connect-src-beacon-redirect-to-blocked.sub.html:
-- 'Expecting logs: ["violated-directive=connect-src"]'
-content-security-policy/connect-src/connect-src-eventsource-redirect-to-blocked.sub.html:
-- 'Expecting logs: ["PASS EventSource() did not follow the disallowed redirect.","TEST
-  COMPLETE", "violated-directive=connect-src"]'
-content-security-policy/connect-src/connect-src-fetch-keepalive-redirect-to-blocked.sub.html:
-- 'Expecting logs: ["Pass", "violated-directive=connect-src"]'
-content-security-policy/connect-src/connect-src-syncxmlhttprequest-redirect-to-blocked.sub.html:
-- 'Expecting logs: ["PASS Sync XMLHttpRequest.send() did not follow the disallowed
-  redirect.","TEST COMPLETE","violated-directive=connect-src"]'
 content-security-policy/connect-src/connect-src-webtransport-allowed.sub.https.html:
 - CSP connect-src url vs WebTransport. Expecting connect-src
 - CSP connect-src url vs WebTransport. Expecting undefined
@@ -133,9 +123,6 @@ content-security-policy/connect-src/connect-src-webtransport-hashes.sub.https.ht
 - CSP connect-src url webtransport-hashes vs WebTransport. Expecting connect-src
 - CSP connect-src url webtransport-hashes vs WebTransport. Expecting undefined
 - CSP connect-src url webtransport-hashes vs serverCertificateHashes. Expecting undefined
-content-security-policy/connect-src/connect-src-xmlhttprequest-redirect-to-blocked.sub.html:
-- 'Expecting logs: ["PASS XMLHttpRequest.send() did not follow the disallowed redirect.","TEST
-  COMPLETE","violated-directive=connect-src"]'
 content-security-policy/connect-src/shared-worker-connect-src-blocked.sub.html:
 - 'Expecting logs: ["xhr blocked","TEST COMPLETE"]'
 content-security-policy/connect-src/worker-connect-src-blocked.sub.html:
@@ -211,12 +198,8 @@ content-security-policy/frame-src/frame-src-self-unique-origin.html:
 - "[harness] TIMEOUT"
 content-security-policy/gen/top.http-rp/script-src-self/script-tag.http.html:
 - 'Content Security Policy: Expects blocked for script-tag to same-http origin and
-  swap-origin redirection from http context.'
-- 'Content Security Policy: Expects blocked for script-tag to same-http origin and
   swap-origin redirection from http context.: securitypolicyviolation'
 content-security-policy/gen/top.http-rp/script-src-self/script-tag.https.html:
-- 'Content Security Policy: Expects blocked for script-tag to same-https origin and
-  swap-origin redirection from https context.'
 - 'Content Security Policy: Expects blocked for script-tag to same-https origin and
   swap-origin redirection from https context.: securitypolicyviolation'
 content-security-policy/gen/top.http-rp/script-src-self/sharedworker-import-data.http.html:
@@ -1549,12 +1532,8 @@ content-security-policy/gen/top.http-rp/worker-src-wildcard/worklet-paint.https.
   and swap-origin redirection from https context.'
 content-security-policy/gen/top.meta/script-src-self/script-tag.http.html:
 - 'Content Security Policy: Expects blocked for script-tag to same-http origin and
-  swap-origin redirection from http context.'
-- 'Content Security Policy: Expects blocked for script-tag to same-http origin and
   swap-origin redirection from http context.: securitypolicyviolation'
 content-security-policy/gen/top.meta/script-src-self/script-tag.https.html:
-- 'Content Security Policy: Expects blocked for script-tag to same-https origin and
-  swap-origin redirection from https context.'
 - 'Content Security Policy: Expects blocked for script-tag to same-https origin and
   swap-origin redirection from https context.: securitypolicyviolation'
 content-security-policy/gen/top.meta/script-src-self/sharedworker-import-data.http.html:
@@ -3054,9 +3033,6 @@ content-security-policy/object-src/object-src-url-embed-allowed.html:
 - Violation report status OK.
 content-security-policy/object-src/object-src-url-redirect-allowed.html:
 - Violation report status OK.
-content-security-policy/object-src/object-src-url-redirect-blocked.sub.html:
-- Should block the object and fire a spv
-- "[harness] TIMEOUT"
 content-security-policy/plugin-types/plugin-types-does-not-block-pdf-embed.html:
 - Violation report status OK.
 content-security-policy/plugin-types/plugin-types-ignored.html:
@@ -3172,10 +3148,7 @@ content-security-policy/reporting/report-only-unsafe-eval.html:
 content-security-policy/reporting/report-original-url-on-mixed-content-frame.https.sub.html:
 - Violation report status OK.
 content-security-policy/reporting/report-original-url.sub.html:
-- Block after redirect, cross-origin = original URL in report
-- Block after redirect, same-origin = original URL in report
 - Violation report status OK.
-- "[harness] TIMEOUT"
 content-security-policy/reporting/report-preload-and-consume.https.html:
 - Reporting endpoints received credentials.
 content-security-policy/reporting/report-same-origin-with-cookies.html:
@@ -3233,13 +3206,6 @@ content-security-policy/securitypolicyviolation/blockeduri-inline.html:
 - Inline violations have a blockedURI of 'inline'
 content-security-policy/securitypolicyviolation/blockeduri-ws-wss-scheme.html:
 - redirect
-content-security-policy/securitypolicyviolation/img-src-redirect-upgrade-reporting.https.html:
-- Image that redirects to http:// URL prohibited by Report-Only must generate a violation
-  report, even with upgrade-insecure-requests
-- "[harness] TIMEOUT"
-content-security-policy/securitypolicyviolation/img-src-redirect.sub.html:
-- The blocked URI in the security policy violation event should be the original URI
-  before redirects.
 content-security-policy/securitypolicyviolation/inside-dedicated-worker.html:
 - SecurityPolicyViolation event fired on global with the correct blockedURI.
 - SecurityPolicyViolation event fired on global.
@@ -60932,16 +60898,6 @@ preload/preload-error.sub.html:
 - '404 (script): preload events'
 - '404 (style): preload events'
 - '404 (xhr): preload events'
-- 'CSP-error (fetch): main'
-- 'CSP-error (fetch): preload events'
-- 'CSP-error (image): main'
-- 'CSP-error (image): preload events'
-- 'CSP-error (script): main'
-- 'CSP-error (script): preload events'
-- 'CSP-error (style): main'
-- 'CSP-error (style): preload events'
-- 'CSP-error (xhr): main'
-- 'CSP-error (xhr): preload events'
 - 'MIME-blocked (script): preload events'
 preload/preload-imagesrcset-no-href.html:
 - Dynamically added preload with imagesrcset (w descriptors) and no href

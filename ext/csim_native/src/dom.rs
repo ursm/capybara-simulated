@@ -2559,6 +2559,10 @@ impl RealmArena {
     pub(crate) fn realm_state_mut(&mut self, cid: i32) -> Option<&mut RealmState> {
         if cid == self.cur { Some(&mut self.state) } else { self.parked.get_mut(&cid) }
     }
+    // Every realm there is, the entered one first.
+    pub(crate) fn realm_ids(&self) -> Vec<i32> {
+        std::iter::once(self.cur).chain(self.parked.keys().copied()).collect()
+    }
     // …and every realm's, the entered one's first.
     pub(crate) fn realm_states_mut(&mut self) -> impl Iterator<Item = &mut RealmState> {
         std::iter::once(&mut self.state).chain(self.parked.values_mut())

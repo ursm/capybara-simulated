@@ -6,10 +6,13 @@
 // nothing. A document with no policy pays nothing: every check asks `Csp::is_empty` first, the code generation hook an
 // isolate flag.
 //
-// Not checked yet: the requests past a redirect's first hop (`Request::redirected` is never set); a worker's requests,
-// its global having no policies, and worker-src (its scripts); a frame's navigations (frame-src, child-src); frame-ancestors,
+// Not checked yet: a worker's requests, its global having no policies, and worker-src (its scripts); a frame's navigations (frame-src, child-src); frame-ancestors,
 // form-action and base-uri; and report delivery (report-uri, report-to). The driver requests no web app manifest. A module
 // graph's requests past its entry are checked by what the module map knows of them (`Request::inherited`).
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 
 use crate::dom::{NodeId, RealmArena};
 
@@ -108,6 +111,10 @@ impl Policy {
             directives.retain(|d| !matches!(d.name.as_str(), "report-uri" | "frame-ancestors" | "sandbox"));
         }
         Policy { text: text.to_owned(), directives, disposition, source }
+    }
+    // …one of it: of `directive`, by `resource`.
+    fn violation(&self, directive: &'static str, resource: Resource) -> Violation {
+        Violation { policy: self.text.clone(), disposition: self.disposition, directive, resource, sample: String::new(), element: None }
     }
     fn directive(&self, name: &str) -> Option<&Directive> {
         self.directives.iter().find(|d| d.name == name)
@@ -362,6 +369,7 @@ fn path_part_matches(a: &str, b: &str) -> bool {
     list_a.iter().zip(&list_b).all(|(x, y)| decode(x) == decode(y))
 }
 
+#[derive(Clone)]
 pub(crate) struct Origin {
     scheme: String,
     host: String,
@@ -512,7 +520,7 @@ pub(crate) struct Violation {
     element: Option<NodeId>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct Request<'a> {
     pub(crate) url: &'a str,
     pub(crate) destination: &'a str,
@@ -536,8 +544,11 @@ pub(crate) struct Csp {
     self_origin: Option<String>,
     // How much of `list` its document was made with: before any `<meta>` of its own.
     made_with: usize,
-    policies: Vec<Policy>,
+    policies: Arc<Vec<Policy>>,
     pending: Vec<Violation>,
+    // What the fetches of the document's requests check their redirects by (`HopCheck`), the list's as it is now last: none
+    // before a request asks for it.
+    hops: Vec<(Arc<HopCheck>, u64)>,
 }
 impl Csp {
     // The list as a clone of the policy container of a document whose URL's origin is `url_origin` has it, its self-origin
@@ -558,10 +569,11 @@ impl Csp {
     }
     pub(crate) fn set(&mut self, list: Option<String>) {
         self.self_origin = list.as_deref().and_then(|l| l.lines().next()?.strip_prefix(SELF_ORIGIN)).map(str::to_owned);
-        self.policies = list.as_deref().map(parse_list).unwrap_or_default();
+        self.policies = Arc::new(list.as_deref().map(parse_list).unwrap_or_default());
         self.made_with = list.as_deref().map_or(0, str::len);
         self.list = list;
         self.pending.clear();
+        self.hops.clear();
     }
     pub(crate) fn is_empty(&self) -> bool {
         self.policies.is_empty()
@@ -571,20 +583,21 @@ impl Csp {
     }
     fn add_meta(&mut self, content: &str) {
         if let Some(list) = with_meta(self.list.as_deref(), content) {
-            let (pending, made_with) = (std::mem::take(&mut self.pending), self.made_with);
+            let (pending, hops, made_with) = (std::mem::take(&mut self.pending), std::mem::take(&mut self.hops), self.made_with);
             self.set(Some(list));
-            (self.pending, self.made_with) = (pending, made_with);
+            // (…the requests made under the list before it still finding what they find)
+            (self.pending, self.hops, self.made_with) = (pending, hops, made_with);
         }
     }
+    // Policy `policy` violated: reported, and whether it blocks.
     fn violate(&mut self, policy: usize, directive: &'static str, resource: Resource, sample: Option<&str>, element: Option<NodeId>) -> bool {
         let p = &self.policies[policy];
         let sample = sample
             .filter(|_| p.governing(directive).is_some_and(|d| has_keyword(&d.sources, Keyword::ReportSample)))
             .map(|s| s.chars().take(40).collect())
             .unwrap_or_default();
-        let enforce = p.disposition == Disposition::Enforce;
-        self.pending.push(Violation { policy: p.text.clone(), disposition: p.disposition, directive, resource, sample, element });
-        enforce
+        self.pending.push(Violation { sample, element, ..p.violation(directive, resource) });
+        p.disposition == Disposition::Enforce
     }
     // §4.2.3 — `nonce` the element's where it is nonceable.
     pub(crate) fn inline_blocked(&mut self, element: Option<NodeId>, ty: InlineType, nonce: Option<&str>, parser_inserted: bool, source: &str) -> bool {
@@ -600,24 +613,51 @@ impl Csp {
     }
     // §4.1.2-3.
     pub(crate) fn request_blocked(&mut self, r: &Request<'_>, origin: Option<&Origin>) -> bool {
-        let directive = if r.prefetch { Some("default-src") } else { effective_directive(r.destination) };
-        let Some(directive) = directive else { return false };
-        let Some(url) = UrlParts::of(r.url) else { return false };
         let mut blocked = false;
-        for i in 0..self.policies.len() {
-            let Some(d) = self.policies[i].governing(directive) else { continue };
-            let allowed = match r.destination {
-                _ if r.prefetch => self.policies[i].hint_allowed(&url, origin, r.redirected),
-                destination if script_like(destination) => script_request_allowed(&d.sources, r, origin, &url),
-                // (…a nonce no directive but script-src's and style-src's asks for: §6.1.13.1)
-                "style" if nonce_matches(r.nonce, &d.sources) || r.inherited && d.sources.iter().any(|e| matches!(e, Expression::Nonce(_))) => true,
-                _ => list_matches(&url, &d.sources, origin, r.redirected),
-            };
-            if !allowed {
-                blocked |= self.violate(i, directive, Resource::Url(r.url.to_owned()), None, None);
-            }
+        for (i, directive) in violated(&self.policies, r, origin, 0) {
+            blocked |= self.violate(i, directive, Resource::Url(r.url.to_owned()), None, None);
+        }
+        if !blocked {
+            self.settle(r, origin);
         }
         blocked
+    }
+    // What the redirects of the request `r`, let through, are not judged by their URL alone: the policies its metadata
+    // satisfy — a nonce, a hash, 'strict-dynamic' — and its being a prefetch, kept for its fetch's hops (`HopCheck`).
+    fn settle(&mut self, r: &Request<'_>, origin: Option<&Origin>) {
+        let settled = if r.prefetch || !matches!(r.destination, "script" | "style") {
+            0
+        } else {
+            // (…a URL no source expression matches, so what allows it is the request's metadata)
+            let unmatched = Request { url: "about:blank", ..*r };
+            let judged = violated(&self.policies, &unmatched, origin, 0);
+            (0..self.policies.len().min(64)).filter(|i| !judged.iter().any(|(j, _)| i == j)).fold(0, |mask, i| mask | 1 << i)
+        };
+        if settled == 0 && !r.prefetch {
+            return;
+        }
+        let Some((hops, _)) = self.hop_check(origin) else { return };
+        lock(&hops.settled).insert((r.url.to_owned(), r.destination.to_owned()), Settled { policies: settled, prefetch: r.prefetch });
+    }
+    // The check of its requests' redirects, and the number their fetches ask for it by (`hop_check`) — none of an empty list.
+    fn hop_check(&mut self, origin: Option<&Origin>) -> Option<(Arc<HopCheck>, u64)> {
+        if self.policies.is_empty() {
+            return None;
+        }
+        if let Some(current) = self.hops.last().filter(|(hops, _)| Arc::ptr_eq(&hops.policies, &self.policies)) {
+            return Some(current.clone());
+        }
+        let hops = Arc::new(HopCheck { policies: self.policies.clone(), origin: origin.cloned(), settled: Mutex::default(), found: Mutex::default() });
+        let number = {
+            let mut known = lock(&HOP_CHECKS);
+            known.1.retain(|_, hops| hops.strong_count() > 0);
+            known.0 += 1;
+            let number = known.0;
+            known.1.insert(number, Arc::downgrade(&hops));
+            number
+        };
+        self.hops.push((hops, number));
+        self.hops.last().cloned()
     }
     // §4.4 / §4.5.
     pub(crate) fn compilation_blocked(&mut self, code: &str, wasm: bool) -> bool {
@@ -634,7 +674,105 @@ impl Csp {
     }
 }
 
+// The policies of `policies` the request `r` violates (§6.7.2.1 "Does request violate policy?"), each with the directive
+// it violates — but those of the mask `settled`.
+fn violated(policies: &[Policy], r: &Request<'_>, origin: Option<&Origin>, settled: u64) -> Vec<(usize, &'static str)> {
+    let directive = if r.prefetch { Some("default-src") } else { effective_directive(r.destination) };
+    let (Some(directive), Some(url)) = (directive, UrlParts::of(r.url)) else { return Vec::new() };
+    let allowed = |policy: &Policy| {
+        let Some(d) = policy.governing(directive) else { return true };
+        match r.destination {
+            _ if r.prefetch => policy.hint_allowed(&url, origin, r.redirected),
+            destination if script_like(destination) => script_request_allowed(&d.sources, r, origin, &url),
+            // (…a nonce no directive but script-src's and style-src's asks for: §6.1.13.1)
+            "style" if nonce_matches(r.nonce, &d.sources) || r.inherited && d.sources.iter().any(|e| matches!(e, Expression::Nonce(_))) => true,
+            _ => list_matches(&url, &d.sources, origin, r.redirected),
+        }
+    };
+    let judged = |i: usize| i < 64 && settled & 1 << i != 0;
+    policies.iter().enumerate().filter(|&(i, p)| !judged(i) && !allowed(p)).map(|(i, _)| (i, directive)).collect()
+}
+
+// ── A request's redirects ──
+
+// What checks the redirects of the requests of a document's fetches (Fetch "HTTP-redirect fetch" is a main fetch again, its
+// step 7 asking the CSP list of each URL): the document's policies, asked by the host's plan of a fetch (fetch_plan.rs) on
+// whichever thread it runs, and what they find, which the document's own thread reports (`collect`).
+pub(crate) struct HopCheck {
+    policies: Arc<Vec<Policy>>,
+    origin: Option<Origin>,
+    // …by the URL and the destination of the request, where more than its URL allowed it. (…a second request of the two,
+    // made with no such metadata, is let follow the first's redirects)
+    settled: Mutex<HashMap<(String, String), Settled>>,
+    found: Mutex<Vec<Violation>>,
+}
+#[derive(Clone, Copy, Default)]
+struct Settled {
+    policies: u64,
+    prefetch: bool,
+}
+// The checks of the live documents by number, the last number given, and how many violations wait to be reported.
+static HOP_CHECKS: Mutex<(u64, BTreeMap<u64, Weak<HopCheck>>)> = Mutex::new((0, BTreeMap::new()));
+static FOUND: AtomicUsize = AtomicUsize::new(0);
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+// The check numbered `number`, none where its document is gone.
+pub(crate) fn hop_check(number: u64) -> Option<Arc<HopCheck>> {
+    lock(&HOP_CHECKS).1.get(&number)?.upgrade()
+}
+impl HopCheck {
+    // Whether a redirect to `target` of the request for `url`, of `destination`, is blocked. (…reported by the URL the
+    // request was made for: §2.4.2, "We use request's url, and not its current url, as the latter might contain information
+    // about redirect targets to which the page MUST NOT be given access")
+    pub(crate) fn blocks(&self, url: &str, target: &str, destination: &str) -> bool {
+        let settled = lock(&self.settled).get(&(url.to_owned(), destination.to_owned())).copied().unwrap_or_default();
+        // (…its parser metadata settled with the rest: a 'strict-dynamic' that let it through is asked no more)
+        let r = Request { url: target, destination, redirected: true, prefetch: settled.prefetch, parser_inserted: true, ..Request::default() };
+        let mut blocked = false;
+        for (i, directive) in violated(&self.policies, &r, self.origin.as_ref(), settled.policies) {
+            let p = &self.policies[i];
+            lock(&self.found).push(p.violation(directive, Resource::Url(url.to_owned())));
+            FOUND.fetch_add(1, Ordering::Release);
+            blocked |= p.disposition == Disposition::Enforce;
+        }
+        blocked
+    }
+}
+
+// The violations the fetches of this isolate's realms found (`HopCheck`) reported, each its own realm's: asked wherever the
+// event loop looks for its next task.
+pub(crate) fn collect(scope: &mut v8::PinScope<'_, '_>) {
+    if FOUND.load(Ordering::Acquire) == 0 {
+        return;
+    }
+    for cid in crate::dom::dom(scope).arena.realm_ids() {
+        let csp = &mut crate::dom::realm(scope, cid).csp;
+        for (hops, _) in &csp.hops {
+            let mut found = std::mem::take(&mut *lock(&hops.found));
+            FOUND.fetch_sub(found.len(), Ordering::Release);
+            csp.pending.append(&mut found);
+        }
+        flush(scope, cid);
+    }
+}
+impl Drop for HopCheck {
+    fn drop(&mut self) {
+        FOUND.fetch_sub(lock(&self.found).len(), Ordering::Release);
+    }
+}
+
 impl RealmArena {
+    // The number a fetch of the calling realm's checks its redirects by, none where its document has no policy.
+    pub(crate) fn csp_hop_check(&mut self) -> Option<u64> {
+        if self.csp.is_empty() {
+            return None;
+        }
+        let origin = self.csp_self_origin();
+        self.csp.hop_check(origin.as_ref()).map(|(_, number)| number)
+    }
     // The calling realm's CSP list's self-origin: the one it was cloned with, else its URL's origin — none for an opaque
     // one.
     pub(crate) fn csp_self_origin(&self) -> Option<Origin> {
