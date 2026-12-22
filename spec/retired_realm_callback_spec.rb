@@ -202,7 +202,7 @@ RSpec.describe 'a callback of a document no longer fully active' do
 
   # A NodeFilter of such a document is not called but thrown at — the traverser of its own realm too, which a removed
   # frame's iterator is, read by the page (Chrome 159 an `Error`, Firefox 162 a NotSupportedError; Web IDL says nothing
-  # yet, whatwg/webidl#993: a TypeError here). Measured 2026-12-22: removed / navigated / the frame's own iterator — C:
+  # yet, whatwg/webidl#993: a NotSupportedError here, as Firefox's). Measured 2026-12-22: removed / navigated / the frame's own iterator — C:
   # Error, F: NotSupportedError, the filter called in neither.
   it "throws at a NodeFilter of a removed or navigated frame's, the frame's own iterator too" do
     frame_at_f1
@@ -215,12 +215,12 @@ RSpec.describe 'a callback of a document no longer fully active' do
       f.remove();
       window.got = [traverse(own), traverse(document.createNodeIterator(document.body, NodeFilter.SHOW_ALL, held)), !!fw.called];
     JS
-    expect(read('got')).to eq(['TypeError', 'TypeError', false])
+    expect(read('got')).to eq(['NotSupportedError', 'NotSupportedError', false])
     run("window.f = document.body.appendChild(Object.assign(document.createElement('iframe'), { src: '/f1' }))")
     expect(read('f.contentDocument.title')).to eq('old')
     run("window.held = f.contentWindow.mk('x', []); f.src = '/f2'")
     expect(read('f.contentDocument.title')).to eq('new')
-    expect(read('traverse(document.createNodeIterator(document.body, NodeFilter.SHOW_ALL, held))')).to eq('TypeError')
+    expect(read('traverse(document.createNodeIterator(document.body, NodeFilter.SHOW_ALL, held))')).to eq('NotSupportedError')
   end
 
   # (…its active flag asked first, DOM "filter" step 1: a filter that removes its own frame and traverses again)
@@ -240,7 +240,7 @@ RSpec.describe 'a callback of a document no longer fully active' do
 
   # A lock's callback of such a document is not called: the request rejected and its lock let go (Chrome 159 an `Error`,
   # Firefox 162 a NotSupportedError — measured 2026-12-22, the lock granted at once and after a wait, of a removed frame's
-  # and of a navigated one's; a TypeError here, as a NodeFilter's).
+  # and of a navigated one's; a NotSupportedError here, as a NodeFilter's).
   it "calls no lock callback of a removed frame's, and lets its lock go" do
     frame_at_f1
     run(<<~JS)
@@ -259,7 +259,7 @@ RSpec.describe 'a callback of a document no longer fully active' do
       release();
     JS
     read('new Promise((resolve) => setTimeout(resolve, 20))')
-    expect(read('[locked, answers]')).to eq([[], %w[TypeError TypeError TypeError]])
+    expect(read('[locked, answers]')).to eq([[], %w[NotSupportedError NotSupportedError NotSupportedError]])
     run('navigator.locks.query().then((q) => { window.left = q.held.length + q.pending.length; })')
     expect(read('left')).to eq(0)
   end
@@ -273,7 +273,7 @@ RSpec.describe 'a callback of a document no longer fully active' do
   #   size — C, F: thrown by `enqueue`; a constructor handed it, calling it not, constructs
   #   start — C: called, the stream constructed; F: the constructor throws a NotSupportedError
   #   a transformer's cancel — C, F: never called, a live frame's either (`readable.cancel()` fulfils)
-  # A TypeError here, as a NodeFilter's and a lock's (webidl.js `retiredCallbackError`).
+  # A NotSupportedError here, as a NodeFilter's and a lock's (dom-exception.js `retiredCallbackError`).
   it "calls no underlying source, sink, transformer or size callback of a removed frame's" do
     frame_at_f1
     run(<<~JS)
@@ -318,8 +318,16 @@ RSpec.describe 'a callback of a document no longer fully active' do
     read('new Promise((resolve) => setTimeout(resolve, 20))')
     expect(read('called')).to eq([])
     expect(read('answers.sort()')).to eq([
-      'abort TypeError', 'cancel TypeError', 'close TypeError', 'flush TypeError', 'pull TypeError', 'size TypeError',
-      'start TypeError', 'transform TypeError', 'transformer cancel TypeError', 'write TypeError'
+      'abort NotSupportedError',
+      'cancel NotSupportedError',
+      'close NotSupportedError',
+      'flush NotSupportedError',
+      'pull NotSupportedError',
+      'size NotSupportedError',
+      'start NotSupportedError',
+      'transform NotSupportedError',
+      'transformer cancel NotSupportedError',
+      'write NotSupportedError'
     ])
   end
 
@@ -327,7 +335,7 @@ RSpec.describe 'a callback of a document no longer fully active' do
   # pipe follows it, not by a listener of the frame's skipped as a callback (Firefox 162 aborts it too, its promise
   # rejected; Chrome 159 settles nothing of a detached context's, measured 2026-12-22). Neither the sink's `abort` nor the
   # source's `cancel` is called — refused as callbacks of the frame's, the pipe rejected with the refusal (Firefox's a
-  # NotSupportedError, a TypeError here: webidl.js `retiredCallbackError`).
+  # NotSupportedError, as here: dom-exception.js `retiredCallbackError`).
   it "aborts a removed frame's pipe as its signal aborts" do
     frame_at_f1
     run(<<~JS)
@@ -344,6 +352,6 @@ RSpec.describe 'a callback of a document no longer fully active' do
     read('new Promise((resolve) => setTimeout(resolve, 20))')
     run('f.remove(); controller.abort()')
     read('new Promise((resolve) => setTimeout(resolve, 20))')
-    expect(read('piped')).to eq(['TypeError'])
+    expect(read('piped')).to eq(['NotSupportedError'])
   end
 end
