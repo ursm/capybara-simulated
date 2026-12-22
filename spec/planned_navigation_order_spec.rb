@@ -64,6 +64,23 @@ RSpec.describe 'the navigations a page planned' do
     end
   end
 
+  # A link whose click's handler goes back to an entry of the same document: the traversal applied, and the link followed
+  # (Chrome 159 and Firefox 162: `/hl` for each).
+  {
+    "a click's handler"   => ["<a id=l href=/hl onclick='history.back()'>hl</a>", 'l.click()'],
+    'the script after it' => ['<a id=l href=/hl>hl</a>', 'l.click(); history.back()']
+  }.each do |name, (body, script)|
+    it "follows a link past a traversal within its document made by #{name}" do
+      session, log = logged_session(body)
+      session.visit '/two'
+      session.execute_script("history.pushState(1, '', '/q')")
+      log.clear
+      session.execute_script(script)
+      expect(session).to have_title('/hl')
+      expect(log).to eq(['/hl'])
+    end
+  end
+
   # (…a download its handler's hyperlink planned taken with the submission)
   it "downloads what a click's handler's `download` hyperlink planned, then submits" do
     Dir.mktmpdir do |dir|
