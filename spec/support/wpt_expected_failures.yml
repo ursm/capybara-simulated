@@ -56676,8 +56676,6 @@ html/rendering/non-replaced-elements/form-controls/input-line-height-computed.ht
   no smaller than 'normal' (but should not literally be 'normal')
 html/rendering/non-replaced-elements/form-controls/resets.html:
 - "<textarea> - overflow"
-html/rendering/non-replaced-elements/form-controls/text-transform.html:
-- "== html/rendering/non-replaced-elements/form-controls/text-transform-ref.html"
 html/rendering/non-replaced-elements/tables/form-in-tables.html:
 - Computed display of form inside TABLE should be 'none'
 - Computed display of form inside TABLE should be 'none' (!important UA style))

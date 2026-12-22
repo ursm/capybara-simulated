@@ -115,6 +115,18 @@ RSpec.describe 'the layout of form controls' do
     )
   end
 
+  # …the height its contents have, whatever size containment has the box take of them.
+  it 'places the contents of a size-contained box by their own height' do
+    expect_boxes(
+      '<div class="m" style="contain:size;height:60px;align-content:center"><p class="m" style="margin:0">x</p></div>' =>
+        [[0, 0, 300, 60], [0, 19, 300, 22]],
+      '<div class="m" style="contain:size;height:60px;align-content:end"><b class="m">x</b></div>' =>
+        [[0, 0, 300, 60], [0, 38, 10, 22]],
+      %(<button class="m" style="#{bare};contain:size;height:60px"><b class="m">a</b></button>) =>
+        [[0, 0, 80, 60], [35, 19, 10, 22]]
+    )
+  end
+
   # A list box is as wide as its widest row and as tall as so many of its tallest as it shows; an `<optgroup>`'s label is a
   # row, in bold, above its options, 20px in (HTML §15.5.16). The rows and the frame are Chrome's (Firefox's 2px borders and
   # options 19px tall with 4px of padding: 62x82 for the first).
@@ -128,6 +140,21 @@ RSpec.describe 'the layout of form controls' do
         [[0, 0, 70, 54], [1, 1, 68, 26], [1, 27, 68, 17]],
       '<select class="m" size="2" style="line-height:40px"><option class="m" style="width:50px">a</option></select>' =>
         [[0, 0, 56, 36], [1, 1, 54, 17]],
+      # (…which no `line-height` of a row's own changes, in either browser)
+      '<select class="m" multiple><option class="m" style="line-height:1.5;width:50px">a</option><option class="m" style="line-height:30px">b</option></select>' =>
+        [[0, 0, 56, 70], [1, 1, 54, 17], [1, 18, 54, 17]],
+      '<select class="m" size="3"><option class="m" style="height:30px;width:50px">a</option><option class="m">b</option></select>' =>
+        [[0, 0, 56, 95], [1, 1, 54, 31], [1, 32, 54, 17]],
+      # (…a row of another face as tall as that asks, and its text as wide as the case it is in)
+      '<select class="m" multiple><option class="m" style="width:50px">日本語</option><option class="m">b</option></select>' =>
+        [[0, 0, 56, 82], [1, 1, 54, 20], [1, 21, 54, 17]],
+      '<select class="m" multiple><option class="m" style="text-transform:uppercase">xxxiii</option></select>' =>
+        [[0, 0, 44, 70], [1, 1, 42, 17]],
+      # (…a percentage of the width that is asked for none)
+      '<style>.k * { max-width: 100% }</style><select class="m k" size="2"><option>a wide one</option></select>' =>
+        [[0, 0, 70, 36]],
+      '<select class="m" size="2"><option style="width:100%">a wide one</option></select>' =>
+        [[0, 0, 70, 36]],
       '<select class="m" size="2"></select>' =>
         [[0, 0, 2, 34]],
       # (…on its line's text, by the UA style's `vertical-align: text-bottom`)
@@ -173,6 +200,46 @@ RSpec.describe 'the layout of form controls' do
       '<input type="checkbox" class="m" style="margin:0;padding:3px;border:2px solid;width:30px;height:20px">' =>
         [[0, 0, 30, 20]]
     )
+  end
+
+  # CSS Positioned Layout 3 §4.1: no control is a replaced box, so an auto size fills the room between two insets — but an
+  # image button's image.
+  it 'stretches an absolutely positioned control between its insets' do
+    over  = ->(control) { %(<div style="position:relative;height:50px">#{control}</div>) }
+    inset = 'position:absolute;inset:0;margin:0'
+    expect_boxes(
+      over.(%(<input type="checkbox" class="m" style="#{inset};appearance:none">)) =>
+        [[0, 0, 300, 50]],
+      over.(%(<input type="checkbox" class="m" style="#{inset};opacity:0">)) =>
+        [[0, 0, 300, 50]],
+      over.(%(<input class="m" style="#{inset};left:160px;right:160px">)) =>
+        [[160, 0, 8, 50]],
+      over.(%(<div class="m" style="#{inset};left:160px;right:160px;padding:4px"></div>)) =>
+        [[160, 0, 8, 50]],
+      over.(%(<input type="file" class="m" style="#{inset}">)) =>
+        [[0, 0, 300, 50]],
+      over.(%(<input class="m" style="#{inset};margin:4px;max-width:90px;min-height:70px">)) =>
+        [[4, 4, 98, 76]],
+      over.(%(<textarea class="m" style="#{inset}"></textarea>)) =>
+        [[0, 0, 300, 50]],
+      over.(%(<select class="m" style="#{inset}"><option>a</option></select>)) =>
+        [[0, 0, 300, 50]],
+      over.(%(<select multiple class="m" style="#{inset}"><option class="m">a</option></select>)) =>
+        [[0, 0, 300, 50], [1, 1, 298, 17]],
+      over.(%(<input type="submit" class="m" style="#{inset};top:auto;left:5px;right:5px">)) =>
+        [[5, 29, 290, 21]],
+      over.(%(<input type="radio" class="m" style="#{inset};margin:auto;width:10px;height:10px">)) =>
+        [[145, 20, 10, 10]],
+      over.(%(<input type="image" class="m" style="#{inset}" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='20' height='10'/>">)) =>
+        [[0, 0, 20, 10]]
+    )
+  end
+
+  # …whose text is no scrollable overflow of it, of a native appearance or not.
+  it 'does not scroll a drop-down to its text' do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, ['<!doctype html><meta charset=utf-8><select id="n" style="width:40px"><option>apple and a very long one</option></select><select id="b" style="width:40px;appearance:none"><option>apple and a very long one</option></select>']] })
+    s.visit '/'
+    expect(s.evaluate_script('["n", "b"].map(id => document.getElementById(id)).map(e => [e.scrollWidth, e.clientWidth])')).to eq([[38, 38], [38, 38]])
   end
 
   # HTML §15.5.13, §15.5.14: `10em` and `5em` by `1em`, `-0.2em` off the line — in a border box, as Chrome's; Firefox's

@@ -2013,6 +2013,14 @@ struct FontInfo {
     central: bool,
 }
 impl FontInfo {
+    // How tall a line of `text` is in it: its own, raised where that is `normal` to the other faces the characters are set in.
+    fn line_of(&self, text: &[u16], ws_mode: u8) -> f64 {
+        if !self.lh_normal || !(has_content(text) || white_space_only_is_content(text, ws_mode)) {
+            return self.lh;
+        }
+        let others = crate::font::with_font(self.face, |m| m.run_vmax(text, self.size, self.central)).flatten();
+        others.map_or(self.lh, |(asc, desc)| asc.max(self.asc) + desc.max(self.lh - self.asc))
+    }
     // The same font on a line whose dominant baseline is `central` (`Walk::central_baseline`), where a box's baseline is
     // the middle of its content box (CSS Inline 3 §4.1) — split as Blink's `FontMetrics` splits it, the odd pixel above.
     fn centred(self, central: bool) -> FontInfo {
@@ -2641,8 +2649,8 @@ impl<'a> Walk<'a> {
             // (…a fieldset's RENDERED LEGEND sizes an auto width as `fit-content`, shrink-to-fit whatever its display —
             // `isRenderedLegend`)
             Size::Auto if self.rendered_legend(id) => 3,
-            // (…and a block-level checkbox or radio button is no wider than its content, as any control: Chrome)
-            Size::Auto if widget_block && self.item_container(id).is_none() && plain_toggle(self.arena, id, node) => 3,
+            // (…and a block-level checkbox or radio button in the flow is no wider than its content, as any control: Chrome)
+            Size::Auto if widget_block && !out_of_flow && self.item_container(id).is_none() && plain_toggle(self.arena, id, node) => 3,
             ref size => content_kw(size_kw(size)),
         };
         rec.height_kw = content_kw(size_kw(&pos.height));
@@ -3337,12 +3345,18 @@ impl<'a> Walk<'a> {
             self.collect_text(c, &mut text);
             let (font, ws_mode) = (self.font_info(&style, &style)?, ws_mode_of(&style)?);
             let position = style.get_position();
-            let taken = if position.box_sizing == BoxSizing::BorderBox { inside } else { 0.0 };
-            let wide = |size| size_lp(size).map(|lp| (px(lp) - taken).max(0.0));
-            let width = wide(&position.width).unwrap_or_else(|| self.measure(&font, &collapse_run(&text, ws_mode))).max(wide(&position.min_width).unwrap_or(0.0));
-            *widest = widest.max(across + width);
-            let least = size_lp(&position.min_height).map_or(0.0, px);
-            *tallest = tallest.max(top_in + font.lh.max(least) + bottom_in);
+            let [taken_w, taken_h] = if position.box_sizing == BoxSizing::BorderBox { [inside, top_in + bottom_in] } else { [0.0; 2] };
+            let text = collapse_run(&text, ws_mode);
+            let text = crate::rendered::case_transformed(&text, style.get_inherited_text().text_transform, true).unwrap_or(text);
+            // (…a percentage none, of the size being asked for: CSS Sizing 3 §5.2.1)
+            let sized = |lp: Option<&LengthPercentage>, taken: f64| lp.filter(|lp| !lp.has_percentage()).map(|lp| (px(lp) - taken).max(0.0));
+            let wide = |lp| sized(lp, taken_w);
+            let tall = |lp| sized(lp, taken_h);
+            let bounded = |size: f64, least: Option<f64>, most: Option<f64>| size.min(most.unwrap_or(f64::INFINITY)).max(least.unwrap_or(0.0));
+            let width = wide(size_lp(&position.width)).unwrap_or_else(|| self.measure(&font, &text));
+            let height = tall(size_lp(&position.height)).unwrap_or_else(|| font.line_of(&text, ws_mode));
+            *widest = widest.max(across + bounded(width, wide(size_lp(&position.min_width)), wide(max_size_lp(&position.max_width))));
+            *tallest = tallest.max(top_in + bounded(height, tall(size_lp(&position.min_height)), tall(max_size_lp(&position.max_height))) + bottom_in);
         }
         Ok(())
     }
@@ -3444,7 +3458,7 @@ impl<'a> Walk<'a> {
                 // (…a drop-down is its widest option and an arrow, in whole px)
                 let style = self.style(id)?;
                 let font = self.font_info(&style, &style)?;
-                let widest = self.widest_option(id, &font, ws_mode_of(&style)?, 0.0, 0.0)?;
+                let widest = self.widest_option(id, &font, &style, 0.0, 0.0)?;
                 let [arrow, line] = self.empty_select(id)?;
                 sized((widest + arrow).ceil(), line)
             }
@@ -3559,8 +3573,8 @@ impl<'a> Walk<'a> {
         crate::font::with_font(font.face, |fm| fm.measure_run(text, font.size, font.ls, font.ws, 0.0, font.tab_px, font.tab_min)).unwrap_or(f64::NAN)
     }
     // The widest option of a drop-down `<select>`, an optgroup's indented by four spaces (Chrome): its `label`, else its
-    // text, collapsed by the select's `white-space` and measured in its font.
-    fn widest_option(&mut self, node: NodeId, font: &FontInfo, ws_mode: u8, widest: f64, indent: f64) -> Result<f64, &'static str> {
+    // text, collapsed by the select's `white-space`, in the case of its `text-transform` and measured in its font.
+    fn widest_option(&mut self, node: NodeId, font: &FontInfo, select: &ComputedValues, widest: f64, indent: f64) -> Result<f64, &'static str> {
         let mut widest = widest;
         for c in self.children(node).collect::<Vec<_>>() {
             let n = self.node(c);
@@ -3569,7 +3583,7 @@ impl<'a> Walk<'a> {
             }
             if n.rendering_tag() != "option" {
                 let inner = if n.rendering_tag() == "optgroup" { indent + self.measure(font, &[u16::from(b' '); 4]) } else { indent };
-                widest = self.widest_option(c, font, ws_mode, widest, inner)?;
+                widest = self.widest_option(c, font, select, widest, inner)?;
                 continue;
             }
             let label: Vec<u16> = match n.plain_attr_units("label") {
@@ -3580,7 +3594,9 @@ impl<'a> Walk<'a> {
                     out
                 }
             };
-            widest = widest.max(indent + self.measure(font, &collapse_run(&label, ws_mode)));
+            let label = collapse_run(&label, ws_mode_of(select)?);
+            let label = crate::rendered::case_transformed(&label, select.get_inherited_text().text_transform, true).unwrap_or(label);
+            widest = widest.max(indent + self.measure(font, &label));
         }
         Ok(widest)
     }
@@ -3827,6 +3843,7 @@ impl<'a> Walk<'a> {
         let run = Pending::Text { font, text, wrap: wrap_mode(owner), ws: ws_mode, shift: 0.0, faces, owners, sources, isolated: false };
         let g = Gather { block: style, idx, runs: vec![run], makes_line: true, floats: Vec::new(), rel: None, isolated: false, pieces: Vec::new(), central };
         // (…a drop-down's, by the inside of its frame: Chrome)
+        let select = self.node(id).is_html_named("select");
         let drop_down = native_drop_down(self.node(id), style);
         let strut = if drop_down { self.control_font(id, style, style)? } else { self.font_info(style, style)? }.centred(central);
         let (indent, indent_bits) = indent(style)?;
@@ -3842,7 +3859,7 @@ impl<'a> Walk<'a> {
         r.indent_math = indent_math;
         r.indent_hanging = indent_bits & 256 != 0;
         r.indent_each_line = indent_bits & 512 != 0;
-        r.text_overflows = textarea || !(placeholder || drop_down);
+        r.text_overflows = textarea || !(placeholder || select);
         self.commit(idx, g);
         if let Some(mark) = self.paint.last_mut().filter(|_| placeholder) {
             mark.placeholder = true;
@@ -6941,9 +6958,7 @@ fn wrap_mode(style: &ComputedValues) -> u8 {
 // Inline 3 §5.3). A node of white space that collapses is no run there — at most the one space of a gap, set in the
 // owner's own face.
 fn other_faces(font: &FontInfo, text: &[u16], ws_mode: u8) -> bool {
-    font.lh_normal
-        && (has_content(text) || white_space_only_is_content(text, ws_mode))
-        && crate::font::with_font(font.face, |m| m.run_vmax(text, font.size, font.central)).flatten().is_some_and(|(asc, desc)| asc > font.asc || desc > font.lh - font.asc)
+    font.line_of(text, ws_mode) > font.lh
 }
 
 // JavaScript's `Math.round`: halves go UP, toward +∞.

@@ -6290,7 +6290,8 @@ fn measure_uncached(
         };
         // What the lines alone came to — the auto height, and a table cell's `natural_h` (whose declared height
         // is a FLOOR the content grows past, §17.5.3).
-        let flow_h = n.flow_height(content_top_rel + content_h + n.pb + n.bb);
+        let laid_h = content_top_rel + content_h + n.pb + n.bb;
+        let flow_h = n.flow_height(laid_h);
         let box_h = if is_auto(n.height) {
             flow_h
         } else if n.height_is_floor {
@@ -6312,7 +6313,7 @@ fn measure_uncached(
         boxes[i].h = box_h;
         boxes[i].clamped_h = is_auto(n.height) && box_h != flowed;
         boxes[i].natural_h = n.height_is_floor.then_some(flow_h);
-        align_contents(i, &n, flow_h, inputs, children, boxes);
+        align_contents(i, &n, laid_h, inputs, children, boxes);
         let top = CMargin::of(Input::m(n.mt));
         // A text block whose stream put NOTHING on a line — only markers, an out-of-flow box's or a float's — holds
         // a line of nothing, which is zero-height and separates no margins (§9.4.2): with no edges or height of
@@ -6797,8 +6798,9 @@ fn measure_uncached(
 
     let mut bottom_m = CMargin::of(Input::m(n.mb));
     // What the flow alone came to: the auto height, a table cell's `natural_h`, what a keyword `min-height` or `max-height`
-    // of a declared height stands for (`height_bounds`), and what `align-content` places in that height.
-    let flow_h = if is_auto(n.height) || n.height_is_floor || n.block_align != 0 || n.content_height_bound(0) || n.content_height_bound(1) {
+    // of a declared height stands for (`height_bounds`), and what `align-content` places in that height — `laid_h` before
+    // size containment has its say.
+    let laid_h = if is_auto(n.height) || n.height_is_floor || n.block_align != 0 || n.content_height_bound(0) || n.content_height_bound(1) {
         let flow_bottom = if !has_child {
             content_top_rel // empty block: just its own vertical edges (0 when all open)
         } else if bottom_open {
@@ -6816,10 +6818,11 @@ fn measure_uncached(
         // The CONTENT height is what floors at zero — a net-negative run of collapse-through children can
         // leave the flow ABOVE the content top, and the block is then zero-content-tall, not zero-tall: its
         // own padding and borders still take their room.
-        n.flow_height(content_top_rel + (flow_bottom.max(floats_to) - content_top_rel).max(0.0) + n.pb + n.bb)
+        content_top_rel + (flow_bottom.max(floats_to) - content_top_rel).max(0.0) + n.pb + n.bb
     } else {
         f64::NAN
     };
+    let flow_h = if laid_h.is_nan() { laid_h } else { n.flow_height(laid_h) };
     let box_h = if is_auto(n.height) {
         flow_h
     } else if n.height_is_floor {
@@ -6849,7 +6852,7 @@ fn measure_uncached(
     boxes[i].h = box_h;
     boxes[i].clamped_h = clamped_h;
     boxes[i].natural_h = n.height_is_floor.then_some(flow_h);
-    align_contents(i, &n, flow_h, inputs, children, boxes);
+    align_contents(i, &n, laid_h, inputs, children, boxes);
 
     // §8.3.1: a block collapses THROUGH — its top and bottom margins are one adjoining set that passes
     // to its neighbours — when it has no border/padding, an adjoining height and min-height (auto or
@@ -6878,13 +6881,13 @@ fn measure_uncached(
 pub(crate) const BLOCK_CENTER: u8 = 1;
 pub(crate) const BLOCK_END: u8 = 2;
 pub(crate) const BLOCK_UNSAFE: u8 = 4;
-// The contents of block container `i`, just laid out from the top of its content box and come to a border box `flow_h` tall,
+// The contents of block container `i`, just laid out from the top of its content box and come to a border box `laid_h` tall,
 // where its `align-content` puts them in the height it has, its baselines with them — a scrolling button's, which are its
 // contents' where another scroll container's are its edges, no further than its border edges (§9.1: "clamped to the border
 // edge").
-fn align_contents(i: usize, n: &Input, flow_h: f64, inputs: &[Cell<Input>], children: &[Vec<usize>], boxes: &mut [Box]) {
+fn align_contents(i: usize, n: &Input, laid_h: f64, inputs: &[Cell<Input>], children: &[Vec<usize>], boxes: &mut [Box]) {
     if n.block_align != 0 {
-        let room = boxes[i].h - flow_h;
+        let room = boxes[i].h - laid_h;
         let room = if n.block_align & BLOCK_UNSAFE != 0 { room } else { room.max(0.0) };
         let shift = if n.block_align & BLOCK_CENTER != 0 { room / 2.0 } else { room };
         if shift != 0.0 {
@@ -10540,11 +10543,12 @@ fn place_out_of_flow(
     // 40 x 20); with neither, its width through it from the height its block insets stretch it to (`top: 0; bottom: 0;
     // aspect-ratio: 1` in a 300px box is 300 x 300).
     let ratio_sets_height = n.aspect > 0.0 && (!is_auto(o.width) || stretched);
-    // …a REPLACED box excepted: its height is its own intrinsic size, which §10.6.5 keeps whatever the insets say
-    // (an inset `<input>` / list box keeps its own height rather than stretching to the inset one). An intrinsic-size
-    // KEYWORD height is no `auto` either: it is the content's, between the insets or not, and the auto margins centre it in
+    // …a REPLACED box excepted: its height is its own intrinsic size, which §10.6.5 keeps whatever the insets say — a form
+    // control is none, and fills the room as any box does (Chrome and Firefox: an `inset: 0` checkbox over a card is as large
+    // as the card), but for an image button's image, the one of them with a ratio. An intrinsic-size height is no `auto` either: it is the content's, between the insets or not, and the auto margins centre it in
     // what is left.
-    let fills_v = stretched_v && is_auto(o.height) && o.height_kw == 0 && !n.replaced && !ratio_sets_height;
+    let replaced = n.replaced && !(n.form_control && !n.ratio);
+    let fills_v = stretched_v && is_auto(o.height) && o.height_kw == 0 && !replaced && !ratio_sets_height;
     let imposed = if fills_v { (avail_h - mt - mb).max(0.0) } else { f64::NAN };
     // (…no shorter than its content where it has a ratio and its `min-height` is `auto`: the automatic minimum, CSS Sizing 4
     // §4.3 — Chrome's and Firefox's `top: 0; bottom: 0; aspect-ratio: 1` box of a 22px line in a 10px block is 10 x 22)
@@ -10558,7 +10562,8 @@ fn place_out_of_flow(
         held.hold(c, sized);
     }
     let auto_w = if (stretched && n.width_kw == 0) || (n.replaced && n.ratio_only) {
-        within_height_bounds(&o, fill_w)
+        // (…the room its content has none of where its own edges are wider than it)
+        within_height_bounds(&o, fill_w.max(o.edges_x()))
     } else if !is_auto(o.width) {
         // A DECLARED width: `used_width` answers from the declaration and discards `auto_w`, so the
         // shrink-to-fit measure is not merely wasted work (an O(subtree) walk per out-of-flow box) — asked, it
@@ -10580,6 +10585,7 @@ fn place_out_of_flow(
             }
         }
     };
+    let sized = Input { replaced: if stretched { replaced } else { n.replaced }, ..sized };
     let w = ratio_floor(c, used_width(&sized, auto_w), inputs, runs, run_texts, grids, children);
     drop(held);
     measure(c, w, imposed, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);

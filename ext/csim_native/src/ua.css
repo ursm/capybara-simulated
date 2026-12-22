@@ -299,7 +299,7 @@ select:-servo-list-box option, select:-servo-list-box optgroup::before {
   min-inline-size: min-content;
 }
 select:-servo-list-box optgroup::before { content: attr(label); display: block; }
-select:-servo-list-box :is(option, optgroup) { line-height: normal; }
+select:-servo-list-box :is(option, optgroup) { line-height: normal !important; }
 select:-servo-list-box optgroup { font-weight: bolder; }
 select:-servo-list-box optgroup option { padding-inline-start: 20px; font-weight: normal; }
 input[type=hidden i], input[type=file i], input[type=image i] { appearance: none; }

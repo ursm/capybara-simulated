@@ -12,7 +12,7 @@
 - A `<button>`'s content is centred in a button taller than it, and `align-content` places the contents of any block and
   table cell. A checkbox or radio button of `appearance: none` is a box like any other, with the `::before` / `::after` it is
   drawn with; a list box is as wide as its options and shows its groups' labels and its options' `label`s; a progress bar
-  and a meter are sized by their font.
+  and a meter are sized by their font; and an absolutely positioned control fills the room between its insets.
 - A disabled control's computed colours, a list box's selected option's, and a `<textarea>`'s `resize: both` are the ones
   Chrome reports.
 
