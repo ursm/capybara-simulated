@@ -34,14 +34,12 @@
 //
 // What is not modelled yet (each a staged gap, not an exclusion): the vertical metrics of an UPRIGHT glyph (`vmtx`; a
 // run's advance is its horizontal one, which is what a `sideways` / rotated glyph advances by, and what an upright CJK
-// glyph's 1em advance usually equals), `vertical-lr`'s line-over side being its block-END (lines are laid out as a
-// horizontal line turned, its over side the block-start one: only the painter mirrors a piece across its line, so a
-// box aligned off the central baseline — which its lines do align on, walk.rs `central_baseline` — sits on the wrong
-// side of it, and the odd pixel of a box split round it too), the `text-combine-upright`
+// glyph's 1em advance usually equals), the `text-combine-upright`
 // box, an inline box of another writing mode (an inline-block in Chrome), insets of an out-of-flow box whose
 // containing block's frame is not its parent's, and percentages of an orthogonal box's margins (against its parent's
 // inline size, which is the spec's).
 
+use crate::walk::{Side, frame_side};
 use style::properties::ComputedValues;
 use style::servo_arc::Arc;
 
@@ -68,6 +66,25 @@ pub(crate) fn is_vertical(wm: u8) -> bool {
 // Whether a box of writing mode `own` laid out in a flow of `outer` establishes an orthogonal flow.
 pub(crate) fn orthogonal(own: u8, outer: u8) -> bool {
     is_vertical(own) != is_vertical(outer)
+}
+// Whether the blocks of a box of writing mode `own` stack from the FAR side of a box of writing mode `frame`, along the axis of
+// that box's frame they stack along — its right, or its bottom.
+pub(crate) fn blocks_from_far(own: u8, frame: u8) -> bool {
+    let start = match own {
+        WM_HORIZONTAL_TB => Side::Top,
+        WM_VERTICAL_RL | WM_SIDEWAYS_RL => Side::Right,
+        _ => Side::Left,
+    };
+    matches!(frame_side(frame, start), Side::Right | Side::Bottom)
+}
+// …and whether the line-under side of its lines is that far one (§6.4: the left of the vertical typographic modes).
+pub(crate) fn under_is_far(own: u8, frame: u8) -> bool {
+    let under = match own {
+        WM_HORIZONTAL_TB => Side::Bottom,
+        WM_SIDEWAYS_LR => Side::Right,
+        _ => Side::Left,
+    };
+    matches!(frame_side(frame, under), Side::Right | Side::Bottom)
 }
 
 // A rectangle `[x, y, w, h]` in the frame of a box of writing mode `wm` whose frame is `[lw, lh]` — its logical width and

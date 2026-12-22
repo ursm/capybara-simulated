@@ -125,4 +125,37 @@ RSpec.describe 'grid baseline alignment' do
         [[10, 0, 120, 37], [10, 10, 60, 22], [70, 15, 60, 22]]
     )
   end
+
+  # `justify-self: baseline` lines the items of a COLUMN up, the ones whose block axis runs along it by their own
+  # baselines, the rest by the ones synthesized from their edges (CSS Box Alignment 3 §9.3).
+  it 'aligns the items of a column by their baselines along the inline axis' do
+    expect_boxes(
+      '<div style="display:grid;grid-template-columns:100px;justify-items:baseline"><canvas class="m" width=20 height=5 style="margin-left:12px"></canvas><canvas class="m" width=30 height=5></canvas></div>' =>
+        [[12, 0, 20, 5], [12, 5, 30, 5]],
+      '<div style="display:grid;grid-template-columns:auto;justify-content:start"><div class="m" style="writing-mode:vertical-lr;text-orientation:sideways;justify-self:baseline;height:20px;padding-left:15px">a</div><div class="m" style="writing-mode:vertical-lr;text-orientation:sideways;justify-self:baseline;height:20px">a</div></div>' =>
+        [[0, 0, 37, 20], [15, 20, 22, 20]],
+      '<div style="display:grid;grid-template-columns:90px"><div class="m" style="writing-mode:vertical-rl;text-orientation:sideways;justify-self:baseline;height:20px;padding-right:15px">a</div><div class="m" style="writing-mode:vertical-rl;text-orientation:sideways;justify-self:baseline;height:20px">a</div></div>' =>
+        [[53, 0, 37, 20], [53, 20, 22, 20]],
+      '<div style="display:grid;grid-template-columns:90px"><div class="m" style="writing-mode:vertical-rl;text-orientation:sideways;justify-self:last baseline;height:20px;padding-left:15px">a</div><div class="m" style="writing-mode:vertical-rl;text-orientation:sideways;justify-self:last baseline;height:20px">a</div></div>' =>
+        [[0, 0, 37, 20], [15, 20, 22, 20]]
+    )
+  end
+
+  # A table's first baseline is its first row's and its last its last row's, its captions none of them (CSS 2.2 §17.5.3).
+  it 'aligns a table by the baselines of its rows' do
+    expect_boxes(
+      '<div style="display:grid;grid-template-columns:50px 50px;align-items:last baseline"><div class="m">a</div><table style="border-spacing:0"><tr><td class="m" style="padding:0;width:20px">a</td></tr><tr><td class="m" style="padding:0 0 9px">b</td></tr></table></div>' =>
+        [[0, 27, 50, 22], [50, 0, 50, 22], [50, 22, 50, 31]],
+      '<div style="display:grid;grid-template-columns:50px 50px;align-items:baseline"><div class="m">a</div><table style="border-spacing:0"><caption style="height:30px">c</caption><tr><td class="m" style="padding:9px 0 0;width:20px">a</td></tr></table></div>' =>
+        [[0, 44, 50, 22], [50, 30, 50, 31]]
+    )
+  end
+
+  # The rendered legend is none of the contents a fieldset takes its baselines from: Chrome and Firefox alike.
+  it 'takes no baseline from the rendered legend of a fieldset' do
+    expect_boxes(
+      '<div style="display:grid;grid-template-columns:100px 100px;align-items:baseline"><b class="m">a</b><fieldset style="margin:0;border:0;padding:0"><legend>l</legend><div class="m" style="padding-top:9px">a</div></fieldset></div>' =>
+        [[0, 31, 100, 22], [100, 22, 100, 31]]
+    )
+  end
 end

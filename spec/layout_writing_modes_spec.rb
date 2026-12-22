@@ -10,6 +10,7 @@
 require 'capybara/simulated'
 require 'rack'
 require_relative 'support/session_teardown'
+require_relative 'support/chrome_figures'
 require_relative 'support/engine_global'
 
 RSpec.describe 'vertical writing modes', engine_global: true do
@@ -323,6 +324,40 @@ RSpec.describe 'vertical writing modes', engine_global: true do
       '<div id="c" style="writing-mode:vertical-rl;float:left">aa bb</div><div id="t" style="writing-mode:vertical-lr">x</div>',
       'c' => [0, 0, 16, 40.05],
       't' => [16, 0, 16, 8]
+    )
+  end
+
+  # The line-over side of a `vertical-lr` line is its block END (§6.4), so an atomic box stands on the baseline by its line-under
+  # edge, its left one.
+  it 'stands the atomic boxes of a vertical-lr line on its baseline' do
+    expect_boxes(
+      '<div class="m" style="writing-mode:vertical-lr;line-height:40px"><canvas class="m" width=50 height=20></canvas><canvas class="m" width=70 height=20 style="vertical-align:top"></canvas><canvas class="m" width=60 height=20 style="vertical-align:bottom"></canvas></div>' =>
+        [[0, 0, 70, 60], [20, 0, 50, 20], [0, 20, 70, 20], [0, 40, 60, 20]]
+    )
+  end
+
+  # Boxes share an alignment context's baseline only of "the same block flow direction and same baseline alignment
+  # preference", or both of them opposite (CSS Box Alignment 3 §9.2): the item of the other direction is aligned alone.
+  it 'aligns the flex items of opposed block flow directions in groups of their own' do
+    expect_boxes(
+      '<div class="m" style="display:flex;align-items:baseline;writing-mode:vertical-rl;text-orientation:sideways;height:90px;width:80px"><div class="m" style="padding-right:15px;height:20px">a</div><div class="m" style="height:20px">a</div><div class="m" style="height:20px;writing-mode:vertical-lr;padding-left:7px">a</div></div>' =>
+        [[0, 0, 80, 90], [43, 0, 37, 20], [43, 20, 22, 20], [0, 40, 29, 20]],
+      '<div class="m" style="display:flex;align-items:baseline;writing-mode:vertical-lr;height:90px;width:80px"><canvas class="m" width=20 height=20 style="margin-left:9px"></canvas><canvas class="m" width=30 height=20></canvas><div class="m" style="height:20px;writing-mode:vertical-rl;padding-right:7px">a</div></div>' =>
+        [[0, 0, 80, 90], [9, 0, 20, 20], [4, 20, 30, 20], [51, 40, 29, 20]],
+      '<div class="m" style="display:flex;align-items:last baseline;writing-mode:vertical-lr;text-orientation:sideways;height:90px;width:80px"><div class="m" style="padding-left:15px;height:20px">a</div><div class="m" style="height:20px;writing-mode:vertical-rl;padding-right:7px">a</div></div>' =>
+        [[0, 0, 80, 90], [43, 0, 37, 20], [0, 20, 29, 20]]
+    )
+  end
+
+  # An orthogonal item's contributions to a row are its min-content and max-content inline sizes (CSS Grid 2 §11.5).
+  it 'sizes the row of a grid by an orthogonal item, whose inline size it is' do
+    expect_boxes(
+      '<div class="m" style="display:inline-grid;grid-template-rows:min-content"><div class="m" style="writing-mode:vertical-lr;line-height:20px"><canvas width=5 height=60></canvas> <canvas width=5 height=60></canvas></div></div>' =>
+        [[0, 0, 40, 60], [0, 0, 40, 60]],
+      '<div class="m" style="display:inline-grid;grid-template-rows:auto"><div class="m" style="writing-mode:vertical-lr;line-height:20px"><canvas width=5 height=60></canvas><wbr><canvas width=5 height=60></canvas></div></div>' =>
+        [[0, 0, 20, 120], [0, 0, 20, 120]],
+      '<div class="m" style="display:grid;height:70px;grid-template-rows:1fr auto"><div class="m" style="writing-mode:vertical-lr;line-height:20px"><canvas width=5 height=60></canvas><wbr><canvas width=5 height=60></canvas></div><div class="m" style="height:10px"></div></div>' =>
+        [[0, 0, 300, 70], [0, 0, 300, 60], [0, 60, 300, 10]]
     )
   end
 end
