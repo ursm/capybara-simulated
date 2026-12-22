@@ -38624,6 +38624,11 @@ css/css-logical/animations/logical-shorthand-relative-prioritization-by-number-o
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+css/css-masking/clip-path/clip-path-url-reference-empty-while-loading.tentative.html:
+- name: "== css/css-masking/clip-path/reference/green-100x100.html"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
 css/css-scroll-anchoring/contenteditable-insert-line-at-top.tentative.html:
 - name: The scroll position is unchanged when inserting a new line at the top of contenteditable
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
