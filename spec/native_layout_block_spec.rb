@@ -958,19 +958,16 @@ x</div>))
   # Chrome sums a vertical block's children along the block axis, and rotates the flow, neither of which
   # native does. These specs pin that model.
   describe 'a vertical writing mode shrink-to-fits its width' do
-    # …but an ANONYMOUS block box does not. A mixed block's group is created by the flow, inherits the
-    # parent's `writing-mode` like any anonymous box, and the vertical arm therefore used to shrink-to-fit
-    # it — after which a `text-align: center` had nothing to centre in and the atomic sat at 28.8 instead of
-    # 145.5. 400 of the 4,032 shapes in `sweeps/genvwmmix.rb`, which is the cross of a
-    # writing mode with a MIXED BLOCK, and which no generator here had: `vflex`/`vflex2` cross a writing mode
-    # with FLEX and `wsmixed` crosses a mixed block with white-space, so the anonymous group — where a line's
-    # alignment and indent actually live — was never under a writing mode at all.
+    # …but an ANONYMOUS block box does not. A mixed block's group is created by the flow, inherits the parent's
+    # `writing-mode` like any anonymous box, and so lays its lines out in the parent's frame: they run down its full
+    # inline size, and a `text-align: center` centres the atomic down a 120px line — `y` 28.81, the lines stacking right
+    # to left from `x` 300. 400 of the 4,032 shapes in `sweeps/genvwmmix.rb`, the cross of a writing mode with a MIXED
+    # BLOCK, which no generator here had.
     #
-    # All THREE figures are pinned, because native is not Chrome here and that is the point: this is the
-    # horizontal model, kept deliberately. Chrome lays vertical text out (`x` 262.5, `y` 28.81 — the atomic advances DOWN
-    # the line and the lines stack right-to-left); native does not, so it keeps the atomic at a horizontal `y`
-    # and moves it along `x`. Real vertical inline layout is its own project.
-    it "gives a mixed block's anonymous group the parent width, not a shrink-to-fit (Chrome: 262.5 / 28.81)" do
+    # All THREE figures are pinned, Chrome's beside each: `x` is 1.5 short of Chrome's because Chrome aligns the atomic on
+    # the CENTRAL baseline of a vertical line (CSS Inline 3 §4.1), where this layout still hangs it from the alphabetic
+    # one; `y` is Chrome's but for its 1/64 px.
+    it "gives a mixed block's anonymous group the parent's inline size (Chrome: 262.5 / 28.81)" do
       atomic = '<span id="m" style="display:inline-block;width:9px;height:4px"></span>'
       mixed  = %(<div style="height:120px"><div style="font:16px monospace;width:300px;writing-mode:vertical-rl;text-align:center"><div style="height:6px">B</div>aa #{atomic} bb</div></div>)
       # …the same shape WITHOUT the block child, so the group is not anonymous: it was never wrong there,
@@ -978,12 +975,10 @@ x</div>))
       plain  = %(<div style="height:120px"><div style="font:16px monospace;width:300px;writing-mode:vertical-rl;text-align:center">aa #{atomic} bb</div></div>)
       # …and the horizontal twin, where native and Chrome agree.
       horiz  = %(<div style="height:120px"><div style="font:16px monospace;width:300px;text-align:center"><div style="height:6px">B</div>aa #{atomic} bb</div></div>)
-      # …both axes pinned, and a tripwire on BOTH: `y` is where real vertical inline layout would show up first
-      # (Chrome advances the atomic DOWN the line, so it reads 28.81 where native reads a horizontal 19),
-      # and a tripwire that guards only `x` would let that land unnoticed.
+      # …both axes pinned, and a tripwire on BOTH.
       {
-        mixed => [[145.5, 19], [262.5, 28.81]],
-        plain => [[145.5, 13], [284.5, 28.81]],
+        mixed => [[261, 28.8], [262.5, 28.81]],
+        plain => [[283, 28.8], [284.5, 28.81]],
         horiz => [[145.5, 19], [145.5, 19]]
       }.each do |body, (shared, chrome)|
         expect_layout(body)
@@ -1334,6 +1329,11 @@ x</div>))
       expect_layout('<div style="width:400px"><div style="box-sizing:border-box;padding:0 10px;width:100px;max-width:5px">x</div></div>')
       expect_layout('<div style="width:400px"><div style="box-sizing:border-box;padding:0 10px;max-width:5px;writing-mode:vertical-lr"><div style="width:40px;height:20px"></div></div></div>')
     end
+    # …and its height after the min/max-height clamp, alike (Chrome and Firefox: 20 tall, not 5).
+    it 'floors a height a max-height clamped below the box edges' do
+      expect_layout('<div style="width:400px"><div style="box-sizing:border-box;padding:10px 0;max-height:5px"><div style="width:40px;height:20px"></div></div></div>')
+      expect_layout('<div style="width:400px"><div style="box-sizing:border-box;padding:10px 0;max-height:5px">x</div></div>')
+    end
   end
 
   # `position: sticky` is IN FLOW, and its box is where a STATIC one's would be — not a relative one's. The
@@ -1526,12 +1526,12 @@ x</div>))
     expect_layout(body)
     expect_shared_gap(laid_out_rect(body)[2], shared: 400, chrome: 192, what: "#{body}: #m width")
   end
-  # …and in a VERTICAL-LR block, which lays its text out horizontally: a 100px-tall block of `aa bb cc` is 52.4 wide
-  # where Chrome stacks the words in columns 18 wide.
-  it 'lays the text of a vertical-lr block out horizontally (Chrome: in columns)' do
+  # …and in a VERTICAL-LR block, which lays its text out in columns: a 100px-tall block of `aa bb cc` is one column 18
+  # wide, as in Chrome.
+  it 'lays the text of a vertical-lr block out in columns' do
     vertical = '<div id="m" style="writing-mode:vertical-lr;height:100px">aa bb cc</div>'
     expect_layout(vertical)
-    expect_shared_gap(laid_out_rect(vertical)[2], shared: 52.4, chrome: 18, what: "#{vertical}: #m width")
+    expect(laid_out_rect(vertical)[2]).to eq(18)
     [
       %(<div style="width:400px"><div style="writing-mode:vertical-lr"><div>#{COLUMN_ONLY_INLINE_TABLE}</div></div></div>),
       %(<div style="width:400px"><div style="writing-mode:vertical-lr">#{STICKY_ATOMIC}</div></div>),

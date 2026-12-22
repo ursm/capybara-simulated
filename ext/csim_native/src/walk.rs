@@ -545,15 +545,21 @@ pub(crate) struct MathTable {
 pub(crate) fn principal_rtl(arena: &RealmArena, root: NodeId) -> bool {
     principal_style(arena, root).is_some_and(|s| s.get_inherited_box().direction == Direction::Rtl)
 }
-// …and whether the initial containing block STARTS at its right, which is where the root then sits: a horizontal
-// principal writing mode's inline start under `rtl`, a vertical one's BLOCK start under `vertical-rl` / `sideways-rl`
+// …and its writing mode (writing_modes.rs `WM_*`), the initial containing block's: the frame the root is laid out in.
+pub(crate) fn principal_wm(arena: &RealmArena, root: NodeId) -> u8 {
+    principal_style(arena, root).map_or(crate::writing_modes::WM_HORIZONTAL_TB, |s| crate::writing_modes::wm_of(&s))
+}
+// …and the edges the initial containing block STARTS at, `[left, top]` (each true for that edge, false for the far one),
+// which is where the root then sits: its block start and its inline start, from the principal writing mode's sides
 // (Chrome puts a `vertical-rl` html against the right edge, a `vertical-lr` one with `dir=rtl` against the left: in a
 // vertical mode the horizontal axis is the block axis, which `direction` has no say in).
-pub(crate) fn principal_starts_right(arena: &RealmArena, root: NodeId) -> bool {
-    principal_style(arena, root).is_some_and(|s| match s.writing_mode {
-        wm if wm.is_vertical() => !wm.is_vertical_lr(),
-        _ => s.get_inherited_box().direction == Direction::Rtl,
-    })
+pub(crate) fn principal_starts(arena: &RealmArena, root: NodeId) -> [bool; 2] {
+    principal_style(arena, root).map_or([true; 2], |s| starts_of(&s))
+}
+// …and those a box of `style` starts its flow at, its block start's and its inline start's.
+pub(crate) fn starts_of(style: &ComputedValues) -> [bool; 2] {
+    let [block_start, _, inline_start, _] = flow_sides(style);
+    [block_start != Side::Right && inline_start != Side::Right, block_start != Side::Bottom && inline_start != Side::Bottom]
 }
 fn principal_style(arena: &RealmArena, root: NodeId) -> Option<Arc<ComputedValues>> {
     let body = arena.get(root).filter(|r| r.is_html_named("html")).and_then(|r| {
@@ -581,13 +587,17 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
     let walked = arena.begin_layout_walk();
     let texts = typed_arena::Arena::new();
     let generated = Generated { arena, engine, root, walked, texts: &texts, state: Default::default() };
+    let principal = principal_style(arena, root);
+    if principal.as_ref().is_some_and(|s| s.writing_mode.is_vertical()) {
+        arena.vertical_seen.set(true);
+    }
     let mut walk = Walk {
         arena,
         engine,
         generated: &generated,
         faces,
         basis,
-        principal: principal_style(arena, root).map_or(Flow::HORIZONTAL, |s| Flow::of(&s)),
+        principal,
         inputs: Vec::new(),
         runs: Vec::new(),
         run_texts: Vec::new(),
@@ -616,6 +626,7 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
             let doc = arena.shadow_including_root(root);
             arena.is_document(doc) && arena.document_states.mode(doc) != 0
         },
+        logical: RefCell::new(FxHashMap::default()),
     };
     let done = walk.root(root).and_then(|()| walk.resolve_inline_cbs());
     // (…the generated boxes it met that render with no node to name them by: made, and the pass walked again)
@@ -882,8 +893,8 @@ struct Walk<'a> {
     generated: &'a Generated<'a>,
     faces: &'a SharedFaces,
     basis: Basis,
-    // …and the principal writing mode's flow, which is that block's.
-    principal: Flow,
+    // …and the principal writing mode's style, whose flow is that block's.
+    principal: Option<Arc<ComputedValues>>,
     inputs: Vec<Input>,
     runs: Vec<Run>,
     run_texts: Vec<RunText>,
@@ -932,6 +943,8 @@ struct Walk<'a> {
     // Whether the document is in quirks or limited-quirks mode, where the line height calculation quirk takes the strut
     // of an inline box with no edges and no text of its own (Quirks §3.3; `inline_child`).
     quirky_lines: bool,
+    // The styles read in a box's frame (`style`), by the style and the writing mode of the flow it is laid out in.
+    logical: RefCell<FxHashMap<(usize, u8), (Arc<ComputedValues>, Arc<ComputedValues>)>>,
 }
 
 // An alignment keyword as the walk reads it: `safe` / `unsafe` dropped, `first baseline` the baseline.
@@ -1047,6 +1060,29 @@ pub(crate) fn flow_sides(style: &ComputedValues) -> [Side; 4] {
     };
     if style.get_inherited_box().direction == Direction::Rtl { [bs, be, ie, is] } else { [bs, be, is, ie] }
 }
+// …and a PHYSICAL side as the frame of a box of writing mode `wm` names it (writing_modes.rs: its inline axis across, its
+// block axis down) — what a side of one box is in the frame of another, whose own style reads its sides that way.
+pub(crate) fn frame_side(wm: u8, side: Side) -> Side {
+    use crate::writing_modes::{WM_HORIZONTAL_TB, WM_SIDEWAYS_LR};
+    match (wm, side) {
+        (WM_HORIZONTAL_TB, side) => side,
+        (WM_SIDEWAYS_LR, Side::Bottom) => Side::Left,
+        (WM_SIDEWAYS_LR, Side::Top) => Side::Right,
+        (WM_SIDEWAYS_LR, Side::Left) => Side::Top,
+        (WM_SIDEWAYS_LR, Side::Right) => Side::Bottom,
+        (_, Side::Top) => Side::Left,
+        (_, Side::Bottom) => Side::Right,
+        // (…a vertical frame's block axis runs from the right in `vertical-rl` / `sideways-rl`, from the left in `vertical-lr`)
+        (crate::writing_modes::WM_VERTICAL_LR, Side::Left) | (crate::writing_modes::WM_VERTICAL_RL | crate::writing_modes::WM_SIDEWAYS_RL, Side::Right) => Side::Top,
+        _ => Side::Bottom,
+    }
+}
+// …and the flow sides of a box of COMPUTED style `raw` (its own, not the logical view `Walk::style` reads) as the frame of
+// a box of writing mode `frame` names them: the sides of a child in its parent's frame, of a containing block in the frame
+// of the parent its out-of-flow box is laid out in.
+pub(crate) fn flow_sides_in(raw: &ComputedValues, frame: u8) -> [Side; 4] {
+    flow_sides(raw).map(|side| frame_side(frame, side))
+}
 // …and a containing block's, as the alignment of a box between its insets asks of it: the side each PHYSICAL axis starts
 // from, across and down, whether its block axis is the horizontal one, and where a line's left is (`line_left`).
 #[derive(Clone, Copy, PartialEq)]
@@ -1056,16 +1092,13 @@ struct Flow {
     line_left: Side,
 }
 impl Flow {
-    const HORIZONTAL: Flow = Flow { starts: [Side::Left, Side::Top], vertical: false, line_left: Side::Left };
-    fn of(style: &ComputedValues) -> Flow {
-        let vertical = !style.writing_mode.is_horizontal();
-        Flow { starts: axis_starts(style), vertical, line_left: if vertical { line_left(style) } else { Side::Left } }
+    // The flow of a box of COMPUTED style `raw`, as the frame of writing mode `frame` has it (`flow_sides_in`).
+    fn in_frame(raw: &ComputedValues, frame: u8) -> Flow {
+        let [block, _, inline, _] = flow_sides_in(raw, frame);
+        let vertical = matches!(inline, Side::Top | Side::Bottom);
+        let line_left = if raw.writing_mode.is_horizontal() { Side::Left } else { line_left(raw) };
+        Flow { starts: if vertical { [block, inline] } else { [inline, block] }, vertical, line_left: frame_side(frame, line_left) }
     }
-}
-// The sides an element's flow starts from across and down, whichever of its axes runs either way.
-fn axis_starts(style: &ComputedValues) -> [Side; 2] {
-    let [block, _, inline, _] = flow_sides(style);
-    if matches!(inline, Side::Left | Side::Right) { [inline, block] } else { [block, inline] }
 }
 // The side a line's LEFT is on in a vertical writing mode: the top, but `sideways-lr`'s bottom.
 fn line_left(style: &ComputedValues) -> Side {
@@ -2074,13 +2107,57 @@ impl<'a> Walk<'a> {
         at
     }
 
-    // A node's style: an element's, or a generated box's — its element's `::before` / `::after` / `::marker`.
+    // A node's style — an element's, or a generated box's: its element's `::before` / `::after` / `::marker` — as the walk
+    // reads it: in the frame of its box (writing_modes.rs `logical_view`), and the computed style itself on a page no
+    // vertical writing mode has reached (`RealmArena::vertical_seen`). The flag is safe to read per node because the walk
+    // reads a box's style before any of its descendants', so the first vertical one is seen before a box laid out in it is
+    // asked for — and a vertical principal writing mode, which the root is laid out in, raises it before the walk begins.
     fn style(&self, id: NodeId) -> Result<Arc<ComputedValues>, &'static str> {
+        let raw = self.raw_style(id)?;
+        if !raw.writing_mode.is_vertical() && !self.arena.vertical_seen.get() {
+            return Ok(raw);
+        }
+        self.arena.vertical_seen.set(true);
+        let outer = self.outer_wm(id);
+        let key = (&*raw as *const ComputedValues as usize, outer);
+        if let Some((_, view)) = self.logical.borrow().get(&key).filter(|(held, _)| Arc::ptr_eq(held, &raw)) {
+            return Ok(view.clone());
+        }
+        let Some(engine) = self.engine else { return Ok(raw) };
+        let view = crate::writing_modes::logical_view(engine.device(), &raw, outer);
+        self.logical.borrow_mut().insert(key, (raw, view.clone()));
+        Ok(view)
+    }
+    // …as the style engine computed it, its properties physical.
+    fn raw_style(&self, id: NodeId) -> Result<Arc<ComputedValues>, &'static str> {
         match self.generated.box_info(id) {
             Some((origin, MARKER, _)) => self.generated.marker_style(origin).ok_or("unstyled"),
             Some((origin, which, _)) => crate::style::eager_pseudo(self.arena, origin, &PSEUDOS[which]).ok_or("unstyled"),
             None => crate::style::primary_style(self.arena, id).ok_or("unstyled"),
         }
+    }
+    // The writing mode of a node's box (writing_modes.rs `WM_*`), and of the flow it is laid out in: its parent's — the
+    // initial containing block's, the principal writing mode, for the pass root.
+    fn wm(&self, id: NodeId) -> u8 {
+        self.raw_style(id).map_or(crate::writing_modes::WM_HORIZONTAL_TB, |s| crate::writing_modes::wm_of(&s))
+    }
+    fn outer_wm(&self, id: NodeId) -> u8 {
+        if !self.arena.vertical_seen.get() {
+            return crate::writing_modes::WM_HORIZONTAL_TB;
+        }
+        match self.layout_parent(id) {
+            _ if id == self.root => principal_wm(self.arena, id),
+            Some(p) => self.wm(p),
+            None => crate::writing_modes::WM_HORIZONTAL_TB,
+        }
+    }
+    // The principal writing mode's flow, the initial containing block's, in the frame of writing mode `frame`.
+    fn principal_flow(&self, frame: u8) -> Flow {
+        self.principal.as_deref().map_or(Flow { starts: [Side::Left, Side::Top], vertical: false, line_left: Side::Left }, |s| Flow::in_frame(s, frame))
+    }
+    // …and the sides its flow starts and ends at, in that flow's frame (`flow_sides_in`).
+    fn own_sides(&self, id: NodeId) -> [Side; 4] {
+        self.raw_style(id).map_or([Side::Top, Side::Bottom, Side::Left, Side::Right], |raw| flow_sides_in(&raw, self.outer_wm(id)))
     }
 
     // A node the walk lays out: the arena's, or the text a generated box holds.
@@ -2169,8 +2246,9 @@ impl<'a> Walk<'a> {
         }
     }
     // Is `c` an element that generates no box of its own, but whose children stand in for it (`display: contents`)?
+    // (…its display, which no frame turns, read off the style as computed: the frame's view asks for the box's parent)
     fn boxless(&self, c: NodeId) -> bool {
-        self.node(c).kind == NodeKind::Element && self.style(c).is_ok_and(|s| s.get_box().walk_display(self.node(c).rendering_tag()).is_contents())
+        self.node(c).kind == NodeKind::Element && self.raw_style(c).is_ok_and(|s| s.get_box().walk_display(self.node(c).rendering_tag()).is_contents())
     }
     // …and the box that lays an element out: its nearest ancestor that generates one (`layoutParent`).
     fn layout_parent(&self, id: NodeId) -> Option<NodeId> {
@@ -2208,7 +2286,7 @@ impl<'a> Walk<'a> {
         let across = own(pos.justify_self.0, ppos.justify_items.computed.0.0, margin.margin_left.is_auto() || margin.margin_right.is_auto());
         let down = own(pos.align_self.0, ppos.align_items.0, margin.margin_top.is_auto() || margin.margin_bottom.is_auto());
         [
-            safe_code(across, self_code(align_kw(across), replaced, starts_at_right(&ps), starts_at_right(style))),
+            safe_code(across, self_code(align_kw(across), replaced, starts_at_right(&ps), self.own_sides(id)[2] == Side::Right)),
             match align_kw(down) {
                 Kw::Normal | Kw::Auto | Kw::Other if ratio && !replaced => crate::layout::GRID_BY_RATIO,
                 kw => safe_code(down, self_code(kw, replaced, false, false)),
@@ -2463,12 +2541,9 @@ impl<'a> Walk<'a> {
                 _ => 0,
             }
         ];
-        // (…bounds by the content's INLINE size and BLOCK size, which a box of a vertical writing mode has the other way
-        // round: its width is its content's block size and its height its inline size, a bound of a keyword there one this
-        // layout does not give — a gap, the keywords taken for `none`)
-        let horizontal = style.writing_mode.is_horizontal();
-        rec.bound_kw = if horizontal { bound_kw } else { [0; 2] };
-        rec.height_bound_kw = if horizontal { height_bound_kw } else { [false; 2] };
+        // (…bounds by the content's INLINE size and BLOCK size, its frame's width and height)
+        rec.bound_kw = bound_kw;
+        rec.height_bound_kw = height_bound_kw;
         rec.is_button = tag == "button" || (tag == "input" && fallback_text(self.arena, id, node).is_some());
         let sizes: [(Option<&LengthPercentage>, f64); 6] = [
             (size_lp(&pos.width), self.basis.w),
@@ -2510,23 +2585,17 @@ impl<'a> Walk<'a> {
                 rec.min_h = 0.0;
             }
         }
-        // (…and a cell's min / max in its BLOCK axis are none: its row sizes it. Asked of the
-        // display: a flex or grid item's is blockified and none. The block axis is
-        // the WIDTH in a vertical writing mode, where a `min-height` does clamp: Chrome, 80.)
-        let cell_free_x = matches!(display.inside(), DisplayInside::TableCell) && !style.writing_mode.is_horizontal();
+        // (…and a cell's min / max in its BLOCK axis — its frame's height, the WIDTH of a vertical one, where a `min-height`
+        // does clamp: Chrome, 80 — are none: its row sizes it. Asked of the display: a flex or grid item's is blockified
+        // and none.)
         if matches!(display.inside(), DisplayInside::TableCell) {
-            if cell_free_x {
-                (rec.min_w, rec.max_w) = (f64::NAN, f64::NAN);
-            } else {
-                (rec.min_h, rec.max_h) = (f64::NAN, f64::NAN);
-            }
+            (rec.min_h, rec.max_h) = (f64::NAN, f64::NAN);
         }
-        // (…the DECLARED inline sizing, which has no basis at all: a percentage in it is none, `auto` — and a vertical
-        // cell's min / max width none either, its block axis's, as the record's are)
+        // (…the DECLARED inline sizing, which has no basis at all: a percentage in it is none, `auto`)
         let declared = |k: usize| sizes[k].0.filter(|lp| !lp.has_percentage()).map_or(Ok(f64::NAN), |lp| length(lp));
         rec.decl_w = declared(0)?;
-        rec.decl_min_w = if cell_free_x { f64::NAN } else { declared(2)? };
-        rec.decl_max_w = if cell_free_x { f64::NAN } else { declared(3)? };
+        rec.decl_min_w = declared(2)?;
+        rec.decl_max_w = declared(3)?;
         rec.pct_h_decl = [1, 4, 5].iter().any(|&k| sizes[k].0.is_some_and(|lp| lp.has_percentage()))
             || (position == Position::Relative && [&pos.top, &pos.bottom].iter().any(|i| inset_lp(i).ok().flatten().is_some_and(|lp| lp.has_percentage())));
         // The margins and padding, likewise — against the containing block's WIDTH, all eight.
@@ -2566,8 +2635,9 @@ impl<'a> Walk<'a> {
         // (…the pass root's the direction it USES, the principal writing mode's: `principal_rtl`)
         let rtl = if parent < 0 { principal_rtl(self.arena, id) } else { style.get_inherited_box().direction == Direction::Rtl };
         rec.rtl = rtl as u8;
-        // (…and whether its BLOCK axis is the horizontal one: a vertical writing mode, whose auto width is its content's)
-        rec.block_axis_is_x = !style.writing_mode.is_horizontal();
+        // (…and its writing mode, and whether that makes it an orthogonal flow root, sized the other way round in its parent)
+        rec.wm = self.wm(id);
+        rec.orthogonal = crate::writing_modes::orthogonal(rec.wm, self.outer_wm(id));
         [rec.scrolls_x, rec.scrolls_y] = used_overflow(&style).map(scrolls);
         rec.clip = self.clip_flags(id, &style);
         rec.contained = self.takes_layout_containment(id, &style);
@@ -2750,7 +2820,7 @@ impl<'a> Walk<'a> {
             parent_display: self.inputs[parent as usize].display,
             part,
             basis: [self.basis.w.to_bits(), self.basis.h.to_bits()],
-            principal: self.principal,
+            principal: self.principal_flow(crate::writing_modes::WM_HORIZONTAL_TB),
             root_font_size: root_font_size.to_bits(),
         })
     }
@@ -3067,7 +3137,7 @@ impl<'a> Walk<'a> {
         r.indent_spent = !*unspent && (bites || bits != 0);
         *unspent = false;
         r.rtl = parent.rtl;
-        r.block_axis_is_x = parent.block_axis_is_x;
+        r.wm = parent.wm;
         // (…and its paragraphs their own direction where its block's do: Chrome and Firefox right-align
         // a Hebrew line on either side of a block child of a `plaintext` block)
         r.text_align = align;
@@ -3102,7 +3172,7 @@ impl<'a> Walk<'a> {
     fn natural_intrinsic(&mut self, id: NodeId) -> Result<Option<Intrinsic>, &'static str> {
         let Some(content) = self.content_intrinsic(id)? else { return Ok(None) };
         let empty = match self.node(id).rendering_tag() {
-            "select" => self.along_lines(id, self.empty_select(id))?,
+            "select" => self.empty_select(id),
             _ if sized_by_content(self.node(id)) => [0.0; 2],
             _ => [content.w, content.h],
         };
@@ -3112,7 +3182,10 @@ impl<'a> Walk<'a> {
         }
         // (…an axis an image or an `<svg>` gives no size has the default object size's, its view box giving it none)
         let natural = if self.node(id).rendering_tag() == "svg" { Some(self.svg_natural(id)?) } else { self.node(id).natural_size };
-        let natural: [f64; 2] = natural.map_or((content.w, content.h), |n| NaturalSize { view_box: None, ..n }.concrete()).into();
+        let natural = match natural {
+            Some(n) => self.physical_in_frame(id, NaturalSize { view_box: None, ..n }.concrete().into()),
+            None => [content.w, content.h],
+        };
         let [w, h] = [0, 1].map(|axis| if contained[axis].is_nan() { natural[axis] } else { contained[axis] });
         Ok(Some(Intrinsic { w, h, ratio: false, ratio_only: false }))
     }
@@ -3120,17 +3193,20 @@ impl<'a> Walk<'a> {
     fn empty_select(&self, id: NodeId) -> [f64; 2] {
         if self.arena.is_list_box(id) { [0.0, 17.0 * self.arena.select_display_size(id) as f64] } else { [SELECT_ARROW, 17.0] }
     }
-    // `[inline, block]` of a control, `[width, height]`: one of a vertical writing mode stands on its end (HTML §15.5.1).
-    fn along_lines(&self, id: NodeId, [inline, block]: [f64; 2]) -> Result<[f64; 2], &'static str> {
-        Ok(if self.style(id)?.writing_mode.is_horizontal() { [inline, block] } else { [block, inline] })
-    }
+    // The content size of a replaced element in its box's frame (writing_modes.rs): a control's as its lines run — its
+    // inline size the width, so one of a vertical writing mode stands on its end (HTML §15.5.1) — and any other's, an
+    // image's or a frame's, the physical size turned into the frame.
     fn content_intrinsic(&mut self, id: NodeId) -> Result<Option<Intrinsic>, &'static str> {
         let Some(content) = self.content_along_lines(id)? else { return Ok(None) };
         if !matches!(self.node(id).rendering_tag(), "input" | "select" | "textarea" | "meter" | "progress") || is_input(self.node(id), &["image"]) {
-            return Ok(Some(content));
+            let [w, h] = self.physical_in_frame(id, [content.w, content.h]);
+            return Ok(Some(Intrinsic { w, h, ..content }));
         }
-        let [w, h] = self.along_lines(id, [content.w, content.h])?;
-        Ok(Some(Intrinsic { w, h, ..content }))
+        Ok(Some(content))
+    }
+    // …a physical `[width, height]` of a box as its frame has it.
+    fn physical_in_frame(&self, id: NodeId, [w, h]: [f64; 2]) -> [f64; 2] {
+        if crate::writing_modes::is_vertical(self.wm(id)) { [h, w] } else { [w, h] }
     }
     // …a control's as its lines run, its inline size the width.
     fn content_along_lines(&mut self, id: NodeId) -> Result<Option<Intrinsic>, &'static str> {
@@ -3287,7 +3363,8 @@ impl<'a> Walk<'a> {
             let label = self.font_info(&button, &button)?;
             let (edges, borders, position) = (edge_lps(&button)?.0, used_borders(&button), button.get_position());
             let px = |lp: &LengthPercentage| f64::from(lp.resolve(style::values::computed::Length::new(w as f32)).px());
-            let (block, [height, least]) = if style.writing_mode.is_horizontal() {
+            // (…the button's style the engine's own, its sides physical: its line's over side is its right in a vertical mode)
+            let (block, [height, least]) = if button.writing_mode.is_horizontal() {
                 ([0, 2], [&position.height, &position.min_height])
             } else {
                 ([1, 3], [&position.width, &position.min_width])
@@ -3669,9 +3746,11 @@ impl<'a> Walk<'a> {
                     let (_, auto) = edge_lps(&cs)?;
                     let cpos = cs.get_position();
                     use style::values::generics::length::GenericSize as Size;
-                    let cross_auto = if plan.main_is_x { matches!(cpos.height, Size::Auto) } else { matches!(cpos.width, Size::Auto) };
+                    // (…its sizes its own frame's, the other way round from the container's for an orthogonal item)
+                    let cross_is_width = plan.main_is_x == self.inputs[at as usize].orthogonal;
+                    let cross_auto = if cross_is_width { matches!(cpos.width, Size::Auto) } else { matches!(cpos.height, Size::Auto) };
                     let (own_align, basis) = if legacy { (Kw::Auto, FlexBasisSpec::AUTO) } else { (align_kw(cpos.align_self.0), FlexBasisSpec::of(&cs)?) };
-                    (own_align, flow_sides(&cs), basis, cross_auto, auto)
+                    (own_align, self.own_sides(c), basis, cross_auto, auto)
                 }
                 item => {
                     self.anonymous_item(id, idx, style, &item)?;
@@ -3707,7 +3786,7 @@ impl<'a> Walk<'a> {
         for c in oof {
             let cs = self.style(c)?;
             let own = if legacy { Kw::Auto } else { align_kw(cs.get_position().align_self.0) };
-            let code = match plan.cross_align(items_align, own, flow_sides(&cs), BaselineMode::Flow, false) {
+            let code = match plan.cross_align(items_align, own, self.own_sides(c), BaselineMode::Flow, false) {
                 Kw::Center => 1,
                 Kw::FlexEnd => 2,
                 _ => 0,
@@ -3736,7 +3815,8 @@ impl<'a> Walk<'a> {
         [rec.width, rec.height, rec.min_w, rec.max_w, rec.min_h, rec.max_h] = [f64::NAN; 6];
         rec.starts_bfc = true;
         rec.rtl = (style.get_inherited_box().direction == Direction::Rtl) as u8;
-        rec.block_axis_is_x = !style.writing_mode.is_horizontal();
+        // (…laid out in its container's frame, as an anonymous box inherits its writing mode)
+        rec.wm = self.wm(container);
         rec.legacy_align = self.legacy_align(container);
         rec
     }
@@ -4117,6 +4197,7 @@ impl<'a> Walk<'a> {
         r.parent = parent;
         r.display = display;
         r.run_start = -1;
+        r.wm = self.wm(el);
         r.scrolls_y = scrolls(style.get_box().overflow_y);
         // (…a relative row or row group moves with the cells that start in it, a column with nothing: CSS Position 3 §3.3)
         if display != crate::layout::DISPLAY_TABLE_COLUMN && style.get_box().clone_position() == Position::Relative {
@@ -4159,6 +4240,7 @@ impl<'a> Walk<'a> {
                 r.parent = parent;
                 r.display = crate::layout::DISPLAY_TABLE_ROW;
                 r.run_start = -1;
+                r.wm = self.inputs[parent as usize].wm;
                 self.push_record(r);
                 at
             }
@@ -4610,12 +4692,13 @@ impl<'a> Walk<'a> {
                 insets[k] = (s.px, s.frac, self.math(s.prog.as_deref()));
             }
         }
+        let principal_right = self.principal_flow(crate::writing_modes::WM_HORIZONTAL_TB).starts[0] == Side::Right;
         let r = &mut self.inputs[at as usize];
         r.out_of_flow = if fixed { crate::layout::OOF_FIXED } else { 1 };
         r.block_level = !matches!(style.get_box().original_display.outside(), DisplayOutside::Inline);
         r.static_corner = match () {
             _ if !self.arena.in_top_layer(id) => 0,
-            _ if self.principal.starts[0] == Side::Right => crate::layout::STATIC_CORNER_RIGHT,
+            _ if principal_right => crate::layout::STATIC_CORNER_RIGHT,
             _ => crate::layout::STATIC_CORNER_LEFT,
         };
         r.item_auto_height = false;
@@ -4645,11 +4728,13 @@ impl<'a> Walk<'a> {
         // (…and `normal` fits a table to its content, §6.1.2 there)
         // (…the ROOT's the principal writing mode, the body's, which it uses — CSS Writing Modes 3 §8 — and not its own
         // computed one: Chrome and Firefox drop `left` for `right` in a relative root with an `rtl` body)
-        let flow = match cb {
-            Some(cb) if cb != self.root => self.style(cb).map_or(self.principal, |cb| Flow::of(&cb)),
-            _ => self.principal,
+        // (…both in the frame of the parent it is laid out in, as layout.rs `place_out_of_flow` places it)
+        let frame = self.outer_wm(id);
+        let flow = match cb.filter(|&cb| cb != self.root).map(|cb| self.raw_style(cb)) {
+            Some(Ok(cb)) => Flow::in_frame(&cb, frame),
+            _ => self.principal_flow(frame),
         };
-        let own_starts = axis_starts(&style);
+        let own_starts = Flow::in_frame(&*self.raw_style(id)?, frame).starts;
         let table = self.inputs[at as usize].display == crate::layout::DISPLAY_TABLE;
         let code = |axis: usize| {
             let flags = if (axis == 0) == flow.vertical { pos.align_self.0 } else { pos.justify_self.0 };
@@ -5518,6 +5603,12 @@ impl<'a> Walk<'a> {
         if self.clip_flags(id, style) != 0 {
             return true;
         }
+        // (…a block container whose writing mode is not its parent box's: CSS Writing Modes 4 §3.1, "If the box is a block
+        // container, then it establishes an independent block formatting context" — Chrome: a `vertical-lr` block beside
+        // a float is laid out beside it, not under it)
+        if self.arena.vertical_seen.get() && self.wm(id) != self.outer_wm(id) {
+            return true;
+        }
         if self.item_container(id).is_some() {
             return true;
         }
@@ -5710,7 +5801,9 @@ pub(crate) fn fresh_record() -> Input {
         clip: 0,
         is_button: false,
         self_sizes: false,
-        block_axis_is_x: false,
+        orthogonal: false,
+        wm: 0,
+        orth_room: f64::NAN,
         decl_edges_x: 0.0,
         decl_margin_x: 0.0,
         height_from_outside: false,
@@ -6003,12 +6096,9 @@ pub(crate) fn contained_size(style: &ComputedValues, empty: [f64; 2]) -> [f64; 2
         Cis::Length(l) | Cis::AutoLength(l) => f64::from(l.px()),
         Cis::None | Cis::AutoNone => empty,
     };
+    // (…inline-size containment its frame's width's)
     let p = style.get_position();
-    let horizontal = style.writing_mode.is_horizontal();
-    [
-        if both || horizontal { px(&p.contain_intrinsic_width, empty[0]) } else { f64::NAN },
-        if both || !horizontal { px(&p.contain_intrinsic_height, empty[1]) } else { f64::NAN },
-    ]
+    [px(&p.contain_intrinsic_width, empty[0]), if both { px(&p.contain_intrinsic_height, empty[1]) } else { f64::NAN }]
 }
 
 // The PREFERRED ASPECT RATIO a box's `aspect-ratio` gives it (CSS Sizing 4 §4.1), width over height, and whether it is

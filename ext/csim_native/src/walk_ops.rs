@@ -215,8 +215,9 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
     }
     // (…and its style engine, for a style the traversal leaves to whoever asks: a `::placeholder`'s)
     let engine = d.styles.get(&cid);
-    // (…the edge of the initial containing block the root sits at: `walk::principal_starts_right`)
-    let root_rtl = walk::principal_starts_right(arena, root);
+    // (…the frame of the initial containing block the root is laid out in, the principal writing mode's, and whether its
+    // inline axis runs from that frame's right: `walk::principal_wm`, `walk::principal_rtl`)
+    let (icb_wm, root_rtl) = (walk::principal_wm(arena, root), walk::principal_rtl(arena, root));
     // (…splicing back from the last kept pass what did not change since it: `Walk::splice`; under the check, the pass is
     // walked whole as well, and the two held against each other)
     let (maths, prior) = d.walk_reuse.entry(cid).or_default().for_walk(generation);
@@ -276,7 +277,7 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
     let mut measure = std::mem::take(&mut reuse.measure);
     let maths = std::mem::take(&mut reuse.maths);
     let cache = Some((&mut measure, roots, check));
-    let out = on_deep_stack(|| crate::layout::layout_block_in_place(&mut inputs, &runs, &run_texts, &grids, &inlines, &maths.values, f64::NAN, f64::NAN, basis.w, root_rtl, cache, true));
+    let out = on_deep_stack(|| crate::layout::layout_block_in_place(&mut inputs, &runs, &run_texts, &grids, &inlines, &maths.values, f64::NAN, f64::NAN, basis.w, basis.h, icb_wm, root_rtl, cache, true));
     // (…and a pass that paints answers each text piece as the painter draws it — beside the rows that index the runs, which
     // only this side has: its row, its text and its pen steps, the baseline's run shift taken back off and a hyphen's owner
     // the character's before it)
@@ -287,7 +288,7 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
     // (…and, under the check, the pass laid out again with nothing kept, from one pass to the next or within one)
     let afresh = check.then(|| {
         let inputs = &built_inputs;
-        on_deep_stack(|| crate::layout::layout_block(inputs, &runs, &run_texts, &grids, &inlines, &maths.values, f64::NAN, f64::NAN, basis.w, root_rtl))
+        on_deep_stack(|| crate::layout::layout_block(inputs, &runs, &run_texts, &grids, &inlines, &maths.values, f64::NAN, f64::NAN, basis.w, basis.h, icb_wm, root_rtl))
     });
     let mismatch = measure.mismatch.take().or_else(|| out.differs_from(&afresh?));
     let reuse = dom(scope).walk_reuse.entry(cid).or_default();
@@ -393,7 +394,7 @@ fn words(rows: &[crate::layout::TextRow], runs: &[crate::layout::Run], run_texts
             if cp == 0x20 {
                 if let Some((ws, x, w)) = word.take() {
                     let before = if ws == 0 { r[14] } else { r[13] };
-                    out.push([r[0], (start + ws) as f64, (start + unit) as f64, across(x, w), r[4], r[5], w, r[7], r[8] + x, r[9], r[10], r[11], r[12], r[13], before, r[13]]);
+                    out.push(word_row(r, [(start + ws) as f64, (start + unit) as f64, across(x, w), w, r[8] + x, before, r[13]]));
                 }
             } else {
                 let (_, _, w) = word.get_or_insert((unit, pen, 0.0));
@@ -404,9 +405,16 @@ fn words(rows: &[crate::layout::TextRow], runs: &[crate::layout::Run], run_texts
         }
         if let Some((ws, x, w)) = word {
             let before = if ws == 0 { r[14] } else { r[13] };
-            out.push([r[0], (start + ws) as f64, end as f64, across(x, w), r[4], r[5], w, r[7], r[8] + x, r[9], r[10], r[11], r[12], r[13], before, r[15]]);
+            out.push(word_row(r, [(start + ws) as f64, end as f64, across(x, w), w, r[8] + x, before, r[15]]));
         }
     }
+    out
+}
+
+// …a word of row `r`: `[start, end, x, width, pen, level before, level after]`, the rest of the row's.
+fn word_row(r: &crate::layout::TextRow, [start, end, x, w, pen, before, after]: [f64; 7]) -> crate::layout::TextRow {
+    let mut out = *r;
+    [out[1], out[2], out[3], out[6], out[8], out[14], out[15]] = [start, end, x, w, pen, before, after];
     out
 }
 
@@ -436,6 +444,7 @@ fn paint_rows(rows: &[crate::layout::TextRow], paint: &[walk::PaintMark], runs: 
         }
         let placeholder = f64::from(u8::from(mark.is_some_and(|m| m.placeholder)));
         out.extend([r[3], r[4], r[5] - mark.map_or(0.0, |m| m.shift), r[6], r[7], owner, placeholder, from as f64, ((steps.len() - from) / 3) as f64, r[13] % 2.0]);
+        out.extend(crate::layout::text_row_matrix(r));
         strings.push(piece);
     }
     (out, strings, steps)

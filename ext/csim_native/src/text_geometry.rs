@@ -4,7 +4,7 @@
 // (`walk::Prior`), read through a `TextView`; the rows are the layout's, kept here.
 
 use crate::dom::{NodeId, NodeKind, RealmArena};
-use crate::layout::{Run, RunText, TextRow, RUN_CLOSE, RUN_OPEN, RUN_TEXT};
+use crate::layout::{text_row_point, text_row_rect, Run, RunText, TextRow, RUN_CLOSE, RUN_OPEN, RUN_TEXT};
 use crate::walk::{PaintMark, Prior, Source, CONTROL_VALUE, STRIPPED_CR_FF, STRIPPED_SHY};
 use rustc_hash::FxHashMap;
 
@@ -201,7 +201,7 @@ impl RealmArena {
             if !self.holds(hit, source.node) {
                 continue;
             }
-            let Some([px, py]) = self.row_frame(mark, start).point(x, y) else { continue };
+            let Some([px, py]) = self.row_frame(mark, start).point(x, y).map(|p| text_row_point(r, p)) else { continue };
             let (left, top) = (r[3], r[4]);
             let dy = if py < top { top - py } else if py >= top + r[9] { py - (top + r[9]) } else { 0.0 };
             let dx = if px < left { left - px } else if px > left + r[6] { px - (left + r[6]) } else { 0.0 };
@@ -272,7 +272,7 @@ impl RealmArena {
             if !source_at(&mark.sources, start).is_some_and(|source| self.holds(root, source.node)) {
                 return false;
             }
-            self.row_frame(mark, start).point(x, y).is_some_and(|[px, py]| px >= r[3] && px < r[3] + r[6] && py >= r[4] && py < r[4] + r[9])
+            self.row_frame(mark, start).point(x, y).map(|p| text_row_point(r, p)).is_some_and(|[px, py]| px >= r[3] && px < r[3] + r[6] && py >= r[4] && py < r[4] + r[9])
         })
     }
 
@@ -308,7 +308,7 @@ impl RealmArena {
             let (x0, x1) = (self.place_x(g, r, &reach, lo), self.place_x(g, r, &reach, hi));
             let (x0, x1) = (x0.min(x1), x0.max(x1));
             let top = r[5] - mark.shift - mark.content[0];
-            let rect = self.row_frame(mark, start).rect([r[3] + x0, top, x1 - x0, mark.content[1]]);
+            let rect = self.row_frame(mark, start).rect(text_row_rect(r, [r[3] + x0, top, x1 - x0, mark.content[1]]));
             if a == b {
                 out.push(rect);
                 break;
@@ -353,7 +353,7 @@ impl RealmArena {
                 let r = &g.rows[i];
                 let mark = g.mark(r[0] as usize)?;
                 let top = r[5] - mark.shift - mark.content[0];
-                return Some(self.row_frame(mark, r[1] as u32).rect([r[3] + across(r, self.pen_to(g, r, r[2] as u32) + x), top, 0.0, mark.content[1]]));
+                return Some(self.row_frame(mark, r[1] as u32).rect(text_row_rect(r, [r[3] + across(r, self.pen_to(g, r, r[2] as u32) + x), top, 0.0, mark.content[1]])));
             }
         }
         self.text_rects(g, node, offset, offset).first().copied()
@@ -547,7 +547,7 @@ impl RealmArena {
             if !source_at(&mark.sources, r[1] as u32).is_some_and(|s| self.holds(root, s.node)) {
                 continue;
             }
-            let [_, line_top, _, line_h] = self.row_frame(mark, r[1] as u32).rect([r[3], r[4], r[6], r[9]]);
+            let [_, line_top, _, line_h] = self.row_frame(mark, r[1] as u32).rect(text_row_rect(r, [r[3], r[4], r[6], r[9]]));
             let line_bottom = line_top + line_h;
             let gap = if up { mid - line_bottom } else { line_top - mid };
             if gap > 0.0 && best.is_none_or(|(d, _)| gap < d) {

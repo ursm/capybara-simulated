@@ -1299,11 +1299,9 @@ pub(crate) fn scroll_size(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
 }
 // The edges a box scrolls FROM, `[left, top]` (each true for that edge, false for the far one): a flex SCROLL container
 // from its main-start corner (Chrome: a `row-reverse` row overflowing 200px leftwards reports 100 while visible, 300 once
-// it scrolls), the root from where the initial containing block starts, any other box from its inline-start edge in a
-// horizontal flow. It describes where THIS layout puts the content, not where the spec would — an origin that disagreed
-// with the boxes would call geometry the hit test can see unreachable: block flow honours `direction: rtl` (a 300px
-// child in a 100px box lands at -200..100, as in Chrome) but places a VERTICAL writing mode physically (0..300, where
-// Chrome has -200..100), so the origin stays physical there until that placement moves.
+// it scrolls), the root from where the initial containing block starts, any other box from the corner its flow starts
+// at — its block start and its inline start (a 300px child in a 100px `direction: rtl` box lands at -200..100, and so
+// does one in a `vertical-rl` box, as in Chrome).
 fn scroll_origin(arena: &RealmArena, id: NodeId, style: &ComputedValues) -> [bool; 2] {
     use crate::walk::Side;
     let d = style.get_box().clone_display();
@@ -1317,10 +1315,9 @@ fn scroll_origin(arena: &RealmArena, id: NodeId, style: &ComputedValues) -> [boo
         };
     }
     if Some(id) == arena.layout_root {
-        return [!crate::walk::principal_starts_right(arena, id), true];
+        return crate::walk::principal_starts(arena, id);
     }
-    let [_, _, inline_start, _] = crate::walk::flow_sides(style);
-    [inline_start != Side::Right, true]
+    crate::walk::starts_of(style)
 }
 
 // ── the used values ────────────────────────────────────────────────────────────────────────────────────────────

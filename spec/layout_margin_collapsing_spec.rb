@@ -337,21 +337,17 @@ RSpec.describe 'margin collapsing' do
     end
   end
 
-  # KNOWN DIVERGENCE: in a VERTICAL writing mode a percentage edge resolves against the containing block's
-  # INLINE size — its HEIGHT there — and this engine resolves it against a width.
-  # It is ONE question, about which axis, and nothing else: Chrome 153 lays the mid box out at 80x200 and so
-  # does this engine, so the boxes agree and only the basis differs (Chrome 20, ten percent of the 200;
-  # ours 8, ten percent of the 80). Worth saying because the obvious reading — "vertical text is not
-  # modelled, so of course it differs" — would make this look like it has to wait for a whole subsystem,
-  # and it does not.
-  it 'resolves a percentage margin against a WIDTH in a vertical writing mode, where Chrome uses the height' do
+  # In a VERTICAL writing mode a percentage edge resolves against the containing block's INLINE size — its HEIGHT there
+  # (CSS Writing Modes 4 §7.1): Chrome and Firefox give the mid box's 10% margins 20, ten percent of the 200.
+  # KNOWN DIVERGENCE, and not the margin's: the box is 84 wide here and 80 in both, whose vertical line aligns the
+  # inline-block on the CENTRAL baseline (CSS Inline 3 §4.1, `text-orientation: mixed`), where this engine still hangs it
+  # from the alphabetic one and adds the strut's descent below it.
+  it 'resolves a percentage margin against the HEIGHT in a vertical writing mode' do
     body = '<div id="a" style="writing-mode:vertical-rl;height:200px"><div id="b" style="margin:10% 0">' \
            '<i style="display:inline-block;width:80px;height:10px"></i></div></div>'
     boxes, = measure(%(<div id="cb" style="width:300px">#{body}</div>), ['#a', '#b'])
     (a_w, a_h) = boxes.first.values_at(2, 3).map {|v| v.round(2) }
-    # …the BOX is Chrome's own, which is the half that says this is one question and not a subsystem: an
-    # engine that laid vertical text out differently would differ here first.
-    expect([a_w, a_h]).to eq([80, 200])
-    expect(boxes.last[1].round(2)).to eq(8)   # …10% of its WIDTH. Chrome 153: 20, ten percent of its HEIGHT.
+    expect([a_w, a_h]).to eq([84, 200])        # Chrome and Firefox: 80 x 200
+    expect(boxes.last[1].round(2)).to eq(20)   # …10% of its HEIGHT, as theirs
   end
 end

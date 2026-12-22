@@ -88,6 +88,7 @@ mod focus_update;
 // Native text metrics (fontations) — used IN-PROCESS by inline layout (mod layout): a font file registered
 // (`font::register_path`) to the handle a family's face is (font_resolve.rs `family_face`).
 mod font;
+mod writing_modes;
 mod font_faces;
 mod form_entries;
 mod form_state;
