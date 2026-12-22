@@ -56772,8 +56772,6 @@ html/rendering/widgets/shadow-dom.html:
 - "<video></video> has a shadow tree with no slots"
 html/rendering/widgets/the-select-element/select-label-appearance.html:
 - "== html/rendering/widgets/the-select-element/select-label-appearance-ref.html"
-html/semantics/document-metadata/the-meta-element/color-scheme/meta-color-scheme-normal-descendant-change.html:
-- Normal initially dark
 html/semantics/embedded-content/the-object-element/object-image-only-for-print.html:
 - "== html/semantics/embedded-content/the-object-element/object-image-only-for-print-ref.html"
 html/semantics/embedded-content/the-object-element/object-param-url.html:
