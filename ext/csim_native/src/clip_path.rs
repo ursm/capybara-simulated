@@ -227,6 +227,11 @@ pub(crate) fn rounded_edges(arena: &RealmArena, id: NodeId) -> Option<(Vec<Ring>
     let padding = rounded_edge(arena, id, &s, Reference::ShapeBox(ShapeBox::PaddingBox))?;
     Some((border.rings(), padding.rings()))
 }
+// …and its content edge: what a replaced element's content is clipped to (§4.3).
+pub(crate) fn rounded_content(arena: &RealmArena, id: NodeId) -> Option<Vec<Ring>> {
+    let s = box_style(arena, id)?;
+    rounded_edge(arena, id, &s, Reference::ShapeBox(ShapeBox::ContentBox)).map(|edge| edge.rings())
+}
 
 // A CSS box's reference boxes (§5.1), its border box and its edges given — padding, border and margin, each top / right /
 // bottom / left: the SVG ones its content box (`fill-box`) and its border box (`stroke-box`, `view-box`), which is the

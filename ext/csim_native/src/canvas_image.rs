@@ -303,13 +303,18 @@ pub(crate) fn draw_image(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle
     GOOD
 }
 
-// RGBA pixels put on the canvas as they are, in the rectangle of it they are the size of — the painter's (paint.rs) picture
-// of an `<svg>`.
-pub(crate) fn draw_pixels(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, rgba: Vec<u8>, rect @ [_, _, w, hgt]: [f64; 4]) {
+// RGBA pixels put on the canvas as they are, in the rectangle of its own pixels they are the size of, whatever its matrix,
+// at the opacity `alpha` — the painter's (paint.rs) picture of an `<svg>`, or of a group.
+pub(crate) fn draw_pixels(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, rgba: Vec<u8>, alpha: f64, rect @ [_, _, w, hgt]: [f64; 4]) {
     let pixels = crate::dom::u8_clamped_array(scope, rgba);
     let paint = [6.0, w, hgt, f64::from(SRGB), 0.0, 0.0, w, hgt, rect[0], rect[1], w, hgt, 0.0];
     let corners = [rect[0], rect[1], rect[0] + w, rect[1] + hgt];
+    let (m, was) = (h.state().m, h.state().alpha);
+    h.set_matrix([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+    h.set_alpha(alpha);
     draw(scope, h, false, &Shape::Box(corners), &paint, pixels);
+    h.set_alpha(was);
+    h.set_matrix(m);
 }
 
 // Why `canvasCreatePattern` makes none, past the source's verdicts: a repetition that is no keyword's a SyntaxError.

@@ -69,12 +69,20 @@ fn ensure_layout(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
 // …realm `cid`'s, whichever realm's code reads it: the current one's here, another's by its own bindings, whose steps
 // fetch its sheets and settle its faces.
 pub(crate) fn lay_out_realm(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Result<(), Terminated> {
+    pass_in(scope, cid, false)
+}
+// …and laid out again for what a painter draws of it (`Painted`).
+pub(crate) fn record_paint(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Result<(), Terminated> {
+    pass_in(scope, cid, true)
+}
+fn pass_in(scope: &mut v8::PinScope<'_, '_>, cid: i32, paints: bool) -> Result<(), Terminated> {
     if crate::dom::current_realm(scope) == Some(cid) {
-        return lay_out(scope, cid);
+        return pass(scope, cid, paints);
     }
     let Some(doc) = realm(scope, cid).realm_document(cid) else { return Ok(()) };
     let doc = crate::dom::node_value(scope, Some(doc));
-    crate::dom::call_host_step(scope, "ensureLayoutOf", &[doc]).map(|_| ()).ok_or(Terminated)
+    let records = v8::Number::new(scope, if paints { RECORD_PAINT as f64 } else { 0.0 }).into();
+    crate::dom::call_host_step(scope, "ensureLayoutOf", &[doc, records]).map(|_| ()).ok_or(Terminated)
 }
 // Realm `cid`'s document — where it has a document element — styled as it stands (`styled`) and laid out where what a pass
 // reads moved since the last (`laid_out`): by the Rust walk from its root element, its boxes kept in the arena for the

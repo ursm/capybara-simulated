@@ -758,6 +758,49 @@ RSpec.describe 'save_screenshot', engine_global: true do
     expect([before, statuses.call]).to eq([%w[unloaded loaded], %w[unloaded loaded]])
   end
 
+  # CSS Color 4 §4: what a box of some `opacity` and all in it draw is faded as one picture — a stacking context's, a top layer
+  # element's no part of it — an `<svg>`'s among them. The canvas takes the body's background once, over the whole of
+  # it (CSS Backgrounds 3 §2.11.2), and a replaced element's content keeps to its rounded corners (§4.3). Chrome 159's and
+  # Firefox 161's colours.
+  it 'fades a box and what is in it as one' do
+    s = page_with(<<~HTML, css: 'body{background:rgba(255,0,0,.5);height:50px}.a{position:absolute}::backdrop{background:none}')
+      <div class=a style="left:10px;top:10px;width:80px;height:60px;background:#0f0;opacity:.8"><div style="margin:10px;background:#00f;height:30px;opacity:.5"></div><div class=a style="z-index:5;left:40px;top:40px;width:80px;height:20px;background:#ff0"></div></div>
+      <div class=a style="z-index:-1;left:130px;top:10px;width:60px;height:60px;background:#00f;opacity:.5"></div>
+      <div class=a style="left:200px;top:10px;opacity:.5;overflow:hidden;width:60px;height:60px;border-radius:30px"><div style="width:100px;height:100px;background:#00f"></div></div>
+      <div class=a style="left:270px;top:10px;width:40px;height:60px;background:#00f;opacity:0"><i style="position:fixed;left:280px;top:20px;width:9px;height:9px;background:#000"></i></div>
+      <div class=a style="left:10px;top:100px;opacity:.1"><dialog id=d style="margin:0;border:0;padding:0;left:10px;top:100px;width:60px;height:40px;background:#fff"></dialog></div>
+      <p class=a style="left:80px;top:100px;margin:0;opacity:.5;font:200px/20px 'Liberation Sans'">|</p>
+      <svg class=a style="left:140px;top:100px;opacity:.5;background:#ff0" width=60 height=60><rect width=30 height=60 fill=#00f /></svg>
+      <svg class=a style="left:210px;top:100px" width=40 height=60><foreignObject width=40 height=60><div style="width:30px;height:50px;background:#00f;opacity:.5"></div></foreignObject></svg>
+      <canvas id=c class=a style="left:255px;top:100px;border-radius:50%" width=60 height=60></canvas>
+    HTML
+    s.execute_script("d.showModal(); const g = c.getContext('2d'); g.fillStyle = '#00f'; g.fillRect(0, 0, 60, 60)")
+    pink, blue = [255, 127, 127], [127, 63, 191]
+    expected = {
+      [15, 15]   => [50, 229, 25],
+      [30, 30]   => [50, 127, 127],
+      [70, 60]   => [255, 229, 25],
+      [124, 60]  => [255, 229, 25],
+      [160, 40]  => blue,
+      [203, 13]  => pink,
+      [230, 40]  => blue,
+      [290, 60]  => pink,
+      [284, 24]  => pink,
+      [40, 120]  => [255, 255, 255],
+      [106, 40]  => [127, 63, 63],
+      [155, 130] => blue,
+      [185, 130] => [255, 191, 63],
+      [225, 125] => blue,
+      [257, 102] => pink,
+      [285, 130] => [0, 0, 255],
+      [5, 235]   => pink
+    }
+    shot(s) do |_img, px, _path|
+      off = expected.reject {|at, color| px.call(*at).zip(color).all? {|a, b| (a - b).abs <= 2 } }
+      expect(off.to_h {|at, color| [at, {is: px.call(*at), browsers: color}] }).to eq({})
+    end
+  end
+
   # Text turned, slanted, stretched or mirrored with its box, the glyphs of a vertical line standing as UAX #50 and
   # `text-orientation` say (CSS Writing Modes 4 §5.1): an "L"'s stem and foot, and the strokes of a "日", where Chrome 159
   # and Firefox 161 both have them.
