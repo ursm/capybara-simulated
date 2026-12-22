@@ -2155,9 +2155,15 @@ module Capybara
       # …followed: its URL the one the engine parsed as it was planned, against its document's base URL then
       # (dom-nodes.js `anchorActivateNavigate`) — the page navigated, by the page's document, with the blob a `blob:` one
       # was clicked with (a revoke by a handler of the click no matter), the work the click's handlers queued drained
-      # first (`tick_real_time`: an analytics flush timer's POST).
+      # first (`tick_real_time`: an analytics flush timer's POST) — none where a task of it began another navigation, which
+      # ended this one, whether or not its document is there by now (HTML "set the ongoing navigation"; Chrome 159 ends
+      # `setTimeout(() => location = '/a'); link.click()` on `/a`, Firefox 162 on whichever answers first, and neither makes
+      # a document of both).
       def follow_pending_hyperlink(pending)
+        ongoing = pending['ongoing'].to_i
         tick_real_time
+        return unless @session_history.page_navigation_ongoing?(ongoing)
+
         navigate_top_from_page(
           pending['url'].to_s,
           blob:           host_blob(pending['blob']),

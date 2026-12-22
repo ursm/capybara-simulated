@@ -1707,6 +1707,11 @@ impl SessionHistory {
     fn flush_end(&self) {
         self.lock().flush_mark = None;
     }
+    // #page_navigation_ongoing?(id) -> whether the navigation of its page numbered `id` still is its ongoing one — true of
+    // one with no number (0).
+    fn is_page_navigation_ongoing(&self, id: u64) -> bool {
+        id == 0 || self.navigation_ongoing(TOP, id)
+    }
     // #hold_traversals(on): its traversals wait (`holding`), or go on.
     fn hold_traversals(&self, on: bool) {
         self.lock().holding = on;
@@ -2232,6 +2237,7 @@ pub(crate) fn define(native: magnus::RModule, ruby: &magnus::Ruby) -> Result<(),
     class.define_method("note_url_changes", method!(SessionHistory::note_url_changes, 1))?;
     class.define_method("flush_begin", method!(SessionHistory::flush_begin, 0))?;
     class.define_method("flush_end", method!(SessionHistory::flush_end, 0))?;
+    class.define_method("page_navigation_ongoing?", method!(SessionHistory::is_page_navigation_ongoing, 1))?;
     class.define_method("hold_traversals", method!(SessionHistory::hold_traversals, 1))?;
     class.define_method("traversal_planned?", method!(SessionHistory::is_traversal_planned, 0))?;
     class.define_method("queued?", method!(SessionHistory::is_queued, 0))?;

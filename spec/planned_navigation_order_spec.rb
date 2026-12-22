@@ -44,6 +44,26 @@ RSpec.describe 'the navigations a page planned' do
     end
   end
 
+  # A scripted click's link, and a 0 ms timer that navigates before the host goes on with it: one document comes of the
+  # two, the timer's — "set the ongoing navigation" ends the link's — where the link's used to be followed from the page
+  # the timer's had made. Chrome 159: `/timer`, whichever was written first; Firefox 162 `/timer` too, but for the timer
+  # set before the click, where it ended on the link's (`/hl` alone).
+  {
+    'set after the click'       => ["l.click(); setTimeout(() => { location = '/timer' }, 0)", ['/timer']],
+    'set before the click'      => ["setTimeout(() => { location = '/timer' }, 0); l.click()", ['/timer']],
+    'that reloads'              => ['l.click(); setTimeout(() => location.reload(), 0)', ['/two']],
+    'that moves to a fragment'  => ["l.click(); setTimeout(() => { location.hash = 'x' }, 0)", ['/hl']]
+  }.each do |name, (script, requests)|
+    it "follows one of a scripted link click and a timer's navigation #{name}" do
+      session, log = logged_session('<title>two</title><a id=l href=/hl>hl</a>')
+      session.visit '/two'
+      log.clear
+      session.execute_script(script)
+      expect(session.title).to eq(requests == ['/two'] ? 'two' : requests.first)
+      expect(log).to eq(requests)
+    end
+  end
+
   # (…a download its handler's hyperlink planned taken with the submission)
   it "downloads what a click's handler's `download` hyperlink planned, then submits" do
     Dir.mktmpdir do |dir|
