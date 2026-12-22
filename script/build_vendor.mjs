@@ -33,7 +33,10 @@ const PLATFORM = fileURLToPath(new URL('../vendor/src/platform.js', import.meta.
 const CALL_TIME_INTRINSICS = {
   'Object.prototype.hasOwnProperty.call': '__csimHasOwn',
   'Object.create':                        '__csimObjectCreate',
-  'Function.prototype.apply.call':        '__csimApply'
+  'Function.prototype.apply.call':        '__csimApply',
+  'ArrayBuffer.isView':                   '__csimIsView',
+  'Math.min':                             '__csimMathMin',
+  'Promise.all':                          '__csimPromiseAll'
 };
 
 const rewritten = new Set();
@@ -66,14 +69,16 @@ const polyfillPatches = {
       const source = await readFile(args.path, 'utf8');
       const fail = (what) => { throw new Error(`build_vendor: ${args.path} ${what}`); };
       const edits = [];
-      let lists = 0, microtask = null, pipeStep = null, pipeChunkSteps = null;
+      let lists = 0, chunkLists = 0, microtask = null, pipeStep = null, pipeChunkSteps = null;
       const program = parse(source, { ecmaVersion: 'latest', sourceType: 'module' });
       // (…its interfaces: the classes it exports)
       const interfaces = new Set();
       for (const statement of program.body) {
         if (statement.type === 'ExportNamedDeclaration') for (const specifier of statement.specifiers) interfaces.add(specifier.local.name);
       }
-      let brands = 0, brandChecks = 0, intrinsics = 0;
+      // (…each patch counted by what it patches: one that finds nothing to patch fails the build, by its name)
+      const stamps = new Map(), brandChecks = new Map(), intrinsics = new Map();
+      const count = (counts, key) => counts.set(key, (counts.get(key) ?? 0) + 1);
       const branded = new Set();
       walk(program, (node, parent) => {
         if (node.type === 'ArrayExpression' && node.elements.length === 0) {
@@ -83,7 +88,7 @@ const polyfillPatches = {
         if (node.type === 'Property' && propertyName(node) === '_elements' && node.value.type === 'ArrayExpression' && node.value.elements.length > 0) {
           // (…its elements bare names, as the polyfill writes them, rewritten as they are: no literal inside one to rewrite first)
           if (!node.value.elements.every((element) => element?.type === 'Identifier')) fail("makes a queue's chunk of something other than names");
-          lists++;
+          chunkLists++;
           edits.push({ start: node.value.start, end: node.value.end, text: `__csimInternalList(${node.value.elements.map((e) => e.name).join(', ')})` });
         }
         if (node.type === 'VariableDeclarator' && node.init?.type === 'ArrowFunctionExpression' && contains(node.init, 'queueMicrotask')) microtask = node.id.name;
@@ -92,13 +97,12 @@ const polyfillPatches = {
         if (node.type === 'VariableDeclarator' && node.init?.type === 'ClassExpression' && interfaces.has(node.id.name)) {
           const ctor = node.init.body.body.find((m) => m.type === 'MethodDefinition' && m.kind === 'constructor');
           if (ctor === undefined) fail(`has no constructor of ${node.id.name} to brand its objects`);
-          brands++;
+          count(stamps, node.id.name);
           edits.push({ start: ctor.value.body.start + 1, end: ctor.value.body.start + 1, text: `__csimBrand(this,${JSON.stringify(node.id.name)});` });
         }
         if (node.type === 'CallExpression' && memberPath(node.callee) === 'Object.create' && node.arguments.length === 1) {
           const name = memberPath(node.arguments[0])?.match(/^(\w+)\.prototype$/)?.[1];
           if (interfaces.has(name)) {
-            brands++;
             edits.push({ start: node.end, end: node.end, text: `,${JSON.stringify(name)})` });
             edits.push({ start: node.callee.start, end: node.callee.end, text: '__csimBrand(__csimObjectCreate' });
             branded.add(node.callee);
@@ -106,11 +110,11 @@ const polyfillPatches = {
         }
         if (node.type === 'BinaryExpression' && node.operator === 'instanceof' && node.right.type === 'Identifier' && interfaces.has(node.right.name)) {
           if (node.left.type !== 'Identifier') fail(`brand-checks something other than a name as ${node.right.name}`);
-          brandChecks++;
+          count(brandChecks, node.right.name);
           edits.push({ start: node.start, end: node.end, text: `__csimHasBrand(${node.left.name},${JSON.stringify(node.right.name)})` });
         }
         if (node.type === 'MemberExpression' && CALL_TIME_INTRINSICS[memberPath(node)] !== undefined && parent.type === 'CallExpression' && parent.callee === node && !branded.has(node)) {
-          intrinsics++;
+          count(intrinsics, memberPath(node));
           edits.push({ start: node.start, end: node.end, text: CALL_TIME_INTRINSICS[memberPath(node)] });
         }
         if (node.type === 'MethodDefinition' && parent.type === 'ClassBody' && parent.body.some((m) => m.type === 'MethodDefinition' && propertyName(m) === '_pipeStep')) {
@@ -119,8 +123,14 @@ const polyfillPatches = {
         }
       });
       if (lists === 0) fail('has no empty array literal to make an internal list');
-      if (brands === 0 || brandChecks === 0) fail('has no interface to brand, or no brand check to ask it');
-      if (intrinsics === 0) fail('reads no intrinsic at call time where it is patched to');
+      if (chunkLists === 0) fail("makes no queue's chunk of a literal (`_elements: [e]`) to make an internal list");
+      for (const name of interfaces) {
+        if (stamps.get(name) !== 1) fail(`brands ${name}'s objects in ${stamps.get(name) ?? 0} constructors, not one`);
+        if (!brandChecks.has(name)) fail(`has no brand check of ${name} to ask its brand`);
+      }
+      for (const path of Object.keys(CALL_TIME_INTRINSICS)) {
+        if (!intrinsics.has(path)) fail(`reads no ${path} at call time, where it is patched to`);
+      }
       if (microtask === null || pipeStep === null || pipeChunkSteps === null) fail("has no microtask queuing, or no pipe's read request, to patch");
       const loop = pipeStep.value.body.body.find((statement) => statement.type === 'ForStatement');
       if (loop === undefined) fail("reads no queued chunk in a loop of its pipe's step");
@@ -137,7 +147,8 @@ const polyfillPatches = {
         `import { internalList as __csimInternalList } from ${JSON.stringify(INTERNAL_LIST)};`,
         'import {',
         '  apply as __csimApply, brand as __csimBrand, hasBrand as __csimHasBrand, hasOwn as __csimHasOwn,',
-        `  objectCreate as __csimObjectCreate } from ${JSON.stringify(PLATFORM)};`
+        '  isView as __csimIsView, mathMin as __csimMathMin, objectCreate as __csimObjectCreate,',
+        `  promiseAll as __csimPromiseAll } from ${JSON.stringify(PLATFORM)};`
       ];
       return { contents: `${imports.join('\n')}\n${contents}`, loader: 'js' };
     });
@@ -149,8 +160,11 @@ const { metafile } = await esbuild.build({
   entryPoints: ['vendor/src/vendor.entry.js'],
   bundle:      true,
   format:      'iife',
-  keepNames:   true,
-  minify:      true,
+  // (…its identifiers left as they are, the names its classes and functions take from their bindings with them: no
+  // `keepNames`, whose `__name` defines each function's `name` as it is made — the pull algorithm's callbacks at every
+  // pull — through a descriptor that inherits from Object.prototype, where a page's `get` or `set` makes it throw)
+  minifyWhitespace: true,
+  minifySyntax:     true,
   globalName:  '__csimVendor',
   banner:      { js: `globalThis.__csimVendor = ((${INTRINSICS.join(', ')}, queueMicrotask) => {` },
   footer:      { js: `return __csimVendor; })(${intrinsicArguments()});` },

@@ -1,3 +1,5 @@
+import { internalList } from './internal-list.js';
+
 // What web-streams-polyfill's objects are made of, as a platform object of the bindings' is (build_vendor.mjs puts these
 // in place of the polyfill's own).
 //
@@ -25,9 +27,29 @@ export const brandOf = (o) => Brand.of(o);
 export const hasBrand = (o, name) => Brand.of(o) === name;
 
 // The intrinsics the polyfill reads of a global at call time, taken as this bundle loads, before any page has run: a
-// page's `Object.prototype.hasOwnProperty`, `Object.create` or `Function.prototype.apply` is none of the polyfill's.
+// page's `Object.prototype.hasOwnProperty`, `Object.create`, `Function.prototype.apply`, `ArrayBuffer.isView`,
+// `Math.min` or `Promise.all` is none of the polyfill's.
 // (…its arguments a list, as `Function.prototype.apply` takes none for an absent one)
 const reflectApply = Reflect.apply, NO_ARGUMENTS = Object.freeze([]);
 export const hasOwn = Object.hasOwn;
 export const objectCreate = Object.create;
 export const apply = (f, self, args) => reflectApply(f, self, args == null ? NO_ARGUMENTS : args);
+export const isView = ArrayBuffer.isView;
+export const mathMin = Math.min;
+// (…`Promise.all` over the promises of the polyfill's own — a pipe's shutdown actions — reading no `Promise.resolve` and
+// calling no `then` a page put in place: each awaited by the realm's own `then`, its value written into a list of the
+// bundle's)
+const promiseThen = Promise.prototype.then;
+export function promiseAll(promises) {
+  return new Promise((resolve, reject) => {
+    const values = internalList();
+    let left = promises.length;
+    if (left === 0) resolve(values);
+    for (let i = 0; i < promises.length; i++) {
+      reflectApply(promiseThen, promises[i], [(value) => {
+        values[i] = value;
+        if (--left === 0) resolve(values);
+      }, reject]);
+    }
+  });
+}

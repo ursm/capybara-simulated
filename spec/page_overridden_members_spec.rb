@@ -282,6 +282,42 @@ RSpec.describe 'members a page overrides', engine_global: true do
     expect(got).to eq(['A', []])
   end
 
+  # …nor `ArrayBuffer.isView` or `Math.min`, which a byte stream's enqueue and read ask, nor `Promise.all`, with which a
+  # pipe aborted by its signal waits for its actions; nor an `Object.prototype.get`, which a
+  # function's `name` defined as each pull's callback is made (esbuild's `keepNames`) met.
+  it "reads a byte stream and aborts a pipe whatever a page made of isView, Math.min, Promise.all and Object.prototype.get" do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><body>']] })
+    s.visit '/'
+    got = s.evaluate_async_script(<<~JS)
+      const done = arguments[0], calls = [];
+      const isView = ArrayBuffer.isView, min = Math.min, all = Promise.all;
+      const restore = () => {
+        ArrayBuffer.isView = isView;
+        Math.min = min;
+        Promise.all = all;
+        delete Object.prototype.get;
+      };
+      ArrayBuffer.isView = () => { calls.push('isView'); return false; };
+      Math.min = () => { calls.push('min'); return 0; };
+      Promise.all = () => { calls.push('all'); return new Promise(() => {}); };
+      Object.defineProperty(Object.prototype, 'get', { value: undefined, configurable: true, writable: true });
+      try {
+        const bytes = new ReadableStream({ type: 'bytes', pull(c) { c.enqueue(new Uint8Array([7])); c.close(); } });
+        const controller = new AbortController();
+        const piped = new ReadableStream({ pull() {} }).pipeTo(new WritableStream(), { signal: controller.signal });
+        controller.abort();
+        all.call(Promise, [bytes.getReader().read(), piped.catch((e) => e.name)]).then(([read, aborted]) => {
+          restore();
+          done([[...read.value], aborted, calls]);
+        }, (e) => { restore(); done(String(e)); });
+      } catch (e) {
+        restore();
+        done(String(e));
+      }
+    JS
+    expect(got).to eq([[7], 'AbortError', []])
+  end
+
   # …nor what a page made of the realm's own promises: resolving one with a thenable reads no `constructor` off it, so a
   # page's getter there (a species hook) stops neither a microtask nor a mutation record.
   it "queues its microtasks whatever a page made of Promise.prototype.constructor" do
