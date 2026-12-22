@@ -44,6 +44,18 @@ RSpec.describe 'Resize observations' do
     expect(got).to eq([10, 7, 2])
   end
 
+  # …those its box is painted on, its edges each on a whole one: of three as wide as a third of 100, 33, 34 and 33
+  # (Chrome's figures).
+  it 'counts the device pixels between the edges a box is painted with' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, ['<!doctype html><meta charset=utf-8><style>body{margin:0}div{display:flex;width:100px;height:9px}i{flex:1}</style><div><i></i><i></i><i></i></div>']] })
+    s.visit '/'
+    got = s.evaluate_async_script(<<~JS)
+      const done = arguments[0], ro = new ResizeObserver((es) => done(es.map((e) => e.devicePixelContentBoxSize[0].inlineSize)));
+      document.querySelectorAll('i').forEach((i) => ro.observe(i, {box: 'device-pixel-content-box'}));
+    JS
+    expect(got).to eq([33, 34, 33])
+  end
+
   # An SVG graphics element's boxes are its bounding box (Resize Observer §3.3.1), in its user space — no transform, no
   # stroke, no zoom of it — whichever it is given by: a geometry attribute, a path's data, its children (Chrome and
   # Firefox, each figure; Chrome alone swaps `vertical`'s inline and block sizes back).
