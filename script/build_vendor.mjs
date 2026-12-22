@@ -29,7 +29,9 @@ import { recordBundledPackages } from './bundled_packages.mjs';
 
 const INTERNAL_LIST = fileURLToPath(new URL('../vendor/src/internal-list.js', import.meta.url));
 const PLATFORM = fileURLToPath(new URL('../vendor/src/platform.js', import.meta.url));
-// (…the intrinsics it reads of a global as it runs, each by the name platform.js takes it as)
+// (…the intrinsics it reads of a global as it runs, each by the name platform.js takes it as; and any function's `call`
+// it calls — its PerformPromiseThen's, a pipe's shutdown action's — which it reads off Function.prototype as it runs)
+const CALL = '.call';
 const CALL_TIME_INTRINSICS = {
   'Object.prototype.hasOwnProperty.call': '__csimHasOwn',
   'Object.create':                        '__csimObjectCreate',
@@ -116,6 +118,11 @@ const polyfillPatches = {
         if (node.type === 'MemberExpression' && CALL_TIME_INTRINSICS[memberPath(node)] !== undefined && parent.type === 'CallExpression' && parent.callee === node && !branded.has(node)) {
           count(intrinsics, memberPath(node));
           edits.push({ start: node.start, end: node.end, text: CALL_TIME_INTRINSICS[memberPath(node)] });
+        } else if (node.type === 'MemberExpression' && !node.computed && node.property.name === 'call' && parent.type === 'CallExpression' && parent.callee === node) {
+          // (…`f.call(a, …)` as `__csimCall(f, a, …)`: the function first, its arguments after it as they are)
+          count(intrinsics, CALL);
+          edits.push({ start: node.object.end, end: parent.arguments.length === 0 ? parent.end - 1 : parent.arguments[0].start, text: parent.arguments.length === 0 ? '' : ',' });
+          edits.push({ start: node.start, end: node.start, text: '__csimCall(' });
         }
         if (node.type === 'MethodDefinition' && parent.type === 'ClassBody' && parent.body.some((m) => m.type === 'MethodDefinition' && propertyName(m) === '_pipeStep')) {
           if (propertyName(node) === '_pipeStep') pipeStep = node;
@@ -128,7 +135,7 @@ const polyfillPatches = {
         if (stamps.get(name) !== 1) fail(`brands ${name}'s objects in ${stamps.get(name) ?? 0} constructors, not one`);
         if (!brandChecks.has(name)) fail(`has no brand check of ${name} to ask its brand`);
       }
-      for (const path of Object.keys(CALL_TIME_INTRINSICS)) {
+      for (const path of [...Object.keys(CALL_TIME_INTRINSICS), CALL]) {
         if (!intrinsics.has(path)) fail(`reads no ${path} at call time, where it is patched to`);
       }
       if (microtask === null || pipeStep === null || pipeChunkSteps === null) fail("has no microtask queuing, or no pipe's read request, to patch");
@@ -146,8 +153,8 @@ const polyfillPatches = {
       const imports = [
         `import { internalList as __csimInternalList } from ${JSON.stringify(INTERNAL_LIST)};`,
         'import {',
-        '  apply as __csimApply, brand as __csimBrand, hasBrand as __csimHasBrand, hasOwn as __csimHasOwn,',
-        '  isView as __csimIsView, mathMin as __csimMathMin, objectCreate as __csimObjectCreate,',
+        '  apply as __csimApply, brand as __csimBrand, call as __csimCall, hasBrand as __csimHasBrand,',
+        '  hasOwn as __csimHasOwn, isView as __csimIsView, mathMin as __csimMathMin, objectCreate as __csimObjectCreate,',
         `  promiseAll as __csimPromiseAll } from ${JSON.stringify(PLATFORM)};`
       ];
       return { contents: `${imports.join('\n')}\n${contents}`, loader: 'js' };

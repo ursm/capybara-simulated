@@ -27,13 +27,14 @@ export const brandOf = (o) => Brand.of(o);
 export const hasBrand = (o, name) => Brand.of(o) === name;
 
 // The intrinsics the polyfill reads of a global at call time, taken as this bundle loads, before any page has run: a
-// page's `Object.prototype.hasOwnProperty`, `Object.create`, `Function.prototype.apply`, `ArrayBuffer.isView`,
+// page's `Object.prototype.hasOwnProperty`, `Object.create`, `Function.prototype.apply` or `call`, `ArrayBuffer.isView`,
 // `Math.min` or `Promise.all` is none of the polyfill's.
 // (…its arguments a list, as `Function.prototype.apply` takes none for an absent one)
 const reflectApply = Reflect.apply, NO_ARGUMENTS = Object.freeze([]);
 export const hasOwn = Object.hasOwn;
 export const objectCreate = Object.create;
 export const apply = (f, self, args) => reflectApply(f, self, args == null ? NO_ARGUMENTS : args);
+export const call = (f, self, ...args) => reflectApply(f, self, args);
 export const isView = ArrayBuffer.isView;
 export const mathMin = Math.min;
 // (…`Promise.all` over the promises of the polyfill's own — a pipe's shutdown actions — reading no `Promise.resolve` and

@@ -260,17 +260,20 @@ RSpec.describe 'members a page overrides', engine_global: true do
 
   # …nor what it made of the intrinsics the polyfill reads as it runs (vendor/src/platform.js): a stream's brand checks
   # ask no `Object.prototype.hasOwnProperty`, its controllers are made with no `Object.create`, and its source's
-  # callbacks are called with no `Function.prototype.apply` of the page's.
-  it "reads a stream whatever a page made of hasOwnProperty, Object.create and Function.prototype.apply" do
+  # callbacks — and its promises' reactions — are called with no `Function.prototype.apply` or `call` of the page's.
+  it 'reads a stream whatever a page made of hasOwnProperty, Object.create and Function.prototype.apply and call' do
     s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><body>']] })
     s.visit '/'
     got = s.evaluate_async_script(<<~JS)
       const done = arguments[0], calls = [];
-      const saved = [Object.prototype.hasOwnProperty, Object.create, Function.prototype.apply];
+      const saved = [Object.prototype.hasOwnProperty, Object.create, Function.prototype.apply, Function.prototype.call];
       Object.prototype.hasOwnProperty = function () { calls.push('hasOwnProperty'); return false; };
       Object.create = function () { calls.push('create'); return {}; };
       Function.prototype.apply = function () { calls.push('apply'); };
-      const restore = () => { [Object.prototype.hasOwnProperty, Object.create, Function.prototype.apply] = saved; };
+      Function.prototype.call = function () { calls.push('call'); };
+      const restore = () => {
+        [Object.prototype.hasOwnProperty, Object.create, Function.prototype.apply, Function.prototype.call] = saved;
+      };
       try {
         const reader = new ReadableStream({ pull(c) { c.enqueue('A'); c.close(); } }).getReader();
         reader.read().then((r) => { restore(); done([r.value, calls]); }, (e) => { restore(); done(String(e)); });
@@ -285,7 +288,7 @@ RSpec.describe 'members a page overrides', engine_global: true do
   # …nor `ArrayBuffer.isView` or `Math.min`, which a byte stream's enqueue and read ask, nor `Promise.all`, with which a
   # pipe aborted by its signal waits for its actions; nor an `Object.prototype.get`, which a
   # function's `name` defined as each pull's callback is made (esbuild's `keepNames`) met.
-  it "reads a byte stream and aborts a pipe whatever a page made of isView, Math.min, Promise.all and Object.prototype.get" do
+  it 'reads a byte stream and aborts a pipe whatever a page made of isView, Math.min, Promise.all and Object.prototype.get' do
     s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><body>']] })
     s.visit '/'
     got = s.evaluate_async_script(<<~JS)
