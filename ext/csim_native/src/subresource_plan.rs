@@ -172,10 +172,14 @@ pub(crate) fn destination_bits(destination: &str) -> u32 {
 pub(crate) fn destination(plan: u32) -> &'static str {
     DESTINATIONS.get((plan >> DESTINATION_SHIFT & 31) as usize).copied().unwrap_or("")
 }
+// …and whether its initiator is `prefetch`.
+pub(crate) fn prefetch(plan: u32) -> bool {
+    plan & PREFETCH != 0
+}
 // …and the `Accept` a request of a plan carries where its header list has none (Fetch "fetch" step 12): a prefetch's a
 // document's, its initiator saying so before its destination does, else its destination's.
 pub(crate) fn accept(plan: u32) -> &'static str {
-    crate::fetch_rules::default_accept(if plan & PREFETCH != 0 { "document" } else { destination(plan) })
+    crate::fetch_rules::default_accept(if prefetch(plan) { "document" } else { destination(plan) })
 }
 // …and whether a plan is of a `no-cors` request (its mode's bits: `MODES`), of a `navigate` one.
 pub(crate) fn no_cors(plan: u32) -> bool {

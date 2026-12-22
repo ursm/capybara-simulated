@@ -22,7 +22,7 @@ use crate::dom::{realm, NodeId};
 use crate::font_files::Terminated;
 use crate::subresource_judge::{facts_of, judge, Consumer, Facts, J_CSS_MODULE, J_SHEET, SRC_ASSET, SRC_NETWORK, SRC_SCHEME, SRC_SW_SYNC, S_NO_BODY, V_CROSS_ORIGIN, V_FETCHED, V_OK};
 use crate::subresource_obtain::{call, now, H_ASSET, H_CONTROLLER, H_DOCUMENT, H_FILE, H_SW_ANSWER};
-use crate::subresource_plan::{plan_in, PLAN_REQUEST};
+use crate::subresource_plan::{destination_bits, plan_in, PLAN_REQUEST};
 
 // A sheet's owner, and its node document (its request's client's).
 #[derive(Clone, Copy)]
@@ -405,7 +405,7 @@ pub(crate) fn sheet_refused(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: Node
         return refused;
     }
     let refused = match url {
-        Some(url) => crate::csp::request_blocked(scope, cid, url, "style", Some(id)),
+        Some(url) => crate::csp::request_blocked(scope, cid, url, destination_bits("style"), Some(id)),
         None => {
             let blocked = realm(scope, cid).csp_style_block_blocked(id);
             crate::csp::flush_of(scope, id);
@@ -846,7 +846,7 @@ fn hand_over(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8:
             if !fetched.contains_key(&request) {
                 // (…its policy asked as its fetch begins, not again as it lands; its owner's nonce none of its own: Chrome
                 // 159 and Firefox 162)
-                import.refused |= (defer || !landing) && crate::csp::request_blocked(scope, cid, &import.url, "style", None);
+                import.refused |= (defer || !landing) && crate::csp::request_blocked(scope, cid, &import.url, destination_bits("style"), None);
                 let arrives = if controlled || import.refused { import.since } else { begin_import(scope, cid, host, &mut import)? };
                 tree.due_at = tree.due_at.max(arrives);
                 if defer {

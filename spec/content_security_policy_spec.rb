@@ -292,4 +292,136 @@ RSpec.describe 'Content Security Policy' do
       expect(log).to contain_exactly('TypeError', 'violation:http://www.example.com/css/a.css:style-src-elem:enforce')
     end
   end
+
+  # (…Chrome 159 and Firefox 162 measured 2026-12-22, alike but where a comment says)
+  describe 'of requests' do
+    # A page of `body` under `headers`, its log as `page_log`'s, and the paths its server was asked for past the page:
+    # an image at `*.png`, a redirect to `to` at `/redirect`, text elsewhere.
+    def request_log(body, headers = {})
+      asked = []
+      png   = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='.unpack1('m')
+      app   = lambda {|env|
+        path  = env['PATH_INFO']
+        cors  = {'access-control-allow-origin' => '*'}
+        asked << "#{Rack::Request.new(env).host[/\A\w+/]}#{path}" unless path == '/'
+        next [302, cors.merge('location' => Rack::Utils.parse_query(env['QUERY_STRING'])['to']), []] if path == '/redirect'
+        next [200, cors.merge('content-type' => 'image/png'), [png]] if path.end_with?('.png')
+        next [200, cors.merge('content-type' => 'text/javascript'), ["log.push('script')"]] if path.end_with?('.js')
+        next [200, cors.merge('content-type' => 'text/plain'), ['ok']] unless path == '/'
+
+        [200, {'content-type' => 'text/html'}.merge(headers), [<<~HTML]]
+          <!doctype html><meta charset="utf-8"><link rel="icon" href="data:,">
+          <script nonce="n0">
+            window.log = [];
+            document.addEventListener('securitypolicyviolation', (e) => {
+              const favicon = e.blockedURI === 'data' && e.effectiveDirective === 'img-src';
+              if (!favicon) log.push(['violation', e.blockedURI.replace('http://www.example.com', ''), e.effectiveDirective, e.disposition].join(':'));
+            });
+            const on = (el, name) => { for (const type of ['load', 'error']) el.addEventListener(type, () => log.push(name + ' ' + type)); return el; };
+          </script>
+          #{body}
+        HTML
+      }
+      session = simulated_session(app)
+      session.visit '/'
+      [session.evaluate_async_script('const done = arguments[0]; setTimeout(() => done(log), 100)'), asked]
+    end
+
+    it "sends none for an element's resource its directive doesn't match" do
+      log, asked = request_log(<<~HTML, 'content-security-policy' => "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'")
+        <style>p { background: url(/background.png) } @font-face { font-family: f; src: url(/f.woff) }</style>
+        <p style="font-family: f">text</p>
+        <img src="/image.png" onload="log.push('image load')" onerror="log.push('image ' + this.complete + this.naturalWidth)">
+        <object data="/object.png" onerror="log.push('object error')"><b id="fallback">fallback</b></object>
+        <embed src="/embed.png" onerror="log.push('embed error')">
+        <script>
+          on(document.createElement('video'), 'video').src = '/video.webm';
+          document.fonts.load('10px f').catch((e) => log.push('font ' + e.name));
+          setTimeout(() => log.push('fallback ' + (document.getElementById('fallback').getBoundingClientRect().width > 0)), 50);
+        </script>
+      HTML
+      # (…Firefox asks for the font twice, reporting each, and fires no `error` at the `<embed>`)
+      expect(log).to contain_exactly(
+        'violation:/background.png:img-src:enforce', 'violation:/f.woff:font-src:enforce', 'violation:/image.png:img-src:enforce',
+        'violation:/object.png:object-src:enforce', 'violation:/embed.png:object-src:enforce', 'violation:/video.webm:media-src:enforce',
+        'image true0', 'object error', 'embed error', 'video error', 'font NetworkError', 'fallback true'
+      )
+      expect(asked).to be_empty
+    end
+
+    it "sends none of a script's its connect-src doesn't match, each API failing as it does" do
+      log, asked = request_log(<<~HTML, 'content-security-policy' => "connect-src 'none'")
+        <script>
+          fetch('/fetch').catch((e) => log.push('fetch ' + e.name));
+          const xhr = new XMLHttpRequest();
+          xhr.onerror = () => log.push('xhr ' + xhr.readyState);
+          xhr.open('GET', '/xhr');
+          xhr.send();
+          const sync = new XMLHttpRequest();
+          sync.open('GET', '/sync', false);
+          try { sync.send(); } catch (e) { log.push('sync ' + e.name); }
+          log.push('beacon ' + navigator.sendBeacon('/beacon', 'x'));
+          const source = new EventSource('/events');
+          source.onerror = () => log.push('source ' + source.readyState);
+          log.push('source ' + source.readyState);
+          const socket = new WebSocket('ws://www.example.com/socket');
+          socket.onerror = () => log.push('socket ' + socket.readyState);
+          socket.onclose = (e) => log.push('socket ' + e.code + e.wasClean);
+        </script>
+      HTML
+      # (…Firefox's `sendBeacon` answers false, and its `WebSocket` constructor throws; the socket's blockedURI is its
+      # `ws:` URL in both, its request's `http:` one in Fetch — "establish a WebSocket connection" — and in WPT)
+      expect(log).to contain_exactly(
+        'sync NetworkError', 'beacon true', 'source 0', 'fetch TypeError', 'xhr 4', 'source 2', 'socket 3', 'socket 1006false',
+        *%w[/fetch /xhr /sync /beacon /events /socket].map {|path| "violation:#{path}:connect-src:enforce" }
+      )
+      expect(asked).to be_empty
+    end
+
+    it "matches a data: and a blob: URL by scheme alone, 'self' neither" do
+      log, = request_log(<<~HTML, 'content-security-policy' => "connect-src 'self' data:")
+        <script>
+          fetch('data:,x').then(() => log.push('data'));
+          fetch(URL.createObjectURL(new Blob(['x']))).catch(() => log.push('blob refused'));
+          fetch('/fetch').then(() => log.push('self'));
+        </script>
+      HTML
+      expect(log).to contain_exactly('data', 'blob refused', 'self', 'violation:blob:connect-src:enforce')
+    end
+
+    # (…Firefox reports no violation of a preload's)
+    it 'preloads nothing its destination may not load, a consumer making its own request' do
+      log, asked = request_log(<<~HTML, 'content-security-policy' => "script-src 'nonce-n0'; img-src 'none'")
+        <link rel="preload" as="image" href="/image.png" id="image">
+        <link rel="preload" as="script" href="/script.js">
+        <script nonce="n0" src="/script.js"></script>
+      HTML
+      expect(log).to contain_exactly('violation:/image.png:img-src:enforce', 'violation:/script.js:script-src-elem:enforce', 'script')
+      expect(asked).to eq(['www/script.js'])
+    end
+
+    # (…§6.7.2.2: Firefox asks `default-src` alone, and blocks the first)
+    it 'prefetches what any of its fetch directives allows' do
+      prefetch = '<link rel="prefetch" href="/image.png">'
+      _, asked = request_log(prefetch, 'content-security-policy' => "default-src 'none'; img-src *; script-src 'unsafe-inline'")
+      expect(asked).to eq(['www/image.png'])
+      log, asked = request_log(prefetch, 'content-security-policy' => "default-src 'none'; script-src 'unsafe-inline'")
+      expect([log, asked]).to eq([['violation:/image.png:default-src:enforce'], []])
+    end
+
+    # (…Firefox refuses it, 'self' matching nothing in a document of an opaque origin)
+    it "reads 'self' as the creator's origin in a sandboxed srcdoc document" do
+      log, = request_log(<<~HTML)
+        <iframe sandbox="allow-scripts" srcdoc="<meta http-equiv='Content-Security-Policy' content=&quot;img-src 'self'&quot;>
+          <img src='/image.png' onload='parent.postMessage(1, `*`)' onerror='parent.postMessage(0, `*`)'>"></iframe>
+        <script>addEventListener('message', (e) => log.push(e.data));</script>
+      HTML
+      expect(log).to eq([1])
+    end
+
+    it 'ignores a directive of a character its grammar has none of' do
+      log, = request_log('<img src="/image.png" onload="log.push(1)">', 'content-security-policy' => "img-src 'none'\u0001")
+      expect(log).to eq([1])
+    end
+  end
 end

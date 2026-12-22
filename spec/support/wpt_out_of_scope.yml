@@ -29795,15 +29795,6 @@ content-security-policy/img-src/css-filter-blocked.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-content-security-policy/img-src/svg-use-blocked.tentative.html:
-- name: Blocked SVG <use> element
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: "[harness] TIMEOUT"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 content-security-policy/script-src/tentative/script-url-allowed-by-hash.https.html:
 - name: A parseable url-hash should ignore hostname allowlists - header
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux

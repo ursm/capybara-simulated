@@ -10,7 +10,7 @@
 // (fetch_rules.rs `request_route`). The bindings keep what is a page's: the body, its stream, the promise or the events.
 
 use crate::dom::{dom, realm_id, record, register, RealmArena};
-use crate::fetch_rules::{ROUTE_NETWORK, ROUTE_SERVICE_WORKER};
+use crate::fetch_rules::{ROUTE_NETWORK, ROUTE_REFUSED, ROUTE_SERVICE_WORKER};
 use crate::request_state::Request;
 use crate::sw_request::{byte_text, SwRequest};
 
@@ -163,6 +163,11 @@ fn worker_request_referred(url: &str, headers: Vec<(String, String)>, destinatio
     r.accept_default();
     r
 }
+// Whether realm `cid`'s Content Security Policy blocks its request for `url` of `destination` (Fetch "main fetch" step 7:
+// a network error, before anything answers it), its violations reported.
+fn blocked(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &str, destination: &str) -> bool {
+    crate::csp::request_blocked(scope, cid, url, crate::subresource_plan::destination_bits(destination), None)
+}
 // The answer of a request op: `[route, request, worker, …more]`, the worker's undefined where none answers it.
 fn answer(scope: &mut v8::PinScope<'_, '_>, mut rv: v8::ReturnValue<'_, v8::Value>, route: u32, request: v8::Local<'_, v8::Object>, worker: Option<v8::Local<'_, v8::Value>>, more: &[v8::Local<'_, v8::Value>]) {
     let route = v8::Integer::new_from_unsigned(scope, route).into();
@@ -201,8 +206,11 @@ fn fetch_request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let client = Client::of(&mut dom(scope).arena, cid);
     let policy = if request.referrer_policy.is_empty() { client.policy } else { &request.referrer_policy };
     let referrer = if request.referrer == "about:client" { client.referrer.clone() } else { Some(request.referrer.clone()) };
-    let preloaded = host.and_then(|host| crate::preload_map::preloaded(scope, cid, &request, authored, host));
-    let route = if preloaded.is_some() {
+    let blocked = blocked(scope, cid, &request.url, &request.destination);
+    let preloaded = host.filter(|_| !blocked).and_then(|host| crate::preload_map::preloaded(scope, cid, &request, authored, host));
+    let route = if blocked {
+        ROUTE_REFUSED
+    } else if preloaded.is_some() {
         crate::fetch_rules::ROUTE_PRELOADED
     } else {
         crate::fetch_rules::request_route(&request.url, &request.mode, &client.origin, controlled, request.keepalive)
@@ -260,6 +268,7 @@ fn event_source_request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
         headers.push(("Last-Event-ID", &last_event_id));
     }
     let route = match crate::fetch_rules::request_route(&url, "cors", &client.origin, controlled, false) {
+        _ if blocked(scope, cid, &url, "") => ROUTE_REFUSED,
         ROUTE_SERVICE_WORKER => ROUTE_SERVICE_WORKER,
         _ => ROUTE_NETWORK,
     };
@@ -317,7 +326,8 @@ fn web_socket_request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCal
         ("dest", text(scope, "")),
     ];
     let described = host_record(scope, fields, &client);
-    answer(scope, rv, ROUTE_NETWORK, described, None, &[]);
+    let route = if blocked(scope, cid, &url, "") { ROUTE_REFUSED } else { ROUTE_NETWORK };
+    answer(scope, rv, route, described, None, &[]);
 }
 
 // __dom.importScriptRequest(url, cache) -> [route, request]: the request a worker's `importScripts(url)` makes of the

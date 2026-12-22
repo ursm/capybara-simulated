@@ -90,10 +90,7 @@ content-security-policy/base-uri/base-uri-deny.sub.html:
 content-security-policy/base-uri/base-uri_iframe_sandbox.sub.html:
 - base-uri 'self' blocks foreign-origin sandboxed iframes.
 content-security-policy/base-uri/report-uri-does-not-respect-base-uri.sub.html:
-- Event is fired
-- Test that image does not load
 - Violation report status OK.
-- "[harness] TIMEOUT"
 content-security-policy/blob/frame-src-self-does-not-match-blob.sub.html:
 - 'Expecting logs: ["violated-directive=frame-src"]'
 content-security-policy/blob/self-doesnt-match-blob.sub.html:
@@ -115,26 +112,16 @@ content-security-policy/child-src/child-src-worker-blocked.sub.html:
   'child-src'
 - Should throw a securitypolicyviolation event
 - "[harness] ERROR"
-content-security-policy/connect-src/connect-src-beacon-blocked.sub.html:
-- 'Expecting logs: ["Pass", "violated-directive=connect-src"]'
 content-security-policy/connect-src/connect-src-beacon-redirect-to-blocked.sub.html:
 - 'Expecting logs: ["violated-directive=connect-src"]'
-content-security-policy/connect-src/connect-src-eventsource-blocked.sub.html:
-- 'Expecting logs: ["blocked","violated-directive=connect-src"]'
 content-security-policy/connect-src/connect-src-eventsource-redirect-to-blocked.sub.html:
 - 'Expecting logs: ["PASS EventSource() did not follow the disallowed redirect.","TEST
   COMPLETE", "violated-directive=connect-src"]'
-content-security-policy/connect-src/connect-src-fetch-keepalive-blocked.sub.html:
-- 'Expecting logs: ["Pass", "violated-directive=connect-src"]'
 content-security-policy/connect-src/connect-src-fetch-keepalive-redirect-to-blocked.sub.html:
 - 'Expecting logs: ["Pass", "violated-directive=connect-src"]'
-content-security-policy/connect-src/connect-src-syncxmlhttprequest-blocked.sub.html:
-- 'Expecting logs: ["Pass","violated-directive=connect-src"]'
 content-security-policy/connect-src/connect-src-syncxmlhttprequest-redirect-to-blocked.sub.html:
 - 'Expecting logs: ["PASS Sync XMLHttpRequest.send() did not follow the disallowed
   redirect.","TEST COMPLETE","violated-directive=connect-src"]'
-content-security-policy/connect-src/connect-src-websocket-blocked.sub.html:
-- 'Expecting logs: ["blocked","violated-directive=connect-src"]'
 content-security-policy/connect-src/connect-src-webtransport-allowed.sub.https.html:
 - CSP connect-src url vs WebTransport. Expecting connect-src
 - CSP connect-src url vs WebTransport. Expecting undefined
@@ -146,8 +133,6 @@ content-security-policy/connect-src/connect-src-webtransport-hashes.sub.https.ht
 - CSP connect-src url webtransport-hashes vs WebTransport. Expecting connect-src
 - CSP connect-src url webtransport-hashes vs WebTransport. Expecting undefined
 - CSP connect-src url webtransport-hashes vs serverCertificateHashes. Expecting undefined
-content-security-policy/connect-src/connect-src-xmlhttprequest-blocked.sub.html:
-- 'Expecting logs: ["Pass","violated-directive=connect-src"]'
 content-security-policy/connect-src/connect-src-xmlhttprequest-redirect-to-blocked.sub.html:
 - 'Expecting logs: ["PASS XMLHttpRequest.send() did not follow the disallowed redirect.","TEST
   COMPLETE","violated-directive=connect-src"]'
@@ -157,10 +142,6 @@ content-security-policy/connect-src/worker-connect-src-blocked.sub.html:
 - 'Expecting logs: ["xhr blocked","TEST COMPLETE"]'
 content-security-policy/connect-src/worker-from-guid.sub.html:
 - 'Expecting logs: ["violated-directive=connect-src","xhr blocked","TEST COMPLETE"]'
-content-security-policy/font-src/font-mismatch-blocked.sub.html:
-- Test font does not load if it does not match font-src.
-content-security-policy/font-src/font-none-blocked.sub.html:
-- Test font does not load if it does not match font-src.
 content-security-policy/font-src/font-stylesheet-font-blocked.sub.html:
 - Test font does not load if it does not match font-src.
 - "[harness] TIMEOUT"
@@ -2907,116 +2888,32 @@ content-security-policy/gen/top.meta/worker-src-wildcard/worklet-paint.https.htm
 content-security-policy/generic/304-response-should-update-csp.sub.html:
 - Test that the second frame does not use nonce abc
 - Test that the second frame uses nonce def
-content-security-policy/generic/directive-name-case-insensitive.sub.html:
-- Test that the www2 image is not allowed to load
-- Test that the www2 image throws a violation event
-- "[harness] TIMEOUT"
 content-security-policy/generic/filesystem-urls-do-not-match-self.sub.html:
 - 'Expecting logs: ["violated-directive=script-src-elem"]'
 - "[harness] TIMEOUT"
 - filesystem-urls-do-not-match-self
 content-security-policy/generic/filesystem-urls-match-filesystem.sub.html:
 - 'Expecting logs: ["PASS (1/1)"]'
-content-security-policy/generic/generic-0_1-img-src.html:
-- Should fire violation events for every failed violation
-- Verify cascading of default-src to img-src policy
-- "[harness] TIMEOUT"
 content-security-policy/generic/image-document-applies-csp.html:
 - Image document correctly applies CSP to other subresources.
-content-security-policy/generic/invalid-characters-in-policy.html:
-- Non-ASCII character in directive name should not affect other directives. - HTTP
-  header
-- Non-ASCII character in directive name should not affect other directives. - meta
-  tag
-- Non-ASCII character in directive value should not affect other directives. - HTTP
-  header
-- Non-ASCII character in directive value should not affect other directives. - meta
-  tag
-- Should not load image with 'none' CSP - HTTP header
-- Should not load image with 'none' CSP - meta tag
 content-security-policy/generic/no-default-src.sub.html:
 - Violation report status OK.
-content-security-policy/generic/only-valid-whitespaces-are-allowed.html:
-- Should not load image with 'none' CSP - HTTP header
-- Should not load image with 'none' CSP - meta tag
-- U+0009 TAB   should be properly parsed between directive name and value - HTTP header
-- U+0009 TAB   should be properly parsed between directive name and value - meta tag
-- U+0009 TAB   should be properly parsed inside directive value - HTTP header
-- U+0009 TAB   should be properly parsed inside directive value - meta tag
-- U+000A LF    should be properly parsed between directive name and value - meta tag
-- U+000A LF    should be properly parsed inside directive value - meta tag
-- U+000C FF    should be properly parsed between directive name and value - HTTP header
-- U+000C FF    should be properly parsed between directive name and value - meta tag
-- U+000C FF    should be properly parsed inside directive value - HTTP header
-- U+000C FF    should be properly parsed inside directive value - meta tag
-- U+000D CR    should be properly parsed between directive name and value - meta tag
-- U+000D CR    should be properly parsed inside directive value - meta tag
-- U+0020 SPACE should be properly parsed between directive name and value - HTTP header
-- U+0020 SPACE should be properly parsed between directive name and value - meta tag
-- U+0020 SPACE should be properly parsed inside directive value - HTTP header
-- U+0020 SPACE should be properly parsed inside directive value - meta tag
 content-security-policy/generic/policy-inherited-correctly-by-plznavigate.html:
 - Violation report status OK.
 - "[harness] TIMEOUT"
 - iframe still inherits correct CSP
-content-security-policy/generic/wildcard-host-part.sub.window.js:
-- Host wildcard doesn't affect scheme matching.
 content-security-policy/img-src/icon-blocked.sub.html:
 - Test that spv event is fired
 - "[harness] TIMEOUT"
-content-security-policy/img-src/img-src-4_1.sub.html:
-- img-src from unapproved domains should not load
-content-security-policy/img-src/img-src-full-host-wildcard-blocked.sub.html:
-- img src does not match full host and wildcard csp directive
-content-security-policy/img-src/img-src-none-blocks-css-background-image.html:
-- Test that spv event is fired
-- "[harness] TIMEOUT"
-content-security-policy/img-src/img-src-none-blocks-data-uri.html:
-- img-src with 'none' source should not match
-content-security-policy/img-src/img-src-none-blocks.html:
-- img-src with 'none' source should not match
-content-security-policy/img-src/img-src-self-unique-origin.html:
-- Image's url must not match with 'self'. Image must be blocked.
-- "[harness] TIMEOUT"
-content-security-policy/img-src/img-src-targeting.html:
-- Test that image does not load
-- Test that spv event is fired
-- "[harness] TIMEOUT"
-content-security-policy/img-src/report-blocked-data-uri.sub.html:
-- 'Expecting logs: ["violated-directive=img-src"]'
-content-security-policy/inheritance/auxiliary-blank-document.html:
-- For transient doc, violation event occurs in auxiliary, not opener window.
-- window.open() inherits CSPs on initial about:blank.
-- window.open() inherits CSPs on transient about:blank.
 content-security-policy/inheritance/blob-url-in-child-frame-self-navigate-inherits.sub.html:
 - Violation report status OK.
 content-security-policy/inheritance/blob-url-in-main-window-self-navigate-inherits.sub.html:
 - Violation report status OK.
-content-security-policy/inheritance/document-write-iframe.html:
-- document.open() keeps inherited CSPs on initial about:blank.
-- document.open() keeps inherited CSPs on transient about:blank.
 content-security-policy/inheritance/frame-src-javascript-url.html:
 - "<iframe src='javascript:...'>'s inherits policy (dynamically inserted <iframe>
   is blocked)"
 - "[harness] TIMEOUT"
-content-security-policy/inheritance/history-iframe.sub.html:
-- 'History navigation in iframe: "about:blank" document is navigated back from history
-  cross-origin.'
-- 'History navigation in iframe: "about:blank" document is navigated back from history
-  same-origin.'
-- 'History navigation in iframe: blob URL document is navigated back from history
-  cross-origin.'
-- 'History navigation in iframe: blob URL document is navigated back from history
-  same-origin.'
-- 'History navigation in iframe: data URL document is navigated back from history
-  cross-origin.'
-- 'History navigation in iframe: data URL document is navigated back from history
-  same-origin.'
-- 'History navigation in iframe: srcdoc iframe is navigated back from history cross-origin.'
-- 'History navigation in iframe: srcdoc iframe is navigated back from history same-origin.'
 content-security-policy/inheritance/history.sub.html:
-- 'History navigation: "about:blank" document is navigated back from history cross-origin.'
-- 'History navigation: "about:blank" document is navigated back from history same-origin.'
 - 'History navigation: blob URL document is navigated back from history (without bfcache
   on Firefox) cross-origin.'
 - 'History navigation: blob URL document is navigated back from history (without bfcache
@@ -3030,66 +2927,24 @@ content-security-policy/inheritance/iframe-all-local-schemes-inherit-self.sub.ht
 - "<iframe src='javascript:...'>'s inherits policy."
 - "<iframe srcdoc>'s inherits policy."
 - "<iframe>'s about:blank inherits policy."
-content-security-policy/inheritance/iframe-srcdoc-inheritance.html:
-- First image should be blocked
-- Second image should be blocked
-- "[harness] TIMEOUT"
 content-security-policy/inheritance/inheritance-from-initiator.sub.html:
-- 'blob: Changing contentWindow.location indirectly inherits from who changed it directly
-  (apart from javascript:, which keeps target policies).'
 - 'blob: Changing contentWindow.location inherits from who changed it (apart from
   javascript:, which keeps target policies, and blob:, which always inherits from
   creator).'
 - 'blob: Click on anchor inherits from owner of the anchor (apart from javascript:,
   which keeps target policies, and blob:, which always inherits from creator).'
-- 'blob: Setting src inherits from parent (apart from javascript:, which keeps target
-  policies).'
 - 'blob: window.open() inherits from caller (apart from javascript:, which keeps target
   policies, and blob:, which always inherits from creator).'
-- 'data: Changing contentWindow.location indirectly inherits from who changed it directly
-  (apart from javascript:, which keeps target policies).'
-- 'data: Changing contentWindow.location inherits from who changed it (apart from
-  javascript:, which keeps target policies, and blob:, which always inherits from
-  creator).'
-- 'data: Click on anchor inherits from owner of the anchor (apart from javascript:,
-  which keeps target policies, and blob:, which always inherits from creator).'
 - 'data: Form submission through button click inherits from owner of form (apart from
   javascript:, which keeps target policies).'
 - 'data: Form submission through submit() inherits  from owner of form (apart from
   javascript:, which keeps target policies).'
-- 'data: Setting src inherits from parent (apart from javascript:, which keeps target
-  policies).'
-- 'data: window.open() inherits from caller (apart from javascript:, which keeps target
-  policies, and blob:, which always inherits from creator).'
-- 'javascript: Changing contentWindow.location indirectly inherits from who changed
-  it directly (apart from javascript:, which keeps target policies).'
-- 'javascript: Changing contentWindow.location inherits from who changed it (apart
-  from javascript:, which keeps target policies, and blob:, which always inherits
-  from creator).'
-- 'javascript: Click on anchor inherits from owner of the anchor (apart from javascript:,
-  which keeps target policies, and blob:, which always inherits from creator).'
-- 'javascript: Form submission through button click inherits from owner of form (apart
-  from javascript:, which keeps target policies).'
-- 'javascript: Form submission through submit() inherits  from owner of form (apart
-  from javascript:, which keeps target policies).'
-- 'javascript: Setting src inherits from parent (apart from javascript:, which keeps
-  target policies).'
-- 'javascript: window.open() inherits from caller (apart from javascript:, which keeps
-  target policies, and blob:, which always inherits from creator).'
-content-security-policy/inheritance/inherited-csp-list-modifications-are-local.html:
-- Test that embedded iframe document image does not load
-- Test that spv event is fired
-- "[harness] TIMEOUT"
 content-security-policy/inheritance/javascript-url-open-in-main-window.html:
 - Executing Javascript URL keeps enforcing previous CSPs of the document.
 - "[harness] TIMEOUT"
 content-security-policy/inheritance/javascript-url-srcdoc-cross-origin-iframe-inheritance.html:
 - Nested cross-origin iframe should be blocked by frame-src 'self'.
 - "[harness] TIMEOUT"
-content-security-policy/inheritance/location-reload.html:
-- location.reload() of blob URL iframe.
-- location.reload() of empty iframe.
-- location.reload() of srcdoc iframe.
 content-security-policy/inheritance/sandboxed-blob-scheme.html:
 - Violation report status OK.
 content-security-policy/inheritance/sandboxed-data-scheme.html:
@@ -3098,14 +2953,6 @@ content-security-policy/inheritance/unsandboxed-blob-scheme.html:
 - Violation report status OK.
 content-security-policy/inheritance/unsandboxed-data-scheme.html:
 - Violation report status OK.
-content-security-policy/inheritance/window-open-local-after-network-scheme.sub.html:
-- Popup being navigated to about:blank was cross-origin.
-- Popup being navigated to about:blank was same-origin.
-content-security-policy/inheritance/window.html:
-- "`document.write` into `window.open()` inherits policy."
-- window.open('blob:...') inherits policy.
-- window.open('javascript:...') inherits policy.
-- window.open() inherits policy.
 content-security-policy/inside-worker/dedicatedworker-connect-src.html:
 - "[harness] TIMEOUT"
 - dedicatedworker-connect-src
@@ -3142,14 +2989,6 @@ content-security-policy/media-src/media-src-7_1.html:
 - In-policy async video src
 - Should not fire policy violation events
 - "[harness] TIMEOUT"
-content-security-policy/media-src/media-src-7_1_2.sub.html:
-- Test that securitypolicyviolation events are fired
-- "[harness] TIMEOUT"
-content-security-policy/media-src/media-src-7_2_2.sub.html:
-- Disallaowed audio src
-- Disallowed audio source element
-- Test that securitypolicyviolation events are fired
-- "[harness] TIMEOUT"
 content-security-policy/media-src/media-src-7_3.sub.html:
 - In-policy track element
 - Should not fire policy violation events
@@ -3158,20 +2997,6 @@ content-security-policy/media-src/media-src-7_3_2.sub.html:
 - Disallowed track element onerror handler fires.
 - Test that securitypolicyviolation events are fired
 - "[harness] TIMEOUT"
-content-security-policy/media-src/media-src-blocked-blob-url.html:
-- 'Audio with blob: URL blocked when blob: not in media-src'
-- 'Video with blob: URL blocked when blob: not in media-src'
-- "[harness] TIMEOUT"
-content-security-policy/media-src/media-src-blocked-data-url.html:
-- 'Audio with data: URL blocked by media-src ''self'''
-- 'Video with data: URL blocked by media-src ''self'''
-- "[harness] TIMEOUT"
-content-security-policy/media-src/media-src-blocked.sub.html:
-- Disallowed async video source element
-- Disallowed async video src
-- Disallowed audio source element
-- Disallowed audio src
-- "[harness] TIMEOUT"
 content-security-policy/media-src/media-src-redir-bug.sub.html:
 - In-policy async video source element
 - In-policy async video source element w/redir
@@ -3179,12 +3004,6 @@ content-security-policy/media-src/media-src-redir-bug.sub.html:
 - Should not fire policy violation events
 - "[harness] TIMEOUT"
 - in-policy async video src w/redir
-content-security-policy/meta/combine-header-and-meta-policies.sub.html:
-- 'Expecting logs: ["TEST COMPLETE", "violated-directive=img-src", "violated-directive=style-src-elem"]'
-content-security-policy/meta/meta-img-src.html:
-- 'Expecting logs: ["PASS","TEST COMPLETE"]'
-content-security-policy/meta/meta-modified.html:
-- 'Expecting logs: ["PASS", "PASS","TEST COMPLETE"]'
 content-security-policy/navigation/javascript-url-navigation-evaluated-to-string-inherits-csp.html:
 - Violation report status OK.
 content-security-policy/navigation/to-javascript-parent-initiated-child-csp.html:
@@ -3229,29 +3048,15 @@ content-security-policy/object-src/object-src-url-allowed-img-src-none.html:
 - Violation report status OK.
 content-security-policy/object-src/object-src-url-allowed.html:
 - Violation report status OK.
-content-security-policy/object-src/object-src-url-blocked.html:
-- Should block the object and fire a spv
 content-security-policy/object-src/object-src-url-embed-allowed-img-src-none.html:
 - Violation report status OK.
 content-security-policy/object-src/object-src-url-embed-allowed.html:
 - Violation report status OK.
-content-security-policy/object-src/object-src-url-embed-blocked.html:
-- Should block the object and fire a spv
-- "[harness] TIMEOUT"
 content-security-policy/object-src/object-src-url-redirect-allowed.html:
 - Violation report status OK.
 content-security-policy/object-src/object-src-url-redirect-blocked.sub.html:
 - Should block the object and fire a spv
 - "[harness] TIMEOUT"
-content-security-policy/parsing/invalid-bytes.html:
-- 'CSP: "img-src ''none'', img-src ''self''\x01" should block rendering.'
-- 'CSP: "img-src ''none'', img-src ''self''\x7f" should block rendering.'
-- 'CSP: "img-src ''none'', img-src\x01" should block rendering.'
-- 'CSP: "img-src ''none'', img-src\x7f" should block rendering.'
-- 'CSP: "img-src ''none''; media-src ''self''\x01" should block rendering.'
-- 'CSP: "img-src ''none''; media-src ''self''\x7f" should block rendering.'
-content-security-policy/parsing/invalid-directive.html:
-- Even if an unknown directive is specified, img-src is honored.
 content-security-policy/plugin-types/plugin-types-does-not-block-pdf-embed.html:
 - Violation report status OK.
 content-security-policy/plugin-types/plugin-types-ignored.html:
@@ -3288,44 +3093,24 @@ content-security-policy/reporting-api/dedicated-worker-correct-url-in-report.htm
 - dedicated-worker-correct-url-in-report
 - dedicated-worker-correct-url-in-report 1
 content-security-policy/reporting-api/report-to-directive-allowed-in-meta.https.sub.html:
-- Event is fired
 - Report is observable to ReportingObserver
-- Test that image does not load
 - Violation report status OK.
-- "[harness] TIMEOUT"
 content-security-policy/reporting-api/reporting-api-doesnt-send-reports-without-violation.https.sub.html:
 - Violation report status OK.
 content-security-policy/reporting-api/reporting-api-report-only-sends-reports-on-violation.https.sub.html:
-- Event is fired
 - Violation report status OK.
-- "[harness] TIMEOUT"
 content-security-policy/reporting-api/reporting-api-report-to-only-sends-reports-to-first-endpoint.https.sub.html:
-- Event is fired
-- Test that image does not load
 - Violation report status OK.
-- "[harness] TIMEOUT"
 content-security-policy/reporting-api/reporting-api-report-to-overrides-report-uri-1.https.sub.html:
-- Event is fired
-- Test that image does not load
 - Violation report status OK.
-- "[harness] TIMEOUT"
 content-security-policy/reporting-api/reporting-api-report-to-overrides-report-uri-2.https.sub.html:
-- Event is fired
-- Test that image does not load
 - Violation report status OK.
-- "[harness] TIMEOUT"
 content-security-policy/reporting-api/reporting-api-sends-reports-on-violation-2.https.sub.html:
-- Event is fired
 - Report is observable to ReportingObserver
-- Test that image does not load
 - Violation report status OK.
-- "[harness] TIMEOUT"
 content-security-policy/reporting-api/reporting-api-sends-reports-on-violation.https.sub.html:
-- Event is fired
 - Report is observable to ReportingObserver
-- Test that image does not load
 - Violation report status OK.
-- "[harness] TIMEOUT"
 content-security-policy/reporting-api/reporting-api-works-on-frame-ancestors.https.sub.html:
 - No report to parent.
 - Violation report status OK.
@@ -3345,7 +3130,6 @@ content-security-policy/reporting/post-redirect-stacktrace.https.html:
 - CSP report do not leak cross-site post-redirect URL
 - "[harness] ERROR"
 content-security-policy/reporting/report-and-enforce.html:
-- The image should be blocked
 - Violation report status OK.
 content-security-policy/reporting/report-blocked-data-uri.html:
 - Violation report status OK.
@@ -3390,22 +3174,13 @@ content-security-policy/reporting/report-original-url-on-mixed-content-frame.htt
 content-security-policy/reporting/report-original-url.sub.html:
 - Block after redirect, cross-origin = original URL in report
 - Block after redirect, same-origin = original URL in report
-- Direct block, cross-origin = full URL in report
-- Direct block, same-origin = full URL in report
 - Violation report status OK.
 - "[harness] TIMEOUT"
 content-security-policy/reporting/report-preload-and-consume.https.html:
 - Reporting endpoints received credentials.
 content-security-policy/reporting/report-same-origin-with-cookies.html:
-- Image should not load
 - Test report cookies.
 - Violation report status OK.
-content-security-policy/reporting/report-strips-fragment.html:
-- Reported document URI does not contain fragments.
-- "[harness] TIMEOUT"
-content-security-policy/reporting/report-strips-username-password.html:
-- Reported blockedURI does not contain username or password.
-- "[harness] TIMEOUT"
 content-security-policy/reporting/report-uri-effective-directive.html:
 - Violation report status OK.
 content-security-policy/reporting/report-uri-from-child-frame.html:
@@ -3420,19 +3195,6 @@ content-security-policy/reporting/report-uri-multiple.html:
 - Violation report status OK.
 content-security-policy/reporting/report-uri-scheme-relative.html:
 - Violation report status OK.
-content-security-policy/resource-hints/prefetch-allowed-by-any-directive.sub.html:
-- Prefetch should fail when restricted by default-src and different origin allowed
-  by other directive
-content-security-policy/resource-hints/prefetch-blocked-by-default-multiple-policies.html:
-- Prefetch should fail when restricted by default-src
-content-security-policy/resource-hints/prefetch-blocked-by-default.html:
-- Prefetch should fail when restricted by default-src
-content-security-policy/resource-hints/prefetch-generate-directives.html:
-- Test that base-uri enabled with default-src disabled allows prefetching
-- Test that base-uri enabled with everything else disabled allows prefetching
-content-security-policy/resource-hints/prefetch-ignores-prefetch-src.sub.html:
-- Prefetch should fail when restricted by default-src and allowed by unsupported prefetch-src
-  directive (prefetch-src should be ignored)
 content-security-policy/sandbox/autoplay-disabled-by-csp.html:
 - "[harness] ERROR"
 - csp-derived sandboxing flags prevent autoplay.
@@ -3470,11 +3232,7 @@ content-security-policy/script-src/worker-set-timeout.sub.html:
 content-security-policy/securitypolicyviolation/blockeduri-inline.html:
 - Inline violations have a blockedURI of 'inline'
 content-security-policy/securitypolicyviolation/blockeduri-ws-wss-scheme.html:
-- "[harness] TIMEOUT"
-- cross-origin
 - redirect
-- ws
-- wss
 content-security-policy/securitypolicyviolation/img-src-redirect-upgrade-reporting.https.html:
 - Image that redirects to http:// URL prohibited by Report-Only must generate a violation
   report, even with upgrade-insecure-requests
@@ -3496,16 +3254,12 @@ content-security-policy/securitypolicyviolation/inside-shared-worker.html:
 - "[harness] TIMEOUT"
 content-security-policy/securitypolicyviolation/securitypolicyviolation-block-cross-origin-image-from-script.sub.html:
 - Non-redirected cross-origin URLs are not stripped.
-- "[harness] TIMEOUT"
 content-security-policy/securitypolicyviolation/securitypolicyviolation-block-cross-origin-image.sub.html:
 - Non-redirected cross-origin URLs are not stripped.
-- "[harness] TIMEOUT"
 content-security-policy/securitypolicyviolation/securitypolicyviolation-block-image-from-script.sub.html:
 - Non-redirected cross-origin URLs are not stripped.
-- "[harness] TIMEOUT"
 content-security-policy/securitypolicyviolation/securitypolicyviolation-block-image.sub.html:
 - Non-redirected same-origin URLs are not stripped.
-- "[harness] TIMEOUT"
 content-security-policy/securitypolicyviolation/source-file.html:
 - "[harness] ERROR"
 - "[harness] no subtests"
@@ -3518,7 +3272,6 @@ content-security-policy/securitypolicyviolation/targeting.html:
 content-security-policy/securitypolicyviolation/upgrade-insecure-requests-reporting.https.html:
 - Navigated iframe is upgraded and reported
 - Upgraded iframe is reported
-- Upgraded image is reported
 - "[harness] TIMEOUT"
 content-security-policy/style-src/inline-style-allowed-while-cloning-objects.sub.html:
 - non-HTML namespace
@@ -3528,9 +3281,6 @@ content-security-policy/style-src/style-blocked.html:
 - document.styleSheets should contain an item for the blocked CSS.
 content-security-policy/style-src/style-src-multiple-policies-multiple-hashing-algorithms.html:
 - Violation report status OK.
-content-security-policy/svg/object-in-svg-foreignobject.sub.html:
-- Should throw a securitypolicyviolation
-- "[harness] TIMEOUT"
 content-security-policy/wasm-unsafe-eval/default-src-blocks-wasm-streaming.any.js:
 - "[dedicatedworker] WebAssembly.compileStreaming() is blocked"
 - "[dedicatedworker] WebAssembly.instantiateStreaming() is blocked"
@@ -57466,8 +57216,6 @@ fetch/api/idlharness.https.any.js:
   optional RequestInit)" with the proper type'
 fetch/api/policies/csp-blocked-worker.html:
 - Fetch is blocked by CSP, got a TypeError
-fetch/api/policies/csp-blocked.html:
-- Fetch is blocked by CSP, got a TypeError
 fetch/api/redirect/redirect-keepalive.https.any.js:
 - "[keepalive][iframe][load] mixed content redirect"
 fetch/api/redirect/redirect-origin.any.js:
@@ -61096,8 +60844,6 @@ intersection-observer/transformed-iframe-004-same-origin.html:
 - Target is not visible as it's rotated perpendicularly to viewport
 preload/dynamic-adding-preload-imagesrcset.html:
 - Makes sure that a dynamically added preload with imagesrcset works
-preload/dynamic-adding-preload-nonce.html:
-- link preload without nonce attribute
 preload/link-header-modulepreload.html:
 - "[harness] TIMEOUT"
 - test that a header-preloaded module is loaded and consumed
@@ -61180,13 +60926,6 @@ preload/prefetch-types.https.html:
 - Prefetch as=style should work when consumed as style (https://web-platform.test:8443)
 preload/preload-connect-to-doc.html:
 - preload links only work for documents within browsing contexts
-preload/preload-csp.sub.html:
-- Preload requests are blocked by CSP.
-preload/preload-default-csp.sub.html:
-- Preload requests are blocked by CSP ("default-src 'none').
-preload/preload-dynamic-csp.html:
-- Makes sure that preload requests respect CSP directives that are added after the
-  preload
 preload/preload-error.sub.html:
 - '404 (fetch): preload events'
 - '404 (image): preload events'
@@ -61211,8 +60950,6 @@ preload/preload-imagesrcset-no-href.html:
 - "[harness] TIMEOUT"
 preload/preload-in-data-doc.html:
 - "== preload/preload-in-data-doc-ref.html (a frame the painter never enters)"
-preload/preload-nonce.sub.html:
-- Preload requests without a nonce are blocked by CSP.
 preload/preload-referrer-policy.html:
 - "[harness] TIMEOUT"
 - referrer policy ( -> , header, cross-origin)

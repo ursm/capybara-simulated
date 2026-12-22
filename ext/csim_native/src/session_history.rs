@@ -367,8 +367,9 @@ struct FrameNavigation {
 }
 
 // The entry a frame's navigable is given where it has none (HTML "create a new child navigable", `seed_entry`): its
-// navigable, its parent's, the URL of the document it is at, that document's referrer and an about:srcdoc one's markup
-// (HTML's document state: what a reload or a traversal to the entry makes its document with).
+// navigable, its parent's, the URL of the document it is at, that document's referrer, an about:srcdoc one's markup and,
+// where its URL requires storing it, the policy container it was made with (HTML's document state: what a reload or a
+// traversal to the entry makes its document with).
 #[derive(Clone)]
 struct EntrySeed {
     nav: u32,
@@ -377,6 +378,7 @@ struct EntrySeed {
     referrer: String,
     srcdoc: Option<Arc<str>>,
     origin: String,
+    container: Option<(String, String)>,
 }
 
 #[derive(Default)]
@@ -879,7 +881,7 @@ impl Traversable {
         self.made
     }
 
-    // …made of `seed` (`EntrySeed`): its document's referrer and an about:srcdoc one's markup kept by it where it has none.
+    // …made of `seed` (`EntrySeed`): what its document was made with kept by it where it has none.
     fn seed_entry(&mut self, seed: &EntrySeed) -> Option<u64> {
         let id = self.ensure(seed.nav, seed.parent, &seed.url)?;
         let entry = self.state.entry_mut(id)?;
@@ -891,6 +893,11 @@ impl Traversable {
         }
         if entry.data.text("document_origin").is_none() {
             Arc::make_mut(&mut entry.data).set_text("document_origin", seed.origin.clone());
+        }
+        if let Some((policy, csp)) = seed.container.as_ref().filter(|_| entry.data.text("container_policy").is_none()) {
+            let data = Arc::make_mut(&mut entry.data);
+            data.set_text("container_policy", policy.clone());
+            data.set_text("container_csp", csp.clone());
         }
         Some(id)
     }
@@ -3381,6 +3388,10 @@ fn entry_seeds(arena: &crate::dom::RealmArena, realm: i32) -> Option<(FrameNavig
             referrer: arena.realm_document(at).and_then(|doc| arena.document_states.referrer(doc)).unwrap_or_default().to_owned(),
             srcdoc: arena.live_container(at).and_then(|c| arena.frame_document_srcdoc(c)).map(Into::into),
             origin: arena.realm_state(at).map_or_else(|| "null".to_owned(), |s| s.location.origin().to_owned()),
+            container: arena.realm_state(at).filter(|s| crate::document_init::stores_policy_container(s.location.href())).map(|s| {
+                let policy = arena.realm_document(at).map_or("", |doc| arena.document_referrer_policy(doc));
+                (policy.to_owned(), s.csp.made_with().unwrap_or("").to_owned())
+            }),
         });
         if frame.parent_nav == TOP {
             break;
