@@ -315,7 +315,7 @@ fn select(arena: &RealmArena, sc: &Scroller) -> Option<NodeId> {
         return Some(focused);
     }
     let mut anchor = None;
-    let candidates = if Some(sc.id) == arena.layout_root { vec![sc.id] } else { box_children(arena, sc.id) };
+    let candidates = if Some(sc.id) == arena.layout_root { vec![sc.id] } else { crate::geometry::scrolled_children(arena, sc.id) };
     // (…as deep as the tree it searches: deep_stack.rs)
     crate::deep_stack::on_deep_stack(|| {
         for c in candidates {

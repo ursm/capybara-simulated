@@ -47,7 +47,7 @@ fn cssom_plan(arena: &mut RealmArena, id: NodeId, block: Align, inline: Align) -
         let m = s.get_margin();
         [m.clone_scroll_margin_top(), m.clone_scroll_margin_right(), m.clone_scroll_margin_bottom(), m.clone_scroll_margin_left()].map(|l| f64::from(l.px()))
     });
-    let start = if Some(id) == root { root } else { scrolled_by(arena, id) };
+    let start = if let Some(root) = root.filter(|&r| r == id) { Some((root, true)) } else { scrolled_by(arena, id) };
     align_through(arena, start, |arena| rendered_box(arena, id), margin, block, inline).0
 }
 // …and for a box in the document of the navigable `container` holds — `rect`, in that document's viewport — the
@@ -60,7 +60,7 @@ fn frame_plan(arena: &mut RealmArena, container: NodeId, rect: [f64; 4], block: 
         let e = edges(arena, container).unwrap_or([0.0; 12]);
         Some([x + e[7] + e[3] + rect[0], y + e[4] + e[0] + rect[1], rect[2], rect[3]])
     };
-    align_through(arena, Some(container), in_viewport, [0.0; 4], block, inline)
+    align_through(arena, Some((container, true)), in_viewport, [0.0; 4], block, inline)
 }
 // The moves of every scrolling box from `start` out — the viewport the last — that align the target box (`target`: where
 // it is in the viewport as the boxes stand), grown by `margin`, as `block` and `inline` ask; none past a fixed box, which
@@ -69,7 +69,7 @@ fn frame_plan(arena: &mut RealmArena, container: NodeId, rect: [f64; 4], block: 
 // ancestor of an element in the top layer — is moved for it, as no such scroll would move it.
 fn align_through(
     arena: &mut RealmArena,
-    start: Option<NodeId>,
+    start: Option<(NodeId, bool)>,
     target: impl Fn(&RealmArena) -> Option<[f64; 4]>,
     margin: [f64; 4],
     block: Align,
@@ -79,10 +79,10 @@ fn align_through(
     let [top, right, bottom, left] = margin;
     let mut plan = Plan::default();
     let mut at = start;
-    while let Some(p) = at {
+    while let Some((p, scrolls_it)) = at {
         let is_root = Some(p) == root;
         let pb = arena.get(p).and_then(|n| laid(arena, n)).copied();
-        if is_root || pb.is_some_and(|b| b.clip & CLIP_SCROLLS != 0) {
+        if is_root || scrolls_it && pb.is_some_and(|b| b.clip & CLIP_SCROLLS != 0) {
             if let (Some(port), Some([x, y, w, h])) = (scrollport(arena, p, is_root), target(arena).and_then(|r| rect_in(arena, r, p))) {
                 let [ax, ay] = physical(arena, p, block, inline);
                 let dy = align_delta(y - top - port[1], h + top + bottom, port[3], ay);
@@ -118,12 +118,12 @@ fn if_needed_plan(arena: &mut RealmArena, id: NodeId, nearest: bool) -> Vec<(Nod
         return Vec::new();
     }
     let mut plan = Plan::default();
-    let mut at = Some(id);
-    while let Some(p) = at {
+    let mut at = Some((id, false));
+    while let Some((p, scrolls_it)) = at {
         at = scrolled_by(arena, p);
         let is_root = Some(p) == root;
         let scrolls = arena.get(p).and_then(|n| laid(arena, n)).is_some_and(|b| b.clip & CLIP_SCROLLS != 0);
-        if !is_root && !(p != id && scrolls) {
+        if !is_root && !(scrolls_it && scrolls) {
             continue;
         }
         let visible = if is_root { Some([0.0, 0.0, vw, vh]) } else { laid_out_box(arena, p) };

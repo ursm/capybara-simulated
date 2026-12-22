@@ -128,7 +128,7 @@ impl RealmArena {
             Some(r) => {
                 use crate::layout::{CLIP_SCROLLS, CLIP_X, CLIP_Y};
                 let clip = self.get(r).and_then(|n| crate::geometry::laid(self, n)).map_or(0, |b| b.clip);
-                match clip & (CLIP_X | CLIP_Y) == CLIP_X | CLIP_Y {
+                match clip & (CLIP_X | CLIP_Y) == CLIP_X | CLIP_Y && !self.clips_in_its_content(r) {
                     true if clip & CLIP_SCROLLS != 0 => crate::hit_test::clip_rect_grown(self, r, scrolled)?,
                     true => crate::hit_test::clip_rect(self, r)?,
                     false => crate::geometry::rendered_box(self, r)?,
@@ -136,6 +136,12 @@ impl RealmArena {
             }
         };
         Some(grown(base, margin))
+    }
+
+    // Whether what clips the content of `id` is no box of its own but the anonymous one of its content, inside it: a
+    // fieldset, whose intersection root rectangle is its border box, its content clipped short of that (Chrome and Firefox).
+    fn clips_in_its_content(&self, id: NodeId) -> bool {
+        self.get(id).is_some_and(|n| n.is_html_named("fieldset"))
     }
 
     // A target's bounding box: an SVG graphics element's its stroke's too (svg-stroke-change.html, Chrome and Firefox).
@@ -157,8 +163,9 @@ impl RealmArena {
         let in_svg = |id: NodeId, rect: Option<[f64; 4]>| rect.and_then(|r| crate::svg_geometry::clip_rect(self, id, kept).of(r));
         rect = in_svg(from, rect);
         crate::hit_test::clipping_ancestors(self, from, |at, clip| {
-            if Some(at) == root {
-                reached_root = true;
+            let is_root = Some(at) == root;
+            reached_root |= is_root;
+            if is_root && !self.clips_in_its_content(at) {
                 return false;
             }
             // (…clipped away whole, whether it is under the root still asked)
@@ -173,6 +180,9 @@ impl RealmArena {
                     let (cy, ch) = if clip & crate::layout::CLIP_Y != 0 { (c[1], c[3]) } else { (f64::NEG_INFINITY, f64::INFINITY) };
                     intersect(r, [cx, cy, cw, ch])
                 });
+            }
+            if is_root {
+                return false;
             }
             if let Some(left) = crate::clip_path::clip_bounds(self, at, kept, |edge| if scrollport { grown(edge, scroll) } else { edge }) {
                 rect = rect.and_then(|r| intersect(r, left));

@@ -775,37 +775,22 @@ fn contains_point(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> bool {
 // clips, at its padding edge?
 fn clipped_at(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> bool {
     use crate::layout::{CLIP_X, CLIP_Y};
-    let mut at = id;
-    loop {
-        let Some(node) = arena.get(at) else { return false };
-        let next = match laid(arena, node) {
-            Some(b) if b.out_of_flow != 0 => node.containing_block,
-            _ => box_parent(arena, at),
-        };
-        let Some(next) = next else { return false };
-        // (…an inline box, which an out-of-flow one may be placed against, clips nothing: `overflow` does not apply)
-        let Some(nb) = arena.get(next).and_then(|n| laid(arena, n)) else {
-            at = next;
-            continue;
-        };
-        let clip = nb.clip & (CLIP_X | CLIP_Y);
+    let mut away = false;
+    clipping_ancestors(arena, id, |at, clip| {
         if clip != 0 {
-            let Some([px, py]) = untransformed(arena, next, x, y) else { return true };
-            let Some(border) = laid_out_box(arena, next) else { return false };
-            let [left, top, w, h] = crate::geometry::clip_edge(arena, next, border);
-            let [right, bottom] = [left + w, top + h];
-            if clip & CLIP_X != 0 && (px < left || px >= right) {
-                return true;
-            }
-            if clip & CLIP_Y != 0 && (py < top || py >= bottom) {
-                return true;
-            }
-            if clip == CLIP_X | CLIP_Y && crate::clip_path::clips_corner(arena, next, x, y) {
-                return true;
-            }
+            let Some([px, py]) = untransformed(arena, at, x, y) else {
+                away = true;
+                return false;
+            };
+            let Some(border) = laid_out_box(arena, at) else { return false };
+            let [left, top, w, h] = crate::geometry::clip_edge(arena, at, border);
+            away = (clip & CLIP_X != 0 && (px < left || px >= left + w))
+                || (clip & CLIP_Y != 0 && (py < top || py >= top + h))
+                || (clip == CLIP_X | CLIP_Y && crate::clip_path::clips_corner(arena, at, x, y));
         }
-        at = next;
-    }
+        !away
+    });
+    away
 }
 // Is `id`'s rendered box CLIPPED AWAY whole — outside the padding box of a box that clips it (in its containing-block
 // chain, as `clipped_at` reads it), in an axis that box clips? What `click_point` asks before it asks of a point.
@@ -823,24 +808,29 @@ pub(crate) fn clipped_away(arena: &RealmArena, id: NodeId) -> bool {
     away
 }
 // The boxes `id`'s containing-block chain passes up through, nearest first — an out-of-flow box's containing block, any
-// other's box parent — each told to `visit` with the axes it CLIPS in (`CLIP_X` / `CLIP_Y`, or 0): `visit` answers
-// whether to go on.
+// other's box parent — each told to `visit` with the axes it CLIPS it in (`CLIP_X` / `CLIP_Y`, or 0: an inline box,
+// which `overflow` does not apply to, and a fieldset's rendered legend by its own fieldset, whose `overflow` is its
+// anonymous content box's, HTML §15.3.12): `visit` answers whether to go on.
 pub(crate) fn clipping_ancestors(arena: &RealmArena, id: NodeId, mut visit: impl FnMut(NodeId, u8) -> bool) {
-    use crate::layout::{CLIP_X, CLIP_Y};
     let mut at = id;
     loop {
         let Some(node) = arena.get(at) else { return };
-        let next = match laid(arena, node) {
+        let b = laid(arena, node);
+        let next = match b {
             Some(b) if b.out_of_flow != 0 => node.containing_block,
             _ => box_parent(arena, at),
         };
         let Some(next) = next else { return };
-        let clip = arena.get(next).and_then(|n| laid(arena, n)).map_or(0, |b| b.clip & (CLIP_X | CLIP_Y));
+        let clip = if b.is_some_and(|b| b.legend) { 0 } else { clip_axes(arena, next) };
         if !visit(next, clip) {
             return;
         }
         at = next;
     }
+}
+// …the axes `id`'s box clips its content in.
+pub(crate) fn clip_axes(arena: &RealmArena, id: NodeId) -> u8 {
+    arena.get(id).and_then(|n| laid(arena, n)).map_or(0, |b| b.clip & (crate::layout::CLIP_X | crate::layout::CLIP_Y))
 }
 // …and the box a clipping one clips to (`clip_edge`), in viewport coordinates (transformed).
 pub(crate) fn clip_rect(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {

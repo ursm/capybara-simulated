@@ -627,6 +627,35 @@ RSpec.describe 'save_screenshot', engine_global: true do
     expect(s.evaluate_script("document.querySelector('video').getBoundingClientRect().width")).to eq(2)
   end
 
+  # A fieldset's block-start border is painted across the middle of its legend, its background from there on, and none of
+  # it behind the legend's border box at its static position (HTML §15.3.12) — round corners, a border wider than the
+  # legend, a vertical fieldset, a legend moved off its gap and one its fieldset does not clip, and an outline round the
+  # border box, legend and all, where a shadow is of the border's own box. Chrome and Firefox paint each of these pixels
+  # alike.
+  it "paints a fieldset's border across its legend, with a gap behind it" do
+    s = page_with(
+      %w[a b c d e f g].map {|id| "<fieldset id=#{id}><legend></legend></fieldset>" }.join,
+      css: 'fieldset{position:absolute;margin:0;padding:0;box-sizing:border-box;min-width:0;width:100px;border:4px solid #f00;background:#ff0}legend{padding:0;width:30px;height:20px}' \
+           '#a{left:10px;top:10px;height:60px}#a>legend{margin-left:20px}' \
+           '#b{left:120px;top:10px;height:60px;border-radius:12px}#b>legend{margin-left:20px}' \
+           '#c{left:10px;top:90px;height:60px;border-top-width:40px}' \
+           '#d{left:120px;top:90px;width:60px;height:80px;writing-mode:vertical-rl}#d>legend{width:20px;height:30px;margin-top:20px}' \
+           '#e{left:200px;top:90px;height:60px}#e>legend{position:relative;left:50px;background:#00f}' \
+           '#f{left:10px;top:170px;height:60px;overflow:hidden}#f>legend{background:#00f}' \
+           '#g{left:120px;top:180px;height:60px;outline:3px solid #00f;box-shadow:0 0 0 2px #0f0}#g>legend{margin-left:20px}'
+    )
+    white, red, yellow, blue, green = [255, 255, 255], [255, 0, 0], [255, 255, 0], [0, 0, 255], [0, 255, 0]
+    shot(s) do |_img, px, _path|
+      expect([[12, 12], [12, 20], [45, 20], [90, 20], [90, 30], [45, 68]].map {|x, y| px.call(x, y) }).to eq([white, red, yellow, red, yellow, red])
+      expect([[121, 19], [125, 30], [155, 20], [190, 20]].map {|x, y| px.call(x, y) }).to eq([white, yellow, yellow, red])
+      expect([[12, 92], [20, 95], [20, 110], [20, 126], [60, 110]].map {|x, y| px.call(x, y) }).to eq([red, yellow, yellow, yellow, red])
+      expect([[178, 100], [168, 100], [168, 125], [168, 160], [122, 130]].map {|x, y| px.call(x, y) }).to eq([white, red, yellow, red, red])
+      expect([[210, 100], [260, 100], [290, 100]].map {|x, y| px.call(x, y) }).to eq([yellow, blue, red])
+      expect([[20, 172], [20, 189], [80, 172], [80, 180]].map {|x, y| px.call(x, y) }).to eq([blue, blue, white, red])
+      expect([[190, 178], [190, 183], [190, 187], [190, 190], [155, 187], [155, 190]].map {|x, y| px.call(x, y) }).to eq([blue, white, green, red, green, yellow])
+    end
+  end
+
   # A `border-radius` rounds the background inside the curve of the border edge, the borders between it and the curve
   # of the padding edge — each side's colour up to the line from one corner to the other, a transparent side's part
   # left unpainted (a spinner's gap) — and what an `overflow:

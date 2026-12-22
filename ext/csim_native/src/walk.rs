@@ -64,7 +64,7 @@ impl WalkDisplay for style::properties::style_structs::Box {
             }
             DisplayInside::Flow if tag == "button" && matches!(d.outside(), DisplayOutside::Inline) => Display::InlineBlock,
             // (…and a `<fieldset>` a list item behaves as an inline-block or a flow-root, as its outer type says, and so no
-            // list item: HTML §15.3.13)
+            // list item: HTML §15.3.12)
             DisplayInside::Flow if tag == "fieldset" && d.is_list_item() => {
                 if matches!(d.outside(), DisplayOutside::Inline) { Display::InlineBlock } else { Display::FlowRoot }
             }
@@ -2325,9 +2325,13 @@ impl<'a> Walk<'a> {
     // and a generated box's, its text. A
     // `display: contents` child generates NO box: it is replaced by its own children, in its place (CSS Display 3
     // §3.1), so the plain name is the one that looks through — every box-level enumeration asks it.
+    // (…but a fieldset's rendered legend, which is no part of its content: `legend_record`)
     fn children(&self, id: NodeId) -> std::vec::IntoIter<NodeId> {
         let mut out = Vec::new();
         self.push_children(id, &mut out);
+        if self.node(id).is_html_named("fieldset") {
+            out.retain(|&c| !self.rendered_legend(c));
+        }
         out.into_iter()
     }
     fn push_children(&self, id: NodeId, out: &mut Vec<NodeId>) {
@@ -2446,6 +2450,19 @@ impl<'a> Walk<'a> {
         [stretched(pos.justify_self.0, ppos.justify_items.computed.0.0), stretched(pos.align_self.0, ppos.align_items.0)]
     }
 
+    // The record of the rendered legend of the fieldset `id`, at record `idx`, where it has one: the first of its children
+    // wherever it is in the tree, and out of the flow of the others, whose formatting context — the anonymous fieldset
+    // content box's (HTML §15.3.12) — it is no part of. The layout puts it over the block-start border (`Input::legend_spill`).
+    fn legend_record(&mut self, id: NodeId, idx: i32, style: &ComputedValues) -> Step {
+        let mut boxes = Vec::new();
+        self.push_children(id, &mut boxes);
+        let Some(legend) = boxes.into_iter().find(|&c| self.rendered_legend(c)) else { return Ok(()) };
+        let at = self.inputs.len();
+        self.child_box(legend, idx, style, Part::Flow)?;
+        self.inputs[at].out_of_flow = crate::layout::OOF_LEGEND;
+        Ok(())
+    }
+
     // How a rendered legend sits across its fieldset (`Input::legend_align`): by its `justify-self`
     // where that is `left` / `center` / `right`, by its margins otherwise; 0 for any other element.
     fn legend_align(&self, id: NodeId, style: &ComputedValues) -> u8 {
@@ -2461,7 +2478,7 @@ impl<'a> Walk<'a> {
         }
     }
 
-    // Whether `id` is a fieldset's RENDERED LEGEND (HTML §15.3.13, geometry.rs `rendered_legend`): the first child BOX of the
+    // Whether `id` is a fieldset's RENDERED LEGEND (HTML §15.3.12, geometry.rs `rendered_legend`): the first child BOX of the
     // fieldset's box that is a `<legend>`, neither floated nor absolutely positioned — so one that generates no box is
     // passed over, one reached through a `display: contents` wrapper or a slot counts, and a box-less fieldset has none.
     fn rendered_legend(&self, id: NodeId) -> bool {
@@ -2782,6 +2799,9 @@ impl<'a> Walk<'a> {
         self.rec_index.insert(id, idx);
         if display.is_list_item() {
             self.marker_record(id, idx)?;
+        }
+        if tag == "fieldset" {
+            self.legend_record(id, idx, &style)?;
         }
         if let Some(intrinsic) = intrinsic {
             return self.replaced(id, idx, &style, intrinsic);
@@ -3932,7 +3952,9 @@ impl<'a> Walk<'a> {
         let parent = self.layout_parent(id).filter(|&p| self.node(p).kind == NodeKind::Element)?;
         let style = self.style(parent).ok()?;
         let inline = || legacy_box(&style) && self.style(id).is_ok_and(|own| legacy_inline_child(&own));
-        (self.laid_display(parent, style.get_box()).is_item_container() && !self.details_content(parent, id) && !inline()).then_some(style)
+        // (…nor is a fieldset's rendered legend an item)
+        let apart = || self.details_content(parent, id) || self.rendered_legend(id);
+        (self.laid_display(parent, style.get_box()).is_item_container() && !apart() && !inline()).then_some(style)
     }
     // …and that of an `inside` one.
     fn items_container(&self, id: NodeId, inside: DisplayInside) -> Option<Arc<ComputedValues>> {
@@ -5979,7 +6001,7 @@ impl<'a> Walk<'a> {
         if self.arena.vertical_seen.get() && self.wm(id) != self.outer_wm(id) {
             return true;
         }
-        if self.item_container(id).is_some() {
+        if self.item_container(id).is_some() || self.rendered_legend(id) {
             return true;
         }
         use style::values::computed::{Contain, ContainerType};
@@ -6234,6 +6256,7 @@ pub(crate) fn fresh_record() -> Input {
         auto_margins: 0,
         legacy_align: 0,
         legend_align: 0,
+        legend_spill: 0.0,
         indent_px: 0.0,
         indent_frac: 0.0,
         indent_hanging: false,

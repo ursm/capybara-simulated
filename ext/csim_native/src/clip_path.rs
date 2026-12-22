@@ -12,7 +12,7 @@ use rustc_hash::FxHashMap;
 use crate::canvas::Region;
 use crate::canvas_path::Ring;
 use crate::dom::{NodeId, RealmArena};
-use crate::geometry::{box_style, edges, is_boxless, laid_frags, laid_out_box, render_parent};
+use crate::geometry::{box_style, declared_edges, is_boxless, laid_frags, laid_out_box, render_parent};
 use crate::intersection::intersect;
 use crate::svg_geometry::{Shape, Within};
 use style::properties::ComputedValues;
@@ -148,7 +148,7 @@ fn clips_away(arena: &RealmArena, id: NodeId, [x, y]: [f64; 2]) -> bool {
             return true;
         }
     }
-    let reference = |of: Reference| reference_box(&s, border, edges(arena, id).unwrap_or([0.0; 12]), of);
+    let reference = |of: Reference| reference_box(&s, border, declared_edges(arena, id).unwrap_or([0.0; 12]), of);
     !path_leaves(arena, id, &s.get_svg().clip_path, reference, p, |clip| {
         // (…the user space of a `<clipPath>` a CSS box refers to: from the top left corner of its border box, unzoomed)
         let zoom = f64::from(s.effective_zoom.value());
@@ -178,7 +178,7 @@ fn own_region(arena: &RealmArena, id: NodeId) -> Option<Region> {
         let [right, bottom] = [side(&rect.right, bw), side(&rect.bottom, bh)];
         regions.push(Region::Fill(Shape::Rect([bx + left, by + top, (right - left).max(0.0), (bottom - top).max(0.0)]).rings(), false));
     }
-    let reference = |of: Reference| reference_box(&s, border, edges(arena, id).unwrap_or([0.0; 12]), of);
+    let reference = |of: Reference| reference_box(&s, border, declared_edges(arena, id).unwrap_or([0.0; 12]), of);
     // (…a `<clipPath>`'s user space from the top left corner of the border box, unzoomed)
     let zoom = f64::from(s.effective_zoom.value());
     let clip_path = path_region(arena, id, &s.get_svg().clip_path, reference, |clip| {
@@ -216,7 +216,8 @@ fn rounded_edge(arena: &RealmArena, id: NodeId, s: &ComputedValues, edge: Refere
     if arena.get(id).and_then(|n| laid_frags(arena, n)).is_some_and(|f| f.len() > 1) {
         return None;
     }
-    let (rect, corners) = reference_box(s, laid_out_box(arena, id)?, edges(arena, id).unwrap_or([0.0; 12]), edge);
+    let area = crate::geometry::border_area(arena, id, laid_out_box(arena, id)?);
+    let (rect, corners) = reference_box(s, area.rect, area.edges, edge);
     Some(Shape::rounded(rect, corners))
 }
 // …the border and padding edges of `id`'s box as rings, where it has rounded corners: what the painter fills its

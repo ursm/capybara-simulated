@@ -657,4 +657,83 @@ RSpec.describe 'layout box model' do
         [[0, 0, 200, 0], [0, 0, 200, 50]]
     )
   end
+
+  # "Furthermore, the inner size is always floored at zero" (CSS Box Sizing 3 §3.1): a border box is its padding and borders
+  # at least, a flex or grid container's as a block's.
+  it 'keeps a box capped below its padding and borders as tall as they are, whatever lays its content out' do
+    capped = 'padding:10px;border:1px solid;max-height:5px;box-sizing:border-box'
+    expect_boxes(
+      %(<div class="m" style="display:block;#{capped}"><div class="m">x</div></div>) =>
+        [[0, 0, 300, 22], [11, 11, 278, 22]],
+      %(<div class="m" style="display:grid;#{capped}"><div class="m">x</div></div>) =>
+        [[0, 0, 300, 22], [11, 11, 278, 22]],
+      %(<div class="m" style="display:flex;#{capped}"><div class="m">x</div></div>) =>
+        [[0, 0, 300, 22], [11, 11, 10, 0]],
+      %(<div class="m" style="display:flex;flex-direction:column;#{capped}"><div class="m">x</div></div>) =>
+        [[0, 0, 300, 22], [11, 11, 278, 22]],
+      %(<div class="m" style="display:grid"><div class="m" style="display:block;#{capped}"><div class="m">x</div></div></div>) =>
+        [[0, 0, 300, 22], [0, 0, 300, 22], [11, 11, 278, 22]]
+    )
+  end
+  # The width available to a shrink-to-fit box is the containing block's less its margins (CSS 2.2 §10.3.7, §10.3.9),
+  # whatever makes it shrink. Chrome's and Firefox's figures.
+  it 'shrinks a box to the room its margins leave' do
+    text = 'aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr'
+    expect_boxes(
+      %(<div class="m" style="float:left;margin:0 20px">#{text}</div>) =>
+        [[20, 0, 260, 44]],
+      %(<div class="m" style="position:absolute;margin:0 20px">#{text}</div>) =>
+        [[20, 0, 509, 22]],
+      %(<div class="m" style="width:fit-content;margin:0 20px">#{text}</div>) =>
+        [[20, 0, 260, 44]],
+      %(<div class="m" style="display:inline-block;margin:0 2px">#{text}</div>) =>
+        [[2, 0, 296, 44]],
+      %(<div class="m" style="display:inline-flex;margin:0 20px">#{text}</div>) =>
+        [[20, 0, 260, 44]],
+      %(<div class="m" style="display:inline-grid;margin:0 20px">#{text}</div>) =>
+        [[20, 0, 260, 44]],
+      %(<div class="m" style="position:relative;width:200px;height:20px"><div class="m" style="position:absolute;margin:0 20px">#{text}</div></div>) =>
+        [[0, 0, 200, 20], [20, 0, 160, 88]],
+      %(<div class="m" style="position:relative;width:200px;height:20px"><div class="m" style="position:absolute;margin:0 20px;right:0">#{text}</div></div>) =>
+        [[0, 0, 200, 20], [20, 0, 160, 88]],
+      %(<div class="m" style="display:inline-table;margin:0 20px">#{text}</div>) =>
+        [[20, 0, 260, 44]],
+      %(<div class="m" style="display:inline-block;margin:0 -20px">#{text}</div>) =>
+        [[-20, 0, 340, 44]],
+      %(<div class="m" style="display:inline-block;margin:0 10%">#{text}</div>) =>
+        [[30, 0, 240, 66]],
+      %(<div class="m" style="display:inline-block;width:fit-content;margin:0 20px">#{text}</div>) =>
+        [[20, 0, 260, 44]],
+      %(<fieldset class="m" style="display:inline-block">#{text}</fieldset>) =>
+        [[2, 0, 296, 64]]
+    )
+  end
+  # …and one with neither inset given to the room past its static position: "set 'left' to the static position" (§10.3.7).
+  # Chrome's and Firefox's figures.
+  it 'shrinks an out-of-flow box to the room past its static position' do
+    expect_boxes(
+      '<div class="m" style="width:200px;position:relative;height:50px;text-align:center"><div class="m" style="position:absolute">some text that is long enough to wrap in it</div></div>' =>
+        [[0, 0, 200, 50], [0, 0, 200, 66]],
+      '<div class="m" style="width:200px;position:relative;height:50px;direction:rtl">abcdef <span class="m" style="position:absolute;margin-right:-20px">some text that is long enough to wrap in it</span></div>' =>
+        [[0, 0, 200, 50], [0, 0, 162, 66]],
+      '<div class="m" style="width:200px;position:relative;height:50px;padding-left:30px"><div class="m" style="position:absolute;margin:0 10px">some text that is long enough to wrap in it</div></div>' =>
+        [[0, 0, 230, 50], [40, 0, 180, 66]],
+      '<div class="m" style="width:60px;position:relative;height:50px"><div style="padding-left:50px"><div class="m" style="position:absolute">some text that is long enough to wrap in it</div></div></div>' =>
+        [[0, 0, 60, 50], [50, 0, 58, 198]],
+      '<div class="m" style="width:200px;position:relative;height:50px;text-align:center"><span class="m" style="position:absolute">some text that is long enough to wrap in it</span></div>' =>
+        [[0, 0, 200, 50], [100, 0, 100, 110]],
+      '<div class="m" style="width:200px;position:relative;height:50px;text-align:center">ab<span class="m" style="position:absolute">some text that is long enough to wrap in it</span></div>' =>
+        [[0, 0, 200, 50], [110, 0, 90, 132]],
+      '<div class="m" style="width:200px;position:relative;height:50px;display:flex;justify-content:center"><div class="m" style="position:absolute;margin:0 10px">some text that is long enough to wrap in it</div></div>' =>
+        [[0, 0, 200, 50], [10, 0, 180, 66]],
+      '<div class="m" style="width:200px;position:relative;height:50px"><div style="overflow:auto;width:100px;margin-left:60px"><div class="m" style="position:absolute;width:fit-content">some text that is long enough to wrap in it</div></div></div>' =>
+        [[0, 0, 200, 50], [60, 0, 140, 66]],
+      '<div style="width:200px;position:relative;height:80px"><div class="m" style="display:flex;margin:0 10px 0 40px;padding:0 15px"><div class="m" style="position:absolute">some text that is long enough to wrap in it</div></div></div>' =>
+        [[40, 0, 150, 0], [55, 0, 145, 66]],
+      '<div style="width:200px;position:relative;height:80px"><div class="m" style="display:flex;margin:0 10px 0 40px;direction:rtl"><div class="m" style="position:absolute">some text that is long enough to wrap in it</div></div></div>' =>
+        [[40, 0, 150, 0], [0, 0, 190, 66]],
+      '<div style="width:200px;position:relative;height:80px"><div class="m" style="display:grid;margin:0 10px 0 40px"><div class="m" style="position:absolute">some text that is long enough to wrap in it</div></div></div>' =>
+        [[40, 0, 150, 0], [40, 0, 160, 66]]
+    )
+  end
 end
