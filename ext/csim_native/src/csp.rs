@@ -304,6 +304,9 @@ fn http_scheme(scheme: &str) -> bool {
 fn scheme_part_matches(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b) || matches!((a, b), ("http", "https") | ("ws", "wss" | "http" | "https") | ("wss", "https"))
 }
+// "host-part matches" (§6.7.2.10), but for its first step, "If host is not a domain, return "Does Not Match"": an IP address
+// is matched as a domain is, as Chrome 159 and Firefox 162 match it (measured 2026-12-22, `127.0.0.1:18999` and
+// `127.0.0.2:18999`) — a Capybara server's own address, which a page's policy may name.
 fn host_part_matches(pattern: &str, host: &str) -> bool {
     if pattern == "*" {
         return true;
@@ -856,6 +859,13 @@ mod tests {
         assert!(!blocked(&mut csp, "data:image/png,x", "image"));
         assert!(blocked(&mut csp, "http://site.test:8000/a.js", "script"));
         assert!(!blocked(&mut csp, "http://evil.test/f.woff", "font"));
+    }
+
+    #[test]
+    fn a_request_to_an_ip_address_matches_a_host_source_naming_it() {
+        let mut csp = list("script-src http://127.0.0.1:3000");
+        assert!(!csp.request_blocked(&request("http://127.0.0.1:3000/a.js", "script"), None));
+        assert!(csp.request_blocked(&request("http://127.0.0.2:3000/a.js", "script"), None));
     }
 
     #[test]
