@@ -20,14 +20,14 @@ resolver = "2"
 [patch.crates-io]
 rav1d                = {git = "https://github.com/ursm/rav1d", rev = "ef117794894c035b8654b725845c745ba88c1bfe"}
 html5ever            = {git = "https://github.com/ursm/html5ever", rev = "d6706ec59de31d3380b02b3cb200b858b684c986"}
-stylo                = {git = "https://github.com/ursm/stylo", rev = "0e25b5298d039d2adb3a62151d73b4c007d88c6d"}
-stylo_derive         = {git = "https://github.com/ursm/stylo", rev = "0e25b5298d039d2adb3a62151d73b4c007d88c6d"}
-stylo_traits         = {git = "https://github.com/ursm/stylo", rev = "0e25b5298d039d2adb3a62151d73b4c007d88c6d"}
-stylo_atoms          = {git = "https://github.com/ursm/stylo", rev = "0e25b5298d039d2adb3a62151d73b4c007d88c6d"}
-stylo_dom            = {git = "https://github.com/ursm/stylo", rev = "0e25b5298d039d2adb3a62151d73b4c007d88c6d"}
-stylo_static_prefs   = {git = "https://github.com/ursm/stylo", rev = "0e25b5298d039d2adb3a62151d73b4c007d88c6d"}
-stylo_malloc_size_of = {git = "https://github.com/ursm/stylo", rev = "0e25b5298d039d2adb3a62151d73b4c007d88c6d"}
-selectors            = {git = "https://github.com/ursm/stylo", rev = "0e25b5298d039d2adb3a62151d73b4c007d88c6d"}
-servo_arc            = {git = "https://github.com/ursm/stylo", rev = "0e25b5298d039d2adb3a62151d73b4c007d88c6d"}
-to_shmem             = {git = "https://github.com/ursm/stylo", rev = "0e25b5298d039d2adb3a62151d73b4c007d88c6d"}
-to_shmem_derive      = {git = "https://github.com/ursm/stylo", rev = "0e25b5298d039d2adb3a62151d73b4c007d88c6d"}
+stylo                = {git = "https://github.com/ursm/stylo", rev = "eec8227f71312cccb9ba4131d8870d0f1c3cdfb0"}
+stylo_derive         = {git = "https://github.com/ursm/stylo", rev = "eec8227f71312cccb9ba4131d8870d0f1c3cdfb0"}
+stylo_traits         = {git = "https://github.com/ursm/stylo", rev = "eec8227f71312cccb9ba4131d8870d0f1c3cdfb0"}
+stylo_atoms          = {git = "https://github.com/ursm/stylo", rev = "eec8227f71312cccb9ba4131d8870d0f1c3cdfb0"}
+stylo_dom            = {git = "https://github.com/ursm/stylo", rev = "eec8227f71312cccb9ba4131d8870d0f1c3cdfb0"}
+stylo_static_prefs   = {git = "https://github.com/ursm/stylo", rev = "eec8227f71312cccb9ba4131d8870d0f1c3cdfb0"}
+stylo_malloc_size_of = {git = "https://github.com/ursm/stylo", rev = "eec8227f71312cccb9ba4131d8870d0f1c3cdfb0"}
+selectors            = {git = "https://github.com/ursm/stylo", rev = "eec8227f71312cccb9ba4131d8870d0f1c3cdfb0"}
+servo_arc            = {git = "https://github.com/ursm/stylo", rev = "eec8227f71312cccb9ba4131d8870d0f1c3cdfb0"}
+to_shmem             = {git = "https://github.com/ursm/stylo", rev = "eec8227f71312cccb9ba4131d8870d0f1c3cdfb0"}
+to_shmem_derive      = {git = "https://github.com/ursm/stylo", rev = "eec8227f71312cccb9ba4131d8870d0f1c3cdfb0"}
