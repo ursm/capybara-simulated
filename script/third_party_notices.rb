@@ -20,7 +20,6 @@
 
 require 'json'
 require 'open3'
-require 'rubygems'
 require 'yaml'
 
 module ThirdPartyNotices
@@ -128,27 +127,32 @@ module ThirdPartyNotices
     end
   end
 
-  # Every JavaScript package a shipped bundle holds, by `name version`: each record's, one for each bundle the gemspec
-  # ships (and none for a bundle it does not), each package at the version pnpm-lock.yaml resolves.
-  def js_packages
-    shipped = Dir.chdir(ROOT) { Gem::Specification.load('capybara-simulated.gemspec').files.grep(/\.js\z/).sort }
-    records = Dir[File.join(JS_RECORDS, '*.json')].map {|path| JSON.parse(File.read(path)) }
-    recorded = records.map {|record| record['bundle'] }.sort
+  # The records of the bundles the gemspec ships, one for each (and none for a bundle it does not), each package of them
+  # at a version pnpm-lock.yaml resolves — a dependency of the project's own at the version its importer resolves.
+  def js_records
+    shipped  = Dir.chdir(ROOT) { Gem::Specification.load('capybara-simulated.gemspec').files.grep(/\.js\z/).sort }
+    records  = Dir[File.join(JS_RECORDS, '*.json')].map {|path| JSON.parse(File.read(path)) }.sort_by {|record| record['bundle'] }
+    recorded = records.map {|record| record['bundle'] }
     abort "the bundles shipped (#{shipped.join(', ')}) are not those recorded (#{recorded.join(', ')}): build them" unless shipped == recorded
 
-    locked = YAML.safe_load_file(File.join(ROOT, 'pnpm-lock.yaml')).fetch('packages', {}).keys
-    records.flat_map {|record| record['packages'] }.to_h {|package|
-      key = "#{package['name']}@#{package['version']}"
-      abort "#{key} is recorded, but pnpm-lock.yaml resolves no such package: build the bundles" unless locked.include?(key)
-      ["#{package['name']} #{package['version']}", package]
-    }
+    lock     = YAML.safe_load_file(File.join(ROOT, 'pnpm-lock.yaml'))
+    locked   = lock.fetch('packages', {}).keys
+    importer = lock.dig('importers', '.').values_at('dependencies', 'devDependencies').compact.reduce({}, :merge)
+    records.flat_map {|record| record['packages'] }.each do |package|
+      key   = "#{package['name']}@#{package['version']}"
+      own   = importer[package['name']]
+      stale = own ? own['version'].sub(/\(.*/, '') != package['version'] : !locked.include?(key)
+      abort "#{key} is recorded, but pnpm-lock.yaml resolves another version: build the bundles" if stale
+    end
+    records
   end
 
-  def js_bundles = Dir[File.join(JS_RECORDS, '*.json')].map {|path| "`#{JSON.parse(File.read(path))['bundle']}`" }.sort.join(', ')
-
   def render
-    js     = js_packages.sort_by {|key, _| key.downcase }
-    crates = packages.sort_by {|key, _| key.downcase }
+    records = js_records
+    js      = records.flat_map {|record| record['packages'] }.to_h {|package|
+      ["#{package['name']} #{package['version']}", package]
+    }.sort_by {|key, _| key.downcase }
+    crates  = packages.sort_by {|key, _| key.downcase }
     v8     = crates.map(&:last).find {|package| package['name'] == 'v8' }
     abort "the lock's v8 is #{v8 && v8['version']}, V8_COMPONENTS #{V8_VERSION}'s: refresh them" unless v8 && v8['version'] == V8_VERSION
     # (…a text the components share given once, after the list of those it is the text of)
@@ -169,7 +173,7 @@ module ThirdPartyNotices
 
       Every gem of capybara-simulated — the source gem and each platform gem alike — ships the JavaScript packages
       below, bundled (and patched, as script/build_vendor.mjs says) into its JavaScript:
-      #{js_bundles}.
+      #{records.map {|record| "`#{record['bundle']}`" }.join(', ')}.
 
       A platform gem also carries its native extension compiled, and the extension links in the rest of the software
       below; the source gem carries the extension's source, which the install compiles against the same crates. The

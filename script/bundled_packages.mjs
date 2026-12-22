@@ -41,10 +41,10 @@ function describe(dir) {
   return { name: manifest.name, version: manifest.version, license: manifest.license, source: source(manifest), texts };
 }
 
-// Its repository, as a URL a reader can open (`git+https://…/x.git` → `https://…/x`); npm's page for it, where it
-// names none.
+// Its repository, as a URL a reader can open (`git+https://…/x.git` → `https://…/x`); npm's page for it, where it names
+// none, or one of another form (`github:user/repo`, `git@host:…`).
 function source(manifest) {
   const repository = typeof manifest.repository === 'string' ? manifest.repository : manifest.repository?.url;
-  if (!repository) return `https://www.npmjs.com/package/${manifest.name}`;
-  return repository.replace(/^git\+/, '').replace(/\.git$/, '');
+  const url = repository?.replace(/^git\+/, '').replace(/\.git$/, '');
+  return url?.startsWith('https://') ? url : `https://www.npmjs.com/package/${manifest.name}`;
 }
