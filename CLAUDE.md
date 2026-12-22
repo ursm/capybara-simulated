@@ -29,9 +29,8 @@ preserve a quirk (that's rule 2), and don't spend effort chasing
 driver-dependent edge cases just to lift a green count.
 
 This is what lets us make foundational pieces more spec-faithful even
-when it shifts app-test timing — e.g. moving the timer / event-loop model
-from the pragmatic wall-sync clock toward a real HTML event loop (task
-queues + microtask checkpoints + spec timer ordering).
+when it shifts app-test timing — e.g. the event loop and its timer
+ordering (`ext/csim_native/src/timers.rs`).
 
 ### In scope vs out of scope
 
@@ -98,14 +97,12 @@ earned-out before as "a subsystem we don't model", then reverted):
   `rust_declines: true` to opt out), and the layout specs hold each shape to a
   recorded golden (`spec/support/layout_golden.rb`) that also carries Chrome's
   figures where they differ (`script/golden_vs_chrome.rb`).
-- **FLEX SIZING is IN SCOPE** — the "flex / grid track sizing" clause above was
-  written before the box layout existed and was retired 2026-08-31.
-  `flex_row_sizes` / `flex_column_sizes` (`layout.rs`) break lines and distribute
-  free space over `flex-grow` / `flex-shrink` today; the css-flexbox allowlist earns out exactly
-  six `.tentative` files and nothing for sizing, and the ~1000 remaining
-  subtests are coarse-model gaps (e.g. the scrollable overflow region), not a
-  missing algorithm. css-grid is vendored since 2026-12-21 (its testharness
-  files), its failures in scope — only `grid-lanes/` (masonry, an unratified
+- **FLEX SIZING is IN SCOPE** — `flex_row_sizes` / `flex_column_sizes`
+  (`layout.rs`) break lines and distribute free space over `flex-grow` /
+  `flex-shrink`. In css-flexbox only `.tentative` files are earned out, nothing
+  for sizing; the remaining failures are coarse-model gaps (e.g. the scrollable
+  overflow region), not a missing algorithm. css-grid's testharness files are
+  vendored and its failures in scope — only `grid-lanes/` (masonry, an unratified
   Grid 3 draft) is earned out. (See the `flex-sizing-in-scope` memory.)
 - **Text is MEASURED, not estimated** (since v0.8.x): run widths come from the
   font file's own `hmtx` advances and line boxes from its `hhea` metrics, for
@@ -113,18 +110,15 @@ earned-out before as "a subsystem we don't model", then reverted):
   the same machine. So a wrong text width is a bug to diagnose, not "we don't
   have glyph metrics". What is still missing is SHAPING (kerning / ligatures)
   and the real line-breaking algorithm.
-- **Bidi is IN SCOPE** (ruled 2026-12-21) — it used to sit in the SHAPING
-  parenthesis above, and it does not belong there: the Unicode Bidirectional
+- **Bidi is IN SCOPE** — it is not SHAPING: the Unicode Bidirectional
   Algorithm (UAX #9) reorders RUNS by their characters' bidi classes and the
   `direction` / `unicode-bidi` properties, reading no font table, as IDNA reads
   none — the `unicode-bidi` crate, not a shaping engine. Mixed-direction text's
   visual order moves gBCR / Range rects / `elementFromPoint` and the paint, so a
   failing bidi geometry test is a backlog item, not an exclusion. Text with no
   right-to-left character under no `direction: rtl` / `unicode-bidi` skips it.
-- **`display: contents` is MODELED** — the clause above listed it as an
-  unmodelled *rendering* subsystem beside glyph shaping, and that was retired
-  2026-09-20. It generates NO BOX: for layout the element is replaced by its
-  children, in its place (CSS Display 3 §3.1). In the walk, `children`
+- **`display: contents` is MODELED.** It generates NO BOX: for layout the
+  element is replaced by its children, in its place (CSS Display 3 §3.1). In the walk, `children`
   enumerates the children the FLOW lays out, looking through every box-less one
   (`boxless`) to the children that stand in for it, and every box-level consumer
   asks it — block flow, flex and grid item collection, the margin-collapsing run,
@@ -139,8 +133,9 @@ earned-out before as "a subsystem we don't model", then reverted):
   box at all, so it can neither float, establish a context, nor answer a
   geometry read. The raw flat-tree list is `flat_children`, and a caller that
   wants THAT is the exception: the plain name is the looking-through one on
-  purpose, because picking the wrong one by default is how the bug below
-  survived as long as it did.
+  purpose, because picking the raw list by mistake fails silently — a scroller
+  reported unscrollable, a float cleared that comes later, a run that lost its
+  font — with no crash and no decline.
   Thirty-one shapes are held against headless Chrome in
   `spec/display_contents_spec.rb`, every one of them also asserting that the
   Rust walk took the page — inline content on a line,
@@ -155,30 +150,6 @@ earned-out before as "a subsystem we don't model", then reverted):
   percentage-sized pseudos — with the Chrome figures in the
   file, because an argument that lives only in a commit message is the "memory
   of a measurement" this list exists to replace.
-  The gap this entry used to name is CLOSED (2026-09-22) — when TWO layouts
-  still existed, the Rust walk and a JS one, held against each other by parity
-  sweeps, which is what "both engines" and "parity" mean below. A box-less element
-  resolved a USED WIDTH of its own, so a percentage-sized `::before` / `::after`
-  of one resolved against that instead of against the parent's content box —
-  40px where Chrome says 50 — and likewise through `padding`, through a `margin`
-  that is no box's edge at all, and through a declared `width` that replaced the
-  basis outright. A phantom box, and it was the OTHER engine's block flow that
-  kept it: once one enumeration is what lays the children out, there is no box
-  for the percentage to find. `css/cssom/getComputedStyle-pseudo.html` came off
-  the allowlist with it, and the walk took the shapes it used to refuse.
-  The cost of getting there is the lesson worth keeping: the phantom box was
-  load-bearing for every list that had NOT been converted, and the failures it
-  had been hiding were each invisible in a different way. A baseline read
-  `child._lb.y` off a box that no longer existed and killed a corpus file
-  mid-run, so a crash arrived as an ok-count ten lower. The scrollable-overflow
-  walk found no `_lbExt`, skipped the subtree and reported a scroller
-  unscrollable — no mismatch, no decline, no crash. The clearance scan's
-  identity test stopped matching and reported a float written AFTER a box as one
-  it must clear. And the runs spliced out of the element lost its font,
-  `white-space` and `line-height` in BOTH engines at once — right before the
-  flatten and wrong after it, with parity never broken and so no sweep able to
-  see it. Parity is blind to a shared error, and a single enumeration is only
-  safe when the plain name is the one that looks through.
   The allowlist still holds nine subtests mentioning `display: contents`: an
   animation inside one, a flex item's computed `min-width`, five form controls'
   computed `display`, a wheel-event target change, and `commitStyles` in a
