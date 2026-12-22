@@ -20,7 +20,8 @@ export function brand(o, name) {
   new Brand(o, name);
   return o;
 }
-// (…of an object: the polyfill asks it only of one)
+// (…the interface an object is of, undefined for one no class of the polyfill's made — asked only of an object)
+export const brandOf = (o) => Brand.of(o);
 export const hasBrand = (o, name) => Brand.of(o) === name;
 
 // The intrinsics the polyfill reads of a global at call time, taken as this bundle loads, before any page has run: a

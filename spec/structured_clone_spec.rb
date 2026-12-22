@@ -308,6 +308,29 @@ RSpec.describe 'Structured clone of platform objects' do
     expect(out).to eq(%w[DataCloneError DataCloneError])
   end
 
+  # A stream's readers, writers, controllers and queuing strategies are no [Serializable] interface's: each a DataCloneError
+  # in Chrome 159's words (Firefox 162's without the prefix, measured 2026-12-22), never a plain object of its own
+  # properties.
+  it "refuses a stream's readers, writers, controllers and strategies" do
+    session.visit '/'
+    out = probe(<<~JS)
+      let rc, bc, wc, tc;
+      const rs = new ReadableStream({ start(c) { rc = c; } }), bs = new ReadableStream({ type: 'bytes', start(c) { bc = c; } });
+      const ws = new WritableStream({ start(c) { wc = c; } });
+      new TransformStream({ start(c) { tc = c; } });
+      const objects = [
+        rs.getReader(), bs.getReader({ mode: 'byob' }), ws.getWriter(), rc, bc, wc, tc,
+        new CountQueuingStrategy({ highWaterMark: 1 }), new ByteLengthQueuingStrategy({ highWaterMark: 1 })
+      ];
+      return objects.map((o) => { try { structuredClone({ o }); return 'cloned'; } catch (e) { return `${e.name}: ${e.message}`; } });
+    JS
+    expect(out).to eq(%w[
+      ReadableStreamDefaultReader ReadableStreamBYOBReader WritableStreamDefaultWriter ReadableStreamDefaultController
+      ReadableByteStreamController WritableStreamDefaultController TransformStreamDefaultController CountQueuingStrategy
+      ByteLengthQueuingStrategy
+    ].map {|name| "DataCloneError: Failed to execute 'structuredClone' on 'Window': #{name} object could not be cloned." })
+  end
+
   # (…a stream told by its brand, which only the polyfill's classes stamp: a page's object of a stream's slots, a
   # controller's back-reference to it too, is no stream, and so no transferable object at all — of a frame's realm or this)
   it "transfers no page's object of a stream's slots" do
