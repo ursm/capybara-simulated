@@ -235,7 +235,15 @@ fn unstick(shift: &mut [f64; 2], delta: Option<[f64; 2]>) {
 // viewport with the page, and a sticky header stopped covering what it covers.
 fn sticky_delta(arena: &RealmArena, id: NodeId) -> Option<[f64; 2]> {
     let b = laid(arena, arena.get(id)?).filter(|b| b.position == POSITION_STICKY)?;
-    let cb = containing_rect(arena, sticky_containing_block(arena, id)?)?;
+    let cb = sticky_containing_block(arena, id)?;
+    let cb = if b.legend {
+        // (…a fieldset's rendered legend's from its own place, over the border, and no more of it than there is unscrolled)
+        let [x, y, w, h] = content_box(laid(arena, arena.get(cb)?)?);
+        let [left, top] = [x.min(b.x), y.min(b.y)];
+        [left, top, (x + w).max(b.x + b.w) - left, (y + h).max(b.y + b.h) - top]
+    } else {
+        containing_rect(arena, cb)?
+    };
     let port = scrollport(arena, id)?;
     let style = box_style(arena, id)?;
     let pos = style.get_position();
@@ -315,19 +323,31 @@ fn containing_rect(arena: &RealmArena, cb: NodeId) -> Option<[f64; 4]> {
     Some(rect)
 }
 
+// The nearest scroll container around `id` — a fieldset being none to its rendered legend, nor to what is in that
+// (`scrolled_by`).
+fn scroller_around(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
+    let boxed = |at: NodeId| arena.get(at).and_then(|n| laid(arena, n));
+    let mut within = boxed(id);
+    let mut at = render_parent(arena, id);
+    while let Some(p) = at {
+        let b = boxed(p);
+        if b.is_some_and(|b| b.clip & CLIP_SCROLLS != 0) && !within.is_some_and(|b| b.legend) {
+            return Some(p);
+        }
+        within = b.or(within);
+        at = render_parent(arena, p);
+    }
+    None
+}
 // The SCROLLPORT a sticky box sticks within, `[x, y, width, height]` in the document coordinates the boxes are in: its
 // nearest scroll container's padding box inset by its padding (Chrome pins a sticky child of a `border: 10px; padding:
 // 20px` scroller 30px in), or the viewport — each from where its own scroll has moved it to.
 fn scrollport(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
     let root = arena.layout_root?;
-    let mut at = render_parent(arena, id);
-    while let Some(p) = at.filter(|&p| p != root) {
+    if let Some(p) = scroller_around(arena, id).filter(|&p| p != root) {
         let pn = arena.get(p)?;
-        if let Some(b) = laid(arena, pn).filter(|b| b.clip & CLIP_SCROLLS != 0) {
-            let [x, y, w, h] = content_box(b);
-            return Some([x + pn.scroll[0], y + pn.scroll[1], w, h]);
-        }
-        at = render_parent(arena, p);
+        let [x, y, w, h] = content_box(laid(arena, pn)?);
+        return Some([x + pn.scroll[0], y + pn.scroll[1], w, h]);
     }
     // (…the viewport, past the root or past an element in the top layer, the root's sibling)
     let [w, h] = arena.viewport;
@@ -1265,6 +1285,12 @@ pub(crate) fn box_children(arena: &RealmArena, id: NodeId) -> Vec<NodeId> {
     push_box_children(arena, id, &mut out);
     out
 }
+// …those its own scrolling moves: all but a fieldset's rendered legend (`scrolled_by`).
+pub(crate) fn scrolled_children(arena: &RealmArena, id: NodeId) -> Vec<NodeId> {
+    let mut out = box_children(arena, id);
+    out.retain(|&c| !arena.get(c).and_then(|n| laid(arena, n)).is_some_and(|b| b.legend));
+    out
+}
 fn push_box_children(arena: &RealmArena, id: NodeId, out: &mut Vec<NodeId>) {
     let Some(node) = arena.get(id) else { return };
     let [before, after, marker] = node.pseudo_boxes;
@@ -1321,7 +1347,10 @@ pub(crate) fn scroll_size(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
         return Some([w.round(), h.round(), f64::from(u8::from(from_left)), f64::from(u8::from(from_top))]);
     }
     let b = laid(arena, node)?;
-    let e = b.edges.unwrap_or([0.0; 12]);
+    let scrolls = b.clip & CLIP_SCROLLS != 0;
+    // (…its padding box starting inside the border it declares — but a scrolling fieldset scrolls the box of its content
+    // alone, after its legend: Chrome and Firefox)
+    let e = if scrolls { b.edges } else { declared_edges(arena, id) }.unwrap_or([0.0; 12]);
     let [pt, pr, pb, pl, bt, br, bb, bl] = [e[0], e[1], e[2], e[3], e[4], e[5], e[6], e[7]];
     // (…a border-collapse TABLE's region runs to its BORDER box's far corner: Chrome counts the far outer-half border in)
     let to_border = {
@@ -1330,13 +1359,13 @@ pub(crate) fn scroll_size(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
             && style.get_inherited_table().border_collapse == BorderCollapse::Collapse
     };
     let pad = [b.x + bl, b.y + bt, b.x + b.w - if to_border { 0.0 } else { br }, b.y + b.h - if to_border { 0.0 } else { bb }];
+    let pad = [pad[0], pad[1], pad[2].max(pad[0]), pad[3].max(pad[1])];
     let kid = [
         (if ext.outer[0] < b.x { ext.outer[0] } else { pad[0] }).min(ext.kids[0]),
         (if ext.outer[1] < b.y { ext.outer[1] } else { pad[1] }).min(ext.kids[1]),
         (if ext.outer[2] > b.x + b.w { ext.outer[2] } else { pad[2] }).max(ext.kids[2]),
         (if ext.outer[3] > b.y + b.h { ext.outer[3] } else { pad[3] }).max(ext.kids[3]),
     ];
-    let scrolls = b.clip & CLIP_SCROLLS != 0;
     let inflow = if scrolls { [ext.inflow[0] - pl, ext.inflow[1] - pt, ext.inflow[2] + pr, ext.inflow[3] + pb] } else { NO_REACH };
     let axis = |from_start: bool, start: f64, end: f64, kid_start: f64, kid_end: f64, in_start: f64, in_end: f64| {
         if from_start { end.max(kid_end).max(in_end) - start } else { end - start.min(kid_start).min(in_start) }
@@ -1529,14 +1558,7 @@ fn inset_containing_block(arena: &RealmArena, id: NodeId, position: style::compu
             })
         }
         Position::Sticky => {
-            let mut at = render_parent(arena, id);
-            while let Some(p) = at {
-                if arena.get(p).and_then(|n| laid(arena, n)).is_some_and(|b| b.clip & CLIP_SCROLLS != 0) {
-                    return content_rect(arena, p);
-                }
-                at = render_parent(arena, p);
-            }
-            Some([0.0, 0.0, vw, vh])
+            scroller_around(arena, id).map_or(Some([0.0, 0.0, vw, vh]), |p| content_rect(arena, p))
         }
         // (…the root's, the initial containing block: Chrome resolves `top: 10%` on a relative `<html>` to 76.8px)
         _ if Some(id) == arena.layout_root => Some([0.0, 0.0, vw, vh]),
@@ -1713,7 +1735,7 @@ pub(crate) fn edges(arena: &RealmArena, id: NodeId) -> Option<[f64; 12]> {
 // CSSOM reports of its box — `clientTop` "the computed value of the 'border-top-width' property" (CSSOM View §6), its
 // client box and its used height all it holds within that border (Chrome, and Firefox but for the client box of one that
 // scrolls: a legend 30 tall on a 2px border over a 22px line in 4px of padding is a clientHeight of 58, a height of 50).
-fn declared_edges(arena: &RealmArena, id: NodeId) -> Option<[f64; 12]> {
+pub(crate) fn declared_edges(arena: &RealmArena, id: NodeId) -> Option<[f64; 12]> {
     let mut e = edges(arena, id)?;
     if let Some(b) = arena.get(id).and_then(|n| laid(arena, n)).filter(|b| b.legend_spill != 0.0) {
         e[4 + block_start_side(arena, id)] -= b.legend_spill;

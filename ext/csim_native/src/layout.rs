@@ -1349,6 +1349,12 @@ impl Input {
         let Input { height, min_h, max_h, .. } = self.with_percent_sizes(cb_h, cb_h);
         Input { height, min_h, max_h, ..self }
     }
+    // Its in-flow child `k` told of its content box, as `on_basis` does — an orthogonal flow root of the room it has along a
+    // height that is not definite too (`block_room`).
+    fn told_child(&self, k: &Input, content_w: f64, content_h: f64) -> Input {
+        let told = k.on_basis(content_w, content_h);
+        if k.orthogonal && content_h.is_nan() { told.with_inline_room(self.block_room(content_h)) } else { told }
+    }
     // …and, for an orthogonal flow root, its inline sizes, along that height of its containing block's, and the room it has
     // there: what its contribution to an intrinsic width of that block is laid out in, as its layout will be (Chrome and
     // Firefox: a flex item 4px tall is as wide as the lines its vertical text breaks into in 4px).
@@ -5861,7 +5867,7 @@ fn lay_legend(
     if inputs[c].get().pct_h_decl && content_h.is_nan() {
         INDEF_PCT_H_READS.with(|n| n.set(n.get() + 1));
     }
-    inputs[c].set(inputs[c].get().on_basis(content_w, content_h));
+    inputs[c].set(n.told_child(&inputs[c].get(), content_w, content_h));
     resolve_keyword_bounds(c, content_w, inputs, runs, run_texts, grids, children, failed);
     let legend_w = block_child_width(c, content_w, inputs, runs, run_texts, grids, children, failed);
     measure(c, legend_w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
@@ -5870,11 +5876,7 @@ fn lay_legend(
     boxes[c].place_across(block_child_across(&n, &legend, content_left, content_left + content_w, boxes[c].w));
     let (margin, h) = (Input::m(legend.mt), boxes[c].h);
     let space = n.bt.max(margin + h + Input::m(legend.mb));
-    boxes[c].y = match n.bt - h {
-        _ if space > n.bt => margin,
-        spare if spare >= 0.0 => spare / 2.0,
-        spare => margin.clamp(spare, 0.0),
-    };
+    boxes[c].y = if space > n.bt { margin } else { ((n.bt - h) / 2.0).min(n.bt - h - Input::m(legend.mb)).max(margin) };
     inputs[i].set(n.with_legend_spill(space - n.bt));
 }
 
@@ -6163,9 +6165,7 @@ fn measure_contents(
             inputs[c].set(Input { group_pct_h: pct_h_basis, ..k });
         } else if k.out_of_flow == 0 {
             // (…a GRID's item's is its area's height, which `grid.rs` hands it)
-            let on_basis = k.on_basis(content_w, if n.display == DISPLAY_GRID { f64::NAN } else { pct_h_basis });
-            let roomed = k.orthogonal && pct_h_basis.is_nan() && n.display != DISPLAY_GRID;
-            inputs[c].set(if roomed { on_basis.with_inline_room(n.block_room(pct_h_basis)) } else { on_basis });
+            inputs[c].set(if n.display == DISPLAY_GRID { k.on_basis(content_w, f64::NAN) } else { n.told_child(&k, content_w, pct_h_basis) });
             resolve_keyword_bounds(c, content_w, inputs, runs, run_texts, grids, children, failed);
         }
     }
@@ -7345,7 +7345,7 @@ fn flex_column_sizes(
     children: &[Vec<usize>],
     boxes: &mut [Box],
     failed: &std::cell::Cell<bool>,
-) -> Option<Vec<(f64, Option<Relaid>)>> {
+) -> Option<Vec<(f64, f64, Option<Relaid>)>> {
     let cnt = kids.len();
     // (…an item read the way the column runs, an orthogonal one's inline size its main size: `Input::outer`)
     let item = |p: usize| inputs[kids[p]].get().outer();
@@ -7559,7 +7559,7 @@ fn flex_column_sizes(
         }
     }
     // The main sizes, per line.
-    let mut out = vec![(0.0f64, None); cnt];
+    let mut out = vec![(0.0f64, 0.0f64, None); cnt];
     for line in lines.iter() {
         let k_n = line.len();
         let mut taken = gap * k_n.saturating_sub(1) as f64;
@@ -7640,7 +7640,7 @@ fn flex_column_sizes(
             } else {
                 Some(Relaid::Flexed(h))
             };
-            out[p] = (width[p], relaid);
+            out[p] = (width[p], h, relaid);
         }
     }
     Some(out)
@@ -7755,6 +7755,9 @@ fn measure_flex(
     let mut read_indefinite = vec![false; cnt];
     // …and the width each whose contents do not stand as it was measured is still to be laid out at.
     let mut owed: Vec<Option<f64>> = vec![None; cnt];
+    // …and the main size of each item of a column that is laid out taller than it, a fieldset as tall as its legend at least:
+    // what the items after it are placed by (Chrome and Firefox).
+    let mut flexed: Vec<Option<f64>> = vec![None; cnt];
     if !main_is_x {
         // The column's main size: its definite content height, else a min-height FLOOR (NaN = none); lines break
         // against the definite height or a max-height CAP (NaN = one line).
@@ -7774,7 +7777,7 @@ fn measure_flex(
             }
         };
         for &p in &flow {
-            let (w_p, h_p) = sizes[p];
+            let (w_p, main_p, h_p) = sizes[p];
             let lay = |h: f64, boxes: &mut [Box]| {
                 measure(kids[p], w_p, h, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
             };
@@ -7793,6 +7796,9 @@ fn measure_flex(
                     lay(MEASURE_AUTO_HEIGHT, boxes);
                 }
             }
+            // (…itself no shorter than the padding and the border it declares)
+            let main_p = main_p.max(inputs[kids[p]].get().outer().sized_edges_y());
+            flexed[p] = Some(main_p).filter(|&h| boxes[kids[p]].legend_spill != 0.0 && h < boxes[kids[p]].h);
         }
     } else {
         // (…held for the sizing alone, the line each is then in stretching it)
@@ -7826,7 +7832,7 @@ fn measure_flex(
     // stretched below, once its lines have a cross size.
     let main_reverse = n.flex_main_reverse;
     let (mut mo, mut co, mut ml_lead, mut cl_lead) = (Vec::with_capacity(cnt), Vec::with_capacity(cnt), Vec::with_capacity(cnt), Vec::with_capacity(cnt));
-    for &c in &kids {
+    for (p, &c) in kids.iter().enumerate() {
         let cn = inputs[c].get();
         // The LEADING main margin is the one on the main-START side, which a reversed axis puts on the far
         // physical side (a row-reverse item's leading margin is its right margin). The cross is forward here,
@@ -7837,7 +7843,7 @@ fn measure_flex(
             ml_lead.push(Input::m(if main_reverse { cn.mr } else { cn.ml }));
             cl_lead.push(Input::m(cn.mt));
         } else {
-            mo.push(boxes[c].h + Input::m(cn.mt) + Input::m(cn.mb));
+            mo.push(flexed[p].unwrap_or(boxes[c].h) + Input::m(cn.mt) + Input::m(cn.mb));
             co.push(boxes[c].w + Input::m(cn.ml) + Input::m(cn.mr));
             ml_lead.push(Input::m(if main_reverse { cn.mb } else { cn.mt }));
             cl_lead.push(Input::m(cn.ml));
@@ -8090,7 +8096,7 @@ fn measure_flex(
                 at += each_auto; // auto main-start margin
             }
             at += ml_lead[p];
-            let m_size = if main_is_x { boxes[c].w } else { boxes[c].h };
+            let m_size = if main_is_x { boxes[c].w } else { flexed[p].unwrap_or(boxes[c].h) };
             // `at` is the item's abstract border-box start (from main-start). A forward axis maps it
             // straight off the near edge; a reversed axis mirrors it within the main extent (main-start is
             // the far physical edge).

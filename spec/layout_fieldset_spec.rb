@@ -45,6 +45,22 @@ RSpec.describe 'a fieldset with a legend' do
     )
   end
 
+  # …and keeps it inside its margins on a border wide enough for the whole: centred where they leave it there, at the one
+  # it would cross where not. (Firefox's figures again.)
+  it 'holds a legend between its margins on a wide border' do
+    wide = 'border:30px solid;margin:0'
+    expect_boxes(
+      %(<fieldset class="m" style="#{wide}"><legend class="m" style="margin:-15px 0;height:50px">L</legend>b</fieldset>) =>
+        [[0, 0, 300, 98], [42, -10, 14, 50]],
+      %(<fieldset class="m" style="#{wide}"><legend class="m" style="margin:-25px 0 -5px;height:50px">L</legend>b</fieldset>) =>
+        [[0, 0, 300, 98], [42, -15, 14, 50]],
+      %(<fieldset class="m" style="#{wide}"><legend class="m" style="margin:-30px 0 5px;height:50px">L</legend>b</fieldset>) =>
+        [[0, 0, 300, 98], [42, -25, 14, 50]],
+      '<fieldset class="m" style="border:2px solid;margin:0"><legend class="m" style="margin:-20px 0 -10px;height:22px">L</legend>b</fieldset>' =>
+        [[0, 0, 300, 42], [14, -10, 14, 22]]
+    )
+  end
+
   it "takes what the legend rises past the border out of the fieldset's block size" do
     expect_boxes(
       %(<fieldset class="m" style="#{fieldset};height:100px"><legend class="m" style="#{legend}">l</legend><div class="m" style="height:100%">x</div></fieldset>) =>
@@ -75,6 +91,22 @@ RSpec.describe 'a fieldset with a legend' do
     )
   end
 
+  # …but a flex column goes on from the main size it gave the fieldset, not from what the legend makes of it.
+  it 'is followed in a flex column where its flexed size ends' do
+    expect_boxes(
+      '<div class="m" style="display:flex;flex-direction:column;height:300px"><fieldset class="m" style="flex:1;min-height:0"><legend class="m">Filters</legend><div>x</div></fieldset><div class="m" style="height:290px;flex:none">n</div></div>' =>
+        [[0, 0, 300, 300], [2, 0, 296, 40], [16, 0, 71, 22], [0, 20, 300, 290]],
+      '<div class="m" style="display:flex;flex-direction:column-reverse;height:300px"><fieldset class="m" style="flex:1;min-height:0"><legend class="m">Filters</legend><div>x</div></fieldset><div class="m" style="height:290px;flex:none">n</div></div>' =>
+        [[0, 0, 300, 300], [2, 280, 296, 40], [16, 280, 71, 22], [0, -10, 300, 290]],
+      '<div class="m" style="display:flex;flex-direction:column"><fieldset class="m" style="height:0"><legend class="m" style="height:50px">Filters</legend><div>x</div></fieldset><div class="m" style="height:290px;flex:none">n</div></div>' =>
+        [[0, 0, 300, 310], [2, 0, 296, 68], [16, 0, 71, 50], [0, 20, 300, 290]],
+      '<div class="m" style="display:flex;flex-direction:column;height:50px"><fieldset class="m" style="overflow:auto;margin:0"><legend>Name</legend>text here</fieldset><div class="m" style="flex:none;height:100px">next</div></div>' =>
+        [[0, 0, 300, 50], [0, 0, 300, 40], [0, 20, 300, 100]],
+      '<div class="m" style="display:flex;flex-direction:column;height:50px"><fieldset class="m" style="overflow:auto;margin:0;padding:20px;border:5px solid"><legend style="height:70px">Name</legend>text here</fieldset><div class="m" style="flex:none;height:100px">next</div></div>' =>
+        [[0, 0, 300, 50], [0, 0, 300, 115], [0, 50, 300, 100]]
+    )
+  end
+
   it 'makes its intrinsic width that of the wider of the legend and the content, and sits the legend in its padding' do
     expect_boxes(
       %(<fieldset class="m" style="#{fieldset};width:fit-content"><legend class="m" style="#{legend};width:200px">l</legend><div class="m">x</div></fieldset>) =>
@@ -98,6 +130,13 @@ RSpec.describe 'a fieldset with a legend' do
         [[0, 0, 92, 112], [0, 6, 60, 30], [64, 6, 22, 100]],
       %(<fieldset class="m" style="#{fieldset};writing-mode:vertical-rl;height:100px;width:100px"><legend class="m" style="#{legend}">l</legend><div class="m" style="width:50%">x</div></fieldset>) =>
         [[0, 0, 112, 112], [52, 6, 60, 30], [27, 6, 21, 100]]
+    )
+  end
+
+  it 'breaks the lines of a vertical legend in the most the fieldset may be tall' do
+    expect_boxes(
+      '<fieldset class="m" style="max-height:60px;width:fit-content"><legend class="m" style="writing-mode:vertical-rl">bbb ccc ddd</legend>x</fieldset>' =>
+        [[2, 0, 94, 80], [16, 0, 66, 60]]
     )
   end
 
@@ -197,5 +236,74 @@ RSpec.describe 'a fieldset with a legend' do
       [2, 2, 98, 108, '90px', '100px', '2px', -2, 4],
       [2, 2, 208, 88, '200px', '80px', '2px', 4, -2]
     ])
+  end
+  # Its scrolling area is at least the padding box inside the border it declares where it does not scroll, as Firefox has
+  # it (Chrome: 30) — and where it does, the anonymous box of its content's (both).
+  it 'reports the scrolling area of its content box, or its own' do
+    s = visit(<<~HTML)
+      <fieldset><legend>leg</legend><div>x</div></fieldset>
+      <fieldset style="overflow:auto;height:80px"><legend>leg</legend><div>x</div></fieldset>
+      <fieldset style="overflow:auto;height:80px"><legend>leg</legend><div style="height:200px">x</div></fieldset>
+    HTML
+    expect(s.evaluate_script('[...document.querySelectorAll("fieldset")].map((f) => [f.clientHeight, f.scrollHeight])')).to eq([[58, 58], [88, 60], [88, 208]])
+  end
+
+  # A sticky legend sticks to the scrollport around the fieldset, not to the fieldset it is no part of the content of, and
+  # goes no further than the content box ends. Chrome's and Firefox's figures.
+  it 'lets its legend stick to the scroller around it' do
+    s = visit(<<~HTML)
+      <fieldset id="f" style="overflow:auto;height:60px"><legend id="l" style="position:sticky;top:0">leg</legend><div style="height:200px">x</div></fieldset>
+      <div style="height:2000px"></div>
+    HTML
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const y = () => document.getElementById('l').getBoundingClientRect().y;
+        document.getElementById('f').scrollTop = 20;
+        return [0, 15, 60].map((to) => { scrollTo(0, to); return y(); });
+      })()
+    JS
+    expect(got).to eq([0, 0, -24])
+  end
+
+  # …and a clip path's reference boxes are inside the border it declares. Chrome's and Firefox's figures.
+  it 'clips to the padding box and the content box inside its declared border' do
+    s = visit(<<~HTML)
+      <fieldset id="a" style="height:40px;clip-path:inset(0) padding-box"><legend id="l">leg</legend></fieldset>
+      <fieldset id="b" style="clip-path:inset(0) content-box"><legend id="m">leg</legend><div id="d">x</div></fieldset>
+    HTML
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const hit = (box, y) => document.elementFromPoint(10, document.getElementById(box).getBoundingClientRect().y + y).id;
+        return [1, 4, 20].map((y) => hit('a', y)).concat([4, 8, 20, 40].map((y) => hit('b', y)));
+      })()
+    JS
+    expect(got).to eq(['', 'l', 'l', '', 'm', 'm', 'd'])
+  end
+
+  # The fieldset itself clips nothing, its content box does: as an intersection root it is its border box, what is in it
+  # still clipped short of that. Chrome's and Firefox's figures.
+  it 'is an intersection root of its border box' do
+    s = visit('<fieldset id="f" style="overflow:auto;height:60px"><legend>leg</legend><div id="t" style="height:200px">x</div></fieldset>')
+    s.execute_script(<<~JS)
+      const rect = (r) => [r.x, r.y, r.width, r.height];
+      new IntersectionObserver(([e]) => { window.seen = [rect(e.rootBounds), rect(e.intersectionRect)]; }, {root: document.getElementById('f')})
+        .observe(document.getElementById('t'));
+    JS
+    s.find('#t')
+    expect(s.evaluate_script('window.seen')).to eq([[0, 0, 212, 72], [6, 34, 200, 36]])
+  end
+
+  # …and its scroll is never anchored by the legend, which does not move with it. Chrome's and Firefox's figures.
+  it 'anchors its scroll by its content alone' do
+    s = visit(<<~HTML)
+      <fieldset id="f" style="overflow:auto;height:100px"><legend style="position:relative;top:40px">leg</legend><div id="p" style="height:50px">x</div><div id="q" style="height:400px">y</div></fieldset>
+    HTML
+    s.execute_script(<<~JS)
+      const f = document.getElementById('f');
+      f.scrollTop = 60;
+      requestAnimationFrame(() => requestAnimationFrame(() => { const p = document.getElementById('p'); p.style.height = '90px'; p.className = 'grown'; }));
+    JS
+    s.assert_selector('#p.grown')
+    expect(s.evaluate_script("[document.getElementById('f').scrollTop, document.getElementById('q').getBoundingClientRect().y]")).to eq([100, 24])
   end
 end
