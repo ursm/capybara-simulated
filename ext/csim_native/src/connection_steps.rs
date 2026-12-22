@@ -36,6 +36,7 @@ pub(crate) const CONNECT_REFRESH: u32 = 1 << 16;
 pub(crate) const CONNECT_CONTENT_LANGUAGE: u32 = 1 << 17;
 pub(crate) const CONNECT_CSP: u32 = 1 << 18;
 pub(crate) const CONNECT_BASE: u32 = 1 << 19;
+pub(crate) const CONNECT_COLOR_SCHEME: u32 = 1 << 20;
 
 // What connecting `n` runs (`CONNECT_*`); none for a node that is no element.
 pub(crate) fn connection_steps(n: &NodeData) -> u32 {
@@ -63,6 +64,7 @@ pub(crate) fn connection_steps(n: &NodeData) -> u32 {
             let pragma = |name: &str| n.plain_attr("http-equiv").is_some_and(|v| v.eq_ignore_ascii_case(name));
             flag(pragma("default-style"), CONNECT_DEFAULT_STYLE)
                 | flag(crate::url_ops::names_referrer(n), CONNECT_META_REFERRER)
+                | flag(crate::color_scheme::names_color_scheme(n), CONNECT_COLOR_SCHEME)
                 | flag(pragma("refresh"), CONNECT_REFRESH)
                 | flag(crate::language::sets_content_language(n), CONNECT_CONTENT_LANGUAGE)
                 | flag(crate::csp::sets_policy(n), CONNECT_CSP)

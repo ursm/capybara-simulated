@@ -171,4 +171,9 @@ RSpec.describe 'painted frames' do
     expect_pixels(image, [300, 200] => [30, 30, 30])
     expect((0...60).map {|x| image[x, 30].first }.max).to eq(232) # (…the engine's dark `CanvasText`)
   end
+
+  it 'paints one its `<meta name=color-scheme>` says is dark so too' do
+    session = visit('<meta name=color-scheme content=dark>', css: 'body{background:none}')
+    expect_pixels(shot(session), [300, 200] => [30, 30, 30])
+  end
 end

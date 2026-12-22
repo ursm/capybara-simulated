@@ -1427,6 +1427,8 @@ pub(crate) struct RealmState {
     pub(crate) intersection_observers: crate::intersection_observers::IntersectionObservers,
     // (…the `<object>`s and `<embed>`s whose resource waits for them to be rendered: plugins.rs)
     pub(crate) waiting_plugins: Vec<NodeId>,
+    // (…the `<meta name=color-scheme>`s it has had: color_scheme.rs)
+    pub(crate) color_scheme_metas: Vec<NodeId>,
     // The faces its families resolve to, which its walks and its style engine's font metrics read (`SharedFaces`).
     pub(crate) faces: crate::walk::SharedFaces,
     // The images restyled content uses that no rendering update has fetched yet (rendered.rs `note_css_images`).
@@ -3661,6 +3663,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::frame_navigation::install(scope, ns);
     crate::frame_response::install(scope, ns);
     crate::plugins::install(scope, ns);
+    crate::color_scheme::install(scope, ns);
     crate::worker_import::install(scope, ns);
     crate::load_gates::install(scope, ns);
     crate::document_state::install(scope, ns, context_id);
@@ -4959,6 +4962,7 @@ fn attribute_steps(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, names
     }
     if names.iter().any(|n| matches!(*n, "name" | "content")) {
         arena.meta_referrer_steps(id);
+        arena.meta_color_scheme_steps(id);
     }
     arena.note_style_attributes(id, |name| names.contains(&name));
 }
@@ -5290,6 +5294,7 @@ pub(crate) fn rename_attribute(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: N
     }
     if [old, new].iter().any(|n| matches!(*n, "name" | "content")) {
         arena.meta_referrer_steps(id);
+        arena.meta_color_scheme_steps(id);
     }
 }
 // The attribute stored under `key` of `id` written — `value` set, or (None) removed — and, for one new in a namespace, its

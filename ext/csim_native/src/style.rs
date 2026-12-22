@@ -52,6 +52,7 @@ use style::selector_parser::SnapshotMap;
 use style::servo::attr::{AttrIdentifier, AttrValue as SnapshotValue};
 use style::stylesheets::keyframes_rule::KeyframesStepValue;
 use style::values::specified::animation::{AnimationComposition, AnimationDirection, AnimationFillMode, AnimationPlayState};
+use style::values::specified::color::ColorSchemeFlags;
 use style::values::specified::TransitionBehavior;
 use style::stylesheets::OriginSet;
 use cssparser::{Parser, ParserInput};
@@ -243,6 +244,8 @@ pub(crate) struct StyleEngine {
     // An HTML document (else an XML one, where no type selector or attribute name folds ASCII case).
     html_document: bool,
     screen: Screen,
+    // The page's supported colour schemes its device is made with (`follow_color_schemes`).
+    schemes: ColorSchemeFlags,
     doc: Option<NodeId>,
     // The properties the animations on each element set as of the last look (`reconcile_animated`) — an element whose
     // animations set none has no entry — and how many entries there were when the freed ones were last let go of.
@@ -562,10 +565,18 @@ pub(crate) struct Screen {
     pub(crate) touch: bool,
 }
 
-fn device(faces: crate::walk::SharedFaces, quirks: QuirksMode, screen: Screen) -> Device {
+// …and a page of the supported colour schemes `schemes` (color_scheme.rs), which its `color-scheme: normal`, the initial
+// value, is.
+// (BACKLOG: a `normal` a page DECLARES is parsed to a value of none of them, and shown light. The style engine's own
+// `Device::is_dark_color_scheme` is where the page's belong.)
+fn device(faces: crate::walk::SharedFaces, quirks: QuirksMode, screen: Screen, schemes: ColorSchemeFlags) -> Device {
     use style::servo::media_features::PointerCapabilities;
     let (width, height) = screen.viewport;
     let pointer = if screen.touch { PointerCapabilities::COARSE } else { PointerCapabilities::FINE | PointerCapabilities::HOVER };
+    let mut initial = ComputedValues::initial_values_with_font_override(style::properties::style_structs::Font::initial_values());
+    if !schemes.is_empty() {
+        Arc::make_mut(&mut initial).mutate_inherited_ui().color_scheme.bits = schemes;
+    }
     Device::new(
         MediaType::screen(),
         quirks,
@@ -573,7 +584,7 @@ fn device(faces: crate::walk::SharedFaces, quirks: QuirksMode, screen: Screen) -
         euclid::Size2D::new(width, height),
         euclid::Scale::new(1.0),
         Box::new(crate::style_fonts::Metrics { faces }),
-        ComputedValues::initial_values_with_font_override(style::properties::style_structs::Font::initial_values()),
+        initial,
         PrefersColorScheme::Light,
         pointer,
         pointer,
@@ -592,7 +603,7 @@ pub(crate) fn parse_color(engine: Option<&StyleEngine>, arena: &RealmArena, text
     let device = match engine {
         Some(engine) => engine.stylist.device(),
         None => {
-            made = device(arena.faces.clone(), QuirksMode::NoQuirks, Screen { viewport: (1024.0, 768.0), touch: false });
+            made = device(arena.faces.clone(), QuirksMode::NoQuirks, Screen { viewport: (1024.0, 768.0), touch: false }, ColorSchemeFlags::empty());
             &made
         }
     };
@@ -650,7 +661,7 @@ pub(crate) fn media_matches(engine: Option<&StyleEngine>, arena: &RealmArena, sc
     }
     let quirks = engine.map_or(QuirksMode::NoQuirks, |e| e.quirks);
     let url = crate::cssom_decl::url_data("about:blank");
-    let device = device(arena.faces.clone(), quirks, screen);
+    let device = device(arena.faces.clone(), quirks, screen, ColorSchemeFlags::empty());
     crate::sheets::media_list(media, &url, quirks).evaluate(&device, quirks, &mut style::stylesheets::CustomMediaEvaluator::none())
 }
 
@@ -664,11 +675,12 @@ impl StyleEngine {
         let mut engine = StyleEngine {
             faces: arena.faces.clone(),
             lock: arena.style_lock.0.clone(),
-            stylist: Stylist::new(device(arena.faces.clone(), quirks, screen), quirks),
+            stylist: Stylist::new(device(arena.faces.clone(), quirks, screen, ColorSchemeFlags::empty()), quirks),
             url,
             quirks,
             html_document,
             screen,
+            schemes: ColorSchemeFlags::empty(),
             doc: None,
             animated: rustc_hash::FxHashMap::default(),
             animated_pruned: 0,
@@ -731,15 +743,31 @@ impl StyleEngine {
         if engine.quirks != quirks || engine.screen != screen {
             engine.quirks = quirks;
             engine.screen = screen;
-            // …and the origins whose media queries now answer differently are rebuilt (the stylist says which).
-            let guard = engine.lock.read();
-            let changed =
-                engine.stylist.set_device(device(engine.faces.clone(), quirks, screen), &StylesheetGuards::same(&guard));
-            drop(guard);
-            engine.media_moved(changed);
+            engine.renew_device();
             engine.set_quirks(quirks);
         }
         engine
+    }
+    // A device made for what the document is shown on now, and the origins whose media queries it answers differently
+    // rebuilt (the stylist says which).
+    fn renew_device(&mut self) {
+        let guard = self.lock.read();
+        let device = device(self.faces.clone(), self.quirks, self.screen, self.schemes);
+        let changed = self.stylist.set_device(device, &StylesheetGuards::same(&guard));
+        drop(guard);
+        self.media_moved(changed);
+    }
+    // …for a page whose supported colour schemes are others now, every element's initial `color-scheme` with them.
+    fn follow_color_schemes(&mut self, arena: &RealmArena, doc: NodeId) {
+        if arena.color_scheme_metas.is_empty() && self.schemes.is_empty() {
+            return;
+        }
+        let schemes = arena.color_schemes(doc, &self.url);
+        if schemes != self.schemes {
+            self.schemes = schemes;
+            self.renew_device();
+            self.restyle_all = true;
+        }
     }
 
     // `url` resolved against the document's base URL, as the engine resolves a presentational hint's.
@@ -1131,6 +1159,7 @@ impl StyleEngine {
             return;
         }
         let Some(doc) = self.doc else { return };
+        self.follow_color_schemes(arena, doc);
         let _layout = LayoutThreadState::enter();
         let sheets_moved = {
             let guard = self.lock.read();
