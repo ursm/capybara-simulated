@@ -311,6 +311,8 @@ pub(crate) struct StyleEngine {
     // The elements the traversal found rendered that were `display: none`: their pseudo-elements' styles before it are no
     // before-change styles, there having been none to see.
     redisplayed: RefCell<rustc_hash::FxHashSet<NodeId>>,
+    // Whether a traversal of animated values alone displayed one, whose descendants it leaves unstyled: `ensure_styled`'s.
+    values_displayed: Cell<bool>,
     // Whether a traversal left the root another font or line height since the keyframes in `rem` and `rlh` were last
     // computed (`compute_effects`).
     root_font_moved: Cell<bool>,
@@ -699,6 +701,7 @@ impl StyleEngine {
             lazy_visited: Default::default(),
             lazy_styles: Default::default(),
             redisplayed: Default::default(),
+            values_displayed: Cell::new(false),
             root_font_moved: Cell::new(false),
         };
         engine.stylist.append_stylesheet(ua.sheet, &engine.lock.read());
@@ -1961,8 +1964,12 @@ impl StyleEngine {
         }
         self.update_animations(arena);
         self.compute_effects(arena);
-        // (…which moved the root's font, and a container condition is in `rem`: `traverse_animated`)
-        if self.styled.is_none() {
+        // (…which moved the root's font, and a container condition is in `rem`, or displayed an element whose descendants
+        // are styled now — and may be animated so themselves: `traverse_animated`)
+        for _ in 0..VALUES_ROUNDS {
+            if self.styled.is_some() {
+                break;
+            }
             self.ensure_styled(arena);
             self.update_animations(arena);
             self.compute_effects(arena);
@@ -2488,7 +2495,8 @@ impl StyleEngine {
     // The elements of `restyle` take the values their animations have now, and what inherits them does: an animation-only
     // traversal. It tells no further than the root's children that the root's font moved, so what is in `rem` or `rlh` below a
     // font of its own, or in a shadow tree, is told here, and takes its values in another — and what a container condition in
-    // those units holds, which no animation-only traversal matches, is left to `ensure_styled`.
+    // those units holds, which no animation-only traversal matches, is left to `ensure_styled`, as the descendants of an
+    // element the values displayed are, which it styles none of.
     fn traverse_animated(&mut self, arena: &RealmArena, doc: NodeId, restyle: &[NodeId]) {
         let _layout = LayoutThreadState::enter();
         let moved_before = self.root_font_moved.take();
@@ -2520,6 +2528,9 @@ impl StyleEngine {
             }
         }
         self.root_font_moved.set(moved_before || self.root_font_moved.get());
+        if self.values_displayed.take() {
+            self.styled = None;
+        }
         self.style_lazy_pseudos(arena, true);
     }
 
@@ -3859,6 +3870,11 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
             let hidden = |style: &Option<Arc<ComputedValues>>| style.as_ref().is_some_and(|s| s.get_box().clone_display().is_none());
             if hidden(&before[0]) && !hidden(&after[0]) {
                 engine.redisplayed.borrow_mut().insert(el.id);
+                if context.shared.traversal_flags.for_animation_only() {
+                    unsafe { el.set_dirty_descendants() };
+                    mark_ancestors_dirty(el);
+                    engine.values_displayed.set(true);
+                }
                 // (…its pseudo-elements' animations start, whatever styles those had while it was hidden: stylo looks for a
                 // change of theirs alone)
                 for (pseudo, style) in PSEUDOS.iter().zip(&after[1..]) {
@@ -4697,6 +4713,10 @@ type HintKey = (Vec<crate::hints::Hint>, bool, String, bool);
 
 // How many distinct hint blocks the engine keeps before it starts over (a page has a handful).
 const HINT_BLOCK_LIMIT: usize = 4096;
+
+// How often a flush styles what its animations' values left to style again (`flush`): once for each level of elements that
+// an animated `display` shows within one another, which no page nests this deep; what is left is the next flush's.
+const VALUES_ROUNDS: usize = 8;
 
 // The user-agent style sheet, and what it adds in quirks mode.
 const UA_SHEET: &str = include_str!("ua.css");

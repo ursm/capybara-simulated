@@ -544,8 +544,8 @@ pub(crate) struct Input {
     pub(crate) inset_right: f64,
     pub(crate) inset_bottom: f64,
     pub(crate) inset_left: f64,
-    // A ROOT sized and placed as a float or an absolutely positioned box in the viewport (`ROOT_*`, 0 for neither), its
-    // insets resolved in `inset_*` (NaN for `auto`) and the viewport in `cb_rect`.
+    // A ROOT sized and placed as a float or an absolutely positioned box (`place_out_of_flow`) in the viewport (`ROOT_*`, 0
+    // for neither).
     pub(crate) fits_content: u8,
     // Which of this box's margins are `auto` (1 left, 2 right, 4 top, 8 bottom) — the record carries the mask
     // because a resolved `auto` margin arrives as 0, indistinguishable from a declared one. The slack goes to
@@ -1150,6 +1150,12 @@ impl Input {
     // Any other box's record as it is.
     pub(crate) fn outer(self) -> Input {
         if self.orthogonal { self.turned(false) } else { self }
+    }
+    // Whether it is an absolutely positioned root of a width its content decides, not its declaration nor its two insets.
+    fn fitted_root(&self) -> bool {
+        let outer = self.outer();
+        let between = !is_auto(self.inset_left) && !is_auto(self.inset_right);
+        self.fits_content == ROOT_POSITIONED && is_auto(outer.width) && (outer.width_kw != 0 || !between)
     }
     // This record with a border-box height imposed on it by the flow it sits in (`with_imposed_height`): an orthogonal flow
     // root's inline size, its own frame's width — an auto one (MEASURE_AUTO_HEIGHT) an auto inline size.
@@ -1987,100 +1993,52 @@ pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_text
     // size, as wide as the viewport (Chrome: the html 1024, a horizontal body in it 1008) — and takes its inline size from
     // its content (`orthogonal_inline_size`).
     let [root_cb_w, root_cb_h] = if crate::writing_modes::is_vertical(icb_wm) { [root_cb_h, root_cb_w] } else { [root_cb_w, root_cb_h] };
-    resolve_keyword_bounds(0, root_cb_w, inputs, runs, run_texts, grids, &children, &failed);
-    let root = inputs[0].get();
-    let root_w = if root.orthogonal {
-        used_width(&root, (root_cb_w - Input::m(root.ml) - Input::m(root.mr)).max(0.0))
-    } else if root.fits_content != 0 && root.width.is_nan() {
-        // (…an auto width: the room between its insets where both are set, §10.3.7, else shrink-to-fit in what the set one
-        // leaves)
-        let margins = Input::m(root.ml) + Input::m(root.mr);
-        let (left, right) = (root.inset_left, root.inset_right);
-        if left.is_finite() && right.is_finite() {
-            // (…clamped by its own min / max, as a stretched box is: Chrome's `max-width: 500px` root is 500 wide)
-            let extra = if root.border_box { 0.0 } else { root.edges_x() };
-            let to_border = |v: f64| if is_auto(v) { v } else { v + extra };
-            clamp_min_max((root_cb_w - left - right - margins).max(0.0), to_border(root.min_w), to_border(root.max_w))
-        } else {
-            let room = root_cb_w - [left, right].iter().filter(|v| v.is_finite()).sum::<f64>() - margins;
-            let Some(w) = shrink_to_fit_width(0, room, inputs, runs, run_texts, grids, &children) else {
+    let icb = Frame { origin: [0.0; 2], wm: icb_wm, size: [root_cb_w, root_cb_h] };
+    if inputs[0].get().fits_content == ROOT_POSITIONED {
+        place_out_of_flow(0, 0, icb, inputs, runs, run_texts, grids, &children, &mut boxes, &failed);
+    } else {
+        resolve_keyword_bounds(0, root_cb_w, inputs, runs, run_texts, grids, &children, &failed);
+        let root = inputs[0].get();
+        let (ml, mr) = (Input::m(root.ml), Input::m(root.mr));
+        let root_w = if root.orthogonal {
+            used_width(&root, (root_cb_w - ml - mr).max(0.0))
+        } else if root.fits_content != 0 && root.width.is_nan() {
+            // (…a float's auto width, or its intrinsic keyword's, shrunk to fit)
+            let Some(w) = content_sized_width(0, root_cb_w - ml - mr, inputs, runs, run_texts, grids, &children) else {
                 return Outcome::Unsupported;
             };
-            w
+            used_width(&root, w)
+        } else {
+            block_child_width(0, root_cb_w, inputs, runs, run_texts, grids, &children, &failed)
+        };
+        let root_margins = measure(0, root_w, f64::NAN, inputs, runs, run_texts, grids, &children, &mut boxes, &failed, &mut FloatCtx::new(), 0.0, 0.0);
+        if failed.get() {
+            return Outcome::Unsupported;
         }
-    } else {
-        block_child_width(0, root_cb_w, inputs, runs, run_texts, grids, &children, &failed)
-    };
-    let mut root_fc = FloatCtx::new();
-    let root_margins = measure(0, root_w, f64::NAN, inputs, runs, run_texts, grids, &children, &mut boxes, &failed, &mut root_fc, 0.0, 0.0);
-    if failed.get() {
-        return Outcome::Unsupported;
-    }
-    // …a root placed by the pass itself (a NaN origin): at its leading margin — an `auto` pair splitting
-    // what its width leaves of the initial containing block — and at its top margin collapsed with its first child's.
-    let (root_x, root_y) = if root_x.is_nan() {
-        let n = inputs[0].get();
+        // …a root placed by the pass itself (a NaN origin): at its leading margin — an `auto` pair splitting
+        // what its width leaves of the initial containing block — and at its top margin collapsed with its first child's; a
+        // float at the side it floats to, its margins its own.
         let w = boxes[0].w;
-        let (lm, tm) = if root_from_right { (Input::m(n.mr), Input::m(n.ml)) } else { (Input::m(n.ml), Input::m(n.mr)) };
-        let (lead_auto, trail_auto) = if root_from_right {
-            (n.auto_margins & 2 != 0, n.auto_margins & 1 != 0)
+        (boxes[0].x, boxes[0].y) = if !root_x.is_nan() {
+            (root_x, root_y)
+        } else if root.fits_content != 0 {
+            (if root.fits_content == ROOT_FLOAT_RIGHT { root_cb_w - mr - w } else { ml }, Input::m(root.mt))
         } else {
-            (n.auto_margins & 1 != 0, n.auto_margins & 2 != 0)
-        };
-        // (…an `auto` pair splits the room only on the root's INLINE axis: on its block axis, a vertical root's, it is 0)
-        let lead = if n.auto_margins & 3 == 0 {
-            lm
-        } else if n.orthogonal {
-            if lead_auto { 0.0 } else { lm }
-        } else {
-            auto_margin_split(lead_auto, trail_auto, lm, tm, root_cb_w, w).0
-        };
-        if n.fits_content != 0 {
-            let [cb_w, cb_h] = [n.cb_rect[2], n.cb_rect[3]];
-            let (top, right, bottom, left) = (n.inset_top, n.inset_right, n.inset_bottom, n.inset_left);
-            let (lm, rm, tm, bm) = (Input::m(n.ml), Input::m(n.mr), Input::m(n.mt), Input::m(n.mb));
-            let or0 = |v: f64| if v.is_finite() { v } else { 0.0 };
-            // (…both vertical insets and an auto height: as tall as the room between them, clamped by its min / max-height,
-            // §10.6.4 — Chrome's `inset: 0; max-height: 200px` root is 200 tall)
-            if top.is_finite() && bottom.is_finite() && n.height.is_nan() {
-                let extra = if n.border_box { 0.0 } else { n.edges_y() };
-                let to_border = |v: f64| if is_auto(v) { v } else { v + extra };
-                boxes[0].h = clamp_min_max((cb_h - top - bottom - tm - bm).max(0.0), to_border(n.min_h), to_border(n.max_h));
-            }
-            let h = boxes[0].h;
-            let x = if n.fits_content == ROOT_FLOAT_RIGHT {
-                cb_w - rm - w
-            } else if left.is_finite() && right.is_finite() && n.auto_margins & 3 != 0 {
-                // (…and `auto` margins between both insets share what the width leaves them, §10.3.7)
-                let fixed = if n.auto_margins & 1 != 0 { 0.0 } else { lm } + if n.auto_margins & 2 != 0 { 0.0 } else { rm };
-                let slack = (cb_w - left - right - w - fixed).max(0.0);
-                left + if n.auto_margins & 1 == 0 { lm } else if n.auto_margins & 2 != 0 { slack / 2.0 } else { slack }
-            } else if left.is_finite() || !right.is_finite() {
-                or0(left) + lm
+            let (lm, tm) = if root_from_right { (mr, ml) } else { (ml, mr) };
+            let (left_auto, right_auto) = (root.auto_margins & 1 != 0, root.auto_margins & 2 != 0);
+            let (lead_auto, trail_auto) = if root_from_right { (right_auto, left_auto) } else { (left_auto, right_auto) };
+            // (…an `auto` pair splits the room only on the root's INLINE axis: on its block axis, a vertical root's, it is 0)
+            let lead = if !lead_auto && !trail_auto {
+                lm
+            } else if root.orthogonal {
+                if lead_auto { 0.0 } else { lm }
             } else {
-                cb_w - right - rm - w
+                auto_margin_split(lead_auto, trail_auto, lm, tm, root_cb_w, w).0
             };
-            let y = if top.is_finite() && bottom.is_finite() && n.auto_margins & 12 != 0 {
-                // (…and `auto` margins between both share what the height leaves them, §10.6.4: centred at 240.5 of 681 —
-                // a share that may be NEGATIVE, as the inline axis's may not: Chrome puts a `min-height: 1000px` root in a
-                // 768 viewport at -116)
-                let fixed = if n.auto_margins & 4 != 0 { 0.0 } else { tm } + if n.auto_margins & 8 != 0 { 0.0 } else { bm };
-                let slack = cb_h - top - bottom - h - fixed;
-                top + if n.auto_margins & 4 == 0 { tm } else if n.auto_margins & 8 != 0 { slack / 2.0 } else { slack }
-            } else if top.is_finite() || !bottom.is_finite() {
-                or0(top) + tm
-            } else {
-                cb_h - bottom - bm - h
-            };
-            (x, y)
-        } else {
             (if root_from_right { root_cb_w - w - lead } else { lead }, root_margins.top_only.value())
-        }
-    } else {
-        (root_x, root_y)
-    };
-    (boxes[0].x, boxes[0].y) = (root_x, root_y);
-    place(0, Frame { origin: [0.0; 2], wm: icb_wm, size: [root_cb_w, root_cb_h] }, inputs, runs, run_texts, grids, &children, &mut boxes, &failed);
+        };
+        place(0, icb, inputs, runs, run_texts, grids, &children, &mut boxes, &failed);
+    }
     if failed.get() {
         return Outcome::Unsupported; // an out-of-flow box sized in `place` met a construct the measure declines
     }
@@ -5580,8 +5538,9 @@ fn orthogonal_inline_size(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_te
     let n = inputs[i].get();
     let room = (n.orthogonal_room(n.orth_room) - Input::m(n.mt) - Input::m(n.mb)).max(0.0);
     // (…a child of a root orthogonal to the initial containing block fills it: Chrome's horizontal body in a vertical html
-    // is as wide as the html's column, 1008 in a 1024 viewport, whatever its content)
-    let fills = n.parent == 0 && inputs[0].get().orthogonal && n.width_kw == 0;
+    // is as wide as the html's column, 1008 in a 1024 viewport, whatever its content — but for an absolutely
+    // positioned html fitted to that content itself: Chrome and Firefox)
+    let fills = n.parent == 0 && inputs[0].get().orthogonal && !inputs[0].get().fitted_root() && n.width_kw == 0;
     let auto = if fills {
         room
     } else if !is_auto(n.width) && n.width_kw == 0 {
@@ -10461,7 +10420,8 @@ fn place_out_of_flow(
     let w = ratio_floor(c, used_width(&sized, auto_w), inputs, runs, run_texts, grids, children);
     drop(held);
     measure(c, w, imposed, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
-    let h = boxes[c].h;
+    // (…the size it was laid out at, which a table's columns can have grown past the width asked)
+    let (w, h) = (boxes[c].w, boxes[c].h);
     let across = between.then(|| between_insets(w, [left, avail_w, cb_w], [ml, mr], [am & 1 != 0, am & 2 != 0], n.inset_self[0], !n.cb_block_axis_is_x));
     let down = between_v.then(|| between_insets(h, [top, avail_h, cb_h], [mt, mb], [am & 4 != 0, am & 8 != 0], n.inset_self[1], n.cb_block_axis_is_x));
     let [mx_lead, mx_trail] = across.map_or([ml, mr], |(_, margins)| margins);
@@ -10565,9 +10525,7 @@ fn place_out_of_flow(
     boxes[c].used_margins = if am != 0 { Some([my_lead, mx_trail, my_trail, mx_lead]) } else { None };
     boxes[c].area = area;
     let n = inputs[c].get();
-    // (…at the size it was laid out at, which a table's columns can have grown past `w`)
-    let rect = [x, y, boxes[c].w, boxes[c].h];
-    let own = frame.place(&mut boxes[c], rect, &n);
+    let own = frame.place(&mut boxes[c], [x, y, w, h], &n);
     place_contents(c, &n, own, inputs, runs, run_texts, grids, children, boxes, failed);
 }
 

@@ -106,6 +106,11 @@ fn pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, paints: bool) -> Result<(), 
     }
     arena.laid_out_at = Some(layout_state(arena));
     arena.layout_counts.passes += 1;
+    // (…a root of `display: none` has no box, and nothing below it one: no page the walk declines, but an empty one)
+    if crate::style::primary_style(arena, root).is_some_and(|s| s.get_box().clone_display().is_none()) {
+        crate::geometry::lay_out_nothing(scope, cid, root);
+        return Ok(());
+    }
     if arena.get(root).is_some_and(|n| n.is_html()) {
         let declined = walk_pass(scope, cid, root, paints)?;
         let counts = &mut realm(scope, cid).layout_counts;

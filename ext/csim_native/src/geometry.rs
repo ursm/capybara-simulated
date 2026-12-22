@@ -1156,7 +1156,7 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
     if let Some(&e) = memo(arena).extents.get(&id) {
         return Some(e);
     }
-    let [x, y, w, h] = if Some(id) == arena.layout_root { root_scroll_seed(arena, id)? } else { placed_box(arena, id)? };
+    let [x, y, w, h] = if Some(id) == arena.layout_root { root_scroll_seed(arena, id) } else { placed_box(arena, id)? };
     let mut e = Extent { outer: [x, y, x + w, y + h], inflow: NO_REACH, kids: NO_REACH };
     let node = arena.get(id)?;
     // (…its LINE BOXES' content, which the scrollable overflow holds as it holds boxes — a `nowrap` line, an unbreakable
@@ -1195,7 +1195,7 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
     // (…the root's content the absolute elements in the top layer too, its siblings as they are rendered: Chrome, a popover
     // at `top: 2000px` in a 1000px `overflow: auto` box leaves the box 1000 tall and makes the page 2034)
     if Some(id) == arena.layout_root {
-        for &t in &arena.top_layer {
+        for &t in arena.top_layer.iter().filter(|&&t| t != id) {
             let b = arena.get(t).and_then(|n| laid(arena, n));
             if let Some(reach) = b.filter(|b| !is_fixed(b)).and_then(|_| clipped_reach(arena, t, b)) {
                 union(&mut e.outer, reach);
@@ -1264,13 +1264,15 @@ fn margin_box_applies(arena: &RealmArena, id: NodeId) -> bool {
     !(n.rendering_tag() == "br" && matches!(d.outside(), DisplayOutside::Inline)) && !matches!(d.outside(), DisplayOutside::InternalTable)
 }
 // The seed of the ROOT's extent: the viewport's scrolling area — the initial containing block, and the root's MARGIN box
-// where that reaches further (Chrome: `html { margin-top: 32px }` over a 2000px body scrolls 2048).
-fn root_scroll_seed(arena: &RealmArena, root: NodeId) -> Option<[f64; 4]> {
-    let b = laid(arena, arena.get(root)?)?;
+// where that reaches further (Chrome: `html { margin-top: 32px }` over a 2000px body scrolls 2048). A root of `display:
+// none` has no box to reach anywhere, and the viewport its scrolling area all the same (CSSOM View §6 `scrollWidth` asks
+// for the root before it asks for a box: Chrome 1024 wide; Firefox 0).
+fn root_scroll_seed(arena: &RealmArena, root: NodeId) -> [f64; 4] {
     let [vw, vh] = arena.viewport;
+    let Some(b) = arena.get(root).and_then(|n| laid(arena, n)) else { return [0.0, 0.0, vw, vh] };
     let [mt, mr, mb, ml] = b.edges.map_or([0.0; 4], |e| [e[8], e[9], e[10], e[11]]);
     let [x, y] = [(b.x - ml).min(0.0), (b.y - mt).min(0.0)];
-    Some([x, y, vw.max(b.x + b.w + mr) - x, vh.max(b.y + b.h + mb) - y])
+    [x, y, vw.max(b.x + b.w + mr) - x, vh.max(b.y + b.h + mb) - y]
 }
 
 // The scrollable overflow region of `id` as `[width, height]` (`contentExtent`): from the edge it scrolls FROM to the
@@ -1751,12 +1753,21 @@ pub(crate) fn unscroll(arena: &mut crate::dom::RealmArena, id: crate::dom::NodeI
     }
 }
 
+// A document that renders nothing laid out: no box, of this layout or an earlier one, and no text placed for a painter.
+pub(crate) fn lay_out_nothing(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId) {
+    let viewport = crate::viewport::of(scope, cid);
+    let arena = crate::dom::realm(scope, cid);
+    arena.begin_layout(root, viewport);
+    arena.painted.replace(None);
+}
+
 // A document the Rust walk lays nothing out for laid out as its root box alone: that box at the origin, as wide as the
 // viewport or its declared width, its declared height else none, and an extent the viewport tall (Chrome: an SVG document
 // hit-tests its root) — and no other box of an earlier layout left standing.
 pub(crate) fn lay_out_root_alone(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId) {
-    let [vw, vh] = crate::viewport::of(scope, cid);
+    lay_out_nothing(scope, cid, root);
     let arena = crate::dom::realm(scope, cid);
+    let [vw, vh] = arena.viewport;
     let declared = |size: Option<&style::values::computed::Size>, basis: f64| {
         size.and_then(crate::walk::size_lp).map(|lp| f64::from(lp.resolve(Length::new(basis as f32)).px()))
     };
@@ -1764,9 +1775,6 @@ pub(crate) fn lay_out_root_alone(scope: &mut v8::PinScope<'_, '_>, cid: i32, roo
     let position = style.as_ref().map(|s| s.get_position());
     let w = declared(position.map(|p| &p.width), vw).unwrap_or(vw);
     let h = declared(position.map(|p| &p.height), vh).unwrap_or(0.0);
-    arena.begin_layout(root, [vw, vh]);
-    // (…and no text placed for a painter)
-    arena.painted.replace(None);
     let pass = arena.layout_pass;
     if let Some(node) = arena.get_mut_quietly(root) {
         node.layout_box = Some(Box::at(root.to_f64(), [0.0, 0.0, w, h]));

@@ -153,6 +153,41 @@ RSpec.describe 'the top layer' do
     expect(got['hits']).to eq(%w[t div body html])
   end
 
+  # The root in the top layer is no content of its own: its scrolling area once counted itself, and the screenshot — which
+  # measures it — ran the process out of stack.
+  it 'measures and paints a page whose root is a showing popover' do
+    s = session('<p>hi</p>', 'document.documentElement.popover = "manual"; document.documentElement.showPopover()')
+    expect(s.evaluate_script('[document.documentElement.matches(":popover-open"), document.documentElement.scrollWidth, document.documentElement.scrollHeight]'))
+      .to eq([true, 1024, 768])
+    expect(s.driver.browser.screenshot_png).to start_with("\x89PNG".b)
+  end
+
+  # …which is as large as its content and centred, as any popover (Chrome and Firefox: 64 by 64, its padding and borders
+  # around the content, in the middle of the viewport).
+  it 'shrinks a root that is a showing popover to its content' do
+    s = session('<div id="t" style="width:50px;height:50px"></div>', 'document.documentElement.popover = "manual"; document.documentElement.showPopover()')
+    rects = '[document.documentElement, t].map((el) => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })'
+    expect(s.evaluate_script(rects)).to eq([[480, 352, 64, 64], [487, 359, 50, 50]])
+    s.execute_script('document.documentElement.style.width = "min-content"; document.documentElement.style.height = "auto"')
+    expect(s.evaluate_script(rects)).to eq([[480, 0, 64, 768], [487, 7, 50, 50]])
+  end
+
+  # …placed as any box of `position: fixed` is, in the principal writing mode's frame, and over-constrained on the side its
+  # direction ends at; a body orthogonal to it is as long as its content, and not the viewport (Chrome and Firefox, each).
+  it 'places a root that is a showing popover by its writing mode and direction' do
+    s = session('<div style="width:50px;height:30px"></div>', 'document.body.style.margin = 0; document.documentElement.popover = "manual"; document.documentElement.showPopover()')
+    placed = ->(html, body = '') {
+      s.evaluate_script("(() => { document.documentElement.style.cssText = '#{html}'; document.body.style.cssText = 'margin:0;#{body}'; const r = document.documentElement.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })()")
+    }
+    centred = [480, 362, 64, 44]
+    expect(['writing-mode:vertical-rl', 'writing-mode:vertical-lr', 'direction:rtl'].map(&placed)).to eq([centred] * 3)
+    expect(placed.call('writing-mode:vertical-lr;left:10px;right:auto')).to eq([10, 362, 64, 44])
+    expect(placed.call('direction:rtl;margin:0')).to eq([960, 0, 64, 44])
+    expect(placed.call('writing-mode:vertical-rl;direction:rtl;margin:0')).to eq([960, 724, 64, 44])
+    expect(placed.call('writing-mode:vertical-rl', 'writing-mode:horizontal-tb')).to eq(centred)
+    expect(placed.call('', 'writing-mode:vertical-rl')).to eq(centred)
+  end
+
   # A fixed box inside one is contained by none of the top layer element's own ancestors (the transformed, clipping
   # parent), and an absolute one by the top layer element itself.
   it 'contains what is inside it as the root does' do

@@ -487,9 +487,11 @@ impl<'a> Painting<'a> {
         if topmost {
             out.truncate(1);
         }
-        // (…the root under it all: Chrome answers `html` for `elementsFromPoint` past a modal dialog's backdrop, and
-        // for a point with no backdrop over it)
-        if in_viewport && self.has_box(root) && !out.contains(&root) && (all || out.is_empty()) {
+        // (…the root under it all, whether it has a box or not: "If the document has a root element, and the last item in
+        // sequence is not the root element, append the root element to sequence", and `elementFromPoint`'s "return the
+        // root element" where nothing is hit — CSSOM View §5; of an undisplayed root, Firefox. Chrome's elementFromPoint
+        // answers null there, and its elementsFromPoint `html`)
+        if in_viewport && !out.contains(&root) && (all || out.is_empty()) {
             out.push(root);
         }
         out

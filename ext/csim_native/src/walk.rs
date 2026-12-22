@@ -518,6 +518,12 @@ pub(crate) struct Basis {
     pub(crate) w: f64,
     pub(crate) h: f64,
 }
+impl Basis {
+    // …in the frame of writing mode `wm`: its inline size `w`, its block size `h`.
+    fn in_frame(self, wm: u8) -> Basis {
+        if crate::writing_modes::is_vertical(wm) { Basis { w: self.h, h: self.w } } else { self }
+    }
+}
 
 pub(crate) enum Outcome {
     Built(Built),
@@ -2127,20 +2133,10 @@ impl<'a> Walk<'a> {
                 _ => crate::layout::ROOT_FLOAT_LEFT,
             }
         };
-        let (w, h) = (self.basis.w, self.basis.h);
-        let pos = style.get_position();
-        let mut insets = [f64::NAN; 4];
         if positioned {
-            for (k, (inset, basis)) in [(&pos.top, h), (&pos.right, w), (&pos.bottom, h), (&pos.left, w)].into_iter().enumerate() {
-                if let Some(lp) = inset_lp(inset)? {
-                    insets[k] = lp.resolve(style::values::computed::Length::new(basis as f32)).px() as f64;
-                }
-            }
+            self.positioned(root, 0, None, &style)?;
         }
-        let r = &mut self.inputs[0];
-        r.fits_content = fits;
-        [r.inset_top, r.inset_right, r.inset_bottom, r.inset_left] = insets;
-        r.cb_rect = [0.0, 0.0, w, h];
+        self.inputs[0].fits_content = fits;
         Ok(())
     }
 
@@ -2583,13 +2579,15 @@ impl<'a> Walk<'a> {
         rec.bound_kw = [size_kw(&pos.min_width), max_size_kw(&pos.max_width)];
         rec.height_bound_kw = [size_kw(&pos.min_height), max_size_kw(&pos.max_height)];
         rec.is_button = tag == "button" || (tag == "input" && fallback_text(self.arena, id, node).is_some());
+        // (…the root's percentages of the viewport, in its own frame)
+        let room = self.basis.in_frame(self.wm(id));
         let sizes: [(Option<&LengthPercentage>, f64); 6] = [
-            (size_lp(&pos.width), self.basis.w),
-            (size_lp(&pos.height), self.basis.h),
-            (size_lp(&pos.min_width), self.basis.w),
-            (max_size_lp(&pos.max_width), self.basis.w),
-            (size_lp(&pos.min_height), self.basis.h),
-            (max_size_lp(&pos.max_height), self.basis.h),
+            (size_lp(&pos.width), room.w),
+            (size_lp(&pos.height), room.h),
+            (size_lp(&pos.min_width), room.w),
+            (max_size_lp(&pos.max_width), room.w),
+            (size_lp(&pos.min_height), room.h),
+            (max_size_lp(&pos.max_height), room.h),
         ];
         let mut slots = [f64::NAN; 6];
         for (k, (lp, basis)) in sizes.iter().enumerate() {
@@ -3609,8 +3607,8 @@ impl<'a> Walk<'a> {
         done
     }
 
-    // The margins, padding and borders of a box's record, a percentage among them against the containing block's WIDTH, all
-    // eight — here where the record has no parent to resolve them against (`edge_basis`) — and the values they are.
+    // The margins, padding and borders of a box's record, a percentage among them against the containing block's INLINE SIZE,
+    // all eight — here where the record has no parent to resolve them against (`edge_basis`) — and the values they are.
     fn box_edges<'s>(&mut self, id: NodeId, rec: &mut Input, style: &'s ComputedValues, edge_basis: bool) -> Result<[Option<&'s LengthPercentage>; 8], &'static str> {
         let (edges, auto) = edge_lps(style)?;
         rec.auto_margins = auto;
@@ -3620,7 +3618,7 @@ impl<'a> Walk<'a> {
             // (…and a percentage edge against no basis resolves to 0)
             EdgeParts::at(&edges, 0.0)?
         } else if !edge_basis {
-            EdgeParts::at(&edges, self.basis.w)?
+            EdgeParts::at(&edges, self.basis.in_frame(self.outer_wm(id)).w)?
         } else {
             EdgeParts::linear(&edges)?.map_or_else(|| EdgeParts::clamped(&edges), Ok)?
         };
@@ -4784,6 +4782,21 @@ impl<'a> Walk<'a> {
         };
         let at = self.inputs.len() as i32;
         self.record_as(id, parent, Role::OutOfFlow)?;
+        let r = &mut self.inputs[at as usize];
+        r.out_of_flow = if fixed { crate::layout::OOF_FIXED } else { 1 };
+        r.block_level = !matches!(style.get_box().original_display.outside(), DisplayOutside::Inline);
+        r.item_auto_height = false;
+        r.area_start = area_start;
+        r.flex_cross_align = 0;
+        r.rel_x = 0.0;
+        r.rel_y = 0.0;
+        self.positioned(id, at, cb, &style)?;
+        Ok(at)
+    }
+
+    // What places the absolutely positioned box `id`, of record `at` — the root's too — in its containing block, `cb`'s or the
+    // viewport: which that is, its insets, and its own alignment between them.
+    fn positioned(&mut self, id: NodeId, at: i32, cb: Option<NodeId>, style: &ComputedValues) -> Step {
         let mut insets = [(f64::NAN, 0.0, crate::layout::NO_MATH); 4];
         let pos = style.get_position();
         for (k, inset) in [&pos.top, &pos.right, &pos.bottom, &pos.left].into_iter().enumerate() {
@@ -4792,17 +4805,15 @@ impl<'a> Walk<'a> {
                 insets[k] = (s.px, s.frac, self.math(s.prog.as_deref()));
             }
         }
-        let principal_right = self.principal_flow(crate::writing_modes::WM_HORIZONTAL_TB).starts[0] == Side::Right;
+        // (…all of it in the frame of the parent it is laid out in, as layout.rs `place_out_of_flow` places it)
+        let frame = self.outer_wm(id);
+        let principal_right = self.principal_flow(frame).starts[0] == Side::Right;
         let r = &mut self.inputs[at as usize];
-        r.out_of_flow = if fixed { crate::layout::OOF_FIXED } else { 1 };
-        r.block_level = !matches!(style.get_box().original_display.outside(), DisplayOutside::Inline);
         r.static_corner = match () {
-            _ if !self.arena.in_top_layer(id) => 0,
+            _ if id != self.root && !self.arena.in_top_layer(id) => 0,
             _ if principal_right => crate::layout::STATIC_CORNER_RIGHT,
             _ => crate::layout::STATIC_CORNER_LEFT,
         };
-        r.item_auto_height = false;
-        r.area_start = area_start;
         match cb {
             Some(cb) => match self.rec_index.get(&cb) {
                 Some(&at) => r.cb_index = at,
@@ -4820,16 +4831,11 @@ impl<'a> Walk<'a> {
         [r.inset_top, r.inset_right, r.inset_bottom, r.inset_left] = insets.map(|i| i.0);
         r.inset_frac = insets.map(|i| i.1);
         r.inset_math = insets.map(|i| i.2);
-        r.flex_cross_align = 0;
-        r.rel_x = 0.0;
-        r.rel_y = 0.0;
         // (…in the containing block's axes, where its own alignment is not `auto`, which is `normal` there: CSS Box Alignment 3
         // §6.1.1, §6.2.1 — `justify-self` along its lines, `align-self` across them, whichever way those run)
         // (…and `normal` fits a table to its content, §6.1.2 there)
         // (…the ROOT's the principal writing mode, the body's, which it uses — CSS Writing Modes 3 §8 — and not its own
         // computed one: Chrome and Firefox drop `left` for `right` in a relative root with an `rtl` body)
-        // (…both in the frame of the parent it is laid out in, as layout.rs `place_out_of_flow` places it)
-        let frame = self.outer_wm(id);
         let flow = match cb.filter(|&cb| cb != self.root).map(|cb| self.raw_style(cb)) {
             Some(Ok(cb)) => Flow::in_frame(&cb, frame),
             _ => self.principal_flow(frame),
@@ -4851,7 +4857,7 @@ impl<'a> Walk<'a> {
         };
         self.inputs[at as usize].cb_block_axis_is_x = flow.vertical;
         self.inputs[at as usize].inset_self = [code(0), code(1)];
-        Ok(at)
+        Ok(())
     }
 
     // The element an out-of-flow box's insets measure against: the nearest positioned ancestor — a fixed one's only
@@ -4900,7 +4906,7 @@ impl<'a> Walk<'a> {
         let rtl = self.flow_relative_rtl(id)?;
         let keep_right = right.is_some() && (left.is_none() || rtl);
         if root || ![top, right, bottom, left].iter().flatten().any(|lp| lp.has_percentage()) {
-            let (w, h) = (self.basis.w, self.basis.h);
+            let Basis { w, h } = self.basis.in_frame(self.outer_wm(id));
             let px = |lp: Option<&LengthPercentage>, basis: f64| match lp {
                 None => Ok(0.0),
                 Some(lp) if root => Ok(lp.resolve(Length::new(basis as f32)).px() as f64),
