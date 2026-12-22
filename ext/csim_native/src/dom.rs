@@ -1384,6 +1384,8 @@ pub(crate) struct RealmState {
     pub(crate) location: crate::realm_location::RealmLocation,
     // Its document's CSP list, and the violations its checks found still to be reported (csp.rs).
     pub(crate) csp: crate::csp::Csp,
+    // The endpoints its response named for its reports (reporting.rs).
+    pub(crate) reporting: crate::reporting::Reporting,
     // The font files its faces' sources gave (font_files.rs).
     pub(crate) font_files: crate::font_files::FontFiles,
     // The realm's style sheets, parsed under the arena's lock (sheets.rs): what its engine cascades and CSSOM reads.
@@ -3911,6 +3913,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::selected_content::install(scope, ns);
     crate::nonce::install(scope, ns);
     crate::csp::install(scope, ns);
+    crate::reporting::install(scope, ns);
     crate::popovers::install(scope, ns);
     crate::close_watchers::install(scope, ns);
     crate::activation::install(scope, ns);

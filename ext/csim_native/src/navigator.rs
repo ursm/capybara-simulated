@@ -22,7 +22,7 @@ pub(crate) struct Navigator {
 }
 
 impl Navigator {
-    fn user_agent(&self) -> &str {
+    pub(crate) fn user_agent(&self) -> &str {
         self.user_agent.as_deref().unwrap_or(USER_AGENT)
     }
     // …what `appVersion` takes from it: what follows its `Mozilla/`, the whole of one without.

@@ -686,6 +686,14 @@ module Capybara
         window_browsers.each {|b| b.drain_app_request_threads rescue nil }
       end
 
+      # Wait — `timeout` seconds at most a window — until the app has got the reports its pages' Content Security Policies
+      # have had sent so far (`report-uri`, `report-to`), which no find or visit waits for: what a test of the app's own
+      # report controller asks before it looks at what that recorded.
+      def await_reports(timeout: 5)
+        window_browsers.each {|b| b.await_reports(timeout) }
+        nil
+      end
+
       # Dispose every auxiliary window and return focus to the primary — a fresh
       # browsing context has no sibling windows. Disposing each aux Browser tears
       # down its worker / SSE / websocket threads and its V8 isolate eagerly; left

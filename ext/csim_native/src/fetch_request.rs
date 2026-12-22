@@ -355,6 +355,33 @@ fn import_script_request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::Function
     answer(scope, rv, ROUTE_NETWORK, described, None, &[]);
 }
 
+// The request realm `cid` sends a report in (Content Security Policy §5.5, Reporting §3.5.2), a POST of its destination
+// `report`, its credentials mode `same-origin`: a deprecated one's to the URL `url` of a `report-uri`, its mode `no-cors`, a
+// redirect of its a network error, its referrer the realm; or, `endpoint` the number of the endpoint it goes to, a request of
+// no client — no `Referer` — and of the origin of the realm's URL, a sandboxed document's too, its mode `cors`, which another origin's endpoint is asked a CORS-preflight for. (No service
+// worker's to answer: a `report-uri`'s would be, by Fetch, as Chrome's is; Firefox sends it straight, as the driver does)
+pub(crate) fn report_request<'s>(scope: &mut v8::PinScope<'s, '_>, cid: i32, url: &str, endpoint: Option<u64>) -> v8::Local<'s, v8::Object> {
+    let mut client = Client { csp: None, ..Client::of(&mut dom(scope).arena, cid) };
+    if let Some(origin) = endpoint.and_then(|_| crate::referrer::http_origin(&client.url)) {
+        client.origin = origin;
+    }
+    let (content_type, mode, redirect) = crate::reporting::request_facts(endpoint);
+    let referrer = if endpoint.is_some() { Some("") } else { client.referrer.as_deref() };
+    let fields = vec![
+        ("method", text(scope, "POST")),
+        ("url", text(scope, url)),
+        ("headers", text_header_record(scope, &[("Content-Type", content_type)])),
+        ("mode", text(scope, mode)),
+        ("credentials", text(scope, "same-origin")),
+        ("redirect", text(scope, redirect)),
+        ("referrer", or_undefined(scope, referrer)),
+        ("referrerPolicy", text(scope, client.policy)),
+        ("dest", text(scope, "report")),
+        ("endpoint", crate::referrer::csp_check_value(scope, endpoint)),
+    ];
+    host_record(scope, fields, &client)
+}
+
 // __dom.subresourceWorkerRequest(plan, integrity, url, accept) -> the chain of hops through the controlling service worker
 // (sw_request.rs `SwChain`) of the request a subresource of `plan` makes of `url` (subresource_plan.rs `plan`: its mode
 // and credentials, the referrer policy it is made under — its element's `referrerpolicy` among them — and its

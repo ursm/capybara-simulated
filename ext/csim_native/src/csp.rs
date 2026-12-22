@@ -3,26 +3,27 @@
 // blocked", §4.1), an element's inline behavior's (§4.2.3), a `javascript:` navigation's and a form submission's (§4.2.4),
 // the documents that would frame a response's (frame-ancestors, §6.4.2), a `<base>`'s (§6.3.1), a string compiled to code
 // (§4.4). What a check finds violated is reported (§5.5): a `securitypolicyviolation` event queued at the element or the
-// document — the realm's violations kept until the op that found them queues them (`flush`). A report-only policy reports
-// and blocks nothing. A document with no policy pays next to nothing: every check asks `Csp::is_empty` first, the code
+// document — the realm's violations kept until the op that found them queues them (`flush`) — and then its delivery to
+// where the policy says, its `report-uri`'s URLs or the endpoint its `report-to` names (reporting.rs). A report-only policy
+// reports and blocks nothing. A document with no policy pays next to nothing: every check asks `Csp::is_empty` first, the code
 // generation hook an isolate flag.
 //
-// Not done yet: report delivery (report-uri, report-to), so a report-only frame-ancestors, whose violation no global sees,
-// says nothing. The driver requests no web app manifest.
+// The driver requests no web app manifest.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use crate::dom::{NodeId, RealmArena};
+use crate::reporting::{strip_url, Outgoing, Reporting};
 
 const ASCII_WS: [char; 5] = ['\t', '\n', '\x0c', '\r', ' '];
 
 // ── The CSP list as a policy container carries it ──
 // One policy a line: `<disposition><source> <serialized policy>` — `E` enforce / `R` report, `H` header / `M` meta —
-// after a line of its self-origin, `SO <origin>`, where a document's is not to be read off its own URL: a local URL's
+// after a line of the URL of the document it came with, `SO <url>`, where that is not its own document's: a local URL's
 // document has its creator's CSP list, 'self' the creator's origin (§2.2: "a self-origin (an origin which is used when
-// matching the 'self' keyword)").
+// matching the 'self' keyword)"), and its `report-uri`s relative to the creator's URL.
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Disposition {
@@ -77,17 +78,45 @@ pub(crate) fn sandbox_values(list: &str) -> Vec<String> {
 
 // The frame-ancestors directive's navigation response check (§6.4.2.1) of a frame's response from `url` that delivers the
 // CSP list `list`, `ancestors` the origins of the documents above it: whether an enforced one blocks it — None where none is
-// enforced. (…its self-origin the response's; an opaque ancestor's origin, which parses to no URL, matching nothing. Its
-// violation is of no global, reported to the policy's endpoints alone.)
+// enforced. (…its self-origin the response's; an opaque ancestor's origin, which parses to no URL, matching nothing)
 pub(crate) fn ancestors_blocked(list: &str, url: &str, ancestors: &[Option<String>]) -> Option<bool> {
-    let origin = Origin::of(url);
     let policies = parse_list(list);
-    let mut enforced = policies.iter().filter(|p| p.disposition == Disposition::Enforce).filter_map(|p| p.directive("frame-ancestors")).peekable();
-    enforced.peek()?;
-    let allowed = |ancestor: &Option<String>, sources: &[Expression]| {
+    let enforced: Vec<&Policy> = policies.iter().filter(|p| p.disposition == Disposition::Enforce && p.directive("frame-ancestors").is_some()).collect();
+    (!enforced.is_empty()).then(|| refusing(&enforced, url, ancestors).next().is_some())
+}
+// …those of `policies` whose frame-ancestors it violates.
+fn refusing<'p>(policies: &'p [&'p Policy], url: &str, ancestors: &'p [Option<String>]) -> impl Iterator<Item = &'p Policy> {
+    let origin = Origin::of(url);
+    let allowed = move |ancestor: &Option<String>, sources: &[Expression]| {
         ancestor.as_deref().and_then(UrlParts::of).is_some_and(|ancestor| list_matches(&ancestor, sources, origin.as_ref(), false))
     };
-    Some(enforced.any(|d| !ancestors.iter().all(|a| allowed(a, &d.sources))))
+    policies.iter().copied().filter(move |p| p.directive("frame-ancestors").is_some_and(|d| !ancestors.iter().all(|a| allowed(a, &d.sources))))
+}
+// …and the reports of what it violates, of report-only ones too, sent to their endpoints alone: they are of no global —
+// "no global exists: we haven't processed the navigation to create a Document yet" (§4.2.5) — which a document could see
+// them by, or which would be their request's client: no `Referer`, no cookie and an opaque origin (Chrome's request;
+// Firefox's names the response's origin, and keeps `Referer` and cookies back likewise). Each of the response's URL, as
+// Firefox has it, where Chrome says its origin alone, and what it blocked that URL, as §4.2.5 says, where Firefox names the
+// ancestor. (…`status` the response's, `reporting` its endpoints, `stand_in` as `RealmArena::report_endpoint` has it)
+pub(crate) fn ancestors_reports(list: &str, url: &str, status: u32, ancestors: &[Option<String>], reporting: &Reporting, stand_in: bool) -> Vec<Outgoing> {
+    let policies = parse_list(list);
+    let reported: Vec<&Policy> = policies.iter().filter(|p| !matches!(p.delivery, Delivery::Nowhere)).collect();
+    let mut out = Vec::new();
+    for policy in refusing(&reported, url, ancestors) {
+        let document = strip_url(url);
+        let violation = policy.violation("frame-ancestors", Resource::Url(url.to_owned()));
+        let report = Report { document: document.clone(), referrer: String::new(), source: None, status, violation };
+        match &policy.delivery {
+            Delivery::Nowhere => {}
+            Delivery::Uris(uris) => out.extend(endpoint_urls(uris, url).map(|to| Outgoing { url: to, endpoint: None, body: report.deprecated() })),
+            Delivery::To(name) => out.extend(reporting.endpoint(name, stand_in).map(|(to, number)| Outgoing {
+                url: to,
+                endpoint: Some(number),
+                body: crate::reporting::serialize("csp-violation", &document, crate::navigator::USER_AGENT, &report.body()),
+            })),
+        }
+    }
+    out
 }
 
 #[derive(Debug)]
@@ -96,6 +125,16 @@ pub(crate) struct Policy {
     directives: Vec<Directive>,
     disposition: Disposition,
     source: Source,
+    delivery: Delivery,
+}
+// Where a policy's reports go (§5.5), beside the event every one fires: to the endpoint its `report-to` names, else to the
+// URLs of its `report-uri`, as the directives have them — "report-uri only takes effect if report-to is not present",
+// whether its endpoint is there or not.
+#[derive(Clone, Debug)]
+enum Delivery {
+    Nowhere,
+    To(String),
+    Uris(Vec<String>),
 }
 #[derive(Debug)]
 struct Directive {
@@ -132,11 +171,25 @@ impl Policy {
         if source == Source::Meta {
             directives.retain(|d| !matches!(d.name.as_str(), "report-uri" | "frame-ancestors" | "sandbox"));
         }
-        Policy { text: text.to_owned(), directives, disposition, source }
+        let tokens = |name: &str| directives.iter().find(|d| d.name == name).map(|d| d.tokens.clone());
+        let delivery = match (tokens("report-to"), tokens("report-uri")) {
+            (Some(to), _) => Delivery::To(to.into_iter().next().unwrap_or_default()),
+            (None, Some(uris)) => Delivery::Uris(uris),
+            (None, None) => Delivery::Nowhere,
+        };
+        Policy { text: text.to_owned(), directives, disposition, source, delivery }
     }
     // …one of it: of `directive`, by `resource`.
     fn violation(&self, directive: &'static str, resource: Resource) -> Violation {
-        Violation { policy: self.text.clone(), disposition: self.disposition, directive, resource, sample: String::new(), element: None }
+        Violation {
+            policy: self.text.clone(),
+            disposition: self.disposition,
+            delivery: self.delivery.clone(),
+            directive,
+            resource,
+            sample: String::new(),
+            element: None,
+        }
     }
     fn directive(&self, name: &str) -> Option<&Directive> {
         self.directives.iter().find(|d| d.name == name)
@@ -158,7 +211,7 @@ impl Policy {
     }
 }
 
-const SELF_ORIGIN: &str = "SO ";
+const CAME_WITH: &str = "SO ";
 
 pub(crate) fn parse_list(list: &str) -> Vec<Policy> {
     list.lines()
@@ -168,7 +221,7 @@ pub(crate) fn parse_list(list: &str) -> Vec<Policy> {
                 "EH " => (Disposition::Enforce, Source::Header),
                 "RH " => (Disposition::Report, Source::Header),
                 "EM " => (Disposition::Enforce, Source::Meta),
-                SELF_ORIGIN => return None,
+                CAME_WITH => return None,
                 _ => {
                     debug_assert!(false, "a CSP list line of no tag: {line:?}");
                     return None;
@@ -403,6 +456,10 @@ impl Origin {
         Some(Origin { scheme: parts.scheme, host: parts.host?, port: parts.port })
     }
 }
+// The origin of a document's URL `url`, a `blob:` one's its creator's: none for an opaque one.
+fn url_origin(url: &str) -> Option<Origin> {
+    Origin::of(&crate::document_init::url_origin(url)?)
+}
 
 // "Does url match expression in origin with redirect count?" (§6.7.2.8)
 fn url_matches(url: &UrlParts, expression: &Expression, origin: Option<&Origin>, redirected: bool) -> bool {
@@ -548,6 +605,7 @@ impl Resource {
 pub(crate) struct Violation {
     policy: String,
     disposition: Disposition,
+    delivery: Delivery,
     directive: &'static str,
     resource: Resource,
     sample: String,
@@ -569,8 +627,8 @@ pub(crate) struct Request<'a> {
 #[derive(Default)]
 pub(crate) struct Csp {
     list: Option<String>,
-    // The list's self-origin where another document's list was cloned to be it; else its document's own URL's.
-    self_origin: Option<String>,
+    // The URL of the document the list came with, where another's was cloned to be it; else its document's own.
+    came_with: Option<String>,
     // How much of `list` its document was made with: before any `<meta>` of its own.
     made_with: usize,
     policies: Arc<Vec<Policy>>,
@@ -580,15 +638,15 @@ pub(crate) struct Csp {
     checks: Checks,
 }
 impl Csp {
-    // The list as a clone of the policy container of a document whose URL's origin is `url_origin` has it, its self-origin
-    // with it — a list of no policy too, to which the clone's document may add one (a `<meta>`).
-    fn cloned_list(&self, url_origin: &str) -> Option<String> {
+    // The list as a clone of the policy container of the document of the URL `url` has it, that URL with it — a list of no
+    // policy too, to which the clone's document may add one (a `<meta>`).
+    fn cloned_list(&self, url: &str) -> Option<String> {
         let list = self.list.as_deref();
-        if self.self_origin.is_some() {
+        if self.came_with.is_some() {
             return list.map(str::to_owned);
         }
-        let origin = Some(url_origin).filter(|o| Origin::of(o).is_some());
-        let lines: Vec<String> = origin.map(|o| format!("{SELF_ORIGIN}{o}")).into_iter().chain(list.map(str::to_owned)).collect();
+        let url = Some(url).filter(|url| url_origin(url).is_some());
+        let lines: Vec<String> = url.map(|url| format!("{CAME_WITH}{url}")).into_iter().chain(list.map(str::to_owned)).collect();
         (!lines.is_empty()).then(|| lines.join("\n"))
     }
     // …as its document was made with it: what its session history entry keeps (HTML's history policy container), the
@@ -597,7 +655,7 @@ impl Csp {
         self.list.as_deref().and_then(|list| list.get(..self.made_with)).filter(|list| !list.is_empty())
     }
     pub(crate) fn set(&mut self, list: Option<String>) {
-        self.self_origin = list.as_deref().and_then(|l| l.lines().next()?.strip_prefix(SELF_ORIGIN)).map(str::to_owned);
+        self.came_with = list.as_deref().and_then(|l| l.lines().next()?.strip_prefix(CAME_WITH)).map(str::to_owned);
         self.policies = Arc::new(list.as_deref().map(parse_list).unwrap_or_default());
         self.made_with = list.as_deref().map_or(0, str::len);
         self.list = list;
@@ -919,14 +977,14 @@ impl RealmArena {
         let origin = self.csp_self_origin();
         self.csp.request_check(origin.as_ref()).map(|check| check.number)
     }
-    // The calling realm's CSP list's self-origin: the one it was cloned with, else its URL's origin — none for an opaque
+    // The calling realm's CSP list's self-origin: that of the URL it came with, else its document's — none for an opaque
     // one.
     pub(crate) fn csp_self_origin(&self) -> Option<Origin> {
-        Origin::of(self.csp.self_origin.as_deref().unwrap_or(self.location.url_origin()))
+        url_origin(self.csp.came_with.as_deref().unwrap_or(self.location.href()))
     }
     // …the list as a policy container cloned of its document's carries it.
     pub(crate) fn csp_container_list(&self) -> Option<String> {
-        self.csp.cloned_list(self.location.url_origin())
+        self.csp.cloned_list(self.location.href())
     }
     // The element `id`'s nonce, where it is nonceable (§6.7.3.1 "Is element nonceable?"): its [[CryptographicNonce]]
     // not empty, and — a script — none of its attributes' names or values naming `<link`, `<script` or `<style`.
@@ -1023,23 +1081,81 @@ pub(crate) fn sets_policy(n: &crate::dom::NodeData) -> bool {
     n.plain_attr("http-equiv").is_some_and(|v| v.eq_ignore_ascii_case("content-security-policy"))
 }
 
-// "Strip URL for use in reports" (§5.4): a URL of no HTTP(S) scheme its scheme alone; else without its fragment and its
-// credentials.
-fn strip_for_report(url: &str) -> String {
-    let Ok(mut u) = ada_url::Url::parse(url, None) else { return url.to_owned() };
-    let scheme = u.protocol().trim_end_matches(':').to_owned();
-    if !http_scheme(&scheme) {
-        return scheme;
+// A violation with what its report says of its global: its URL and referrer, stripped, the status of its response, and where
+// the script that made it was, where one is known.
+struct Report {
+    document: String,
+    referrer: String,
+    source: Option<(String, u32, u32)>,
+    status: u32,
+    violation: Violation,
+}
+impl Report {
+    // "Obtain the blockedURI of a violation's resource" (§5.2).
+    fn blocked(&self) -> String {
+        match &self.violation.resource {
+            Resource::Url(url) => strip_url(url),
+            Resource::Origin(origin) => origin.clone(),
+            Resource::Inline => "inline".to_owned(),
+            Resource::Eval => "eval".to_owned(),
+            Resource::WasmEval => "wasm-eval".to_owned(),
+        }
     }
-    u.set_hash(None);
-    let _ = u.set_username(None);
-    let _ = u.set_password(None);
-    u.href().to_owned()
+    fn disposition(&self) -> &'static str {
+        if self.violation.disposition == Disposition::Enforce { "enforce" } else { "report" }
+    }
+    // "Obtain the deprecated serialization of violation" (§5.3): what a `report-uri` is sent.
+    fn deprecated(&self) -> String {
+        let v = &self.violation;
+        let mut report = serde_json::json!({
+            "document-uri": self.document,
+            "referrer": self.referrer,
+            "blocked-uri": self.blocked(),
+            "effective-directive": v.directive,
+            "violated-directive": v.directive,
+            "original-policy": v.policy,
+            "disposition": self.disposition(),
+            "status-code": self.status,
+            "script-sample": v.sample,
+        });
+        if let Some((file, line, column)) = &self.source {
+            report["source-file"] = file.as_str().into();
+            report["line-number"] = (*line).into();
+            report["column-number"] = (*column).into();
+        }
+        serde_json::json!({"csp-report": report}).to_string()
+    }
+    // …and its CSPViolationReportBody (§5), a JSON text: what a `report-to`'s report has, and a ReportingObserver sees. (…its
+    // members in the order Web IDL makes an object of a dictionary's)
+    fn body(&self) -> String {
+        let v = &self.violation;
+        let source = self.source.as_ref();
+        serde_json::json!({
+            "blockedURL": self.blocked(),
+            "columnNumber": source.map(|s| s.2),
+            "disposition": self.disposition(),
+            "documentURL": self.document,
+            "effectiveDirective": v.directive,
+            "lineNumber": source.map(|s| s.1),
+            "originalPolicy": v.policy,
+            "referrer": self.referrer,
+            "sample": v.sample,
+            "sourceFile": source.map(|s| &s.0),
+            "statusCode": self.status,
+        })
+        .to_string()
+    }
+}
+// The URLs a `report-uri` names, against `base`, the URL of the document its policy came with: one that doesn't parse left
+// out. (…the draft's is the violation's URL, §5.5, against which no relative one of a `blob:` worker's parses: Chrome 159,
+// Firefox 162 — measured 2026-12-22 — and WPT's inside-worker/ have the creator's)
+fn endpoint_urls<'u>(uris: &'u [String], base: &'u str) -> impl Iterator<Item = String> + 'u {
+    uris.iter().filter_map(move |uri| ada_url::Url::parse(uri, Some(base)).ok().map(|u| u.href().to_owned()))
 }
 
 // The violations realm `cid`'s checks found reported: "report a violation" (§5.5) — a task queued for each, the bindings'
-// `securityPolicyViolation` (bridge.entry.js), which fires the event at its element, or at its document where it has
-// none or the element is in another tree by then. Its source location the page script's running now, where one is.
+// `securityPolicyViolation` (csp.js), which fires the event at its element, or at its document where it has none or the
+// element is in another tree by then, and then has its reports sent (`Delivery`). Its source location the page script's running now, where one is.
 pub(crate) fn flush(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
     let pending = std::mem::take(&mut crate::dom::realm(scope, cid).csp.pending);
     report(scope, cid, pending, true);
@@ -1052,37 +1168,50 @@ fn report(scope: &mut v8::PinScope<'_, '_>, cid: i32, pending: Vec<Violation>, b
     let arena = crate::dom::realm(scope, cid);
     let href = arena.location.href().to_owned();
     let status = if http_scheme(href.split(':').next().unwrap_or("")) { 200 } else { 0 };
-    let document_uri = strip_for_report(&href);
+    let document = strip_url(&href);
+    let referrer = arena.realm_document(cid).and_then(|doc| arena.document_states.referrer(doc)).map(strip_url).unwrap_or_default();
     let here = if by_script { current_location(scope, &href) } else { None };
     let Some(step) = crate::dom::host_step(scope, "securityPolicyViolation") else { return };
-    for v in pending {
-        let blocked = match &v.resource {
-            Resource::Url(url) => strip_for_report(url),
-            Resource::Origin(origin) => origin.clone(),
-            Resource::Inline => "inline".to_owned(),
-            Resource::Eval => "eval".to_owned(),
-            Resource::WasmEval => "wasm-eval".to_owned(),
-        };
-        let disposition = if v.disposition == Disposition::Enforce { "enforce" } else { "report" };
+    for violation in pending {
         // (…an element's the line its text began on, where the parser made it and no script is running)
-        let (file, line, column) = match (&here, v.element) {
-            (Some(at), _) => at.clone(),
-            (None, Some(el)) => match crate::dom::realm(scope, cid).script_lines.get(&el) {
-                Some(&line) => (document_uri.clone(), line, 0),
-                None => (String::new(), 0, 0),
-            },
-            (None, None) => (String::new(), 0, 0),
-        };
-        let texts = [document_uri.as_str(), &blocked, v.directive, &v.policy, &file, &v.sample, disposition];
+        let source = here.clone().or_else(|| {
+            let line = *crate::dom::realm(scope, cid).script_lines.get(&violation.element?)?;
+            Some((document.clone(), line, 0))
+        });
+        let r = Report { document: document.clone(), referrer: referrer.clone(), source, status, violation };
+        let (blocked, v) = (r.blocked(), &r.violation);
+        let (file, line, column) = r.source.as_ref().map_or(("", 0, 0), |(file, line, column)| (file.as_str(), *line, *column));
+        let texts = [&document, &referrer, blocked.as_str(), v.directive, &v.policy, file, &v.sample, r.disposition()];
         let mut items: Vec<v8::Local<v8::Value>> = texts.iter().map(|t| crate::subresource_obtain::text(scope, t)).collect();
         for n in [status, line, column] {
             items.push(v8::Integer::new_from_unsigned(scope, n).into());
         }
         let fields = v8::Array::new_with_elements(scope, &items).into();
+        let delivery = delivery_value(scope, cid, &r, &href);
         let element = crate::dom::node_value(scope, v.element);
         let realm = v8::Integer::new(scope, cid).into();
-        crate::timers::queue_task_at(scope, cid, step, &[realm, element, fields]);
+        crate::timers::queue_task_at(scope, cid, step, &[realm, element, fields, delivery]);
     }
+}
+// …what is delivered of `r`, a violation of realm `cid`'s of the URL `href`, once its event has fired: the requests of its
+// `report-uri`, `[request, body]` each, or its `report-to`'s name and body, `[name, body]`, for the report the bindings
+// generate (reporting.js) — undefined for neither.
+fn delivery_value<'s>(scope: &mut v8::PinScope<'s, '_>, cid: i32, r: &Report, href: &str) -> v8::Local<'s, v8::Value> {
+    use crate::subresource_obtain::text;
+    let items: Vec<v8::Local<v8::Value>> = match &r.violation.delivery {
+        Delivery::Nowhere => return v8::undefined(scope).into(),
+        Delivery::To(name) => vec![text(scope, name), text(scope, &r.body())],
+        Delivery::Uris(uris) => {
+            let base = crate::dom::realm(scope, cid).csp.came_with.clone();
+            let body = text(scope, &r.deprecated());
+            let request = |to: String| {
+                let request = crate::fetch_request::report_request(scope, cid, &to, None).into();
+                v8::Array::new_with_elements(scope, &[request, body]).into()
+            };
+            endpoint_urls(uris, base.as_deref().unwrap_or(href)).map(request).collect()
+        }
+    };
+    v8::Array::new_with_elements(scope, &items).into()
 }
 // The source file, line and column of the page script running now — its innermost frame of the page's: one from a URL
 // its URL's, code its document compiled (an inline script, a handler, `eval`) its document's `document` — or none.
@@ -1093,8 +1222,8 @@ fn current_location(scope: &mut v8::PinScope<'_, '_>, document: &str) -> Option<
         let Some(name) = frame.get_script_name_or_source_url(scope).map(|n| n.to_rust_string_lossy(scope)) else { continue };
         let (line, column) = (frame.get_line_number() as u32, frame.get_column() as u32);
         match crate::script::page_script(&name) {
-            Some(false) => return Some((strip_for_report(&name), line, column)),
-            Some(true) => return Some((strip_for_report(document), crate::script::document_line(&name, line), column)),
+            Some(false) => return Some((strip_url(&name), line, column)),
+            Some(true) => return Some((strip_url(document), crate::script::document_line(&name, line), column)),
             None => {}
         }
     }

@@ -133,6 +133,7 @@ struct Machine {
     // (…and of the document whose form's submission it is, whose form-action its redirects are asked of)
     form: Option<Arc<RequestCheck>>,
     dest: String,
+    stand_in: bool,
     jar: u64,
     blob: Option<(String, Vec<u8>)>,
     flushes: bool,
@@ -208,7 +209,8 @@ impl Machine {
     // navigable's own document, as `initiator`: a replay's of no initiator's client), `replaces` ([client id, origin]
     // of the document it replaces), `leaving_origin` / `opened` (a top-level one's: navigation_commit.rs
     // `Commit::new`), `ancestors` / `dest` / `embedder` (a frame's: the documents above it, its container's destination and
-    // the number of its container's document's CSP check), `jar` (the cookie jar), `blob` ([type, bytes] of a `blob:`
+    // the number of its container's document's CSP check), `jar` (the cookie jar), `loopback` (whether its
+    // session's default host stands for the loopback one: url_ops.rs `secure_top_level`), `blob` ([type, bytes] of a `blob:`
     // URL's blob as its navigation began) and `flushes` (whether the page's tasks run first) and `superseded` (a
     // frame's a form superseded after its fetch began: its request made, its response discarded).
     fn new(ruby: &Ruby, params: RHash) -> Result<Self, Error> {
@@ -290,6 +292,7 @@ impl Machine {
             embedder: Option::<u64>::try_convert(get("embedder")?)?.and_then(crate::csp::request_check),
             form,
             dest: text("dest")?.unwrap_or_else(|| if kind.top_level() { "document".to_owned() } else { "iframe".to_owned() }),
+            stand_in: get("loopback")?.to_bool(),
             jar: Option::<u64>::try_convert(get("jar")?)?.unwrap_or(0),
             blob,
             flushes: get("flushes")?.to_bool(),
@@ -658,6 +661,9 @@ impl Machine {
                     if fetch.wants_facts(self.response.fields.as_ref().expect("read")) {
                         return Ok(Some(cmd(ruby, "coop_facts", &[])));
                     }
+                    if let Some(reports) = self.ancestors_reports(ruby)? {
+                        return Ok(Some(cmd(ruby, "report", &[reports.as_value()])));
+                    }
                 }
                 Phase::Facts => {
                     let facts = given.value().filter(|v| !v.is_nil()).map(<(String, bool, u32)>::try_convert).transpose()?;
@@ -860,6 +866,23 @@ impl Machine {
             None => None,
         }
     }
+    // The reports of what a frame's response in hand, of a document it would be, violates of its own frame-ancestors (csp.rs
+    // `ancestors_reports`), each `[request, body]` as the host sends one (browser.rb `send_report`); none for none.
+    fn ancestors_reports(&self, ruby: &Ruby) -> Result<Option<RArray>, Error> {
+        let Response { status, fields: Some(fields), .. } = &self.response else { return Ok(None) };
+        let (Some(ancestors), Some(list), None) = (&self.ancestors, &fields.csp, fields.redirect_locations(*status)) else { return Ok(None) };
+        let url = self.fetch.as_ref().expect("made").target();
+        let reporting = crate::reporting::Reporting::of(fields.reporting_endpoints.clone(), &url);
+        let reports = crate::csp::ancestors_reports(list, &url, *status, ancestors, &reporting, self.stand_in);
+        if reports.is_empty() {
+            return Ok(None);
+        }
+        let out = ruby.ary_new_capa(reports.len());
+        for report in reports {
+            out.push((report.request_for_ruby(ruby, &url, ancestors)?, report.body))?;
+        }
+        Ok(Some(out))
+    }
     // The hops ended in `outcome`: its reserved client let go but of a document it makes.
     fn end_hops(&mut self, ruby: &Ruby, outcome: Outcome) -> Option<Cmd> {
         self.outcome = Some(outcome);
@@ -916,7 +939,8 @@ impl Navigation {
     //   next), false a network error; ['network', url, method, headers, body, content type, cookie context] -> [status, headers], nil a
     //   network error; ['read_body'] -> the response's body, its content codings undone — false where they fail to
     //   decode; ['coop_facts'] -> [origin, initial about:blank, popup
-    //   sandboxing flags] of the document it leaves; ['discard_client', id]: a reserved client let go;
+    //   sandboxing flags] of the document it leaves; ['report', reports]: a frame's response's own reports (`ancestors_reports`);
+    //   ['discard_client', id]: a reserved client let go;
     // - ['superseded', client id], ['unmodeled'], ['commit', step, client id, document type, blob, made] (the step:
     //   navigation_fetch.rs `step_for_ruby`; a `blob:` URL's blob [type, bytes]; what a top-level one's document is made of
     //   besides its response, `made_for_ruby`): its end.

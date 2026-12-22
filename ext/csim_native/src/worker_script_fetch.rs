@@ -31,8 +31,9 @@ struct Hops {
     worker_answer: Option<(u32, String, Option<String>, usize)>,
     // The referrer policy the response that answered it sets, '' for none.
     policy: &'static str,
-    // …and its CSP list, none for no policy.
+    // …and its CSP list, none for no policy, and the endpoints it names for reports (`Reporting-Endpoints`: reporting.rs).
     csp: Option<String>,
+    reporting: Option<String>,
 }
 
 #[magnus::wrap(class = "Capybara::Simulated::Native::WorkerScriptFetch", free_immediately)]
@@ -100,6 +101,7 @@ impl WorkerScriptFetch {
                 worker_answer: None,
                 policy: "",
                 csp: None,
+                reporting: None,
             }),
         }
     }
@@ -153,6 +155,7 @@ impl WorkerScriptFetch {
             st.policy = reply.header("referrer-policy").as_deref().and_then(crate::url_ops::policy_of_header).unwrap_or("");
             let [enforced, reported] = ["content-security-policy", "content-security-policy-report-only"].map(|name| Vec::from_iter(reply.header(name)));
             st.csp = crate::csp::header_list(&enforced, &reported);
+            st.reporting = reply.header("reporting-endpoints");
         }
         let bytes = (step == Step::Script).then(|| reply.bytes("body_b64").unwrap_or_default());
         if let Some(bytes) = &bytes {
@@ -162,26 +165,30 @@ impl WorkerScriptFetch {
         Ok(Some((step.name(), bytes.map(|b| ruby.str_from_slice(&b)))))
     }
 
-    // #network(status, url, policy, enforced, reported) -> 'script' / 'not_ok': what the network's answer to the rest of the chain makes of the
+    // #network(status, url, policy, enforced, reported, reporting) -> 'script' / 'not_ok': what the network's answer to the rest of the chain makes of the
     // fetch — the response of `status` at `url` it came to, its redirects followed (a same-origin one's alone: the
     // request's mode fails one to another origin), a redirect status where it had no Location to follow — `policy` its
     // `Referrer-Policy` header's value (nil none), `enforced` and `reported` its `Content-Security-Policy` and
-    // `Content-Security-Policy-Report-Only` ones.
-    fn network(&self, status: u32, url: String, policy: Option<String>, enforced: Vec<String>, reported: Vec<String>) -> &'static str {
+    // `Content-Security-Policy-Report-Only` ones, `reporting` its `Reporting-Endpoints` one's fields.
+    fn network(&self, status: u32, url: String, policy: Option<String>, enforced: Vec<String>, reported: Vec<String>, reporting: Vec<String>) -> &'static str {
         let step = self.step(status, &[], Some(url));
         let mut st = self.st.borrow_mut();
         st.from_network = step == Step::Script;
         st.policy = policy.as_deref().and_then(crate::url_ops::policy_of_header).unwrap_or("");
         st.csp = crate::csp::header_list(&enforced, &reported);
+        st.reporting = (!reporting.is_empty()).then(|| reporting.join(", "));
         step.name()
     }
     // #referrer_policy -> the referrer policy the response that answered it sets, '' for none.
     fn referrer_policy(&self) -> &'static str {
         self.st.borrow().policy
     }
-    // #csp -> …and its CSP list, nil for none.
+    // #csp -> …and its CSP list, nil for none, #reporting the endpoints it names, nil for none.
     fn csp(&self) -> Option<String> {
         self.st.borrow().csp.clone()
+    }
+    fn reporting(&self) -> Option<String> {
+        self.st.borrow().reporting.clone()
     }
 
     fn step(&self, status: u32, locations: &[Vec<u8>], url: Option<String>) -> Step {
@@ -254,9 +261,10 @@ pub(crate) fn define(native: RModule, ruby: &Ruby) -> Result<(), Error> {
     class.define_singleton_method("new", function!(WorkerScriptFetch::new, 4))?;
     class.define_method("begin_hop", method!(WorkerScriptFetch::begin_hop, 0))?;
     class.define_method("worker_reply", method!(WorkerScriptFetch::worker_reply, 2))?;
-    class.define_method("network", method!(WorkerScriptFetch::network, 5))?;
+    class.define_method("network", method!(WorkerScriptFetch::network, 6))?;
     class.define_method("referrer_policy", method!(WorkerScriptFetch::referrer_policy, 0))?;
     class.define_method("csp", method!(WorkerScriptFetch::csp, 0))?;
+    class.define_method("reporting", method!(WorkerScriptFetch::reporting, 0))?;
     class.define_method("target", method!(WorkerScriptFetch::target, 0))?;
     class.define_method("redirected?", method!(WorkerScriptFetch::redirected, 0))?;
     class.define_method("redirects", method!(WorkerScriptFetch::redirects, 0))?;
@@ -287,7 +295,7 @@ mod tests {
         assert!(!f.timed());
         // (…the network's answer, its own redirects followed, the script's URL the one it came to)
         // (…its `Referrer-Policy` fields combined, the last it knows the one set)
-        assert_eq!(f.network(200, "http://a.test/last.js".to_owned(), Some("no-referrer, bogus".to_owned()), Vec::new(), Vec::new()), "script");
+        assert_eq!(f.network(200, "http://a.test/last.js".to_owned(), Some("no-referrer, bogus".to_owned()), Vec::new(), Vec::new(), Vec::new()), "script");
         assert_eq!(f.target(), "http://a.test/last.js");
         assert_eq!(f.referrer_policy(), "no-referrer");
         assert_eq!(f.controller(), Some(3));
@@ -295,11 +303,11 @@ mod tests {
         // (…a shared worker's no entry of its creator's, an HTTP error's none)
         let shared = WorkerScriptFetch::new("http://a.test/w.js".to_owned(), "http://a.test".to_owned(), true, None);
         shared.begin_hop();
-        assert_eq!(shared.network(200, "http://a.test/w.js".to_owned(), None, Vec::new(), Vec::new()), "script");
+        assert_eq!(shared.network(200, "http://a.test/w.js".to_owned(), None, Vec::new(), Vec::new(), Vec::new()), "script");
         assert!(!shared.timed());
         let missing = WorkerScriptFetch::new("http://a.test/w.js".to_owned(), "http://a.test".to_owned(), false, None);
         missing.begin_hop();
-        assert_eq!(missing.network(404, "http://a.test/w.js".to_owned(), None, Vec::new(), Vec::new()), "not_ok");
+        assert_eq!(missing.network(404, "http://a.test/w.js".to_owned(), None, Vec::new(), Vec::new(), Vec::new()), "not_ok");
         assert!(!missing.timed());
         assert_eq!(missing.controller(), None);
         assert_eq!(missing.referrer_policy(), "");

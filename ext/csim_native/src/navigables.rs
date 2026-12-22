@@ -1577,8 +1577,15 @@ impl RealmArena {
         if let Some(secure) = self.realm_state(realm).and_then(|s| s.location.worker_secure) {
             return secure;
         }
-        let id = crate::session_history::traversable_id_of(self, self.top_level_realm(realm));
-        self.top_level_creation_url(realm).is_some_and(|url| crate::url_ops::secure_top_level(&url, crate::session_history::loopback_stand_in_of(id)))
+        self.top_level_creation_url(realm).is_some_and(|url| crate::url_ops::secure_top_level(&url, self.loopback_stand_in(realm)))
+    }
+    // …and whether the default host stands for the loopback one in it (url_ops.rs `secure_top_level`): its session's to say, a
+    // worker's its being a secure context.
+    pub(crate) fn loopback_stand_in(&self, realm: i32) -> bool {
+        if let Some(secure) = self.realm_state(realm).and_then(|s| s.location.worker_secure) {
+            return secure;
+        }
+        crate::session_history::loopback_stand_in_of(crate::session_history::traversable_id_of(self, self.top_level_realm(realm)))
     }
     // …that URL: the one its top-level traversable's document is at, or, its initial about:blank, its creator's.
     fn top_level_creation_url(&self, realm: i32) -> Option<String> {

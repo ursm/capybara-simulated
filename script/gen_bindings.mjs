@@ -738,6 +738,7 @@ const INTERFACES = [
   ['performance-timeline', 'PerformanceObserver', { shell: true }],
   ['performance-timeline', 'PerformanceObserverEntryList', { shell: true, platform: 1 }],
   ['resize-observer', 'ResizeObserver', { shell: true }],
+  ['reporting', 'ReportingObserver', { shell: true }],
   ['resize-observer', 'ResizeObserverEntry', { shell: true, platform: 5, slots: ['target', 'contentRect', 'borderBoxSize', 'contentBoxSize', 'devicePixelContentBoxSize'] }],
   ['resize-observer', 'ResizeObserverSize', { shell: true, platform: 2, slots: ['inlineSize', 'blockSize'] }],
   ['xhr', 'XMLHttpRequestEventTarget', { shell: true }],

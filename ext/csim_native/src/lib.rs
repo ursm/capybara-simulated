@@ -254,6 +254,7 @@ mod keepalive;
 mod civil;
 mod cors;
 mod csp;
+mod reporting;
 mod counter_styles;
 mod counters;
 mod text;

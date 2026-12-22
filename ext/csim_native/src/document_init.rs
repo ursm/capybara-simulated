@@ -129,7 +129,7 @@ pub(crate) fn keeps_window(initial: bool, own: &str, domain_set: bool, origin: O
 // container's CSP list and referrer policy (and the one its session history entry keeps, where its URL needs that),
 // its referrer, its Refresh, whether it asks for an origin-keyed agent cluster, its origin where its URL does not say
 // it ('null' a new opaque one), its location's, its about base URL, its controller (the handle of the worker that
-// controls it), its Last-Modified time, its Content-Language — and, for the host's commit of its opener policy (session_history.rs
+// controls it), its Last-Modified time, its Content-Language, its Reporting-Endpoints — and, for the host's commit of its opener policy (session_history.rs
 // `opener_policy_verdict`), its opener policy and the origin that is judged by.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Init {
@@ -143,6 +143,7 @@ pub(crate) struct Init {
     pub(crate) origin_agent_cluster: bool,
     pub(crate) last_modified: Option<f64>,
     pub(crate) language: Option<String>,
+    pub(crate) reporting_endpoints: Option<String>,
     pub(crate) origin: Option<String>,
     pub(crate) location_origin: Option<String>,
     pub(crate) about_base: Option<String>,
@@ -239,6 +240,7 @@ pub(crate) fn initialize(made: Made) -> Init {
         last_modified: if inline { None } else { fields.last_modified },
         // (…and its language from the higher-level protocol, its response's Content-Language — the same)
         language: if inline { None } else { fields.language },
+        reporting_endpoints: if inline { None } else { fields.reporting_endpoints },
         origin: made.origin,
         location_origin: made.location_origin,
         about_base: made.about_base.filter(|b| !b.is_empty()),
@@ -283,7 +285,8 @@ fn realm_base_url(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<String> 
 // traversable, a window `window.open` made in this isolate, a frame — asked by the host as it commits, before the
 // document it replaces is unloaded (browser.rb `document_init`). `params` (`Made`'s, by name):
 // - `url`, `response` its response's fields (`[Content-Type, Content-Security-Policy, Referrer-Policy, Refresh,
-//   origin-keyed, Cross-Origin-Opener-Policy, Cross-Origin-Embedder-Policy, Last-Modified time, Content-Language]`,
+//   origin-keyed, Cross-Origin-Opener-Policy, Cross-Origin-Embedder-Policy, Last-Modified time, Content-Language,
+//   Reporting-Endpoints]`,
 //   response_headers.rs
 //   `document_response`, frame_response.rs),
 //   `inline`, `content_type`, `loopback`, `referrer`, `coop`, `sw`; `origin`, `location_origin`, `about_base`; the
@@ -341,6 +344,7 @@ fn document_init_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
             coep: field(scope, 6),
             last_modified: a.get_index(scope, 7).filter(|v| v.is_number()).and_then(|v| v.number_value(scope)),
             language: field(scope, 8),
+            reporting_endpoints: field(scope, 9),
             ..ResponseFields::default()
         }
     });
@@ -463,6 +467,7 @@ fn init_value<'s>(scope: &mut v8::PinScope<'s, '_>, init: Init) -> v8::Local<'s,
         ("referrer", init.referrer),
         ("refresh", init.refresh),
         ("language", init.language),
+        ("reportingEndpoints", init.reporting_endpoints),
         ("origin", init.origin),
         ("locationOrigin", init.location_origin),
         ("aboutBase", init.about_base),
@@ -513,7 +518,7 @@ fn init_value<'s>(scope: &mut v8::PinScope<'s, '_>, init: Init) -> v8::Local<'s,
 // HTML "create and initialize a Document object" — its origins and its sandboxing, a frame's (`frame`: its container's)
 // or a top-level one's (realm_location.rs `seed_frame_document`, `seed_top_level_document`; a new window's initial
 // about:blank's sandboxing its popup sandboxing flag set, its origin its opener's, shared: `opener`), its about base URL, its
-// policy container's CSP list, its agent — an origin-keyed one's where its response asked for it: realm_location.rs
+// policy container's CSP list, the endpoints its response named for its reports, its agent — an origin-keyed one's where its response asked for it: realm_location.rs
 // `origin_keyed_cluster` — and what it begins with as it loads: its referrer, its referrer policy, its Last-Modified
 // time, its language (document_lifecycle.rs `pend_document`). Every part of it set — none kept of a document before it.
 fn document_create_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
@@ -554,6 +559,8 @@ fn document_create_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     crate::document_lifecycle::pend_document(arena, cid, referrer, policy, last_modified, language);
     arena.origin_keyed_cluster(cid, requests_origin_keyed);
     crate::csp::set_list(scope, cid, csp);
+    let endpoints = text(scope, "reportingEndpoints");
+    realm(scope, cid).reporting = crate::reporting::Reporting::of(endpoints, &url);
     // (…and no compile of the driver's left over from a script a navigation cut short)
     let dom = crate::dom::dom(scope);
     dom.trusted_compiles = 0;
