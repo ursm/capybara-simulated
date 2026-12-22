@@ -375,14 +375,13 @@ fn worker_body(scope: &mut v8::PinScope<'_, '_>, answer: &v8::Global<v8::Value>)
     let answer = v8::Local::<v8::Object>::try_from(v8::Local::new(scope, answer)).ok()?;
     member(scope, answer, "bytes").and_then(|b| view_bytes(scope, b))
 }
-// The network's answer to a request, filed: the body the host hands with the facts of an image's response, none for any
-// other.
+// The network's answer to a request, filed: the body the host hands with the facts of an image request's response, none for
+// any other (Browser#resource_timing_fetch).
 fn network_body(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, r: &Request) -> Result<Option<Vec<u8>>, Terminated> {
     let resp = from_network(scope, host, r)?.map(|resp| v8::Local::new(scope, resp));
     Ok(resp.and_then(|resp| v8::Local::<v8::Object>::try_from(resp).ok()).and_then(|resp| member(scope, resp, "body")).and_then(|b| view_bytes(scope, b)))
 }
-// …the network's answer to one, and what it obtained (`timed_obtained`): the body the host hands with the facts of an
-// image's response (Browser#resource_timing_fetch).
+// …the network's answer to one, and what it obtained (`timed_obtained`).
 fn timed_from_network(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, r: &Request) -> Result<(), Terminated> {
     let body = network_body(scope, host, r)?;
     timed_obtained(scope, r, body.as_deref());

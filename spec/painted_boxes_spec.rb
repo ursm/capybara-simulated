@@ -30,6 +30,7 @@ RSpec.describe 'painted boxes' do
     served = {
       '/'         => ['text/html', html],
       '/t.png'    => ['image/png', quarters],
+      '/untyped'  => ['application/octet-stream', quarters],
       '/Ahem.ttf' => ['font/ttf', File.binread(File.expand_path('wpt/fonts/Ahem.ttf', __dir__))]
     }
     app = lambda {|env|
@@ -441,5 +442,39 @@ RSpec.describe 'painted boxes' do
     image = shot(session)
     # (…`abcdefgh.txt`, twelve letters, and `2 files`, seven with a space among them)
     expect_pixels(image, {[5, 5] => black, [115, 5] => black, [125, 5] => page, [5, 45] => black, [15, 45] => page, [65, 45] => black, [75, 45] => page})
+  end
+
+  # …of what surrounds a box or fills it at a size not its own: a picture with nothing of its far edge at the near one, the
+  # one broken side of a rounded box, dashes that meet at a corner, a row's shadow round all of it, and no background of a
+  # column no cell starts in; a border image past the box in a group; a tile of a fraction of a pixel, which Firefox has
+  # whole and Chrome fades; an image of no image's type. The shades of an engraved border are Chrome's, and so is a row's
+  # background inside the round corners of its cell, which Firefox leaves square.
+  it 'paints the edges of what is stretched, rounded, broken, shared by cells or outside its box' do
+    session = visit(<<~HTML, css: 'i,table,hr{position:absolute;box-sizing:border-box}table{border-spacing:0}td{padding:0;width:30px;height:20px}hr{margin:0;width:40px}')
+      <i style="left:0;top:0;width:80px;height:60px;background:url(/t.png) 0 0/100% 100%"></i>
+      <i style="left:100px;top:0;width:60px;height:40px;border-bottom:4px dashed red;border-radius:10px"></i>
+      <i style="left:180px;top:0;width:80px;height:40px;border:8px dashed rgba(255,0,0,.5)"></i>
+      <table style="left:280px;top:0"><tr style="box-shadow:inset 4px 0 0 blue"><td><td><td></table>
+      <table style="left:280px;top:130px"><tr style="background:red"><td style="border-radius:10px"></table>
+      <table style="left:280px;top:30px"><col><col style="background:red"><tr><td colspan=2></table>
+      <div style="position:absolute;left:0;top:80px;opacity:.99">
+        <i style="left:30px;top:10px;width:40px;height:30px;border:5px solid red;border-image:linear-gradient(blue,blue) 1;border-image-outset:10px"></i>
+      </div>
+      <i style="left:100px;top:80px;width:60px;height:40px;background:linear-gradient(red,red) 10px 10px/20.5px 20.5px no-repeat"></i>
+      <hr style="left:180px;top:80px;border-width:4px">
+      <i style="left:240px;top:80px;width:40px;height:40px;border:8px inset #400"></i>
+      <i style="left:0;top:150px;width:60px;height:40px;background:url(/untyped)"></i>
+    HTML
+    expect_pixels(shot(session), {
+      [1, 15] => red, [78, 15] => green, [30, 1] => red, [30, 58] => blue,
+      [130, 1] => page, [101, 20] => page, [130, 38] => red,
+      [184, 4] => [255, 127, 110], [184, 20] => page,
+      [281, 10] => blue, [312, 10] => page, [342, 10] => page, [300, 40] => page, [330, 40] => page,
+      [281, 131] => page, [295, 140] => red,
+      [22, 100] => blue, [50, 82] => blue, [50, 100] => page,
+      [110, 95] => red, [130, 100] => red, [131, 100] => page,
+      [200, 81] => [154, 154, 154], [200, 86] => [238, 238, 238], [260, 83] => [152, 0, 0], [260, 117] => [237, 0, 0],
+      [2, 152] => red, [12, 152] => green
+    })
   end
 end

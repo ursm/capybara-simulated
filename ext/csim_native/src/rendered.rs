@@ -1101,7 +1101,7 @@ pub(crate) fn note_css_images(arena: &RealmArena, id: NodeId, style: &ComputedVa
 
 // The images the rendering update fetches — the page styled as it stands, what its restyles left owed
 // (`note_css_images`), in the order the restyles reached them — each `(kind, initiator, url, referrer)`: the consumer its
-// request is planned for (subresource_plan.rs), its Resource Timing its Resource Timing
+// request is planned for (subresource_plan.rs), its Resource Timing
 // initiator (`body` for a `<body background>` attribute's, which the style engine folds into `background-image` as a
 // presentational hint, `css` for every other) and the location of the sheet that declared it, which it is referred by
 // (None for its document: `StyleEngine::image_referrer`). Taken: none is owed after (subresource_obtain.rs

@@ -17,7 +17,24 @@ const BETWEEN: usize = 24;
 
 // The gradient of an element of style `s` over a box `[w, h]`, whether it repeats, and its stops: None for one that paints
 // nothing.
-pub(super) fn gradient(gradient: &CssGradient, s: &ComputedValues, [w, h]: [f64; 2]) -> Option<(Gradient, Vec<Stop>, bool)> {
+pub(super) fn gradient(gradient: &CssGradient, s: &ComputedValues, size: [f64; 2]) -> Option<(Gradient, Vec<Stop>, bool)> {
+    let (kind, stops, repeats) = run(gradient, s, size)?;
+    match (stops.first(), stops.last()) {
+        (Some(first), Some(last)) if repeats && last.offset <= first.offset => Some((kind, vec![average(&stops)], false)),
+        _ => Some((kind, stops, repeats)),
+    }
+}
+// The one colour of a repeating gradient whose first and last stops are at one place (§3.6): the average of its stops'
+// colours, spaced equally between the two.
+fn average(stops: &[Stop]) -> Stop {
+    let last = stops.len() - 1;
+    let share = |k: usize| if last == 0 { 1.0 } else if k == 0 || k == last { 0.5 / last as f64 } else { 1.0 / last as f64 };
+    let sum = |of: &dyn Fn(&Stop) -> f64| stops.iter().enumerate().map(|(k, stop)| share(k) * of(stop)).sum::<f64>();
+    let a = sum(&|stop| stop.a);
+    let mean = |of: &dyn Fn(&Stop) -> f64| if a > 0.0 { sum(&|stop| of(stop) * stop.a) / a } else { 0.0 };
+    Stop { offset: stops[0].offset, r: mean(&|stop| stop.r), g: mean(&|stop| stop.g), b: mean(&|stop| stop.b), a }
+}
+fn run(gradient: &CssGradient, s: &ComputedValues, [w, h]: [f64; 2]) -> Option<(Gradient, Vec<Stop>, bool)> {
     match gradient {
         CssGradient::Linear { direction, color_interpolation_method, items, flags, compat_mode } => {
             let (dx, dy) = line(direction, *compat_mode, [w, h]);
@@ -174,4 +191,19 @@ fn stop(offset: f64, color: &AbsoluteColor) -> Stop {
 }
 fn mixed(method: ColorInterpolationMethod, colors: [(AbsoluteColor, f32); 2]) -> AbsoluteColor {
     mix_many(method, colors.map(|(color, share)| ColorMixItem::new(color, share)), style::values::generics::color::ColorMixFlags::empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_repeating_gradient_of_no_length_is_its_average() {
+        let stop = |r: f64, b: f64, a: f64| Stop { offset: 0.5, r, g: 0.0, b, a };
+        let of = |stops: &[Stop]| { let s = average(stops); [s.r, s.b, s.a] };
+        assert_eq!(of(&[stop(255.0, 0.0, 1.0), stop(0.0, 255.0, 1.0)]), [127.5, 127.5, 1.0]);
+        assert_eq!(of(&[stop(200.0, 0.0, 1.0), stop(0.0, 200.0, 1.0), stop(200.0, 0.0, 1.0)]), [100.0, 100.0, 1.0]);
+        // (…premultiplied)
+        assert_eq!(of(&[stop(200.0, 0.0, 1.0), stop(0.0, 200.0, 0.0)]), [200.0, 0.0, 0.5]);
+    }
 }

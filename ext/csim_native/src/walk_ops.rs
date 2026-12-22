@@ -432,9 +432,10 @@ fn word_row(r: &crate::layout::TextRow, [start, end, x, w, pen, before, after]: 
     out
 }
 
-// The white space between two words of one line, as a row of its own, and where in its run's text it is
-// — the first's, the second's, or one of its own between them: all there is between two of one run, a justified line's stretch with it, and a space's own advance beside the word
-// it is written with where they are of two, between which a box's padding or a picture may be.
+// The white space between two words of one line, as a row of its own, and where in its run's text it is — the first's, the
+// second's, or one of its own between them: all there is between two of one run, a justified line's stretch with it, and a
+// space's own advance beside the word it is written with where they are of two, between which a box's padding or a picture
+// may be.
 fn space_between(a: &crate::layout::TextRow, b: &crate::layout::TextRow, runs: &[crate::layout::Run], run_texts: &[crate::layout::RunText]) -> Option<(crate::layout::TextRow, u32)> {
     let pieces = (a[11], b[11]);
     if a[4] != b[4] || !(pieces.0 == pieces.1 && a[0] == b[0] || pieces.1 == pieces.0 + 1.0) {

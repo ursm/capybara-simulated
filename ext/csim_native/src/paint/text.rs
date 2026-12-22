@@ -2,6 +2,7 @@
 // shadows and the lines under and over it, and under the one through it — those its element and the boxes it is in declare,
 // each of which draws its own across all of their text.
 
+use rustc_hash::FxHashMap;
 use style::computed_values::float::T as Float;
 use style::computed_values::text_decoration_style::T as DecorationStyle;
 use style::properties::ComputedValues;
@@ -182,7 +183,10 @@ impl Painter<'_> {
         let reach = 1.5 * blur + 1.0;
         let moved = affine_product(&m, &[1.0, 0.0, 0.0, 1.0, dx, dy]);
         let bounds = grown(self.bounds(band, moved), reach);
-        if self.off_frame(bounds) {
+        // (…one spread so thin that none of it shows, its middle the deepest: a normal distribution's of all its ink)
+        let [_, _, w, h] = self.bounds(band, moved);
+        let deepest = w * h / (std::f64::consts::TAU * (blur / 2.0).powi(2));
+        if self.off_frame(bounds) || deepest * color.a < 0.5 / 255.0 {
             return;
         }
         // (…the text just out of the frame casting one into it)
@@ -322,8 +326,14 @@ impl Painter<'_> {
             return baselines.min_by(|a, b| (a - r[2]).abs().total_cmp(&(b - r[2]).abs())).map_or(piece.y, |baseline| baseline + shift);
         }
         // (…a block's the line's: that of the text it holds itself there, if any does)
-        let rows = painted.rows.chunks_exact(ROW).filter(|o| o[5] == decoration.node.to_f64());
-        let near = rows.map(|o| o[2]).min_by(|a, b| (a - r[2]).abs().total_cmp(&(b - r[2]).abs()));
+        let lines = self.baselines.get_or_insert_with(|| {
+            let mut lines: FxHashMap<u64, Vec<f64>> = FxHashMap::default();
+            for row in painted.rows.chunks_exact(ROW) {
+                lines.entry(row[5].to_bits()).or_default().push(row[2]);
+            }
+            lines
+        });
+        let near = lines.get(&decoration.node.to_f64().to_bits()).into_iter().flatten().copied().min_by(|a, b| (a - r[2]).abs().total_cmp(&(b - r[2]).abs()));
         near.filter(|b| (b - r[2]).abs() < piece.font.size).map_or(piece.y, |baseline| baseline + shift)
     }
     // The lines of `d` that are among `which`, across the piece, by the baseline they are drawn from.
@@ -358,7 +368,7 @@ impl Painter<'_> {
             match line.style {
                 DecorationStyle::Dotted | DecorationStyle::Dashed => {
                     let middle = at + thick / 2.0;
-                    let dashes = broken_line(&[(from, middle), (to, middle)], false, thick, line.style == DecorationStyle::Dotted);
+                    let dashes = broken_line(&[(from, middle), (to, middle)], false, thick, line.style == DecorationStyle::Dotted, [from, middle, to - from, 0.0]);
                     let within = |[l, r]: &[f64; 2]| dashes.iter().map(|ring| super::half_plane(&super::half_plane(ring, [-1.0, 0.0, *l]), [1.0, 0.0, -r])).filter(|ring| ring.len() > 2).collect::<Vec<Ring>>();
                     let rings = if spans == [[from, to]] { dashes } else { spans.iter().flat_map(within).collect() };
                     self.list.cmds.push(Cmd::Fill(color, rings, false));

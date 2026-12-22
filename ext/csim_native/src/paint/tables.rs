@@ -8,7 +8,7 @@ use style::properties::ComputedValues;
 use style::values::specified::box_::DisplayInside;
 use style::values::specified::BorderStyle;
 
-use super::borders::Sides;
+use super::borders::{border_color, Sides};
 use super::edges::{snapped, Piece, Rounded};
 use super::{affine_product, Painter, IDENTITY};
 use crate::canvas_state::Color;
@@ -78,7 +78,7 @@ fn cells_under(arena: &RealmArena, el: NodeId, out: &mut Vec<(NodeId, [f64; 4])>
 }
 
 // The pieces the background of a row, a column or a group, `el` of the box `rect`, shows in: its cells, placed in its own
-// box whole (§17.5.1). None for any other box, and for one of stray content, whose cells are no element's.
+// box whole (§17.5.1), if any is. None for any other box, and for one of stray content, whose cells are no element's.
 pub(super) fn cell_pieces(arena: &RealmArena, el: NodeId, s: &ComputedValues, rect: [f64; 4], map: &[f64; 6]) -> Option<Vec<Piece>> {
     let (mut cells, mut bare) = (Vec::new(), false);
     match part(arena, el, s)? {
@@ -92,12 +92,14 @@ pub(super) fn cell_pieces(arena: &RealmArena, el: NodeId, s: &ComputedValues, re
         }
         _ => return None,
     }
-    if bare || cells.is_empty() {
+    if bare {
         return None;
     }
     let snap = |r: [f64; 4]| if map[..4] == IDENTITY[..4] { snapped(r, [map[4], map[5]]) } else { r };
     let whole = snap(rect);
-    Some(cells.into_iter().map(|(_, r)| Piece { edge: Rounded::square(snap(r)), whole, ..Piece::unbroken(s, whole, [0.0; 4], [0.0; 4]) }).collect())
+    // (…inside the cell's own corners)
+    let edge = |cell: NodeId, r: [f64; 4]| box_style(arena, cell).map_or(Rounded::square(r), |s| Piece::unbroken(&s, r, [0.0; 4], [0.0; 4]).edge);
+    Some(cells.into_iter().map(|(cell, r)| Piece { edge: edge(cell, snap(r)), whole, ..Piece::unbroken(s, whole, [0.0; 4], [0.0; 4]) }).collect())
 }
 
 // A border that would be drawn on an edge of the grid.
@@ -138,7 +140,7 @@ impl Border {
 fn borders_of(s: &ComputedValues) -> [Border; 4] {
     let b = s.get_border();
     let [top, right, bottom, left] = crate::walk::used_borders(s);
-    let border = |width, style, color| Border { width, style, color: Color::of(s.resolve_color(color)) };
+    let border = |width, style, color| Border { width, style, color: border_color(s, color, style) };
     [
         border(top, b.border_top_style, &b.border_top_color),
         border(right, b.border_right_style, &b.border_right_color),
@@ -243,7 +245,7 @@ impl Painter<'_> {
                 let (rect, side) = if axis == 0 { ([from, start, to - from, border.width], 0) } else { ([start, from, border.width, to - from], 3) };
                 let mut width = [0.0; 4];
                 width[side] = border.width;
-                p.paint_sides(&Sides { outer: Rounded::square(rect), width, style: [border.style; 4], color: std::array::from_fn(|_| border.color.clone()) });
+                p.paint_sides(&Sides { outer: Rounded::square(rect), width, style: [border.style; 4], color: std::array::from_fn(|_| border.color.clone()) }, &map);
             }
         });
     }

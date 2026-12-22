@@ -13,7 +13,7 @@ use style::values::specified::background::{BackgroundClip, BackgroundRepeat, Bac
 
 use super::edges::{Piece, Rounded};
 use super::images::{source, Tile};
-use super::{affine_product, transformed_bounds, Cmd, Group, Page, Painter, IDENTITY};
+use super::{affine_product, Cmd, Group, Page, Painter, IDENTITY};
 use crate::dom::{NaturalSize, NodeId};
 
 // One layer, of a background or a mask.
@@ -33,6 +33,10 @@ pub(super) fn nth<T>(list: &[T], i: usize) -> &T {
 // Whether a box of style `s` has any background to paint.
 pub(super) fn has_background(s: &ComputedValues) -> bool {
     s.resolve_color(&s.get_background().background_color).alpha > 0.0 || has_images(s)
+}
+// Whether some of it is clipped to the box's text.
+pub(super) fn is_through_text(s: &ComputedValues) -> bool {
+    s.get_background().background_clip.0.contains(&BackgroundClip::Text)
 }
 fn has_images(s: &ComputedValues) -> bool {
     s.get_background().background_image.0.iter().any(|image| !matches!(image, CssImage::None))
@@ -75,9 +79,7 @@ impl Painter<'_> {
         if !has_images(s) {
             return;
         }
-        let [left, top, right, bottom] = self.view.reach;
-        let Some(back) = crate::canvas_path::invert(&self.view.map) else { return };
-        let everywhere = Rounded::square(transformed_bounds(&back, [left, top, right - left, bottom - top]));
+        let everywhere = Rounded::square(self.reach_under(&self.view.map));
         for i in (0..s.get_background().background_image.0.len()).rev() {
             self.paint_layer(s, &background_layer(s, i, false), piece, &everywhere, None);
         }
@@ -149,9 +151,14 @@ impl Painter<'_> {
                 BackgroundRepeatKeyword::Repeat | BackgroundRepeatKeyword::Round => (place(), Some(size[k])),
             };
             at[k] = area[k] + offset;
-            // (…a picture of a whole number of pixels on them, as the box is)
-            if upright && size[k].fract() == 0.0 {
-                at[k] = crate::walk::js_round(at[k] + map[4 + k]) - map[4 + k];
+            // (…on whole pixels, as the box is: one tile's two edges, and the first of tiles of a whole number of them)
+            if upright && (step[k].is_none() || size[k].fract() == 0.0) {
+                let round = |v: f64| crate::walk::js_round(v + map[4 + k]) - map[4 + k];
+                let (near, far) = (round(at[k]), round(at[k] + size[k]));
+                if step[k].is_none() && far > near {
+                    size[k] = far - near;
+                }
+                at[k] = near;
             }
         }
         // (…only where a tile is)
@@ -169,7 +176,8 @@ impl Painter<'_> {
         let scale = [map[0].hypot(map[1]), map[2].hypot(map[3])];
         let Some(brush) = source.brush(self.arena, s, size, scale) else { return };
         let rings = if shown.is_square() { Rounded::square([near[0], near[1], far[0] - near[0], far[1] - near[1]]).rings() } else { shown.rings() };
-        let brush = brush.meeting(std::array::from_fn(|k| step[k] == Some(size[k])));
+        // (…laid right beside itself, where more than one of it shows)
+        let brush = brush.meeting(std::array::from_fn(|k| step[k] == Some(size[k]) && (near[k] < at[k] - 0.01 || far[k] > at[k] + size[k] + 0.01)));
         self.list.tile(Tile { brush, from: [0.0; 2], scale: [1.0; 2], at, size, step }, rings, false);
     }
 

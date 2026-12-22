@@ -300,11 +300,13 @@ impl Painter<'_> {
     }
 
     // The two lines in the corner a box can be resized by.
-    pub(super) fn paint_grip(&mut self, piece: &Piece) {
+    pub(super) fn paint_grip(&mut self, s: &ComputedValues, piece: &Piece) {
         let [x, y, w, h] = piece.padding_edge().rect;
-        let (right, bottom) = (x + w, y + h);
+        let bottom = y + h;
+        // (…at the end of its line)
+        let inwards = |by: f64| if s.writing_mode.is_bidi_ltr() { x + w - by } else { x + by };
         for reach in [9.0, 5.0] {
-            let line = [(right - reach - 0.5, bottom - 2.0), (right - 2.0, bottom - reach - 0.5)];
+            let line = [(inwards(reach + 0.5), bottom - 2.0), (inwards(2.0), bottom - reach - 0.5)];
             self.fill_rings(Color::rgba([102; 3], 1.0), line_rings(&line, false, 1.0, Vec::new()), false);
         }
     }

@@ -38684,15 +38684,6 @@ css/css-sizing/aspect-ratio/replaced-element-048.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-css/css-transforms/transform-fixed-bg-008.tentative.html:
-- name: "== css/css-transforms/transform-fixed-bg-ref.html"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: "== css/css-transforms/transform-fixed-bg-ref.html (both renderings blank)"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 css/css-transforms/transform-singular-001.html:
 - name: "== css/css-transforms/transform-singular-ref.html (both renderings blank)"
   reason: 'The correct rendering IS blank: `matrix(1, 1, 1, 1, 0, 0)` has determinant
@@ -71549,19 +71540,8 @@ html/rendering/widgets/input-checkbox-switch-indeterminate.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: "== html/rendering/widgets/input-checkbox-switch-indeterminate-ref.html (both
-    renderings blank)"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 html/rendering/widgets/input-checkbox-switch-rtl.tentative.html:
 - name: "!= html/rendering/widgets/input-checkbox-switch-rtl-notref.html"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-html/rendering/widgets/input-checkbox-switch.tentative.html:
-- name: "== html/rendering/widgets/input-checkbox-switch-ref.html (both renderings
-    blank)"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -71852,12 +71832,6 @@ html/semantics/forms/the-select-element/filterable-select/select-beforefilter.te
     path/suffix. CLAUDE.md rule 1.
 html/semantics/forms/the-select-element/select-many-options.tentative.html:
 - name: The popover should be bottom left positioned
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-html/semantics/forms/the-select-element/select-marker-end-aligned.tentative.html:
-- name: "== html/semantics/forms/the-select-element/select-marker-end-aligned-ref.tentative.html
-    (both renderings blank)"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.

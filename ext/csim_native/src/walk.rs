@@ -3221,9 +3221,9 @@ impl<'a> Walk<'a> {
         let [w, h] = [0, 1].map(|axis| if contained[axis].is_nan() { natural[axis] } else { contained[axis] });
         Ok(Some(Intrinsic { w, h, ratio: false, ratio_only: false }))
     }
-    // A `<select>`'s content box with no option in it: a drop-down's arrow on its line — a `normal` one, in 1px of padding,
-    // whatever its `line-height`, and a line of its own with no arrow in one of `appearance: none` (Chrome) — and a list
-    // box's rows, as tall as its options' (ua.css).
+    // A `<select>`'s content box with no option in it: a drop-down's arrow beside its text's height — its font's, in 1px of
+    // padding, whatever its `line-height`; in one of `appearance: none`, no arrow and the line it asks for (Chrome) — and a
+    // list box's rows, as tall as its options' (ua.css).
     fn empty_select(&mut self, id: NodeId) -> Result<[f64; 2], &'static str> {
         let style = self.style(id)?;
         let zoom = f64::from(style.effective_zoom.value());
@@ -3236,8 +3236,7 @@ impl<'a> Walk<'a> {
         if style.get_box().clone_appearance() == style::values::computed::Appearance::None {
             return Ok([0.0, font.lh]);
         }
-        let face = self.face(&style)?;
-        Ok([SELECT_ARROW * zoom, normal_line_height(font.size, face.asc, face.desc, face.gap) + 2.0 * zoom])
+        Ok([SELECT_ARROW * zoom, font.content_h + 2.0 * zoom])
     }
     // The content size of a replaced element in its box's frame (writing_modes.rs): a control's as its lines run — its
     // inline size the width, so one of a vertical writing mode stands on its end (HTML §15.5.1) — and any other's, an

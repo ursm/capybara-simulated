@@ -12,6 +12,9 @@ use crate::canvas::{Blending, Blurred, Gradient, Image, Paint, Past, Rgb, Stop};
 use crate::dom::{NaturalSize, RealmArena};
 use crate::image_decode::{Bitmap, Decoded};
 
+// The most pixels an SVG image is rendered at: one drawn larger — behind the whole of a tall page — is enlarged from them.
+const MOST_RENDERED: f64 = (1u32 << 24) as f64;
+
 // Each URL's.
 #[derive(Default)]
 pub(crate) struct Pictures(HashMap<String, Picture>);
@@ -49,8 +52,10 @@ impl Pictures {
     // smaller — but where its pixels are to show (`crisp`) — and one drawn larger than it is as it is.
     fn at(&mut self, url: &str, size: [f64; 2], pixels: [u32; 2], crisp: bool) -> Option<Rc<Bitmap>> {
         let whole = self.decoded(url)?;
-        let [w, h] = pixels;
         let vector = image::guess_format(&self.0.get(url)?.bytes).is_err();
+        let over = (f64::from(pixels[0]) * f64::from(pixels[1]) / MOST_RENDERED).sqrt();
+        let pixels = if vector && over > 1.0 { pixels.map(|n| ((f64::from(n) / over) as u32).max(1)) } else { pixels };
+        let [w, h] = pixels;
         let smaller = !crisp && !whole.rgba.is_empty() && (w < whole.width || h < whole.height);
         if [whole.width, whole.height] == pixels || !(vector || smaller) || !crate::image_decode::fits(w, h) {
             return Some(whole);

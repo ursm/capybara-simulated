@@ -37,8 +37,9 @@ const PAINT_TOP_LAYER: f64 = 4_294_967_296.0;
 // a `@keyframes` in its delay makes one for `clip-path`, none for `mask-image`, `mix-blend-mode` or `isolation`).
 pub(crate) const STACKING_ANIMATED: [&str; 8] = ["transform", "translate", "rotate", "scale", "opacity", "filter", "backdrop-filter", "clip-path"];
 
-// What paints as one in the painting order: an element's box, the content it owns, its outline, the borders the
-// cells of a table share, or — of an element in the top layer — its `::backdrop`, a box no other box is inside, which no DOM API answers for and the walk lays no box out for.
+// What paints as one in the painting order: an element's box, the content it owns, its outline, the borders the cells of a
+// table share, or — of an element in the top layer — its `::backdrop`, a box no other box is inside, which no DOM API
+// answers for and the walk lays no box out for.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Layer {
     Box(NodeId),

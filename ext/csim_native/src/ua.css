@@ -292,7 +292,7 @@ select:-servo-list-box option {
   padding-inline: 2px;
   white-space: nowrap;
   min-block-size: 1.2em;
-  min-inline-size: max-content;
+  min-inline-size: min-content;
 }
 input[type=hidden i], input[type=file i], input[type=image i] { appearance: none; }
 input:is([type=radio i], [type=checkbox i], [type=reset i], [type=button i], [type=submit i],
@@ -377,7 +377,10 @@ input:disabled, textarea:disabled {
   color: rgb(84, 84, 84);
   border-color: rgba(118, 118, 118, 0.3);
   background-color: rgba(239, 239, 239, 0.3);
+  cursor: default;
 }
+input[type=hidden i]:disabled { border-style: none; border-width: 0; background-color: rgba(0, 0, 0, 0); }
+input:is([type=checkbox i], [type=radio i]):disabled { border-color: currentcolor; }
 input:is([type=checkbox i], [type=radio i], [type=file i], [type=image i], [type=range i]):disabled { background-color: rgba(0, 0, 0, 0); }
 input[type=range i]:disabled { color: rgb(197, 197, 197); }
 input:is([type=button i], [type=submit i], [type=reset i], [type=color i]):disabled, button:disabled {
@@ -387,7 +390,7 @@ input:is([type=button i], [type=submit i], [type=reset i], [type=color i]):disab
 }
 select:disabled { color: rgb(128, 128, 128); border-color: rgba(118, 118, 118, 0.3); opacity: 0.7; }
 input:disabled::file-selector-button { color: rgba(16, 16, 16, 0.3); border-color: rgba(118, 118, 118, 0.3); background-color: rgba(239, 239, 239, 0.3); }
-option:disabled { color: rgb(128, 128, 128); }
+select:-servo-list-box :is(option, optgroup):disabled, select:-servo-list-box:disabled option { color: rgb(128, 128, 128); }
 ::file-selector-button {
   display: inline-block;
   box-sizing: border-box;

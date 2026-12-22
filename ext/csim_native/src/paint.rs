@@ -376,6 +376,10 @@ struct Painter<'a> {
     blurs: HashMap<Vec<u64>, Rc<Blurred>>,
     // Whether text is drawn for the shape of it alone: opaque, whatever its colour (paint/background.rs `in_text`).
     stencil: bool,
+    // What the page's text is, by what asks for it, each found once: the boxes with some in each box whose background is
+    // clipped to it (`texts_by_box`), and the baselines of the lines of each box that holds some itself (paint/text.rs).
+    texts_in: Option<FxHashMap<NodeId, Vec<NodeId>>>,
+    baselines: Option<FxHashMap<u64, Vec<f64>>>,
 }
 
 impl Painter<'_> {
@@ -549,21 +553,22 @@ impl Painter<'_> {
         let plain = !widget.is_some_and(|w| w.framed);
         let background = plain && self.propagated != Some(el) && background::has_background(&s);
         let borders = plain && borders::has_borders(&s) && tables::owns_borders(self.arena, el, &s);
-        let past = shadows::shadow_reach(&s);
+        let cast = shadows::shadow_reach(&s);
         let inset = shadows::has_inset_shadow(&s);
-        if !(background || borders || past > 0.0 || inset || widget.is_some() || grip) || self.skipped.node(self.arena, el) {
+        if !(background || borders || cast > 0.0 || inset || widget.is_some() || grip) || self.skipped.node(self.arena, el) {
             return;
         }
-        let Some((r, m)) = self.inked_frame(el, past) else { return };
+        let Some((r, m)) = self.inked_frame(el, cast.max(borders::image_reach(&s))) else { return };
         let map = m.map_or(self.view.map, |m| affine_product(&self.view.map, &m));
         let scale = map[0].hypot(map[1]).max(map[2].hypot(map[3]));
-        let pieces = tables::cell_pieces(self.arena, el, &s, r, &map).unwrap_or_else(|| edges::pieces(self.arena, el, &s, r, &map));
+        let pieces = edges::pieces(self.arena, el, &s, r, &map);
+        let cells = if background { tables::cell_pieces(self.arena, el, &s, r, &map) } else { None };
         self.clipped(el, m, false, |p| {
-            if past > 0.0 {
+            if cast > 0.0 {
                 p.paint_outer_shadows(&s, &pieces, scale);
             }
             if background {
-                p.paint_background(Some(page), el, &s, &pieces, m);
+                p.paint_background(Some(page), el, &s, cells.as_deref().unwrap_or(&pieces), m);
             }
             if inset {
                 p.paint_inset_shadows(&s, &pieces, scale);
@@ -575,7 +580,7 @@ impl Painter<'_> {
                 p.paint_widget(el, &s, widget, piece);
             }
             if let (true, [piece]) = (grip, &pieces[..]) {
-                p.paint_grip(piece);
+                p.paint_grip(&s, piece);
             }
         });
     }
@@ -588,7 +593,7 @@ impl Painter<'_> {
         let Some((r, m)) = self.inked_frame(el, borders::outline_reach(&s)) else { return };
         let map = m.map_or(self.view.map, |m| affine_product(&self.view.map, &m));
         let pieces = edges::pieces(self.arena, el, &s, r, &map);
-        self.clipped(el, m, false, |p| p.paint_outline(&s, &pieces));
+        self.clipped(el, m, false, |p| p.paint_outline(&s, &pieces, &map));
     }
 
     // A top layer element's `::backdrop`: its background over the whole viewport — the UA sheet's `inset: 0`, as the
@@ -752,9 +757,9 @@ impl Painter<'_> {
                 reaches(everywhere);
             }
             if let Some(m) = crate::geometry::paint_transform(self.arena, el).unwrap_or(Some(IDENTITY)) {
-                // (…its shadows and its outline with it)
+                // (…its shadows, its border image and its outline with it)
                 let past = crate::geometry::box_style(self.arena, el).map_or(0.0, |s| match page.layers[i] {
-                    Layer::Box(_) => shadows::shadow_reach(&s),
+                    Layer::Box(_) => shadows::shadow_reach(&s).max(borders::image_reach(&s)),
                     Layer::Outline(_) => borders::outline_reach(&s),
                     _ => 0.0,
                 });
@@ -772,6 +777,11 @@ impl Painter<'_> {
             }
         }
         reach
+    }
+    // What the paint can reach, in the space `map` puts on the canvas: nothing of one that puts all of it on a line.
+    fn reach_under(&self, map: &[f64; 6]) -> [f64; 4] {
+        let [left, top, right, bottom] = self.view.reach;
+        crate::canvas_path::invert(map).map_or([0.0; 4], |back| transformed_bounds(&back, [left, top, right - left, bottom - top]))
     }
     // What `paint` paints as a list of its own, for a surface the size of what of the rectangle `reach` of the canvas the
     // paint can reach: with it that rectangle, in whole pixels — None for one of nothing.
@@ -928,16 +938,30 @@ impl Painter<'_> {
     // The text in `el` — its own and its descendants' — as one shape.
     fn paint_text_of(&mut self, page: &Page<'_>, el: NodeId) {
         let was = std::mem::replace(&mut self.stencil, true);
-        for (id, content) in page.layers.iter().filter_map(|layer| match layer {
-            Layer::Content(id) => Some((*id, page.contents.get(id)?)),
-            _ => None,
-        }) {
-            if std::iter::successors(Some(id), |&at| crate::geometry::render_parent(self.arena, at)).any(|at| at == el) {
+        if self.texts_in.is_none() {
+            self.texts_in = Some(self.texts_by_box(page));
+        }
+        for id in self.texts_in.as_ref().and_then(|texts| texts.get(&el)).cloned().unwrap_or_default() {
+            if let Some(content) = page.contents.get(&id) {
                 self.paint_runs(page.painted, &content.rows, id);
             }
         }
         self.list.clips(Vec::new());
         self.stencil = was;
+    }
+    // The boxes with text in each box whose background is clipped to it, in the order they paint.
+    fn texts_by_box(&mut self, page: &Page<'_>) -> FxHashMap<NodeId, Vec<NodeId>> {
+        let mut clips: FxHashMap<NodeId, bool> = FxHashMap::default();
+        let mut out: FxHashMap<NodeId, Vec<NodeId>> = FxHashMap::default();
+        for layer in &page.layers {
+            let Layer::Content(id) = *layer else { continue };
+            for at in std::iter::successors(Some(id), |&at| crate::geometry::render_parent(self.arena, at)) {
+                if *clips.entry(at).or_insert_with(|| self.style(at, None).is_some_and(|s| background::is_through_text(&s))) {
+                    out.entry(at).or_default().push(id);
+                }
+            }
+        }
+        out
     }
     // Where the piece `row` of `box_owner`'s paints: the band it can ink — its advance, and the ascent and descent slack
     // of `BAND` ems either side of its baseline — and the matrix it is drawn under, which puts it in the viewport; None for
@@ -1046,10 +1070,10 @@ fn affine_product(a: &[f64; 6], b: &[f64; 6]) -> [f64; 6] {
 // The translation `map` with the origin of the box `rect` it moves on a whole pixel, and the box there, its far edges
 // rounded, as Chrome and Firefox draw an `<svg>`'s: an icon centred at half a pixel is as sharp as one that is not, and one
 // of a fraction of a pixel in width no less.
-fn snapped(map: &[f64; 6], [x, y, w, h]: [f64; 4]) -> ([f64; 6], [f64; 4]) {
-    let round = crate::walk::js_round;
-    let [left, top, right, bottom] = [round(x + map[4]), round(y + map[5]), round(x + w + map[4]), round(y + h + map[5])];
-    ([1.0, 0.0, 0.0, 1.0, left - x, top - y], [left, top, right - left, bottom - top])
+fn snapped(map: &[f64; 6], rect: [f64; 4]) -> ([f64; 6], [f64; 4]) {
+    let [x, y, w, h] = edges::snapped(rect, [map[4], map[5]]);
+    let (left, top) = (x + map[4], y + map[5]);
+    ([1.0, 0.0, 0.0, 1.0, left - rect[0], top - rect[1]], [left, top, w, h])
 }
 
 // A SINGULAR matrix collapses the box onto a line — a `rotateX(90deg)` seen edge-on — and a box with no area paints
@@ -1156,7 +1180,7 @@ fn foreign_object_of(arena: &RealmArena, layer: Layer) -> Option<NodeId> {
 // a container whose used colour scheme is dark or not (`framed`), any other's for None.
 fn display_list(arena: &RealmArena, engine: &mut StyleEngine, painted: &Painted, cid: i32, view: View, framed: Option<bool>, now: f64) -> List {
     let root = arena.realm_document(cid).and_then(|doc| arena.first_element_child(doc));
-    let mut p = Painter { arena, engine, now, view, list: List::under(view.map), skipped: Default::default(), cid, root, propagated: None, grouped: Default::default(), blurs: HashMap::new(), stencil: false };
+    let mut p = Painter { arena, engine, now, view, list: List::under(view.map), skipped: Default::default(), cid, root, propagated: None, grouped: Default::default(), blurs: HashMap::new(), stencil: false, texts_in: None, baselines: None };
     p.paint_canvas(framed);
 
     // The layers, in the order they paint.
