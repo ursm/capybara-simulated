@@ -121,10 +121,11 @@ RSpec.describe 'subgrids' do
     expect(top.call).to eq(22)
   end
 
-  # What it takes at an edge the track there has room for by itself, whatever is in it: Chrome and Firefox. The text has "a
-  # hypothetical item" stand for it where that track is empty (§9), as large as the closest item with the edge added, its
-  # span "inflated by the number of empty tracks between it and the relevant subgrid's edge(s)" — where one of those is
-  # flexible or fixed, the others take none of it, and the item lies over the padding.
+  # What it takes at an edge the track there has room for by itself, whatever is in it: Chrome and Firefox, and what the CSS WG
+  # resolved to simplify §9 to (csswg-drafts #7465). The text still has "a hypothetical item" stand for it where that track
+  # is empty, as large as the closest item with the edge added, its span "inflated by the number of empty tracks between it
+  # and the relevant subgrid's edge(s)" — where one of those is flexible or fixed, the others take none of it, and the item
+  # lies over the padding.
   it 'has room for the edges of a subgrid in the tracks at them' do
     expect_boxes(
       '<div class="m" style="display:grid;grid-template-columns:auto 1fr auto"><div class="m" style="display:grid;grid-template-columns:subgrid;grid-column:1/-1;padding:0 16px"><span class="m">aa</span><span class="m">bb</span></div></div>' =>
@@ -146,8 +147,68 @@ RSpec.describe 'subgrids' do
     )
   end
 
+  # A vertical item of a subgrid breaks its lines in the height its row is known to have (CSS Grid 2 §12.1 step 1), which is
+  # how wide it makes the column: three lines of `aa bb cc dd ee` in 60px. Chrome's and Firefox's figures.
+  it 'sizes a column by a vertical item of a subgrid with rows of its own' do
+    expect_boxes(
+      '<div class="m" style="display:inline-grid"><div class="m" style="display:grid;grid-template-columns:subgrid;height:60px"><div class="m" style="writing-mode:vertical-rl">aa bb cc dd ee</div></div></div>' =>
+        [[0, 0, 66, 60], [0, 0, 66, 60], [0, 0, 66, 60]],
+      '<div class="m" style="display:inline-grid"><div class="m" style="display:grid;grid-template-columns:subgrid;height:60px;grid-template-rows:1fr"><div class="m" style="writing-mode:vertical-rl;justify-self:baseline">aa bb cc dd ee</div></div></div>' =>
+        [[0, 0, 66, 60], [0, 0, 66, 60], [0, 0, 66, 60]]
+    )
+  end
+
+  # …and in the rows the subgrid sizes itself, `1fr` ones of a height it is known to have, through a subgrid of it too (WPT's
+  # standalone-axis-size-010 and -011) — a row not sized yet being "infinite" there: one line. Chrome's figures; Firefox has
+  # the last one's, the first grid 44 wide, and the second 22, its subgrids going past it.
+  it 'sizes a column by a vertical item of a subgrid in the flexible rows of its own' do
+    expect_boxes(
+      '<div class="m" style="display:inline-grid"><div class="m" style="display:grid;grid-template-columns:subgrid;height:100px;grid-template-rows:repeat(4,1fr)"><div class="m" style="writing-mode:vertical-rl">aa bb cc dd ee</div></div></div>' =>
+        [[0, 0, 110, 100], [0, 0, 110, 100], [0, 0, 110, 25]],
+      '<div class="m" style="display:inline-grid"><div class="m" style="display:grid;grid-template-columns:subgrid;grid-template-rows:100px"><div class="m" style="display:grid;grid-template-columns:subgrid;grid-template-rows:repeat(4,1fr)"><div class="m" style="writing-mode:vertical-lr">aa bb cc dd ee</div></div></div></div>' =>
+        [[0, 0, 110, 100], [0, 0, 110, 100], [0, 0, 110, 100], [0, 0, 110, 25]],
+      '<div class="m" style="display:inline-grid;height:100px"><div class="m" style="display:grid;grid-template-columns:subgrid;grid-template-rows:repeat(2,1fr)"><div class="m" style="writing-mode:vertical-rl">aa bb cc dd ee</div></div></div>' =>
+        [[0, 0, 22, 100], [0, 0, 22, 269], [0, 0, 22, 134]]
+    )
+  end
+
+  # …and where an item beside it has a row its own content sizes: in the rows known before that, then in those the subgrid
+  # comes to, a subgrid of it in its own. Chrome's and Firefox's figures (Firefox's last grid 32 wide, the item one line).
+  it 'sizes a column by a vertical item of a subgrid in the rows its other items make' do
+    expect_boxes(
+      '<div style="display:grid;grid-template-columns:auto auto;justify-content:start"><div class="m" style="display:grid;grid-column:span 2;grid-template-columns:subgrid;height:60px"><div class="m" style="writing-mode:vertical-rl;height:50%">aa bb cc dd ee</div><div class="m">x</div></div></div>' =>
+        [[0, 0, 120, 60], [0, 0, 110, 30], [110, 0, 10, 60]],
+      '<div style="display:grid;grid-template-columns:auto auto;justify-content:start"><div class="m" style="display:grid;grid-column:span 2;grid-template-columns:subgrid;grid-template-rows:60px auto"><div class="m" style="writing-mode:vertical-rl;height:50%">aa bb cc dd ee</div><div class="m">x</div><div class="m">x</div></div></div>' =>
+        [[0, 0, 120, 82], [0, 0, 110, 30], [110, 0, 10, 60], [0, 60, 110, 22]],
+      '<div style="display:grid;grid-template-columns:auto auto;justify-content:start"><div class="m" style="display:grid;grid-column:span 2;grid-template-columns:subgrid;grid-template-rows:min-content"><div class="m" style="writing-mode:vertical-rl">aa bb cc dd ee</div><div class="m">x</div></div></div>' =>
+        [[0, 0, 120, 22], [0, 0, 110, 22], [110, 0, 10, 22]],
+      '<div style="display:grid;grid-template-columns:auto auto;justify-content:start"><div class="m" style="display:grid;grid-column:span 2;grid-template-columns:subgrid;height:60px;align-content:start"><div class="m" style="writing-mode:vertical-rl">aa bb cc dd ee</div><div class="m">x</div></div></div>' =>
+        [[0, 0, 76, 60], [0, 0, 66, 60], [66, 0, 10, 60]],
+      '<div style="display:grid;grid-template-columns:auto auto;justify-content:start"><div class="m" style="display:grid;grid-template-columns:subgrid;grid-column:span 2;grid-template-rows:auto 30px"><div class="m">x</div><div class="m">x</div><div class="m" style="display:grid;grid-template-columns:subgrid;grid-column:span 2;grid-template-rows:min-content"><div class="m" style="writing-mode:vertical-rl">aa bb cc dd ee</div><div class="m">x</div></div></div></div>' =>
+        [[0, 0, 120, 52], [0, 0, 110, 22], [110, 0, 10, 22], [0, 22, 120, 30], [0, 22, 110, 22], [110, 22, 10, 22]],
+      '<div class="m" style="display:inline-grid;grid-template-columns:auto auto;grid-template-rows:60px"><div class="m" style="display:grid;grid-column:span 2;grid-template-columns:subgrid;"><div class="m" style="writing-mode:vertical-rl">aa bb cc dd ee</div><div class="m">x</div></div></div>' =>
+        [[0, 0, 76, 60], [0, 0, 76, 60], [0, 0, 66, 60], [66, 0, 10, 60]]
+    )
+  end
+
+  # …and a grid as wide as its content is asked in the rows its first columns make as well, one that is no subgrid's too.
+  # Chrome's and Firefox's figures.
+  it 'is as wide as its vertical items are in the rows it comes to' do
+    expect_boxes(
+      '<div class="m" style="display:grid;width:max-content;grid-template-columns:auto auto;grid-template-rows:min-content"><div class="m" style="writing-mode:vertical-rl">aa bb cc dd ee</div><div class="m">x</div></div>' =>
+        [[0, 0, 120, 22], [0, 0, 110, 22], [110, 0, 10, 22]],
+      '<div class="m" style="display:grid;width:max-content;grid-template-columns:auto auto;height:60px;align-content:start"><div class="m" style="writing-mode:vertical-rl">aa bb cc dd ee</div><div class="m">x</div></div>' =>
+        [[0, 0, 76, 60], [0, 0, 66, 60], [66, 0, 10, 60]],
+      '<div class="m" style="display:inline-grid;grid-template-columns:auto auto;grid-template-rows:auto;height:60px"><div class="m" style="display:grid;grid-column:span 2;grid-template-columns:subgrid"><div class="m" style="writing-mode:vertical-rl;max-height:min-content">aa bb cc dd ee</div><div class="m">x</div></div></div>' =>
+        [[0, 0, 120, 60], [0, 0, 120, 60], [0, 0, 110, 19], [110, 0, 10, 60]],
+      '<div class="m" style="display:grid;width:max-content;grid-template-columns:auto auto"><div class="m" style="display:grid;grid-column:span 2;grid-template-columns:subgrid;height:60px;align-content:start"><div class="m" style="writing-mode:vertical-rl">aa bb cc dd ee</div><div class="m">x</div></div></div>' =>
+        [[0, 0, 76, 60], [0, 0, 76, 60], [0, 0, 66, 60], [66, 0, 10, 60]]
+    )
+  end
+
   # Where the text has a rule neither engine follows: "[a subgrid's automatic] grid span is determined from its
-  # <line-name-list>" (§8), where Chrome and Firefox have it one track wide.
+  # <line-name-list>" (§8), where Chrome and Firefox have it one track wide — "so the author doesn't have to specify the span
+  # number in multiple places", its editors say of it (csswg-drafts #6905).
   it 'spans as many tracks as a subgrid names lines' do
     expect_boxes(
       '<div style="display:grid;grid-template-columns:50px 60px 70px"><div class="m" style="display:grid;grid-template-columns:subgrid [x] [y] [z]"><div class="m">a</div><div class="m">b</div></div></div>' =>

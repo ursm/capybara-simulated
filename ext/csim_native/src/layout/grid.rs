@@ -1241,31 +1241,40 @@ impl Pass<'_> {
         resolve_keyword_bounds(c, area_w, inputs, runs, run_texts, grids, children, failed);
         inputs[c].get()
     }
-    // What `ask` says of item `c`'s width in an area `area_h` tall (NaN: not known): its percentage heights resolved
+    // Item `c`'s record in an area `area_h` tall (NaN: not known), as its width is asked there: its percentage heights resolved
     // against that, and an automatic height stretched to it — or taken for it, that of a box its ratio makes tall, which is
     // the automatic minimum of its width: none where it clips its overflow, as a table alone has one all the same, its rows'.
     // (…an orthogonal flow root's heights its inline sizing, and that height the inline space it has, CSS Writing Modes 4
     // §7.3.1 — where it is not known, the space it was told it has before the rows are sized: `Laid::room_ahead`)
-    fn in_area<T>(&self, c: usize, area_h: f64, ask: impl FnOnce() -> T) -> T {
-        if !reads_height(c, self.inputs) {
-            return ask();
-        }
+    fn record_in(&self, c: usize, area_h: f64) -> Input {
         let raw = self.inputs[c].get();
         // (…whatever an earlier layout resolved its percentages to: those of its edges of nothing, as in any intrinsic
         // contribution — css-sizing-3 §5.2.1; `orthogonal_box` for an orthogonal one — and of its heights `auto` against one
         // not known)
         let told = if raw.orthogonal { raw } else { raw.with_percent_edges(0.0) };
-        let held = told.through_outer(|item| {
+        let record = told.through_outer(|item| {
             let item = item.with_percent_heights(area_h);
-            if is_auto(area_h) && !raw.orthogonal {
+            if is_auto(area_h) {
                 return item;
             }
             let by_ratio = item.grid_self[1] == GRID_BY_RATIO && !(item.display == DISPLAY_TABLE && item.clip != 0);
             let stretched = is_auto(item.height) && item.height_kw == 0 && (item.grid_self[1] == GRID_STRETCH || by_ratio);
             if stretched { item.with_imposed_height(stretched_height(&item, area_h)) } else { item }
         });
-        let mut hold = Held::new(self.inputs);
-        hold.hold(c, if raw.orthogonal && !is_auto(area_h) { Input { orth_room: area_h, ..held } } else { held });
+        if raw.orthogonal && !is_auto(area_h) { Input { orth_room: area_h, ..record } } else { record }
+    }
+    // …and what `ask` says of its width there (…an orthogonal one's keyword bounds of its inline space there, which no layout
+    // may have resolved yet).
+    fn in_area<T>(&self, c: usize, area_h: f64, ask: impl FnOnce() -> T) -> T {
+        if !reads_height(c, self.inputs) {
+            return ask();
+        }
+        let mut held = Held::new(self.inputs);
+        held.hold(c, self.record_in(c, area_h));
+        if self.inputs[c].get().orthogonal {
+            // (…one that is not measured fails what is asked as well)
+            resolve_keyword_bounds(c, f64::NAN, self.inputs, self.runs, self.run_texts, self.grids, self.children, &Cell::new(false));
+        }
         ask()
     }
     // Item `c`'s min-content and max-content widths, margins aside, its area `area_h` tall; None where a width is not measured.
@@ -1384,6 +1393,8 @@ struct Laid<'a> {
     holds_areas: bool,
     gaps: [f64; 2],
     rows_room: Room,
+    // …whether its `auto` rows stretch to it.
+    rows_stretch: bool,
     // …and how each item is aligned in its columns, and in its rows, by a baseline, where it is (`by_baseline`) — empty where
     // none is.
     baselines: [Vec<Option<Baseline>>; 2],
@@ -1416,11 +1427,11 @@ struct Member {
     // …and whether it is no item but an edge of a subgrid: `outer` is all it asks for.
     is_edge: bool,
 }
-// When a grid asks for its members: to size its columns (its rows given where they are known), to size its rows in its
-// columns, or laid out.
+// When a grid asks for its members: to size its columns (its rows given where they are known, and the columns too where they
+// are sized again), to size its rows in its columns, or laid out.
 #[derive(Clone, Copy)]
 enum Stage<'s> {
-    Columns(Option<&'s Sized>),
+    Columns([Option<&'s Sized>; 2]),
     Rows(&'s Sized),
     LaidOut,
 }
@@ -1466,7 +1477,7 @@ impl<'a> Laid<'a> {
         let subgrids = kids.iter().enumerate().filter_map(|(k, &c)| Some((k, pass.subgrid_axes(c)?))).collect();
         let edges = [[Input::m(n.ml) + n.bl + n.pl, Input::m(n.mr) + n.br + n.pr], [Input::m(n.mt) + n.bt + n.pt, Input::m(n.mb) + n.bb + n.pb]];
         let from_right = n.from_right();
-        let mut laid = Laid { kids, cells: placed.cells, tracks, lines, holds_areas: grid.holds_areas, gaps, rows_room, baselines, subgrids, sized: [None, None], edges, half_gap, from_right, pass };
+        let mut laid = Laid { kids, cells: placed.cells, tracks, lines, holds_areas: grid.holds_areas, gaps, rows_room, rows_stretch: n.grid_align == GRID_STRETCH, baselines, subgrids, sized: [None, None], edges, half_gap, from_right, pass };
         for a in [0, 1] {
             // (…its grid's, less what it takes of each: "the parent's grid tracks will be sized as specified, and … the
             // subgrid's gutters will visually center-align with the parent grid's gutters", §9)
@@ -1549,12 +1560,12 @@ impl<'a> Laid<'a> {
             let flags = subgrids.next_if(|subgrid| subgrid.0 == k).map(|subgrid| subgrid.1);
             // (…laid out, it holds the tracks it was handed last)
             match (flags, stage) {
-                (Some(flags), Stage::Columns(rows)) => self.hand(k, flags, [None, rows], [None; 2]),
+                (Some(flags), Stage::Columns(sized)) => self.hand(k, flags, sized, [None; 2]),
                 (Some(flags), Stage::Rows(columns)) => self.hand(k, flags, [Some(columns), None], [None; 2]),
                 _ => {}
             }
             match flags.filter(|flags| flags[axis]) {
-                Some(_) => self.members_of(k, axis, stage, &mut members, failed),
+                Some(flags) => self.members_of(k, flags, axis, stage, &mut members, failed),
                 None => members.push(Member {
                     c,
                     own: Some(k),
@@ -1568,12 +1579,21 @@ impl<'a> Laid<'a> {
         }
         members
     }
-    // …those of item `k`, a subgrid in `axis`.
-    fn members_of(&self, k: usize, axis: usize, stage: Stage, members: &mut Vec<Member>, failed: &Cell<bool>) {
+    // …those of item `k`, a subgrid in the axes `flags`, `axis` one of them.
+    fn members_of(&self, k: usize, flags: [bool; 2], axis: usize, stage: Stage, members: &mut Vec<Member>, failed: &Cell<bool>) {
         let Pass { inputs, .. } = self.pass;
         let c = self.kids[k];
         let (n, content_w) = match stage {
-            Stage::Columns(_) => (inputs[c].get().with_percent_edges(0.0), f64::NAN),
+            // (…stretched in its area where its rows are its own, one not sized yet of the rows whose size is known: "assume
+            // […] any row with a definite max track sizing function had that size and all other rows were infinite", §12.1)
+            Stage::Columns([_, rows]) => {
+                let area_h = match rows {
+                    _ if flags[1] => f64::NAN,
+                    Some(rows) => rows.area(self.cells[k][1]),
+                    None => self.height_ahead(k, None),
+                };
+                (self.pass.record_in(c, area_h), f64::NAN)
+            }
             Stage::Rows(columns) => {
                 let area = [columns.area(self.cells[k][0]), f64::NAN];
                 let own = self.pass.on_area(c, area, failed);
@@ -1583,30 +1603,45 @@ impl<'a> Laid<'a> {
         };
         let Some(grid) = Laid::of(c, &n, content_w, self.pass) else { return failed.set(true) };
         let columns = match stage {
-            Stage::Rows(_) => match grid.column_contributions_ahead(&n, true) {
+            Stage::Rows(_) => match grid.column_contributions_ahead(&n) {
                 Some(asked) => Some(grid.size_columns(&n, &asked, content_w)),
                 None => return failed.set(true),
             },
             _ => None,
         };
-        if !matches!(stage, Stage::LaidOut) {
-            grid.tell_rooms_ahead(&n);
-        }
         // (…its items about to be laid out as the rows ask, which is none of its own layout)
         if matches!(stage, Stage::Rows(_)) {
             contents_moved(c);
         }
-        let (across, inner) = match (stage, &columns) {
-            (Stage::Rows(_), Some(columns)) => (Some(columns), Stage::Rows(columns)),
-            (Stage::Columns(_), _) => (grid.sized[1].as_ref(), Stage::Columns(grid.sized[1].as_ref())),
-            _ => (None, Stage::LaidOut),
+        // (…its rows as its grid's are, or its own: as they come to in the columns, or, before those are sized, as a grid's are
+        // then, `column_contributions_ahead`)
+        let own_rows = match stage {
+            Stage::Columns(sized) if !flags[1] && grid.kids.iter().any(|&c| reads_height(c, inputs)) => match sized {
+                [Some(columns), Some(rows)] => self.rows_within(k, flags, [columns, rows], failed),
+                _ => grid.rows_of_themselves(&n),
+            },
+            _ => None,
+        };
+        let rows = grid.sized[1].as_ref().or(own_rows.as_ref());
+        let inner = match (stage, &columns) {
+            (Stage::Rows(_), Some(columns)) => Stage::Rows(columns),
+            (Stage::Columns(_), _) => Stage::Columns([grid.sized[0].as_ref(), rows]),
+            _ => Stage::LaidOut,
+        };
+        let open = grid.open_row();
+        let across = |k: usize| match (inner, rows) {
+            (Stage::Rows(columns), _) => columns.area(grid.cells[k][0]),
+            (Stage::Columns(_), Some(rows)) => rows.area(grid.cells[k][1]),
+            (Stage::Columns(_), None) => grid.area_ahead(k, open),
+            _ => f64::NAN,
         };
         let [cell, count] = [self.cells[k][axis].start, self.cells[k][axis].len];
-        // (…what it takes at each edge the track there has room for, whatever is in it: Chrome and Firefox. §9 has a
-        // hypothetical item stand for it where that track is empty, as large as the closest one that is in a track with the
-        // edge added, across the empty tracks to that edge — which leaves the edge no room where one of its tracks is flexible
-        // or fixed, the others taking none: a `1fr auto` subgrid of one item would have it lie over the padding it is there
-        // "to account for".)
+        // (…what it takes at each edge the track there has room for, whatever is in it: csswg-drafts #7465 resolved to "simplify
+        // this sizing" to what Chrome and Firefox do, "a single span-1 hypothetical item [in] the first/last track, with size
+        // equal to the [margin, border and padding] on that edge", for the item §9 still has, as large as the closest one that
+        // is in a track with the edge added, across the empty tracks to that edge. The gutters round a track with no item in it
+        // take nothing of it, as WPT's grid-gap-002 and -010 have it and both engines: #13983 resolved to count them, which
+        // neither the text nor an engine does yet.)
         let back = axis == 0 && grid.from_right != self.from_right;
         let place = |tracks: Tracks| cell + if back { count - tracks.start - tracks.len } else { tracks.start };
         let [near, far] = grid.edges[axis];
@@ -1624,13 +1659,28 @@ impl<'a> Laid<'a> {
             let [near, far] = grid.taken(axis, m.tracks);
             Member {
                 own: None,
-                across: m.own.map_or(m.across, |k| across.map_or(f64::NAN, |across| across.area(grid.cells[k][1 - axis]))),
+                across: m.own.map_or(m.across, across),
                 tracks: Tracks { start: place(m.tracks), ..m.tracks },
                 outer: [m.outer[0] + near, m.outer[1] + far],
                 baseline: m.baseline.map(|b| Baseline { track: place(Tracks { start: b.track, len: 1 }), ..b }),
                 ..m
             }
         }));
+    }
+    // The rows of item `k`, a subgrid of the columns alone, as they come to laid out in its area of the grid's `[columns, rows]`.
+    fn rows_within(&self, k: usize, flags: [bool; 2], [columns, rows]: [&Sized; 2], failed: &Cell<bool>) -> Option<Sized> {
+        let c = self.kids[k];
+        in_scratch(c, self.pass.inputs, self.pass.children, |boxes| {
+            self.hand(k, flags, [Some(columns), None], [None; 2]);
+            let area = [columns.area(self.cells[k][0]), rows.area(self.cells[k][1])];
+            let own = self.pass.on_area(c, area, failed);
+            let w = item_width(c, &own, area, self.pass, failed);
+            let stretched = own.grid_self[1] == GRID_STRETCH && is_auto(own.height) && own.height_kw == 0;
+            let n = own.with_imposed_height(if stretched { stretched_height(&own, area[1]) } else { f64::NAN }).with_ratio_height(w).with_contained_height();
+            let grid = Laid::of(c, &n, n.content_w(w), self.pass)?;
+            let columns = grid.sized[0].clone()?;
+            Some(grid.rows_in_columns(&n, &columns, boxes, failed))
+        })
     }
     // The records a question about the columns writes in put back once it is answered: those told of the room they have
     // (`tell_room_ahead`), those of its subgrids, handed their tracks, and of the items of theirs.
@@ -1731,10 +1781,10 @@ impl<'a> Laid<'a> {
     }
     // What the items ask of the columns they span, each one's area as tall as `area_h` says — a subgrid's, as the `rows` make
     // it where they are known. None where a width is not measured.
-    fn column_contributions(&self, n: &Input, definite: bool, rows: Option<&Sized>, area_h: &dyn Fn(usize) -> f64) -> Option<Vec<Contribution>> {
+    fn column_contributions(&self, n: &Input, definite: bool, sized: [Option<&Sized>; 2], area_h: &dyn Fn(usize) -> f64) -> Option<Vec<Contribution>> {
         let failed = Cell::new(false);
         let _held = self.held();
-        let mut members = self.members(0, Stage::Columns(rows), &failed);
+        let mut members = self.members(0, Stage::Columns(sized), &failed);
         self.keep_asking(0, definite, &mut members);
         let tall = |m: &Member| m.own.map_or(m.across, area_h);
         let widths = |m: &Member| {
@@ -1820,7 +1870,7 @@ impl<'a> Laid<'a> {
             Some((height, height))
         };
         let failed = Cell::new(false);
-        let mut members = self.members(1, Stage::Columns(None), &failed);
+        let mut members = self.members(1, Stage::Columns([None; 2]), &failed);
         self.keep_asking(1, !is_auto(self.rows_room.size), &mut members);
         let sizes = members.iter().map(ask).collect::<Option<Vec<_>>>().filter(|_| !failed.get())?;
         let items: Vec<_> = members.iter().zip(sizes).map(|(m, size)| self.contribution(m, 1, size, [0.0; 2])).collect();
@@ -1828,25 +1878,19 @@ impl<'a> Laid<'a> {
         Some(self.rows_in(n, &items, room))
     }
     // The columns' contributions before the rows are sized.
-    fn column_contributions_ahead(&self, n: &Input, definite: bool) -> Option<Vec<Contribution>> {
-        let [_, rows] = &self.tracks;
+    fn column_contributions_ahead(&self, n: &Input) -> Option<Vec<Contribution>> {
         let open = self.open_row();
         let _held = self.held();
-        self.tell_rooms_ahead(n);
-        // (…an intrinsic width has no second look, so it takes the first one at the rows as they come to, where that is
-        // known)
-        let ahead = if !definite && self.kids.iter().any(|&c| reads_height(c, self.pass.inputs)) { self.rows_of_themselves(n) } else { None };
-        if let Some(rows) = ahead {
-            return self.column_contributions(n, definite, Some(&rows), &|k| rows.area(self.cells[k][1]));
+        self.tell_rooms_ahead();
+        self.column_contributions(n, true, [None; 2], &|k| self.area_ahead(k, open))
+    }
+    // How tall item `k`'s area is taken for before the rows are sized, where the columns are sized again after: not a replaced
+    // item's, whose own height may be what its row is sized by.
+    fn area_ahead(&self, k: usize, open: Option<usize>) -> f64 {
+        if self.pass.inputs[self.kids[k]].get().replaced && self.tracks[1][self.cells[k][1].range()].iter().any(|t| t.definite_max().is_none()) {
+            return f64::NAN;
         }
-        self.column_contributions(n, definite, None, &|k| {
-            // (…not a replaced item's, whose own height may be what its row is sized by — where the rows are sized after,
-            // and the columns again)
-            if definite && self.pass.inputs[self.kids[k]].get().replaced && rows[self.cells[k][1].range()].iter().any(|t| t.definite_max().is_none()) {
-                return f64::NAN;
-            }
-            self.height_ahead(k, n, open)
-        })
+        self.height_ahead(k, open)
     }
     // The one row of no definite maximum, where there is one alone (`area_height_ahead`).
     fn open_row(&self) -> Option<usize> {
@@ -1855,22 +1899,22 @@ impl<'a> Laid<'a> {
         open.next().filter(|_| open.next().is_none())
     }
     // How tall item `k`'s area is known to be before the rows are sized (`area_height_ahead`), `open` that row.
-    fn height_ahead(&self, k: usize, n: &Input, open: Option<usize>) -> f64 {
-        area_height_ahead(self.cells[k][1], &self.tracks[1], open, self.gaps[1], self.rows_room.size, n.grid_align == GRID_STRETCH)
+    fn height_ahead(&self, k: usize, open: Option<usize>) -> f64 {
+        area_height_ahead(self.cells[k][1], &self.tracks[1], open, self.gaps[1], self.rows_room.size, self.rows_stretch)
     }
     // Item `k` told, where it is an orthogonal flow root, the inline space it has before the rows are sized: as tall as its
     // area is known to be then, else the initial containing block (CSS Grid 2 §12.1 step 1, CSS Writing Modes 4 §7.3.1).
-    fn tell_room_ahead(&self, k: usize, n: &Input, open: Option<usize>) {
+    fn tell_room_ahead(&self, k: usize, open: Option<usize>) {
         let cell = &self.pass.inputs[self.kids[k]];
         let item = cell.get();
         if item.orthogonal {
-            cell.set(Input { orth_room: self.height_ahead(k, n, open), ..item });
+            cell.set(Input { orth_room: self.height_ahead(k, open), ..item });
         }
     }
     // …each of them.
-    fn tell_rooms_ahead(&self, n: &Input) {
+    fn tell_rooms_ahead(&self) {
         let open = self.open_row();
-        (0..self.kids.len()).for_each(|k| self.tell_room_ahead(k, n, open));
+        (0..self.kids.len()).for_each(|k| self.tell_room_ahead(k, open));
     }
     fn size_columns(&self, n: &Input, items: &[Contribution], content_w: f64) -> Sized {
         if let Some(sized) = &self.sized[0] {
@@ -1909,7 +1953,7 @@ impl<'a> Laid<'a> {
             // one has is as tall as the area is known to be, §12.1)
             let area_w = match m.own {
                 Some(k) => {
-                    self.tell_room_ahead(k, n, open);
+                    self.tell_room_ahead(k, open);
                     columns.area(self.cells[k][0])
                 }
                 None => m.across,
@@ -1939,18 +1983,67 @@ impl<'a> Laid<'a> {
         let rows = self.rows_round(n, &items);
         (items, rows)
     }
+    // The rows of a grid asked nothing else, as they come to laid out in `columns`.
+    fn rows_in_columns(mut self, n: &Input, columns: &Sized, boxes: &mut [Box], failed: &std::cell::Cell<bool>) -> Sized {
+        let mut laid_out = vec![None; self.kids.len()];
+        let sized = self.size_rows(n, columns, &mut laid_out, boxes, failed);
+        self.settle_rows(n, columns, sized, &mut laid_out, boxes, failed)
+    }
+    // …and, the container as tall as those make it, its rows in that height (§12): between its least and its most, with their
+    // percentages of it.
+    fn settle_rows(
+        &mut self,
+        n: &Input,
+        columns: &Sized,
+        (asked, rows): (Vec<Contribution>, Sized),
+        laid_out: &mut [Option<LaidItem>],
+        boxes: &mut [Box],
+        failed: &std::cell::Cell<bool>,
+    ) -> Sized {
+        if !is_auto(self.rows_room.size) {
+            return rows;
+        }
+        let height = total(&rows.tracks, self.gaps[1]);
+        let resolved = clamp_min_max(height, self.rows_room.min, self.rows_room.max);
+        if self.resolve_rows(resolved) {
+            return self.size_rows(n, columns, laid_out, boxes, failed).1;
+        }
+        if resolved != height || self.tracks[1].iter().any(|t| t.flex().is_some()) {
+            // (…in the height they came to themselves only flexible ones are other sizes: `0.5fr` is half of it)
+            return self.rows_round(n, &asked);
+        }
+        rows
+    }
 }
-// A grid's (min-content, max-content) content widths: its columns sized under each constraint (§12.1).
+// A grid's (min-content, max-content) content widths: its columns sized under each constraint (§12.1) — where an item's width
+// hangs on its area's height, in the rows as they come to without a layout, or, where that is not known or a subgrid has rows of its
+// own, in those they come to in the columns of a first look.
 pub(super) fn grid_intrinsic_widths(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Option<(f64, f64)> {
     let n = inputs[i].get();
-    let laid = Laid::of(i, &n, f64::NAN, Pass { inputs, runs, run_texts, grids, children })?;
-    let items = laid.column_contributions_ahead(&n, false)?;
+    let pass = Pass { inputs, runs, run_texts, grids, children };
+    let laid = Laid::of(i, &n, f64::NAN, pass)?;
+    let reads = laid.kids.iter().any(|&c| reads_height(c, inputs));
+    let known = if reads { laid.rows_of_themselves(&n) } else { None };
+    let looks_again = reads && (known.is_none() || laid.subgrids.iter().any(|&(_, [_, rows])| !rows));
+    let in_rows = |[columns, rows]: [Option<&Sized>; 2]| {
+        let _held = laid.held();
+        laid.tell_rooms_ahead();
+        laid.column_contributions(&n, false, [columns, rows], &|k| rows.map_or_else(|| laid.height_ahead(k, laid.open_row()), |rows| rows.area(laid.cells[k][1])))
+    };
+    let items = in_rows([None, known.as_ref()])?;
     let under = |constraint: Constraint| {
         let room = Room { size: f64::NAN, min: f64::NAN, max: f64::NAN };
-        let sizes = size_tracks(&laid.tracks[0], laid.gaps[0], &items, room, constraint, false);
-        total(&sizes, laid.gaps[0])
+        let sized = |items: &[Contribution]| size_tracks(&laid.tracks[0], laid.gaps[0], items, room, constraint, false);
+        let mut tracks = sized(&items);
+        if looks_again {
+            let columns = Sized::new(tracks, laid.gaps[0], f64::NAN, n.grid_justify);
+            let failed = Cell::new(false);
+            let rows = in_scratch(i, inputs, children, |boxes| Some(Laid::of(i, &n, f64::NAN, pass)?.rows_in_columns(&n, &columns, boxes, &failed))).filter(|_| !failed.get())?;
+            tracks = sized(&in_rows([Some(&columns), Some(&rows)])?);
+        }
+        Some(total(&tracks, laid.gaps[0]))
     };
-    Some((under(Constraint::MinContent), under(Constraint::MaxContent)))
+    Some((under(Constraint::MinContent)?, under(Constraint::MaxContent)?))
 }
 
 // Where a box of its own size sits in the room it is aligned in, as a fraction of what it leaves of that, `free`
@@ -2017,7 +2110,7 @@ pub(super) fn measure_grid(
             [boxes[c].x, boxes[c].y] = [content_left, content_top];
         }
     }
-    let Some((mut laid, mut wanted)) = Laid::of(i, &n, content_w, pass).and_then(|laid| laid.column_contributions_ahead(&n, true).map(|wanted| (laid, wanted))) else {
+    let Some((mut laid, mut wanted)) = Laid::of(i, &n, content_w, pass).and_then(|laid| laid.column_contributions_ahead(&n).map(|wanted| (laid, wanted))) else {
         failed.set(true);
         return margins(&n);
     };
@@ -2026,7 +2119,7 @@ pub(super) fn measure_grid(
     let (mut asked, mut rows) = laid.size_rows(&n, &columns, &mut laid_out, boxes, failed);
     // (…again where an item's width hangs on its area's height, at the heights the rows have now)
     if !wanted.is_empty() && laid.kids.iter().any(|&c| reads_height(c, inputs)) {
-        let Some(again) = laid.column_contributions(&n, true, Some(&rows), &|k| rows.area(laid.cells[k][1])) else {
+        let Some(again) = laid.column_contributions(&n, true, [Some(&columns), Some(&rows)], &|k| rows.area(laid.cells[k][1])) else {
             failed.set(true);
             return margins(&n);
         };
@@ -2037,18 +2130,8 @@ pub(super) fn measure_grid(
             (asked, rows) = laid.size_rows(&n, &columns, &mut laid_out, boxes, failed);
         }
     }
-    // …and, the container as tall as that makes it, its rows in that height (§12): between its least and its most, with
-    // their percentages of it
     let height = total(&rows.tracks, laid.gaps[1]);
-    if is_auto(laid.rows_room.size) {
-        let resolved = clamp_min_max(height, laid.rows_room.min, laid.rows_room.max);
-        if laid.resolve_rows(resolved) {
-            rows = laid.size_rows(&n, &columns, &mut laid_out, boxes, failed).1;
-        } else if resolved != height || laid.tracks[1].iter().any(|t| t.flex().is_some()) {
-            // (…in the height they came to themselves only flexible ones are other sizes: `0.5fr` is half of it)
-            rows = laid.rows_round(&n, &asked);
-        }
-    }
+    let rows = laid.settle_rows(&n, &columns, (asked, rows), &mut laid_out, boxes, failed);
     let from_right = n.from_right();
     // (…the deepest of each baseline-sharing group, where it is known before the items are laid out: a subgrid's)
     let known = laid.lines.each_ref().map(|lines| lines.axis.handed.as_ref().and_then(|handed| handed.deepest.as_deref()));

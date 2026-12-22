@@ -5650,9 +5650,7 @@ fn orthogonal_contribution(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_t
     let block = orthogonal_box(i, inputs, runs, run_texts, grids, children)?.w;
     Some((block, block))
 }
-// …that is its box, its parent's way round, laid out at that inline size (in a layout of its own, its boxes discarded, and
-// all else it writes put back as it was: none of the boxes of the pass is written, no contents laid out in those stand for
-// these, and the answers it leaves stand for none, `contents_moved`).
+// …that is its box, its parent's way round, laid out at that inline size.
 fn orthogonal_box(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Option<Box> {
     // (…a percentage of its edges of nothing, as anyone's are in an intrinsic contribution: Chrome's and Firefox's
     // `padding-left: 10%` vertical item of an `auto` column sizes it 16, its text's, and is 17.6 wide in it — and a
@@ -5660,27 +5658,37 @@ fn orthogonal_box(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[R
     let mut held = Held::new(inputs);
     held.hold(i, inputs[i].get().with_percent_edges(0.0).with_percent_heights(f64::NAN));
     let inline = orthogonal_inline_size(i, inputs, runs, run_texts, grids, children)?;
+    let failed = Cell::new(false);
+    let laid = in_scratch(i, inputs, children, |boxes| {
+        measure_in_frame(true, i, inline, f64::NAN, inputs, runs, run_texts, grids, children, boxes, &failed, &mut FloatCtx::new(), 0.0, 0.0);
+        let mut laid = boxes[i];
+        laid.turn();
+        laid
+    });
+    (!failed.get()).then_some(laid)
+}
+// What `lay` says of a layout of box `i` of its own, its boxes discarded and all else it writes put back as it was: none of
+// the boxes of the pass is written, no contents laid out in those stand for these, and the answers it leaves stand for none
+// (`contents_moved`).
+fn in_scratch<T>(i: usize, inputs: &[Cell<Input>], children: &[Vec<usize>], lay: impl FnOnce(&mut [Box]) -> T) -> T {
     // (…its subtree's boxes as the pass starts them: records are in tree order, so from it to the last of its last children)
     let end = std::iter::successors(Some(i), |&at| children[at].last().copied()).last().unwrap_or(i) + 1;
-    let mut scratch = ORTHOGONAL_SCRATCH.with(|s| std::mem::take(&mut *s.borrow_mut()));
+    let mut scratch = SCRATCH.with(|s| std::mem::take(&mut *s.borrow_mut()));
     scratch.resize(inputs.len(), Box::at(0.0, [0.0; 4]));
     (i..end).for_each(|at| scratch[at] = Box::of(&inputs[at].get()));
     let before = MeasureState::of(i, end - i, inputs, &scratch);
     (i..end).for_each(contents_moved);
-    let failed = Cell::new(false);
-    measure_in_frame(true, i, inline, f64::NAN, inputs, runs, run_texts, grids, children, &mut scratch, &failed, &mut FloatCtx::new(), 0.0, 0.0);
-    let mut laid = scratch[i];
-    laid.turn();
+    let answer = lay(&mut scratch);
     before.restore(i, inputs, &mut scratch);
-    ORTHOGONAL_SCRATCH.with(|s| *s.borrow_mut() = scratch);
+    SCRATCH.with(|s| *s.borrow_mut() = scratch);
     (i..end).for_each(contents_moved);
-    (!failed.get()).then_some(laid)
+    answer
 }
 thread_local! {
     // The initial containing block's size, `[width, height]`, for the pass (`IcbGuard`).
     static ICB: Cell<[f64; 2]> = const { Cell::new([f64::NAN; 2]) };
-    // The boxes an orthogonal root's contribution is laid out into (`orthogonal_contribution`), kept for the next one.
-    static ORTHOGONAL_SCRATCH: std::cell::RefCell<Vec<Box>> = const { std::cell::RefCell::new(Vec::new()) };
+    // The boxes a layout to answer a question is laid out into (`in_scratch`), kept for the next one.
+    static SCRATCH: std::cell::RefCell<Vec<Box>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 struct IcbGuard([f64; 2]);
 impl IcbGuard {
