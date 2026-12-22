@@ -311,6 +311,16 @@ struct Owner {
     pseudo: Option<&'static str>,
 }
 
+// What of a piece placed a character at a time is drawn at once: a character with the marks on it, or the letters of a
+// vertical line that lie on their side — from its left edge, in its advance, `joins` where no spacing follows it.
+struct Glyphs {
+    text: String,
+    at: f64,
+    advance: f64,
+    upright: bool,
+    joins: bool,
+}
+
 struct Painter<'a> {
     arena: &'a RealmArena,
     engine: &'a mut StyleEngine,
@@ -628,7 +638,7 @@ impl Painter<'_> {
     // or its video's frame (the first: the one frame of its resource decoded, which `drawImage` draws too) — the command
     // names the element, and draws nothing where it has none.
     fn paint_bitmap(&mut self, el: NodeId) {
-        if !self.visible(el, None) || self.skipped.node(self.arena, el) {
+        if !self.visible(el, None) || self.skipped.contents_of(self.arena, el) {
             return;
         }
         let Some((r, m)) = self.box_frame(el) else { return };
@@ -691,7 +701,7 @@ impl Painter<'_> {
     // An `<svg>`'s content, clipped to its content box unless its `overflow` is visible — one whose shapes reach past the
     // frame's edge from a box outside it among what shows.
     fn paint_svg(&mut self, page: &Page<'_>, el: NodeId) {
-        if self.skipped.node(self.arena, el) || self.skipped.contents_of(self.arena, el) {
+        if self.skipped.contents_of(self.arena, el) {
             return;
         }
         let arena = self.arena;
@@ -797,19 +807,26 @@ impl Painter<'_> {
     // curve of its content edge (CSS Backgrounds 3 §4.3): a list of its own, which the frame's realm paints once this one
     // has (`paint_frames`).
     fn paint_frame(&mut self, el: NodeId) {
-        if !self.visible(el, None) || self.skipped.node(self.arena, el) {
+        if !self.visible(el, None) || self.skipped.contents_of(self.arena, el) {
             return;
         }
         let (Some((_, m)), Some([x, y, w, h])) = (self.box_frame(el), crate::geometry::frame_viewport(self.arena, el)) else { return };
         let to_canvas = affine_product(&self.view.map, &m.unwrap_or(IDENTITY));
-        let reach = overlap(self.view.reach, whole_pixels(transformed_bounds(&to_canvas, [x, y, w, h])));
+        // (…an upright one's on whole pixels, as an `<svg>`'s: a centred frame no wider and its lines no softer than another)
+        let upright = to_canvas[..4] == [1.0, 0.0, 0.0, 1.0];
+        let (to_canvas, bounds) = if upright { snapped(&to_canvas, [x, y, w, h]) } else { (to_canvas, transformed_bounds(&to_canvas, [x, y, w, h])) };
+        let reach = overlap(self.view.reach, whole_pixels(bounds));
         if !(reach[2] > reach[0] && reach[3] > reach[1]) {
             return;
         }
         let map = affine_product(&to_canvas, &[1.0, 0.0, 0.0, 1.0, x, y]);
-        let edge = crate::clip_path::rounded_content(self.arena, el).map_or_else(|| rect_region([x, y, w, h]), |rings| Region::Fill(rings, false));
+        let (under, edge) = match crate::clip_path::rounded_content(self.arena, el) {
+            Some(rings) => (to_canvas, Region::Fill(rings, false)),
+            None if upright => (IDENTITY, rect_region(bounds)),
+            None => (to_canvas, rect_region([x, y, w, h])),
+        };
         self.clipped(el, m, true, |p| {
-            p.list.cmds.extend([Cmd::Save, Cmd::Clip(edge), Cmd::Matrix(map), Cmd::Frame(p.list.frames.len()), Cmd::Restore]);
+            p.list.cmds.extend([Cmd::Save, Cmd::Matrix(under), Cmd::Clip(edge), Cmd::Matrix(map), Cmd::Frame(p.list.frames.len()), Cmd::Restore]);
             let dark = crate::style::primary_style(p.arena, el).is_some_and(|s| dark_scheme(&s));
             p.list.frames.push(Frame { container: el, view: View { map, canvas: p.view.canvas, reach }, dark, list: None });
         });
@@ -927,9 +944,19 @@ impl Painter<'_> {
             return;
         }
         let Some((band, m)) = self.run_frame(painted, row, owner, box_owner) else { return };
-        if self.off_frame(self.bounds(band, m)) {
+        let bounds = self.bounds(band, m);
+        if self.off_frame(bounds) {
             return;
         }
+        // (…a placeholder's own opacity, which is no box's: `groups_of`)
+        let placeholder = owner.pseudo.filter(|&pseudo| pseudo == "placeholder").and_then(|_| self.engine.computed_style(self.arena, owner.element, owner.pseudo, self.now));
+        match placeholder.map(|s| f64::from(s.get_effects().opacity)).filter(|&o| o < 1.0) {
+            Some(opacity) => self.group(opacity, bounds, |p| p.paint_piece(painted, row, owner, box_owner, band, m)),
+            None => self.paint_piece(painted, row, owner, box_owner, band, m),
+        }
+    }
+    // …the piece whose `run_frame` is `band` under `m`.
+    fn paint_piece(&mut self, painted: &Painted, row: usize, owner: Owner, box_owner: NodeId, band: [f64; 4], m: [f64; 6]) {
         let r = &painted.rows[row * ROW..][..ROW];
         let (x, y, width) = (band[0], band[1] + band[3] / 2.0, r[3]);
         let text = String::from_utf16_lossy(&painted.texts[row]);
@@ -947,21 +974,37 @@ impl Painter<'_> {
             // does: from its right edge leftwards where it reads right to left.
             if let Some(steps) = steps {
                 let mut pen = if rtl { x + width } else { x };
+                let mut glyphs: Vec<Glyphs> = Vec::new();
                 for (k, ch) in text.chars().enumerate() {
                     let (adv, step) = (steps.get(3 * k).copied().unwrap_or(0.0), steps.get(3 * k + 1).copied().unwrap_or(0.0));
                     let at = if rtl { pen - step } else { pen };
-                    if adv > 0.0 && !matches!(ch, ' ' | '\u{a0}' | '\t') {
-                        let glyph = Cmd::Text { color, font, rtl, text: ch.to_string(), at: [at, y], max: Some(adv) };
-                        if upright.get(k) == Some(&true) {
-                            // (…turned back about the middle of its em box, which the line's central baseline goes through)
-                            let (cx, cy) = (at + adv / 2.0, y - EM_MIDDLE * font.size);
-                            let turned = p.under(Some(&affine_product(&m, &[0.0, -1.0, 1.0, 0.0, cx - cy, cy + cx])));
-                            p.list.cmds.extend([turned, glyph, p.under(Some(&m))]);
-                        } else {
-                            p.list.cmds.push(glyph);
+                    pen = if rtl { at } else { pen + step };
+                    let stands = upright.get(k) == Some(&true);
+                    match glyphs.last_mut() {
+                        // (…a mark with the letter it is on)
+                        Some(last) if adv == 0.0 && crate::unicode::is_combining_mark(u32::from(ch)) => last.text.push(ch),
+                        // (…and a vertical line's letters lying on their side as they join, but where a spacing parts them)
+                        Some(last) if !upright.is_empty() && !stands && !last.upright && last.joins && adv == step => {
+                            last.text.push(ch);
+                            last.advance += adv;
+                            last.at = last.at.min(at);
                         }
+                        _ => glyphs.push(Glyphs { text: ch.to_string(), at, advance: adv, upright: stands, joins: adv == step }),
                     }
-                    pen = if rtl { pen - step } else { pen + step };
+                }
+                for Glyphs { text, at, advance, upright, .. } in glyphs {
+                    if advance <= 0.0 || text.chars().all(|c| matches!(c, ' ' | '\u{a0}' | '\t')) {
+                        continue;
+                    }
+                    let glyph = Cmd::Text { color, font, rtl, text, at: [at, y], max: Some(advance) };
+                    if upright {
+                        // (…turned back about the middle of its em box, which the line's central baseline goes through)
+                        let (cx, cy) = (at + advance / 2.0, y - EM_MIDDLE * font.size);
+                        let turned = p.under(Some(&affine_product(&m, &[0.0, -1.0, 1.0, 0.0, cx - cy, cy + cx])));
+                        p.list.cmds.extend([turned, glyph, p.under(Some(&m))]);
+                    } else {
+                        p.list.cmds.push(glyph);
+                    }
                 }
                 return;
             }
@@ -971,15 +1014,15 @@ impl Painter<'_> {
         });
     }
 
-    // Which of the characters of `text`, written in `owner`, stand upright in its line: none but in a vertical one, all of
-    // them under `text-orientation: upright`, and those of `mixed` UAX #50 says (CSS Writing Modes 4 §5.1).
+    // Which of the characters of `text`, written in `owner`, stand upright in its line — empty for a horizontal line: none in
+    // a sideways one, all of them under `text-orientation: upright`, and those of `mixed` UAX #50 says (CSS Writing Modes 4 §5.1).
     fn upright(&mut self, owner: Owner, text: &str) -> Vec<bool> {
         let Some(style) = self.engine.computed_style(self.arena, owner.element, owner.pseudo, self.now) else { return Vec::new() };
         let mode = style.writing_mode;
-        if !mode.is_vertical() || mode.is_sideways() {
+        if !mode.is_vertical() {
             return Vec::new();
         }
-        text.chars().map(|c| mode.is_upright() || crate::unicode::upright_in_vertical(c)).collect()
+        text.chars().map(|c| !mode.is_sideways() && (mode.is_upright() || crate::unicode::upright_in_vertical(c))).collect()
     }
 
     // Where the piece `row` of `box_owner`'s paints: the band it can ink — its advance, and the ascent and descent slack

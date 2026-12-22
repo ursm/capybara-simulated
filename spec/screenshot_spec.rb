@@ -823,6 +823,24 @@ RSpec.describe 'save_screenshot', engine_global: true do
     end
   end
 
+  # A mark is drawn on the letter it follows though the line is placed a character at a time — a vertical one, a spaced
+  # one: "É" as "E" and U+0301, more ink over the letter than an "E" alone.
+  it 'draws the marks of a line placed a character at a time' do
+    ink = ->(style, text) {
+      s = page_with(%(<div style="font:60px/80px 'Liberation Sans';position:absolute;left:20px;top:20px;#{style}">#{text}</div>))
+      shot(s) {|img, px, _path| (0...img.height).sum {|y| (0...160).count {|x| px.call(x, y)[0] < 128 } } }
+    }
+    ['writing-mode:vertical-rl', 'writing-mode:sideways-lr', 'letter-spacing:5px'].each do |style|
+      expect(ink.call(style, 'E&#x301;')).to be > ink.call(style, 'E') + 20
+    end
+  end
+
+  # A placeholder's `opacity`, authors' way of greying one: black at .3 over white is 178 (Chrome and Firefox).
+  it 'fades a placeholder' do
+    s = page_with('<input placeholder="&#x2588;&#x2588;&#x2588;">', css: 'input{border:0;padding:0;margin:0;font:40px/40px "DejaVu Sans Mono"}input::placeholder{color:#000;opacity:.3}')
+    shot(s) {|_img, px, _path| expect(px.call(30, 20)).to all(be_within(2).of(178)) }
+  end
+
   # `unicode-bidi: plaintext` takes a paragraph's direction from its first strong character outside any isolate (UAX #9
   # P2), as CSS Writing Modes says: an RLI…PDI around Latin text, then Hebrew, is a right-to-left paragraph — the
   # isolate first from the right, its Latin drawn left to right, the Hebrew left of it right to left.

@@ -93,6 +93,28 @@ RSpec.describe 'painted frames' do
     expect_pixels(shot(session, full: true), frames)
   end
 
+  # A frame between pixels is drawn on whole ones, no wider than it is and as sharp; one that skips its contents shows none
+  # of them, nor does an image (CSS Contain 2 §4).
+  it 'draws a frame between pixels on whole ones, and none of skipped contents' do
+    session = visit(<<~HTML, css: 'iframe{position:absolute;width:50px;height:50px}')
+      <iframe style="left:10.5px;top:10.5px" srcdoc="<body style='margin:0;background:#fff'><div style='width:20px;height:20px;background:#000'>"></iframe>
+      <iframe style="left:100px;top:10px;content-visibility:hidden" srcdoc="<body style='background:red'>"></iframe>
+      <canvas id=c width=50 height=50 style="position:absolute;left:200px;top:10px;content-visibility:hidden"></canvas>
+    HTML
+    session.execute_script("const g = c.getContext('2d'); g.fillStyle = 'red'; g.fillRect(0, 0, 50, 50)")
+    expect_pixels(
+      shot(session),
+      [10, 20]  => page,
+      [11, 20]  => [0, 0, 0],
+      [30, 20]  => [0, 0, 0],
+      [31, 20]  => [255, 255, 255],
+      [60, 50]  => [255, 255, 255],
+      [61, 50]  => page,
+      [120, 30] => page,
+      [220, 30] => page
+    )
+  end
+
   # A picture is no script: a frame of another origin is in it as one of the page's own is.
   it 'paints a cross-origin frame', :every_host_local do
     session = visit('<iframe src="http://other.test/in"></iframe>', pages: {'/in' => '<body style="background:#0a0">'})
