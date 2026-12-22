@@ -205,7 +205,7 @@ pub(crate) fn shift_below(arena: &RealmArena, p: NodeId) -> [f64; 2] {
         next = match scrolled_by(arena, of).filter(|_| !b.is_some_and(is_fixed)) {
             Some((p, true)) => Some(p),
             Some((p, false)) => {
-                shift = scroll_shift(arena, p);
+                shift = on_deep_stack(|| scroll_shift(arena, p));
                 None
             }
             None => None,
@@ -1260,7 +1260,7 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
 // overflows a CLIPPING box is scrollable within it, in the axes it clips, and no content of what is around it (Chrome, a
 // 200px `overflow: auto` box over 2400px of rows gives html / body / box 681 / 200 / 2400).
 fn clipped_reach(arena: &RealmArena, c: NodeId, b: Option<&Box>) -> Option<[f64; 4]> {
-    let mut reach = extent(arena, c)?.outer;
+    let mut reach = on_deep_stack(|| extent(arena, c))?.outer;
     if let Some(b) = b.filter(|b| b.clip & (crate::layout::CLIP_X | crate::layout::CLIP_Y) != 0) {
         if b.clip & crate::layout::CLIP_X != 0 {
             [reach[0], reach[2]] = [b.x, b.x + b.w];
@@ -1302,7 +1302,7 @@ fn push_box_children(arena: &RealmArena, id: NodeId, out: &mut Vec<NodeId>) {
         if laid(arena, cn).is_some() || laid_frags(arena, cn).is_some() {
             out.push(c);
         } else if (arena.foreign_laid && crate::svg_geometry::renders_children(cn)) || box_style(arena, c).is_some_and(|s| s.get_box().walk_display(cn.rendering_tag()).is_contents()) {
-            push_box_children(arena, c, out);
+            on_deep_stack(|| push_box_children(arena, c, out));
         }
     }
 }

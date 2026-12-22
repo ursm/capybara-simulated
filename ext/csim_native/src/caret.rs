@@ -4,6 +4,7 @@
 // text leaf or at a void element (an image, a `<br>`): the atoms a browser places it beside. (Where the LAID-OUT text
 // says — a line's edges, the line above — is text_geometry.rs's.)
 
+use crate::deep_stack::on_deep_stack;
 use crate::dom::{nid_arg, NodeData, NodeId, NodeKind, RealmArena};
 use crate::style::StyleEngine;
 
@@ -29,7 +30,7 @@ impl RealmArena {
             return CARET_VOID_TAGS.contains(&&*n.local_name).then_some(root);
         }
         let mut kids: Box<dyn Iterator<Item = &NodeId>> = if from_end { Box::new(n.children.iter().rev()) } else { Box::new(n.children.iter()) };
-        kids.find_map(|&c| self.caret_leaf(c, from_end))
+        kids.find_map(|&c| on_deep_stack(|| self.caret_leaf(c, from_end)))
     }
 
     // The text leaf before (after, with `forward`) `start` in its editing host — none past the host's edge: the caret

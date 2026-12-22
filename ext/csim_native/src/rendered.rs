@@ -4,6 +4,7 @@
 
 use rustc_hash::FxHashMap;
 
+use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeData, NodeId, NodeKind, RealmArena};
 use crate::style::{primary_style, StyleEngine};
 use crate::subresource_plan::{J_CSS_IMAGE, J_CSS_MASK};
@@ -85,7 +86,7 @@ impl Skipped {
         if let Some(&skipped) = self.0.get(&id) {
             return skipped;
         }
-        let skipped = crate::geometry::flat_parent(arena, id).is_some_and(|p| skips(arena, p, Some(id)) || self.node(arena, p));
+        let skipped = crate::geometry::flat_parent(arena, id).is_some_and(|p| skips(arena, p, Some(id)) || on_deep_stack(|| self.node(arena, p)));
         self.0.insert(id, skipped);
         skipped
     }
@@ -468,7 +469,7 @@ impl Walk<'_> {
                 for &c in &node.children {
                     if arena.get(c).is_some_and(|c| c.kind == NodeKind::Element && tag(c) == "summary") {
                         let h = hides_by_visibility(arena, c, hidden);
-                        out.extend(self.collect(c, transform, ws, h));
+                        out.extend(on_deep_stack(|| self.collect(c, transform, ws, h)));
                     }
                 }
                 return out;
@@ -551,7 +552,7 @@ impl Walk<'_> {
             if atomic || is_cell {
                 self.at_start = true;
             }
-            let mut part = self.collect(c, transform, ws, c_hidden);
+            let mut part = on_deep_stack(|| self.collect(c, transform, ws, c_hidden));
             let (part_leading, part_owed) = (self.last_leading, self.last_owed);
             let part_collapsible = self.last_collapsible_only;
             if (atomic || is_cell) && self.ends_collapsible && part.last() == Some(&SPACE) {
@@ -860,7 +861,7 @@ fn unselectable(arena: &RealmArena, id: NodeId, kept: &mut rustc_hash::FxHashMap
         Some(UserSelect::None) => true,
         Some(UserSelect::Auto) | None => {
             let editable = arena.get(id).is_some_and(|n| n.contenteditable_state() == Some(true)) || arena.editing_host(id) == Some(id);
-            !editable && arena.parent_of(id).filter(|&p| arena.is_element(p)).is_some_and(|p| unselectable(arena, p, kept))
+            !editable && arena.parent_of(id).filter(|&p| arena.is_element(p)).is_some_and(|p| on_deep_stack(|| unselectable(arena, p, kept)))
         }
         Some(_) => false,
     };
@@ -870,11 +871,8 @@ fn unselectable(arena: &RealmArena, id: NodeId, kept: &mut rustc_hash::FxHashMap
 // (…whether anything under `id` makes its own `user-select` other than `none`: the walk goes in for it)
 fn has_selectable_descendant(arena: &RealmArena, id: NodeId) -> bool {
     use style::values::computed::UserSelect;
-    arena.get(id).is_some_and(|n| {
-        n.children.iter().any(|&c| {
-            arena.is_element(c)
-                && (primary_style(arena, c).is_some_and(|s| !matches!(s.get_ui().clone_user_select(), UserSelect::None | UserSelect::Auto)) || arena.get(c).is_some_and(|d| d.contenteditable_state() == Some(true)) || has_selectable_descendant(arena, c))
-        })
+    crate::focus::descendants(arena, id).into_iter().any(|c| {
+        primary_style(arena, c).is_some_and(|s| !matches!(s.get_ui().clone_user_select(), UserSelect::None | UserSelect::Auto)) || arena.get(c).is_some_and(|d| d.contenteditable_state() == Some(true))
     })
 }
 fn tree_root(arena: &RealmArena, mut id: NodeId) -> NodeId {
@@ -1276,7 +1274,7 @@ fn kept_text(scope: &mut v8::PinScope<'_, '_>, id: NodeId, inner: bool) -> Optio
         // light child no rendered slot takes is not rendered (Chrome and Firefox: its textContent, "ab", where a
         // node-tree walk gave the rendered "a").
         let not_rendered = inner && !textarea && !rendered(engine, arena, id, true, false, None, now);
-        if not_rendered { arena.text_content(id) } else { crate::deep_stack::on_deep_stack(|| visible_text(engine, arena, id, now)) }.into()
+        if not_rendered { arena.text_content(id) } else { on_deep_stack(|| visible_text(engine, arena, id, now)) }.into()
     })?;
     if !textarea {
         if let Some(a) = Answered::of(crate::dom::realm(scope, cid), cid, id) {

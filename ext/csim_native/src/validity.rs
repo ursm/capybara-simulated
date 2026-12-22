@@ -10,6 +10,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use crate::deep_stack::on_deep_stack;
 use crate::input_value::{number_of, parse_float, step_scale};
 use web_atoms::local_name;
 use crate::dom::{
@@ -570,8 +571,8 @@ impl RealmArena {
                 "option" => found(c),
                 "hr" | "datalist" | "select" => false,
                 "optgroup" if in_optgroup => false,
-                "optgroup" => self.find_option(c, true, found),
-                _ => self.find_option(c, in_optgroup, found),
+                "optgroup" => on_deep_stack(|| self.find_option(c, true, found)),
+                _ => on_deep_stack(|| self.find_option(c, in_optgroup, found)),
             }
         })
     }
@@ -905,7 +906,7 @@ impl RealmArena {
             match self.get(c) {
                 Some(t) if t.kind == NodeKind::Text => out.extend_from_slice(&t.data),
                 Some(e) if e.kind == NodeKind::Element && !(e.local_name == local_name!("script") && (e.is_html() || e.ns == web_atoms::ns!(svg))) => {
-                    self.collect_text(c, out)
+                    on_deep_stack(|| self.collect_text(c, out))
                 }
                 _ => {}
             }

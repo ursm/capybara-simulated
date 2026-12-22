@@ -14,6 +14,7 @@ use super::borders::Sides;
 use super::edges::{snapped, Piece, Rounded};
 use super::{affine_product, Painter, IDENTITY};
 use crate::canvas_state::Color;
+use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeId, RealmArena};
 use crate::geometry::{box_children, box_style, laid_out_box};
 use crate::walk::WalkDisplay;
@@ -72,7 +73,7 @@ fn cells_under(arena: &RealmArena, el: NodeId, out: &mut Vec<(NodeId, [f64; 4])>
         let Some(s) = box_style(arena, child) else { continue };
         match part(arena, child, &s) {
             Some(Part::Cell) => out.extend(laid_out_box(arena, child).map(|r| (child, r))),
-            Some(Part::Rows) => cells_under(arena, child, out, bare),
+            Some(Part::Rows) => on_deep_stack(|| cells_under(arena, child, out, bare)),
             Some(Part::Columns) => {}
             _ => *bare = true,
         }
@@ -273,7 +274,7 @@ impl Painter<'_> {
                 _ => 3,
             };
             out.extend(laid_out_box(self.arena, child).map(|r| (rank, r, borders_of(&s))));
-            self.parts_of(child, out);
+            on_deep_stack(|| self.parts_of(child, out));
         }
     }
 }

@@ -29,6 +29,7 @@ use selectors::parser::{
 };
 use selectors::{Element, OpaqueElement};
 
+use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeId, RealmArena};
 
 pub(crate) const HTML_NS: &str = "http://www.w3.org/1999/xhtml";
@@ -764,6 +765,8 @@ pub fn quirks_mode(quirks: bool) -> QuirksMode {
 // `is_root()` would wrongly resolve `:scope` to the arena root, so we set scope_element to `root`;
 // OpaqueElement is a type-erased pointer (no borrow), so it outlives the short dom borrow here.
 //
+// The matcher searches a `:has()`'s subtree a call a level (deep_stack.rs).
+//
 // ONE MatchingContext (and its SelectorCaches — the nth-index cache) is reused across every
 // candidate, the crate's intended usage; a fresh cache per candidate would be pure waste. The
 // matcher walks each candidate's full ancestor chain, so ancestor-dependent combinators resolve
@@ -823,7 +826,7 @@ pub fn query(arena: &RealmArena, root: NodeId, scope: NodeId, list: &SelectorLis
 
 // Parse (cached) + collect: the matched ids, or None for an invalid selector (the caller's SyntaxError).
 pub fn query_text(arena: &RealmArena, root: NodeId, scope: NodeId, text: &str, first_only: bool, quirks: bool, html_doc: bool) -> Option<Vec<NodeId>> {
-    with_parsed(text, None, |list| list.map(|list| query(arena, root, scope, list, first_only, quirks, html_doc)))
+    with_parsed(text, None, |list| list.map(|list| on_deep_stack(|| query(arena, root, scope, list, first_only, quirks, html_doc))))
 }
 
 // Does ONE element match the selector — or, `closest`, which of it and its ancestors is the nearest that does? The
@@ -862,7 +865,7 @@ pub fn matches_text(
                 ctx.current_host = shadow_host_of(arena, id).map(|host| NodeRef { arena, id: host, html_doc }.opaque());
                 let mut at = Some(id);
                 while let Some(candidate) = at {
-                    if matches_selector_list(list, &NodeRef { arena, id: candidate, html_doc }, &mut ctx) {
+                    if on_deep_stack(|| matches_selector_list(list, &NodeRef { arena, id: candidate, html_doc }, &mut ctx)) {
                         return Some(Some(candidate));
                     }
                     at = if closest { arena.parent_of(candidate).filter(|&up| arena.is_element(up)) } else { None };

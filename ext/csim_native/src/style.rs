@@ -4006,7 +4006,8 @@ thread_local! {
 }
 
 // Run `f` with `arena` and `engine` as the ones every `StyleNode` reads. The engine is a pointer, as the change hooks
-// write its snapshots while a handle may read it.
+// write its snapshots while a handle may read it. (On a stack of its own: the matcher searches a `:has()`'s subtree, and the
+// invalidation follows a selector down the tree, a call a level.)
 fn in_arena<R>(arena: &RealmArena, engine: *const StyleEngine, f: impl FnOnce() -> R) -> R {
     struct Restore((*const RealmArena, *const StyleEngine));
     impl Drop for Restore {
@@ -4015,7 +4016,7 @@ fn in_arena<R>(arena: &RealmArena, engine: *const StyleEngine, f: impl FnOnce() 
         }
     }
     let _restore = Restore(CONTEXT.with(|c| c.replace((arena as *const RealmArena, engine))));
-    f()
+    crate::deep_stack::on_deep_stack(f)
 }
 
 // Stylo's handle on an arena node — for a node, an element, a document and a shadow root alike, as the crate lets
@@ -4675,8 +4676,9 @@ impl<'a> TElement for StyleNode<'a> {
     fn shadow_root(&self) -> Option<StyleNode<'a>> {
         self.node().shadow_root.filter(|&r| self.arena().get(r).is_some()).map(|r| self.at(r))
     }
+    // (…asked of every element matched: a page with no shadow tree is not walked)
     fn containing_shadow(&self) -> Option<StyleNode<'a>> {
-        let mut cur = self.parent_node();
+        let mut cur = if self.arena().has_shadow_hosts { self.parent_node() } else { None };
         while let Some(p) = cur {
             if p.as_shadow_root().is_some() {
                 return Some(p);

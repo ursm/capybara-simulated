@@ -27,6 +27,7 @@ use style::servo_arc::Arc;
 use style::values::generics::counters::{GenericContent, GenericContentItem as Item};
 use style::Atom;
 
+use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeId, NodeKind, RealmArena, AFTER, BEFORE, MARKER};
 use crate::style::StyleEngine;
 
@@ -159,7 +160,7 @@ impl Pass<'_> {
         if let Some(node) = self.arena.get(id).filter(|n| !crate::walk::replaced_or_control(self.arena, id, n)) {
             for &c in crate::geometry::flat_children(self.arena, node) {
                 if self.arena.get(c).is_some_and(|n| n.kind == NodeKind::Element) {
-                    self.element(c, depth + 1);
+                    on_deep_stack(|| self.element(c, depth + 1));
                 }
             }
         }
@@ -303,7 +304,7 @@ impl Pass<'_> {
             let increment = if explicit.is_empty() && crate::walk::is_list_item(self.arena, s, &style) && &**name == "list-item" { -1 } else { explicit.iter().sum() };
             sum.add(-increment, counters.counter_set.iter().rev().find(|p| p.name.0 == *name).map(|p| i64::from(p.value)))?;
             if let Some(node) = self.arena.get(s) {
-                self.scope_sum(name, crate::geometry::flat_children(self.arena, node), None, sum)?;
+                on_deep_stack(|| self.scope_sum(name, crate::geometry::flat_children(self.arena, node), None, sum))?;
             }
         }
         Ok(())

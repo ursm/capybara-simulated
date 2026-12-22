@@ -16,7 +16,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 
 // Whether an island holds an editing host of its own — what no step deletes (Chrome).
 fn holds_host(arena: &RealmArena, island: NodeId) -> bool {
-    arena.get(island).is_some_and(|n| n.children.iter().any(|&c| arena.get(c).is_some_and(|d| d.kind == NodeKind::Element && (d.contenteditable_state() == Some(true) || holds_host(arena, c)))))
+    crate::focus::descendants(arena, island).into_iter().any(|c| arena.get(c).is_some_and(|d| d.contenteditable_state() == Some(true)))
 }
 // Whether `id` is a void element laid out as a block (`<hr>`, a block `<img>`): a step past it takes it whole and joins
 // nothing (Chrome).

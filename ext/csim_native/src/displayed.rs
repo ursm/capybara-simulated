@@ -6,6 +6,7 @@
 // hidden` skips is. A `clip` or a `clip-path` is none of its business: an element of either is displayed, and refuses its
 // click (`hit_test::ClippedOff`).
 
+use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeData, NodeId, NodeKind, RealmArena};
 use crate::focus::descendants;
 use crate::geometry::{rendered_box, scroll_size};
@@ -147,7 +148,7 @@ impl Displayedness<'_> {
     fn holds_text(&mut self, id: NodeId, n: &NodeData) -> bool {
         self.own_overflow(id) != [Overflow::Hidden; 2]
             && n.children.iter().any(|&c| match self.arena.get(c) {
-                Some(cn) if cn.kind == NodeKind::Element => self.holds_text(c, cn),
+                Some(cn) if cn.kind == NodeKind::Element => on_deep_stack(|| self.holds_text(c, cn)),
                 Some(cn) => cn.kind == NodeKind::Text,
                 None => false,
             })
@@ -197,7 +198,7 @@ impl Displayedness<'_> {
         let hides = self.own_overflow(id) == [Overflow::Hidden; 2];
         !hides
             && n.children.iter().any(|&c| match self.arena.get(c) {
-                Some(cn) if cn.kind == NodeKind::Element => self.sized(c, cn),
+                Some(cn) if cn.kind == NodeKind::Element => on_deep_stack(|| self.sized(c, cn)),
                 Some(cn) => cn.kind == NodeKind::Text,
                 None => false,
             })
@@ -207,7 +208,7 @@ impl Displayedness<'_> {
     fn hidden_by_overflow(&mut self, id: NodeId, n: &NodeData) -> bool {
         self.overflowed(id) == Overflowed::Hidden
             && n.children.iter().all(|&c| match self.arena.get(c) {
-                Some(cn) if cn.kind == NodeKind::Element => self.hidden_by_overflow(c, cn) || !self.sized(c, cn),
+                Some(cn) if cn.kind == NodeKind::Element => on_deep_stack(|| self.hidden_by_overflow(c, cn) || !self.sized(c, cn)),
                 _ => true,
             })
     }

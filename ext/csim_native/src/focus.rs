@@ -11,6 +11,7 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use rustc_hash::FxHashMap;
 
+use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeData, NodeId, NodeKind, RealmArena};
 use crate::style::StyleEngine;
 
@@ -245,7 +246,7 @@ impl Navigator<'_> {
                 continue;
             }
             let editable = editing_host(self.arena, el);
-            let item = self.classify(el);
+            let item = on_deep_stack(|| self.classify(el));
             // (…a slot's and a host's children are theirs; a popover trigger's are its own owner's, as the trigger's are)
             let descend = !editable && !item.as_ref().is_some_and(|x| x.owner() && !self.triggered.contains_key(&x.el));
             if let Some(mut item) = item {
@@ -514,7 +515,7 @@ pub(crate) fn focusable_area(engine: &mut StyleEngine, arena: &RealmArena, host:
     delegating_root(arena, host)?;
     match arena.focus.filter(|&f| arena.shadow_including_ancestor(host, f)) {
         Some(focused) => Some(focused),
-        None => focus_delegate(engine, arena, host, now),
+        None => on_deep_stack(|| focus_delegate(engine, arena, host, now)),
     }
 }
 // HTML's "focus delegate" of `target` — a shadow host's in its shadow tree, none where that does not delegate focus; any
@@ -735,7 +736,7 @@ fn sequential_next(scope: &mut v8::PinScope<'_, '_>, now: f64, cid: i32, current
         let (Some(engine), Some(arena)) = (d.styles.get_mut(&cid), d.arena.enter_known(cid)) else { return };
         let Some(doc) = arena.realm_document(cid) else { return };
         let start = from_start.then(|| arena.focus_start.filter(|s| arena.shadow_including_root(s.anchor()) == doc)).flatten();
-        found = next(engine, arena, doc, current.map(StartingPoint::Node).or(start), reverse, now);
+        found = on_deep_stack(|| next(engine, arena, doc, current.map(StartingPoint::Node).or(start), reverse, now));
         engine.take_verify_failures();
     });
     found

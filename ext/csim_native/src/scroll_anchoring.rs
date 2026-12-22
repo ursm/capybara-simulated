@@ -29,6 +29,7 @@ use style::properties::ComputedValues;
 use style::values::computed::{Contain, Length, NonNegativeLengthPercentageOrAuto, OverflowAnchor};
 use style::values::generics::length::GenericLengthPercentageOrAuto;
 
+use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeId, RealmArena};
 use crate::geometry::{box_children, box_style, flat_inclusive_ancestor, flat_parent, laid, placed_box, reach, scroll_shift};
 use crate::layout::{CLIP_SCROLLS, CLIP_X, CLIP_Y, POSITION_ABSOLUTE, POSITION_FIXED, POSITION_STICKY};
@@ -316,8 +317,7 @@ fn select(arena: &RealmArena, sc: &Scroller) -> Option<NodeId> {
     }
     let mut anchor = None;
     let candidates = if Some(sc.id) == arena.layout_root { vec![sc.id] } else { crate::geometry::scrolled_children(arena, sc.id) };
-    // (…as deep as the tree it searches: deep_stack.rs)
-    crate::deep_stack::on_deep_stack(|| {
+    on_deep_stack(|| {
         for c in candidates {
             if find(arena, sc, c, &mut anchor) {
                 break;
@@ -342,8 +342,7 @@ fn priority_candidate(arena: &RealmArena, sc: &Scroller) -> Option<NodeId> {
         return None;
     }
     let mut anchor = None;
-    // (…as deep as the tree it searches: deep_stack.rs)
-    crate::deep_stack::on_deep_stack(|| find(arena, sc, node, &mut anchor));
+    on_deep_stack(|| find(arena, sc, node, &mut anchor));
     anchor
 }
 
@@ -362,7 +361,7 @@ fn find(arena: &RealmArena, sc: &Scroller, c: NodeId, anchor: &mut Option<NodeId
     }
     // (…deep content first: a descendant fully or partly visible is a better anchor than the box around it)
     for child in box_children(arena, c) {
-        if find(arena, sc, child, anchor) {
+        if on_deep_stack(|| find(arena, sc, child, anchor)) {
             return true;
         }
     }

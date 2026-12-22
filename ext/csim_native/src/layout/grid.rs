@@ -1565,7 +1565,7 @@ impl<'a> Laid<'a> {
                 _ => {}
             }
             match flags.filter(|flags| flags[axis]) {
-                Some(flags) => self.members_of(k, flags, axis, stage, &mut members, failed),
+                Some(flags) => on_deep_stack(|| self.members_of(k, flags, axis, stage, &mut members, failed)),
                 None => members.push(Member {
                     c,
                     own: Some(k),
