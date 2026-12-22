@@ -63184,10 +63184,6 @@ shadow-dom/shadow-style-invalidation-vw-units.html:
 - "== shadow-dom/shadow-style-invalidation-vw-units-ref.html"
 shadow-dom/wheel-event-related-target.html:
 - wheel relatedTarget should be retargeted to shadow host when entering shadow DOM
-streams/piping/general-addition.any.js:
-- "[dedicatedworker] enqueue() must not synchronously call write algorithm"
-- "[serviceworker] enqueue() must not synchronously call write algorithm"
-- enqueue() must not synchronously call write algorithm
 streams/readable-streams/cross-realm-crash.window.js:
 - should not crash on reading from stream cancelled in destroyed realm
 streams/readable-streams/global.html:
