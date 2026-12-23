@@ -349,9 +349,12 @@ fn set_doc_text(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     crate::dom::dom(scope).arena.document_states.set_text(doc, field, text);
 }
 impl DocumentStates {
-    // …a document loaded into `doc` anew: its throw-on-dynamic-markup-insertion counter 0, its Last-Modified time `time`.
+    // …a document loaded into `doc` anew: in no-quirks mode until its parser says otherwise (the initial about:blank before
+    // it, whose realm it takes, was in quirks mode), its throw-on-dynamic-markup-insertion counter 0, its Last-Modified time
+    // `time`.
     pub(crate) fn load_anew(&mut self, doc: NodeId, time: Option<f64>) {
-        self.0.entry(doc).or_default().insertions = 0;
+        let state = self.0.entry(doc).or_default();
+        (state.mode, state.insertions) = (0, 0);
         self.1.entry(doc).or_default().last_modified = time;
     }
     // `doc`'s text `field`, none where none is set.
