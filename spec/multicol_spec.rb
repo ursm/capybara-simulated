@@ -264,13 +264,41 @@ RSpec.describe 'multi-column layout' do
     )
   end
 
-  # `break-before: always` forces a break in the columns too (css-break-4 §3.1). It is the one such keyword the style engine
-  # parses — `column` it drops — where Chrome and Firefox take `column` and drop `always`: the figures are Chrome's of
-  # `break-before: column`.
+  # `break-before: always` forces a break in the columns too (css-break-4 §3.1), where Chrome and Firefox drop it: the
+  # figures are Chrome's of `break-before: column`.
   it 'starts a column at a forced break' do
+    forced = [[[0, 0, 400, 25]], [[0, 0, 120, 10]], [[140, 0, 120, 25], [280, 0, 120, 5]], [[280, 5, 120, 20]]]
+
     expect_fragments(
-      columns('columns:3;gap:20px', %(#{box(10)}#{box(30, 'break-before:always')}#{box(20)})) =>
-        [[[0, 0, 400, 25]], [[0, 0, 120, 10]], [[140, 0, 120, 25], [280, 0, 120, 5]], [[280, 5, 120, 20]]]
+      columns('columns:3;gap:20px', %(#{box(10)}#{box(30, 'break-before:always')}#{box(20)})) => forced,
+      columns('columns:3;gap:20px', %(#{box(10)}#{box(30, 'break-before:column')}#{box(20)})) => forced,
+      columns('columns:3;gap:20px', %(#{box(10, 'break-after:column')}#{box(30)}#{box(20)}))  => forced
+    )
+  end
+
+  # Firefox has neither these values nor `orphans` and `widows`: the figures here and below are Chrome's.
+  it 'starts none at a break of pages, nor one a box avoids' do
+    filled = 'columns:3;gap:0;width:300px;height:100px;column-fill:auto'
+
+    expect_fragments(
+      columns(filled, %(<div style="height:20px"></div>#{box(20, 'break-before:page')}))  => [[[0, 0, 300, 100]], [[0, 20, 100, 20]]],
+      columns(filled, %(<div style="height:20px"></div>#{box(20, 'break-before:recto')})) => [[[0, 0, 300, 100]], [[0, 20, 100, 20]]],
+
+      columns(filled, %(<div style="height:80px"></div><div style="height:20px"></div>#{box(20, 'break-before:avoid-column')})) =>
+        [[[0, 0, 300, 100]], [[100, 20, 100, 20]]]
+    )
+  end
+
+  it 'leaves `orphans` lines before a break and `widows` after it (css-break-3 §3.3)' do
+    text = ->(above, lines, style) {
+      paragraph = %(<div class="m" style="#{style}">#{(1..lines).to_a.join('<br>')}</div>)
+      columns('columns:3;gap:0;width:300px;height:100px;column-fill:auto', %(<div style="height:#{above}px"></div>#{paragraph}))
+    }
+
+    expect_fragments(
+      text.(40, 4, 'orphans:1;widows:1') => [[[0, 0, 300, 100]], [[0, 40, 100, 60], [100, 0, 100, 20]]],
+      text.(60, 5, 'orphans:3')          => [[[0, 0, 300, 100]], [[100, 0, 100, 100]]],
+      text.(20, 6, 'widows:4')           => [[[0, 0, 300, 100]], [[0, 20, 100, 80], [100, 0, 100, 80]]]
     )
   end
 

@@ -2093,17 +2093,6 @@ css/css-flexbox/alignment/flex-align-baseline-006.html:
 css/css-flexbox/alignment/flex-align-baseline-007.html:
 - "#target > div 2"
 - "#target > div 3"
-css/css-flexbox/alignment/flex-align-baseline-multicol-001.html:
-- ".target > * 3"
-- ".target > * 7"
-css/css-flexbox/alignment/flex-align-baseline-multicol-002.html:
-- ".target > * 1"
-- ".target > * 3"
-- ".target > * 5"
-- ".target > * 7"
-css/css-flexbox/alignment/flex-align-baseline-multicol-003.html:
-- ".target > * 3"
-- ".target > * 7"
 css/css-flexbox/alignment/multiline-align-self.html:
 - ".flexbox 13"
 - ".flexbox 15"
@@ -2310,17 +2299,6 @@ css/css-fonts/variations/at-font-face-descriptors.html:
 - 'font-style(valid): Simple range with former default angle for both bounds: oblique
   20deg 20deg'
 - 'font-weight(valid): ''auto'' keyword inside @font-face: auto'
-css/css-grid/alignment/grid-align-baseline-multicol-001.html:
-- ".target > * 3"
-- ".target > * 7"
-css/css-grid/alignment/grid-align-baseline-multicol-002.html:
-- ".target > * 1"
-- ".target > * 3"
-- ".target > * 5"
-- ".target > * 7"
-css/css-grid/alignment/grid-align-baseline-multicol-003.html:
-- ".target > * 3"
-- ".target > * 7"
 css/css-grid/alignment/grid-baseline-004.html:
 - ".grid, container 17"
 css/css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-002.html:
@@ -7122,10 +7100,6 @@ css/css-multicol/baseline-006.html:
 - "== css/css-multicol/baseline-006-ref.html"
 css/css-multicol/broken-column-rule-1.html:
 - "== css/css-multicol/broken-column-rule-1-ref.html"
-css/css-multicol/change-transform-in-nested.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-multicol/change-transform-in-second-column.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
 css/css-multicol/column-balancing-with-span-and-oof-001.html:
 - "== css/reference/ref-filled-green-100px-square-only.html"
 css/css-multicol/column-balancing-with-span-and-oof-002.html:
@@ -7199,13 +7173,6 @@ css/css-multicol/fixed-in-nested-multicol-with-transform-container.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-multicol/fixed-in-nested-multicol-with-viewport-container.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
-css/css-multicol/getclientrects-000.html:
-- horizontal-tb ltr
-- horizontal-tb rtl
-- vertical-lr ltr
-- vertical-lr rtl
-- vertical-rl ltr
-- vertical-rl rtl
 css/css-multicol/getclientrects-003.html:
 - "#0 height"
 - "#0 top"
@@ -7254,12 +7221,6 @@ css/css-multicol/max-height-stretch-relayout.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-multicol/moz-multicol3-column-balancing-break-inside-avoid-1.html:
 - "== css/css-multicol/moz-multicol3-column-balancing-break-inside-avoid-1-ref.html"
-css/css-multicol/multicol-block-no-clip-002.xht:
-- "== css/css-multicol/multicol-block-no-clip-002-ref.xht"
-css/css-multicol/multicol-break-000.xht:
-- "== css/css-multicol/multicol-break-000-ref.xht"
-css/css-multicol/multicol-break-001.xht:
-- "== css/css-multicol/multicol-break-001-ref.xht"
 css/css-multicol/multicol-breaking-000.html:
 - "== css/css-multicol/multicol-breaking-000-ref.html"
 css/css-multicol/multicol-breaking-001.html:
@@ -7286,48 +7247,24 @@ css/css-multicol/multicol-breaking-nobackground-004.html:
 - "== css/css-multicol/multicol-breaking-nobackground-004-ref.html"
 css/css-multicol/multicol-breaking-nobackground-005.html:
 - "== css/css-multicol/multicol-breaking-nobackground-005-ref.html"
-css/css-multicol/multicol-fill-000.xht:
-- "== css/css-multicol/multicol-fill-000-ref.xht"
-css/css-multicol/multicol-fill-auto-002.xht:
-- "== css/css-multicol/multicol-fill-auto-002-ref.xht"
-css/css-multicol/multicol-fill-auto-004.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-multicol/multicol-fill-auto-005.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
 css/css-multicol/multicol-fill-balance-003.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
-css/css-multicol/multicol-fill-balance-007.html:
-- "#container 1"
 css/css-multicol/multicol-fill-balance-021.html:
 - Ruby text should affect column height
-css/css-multicol/multicol-fill-balance-025.html:
-- Clearance after float with forced break inside
 css/css-multicol/multicol-fill-balance-026.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-multicol/multicol-fill-balance-030.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-multicol/multicol-fill-balance-031.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
-css/css-multicol/multicol-fill-balance-040.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-multicol/multicol-fill-balance-041.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
 css/css-multicol/multicol-fill-balance-nested-000.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
-css/css-multicol/multicol-gap-000.xht:
-- "== css/css-multicol/multicol-gap-000-ref.xht"
-css/css-multicol/multicol-gap-001.xht:
-- "== css/css-multicol/multicol-gap-001-ref.xht"
-css/css-multicol/multicol-gap-fraction-001.xht:
-- "== css/css-multicol/multicol-gap-fraction-001-ref.xht"
 css/css-multicol/multicol-height-block-child-001.xht:
 - "== css/css-multicol/multicol-height-block-child-001-ref.xht"
 css/css-multicol/multicol-list-item-002.html:
 - "== css/css-multicol/multicol-list-item-002-ref.html"
 css/css-multicol/multicol-list-item-008.html:
 - "== css/css-multicol/multicol-list-item-008-ref.html"
-css/css-multicol/multicol-margin-003.html:
-- "== css/reference/ref-filled-green-100px-square-only.html"
 css/css-multicol/multicol-nested-013.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-multicol/multicol-nested-014.html:
@@ -7372,50 +7309,22 @@ css/css-multicol/multicol-overflow-transform-001.html:
 - Check scrollHeight before and after transform chage
 - Check scrollWidth and scrollHeight before and after transform chage
 - Check scrollWidth before and after transform chage
-css/css-multicol/multicol-rule-000.xht:
-- "== css/css-multicol/multicol-rule-000-ref.xht"
-css/css-multicol/multicol-rule-001.xht:
-- "== css/css-multicol/multicol-rule-001-ref.xht"
 css/css-multicol/multicol-rule-002.xht:
 - "== css/css-multicol/multicol-rule-ref.xht"
-css/css-multicol/multicol-rule-dashed-000.xht:
-- "== css/css-multicol/multicol-rule-dashed-000-ref.xht"
-css/css-multicol/multicol-rule-dotted-000.xht:
-- "== css/css-multicol/multicol-rule-dotted-000-ref.xht"
-css/css-multicol/multicol-rule-double-000.xht:
-- "== css/css-multicol/multicol-rule-double-000-ref.xht"
 css/css-multicol/multicol-rule-fraction-003.xht:
 - "== css/css-multicol/multicol-rule-fraction-3-ref.xht"
-css/css-multicol/multicol-rule-groove-000.xht:
-- "== css/css-multicol/multicol-rule-groove-000-ref.xht"
-css/css-multicol/multicol-rule-hidden-000.xht:
-- "== css/css-multicol/multicol-rule-hidden-000-ref.xht"
-css/css-multicol/multicol-rule-inset-000.xht:
-- "== css/css-multicol/multicol-rule-ridge-000-ref.xht"
 css/css-multicol/multicol-rule-nested-balancing-003.html:
 - "== css/css-multicol/multicol-rule-nested-balancing-003-ref.html"
 css/css-multicol/multicol-rule-nested-balancing-004.html:
 - "== css/css-multicol/multicol-rule-nested-balancing-004-ref.html"
-css/css-multicol/multicol-rule-none-000.xht:
-- "== css/css-multicol/multicol-rule-hidden-000-ref.xht"
-css/css-multicol/multicol-rule-outset-000.xht:
-- "== css/css-multicol/multicol-rule-groove-000-ref.xht"
 css/css-multicol/multicol-rule-px-001.xht:
 - "== css/css-multicol/multicol-rule-ref.xht"
-css/css-multicol/multicol-rule-ridge-000.xht:
-- "== css/css-multicol/multicol-rule-ridge-000-ref.xht"
 css/css-multicol/multicol-rule-shorthand-2.xht:
 - "== css/css-multicol/multicol-rule-shorthand-2-ref.xht"
-css/css-multicol/multicol-rule-solid-000.xht:
-- "== css/css-multicol/multicol-rule-solid-000-ref.xht"
 css/css-multicol/multicol-rule-stacking-001.xht:
 - "== css/css-multicol/multicol-rule-stacking-ref.xht"
 css/css-multicol/multicol-shorthand-001.xht:
 - "== css/css-multicol/multicol-rule-ref.xht"
-css/css-multicol/multicol-span-000.xht:
-- "== css/css-multicol/multicol-span-000-ref.xht"
-css/css-multicol/multicol-span-all-003.xht:
-- "== css/css-multicol/multicol-count-002-ref.xht"
 css/css-multicol/multicol-span-all-014.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-multicol/multicol-span-all-015.html:
@@ -7434,8 +7343,6 @@ css/css-multicol/multicol-span-all-margin-nested-002.xht:
 - "== css/css-multicol/multicol-span-all-margin-nested-001-ref.xht"
 css/css-multicol/multicol-span-all-margin-nested-firstchild-001.xht:
 - "== css/css-multicol/multicol-span-all-margin-nested-firstchild-ref.xht"
-css/css-multicol/multicol-span-float-001.xht:
-- "== css/css-multicol/multicol-span-float-001-ref.xht"
 css/css-multicol/multicol-width-small-001.xht:
 - "== css/css-multicol/multicol-width-small-001-ref.xht"
 css/css-multicol/multicol-zero-height-003.html:
@@ -7446,10 +7353,6 @@ css/css-multicol/nested-floated-multicol-with-monolithic-child.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-multicol/nested-non-auto-inline-size-offset-top.html:
 - offsetTop on element in second outer column
-css/css-multicol/parsing/column-fill-computed.html:
-- Property column-fill value 'balance-all'
-css/css-multicol/parsing/column-fill-valid.html:
-- e.style['column-fill'] = "balance-all" should set the property value
 css/css-multicol/parsing/column-pseudo-computed.html:
 - "::column font-size applied"
 - "::column scroll-snap-align"
@@ -7536,10 +7439,6 @@ css/css-multicol/spanner-in-child-after-parallel-flow-004.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-multicol/table/balance-table-with-border-spacing.html:
 - Balanced multicol with table with border spacing
-css/css-multicol/table/multicol-table-cell-001.xht:
-- "== css/css-multicol/table/multicol-table-cell-001-ref.xht"
-css/css-multicol/table/table-cell-as-multicol.html:
-- "== css/css-multicol/table/table-cell-as-multicol-ref.html"
 css/css-multicol/table/table-cell-multicol-nested-001.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-multicol/table/table-cell-multicol-nested-002.html:
@@ -8314,11 +8213,7 @@ css/cssom/page-descriptors.html:
 - CSSPageDescriptors properties tests
 css/cssom/serialize-values.html:
 - 'font-family: ''Lucida Grande'''
-- 'orphans: 101'
-- 'orphans: inherit'
 - 'outline-color: invert'
-- 'widows: 101'
-- 'widows: inherit'
 css/filter-effects/animation/filter-interpolation-002.html:
 - 'CSS Animations: property <filter> from [drop-shadow(20px 10px blue)] to [drop-shadow(20px
   10px green)] at (2147483648) should be [drop-shadow(20px 10px #00FF00]'

@@ -23,10 +23,6 @@ pub(crate) const SPANNER: u8 = 32;
 pub(crate) const FILL_AUTO: u8 = 64;
 pub(crate) const PAINT_CONTAINED: u8 = 128;
 
-// The fewest lines of a paragraph a break leaves before it and after it: the initial values of `orphans` and `widows`, which
-// the style engine has neither of.
-const ORPHANS: usize = 2;
-const WIDOWS: usize = 2;
 // Two lengths this near are one: a strip's positions are summed box by box.
 const EPS: f64 = 1e-6;
 // How many times a row's columns are made longer by what the next box lacks before they are by a share of the strip instead.
@@ -294,8 +290,8 @@ struct Strip {
     avoided: [Spans; 2],
     // The forced breaks: where what comes before ends, and where the next column starts — above the margin of what follows.
     forced: Vec<[f64; 2]>,
-    // …the lines of each paragraph,
-    paragraphs: Vec<std::rc::Rc<[Line]>>,
+    // …the lines of each paragraph, with the fewest a break leaves of them before and after (`Input::lines_kept`),
+    paragraphs: Vec<(std::rc::Rc<[Line]>, [usize; 2])>,
     // …the ones of more than one, by where the first starts: that, how far down the last lines so far start, and which it is,
     long: Vec<(f64, f64, usize)>,
     // the spanners with their margins, where each is across the content box, and the lines of every block, by record.
@@ -327,7 +323,7 @@ impl Strip {
         }
         strip.tops.sort_by(|a, b| a.0.total_cmp(&b.0));
         strip.lines.sort_by_key(|l| l.0);
-        strip.long = strip.paragraphs.iter().enumerate().filter(|(_, p)| p.len() > 1).map(|(k, p)| (p[0][0], p[p.len() - 1][0], k)).collect();
+        strip.long = strip.paragraphs.iter().enumerate().filter(|(_, (p, _))| p.len() > 1).map(|(k, (p, _))| (p[0][0], p[p.len() - 1][0], k)).collect();
         strip.long.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut reach = f64::NEG_INFINITY;
         strip.long.iter_mut().for_each(|p| {
@@ -423,7 +419,7 @@ impl Strip {
         }
         let shown: Vec<_> = self.tops.drain(tops..).filter(|t| t.0 < bottom).collect();
         self.tops.extend(shown);
-        for lines in &mut self.paragraphs[paragraphs..] {
+        for (lines, _) in &mut self.paragraphs[paragraphs..] {
             if lines.last().is_some_and(|l| l[0] >= bottom) {
                 *lines = lines.iter().copied().filter(|l| l[0] < bottom).collect();
             }
@@ -443,7 +439,7 @@ impl Strip {
             }
             self.lines.push((i - of, own));
             let left = glue.filter(|_| lines.is_empty());
-            self.paragraphs.push(lines);
+            self.paragraphs.push((lines, n.lines_kept.map(|k| k as usize)));
             for &c in children[i].iter().filter(|&&c| inputs[c].get().float_kind != 0) {
                 self.float(of, c, top + boxes[c].y, inputs, children, boxes);
             }
@@ -688,10 +684,10 @@ impl Section<'_> {
         let past = |at: f64| past.iter().any(|p| p[0] < at - EPS && p[1] <= at + EPS && at < p[2] - EPS);
         // (…too few after it only where an earlier break would leave enough before that one: Chrome's three-line paragraph is
         // broken after its second line, if it has to be)
-        let few = |lines: &[Line], at: f64| {
+        let few = |(lines, [orphans, widows]): &(std::rc::Rc<[Line]>, [usize; 2]), at: f64| {
             let above = |y: f64| lines.partition_point(|l| l[0] < y - EPS);
             let (first, cut) = (above(from), above(at));
-            cut > first && cut < lines.len() && (cut - first < ORPHANS || cut > (first + ORPHANS).max(lines.len().saturating_sub(WIDOWS)))
+            cut > first && cut < lines.len() && (cut - first < *orphans || cut > (first + orphans).max(lines.len().saturating_sub(*widows)))
         };
         let paragraphs = &self.strip.paragraphs;
         let long = &self.strip.long;
@@ -851,9 +847,9 @@ impl UsedColumns {
     }
     // The baseline of the highest first line of the columns of `row`, or of the `last` one of all, in the container: the first
     // row's is the container's first and the last row's its last (CSS Box Alignment 3 §9.1).
-    fn baseline(&self, row: Option<&Row>, paragraphs: &[std::rc::Rc<[Line]>], last: bool) -> Option<f64> {
+    fn baseline(&self, row: Option<&Row>, paragraphs: &[(std::rc::Rc<[Line]>, [usize; 2])], last: bool) -> Option<f64> {
         let row = row.filter(|r| !r.spanner)?;
-        let lines = paragraphs.iter().flat_map(|lines| &lines[lines.partition_point(|l| l[0] < row.columns[0][0] - EPS)..]);
+        let lines = paragraphs.iter().flat_map(|(lines, _)| &lines[lines.partition_point(|l| l[0] < row.columns[0][0] - EPS)..]);
         lines.map(|l| {
             let column = row.columns.partition_point(|c| c[0] <= l[0] + EPS).max(1) - 1;
             row.at + l[2] - row.columns[column][0]

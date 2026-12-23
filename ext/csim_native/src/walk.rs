@@ -1397,14 +1397,19 @@ fn breaks(style: &ComputedValues) -> u8 {
     use style::values::computed::{BreakBetween, BreakWithin};
     let b = style.get_box();
     let between = |v: BreakBetween, forced: u8, avoid: u8| match v {
-        BreakBetween::Always => forced,
-        BreakBetween::Avoid => avoid,
+        BreakBetween::Always | BreakBetween::Column => forced,
+        BreakBetween::Avoid | BreakBetween::AvoidColumn => avoid,
         _ => 0,
     };
     between(b.break_before, BREAK_BEFORE, AVOID_BEFORE)
         | between(b.break_after, BREAK_AFTER, AVOID_AFTER)
         | if matches!(b.break_inside, BreakWithin::Avoid | BreakWithin::AvoidColumn) { AVOID_INSIDE } else { 0 }
         | if b.contain.contains(style::values::computed::Contain::PAINT) { PAINT_CONTAINED } else { 0 }
+}
+// The fewest lines of a paragraph a break may leave before it and after it (CSS Fragmentation 3 §3.3).
+fn lines_kept(style: &ComputedValues) -> [u16; 2] {
+    let text = style.get_inherited_text();
+    [text.orphans, text.widows].map(|n| n.0.clamp(1, i32::from(u16::MAX)) as u16)
 }
 // A gap as the layout resolves it: `normal` none, else its pair or program.
 fn gap(v: &style::values::computed::length::NonNegativeLengthPercentageOrNormal) -> Result<Spec, &'static str> {
@@ -2964,6 +2969,7 @@ impl<'a> Walk<'a> {
         }
         self.inputs[idx as usize].display = DISPLAY_BLOCK;
         self.inputs[idx as usize].ws_mode = ws_mode;
+        self.inputs[idx as usize].lines_kept = lines_kept(style);
         // The cursor an out-of-flow child reads is a LINE cursor: the block's first-line indent, its line height and its
         // alignment.
         if blocks.iter().any(|&(_, kid)| kid == Kid::OutOfFlow) {
@@ -3207,6 +3213,7 @@ impl<'a> Walk<'a> {
         let lines = RunLines { font, ws_mode, wrap: wrap_mode(style), indent, indent_bits, align: line_align(style) };
         self.inputs[idx as usize].display = DISPLAY_BLOCK;
         self.inputs[idx as usize].ws_mode = ws_mode;
+        self.inputs[idx as usize].lines_kept = lines_kept(style);
         let mut split = Splitting::default();
         self.split_flow(kids, ws_mode, &mut split)?;
         split.path.clear();
@@ -3333,6 +3340,7 @@ impl<'a> Walk<'a> {
         r.strut_lh = font.lh;
         r.strut_asc = font.asc;
         r.ws_mode = ws_mode;
+        r.lines_kept = lines_kept(style);
         r.indent_px = indent.px;
         r.indent_frac = indent.frac;
         r.indent_math = math;
@@ -3998,6 +4006,7 @@ impl<'a> Walk<'a> {
         r.strut_lh = strut.lh;
         r.strut_asc = strut.asc;
         r.ws_mode = ws_mode;
+        r.lines_kept = lines_kept(style);
         r.text_align = line_align(style);
         r.unicode_bidi = unicode_bidi(style);
         r.indent_px = indent.px + if drop_down { 4.0 * f64::from(style.effective_zoom.value()) } else { 0.0 };
@@ -4272,6 +4281,7 @@ impl<'a> Walk<'a> {
         }
         self.inputs[idx as usize].display = DISPLAY_BLOCK;
         self.inputs[idx as usize].ws_mode = ws_mode;
+        self.inputs[idx as usize].lines_kept = lines_kept(style);
         Ok(())
     }
     fn in_contents(&self, id: NodeId, skips: &Skips, child: NodeId) -> bool {
@@ -5033,6 +5043,7 @@ impl<'a> Walk<'a> {
             let r = &mut self.inputs[at as usize];
             r.display = DISPLAY_BLOCK;
             r.ws_mode = ws_mode;
+            r.lines_kept = lines_kept(style);
             return Ok(());
         }
         self.text_block(run, at, style, ws_mode)
@@ -5302,6 +5313,7 @@ impl<'a> Walk<'a> {
         rec.text_align = align;
         rec.unicode_bidi = unicode_bidi(style);
         rec.ws_mode = ws_mode;
+        rec.lines_kept = lines_kept(style);
         // Only white space: an empty block — unless an inline box or a `<wbr>` occupies a line, where a first-line
         // indent is taken, or the block keeps a line for nothing (`keeps_line`).
         if !rec.keeps_line && !g.makes_line && !g.runs.iter().any(|r| matches!(r, Pending::Open { .. } | Pending::Wbr { .. })) {
@@ -6349,6 +6361,7 @@ pub(crate) fn fresh_record() -> Input {
         column_count: 0,
         column_width: f32::NAN,
         breaks: 0,
+        lines_kept: [2; 2],
         holds_block_parts: false,
         auto_margins: 0,
         legacy_align: 0,
