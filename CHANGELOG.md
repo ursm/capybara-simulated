@@ -66,6 +66,20 @@
   a browser.
 - A script that nests elements tens of thousands deep no longer crashes the process, and neither does a style sheet's
   text: rules, selectors and functions are invalid past 75 levels of nesting, as in Firefox.
+- **Floats**: a box beside floats stands as a browser puts it (its margin under the float, below floats that leave it no
+  room, lines moved by a float later in them), an empty box that clears them stands at their bottom whatever margin is
+  above it, a float's shrink-to-fit parent is as wide as the widest row its floats make, and a page of thousands of floats
+  is laid out in near linear time.
+- **Tables**: the columns of an automatic and of a fixed table are sized as in a browser, percentages, `min-width` and
+  `max-width` among them.
+- **How far a box scrolls** (`scrollWidth`, `scrollHeight`) counts transformed boxes, lines beside block children, glyphs
+  taller than their line and a last child's margin; it leaves out what `overflow: clip` or paint containment cuts off,
+  what has no area (a collapsed menu, a `scale(0)` popup), what an `<svg>` draws, and an absolutely positioned box whose
+  containing block is further out.
+- **`position: sticky`**: a box holds for as long as its scroller scrolls, sticks from where the sticky box around it has
+  stuck, keeps its margins in its containing block, and is held by its start where it is larger than its scroller.
+- A text's rectangles leave out the white space its line starts with, and a grid or flex container is no
+  narrower than its own padding and borders.
 - An image's `sizes` takes every length CSS has: `min()`, `max()`, `clamp()`, container units.
 - A disabled control's computed colours, a list box's selected option's, and a `<textarea>`'s `resize: both` are the ones
   Chrome reports.

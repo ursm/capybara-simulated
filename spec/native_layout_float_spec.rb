@@ -177,18 +177,17 @@ RSpec.describe 'native layout float' do
     end
   end
 
-  # …and where the clearfix has MARGINS of its own, or a margin is still open above it, Chrome lets the clearance
-  # absorb them: the box sits AT the float bottom and the flow continues from there less the margin above it. This
-  # engine adds the margins past the clearance line instead — recorded rather than fixed.
-  it 'adds a clearfix\'s margins past the clearance line (Chrome: absorbs them)' do
+  # …and where the clearfix has MARGINS of its own, or a margin is still open above it, the clearance absorbs them: the box
+  # stands AT the float bottom, and the flow goes on from there less its top margin.
+  it 'counts the margins of a clearfix from above the clearance line' do
     {
-      '<div style="width:200px"><div style="float:left;width:50px;height:50px"></div><div style="clear:both;margin-top:12px"></div><div id="m">x</div></div>'                      => [62, 50],
-      '<div style="width:200px"><p style="margin:0 0 15px">pp</p><div style="float:left;width:40px;height:30px"></div><div id="m" style="clear:both"></div><div>x</div></div>'     => [78, 63],
-      '<div style="width:200px"><div style="float:left;width:50px;height:50px"></div><div style="clear:both;margin:10px 0 25px"></div><p id="m" style="margin:16px 0">p</p></div>' => [75, 65],
-      '<div style="width:300px;overflow:hidden"><div style="float:left;width:100px;height:60px"></div><div id="m" style="clear:left;margin:20px 0"></div></div>'                   => [80, 60]
-    }.each do |body, (shared, chrome)|
+      '<div style="width:200px"><div style="float:left;width:50px;height:50px"></div><div style="clear:both;margin-top:12px"></div><div id="m">x</div></div>'                      => 50,
+      '<div style="width:200px"><p style="margin:0 0 15px">pp</p><div style="float:left;width:40px;height:30px"></div><div id="m" style="clear:both"></div><div>x</div></div>'     => 63,
+      '<div style="width:200px"><div style="float:left;width:50px;height:50px"></div><div style="clear:both;margin:10px 0 25px"></div><p id="m" style="margin:16px 0">p</p></div>' => 65,
+      '<div style="width:300px;overflow:hidden"><div style="float:left;width:100px;height:60px"></div><div id="m" style="clear:left;margin:20px 0"></div></div>'                   => 60
+    }.each do |body, y|
       expect_layout(body)
-      expect_shared_gap(laid_out_rect(body)[1], shared: shared, chrome: chrome, what: "#{body}: #m y")
+      expect(laid_out_rect(body)[1]).to eq(y), body
     end
   end
 
@@ -645,5 +644,197 @@ RSpec.describe 'native layout float' do
       '<div style="width:300px;overflow:hidden"><div style="float:left;position:-webkit-sticky;width:50px;height:50px"></div>t</div>',
       %(<div style="width:300px">aaa <span style="float:left">#{sticky}</span>bbb</div>)
     ].each {|body| expect_layout(body) }
+  end
+
+  # A float is placed no higher than the one before it (CSS 2.1 §9.5.1, rule 5), though a gap above would take it; and one
+  # of no width is in the way of nothing, not even of one wider than the box.
+  it 'places a float no higher than the last' do
+    expect_boxes(
+      '<div class="m" style="float:left;width:200px;height:20px"></div><div class="m" style="float:left;width:200px;height:20px"></div><div class="m" style="float:left;width:50px;height:20px"></div><div class="m" style="float:left;width:50px;height:20px"></div>' =>
+        [[0, 0, 200, 20], [0, 20, 200, 20], [200, 20, 50, 20], [250, 20, 50, 20]],
+      '<div class="m" style="float:left;width:200px;height:20px"></div><div class="m" style="float:right;width:200px;height:20px"></div><div class="m" style="float:left;width:50px;height:20px"></div>' =>
+        [[0, 0, 200, 20], [100, 20, 200, 20], [0, 20, 50, 20]],
+      '<div class="m" style="float:left;width:0;height:40px"></div><div class="m" style="float:left;width:400px;height:20px"></div>' =>
+        [[0, 0, 0, 40], [0, 0, 400, 20]]
+    )
+  end
+
+  # A float asks which band has room for it of the floats that end below it alone: a page of thousands is laid out in the
+  # time of its floats, not of their pairs (3,000 took 3.6 seconds, and take a fiftieth of one).
+  it 'lays out thousands of floats in no more than their time' do
+    session = simulated_session(page('<div style="float:left;width:40px;height:20px"></div>' * 3000))
+    session.visit '/'
+    from = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    expect(session.evaluate_script('document.documentElement.scrollHeight')).to eq(2400)
+    expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - from).to be < 1
+  end
+
+  # A float whose margin box has no width shortens no line and moves no box beside it.
+  it 'narrows nothing beside a float of no width' do
+    expect_boxes(
+      '<div style="float:left;width:0;margin-left:9px;height:30px"></div><div style="width:20px"><span class="m">aaaa</span></div>' =>
+        [[0, 30, 38, 22]],
+      '<div style="border:1px solid"><div style="float:left;margin:15px 0 0"></div></div><span class="m">a</span>' =>
+        [[0, 2, 10, 22]],
+      '<div style="float:left;width:0;height:30px"></div><div class="m" style="overflow:hidden;width:400px;height:20px"></div>' =>
+        [[0, 0, 400, 20]]
+    )
+  end
+
+  # A box that establishes a formatting context keeps its BORDER box off the floats (CSS 2.1 §9.5): its margin is counted
+  # from the edge of the block it is in, and may lie under the float — but a first child that a float pushes down has its
+  # margin in no one else's.
+  it 'lets the margin of a box beside a float lie under the float' do
+    expect_boxes(
+      '<div style="float:left;width:50px;height:50px"></div><div class="m" style="overflow:hidden;margin-left:2px;height:20px"></div>' =>
+        [[50, 0, 250, 20]],
+      '<div style="float:left;width:50px;height:50px"></div><div class="m" style="overflow:hidden;margin-left:70px;height:20px"></div>' =>
+        [[70, 0, 230, 20]],
+      '<div style="float:right;width:50px;height:50px"></div><div class="m" style="overflow:hidden;margin:0 2px;height:20px"></div>' =>
+        [[2, 0, 248, 20]],
+      '<div style="float:left;width:50px;height:50px"></div><div class="m" style="display:flex;margin-left:2px;height:20px"></div>' =>
+        [[50, 0, 250, 20]],
+      '<div style="float:left;width:50px;height:50px"></div><table class="m" style="margin-left:2px;border-spacing:0"><tr><td style="padding:0">x</table>' =>
+        [[50, 0, 10, 22]],
+      '<div class="m"><div style="float:left;width:250px;height:50px"></div><div class="m" style="overflow:hidden;margin:10px 0;width:100px;height:20px"></div></div>' =>
+        [[0, 0, 300, 70], [0, 50, 100, 20]],
+      '<div style="float:left;width:290px;height:50px"></div><div class="m" style="display:grid;border:10px solid"><div class="m">abc</div></div>' =>
+        [[0, 50, 300, 42], [10, 60, 280, 22]]
+    )
+  end
+
+  # …below the floats where they leave it less than nothing: those of the two sides overlapping, or one wider than the block
+  # (Firefox; Chrome leaves a box beside one such float alone, 0 wide past its edge).
+  it 'puts a box below floats that overlap across the block' do
+    inline_blocks = '<i style="display:inline-block;width:30px;height:12px"></i>' * 6
+    expect_boxes(
+      %(<div style="width:120px"><div style="float:left;width:100px;height:70px"></div><div style="float:right;clear:both;width:45px;height:30px"></div><div class="m" style="overflow:hidden">#{inline_blocks}</div></div>) =>
+        [[0, 70, 75, 66]],
+      '<div style="width:90px"><div style="float:right;width:100px;height:20px"></div><div class="m" style="overflow:hidden">text</div></div>' =>
+        [[0, 20, 90, 22]]
+    )
+  end
+
+  # …and is tried at the widths the floats leave with one layout at the last: a thread of comments, each beside its avatar and
+  # a wider box under that, takes the time of its comments (it was laid out in every combination of the two widths).
+  it 'lays out boxes nested beside floats in no more than their time' do
+    open = '<div style="float:left;width:20px;height:20px"></div><div style="float:left;clear:left;width:30px;height:9px"></div><div style="overflow:hidden">reply'
+    session = simulated_session(page(%(<div style="width:5000px">#{open * 24}#{'</div>' * 24}</div>)))
+    session.visit '/'
+    from = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    expect(session.evaluate_script('document.documentElement.scrollHeight')).to eq(768)
+    expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - from).to be < 1
+  end
+
+  # An empty inline box starts where its line does, past a float that comes after it — as does an out-of-flow one.
+  it 'moves an empty inline box past a left float that follows it' do
+    expect_boxes(
+      '<span class="m"></span><div style="float:left;width:50px;height:50px"></div>' =>
+        [[50, 0, 0, 0]],
+      '<span class="m"><div style="float:left;width:50px;height:50px"></div></span>' =>
+        [[50, 0, 0, 0]],
+      '<div style="text-align:center"><span class="m"></span><div style="float:left;width:50px;height:50px"></div></div>' =>
+        [[175, 0, 0, 0]],
+      '<b class="m"><i class="m"></i><div style="float:left;width:50px;height:50px"></div></b><div style="float:left;width:50px;height:50px"></div>' =>
+        [[100, 0, 0, 0], [100, 0, 0, 0]],
+      '<div style="width:200px"><b class="m" style="position:absolute">b</b><div style="float:left;width:50px;height:20px"></div>c</div>' =>
+        [[50, 0, 10, 22]]
+    )
+  end
+
+  # An empty box that clears (a hand-written clearfix) goes to the bottom of the floats and no lower: the margin above it
+  # stays above it, and its own start a run of their own there, in the block's height (CSS 2.2 §8.3.1, §9.5.2). Past the
+  # floats already, it takes no clearance, and its margins collapse as any do.
+  it 'puts an empty box that clears at the bottom of the floats, whatever margin is above it' do
+    page = lambda {|clearing, float: 60, after: '', margin: 12|
+      %(<div style="width:200px"><div style="float:left;width:50px;height:#{float}px"></div><p style="margin:0 0 #{margin}px">text</p><div class="m" style="clear:both;#{clearing}"></div>#{after}</div><div class="m">after</div>)
+    }
+    expect_boxes(
+      page.call('')                                                                             => [[0, 60, 200, 0], [0, 60, 300, 22]],
+      page.call('margin:10px 0 25px')                                                           => [[0, 60, 200, 0], [0, 75, 300, 22]],
+      page.call('margin:10px 0 20px', after: '<p class="m" style="margin:15px 0">x</p>')        => [[0, 60, 200, 0], [0, 70, 200, 22], [0, 107, 300, 22]],
+      page.call('', margin: 45)                                                                 => [[0, 67, 200, 0], [0, 67, 300, 22]],
+      page.call('', float: 25)                                                                  => [[0, 34, 200, 0], [0, 34, 300, 22]]
+    )
+  end
+
+  # A box as wide as the band beside a float and its own negative margins stands beside it only where the band is no less than
+  # those margins come to: a `margin: 0 -10px` row goes below a float that leaves it under 20px.
+  it 'puts a box of negative margins below a float that leaves it less than they come to' do
+    page = lambda {|float, style|
+      %(<div style="width:200px"><div style="float:left;width:#{float};height:20px"></div><div class="m" style="height:9px;margin:0 -10px;#{style}"></div></div>)
+    }
+    expect_boxes(
+      page.call('100%', 'display:flex')                       => [[-10, 20, 220, 9]],
+      page.call('181px', 'overflow:hidden')                   => [[-10, 20, 220, 9]],
+      page.call('179px', 'overflow:hidden')                   => [[179, 0, 21, 9]],
+      page.call('190px', 'overflow:hidden;width:min-content') => [[190, 0, 0, 9]]
+    )
+  end
+
+  # Whether a first child's margin is its parent's is asked of the parent's own floats, where they would be alone: the measure
+  # that asks has no float of a box around it in hand, and a page the two answered apart on was not laid out at all.
+  it 'keeps the margin of a first child a float pushes down, its own block\'s or one of a box around it' do
+    expect_boxes(
+      '<div style="width:200px"><div style="float:left;width:150px;height:50px"></div><p style="margin:0;height:15px"></p><div class="m"><div style="float:left;width:100px;height:60px"></div><div class="m" style="overflow:hidden;width:150px;height:15px;margin-top:10px"></div></div></div>' =>
+        [[0, 15, 200, 110], [0, 110, 150, 15]],
+      '<div style="width:200px"><div style="float:left;width:30px;height:90px"></div><p style="margin:0;height:15px"></p><div class="m"><div style="float:left;width:20px;height:40px"></div><div style="float:left;width:160px;height:50px"></div><div class="m" style="overflow:hidden;width:60px;height:15px;margin-top:10px"></div></div></div>' =>
+        [[0, 25, 200, 15], [50, 25, 60, 15]],
+      '<div style="width:200px"><div style="float:left;width:120px;height:40px"></div><div class="m"><div class="m" style="overflow:hidden;margin-top:20px;width:100px;height:15px"></div></div></div>' =>
+        [[0, 0, 200, 55], [0, 40, 100, 15]],
+      '<div style="width:200px"><p style="margin:0;height:9px"></p><div style="float:left;width:20px;height:40px"></div><div style="float:left;clear:left;width:150px;height:55px"></div><div class="m"><div class="m" style="overflow:hidden;margin-top:20px;width:100px;height:35px"></div></div></div>' =>
+        [[0, 9, 200, 35], [20, 9, 100, 35]]
+    )
+  end
+
+  # …and that margin is spent on the way down: the box stands at the floats' bottom, however large it is or below zero.
+  it 'spends the margin of a first child a float pushes down' do
+    page = lambda {|margin|
+      %(<div style="width:200px"><div class="m"><div style="float:right;width:40px;height:20px"></div><div class="m" style="overflow:hidden;width:190px;height:10px;margin-top:#{margin}px"></div></div></div>)
+    }
+    expect_boxes(
+      page.call(30)  => [[0, 0, 200, 30], [0, 20, 190, 10]],
+      page.call(-10) => [[0, 0, 200, 30], [0, 20, 190, 10]],
+      '<div style="display:flow-root;width:200px"><div style="float:right;width:40px;height:50px"></div><div class="m" style="margin-top:40px"><div class="m" style="overflow:hidden;width:190px;height:10px;margin-top:30px"></div></div></div>' =>
+        [[0, 40, 200, 20], [0, 50, 190, 10]]
+    )
+  end
+
+  # The band beside stacked floats is taken over the least height the box can have, whatever its width — which the height an
+  # item of a flex container's column declares is not where its `flex-basis` sizes it, nor the heights of a wrapping column's
+  # items one on top of the other.
+  it 'puts a flex column no shorter than it is beside the float it fits' do
+    page = lambda {|style, items|
+      %(<div style="width:200px"><div style="float:left;width:40px;height:20px"></div><div style="float:left;clear:left;width:60px;height:45px"></div><div class="m" style="overflow:hidden"><div style="display:flex;flex-flow:#{style}">#{items}</div></div></div>)
+    }
+    expect_boxes(
+      page.call('column', '<div style="flex:1;height:30px"></div>')                                                                                 => [[40, 0, 160, 0]],
+      page.call('column', '<div style="flex:1 1 calc(10% + 0px);height:30px"></div>')                                                               => [[40, 0, 160, 0]],
+      page.call('column', '<div style="flex:1 1 0;overflow:auto;float:right;height:30px"></div>')                                                   => [[40, 0, 160, 0]],
+      page.call('column wrap;max-height:25px', '<div style="height:12px;width:9px"></div><div style="height:15px;width:9px"></div>')                => [[40, 0, 160, 15]],
+      '<div style="width:200px"><div style="float:left;width:40px;height:20px"></div><div style="float:left;clear:left;width:60px;height:45px"></div><div class="m" style="display:flex;flex-flow:column wrap"><div style="margin:-30px 0"></div><div style="height:40px;width:9px"></div></div></div>' =>
+        [[40, 0, 160, 0]]
+    )
+  end
+
+  # What a shrink-to-fit box wants for its floats is the widest row they make: one that clears starts another, a box with a
+  # formatting context of its own stands beside them, and one a negative margin pulls out of the row takes nothing from it.
+  it 'fits a box to the rows its floats make' do
+    expect_boxes(
+      '<div class="m" style="float:left"><div style="float:left;width:50px;height:50px"></div><div style="float:right;width:30px;height:9px"></div><div style="float:left;width:50px;height:50px"></div></div>' =>
+        [[0, 0, 130, 50]],
+      '<div class="m" style="float:left"><div style="float:left;width:50px;height:50px"></div><div style="float:left;clear:left;width:70px;height:9px"></div></div>' =>
+        [[0, 0, 70, 59]],
+      '<div class="m" style="float:left"><div style="float:left;width:50px;height:50px"></div><div style="overflow:hidden">abc</div></div>' =>
+        [[0, 0, 79, 50]],
+      '<div class="m" style="float:left"><div style="float:left;margin-left:-100px;width:30px">b</div><div style="float:left">b</div></div>' =>
+        [[0, 0, 10, 22]],
+      '<div class="m" style="float:left">a <b style="float:left;width:50px;height:9px"></b><b style="float:left;clear:left;width:70px;height:9px"></b>c</div>' =>
+        [[0, 0, 99, 31]],
+      '<div class="m" style="float:left">a <b style="float:left;width:50px;height:9px"></b><b style="float:right;width:40px;height:9px"></b><b style="float:right;clear:both;width:70px;height:9px"></b>c</div>' =>
+        [[0, 0, 119, 31]],
+      '<div class="m" style="float:left;width:min-content;white-space:nowrap">a <b style="float:left;width:50px;height:9px"></b>c</div>' =>
+        [[0, 0, 50, 31]]
+    )
   end
 end

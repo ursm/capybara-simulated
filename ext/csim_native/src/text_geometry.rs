@@ -5,7 +5,7 @@
 
 use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeId, NodeKind, RealmArena};
-use crate::layout::{text_row_point, text_row_rect, Run, RunText, TextRow, RUN_CLOSE, RUN_OPEN, RUN_TEXT};
+use crate::layout::{text_row_point, text_row_rect, Run, RunText, TextRow, BESIDE_AFTER, BESIDE_BEFORE, RUN_CLOSE, RUN_FLOAT, RUN_OOF, RUN_OPEN, RUN_TEXT};
 use crate::walk::{PaintMark, Prior, Source, CONTROL_VALUE, STRIPPED_CR_FF, STRIPPED_SHY};
 use rustc_hash::FxHashMap;
 
@@ -440,8 +440,8 @@ impl RealmArena {
     }
 
     // The run's places a piece holds, in what its line renders around it: its own characters, and the white space either
-    // side where the line renders it — after something the line holds before the piece (its pen past the line's start),
-    // before something it holds after (short of the line's end, `r[10]`): a collapsible run as one space, the first of
+    // side where the line renders it — after something the line holds before the piece,
+    // before something it holds after (`BESIDE_BEFORE`, `BESIDE_AFTER`): a collapsible run as one space, the first of
     // its characters (a space's width, whatever it collapsed from — a tab, a newline; none for one that only continues a
     // run collapsed before it), a preserved one whole (Chrome). A caret in it, and a range's rect over it, are there.
     // Only white space at the piece's own bidi level, though (`TextRow`): white space the stream resolved to another level
@@ -449,6 +449,7 @@ impl RealmArena {
     fn reach(&self, g: &TextView, i: usize) -> Reach {
         let r = &g.rows[i];
         let (run, start, end) = (r[0] as usize, r[1] as u32, r[2] as u32);
+        let beside = r[10] as u8;
         let (other_before, other_after) = (r[14] != r[13], r[15] != r[13]);
         let text = g.texts.get(run).and_then(|t| t.as_deref()).unwrap_or(&[]);
         let mode = g.runs.get(run).map_or(0, |ri| ri.ws_mode);
@@ -456,17 +457,17 @@ impl RealmArena {
         // (…a newline no space but where white space collapses whole: elsewhere the line break it forces)
         let ws = |i: u32| text.get(i as usize).is_some_and(|&u| crate::rendered::is_collapsible_ws(u) && !(u == 0x0A && (preserve || mode == crate::walk::WS_PRE_LINE)));
         let mut reach = Reach { from: start, to: end, before: 0.0, after: 0.0, preserve };
-        if r[8] > 0.01 && !other_before {
+        if beside & BESIDE_BEFORE != 0 && !other_before {
             let mut from = start;
             while from > 0 && ws(from - 1) {
                 from -= 1;
             }
-            if from < start && (preserve || from == 0 || !ws(from - 1)) {
+            if from < start && (preserve || if from == 0 { !self.space_went_before(g, run) } else { !ws(from - 1) }) {
                 reach.from = from;
                 reach.before = if preserve { self.advance(g, r, from, start) } else { self.space(g, r) };
             }
         }
-        if r[8] + self.pen_to(g, r, end) < r[10] - 0.01 && !other_after {
+        if beside & BESIDE_AFTER != 0 && !other_after {
             let mut to = end;
             while ws(to) {
                 to += 1;
@@ -477,6 +478,14 @@ impl RealmArena {
             }
         }
         reach
+    }
+    // …whether white space the run starts with only continues a run collapsed in the text before it, past the edges of the
+    // inline boxes and the out-of-flow boxes and floats between them, which it collapses through (CSS Text 3 §4.1.1).
+    fn space_went_before(&self, g: &TextView, run: usize) -> bool {
+        let before = g.runs[..run].iter().zip(&g.texts[..run]).rev().find(|(r, _)| !matches!(r.kind, RUN_OPEN | RUN_CLOSE | RUN_OOF | RUN_FLOAT));
+        before.is_some_and(|(r, text)| {
+            r.kind == RUN_TEXT && !crate::walk::preserving(r.ws_mode) && text.as_deref().and_then(|t| t.last()).is_some_and(|&u| crate::rendered::is_collapsible_ws(u))
+        })
     }
     // …and where in the piece a place in that reach is, from its left edge (`across`): from its start — in a collapsed run,
     // on its one space's far side but before its first character.

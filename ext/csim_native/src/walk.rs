@@ -395,9 +395,7 @@ pub(crate) struct Built {
     pub(crate) run_texts: Vec<RunText>,
     pub(crate) inlines: Vec<InlineBox>,
     pub(crate) grids: Vec<f64>,
-    // …and what names each box to the JS side: the anonymous ones as `[record, kind, container nid, ordinal]`, and
-    // the element each inline table entry is of, by nid.
-    pub(crate) anon: Vec<[f64; 4]>,
+    // …and the element each inline table entry is of, by nid.
     pub(crate) inline_nids: Vec<f64>,
     // …and what each record's subtree was (`Extent`), the subtrees spliced back from the last pass rather than walked
     // (`Splice`), and the layout epoch the walk began at (`RealmArena::begin_layout_walk`) — for `walk_reuse`.
@@ -505,7 +503,6 @@ pub(crate) struct Prior {
     pub(crate) grids: Vec<f64>,
     pub(crate) inlines: Vec<InlineBox>,
     pub(crate) extents: Vec<Extent>,
-    pub(crate) anon: Vec<[f64; 4]>,
     pub(crate) inline_nids: Vec<f64>,
     pub(crate) by_nid: FxHashMap<u64, usize>,
     pub(crate) ends: Vec<usize>,
@@ -629,7 +626,6 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
         inline_of: FxHashMap::default(),
         inline_cbs: Vec::new(),
         collapse: FxHashMap::default(),
-        anon: Vec::new(),
         extents: Vec::new(),
         prior,
         spliced: Vec::new(),
@@ -677,7 +673,6 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
             inlines: walk.inlines,
             grids: walk.grids,
             inline_nids: walk.inline_nids,
-            anon: walk.anon,
             extents: walk.extents,
             spliced: walk.spliced,
             walked,
@@ -962,10 +957,6 @@ struct Walk<'a> {
     // A collapsing table's cells, each with the half-borders the grid resolved for it (`ensureCollapseBorders`), top
     // right bottom left: what its record carries in place of its own borders.
     collapse: FxHashMap<NodeId, [f64; 4]>,
-    // The ANONYMOUS cells and items the pass holds, each by its record — which kind (1 a table's cell, 2 a flex or grid
-    // container's item), its container, and which of the container's anonymous ones it is: what names it to the JS
-    // side, whose memoised object it is (`tableGrid` / `boxItems`).
-    anon: Vec<[f64; 4]>,
     // What each record's subtree was (`Built::extents`).
     extents: Vec<Extent>,
     // The last kept pass, which an unchanged subtree is spliced back from (`splice`) — None where there is none, or
@@ -1393,7 +1384,7 @@ fn spans_columns(style: &ComputedValues) -> bool {
 // What a box says of the breaks around it and in it (columns.rs `BREAK_*`): one forced for a page breaks no column, nor is
 // one avoided there avoided here (CSS Fragmentation 3 §3.1).
 fn breaks(style: &ComputedValues) -> u8 {
-    use crate::layout::columns::{AVOID_AFTER, AVOID_BEFORE, AVOID_INSIDE, BREAK_AFTER, BREAK_BEFORE, PAINT_CONTAINED};
+    use crate::layout::columns::{AVOID_AFTER, AVOID_BEFORE, AVOID_INSIDE, BREAK_AFTER, BREAK_BEFORE};
     use style::values::computed::{BreakBetween, BreakWithin};
     let b = style.get_box();
     let between = |v: BreakBetween, forced: u8, avoid: u8| match v {
@@ -1404,7 +1395,18 @@ fn breaks(style: &ComputedValues) -> u8 {
     between(b.break_before, BREAK_BEFORE, AVOID_BEFORE)
         | between(b.break_after, BREAK_AFTER, AVOID_AFTER)
         | if matches!(b.break_inside, BreakWithin::Avoid | BreakWithin::AvoidColumn) { AVOID_INSIDE } else { 0 }
-        | if b.contain.contains(style::values::computed::Contain::PAINT) { PAINT_CONTAINED } else { 0 }
+}
+// Whether a box of `display` has paint containment, of `contain` or of a `content-visibility` that turns it on (CSS Contain
+// 2 §4): any but an inline box and a table's row or column boxes (§3.5).
+fn contains_paint(style: &ComputedValues, display: &style::values::specified::Display) -> bool {
+    use style::computed_values::content_visibility::T as ContentVisibility;
+    let b = style.get_box();
+    (b.contain.contains(style::values::computed::Contain::PAINT) || b.content_visibility != ContentVisibility::Visible)
+        && match display.outside() {
+            DisplayOutside::Inline => !matches!(display.inside(), DisplayInside::Flow),
+            DisplayOutside::InternalTable => matches!(display.inside(), DisplayInside::TableCell),
+            _ => true,
+        }
 }
 // The fewest lines of a paragraph a break may leave before it and after it (CSS Fragmentation 3 §3.3).
 fn lines_kept(style: &ComputedValues) -> [u16; 2] {
@@ -1572,7 +1574,7 @@ pub(crate) fn svg_length(v: &str, em: f64, rem: f64) -> Option<f64> {
 // An svg `viewBox`: its width and height, where all four numbers are and both are positive (`parseViewBox`).
 pub(crate) fn view_box(v: &str) -> Option<(f64, f64)> {
     let n: Vec<f64> = v.trim().split(|c: char| c.is_whitespace() || c == ',').filter(|p| !p.is_empty()).map(|p| p.parse::<f64>()).collect::<Result<_, _>>().ok()?;
-    (n.len() == 4 && n.iter().all(|v| v.is_finite()) && n[2] > 0.0 && n[3] > 0.0).then_some((n[2], n[3]))
+    (n.len() == 4 && n.iter().all(|v| v.is_finite()) && n[2] > 0.0 && n[3] > 0.0).then(|| (n[2], n[3]))
 }
 
 // A table's structure (`tableGrid`): its rows in render order, its groups, captions, columns and out-of-flow children,
@@ -1730,9 +1732,7 @@ enum FlexItem {
     Element(NodeId),
     Contents(Vec<NodeId>),
     SummaryLine,
-    // (…and which of the container's anonymous items it is, counted in document order: what names it to the JS side,
-    // whose `boxItems` counts the same one)
-    Text(Vec<NodeId>, u32),
+    Text(Vec<NodeId>),
 }
 
 // A resolved `vertical-align`: its mode and the shift it carries.
@@ -1870,7 +1870,6 @@ impl Splitting {
 #[derive(Clone)]
 struct Mark {
     inputs: usize,
-    anon: usize,
     runs: usize,
     grids: usize,
     spliced: usize,
@@ -1993,10 +1992,7 @@ impl Edges {
         } else {
             EdgeParts::linear(&edges)?.map_or_else(|| EdgeParts::clamped(&edges), Ok)?
         };
-        let bare = |k: usize| match edges[k] {
-            Some(lp) if !lp.has_percentage() => length(lp).map(|v| if k >= 4 { v.max(0.0) } else { v }),
-            _ => Ok(0.0),
-        };
+        let plain = EdgeParts::values(&edges, 0.0)?;
         // (…a padding's program carries its border back in, as the table's sides are border + padding.)
         let side = |k: usize, border: f64| {
             parts.prog[k].as_ref().map(|prog| {
@@ -2025,10 +2021,10 @@ impl Edges {
             f_top: parts.frac[4],
             f_bottom: parts.frac[6],
             math: [side(3, 0.0), side(7, bl), side(5, br), side(1, 0.0), side(4, bt), side(6, bb)],
-            plain_ml: bare(3)?,
-            plain_left: bare(7)? + bl,
-            plain_right: bare(5)? + br,
-            plain_mr: bare(1)?,
+            plain_ml: plain[3],
+            plain_left: plain[7] + bl,
+            plain_right: plain[5] + br,
+            plain_mr: plain[1],
         })
     }
     // …those of one piece of a box broken in pieces: its start edges on the first and its end edges on the last, by its
@@ -2816,25 +2812,27 @@ impl<'a> Walk<'a> {
         // (…and a cell's min / max in its BLOCK axis — its frame's height, the WIDTH of a vertical one, where a `min-height`
         // does clamp: Chrome, 80 — are none: its row sizes it. Asked of the display: a flex or grid item's is blockified
         // and none.)
-        if matches!(display.inside(), DisplayInside::TableCell) {
+        let cell = matches!(display.inside(), DisplayInside::TableCell);
+        if cell {
             (rec.min_h, rec.max_h) = (f64::NAN, f64::NAN);
         }
-        // (…the DECLARED sizing, which has no basis at all: a percentage in it is none, `auto`)
+        // (…the DECLARED sizing, which has no basis at all: a percentage in it is none, `auto`, but in a min size, where it is
+        // of zero, CSS Sizing 3 §5.2.1 — a min size of a percentage alone is none too, and any of a table cell's with a
+        // percentage in it: Chrome, Firefox)
         let declared = |k: usize| sizes[k].0.filter(|lp| !lp.has_percentage()).map_or(Ok(f64::NAN), |lp| length(lp));
+        let least = |k: usize| sizes[k].0.filter(|lp| if cell { !lp.has_percentage() } else { lp.to_percentage().is_none() }).map_or(Ok(f64::NAN), |lp| at(lp, 0.0));
         [rec.decl_w, rec.decl_h, rec.decl_min_w, rec.decl_max_w, rec.decl_min_h, rec.decl_max_h] =
-            [declared(0)?, declared(1)?, declared(2)?, declared(3)?, declared(4)?, declared(5)?];
+            [declared(0)?, declared(1)?, least(2)?, declared(3)?, least(4)?, declared(5)?];
         rec.pct_offset_y = position == Position::Relative && [&pos.top, &pos.bottom].iter().any(|i| inset_lp(i).ok().flatten().is_some_and(|lp| lp.has_percentage()));
         rec.pct_h_decl = [1, 4, 5].iter().any(|&k| sizes[k].0.is_some_and(|lp| lp.has_percentage())) || rec.pct_offset_y;
         let edges = self.box_edges(id, &mut rec, &style, parent >= 0)?;
         // (…and the padding and borders at NO basis, what an intrinsic measure reads, and the horizontal margins: a
-        // percentage in them is none.)
-        let bare = |lp: Option<&LengthPercentage>, floor: bool| match lp {
-            Some(lp) if !lp.has_percentage() => length(lp).map(|v| if floor { v.max(0.0) } else { v }),
-            _ => Ok(0.0),
-        };
-        rec.decl_edges_x = bare(edges[5], true)? + bare(edges[7], true)? + rec.bl + rec.br;
-        rec.decl_edges_y = bare(edges[4], true)? + bare(edges[6], true)? + rec.bt + rec.bb;
-        rec.decl_margin_x = bare(edges[1], false)? + bare(edges[3], false)?;
+        // percentage in them is of zero, CSS Sizing 3 §5.2.1, so `calc(5% + 10px)` is 10px)
+        let [_, mr, _, ml, pt, pr, pb, pl] = EdgeParts::values(&edges, 0.0)?;
+        rec.decl_edges_x = pr + pl + rec.bl + rec.br;
+        rec.decl_edges_y = pt + pb + rec.bt + rec.bb;
+        rec.decl_margin_left = ml;
+        rec.decl_margin_x = mr + ml;
         rec.height_adjoins = auto_or_zero(&pos.height);
         rec.minh_adjoins = auto_or_zero(&pos.min_height);
         rec.bottom_adjoins = rec.height.is_nan();
@@ -3080,7 +3078,7 @@ impl<'a> Walk<'a> {
     // walked, where nothing in its flat subtree has changed since that pass began (`NodeData::stamp`) and nothing its walk
     // read from outside it has either (`Ctx`): its records, runs, grid values and inline entries as they were, every
     // position moved to where they go now — its records' parents, run and grid starts and containing blocks inside it, its
-    // runs' records and inline entries — the anonymous boxes and inline boxes it holds named to the JS side again, and the
+    // runs' records and inline entries — the inline boxes it holds tabled again, and the
     // floats its formatting context had placed when it was done. False where it cannot be, for the caller to walk it.
     // (Never the `<body>`, whose formatting context reads the root's `overflow`, and never a `<legend>`, which its
     // SIBLINGS make its fieldset's rendered legend or not — a change no stamp of its own records.)
@@ -3172,9 +3170,6 @@ impl<'a> Walk<'a> {
             if let Some(el) = NodeId::from_i64(prior.inline_nids[l] as i64).filter(|_| prior.inline_nids[l] >= 0.0) {
                 self.note_tabled(el, (l as i32 + d_inl) as usize);
             }
-        }
-        for row in prior.anon.iter().filter(|r| (j..end).contains(&(r[0] as usize))) {
-            self.anon.push([row[0] + d_rec as f64, row[1], row[2], row[3]]);
         }
         self.rec_index.insert(c, at as i32);
         self.saw_float = was.saw_out;
@@ -4253,8 +4248,7 @@ impl<'a> Walk<'a> {
             });
             let run = std::mem::take(run);
             if kept {
-                let ordinal = items.iter().filter(|(_, it)| matches!(it, FlexItem::Text(..))).count() as u32;
-                items.push((anonymous_order, FlexItem::Text(run, ordinal)));
+                items.push((anonymous_order, FlexItem::Text(run)));
             }
         };
         if self.lacks_summary(id) {
@@ -4597,20 +4591,18 @@ impl<'a> Walk<'a> {
             self.grids.push(spec[k]);
             self.grids.push(pct[k]);
         }
-        // The rows, grouped as their groups hold them, in render order (header, body, footer) — the anonymous cells among
-        // them counted in that order, as `tableGrid` lists them.
-        let mut anon_cells = 0u32;
+        // The rows, grouped as their groups hold them, in render order (header, body, footer).
         let mut i = 0;
         while i < grid.rows.len() {
             let Some(gi) = grid.rows[i].group else {
-                self.table_row(&grid, i, idx, style, &mut anon_cells)?;
+                self.table_row(&grid, i, idx, style)?;
                 i += 1;
                 continue;
             };
             let g = grid.groups[gi].el;
             let at = self.table_part(g, idx, crate::layout::DISPLAY_TABLE_ROW_GROUP)?;
             while i < grid.rows.len() && grid.rows[i].group == Some(gi) {
-                self.table_row(&grid, i, at, style, &mut anon_cells)?;
+                self.table_row(&grid, i, at, style)?;
                 i += 1;
             }
         }
@@ -4824,8 +4816,7 @@ impl<'a> Walk<'a> {
         r.run_start = -1;
         r.wm = self.wm(el);
         r.scrolls_y = scrolls(style.get_box().overflow_y);
-        // (…paint containment has no effect on one: CSS Containment 1 §3.3)
-        r.breaks = breaks(&style) & !crate::layout::columns::PAINT_CONTAINED;
+        r.breaks = breaks(&style);
         // (…a relative row or row group moves with the cells that start in it, a column with nothing: CSS Position 3 §3.3)
         if display != crate::layout::DISPLAY_TABLE_COLUMN && style.get_box().clone_position() == Position::Relative {
             self.relative(el, false, &style, &mut r)?;
@@ -4845,7 +4836,7 @@ impl<'a> Walk<'a> {
         Ok(())
     }
     // A row and its cells.
-    fn table_row(&mut self, grid: &TableGrid, i: usize, parent: i32, table_style: &ComputedValues, anon_cells: &mut u32) -> Step {
+    fn table_row(&mut self, grid: &TableGrid, i: usize, parent: i32, table_style: &ComputedValues) -> Step {
         let row = &grid.rows[i];
         let at = match row.el {
             Some(el) => {
@@ -4892,8 +4883,7 @@ impl<'a> Walk<'a> {
                     (cell_valign(&cs), size_lp(&cs.get_position().width).and_then(plain_percentage).unwrap_or(f64::NAN), self.pct_height_child(*c)?)
                 }
                 CellEl::Anon(run) => {
-                    self.anonymous_cell(grid.table, grid.container, at, table_style, run, cell.halves, *anon_cells)?;
-                    *anon_cells += 1;
+                    self.anonymous_cell(grid.container, at, table_style, run, cell.halves)?;
                     let mut any = false;
                     for &k in run {
                         any |= self.pct_height_in(k)?;
@@ -4915,14 +4905,8 @@ impl<'a> Walk<'a> {
     // An ANONYMOUS cell around a run of a row's stray content (`anonTableCell`): no element, the TABLE's inherited
     // style, and the run as its children.
     // (…in a collapsing table it is a collapse cell with no borders of its own, holding the halves the grid gave it)
-    // (…named to the JS side by its table and ordinal, where it has a table element: one in an ANONYMOUS table is a box the
-    // JS side has no object for, and needs none — it paints nothing of its own)
-    #[allow(clippy::too_many_arguments)]
-    fn anonymous_cell(&mut self, table: Option<NodeId>, container: NodeId, parent: i32, style: &ComputedValues, run: &[NodeId], halves: Option<[f64; 4]>, ordinal: u32) -> Step {
+    fn anonymous_cell(&mut self, container: NodeId, parent: i32, style: &ComputedValues, run: &[NodeId], halves: Option<[f64; 4]>) -> Step {
         let at = self.inputs.len() as i32;
-        if let Some(table) = table {
-            self.anon.push([at as f64, 1.0, table.to_f64(), ordinal as f64]);
-        }
         let mut rec = Input { height_adjoins: true, minh_adjoins: true, bottom_adjoins: true, ..self.anonymous_record(container, parent, style) };
         if let Some(halves) = halves {
             [rec.bt, rec.br, rec.bb, rec.bl] = halves;
@@ -5001,36 +4985,10 @@ impl<'a> Walk<'a> {
         for &col in &grid.columns {
             col_defs += span_attr(self.node(col).get_attr("span"), 1, SPAN_MAX);
         }
-        let spanned = self.place_cells(&mut grid, usize::MAX);
-        // The columns the cells make — those a cell of one column starts in, under the AUTO layout, where Chrome and
-        // Firefox drop a column only a span reaches; every slot a cell covers under the FIXED one, which keeps them
-        // (Chrome and Firefox: `<td colspan=3>` under a one-cell row of a fixed 300px table is three columns of 100).
-        let fixed = table.is_some_and(|t| {
-            use style::computed_values::table_layout::T as TableLayout;
-            self.style(t).is_ok_and(|s| s.get_table().table_layout == TableLayout::Fixed && !s.get_position().width.is_auto())
-        });
-        let mut count = col_defs;
-        for row in &grid.rows {
-            for cell in &row.cells {
-                let reach = if fixed { cell.col + cell.col_span } else if cell.col_span == 1 { cell.col + 1 } else { 0 };
-                count = count.max(reach);
-            }
-        }
-        grid.col_count = count.max(if grid.rows.iter().any(|r| !r.cells.is_empty()) { 1 } else { 0 });
-        // …and a spanning cell clamped to those columns, placed again: one that STARTS past them — pushed there by a row
-        // span above it — makes a column of its own (Chrome: `<td rowspan=2>` over a `<td colspan=2>` is two columns,
-        // the span clamped to the one it starts in), which may move what follows it, so until no cell starts past them.
-        if spanned {
-            loop {
-                let n = grid.col_count;
-                self.place_cells(&mut grid, n);
-                let past = grid.rows.iter().flat_map(|r| &r.cells).map(|c| c.col + 1).max().unwrap_or(0);
-                if past <= n {
-                    break;
-                }
-                grid.col_count = past;
-            }
-        }
+        self.place_cells(&mut grid);
+        // (…every slot a cell covers: the ones only spanning cells reach take no room of their own, which the layout
+        // settles — layout.rs `merged_columns`)
+        grid.col_count = grid.rows.iter().flat_map(|r| &r.cells).map(|c| c.col + c.col_span).fold(col_defs, usize::max);
         Ok(grid)
     }
     fn collect_table(&self, kids: &[NodeId], group: Option<usize>, grid: &mut TableGrid) -> Step {
@@ -5149,11 +5107,10 @@ impl<'a> Walk<'a> {
         }
         Ok(out)
     }
-    // Each row's cells placed in the grid (`placeCells`): a column past those rows above still take, a `colspan` capped
-    // at `limit`, a `rowspan` at its group's last row (`rowspan=0` fills it). Whether any spans.
-    fn place_cells(&self, grid: &mut TableGrid, limit: usize) -> bool {
+    // Each row's cells placed in the grid (`placeCells`): a column past those rows above still take, a `rowspan` capped
+    // at its group's last row (`rowspan=0` fills it).
+    fn place_cells(&self, grid: &mut TableGrid) {
         let mut taken: Vec<rustc_hash::FxHashSet<usize>> = vec![Default::default(); grid.rows.len()];
-        let mut spanned = false;
         let n_rows = grid.rows.len();
         for r in 0..n_rows {
             let pending = std::mem::take(&mut grid.rows[r].pending);
@@ -5170,13 +5127,10 @@ impl<'a> Walk<'a> {
                     CellEl::El(e) => self.node(*e).get_attr(name).map(str::to_owned),
                     CellEl::Anon(_) => None,
                 };
-                let col_span = if spans { span_attr(attr("colspan").as_deref(), 1, SPAN_MAX).min(limit.saturating_sub(c)).max(1) } else { 1 };
+                let col_span = if spans { span_attr(attr("colspan").as_deref(), 1, SPAN_MAX) } else { 1 };
                 let room = ((last_row - r as i32 + 1).max(1)) as usize;
                 let declared = if spans { span_attr(attr("rowspan").as_deref(), 0, ROWSPAN_MAX) } else { 1 };
                 let row_span = if declared == 0 { room } else { declared.min(room) };
-                if col_span > 1 || row_span > 1 {
-                    spanned = true;
-                }
                 cells.push(GridCell { el: cell.clone(), col: c, col_span, row_span, halves: None });
                 for dr in 0..row_span {
                     if r + dr < n_rows {
@@ -5190,7 +5144,6 @@ impl<'a> Walk<'a> {
             grid.rows[r].pending = pending;
             grid.rows[r].cells = cells;
         }
-        spanned
     }
 
     // An ANONYMOUS flex or grid item: a block of no element, which takes the container's inherited style and every other
@@ -5198,7 +5151,7 @@ impl<'a> Walk<'a> {
     fn anonymous_item(&mut self, container: NodeId, parent: i32, style: &ComputedValues, item: &FlexItem) -> Step {
         let at = self.inputs.len();
         match item {
-            FlexItem::Text(run, ordinal) => self.text_item(container, parent, style, run, *ordinal)?,
+            FlexItem::Text(run) => self.text_item(container, parent, style, run)?,
             FlexItem::Contents(kids) => self.contents_block(container, parent, style, kids)?,
             FlexItem::SummaryLine => self.summary_line(container, parent, style)?,
             FlexItem::Element(_) => unreachable!("an element's record is its own"),
@@ -5211,9 +5164,8 @@ impl<'a> Walk<'a> {
         Ok(())
     }
     // …the one around a run of the container's bare text: its record (nid −1), and its lines.
-    fn text_item(&mut self, container: NodeId, parent: i32, style: &ComputedValues, run: &[NodeId], ordinal: u32) -> Step {
+    fn text_item(&mut self, container: NodeId, parent: i32, style: &ComputedValues, run: &[NodeId]) -> Step {
         let at = self.inputs.len() as i32;
-        self.anon.push([at as f64, 2.0, container.to_f64(), ordinal as f64]);
         self.push_record(Input { height_adjoins: true, minh_adjoins: true, bottom_adjoins: true, ..self.anonymous_record(container, parent, style) });
         let ws_mode = ws_mode_of(style)?;
         let mut inline = false;
@@ -5238,7 +5190,6 @@ impl<'a> Walk<'a> {
     fn mark(&self) -> Mark {
         Mark {
             inputs: self.inputs.len(),
-            anon: self.anon.len(),
             runs: self.runs.len(),
             grids: self.grids.len(),
             spliced: self.spliced.len(),
@@ -5254,7 +5205,6 @@ impl<'a> Walk<'a> {
     fn rollback(&mut self, m: Mark) {
         self.inputs.truncate(m.inputs);
         self.extents.truncate(m.inputs);
-        self.anon.truncate(m.anon);
         self.runs.truncate(m.runs);
         self.run_texts.truncate(m.runs);
         self.grids.truncate(m.grids);
@@ -6271,7 +6221,8 @@ impl<'a> Walk<'a> {
         if b.clone_float() != Float::None || matches!(b.clone_position(), Position::Absolute | Position::Fixed) {
             return true;
         }
-        if self.clip_flags(id, style) != 0 {
+        // (…a SCROLL CONTAINER: `clip` "does not cause the element to establish a new formatting context", CSS Overflow 3 §3.1)
+        if self.clip_flags(id, style) & crate::layout::CLIP_SCROLLS != 0 {
             return true;
         }
         // (…a block container whose writing mode is not its parent box's: CSS Writing Modes 4 §3.1, "If the box is a block
@@ -6304,7 +6255,8 @@ impl<'a> Walk<'a> {
     // neither the scrollport a sticky box sticks within nor one a script can scroll — an `<svg>`'s `hidden`, a replaced
     // element's, is `clip` (CSS Overflow 4 §3.1: "the used values of all computed values other than visible is clip";
     // Chrome and Firefox scroll none). The axes are kept apart because
-    // `clip` beside `visible` stays so, and a child hanging off the SIDE of an `overflow-y: clip` box is visible.
+    // `clip` beside `visible` stays so, and a child hanging off the SIDE of an `overflow-y: clip` box is visible. PAINT
+    // containment clips as `overflow: clip` does, in both axes (CSS Contain 2 §3.5).
     fn clip_flags(&self, id: NodeId, style: &ComputedValues) -> u8 {
         use crate::layout::{CLIP_SCROLLS, CLIP_X, CLIP_Y};
         let node = self.node(id);
@@ -6314,23 +6266,24 @@ impl<'a> Walk<'a> {
         if !svg && matches!(d.outside(), DisplayOutside::Inline) && matches!(d.inside(), DisplayInside::Flow) {
             return 0;
         }
+        let contained = contains_paint(style, &d);
         let visible = |s: &ComputedValues| s.get_box().overflow_x == Overflow::Visible && s.get_box().overflow_y == Overflow::Visible;
         let parent = self.parent_of(id).and_then(|p| self.get(p).map(|n| (p, n)));
         match parent {
             Some((_, pn)) if pn.kind == NodeKind::Document => return 0,
             Some((p, pn)) if node.rendering_tag() == "body" && pn.is_html_named("html") && self.parent_of(p).and_then(|d| self.get(d)).is_some_and(|d| d.kind == NodeKind::Document) => {
                 if self.style(p).is_ok_and(|ps| visible(&ps)) {
-                    return 0;
+                    return if contained { CLIP_X | CLIP_Y } else { 0 };
                 }
             }
             _ => {}
         }
         let [x, y] = used_overflow(style);
         let mut flags = 0;
-        if x != Overflow::Visible {
+        if x != Overflow::Visible || contained {
             flags |= CLIP_X;
         }
-        if y != Overflow::Visible {
+        if y != Overflow::Visible || contained {
             flags |= CLIP_Y;
         }
         if !svg && (scrolls(x) || scrolls(y)) {
@@ -6500,6 +6453,7 @@ pub(crate) fn fresh_record() -> Input {
         decl_edges_x: 0.0,
         decl_edges_y: 0.0,
         decl_margin_x: 0.0,
+        decl_margin_left: 0.0,
         height_from_outside: false,
         cell_pct: 0.0,
         height_is_floor: false,

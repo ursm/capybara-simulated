@@ -392,11 +392,8 @@ RSpec.describe 'native layout L2 text-block' do
                   %(<b id="m" style="display:inline-block;width:4px;height:4px"></b>), chrome_y: 32)
   end
 
-  # A NON-WRAPPING block container is one unbreakable token whatever it holds — its measure ends with `min = max`
-  # for a `nowrap` / `pre` box — so a `nowrap` block holding text and a block child is MEASURED, where the walk
-  # once declined every shrink-to-fit asker around it (216 `wsonly`
-  # shapes, and the specs' stand-in unmeasurable shape until then). These two guard that lift: the text here is an anonymous
-  # group that pins ITSELF, so the container's own pin changes nothing (the shapes it does change follow).
+  # A `nowrap` block holding text and a block child: the text is an anonymous group that pins ITSELF, its min-content its
+  # max-content.
   {
     'at its max-content'  => ['', 48.015625, 13],
     'squeezed to its min' => [';width:10px', 0, 40]
@@ -409,37 +406,31 @@ RSpec.describe 'native layout L2 text-block' do
       )
     end
   end
-  # …and its FLOATS pinned with it, which Chrome does not do: `white-space` is about inline content, and two floats
-  # in a `nowrap` float still stack in a 10px block (Chrome 40 wide; native 70). Shared, recorded.
-  it 'pins a non-wrapping block\'s floats to one line (shared)' do
+  # …and nothing else in the container is pinned with it: `white-space` is about inline content, and two floats in a
+  # `nowrap` float still stack in a 10px block (40 wide).
+  it 'stacks the floats of a non-wrapping block' do
     expect_layout(
       '<div style="font:16px monospace;width:10px"><div style="float:left;white-space:nowrap"><div style="float:left;width:30px;height:5px"></div>' \
       '<div style="float:left;width:40px;height:5px"></div></div><b id="m" style="display:inline-block;width:4px;height:4px"></b></div>',
       0,
-      shared_y:        18,
-      shared_y_chrome: 23
+      chrome_y: 23
     )
   end
-  # …and where the container's pin DOES change something, the layout's rule is not Chrome's, which pins only
-  # inline content: a child that declares a wrapping mode of its own keeps its min-content there (the block
-  # 57.6 wide, the marker below its three lines; native one 259.2-wide line), and an EMPTY inline beside
-  # floats — the empty-content record, which carried no mode at all until the review of 2b98ec5b (40 then,
-  # 70 now) — pins them too. Shared, recorded.
-  it 'pins a non-wrapping container over a child with its own wrapping mode (shared)' do
+  # …a child that declares a wrapping mode of its own keeps its min-content there (57.6 wide, the marker below its lines),
+  # and so do floats beside an empty inline.
+  it 'wraps a child with its own wrapping mode in a non-wrapping container' do
     expect_layout(
       '<div style="font:16px monospace"><div style="width:min-content"><div style="white-space:nowrap">' \
       '<p style="margin:0;white-space:normal">a normal child under nowrap</p></div></div><b id="m" style="display:inline-block;width:4px;height:4px"></b></div>',
       0,
-      shared_y:        35,
-      shared_y_chrome: 123
+      chrome_y: 123
     )
   end
-  it 'pins a non-wrapping block of an empty inline and floats (shared)' do
+  it 'stacks the floats beside an empty inline in a non-wrapping block' do
     expect_layout(
       '<div style="font:16px monospace"><div style="width:min-content"><div style="white-space:nowrap"><span></span>' \
       '<div style="float:left;width:30px;height:5px"></div><div style="float:left;width:40px;height:5px"></div></div></div><b id="m" style="display:inline-block;width:4px;height:4px"></b></div>',
-      shared_x:        70,
-      shared_x_chrome: 40
+      40
     )
   end
   # An empty inline box TAKES a first-line indent in Chrome (77 at max-content beside two floats), and native's
@@ -738,21 +729,17 @@ RSpec.describe 'native layout L2 text-block' do
       expect_layout(%(<div style="width:400px;font:16px monospace">x #{inline}#{marker} y</div>), chrome_x, chrome_y: 35)
     end
   end
-  # …and one native gets wrong: Chrome keeps a CLOSING edge on the line a `<br>` ENDS when the break
-  # is the last thing in the inline — the marker after it at 0 — where native carries it to the next line
-  # (two fragments, the second only the edge). Shared, recorded: it declined until the refusal above went,
-  # so no instrument could see it. With anything after the break, even an empty inline, Chrome moves the
-  # close down too and agrees.
+  # …but a CLOSING edge stays on the line a `<br>` ENDS when the break is the last thing in the inline, the marker after
+  # it at 0. With anything after the break, even an empty inline, the close moves down.
   {
     'a margin'                         => '<b style="margin:0 5px"><br></b>',
     'padding, after text on the line'  => '<b style="padding-right:5px">t<br></b>'
   }.each do |name, inline|
-    it "carries a closing edge past a <br> that ends the inline: #{name}" do
+    it "keeps a closing edge on the line of a <br> that ends the inline: #{name}" do
       expect_layout(
         %(<div style="width:400px;font:16px monospace">x #{inline}<i id="m" style="display:inline-block;width:4px;height:4px"></i> y</div>),
-        chrome_y:        35,
-        shared_x:        5,
-        shared_x_chrome: 0
+        0,
+        chrome_y: 35
       )
     end
   end
@@ -1178,15 +1165,15 @@ RSpec.describe 'native layout L2 text-block' do
   end
   # A JUSTIFIED line that wraps right after `aaaa ` and an inline's closing margin: the space is still the
   # line's trailing white space — an edge moves the pen without ending the hang — so nothing is spread over
-  # it. Cut at the pen less the hang, which the margin pushed past the space, the gaps took the whole free
-  # space into it (the marker at 105.6, past the line); they are cut where the hang BEGAN (48). Chrome
+  # it, and the marker closes up to the text before it (38.4). Cut at the pen less the hang, which the margin pushed
+  # past the space, the gaps took the whole free space into it (the marker at 105.6, past the line). Chrome
   # carries the empty span and its marker to the next line with the word glued to them (0, 44) where native
   # leaves them at the end of this one — shared, recorded.
   it 'spreads nothing over a trailing space an inline\'s closing edge follows on a justified line' do
     expect_layout(
       '<div style="position:relative;width:100px;font:16px monospace;text-align:justify">aaaa aaaa aaaa ' \
       '<span style="margin-right:4px"><i id="m" style="position:absolute;width:2px;height:2px"></i></span>bbbbbbbb</div>',
-      shared_x:        48,
+      shared_x:        38.4,
       shared_x_chrome: 0
     )
   end
@@ -2244,6 +2231,40 @@ RSpec.describe 'native text unicode classes' do
       '<div style="width:80px">aa <b class=m>bbbb</b><u></u><i class=m>cc</i>&shy;<b class=m>dd</b></div>' => [[0, 22, 38, 22], [38, 22, 19, 22], [58, 22, 19, 22]],
       '<div style="width:80px">aa <b class=m>bb&shy;</b><i class=m>cccc</i></div>' => [[29, 0, 29, 22], [0, 22, 38, 22]],
       '<div style="width:60px"><u style="float:left;width:8px;height:30px"></u>bbbb&shy;<i class=m>cccc</i></div>' => [[8, 22, 38, 22]]
+    )
+  end
+
+  # The white space at a line's end is removed (CSS Text 3 §4.1.2), so what stands after it on the line — an out-of-flow box's
+  # static position, the edge of an inline box, an empty one — closes up to the last letter.
+  it 'closes up to the text what follows the space a line ends in' do
+    expect_boxes(
+      '<div style="position:relative">hello world <span class="m" style="position:absolute;width:10px;height:10px"></span></div>' =>
+        [[106, 0, 10, 10]],
+      '<div style="position:relative">hello <span class="m" style="position:absolute;width:10px;height:10px"></span> </div>' =>
+        [[48, 0, 10, 10]],
+      '<div style="position:relative">hello <span class="m" style="position:absolute;width:10px;height:10px"></span>foo</div>' =>
+        [[58, 0, 10, 10]],
+      '<b class="m" style="padding:0 3px">hello </b>' =>
+        [[0, 0, 54, 22]],
+      '<div style="width:60px"><b class="m" style="padding:0 3px">hello </b>world</div>' =>
+        [[0, 0, 54, 22]],
+      '<div style="direction:rtl;position:relative">hello <span class="m" style="position:absolute;width:10px;height:10px"></span></div>' =>
+        [[242, 0, 10, 10]],
+      '<div style="text-align:right">hello <i class="m"></i></div>' =>
+        [[300, 0, 0, 22]]
+    )
+  end
+
+  # An inline box that closes right after a `<br>`, or a preserved newline, ends on the line it breaks: its closing edge goes
+  # there, and it has no fragment on the next.
+  it 'keeps a closing edge on the line a forced break ends' do
+    expect_boxes(
+      '<b class="m" style="padding:0 3px">a<br></b><i class="m">c</i>' =>
+        [[0, 0, 16, 22], [0, 22, 10, 22]],
+      %(<div style="white-space:pre"><b class="m" style="padding:0 3px">a\n</b><i class="m">c</i></div>) =>
+        [[0, 0, 16, 22], [0, 22, 10, 22]],
+      '<b class="m" style="padding:0 3px">a<br><u class="m">b</u></b>' =>
+        [[0, 0, 13, 44], [0, 22, 10, 22]]
     )
   end
 end

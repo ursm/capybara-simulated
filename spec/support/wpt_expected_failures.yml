@@ -2196,8 +2196,6 @@ css/css-flexbox/intrinsic-size/row-008.html:
 - ".min-width-flexbox 6"
 - ".min-width-flexbox 7"
 - ".min-width-flexbox 9"
-css/css-flexbox/intrinsic-size/row-compat-001.html:
-- "#gmail-tables .flex 3"
 css/css-flexbox/intrinsic-size/row-use-cases-001.html:
 - no overflow 2
 - same heights
@@ -7283,14 +7281,6 @@ css/css-multicol/multicol-nested-margin-004.xht:
 - "== css/css-multicol/multicol-nested-margin-004-ref.xht"
 css/css-multicol/multicol-nested-margin-005.xht:
 - "== css/css-multicol/multicol-nested-margin-004-ref.xht"
-css/css-multicol/multicol-overflow-positioned-transform-001.html:
-- Check scrollHeight before and after transform chage
-- Check scrollWidth and scrollHeight before and after transform chage
-- Check scrollWidth before and after transform chage
-css/css-multicol/multicol-overflow-transform-001.html:
-- Check scrollHeight before and after transform chage
-- Check scrollWidth and scrollHeight before and after transform chage
-- Check scrollWidth before and after transform chage
 css/css-multicol/multicol-rule-002.xht:
 - "== css/css-multicol/multicol-rule-ref.xht"
 css/css-multicol/multicol-rule-fraction-003.xht:
@@ -7522,8 +7512,6 @@ css/css-sizing/aspect-ratio/flex-aspect-ratio-054.html:
 - "== css/reference/ref-filled-green-100px-square-only.html"
 css/css-sizing/aspect-ratio/flex-aspect-ratio-055.html:
 - "== css/reference/ref-filled-green-100px-square-only.html"
-css/css-sizing/aspect-ratio/floats-aspect-ratio-001.html:
-- "== css/css-sizing/aspect-ratio/floats-aspect-ratio-001-ref.html"
 css/css-sizing/aspect-ratio/grid-aspect-ratio-028.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-sizing/aspect-ratio/grid-aspect-ratio-029.html:
@@ -60913,8 +60901,6 @@ html/canvas/element/manual/shadows/canvas_shadows_system_colors.html:
 - "== html/canvas/element/manual/shadows/canvas_shadows_system_colors-expected.html"
 html/canvas/element/manual/text/canvas.2d.direction.inherit.disconnected.canvas.html:
 - "== html/canvas/element/manual/text/canvas.2d.direction-ref.html"
-html/canvas/element/manual/transformations/canvas_transformations_reset_001.html:
-- "== html/canvas/element/manual/transformations/canvas_transformations_reset_001-ref.html"
 html/canvas/element/manual/wide-gamut-canvas/canvas-display-p3-drawImage-ImageBitmap-Blob.html:
 - Adobe-RGB-FF0000CC.png, Context display-p3, ImageData display-p3, cropSource=true
 - Adobe-RGB-FF0000CC.png, Context display-p3, ImageData srgb, cropSource=false

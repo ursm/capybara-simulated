@@ -29,6 +29,22 @@ RSpec.describe 'the scrollable overflow region' do
                               return [s.scrollWidth, s.scrollHeight]; })()")
   end
 
+  # What each shape's `.m`s report, or the page where it has none: `[scrollWidth, scrollHeight]` — Chrome's and Firefox's.
+  def expect_regions(shapes)
+    got = shapes.keys.to_h {|body|
+      html = %(<!DOCTYPE html><meta charset="utf-8"><style>body { margin: 0; font: 16px/22px monospace }</style>#{body})
+      session = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [html]] })
+      session.visit '/'
+      [body, session.evaluate_script(<<~JS)]
+        (() => {
+          const marked = [...document.querySelectorAll('.m')];
+          return (marked.length ? marked : [document.documentElement]).map((m) => [m.scrollWidth, m.scrollHeight]);
+        })()
+      JS
+    }
+    expect(got).to eq(shapes)
+  end
+
   # …and a descendant that starts or stops CLIPPING changes it with no box moving at all: what the clip is is kept
   # under the box's stamp across passes (`clipsContent`), so a class that changes nothing but `overflow` has to reach it.
   # Chrome: 310 (the grandchild's overflow, not extended by the end padding), 170, 310.
@@ -445,5 +461,184 @@ RSpec.describe 'the scrollable overflow region' do
       (() => { const s = document.getElementById('s'); s.scrollTop = 9999; return [s.scrollTop, s.scrollHeight, s.clientHeight]; })()
     JS
     expect(got).to eq([200, 300, 100])
+  end
+
+  # What overflows a box with paint containment is clipped to it (CSS Contain 2 §3.5), and no scrollable overflow of a box
+  # around it — which an inline box cannot have.
+  it 'counts nothing that overflows a box with paint containment' do
+    expect_regions(
+      '<div class="m" style="overflow:auto;width:100px;height:100px"><div style="contain:paint;width:50px;height:50px"><div style="width:300px;height:300px"></div></div></div>' =>
+        [[100, 100]],
+      '<div class="m" style="overflow:auto;width:100px;height:100px"><div style="content-visibility:auto;width:50px;height:50px"><div style="width:300px;height:300px"></div></div></div>' =>
+        [[100, 100]],
+      '<div style="contain:content;width:50px;height:50px"><div style="width:3000px;height:3000px"></div></div>' =>
+        [[1024, 768]],
+      '<div class="m" style="overflow:auto;width:100px;height:100px"><span style="contain:paint"><i style="display:inline-block;width:300px;height:300px"></i></span></div>' =>
+        [[300, 305]]
+    )
+  end
+
+  # …nor is it there to be hit (Chrome and Firefox).
+  it 'hits nothing that overflows a box with paint containment' do
+    html = %(<!DOCTYPE html><meta charset="utf-8"><body style="margin:0"><div id="p" style="contain:paint;width:50px;height:50px"><div id="c" style="width:300px;height:300px"></div></div></body>)
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [html]] })
+    session.visit '/'
+    expect(session.evaluate_script('[[20, 20], [100, 20]].map(([x, y]) => document.elementFromPoint(x, y).id)')).to eq(['c', ''])
+  end
+
+  # A transformed box is scrollable overflow where its transform puts it, with what it holds — the box it was laid out as stays
+  # in the flow, and what is transformed inside a clip stays in the clip (CSS Overflow 3 §2.2).
+  it 'counts a transformed box where its transform puts it' do
+    expect_regions(
+      '<div class="m" style="overflow:auto;width:100px;height:100px"><div style="width:50px;height:50px;transform:translate(100px,80px)"></div></div>' =>
+        [[150, 130]],
+      '<div class="m" style="overflow:auto;width:100px;height:100px"><div style="width:50px;height:50px;transform:scale(4)"></div></div>' =>
+        [[125, 125]],
+      '<div class="m" style="overflow:auto;width:100px;height:100px"><div style="width:150px;height:150px;transform:scale(.5)"></div></div>' =>
+        [[150, 150]],
+      '<div class="m" style="overflow:auto;width:100px;height:100px"><div style="transform:translate(50px,20px)"><div style="width:90px;height:150px"></div></div></div>' =>
+        [[150, 170]],
+      '<div class="m" style="overflow:auto;width:100px;height:100px"><div style="overflow:hidden;width:90px;height:50px"><div style="width:400px;height:300px;transform:translate(60px,70px)"></div></div></div>' =>
+        [[100, 100]],
+      '<div style="width:50px;height:50px;transform:translate(2000px,3000px)"></div>' =>
+        [[2050, 3050]],
+      '<div style="position:absolute;left:100%;width:50px;height:50px;transform:translate(-100%,0)"></div>' =>
+        [[1024, 768]]
+    )
+  end
+
+  # …wherever the page or the box is scrolled to: what a box holds is as large (Chrome and Firefox).
+  it 'counts a transformed box alike however far it is scrolled' do
+    html = <<~HTML
+      <!DOCTYPE html><meta charset="utf-8">
+      <body style="margin:0;height:3000px"><div id="m" style="overflow:auto;width:100px;height:100px;perspective:400px">
+      <div style="height:200px;transform:scale(1.5)"></div></div></body>
+    HTML
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [html]] })
+    session.visit '/'
+    sizes = session.evaluate_script(<<~JS)
+      [[0, 0], [70, 0], [70, 90], [0, 20]].map(([page, box]) => {
+        scrollTo(0, page);
+        m.scrollTop = box;
+        m.firstElementChild.style.paddingTop = `${page % 7}px`; // (…laid out again where it is scrolled to)
+        return [m.scrollWidth, m.scrollHeight];
+      })
+    JS
+    expect(sizes).to eq([[125, 250]] * 4)
+  end
+
+  # An absolutely positioned box is scrollable overflow of its containing block, and of no box in between.
+  it 'counts an out-of-flow box in its containing block alone' do
+    expect_regions(
+      '<div class="m" style="overflow:auto;width:100px;height:100px"><div style="position:absolute;left:200px;width:50px;height:50px"></div></div>' =>
+        [[100, 100]],
+      '<div class="m" style="overflow:auto;width:100px;height:100px;position:relative"><div class="m" style="overflow:auto;width:50px;height:50px"><div style="position:absolute;left:200px;width:50px;height:50px"></div></div></div>' =>
+        [[250, 100], [50, 50]],
+      '<div style="overflow:auto;width:100px;height:100px"><div style="position:absolute;left:2000px;width:50px;height:50px"></div></div>' =>
+        [[2050, 768]]
+    )
+  end
+
+  # …and the lines a block wraps in a box of no element, beside its block children, are its content as any others.
+  it 'counts the lines beside block children' do
+    expect_regions(
+      '<div class="m" style="overflow:auto;width:100px;height:100px"><div style="height:20px"></div><div style="width:50px"><b>aaaaaaaaaaaaaaa</b><p></p></div></div>' =>
+        [[144, 100]],
+      '<div class="m" style="overflow:auto;width:100px;height:100px;display:flex"><div style="flex:none;width:80px"></div>aaaaaaaaaa</div>' =>
+        [[176, 100]],
+      '<div class="m" style="overflow:auto;height:30px"><div style="height:5px">a<p style="margin:0">b</p>c</div></div>' =>
+        [[1024, 66]]
+    )
+  end
+
+  # A margin that collapsed through the end of the last child is still in the flow the scroller holds, which its end padding
+  # follows — once, where an empty child is what it collapsed through.
+  it 'counts a margin that collapsed out of the last child, or of an empty float' do
+    expect_regions(
+      '<div class="m" style="overflow:auto;height:60px"><div><p>a</p><p>b</p></div></div>' =>
+        [[1024, 92]],
+      '<div class="m" style="overflow:auto;height:60px;padding:10px"><div><div><p>a</p><p>b</p></div></div></div>' =>
+        [[1024, 112]],
+      '<div class="m" style="overflow:auto;height:60px"><p>a</p><p>b</p><p></p></div>' =>
+        [[1024, 92]],
+      '<div class="m" style="overflow:auto;height:60px"><div style="height:50px"></div><div style="float:left;height:0;width:50px;margin-bottom:30px"></div></div>' =>
+        [[1024, 80]]
+    )
+  end
+
+  # A box of no area is no overflow, wherever it is — but an empty line is a line.
+  it 'counts no box of no area' do
+    expect_regions(
+      '<div class="m" style="overflow:auto;width:100px;height:100px"><div style="position:relative;left:200px;width:0;height:0"></div></div>' =>
+        [[100, 100]],
+      '<div class="m" style="overflow:auto;width:100px;height:100px"><div style="width:0;height:0;transform:translate(200px,200px)"></div></div>' =>
+        [[100, 100]],
+      '<div class="m" style="overflow:auto;width:100px;height:100px;position:relative"><div style="position:absolute;top:300px;left:0;right:0"></div></div>' =>
+        [[100, 100]],
+      '<div class="m" style="height:10px;overflow:auto"><br></div>' =>
+        [[1024, 22]],
+      '<div class="m" style="overflow:auto;width:100px;height:100px"><div style="position:relative;left:-200px;height:300px;width:50px"></div></div>' =>
+        [[100, 300]]
+    )
+  end
+
+  # …and one wholly past the edge a box scrolls FROM is none in either axis (CSS Overflow 3 §2.2, the unreachable region;
+  # Chrome — Firefox makes this page 3022 tall).
+  it 'counts no box wholly in the unreachable region' do
+    expect_regions('<div style="position:absolute;left:-9999px;top:3000px">a</div>' => [[1024, 768]])
+  end
+
+  # …nor one clipped or scaled to no area: a collapsed menu, a `scale(0)` popup.
+  it 'counts no box clipped or scaled to no area' do
+    expect_regions(
+      '<div style="position:absolute;top:900px;width:50px;height:50px;transform:scale(0)"></div>'                                                                     => [[1024, 768]],
+      '<div class="m" style="overflow:auto;height:100px;position:relative"><div style="position:absolute;top:900px;width:50px;height:0;overflow:hidden">a</div></div>' => [[1024, 100]],
+      '<div class="m" style="overflow:auto;height:100px;position:relative"><div style="position:absolute;top:900px;width:0;height:50px;overflow:hidden">a</div></div>' => [[1024, 100]],
+      '<div class="m" style="overflow:auto;height:100px"><div style="height:0;overflow:hidden;margin-top:300px">a</div></div>'                                        => [[1024, 300]]
+    )
+  end
+
+  # Glyphs taller than their line-height reach past the line, and are scrollable — with no end padding after them.
+  it 'counts glyphs taller than their line' do
+    expect_regions(
+      '<div class="m" style="overflow:auto;line-height:12px;font-size:16px">a</div>' =>
+        [[1024, 17]],
+      '<div class="m" style="overflow:auto"><p style="margin:0;line-height:10px">a</p></div>' =>
+        [[1024, 16]],
+      '<div class="m" style="overflow:auto;padding:5px;line-height:10px">a</div>' =>
+        [[1024, 21]]
+    )
+  end
+
+  # An `<svg>`'s graphics are no scrollable overflow, a `<foreignObject>` among them, though they are drawn outside it.
+  it 'counts nothing an svg draws' do
+    svg = '<svg style="display:block;overflow:visible" width="70" height="100"><rect width="50" height="300"/><foreignObject x="5" y="5" width="50" height="300"><p>x</p></foreignObject></svg>'
+    expect_regions(%(<div class="m" style="overflow:auto;width:150px;height:100px">#{svg}</div>) => [[150, 100]])
+  end
+
+  # What a `<foreignObject>` holds is measured where its `<svg>` was laid out: in a sticky box, whose sticking is of how far its
+  # scroller scrolls, the two asked for each other without end.
+  it 'measures a foreignObject in a sticky box' do
+    svg = '<svg width="100" height="100" style="display:block"><foreignObject width="50" height="50"><p>x</p></foreignObject></svg>'
+    expect_regions(%(<div class="m" style="overflow:auto;width:200px;height:200px"><div style="position:sticky;top:0">#{svg}</div><div style="height:400px"></div></div>) => [[200, 500]])
+  end
+
+  # A sticky box holds for as long as its scroller has content to scroll, whatever that content is — bare text, a transformed
+  # box, an absolute one in a child — its own transform among it. (Chrome and Firefox: where `#s` is with the scroller at its
+  # end.)
+  it 'holds a sticky box for all its scroller scrolls' do
+    sticky = '<div id="s" style="position:sticky;top:0;height:20px"></div>'
+    {
+      "#{sticky}a<br>b<br>c<br>d"                                                                                           => 0,
+      "#{sticky}<div style='transform:translateY(100px);height:30px'></div>"                                                => 0,
+      "#{sticky}<div style='position:relative'><div style='position:absolute;top:50px;height:100px;width:9px'></div></div>" => 0,
+      '<div id="s" style="position:sticky;top:0;height:50px"></div>a'                                                       => -10,
+      '<div id="s" style="position:sticky;top:130px;height:20px;transform:scale(1.3)"></div>'                               => 17
+    }.each do |body, y|
+      html = %(<!DOCTYPE html><meta charset="utf-8"><body style="margin:0"><div id="o" style="overflow:auto;height:40px;font:16px/20px monospace">#{body}</div></body>)
+      session = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [html]] })
+      session.visit '/'
+      expect(session.evaluate_script('(o.scrollTop = 1000, s.getBoundingClientRect().y)')).to be_within(0.05).of(y), body
+    end
   end
 end

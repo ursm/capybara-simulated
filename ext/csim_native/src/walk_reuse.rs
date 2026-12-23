@@ -173,13 +173,13 @@ impl WalkReuse {
         }
         let by_nid = built.inputs.iter().enumerate().filter(|(_, r)| r.nid >= 0.0).map(|(i, r)| (r.nid.to_bits(), i)).collect();
         let reach = reaches(&built.inputs, &built.extents, &ends);
-        let KeptPass { inputs, runs, run_texts, grids, inlines, extents, anon, inline_nids, walked, paint, counted } = built;
-        self.last = Some(Prior { inputs, runs, run_texts, grids, inlines, extents, anon, inline_nids, by_nid, ends, ids, reach, walked, paint, counted });
+        let KeptPass { inputs, runs, run_texts, grids, inlines, extents, inline_nids, walked, paint, counted } = built;
+        self.last = Some(Prior { inputs, runs, run_texts, grids, inlines, extents, inline_nids, by_nid, ends, ids, reach, walked, paint, counted });
     }
 }
 
-// What of a pass `keep` keeps: the walk's streams as it built them, what it knew of each record, the anonymous boxes and
-// inline boxes it named to the JS side, and the epoch it walked at.
+// What of a pass `keep` keeps: the walk's streams as it built them, what it knew of each record, the element each
+// inline table entry is of, and the epoch it walked at.
 pub(crate) struct KeptPass {
     pub(crate) inputs: Vec<Input>,
     pub(crate) runs: Vec<Run>,
@@ -187,7 +187,6 @@ pub(crate) struct KeptPass {
     pub(crate) grids: Vec<f64>,
     pub(crate) inlines: Vec<InlineBox>,
     pub(crate) extents: Vec<Extent>,
-    pub(crate) anon: Vec<[f64; 4]>,
     pub(crate) inline_nids: Vec<f64>,
     pub(crate) walked: u64,
     pub(crate) paint: Vec<crate::walk::PaintMark>,
@@ -272,8 +271,8 @@ pub(crate) fn splice_mismatch(a: &crate::walk::Built, b: &crate::walk::Built) ->
     if let Some(k) = (0..a.inlines.len()).find(|&k| !a.inlines[k].same(&b.inlines[k])) {
         return Some(format!("inline entry {k} spliced differently"));
     }
-    if a.anon != b.anon || a.inline_nids.iter().map(|v| v.to_bits()).ne(b.inline_nids.iter().map(|v| v.to_bits())) {
-        return Some("anonymous boxes or inline boxes named differently".to_owned());
+    if a.inline_nids.iter().map(|v| v.to_bits()).ne(b.inline_nids.iter().map(|v| v.to_bits())) {
+        return Some("inline boxes named differently".to_owned());
     }
     None
 }

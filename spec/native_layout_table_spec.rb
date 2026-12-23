@@ -1485,21 +1485,14 @@ RSpec.describe 'native layout table' do
     end
   end
   # A FIXED-layout table's first-row cell with a percentage padding: its column is its declared width plus its
-  # horizontal edges resolved against the width being shared out — native resolves the cell's pairs and programs at
-  # that width.
-  # SHARED: Chrome counts a percentage padding as NOTHING in that computation (`padding: 0 10%` beside `width: 100px`
-  # is a 100px column there, 180 here; `max(5%, 30px)` counts 30 in both).
+  # horizontal edges, a percentage counting as nothing (`max(5%, 30px)` as 30: Chrome).
   it 'lays out a fixed table whose first-row cell has a percentage padding natively' do
     [
-      ['<table style="table-layout:fixed;width:400px;border-spacing:0;font:16px monospace"><tr><td id="m" style="width:100px;padding:0 10%">a</td><td>b</td></tr></table>', 180, 100],
-      ['<table style="table-layout:fixed;width:400px;border-spacing:0;font:16px monospace"><tr><td style="width:100px;padding:0 max(5%, 30px)">a</td><td id="m">b</td></tr></table>', 240, nil]
-    ].each do |body, w, chrome|
+      ['<table style="table-layout:fixed;width:400px;border-spacing:0;font:16px monospace"><tr><td id="m" style="width:100px;padding:0 10%">a</td><td>b</td></tr></table>', 100],
+      ['<table style="table-layout:fixed;width:400px;border-spacing:0;font:16px monospace"><tr><td style="width:100px;padding:0 max(5%, 30px)">a</td><td id="m">b</td></tr></table>', 240]
+    ].each do |body, w|
       expect_layout(body)
-      if chrome
-        expect_shared_gap(laid_out_rect(body)[2], shared: w, chrome: chrome, what: body)
-      else
-        expect(laid_out_rect(body)[2]).to eq(w)   # Chrome
-      end
+      expect(laid_out_rect(body)[2]).to be_within(0.05).of(w), body
     end
   end
   # A table may hold row GROUPS and BARE rows side by side (§17.2.1 wraps neither): the rows stack in render order —
@@ -1602,12 +1595,12 @@ RSpec.describe 'native layout table' do
     expect(laid_out_rect(body)[3]).to eq(98)
     expect_layout(body)
   end
-  # An inline-table holding nothing but a column is as wide as that column (34) under a min-content width, where Chrome
-  # makes it 7.11, the width of the `a` beside it; with room to spare both say 34.
-  it 'gives a column-only inline-table its column under min-content' do
+  # An inline-table holding nothing but a column is as wide as that column (34) with room to spare, and gives it up under a
+  # min-content width, where it is as wide as the `a` beside it.
+  it 'squeezes the column of a column-only inline-table under min-content' do
     body = '<div style="width:min-content">a<table id="m" style="display:inline-table"><colgroup><col style="width:30px"></colgroup></table></div>'
     expect_layout(body)
-    expect_shared_gap(laid_out_rect(body)[2], shared: 34, chrome: 7.11, what: "#{body}: #m's width")
+    expect(laid_out_rect(body)[2]).to be_within(0.05).of(7.11)
   end
 
   # …and takes no hit: what is in the cells does.
@@ -1656,6 +1649,85 @@ RSpec.describe 'native layout table' do
         [[0, 0, 25, 28], [2, 2, 21, 24], [25, 0, 5, 28]],
       '<div style="display:flex;width:30px"><table class="m" style="width:60px;min-width:50px"><tr><td class="m">aa</table><div class="m" style="width:20px"></div></div>' =>
         [[0, 0, 50, 28], [2, 2, 46, 24], [50, 0, 0, 28]]
+    )
+  end
+
+  # A width a cell declares is what its column wants, not what it needs (CSS Tables 3 §3.8.2, the outer min-content width), and
+  # a percentage column has its share of the table before any column has the width of its content.
+  it 'squeezes columns past their declared widths, and gives a percentage column its share' do
+    expect_boxes(
+      '<div style="width:130px"><table class="m" style="border-collapse:collapse"><tr><td class="m" style="width:100px;border:4px solid">a</td><td class="m" style="width:100px;border:4px solid">b</td></tr></table></div>' =>
+        [[0, 0, 130, 32], [2, 2, 63, 28], [65, 2, 63, 28]],
+      '<table style="border-spacing:0"><tr><td class="m" style="padding:0;width:50%">aaa bbb ccc ddd eee fff ggg hhh iii</td><td class="m" style="padding:0">hello world</td></tr></table>' =>
+        [[0, 0, 150, 66], [150, 0, 150, 66]],
+      '<table style="border-spacing:0;width:100%"><tr><td class="m" style="padding:0;width:50%"><div style="width:100%">aaa bbb ccc ddd eee fff ggg hhh iii</div></td><td class="m" style="padding:0">x</td></tr></table>' =>
+        [[0, 0, 150, 66], [150, 0, 150, 66]],
+      '<table style="border-spacing:0;width:100%"><tr><td class="m" style="padding:0;width:50%"><img style="display:block;width:100%;height:20px"></td><td class="m" style="padding:0">x</td></tr></table>' =>
+        [[0, 0, 150, 22], [150, 0, 150, 22]],
+      '<table style="border-spacing:0;width:100%"><tr><td class="m" style="padding:0;width:20%">aa bb cc dd ee ff gg hh</td><td class="m" style="padding:0;width:50%">aa bb cc dd ee ff gg hh aa bb cc dd ee ff gg hh</td><td class="m" style="padding:0">x</td></tr></table>' =>
+        [[0, 0, 60, 88], [60, 0, 150, 88], [210, 0, 90, 88]],
+      '<table class="m" style="border-spacing:4px"><tr><td class="m" colspan=3>abc def ghi</td></tr></table>' =>
+        [[0, 0, 116, 32], [4, 4, 108, 24]],
+      '<table class="m" style="border-spacing:4px"><tr><td>a</td><td>b</td></tr><tr><td class="m" colspan=5>a b c d</td></tr></table>' =>
+        [[0, 0, 77, 60], [4, 32, 69, 24]],
+      '<table class="m" style="border-spacing:4px"><tr><td class="m" colspan=2>A</td><td class="m" style="width:40px">b</td></tr><tr><td class="m" style="width:30px">c</td><td class="m" colspan=2>DE</td></tr></table>' =>
+        [[0, 0, 90, 60], [4, 4, 36, 24], [44, 4, 42, 24], [4, 32, 32, 24], [40, 32, 46, 24]],
+      '<table class="m" style="border-spacing:0"><tr><td class="m" style="width:40px;padding:0">a</td><td class="m" style="width:50px;padding:0">b</td></tr><tr><td colspan="2" style="padding:0">a longer note under both</td></tr></table>' =>
+        [[0, 0, 90, 110], [0, 0, 40, 22], [40, 0, 50, 22]],
+      '<table class="m" style="border-spacing:0"><tr><td class="m" style="width:40px;padding:0">a</td><td class="m" style="padding:0">b</td></tr><tr><td colspan="2" style="padding:0">a longer note under both</td></tr></table>' =>
+        [[0, 0, 230, 44], [0, 0, 40, 22], [40, 0, 190, 22]],
+      '<table><colgroup><col><col class="m" span="2"></colgroup><tr><td style="padding:0">a</td><td colspan="2" style="padding:0">b</td></tr></table>' =>
+        [[14, 2, 10, 22]],
+      '<table class="m" style="border-spacing:0"><tr><td class="m" style="padding:0">id</td><td colspan="2" style="padding:0">hello world</td></tr><tr><td colspan="2" style="padding:0">hello world</td><td class="m" style="width:20px;padding:0">x</td></tr></table>' =>
+        [[0, 0, 211, 44], [0, 0, 106, 22], [191, 22, 20, 22]],
+      '<table class="m" style="border-spacing:0;width:200px"><tr><td colspan="2" style="width:30%;padding:0">abc abc</td><td class="m" style="padding:0">abcd</td></tr><tr><td class="m" style="padding:0">x</td><td colspan="2" style="padding:0">abc abc abc</td></tr></table>' =>
+        [[0, 0, 200, 66], [60, 0, 140, 44], [0, 44, 60, 22]]
+    )
+  end
+
+  # The columns of `table-layout: fixed`: percentages give way where they do not all fit, lengths alone take what is left over,
+  # a percentage padding is none to a column — and a table of a percentage width wants all the room there is.
+  it 'sizes the columns of a fixed table' do
+    expect_boxes(
+      '<table class="m" style="table-layout:fixed;width:100%;border-spacing:0"><tr><td class="m" style="width:50%;padding:0">a</td><td class="m" style="width:100%;padding:0">b</td></tr></table>' =>
+        [[0, 0, 300, 22], [0, 0, 100, 22], [100, 0, 200, 22]],
+      '<table class="m" style="table-layout:fixed;width:100%;border-spacing:0"><tr><td class="m" style="width:60px;padding:0">a</td><td class="m" style="width:50%;padding:0">b</td></tr></table>' =>
+        [[0, 0, 300, 22], [0, 0, 150, 22], [150, 0, 150, 22]],
+      '<table class="m" style="table-layout:fixed;width:100%;border-spacing:0"><tr><td class="m" style="width:200px;padding:0">a</td><td class="m" style="width:60%;padding:0">b</td><td class="m" style="padding:0">c</td></tr></table>' =>
+        [[0, 0, 300, 22], [0, 0, 200, 22], [200, 0, 100, 22], [300, 0, 0, 22]],
+      '<table class="m" style="table-layout:fixed;width:100%;border-spacing:0"><tr><td class="m" style="width:80px;padding:0 10%">a</td><td class="m" style="padding:0">b</td></tr></table>' =>
+        [[0, 0, 300, 22], [0, 0, 80, 22], [80, 0, 220, 22]],
+      '<div class="m" style="float:left"><table class="m" style="table-layout:fixed;width:100%"><tr><td>a</td><td>b</td></tr></table></div>' =>
+        [[0, 0, 300, 28], [0, 0, 300, 28]],
+      '<div class="m" style="width:min-content"><table class="m" style="table-layout:fixed;width:100%;border-spacing:2px"><tr><td>aa bb</td><td>b</td></tr></table></div>' =>
+        [[0, 0, 6, 50], [0, 0, 6, 50]]
+    )
+  end
+
+  # Percentages that leave nothing for a column that wants something ask for a table of no finite width: it takes all it is
+  # offered, the idiom of a stretching column beside one its content sizes.
+  it 'fills its container where percentages leave no room for a column' do
+    expect_boxes(
+      '<table class="m" style="border-spacing:0"><tr><td class="m" style="width:100%;padding:0">a</td><td class="m" style="padding:0">bb</td></tr></table>' =>
+        [[0, 0, 300, 22], [0, 0, 281, 22], [281, 0, 19, 22]],
+      '<table class="m" style="border-spacing:0"><tr><td class="m" style="width:60%;padding:0">a</td><td class="m" style="width:50px;padding:0">bb</td><td class="m" style="width:40%;padding:0">c</td></tr></table>' =>
+        [[0, 0, 300, 22], [0, 0, 168, 22], [168, 0, 19, 22], [188, 0, 112, 22]],
+      '<table class="m" style="border-spacing:0"><tr><td class="m" style="width:100%;padding:0">a</td></tr></table>' =>
+        [[0, 0, 10, 22], [0, 0, 10, 22]],
+      '<div style="white-space:nowrap"><div class="m" style="float:left"><table class="m" style="table-layout:fixed;width:100%"><tr><td>a</td><td>b</td></tr></table></div></div>' =>
+        [[0, 0, 300, 28], [0, 0, 300, 28]]
+    )
+  end
+
+  # A table's min-width and max-width bound what it asks of a shrink-to-fit box, but for what its columns need.
+  it 'bounds what a table contributes by its min-width and max-width' do
+    expect_boxes(
+      '<div class="m" style="float:left"><table class="m" style="max-width:60px;border-spacing:0"><tr><td style="padding:0">aa bb cc</td></tr></table></div>' =>
+        [[0, 0, 60, 44], [0, 0, 60, 44]],
+      '<div class="m" style="float:left"><table class="m" style="min-width:200px;border-spacing:0"><tr><td style="padding:0">aa bb cc</td></tr></table></div>' =>
+        [[0, 0, 200, 22], [0, 0, 200, 22]],
+      '<div class="m" style="float:left"><table class="m" style="max-width:10px;border-spacing:0"><tr><td style="padding:0">aa bb cc</td></tr></table></div>' =>
+        [[0, 0, 19, 66], [0, 0, 19, 66]]
     )
   end
 end

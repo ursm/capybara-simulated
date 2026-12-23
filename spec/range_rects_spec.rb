@@ -26,6 +26,22 @@ RSpec.describe 'range rects' do
     got.size == want.size && got.zip(want).all? {|g, w| g.zip(w).all? {|a, b| (a - b).abs <= 0.5 } }
   end
 
+  # Where the lines of the `.m`s of shapes start and how wide they are, each laid out in 300px of 16px/22px monospace.
+  def expect_line_text(shapes)
+    sections = shapes.keys.map {|body| "<section>#{body}</section>" }.join
+    page = "<!DOCTYPE html><meta charset=utf-8><style>body { margin: 0 } section { width: 300px; font: 16px/22px monospace; overflow: hidden }</style>#{sections}"
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [page]] })
+    session.visit '/'
+    got = session.evaluate_script(<<~JS)
+      [...document.querySelectorAll('section')].map((s) => [...s.querySelectorAll('.m')].map((m) => {
+        const range = document.createRange();
+        range.selectNodeContents(m);
+        return [...range.getClientRects()].map((r) => [r.x, r.width].map(Math.round));
+      }))
+    JS
+    expect(shapes.keys.zip(got).to_h).to eq(shapes)
+  end
+
   it 'reports a text node per line fragment, with the white space its line renders, under its transforms' do
     s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] }).tap {|session| session.visit '/' }
     got = s.evaluate_script(<<~JS)
@@ -92,5 +108,22 @@ RSpec.describe 'range rects' do
       session.evaluate_script('[[80, 10], [80, 30], [80, 50], [5, 70]].map(([x, y]) => { const c = document.caretPositionFromPoint(x, y); return [c.offsetNode.nodeName, c.offset]; })')
     end
     expect(got).to eq([['#text', 5], ['#text', 5], ['#text', 1], ['DIV', 2]])
+  end
+
+  # The space a line starts with is no part of it — beside a float, after an indent, or inside the opening edge of an inline
+  # box — where one after a letter is, whatever edge comes between. (Chrome and Firefox, `[x, width]`.)
+  it 'leaves out the space a line starts with, wherever the line starts' do
+    expect_line_text(
+      '<div style="float:left;width:40px;height:30px"></div><p class="m" style="margin:0"> hello world</p>' =>
+        [[[40, 106]]],
+      '<div style="float:left;width:40px;height:30px"></div> <span class="m"> hello</span>' =>
+        [[[40, 48]]],
+      '<span class="m" style="padding:0 3px"> hello</span>' =>
+        [[[3, 48]]],
+      'a<span class="m" style="padding:0 3px"> hello</span>' =>
+        [[[13, 58]]],
+      '<div style="text-indent:20px"><b class="m"> hello</b></div>' =>
+        [[[20, 48]]]
+    )
   end
 end
