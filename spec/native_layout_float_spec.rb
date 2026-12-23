@@ -646,4 +646,27 @@ RSpec.describe 'native layout float' do
       %(<div style="width:300px">aaa <span style="float:left">#{sticky}</span>bbb</div>)
     ].each {|body| expect_layout(body) }
   end
+
+  # A float is placed no higher than the one before it (CSS 2.1 §9.5.1, rule 5), though a gap above would take it; and one
+  # of no width is in the way of nothing, not even of one wider than the box.
+  it 'places a float no higher than the last' do
+    expect_boxes(
+      '<div class="m" style="float:left;width:200px;height:20px"></div><div class="m" style="float:left;width:200px;height:20px"></div><div class="m" style="float:left;width:50px;height:20px"></div><div class="m" style="float:left;width:50px;height:20px"></div>' =>
+        [[0, 0, 200, 20], [0, 20, 200, 20], [200, 20, 50, 20], [250, 20, 50, 20]],
+      '<div class="m" style="float:left;width:200px;height:20px"></div><div class="m" style="float:right;width:200px;height:20px"></div><div class="m" style="float:left;width:50px;height:20px"></div>' =>
+        [[0, 0, 200, 20], [100, 20, 200, 20], [0, 20, 50, 20]],
+      '<div class="m" style="float:left;width:0;height:40px"></div><div class="m" style="float:left;width:400px;height:20px"></div>' =>
+        [[0, 0, 0, 40], [0, 0, 400, 20]]
+    )
+  end
+
+  # A float asks which band has room for it of the floats that end below it alone: a page of thousands is laid out in the
+  # time of its floats, not of their pairs (3,000 took 3.6 seconds, and take a fiftieth of one).
+  it 'lays out thousands of floats in no more than their time' do
+    session = simulated_session(page('<div style="float:left;width:40px;height:20px"></div>' * 3000))
+    session.visit '/'
+    from = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    expect(session.evaluate_script('document.documentElement.scrollHeight')).to eq(2400)
+    expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - from).to be < 1
+  end
 end

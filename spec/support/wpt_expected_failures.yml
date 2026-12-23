@@ -60913,8 +60913,6 @@ html/canvas/element/manual/shadows/canvas_shadows_system_colors.html:
 - "== html/canvas/element/manual/shadows/canvas_shadows_system_colors-expected.html"
 html/canvas/element/manual/text/canvas.2d.direction.inherit.disconnected.canvas.html:
 - "== html/canvas/element/manual/text/canvas.2d.direction-ref.html"
-html/canvas/element/manual/transformations/canvas_transformations_reset_001.html:
-- "== html/canvas/element/manual/transformations/canvas_transformations_reset_001-ref.html"
 html/canvas/element/manual/wide-gamut-canvas/canvas-display-p3-drawImage-ImageBitmap-Blob.html:
 - Adobe-RGB-FF0000CC.png, Context display-p3, ImageData display-p3, cropSource=true
 - Adobe-RGB-FF0000CC.png, Context display-p3, ImageData srgb, cropSource=false

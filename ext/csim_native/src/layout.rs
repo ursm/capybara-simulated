@@ -4943,25 +4943,26 @@ fn float_band(items: &[FloatItem], y: f64, h: f64, left: f64, right: f64) -> (f6
 // float that doesn't fit beside the ones there drops to, and where a line too narrow for its first word
 // starts. The band only widens at a float bottom, so this scans those, not pixels.
 fn float_fit_y(items: &[FloatItem], y: f64, w: f64, left: f64, right: f64, h: f64) -> f64 {
-    if items.is_empty() {
-        return y;
-    }
-    let mut stops = vec![y];
-    for f in items {
-        if f.bottom > y {
-            stops.push(f.bottom);
-        }
-    }
-    stops.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    for &at in &stops {
+    let mut at = y;
+    loop {
         let (bl, br) = float_band(items, at, h, left, right);
-        if br - bl >= w - LINE_FIT_EPS {
-            return at; // (…to the line's tolerance, `LINE_FIT_EPS`: a float exactly as wide as the band fits it)
+        // (…to the line's tolerance, `LINE_FIT_EPS`: a float exactly as wide as the band fits it — and what is wider than
+        // the whole box fits as well where nothing narrows it as anywhere further down, beside a float of no width too)
+        if br - bl >= w - LINE_FIT_EPS || (bl <= left && br >= right) {
+            return at;
         }
+        let next = next_float_bottom(items, at);
+        if next == at {
+            return at;
+        }
+        at = next;
     }
-    *stops.last().unwrap()
 }
-
+// …the nearest float bottom below `y` (`y` where there is none).
+fn next_float_bottom(items: &[FloatItem], y: f64) -> f64 {
+    let next = items.iter().map(|f| f.bottom).filter(|&b| b > y).fold(f64::INFINITY, f64::min);
+    if next.is_finite() { next } else { y }
+}
 // Where a box with `clear` starts: at or below every float bottom on the side(s) it named (`clear`:
 // CLEAR_LEFT / CLEAR_RIGHT / CLEAR_BOTH).
 fn clearance_y(items: &[FloatItem], y: f64, clear: u8) -> f64 {
@@ -5035,13 +5036,14 @@ fn measure_float(
         mb: Input::m(cn.mb),
     }
 }
-// Place a float whose MARGIN box hangs from `top0` (§9.5.1): below the floats it clears, then at the first y where
-// the band is wide enough for it, against that band's edge on its side. The rectangle joins the context and the
+// Place a float whose MARGIN box hangs from `top0` (§9.5.1): no higher than the top of the float before it (rule 5) — so
+// than any before it, `items` being in document order — below the floats it clears, then at the first y where the band is
+// wide enough for it, against that band's edge on its side. The rectangle joins the context and the
 // box's border-box origin comes back. Its own margins never collapse with anything (§8.3.1).
 fn place_float(items: &mut Vec<FloatItem>, f: &FloatBox, top0: f64, cl: f64, cr: f64) -> (f64, f64) {
     let outer = f.w + f.ml + f.mr;
     let outer_h = f.h + f.mt + f.mb;
-    let mut mtop = top0;
+    let mut mtop = items.last().map_or(top0, |last| top0.max(last.top));
     if f.clear != 0 {
         mtop = mtop.max(clearance_y(items, mtop, f.clear));
     }
