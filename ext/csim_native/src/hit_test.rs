@@ -666,10 +666,14 @@ impl<'a> Painting<'a> {
         self.arena.get(root)?.children.iter().copied().find(|&c| self.arena.get(c).is_some_and(|n| n.is_html_named("body") || n.is_html_named("frameset")))
     }
     // An element that paints REPLACED content over its box — an image, a canvas, a video, a nested browsing context, a
-    // `<select>`'s face — which appendix E paints with the lines. (A button's or an input's is text, which is not
+    // drop-down's face — which appendix E paints with the lines. (A button's or an input's is text, which is not
     // hit-tested.)
     fn paints_replaced(&self, id: NodeId) -> bool {
-        self.arena.get(id).is_some_and(|n| matches!(n.rendering_tag(), "img" | "canvas" | "video" | "iframe" | "embed" | "object" | "select"))
+        self.arena.get(id).is_some_and(|n| match n.rendering_tag() {
+            // (…a `multiple` one of a single row too, which HTML §15.5.16 lets be one)
+            "select" => self.arena.select_display_size(id) == 1,
+            tag => matches!(tag, "img" | "canvas" | "video" | "iframe" | "embed" | "object")
+        })
     }
     fn hits(&self, id: NodeId, x: f64, y: f64, clipped: &mut ClippedOff) -> bool {
         let Some(s) = self.style(id) else { return false };

@@ -1209,10 +1209,12 @@ impl RealmArena {
 }
 
 // What a user does to an option (`optionPick`'s `how`): picks it, unpicks it, or clicks it in the select's list — which
-// toggles it in a multiple select's and picks it in a single select's.
+// picks it, alone in a multiple select's list box, and toggles it in its picker or in a list box of `appearance:
+// base-select` — or toggles it in a multiple select's, a click with the control key held (Chrome).
 const PICK: u32 = 0;
 const UNPICK: u32 = 1;
 const CLICK: u32 = 2;
+const TOGGLE: u32 = 3;
 
 // __dom.optionPick(option, how) -> `[select, changed]`, or undefined where the user picks nothing (a disabled option, one
 // in a disabled select, a click on one in none): what a user's pick of an option did — its select (null for none), every
@@ -1224,23 +1226,28 @@ fn option_pick(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     let Some(cid) = crate::dom::dom(scope).arena.get(option).filter(|n| n.is_html_named("option")).map(|n| n.realm) else { return };
     let arena = crate::dom::realm(scope, cid);
     let select = arena.option_select(option);
-    if select.is_some_and(|s| arena.option_disabled(option) || arena.is_actually_disabled(s)) || (select.is_none() && how == CLICK) {
+    if select.is_some_and(|s| arena.option_disabled(option) || arena.is_actually_disabled(s)) || (select.is_none() && matches!(how, CLICK | TOGGLE)) {
         return;
     }
     // (…the driver's own pick, with no event of a press before it, is a user's press on the option all the same — a
     // mousedown in the select's list — and activates its window as one does: HTML "activation notification"; a click in
     // the list had its own)
-    if how != CLICK {
+    if !matches!(how, CLICK | TOGGLE) {
         arena.activation_notify(cid);
     }
     let selected = arena.get(option).is_some_and(|n| n.state & STATE_SELECTED != 0);
     let multiple = select.is_some_and(|s| arena.get(s).is_some_and(|n| n.plain_attr("multiple").is_some()));
+    let base = |s: NodeId| crate::style::primary_style(arena, s).is_some_and(|css| css.get_box().clone_appearance() == style::values::computed::Appearance::BaseSelect);
+    let alone = how == CLICK && select.is_some_and(|s| arena.select_display_size(s) > 1 && !base(s));
     let on = match how {
         UNPICK => false,
-        CLICK if multiple => !selected,
+        CLICK | TOGGLE if multiple && !alone => !selected,
         _ => true,
     };
-    let changed = arena.user_pick(select, option, on);
+    let changed = match select.filter(|_| alone) {
+        Some(select) => arena.select_option(select, |_, _, o| o == option),
+        None => arena.user_pick(select, option, on),
+    };
     if let Some(select) = select.filter(|_| how != UNPICK || !changed.is_empty()) {
         if let Some(had) = arena.get(select).map(|n| n.state).filter(|s| s & STATE_USER_INTERACTED == 0) {
             arena.set_state(select, had | STATE_USER_INTERACTED);

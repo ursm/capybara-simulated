@@ -293,7 +293,8 @@ pub(crate) struct Input {
     // (`paragraph_rtl`), not the block's, and its lines start, align and indent from that side; `bidi-override` and
     // `isolate-override`, where its inline content is overridden to its direction.
     pub(crate) unicode_bidi: u8,
-    // Whether a text block that nothing makes a line of has one all the same, of its strut alone (walk.rs `keeps_line`).
+    // Whether a text block that nothing makes a line of has one all the same, of its strut alone (walk.rs `keeps_line`) —
+    // and a `<textarea>` one after those of its text, for the caret (`control_text`).
     pub(crate) keeps_line: bool,
     // A box its contents give no baseline: layout containment's (CSS Contain 2 §3.3), and skipped contents' (walk.rs
     // `contents_block`).
@@ -548,6 +549,7 @@ pub(crate) struct Input {
     // field's placeholder, which the field clips and never scrolls to (Chrome: an `<input>`'s scrollWidth is its
     // clientWidth whatever placeholder it shows; a `<textarea>`'s grows with one).
     pub(crate) text_overflows: bool,
+    // Its content's size — and of a `<textarea>` its text sizes, no replaced box, the least that is: its caret's.
     pub(crate) intrinsic_w: f64,
     pub(crate) intrinsic_h: f64,
     // An OUT-OF-FLOW box (`out_of_flow`), positioned by `place_out_of_flow`: the record index of its CONTAINING
@@ -2090,10 +2092,13 @@ fn control_lines(i: usize, n: &Input, w: f64, chrome: Option<f64>, runs: &[Run],
     let content_w = n.content_w(w);
     let indent = (bounded(n.indent_px + n.indent_frac * content_w, n.indent_math, content_w), n.indent_hanging, n.indent_each_line, n.indent_spent);
     let style = LineStyle { ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), unicode_bidi: n.unicode_bidi, indent, pct_h: f64::NAN, over_is_end: n.over_is_end() };
-    let Some(ll) = line_layout(&runs[rs..re], &run_texts[rs..re], n.strut_lh, n.strut_asc, content_w, &mut Vec::new(), &[], 0.0, content_w, 0.0, style) else {
+    let Some(mut ll) = line_layout(&runs[rs..re], &run_texts[rs..re], n.strut_lh, n.strut_asc, content_w, &mut Vec::new(), &[], 0.0, content_w, 0.0, style) else {
         failed.set(true);
         return;
     };
+    if n.keeps_line {
+        ll.add_line(n);
+    }
     let top = match (n.control_baseline, chrome, ll.first) {
         (1, Some(baseline), Some((line_top, base))) => baseline - line_top - base,
         _ => n.bt + n.pt,
@@ -4602,6 +4607,15 @@ struct LineLayout {
     texts: Vec<TextRow>,
 }
 
+impl LineLayout {
+    // A line of nothing but the strut of the block `n`, after the others.
+    fn add_line(&mut self, n: &Input) {
+        self.last = Some((self.height, if n.over_is_end() { n.strut_lh - n.strut_asc } else { n.strut_asc }));
+        self.first = self.first.or(self.last);
+        self.height += n.strut_lh;
+    }
+}
+
 // `\p{L}\p{N}`, the general categories the hyphen-break rule is spelled in — read from regex-syntax's tables
 // (`unicode.rs` parses the classes), never from Rust std. The Unicode tables in this process disagree and move
 // independently: rustc's `char::is_alphabetic` knows 4662 code points this V8 does not, and
@@ -6194,7 +6208,7 @@ fn measure_contents(
     // container's sizing gave it, a stretch included: re-deriving it here undid that, 27.7 where Chrome stretches a list
     // box across a 300px column)
     let (w, imposed_h) = if inputs[i].get().lays_out_children {
-        (w, replaced_box(&inputs[i].get().with_imposed_height(imposed_h), w).1)
+        (w, replaced_height(&inputs[i].get().with_imposed_height(imposed_h), w))
     } else {
         (w, imposed_h)
     };
@@ -6419,10 +6433,8 @@ fn measure_contents(
             let floats_before = fc.items.len();
             match line_layout(local, &run_texts[rs..re], n.strut_lh, n.strut_asc, content_w, &mut fc.items, &inline_floats, cl, cr, bfc_top, LineStyle {ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), unicode_bidi: n.unicode_bidi, indent: (bounded(n.indent_px + n.indent_frac * content_w, n.indent_math, content_w), n.indent_hanging, n.indent_each_line, n.indent_spent), pct_h: pct_h_basis, over_is_end: n.over_is_end()}) {
                 Some(mut ll) => {
-                    if n.keeps_line && ll.last.is_none() {
-                        ll.height = n.strut_lh;
-                        ll.first = Some((0.0, if n.over_is_end() { n.strut_lh - n.strut_asc } else { n.strut_asc }));
-                        ll.last = ll.first;
+                    if n.keeps_line && (ll.last.is_none() || n.form_control) {
+                        ll.add_line(&n);
                     }
                     // The inline boxes' fragments, into this box's border-box frame (`place` moves them on).
                     store_frags(i, ll.frags.iter().map(|&(idx, r)| [idx as f64, n.bl + n.pl + r[0], content_top_rel + r[1], r[2], r[3]]).collect());
@@ -6501,7 +6513,8 @@ fn measure_contents(
         };
         let content_h = match columns {
             Some(plan) => break_columns(i, &n, plan, content_top_rel + content_h, n.most_content_h(), inputs, children, boxes),
-            None => content_h,
+            // (…a text area's no shorter than its caret, however small the placeholder it shows)
+            None => content_h.max(n.intrinsic_h),
         };
         // What the lines alone came to — the auto height, and a table cell's `natural_h` (whose declared height
         // is a FLOOR the content grows past, §17.5.3).
@@ -9638,7 +9651,8 @@ fn content_intrinsic(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: 
         }
     }
     let (min, max) = match n.display {
-        DISPLAY_TEXT_BLOCK => runs_intrinsic(&n, inputs, runs, run_texts, grids, children),
+        // (…a text area's no narrower than its caret)
+        DISPLAY_TEXT_BLOCK => runs_intrinsic(&n, inputs, runs, run_texts, grids, children).map(|(min, max)| (min.max(n.intrinsic_w), max.max(n.intrinsic_w))),
         // …a LIST BOX excepted: its rows ARE CSS content, and its min-content width (`min_content_width`) is
         // theirs rather than the control's own width.
         _ if n.replaced && !n.lays_out_children => Some((0.0, 0.0)), // a replaced box holds no CSS content
@@ -10347,11 +10361,12 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
     Some((min.max(0.0), max.max(0.0)))
 }
 
-// Whether a box hangs from a line by its bottom margin edge whatever is in it: a scroll container (CSS 2.1 §10.8.1), but
-// for a BUTTON, which is a button however it scrolls, a flex or grid container, which has its items'
-// (`set_item_baselines`), and a table, which has its first row's.
+// Whether a box hangs from a line by its bottom margin edge whatever is in it: a scroll container (CSS 2.1 §10.8.1), or a
+// `<textarea>` its text sizes, as one of its own size does (`control_baseline`) — but for a BUTTON, which is a button
+// however it scrolls, a flex or grid container, which has its items' (`set_item_baselines`), and a table, which has its
+// first row's.
 fn hangs_by_edge(k: &Input) -> bool {
-    k.scrolls_y && !k.is_button && !matches!(k.display, DISPLAY_FLEX | DISPLAY_GRID | DISPLAY_TABLE)
+    (k.scrolls_y || (k.form_control && !k.replaced)) && !k.is_button && !matches!(k.display, DISPLAY_FLEX | DISPLAY_GRID | DISPLAY_TABLE)
 }
 // The baseline box `b` of record `k` gives by itself, its first or its `last`: within its border box where it scrolls,
 // and none where its contents give none.
@@ -10908,9 +10923,11 @@ fn place_out_of_flow(
     let ratio_sets_height = n.aspect > 0.0 && (!is_auto(o.width) || stretched);
     // …a REPLACED box excepted: its height is its own intrinsic size, which §10.6.5 keeps whatever the insets say — a form
     // control is none, and fills the room as any box does (Chrome and Firefox: an `inset: 0` checkbox over a card is as large
-    // as the card), but for an image button's image, the one of them with a ratio. An intrinsic-size height is no `auto` either: it is the content's, between the insets or not, and the auto margins centre it in
-    // what is left.
-    let replaced = n.replaced && !(n.form_control && !n.ratio);
+    // as the card), its preferred ratio too, but for an image button's image, the one of them with a natural ratio and
+    // no baseline of a control's. An intrinsic-size height is no `auto` either: it is the content's, between the insets or
+    // not, and the auto margins centre it in what is left.
+    let replaced = n.replaced && !(n.form_control && (!n.ratio || n.control_baseline != 0));
+    let as_box = Input { replaced, ..n };
     let fills_v = stretched_v && is_auto(o.height) && o.height_kw == 0 && !replaced && !ratio_sets_height;
     let imposed = if fills_v { (avail_h - mt - mb).max(0.0) } else { f64::NAN };
     // (…no shorter than its content where it has a ratio and its `min-height` is `auto`: the automatic minimum, CSS Sizing 4
@@ -10926,7 +10943,7 @@ fn place_out_of_flow(
     }
     let auto_w = if (stretched && n.width_kw == 0) || (n.replaced && n.ratio_only) {
         // (…the room its content has none of where its own edges are wider than it)
-        within_height_bounds(&o, fill_w.max(o.edges_x()))
+        within_height_bounds(&as_box.outer(), fill_w.max(o.edges_x()))
     } else if !is_auto(o.width) {
         // A DECLARED width: `used_width` answers from the declaration and discards `auto_w`, so the
         // shrink-to-fit measure is not merely wasted work (an O(subtree) walk per out-of-flow box) — asked, it
@@ -10947,8 +10964,15 @@ fn place_out_of_flow(
             }
         }
     };
-    let sized = Input { replaced: if stretched { replaced } else { n.replaced }, ..sized };
+    let sized = Input { replaced: if stretched || (fills_v && n.aspect > 0.0) { replaced } else { n.replaced }, ..sized };
     let w = ratio_floor(c, used_width(&sized, auto_w), inputs, runs, run_texts, grids, children);
+    // (…and the height its ratio makes of that where the width's own bounds hold it off the one the insets' height makes:
+    // Chrome's and Firefox's `top: 0; bottom: 0; aspect-ratio: 2; max-width: 140px` box in 100px is 140 x 70)
+    let bounded_by = |bound: f64| !is_auto(bound) && w == bound;
+    let imposed = match ratio_width(&sized).filter(|&of_height| fills_v && of_height != w) {
+        Some(_) if { let (least, most) = sized.width_bounds(); bounded_by(least) || bounded_by(most) } => as_box.ratio_height(w).unwrap_or(imposed),
+        _ => imposed,
+    };
     drop(held);
     measure(c, w, imposed, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
     // (…the size it was laid out at, which a table's columns can have grown past the width asked)

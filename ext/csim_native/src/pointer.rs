@@ -794,7 +794,8 @@ const FIRE_DRAG: u32 = 7;
 const DRAG_END: u32 = 8;
 const BUBBLES: u32 = 1;
 const CANCELABLE: u32 = 2;
-// (…`number` a CARET's focus — 1 where the host is to be focused — or a COLLAPSE's offset)
+// (…`number` a CARET's focus — 1 where the host is to be focused — a COLLAPSE's offset, or a PICK's: 1
+// where the press's default action was prevented)
 fn step_value<'s>(scope: &mut v8::PinScope<'s, '_>, step: Step, number: u32) -> v8::Local<'s, v8::Value> {
     let (kind, el) = match step {
         Step::Fire(f) => return fire_value(scope, f),
@@ -809,7 +810,7 @@ fn step_value<'s>(scope: &mut v8::PinScope<'s, '_>, step: Step, number: u32) -> 
     };
     let kind = v8::Integer::new_from_unsigned(scope, kind).into();
     let el = crate::dom::node_value(scope, Some(el));
-    if matches!(step, Step::Caret(_) | Step::Collapse(..)) {
+    if matches!(step, Step::Caret(_) | Step::Collapse(..) | Step::Pick(_)) {
         let number = v8::Integer::new_from_unsigned(scope, number).into();
         return v8::Array::new_with_elements(scope, &[kind, el, number]).into();
     }
@@ -903,6 +904,7 @@ fn answer_next(scope: &mut v8::PinScope<'_, '_>, mut rv: v8::ReturnValue<'_, v8:
                     u32::from(crate::focus::document_focus(&d.arena, host) != Some(host))
                 }
                 Step::Collapse(_, offset) => offset,
+                Step::Pick(_) => u32::from(d.mouse.held_prevented),
                 _ => 0,
             };
             let value = step_value(scope, step, number);

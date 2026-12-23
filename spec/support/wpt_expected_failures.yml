@@ -61971,8 +61971,6 @@ html/rendering/replaced-elements/the-select-element/customizable-select/min-size
 - "== html/rendering/replaced-elements/the-select-element/customizable-select/min-size-empty-001-ref.html"
 html/rendering/replaced-elements/the-select-element/customizable-select/min-size-empty-002.html:
 - "== html/rendering/replaced-elements/the-select-element/customizable-select/min-size-empty-002-ref.html"
-html/rendering/replaced-elements/the-select-element/select-1-line-height.html:
-- "== html/rendering/replaced-elements/the-select-element/select-1-line-height-ref.html"
 html/rendering/sections/headingoffset-and-headingreset.html:
 - "== html/rendering/sections/headingoffset-and-headingreset-ref.html"
 html/rendering/the-details-element/auto-expand-details-text-fragment.html:
@@ -62004,71 +62002,6 @@ html/rendering/widgets/button-layout/inline-level.html:
 - "== html/rendering/widgets/button-layout/inline-level-ref.html"
 html/rendering/widgets/button-layout/propagate-text-decoration.html:
 - "== html/rendering/widgets/button-layout/propagate-text-decoration-ref.html"
-html/rendering/widgets/field-sizing-input-number.html:
-- 'number: Auto width and auto height with a long text'
-- 'number: Empty value'
-- 'number: Explicit height and auto width'
-- 'number: Text caret is shorter than the placeholder'
-- 'number: Text caret is taller than the placeholder'
-- 'number: Update field-sizing property dynamically'
-html/rendering/widgets/field-sizing-input-text.html:
-- 'email: Auto width and auto height with a long text'
-- 'email: Empty value'
-- 'email: Empty value with a size atttribute'
-- 'email: Explicit height and auto width'
-- 'email: Text caret is shorter than the placeholder'
-- 'email: Text caret is taller than the placeholder'
-- 'email: Update field-sizing property dynamically'
-- 'password: Auto width and auto height with a long text'
-- 'password: Empty value'
-- 'password: Empty value with a size atttribute'
-- 'password: Explicit height and auto width'
-- 'password: Text caret is shorter than the placeholder'
-- 'password: Text caret is taller than the placeholder'
-- 'password: Update field-sizing property dynamically'
-- 'search: Auto width and auto height with a long text'
-- 'search: Empty value'
-- 'search: Empty value with a size atttribute'
-- 'search: Explicit height and auto width'
-- 'search: Text caret is shorter than the placeholder'
-- 'search: Text caret is taller than the placeholder'
-- 'search: Update field-sizing property dynamically'
-- 'tel: Auto width and auto height with a long text'
-- 'tel: Empty value'
-- 'tel: Empty value with a size atttribute'
-- 'tel: Explicit height and auto width'
-- 'tel: Text caret is shorter than the placeholder'
-- 'tel: Text caret is taller than the placeholder'
-- 'tel: Update field-sizing property dynamically'
-- 'text: Auto width and auto height with a long text'
-- 'text: Empty value'
-- 'text: Empty value with a size atttribute'
-- 'text: Explicit height and auto width'
-- 'text: Text caret is shorter than the placeholder'
-- 'text: Text caret is taller than the placeholder'
-- 'text: Update field-sizing property dynamically'
-- 'url: Auto width and auto height with a long text'
-- 'url: Empty value'
-- 'url: Empty value with a size atttribute'
-- 'url: Explicit height and auto width'
-- 'url: Text caret is shorter than the placeholder'
-- 'url: Text caret is taller than the placeholder'
-- 'url: Update field-sizing property dynamically'
-html/rendering/widgets/field-sizing-select.html:
-- 'dropdown: Change the field-sizing value dynamically'
-- 'dropdown: The width should depend on the selected OPTION'
-- 'listbox: Change the field-sizing value dynamically'
-- 'listbox: The size attribute value is ignored'
-- 'listbox: The size depend on the content'
-html/rendering/widgets/field-sizing-textarea.html:
-- Auto width and auto height with a long text
-- Empty value
-- Empty value with cols/rows
-- Explicit height and auto width
-- Explicit width and auto height
-- Text caret is shorter than the placeholder
-- Text caret is taller than the placeholder
-- Update field-sizing property dynamically
 html/rendering/widgets/placeholder-text-overflow-ellipsis.html:
 - "!= html/rendering/widgets/placeholder-text-overflow-ellipsis-notref.html"
 html/rendering/widgets/shadow-dom.html:
@@ -62472,6 +62405,8 @@ html/semantics/forms/the-select-element/select-listbox-touch.optional.html:
 - Using touch inputs should not deselect other options in a listbox <select multiple>.
 html/semantics/forms/the-select-element/select-multiple-resize-does-not-autoscroll.html:
 - Resizing <select multiple> should not autoscroll the listbox.
+html/semantics/forms/the-select-element/select-multiple-size-1.html:
+- "!= html/semantics/forms/the-select-element/select-multiple-size-1-ref.html"
 html/semantics/forms/the-select-element/show-picker-being-cv-hidden.html:
 - select showPicker() throws when content-visibility hidden
 html/semantics/forms/the-select-element/show-picker-being-rendered.html:

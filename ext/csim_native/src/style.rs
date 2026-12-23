@@ -3142,7 +3142,15 @@ impl StyleEngine {
                     "0px".to_owned()
                 }
             }
-            // …and a `line-height` other than `normal` — a length stylo computes zoomed, a number it resolves against the
+            // …a native drop-down's `line-height`, `normal` whatever it declares, as its one line is (Chrome and Firefox)
+            PropertyDeclarationId::Longhand(LonghandId::LineHeight)
+                if arena.get(id).is_some_and(|n| crate::walk::native_drop_down(n, style))
+                    && style.get_box().clone_appearance() != style::values::computed::Appearance::BaseSelect
+                    && !arena.is_list_box(id) =>
+            {
+                "normal".to_owned()
+            }
+            // …and any other's other than `normal` — a length stylo computes zoomed, a number it resolves against the
             // zoomed font size — in the element's own coordinate space (CSS Viewport 1 §5): Chrome's and Firefox's
             // `line-height: 15px`, and `1.5` of a 10px font, under `zoom: 2` are `15px`.
             PropertyDeclarationId::Longhand(LonghandId::LineHeight) => {
@@ -4834,6 +4842,7 @@ mod tests {
             ("img", &[("width", "10"), ("height", "20"), ("hspace", "2"), ("vspace", "3"), ("border", "4"), ("align", "absmiddle")]),
             ("img", &[("align", "middle")]),
             ("input", &[("type", "IMAGE"), ("width", "1"), ("height", "2"), ("align", "left"), ("border", "-1")]),
+            ("textarea", &[("wrap", "OFF")]),
             ("canvas", &[("width", "300"), ("height", "150")]),
             ("iframe", &[("frameborder", "0"), ("width", "100%")]),
             ("hr", &[("align", "right"), ("size", "7"), ("color", "green"), ("width", "40")]),

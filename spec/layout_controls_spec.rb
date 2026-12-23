@@ -272,4 +272,83 @@ RSpec.describe 'the layout of form controls' do
         [[0, 0, 60, 19]]
     )
   end
+
+  it "counts a list box's `text-indent` in its width" do
+    expect_boxes(
+      '<select class="m" style="font:inherit" size="2"><option class="m" style="text-indent:20px">abc</option></select>' =>
+        [[0, 0, 55, 48], [1, 1, 53, 23]],
+      '<select class="m" style="font:inherit;text-indent:20px" size="2"><option class="m">abc</option></select>' =>
+        [[0, 0, 55, 48], [1, 1, 53, 23]]
+    )
+  end
+
+  # CSS Sizing 4 §4: a control between its insets fills the room, its other axis through its ratio — within its bounds, which
+  # its ratio carries to the other axis, as a plain box's.
+  it 'takes the ratio of a control from the room it is stretched to' do
+    expect_boxes(
+      '<div style="position:relative;height:100px"><input class="m" style="position:absolute;inset:0;aspect-ratio:2;box-sizing:border-box"></div>' =>
+        [[0, 0, 300, 150]],
+      '<div style="position:relative;height:100px"><textarea class="m" style="position:absolute;left:0;right:0;aspect-ratio:4;box-sizing:border-box"></textarea></div>' =>
+        [[0, 0, 300, 75]],
+      '<div style="position:relative;height:100px"><select class="m" style="position:absolute;top:0;bottom:0;aspect-ratio:2"><option>a</option></select></div>' =>
+        [[0, 0, 200, 100]],
+      '<div style="position:relative;height:100px"><select class="m" size="3" style="position:absolute;inset:0;aspect-ratio:2"><option>a</option></select></div>' =>
+        [[0, 0, 300, 150]],
+      '<div style="position:relative;height:100px"><input type="checkbox" class="m" style="position:absolute;inset:0;margin:0;aspect-ratio:4"></div>' =>
+        [[0, 0, 300, 75]],
+      '<div style="position:relative;height:100px"><input class="m" style="position:absolute;inset:0;aspect-ratio:2;box-sizing:border-box;max-height:40px"></div>' =>
+        [[0, 0, 80, 40]],
+      '<div style="position:relative;height:100px"><input class="m" style="position:absolute;inset:0;aspect-ratio:2;box-sizing:border-box;justify-self:center"></div>' =>
+        [[50, 0, 200, 100]],
+      '<div style="position:relative;height:100px"><div class="m" style="position:absolute;top:0;bottom:0;aspect-ratio:2;max-width:140px"></div></div>' =>
+        [[0, 0, 140, 70]],
+      '<div style="display:flex;width:200px"><select class="m" size="3" style="flex:1;aspect-ratio:2"><option>a</option></select></div>' =>
+        [[0, 0, 200, 100]],
+      '<div style="display:grid;width:200px"><select class="m" size="3" style="aspect-ratio:2"><option>a</option></select></div>' =>
+        [[0, 0, 200, 100]]
+    )
+  end
+
+  # …its options boxes of the page's, where a drop-down's are in none.
+  it 'hits an option of a list box' do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, ['<!doctype html><meta charset=utf-8><body style="margin:0"><select id="l" size="4"><option>a</option><optgroup label="g" id="g"><option id="o">b</option></optgroup></select><select id="d"><option>a</option></select>']] })
+    s.visit '/'
+    hits = s.evaluate_script(<<~JS)
+      [[o, 5], [g, 5], [l, l.offsetHeight - 3], [d, 5]].map(([e, down]) => {
+        const r = e.getBoundingClientRect();
+        return document.elementFromPoint(r.x + 5, r.y + down).id;
+      })
+    JS
+    expect(hits).to eq(%w[o g l d])
+  end
+
+  # …so a click on a multiple select lands on the option at its centre, and picks that alone, as a press in the list does;
+  # an element click of an option toggles it, as WebDriver's does, and so does one with the control key held (Chrome).
+  it 'picks the option of a list box a click lands on' do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, ['<!doctype html><meta charset=utf-8><select id="l" multiple size="3"><option id="a">a</option><option id="b" selected>b</option><option>c</option></select><script>let changes = 0; l.addEventListener("change", () => changes++)</script>']] })
+    s.visit '/'
+    picked = -> { s.evaluate_script('[[...l.selectedOptions].map(o => o.text).join(""), changes]') }
+    list   = s.find('#l')
+
+    list.click
+    expect(picked.call).to eq(['b', 0])
+    s.find('#a').click
+    expect(picked.call).to eq(['ab', 1])
+    list.click
+    expect(picked.call).to eq(['b', 2])
+    list.click :control
+    expect(picked.call).to eq(['', 3])
+    list.double_click
+    expect(picked.call).to eq(['b', 4])
+    s.execute_script 'l.addEventListener("mousedown", (e) => e.preventDefault()); l.value = "a"'
+    list.click
+    expect(picked.call).to eq(['a', 4])
+  end
+
+  # Chrome and Firefox: `normal`, but in a drop-down of no native appearance.
+  it "computes a native drop-down's `line-height` to `normal`" do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, ['<!doctype html><meta charset=utf-8><style>select { line-height: 40px }</style><select></select><select style="appearance:none"></select><select multiple></select>']] })
+    s.visit '/'
+    expect(s.evaluate_script('[...document.querySelectorAll("select")].map(e => getComputedStyle(e).lineHeight)')).to eq(%w[normal 40px 40px])
+  end
 end
