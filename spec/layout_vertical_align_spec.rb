@@ -311,6 +311,31 @@ RSpec.describe 'vertical-align' do
     expect(bottom[0][3]).to eq(40)
   end
 
+  # A NON-REPLACED inline box hangs from the line's edges too, with everything aligned to it: its "aligned subtree"
+  # (CSS 2 §10.8.1). The line is as tall as the tallest of them, and what is on the baseline keeps its place there.
+  # `[line height, <b> top from the line's, <i> top from it]`, less the font's own offset in a 20px line (`base`).
+  it 'hangs a text box of top or bottom from the edge of its line, its content with it' do
+    figures = lambda {|height, b|
+      body   = %(<div id="p" style="line-height:20px">x<i id="i">c</i></div><div id="c" style="line-height:#{height}px">x#{b}<i id="d">c</i></div>)
+      (plain, one, line, box, text), = measure(body, ['#p', '#i', '#c', '#c > b', '#d'])
+      base = one[1] - plain[1]
+      [line[3], (box[1] - line[1] - base).round, (text[1] - line[1] - base).round]
+    }
+    b = ->(align, height, content = 'a') { %(<b style="vertical-align:#{align};line-height:#{height}px">#{content}</b>) }
+
+    # Chrome and Firefox, every one.
+    expect(figures.(60, b.('top', 20))).to eq([60, 0, 20])
+    expect(figures.(60, b.('bottom', 20))).to eq([60, 40, 20])
+    expect(figures.(20, b.('top', 60))).to eq([60, 20, 0])
+    expect(figures.(20, b.('bottom', 60))).to eq([60, 20, 40])
+    expect(figures.(20, %(#{b.('top', 40)}<u style="vertical-align:bottom;line-height:70px">s</u>))).to eq([70, 10, 50])
+    tall = '<img style="width:10px;height:80px">'
+    expect(figures.(20, b.('top', 20) + tall).then {|line, box, text| [box, text - (line - 20)] }).to eq([0, 0])
+    expect(figures.(20, b.('bottom', 20) + tall).then {|line, box, text| [box - (line - 20), text - (line - 20)] }).to eq([0, 0])
+    # (…a box of the other edge inside it hangs from the line itself: Firefox, and the text — Chrome has it move with `<b>`)
+    expect(figures.(60, b.('bottom', 20, 'a<u style="vertical-align:top">s</u>'))).to eq([60, 40, 20])
+  end
+
   # The ONE space between two inline elements — the classic inline-block gap — belongs to the inline it
   # is written inside, `vertical-align` and all. The flow places that space itself rather than through
   # the text-run path, and its copy of "where does this sit" was missing the alignment: a space ALONE in

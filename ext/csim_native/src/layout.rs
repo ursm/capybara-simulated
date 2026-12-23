@@ -692,12 +692,12 @@ impl Run {
 impl InlineBox {
     pub(crate) fn same(&self, o: &InlineBox) -> bool {
         let InlineBox {
-            ml, right, mr, top, bottom, own_h, own_asc, strut_asc, strut_lh, quirky, rel_x, rel_y, bt, br, bb, bl, f_ml,
+            ml, right, mr, top, bottom, own_h, own_asc, strut_asc, strut_lh, quirky, line_mode, rel_x, rel_y, bt, br, bb, bl, f_ml,
             f_left, f_right, f_mr, f_top, f_bottom, left, math, rel_xf, rel_yf, rel_yi, rel_math, unicode_bidi, rtl,
         } = self;
         ml.bit_eq(&o.ml) && right.bit_eq(&o.right) && mr.bit_eq(&o.mr) && top.bit_eq(&o.top) && bottom.bit_eq(&o.bottom)
             && own_h.bit_eq(&o.own_h) && own_asc.bit_eq(&o.own_asc) && strut_asc.bit_eq(&o.strut_asc)
-            && strut_lh.bit_eq(&o.strut_lh) && *quirky == o.quirky && rel_x.bit_eq(&o.rel_x) && rel_y.bit_eq(&o.rel_y)
+            && strut_lh.bit_eq(&o.strut_lh) && *quirky == o.quirky && line_mode.bit_eq(&o.line_mode) && rel_x.bit_eq(&o.rel_x) && rel_y.bit_eq(&o.rel_y)
             && bt.bit_eq(&o.bt) && br.bit_eq(&o.br) && bb.bit_eq(&o.bb) && bl.bit_eq(&o.bl) && f_ml.bit_eq(&o.f_ml)
             && f_left.bit_eq(&o.f_left) && f_right.bit_eq(&o.f_right) && f_mr.bit_eq(&o.f_mr) && f_top.bit_eq(&o.f_top)
             && f_bottom.bit_eq(&o.f_bottom) && left.bit_eq(&o.left) && math.bit_eq(&o.math) && rel_xf.bit_eq(&o.rel_xf)
@@ -1745,6 +1745,9 @@ pub(crate) struct InlineBox {
     // own on it — only a box inside it ending the line with a `<br>` — takes no strut from it (Chrome and Firefox:
     // `<span style="line-height:40px">a<span style="line-height:10px"><br><br>b</span></span>` is 40 + 10 + 10).
     pub(crate) quirky: bool,
+    // How it hangs on its line where that is from an edge of the line box (`Run::line_mode`): with all that is in it on the
+    // line, on a baseline of its own.
+    pub(crate) line_mode: u8,
     // The `position: relative` offset accumulated down the inline chain, which moves the fragments at paint time.
     pub(crate) rel_x: f64,
     pub(crate) rel_y: f64,
@@ -1915,6 +1918,8 @@ struct Frag {
     open_top: f64,
     open_line: usize,
     on_line: Option<f64>,
+    // What it hangs from the line in, if anything (`Extent::hung`).
+    hung: usize,
     // The last line (as `line_no + 1`, 0 none) text of its OWN went down on, or a `<br>` in it ended — what decides the
     // strut of a box the quirk spares only for its own text (`InlineBox::quirky`), line by line.
     direct_line: usize,
@@ -2011,7 +2016,7 @@ impl Drop for FragStore {
 // An inline box's entry — the default where no pass installed a table (a unit test's bare `line_layout`).
 fn inline_box(idx: usize) -> InlineBox {
     FRAG_PASS.with(|m| m.borrow().as_ref().and_then(|p| p.table.get(idx).copied())).unwrap_or(InlineBox {
-        ml: 0.0, right: 0.0, mr: 0.0, top: 0.0, bottom: 0.0, own_h: 0.0, own_asc: 0.0, strut_asc: 0.0, strut_lh: 0.0, quirky: false,
+        ml: 0.0, right: 0.0, mr: 0.0, top: 0.0, bottom: 0.0, own_h: 0.0, own_asc: 0.0, strut_asc: 0.0, strut_lh: 0.0, quirky: false, line_mode: 0,
         rel_x: 0.0, rel_y: 0.0, bt: 0.0, br: 0.0, bb: 0.0, bl: 0.0,
         f_ml: 0.0, f_left: 0.0, f_right: 0.0, f_mr: 0.0, f_top: 0.0, f_bottom: 0.0,
         left: 0.0, math: [NO_MATH; 6],
@@ -2360,6 +2365,39 @@ fn is_ws_u16(u: u16) -> bool {
     matches!(u, 0x20 | 0x09 | 0x0A | 0x0D | 0x0C)
 }
 
+// How far something placed on a line reaches above and below its baseline: the line's own, or, where it is in an inline box
+// hung from an edge of the line box (`hung`, one past the box's index among the line layout's `Frag`s; 0 in none), that
+// box's.
+#[derive(Clone, Copy)]
+struct Extent {
+    hung: usize,
+    asc: f64,
+    desc: f64,
+}
+const NO_EXTENT: Extent = Extent { hung: 0, asc: f64::NEG_INFINITY, desc: f64::NEG_INFINITY };
+// Those of the boxes hung from a line, in the order something in each first went down on it — and by the box, where among
+// them its own is, or was on a line before.
+#[derive(Default)]
+struct Hanging {
+    extents: Vec<Extent>,
+    at: Vec<usize>,
+}
+impl Hanging {
+    fn of(&self, hung: usize) -> Option<&Extent> {
+        self.extents.get(*self.at.get(hung)?).filter(|h| h.hung == hung)
+    }
+    fn grow(&mut self, extent: Extent) {
+        let hung = extent.hung;
+        if self.of(hung).is_none() {
+            self.at.resize(self.at.len().max(hung + 1), 0);
+            self.at[hung] = self.extents.len();
+            self.extents.push(extent);
+        }
+        let h = &mut self.extents[self.at[hung]];
+        (h.asc, h.desc) = (h.asc.max(extent.asc), h.desc.max(extent.desc));
+    }
+}
+
 // A collapsed space waiting for the next word. Its `sep` is the question every reader below is really
 // asking — IS THIS A WORD SEPARATOR — and not one to ask of the WIDTH, which conflates two different
 // things: a zero-advance pending space is normally the break OPPORTUNITY a
@@ -2375,8 +2413,7 @@ fn is_ws_u16(u: u16) -> bool {
 #[derive(Clone, Copy)]
 struct PendingSpace {
     w: f64,
-    asc: f64,
-    desc: f64,
+    extent: Extent,
     // Whether a soft wrap may fall here — the QUEUING run's to say, not the consuming one's: a non-wrapping
     // run's trailing space is no break opportunity, so
     // `aaa <span style="white-space:normal">bbbbbbbb</span>` in a `nowrap` block does not break before the
@@ -2570,6 +2607,22 @@ fn line_layout(
     // What a LINE-RELATIVE atomic (`vertical-align: top` / `bottom`) asks of the line: not an ascent or a
     // descent — it hangs from an edge the line does not have yet — but a HEIGHT the line must reach.
     let mut line_outer_min = 0.0f64;
+    // …and what an inline BOX so hung (`Extent::hung`) holds on the line: the extent of its content about its baseline, a
+    // height the line must reach too (CSS 2.1 §10.8.1, the aligned subtree) — and the box the flow is in, one inside
+    // another hung from the edge it names itself.
+    let mut line_hung = Hanging::default();
+    let mut hung = 0usize;
+    macro_rules! grow {
+        ($extent:expr) => {{
+            let extent: Extent = $extent;
+            if extent.hung == 0 {
+                line_asc = line_asc.max(extent.asc);
+                line_desc = line_desc.max(extent.desc);
+            } else {
+                line_hung.grow(extent);
+            }
+        }};
+    }
     // Two questions about the line, kept apart: whether the line EXISTS (anything at all went down on it, an
     // inline's opening or closing edge included) and whether it holds something a break may leave BEHIND. An
     // edge answers only the first — it is not content, so a line holding nothing but one is no line a
@@ -2658,7 +2711,7 @@ fn line_layout(
     // content edge, advance, the relative offset of the inlines around it) — settled at close against the line's
     // alignment and baseline, and the pieces every closed line settled. Nothing is recorded otherwise.
     let recording = records_texts();
-    let mut line_pieces: Vec<(usize, f64, f64, f64, f64, f64, f64, [u8; 3], usize, bool)> = Vec::new();
+    let mut line_pieces: Vec<(usize, f64, f64, f64, f64, f64, f64, [u8; 3], usize, bool, usize)> = Vec::new();
     let mut texts: Vec<TextRow> = Vec::new();
     // A piece of text that DRAWS went down at `$at`, `$w` wide: text `$start..$end` of run `$ri` (empty for a soft
     // hyphen's hyphen), inside the inline box `$inner` — whose `position: relative` offset moves its glyphs. That offset
@@ -2676,7 +2729,7 @@ fn line_layout(
             match &bidi {
                 None => {
                     if recording {
-                        line_pieces.push((ri, start as f64, end as f64, at, w, rx, ry, [0; 3], 0, line_has_content));
+                        line_pieces.push((ri, start as f64, end as f64, at, w, rx, ry, [0; 3], 0, line_has_content, hung));
                     }
                 }
                 Some(levels) => {
@@ -2686,7 +2739,7 @@ fn line_layout(
                         let sw = if k + 1 == stretches.len() { at + w - x } else { measure_at(&runs[ri], &run_texts[ri].as_deref()?[s..e], x)? };
                         let (before, after) = levels.around(ri, s, e.max(s + 1));
                         if recording {
-                            line_pieces.push((ri, s as f64, e as f64, x, sw, rx, ry, [level, before, after], line_segs.len(), line_has_content || k > 0));
+                            line_pieces.push((ri, s as f64, e as f64, x, sw, rx, ry, [level, before, after], line_segs.len(), line_has_content || k > 0, hung));
                         }
                         line_segs.push(crate::bidi::Placed { at: x, to: x + sw, level, kind: crate::bidi::Kind::Text, before, after });
                         x += sw;
@@ -2758,6 +2811,7 @@ fn line_layout(
                 open_top: total,
                 open_line: line_no,
                 on_line: None,
+                hung,
                 direct_line: 0,
                 segs: [line_segs.len(), usize::MAX],
             }
@@ -2894,7 +2948,7 @@ fn line_layout(
             }
         }};
     }
-    let mut line_atomics: Vec<(usize, f64, usize, usize)> = Vec::new();
+    let mut line_atomics: Vec<(usize, f64, usize, usize, usize)> = Vec::new();
     let mut atomics: Vec<PlacedAtomic> = Vec::new();
     // …and the same for the OUT-OF-FLOW markers on the line (record index, x from the content edge, the relative
     // offset of the inlines around it, y): an inline-level box's static position is the inline offset the flow had
@@ -2955,8 +3009,7 @@ fn line_layout(
                 for fi in line_frags.iter().chain(&line_empties).copied().chain(forced_open) {
                     let ib = &frags[fi].ib;
                     if (ib.strut_lh != 0.0 || ib.strut_asc != 0.0) && (!ib.quirky || frags[fi].direct_line == line_no + 1) {
-                        line_asc = line_asc.max(ib.strut_asc);
-                        line_desc = line_desc.max(ib.strut_lh - ib.strut_asc);
+                        grow!(Extent { hung: frags[fi].hung, asc: ib.strut_asc, desc: ib.strut_lh - ib.strut_asc });
                     }
                 }
             }
@@ -2968,18 +3021,16 @@ fn line_layout(
             // beside a 30px `bottom` one takes the line to 40 with its baseline where it already was, where
             // letting the `bottom` box decide dropped every word on the line by 22px. Only the LARGER of the
             // two families moves anything, and it moves the edge it is NOT anchored to.
-            if line_placed && line_outer_min > line_asc + line_desc {
+            if line_placed && line_outer_min > line_asc + line_desc || !line_hung.extents.is_empty() {
                 let (mut max_top, mut max_bottom) = (0.0f64, 0.0f64);
-                for &(ri, ..) in &line_atomics {
-                    match runs[ri].line_mode {
-                        1 => max_top = max_top.max(runs[ri].line_height),
-                        2 => max_bottom = max_bottom.max(runs[ri].line_height),
+                let atomics = line_atomics.iter().map(|&(ri, ..)| (runs[ri].line_mode, runs[ri].line_height));
+                for (mode, h) in atomics.chain(line_hung.extents.iter().map(|h| (frags[h.hung - 1].ib.line_mode, h.asc + h.desc))) {
+                    match mode {
+                        1 => max_top = max_top.max(h),
+                        2 => max_bottom = max_bottom.max(h),
                         _ => {}
                     }
                 }
-                // …which is `line_outer_min` again, by construction: both are maxima over exactly the runs
-                // with a line mode. What the scan is actually FOR is `max_top` vs `max_bottom`, which decides
-                // which edge moves.
                 let need = max_top.max(max_bottom);
                 if need > line_asc + line_desc {
                     if max_bottom > max_top {
@@ -2992,13 +3043,20 @@ fn line_layout(
             let line_h = line_asc + line_desc;
             // (…how far its baseline is from the side it starts at)
             let line_base = if over_is_end { line_desc } else { line_asc };
+            // …and those of what hangs from the line in an inline box: how far its baseline is below the line's over
+            // side, and from the side the line starts at.
+            for h in line_hung.extents.iter_mut().filter(|h| frags[h.hung - 1].ib.line_mode == 2) {
+                h.asc = line_h - h.desc;
+            }
+            let over_of = |hung: usize| line_hung.of(hung).map_or(line_asc, |h| h.asc);
+            let base_of = |hung: usize| if over_is_end { line_h - over_of(hung) } else { over_of(hung) };
             for &fi in &line_empties {
-                frags[fi].on_line = on_line.then_some(line_base);
+                frags[fi].on_line = on_line.then_some(base_of(frags[fi].hung));
             }
             for o in &open {
                 let f = &mut frags[o.frag];
                 if f.lines.is_empty() && f.open_line == line_no {
-                    f.on_line = on_line.then_some(line_base);
+                    f.on_line = on_line.then_some(base_of(f.hung));
                 }
             }
             if first_line.is_none() {
@@ -3067,12 +3125,12 @@ fn line_layout(
                 crate::bidi::LineOrder::new(&items, boxes, origin, origin + end + gaps.len() as f64 * extra, line_rtl.get())
             });
             let base = if extra > 0.0 { lead } else { dx };
-            for (run, x, before, item) in line_atomics.drain(..) {
+            for (run, x, before, item, hung) in line_atomics.drain(..) {
                 let x = match &order {
                     Some(o) => o.place(item) + base,
                     None => x + shift_box(before),
                 };
-                atomics.push(PlacedAtomic { run, x, line_top: total, line_base, line_h });
+                atomics.push(PlacedAtomic { run, x, line_top: total, line_base: base_of(hung), line_h });
             }
             // A marker's Y was frozen where it was recorded (its static position is read as one corner, and only
             // its x is ever shifted afterwards): a line that later DROPS below a float moves `total`, and the box
@@ -3099,7 +3157,7 @@ fn line_layout(
             // the space as the line laid it — a row a word otherwise, which every pass that records copies)
             let line_rows = texts.len();
             let line_end = if hang > 0.0 { hang_at } else { band_l(total) + end };
-            for (ri, start, end, x, w, rx, ry, [level, before, after], item, follows) in line_pieces.drain(..) {
+            for (ri, start, end, x, w, rx, ry, [level, before, after], item, follows, hung) in line_pieces.drain(..) {
                 let inside = if extra > 0.0 { gaps.iter().filter(|&&g| g >= x && g < x + w).count() } else { 0 };
                 let justify = if inside > 0 { extra } else { 0.0 };
                 let this_line = texts.len() > line_rows;
@@ -3111,7 +3169,7 @@ fn line_layout(
                 };
                 let beside = if follows { BESIDE_BEFORE } else { 0 } | if x + w < line_end - 0.01 { BESIDE_AFTER } else { 0 };
                 let mut row = [0.0; TEXT_ROW_LEN];
-                row[..16].copy_from_slice(&[ri as f64, start, end, left + rx, total + ry, total + line_asc + ry, width, justify, x, line_h, f64::from(beside), on_line, wrapped, f64::from(level), f64::from(before), f64::from(after)]);
+                row[..16].copy_from_slice(&[ri as f64, start, end, left + rx, total + ry, total + over_of(hung) + ry, width, justify, x, line_h, f64::from(beside), on_line, wrapped, f64::from(level), f64::from(before), f64::from(after)]);
                 let spaced = |at: f64| run_texts.get(ri).and_then(|t| t.as_deref()).and_then(|t| t.get(at as usize)) == Some(&0x20);
                 // (…of one level, and never a right-to-left one, whose next piece is on its left)
                 match texts.last_mut().filter(|l| this_line && extra == 0.0 && l[0] == row[0] && l[2] + 1.0 == start && l[5] == row[5] && l[13] == row[13] && level % 2 == 0 && spaced(l[2])) {
@@ -3174,8 +3232,9 @@ fn line_layout(
                 }
             }
             for &fi in &line_frags {
+                let base = base_of(frags[fi].hung);
                 if let Some(l) = frags[fi].lines.last_mut().filter(|l| l.line_no == line_no) {
-                    l.base = line_base;
+                    l.base = base;
                 }
             }
             line_frags.clear();
@@ -3297,6 +3356,7 @@ fn line_layout(
             line_asc = strut_asc;
             line_desc = strut_desc;
             line_outer_min = 0.0;
+            line_hung.extents.clear();
             // (…at the expansions whose caller sets these again before any read — a float drop that places, a hyphen taken —
             // the reset is for the line to come)
             #[allow(unused_assignments)]
@@ -3370,6 +3430,7 @@ fn line_layout(
             line_asc = strut_asc;
             line_desc = strut_desc;
             line_outer_min = 0.0;
+            line_hung.extents.clear();
             line_has_content = false;
             line_placed = false;
             pending_space = None;
@@ -3411,7 +3472,11 @@ fn line_layout(
         }
         match run.kind {
             RUN_OPEN => {
-                let f = frag_here!(run.font as usize);
+                let mut f = frag_here!(run.font as usize);
+                if f.ib.line_mode != 0 {
+                    f.hung = frags.len() + 1;
+                    hung = f.hung;
+                }
                 note_isolate!(ri);
                 // (…the opening edge: margin and border + padding, each resolved in the table — and clamped apart.)
                 let w = f.ib.ml + f.ib.left;
@@ -3447,6 +3512,7 @@ fn line_layout(
                     flush_each_open_edge!();
                 }
                 let own = open.pop()?.frag; // LIFO (a CLOSE with nothing open is no stream the walk makes)
+                hung = open.last().map_or(0, |o| frags[o.frag].hung);
                 boundary_depth = boundary_depth.min(open.len());
                 // The closing edge goes down as its two halves, each only where it is non-zero: the border and
                 // padding inside the box, which the box itself holds, then the margin outside it, which only the
@@ -3478,8 +3544,7 @@ fn line_layout(
                 if lands {
                     line_placed = true;
                     if let Some(p) = pending_space.filter(|p| p.sep) {
-                        line_asc = line_asc.max(p.asc);
-                        line_desc = line_desc.max(p.desc);
+                        grow!(p.extent);
                     }
                 }
             }
@@ -3564,7 +3629,7 @@ fn line_layout(
                             shy_pending = None;
                             atomic_break = false;
                             pending_space = if no_wrap {
-                                Some(PendingSpace { w: 0.0, asc: f64::NEG_INFINITY, desc: f64::NEG_INFINITY, breaks: false, sep: false, placed: false })
+                                Some(PendingSpace { w: 0.0, extent: NO_EXTENT, breaks: false, sep: false, placed: false })
                             } else {
                                 None
                             };
@@ -3608,7 +3673,7 @@ fn line_layout(
                                     ends_open = false;
                                     shy_pending = None;
                                     atomic_break = false;    // …as above: one barrier, and this is it now
-                                    pending_space = Some(PendingSpace { w: space_w, asc: run.asc, desc: run.line_height - run.asc, breaks: !no_wrap, sep: true, placed: false });
+                                    pending_space = Some(PendingSpace { w: space_w, extent: Extent { hung, asc: run.asc, desc: run.line_height - run.asc }, breaks: !no_wrap, sep: true, placed: false });
                                     body_space = no_wrap;
                                     line_has_content = true;
                                 }
@@ -3740,8 +3805,7 @@ fn line_layout(
                             let (at, to) = advance!(space_w);
                             drop_hangs!(false);
                             note_open!(at, to, false);
-                            line_asc = line_asc.max(run.asc);
-                            line_desc = line_desc.max(run.line_height - run.asc);
+                            grow!(Extent { hung, asc: run.asc, desc: run.line_height - run.asc });
                             line_has_content = true;
                             line_placed = true;
                             hang = 0.0;
@@ -3825,13 +3889,12 @@ fn line_layout(
                                         // BEFORE the open edges, which went down after it there: the gap it
                                         // leaves and the edge's fragment both start where the space ends.
                                         if let Some(ps) = pending_space.take() {
-                                            let (w, a, d) = (ps.w, ps.asc, ps.desc);
+                                            let (w, extent) = (ps.w, ps.extent);
                                             if ps.sep && !ps.placed {
                                                 note_gap!(band_l(total) + line_x); // (a placed one noted it)
                                             }
                                             line_x += w;
-                                            line_asc = line_asc.max(a);
-                                            line_desc = line_desc.max(d);
+                                            grow!(extent);
                                             if ps.sep {
                                                 // …a REAL collapsed space ENDS the run of preserved ones before
                                                 // it (`hang_pre` is zeroed, then re-seeded below). The zero-width
@@ -3888,8 +3951,7 @@ fn line_layout(
                                         } else {
                                             hang_pre += adv;
                                         }
-                                        line_asc = line_asc.max(run.asc);
-                                        line_desc = line_desc.max(run.line_height - run.asc);
+                                        grow!(Extent { hung, asc: run.asc, desc: run.line_height - run.asc });
                                         // …and it REPLACES whatever opportunity the text before it left, just
                                         // as a collapsed space does: ANY trailing white space supersedes it —
                                         // a break where the run wraps, a hard barrier where it does not. A
@@ -3901,7 +3963,7 @@ fn line_layout(
                                         atomic_break = false;    // …the atomic's / `<wbr>`'s opportunity too:
                                                                  // there is ONE pending opportunity, and a
                                                                  // space overwrites whatever stood there
-                                        pending_space = Some(PendingSpace { w: 0.0, asc: run.asc, desc: run.line_height - run.asc, breaks: !no_wrap, sep: false, placed: false });
+                                        pending_space = Some(PendingSpace { w: 0.0, extent: Extent { hung, asc: run.asc, desc: run.line_height - run.asc }, breaks: !no_wrap, sep: false, placed: false });
                                     }
                                     _ => return None, // \r / \f — not modelled
                                 }
@@ -3958,9 +4020,9 @@ fn line_layout(
                         let width = measure_word(run, word)?;
                         // `space_before` is the ADVANCE that is waiting; `space_breaks` is whether it opens a
                         // line here, which is the mode of the run that queued it.
-                        let (space_before, sw, sasc, sdesc, space_breaks, space_sep, space_placed) = match pending_space.take() {
-                            Some(p) => (true, p.w, p.asc, p.desc, p.breaks, p.sep, p.placed),
-                            None => (false, 0.0, 0.0, 0.0, false, false, false),
+                        let (space_before, sw, space_extent, space_breaks, space_sep, space_placed) = match pending_space.take() {
+                            Some(p) => (true, p.w, p.extent, p.breaks, p.sep, p.placed),
+                            None => (false, 0.0, NO_EXTENT, false, false, false),
                         };
                         let inside_body = std::mem::take(&mut body_space) && space_sep && !space_placed;
                         // A word glued to the previous one across a run boundary — no space between, a mixed-font
@@ -4176,8 +4238,7 @@ fn line_layout(
                                     // applied after the break test, never before it.
                                     if space_pending {
                                         if !broke {
-                                            line_asc = line_asc.max(sasc);
-                                            line_desc = line_desc.max(sdesc);
+                                            grow!(space_extent);
                                         }
                                         space_pending = false;
                                     }
@@ -4203,8 +4264,7 @@ fn line_layout(
                                     hang_gap = None;
                                     hang_pre = 0.0;
                                     let (asc, desc) = text_extent(run, &text[u..gap_end]);
-                                    line_asc = line_asc.max(asc);
-                                    line_desc = line_desc.max(desc);
+                                    grow!(Extent { hung, asc, desc });
                                     line_has_content = true;
                                     line_placed = true;
                                     first = false;
@@ -4273,8 +4333,7 @@ fn line_layout(
                             hang_gap = None;
                             hang_pre = 0.0;
                             let (asc, desc) = text_extent(run, &text[start..i]);
-                            line_asc = line_asc.max(asc);
-                            line_desc = line_desc.max(desc);
+                            grow!(Extent { hung, asc, desc });
                             line_has_content = true;
                             line_placed = true;
                             atomic_break = false; // consumed the after-atomic break opportunity
@@ -4283,8 +4342,7 @@ fn line_layout(
                             last_cp = last_base_code_point(&text[start..i]);
                             shy_pending = None;
                             if space_on_line && !broke {
-                                line_asc = line_asc.max(sasc); // the space stayed: its run's metrics grow the line
-                                line_desc = line_desc.max(sdesc);
+                                grow!(space_extent); // the space stayed: its run's metrics grow the line
                             }
                         }
                     }
@@ -4298,9 +4356,9 @@ fn line_layout(
                 // become one by having an atomic after it: a non-wrapping run's trailing space leaves a HARD
                 // barrier (`breaks: false`), and the atomic honours it.
                 let width = run.metric;
-                let (space_before, sw, sasc, sdesc, space_breaks, space_sep, space_placed) = match pending_space.take() {
-                    Some(p) => (true, p.w, p.asc, p.desc, p.breaks, p.sep, p.placed),
-                    None => (false, 0.0, 0.0, 0.0, false, false, false),
+                let (space_before, sw, space_extent, space_breaks, space_sep, space_placed) = match pending_space.take() {
+                    Some(p) => (true, p.w, p.extent, p.breaks, p.sep, p.placed),
+                    None => (false, 0.0, NO_EXTENT, false, false, false),
                 };
                 let space_is_hard = space_before && !space_breaks;
                 let space_on_line = space_before && line_placed;
@@ -4324,8 +4382,7 @@ fn line_layout(
                     broke = true;
                 }
                 if space_on_line && !broke {
-                    line_asc = line_asc.max(sasc); // the space stayed: its run's metrics grow the line
-                    line_desc = line_desc.max(sdesc);
+                    grow!(space_extent); // the space stayed: its run's metrics grow the line
                 }
                 // An ATOMIC drops the line below a float where the block's lines may wrap at all, as the TEXT arm
                 // above does: a no-wrap line never drops (Chrome: a `nowrap` block with a 5px inline-block beside a
@@ -4339,7 +4396,7 @@ fn line_layout(
                 // them, so they are flushed BEFORE the count is taken: they precede it in flow order.
                 flush_tail_gaps!();
                 let (at, to) = advance!(width);
-                line_atomics.push((ri, at, line_gaps.len(), line_segs.len())); // its margin box starts here on this line
+                line_atomics.push((ri, at, line_gaps.len(), line_segs.len(), hung)); // its margin box starts here on this line
                 if let Some(levels) = &bidi {
                     let (before, after) = levels.around(ri, 0, 1);
                     line_segs.push(crate::bidi::Placed { at, to, level: levels.of(ri, 0), kind: crate::bidi::Kind::Text, before, after });
@@ -4357,8 +4414,7 @@ fn line_layout(
                 if run.line_mode != 0 {
                     line_outer_min = line_outer_min.max(run.line_height);
                 } else {
-                    line_asc = line_asc.max(run.asc);
-                    line_desc = line_desc.max(run.line_height - run.asc);
+                    grow!(Extent { hung, asc: run.asc, desc: run.line_height - run.asc });
                 }
                 line_has_content = true;
                 line_placed = true;

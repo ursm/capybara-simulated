@@ -1774,6 +1774,17 @@ struct Va {
     mode: VaMode,
     px: f64,
 }
+impl Va {
+    // …as the layout codes one from an edge of the LINE box, which its place on the baseline does not say
+    // (`Run::line_mode`).
+    fn line_mode(self) -> u8 {
+        match self.mode {
+            VaMode::Top => 1,
+            VaMode::Bottom => 2,
+            _ => 0,
+        }
+    }
+}
 #[derive(Clone, Copy, PartialEq)]
 enum VaMode {
     Shift,
@@ -5733,11 +5744,7 @@ impl<'a> Walk<'a> {
             // (…`top` / `bottom` hang it from the LINE, with no ascent of its own; the others move its ascent: a SHIFT
             // by itself, an alignment against the parent's font by the figure the layout reads when the box is laid out)
             let va = self.vertical_align(c, cs)?;
-            let line_mode = match va {
-                Some(Va { mode: VaMode::Top, .. }) => 1,
-                Some(Va { mode: VaMode::Bottom, .. }) => 2,
-                _ => 0,
-            };
+            let line_mode = va.map_or(0, Va::line_mode);
             let code = match va {
                 Some(Va { mode: VaMode::Middle, .. }) => 1,
                 Some(Va { mode: VaMode::TextTop, .. }) => 2,
@@ -5869,6 +5876,7 @@ impl<'a> Walk<'a> {
             strut_asc: 0.0,
             strut_lh: 0.0,
             quirky: false,
+            line_mode: va.map_or(0, Va::line_mode),
             rel_x: rel.x,
             rel_y: rel.y,
             bt: e.bt,

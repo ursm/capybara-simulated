@@ -124,15 +124,21 @@ RSpec.describe 'native layout L2 text-block' do
     body = '<div style="width:300px;font:16px monospace">a<span id="m" style="vertical-align:middle"><em style="display:contents;font-size:30px">x</em></span>c</div>'
     expect_layout(body, chrome_y: 15)
   end
-  # SHARED, all three from one rule — only the text a box OWNS moves, and only by a font figure:
-  # `top` / `bottom` leave the text on the baseline where Chrome puts it at the line's top / bottom; text in an
-  # inline NESTED inside an aligned box stays where it was (`inline_parent_shift` hands down a SHIFT only), where
-  # Chrome moves it with its box; and a box with a line-height of its own lands a pixel off.
+  # …and `top` / `bottom` hang the box, its text with it, from the line's own edges.
+  {'top' => -1, 'bottom' => 27}.each do |align, y|
+    it "aligns an inline box's own text by vertical-align: #{align}" do
+      expect_layout(
+        %(<div style="font:16px/40px monospace;width:300px">a<span id="m" style="vertical-align:#{align};font-size:10px;line-height:12px">x</span>c</div>),
+        chrome_y: y
+      )
+    end
+  end
+  # SHARED, both from one rule — only the text a box OWNS moves, and only by a font figure: text in an inline NESTED
+  # inside an aligned box stays where it was (`inline_parent_shift` hands down a SHIFT only), where Chrome moves it with
+  # its box; and a box with a line-height of its own lands a pixel off.
   {
-    'top'                                  => ['<div style="font:16px/40px monospace;width:300px">a<span id="m" style="vertical-align:top;font-size:10px;line-height:12px">x</span>c</div>', 15, -1],
-    'bottom'                               => ['<div style="font:16px/40px monospace;width:300px">a<span id="m" style="vertical-align:bottom;font-size:10px;line-height:12px">x</span>c</div>', 15, 27],
-    'a nested inline'                      => ['<div style="font:16px monospace;width:300px">a<span style="vertical-align:middle;font-size:30px">x<b id="m" style="font-size:10px">b</b></span>c</div>', 13.788, 21],
-    'text-top with its own line-height'    => ['<div style="font:16px/40px monospace;width:300px">a<span id="m" style="vertical-align:text-top;font-size:10px;line-height:12px">x</span>c</div>', 9, 8]
+    'a nested inline'                   => ['<div style="font:16px monospace;width:300px">a<span style="vertical-align:middle;font-size:30px">x<b id="m" style="font-size:10px">b</b></span>c</div>', 13.788, 21],
+    'text-top with its own line-height' => ['<div style="font:16px/40px monospace;width:300px">a<span id="m" style="vertical-align:text-top;font-size:10px;line-height:12px">x</span>c</div>', 9, 8]
   }.each do |name, (body, shared, chrome)|
     it "aligns an inline box's own text by vertical-align: #{name} (shared)" do
       expect_layout(body, shared_y: shared, shared_y_chrome: chrome)
