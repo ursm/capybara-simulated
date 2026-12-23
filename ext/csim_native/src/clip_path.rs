@@ -149,11 +149,11 @@ fn clips_away(arena: &RealmArena, id: NodeId, [x, y]: [f64; 2]) -> bool {
         }
     }
     let reference = |of: Reference| reference_box(&s, border, declared_edges(arena, id).unwrap_or([0.0; 12]), of);
-    !path_leaves(arena, id, &s.get_svg().clip_path, reference, p, |clip| {
+    !path_leaves(arena, id, &s, reference, p, |clip| {
         // (…the user space of a `<clipPath>` a CSS box refers to: from the top left corner of its border box, unzoomed)
         let zoom = f64::from(s.effective_zoom.value());
         let [bx, by, bw, bh] = border;
-        crate::svg_geometry::clip_path_holds(arena, clip, [(p[0] - bx) / zoom, (p[1] - by) / zoom], || [0.0, 0.0, bw / zoom, bh / zoom])
+        crate::svg_geometry::clip_path_holds(arena, clip, [(p[0] - bx) / zoom, (p[1] - by) / zoom], &|| [0.0, 0.0, bw / zoom, bh / zoom])
     })
 }
 
@@ -176,13 +176,13 @@ fn own_region(arena: &RealmArena, id: NodeId) -> Option<Region> {
         let side = |v: &style::values::computed::LengthOrAuto, auto: f64| v.non_auto().map_or(auto, |l| f64::from(l.px()));
         let [left, top] = [side(&rect.left, 0.0), side(&rect.top, 0.0)];
         let [right, bottom] = [side(&rect.right, bw), side(&rect.bottom, bh)];
-        regions.push(Region::Fill(Shape::Rect([bx + left, by + top, (right - left).max(0.0), (bottom - top).max(0.0)]).rings(), false));
+        regions.push(Region::rect([bx + left, by + top, (right - left).max(0.0), (bottom - top).max(0.0)]));
     }
     let reference = |of: Reference| reference_box(&s, border, declared_edges(arena, id).unwrap_or([0.0; 12]), of);
     // (…a `<clipPath>`'s user space from the top left corner of the border box, unzoomed)
     let zoom = f64::from(s.effective_zoom.value());
-    let clip_path = path_region(arena, id, &s.get_svg().clip_path, reference, |clip| {
-        crate::svg_geometry::clip_path_region(arena, clip, || [0.0, 0.0, bw / zoom, bh / zoom]).map(&|(x, y)| (x * zoom + bx, y * zoom + by))
+    let clip_path = path_region(arena, id, &s, reference, |clip| {
+        crate::svg_geometry::clip_path_region(arena, clip, &|| [0.0, 0.0, bw / zoom, bh / zoom]).map(&|(x, y)| (x * zoom + bx, y * zoom + by))
     });
     regions.extend(clip_path);
     if regions.len() > 1 { Some(Region::All(regions)) } else { regions.pop() }
@@ -272,17 +272,17 @@ fn fitted([_, _, w, h]: [f64; 4], corners: [[f64; 2]; 4]) -> [[f64; 2]; 4] {
     corners.map(|c| c.map(|r| r * f))
 }
 
-// Whether `path`, the `clip-path` of `id`, leaves the point `p`, given its reference boxes in the space `p` is in, and
+// Whether the `clip-path` of `id`, of style `s`, leaves the point `p`, given its reference boxes in the space `p` is in, and
 // whether a `<clipPath>` it names does. A reference to no `<clipPath>` clips nothing (§5).
 pub(crate) fn path_leaves(
     arena: &RealmArena,
     id: NodeId,
-    path: &ClipPath,
+    s: &ComputedValues,
     reference: impl Fn(Reference) -> ReferenceBox,
     p: [f64; 2],
     holds: impl Fn(NodeId) -> bool,
 ) -> bool {
-    match path {
+    match &s.get_svg().clip_path {
         ClipPath::None => true,
         // (…one into another document, which is not fetched, among them)
         ClipPath::Url(url) => crate::svg_geometry::url_target(arena, id, url)
@@ -294,8 +294,9 @@ pub(crate) fn path_leaves(
         }
         ClipPath::Shape(shape, of) => {
             let [x, y, w, h] = reference(*of).0;
+            let unit = unit(shape, s);
             let (shape, nonzero) = laid_out(shape, [w, h]);
-            shape.holds([p[0] - x, p[1] - y], nonzero)
+            shape.holds([(p[0] - x) / unit, (p[1] - y) / unit], nonzero)
         }
     }
 }
@@ -304,11 +305,11 @@ pub(crate) fn path_leaves(
 pub(crate) fn path_region(
     arena: &RealmArena,
     id: NodeId,
-    path: &ClipPath,
+    s: &ComputedValues,
     reference: impl Fn(Reference) -> ReferenceBox,
     region_of: impl Fn(NodeId) -> Region,
 ) -> Option<Region> {
-    match path {
+    match &s.get_svg().clip_path {
         ClipPath::None => None,
         ClipPath::Url(url) => {
             crate::svg_geometry::url_target(arena, id, url).filter(|&c| arena.get(c).is_some_and(|n| &*n.local_name == "clipPath")).map(region_of)
@@ -319,14 +320,21 @@ pub(crate) fn path_region(
         }
         ClipPath::Shape(shape, of) => {
             let [x, y, w, h] = reference(*of).0;
+            let unit = unit(shape, s);
             let (shape, nonzero) = laid_out(shape, [w, h]);
-            Some(Region::Fill(shape.rings(), !nonzero).map(&|(px, py)| (px + x, py + y)))
+            Some(Region::Fill(shape.rings(), !nonzero).map(&|(px, py)| (px * unit + x, py * unit + y)))
         }
     }
 }
 
 fn px(lp: &LengthPercentage, basis: f64) -> f64 {
     f64::from(lp.resolve(Length::new(basis as f32)).px())
+}
+// How long a px of a basic shape's is, of an element of style `s`: a `path()`'s data as it is written, every other's lengths
+// zoomed as they were computed.
+fn unit(shape: &BasicShape, s: &ComputedValues) -> f64 {
+    let written = matches!(shape, generic::GenericBasicShape::PathOrShape(generic::GenericPathOrShapeFunction::Path(_)));
+    if written { f64::from(s.effective_zoom.value()) } else { 1.0 }
 }
 // A basic shape (CSS Shapes 1 §3.1) in a reference box of `[w, h]`, from its top left corner, and whether its area is by
 // the `nonzero` rule.

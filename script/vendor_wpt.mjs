@@ -264,6 +264,10 @@ const TREES = [
                                        // `getAnimations`, plus the timing algorithms all three specs share.
                                        // Every motion library (motion-one, GSAP's WAAPI path, Turbo's view
                                        // transitions) drives animation through this rather than through CSS.
+  'css/filter-effects',                // `filter` / `backdrop-filter`: the functions, the `<filter>` primitives, the
+                                       // Backdrop Root, what they contain — reftests of the painter, mostly.
+  'css/compositing',                   // `mix-blend-mode` / `background-blend-mode` / `isolation`.
+  'css/css-masking',                   // `clip-path` and `mask`: painted, computed, hit-tested, interpolated.
   'css/css-transforms',                // `transform` / `transform-origin` / `transform-box` /
                                        // `perspective` / `rotate` / `scale` / `translate`. The driver
                                        // reports a composed MATRIX for `transform` and resolves an origin

@@ -14,7 +14,7 @@ use style::values::specified::box_::{DisplayInside, DisplayOutside};
 use style::values::specified::text::{TextDecorationLine, TextDecorationSkipInk, TextUnderlinePosition};
 
 use super::borders::broken_line;
-use super::{affine_product, grown, inked, rect_region, Cmd, Font, Group, Owner, Painted, Painter, IDENTITY, ROW};
+use super::{affine_product, grown, inked, Cmd, Font, Group, Owner, Painted, Painter, IDENTITY, ROW};
 use crate::canvas_path::{line_rings, Ring};
 use crate::canvas_state::Color;
 use crate::dom::{NodeId, RealmArena};
@@ -114,7 +114,7 @@ impl Painter<'_> {
         // (…a placeholder's own opacity, which is no box's: `groups_of`)
         let placeholder = owner.pseudo.filter(|&pseudo| pseudo == "placeholder").and_then(|_| self.style(owner.element, owner.pseudo));
         match placeholder.map(|s| f64::from(s.get_effects().opacity)).filter(|&o| o < 1.0) {
-            Some(opacity) => self.group(opacity, None, bounds, |p| p.paint_words(painted, rows, owner, box_owner, band, m)),
+            Some(opacity) => self.group(opacity, bounds, |p| p.paint_words(painted, rows, owner, box_owner, band, m)),
             None => self.paint_words(painted, rows, owner, box_owner, band, m),
         }
     }
@@ -134,7 +134,7 @@ impl Painter<'_> {
         let room = super::widgets::text_room(self.arena, box_owner).filter(|r| band[0] < r[0] || band[0] + band[2] > r[0] + r[2]);
         self.clipped(box_owner, (m != IDENTITY).then_some(m), true, |p| {
             if let Some(room) = room {
-                p.list.cmds.extend([Cmd::Save, Cmd::Clip(rect_region(room))]);
+                p.list.cmds.extend([Cmd::Save, Cmd::Clip(crate::canvas::Region::rect(room))]);
             }
             let draw = |p: &mut Self| {
                 for (d, &baseline) in decorations.iter().zip(&baselines) {
@@ -205,6 +205,12 @@ impl Painter<'_> {
             let color = self.list.color(color);
             self.list.group(Group { opacity, shadow: Some((color, blur)), ..Group::of(list, rect) });
         }
+    }
+
+    // What of the `band` of a piece (`run_frame`) its line is: its font's ascent and descent about its baseline.
+    pub(super) fn line_of(&mut self, owner: Owner, [x, y, w, h]: [f64; 4]) -> [f64; 4] {
+        let (over, under) = self.style(owner.element, owner.pseudo).and_then(|s| ascent(self.arena, &s)).unwrap_or((h / 2.0, h / 2.0));
+        [x, y + h / 2.0 - over, w, over + under]
     }
 
     // What piece `row` is drawn as, `shift` along the line from where the flow placed it.

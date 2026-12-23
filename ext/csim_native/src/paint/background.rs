@@ -3,6 +3,7 @@
 // `background-clip: text`). A `mask-image`'s layers are laid out alike (paint/masks.rs).
 
 use style::computed_values::background_attachment::single_value::T as Attachment;
+use style::computed_values::background_blend_mode::single_value::T as BackgroundBlendMode;
 use style::computed_values::background_origin::single_value::T as BackgroundOrigin;
 use style::computed_values::mask_origin::single_value::T as MaskOrigin;
 use style::properties::ComputedValues;
@@ -18,7 +19,7 @@ use crate::dom::{NaturalSize, NodeId};
 
 // One layer, of a background or a mask.
 pub(super) struct Layer<'a> {
-    image: &'a CssImage,
+    pub(super) image: &'a CssImage,
     position: [&'a LengthPercentage; 2],
     size: &'a BackgroundSize,
     repeat: BackgroundRepeat,
@@ -45,6 +46,26 @@ fn has_images(s: &ComputedValues) -> bool {
 impl Painter<'_> {
     // The background of `el`, of style `s`, in each of its `pieces`, drawn under `m`.
     pub(super) fn paint_background(&mut self, page: Option<&Page<'_>>, el: NodeId, s: &ComputedValues, pieces: &[Piece], m: Option<[f64; 6]>) {
+        let Some(around) = pieces.iter().map(|p| p.edge.rect).reduce(super::around) else { return };
+        self.blending(s, self.bounds(around, m.unwrap_or(IDENTITY)), m, |p| p.paint_background_layers(page, el, s, pieces, m));
+    }
+    // What `draw` draws of the layers of a background under `m`, `reach` of the canvas at most, as one picture where they are
+    // blended together: "the element's background layers must not blend with the content that is behind the element"
+    // (Compositing 1 §7).
+    fn blending(&mut self, s: &ComputedValues, reach: [f64; 4], m: Option<[f64; 6]>, draw: impl FnOnce(&mut Self)) {
+        if !has_images(s) || s.get_background().background_blend_mode.0.iter().all(|mode| *mode == BackgroundBlendMode::Normal) {
+            return draw(self);
+        }
+        let made = self.apart(reach, |p| {
+            let under = p.under(m.as_ref());
+            p.list.cmds.push(under);
+            draw(p);
+        });
+        if let Some((list, rect)) = made {
+            self.list.group(Group::of(list, rect));
+        }
+    }
+    fn paint_background_layers(&mut self, page: Option<&Page<'_>>, el: NodeId, s: &ComputedValues, pieces: &[Piece], m: Option<[f64; 6]>) {
         let bg = s.get_background();
         let images = &bg.background_image.0;
         // (…the colour under the last layer, clipped as it is: §2.6)
@@ -72,12 +93,15 @@ impl Painter<'_> {
                     p.paint_layer(s, &layer, piece, &shown, m);
                 }
             };
-            if through_text(clip) { self.in_text(page, el, m, pieces, draw) } else { draw(self) }
+            self.under_op(blend(s, i), |p| if through_text(clip) { p.in_text(page, el, m, pieces, draw) } else { draw(p) });
         }
     }
     // The canvas's background (§2.11.2): that of `el`, of style `s` — the root, or the body in its place — over all of the
     // canvas, placed as the root's own box, `piece`, is.
     pub(super) fn paint_canvas_background(&mut self, s: &ComputedValues, piece: &Piece) {
+        self.blending(s, self.everywhere(), None, |p| p.paint_canvas_layers(s, piece));
+    }
+    fn paint_canvas_layers(&mut self, s: &ComputedValues, piece: &Piece) {
         if let Some(color) = self.color(s.resolve_color(&s.get_background().background_color)) {
             self.fill_canvas(color);
         }
@@ -86,7 +110,7 @@ impl Painter<'_> {
         }
         let everywhere = Rounded::square(self.reach_under(&self.view.map));
         for i in (0..s.get_background().background_image.0.len()).rev() {
-            self.paint_layer(s, &background_layer(s, i, false), piece, &everywhere, None);
+            self.under_op(blend(s, i), |p| p.paint_layer(s, &background_layer(s, i, false), piece, &everywhere, None));
         }
     }
     // What `draw` draws of `el`'s pieces where the text in it — its own and its descendants' — is.
@@ -195,6 +219,10 @@ impl Painter<'_> {
     }
 }
 
+// The operator layer `i` of a background is laid over those under it by.
+fn blend(s: &ComputedValues, i: usize) -> &'static str {
+    super::effects::operator(nth(&s.get_background().background_blend_mode.0, i))
+}
 // Layer `i` of the background of a box, `moved` where a transform applies to it: "a value of fixed for the
 // background-attachment property is treated as if it had a value of scroll" there (CSS Transforms 1 §6).
 fn background_layer(s: &ComputedValues, i: usize, moved: bool) -> Layer<'_> {

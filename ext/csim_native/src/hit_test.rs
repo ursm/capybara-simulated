@@ -107,14 +107,15 @@ impl<'a> Painting<'a> {
 
     // What the top layer element `id`'s `::backdrop` is: whether it generates a box — not `display: none` — that is
     // visible, takes a hit — not `pointer-events: none`, as a popover's is by the UA sheet — and paints anything: a
-    // background, which a popover's is not by the UA sheet (all of which is taken to of a realm without a style engine).
+    // background, which a popover's is not by the UA sheet, or what is behind it, filtered (all of which is taken to of a
+    // realm without a style engine).
     fn backdrop(&self, id: NodeId) -> Backdrop {
         use style::computed_values::{pointer_events::T as PointerEvents, visibility::T as Visibility};
         let Some(engine) = self.engine else { return Backdrop { hit: true, inked: true } };
         let Some(s) = engine.backdrop_style(self.arena, id) else { return Backdrop { hit: false, inked: false } };
         let shows = s.get_box().clone_display() != style::values::computed::Display::None && s.get_inherited_box().visibility == Visibility::Visible;
         let bg = s.get_background();
-        let inked = s.resolve_color(&bg.background_color).alpha > 0.0 || bg.background_image.0.iter().any(|i| !matches!(i, style::values::computed::Image::None));
+        let inked = s.resolve_color(&bg.background_color).alpha > 0.0 || bg.background_image.0.iter().any(|i| !matches!(i, style::values::computed::Image::None)) || !s.get_effects().backdrop_filter.0.is_empty();
         Backdrop { hit: shows && s.get_inherited_ui().pointer_events != PointerEvents::None, inked: shows && inked }
     }
     fn has_box(&self, id: NodeId) -> bool {
@@ -225,7 +226,7 @@ impl<'a> Painting<'a> {
     // positioned box or an item with an integer one (or a `will-change: z-index`), a box that contains fixed
     // descendants (a transform, a filter, containment), one that composites its subtree as one image — or one with a
     // current animation of a property that would, even one still waiting out its delay.
-    fn establishes(&self, id: NodeId, s: &ComputedValues) -> bool {
+    pub(crate) fn establishes(&self, id: NodeId, s: &ComputedValues) -> bool {
         use style::computed_values::position::T as Position;
         let Some(node) = self.arena.get(id) else { return false };
         let b = s.get_box();
@@ -234,7 +235,11 @@ impl<'a> Painting<'a> {
             || ((self.positioned(s) || self.item(id, s)) && (self.z_index(s).is_some() || b.will_change.bits.contains(style::values::specified::box_::WillChangeBits::Z_INDEX)))
             || crate::walk::contains_out_of_flow(s, self.arena, id, node)
             || self.composites_as_group(id, s)
-            || self.engine.is_some_and(|e| e.animation_activity(id, &self.stacking_animated).0)
+            || self.animates(id, &self.stacking_animated)
+    }
+    // Whether an animation in effect on `id` is of one of `properties`.
+    pub(crate) fn animates(&self, id: NodeId, properties: &[String]) -> bool {
+        self.engine.is_some_and(|e| e.animation_activity(id, properties).0)
     }
     // The effects that composite a subtree as ONE image before it meets the page: an opacity below 1, a blend mode, an
     // isolation, a clip path, a mask, a view-transition name, a transformable box that preserves 3D, and a `will-change`

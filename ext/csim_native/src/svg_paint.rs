@@ -6,6 +6,9 @@
 // faces the layout measured, and the document's units are the picture's pixels. It is left with what is a renderer's:
 // the paint servers, strokes, markers, clips, masks, filters and groups.
 //
+// And a `<mask>` or a `<filter>` a CSS box names is a document of its own too (`mask_document`, `filter_document`): what the
+// painter masks the box's group by, and what draws the picture of that group through the filter.
+//
 // Not painted: the text of a `<textPath>` along its path, a bitmap glyph (a colour emoji), a `<use>` of
 // another document, a `mask-image` that is no `<mask>` inside the `<svg>`, `<image>`s inside a filter (`<feImage>`).
 
@@ -35,36 +38,103 @@ pub(crate) struct Document {
 pub(crate) type Objects = FxHashMap<NodeId, (usize, [f64; 4])>;
 
 // The document of the outer `<svg>` `svg` (None: nothing to draw), whose viewport coordinates `page` maps to the
-// picture, `size` pixels; `clipped`, to its content box, inside its own effects — a filter's shadow falls outside it.
+// picture, `size` pixels; `clipped`, to its content box. Its own effects are its box's, the painter's (paint/effects.rs).
 pub(crate) fn document(arena: &RealmArena, engine: &crate::style::StyleEngine, svg: NodeId, page: Affine, size: [f64; 2], clipped: bool, objects: &Objects) -> Option<Document> {
     let [x, y, w, h] = geometry::content_box(arena, svg).filter(|_| !arena.get(svg).is_some_and(geometry::viewbox_empty))?;
     let (m, vp) = geometry::root_map(arena, svg, w, h)?;
     let page = geometry::then(&page, &geometry::translation(x, y));
-    let s = geometry::style(arena, svg)?;
-    let mut writer = Writer { arena, svg, objects, page, out: String::new(), defs: String::new(), made: FxHashMap::default(), ids: 0, images: Vec::new() };
     let at = At { m: geometry::then(&page, &m), vp };
-    let body = geometry::with_instance_styles(engine, || {
-        crate::deep_stack::on_deep_stack(|| {
-            writer.children(arena.get(svg), at);
-            let content = std::mem::take(&mut writer.out);
-            if !content.contains("<path") && !content.contains("<image") {
-                return None;
-            }
-            // (…its effects those of a CSS box: in its pixels whatever its `viewBox`, and of that box)
-            let effects = writer.effects(svg, &s, At { m: page, vp: [w, h] }, true);
-            let clip = if clipped { writer.clipping([0.0, 0.0, w, h]) } else { String::new() };
-            writer.group(&page, &effects, |writer| {
-                if !effects.is_empty() {
-                    writer.extent([0.0, 0.0, w, h]);
-                }
-                writer.group(&IDENTITY, &clip, |writer| writer.group(&m, "", |writer| writer.out.push_str(&content)));
-            });
-            Some(std::mem::take(&mut writer.out))
-        })
-    })?;
+    written(arena, engine, svg, objects, page, size, |writer| {
+        writer.children(arena.get(svg), at);
+        let content = std::mem::take(&mut writer.out);
+        if !content.contains("<path") && !content.contains("<image") {
+            return None;
+        }
+        let clip = if clipped { writer.clipping([0.0, 0.0, w, h]) } else { String::new() };
+        writer.group(&page, &clip, |writer| writer.group(&m, "", |writer| writer.out.push_str(&content)));
+        Some(())
+    })
+}
+// A document of `size` pixels, its body what `write` writes, None where it finds nothing to: a reference in it is one from
+// `from`, and `page` the map a stroke that does not scale is under.
+fn written(
+    arena: &RealmArena,
+    engine: &crate::style::StyleEngine,
+    from: NodeId,
+    objects: &Objects,
+    page: Affine,
+    size: [f64; 2],
+    write: impl FnOnce(&mut Writer) -> Option<()>,
+) -> Option<Document> {
+    let mut writer = Writer { arena, svg: from, objects, page, out: String::new(), defs: String::new(), made: FxHashMap::default(), ids: 0, size, images: Vec::new(), srgb: false };
+    geometry::with_instance_styles(engine, || crate::deep_stack::on_deep_stack(|| write(&mut writer)))?;
     let [w, h] = size;
-    let text = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"><defs>{}</defs>{body}</svg>"#, writer.defs);
+    let text = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"><defs>{}</defs>{}</svg>"#, writer.defs, writer.out);
     Some(Document { text, images: writer.images })
+}
+
+// A CSS box a `<mask>` or a `<filter>` applies to: the element, the map from its user space — from the top left corner of its
+// border box, unzoomed — to a picture `size` pixels, the size of its border box there, which is its viewport, and its
+// bounding box, `[left, top, right, bottom]`.
+pub(crate) struct Applied {
+    pub(crate) el: NodeId,
+    pub(crate) map: Affine,
+    pub(crate) rect: [f64; 2],
+    pub(crate) bbox: [f64; 4],
+    pub(crate) size: [f64; 2],
+}
+impl Applied {
+    fn space(&self) -> Space {
+        Space { bbox: Some(self.bbox), ..Space::of(self.rect) }
+    }
+    // A document whose body is `content` of the picture's pixels in a group of the attributes `effects` finds.
+    fn document(&self, arena: &RealmArena, engine: &crate::style::StyleEngine, content: &str, effects: impl FnOnce(&mut Writer) -> Option<String>) -> Option<Document> {
+        let back = geometry::invert(&self.map)?;
+        let [w, h] = self.size;
+        written(arena, engine, self.el, &Objects::default(), self.map, self.size, |writer| {
+            let effects = effects(writer)?;
+            writer.group(&self.map, &effects, |writer| {
+                let _ = write!(writer.out, r#"<g{}><{content} width="{w}" height="{h}"/></g>"#, transform("transform", &back));
+            });
+            Some(())
+        })
+    }
+}
+// What the `<mask>` `mask` shows of a box, as deep as its picture is: by the luminance or the alpha of its content as
+// `by_alpha` says, else as its `mask-type` does. None for one that shows nothing.
+pub(crate) fn mask_document(arena: &RealmArena, engine: &crate::style::StyleEngine, of: &Applied, mask: NodeId, by_alpha: Option<bool>) -> Option<Document> {
+    of.document(arena, engine, "rect", |writer| Some(format!(r#" mask="url(#{})""#, writer.mask_element(mask, of.space(), by_alpha)?)))
+}
+// The picture `object:0` of a box and all it holds, drawn through the `<filter>` `filter` — its primitives in sRGB whatever they
+// say, for a `backdrop-filter`'s (`srgb`).
+pub(crate) fn filter_document(arena: &RealmArena, engine: &crate::style::StyleEngine, of: &Applied, filter: NodeId, srgb: bool) -> Option<Document> {
+    of.document(arena, engine, r#"image image-rendering="optimizeSpeed" href="object:0""#, |writer| {
+        writer.srgb = srgb;
+        Some(format!(r#" filter="url(#{})""#, writer.filter(filter, of.space(), &of.map)?))
+    })
+}
+// The rectangle `[x, y, w, h]` of its user space such a filter draws in.
+pub(crate) fn filter_region(arena: &RealmArena, filter: NodeId, of: &Applied) -> Option<[f64; 4]> {
+    Some(region(arena.get(filter)?, geometry::style(arena, filter).as_deref(), "filterUnits", &of.space()).0)
+}
+// The rectangle a `<mask>` or a `<filter>` applies in, its `units` attribute naming what its lengths are of — a tenth past the
+// bounding box each way where it gives none (CSS Masking 1 §7.1, Filter Effects 1 §9.1): in the user space where `space` has the
+// bounding box; else as they are, and whether they are of that box.
+fn region(n: &NodeData, s: Option<&ComputedValues>, units: &str, space: &Space) -> ([f64; 4], bool) {
+    let boxed = n.plain_attr(units) != Some("userSpaceOnUse");
+    let basis = if boxed { [1.0; 2] } else { space.vp };
+    let length = |name: &str, k: usize, or: f64| geometry::attr_length(n, s, name, basis[k]).unwrap_or(or * basis[k]);
+    let own = [length("x", 0, -0.1), length("y", 1, -0.1), length("width", 0, 1.2), length("height", 1, 1.2)];
+    match space.bbox.filter(|_| boxed) {
+        Some([x0, y0, x1, y1]) => ([x0 + own[0] * (x1 - x0), y0 + own[1] * (y1 - y0), own[2] * (x1 - x0), own[3] * (y1 - y0)], false),
+        None => (own, boxed),
+    }
+}
+
+// Whether a `<filter>` is of a region of no width or height, which filters nothing (Chrome and Firefox).
+pub(crate) fn undone(arena: &RealmArena, filter: NodeId) -> bool {
+    let none = |name| arena.get(filter).and_then(|n| n.plain_attr(name)).and_then(|v| geometry::attr_length_of(v, None, 1.0)).is_some_and(|v| v <= 0.0);
+    none("width") || none("height")
 }
 
 // What of `document` falls in `limit` (`[left, top, right, bottom]`, whole pixels), rasterised: its left, top, width and
@@ -143,7 +213,11 @@ struct Writer<'a> {
     defs: String,
     made: FxHashMap<Made, Option<String>>,
     ids: usize,
+    // The size of the picture.
+    size: [f64; 2],
     images: Vec<NodeId>,
+    // Whether a filter's primitives are all of sRGB, whatever they say.
+    srgb: bool,
 }
 
 impl<'a> Writer<'a> {
@@ -188,7 +262,7 @@ impl<'a> Writer<'a> {
         }
         let (own, vp) = geometry::into(arena, id, n, Some(&s), at.vp);
         let at = At { m: geometry::then(&at.m, &own), vp };
-        let effects = self.effects(id, &s, at, false);
+        let effects = self.effects(id, &s, at);
         match &*n.local_name {
             "g" | "a" | "switch" => self.group(&own, &effects, |w| w.children(Some(n), at)),
             "svg" => {
@@ -250,7 +324,7 @@ impl<'a> Writer<'a> {
                     return w.element(target, at, size);
                 }
                 let Some(ts) = geometry::style(arena, target) else { return };
-                let effects = w.effects(target, &ts, at, false);
+                let effects = w.effects(target, &ts, at);
                 w.group(&IDENTITY, &effects, |w| w.viewport(tn, &ts, [0.0, 0.0, size[0].unwrap_or(vp[0]), size[1].unwrap_or(vp[1])], at));
             });
         });
@@ -402,14 +476,13 @@ impl<'a> Writer<'a> {
             _ => none,
         }
     }
-    // …and as a whole (its group's attributes): its opacity, blending, clip, mask and filters. (An `outer` `<svg>`'s
-    // opacity and clip are its box's, which the painter lays down.)
-    fn effects(&mut self, id: NodeId, s: &ComputedValues, At { m, vp }: At, outer: bool) -> String {
+    // …and as a whole (its group's attributes): its opacity, blending, clip, mask and filters.
+    fn effects(&mut self, id: NodeId, s: &ComputedValues, At { m, vp }: At) -> String {
         use style::computed_values::isolation::T as Isolation;
         use style::computed_values::mix_blend_mode::T as Blend;
         let mut out = String::new();
         let effects = s.get_effects();
-        if effects.opacity != 1.0 && !outer {
+        if effects.opacity != 1.0 {
             let _ = write!(out, r#" opacity="{}""#, effects.opacity);
         }
         if effects.mix_blend_mode != Blend::Normal {
@@ -417,10 +490,8 @@ impl<'a> Writer<'a> {
         } else if s.get_box().isolation == Isolation::Isolate {
             out.push_str(r#" style="isolation:isolate""#);
         }
-        if !outer {
-            if let Some(clip) = self.clip(id, s, vp) {
-                let _ = write!(out, r#" clip-path="url(#{clip})""#);
-            }
+        if let Some(clip) = self.clip(id, s, vp) {
+            let _ = write!(out, r#" clip-path="url(#{clip})""#);
         }
         if let Some(mask) = self.mask(s, vp) {
             let _ = write!(out, r#" mask="url(#{mask})""#);
@@ -577,19 +648,25 @@ impl<'a> Writer<'a> {
     // The mask of an element (CSS Masking 1 §7): the `<mask>` its `mask-image` names, by the luminance or the alpha of its
     // content as its `mask-type` says.
     fn mask(&mut self, s: &ComputedValues, vp: [f64; 2]) -> Option<String> {
-        use style::computed_values::mask_type::T as MaskType;
         use style::values::generics::image::GenericImage as Image;
         let id = s.get_svg().mask_image.0.iter().find_map(|image| if let Image::Url(url) = image { self.reference(url, "mask") } else { None })?;
+        self.mask_element(id, Space::of(vp), None)
+    }
+    // …in `space`, whose bounding box its units are resolved in where it has one; by its content's alpha or not as
+    // `by_alpha` says, where that is said.
+    fn mask_element(&mut self, id: NodeId, space: Space, by_alpha: Option<bool>) -> Option<String> {
+        use style::computed_values::mask_type::T as MaskType;
         let (arena, n) = (self.arena, self.arena.get(id)?);
-        self.resource(id, Space::of(vp), |w, name| {
+        self.resource(id, space, |w, name| {
             let s = geometry::style(arena, id)?;
-            let units = |name: &str, or: bool| n.plain_attr(name).map_or(or, |v| v == "objectBoundingBox");
-            let (boxed, content) = (units("maskUnits", true), units("maskContentUnits", false));
+            let vp = space.vp;
+            let ([x, y, width, height], boxed) = region(n, Some(&s), "maskUnits", &space);
+            let content = n.plain_attr("maskContentUnits") == Some("objectBoundingBox");
+            let to_box = space.bbox.filter(|_| content).map_or(IDENTITY, |[x0, y0, x1, y1]| [x1 - x0, 0.0, 0.0, y1 - y0, x0, y0]);
+            let content = content && space.bbox.is_none();
             let named = |boxed: bool| if boxed { "objectBoundingBox" } else { "userSpaceOnUse" };
-            let basis = if boxed { [1.0; 2] } else { vp };
-            let length = |name: &str, k: usize, or: f64| geometry::attr_length(n, Some(&s), name, basis[k]).unwrap_or(or * basis[k]);
-            let [x, y, width, height] = [length("x", 0, -0.1), length("y", 1, -0.1), length("width", 0, 1.2), length("height", 1, 1.2)];
-            let kind = if s.get_svg().mask_type == MaskType::Alpha { r#" style="mask-type:alpha""# } else { "" };
+            let alpha = by_alpha.unwrap_or(s.get_svg().mask_type == MaskType::Alpha);
+            let kind = if alpha { r#" style="mask-type:alpha""# } else { "" };
             let own = w.mask(&s, vp).map_or_else(String::new, |own| format!(r#" mask="url(#{own})""#));
             let _ = write!(
                 w.out,
@@ -597,7 +674,7 @@ impl<'a> Writer<'a> {
                 named(boxed),
                 named(content)
             );
-            w.children(Some(n), At { m: w.page, vp });
+            w.group(&to_box, "", |w| w.children(Some(n), At { m: geometry::then(&w.page, &to_box), vp }));
             w.out.push_str("</mask>");
             Some(())
         })
@@ -613,7 +690,7 @@ impl<'a> Writer<'a> {
                 self.clip_path(clip, vp)
             }
             _ => {
-                let Region::Fill(rings, even_odd) = geometry::clip_region(self.arena, id, Some(s), vp)? else { return None };
+                let Region::Fill(rings, even_odd) = geometry::clip_region(self.arena, id, Some(s), vp, None)? else { return None };
                 let name = self.id();
                 let rule = if even_odd { r#" clip-rule="evenodd""# } else { "" };
                 let _ = write!(self.defs, r#"<clipPath id="{name}"><path d="{}"{rule}/></clipPath>"#, rings_path(&rings, 1.0, &IDENTITY));
@@ -666,67 +743,170 @@ impl<'a> Writer<'a> {
         let _ = write!(self.out, r#"<path d="{d}"{}{rule}{clip}/>"#, transform("transform", &m));
     }
 
-    // An element's filters (Filter Effects 1): each function as computed, each `<filter>` it names copied — its primitives
-    // as written, but for the colours the cascade gives them. One that names none is left out. An offset is written `turned`:
-    // the renderer filters the picture upright, whatever the user space's map to it, `m`, makes of its axes.
+    // An element's filters (Filter Effects 1): each function as computed, each `<filter>` it names copied — none of them where
+    // it names one that is none: "the whole filter chain is ignored". An offset is written `turned`: the renderer filters the
+    // picture upright, whatever the user space's map to it, `m`, makes of its axes.
     fn filters(&mut self, s: &ComputedValues, m: &Affine) -> String {
         use style::values::generics::effects::GenericFilter as Filter;
-        let turned = turned(m);
         let mut out: Vec<String> = Vec::new();
         for filter in s.get_effects().filter.0.iter() {
             match filter {
                 Filter::Url(url) => {
-                    let Some(id) = self.reference(url, "filter") else { continue };
-                    let name = self.resource(id, Space { m: turned, ..Space::of([0.0; 2]) }, |w, name| w.copied(id, Some(name), &turned));
-                    out.extend(name.map(|name| format!("url(#{name})")));
+                    let Some(id) = self.reference(url, "filter") else { return String::new() };
+                    if undone(self.arena, id) {
+                        continue;
+                    }
+                    out.extend(self.filter(id, Space::of([0.0; 2]), m).map(|name| format!("url(#{name})")));
                 }
                 Filter::DropShadow(shadow) => {
                     let (color, alpha) = color(s, &shadow.color);
-                    let color = color.replacen("rgb(", "rgba(", 1).replace(')', &format!(",{alpha})"));
-                    let [dx, dy] = geometry::apply(&turned, f64::from(shadow.horizontal.px()), f64::from(shadow.vertical.px()));
-                    out.push(format!("drop-shadow({color} {dx}px {dy}px {}px)", shadow.blur.0.px()));
+                    let [dx, dy] = geometry::apply(&turned(m), f64::from(shadow.horizontal.px()), f64::from(shadow.vertical.px()));
+                    let id = self.id();
+                    let shadow = cast(&id, "", [dx, dy], &shadow.blur.0.px().to_string(), &format!(r#"flood-color="{color}" flood-opacity="{alpha}""#), "sRGB", "");
+                    out.push(self.unbounded(&shadow, m));
                 }
+                Filter::Blur(sigma) => out.push(self.unbounded(&format!(r#"<feGaussianBlur stdDeviation="{}" color-interpolation-filters="sRGB"/>"#, sigma.0.px()), m)),
                 function => out.push(function.to_css_string()),
             }
         }
         out.join(" ")
     }
-    fn copied(&mut self, id: NodeId, name: Option<&str>, turned: &Affine) -> Option<()> {
-        let arena = self.arena;
-        let n = arena.get(id)?;
-        let tag = &*n.local_name;
-        let _ = write!(self.out, "<{tag}");
-        if let Some(name) = name {
-            let _ = write!(self.out, r#" id="{name}""#);
-        }
-        let offset = *turned != IDENTITY && matches!(tag, "feOffset" | "feDropShadow");
-        if offset {
-            let or = if tag == "feOffset" { 0.0 } else { 2.0 };
-            let by = |name: &str| n.plain_attr(name).and_then(|v| geometry::attr_length_of(v, None, 0.0)).unwrap_or(or);
-            let [dx, dy] = geometry::apply(turned, by("dx"), by("dy"));
-            let _ = write!(self.out, r#" dx="{dx}" dy="{dy}""#);
-        }
-        const COLORS: [&str; 3] = ["flood-color", "flood-opacity", "lighting-color"];
-        for (key, value) in &n.attributes {
-            let plain = key.starts_with(|c: char| c.is_ascii_alphabetic()) && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') && !matches!(key.as_str(), "id" | "class" | "style" | "xmlns" | "href");
-            if plain && !COLORS.contains(&key.as_str()) && !(offset && matches!(key.as_str(), "dx" | "dy")) {
-                let _ = write!(self.out, r#" {key}="{}""#, escaped(value));
-            }
-        }
-        if let Some(s) = geometry::style(arena, id) {
-            let svg = s.get_svg();
-            let (flood, alpha) = color(&s, &svg.flood_color);
-            let _ = write!(self.out, r#" flood-color="{flood}" flood-opacity="{}" lighting-color="{}""#, alpha * f64::from(svg.flood_opacity), color(&s, &svg.lighting_color).0);
-        }
-        self.out.push('>');
-        for &c in &n.children {
-            if arena.get(c).is_some_and(|n| geometry::is_svg(n) && n.local_name.starts_with("fe") && n.local_name.bytes().all(|b| b.is_ascii_alphanumeric())) {
-                self.copied(c, None, turned);
-            }
-        }
-        let _ = write!(self.out, "</{tag}>");
-        Some(())
+    // A filter function that inks past the box it is of, as the `<filter>` of the `primitives` it is — as far as the picture goes
+    // from the user space `m` maps to it, where the renderer's own of a function has a region of half the box around it.
+    fn unbounded(&mut self, primitives: &str, m: &Affine) -> String {
+        let [w, h] = self.size;
+        let Some(back) = geometry::invert(m) else { return String::new() };
+        let corners = [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]].map(|[x, y]| geometry::apply(&back, x, y));
+        let span = |k: usize| corners.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), p| (low.min(p[k]), high.max(p[k])));
+        let ((left, right), (top, bottom)) = (span(0), span(1));
+        let id = self.id();
+        let _ = write!(
+            self.defs,
+            r#"<filter id="{id}" filterUnits="userSpaceOnUse" x="{left}" y="{top}" width="{}" height="{}">{primitives}</filter>"#,
+            right - left,
+            bottom - top
+        );
+        format!("url(#{id})")
     }
+    // The `<filter>` `id`, its primitives as written, but for the colours the cascade gives them — and, where `space` has the
+    // bounding box, for the lengths that are of it.
+    fn filter(&mut self, id: NodeId, space: Space, m: &Affine) -> Option<String> {
+        let (arena, n) = (self.arena, self.arena.get(id)?);
+        let turned = turned(m);
+        self.resource(id, Space { m: turned, ..space }, |w, name| {
+            let _ = write!(w.out, r#"<filter id="{name}""#);
+            let mut of_box = None;
+            if space.bbox.is_some() {
+                // (…no further than any picture goes, which the renderer's whole numbers hold)
+                const FAR: f64 = 1e6;
+                let (r, _) = region(n, geometry::style(arena, id).as_deref(), "filterUnits", &space);
+                let [x, y, width, height] = crate::intersection::intersect(r, [-FAR, -FAR, 2.0 * FAR, 2.0 * FAR]).unwrap_or(r);
+                let _ = write!(w.out, r#" filterUnits="userSpaceOnUse" x="{x}" y="{y}" width="{width}" height="{height}""#);
+                of_box = space.bbox.filter(|_| n.plain_attr("primitiveUnits") == Some("objectBoundingBox"));
+            } else {
+                w.attributes(n, &["filterUnits", "primitiveUnits", "x", "y", "width", "height"]);
+            }
+            w.out.push('>');
+            w.primitives(n, &turned, of_box);
+            w.out.push_str("</filter>");
+            Some(())
+        })
+    }
+    // The attributes `names` of an element, as written.
+    fn attributes(&mut self, n: &NodeData, names: &[&str]) {
+        for name in names {
+            if let Some(value) = n.plain_attr(name) {
+                let _ = write!(self.out, r#" {name}="{}""#, escaped(value));
+            }
+        }
+    }
+    // The primitives of a `<filter>`, or the children of one: the lengths of `of_box` where that is a box.
+    fn primitives(&mut self, n: &NodeData, turned: &Affine, of_box: Option<[f64; 4]>) {
+        const RESOLVED: [&str; 7] = ["id", "class", "style", "flood-color", "flood-opacity", "lighting-color", "color-interpolation-filters"];
+        let arena = self.arena;
+        let primitive = |&c: &NodeId| Some((c, arena.get(c).filter(|n| geometry::is_svg(n) && n.local_name.starts_with("fe") && n.local_name.bytes().all(|b| b.is_ascii_alphanumeric()))?));
+        for (id, n) in n.children.iter().filter_map(primitive) {
+            let tag = &*n.local_name;
+            let size = of_box.map_or([1.0; 2], |[x0, y0, x1, y1]| [x1 - x0, y1 - y0]);
+            let offset = |or: f64| {
+                let by = |name: &str, k: usize| n.plain_attr(name).and_then(|v| geometry::attr_length_of(v, None, 0.0)).unwrap_or(or) * size[k];
+                geometry::apply(turned, by("dx", 0), by("dy", 1))
+            };
+            // An attribute's value as the document has it, where it has one there.
+            let value = |key: &str| n.plain_attr(key).and_then(|v| primitive_value(tag, key, v, of_box));
+            let written = |keys: &[&str]| keys.iter().filter_map(|&key| Some(format!(r#" {key}="{}""#, value(key)?))).collect::<String>();
+            let s = geometry::style(arena, id);
+            let (flood, space) = s.as_ref().map_or_else(Default::default, |s| {
+                use style::computed_values::color_interpolation_filters::T as ColorInterpolation;
+                let svg = s.get_svg();
+                let (flood, alpha) = color(s, &svg.flood_color);
+                // (…`auto` for the platform's: linear)
+                let srgb = self.srgb || s.get_inherited_svg().clone_color_interpolation_filters() == ColorInterpolation::Srgb;
+                (format!(r#"flood-color="{flood}" flood-opacity="{}""#, alpha * f64::from(svg.flood_opacity)), if srgb { "sRGB" } else { "linearRGB" })
+            });
+            if tag == "feDropShadow" {
+                let name = self.id();
+                let deviation = value("stdDeviation").unwrap_or_else(|| "2".to_owned());
+                self.out.push_str(&cast(&name, &written(&["in"]), offset(2.0), &deviation, &flood, space, &written(&["x", "y", "width", "height", "result"])));
+                continue;
+            }
+            let _ = write!(self.out, "<{tag}");
+            let moved = (*turned != IDENTITY || of_box.is_some()) && tag == "feOffset";
+            if moved {
+                let [dx, dy] = offset(0.0);
+                let _ = write!(self.out, r#" dx="{dx}" dy="{dy}""#);
+            }
+            for (key, value) in &n.attributes {
+                let plain = key.starts_with(|c: char| c.is_ascii_alphabetic()) && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') && !matches!(key.as_str(), "xmlns" | "href");
+                if !plain || RESOLVED.contains(&key.as_str()) || (moved && matches!(key.as_str(), "dx" | "dy")) {
+                    continue;
+                }
+                if let Some(value) = primitive_value(tag, key, value, of_box) {
+                    let _ = write!(self.out, r#" {key}="{value}""#);
+                }
+            }
+            if let Some(s) = s {
+                let _ = write!(self.out, r#" {flood} lighting-color="{}" color-interpolation-filters="{space}""#, color(&s, &s.get_svg().lighting_color).0);
+            }
+            self.out.push('>');
+            self.primitives(n, turned, of_box);
+            let _ = write!(self.out, "</{tag}>");
+        }
+    }
+}
+
+// The value `value` of the attribute `key` of a filter primitive as the document has it — a length of `of_box` resolved, where
+// that is a box: None for one that is no length then.
+fn primitive_value(tag: &str, key: &str, value: &str, of_box: Option<[f64; 4]>) -> Option<String> {
+    // (…the renderer multiplies a displacement by its scale twice. Of a negative one, whose square is its opposite's, no value
+    // of the attribute gives what it is)
+    if tag == "feDisplacementMap" && key == "scale" {
+        let scale = geometry::numbers(value).first().copied().unwrap_or(0.0);
+        return Some(if scale > 0.0 { scale.sqrt() } else { scale }.to_string());
+    }
+    let Some([x0, y0, x1, y1]) = of_box else { return Some(escaped(value)) };
+    let size = [x1 - x0, y1 - y0];
+    let length = |k: usize| geometry::attr_length_of(value, None, 1.0).map(|v| v * size[k]);
+    match key {
+        "x" => length(0).map(|x| (x0 + x).to_string()),
+        "y" => length(1).map(|y| (y0 + y).to_string()),
+        "width" => length(0).map(|w| w.to_string()),
+        "height" => length(1).map(|h| h.to_string()),
+        "dx" | "dy" | "stdDeviation" | "radius" => {
+            let numbers = geometry::numbers(value);
+            Some(format!("{} {}", numbers.first()? * size[0], numbers.last()? * size[1]))
+        }
+        _ => Some(escaped(value)),
+    }
+}
+// The primitives a drop shadow is (Filter Effects 1 §9.12: feDropShadow) — written out, as the renderer
+// takes the colour of its own for one of linearRGB, in sRGB too. `input` what it is of, `sub` its subregion and its result, as
+// attributes; `id` a name no other's is.
+fn cast(id: &str, input: &str, [dx, dy]: [f64; 2], deviation: &str, flood: &str, space: &str, sub: &str) -> String {
+    let space = format!(r#"color-interpolation-filters="{space}""#);
+    format!(
+        r##"<feOffset{input} {space} result="{id}-of"/><feGaussianBlur stdDeviation="{deviation}" {space}/><feOffset dx="{dx}" dy="{dy}" {space} result="{id}-cast"/><feFlood {flood} {space}/><feComposite in2="{id}-cast" operator="in" {space} result="{id}-shadow"/><feMerge{sub} {space}><feMergeNode in="{id}-shadow"/><feMergeNode in="{id}-of"/></feMerge>"##
+    )
 }
 
 const NO_STROKE: &str = r#" stroke="none""#;

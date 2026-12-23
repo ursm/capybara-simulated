@@ -8,7 +8,7 @@ use style::properties::ComputedValues;
 
 use super::edges::{Piece, Rounded};
 use super::images::{Brush, Tile};
-use super::Painter;
+use super::{around, Painter};
 use crate::canvas::Blurred;
 
 struct Shadow {
@@ -35,6 +35,14 @@ fn shadows(s: &ComputedValues, inset: bool) -> Vec<Shadow> {
 pub(super) fn shadow_reach(s: &ComputedValues) -> f64 {
     let reach = |shadow: Shadow| shadow.offset[0].abs().max(shadow.offset[1].abs()) + shadow.spread + Blurred::reach(shadow.sigma) + 1.0;
     shadows(s, false).into_iter().map(reach).fold(0.0, f64::max)
+}
+// The rectangle around its border box `r` and those shadows.
+pub(super) fn shadowed(s: &ComputedValues, r: [f64; 4]) -> [f64; 4] {
+    let cast = |shadow: Shadow| {
+        let [x, y, w, h] = super::grown(r, shadow.spread + Blurred::reach(shadow.sigma));
+        [x + shadow.offset[0], y + shadow.offset[1], w, h]
+    };
+    shadows(s, false).into_iter().map(cast).fold(r, around)
 }
 pub(super) fn has_inset_shadow(s: &ComputedValues) -> bool {
     s.get_effects().box_shadow.0.iter().any(|shadow| shadow.inset)

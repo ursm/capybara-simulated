@@ -12,8 +12,8 @@ use crate::canvas_state::CanvasStateHandle;
 // The bitmap is the page's own `Uint8ClampedArray`, written in place; every value lands in it as that array stores one
 // (clamped, rounded half to even), and the coverage planes are `f32`, as the arrays that used to hold them were.
 
-// The compositing operators (Compositing and Blending 1): Porter–Duff, `lighter`, and the separable blend modes;
-// the non-separable ones (hue / saturation / color / luminosity) composite as source-over.
+// The compositing operators (Compositing and Blending 1): Porter–Duff, `lighter`, and the blend modes — the separable
+// ones a function of each channel of the backdrop and the source, the others of the two colours.
 #[derive(Clone, Copy)]
 enum Op {
     SourceOver,
@@ -29,6 +29,7 @@ enum Op {
     Lighter,
     Clear,
     Blend(fn(f64, f64) -> f64),
+    BlendColors(fn([f64; 3], [f64; 3]) -> [f64; 3]),
 }
 
 impl Op {
@@ -78,6 +79,10 @@ impl Op {
             }),
             "difference" => Op::Blend(|b, s| (b - s).abs()),
             "exclusion" => Op::Blend(|b, s| b + s - 2.0 * b * s),
+            "hue" => Op::BlendColors(|b, s| with_luminosity(with_saturation(s, saturation(b)), luminosity(b))),
+            "saturation" => Op::BlendColors(|b, s| with_luminosity(with_saturation(b, saturation(s)), luminosity(b))),
+            "color" => Op::BlendColors(|b, s| with_luminosity(s, luminosity(b))),
+            "luminosity" => Op::BlendColors(|b, s| with_luminosity(b, luminosity(s))),
             _ => Op::SourceOver,
         }
     }
@@ -86,6 +91,28 @@ impl Op {
     fn whole_canvas(self) -> bool {
         matches!(self, Op::SourceIn | Op::SourceOut | Op::DestinationIn | Op::DestinationAtop | Op::Copy)
     }
+}
+
+// What the non-separable blend modes are made of (Compositing 1 §10.2): a colour's luminosity and saturation, and the colour
+// with another's.
+fn luminosity([r, g, b]: [f64; 3]) -> f64 {
+    0.3 * r + 0.59 * g + 0.11 * b
+}
+fn with_luminosity(c: [f64; 3], l: f64) -> [f64; 3] {
+    let d = l - luminosity(c);
+    let c = c.map(|v| v + d);
+    let (low, high) = (c[0].min(c[1]).min(c[2]), c[0].max(c[1]).max(c[2]));
+    // (…clipped to the range of a colour, its luminosity kept)
+    let c = if low < 0.0 { c.map(|v| l + (v - l) * l / (l - low)) } else { c };
+    if high > 1.0 { c.map(|v| l + (v - l) * (1.0 - l) / (high - l)) } else { c }
+}
+fn saturation([r, g, b]: [f64; 3]) -> f64 {
+    r.max(g).max(b) - r.min(g).min(b)
+}
+fn with_saturation(c: [f64; 3], s: f64) -> [f64; 3] {
+    let low = c[0].min(c[1]).min(c[2]);
+    let was = saturation(c);
+    if was > 0.0 { c.map(|v| (v - low) * s / was) } else { [0.0; 3] }
 }
 
 // A colour: straight `r`, `g`, `b` on the byte scale (not necessarily whole), the alpha apart.
@@ -164,12 +191,17 @@ fn composite(buf: &mut [u8], i: usize, col: Rgb, a: f64, op: Op) {
     let (dr, dg, db) = (unit(px[0]), unit(px[1]), unit(px[2]));
     let (ao, pr, pg, pb);
     match op {
-        Op::Blend(blend) => {
+        Op::Blend(_) | Op::BlendColors(_) => {
+            let [br, bg, bb] = match op {
+                Op::Blend(blend) => [blend(dr, sr), blend(dg, sg), blend(db, sb)],
+                Op::BlendColors(blend) => blend([dr, dg, db], [sr, sg, sb]),
+                _ => [sr, sg, sb],
+            };
             ao = as_ + ab * (1.0 - as_);
             let (c0, c1, c2) = ((1.0 - ab) * as_, (1.0 - as_) * ab, as_ * ab);
-            pr = c0 * sr + c1 * dr + c2 * blend(dr, sr);
-            pg = c0 * sg + c1 * dg + c2 * blend(dg, sg);
-            pb = c0 * sb + c1 * db + c2 * blend(db, sb);
+            pr = c0 * sr + c1 * dr + c2 * br;
+            pg = c0 * sg + c1 * dg + c2 * bg;
+            pb = c0 * sb + c1 * db + c2 * bb;
         }
         Op::Lighter => {
             ao = (as_ + ab).min(1.0);
@@ -879,22 +911,34 @@ fn gaussian(plane: Vec<f32>, columns: usize, rows: usize, sigma: f64) -> Vec<f32
     if sigma <= 0.0 {
         return plane;
     }
+    gaussian_pass(&gaussian_pass(&plane, columns, rows, sigma, true), columns, rows, sigma, false)
+}
+// …along its rows (`horiz`) or its columns.
+fn gaussian_pass(plane: &[f32], columns: usize, rows: usize, sigma: f64, horiz: bool) -> Vec<f32> {
     let radius = (3.0 * sigma).ceil() as isize;
     let weights: Vec<f32> = (-radius..=radius).map(|i| (-(i * i) as f64 / (2.0 * sigma * sigma)).exp() as f32).collect();
     let sum: f32 = weights.iter().sum();
-    let pass = |plane: &[f32], lines: usize, length: usize, line_step: usize, step: usize| {
-        let mut out = vec![0f32; plane.len()];
-        for line in 0..lines {
-            let base = line * line_step;
-            for i in 0..length as isize {
-                let (first, last) = ((i - radius).max(0), (i + radius).min(length as isize - 1));
-                let total: f32 = (first..=last).map(|j| plane[base + j as usize * step] * weights[(j - i + radius) as usize]).sum();
-                out[base + i as usize * step] = total / sum;
-            }
+    let (lines, length, line_step, step) = if horiz { (rows, columns, columns, 1) } else { (columns, rows, 1, columns) };
+    let mut out = vec![0f32; plane.len()];
+    for line in 0..lines {
+        let base = line * line_step;
+        for i in 0..length as isize {
+            let (first, last) = ((i - radius).max(0), (i + radius).min(length as isize - 1));
+            let total: f32 = (first..=last).map(|j| plane[base + j as usize * step] * weights[(j - i + radius) as usize]).sum();
+            out[base + i as usize * step] = total / sum;
         }
-        out
-    };
-    pass(&pass(&plane, rows, columns, columns, 1), columns, rows, 1, columns)
+    }
+    out
+}
+
+// A pixel as much itself as `kept` says, and for the rest what it was, premultiplied.
+fn mix(px: &mut [u8], was: [u8; 4], kept: f64) {
+    let (now_a, was_a) = (f64::from(px[3]) * kept, f64::from(was[3]) * (1.0 - kept));
+    let a = now_a + was_a;
+    for (now, was) in px.iter_mut().zip(was).take(3) {
+        *now = if a > 0.0 { byte((f64::from(*now) * now_a + f64::from(was) * was_a) / a) } else { 0 };
+    }
+    px[3] = byte(a);
 }
 
 // ── one drawing operation ──
@@ -913,8 +957,9 @@ impl Draw<'_> {
         let inv = self.inv.as_ref().expect("a sampled paint has an invertible CTM");
         apply(inv, px as f64 + 0.5, py as f64 + 0.5)
     }
-    fn clipped(&self, idx: usize) -> bool {
-        self.clip.is_some_and(|c| c.get(idx).copied().unwrap_or(0) == 0)
+    // How much of a pixel the clip leaves, of 1.
+    fn inside(&self, idx: usize) -> f64 {
+        self.clip.map_or(1.0, |c| f64::from(c.get(idx).copied().unwrap_or(0)) / 255.0)
     }
 
     // Paint `shape` with `paint` into `buf`: its shadow first, then the shape itself, under the operator.
@@ -922,9 +967,7 @@ impl Draw<'_> {
         if let Paint::Clear = paint {
             shape.cover(self.cw, self.ch, (0.0, 0.0), &mut |px, py, cov| {
                 let idx = py * self.cw + px;
-                if self.clipped(idx) {
-                    return;
-                }
+                let cov = cov * self.inside(idx);
                 let i = idx * 4;
                 if cov >= 1.0 {
                     buf[i..i + 4].fill(0);
@@ -945,10 +988,18 @@ impl Draw<'_> {
             }
         };
         if !whole {
+            // (…what a solid colour leaves of a pixel it covers and hides whole, worked out once)
+            let hidden = match paint {
+                Paint::Solid { col, a } if matches!(self.op, Op::SourceOver) && a * self.alpha >= 1.0 => Some([byte(col.r), byte(col.g), byte(col.b), 255]),
+                _ => None,
+            };
             shape.cover(self.cw, self.ch, (0.0, 0.0), &mut |px, py, cov| {
                 let idx = py * self.cw + px;
-                if !self.clipped(idx) {
-                    paint_px(buf, idx, px, py, cov);
+                let inside = self.inside(idx);
+                if let Some(color) = hidden.filter(|_| cov * inside >= 1.0) {
+                    buf[idx * 4..idx * 4 + 4].copy_from_slice(&color);
+                } else if inside > 0.0 {
+                    paint_px(buf, idx, px, py, cov * inside);
                 }
             })?;
             return Ok(());
@@ -963,13 +1014,19 @@ impl Draw<'_> {
             }
         })?;
         for (idx, &c) in plane.iter().enumerate() {
-            if self.clipped(idx) {
+            let inside = self.inside(idx);
+            if inside <= 0.0 {
                 continue;
             }
+            let i = idx * 4;
+            let was = [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]];
             if c > 0.0 {
                 paint_px(buf, idx, idx % self.cw, idx / self.cw, f64::from(c));
             } else {
-                buf[idx * 4..idx * 4 + 4].fill(0);
+                buf[i..i + 4].fill(0);
+            }
+            if inside < 1.0 {
+                mix(&mut buf[i..i + 4], was, inside);
             }
         }
         Ok(())
@@ -1018,10 +1075,11 @@ impl Draw<'_> {
             for x in cx0..cx1 {
                 let sc = plane[(y as f64 - y0) as usize * pw + (x as f64 - x0) as usize];
                 let idx = y * cw + x;
-                if sc <= 0.0 || self.clipped(idx) {
+                let inside = self.inside(idx);
+                if sc <= 0.0 || inside <= 0.0 {
                     continue;
                 }
-                composite(buf, idx * 4, shadow.col, clamp01(shadow.a * self.alpha * f64::from(sc)), op);
+                composite(buf, idx * 4, shadow.col, clamp01(shadow.a * self.alpha * f64::from(sc) * inside), op);
             }
         }
         Ok(())
@@ -1053,9 +1111,13 @@ pub(crate) fn blur_reach(width: usize, cw: usize, ch: usize) -> usize {
     (3 * width.div_ceil(2)).min(cw.max(ch))
 }
 
-// A Gaussian approximated by three separable box blurs `width` wide: where that is even, one half a pixel to the left, one
-// half a pixel to the right, and one a pixel wider.
+// A Gaussian approximated by three separable box blurs `width` wide.
 fn blur(plane: Vec<f32>, w: usize, h: usize, width: usize) -> Result<Vec<f32>, Oom> {
+    boxed(boxed(plane, w, h, width, true)?, w, h, width, false)
+}
+// …along rows (`horiz`) or columns: where the box is even, one half a pixel to the left, one half a pixel to the right, and
+// one a pixel wider.
+fn boxed(plane: Vec<f32>, w: usize, h: usize, width: usize, horiz: bool) -> Result<Vec<f32>, Oom> {
     if width < 2 {
         return Ok(plane);
     }
@@ -1063,12 +1125,99 @@ fn blur(plane: Vec<f32>, w: usize, h: usize, width: usize) -> Result<Vec<f32>, O
     let half = width / 2;
     let boxes = if width % 2 == 1 { [(half, half); 3] } else { [(half, half - 1), (half - 1, half), (half, half)] };
     for reach in boxes {
-        box_blur(&a, &mut b, w, h, reach, true);
-        std::mem::swap(&mut a, &mut b);
-        box_blur(&a, &mut b, w, h, reach, false);
+        box_blur(&a, &mut b, w, h, reach, horiz);
         std::mem::swap(&mut a, &mut b);
     }
     Ok(a)
+}
+// What is past the edges of a picture a filter blurs: what is at them — nothing, where the picture has room for its ink — or
+// the picture again, mirrored.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Edges {
+    Held,
+    Mirrored,
+}
+// How far the blur of a filter of the deviation `sigma` px reaches.
+pub(crate) fn filter_reach(sigma: f64) -> f64 {
+    (3.0 * sigma).ceil() + 1.0
+}
+// RGBA pixels, rows of `w`, blurred by a Gaussian of `sigma` px each way (Filter Effects 1 `feGaussianBlur`), premultiplied.
+pub(crate) fn blur_pixels(rgba: &mut [u8], w: usize, sigma: [f64; 2], edges: Edges) -> Result<(), Oom> {
+    let h = rgba.len() / 4 / w.max(1);
+    let plane = |rgba: &[u8], channel: Option<usize>| {
+        let mut plane = zeroed(w * h, 0f32)?;
+        for (depth, px) in plane.iter_mut().zip(rgba.chunks_exact(4)) {
+            *depth = channel.map_or(1.0, |c| f32::from(px[c])) * f32::from(px[3]);
+        }
+        smoothed(plane, w, h, sigma, edges)
+    };
+    let depths = plane(rgba, None)?;
+    for channel in 0..3 {
+        let colors = plane(rgba, Some(channel))?;
+        for ((px, color), depth) in rgba.chunks_exact_mut(4).zip(colors).zip(&depths) {
+            px[channel] = if *depth > 0.0 { byte(f64::from(color) / f64::from(*depth)) } else { 0 };
+        }
+    }
+    for (px, depth) in rgba.chunks_exact_mut(4).zip(depths) {
+        px[3] = byte(f64::from(depth));
+    }
+    Ok(())
+}
+// The shadow of RGBA pixels, rows of `w`, drawn under them: as deep as they are, `offset` px from them, blurred, in a colour.
+pub(crate) fn drop_shadow(rgba: &mut [u8], w: usize, [dx, dy]: [f64; 2], sigma: [f64; 2], col: Rgb, a: f64) -> Result<(), Oom> {
+    let h = rgba.len() / 4 / w.max(1);
+    let mut plane = zeroed(w * h, 0f32)?;
+    // (…half a pixel to the left and up, as Chrome and Firefox move one)
+    let (dx, dy) = ((dx - 0.5).ceil() as i64, (dy - 0.5).ceil() as i64);
+    let from = |to: usize, by: i64, n: usize| usize::try_from((to as i64).saturating_sub(by)).ok().filter(|&v| v < n);
+    for y in 0..h {
+        let Some(sy) = from(y, dy, h) else { continue };
+        for x in 0..w {
+            let Some(sx) = from(x, dx, w) else { continue };
+            plane[y * w + x] = f32::from(rgba[(sy * w + sx) * 4 + 3]);
+        }
+    }
+    for (i, depth) in smoothed(plane, w, h, sigma, Edges::Held)?.into_iter().enumerate().filter(|&(_, depth)| depth > 0.0) {
+        composite(rgba, i * 4, col, clamp01(f64::from(depth) / 255.0 * a), Op::DestinationOver);
+    }
+    Ok(())
+}
+// A plane blurred as a filter blurs: by the Gaussian itself where a deviation is under two pixels, which boxes of whole ones are
+// too coarse for.
+fn smoothed(mut plane: Vec<f32>, w: usize, h: usize, sigma: [f64; 2], edges: Edges) -> Result<Vec<f32>, Oom> {
+    const COARSE: f64 = 2.0;
+    for (sigma, horiz) in [(sigma[0], true), (sigma[1], false)] {
+        if sigma <= 0.0 {
+            continue;
+        }
+        // (…a mirrored picture is its mean blurred any further than its own length and a half)
+        let n = if horiz { w } else { h };
+        let sigma = sigma.min(1e6);
+        let sigma = if edges == Edges::Mirrored { sigma.min(1.5 * n as f64) } else { sigma };
+        let past = if edges == Edges::Mirrored { filter_reach(sigma) as usize } else { 0 };
+        let (pw, ph) = if horiz { (w + 2 * past, h) } else { (w, h + 2 * past) };
+        if past > 0 {
+            let at = |i: usize| {
+                let i = (i as i64 - past as i64).rem_euclid(2 * n as i64) as usize;
+                if i < n { i } else { 2 * n - 1 - i }
+            };
+            plane = sampled(&plane, w, [pw, ph], |x, y| if horiz { (at(x), y) } else { (x, at(y)) })?;
+        }
+        plane = if sigma < COARSE { gaussian_pass(&plane, pw, ph, sigma, horiz) } else { boxed(plane, pw, ph, blur_box(2.0 * sigma), horiz)? };
+        if past > 0 {
+            plane = sampled(&plane, pw, [w, h], |x, y| if horiz { (x + past, y) } else { (x, y + past) })?;
+        }
+    }
+    Ok(plane)
+}
+// The plane `w` × `h` of the samples of `plane`, rows of `columns`, at the places `at` says.
+fn sampled(plane: &[f32], columns: usize, [w, h]: [usize; 2], at: impl Fn(usize, usize) -> (usize, usize)) -> Result<Vec<f32>, Oom> {
+    let mut out = zeroed(w * h, 0f32)?;
+    for (i, v) in out.iter_mut().enumerate() {
+        let (x, y) = at(i % w, i / w);
+        *v = plane[y * columns + x];
+    }
+    Ok(out)
 }
 // RGBA pixels, rows of `w`, made the shadow of what they show: as deep as they are, blurred by a shadow's `blur`, in one
 // colour — a text's for the painter (paint/text.rs), which its line and its decorations cast together. As they are where
@@ -1091,8 +1240,10 @@ fn box_blur(src: &[f32], dst: &mut [f32], w: usize, h: usize, (before, after): (
     let at = |base: usize, i: isize| f64::from(src[base + step * i.clamp(0, len as isize - 1) as usize]);
     for line in 0..lines {
         let base = if horiz { line * w } else { line };
-        let mut sum = 0.0;
-        for i in -before..=after {
+        // (…a window wider than the line no longer to add up than it is)
+        let last = len as isize - 1;
+        let mut sum = at(base, 0) * before as f64 + at(base, last) * (after - last).max(0) as f64;
+        for i in 0..=after.min(last) {
             sum += at(base, i);
         }
         for i in 0..len as isize {
@@ -1445,21 +1596,40 @@ fn canvas_clip(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     let path = Path::of(&crate::dom::f64_arg(args.get(2)), h.state().m, baked);
     clip(scope, h, path.as_ref(), how);
 }
-// The clip mask (1 inside) a path's fill (`Path::rings`, `how` the rule; none: an empty one) makes of the context's
+// The clip mask a path's fill (`Path::rings`, `how` the rule; none: an empty one) makes of the context's
 // bitmap, intersected with its clip and made its clip from then on (`clip_to`).
 pub(crate) fn clip(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, path: Option<&Path>, how: u32) {
     let (rings, even_odd) = path.map_or_else(Default::default, |path| path.rings(how, &h.state()));
     clip_to(scope, h, &Region::Fill(rings, even_odd));
 }
-// A region of the bitmap: the fill of rings (even-odd or not), every pixel of any of some regions, or the pixels all of
+// How deep a pixel is in both of two regions, and in either.
+fn both(a: u8, b: u8) -> u8 {
+    ((u32::from(a) * u32::from(b) + 127) / 255) as u8
+}
+fn either(a: u8, b: u8) -> u8 {
+    255 - both(255 - a, 255 - b)
+}
+// A region of the bitmap: the fill of rings (even-odd or not), what a box clips to its edges — its corners, and
+// rings in it, its curve where it is rounded: on whole pixels where it is upright, as Chrome and Firefox snap one — every pixel of any of some regions, or the pixels all of
 // them have — rings in device space where the bitmap is clipped to one, and in any other as they are made.
 #[derive(Clone, PartialEq)]
 pub(crate) enum Region {
     Fill(Vec<Ring>, bool),
+    Box(Ring, Vec<Ring>),
     Any(Vec<Region>),
     All(Vec<Region>),
 }
 impl Region {
+    // A rectangle `[x, y, w, h]`, as a box clips to it.
+    pub(crate) fn rect([x, y, w, h]: [f64; 4]) -> Region {
+        let corners = vec![(x, y), (x + w, y), (x + w, y + h), (x, y + h)];
+        Region::Box(corners.clone(), vec![corners])
+    }
+    // …the box whose edge `rings` are, rounded.
+    pub(crate) fn rounded(rings: Vec<Ring>) -> Region {
+        let [x0, y0, x1, y1] = Region::Fill(rings.clone(), false).bounds().unwrap_or_default();
+        Region::Box(vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1)], rings)
+    }
     // …the region with every point mapped by the matrix `m`.
     pub(crate) fn under(&self, m: &Matrix) -> Region {
         self.map(&|(x, y)| apply(m, x, y))
@@ -1468,6 +1638,10 @@ impl Region {
     pub(crate) fn map(&self, f: &impl Fn((f64, f64)) -> (f64, f64)) -> Region {
         match self {
             Region::Fill(rings, even_odd) => Region::Fill(rings.iter().map(|ring| ring.iter().map(|&p| f(p)).collect()).collect(), *even_odd),
+            Region::Box(corners, rings) => {
+                let mapped = |ring: &Ring| ring.iter().map(|&p| f(p)).collect();
+                Region::Box(mapped(corners), rings.iter().map(mapped).collect())
+            }
             Region::Any(regions) => Region::Any(regions.iter().map(|r| r.map(f)).collect()),
             Region::All(regions) => Region::All(regions.iter().map(|r| r.map(f)).collect()),
         }
@@ -1477,6 +1651,7 @@ impl Region {
     pub(crate) fn bounds(&self) -> Option<[f64; 4]> {
         match self {
             Region::Fill(rings, _) => rings.iter().flatten().map(|&(x, y)| [x, y, x, y]).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]),
+            Region::Box(corners, _) => Region::Fill(vec![corners.clone()], false).bounds(),
             Region::Any(regions) => regions.iter().filter_map(Region::bounds).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]),
             Region::All(regions) => {
                 const FAR: f64 = 1e7;
@@ -1485,33 +1660,50 @@ impl Region {
             }
         }
     }
-    // Mark the region's pixels of a `cw` × `ch` bitmap in `mask` — 1, or inside `within` its byte there — leaving every
-    // other as it is: a pixel is the fill's where it is at least half covered.
+    // Mark the region's pixels of a `cw` × `ch` bitmap in `mask`, each as deep as it is covered, of 255 — no deeper than its
+    // byte `within` — leaving every other as it is, and one marked already as deep as the two cover it together.
     fn mark(&self, mask: &mut [u8], cw: usize, ch: usize, within: Option<&[u8]>) -> Result<(), Oom> {
-        match self {
-            Region::Fill(rings, even_odd) => ring_rows(rings, *even_odd, cw, ch, (0.0, 0.0), &mut |py, runs| {
-                for run in runs.iter().filter(|run| run.cov >= 0.5) {
+        let fill = |mask: &mut [u8], rings: &[Ring], even_odd: bool| {
+            ring_rows(rings, even_odd, cw, ch, (0.0, 0.0), &mut |py, runs| {
+                for run in runs {
+                    let depth = byte(f64::from(run.cov) * 255.0);
                     let pixels = py * cw + run.x0..py * cw + run.x1;
                     let inside = &mut mask[pixels.clone()];
                     match within {
                         // (…one shorter than the bitmap has nothing past its end inside it)
                         Some(within) => {
-                            if let Some(within) = within.get(pixels) {
-                                inside.copy_from_slice(within);
+                            for (m, &w) in inside.iter_mut().zip(within.get(pixels).unwrap_or_default()) {
+                                *m = either(*m, both(w, depth)).min(w);
                             }
                         }
-                        None => inside.fill(1),
+                        None if depth == 255 => inside.fill(255),
+                        None => inside.iter_mut().for_each(|m| *m = either(*m, depth)),
                     }
                 }
-            }),
+            })
+        };
+        match self {
+            Region::Fill(rings, even_odd) => fill(mask, rings, *even_odd),
+            Region::Box(corners, rings) => match self.bounds().filter(|_| upright(corners)) {
+                Some([x0, y0, x1, y1]) => {
+                    // (…what is between its edges stretched with them)
+                    let snap = |v: f64, low: f64, high: f64| {
+                        let [to, end] = [low, high].map(|v| (v + 0.5).floor());
+                        if high > low { to + (v - low) * (end - to) / (high - low) } else { to }
+                    };
+                    let snapped: Vec<Ring> = rings.iter().map(|ring| ring.iter().map(|&(x, y)| (snap(x, x0, x1), snap(y, y0, y1))).collect()).collect();
+                    fill(mask, &snapped, false)
+                }
+                None => fill(mask, rings, false),
+            },
             Region::Any(regions) => regions.iter().try_for_each(|r| r.mark(mask, cw, ch, within)),
             Region::All(regions) if regions.len() == 1 => regions[0].mark(mask, cw, ch, within),
             Region::All(regions) => {
                 // (…each inside what the ones before it left; none of them: the whole bitmap)
                 let Some((first, rest)) = regions.split_first() else {
                     match within {
-                        Some(within) => mask.iter_mut().zip(within).for_each(|(m, &w)| *m |= w),
-                        None => mask.fill(1),
+                        Some(within) => mask.iter_mut().zip(within).for_each(|(m, &w)| *m = (*m).max(w)),
+                        None => mask.fill(255),
                     }
                     return Ok(());
                 };
@@ -1522,11 +1714,16 @@ impl Region {
                     r.mark(&mut next, cw, ch, Some(&left))?;
                     left = next;
                 }
-                mask.iter_mut().zip(left).for_each(|(m, l)| *m |= l);
+                mask.iter_mut().zip(left).for_each(|(m, l)| *m = (*m).max(l));
                 Ok(())
             }
         }
     }
+}
+// Whether the corners of a rectangle are of one with its sides along the axes.
+fn upright(corners: &[(f64, f64)]) -> bool {
+    let [a, b, c, d] = *corners else { return false };
+    (a.0 == b.0 && b.1 == c.1 && c.0 == d.0 && d.1 == a.1) || (a.1 == b.1 && b.0 == c.0 && c.1 == d.1 && d.0 == a.0)
 }
 // Rings of the user space filled — under the context's matrix, by the even-odd rule or the nonzero one — with its fill
 // style: the painter's (paint.rs), which has rings to fill and no path to build them from.
@@ -1541,7 +1738,7 @@ pub(crate) fn paint_rings(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandl
     let rings = rings.iter().map(|ring| ring.iter().map(|&(x, y)| apply(&m, x, y)).collect()).collect();
     draw_with(scope, h, false, &Shape::Rings { rings, even_odd }, |_| Some(paint));
 }
-// The clip mask (1 inside) a region in device space makes of the context's bitmap, intersected with its clip and made its
+// The clip mask (how deep each pixel is inside, of 255) a region in device space makes of the context's bitmap, intersected with its clip and made its
 // clip from then on. Nothing on a bitmap of no area.
 pub(crate) fn clip_to(scope: &mut v8::PinScope<'_, '_>, h: &CanvasStateHandle, region: &Region) {
     let [cw, ch] = h.size();

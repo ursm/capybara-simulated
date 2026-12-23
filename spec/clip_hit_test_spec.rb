@@ -31,6 +31,15 @@ RSpec.describe 'clip and clip-path in hit-testing' do
   let(:none)  { (['...........'] * 7).join(' ') }
   let(:left)  { '#####...... #####...... #####...... #####...... #####...... #####...... ...........' }
 
+  # (…a `path()`'s px are the element's own, zoomed with it; and a `<clipPath>`'s own clip path is in the units of what the
+  # outer one clips: its boundingbox, not the clipPath's)
+  it "zooms a path, and takes a nested clipPath's units from the box" do
+    expect(map_of(%(<div id="m" style="zoom:2;width:50px;height:30px;clip-path:path('M0 0H25V30H0z')"></div>))).to eq(left)
+
+    nested = %(<svg width="0" height="0" style="position:absolute"><clipPath id="o" clipPathUnits="objectBoundingBox" clip-path="url(#n)"><rect width="1" height="1"/></clipPath><clipPath id="n" clipPathUnits="objectBoundingBox"><rect width=".5" height="1"/></clipPath></svg>)
+    expect(map_of(%(#{nested}<div id="m" style="width:100px;height:60px;clip-path:url(#o)"></div>))).to eq(left)
+  end
+
   # (…a `<clipPath>`'s percentages are of the viewport of the `<svg>` it is in, whatever it clips and in whichever units:
   # `objectBoundingBox`'s 50% of a 40px one is 20 boxes wide; and a child that is no shape or text leaves nothing)
   it "sizes a clipPath by its own svg's viewport" do
