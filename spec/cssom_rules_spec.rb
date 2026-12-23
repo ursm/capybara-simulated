@@ -12,6 +12,36 @@ RSpec.describe 'CSSOM rules' do
     simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] }).tap {|s| s.visit '/' }
   end
 
+  # A style rule written with no rule in it takes one all the same (Firefox the same, but that an inserted declaration
+  # applies: CSS Nesting 1 has it do).
+  it 'puts a nested rule in a style rule that has none' do
+    got = page('p { color: red }').evaluate_script(<<~JS)
+      (() => {
+        const rule = document.styleSheets[0].cssRules[0];
+        const held = rule.cssRules;
+        const attempt = (f) => { try { return f(); } catch (e) { return e.name; } };
+        document.body.innerHTML = '<p><i></i></p>';
+        const color = (selector) => getComputedStyle(document.querySelector(selector)).color;
+        return [
+          attempt(() => rule.deleteRule(0)),
+          attempt(() => rule.insertRule('i {}', 1)),
+          attempt(() => rule.insertRule('}{')),
+          attempt(() => rule.insertRule('@import "x"')),
+          rule.cssText,
+          rule.insertRule('& i { color: blue }'), held.length, held[0].parentRule === rule, color('i'),
+          rule.insertRule('color: lime', 1), color('p'),
+          (rule.deleteRule(1), rule.deleteRule(0), rule.cssText)
+        ];
+      })()
+    JS
+    expect(got).to eq([
+      'IndexSizeError', 'IndexSizeError', 'SyntaxError', 'HierarchyRequestError', 'p { color: red; }',
+      0, 1, true, 'rgb(0, 0, 255)',
+      1, 'rgb(0, 255, 0)',
+      'p { color: red; }'
+    ])
+  end
+
   # A selector the engine does not parse leaves the rule as it was; one it does is written as it serializes it — the
   # legacy pseudo-elements with two colons, an An+B canonical, a prefix of the sheet's `@namespace` (escaped as it was
   # declared) kept, an undeclared one refused.

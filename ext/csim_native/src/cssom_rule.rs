@@ -342,17 +342,18 @@ fn refusal(error: RulesMutateError) -> &'static str {
 }
 
 // The rule list a CSSOM mutation is of: the sheet's own (`parent` None) or the rule `parent`'s, with the rule types it
-// is inside.
+// is inside. (…a style rule written with no rule in it has no list till here)
 pub(crate) fn target_list(store: &SheetStore, lock: &SharedRwLock, sheet: u32, parent: Option<u32>) -> Option<(Arc<Locked<CssRules>>, CssRuleTypes)> {
-    let guard = lock.read();
-    match parent {
-        None => Some((store.get(sheet)?.sheet.contents(&guard).rules.clone(), CssRuleTypes::default())),
-        Some(handle) => {
-            let r = store.rule(handle)?;
-            let Rule::Css(rule) = &r.rule else { return None };
-            Some((rule_list(rule, &guard)?, inside(r)))
-        }
+    let Some(handle) = parent else {
+        return Some((store.get(sheet)?.sheet.contents(&lock.read()).rules.clone(), CssRuleTypes::default()));
+    };
+    let r = store.rule(handle)?;
+    let Rule::Css(rule) = &r.rule else { return None };
+    if let CssRule::Style(style) = rule {
+        style.write_with(&mut lock.write()).rules.get_or_insert_with(|| CssRules::new(Vec::new(), lock));
     }
+    let rules = rule_list(rule, &lock.read())?;
+    Some((rules, inside(r)))
 }
 
 // CSSOM "insert a CSS rule": `css` parsed as one rule (the engine's hierarchy and state checks included) and put at
