@@ -31,7 +31,8 @@ RSpec.describe 'a lazy pseudo-element of an element with an eager one' do
   end
 end
 
-# A `::before` without a `content` generates no box: its style is cascaded when asked for, like a lazy one's.
+# A `::before` no rule gives a `content` generates no box, and the traversal does not cascade it (the stylo fork's
+# `eager_pseudo_has_no_content_declaration`): its style is cascaded when asked for, like a lazy one's.
 RSpec.describe 'a ::before without a content' do
   def before_styles(body, property)
     s = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, ["<!DOCTYPE html>#{body}"]] })
@@ -64,6 +65,19 @@ RSpec.describe 'a ::before without a content' do
       </style>
       <div class=flex><img></div>
       <div hidden><div class=flex><p>a</p></div></div>
+    HTML
+  end
+
+  # Whatever its `display` is: one inherited kept the style, and ran the animation. Chrome's and Firefox's figures.
+  it 'runs no animation' do
+    expect(before_styles(<<~HTML, 'paddingLeft')).to eq(['0px', '0px', '15px', 1])
+      <style>
+        @keyframes k { from { padding-left: 10px } to { padding-left: 20px } }
+        p::before { animation: k 10s linear -5s paused }
+        .inherit::before { display: inherit }
+        .shown::before { content: 'x' }
+      </style>
+      <p>a</p><p class=inherit>b</p><p class=shown>c</p>
     HTML
   end
 end
