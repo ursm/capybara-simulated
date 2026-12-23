@@ -1747,4 +1747,26 @@ x</div>))
         [[0, 0, 40, 20], [0, 0, 40, 60]]
     )
   end
+
+  # A percentage in a padding or a margin is of zero as its box is measured (CSS Sizing 3 §5.2.1), and the length beside it
+  # is not.
+  it 'measures a calc() edge by its length' do
+    expect_boxes(
+      '<div class="m" style="float:left"><div class="m" style="padding-left:calc(5% + 10px)">abc def</div></div>' =>
+        [[0, 0, 77, 44], [0, 0, 77, 44]],
+      '<div class="m" style="float:left"><div class="m" style="padding:0 max(5%, 30px)">abc def</div></div>' =>
+        [[0, 0, 127, 22], [0, 0, 127, 22]],
+      '<div class="m" style="float:left"><div class="m" style="margin-left:calc(5% + 10px)">abc def</div></div>' =>
+        [[0, 0, 77, 44], [14, 0, 63, 44]],
+      '<div class="m" style="float:left"><span class="m" style="padding:0 calc(5% + 10px)">abc</span></div>' =>
+        [[0, 0, 49, 22], [0, 0, 54, 22]],
+      '<table class="m" style="border-spacing:0"><tr><td class="m" style="padding:0 calc(5% + 10px)">abc</td><td class="m" style="padding:0">b</td></tr></table>' =>
+        [[0, 0, 58, 22], [0, 0, 49, 22], [49, 0, 10, 22]]
+    )
+  end
+
+  # …and in a min size (Chrome; Firefox takes none of it: 29).
+  it 'measures a calc() min size by its length' do
+    expect(laid_out_rect('<div id="m" style="float:left"><div style="min-width:calc(5% + 100px)">abc</div></div>')[2]).to eq(100)
+  end
 end

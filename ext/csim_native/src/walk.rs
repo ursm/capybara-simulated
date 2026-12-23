@@ -1993,10 +1993,7 @@ impl Edges {
         } else {
             EdgeParts::linear(&edges)?.map_or_else(|| EdgeParts::clamped(&edges), Ok)?
         };
-        let bare = |k: usize| match edges[k] {
-            Some(lp) if !lp.has_percentage() => length(lp).map(|v| if k >= 4 { v.max(0.0) } else { v }),
-            _ => Ok(0.0),
-        };
+        let plain = EdgeParts::values(&edges, 0.0)?;
         // (…a padding's program carries its border back in, as the table's sides are border + padding.)
         let side = |k: usize, border: f64| {
             parts.prog[k].as_ref().map(|prog| {
@@ -2025,10 +2022,10 @@ impl Edges {
             f_top: parts.frac[4],
             f_bottom: parts.frac[6],
             math: [side(3, 0.0), side(7, bl), side(5, br), side(1, 0.0), side(4, bt), side(6, bb)],
-            plain_ml: bare(3)?,
-            plain_left: bare(7)? + bl,
-            plain_right: bare(5)? + br,
-            plain_mr: bare(1)?,
+            plain_ml: plain[3],
+            plain_left: plain[7] + bl,
+            plain_right: plain[5] + br,
+            plain_mr: plain[1],
         })
     }
     // …those of one piece of a box broken in pieces: its start edges on the first and its end edges on the last, by its
@@ -2816,25 +2813,26 @@ impl<'a> Walk<'a> {
         // (…and a cell's min / max in its BLOCK axis — its frame's height, the WIDTH of a vertical one, where a `min-height`
         // does clamp: Chrome, 80 — are none: its row sizes it. Asked of the display: a flex or grid item's is blockified
         // and none.)
-        if matches!(display.inside(), DisplayInside::TableCell) {
+        let cell = matches!(display.inside(), DisplayInside::TableCell);
+        if cell {
             (rec.min_h, rec.max_h) = (f64::NAN, f64::NAN);
         }
-        // (…the DECLARED sizing, which has no basis at all: a percentage in it is none, `auto`)
+        // (…the DECLARED sizing, which has no basis at all: a percentage in it is none, `auto`, but in a min size, where it is
+        // of zero, CSS Sizing 3 §5.2.1 — a min size of a percentage alone is none too, and any of a table cell's with a
+        // percentage in it: Chrome, Firefox)
         let declared = |k: usize| sizes[k].0.filter(|lp| !lp.has_percentage()).map_or(Ok(f64::NAN), |lp| length(lp));
+        let least = |k: usize| sizes[k].0.filter(|lp| if cell { !lp.has_percentage() } else { lp.to_percentage().is_none() }).map_or(Ok(f64::NAN), |lp| at(lp, 0.0));
         [rec.decl_w, rec.decl_h, rec.decl_min_w, rec.decl_max_w, rec.decl_min_h, rec.decl_max_h] =
-            [declared(0)?, declared(1)?, declared(2)?, declared(3)?, declared(4)?, declared(5)?];
+            [declared(0)?, declared(1)?, least(2)?, declared(3)?, least(4)?, declared(5)?];
         rec.pct_offset_y = position == Position::Relative && [&pos.top, &pos.bottom].iter().any(|i| inset_lp(i).ok().flatten().is_some_and(|lp| lp.has_percentage()));
         rec.pct_h_decl = [1, 4, 5].iter().any(|&k| sizes[k].0.is_some_and(|lp| lp.has_percentage())) || rec.pct_offset_y;
         let edges = self.box_edges(id, &mut rec, &style, parent >= 0)?;
         // (…and the padding and borders at NO basis, what an intrinsic measure reads, and the horizontal margins: a
-        // percentage in them is none.)
-        let bare = |lp: Option<&LengthPercentage>, floor: bool| match lp {
-            Some(lp) if !lp.has_percentage() => length(lp).map(|v| if floor { v.max(0.0) } else { v }),
-            _ => Ok(0.0),
-        };
-        rec.decl_edges_x = bare(edges[5], true)? + bare(edges[7], true)? + rec.bl + rec.br;
-        rec.decl_edges_y = bare(edges[4], true)? + bare(edges[6], true)? + rec.bt + rec.bb;
-        rec.decl_margin_x = bare(edges[1], false)? + bare(edges[3], false)?;
+        // percentage in them is of zero, CSS Sizing 3 §5.2.1, so `calc(5% + 10px)` is 10px)
+        let [_, mr, _, ml, pt, pr, pb, pl] = EdgeParts::values(&edges, 0.0)?;
+        rec.decl_edges_x = pr + pl + rec.bl + rec.br;
+        rec.decl_edges_y = pt + pb + rec.bt + rec.bb;
+        rec.decl_margin_x = mr + ml;
         rec.height_adjoins = auto_or_zero(&pos.height);
         rec.minh_adjoins = auto_or_zero(&pos.min_height);
         rec.bottom_adjoins = rec.height.is_nan();
