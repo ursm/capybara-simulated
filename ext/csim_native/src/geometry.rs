@@ -1588,7 +1588,8 @@ fn scroll_region(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
 // columns one after the other in one (Chrome: a 300px child of a box 192px wide in two columns makes its `scrollWidth` 300,
 // not the 508 to the second column): None for any other box.
 fn stitched_reach(arena: &RealmArena, id: NodeId) -> Option<([f64; 4], [f64; 4])> {
-    let own = arena.stitched.get(&id).filter(|s| s.open)?;
+    // (…but of a container with columns of its own, which are in those of another, each where it is)
+    let own = arena.stitched.get(&id).filter(|s| s.open && !arena.column_gaps.contains_key(&id))?;
     let mut reach = NO_REACH;
     if let Some(content) = own.content {
         union(&mut reach, content);
@@ -1611,7 +1612,7 @@ fn stitched_reach(arena: &RealmArena, id: NodeId) -> Option<([f64; 4], [f64; 4])
             },
             Some(s) => {
                 union(&mut reach, corners(s.rect));
-                if b.is_none_or(|b| b.clip == 0) {
+                if b.is_none_or(|b| b.clip == 0) && !arena.column_gaps.contains_key(&c) {
                     if let Some(content) = s.content {
                         union(&mut reach, content);
                     }
