@@ -63,11 +63,14 @@ RSpec.describe 'scroll into view' do
   it 'moves a partly visible panel to its nearest edge, not its centre' do
     s = session_with(<<~HTML)
       <!doctype html><html><body style="margin:0">
-        <div style="height:100px"></div><div id="t" style="height:1000px">panel</div>
+        <div style="height:100px"></div><div id="t" style="height:1000px">panel</div><div style="height:2000px"></div>
       </body></html>
     HTML
     expect(scroll_after(s, "window.scrollTo(0, 0); document.getElementById('t').scrollIntoViewIfNeeded()"))
       .to eq(100)
+    # …and from below at its bottom one, 1100 less the viewport's 937.
+    expect(scroll_after(s, "window.scrollTo(0, 700); document.getElementById('t').scrollIntoViewIfNeeded()"))
+      .to eq(163)
   end
 
   # The one no-op case: already fully shown.

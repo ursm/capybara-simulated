@@ -2849,9 +2849,6 @@ css/css-grid/grid-layout-properties.html:
 css/css-grid/grid-model/grid-item-accepts-first-letter-001.html:
 - ".grid,.inline-grid 1"
 - ".grid,.inline-grid 2"
-css/css-grid/grid-model/grid-item-accepts-first-line-001.html:
-- ".grid,.inline-grid 1"
-- ".grid,.inline-grid 2"
 css/css-masking/animations/clip-composition.html:
 - 'Compositing CSS Animations: property <clip> underlying [rect(50px auto auto 50px)]
   from add [rect(50px auto auto 50px)] to add [rect(100px 100px 100px 100px)] at (-1)
@@ -7832,13 +7829,6 @@ css/css-shadow/part/pseudo-elements-after-part.html:
                     font-size: 86px;
                   } and <div part=mypart>X<br>X</div>
 - |-
-  ::part styles with ::part(mypart) {
-                    font: 20px/1 Ahem;
-                  }
-                  ::part(mypart)::first-line {
-                    font-size: 86px;
-                  } and <div part=mypart>X<br>X</div>
-- |-
   ::part styles with ::part(mypart)::details-content {
                     height: 371px;
                   } and <details part='mypart'><summary style="height:47px">summary</summary>details</details>
@@ -8861,8 +8851,6 @@ dom/events/scrolling/scrollend-event-for-user-scroll.html:
 - Tests that the target_div gets scrollend event when sending DOWN key to the target.
 - Tests that the target_div gets scrollend event when touch dragging.
 - "[harness] TIMEOUT"
-dom/events/scrolling/scrollend-with-snap-on-fractional-offset.html:
-- snap to fractional offset fires scrollend exactly once.
 dom/events/scrolling/wheel-event-transactions-basic.html:
 - The wheel event transactions target may not be a scroll frame
 - 'Wheel events should be captured to one target #1'
@@ -62256,7 +62244,6 @@ html/rendering/non-replaced-elements/tables/hidden-attr.html:
 html/rendering/non-replaced-elements/tables/table-attribute.html:
 - table_td height attribute percentage is correct
 - table_th height attribute percentage is correct
-- td height attribute pixel is correct
 html/rendering/non-replaced-elements/tables/table-row-pagination-001-print.html:
 - "== html/rendering/non-replaced-elements/tables/table-row-pagination-001-print-ref.html"
 html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-painting-order.html:

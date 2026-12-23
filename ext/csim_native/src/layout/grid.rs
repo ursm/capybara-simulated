@@ -1232,7 +1232,8 @@ impl Pass<'_> {
     fn on_area(&self, c: usize, [area_w, area_h]: [f64; 2], failed: &Cell<bool>) -> Input {
         let Pass { inputs, runs, run_texts, grids, children } = *self;
         let told = inputs[c].get();
-        let item = told.on_basis(area_w, area_h);
+        let mut item = told;
+        item.set_basis(area_w, area_h);
         inputs[c].set(if item.orthogonal && is_auto(area_h) {
             Input { orth_room: told.orth_room, ..item.through_outer(|o| o.with_percent_heights(area_h)) }
         } else {
@@ -1973,7 +1974,8 @@ impl<'a> Laid<'a> {
             if let Some(k) = m.own {
                 laid_out[k] = Some(LaidItem { stands, w, indefinite: INDEF_PCT_H_READS.with(|n| n.get()) != reads });
             }
-            heights.push((boxes[c].h, boxes[c].h));
+            let [_, h] = boxes[c].placed_size();
+            heights.push((h, h));
         }
         let laid = |at: usize| {
             let item = inputs[members[at].c].get();
@@ -2104,7 +2106,7 @@ pub(super) fn measure_grid(
     let margins = |n: &Input| {
         // A grid establishes an independent formatting context: its margins do not collapse with its items'.
         let top = CMargin::of(Input::m(n.mt));
-        MInfo { top, top_only: top, bottom: CMargin::of(Input::m(n.mb)), collapse_through: false }
+        MInfo::apart(top, CMargin::of(Input::m(n.mb)))
     };
     let pass = Pass { inputs, runs, run_texts, grids, children };
     let content_w = n.content_w(w);
@@ -2181,7 +2183,7 @@ pub(super) fn measure_grid(
             _ => item.grid_self[a],
         });
         let (x, [ml, mr]) = item_place(item_w, area_w, [Input::m(item.ml), Input::m(item.mr)], [auto & 1 != 0, auto & 2 != 0], across_at, from_right);
-        let (y, [mt, mb]) = item_place(boxes[c].h, area_h, [Input::m(item.mt), Input::m(item.mb)], [auto & 4 != 0, auto & 8 != 0], down_at, false);
+        let (y, [mt, mb]) = item_place(boxes[c].placed_size()[1], area_h, [Input::m(item.mt), Input::m(item.mb)], [auto & 4 != 0, auto & 8 != 0], down_at, false);
         boxes[c].x = content_left + left + x;
         boxes[c].y = content_top + rows.starts[down.start] + y;
         boxes[c].used_margins = (auto != 0).then_some([mt, mr, mb, ml]);

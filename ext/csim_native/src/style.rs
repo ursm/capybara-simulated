@@ -34,11 +34,12 @@ use style::parser::ParserContext;
 use style::properties::animated_properties::AnimationValue;
 use style::properties::{
     parse_one_declaration_into, parse_property_declaration_list, parse_style_attribute, AnimationDeclarations,
-    ComputedValues, LonghandId, OwnedPropertyDeclarationId,
+    ComputedValues, FirstLineReparenting, LonghandId, OwnedPropertyDeclarationId,
     PropertyDeclarationBlock, PropertyDeclarationId, PropertyId, ShorthandId, SourcePropertyDeclaration, StyleBuilder,
 };
 use style::rule_cache::RuleCacheConditions;
 use style::parser::Parse;
+use style::values::specified::position::PositionTryFallbacksTryTactic;
 use style::values::computed::easing::ComputedTimingFunction;
 use style::values::generics::easing::TimingKeyword;
 use style::values::specified::easing::TimingFunction as SpecifiedTimingFunction;
@@ -312,6 +313,10 @@ pub(crate) struct StyleEngine {
     lazy_ruled: Vec<PseudoElement>,
     lazy_visited: RefCell<Vec<(NodeId, Option<Arc<ComputedValues>>)>>,
     lazy_styles: LazyStyles,
+    // Whether a rule of the page's names `::first-line`, or did when some element was last styled — and the style of
+    // each element's, as the traversal last left it (`style_first_line`).
+    first_line_ruled: bool,
+    first_lines: rustc_hash::FxHashMap<NodeId, Arc<ComputedValues>>,
     // The elements whose lazy pseudo-elements a layout walk laid out (`RealmArena::walked_lazily`) that the traversal has
     // restyled since (`stamp_walked_lazily`).
     walked_restyled: RefCell<Vec<NodeId>>,
@@ -729,6 +734,8 @@ impl StyleEngine {
             containers: Default::default(),
             animated_pseudos: Default::default(),
             lazy_ruled: Vec::new(),
+            first_line_ruled: false,
+            first_lines: Default::default(),
             lazy_visited: Default::default(),
             lazy_styles: Default::default(),
             walked_restyled: Default::default(),
@@ -1186,13 +1193,13 @@ impl StyleEngine {
             self.relative_structure = all().any(|data| !data.relative_invalidation_map_attributes().ts_state_to_selector.is_empty());
             let page = self.stylist.iter_origins().filter(|(_, origin)| *origin == Origin::Author).map(|(data, _)| data);
             let data: Vec<&style::stylist::CascadeData> = page.chain(self.shadow_styles.values().map(|s| &*s.styles.data)).collect();
-            self.lazy_ruled = STYLE_ANIMATED
-                .into_iter()
-                .filter(|pseudo| {
-                    let pseudo = std::slice::from_ref(pseudo);
-                    data.iter().any(|d| d.normal_rules(pseudo).is_some() || d.slotted_rules(pseudo).is_some() || d.part_rules(pseudo).is_some())
-                })
-                .collect();
+            let ruled = |pseudo: &PseudoElement| {
+                let pseudo = std::slice::from_ref(pseudo);
+                data.iter().any(|d| d.normal_rules(pseudo).is_some() || d.slotted_rules(pseudo).is_some() || d.part_rules(pseudo).is_some())
+            };
+            self.lazy_ruled = STYLE_ANIMATED.into_iter().filter(ruled).collect();
+            // (…while an element has a style of a rule now gone, for the traversal to take it back)
+            self.first_line_ruled = ruled(&PseudoElement::FirstLine) || !self.first_lines.is_empty();
             sheets_moved
         };
         self.snapshot_moved_states(arena);
@@ -2933,6 +2940,7 @@ impl StyleEngine {
         let visited = std::mem::take(&mut *self.lazy_visited.borrow_mut());
         // (…one whose element is no longer rendered is gone, and begins again where it is)
         self.lazy_styles.retain(|&node, _| primary_style(arena, node).is_some());
+        self.first_lines.retain(|&node, _| primary_style(arena, node).is_some());
         let same = |node: NodeId, was: &Option<Arc<ComputedValues>>| {
             was.as_ref().zip(primary_style(arena, node)).is_some_and(|(was, is)| inherits_same(was, &is))
         };
@@ -2942,6 +2950,9 @@ impl StyleEngine {
         let ruled = LAZY_ANIMATED.map(|pseudo| self.lazy_ruled.contains(&pseudo));
         for (node, was) in visited {
             let Some(originating) = primary_style(arena, node) else { continue };
+            if self.first_line_ruled {
+                self.style_first_line(arena, node, &originating);
+            }
             let mut styles = self.lazy_styles.remove(&node).unwrap_or_default();
             let animated = self.web_animations.concerns(node);
             let had_style = was.is_some();
@@ -3000,6 +3011,26 @@ impl StyleEngine {
             if !styles.is_empty() {
                 self.lazy_styles.insert(node, styles);
             }
+        }
+    }
+    // …and the `::first-line` of one, of the style `originating`, whose line the walk lays out by it (walk.rs `FirstLine`).
+    fn style_first_line(&mut self, arena: &RealmArena, node: NodeId, originating: &ComputedValues) {
+        let new = in_arena(arena, self, || {
+            let guard = self.lock.read();
+            // (…a probe: None where no rule names it, as on most elements)
+            let (guards, element) = (StylesheetGuards::same(&guard), StyleNode::new(arena, node));
+            self.stylist.lazily_compute_pseudo_element_style(&guards, element, &PseudoElement::FirstLine, RuleInclusion::All, originating, true, None)
+        });
+        let old = match &new {
+            Some(new) => self.first_lines.insert(node, new.clone()),
+            None => self.first_lines.remove(&node),
+        };
+        if match (&old, &new) {
+            (Some(old), Some(new)) => layout_relevant_change(old, new),
+            (None, None) => false,
+            _ => true,
+        } {
+            arena.note_restyled(node);
         }
     }
     // The elements the traversal restyled that a layout walk read a lazy pseudo-element's style of: stamped where that is
@@ -3088,6 +3119,39 @@ impl StyleEngine {
     // is its item's `list-style-type`'s (`counters::marker_of`).
     pub(crate) fn marker_ruled(&self) -> bool {
         self.lazy_ruled.contains(&PseudoElement::Marker)
+    }
+    // Whether some element's `::first-line` has a style, and `id`'s, where it has one.
+    pub(crate) fn styles_first_lines(&self) -> bool {
+        !self.first_lines.is_empty()
+    }
+    pub(crate) fn first_line_style(&self, id: NodeId) -> Option<&Arc<ComputedValues>> {
+        self.first_lines.get(&id)
+    }
+    // …and the style a box of `style` — `element`'s, or one of its pseudo-elements' — has on a first line, in one of style
+    // `parent` there: what it declares, and what it inherits from that.
+    pub(crate) fn inheriting(&self, arena: &RealmArena, element: NodeId, style: &ComputedValues, parent: &ComputedValues) -> Arc<ComputedValues> {
+        in_arena(arena, self, || {
+            let guard = self.lock.read();
+            let inputs = CascadeInputs {
+                rules: Some(style.rules().clone()),
+                visited_rules: None,
+                flags: style.flags.for_cascade_inputs(),
+                included_cascade_flags: RuleCascadeFlags::empty(),
+            };
+            self.stylist.cascade_style_and_visited(
+                Some(StyleNode::new(arena, element)),
+                style.pseudo().as_ref(),
+                &inputs,
+                &StylesheetGuards::same(&guard),
+                Some(parent),
+                Some(parent),
+                FirstLineReparenting::No,
+                &PositionTryFallbacksTryTactic::default(),
+                None,
+                &mut RuleCacheConditions::default(),
+                &mut TreeCountingCaches::default(),
+            )
+        })
     }
     // …and a file `<input>`'s `::file-selector-button`.
     pub(crate) fn file_button_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
@@ -3973,7 +4037,7 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
                     engine.containers.pseudo_styled(waapi::Target { node: el.id, pseudo: Some(pseudo.clone()) });
                 }
             }
-            if !engine.lazy_ruled.is_empty() || !engine.lazy_styles.is_empty() || engine.web_animations.animates(el.id) {
+            if !engine.lazy_ruled.is_empty() || engine.first_line_ruled || !engine.lazy_styles.is_empty() || engine.web_animations.animates(el.id) {
                 engine.lazy_visited.borrow_mut().push((el.id, before[0].clone()));
             }
             let hidden = |style: &Option<Arc<ComputedValues>>| style.as_ref().is_some_and(|s| s.get_box().clone_display().is_none());
@@ -4015,8 +4079,10 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
                         }
                     }
                 }
+                // (…one of other rules and the same values may differ on a first line, where it inherits others: `inheriting`)
+                let elsewhere = |o: &ComputedValues, n: &ComputedValues| engine.first_line_ruled && o.rules() != n.rules();
                 let laid_out = before.iter().zip(&after).any(|(o, n)| match (o, n) {
-                    (Some(o), Some(n)) => !Arc::ptr_eq(o, n) && layout_relevant_change(o, n),
+                    (Some(o), Some(n)) => !Arc::ptr_eq(o, n) && (layout_relevant_change(o, n) || elsewhere(o, n)),
                     (None, None) => false,
                     _ => true,
                 });

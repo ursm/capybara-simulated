@@ -10,6 +10,7 @@ use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeId, NodeKind, RealmArena};
 use crate::layout::{Box, CB_RECT, CLIP_SCROLLS, OOF_FIXED, POSITION_STICKY, TRAIT_NO_MARGINS, TRAIT_SKIPS, TRAIT_TRANSFORMS};
 use crate::rendered::{contents_skipped, Skips};
+use crate::scroll_into_view::inset;
 use crate::walk::WalkDisplay;
 use style::servo_arc::Arc;
 use style::computed_values::float::T as Float;
@@ -280,14 +281,16 @@ fn unstick(shift: &mut [f64; 2], delta: Option<[f64; 2]>) {
 // block, which pushes it back out (css-position-3 §3.4). Without it a sticky sidebar scrolled off the top of the
 // viewport with the page, and a sticky header stopped covering what it covers.
 fn sticky_delta(arena: &RealmArena, id: NodeId) -> Option<[f64; 2]> {
-    laid(arena, arena.get(id)?).filter(|b| b.position == POSITION_STICKY)?;
+    sticky_box(arena, id)?;
     // …those of the sticky boxes around it in its scroller first, from the outermost in: each carries what is in it
     let mut around = Vec::new();
     let mut carried = [0.0; 2];
     let mut at = id;
     while let Some((p, _)) = scrolled_by(arena, at) {
-        let Some(b) = arena.get(p).and_then(|n| laid(arena, n)).filter(|b| b.clip & CLIP_SCROLLS == 0 && !is_fixed(b)) else { break };
-        if b.position == POSITION_STICKY {
+        if arena.get(p).and_then(|n| laid(arena, n)).is_some_and(|b| b.clip & CLIP_SCROLLS != 0 || is_fixed(b)) {
+            break;
+        }
+        if sticky_box(arena, p).is_some() {
             if let Some(&by) = memo(arena).carried.get(&p) {
                 carried = by;
                 break;
@@ -303,14 +306,40 @@ fn sticky_delta(arena: &RealmArena, id: NodeId) -> Option<[f64; 2]> {
     }
     stuck(arena, id, carried)
 }
+// `id` as a sticky box — its border box, its margins and whether it is a rendered legend — None for any other. An INLINE
+// box is one too (§2.1: `sticky` "applies to: all elements except table-column-group and table-column boxes"): the box
+// around its fragments, which stick together.
+struct StickyBox {
+    rect: [f64; 4],
+    margins: [f64; 4],
+    legend: bool,
+}
+fn sticky_box(arena: &RealmArena, id: NodeId) -> Option<StickyBox> {
+    let node = arena.get(id)?;
+    if let Some(b) = laid(arena, node) {
+        let margins = b.edges.map_or([0.0; 4], |e| [e[8], e[9], e[10], e[11]]);
+        return (b.position == POSITION_STICKY).then_some(StickyBox { rect: [b.x, b.y, b.w, b.h], margins, legend: b.legend });
+    }
+    if !arena.sticky_inline_seen.get() || line_frags(arena, node).is_none_or(<[_]>::is_empty) {
+        return None;
+    }
+    box_style(arena, id).filter(|s| s.get_box().clone_position() == style::computed_values::position::T::Sticky)?;
+    // (…its margins those across its line too, which take no room there: Chrome and Firefox)
+    let margins = edges(arena, id).map_or([0.0; 4], |e| [e[8], e[9], e[10], e[11]]);
+    Some(StickyBox { rect: placed_box(arena, id)?, margins, legend: false })
+}
+// Whether what is in `id` moves with it: a box the layout placed, or an inline one that sticks.
+pub(crate) fn carries(arena: &RealmArena, id: NodeId) -> bool {
+    arena.get(id).is_some_and(|n| laid(arena, n).is_some()) || sticky_box(arena, id).is_some()
+}
 fn stuck(arena: &RealmArena, id: NodeId, carried: [f64; 2]) -> Option<[f64; 2]> {
-    let b = laid(arena, arena.get(id)?).filter(|b| b.position == POSITION_STICKY)?;
+    let StickyBox { rect: [bx, by, bw, bh], margins: [mt, mr, mb, ml], legend } = sticky_box(arena, id)?;
     let block = sticky_containing_block(arena, id)?;
-    let cb = if b.legend {
+    let cb = if legend {
         // (…a fieldset's rendered legend's from its own place, over the border, and no more of it than there is unscrolled)
         let [x, y, w, h] = content_box(laid(arena, arena.get(block)?)?);
-        let [left, top] = [x.min(b.x), y.min(b.y)];
-        [left, top, (x + w).max(b.x + b.w) - left, (y + h).max(b.y + b.h) - top]
+        let [left, top] = [x.min(bx), y.min(by)];
+        [left, top, (x + w).max(bx + bw) - left, (y + h).max(by + bh) - top]
     } else {
         containing_rect(arena, block)?
     };
@@ -333,17 +362,16 @@ fn stuck(arena: &RealmArena, id: NodeId, carried: [f64; 2]) -> Option<[f64; 2]> 
     let wm = box_style(arena, block)?.writing_mode;
     let from_right = if wm.is_vertical() { wm.is_vertical_rl() } else { !wm.is_bidi_ltr() };
     let from_bottom = wm.is_vertical() && !wm.is_inline_tb();
-    let mut dx = held(left.map(|left| port[0] + left - b.x), right.map(|right| port[0] + port[2] - right - b.w - b.x), from_right);
-    let mut dy = held(top.map(|top| port[1] + top - b.y), bottom.map(|bottom| port[1] + port[3] - bottom - b.h - b.y), from_bottom);
+    let mut dx = held(left.map(|left| port[0] + left - bx), right.map(|right| port[0] + port[2] - right - bw - bx), from_right);
+    let mut dy = held(top.map(|top| port[1] + top - by), bottom.map(|bottom| port[1] + port[3] - bottom - bh - by), from_bottom);
     // …never past its containing block, its margins with it but for what of them is out of it already: a sticky box leaves
     // with it rather than outliving it — and only in an axis it has an inset in, since an axis with none never moves (§3.4:
     // clamping an unmoved axis against the block SHIFTED a box whose static position overflowed it).
-    let [mt, mr, mb, ml] = b.edges.map_or([0.0; 4], |e| [e[8], e[9], e[10], e[11]]);
     if top.is_some() || bottom.is_some() {
-        dy = dy.clamp((cb[1] - b.y + mt).min(0.0), (cb[1] + cb[3] - mb - b.y - b.h).max(0.0));
+        dy = dy.clamp((cb[1] - by + mt).min(0.0), (cb[1] + cb[3] - mb - by - bh).max(0.0));
     }
     if left.is_some() || right.is_some() {
-        dx = dx.clamp((cb[0] - b.x + ml).min(0.0), (cb[0] + cb[2] - mr - b.x - b.w).max(0.0));
+        dx = dx.clamp((cb[0] - bx + ml).min(0.0), (cb[0] + cb[2] - mr - bx - bw).max(0.0));
     }
     (dx != 0.0 || dy != 0.0).then_some([dx, dy])
 }
@@ -385,21 +413,17 @@ fn containing_rect(arena: &RealmArena, cb: NodeId) -> Option<[f64; 4]> {
     Some([if from_left == 1.0 { x } else { right - w }, if from_top == 1.0 { y } else { bottom - h }, w, h])
 }
 
-// The nearest scroll container around `id` — a fieldset being none to its rendered legend, nor to what is in that
-// (`scrolled_by`).
+// The nearest scroll container that scrolls `id` — not one between an out-of-flow box it is in and that one's containing
+// block, nor a fieldset its rendered legend (`scrolled_by`).
 fn scroller_around(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
-    let boxed = |at: NodeId| arena.get(at).and_then(|n| laid(arena, n));
-    let mut within = boxed(id);
-    let mut at = render_parent(arena, id);
-    while let Some(p) = at {
-        let b = boxed(p);
-        if b.is_some_and(|b| b.clip & CLIP_SCROLLS != 0) && !within.is_some_and(|b| b.legend) {
+    let mut at = id;
+    loop {
+        let (p, scrolls_it) = scrolled_by(arena, at)?;
+        if scrolls_it && arena.get(p).and_then(|n| laid(arena, n)).is_some_and(|b| b.clip & CLIP_SCROLLS != 0) {
             return Some(p);
         }
-        within = b.or(within);
-        at = render_parent(arena, p);
+        at = p;
     }
-    None
 }
 // The SCROLLPORT a sticky box sticks within, `[x, y, width, height]` in the document coordinates the boxes are in: its
 // nearest scroll container's padding box inset by its padding (Chrome pins a sticky child of a `border: 10px; padding:
@@ -1265,23 +1289,37 @@ pub(crate) fn paint_quad(arena: &RealmArena, id: NodeId) -> Option<[f64; 8]> {
 // test's clip is (`hit_test::clipped_at`): an out-of-flow box escapes every clipper between it and its containing
 // block, and a fixed one against the viewport escapes them all (Chrome paints a fixed child of an `overflow: hidden`
 // box whole; it was not painted at all).
-// (…the rectangle a clipping box of border box `border` clips to: its padding box — an `<svg>`'s its content box, as
-// replaced elements have `overflow-clip-margin: content-box`: Chrome; Firefox draws an SVG shape in its padding)
-pub(crate) fn clip_edge(arena: &RealmArena, id: NodeId, [x, y, w, h]: [f64; 4]) -> [f64; 4] {
-    let node = arena.get(id);
-    let mut e = node.and_then(|n| laid(arena, n)?.edges).unwrap_or([0.0; 12]);
-    if node.is_some_and(crate::svg_geometry::is_viewport) {
-        for side in 0..4 {
-            e[4 + side] += e[side];
-        }
-    }
-    [x + e[7], y + e[4], (w - e[5] - e[7]).max(0.0), (h - e[4] - e[6]).max(0.0)]
+// (…the rectangle a clipping box of border box `border` clips to)
+pub(crate) fn clip_edge(arena: &RealmArena, id: NodeId, border: [f64; 4]) -> [f64; 4] {
+    let edges = arena.get(id).and_then(|n| laid(arena, n)?.edges).unwrap_or([0.0; 12]);
+    inset(border, clip_insets(arena, id, edges))
+}
+// …how far inside each side of its border box, of these `edges`: at its padding box — or, of one that is no scroll
+// container, at the box its `overflow-clip-margin` names, and as far out of that as it says (CSS Overflow 3 §3.2, "overflow
+// clip edge"), in the axis it clips where it clips one (Firefox; Chrome heeds it in both or neither). An `<svg>`'s
+// initially at its content box, as replaced elements have `overflow-clip-margin: content-box`: Chrome; Firefox draws an
+// SVG shape in its padding.
+pub(crate) fn clip_insets(arena: &RealmArena, id: NodeId, e: [f64; 12]) -> [f64; 4] {
+    use style::values::generics::box_::OverflowClipMarginBox;
+    let border = [e[4], e[5], e[6], e[7]];
+    let Some(node) = arena.get(id).filter(|n| !laid(arena, n).is_some_and(|b| b.clip & CLIP_SCROLLS != 0)) else { return border };
+    let content = [0, 1, 2, 3].map(|side| e[4 + side] + e[side]);
+    let margin = box_style(arena, id).map(|s| s.get_margin().overflow_clip_margin);
+    let Some(margin) = margin.filter(|m| m.offset.px() != 0.0 || m.visual_box != OverflowClipMarginBox::PaddingBox) else {
+        return if crate::svg_geometry::is_viewport(node) { content } else { border };
+    };
+    let within = match margin.visual_box {
+        OverflowClipMarginBox::ContentBox => content,
+        OverflowClipMarginBox::PaddingBox => border,
+        OverflowClipMarginBox::BorderBox => [0.0; 4],
+    };
+    within.map(|v| v - f64::from(margin.offset.px()))
 }
 pub(crate) struct ClipBox {
     pub(crate) clipper: NodeId,
     pub(crate) rect: [f64; 4],
     pub(crate) m: [f64; 6],
-    // …whether it clips in both axes, where the curve of a rounded padding edge clips too (`clip_path::rounded_edges`).
+    // …whether it clips in both axes, where the curve of a rounded edge clips too (`clip_path::rounded_clip`).
     pub(crate) both: bool,
 }
 pub(crate) fn clip_boxes(arena: &RealmArena, id: NodeId, own: bool) -> Vec<ClipBox> {
@@ -1378,6 +1416,10 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
     // (…an out-of-flow box is content of its containing block, however deep in it: Chrome and Firefox scroll a static
     // `overflow: auto` box nowhere for an absolute child of the page's)
     let mut escaping: Vec<NodeId> = Vec::new();
+    // (…which side the blocks in its flow end at, where it knows how far that goes)
+    let flow_end = laid(arena, node).filter(|b| b.line_rect.is_some()).and_then(|_| box_style(arena, id)).and_then(|s| {
+        crate::writing_modes::physical_sides(crate::writing_modes::wm_of(&s), [false, false, true, false]).iter().position(|&end| end)
+    });
     let held = |c: NodeId| arena.get(c).is_some_and(|n| n.containing_block == Some(id));
     for c in children {
         let Some(cn) = arena.get(c) else { continue };
@@ -1412,12 +1454,14 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
         // place the flow gave it, its own relative shift taken back off)
         let m = if b.traits & TRAIT_NO_MARGINS == 0 { b.edges.map_or([0.0; 4], |e| [e[8], e[9], e[10], e[11]]) } else { [0.0; 4] };
         let [fx, fy] = [b.x - b.rel[0], b.y - b.rel[1]];
-        // (…but for the end margin of an empty one in the flow, which may have collapsed through it: the flow's end,
-        // `line_rect`, has it)
-        let floated = || box_style(arena, c).is_some_and(|s| s.get_box().clone_float() != Float::None);
-        let through = b.h == 0.0 && laid(arena, node).is_some_and(|b| b.line_rect.is_some()) && !floated();
-        let end = if through { 0.0 } else { m[2] };
-        union(&mut e.inflow, [fx - m[3], fy - m[0], fx + b.w + m[1], fy + b.h + end]);
+        let mut sides = [fy - m[0], fx + b.w + m[1], fy + b.h + m[2], fx - m[3]];
+        // (…but for the end of a block in the flow, whose margin is collapsed with others: `line_rect` has what it came to)
+        if let Some(end) = flow_end.filter(|_| box_style(arena, c).is_some_and(|s| s.get_box().clone_float() == Float::None && s.get_box().clone_display().outside() != DisplayOutside::Inline)) {
+            let start = (end + 2) % 4;
+            sides[end] = if m[start] > 0.0 { sides[start] } else { [fy, fx + b.w, fy + b.h, fx][start] };
+        }
+        let [t, r, bottom, l] = sides;
+        union(&mut e.inflow, [l, t, r, bottom]);
     }
     escaping.retain(|&c| {
         let further = Some(id) != arena.layout_root && !held(c);
@@ -1462,11 +1506,13 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
 fn clipped_reach(arena: &RealmArena, around: NodeId, c: NodeId, b: Option<&Box>) -> Option<[f64; 4]> {
     let mut reach = on_deep_stack(|| extent(arena, c))?.outer;
     if let Some(b) = b.filter(|b| b.clip & (crate::layout::CLIP_X | crate::layout::CLIP_Y) != 0) {
+        // (…no further than its clip edge, where an `overflow-clip-margin` has that outside the box)
+        let [x, y, w, h] = clip_edge(arena, c, [b.x, b.y, b.w, b.h]);
         if b.clip & crate::layout::CLIP_X != 0 {
-            [reach[0], reach[2]] = [b.x, b.x + b.w];
+            [reach[0], reach[2]] = [reach[0].max(x).min(b.x), reach[2].min(x + w).max(b.x + b.w)];
         }
         if b.clip & crate::layout::CLIP_Y != 0 {
-            [reach[1], reach[3]] = [b.y, b.y + b.h];
+            [reach[1], reach[3]] = [reach[1].max(y).min(b.y), reach[3].min(y + h).max(b.y + b.h)];
         }
     }
     if let Some(m) = cross_into(arena, around, transform_step(arena, c, Frame::Page), Frame::Page) {
@@ -1571,11 +1617,7 @@ fn scroll_region(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
     let e = if scrolls { b.edges } else { declared_edges(arena, id) }.unwrap_or([0.0; 12]);
     let [pt, pr, pb, pl, bt, br, bb, bl] = [e[0], e[1], e[2], e[3], e[4], e[5], e[6], e[7]];
     // (…a border-collapse TABLE's region runs to its BORDER box's far corner: Chrome counts the far outer-half border in)
-    let to_border = {
-        use style::computed_values::border_collapse::T as BorderCollapse;
-        matches!(style.get_box().clone_display().inside(), DisplayInside::Table)
-            && style.get_inherited_table().border_collapse == BorderCollapse::Collapse
-    };
+    let to_border = is_collapsing_table(&style);
     let pad = [b.x + bl, b.y + bt, b.x + b.w - if to_border { 0.0 } else { br }, b.y + b.h - if to_border { 0.0 } else { bb }];
     let pad = [pad[0], pad[1], pad[2].max(pad[0]), pad[3].max(pad[1])];
     let kid = [
@@ -1597,6 +1639,10 @@ fn scroll_region(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
     let w = axis(from_left, pad[0], pad[2], kid[0], kid[2], inflow[0], inflow[2]);
     let h = axis(from_top, pad[1], pad[3], kid[1], kid[3], inflow[1], inflow[3]);
     Some([w, h, f64::from(u8::from(from_left)), f64::from(u8::from(from_top))])
+}
+fn is_collapsing_table(style: &ComputedValues) -> bool {
+    use style::computed_values::border_collapse::T as BorderCollapse;
+    matches!(style.get_box().clone_display().inside(), DisplayInside::Table) && style.get_inherited_table().border_collapse == BorderCollapse::Collapse
 }
 // Box `id` broken over columns, or as one that may be, and what is in it, each reaching `[left, top, right, bottom]` with the
 // columns one after the other in one (Chrome: a 300px child of a box 192px wide in two columns makes its `scrollWidth` 300,
@@ -1729,15 +1775,17 @@ fn zoomed_used_value(arena: &RealmArena, id: NodeId, property: &str) -> Option<f
         let used = arena.get(id).and_then(|n| laid(arena, n)).and_then(|b| b.used_margins).map(|m| m[k]).filter(|m| !m.is_nan());
         used.unwrap_or(e[8 + k])
     };
+    // (…a collapsing table's padding what it declares, though it has none: Chrome)
+    let padding = |k: usize| if is_collapsing_table(&style) { declared_by_style(arena, id).map_or(0.0, |e| e[k]) } else { e[k] };
     Some(match property {
         "width" if border_box => w,
         "width" => (w - e[3] - e[7] - e[1] - e[5]).max(0.0),
         "height" if border_box => h,
         "height" => (h - e[0] - e[4] - e[2] - e[6]).max(0.0),
-        "padding-top" => e[0],
-        "padding-right" => e[1],
-        "padding-bottom" => e[2],
-        "padding-left" => e[3],
+        "padding-top" => padding(0),
+        "padding-right" => padding(1),
+        "padding-bottom" => padding(2),
+        "padding-left" => padding(3),
         "margin-top" => margin(0),
         "margin-right" => margin(1),
         "margin-bottom" => margin(2),
@@ -1989,8 +2037,12 @@ pub(crate) fn edges(arena: &RealmArena, id: NodeId) -> Option<[f64; 12]> {
     if b.is_none() && laid_frags(arena, node).is_none() {
         return None;
     }
+    declared_by_style(arena, id)
+}
+// …as its style declares them.
+fn declared_by_style(arena: &RealmArena, id: NodeId) -> Option<[f64; 12]> {
     let style = box_style(arena, id)?;
-    let basis = b.and_then(|b| b.cb_w).or_else(|| {
+    let basis = arena.get(id).and_then(|n| laid(arena, n)).and_then(|b| b.cb_w).or_else(|| {
         let p = crate::hit_test::box_parent(arena, id)?;
         Some(content_box(laid(arena, arena.get(p)?)?)[2])
     }).unwrap_or(0.0);

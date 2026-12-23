@@ -72,13 +72,20 @@
   above it, a float's shrink-to-fit parent is as wide as the widest row its floats make, and a page of thousands of floats
   is laid out in near linear time.
 - **Tables**: the columns of an automatic and of a fixed table are sized as in a browser, percentages, `min-width` and
-  `max-width` among them.
+  `max-width` among them, and `visibility: collapse` takes a row or a column out.
 - **How far a box scrolls** (`scrollWidth`, `scrollHeight`) counts transformed boxes, lines beside block children, glyphs
   taller than their line and a last child's margin; it leaves out what `overflow: clip` or paint containment cuts off,
   what has no area (a collapsed menu, a `scale(0)` popup), what an `<svg>` draws, and an absolutely positioned box whose
   containing block is further out.
 - **`position: sticky`**: a box holds for as long as its scroller scrolls, sticks from where the sticky box around it has
-  stuck, keeps its margins in its containing block, and is held by its start where it is larger than its scroller.
+  stuck, keeps its margins in its containing block, and is held by its start where it is larger than its scroller. An
+  inline box sticks too.
+- **Scroll snapping** (`scroll-snap-type`, `-align`, `-stop`): a carousel scrolled by a script, or by a scroll into view,
+  comes to rest at a slide, and stays at it as the layout around it moves. `scroll-padding` keeps what is scrolled into
+  view, by a click too, out from under a sticky header.
+- **Lines**: text of `vertical-align: top` or `bottom` hangs from the edge of its line and that of `middle` is aligned by its
+  line height, `::first-line { line-height }` is the height of the first line, and a `<wbr>` alone makes one.
+- `overflow-clip-margin` shows what overflows a box of `overflow: clip` as far as it says.
 - A text's rectangles leave out the white space its line starts with, and a grid or flex container is no
   narrower than its own padding and borders.
 - An image's `sizes` takes every length CSS has: `min()`, `max()`, `clamp()`, container units.

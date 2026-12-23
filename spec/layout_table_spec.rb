@@ -1264,4 +1264,52 @@ RSpec.describe 'table layout' do
         [[0, 33, 20, 22], [20, 0, 20, 50]]
     )
   end
+
+  # A collapsing table has no padding (CSS 2 §17.6.2) and, with no cell, no border to share: Chrome and Firefox. What
+  # `getComputedStyle` reports of the padding is what it declares, as in Chrome; Firefox gives the declaration, `10%` too.
+  it 'gives a collapsing table no padding, cells or not' do
+    pad = 'border-collapse:collapse;padding:20px;border:4px solid'
+    expect_boxes(
+      "<table class=\"m\" style=\"#{pad}\"></table>" => [[0, 0, 0, 0]],
+      "<table class=\"m\" style=\"#{pad}\"><tr></tr></table>" => [[0, 0, 0, 0]],
+      "<table class=\"m\" style=\"#{pad}\"><tr><td class=\"m\" style=\"padding:0;width:50px;height:20px\"></td></tr></table>" =>
+        [[0, 0, 58, 28], [2, 2, 54, 24]]
+    )
+    session = measure("<table id=\"t\" style=\"#{pad}\"><tr><td>a</td></tr></table>", ['#t']).last
+    expect(session.evaluate_script('getComputedStyle(t).padding')).to eq('20px')
+  end
+
+  # A fixed table of an intrinsic width is as wide as its first row declares, whatever is in the cells, and so are its
+  # columns; one of `max-content` as wide as its columns' content, whatever share of it their percentages are; and a cell's
+  # own keyword is no more than `auto` (Chrome: Firefox takes a cell's `min-content`).
+  it 'sizes a table of an intrinsic width by its columns' do
+    cells = ->(first, style = '') {
+      "<table class=\"m\" style=\"border-spacing:0;#{style}\"><tr><td class=\"m\" style=\"padding:0;#{first}\"><i style=\"display:block;width:40px;height:20px\"></i></td>" \
+        '<td class="m" style="padding:0"><i style="display:block;width:60px;height:20px"></i></td></tr></table>'
+    }
+    expect_boxes(
+      cells.('width:30px', 'width:min-content;table-layout:fixed') => [[0, 0, 30, 20], [0, 0, 30, 20], [30, 0, 0, 20]],
+      cells.('width:30px', 'width:max-content;table-layout:fixed') => [[0, 0, 100, 20], [0, 0, 40, 20], [40, 0, 60, 20]],
+      cells.('width:20%', 'width:max-content')                     => [[0, 0, 100, 20], [0, 0, 40, 20], [40, 0, 60, 20]],
+      cells.('width:max-content', 'width:200px')                   => [[0, 0, 200, 20], [0, 0, 80, 20], [80, 0, 120, 20]]
+    )
+  end
+
+  # What a cell needs past the rows it spans goes to the ones of an `auto` height, by how tall they are, and to those that
+  # declare one where nothing else has any; what a table's own height leaves goes past a row whose cell declares one too.
+  it 'shares the height a spanning cell needs among its rows' do
+    block = ->(height) { "<i style=\"display:block;width:20px;height:#{height}px\"></i>" }
+    rows  = ->(first, second) {
+      "<table style=\"border-spacing:0\"><tr class=\"m\" #{first}</tr><tr class=\"m\" #{second}</tr></table>"
+    }
+    spanning = "><td rowspan=2 style=\"padding:0\">#{block.(60)}</td>"
+    cell     = "<td style=\"padding:0\">#{block.(10)}</td>"
+    expect_boxes(
+      rows.("#{spanning}#{cell}", ">#{cell}#{cell.sub('10px', '20px')}")   => [[0, 0, 60, 20], [0, 20, 60, 40]],
+      rows.("#{spanning}#{cell}", '>')                                    => [[0, 0, 40, 60], [0, 60, 40, 0]],
+      rows.("#{spanning}#{cell}", "style=\"height:10px\">#{cell}")        => [[0, 0, 40, 50], [0, 50, 40, 10]],
+      rows.("#{spanning}#{cell.sub('0"', '0;height:10px"')}", ">#{cell}") => [[0, 0, 40, 10], [0, 10, 40, 50]],
+      rows.(">#{cell.sub('0"', '0;height:10px"')}", ">#{cell}").sub('0"', '0;height:100px"') => [[0, 0, 20, 10], [0, 10, 20, 90]]
+    )
+  end
 end

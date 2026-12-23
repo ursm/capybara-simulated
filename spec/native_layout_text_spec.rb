@@ -102,16 +102,18 @@ RSpec.describe 'native layout L2 text-block' do
 
   # `vertical-align` on an INLINE BOX places the text it owns against the PARENT's font (`middle`: half an
   # x-height above the baseline; `text-top` / `text-bottom`: the parent's ascent / descent), and the walk
-  # (`inline_ascent`) hands the line layout that as the shift the box's own baseline moves by. It declined as
+  # (`raise`) hands the line layout that as the shift the box's own baseline moves by. It declined as
   # `inline-box-relative-valign` until 2026-09-24 (the whole
   # `vahang` sweep, 480). Chrome's figures, where they agree.
   {
     'middle, a small box in a big parent'           => ['<div style="font:30px monospace;width:300px">a<span id="m" style="vertical-align:middle;font-size:10px">x</span>c</div>', 16.953125],
     'middle, its own line-height'                   => ['<div style="font:16px/40px monospace;width:300px">a<span id="m" style="vertical-align:middle;font-size:10px;line-height:12px">x</span>c</div>', 14.71875],
     'text-top'                                      => ['<div style="font:30px monospace;width:300px">a<span id="m" style="vertical-align:text-top;font-size:10px">x</span>c</div>', 0],
+    'text-top, its own line-height'                 => ['<div style="font:16px/40px monospace;width:300px">a<span id="m" style="vertical-align:text-top;font-size:10px;line-height:12px">x</span>c</div>', 8],
     'text-bottom'                                   => ['<div style="font:30px monospace;width:300px">a<span id="m" style="vertical-align:text-bottom;font-size:10px">x</span>c</div>', 27],
     '-webkit-baseline-middle'                       => ['<div style="font:30px monospace;width:300px">a<span id="m" style="vertical-align:-webkit-baseline-middle;font-size:10px">x</span>c</div>', 25],
-    'a box of a bigger font, which grows the line'  => ['<div style="font:16px monospace;width:300px">a<span id="m" style="vertical-align:middle;font-size:30px">x</span>c</div>', 0]
+    'a box of a bigger font, which grows the line'  => ['<div style="font:16px monospace;width:300px">a<span id="m" style="vertical-align:middle;font-size:30px">x</span>c</div>', 0],
+    'a box nested in an aligned one, moved with it' => ['<div style="font:16px monospace;width:300px">a<span style="vertical-align:middle;font-size:30px">x<b id="m" style="font-size:10px">b</b></span>c</div>', 21]
   }.each do |name, (body, chrome_y)|
     it "aligns an inline box's own text by vertical-align: #{name}" do
       expect_layout(body, chrome_y: chrome_y)
@@ -124,21 +126,15 @@ RSpec.describe 'native layout L2 text-block' do
     body = '<div style="width:300px;font:16px monospace">a<span id="m" style="vertical-align:middle"><em style="display:contents;font-size:30px">x</em></span>c</div>'
     expect_layout(body, chrome_y: 15)
   end
-  # SHARED, all three from one rule — only the text a box OWNS moves, and only by a font figure:
-  # `top` / `bottom` leave the text on the baseline where Chrome puts it at the line's top / bottom; text in an
-  # inline NESTED inside an aligned box stays where it was (`inline_parent_shift` hands down a SHIFT only), where
-  # Chrome moves it with its box; and a box with a line-height of its own lands a pixel off.
-  {
-    'top'                                  => ['<div style="font:16px/40px monospace;width:300px">a<span id="m" style="vertical-align:top;font-size:10px;line-height:12px">x</span>c</div>', 15, -1],
-    'bottom'                               => ['<div style="font:16px/40px monospace;width:300px">a<span id="m" style="vertical-align:bottom;font-size:10px;line-height:12px">x</span>c</div>', 15, 27],
-    'a nested inline'                      => ['<div style="font:16px monospace;width:300px">a<span style="vertical-align:middle;font-size:30px">x<b id="m" style="font-size:10px">b</b></span>c</div>', 13.788, 21],
-    'text-top with its own line-height'    => ['<div style="font:16px/40px monospace;width:300px">a<span id="m" style="vertical-align:text-top;font-size:10px;line-height:12px">x</span>c</div>', 9, 8]
-  }.each do |name, (body, shared, chrome)|
-    it "aligns an inline box's own text by vertical-align: #{name} (shared)" do
-      expect_layout(body, shared_y: shared, shared_y_chrome: chrome)
+  # …and `top` / `bottom` hang the box, its text with it, from the line's own edges.
+  {'top' => -1, 'bottom' => 27}.each do |align, y|
+    it "aligns an inline box's own text by vertical-align: #{align}" do
+      expect_layout(
+        %(<div style="font:16px/40px monospace;width:300px">a<span id="m" style="vertical-align:#{align};font-size:10px;line-height:12px">x</span>c</div>),
+        chrome_y: y
+      )
     end
   end
-
   # `break-spaces` lays a LINE out exactly as `pre-wrap` does — the line layout asks whether the mode preserves
   # and whether it wraps, and both answer the same for the two — and parts from it only in the INTRINSIC measure, where
   # every preserved space is content that never hangs and carries a break after it. So the LINE layout reads it
@@ -505,14 +501,12 @@ RSpec.describe 'native layout L2 text-block' do
       chrome_y: 92
     )
   end
-  # SHARED: a `<wbr>` beside a float makes a LINE in Chrome (22 tall, so the marker after the block sits on the
-  # line below it, y 35), and a line of nothing here (13).
-  it 'makes no line of a <wbr> beside a float (shared)' do
+  # A `<wbr>` beside a float makes a LINE: 22 tall, so the marker after the block sits on the line below it.
+  it 'makes a line of a <wbr> beside a float' do
     expect_layout(
       '<div style="font:16px monospace;width:max-content"><div style="text-indent:7px"><wbr><div style="float:left;width:30px;height:5px"></div></div>' \
       '<b id="m" style="display:inline-block;width:4px;height:4px"></b></div>',
-      shared_y:        13,
-      shared_y_chrome: 35
+      chrome_y: 35
     )
   end
   # A collapsible space at a LINE START is deleted, and no break opportunity with it (CSS Text 3 §4.1.2): the
@@ -542,15 +536,13 @@ RSpec.describe 'native layout L2 text-block' do
       chrome_y: 13
     )
   end
-  # …and a LONE `<wbr>` opens a line box in Chrome (the block 22 tall around its two floats) and not here
-  # (5): shared, recorded.
-  it 'opens no line for a lone <wbr> (shared)' do
+  # …and a LONE `<wbr>` opens a line box: the block is 22 tall around its two floats.
+  it 'opens a line for a lone <wbr>' do
     expect_layout(
       '<div style="font:16px monospace"><div style="text-indent:7px"><wbr><div style="float:left;width:30px;height:5px"></div>' \
       '<div style="float:left;width:40px;height:5px"></div></div><div style="clear:both"><b id="m" style="display:inline-block;width:4px;height:4px"></b></div></div>',
       0,
-      shared_y:        18,
-      shared_y_chrome: 35
+      chrome_y: 35
     )
   end
   # …and a PRESERVED one — a CR or an FF under `pre` / `pre-wrap` / `break-spaces` — is text that is not there: zero

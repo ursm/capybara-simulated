@@ -986,7 +986,9 @@ impl<'a> Strip<'a> {
     // with those under it — and those one after the other, whole rows of them, as blocks are.
     fn side_by_side(&mut self, i: usize, n: &Input, top: f64, glue: Option<f64>) -> Option<f64> {
         let (inputs, children, boxes) = (self.inputs, self.children, self.boxes);
-        let mut items: Vec<usize> = children[i].iter().copied().filter(|&c| inputs[c].get().out_of_flow == 0 && inputs[c].get().display != DISPLAY_TABLE_COLUMN).collect();
+        // (…but for a table's collapsed rows, which are taken out of it)
+        let flows = |k: &Input| k.out_of_flow == 0 && k.display != DISPLAY_TABLE_COLUMN && !k.track_collapsed;
+        let mut items: Vec<usize> = children[i].iter().copied().filter(|&c| flows(&inputs[c].get())).collect();
         let head = |c: usize| boxes[c].y - Input::m(inputs[c].get().mt).max(0.0);
         items.sort_by(|&a, &b| head(a).total_cmp(&head(b)));
         let foot = |c: usize| boxes[c].y + boxes[c].h + Input::m(inputs[c].get().mb).max(0.0);

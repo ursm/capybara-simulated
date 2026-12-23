@@ -566,6 +566,25 @@ RSpec.describe 'the scrollable overflow region' do
     )
   end
 
+  # …past each box of the flow by the margin it has come to there, whatever one after it takes back.
+  it 'counts the margins open after each box in the flow' do
+    s = 'class="m" style="overflow:auto;height:20px;width:100px'
+    expect_regions(
+      %(<div #{s}"><div style="height:50px"></div><div style="margin-bottom:20px"></div><div style="margin-top:-10px"></div></div>) =>
+        [[100, 70]],
+      %(<div #{s};padding:7px"><div style="height:50px"></div><div style="margin-bottom:20px"></div><div style="margin-top:-10px;height:5px"></div></div>) =>
+        [[114, 84]],
+      %(<div #{s}"><div style="margin-bottom:20px"><div style="height:50px;margin-bottom:-10px"></div></div></div>) =>
+        [[100, 60]],
+      %(<div #{s};padding:7px"><div style="height:50px;margin-bottom:-5px"></div></div>) =>
+        [[114, 59]],
+      %(<div #{s}"><div style="height:20px;margin-bottom:20px"></div><div style="margin:-20px 0 10px"><div style="margin:30px 0 5px"></div></div></div>) =>
+        [[100, 40]],
+      %(<div #{s};writing-mode:vertical-rl"><div style="width:150px"></div><div style="margin-left:20px"></div><div style="margin-right:-10px"></div></div>) =>
+        [[170, 20]]
+    )
+  end
+
   # A box of no area is no overflow, wherever it is — but an empty line is a line.
   it 'counts no box of no area' do
     expect_regions(

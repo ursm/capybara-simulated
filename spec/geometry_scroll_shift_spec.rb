@@ -133,4 +133,37 @@ RSpec.describe 'the scroll shift' do
     s = page('<div id="sc" style="overflow:auto;width:200px;height:100px"><div id="st" style="position:sticky;top:0;padding:5px"><p id="p" style="margin:0">x</p></div><div style="height:500px"></div></div>')
     expect(s.evaluate_script('(sc.scrollTop = 60, [st.offsetTop, p.offsetTop])')).to eq([60, 5])
   end
+
+  # An INLINE box sticks as any other, all of its lines together, with what is in it — and a box sticky in it holds beside
+  # what carries it, the inline boxes between them passed.
+  it 'sticks an inline box' do
+    across = '<div id="sc" style="overflow:auto;width:100px;height:60px"><div style="white-space:nowrap;width:400px;height:100px">' \
+             'aaaa <span id="st" style="position:sticky;left:5px">bb</span> cccc</div></div>'
+    expect(page(across).evaluate_script('(sc.scrollLeft = 100, st.getBoundingClientRect().x)')).to eq(5)
+    down = '<div id="sc" style="overflow:auto;width:100px;height:60px"><div style="height:20px"></div><div style="height:130px">' \
+           'aaa <span id="st" style="position:sticky;top:3px">bb bb bb bb <i id="in" style="display:inline-block;height:4px">b</i></span></div><div style="height:300px"></div></div>'
+    s = page(down)
+    lines, inside = s.evaluate_script('[[...st.getClientRects()].map(r => r.y), document.getElementById("in").getBoundingClientRect().y]')
+    s.execute_script('sc.scrollTop = 60')
+    by = 3 - lines.first
+    expect(s.evaluate_script('[[...st.getClientRects()].map(r => r.y), document.getElementById("in").getBoundingClientRect().y]')).to eq([lines.map {|y| y + by }, inside + by])
+    nested = '<div id="sc" style="overflow:auto;width:100px;height:60px"><div style="height:20px"></div><div style="height:130px"><div id="o" style="position:sticky;top:0;height:60px">' \
+             '<span>x <b id="st" style="display:inline-block;position:sticky;top:10px;height:20px">bb</b></span></div></div><div style="height:300px"></div></div>'
+    expect(page(nested).evaluate_script('(sc.scrollTop = 60, [o, st].map(e => e.getBoundingClientRect().y))')).to eq([0, 10])
+    # …the text in it with it, and its margins held in the block it is in as well: 30 of them end it that much sooner.
+    text = '<div id="sc" style="overflow:auto;width:200px;height:100px"><div style="height:200px"><p>aaaa</p>bb <span id="st" style="position:sticky;top:5px">cc</span></div>' \
+           '<div style="height:600px"></div></div>'
+    read = '(() => { const r = document.createRange(); r.selectNodeContents(st); return [st, r].map(e => e.getBoundingClientRect().y) })()'
+    expect(page(text).evaluate_script("(sc.scrollTop = 90, #{read})")).to eq([5, 5])
+    ends = [text, text.sub('top:5px', 'top:5px;margin:30px 0')].map {|html| page(html).evaluate_script('(sc.scrollTop = 199, st.getBoundingClientRect().bottom)') }
+    expect(ends).to eq([17, -13])
+  end
+
+  # …within the scroller that scrolls it: none between a positioned box it is in and that one's containing block.
+  it 'sticks a box to the scroller that scrolls it' do
+    s = page('<div id="sc" style="overflow:auto;height:60px"><div style="position:absolute;top:30px;height:200px">' \
+             '<u id="st" style="display:block;position:sticky;top:15px;height:9px"></u></div><div style="height:400px"></div></div>')
+    at = 'st.getBoundingClientRect().y'
+    expect(s.evaluate_script("(() => { const was = #{at}; sc.scrollTop = 40; return #{at} - was })()")).to eq(0)
+  end
 end

@@ -191,6 +191,84 @@ RSpec.describe 'native layout float' do
     end
   end
 
+  # An empty box whose `clear` finds its floats all above it has no clearance: its margins are its neighbours' and its
+  # parent's, as any other's — a clearfix, `::after` or box, in a block with margins well past a float. Chrome's figures,
+  # and Firefox's.
+  it 'collapses the margins of a clearfix past its floats' do
+    above = ->(gap) { %(<div style="float:left;width:50px;height:50px"></div><div style="height:#{gap}px"></div>) }
+    style = '<style>.c::after { content: ""; display: block; clear: both }</style>'
+    after = '<div id="m" style="height:10px"></div>'
+    {
+      "#{above.(60)}<div style=\"margin:10px 0 20px\"><div style=\"clear:both\"></div></div>#{after}"                             => 80,
+      "#{style}#{above.(60)}<div class=\"c\" style=\"margin:20px 0\"></div>#{after}"                                              => 80,
+      "#{style}#{above.(40)}<div class=\"c\" style=\"margin:20px 0\"></div>#{after}"                                              => 60,
+      "#{style}#{above.(10)}<div class=\"c\" style=\"margin:20px 0\"></div>#{after}"                                              => 70,
+      "#{style}#{above.(60)}<div class=\"c\" style=\"margin:20px 0\"><div class=\"c\" style=\"margin:30px 0\"></div></div>#{after}" => 90
+    }.each do |body, y|
+      expect_layout(body)
+      expect([body, laid_out_rect(body)[1]]).to eq([body, y])
+    end
+  end
+
+  # A float its negative bottom margin takes above its own top is cleared from that top. Chrome's figure, and Firefox's.
+  it 'clears a float with less than no height where it is' do
+    body = '<div style="height:20px"></div><div style="float:left;width:50px;height:10px;margin-bottom:-20px"></div>' \
+           '<div id="m" style="clear:left;margin-top:-15px;height:5px"></div>'
+    expect_layout(body)
+    expect(laid_out_rect(body)[1]).to eq(20)
+  end
+
+  # Whether a first box has clearance is asked of all its margin collapses with, a box that clears a float among them included
+  # (CSS 2 §9.5.2): 30 - 8 here, which is short of the 25px float, where 30 would not be. Chrome's figures, and Firefox's.
+  it 'asks a first empty box where the ones after it that clear would leave it' do
+    boxes = ->(margin) {
+      body = '<div style="height:20px"></div><div style="float:left;width:50px;height:25px"></div><div id="m"><div style="clear:both"></div>' \
+             '<div style="margin-top:30px"><div style="float:left;width:20px;height:5px"></div></div>' \
+             "<div style=\"clear:both;margin-bottom:#{margin}px\"></div></div>"
+      laid_out_rect(body).values_at(1, 3)
+    }
+    expect(boxes.(-8)).to eq([20, 52])
+    expect(boxes.(-25)).to eq([20, 35])
+  end
+
+  # …and of the margin of a box after the one that holds it: 30 - 25, short of the 10px float on the right.
+  it 'asks a first box where the box after its parent would leave it' do
+    body = '<div style="height:20px"></div><div style="float:right;width:50px;height:10px"></div><div id="m"><div><div style="margin-bottom:30px">' \
+           '<div style="clear:right"><div style="float:left"></div></div></div><div style="clear:both"></div></div><div style="margin-top:-25px;height:20px"></div></div>'
+    expect(laid_out_rect(body).values_at(1, 3)).to eq([20, 35])
+  end
+
+  # …nor by the float in the box it ends alone: a clearfix goes below the one before that box too, however large the margin
+  # after it that this one's would join.
+  it 'clears a float before the box it is the first in, and one in it' do
+    body = '<div style="float:left;width:50px;height:50px"></div>head<div><div><div style="float:left;width:30px;height:20px"></div>' \
+           '<div id="m" style="clear:both"></div></div><p style="margin:40px 0 0">p</p></div>'
+    expect(laid_out_rect(body)[1]).to eq(50)
+  end
+
+  # An empty inline box on a line that comes to hold nothing goes past a float at the top of that line, and past none further
+  # down. Chrome's figures, and Firefox's.
+  it 'leaves an empty inline box where it is beside a float below its line' do
+    float = ->(margin) { %(<span id="m"><div style="float:left;width:90px;height:20px;margin:#{margin}"></div></span>) }
+    below = '<div style="margin-bottom:-4px"><div style="height:5px"></div><div style="float:right;width:9px;height:3px"></div></div>'
+    {
+      "<div style=\"height:5px\"></div>#{float.('0')}" => 90,
+      "#{below}#{float.('0')}"                         => 0,
+      "#{below}#{float.('-6px 0 -70px')}"              => 0
+    }.each {|body, x| expect([body, laid_out_rect(body)[0]]).to eq([body, x]) }
+  end
+
+  # …where such a float, no higher than the one before it, has its bottom margin take its margin box above its own top, it
+  # narrows no line, though it is there to be cleared. Chrome's figures, and Firefox's.
+  it 'goes round no float of a negative height' do
+    below = '<div style="margin-bottom:-4px"><div style="height:5px"></div><div style="float:right;width:9px;height:3px"></div></div>'
+    float = ->(side) { %(<b style="float:#{side};width:20px;height:20px;margin:0 0 -70px"></b>) }
+    {
+      "#{below}<div style=\"width:100px\"><span id=\"m\">tt </span>#{float.('left')}x</div>"                 => 0,
+      "#{below}<div style=\"width:100px;text-align:right\"><span id=\"m\"></span>#{float.('right')}</div>" => 100
+    }.each {|body, x| expect([body, laid_out_rect(body)[0]]).to eq([body, x]) }
+  end
+
   # `contain` and multicol establish a formatting context of their own (css-contain-2 §2.1, css-multicol-1 §2):
   # they hold their children's margins in AND own the floats inside them, both halves natively.
   it 'keeps a contain/multicol formatting context natively' do
@@ -477,10 +555,8 @@ RSpec.describe 'native layout float' do
                   '<div style="clear:left;height:5px"></div></div></div>')
   end
 
-  # …the shapes that made the structural answer necessary: a cleared box whose float is one its own measure
-  # never meets, because an ANCESTOR inherited it. Its margin is separated all the same, and the box lands on
-  # the clearance line the floats in hand give it.
-  it 'separates a cleared box from a float its own measure cannot see' do
+  # …a cleared box whose float is one an ANCESTOR inherited, which a measure of the box alone never meets.
+  it 'clears a float its own measure cannot see' do
     %w[30px 61px].each do |h|
       expect_layout(%(<div style="width:300px;overflow:hidden"><div style="float:left;width:100px;height:#{h}"></div>) +
                     '<div style="height:40px"></div><div><div style="clear:left;margin-top:20px;height:5px"></div>' \

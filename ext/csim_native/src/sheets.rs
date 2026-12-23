@@ -114,6 +114,8 @@ pub(crate) struct SheetStore {
     parsed: std::collections::HashMap<ParseKey, Kept>,
     // Whether a sheet of the page's may.
     pub(crate) asks_containers: bool,
+    // …and whether one names `scroll-snap-type` (scroll_snap.rs `named`).
+    pub(crate) names_snaps: bool,
     // The last identity a page's `@font-face` rule was given (style.rs `FaceIds`) — the realm's, so one never names
     // two rules, whatever style engine the realm has made since.
     pub(crate) last_face: std::cell::Cell<u32>,
@@ -132,16 +134,21 @@ struct ParseKey {
 const PARSED_LIMIT: usize = 64;
 
 // What the engine asks of a sheet's text without walking its rules, read off it once a parse: whether it may ask a
-// container its size (container_queries.rs `asks`), and whether it reads a shadow host's descendants
-// (`host_reads_descendants`).
+// container its size (container_queries.rs `asks`), or a scroll to snap (scroll_snap.rs `named`), and whether it reads a
+// shadow host's descendants (`host_reads_descendants`).
 #[derive(Clone, Copy)]
 struct Reads {
     containers: bool,
+    snaps: bool,
     host_has: bool,
 }
 impl Reads {
     fn of(css: &str) -> Reads {
-        Reads { containers: crate::container_queries::asks(css), host_has: host_reads_descendants(css) }
+        Reads {
+            containers: crate::container_queries::asks(css),
+            snaps: crate::scroll_snap::named(css),
+            host_has: host_reads_descendants(css),
+        }
     }
 }
 
@@ -373,7 +380,7 @@ impl SheetStore {
         self.rules.clear();
         self.pending.get_mut().clear();
         self.dirty_imports.clear();
-        self.asks_containers = false;
+        (self.asks_containers, self.names_snaps) = (false, false);
     }
 
     // Whether the `@import`ed sheet at `url` was made of a response that is no CORS-same-origin one (`import`).
@@ -411,7 +418,7 @@ impl SheetStore {
         };
         let before = self.pending.borrow().len();
         if let Some(css) = css {
-            self.asks_containers |= crate::container_queries::asks(css);
+            self.note(Reads::of(css));
         }
         let css_key = css.map(|css| (text_hash(css), css.len()));
         let mut settled = Vec::new();
@@ -487,6 +494,10 @@ impl SheetStore {
         Some((sheet.clone(), sheet, version))
     }
 
+    fn note(&mut self, reads: Reads) {
+        self.asks_containers |= reads.containers;
+        self.names_snaps |= reads.snaps;
+    }
     fn keep(&mut self, key: ParseKey, kept: Kept) {
         if self.parsed.len() >= PARSED_LIMIT {
             self.parsed.clear();
@@ -551,7 +562,7 @@ impl SheetStore {
                 }
             }
         };
-        self.asks_containers |= reads.containers;
+        self.note(reads);
         let rebase = key_base_free.then(|| UrlExtraData::from(url::Url::parse(&source.base).unwrap_or_else(|_| url::Url::parse("about:blank").unwrap())));
         StoredSheet {
             sheet,

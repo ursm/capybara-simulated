@@ -265,8 +265,9 @@ fn composite_arg(text: Option<&str>) -> Option<CompositeOperation> {
 // offset, its easing and composite, its declarations parsed — and what the page wrote — or why they are none.
 fn keyframes_arg(engine: &StyleEngine, arena: &RealmArena, items: &[Item]) -> Result<Vec<Keyframe>, crate::keyframes::Refusal> {
     let frames = crate::keyframes::process(items)?;
-    for (_, value) in frames.iter().flat_map(|f| &f.written.declared) {
-        arena.generations.note_style(value);
+    for (name, value) in frames.iter().flat_map(|f| &f.written.declared) {
+        arena.note_style(name);
+        arena.note_style(value);
     }
     Ok(frames
         .into_iter()

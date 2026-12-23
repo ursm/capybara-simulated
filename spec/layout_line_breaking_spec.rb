@@ -126,4 +126,25 @@ RSpec.describe 'line breaking' do
     boxes, _w, line = measure(body, ['#c'])
     expect(boxes[0][3]).to eq(line * 2 + 2)            # Chrome: 38, the 2 being the UA cell padding
   end
+
+  # A `<wbr>` is something on its line, though nothing is drawn of it: Chrome and Firefox, every one.
+  it 'makes a line of a wbr alone' do
+    shapes = {
+      'a<br><wbr>'              => 40,
+      'a<br><wbr><wbr>'         => 40,
+      'a<br><wbr><br>b'         => 60,
+      'a<br><span><wbr></span>' => 40,
+      'a<br><wbr>b'             => 40,
+      '<wbr>'                   => 20,
+      'a<wbr>'                  => 20
+    }
+    boxes, = measure(shapes.keys.map {|html| %(<div class="w" style="line-height:20px">#{html}</div>) }.join, (1..shapes.size).map {|n| "div.w:nth-of-type(#{n})" })
+    expect(shapes.keys.zip(boxes.map {|box| box[3] }).to_h).to eq(shapes)
+  end
+
+  # …and is itself of no height there, on the line's baseline (Firefox's figures; Chrome's `<wbr>` is at 0, 0).
+  it 'gives a wbr no height' do
+    boxes, = measure('<div style="font:16px/20px monospace">a<wbr>b</div>', ['wbr'])
+    expect(boxes[0].values_at(1, 3)).to eq([16, 0])
+  end
 end

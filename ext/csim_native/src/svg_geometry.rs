@@ -1527,8 +1527,9 @@ fn hit_in(arena: &RealmArena, svg: NodeId, x: f64, y: f64) -> Option<Vec<NodeId>
     };
     // (…none past the edges the `<svg>` clips its content to)
     let clip = arena.get(svg).and_then(|n| crate::geometry::laid(arena, n)).map_or(0, |b| b.clip);
-    let past = |axis: u8, p: f64, size: f64| clip & axis != 0 && !(0.0..size).contains(&p);
-    if past(crate::layout::CLIP_X, px, w) || past(crate::layout::CLIP_Y, py, h) {
+    let [left, top, across, down] = crate::geometry::clip_edge(arena, svg, crate::geometry::laid_out_box(arena, svg)?);
+    let past = |axis: u8, p: f64, start: f64, size: f64| clip & axis != 0 && !(start..start + size).contains(&p);
+    if past(crate::layout::CLIP_X, px, left - ox, across) || past(crate::layout::CLIP_Y, py, top - oy, down) {
         return None;
     }
     let (root_map, root_vp) = root_map(arena, svg, w, h)?;

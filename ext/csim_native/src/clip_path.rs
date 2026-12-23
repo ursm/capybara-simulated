@@ -195,20 +195,27 @@ fn own_region(arena: &RealmArena, id: NodeId) -> Option<Region> {
 pub(crate) fn rounded_off(arena: &RealmArena, id: NodeId, s: &ComputedValues, x: f64, y: f64) -> bool {
     let native = s.get_box().clone_appearance() != Appearance::None
         && arena.get(id).is_some_and(|n| n.rendering_tag() == "input" && matches!(n.input_type(), "checkbox" | "radio" | "range"));
-    !native && outside_corners(arena, id, s, Reference::StrokeBox, x, y)
+    !native && rounded_edge(arena, id, s, Reference::StrokeBox).is_some_and(|curve| outside(arena, id, &curve, x, y))
 }
-// …or outside the curve of its padding edge, where it clips what overflows it (§4.3).
+// …or outside the curve of the edge it clips what overflows it at (`rounded_clip`).
 pub(crate) fn clips_corner(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> bool {
-    box_style(arena, id).is_some_and(|s| outside_corners(arena, id, &s, Reference::ShapeBox(ShapeBox::PaddingBox), x, y))
+    box_style(arena, id).and_then(|s| clip_curve(arena, id, &s)).is_some_and(|curve| outside(arena, id, &curve, x, y))
 }
-fn outside_corners(arena: &RealmArena, id: NodeId, s: &ComputedValues, edge: Reference, x: f64, y: f64) -> bool {
-    let Some(rounded) = rounded_edge(arena, id, s, edge) else { return false };
-    crate::hit_test::untransformed(arena, id, x, y).is_some_and(|p| !rounded.holds(p, true))
+fn outside(arena: &RealmArena, id: NodeId, curve: &Shape, x: f64, y: f64) -> bool {
+    crate::hit_test::untransformed(arena, id, x, y).is_some_and(|p| !curve.holds(p, true))
 }
 // The curve of `id`'s `edge` — its border edge, its padding edge — where a `border-radius` rounds a corner of it, in the
 // space its box is laid out in: None where none does. An inline box broken over lines has its corners on its first and
 // last pieces: none taken off.
 fn rounded_edge(arena: &RealmArena, id: NodeId, s: &ComputedValues, edge: Reference) -> Option<Shape> {
+    rounded(arena, id, s, |edges| insets(edges, edge))
+}
+// …and of the edge it clips its content at (§4.3), its padding edge or one its `overflow-clip-margin` moves
+// (geometry.rs `clip_insets`).
+fn clip_curve(arena: &RealmArena, id: NodeId, s: &ComputedValues) -> Option<Shape> {
+    rounded(arena, id, s, |edges| crate::geometry::clip_insets(arena, id, edges))
+}
+fn rounded(arena: &RealmArena, id: NodeId, s: &ComputedValues, insets: impl FnOnce([f64; 12]) -> [f64; 4]) -> Option<Shape> {
     let b = s.get_border();
     let corners = [&b.border_top_left_radius, &b.border_top_right_radius, &b.border_bottom_right_radius, &b.border_bottom_left_radius];
     if corners.iter().all(|c| c.0.width.0.is_zero() || c.0.height.0.is_zero()) {
@@ -218,11 +225,11 @@ fn rounded_edge(arena: &RealmArena, id: NodeId, s: &ComputedValues, edge: Refere
         return None;
     }
     let area = crate::geometry::border_area(arena, id, laid_out_box(arena, id)?);
-    let (rect, corners) = reference_box(s, area.rect, area.edges, edge);
+    let (rect, corners) = inset_box(s, area.rect, insets(area.edges));
     Some(Shape::rounded(rect, corners))
 }
 // …the border and padding edges of `id`'s box as rings, where it has rounded corners: what the painter fills its
-// background inside, its borders between, and clips its content to (§4.3).
+// background inside, and its borders between.
 pub(crate) fn rounded_edges(arena: &RealmArena, id: NodeId) -> Option<(Vec<Ring>, Vec<Ring>)> {
     let s = box_style(arena, id)?;
     let border = rounded_edge(arena, id, &s, Reference::StrokeBox)?;
@@ -235,18 +242,28 @@ pub(crate) fn rounded_content(arena: &RealmArena, id: NodeId) -> Option<Vec<Ring
     rounded_edge(arena, id, &s, Reference::ShapeBox(ShapeBox::ContentBox)).map(|edge| edge.rings())
 }
 
+// …and the edge it clips its content to as rings (`clip_curve`), where it has rounded corners.
+pub(crate) fn rounded_clip(arena: &RealmArena, id: NodeId) -> Option<Vec<Ring>> {
+    clip_curve(arena, id, &*box_style(arena, id)?).map(|curve| curve.rings())
+}
+
 // A CSS box's reference boxes (§5.1), its border box and its edges given — padding, border and margin, each top / right /
 // bottom / left: the SVG ones its content box (`fill-box`) and its border box (`stroke-box`, `view-box`), which is the
 // one used where none is named. Its corners are the border box's, as much less round as the box is inside it.
-fn reference_box(s: &ComputedValues, [x, y, w, h]: [f64; 4], e: [f64; 12], of: Reference) -> ReferenceBox {
+fn reference_box(s: &ComputedValues, rect: [f64; 4], e: [f64; 12], of: Reference) -> ReferenceBox {
+    inset_box(s, rect, insets(e, of))
+}
+// …how far inside its border box, top / right / bottom / left.
+fn insets(e: [f64; 12], of: Reference) -> [f64; 4] {
     let [padding, border, margin] = [0, 4, 8].map(|at| [e[at], e[at + 1], e[at + 2], e[at + 3]]);
-    let inset = match of {
+    match of {
         Reference::ShapeBox(ShapeBox::MarginBox) => margin.map(|v| -v),
         Reference::ShapeBox(ShapeBox::PaddingBox) => border,
         Reference::ShapeBox(ShapeBox::ContentBox) | Reference::FillBox => std::array::from_fn(|i| border[i] + padding[i]),
         _ => [0.0; 4],
-    };
-    let [top, right, bottom, left] = inset;
+    }
+}
+fn inset_box(s: &ComputedValues, [x, y, w, h]: [f64; 4], [top, right, bottom, left]: [f64; 4]) -> ReferenceBox {
     let b = s.get_border();
     let radius = |c: &BorderCornerRadius, dx: f64, dy: f64| {
         let [rx, ry] = [px(&c.0.width.0, w), px(&c.0.height.0, h)];

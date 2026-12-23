@@ -157,11 +157,6 @@ pub(crate) struct Input {
     // (`measure_float`).
     pub(crate) float_kind: u8,
     pub(crate) clear: u8,
-    // Whether that `clear` SEPARATES this box's top margin from its parent's (§8.3.1). Answered by the walk,
-    // STRUCTURALLY — is there a float earlier in this box's formatting context — because the measure that
-    // decides where a box goes cannot see the floats its ancestors inherited, and a box whose margin depends
-    // on them would be placed differently by the two measures the float paths take.
-    pub(crate) takes_clearance: bool,
     pub(crate) starts_bfc: bool,
     // Flex (§9) — PLACEMENT; the sizing inputs are further down (`flex_basis`, `flex_shrink`, …). On a flex
     // CONTAINER: `flex_justify` (main-axis distribution) 0 start / 1 center / 2 end / 3 space-between /
@@ -230,7 +225,7 @@ pub(crate) struct Input {
     // in `rel_pct[6]` where that height is not. [0, 0, 0] for none.
     pub(crate) chain_rel: [f64; 3],
     // …and that chain's LENGTH parts, which `rel_pct[5..6]` (the base) already holds — kept apart so
-    // the chain's WHOLE shift (`chain_shift`: these plus the fractions and programs at the basis, `with_relative_insets`)
+    // the chain's WHOLE shift (`chain_shift`: these plus the fractions and programs at the basis, `set_relative_insets`)
     // can be taken back off, leaving the box's own (`Box::rel`).
     pub(crate) chain_px: [f64; 2],
     pub(crate) chain_shift: [f64; 2],
@@ -430,7 +425,7 @@ pub(crate) struct Input {
     // a flex or grid container, or a row of a table, that has none (`item_baseline`, `synthesized_baseline`).
     pub(crate) central_lines: bool,
     // An orthogonal flow root's available INLINE space as its containing block gives it — that block's definite size
-    // along the root's inline axis (its parent's block axis), resolved where its percentages are (`on_basis`), or the
+    // along the root's inline axis (its parent's block axis), resolved where its percentages are (`set_basis`), or the
     // initial containing block's where that is not definite (CSS Writing Modes 4 §7.3.1) — written into the record so a
     // kept measure is keyed on it. NaN on every other box, and on a root not yet resolved.
     pub(crate) orth_room: f64,
@@ -510,6 +505,13 @@ pub(crate) struct Input {
     pub(crate) row_height: f64,
     pub(crate) row_pct: f64,
     pub(crate) row_rank: u8,
+    // TABLE ROW, ROW GROUP, COLUMN: `visibility: collapse`, which takes its rows or its columns out of the table once they
+    // are all sized (`measure_table`).
+    pub(crate) track_collapsed: bool,
+    // LINES the first of which a `::first-line` styles: how tall the strut is on it and its ascent, then each run's —
+    // NaN for one it leaves as it is, and for an atomic, with how much further up it is there for its ascent — are in the
+    // grid stream, from `grid_start`.
+    pub(crate) first_line: bool,
     // TABLE: `table-layout: fixed` is declared. With a width to hand out it sizes the columns from the first
     // row alone (`fixed_column_widths`); with `width: auto` there is nothing to distribute and the content
     // algorithm takes over, which an auto `width` already says.
@@ -694,12 +696,12 @@ impl Run {
 impl InlineBox {
     pub(crate) fn same(&self, o: &InlineBox) -> bool {
         let InlineBox {
-            ml, right, mr, top, bottom, own_h, own_asc, strut_asc, strut_lh, quirky, rel_x, rel_y, bt, br, bb, bl, f_ml,
+            ml, right, mr, top, bottom, own_h, own_asc, own_first, strut_asc, strut_lh, quirky, line_mode, rel_x, rel_y, bt, br, bb, bl, f_ml,
             f_left, f_right, f_mr, f_top, f_bottom, left, math, rel_xf, rel_yf, rel_yi, rel_math, unicode_bidi, rtl,
         } = self;
         ml.bit_eq(&o.ml) && right.bit_eq(&o.right) && mr.bit_eq(&o.mr) && top.bit_eq(&o.top) && bottom.bit_eq(&o.bottom)
-            && own_h.bit_eq(&o.own_h) && own_asc.bit_eq(&o.own_asc) && strut_asc.bit_eq(&o.strut_asc)
-            && strut_lh.bit_eq(&o.strut_lh) && *quirky == o.quirky && rel_x.bit_eq(&o.rel_x) && rel_y.bit_eq(&o.rel_y)
+            && own_h.bit_eq(&o.own_h) && own_asc.bit_eq(&o.own_asc) && own_first.unwrap_or([f64::NAN; 2]).bit_eq(&o.own_first.unwrap_or([f64::NAN; 2])) && strut_asc.bit_eq(&o.strut_asc)
+            && strut_lh.bit_eq(&o.strut_lh) && *quirky == o.quirky && line_mode.bit_eq(&o.line_mode) && rel_x.bit_eq(&o.rel_x) && rel_y.bit_eq(&o.rel_y)
             && bt.bit_eq(&o.bt) && br.bit_eq(&o.br) && bb.bit_eq(&o.bb) && bl.bit_eq(&o.bl) && f_ml.bit_eq(&o.f_ml)
             && f_left.bit_eq(&o.f_left) && f_right.bit_eq(&o.f_right) && f_mr.bit_eq(&o.f_mr) && f_top.bit_eq(&o.f_top)
             && f_bottom.bit_eq(&o.f_bottom) && left.bit_eq(&o.left) && math.bit_eq(&o.math) && rel_xf.bit_eq(&o.rel_xf)
@@ -709,7 +711,7 @@ impl InlineBox {
 }
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, self_sizes, orthogonal, wm, central_lines, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, decl_margin_left, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, rows_math, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, legend_spill, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts, column_count, column_width, breaks, lines_kept } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, self_sizes, orthogonal, wm, central_lines, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, decl_margin_left, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, track_collapsed, first_line, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, rows_math, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, legend_spill, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts, column_count, column_width, breaks, lines_kept } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -741,7 +743,6 @@ impl Input {
             && strut_asc.bit_eq(&o.strut_asc)
             && float_kind.bit_eq(&o.float_kind)
             && clear.bit_eq(&o.clear)
-            && takes_clearance.bit_eq(&o.takes_clearance)
             && starts_bfc.bit_eq(&o.starts_bfc)
             && flex_justify.bit_eq(&o.flex_justify)
             && flex_main_gap.bit_eq(&o.flex_main_gap)
@@ -845,6 +846,8 @@ impl Input {
             && row_height.bit_eq(&o.row_height)
             && row_pct.bit_eq(&o.row_pct)
             && row_rank.bit_eq(&o.row_rank)
+            && track_collapsed.bit_eq(&o.track_collapsed)
+            && first_line.bit_eq(&o.first_line)
             && table_fixed.bit_eq(&o.table_fixed)
             && flex_stretch.bit_eq(&o.flex_stretch)
             && flex_dir_reverse.bit_eq(&o.flex_dir_reverse)
@@ -1109,6 +1112,16 @@ impl Input {
     fn edges_x(&self) -> f64 {
         self.pl + self.pr + self.bl + self.br
     }
+    // What a `::first-line` makes of this block of lines' first (`first_line`), in the grid stream.
+    fn first_line_in<'a>(&self, grids: &'a [f64]) -> &'a [f64] {
+        let at = self.grid_start as usize;
+        if self.first_line { &grids[at..at + 2 + 2 * self.run_count as usize] } else { &[] }
+    }
+    // Whether a table's columns are the FIXED algorithm's: those of `table-layout: fixed` and a width of anything but
+    // `auto` or `max-content` (CSS Tables 3 §3.5.1).
+    fn columns_fixed(&self) -> bool {
+        self.table_fixed && (!is_auto(self.width) || matches!(self.width_kw, 1 | 3))
+    }
     // The CONTENT width inside a border box — `w - (left edges) - (right edges)`, subtracted ONE SIDE AT A TIME
     // because floating-point subtraction is not associative. It matters on exactly the box this is for: a
     // SHRINK-TO-FIT width is `max-content + edges` by construction, so its content width lands on the line-break
@@ -1237,7 +1250,9 @@ impl Input {
         }
         n.basis_w = cb_w;
         n.orth_room = if self.orthogonal { self.orthogonal_room(cb_h) } else { f64::NAN };
-        n.with_percent_edges(cb_w).with_relative_insets(cb_w, cb_h)
+        let mut n = n.with_percent_edges(cb_w);
+        n.set_relative_insets(cb_w, cb_h);
+        n
     }
     // …and its margins and padding, of `cb_w` all eight.
     fn with_percent_edges(self, cb_w: f64) -> Input {
@@ -1389,11 +1404,13 @@ impl Input {
         let Input { height, min_h, max_h, .. } = self.with_percent_sizes(cb_h, cb_h);
         Input { height, min_h, max_h, ..self }
     }
-    // Its in-flow child `k` told of its content box, as `on_basis` does — an orthogonal flow root of the room it has along a
+    // Its in-flow child `k` told of its content box, as `set_basis` does — an orthogonal flow root of the room it has along a
     // height that is not definite too (`block_room`).
-    fn told_child(&self, k: &Input, content_w: f64, content_h: f64) -> Input {
-        let told = k.on_basis(content_w, content_h);
-        if k.orthogonal && content_h.is_nan() { told.with_inline_room(self.block_room(content_h)) } else { told }
+    fn tell_child(&self, k: &mut Input, content_w: f64, content_h: f64) {
+        k.set_basis(content_w, content_h);
+        if k.orthogonal && content_h.is_nan() {
+            *k = k.with_inline_room(self.block_room(content_h));
+        }
     }
     // …and, for an orthogonal flow root, its inline sizes, along that height of its containing block's, and the room it has
     // there: what its contribution to an intrinsic width of that block is laid out in, as its layout will be (Chrome and
@@ -1403,27 +1420,28 @@ impl Input {
         Input { width, min_w, max_w, orth_room, ..self }
     }
     // …or, for a box with no percentage to resolve, only the note of the basis it was laid out on (`basis_w`): a record
-    // whose percentages the walk already resolved still reports the width a geometry read resolves them against.
-    fn on_basis(self, cb_w: f64, cb_h: f64) -> Input {
+    // whose percentages the walk already resolved still reports the width a geometry read resolves them against. (In place:
+    // every box is told on every measure, and a record is a thousand bytes to copy.)
+    fn set_basis(&mut self, cb_w: f64, cb_h: f64) {
         if self.has_percent_sizes() {
-            self.with_percent_sizes(cb_w, cb_h)
+            *self = self.with_percent_sizes(cb_w, cb_h);
         } else {
-            Input { basis_w: cb_w, orth_room: if self.orthogonal { self.orthogonal_room(cb_h) } else { f64::NAN }, ..self }
+            self.basis_w = cb_w;
+            self.orth_room = if self.orthogonal { self.orthogonal_room(cb_h) } else { f64::NAN };
         }
     }
     // …and a `position: relative` box's percentage insets, onto the base the record carried — apart from the sizes
     // for the one box whose two bases differ: a table CAPTION, whose `%` height resolves against nothing while its
     // offset resolves against the table's height (`measure_table`).
-    fn with_relative_insets(self, cb_w: f64, cb_h: f64) -> Input {
-        let mut n = self;
+    fn set_relative_insets(&mut self, cb_w: f64, cb_h: f64) {
         let [x_frac, top_frac, top_px, bottom_frac, bottom_px, base_x, base_y] = self.rel_pct;
         let [chain_xf, chain_yf, chain_yi] = self.chain_rel;
         let [chain_xm, chain_ym] = self.chain_math;
         let chained = chain_xf != 0.0 || chain_yf != 0.0 || chain_yi != 0.0 || chain_xm != NO_MATH || chain_ym != NO_MATH;
         if x_frac.is_nan() && !chained {
-            return n;
+            return;
         }
-        n.chain_shift = self.chain_px;
+        self.chain_shift = self.chain_px;
         // (…re-derived from the base every time, so a box measured again at another basis never adds a figure twice.)
         let (mut x, mut y) = (base_x, base_y);
         if !x_frac.is_nan() {
@@ -1455,11 +1473,10 @@ impl Input {
             let cy = if is_auto(cb_h) { chain_yi } else { chain_yf * cb_h + bounded(0.0, chain_ym, cb_h) };
             x += cx;
             y += cy;
-            n.chain_shift = [self.chain_px[0] + cx, self.chain_px[1] + cy];
+            self.chain_shift = [self.chain_px[0] + cx, self.chain_px[1] + cy];
         }
-        n.rel_x = x;
-        n.rel_y = y;
-        n
+        self.rel_x = x;
+        self.rel_y = y;
     }
     fn has_percent_sizes(&self) -> bool {
         self.pct_sizes.iter().any(|f| !f.is_nan())
@@ -1604,7 +1621,7 @@ pub(crate) struct Box {
     pub(crate) clip: u8,
     // The rectangle its LINES' content covers, `[left, top, right, bottom]` from its border box's origin — what of it
     // overflows the box is scrollable overflow (geometry.rs `extent`) — or, of a scroll container of blocks, a line at its
-    // start as long as its flow, the end margin that collapsed through its last child in it; none for any other box.
+    // start as far down as its flow comes: past each box in it, by the margin collapsed after it; none for any other box.
     pub(crate) line_rect: Option<[f64; 4]>,
     // A line-clamp container's CLAMP POINT, from its border box's top, where it has one (`LineClampPass`): its content
     // after it is visually suppressed — no hit (hit_test.rs `suppressed_at`). It is scrollable overflow all the same, where
@@ -1623,8 +1640,15 @@ pub(crate) struct Box {
     // its legend takes past the border it declares (`Input::legend_spill`).
     pub(crate) legend: bool,
     pub(crate) legend_spill: f64,
+    // Of a table, the width and the height its columns of `visibility: collapse` have taken out of it, which the box it is
+    // laid out in places it by all the same (Chrome and Firefox).
+    pub(crate) taken_out: [f64; 2],
 }
 impl Box {
+    // Its size as the box it is in places it.
+    fn placed_size(&self) -> [f64; 2] {
+        [self.w + self.taken_out[0], self.h + self.taken_out[1]]
+    }
     // A box as a pass starts it for record `n`: nowhere yet, clipping as the record says.
     fn of(n: &Input) -> Box {
         Box { clip: n.clip, ..Box::at(n.nid, [0.0; 4]) }
@@ -1632,20 +1656,23 @@ impl Box {
     // An orthogonal flow root's box, laid out in its own frame, as its parent has it: the other way round.
     fn turn(&mut self) {
         (self.w, self.h) = (self.h, self.w);
+        self.taken_out.reverse();
         self.orthogonal_baselines = [self.first_baseline, self.last_baseline];
         (self.first_baseline, self.last_baseline, self.inline_block_baseline, self.natural_h) = (None, None, None, None);
     }
     // …and the box of node `nid` at `[x, y, w, h]`, and nothing else about it.
     pub(crate) fn at(nid: f64, [x, y, w, h]: [f64; 4]) -> Box {
-        Box { nid, x, y, w, h, first_baseline: None, last_baseline: None, inline_block_baseline: None, orthogonal_baselines: [None; 2], natural_h: None, clamped_h: false, cb_w: None, used_margins: None, rel: [0.0; 2], edges: None, out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, traits: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None, legend: false, legend_spill: 0.0 }
+        Box { nid, x, y, w, h, first_baseline: None, last_baseline: None, inline_block_baseline: None, orthogonal_baselines: [None; 2], natural_h: None, clamped_h: false, cb_w: None, used_margins: None, rel: [0.0; 2], edges: None, out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, traits: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None, legend: false, legend_spill: 0.0, taken_out: [0.0; 2] }
     }
 }
 // A box's style declares a transform, or its element is drawn under one of its own (a `<foreignObject>`); it has no margin
-// box; it skips its contents; it may paint its children in an order of their own (`order`: a flex, grid or legacy box).
+// box; it skips its contents; it may paint its children in an order of their own (`order`: a flex, grid or legacy box);
+// a scroll may snap in it, or to it.
 pub(crate) const TRAIT_TRANSFORMS: u8 = 1;
 pub(crate) const TRAIT_NO_MARGINS: u8 = 2;
 pub(crate) const TRAIT_SKIPS: u8 = 4;
 pub(crate) const TRAIT_ORDERS: u8 = 8;
+pub(crate) const TRAIT_SNAPS: u8 = 16;
 pub(crate) const CLIP_X: u8 = 1;
 pub(crate) const CLIP_Y: u8 = 2;
 pub(crate) const CLIP_SCROLLS: u8 = 4;
@@ -1721,6 +1748,8 @@ pub(crate) struct InlineBox {
     // The box's own font CONTENT height and its ascent above the line's baseline.
     pub(crate) own_h: f64,
     pub(crate) own_asc: f64,
+    // …and both on a first line a `::first-line` gives another font size, where one does.
+    pub(crate) own_first: Option<[f64; 2]>,
     // …and its STRUT: the layout box its font and `line-height` make it, as its ascent above the line's baseline
     // (`vertical-align` included) and its height — what every line it has a fragment on grows to hold, whether
     // anything is in that fragment or not (CSS 2.1 §10.8: "empty inline elements … still have a line height").
@@ -1732,6 +1761,9 @@ pub(crate) struct InlineBox {
     // own on it — only a box inside it ending the line with a `<br>` — takes no strut from it (Chrome and Firefox:
     // `<span style="line-height:40px">a<span style="line-height:10px"><br><br>b</span></span>` is 40 + 10 + 10).
     pub(crate) quirky: bool,
+    // How it hangs on its line where that is from an edge of the line box (`Run::line_mode`): with all that is in it on the
+    // line, on a baseline of its own.
+    pub(crate) line_mode: u8,
     // The `position: relative` offset accumulated down the inline chain, which moves the fragments at paint time.
     pub(crate) rel_x: f64,
     pub(crate) rel_y: f64,
@@ -1902,6 +1934,10 @@ struct Frag {
     open_top: f64,
     open_line: usize,
     on_line: Option<f64>,
+    // What it hangs from the line in, if anything (`Extent::hung`).
+    hung: usize,
+    // The run that opened it.
+    run: usize,
     // The last line (as `line_no + 1`, 0 none) text of its OWN went down on, or a `<br>` in it ended — what decides the
     // strut of a box the quirk spares only for its own text (`InlineBox::quirky`), line by line.
     direct_line: usize,
@@ -1998,7 +2034,7 @@ impl Drop for FragStore {
 // An inline box's entry — the default where no pass installed a table (a unit test's bare `line_layout`).
 fn inline_box(idx: usize) -> InlineBox {
     FRAG_PASS.with(|m| m.borrow().as_ref().and_then(|p| p.table.get(idx).copied())).unwrap_or(InlineBox {
-        ml: 0.0, right: 0.0, mr: 0.0, top: 0.0, bottom: 0.0, own_h: 0.0, own_asc: 0.0, strut_asc: 0.0, strut_lh: 0.0, quirky: false,
+        ml: 0.0, right: 0.0, mr: 0.0, top: 0.0, bottom: 0.0, own_h: 0.0, own_asc: 0.0, own_first: None, strut_asc: 0.0, strut_lh: 0.0, quirky: false, line_mode: 0,
         rel_x: 0.0, rel_y: 0.0, bt: 0.0, br: 0.0, bb: 0.0, bl: 0.0,
         f_ml: 0.0, f_left: 0.0, f_right: 0.0, f_mr: 0.0, f_top: 0.0, f_bottom: 0.0,
         left: 0.0, math: [NO_MATH; 6],
@@ -2116,7 +2152,7 @@ fn control_lines(i: usize, n: &Input, w: f64, chrome: Option<f64>, runs: &[Run],
     let (rs, re) = (n.run_start.max(0) as usize, (n.run_start + n.run_count).max(0) as usize);
     let content_w = n.content_w(w);
     let indent = (bounded(n.indent_px + n.indent_frac * content_w, n.indent_math, content_w), n.indent_hanging, n.indent_each_line, n.indent_spent);
-    let style = LineStyle { ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), unicode_bidi: n.unicode_bidi, indent, pct_h: f64::NAN, over_is_end: n.over_is_end() };
+    let style = LineStyle { ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), unicode_bidi: n.unicode_bidi, indent, pct_h: f64::NAN, over_is_end: n.over_is_end(), first: &[] };
     let Some(mut ll) = line_layout(&runs[rs..re], &run_texts[rs..re], n.strut_lh, n.strut_asc, content_w, &mut Vec::new(), &[], 0.0, content_w, 0.0, style) else {
         failed.set(true);
         return;
@@ -2347,6 +2383,39 @@ fn is_ws_u16(u: u16) -> bool {
     matches!(u, 0x20 | 0x09 | 0x0A | 0x0D | 0x0C)
 }
 
+// How far something placed on a line reaches above and below its baseline: the line's own, or, where it is in an inline box
+// hung from an edge of the line box (`hung`, one past the box's index among the line layout's `Frag`s; 0 in none), that
+// box's.
+#[derive(Clone, Copy)]
+struct Extent {
+    hung: usize,
+    asc: f64,
+    desc: f64,
+}
+const NO_EXTENT: Extent = Extent { hung: 0, asc: f64::NEG_INFINITY, desc: f64::NEG_INFINITY };
+// Those of the boxes hung from a line, in the order something in each first went down on it — and by the box, where among
+// them its own is, or was on a line before.
+#[derive(Default)]
+struct Hanging {
+    extents: Vec<Extent>,
+    at: Vec<usize>,
+}
+impl Hanging {
+    fn of(&self, hung: usize) -> Option<&Extent> {
+        self.extents.get(*self.at.get(hung)?).filter(|h| h.hung == hung)
+    }
+    fn grow(&mut self, extent: Extent) {
+        let hung = extent.hung;
+        if self.of(hung).is_none() {
+            self.at.resize(self.at.len().max(hung + 1), 0);
+            self.at[hung] = self.extents.len();
+            self.extents.push(extent);
+        }
+        let h = &mut self.extents[self.at[hung]];
+        (h.asc, h.desc) = (h.asc.max(extent.asc), h.desc.max(extent.desc));
+    }
+}
+
 // A collapsed space waiting for the next word. Its `sep` is the question every reader below is really
 // asking — IS THIS A WORD SEPARATOR — and not one to ask of the WIDTH, which conflates two different
 // things: a zero-advance pending space is normally the break OPPORTUNITY a
@@ -2362,8 +2431,7 @@ fn is_ws_u16(u: u16) -> bool {
 #[derive(Clone, Copy)]
 struct PendingSpace {
     w: f64,
-    asc: f64,
-    desc: f64,
+    extent: Extent,
     // Whether a soft wrap may fall here — the QUEUING run's to say, not the consuming one's: a non-wrapping
     // run's trailing space is no break opportunity, so
     // `aaa <span style="white-space:normal">bbbbbbbb</span>` in a `nowrap` block does not break before the
@@ -2382,7 +2450,7 @@ struct PendingSpace {
 // value because they would otherwise be a row of interchangeable scalars at a 13-argument call: `ws_mode` and
 // `align` are both `u8`, and transposing them compiles clean while quietly making every `nowrap` block wrap.
 #[derive(Clone, Copy)]
-struct LineStyle {
+struct LineStyle<'a> {
     // The BLOCK's own `white-space`, which is the only thing it still decides: whether the line may break at
     // all. A non-wrapping RUN forbids breaks inside itself; the opportunity BEFORE it is the block's to give.
     ws_mode: u8,
@@ -2397,6 +2465,8 @@ struct LineStyle {
     // Whether the line's OVER side is its block-END one (`Input::over_is_end`): the line is laid out from its over side down,
     // as every line is, and what it leaves — its baseline, the boxes on it — is counted from its other side.
     over_is_end: bool,
+    // What a `::first-line` makes of the first line (`Input::first_line`): empty where none styles it.
+    first:   &'a [f64],
 }
 
 // Greedy line layout for a text block's run/marker STREAM (`runs` / `run_texts` parallel, this block's slice). TEXT
@@ -2433,7 +2503,7 @@ fn line_layout(
     top: f64,
     style: LineStyle,
 ) -> Option<LineLayout> {
-    let LineStyle {ws_mode, align, rtl, unicode_bidi, indent, pct_h, over_is_end} = style;
+    let LineStyle {ws_mode, align, rtl, unicode_bidi, indent, pct_h, over_is_end, first} = style;
     let plaintext = unicode_bidi == crate::bidi::BIDI_PLAINTEXT;
     // The direction of the bidi paragraph the line is in: the block's — or, where its paragraphs find their own
     // (`plaintext`), the first strong character's of each, left-to-right where it has none (UAX #9 P3, whatever the
@@ -2552,11 +2622,44 @@ fn line_layout(
     // cursor still means something only while its line is still open — a wrap since then starts it over.
     let mut line_no = 0usize;
     // The current line's box, seeded to the strut and grown by each placed run's ascent / descent.
-    let mut line_asc = strut_asc;
-    let mut line_desc = strut_desc;
+    let (mut line_asc, mut line_desc) = match *first {
+        [lh, asc, ..] => (asc, lh - asc),
+        _ => (strut_asc, strut_desc),
+    };
     // What a LINE-RELATIVE atomic (`vertical-align: top` / `bottom`) asks of the line: not an ascent or a
     // descent — it hangs from an edge the line does not have yet — but a HEIGHT the line must reach.
     let mut line_outer_min = 0.0f64;
+    // …and what an inline BOX so hung (`Extent::hung`) holds on the line: the extent of its content about its baseline, a
+    // height the line must reach too (CSS 2.1 §10.8.1, the aligned subtree) — and the box the flow is in, one inside
+    // another hung from the edge it names itself.
+    let mut line_hung = Hanging::default();
+    let mut hung = 0usize;
+    // …of what the run `$run` puts there — or, on a first line a `::first-line` styles, what that makes of it.
+    macro_rules! extent {
+        ($run:expr, $hung:expr, $asc:expr, $desc:expr) => {{
+            let (mut asc, mut desc): (f64, f64) = ($asc, $desc);
+            if line_no == 0 && !first.is_empty() {
+                let [lh, above] = [0, 1].map(|k| first[2 + 2 * $run + k]);
+                if !lh.is_nan() {
+                    (asc, desc) = (above, lh - above);
+                } else if !above.is_nan() {
+                    (asc, desc) = (asc + above, desc - above);
+                }
+            }
+            Extent { hung: $hung, asc, desc }
+        }};
+    }
+    macro_rules! grow {
+        ($extent:expr) => {{
+            let extent: Extent = $extent;
+            if extent.hung == 0 {
+                line_asc = line_asc.max(extent.asc);
+                line_desc = line_desc.max(extent.desc);
+            } else {
+                line_hung.grow(extent);
+            }
+        }};
+    }
     // Two questions about the line, kept apart: whether the line EXISTS (anything at all went down on it, an
     // inline's opening or closing edge included) and whether it holds something a break may leave BEHIND. An
     // edge answers only the first — it is not content, so a line holding nothing but one is no line a
@@ -2589,6 +2692,8 @@ fn line_layout(
     let mut open: Vec<OpenBox> = Vec::new();
     let mut line_frags: Vec<usize> = Vec::new();
     let mut line_empties: Vec<usize> = Vec::new();
+    // …and those a float below the top of the line has moved, and how far.
+    let mut moved_below: Vec<(usize, f64)> = Vec::new();
     let mut line_hangs: Vec<usize> = Vec::new();
     // One placement held by box `$f`: a fresh line record where the box has none on
     // this line yet (its extent starting past `$inset`, the box's own opening margin), then its leftmost extent, and
@@ -2643,7 +2748,7 @@ fn line_layout(
     // content edge, advance, the relative offset of the inlines around it) — settled at close against the line's
     // alignment and baseline, and the pieces every closed line settled. Nothing is recorded otherwise.
     let recording = records_texts();
-    let mut line_pieces: Vec<(usize, f64, f64, f64, f64, f64, f64, [u8; 3], usize, bool)> = Vec::new();
+    let mut line_pieces: Vec<(usize, f64, f64, f64, f64, f64, f64, [u8; 3], usize, bool, usize)> = Vec::new();
     let mut texts: Vec<TextRow> = Vec::new();
     // A piece of text that DRAWS went down at `$at`, `$w` wide: text `$start..$end` of run `$ri` (empty for a soft
     // hyphen's hyphen), inside the inline box `$inner` — whose `position: relative` offset moves its glyphs. That offset
@@ -2661,7 +2766,7 @@ fn line_layout(
             match &bidi {
                 None => {
                     if recording {
-                        line_pieces.push((ri, start as f64, end as f64, at, w, rx, ry, [0; 3], 0, line_has_content));
+                        line_pieces.push((ri, start as f64, end as f64, at, w, rx, ry, [0; 3], 0, line_has_content, hung));
                     }
                 }
                 Some(levels) => {
@@ -2671,7 +2776,7 @@ fn line_layout(
                         let sw = if k + 1 == stretches.len() { at + w - x } else { measure_at(&runs[ri], &run_texts[ri].as_deref()?[s..e], x)? };
                         let (before, after) = levels.around(ri, s, e.max(s + 1));
                         if recording {
-                            line_pieces.push((ri, s as f64, e as f64, x, sw, rx, ry, [level, before, after], line_segs.len(), line_has_content || k > 0));
+                            line_pieces.push((ri, s as f64, e as f64, x, sw, rx, ry, [level, before, after], line_segs.len(), line_has_content || k > 0, hung));
                         }
                         line_segs.push(crate::bidi::Placed { at: x, to: x + sw, level, kind: crate::bidi::Kind::Text, before, after });
                         x += sw;
@@ -2733,7 +2838,7 @@ fn line_layout(
     // where the flow met it, and past the opening edges still to go down of the boxes around it: that is where an EMPTY
     // one sits.
     macro_rules! frag_here {
-        ($idx:expr) => {{
+        ($idx:expr, $run:expr) => {{
             let idx: usize = $idx;
             Frag {
                 idx,
@@ -2743,6 +2848,8 @@ fn line_layout(
                 open_top: total,
                 open_line: line_no,
                 on_line: None,
+                hung,
+                run: $run,
                 direct_line: 0,
                 segs: [line_segs.len(), usize::MAX],
             }
@@ -2879,7 +2986,7 @@ fn line_layout(
             }
         }};
     }
-    let mut line_atomics: Vec<(usize, f64, usize, usize)> = Vec::new();
+    let mut line_atomics: Vec<(usize, f64, usize, usize, usize)> = Vec::new();
     let mut atomics: Vec<PlacedAtomic> = Vec::new();
     // …and the same for the OUT-OF-FLOW markers on the line (record index, x from the content edge, the relative
     // offset of the inlines around it, y): an inline-level box's static position is the inline offset the flow had
@@ -2940,8 +3047,7 @@ fn line_layout(
                 for fi in line_frags.iter().chain(&line_empties).copied().chain(forced_open) {
                     let ib = &frags[fi].ib;
                     if (ib.strut_lh != 0.0 || ib.strut_asc != 0.0) && (!ib.quirky || frags[fi].direct_line == line_no + 1) {
-                        line_asc = line_asc.max(ib.strut_asc);
-                        line_desc = line_desc.max(ib.strut_lh - ib.strut_asc);
+                        grow!(extent!(frags[fi].run, frags[fi].hung, ib.strut_asc, ib.strut_lh - ib.strut_asc));
                     }
                 }
             }
@@ -2953,18 +3059,16 @@ fn line_layout(
             // beside a 30px `bottom` one takes the line to 40 with its baseline where it already was, where
             // letting the `bottom` box decide dropped every word on the line by 22px. Only the LARGER of the
             // two families moves anything, and it moves the edge it is NOT anchored to.
-            if line_placed && line_outer_min > line_asc + line_desc {
+            if line_placed && line_outer_min > line_asc + line_desc || !line_hung.extents.is_empty() {
                 let (mut max_top, mut max_bottom) = (0.0f64, 0.0f64);
-                for &(ri, ..) in &line_atomics {
-                    match runs[ri].line_mode {
-                        1 => max_top = max_top.max(runs[ri].line_height),
-                        2 => max_bottom = max_bottom.max(runs[ri].line_height),
+                let atomics = line_atomics.iter().map(|&(ri, ..)| (runs[ri].line_mode, runs[ri].line_height));
+                for (mode, h) in atomics.chain(line_hung.extents.iter().map(|h| (frags[h.hung - 1].ib.line_mode, h.asc + h.desc))) {
+                    match mode {
+                        1 => max_top = max_top.max(h),
+                        2 => max_bottom = max_bottom.max(h),
                         _ => {}
                     }
                 }
-                // …which is `line_outer_min` again, by construction: both are maxima over exactly the runs
-                // with a line mode. What the scan is actually FOR is `max_top` vs `max_bottom`, which decides
-                // which edge moves.
                 let need = max_top.max(max_bottom);
                 if need > line_asc + line_desc {
                     if max_bottom > max_top {
@@ -2977,13 +3081,20 @@ fn line_layout(
             let line_h = line_asc + line_desc;
             // (…how far its baseline is from the side it starts at)
             let line_base = if over_is_end { line_desc } else { line_asc };
+            // …and those of what hangs from the line in an inline box: how far its baseline is below the line's over
+            // side, and from the side the line starts at.
+            for h in line_hung.extents.iter_mut().filter(|h| frags[h.hung - 1].ib.line_mode == 2) {
+                h.asc = line_h - h.desc;
+            }
+            let over_of = |hung: usize| line_hung.of(hung).map_or(line_asc, |h| h.asc);
+            let base_of = |hung: usize| if over_is_end { line_h - over_of(hung) } else { over_of(hung) };
             for &fi in &line_empties {
-                frags[fi].on_line = on_line.then_some(line_base);
+                frags[fi].on_line = on_line.then_some(base_of(frags[fi].hung));
             }
             for o in &open {
                 let f = &mut frags[o.frag];
                 if f.lines.is_empty() && f.open_line == line_no {
-                    f.on_line = on_line.then_some(line_base);
+                    f.on_line = on_line.then_some(base_of(f.hung));
                 }
             }
             if first_line.is_none() {
@@ -3052,12 +3163,13 @@ fn line_layout(
                 crate::bidi::LineOrder::new(&items, boxes, origin, origin + end + gaps.len() as f64 * extra, line_rtl.get())
             });
             let base = if extra > 0.0 { lead } else { dx };
-            for (run, x, before, item) in line_atomics.drain(..) {
+            for (run, x, before, item, hung) in line_atomics.drain(..) {
                 let x = match &order {
                     Some(o) => o.place(item) + base,
                     None => x + shift_box(before),
                 };
-                atomics.push(PlacedAtomic { run, x, line_top: total, line_base, line_h });
+                let asc = extent!(run, hung, runs[run].asc, 0.0).asc;
+                atomics.push(PlacedAtomic { run, x, asc, line_top: total, line_base: base_of(hung), line_h });
             }
             // A marker's Y was frozen where it was recorded (its static position is read as one corner, and only
             // its x is ever shifted afterwards): a line that later DROPS below a float moves `total`, and the box
@@ -3084,7 +3196,7 @@ fn line_layout(
             // the space as the line laid it — a row a word otherwise, which every pass that records copies)
             let line_rows = texts.len();
             let line_end = if hang > 0.0 { hang_at } else { band_l(total) + end };
-            for (ri, start, end, x, w, rx, ry, [level, before, after], item, follows) in line_pieces.drain(..) {
+            for (ri, start, end, x, w, rx, ry, [level, before, after], item, follows, hung) in line_pieces.drain(..) {
                 let inside = if extra > 0.0 { gaps.iter().filter(|&&g| g >= x && g < x + w).count() } else { 0 };
                 let justify = if inside > 0 { extra } else { 0.0 };
                 let this_line = texts.len() > line_rows;
@@ -3096,7 +3208,7 @@ fn line_layout(
                 };
                 let beside = if follows { BESIDE_BEFORE } else { 0 } | if x + w < line_end - 0.01 { BESIDE_AFTER } else { 0 };
                 let mut row = [0.0; TEXT_ROW_LEN];
-                row[..16].copy_from_slice(&[ri as f64, start, end, left + rx, total + ry, total + line_asc + ry, width, justify, x, line_h, f64::from(beside), on_line, wrapped, f64::from(level), f64::from(before), f64::from(after)]);
+                row[..16].copy_from_slice(&[ri as f64, start, end, left + rx, total + ry, total + over_of(hung) + ry, width, justify, x, line_h, f64::from(beside), on_line, wrapped, f64::from(level), f64::from(before), f64::from(after)]);
                 let spaced = |at: f64| run_texts.get(ri).and_then(|t| t.as_deref()).and_then(|t| t.get(at as usize)) == Some(&0x20);
                 // (…of one level, and never a right-to-left one, whose next piece is on its left)
                 match texts.last_mut().filter(|l| this_line && extra == 0.0 && l[0] == row[0] && l[2] + 1.0 == start && l[5] == row[5] && l[13] == row[13] && level % 2 == 0 && spaced(l[2])) {
@@ -3159,8 +3271,9 @@ fn line_layout(
                 }
             }
             for &fi in &line_frags {
+                let base = base_of(frags[fi].hung);
                 if let Some(l) = frags[fi].lines.last_mut().filter(|l| l.line_no == line_no) {
-                    l.base = line_base;
+                    l.base = base;
                 }
             }
             line_frags.clear();
@@ -3183,6 +3296,7 @@ fn line_layout(
             line_no += 1;
             next_line_indent(!$wrap); // a soft wrap is not a forced break
             line_lead.set(0.0);
+            moved_below.clear();
             for (ci, f) in floats_under_line.drain(..) {
                 let (x, y) = place_float(&mut floats.borrow_mut(), f, top + total, cl, cr);
                 placed_floats.push((ci, x, y));
@@ -3281,6 +3395,7 @@ fn line_layout(
             line_asc = strut_asc;
             line_desc = strut_desc;
             line_outer_min = 0.0;
+            line_hung.extents.clear();
             // (…at the expansions whose caller sets these again before any read — a float drop that places, a hyphen taken —
             // the reset is for the line to come)
             #[allow(unused_assignments)]
@@ -3354,6 +3469,7 @@ fn line_layout(
             line_asc = strut_asc;
             line_desc = strut_desc;
             line_outer_min = 0.0;
+            line_hung.extents.clear();
             line_has_content = false;
             line_placed = false;
             pending_space = None;
@@ -3395,7 +3511,11 @@ fn line_layout(
         }
         match run.kind {
             RUN_OPEN => {
-                let f = frag_here!(run.font as usize);
+                let mut f = frag_here!(run.font as usize, ri);
+                if f.ib.line_mode != 0 {
+                    f.hung = frags.len() + 1;
+                    hung = f.hung;
+                }
                 note_isolate!(ri);
                 // (…the opening edge: margin and border + padding, each resolved in the table — and clamped apart.)
                 let w = f.ib.ml + f.ib.left;
@@ -3431,6 +3551,7 @@ fn line_layout(
                     flush_each_open_edge!();
                 }
                 let own = open.pop()?.frag; // LIFO (a CLOSE with nothing open is no stream the walk makes)
+                hung = open.last().map_or(0, |o| frags[o.frag].hung);
                 boundary_depth = boundary_depth.min(open.len());
                 // The closing edge goes down as its two halves, each only where it is non-zero: the border and
                 // padding inside the box, which the box itself holds, then the margin outside it, which only the
@@ -3462,8 +3583,7 @@ fn line_layout(
                 if lands {
                     line_placed = true;
                     if let Some(p) = pending_space.filter(|p| p.sep) {
-                        line_asc = line_asc.max(p.asc);
-                        line_desc = line_desc.max(p.desc);
+                        grow!(p.extent);
                     }
                 }
             }
@@ -3484,7 +3604,7 @@ fn line_layout(
                 // made up).
                 // (At the pen itself: the space before it is down already, so it is no gap still to come.)
                 if run.font >= 0 {
-                    let mut f = frag_here!(run.font as usize);
+                    let mut f = frag_here!(run.font as usize, ri);
                     f.open_x = band_l(total) + line_x;
                     frags.push(f);
                     line_empties.push(frags.len() - 1);
@@ -3548,7 +3668,7 @@ fn line_layout(
                             shy_pending = None;
                             atomic_break = false;
                             pending_space = if no_wrap {
-                                Some(PendingSpace { w: 0.0, asc: f64::NEG_INFINITY, desc: f64::NEG_INFINITY, breaks: false, sep: false, placed: false })
+                                Some(PendingSpace { w: 0.0, extent: NO_EXTENT, breaks: false, sep: false, placed: false })
                             } else {
                                 None
                             };
@@ -3592,7 +3712,7 @@ fn line_layout(
                                     ends_open = false;
                                     shy_pending = None;
                                     atomic_break = false;    // …as above: one barrier, and this is it now
-                                    pending_space = Some(PendingSpace { w: space_w, asc: run.asc, desc: run.line_height - run.asc, breaks: !no_wrap, sep: true, placed: false });
+                                    pending_space = Some(PendingSpace { w: space_w, extent: extent!(ri, hung, run.asc, run.line_height - run.asc), breaks: !no_wrap, sep: true, placed: false });
                                     body_space = no_wrap;
                                     line_has_content = true;
                                 }
@@ -3724,8 +3844,7 @@ fn line_layout(
                             let (at, to) = advance!(space_w);
                             drop_hangs!(false);
                             note_open!(at, to, false);
-                            line_asc = line_asc.max(run.asc);
-                            line_desc = line_desc.max(run.line_height - run.asc);
+                            grow!(extent!(ri, hung, run.asc, run.line_height - run.asc));
                             line_has_content = true;
                             line_placed = true;
                             hang = 0.0;
@@ -3809,13 +3928,12 @@ fn line_layout(
                                         // BEFORE the open edges, which went down after it there: the gap it
                                         // leaves and the edge's fragment both start where the space ends.
                                         if let Some(ps) = pending_space.take() {
-                                            let (w, a, d) = (ps.w, ps.asc, ps.desc);
+                                            let (w, extent) = (ps.w, ps.extent);
                                             if ps.sep && !ps.placed {
                                                 note_gap!(band_l(total) + line_x); // (a placed one noted it)
                                             }
                                             line_x += w;
-                                            line_asc = line_asc.max(a);
-                                            line_desc = line_desc.max(d);
+                                            grow!(extent);
                                             if ps.sep {
                                                 // …a REAL collapsed space ENDS the run of preserved ones before
                                                 // it (`hang_pre` is zeroed, then re-seeded below). The zero-width
@@ -3872,8 +3990,7 @@ fn line_layout(
                                         } else {
                                             hang_pre += adv;
                                         }
-                                        line_asc = line_asc.max(run.asc);
-                                        line_desc = line_desc.max(run.line_height - run.asc);
+                                        grow!(extent!(ri, hung, run.asc, run.line_height - run.asc));
                                         // …and it REPLACES whatever opportunity the text before it left, just
                                         // as a collapsed space does: ANY trailing white space supersedes it —
                                         // a break where the run wraps, a hard barrier where it does not. A
@@ -3885,7 +4002,7 @@ fn line_layout(
                                         atomic_break = false;    // …the atomic's / `<wbr>`'s opportunity too:
                                                                  // there is ONE pending opportunity, and a
                                                                  // space overwrites whatever stood there
-                                        pending_space = Some(PendingSpace { w: 0.0, asc: run.asc, desc: run.line_height - run.asc, breaks: !no_wrap, sep: false, placed: false });
+                                        pending_space = Some(PendingSpace { w: 0.0, extent: extent!(ri, hung, run.asc, run.line_height - run.asc), breaks: !no_wrap, sep: false, placed: false });
                                     }
                                     _ => return None, // \r / \f — not modelled
                                 }
@@ -3942,9 +4059,9 @@ fn line_layout(
                         let width = measure_word(run, word)?;
                         // `space_before` is the ADVANCE that is waiting; `space_breaks` is whether it opens a
                         // line here, which is the mode of the run that queued it.
-                        let (space_before, sw, sasc, sdesc, space_breaks, space_sep, space_placed) = match pending_space.take() {
-                            Some(p) => (true, p.w, p.asc, p.desc, p.breaks, p.sep, p.placed),
-                            None => (false, 0.0, 0.0, 0.0, false, false, false),
+                        let (space_before, sw, space_extent, space_breaks, space_sep, space_placed) = match pending_space.take() {
+                            Some(p) => (true, p.w, p.extent, p.breaks, p.sep, p.placed),
+                            None => (false, 0.0, NO_EXTENT, false, false, false),
                         };
                         let inside_body = std::mem::take(&mut body_space) && space_sep && !space_placed;
                         // A word glued to the previous one across a run boundary — no space between, a mixed-font
@@ -4160,8 +4277,7 @@ fn line_layout(
                                     // applied after the break test, never before it.
                                     if space_pending {
                                         if !broke {
-                                            line_asc = line_asc.max(sasc);
-                                            line_desc = line_desc.max(sdesc);
+                                            grow!(space_extent);
                                         }
                                         space_pending = false;
                                     }
@@ -4187,8 +4303,7 @@ fn line_layout(
                                     hang_gap = None;
                                     hang_pre = 0.0;
                                     let (asc, desc) = text_extent(run, &text[u..gap_end]);
-                                    line_asc = line_asc.max(asc);
-                                    line_desc = line_desc.max(desc);
+                                    grow!(extent!(ri, hung, asc, desc));
                                     line_has_content = true;
                                     line_placed = true;
                                     first = false;
@@ -4257,8 +4372,7 @@ fn line_layout(
                             hang_gap = None;
                             hang_pre = 0.0;
                             let (asc, desc) = text_extent(run, &text[start..i]);
-                            line_asc = line_asc.max(asc);
-                            line_desc = line_desc.max(desc);
+                            grow!(extent!(ri, hung, asc, desc));
                             line_has_content = true;
                             line_placed = true;
                             atomic_break = false; // consumed the after-atomic break opportunity
@@ -4267,8 +4381,7 @@ fn line_layout(
                             last_cp = last_base_code_point(&text[start..i]);
                             shy_pending = None;
                             if space_on_line && !broke {
-                                line_asc = line_asc.max(sasc); // the space stayed: its run's metrics grow the line
-                                line_desc = line_desc.max(sdesc);
+                                grow!(space_extent); // the space stayed: its run's metrics grow the line
                             }
                         }
                     }
@@ -4282,9 +4395,9 @@ fn line_layout(
                 // become one by having an atomic after it: a non-wrapping run's trailing space leaves a HARD
                 // barrier (`breaks: false`), and the atomic honours it.
                 let width = run.metric;
-                let (space_before, sw, sasc, sdesc, space_breaks, space_sep, space_placed) = match pending_space.take() {
-                    Some(p) => (true, p.w, p.asc, p.desc, p.breaks, p.sep, p.placed),
-                    None => (false, 0.0, 0.0, 0.0, false, false, false),
+                let (space_before, sw, space_extent, space_breaks, space_sep, space_placed) = match pending_space.take() {
+                    Some(p) => (true, p.w, p.extent, p.breaks, p.sep, p.placed),
+                    None => (false, 0.0, NO_EXTENT, false, false, false),
                 };
                 let space_is_hard = space_before && !space_breaks;
                 let space_on_line = space_before && line_placed;
@@ -4308,8 +4421,7 @@ fn line_layout(
                     broke = true;
                 }
                 if space_on_line && !broke {
-                    line_asc = line_asc.max(sasc); // the space stayed: its run's metrics grow the line
-                    line_desc = line_desc.max(sdesc);
+                    grow!(space_extent); // the space stayed: its run's metrics grow the line
                 }
                 // An ATOMIC drops the line below a float where the block's lines may wrap at all, as the TEXT arm
                 // above does: a no-wrap line never drops (Chrome: a `nowrap` block with a 5px inline-block beside a
@@ -4323,7 +4435,7 @@ fn line_layout(
                 // them, so they are flushed BEFORE the count is taken: they precede it in flow order.
                 flush_tail_gaps!();
                 let (at, to) = advance!(width);
-                line_atomics.push((ri, at, line_gaps.len(), line_segs.len())); // its margin box starts here on this line
+                line_atomics.push((ri, at, line_gaps.len(), line_segs.len(), hung)); // its margin box starts here on this line
                 if let Some(levels) = &bidi {
                     let (before, after) = levels.around(ri, 0, 1);
                     line_segs.push(crate::bidi::Placed { at, to, level: levels.of(ri, 0), kind: crate::bidi::Kind::Text, before, after });
@@ -4341,8 +4453,7 @@ fn line_layout(
                 if run.line_mode != 0 {
                     line_outer_min = line_outer_min.max(run.line_height);
                 } else {
-                    line_asc = line_asc.max(run.asc);
-                    line_desc = line_desc.max(run.line_height - run.asc);
+                    grow!(extent!(ri, hung, run.asc, run.line_height - run.asc));
                 }
                 line_has_content = true;
                 line_placed = true;
@@ -4421,11 +4532,16 @@ fn line_layout(
                 if line_placed {
                     line_lead.set(line_lead.get() + lead);
                 } else {
-                    // (…and with nothing placed, an empty inline box and an out-of-flow box's corner, all there is to move)
+                    // (…and with nothing placed, an empty inline box and an out-of-flow box's corner, all there is to move —
+                    // the box, by a float further down than the line, where the line comes to hold something: `moved_below`)
+                    let below = y - f.mt > top + total;
                     for fi in line_empties.iter().copied().chain(open.iter().map(|o| o.frag)) {
                         let f = &mut frags[fi];
                         if f.lines.is_empty() && f.open_line == line_no && f.open_top == total {
                             f.open_x += lead;
+                            if below && lead != 0.0 {
+                                moved_below.push((fi, lead));
+                            }
                         }
                     }
                     for oof in &mut line_oofs {
@@ -4435,8 +4551,9 @@ fn line_layout(
             }
             RUN_WBR => {
                 // …an inline box of its own, opened and closed where the flow stands with nothing in it: an EMPTY
-                // fragment there.
-                frags.push(frag_here!(run.font as usize));
+                // fragment there, on a line it makes one as an edge does (Chrome and Firefox: `a<br><wbr>` is two lines).
+                line_placed = true;
+                frags.push(frag_here!(run.font as usize, ri));
                 line_empties.push(frags.len() - 1);
                 // `<wbr>`: a zero-width soft-wrap opportunity — the same thing an atomic inline leaves after
                 // itself. So carry it on `atomic_break` (the after-atomic break
@@ -4468,6 +4585,10 @@ fn line_layout(
     if line_placed {
         place_pending_space!(); // (…white space that ends it hangs)
         close_line!(false, false); // close the final line (a trailing <br>'s fresh empty line is NOT closed)
+    }
+    // (…a line that never held anything is beside no float below its top: Chrome and Firefox)
+    for (fi, lead) in moved_below.drain(..) {
+        frags[fi].open_x -= lead;
     }
     // (…and a float the last line had no room for, where no line closed after it, goes down where the flow ends)
     for (ci, f) in floats_under_line.drain(..) {
@@ -4502,27 +4623,41 @@ fn line_layout(
     let mut inline_frags: Vec<(usize, [f64; 4])> = Vec::new();
     for f in &frags {
         let ib = f.ib;
-        let h = ib.own_h + ib.top + ib.bottom;
-        // (…how far its own box reaches from that baseline towards the side its line starts at)
-        let own_base = if over_is_end { ib.own_h - ib.own_asc } else { ib.own_asc };
-        let top_of = |l: &FragLine| l.top + l.base - own_base - ib.top;
+        // (…its font box, from how far over the line's baseline to how tall in all, on line `no` — `over` towards the side
+        // its lines start at)
+        let own_box = |no: usize| {
+            let [own_h, own_asc] = ib.own_first.filter(|_| no == 0).unwrap_or([ib.own_h, ib.own_asc]);
+            let over = if over_is_end { own_h - own_asc } else { own_asc };
+            [over + ib.top, own_h + ib.top + ib.bottom]
+        };
+        let down = |l: &FragLine| {
+            let [over, h] = own_box(l.line_no);
+            [l.top + l.base - over, h]
+        };
         let at = inline_frags.len();
         for l in &f.lines {
+            let [top, h] = down(l);
             if !l.pieces.is_empty() {
-                inline_frags.extend(l.pieces.iter().map(|&[a, b]| (f.idx, [a, top_of(l), (b - a).max(0.0), h])));
+                inline_frags.extend(l.pieces.iter().map(|&[a, b]| (f.idx, [a, top, (b - a).max(0.0), h])));
                 continue;
             }
             let right = l.max_right.max(l.hang_right);
             if right == f64::NEG_INFINITY {
                 continue;
             }
-            inline_frags.push((f.idx, [l.min_x, top_of(l), (right - l.min_x).max(0.0), h]));
+            inline_frags.push((f.idx, [l.min_x, top, (right - l.min_x).max(0.0), h]));
         }
         if inline_frags.len() == at {
             let r = match f.lines.first() {
-                Some(l) => [l.min_x, top_of(l), 0.0, h],
+                Some(l) => {
+                    let [top, h] = down(l);
+                    [l.min_x, top, 0.0, h]
+                }
                 None => match f.on_line {
-                    Some(base) => [f.open_x, f.open_top + base - own_base - ib.top, 0.0, h],
+                    Some(base) => {
+                        let [over, h] = own_box(f.open_line);
+                        [f.open_x, f.open_top + base - over, 0.0, h]
+                    }
                     None => [f.open_x + empty, f.open_top, 0.0, 0.0],
                 },
             };
@@ -4669,6 +4804,8 @@ struct PendingMarker {
 struct PlacedAtomic {
     run: usize,
     x: f64,
+    // (…its ascent on that line)
+    asc: f64,
     line_top: f64,
     line_base: f64,
     line_h: f64,
@@ -4957,6 +5094,10 @@ impl FloatItem {
         FloatItem { side: self.side, left: self.left + dx, right: self.right + dx,
                     top: self.top + dy, bottom: self.bottom + dy }
     }
+    // Whether a box with `clear` goes below it (CLEAR_LEFT / CLEAR_RIGHT / CLEAR_BOTH).
+    fn cleared_by(&self, clear: u8) -> bool {
+        clear == CLEAR_BOTH || clear == self.side
+    }
     // …and whether it is `o`, to the bit.
     fn same(&self, o: &FloatItem) -> bool {
         self.side == o.side
@@ -4979,7 +5120,7 @@ fn same_floats<'a>(a: impl IntoIterator<Item = &'a FloatItem>, b: impl IntoItera
 // ends above it (`float_band`, `float_fit_y`, `clearance_y`), and nothing in a box is asked above its top — but every one
 // where a negative margin in it (`reaches_up`) can take a box or a line above that top.
 fn floats_met(items: &[FloatItem], top: f64, reaches_up: bool) -> impl Iterator<Item = &FloatItem> {
-    items.iter().filter(move |f| reaches_up || f.bottom > top)
+    items.iter().filter(move |f| reaches_up || f.bottom > top || f.top > top)
 }
 // Whether a negative margin in box `i`'s formatting context can take a box or a line in it above its top: one on a box in
 // it — but not in a box that starts a context of its own, a float or an out-of-flow box, whose contents meet none of its
@@ -4999,10 +5140,38 @@ fn reaches_up(i: usize, inputs: &[Cell<Input>], children: &[Vec<usize>]) -> bool
 }
 struct FloatCtx {
     items: Vec<FloatItem>,
+    // How much further down the box it is handed to would be if no margin that box passes out of its top were cut off by a
+    // clearance: `clear` asks of a box where it would be without one (CSS 2 §9.5.2), its margin still in the run of the
+    // boxes it is the first in — which is not where those are, once it is found to have one.
+    lift: f64,
+    // …and from which of the floats on they are placed in those boxes, and go where they go.
+    adjoining: usize,
 }
 impl FloatCtx {
     fn new() -> Self {
-        FloatCtx { items: Vec::new() }
+        FloatCtx { items: Vec::new(), lift: 0.0, adjoining: 0 }
+    }
+    // These floats as a box whose corner is at `x`, `y` reads them, none of them placed in one it is the first in.
+    fn around(&self, x: f64, y: f64) -> Self {
+        FloatCtx { items: self.items.iter().map(|f| f.shifted(-x, -y)).collect(), lift: 0.0, adjoining: self.items.len() }
+    }
+    // …and as the first box in the one they are handed to does, whose content starts at `y`.
+    fn around_first(&self, x: f64, y: f64) -> Self {
+        FloatCtx { lift: self.lift, adjoining: self.adjoining, ..self.around(x, y) }
+    }
+    // Where a `clear` takes the first box in the one they are handed to, whose content starts at `top` — None where it has
+    // no clearance: the floats it names all end above where it would be without. One placed in a box this is the first in
+    // always gives it one (Chrome, Firefox): it goes down with that box's margin, and this one's would be part of it. (So
+    // it goes below the others too, wherever it would be without.)
+    // (Nor does it go higher than its own margin `mt` has it for a margin of a box in it, which §9.5.2 to the letter would
+    // take it up to the float by: Chrome and Firefox.)
+    fn clearance_of_first(&self, top: f64, mt: f64, clear: u8) -> Option<f64> {
+        let (around, adjoining) = self.items.split_at(self.adjoining);
+        if adjoining.iter().any(|f| f.cleared_by(clear)) {
+            return Some(clearance_y(&self.items, top, clear));
+        }
+        let line = clearance_y(around, f64::NEG_INFINITY, clear);
+        (line > top + self.lift).then_some(line.max(top + mt.min(0.0)))
     }
 }
 
@@ -5072,14 +5241,12 @@ fn beside_floats(cn: &Input, bl: f64, br: f64, cl: f64, cr: f64) -> Input {
 }
 
 // Where a box with `clear` starts: at or below every float bottom on the side(s) it named (`clear`:
-// CLEAR_LEFT / CLEAR_RIGHT / CLEAR_BOTH).
+// CLEAR_LEFT / CLEAR_RIGHT / CLEAR_BOTH) — and every top, where a bottom margin takes the bottom above that: such a float
+// narrows nothing, and is there still to be cleared (Chrome, Firefox). The last one's top is the lowest (`place_float`).
 fn clearance_y(items: &[FloatItem], y: f64, clear: u8) -> f64 {
-    let mut out = y;
+    let mut out = items.iter().rfind(|f| f.cleared_by(clear)).map_or(y, |last| last.top.max(y));
     for f in items {
-        if clear != CLEAR_BOTH && f.side != clear {
-            continue;
-        }
-        if f.bottom > out {
+        if f.cleared_by(clear) && f.bottom > out {
             out = f.bottom;
         }
     }
@@ -5234,6 +5401,42 @@ struct MInfo {
     top_only: CMargin,
     bottom: CMargin,
     collapse_through: bool,
+    // What a clearance has kept out of `top`, as `clear` asks of a box before it (`FloatCtx::lift`).
+    cut: Option<Cut>,
+}
+impl MInfo {
+    // A box whose margins are its own.
+    fn apart(top: CMargin, bottom: CMargin) -> Self {
+        MInfo { top, top_only: top, bottom, collapse_through: false, cut: None }
+    }
+    // …and as one whose boxes have no clearance.
+    fn uncut(self) -> Self {
+        let mut top_only = self.top_only;
+        if let Some(cut) = self.cut {
+            top_only.merge(cut.run);
+        }
+        MInfo { top_only, ..self }
+    }
+}
+// The run of margins that would collapse with a box's top if no box in it had clearance, from the first that has on —
+// `open` as long as that goes through every box after it.
+#[derive(Clone, Copy)]
+struct Cut {
+    run: CMargin,
+    open: bool,
+}
+impl Cut {
+    // …with the next box in the flow.
+    fn then(mut self, next: &MInfo) -> Cut {
+        if self.open {
+            self.run.merge(next.uncut().top_only);
+            self.open = next.collapse_through || next.cut.is_some_and(|c| c.open);
+            if self.open {
+                self.run.merge(next.bottom);
+            }
+        }
+        self
+    }
 }
 
 // ── The measure cache ────────────────────────────────────────────────────────────────────────────────────────────── A
@@ -5261,6 +5464,9 @@ pub(crate) struct Measured {
     // they leave, and a line around them: whether there were any, whether a margin in it can reach above it (`reaches_up`),
     // and those of them it met (`floats_met`) — and the floats it left there: put back with it, as a clearfix row's columns.
     beside: bool,
+    // …and what a first box in it asks of them (`FloatCtx::lift`, and how many of them are placed in a box it is first in)
+    lift: u64,
+    adjoining: usize,
     reaches_up: bool,
     floats: Vec<FloatItem>,
     left: Vec<FloatItem>,
@@ -5562,6 +5768,9 @@ struct Answers {
     laid_out: u64,
     // By record, how tall it is at the least (`least_height`), once one is asked.
     least: Vec<f64>,
+    // …and how far from where its margin would put it among floats it was last found to be, once one is, a first descendant
+    // keeping its own (`measure_among_floats!`).
+    cuts: Vec<f64>,
 }
 // How many answers a pass keeps before it starts afresh: what it forgets it lays out again.
 const ANSWERS_KEPT: usize = 1 << 15;
@@ -5570,7 +5779,7 @@ const ANSWERS_KEPT: usize = 1 << 15;
 const ASKED_LOOKED_AT: usize = 1 << 8;
 impl Answers {
     fn of(records: usize) -> Answers {
-        Answers { given: Vec::new(), asked: Vec::new(), last: vec![0; records], stands: vec![0; records], laid_out: 0, least: Vec::new() }
+        Answers { given: Vec::new(), asked: Vec::new(), last: vec![0; records], stands: vec![0; records], laid_out: 0, least: Vec::new(), cuts: Vec::new() }
     }
     // What box `i` came to where it was asked the same: its answer, and whether its contents stand as that one left them.
     fn find(&self, i: usize, asked: Asked, record: &Input) -> Option<(&Answer, bool)> {
@@ -5600,6 +5809,13 @@ impl Answers {
         self.asked.push((asked, self.last[i]));
         self.last[i] = self.given.len() as u32;
         self.stands[i] = self.last[i];
+    }
+    fn cut_of(&self, i: usize) -> f64 {
+        self.cuts.get(i).copied().unwrap_or(0.0)
+    }
+    fn cut(&mut self, i: usize, by: f64) {
+        self.cuts.resize(self.last.len(), 0.0);
+        self.cuts[i] = by;
     }
 }
 // How tall a box's border box is at the least, whatever width it is laid out at: its borders and padding, and of the blocks
@@ -6141,7 +6357,9 @@ fn lay_legend(
     if inputs[c].get().pct_h_decl && content_h.is_nan() {
         INDEF_PCT_H_READS.with(|n| n.set(n.get() + 1));
     }
-    inputs[c].set(n.told_child(&inputs[c].get(), content_w, content_h));
+    let mut legend = inputs[c].get();
+    n.tell_child(&mut legend, content_w, content_h);
+    inputs[c].set(legend);
     resolve_keyword_bounds(c, content_w, inputs, runs, run_texts, grids, children, failed);
     let legend_w = block_child_width(c, content_w, inputs, runs, run_texts, grids, children, failed);
     measure(c, legend_w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
@@ -6187,7 +6405,8 @@ fn measure_chunk(
     let floats_at = fc.items.len();
     // (…and whether one was kept under these conditions but among other floats: see `keeping` below)
     let beside = !fc.items.is_empty();
-    let here = |k: &Measured| k.w == wb && k.imposed_h == hb && k.bfc == bfc && k.beside == beside && k.root.same(&at_rest);
+    let (lift, adjoining) = (fc.lift.to_bits(), floats_at - fc.adjoining);
+    let here = |k: &Measured| k.w == wb && k.imposed_h == hb && k.bfc == bfc && k.beside == beside && k.lift == lift && k.adjoining == adjoining && k.root.same(&at_rest);
     let mut moved_floats = false;
     let hit = MEASURE_PASS.with(|m| {
         let pass = m.borrow();
@@ -6303,6 +6522,8 @@ fn measure_chunk(
         imposed_h: hb,
         bfc,
         beside: floats_at > 0,
+        lift,
+        adjoining,
         reaches_up,
         floats: floats_met(&fc.items[..floats_at], bfc_y, reaches_up).copied().collect(),
         left: fc.items[floats_at..].to_vec(),
@@ -6441,7 +6662,7 @@ fn measure_contents(
         n.percentage_h()
     };
     for &c in &children[i] {
-        let k = inputs[c].get();
+        let mut k = inputs[c].get();
         if k.pct_h_decl && pct_h_basis.is_nan() && k.out_of_flow == 0 {
             INDEF_PCT_H_READS.with(|n| n.set(n.get() + 1));
         }
@@ -6450,7 +6671,12 @@ fn measure_contents(
         } else if k.out_of_flow == 0 {
             let content_w = if k.spans() { spanner_room() } else { content_w };
             // (…a GRID's item's is its area's height, which `grid.rs` hands it)
-            inputs[c].set(if n.display == DISPLAY_GRID { k.on_basis(content_w, f64::NAN) } else { n.told_child(&k, content_w, pct_h_basis) });
+            if n.display == DISPLAY_GRID {
+                k.set_basis(content_w, f64::NAN);
+            } else {
+                n.tell_child(&mut k, content_w, pct_h_basis);
+            }
+            inputs[c].set(k);
             resolve_keyword_bounds(c, content_w, inputs, runs, run_texts, grids, children, failed);
         }
     }
@@ -6491,7 +6717,7 @@ fn measure_contents(
             control_lines(i, &n, w, chrome, runs, run_texts, boxes, failed);
         }
         let top = CMargin::of(Input::m(n.mt));
-        return MInfo { top, top_only: top, bottom: CMargin::of(Input::m(n.mb)), collapse_through: false };
+        return MInfo::apart(top, CMargin::of(Input::m(n.mb)));
     }
 
     // A flex container (§9.7): `measure_flex` sizes the items (resolving the flexible lengths) and places them —
@@ -6632,7 +6858,7 @@ fn measure_contents(
                 .map(|r| measure_float(r.font as usize, content_w, inputs, runs, run_texts, grids, children, boxes, failed))
                 .collect();
             let floats_before = fc.items.len();
-            match line_layout(local, &run_texts[rs..re], n.strut_lh, n.strut_asc, content_w, &mut fc.items, &inline_floats, cl, cr, bfc_top, LineStyle {ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), unicode_bidi: n.unicode_bidi, indent: (bounded(n.indent_px + n.indent_frac * content_w, n.indent_math, content_w), n.indent_hanging, n.indent_each_line, n.indent_spent), pct_h: pct_h_basis, over_is_end: n.over_is_end()}) {
+            match line_layout(local, &run_texts[rs..re], n.strut_lh, n.strut_asc, content_w, &mut fc.items, &inline_floats, cl, cr, bfc_top, LineStyle {ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), unicode_bidi: n.unicode_bidi, indent: (bounded(n.indent_px + n.indent_frac * content_w, n.indent_math, content_w), n.indent_hanging, n.indent_each_line, n.indent_spent), pct_h: pct_h_basis, over_is_end: n.over_is_end(), first: n.first_line_in(grids)}) {
                 Some(mut ll) => {
                     if n.keeps_line && (ll.last.is_none() || n.form_control) {
                         ll.add_line(&n);
@@ -6673,8 +6899,8 @@ fn measure_contents(
                         let dy = match r.line_mode {
                             1 | 2 if (r.line_mode == 1) != over_is_end => 0.0,
                             1 | 2 => a.line_h - r.line_height,
-                            _ if over_is_end => a.line_base - (r.line_height - r.asc),
-                            _ => a.line_base - r.asc,
+                            _ if over_is_end => a.line_base - (r.line_height - a.asc),
+                            _ => a.line_base - a.asc,
                         };
                         boxes[c].x = n.bl + n.pl + a.x + Input::m(k.ml);
                         boxes[c].y = content_top_rel + a.line_top + dy + Input::m(k.mt);
@@ -6751,9 +6977,9 @@ fn measure_contents(
         {
             let mut run = top;
             run.merge(CMargin::of(Input::m(n.mb)));
-            return MInfo { top: run, top_only: top, bottom: run, collapse_through: true };
+            return MInfo { top: run, top_only: top, bottom: run, collapse_through: true, cut: None };
         }
-        return MInfo { top, top_only: top, bottom: CMargin::of(Input::m(n.mb)), collapse_through: false };
+        return MInfo::apart(top, CMargin::of(Input::m(n.mb)));
     }
 
     let content_left_rel = n.bl + n.pl;
@@ -6777,6 +7003,7 @@ fn measure_contents(
     let mut pending = CMargin::new(); // the collapsible margin sitting at `cursor`
     let mut first = true;
     let mut has_child = false;
+    let mut cut: Option<Cut> = None; // …what a clearance of the first of them keeps out of `top_m`
     let mut all_children_through = true; // every in-flow child so far collapsed through (empty when childless)
     // The border-box width an in-flow block child takes in `avail` of inline room — which is the content
     // width, or the band a float narrows it to (`block_child_width`). Asked per branch, because each knows
@@ -6793,11 +7020,17 @@ fn measure_contents(
     let mut last_in_flow: Option<usize> = None;
     let mut clamp_holder: Option<usize> = None;
     let mut after_spanner = false;
+    // How far down the flow has come, the margin open after a box in it, where that is scrolled over (`Box::line_rect`).
+    let scrolled = n.scroll_container() && columns.is_none();
+    let mut flow_end = f64::NEG_INFINITY;
 
     for &c in &children[i] {
         let cn = inputs[c].get();
         if cn.out_of_flow == OOF_LEGEND {
             continue;
+        }
+        if scrolled {
+            flow_end = flow_end.max(cursor + pending.value());
         }
         if cn.placed_after() {
             // §4.1: an absolute/fixed child neither sizes nor shifts the flow. Positioned NATIVELY, it only records
@@ -6863,27 +7096,32 @@ fn measure_contents(
             pending = CMargin::new();
         }
         // This child laid out among the floats of this block, read in its own frame, `$w` wide with its left edge at `$x`: where
-        // `$at` puts it by its margin — `$alone`'s at first, what it came to with no float around it. A first descendant that a
-        // float pushes down keeps its margin to itself, which only the floats tell: where its margin among them puts it
-        // elsewhere it is laid out there, and stays, whatever its margin comes to there (Chrome and Firefox: beside a float
-        // that ends above where the margin would have put it, that margin is spent).
+        // `$at` puts it by its margin — `$alone`'s at first, what it came to with no float around it. A first descendant
+        // that has clearance, or that a float pushes down, keeps its margin to itself, which only the floats tell: where
+        // its margin among them puts it elsewhere it is laid out there, whether that one has any still asked of where it
+        // was (`FloatCtx::lift`) — and where one layout found it, the next one starts (`Answers::cut`): asked at both by
+        // each of `n` such boxes one in another, the innermost would be laid out 2^n times. (One that does not find it
+        // there again is laid out as the first was: where the two places each send it to the other, it is at the one its
+        // margin does not.)
         macro_rules! measure_among_floats {
             ($alone:expr, $x:expr, $w:expr, $at:expr) => {{
                 let alone: MInfo = $alone;
-                let mut y = $at(&alone);
-                let mut again = true;
+                let uncut = $at(&alone.uncut());
+                let mut y = uncut + with_answers(|a| a.cut_of(c)).unwrap_or(0.0);
+                let (mut remembered, mut again) = (y != uncut, true);
                 loop {
-                    let mut inner = FloatCtx { items: ctx.items.iter().map(|f| f.shifted(-$x, -y)).collect() };
+                    let mut inner = FloatCtx { lift: uncut - y, ..ctx.around($x, y) };
                     let placed = inner.items.len();
                     let cm = measure(c, $w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut inner, 0.0, 0.0);
-                    if cm.collapse_through != alone.collapse_through || boxes[c].w != $w {
+                    if boxes[c].w != $w {
                         failed.set(true);
                     }
                     let to = $at(&cm);
-                    if (to - y).abs() <= 0.01 || !std::mem::take(&mut again) {
+                    if (to - y).abs() <= 0.01 || !remembered && !std::mem::take(&mut again) {
                         break (y, cm, inner.items.split_off(placed));
                     }
-                    y = to;
+                    y = if std::mem::take(&mut remembered) { uncut } else { to };
+                    with_answers(|a| a.cut(c, y - uncut));
                 }
             }};
         }
@@ -6957,154 +7195,75 @@ fn measure_contents(
         // below; a plain block container falls through to the general path, which lays it out in this
         // context read in its own frame.
         if !ctx.items.is_empty() {
-            // A cleared child (§9.5.2) moves DOWN to below the floats it named — its margin collapses as
-            // usual, then clearance replaces its position with the float bottom, and it is laid out there in
-            // the context like any other child: a plain block meets the floats in its own frame, one that
-            // starts its own context avoids them.
-            if cn.clear != 0 {
-                // Measure FIRST, in an empty context — the general path's probe: only the COLLAPSING top margin
-                // (cm.top_only) comes out of it — its own margin joined with any a first descendant folds
-                // through its open top edge — which is what the flow advances by; the own declared margin
-                // alone would drop the descendant's.
-                let alone = width_in(c, content_w);
-                let (cm, stands) = measure_box(c, alone, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed);
-                if cm.collapse_through {
-                    // A cleared box that collapses THROUGH — the clearfix `<div style="clear: both">` — stands where its
-                    // margins put it, as any other does, where that is below the floats already. Where it is not, it takes
-                    // clearance, down to their bottom: the margins above it stay above that, and its own start another run,
-                    // for whatever follows (§8.3.1; the flow so goes on from its top margin's height over it) — in this
-                    // block, whose bottom margin that one is no part of. Under an open top edge one that takes clearance
-                    // ends the hoisting: its run was never part of this block's margin (the margin run stops at it) —
-                    // which is also why a block holding floats and a clearfix is as tall as its floats.
-                    let spent = first && top_open;
-                    let placed_at = cursor + if spent { 0.0 } else { pending.peek(cm.top_only) };
-                    let y = clearance_y(&ctx.items, placed_at, cn.clear);
-                    // (One that does NOT take clearance keeps hoisting — which says there is no float on the side
-                    // it names earlier in this context, so its clearance line cannot be below the flow.)
-                    if spent && !cn.takes_clearance && y > placed_at {
-                        failed.set(true);
-                    }
-                    let child_w = width_in(c, content_w);
-                    let across = block_child_across(&n, &cn, content_left_rel, content_left_rel + content_w, child_w);
-                    let cx = across.x;
-                    let mut inner = FloatCtx { items: ctx.items.iter().map(|f| f.shifted(-cx, -y)).collect() };
-                    let placed = inner.items.len();
-                    let cm2 = measure(c, child_w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut inner, 0.0, 0.0);
-                    if !cm2.collapse_through || cm2.top.value() != cm.top.value() || boxes[c].w != child_w {
-                        failed.set(true);
-                    }
-                    boxes[c].place_across(across);
-                    boxes[c].y = y;
-                    ctx.items.extend(inner.items[placed..].iter().map(|f| f.shifted(cx, y)));
-                    has_child = true;
-                    if y > placed_at {
-                        cursor = y - cm.top_only.value();
-                        pending = CMargin { cleared: true, ..cm.top };
-                        first = false;
-                    } else if !spent {
-                        pending.merge(cm.top);
-                        first = false;
-                    } else if cn.takes_clearance {
-                        pending = cm.top;
-                        first = false;
-                    } else {
-                        top_m.merge(cm.top);
-                    }
-                    if cn.takes_clearance {
-                        all_children_through = false;
-                    }
-                    continue;
-                } else {
-                    // §8.3.1: a box that takes CLEARANCE does not collapse its top margin with its parent's —
-                    // the clearance line replaces the margin rather than adding to it, and the parent is not
-                    // moved by it at all (Chrome: a `clear: left; margin-top: 20px` FIRST child of a plain
-                    // wrapper after a 5px float sits at 5, its margin spent, and the wrapper stays at 0 — where
-                    // collapsing it out both moved the wrapper and left the child below its own float).
-                    //
-                    // WHETHER it takes clearance rides the RECORD: the walk answers it off the document — is
-                    // there a float earlier in this box's formatting context — and not from the floats in
-                    // hand. The two are the same question only for a block that can SEE every float in its
-                    // context, and the measure that decides where a box goes is handed an empty one on
-                    // purpose (it wants the margin, not the geometry), so answering from `ctx` made a box's
-                    // margin depend on which measure asked. WHERE it lands is still the geometry's answer
-                    // below, over the floats whose rectangles this pass actually has.
-                    //
-                    // Chrome asks the question two ways and this is one of them (measured, 153, ~80 shapes —
-                    // the campaign memory has the matrix): a float placed while this block was laid out
-                    // separates whatever its geometry, an INHERITED one only where it reaches below the box.
-                    // Reading the second like the first is a bounded KNOWN GAP: making it geometric means making
-                    // the margin HOIST geometric, and that runs before a single float is placed.
-                    let hoists = first && top_open;
-                    let at = |cm: &MInfo| {
-                        let y0 = if hoists { content_top_rel } else { cursor + pending.peek(cm.top_only) };
-                        clearance_y(&ctx.items, y0, cn.clear)
-                    };
-                    // One that starts its own context meets the floats only as the band they leave at the
-                    // clearance line: placed there exactly as the BFC arm below places one from the flow. Past
-                    // every float that band is the whole content width — auto margins and legacy alignment
-                    // included — and the measure above already laid it out in it.
-                    if cn.starts_bfc {
-                        let y = at(&cm);
-                        if hoists && !cn.takes_clearance {
-                            top_m.merge(cm.top);
-                        }
-                        if y < floats_bottom(&ctx.items) {
-                            let (y, cm) = place_beside_floats!(find_beside_floats!(&ctx.items, y));
-                            boxes[c].y = y;
-                            cursor = y + boxes[c].h;
-                            pending = cm.bottom;
-                            all_children_through = false;
-                            has_child = true;
-                            first = false;
-                            continue;
-                        }
-                        if !stands {
-                            measure(c, alone, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
-                        }
-                        boxes[c].place_across(block_child_across(&n, &cn, content_left_rel, content_left_rel + content_w, boxes[c].w));
-                        boxes[c].y = y;
-                        cursor = y + boxes[c].h;
-                        pending = cm.bottom;
-                        all_children_through = false;
-                        has_child = true;
-                        first = false;
-                        continue;
-                    }
-                    // A plain block keeps its full width and meets the floats in its own frame at the clearance
-                    // line, exactly as the general path below reads the context — whether or not a float on the
-                    // side it does not name still reaches that line (§9.5 routes the LINES inside it round one
-                    // that does). Past every float it still is not an empty context: a descendant a negative
-                    // margin pulls ABOVE the clearance line meets the floats there, and clears them or wraps round
-                    // them, so the box is laid out in the shared context, read in its own frame.
-                    let child_w = width_in(c, content_w);
-                    let across = block_child_across(&n, &cn, content_left_rel, content_left_rel + content_w, child_w);
-                    let cx = across.x;
-                    let (y, cm, floats) = measure_among_floats!(cm, cx, child_w, at);
-                    if hoists && !cn.takes_clearance {
-                        top_m.merge(cm.top);
-                    }
-                    boxes[c].place_across(across);
-                    boxes[c].y = y;
-                    ctx.items.extend(floats.iter().map(|f| f.shifted(cx, y)));
-                    cursor = y + boxes[c].h;
-                    pending = cm.bottom;
-                    all_children_through = false;
-                    has_child = true;
-                    first = false;
-                    continue;
+            // A child with CLEARANCE (§9.5.2): the floats it names reach below where it would be without its `clear` —
+            // where its margin puts it, collapsed with those before it and with any a first descendant passes out of its
+            // open top, which only a measure of it tells. It is even with their bottom, wherever that is, its margin no
+            // part of its parent's (§8.3.1): a `clear: left; margin-top: 20px` first child after a 5px float is at 5,
+            // and the parent at 0. One whose floats all end above it is laid out as any other child is, below.
+            let hoists = first && top_open;
+            let cleared = match cn.clear {
+                0 => None,
+                clear if hoists => ctx.clearance_of_first(content_top_rel, Input::m(cn.mt), clear),
+                clear => {
+                    let (alone, _) = measure_box(c, width_in(c, content_w), f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed);
+                    let y = cursor + pending.peek(alone.top_only);
+                    Some(clearance_y(&ctx.items, y, clear)).filter(|&line| line > y)
                 }
-            } else if cn.starts_bfc {
+            };
+            if let Some(line) = cleared {
+                has_child = true;
+                first = false;
+                all_children_through = false;
+                // One that starts its own context meets the floats only as the band they leave there, as the arm below
+                // places one from the flow.
+                let (y, cm) = if cn.starts_bfc {
+                    place_beside_floats!(find_beside_floats!(&ctx.items, line))
+                } else {
+                    // …and a plain block keeps its full width, the lines in it round the floats of a side it does not name.
+                    // Past every float it still is not alone: a descendant a negative margin pulls above that line meets
+                    // the floats there, and clears them or wraps round them.
+                    let child_w = width_in(c, content_w);
+                    let across = block_child_across(&n, &cn, content_left_rel, content_left_rel + content_w, child_w);
+                    let mut inner = ctx.around(across.x, line);
+                    let placed = inner.items.len();
+                    let cm = measure(c, child_w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut inner, 0.0, 0.0);
+                    if boxes[c].w != child_w {
+                        failed.set(true);
+                    }
+                    boxes[c].place_across(across);
+                    ctx.items.extend(inner.items[placed..].iter().map(|f| f.shifted(across.x, line)));
+                    (line, cm)
+                };
+                boxes[c].y = y;
+                cut = if hoists && cm.collapse_through { Some(Cut { run: cm.top, open: true }) } else { cut.map(|cut| cut.then(&cm)) };
+                (cursor, pending) = if cm.collapse_through {
+                    // (The clearfix `<div style="clear: both">`: its margins start another run, for whatever follows, the
+                    // flow going on from its top margin's height over it — in this block, whose bottom margin that run is
+                    // no part of, which is why a block holding floats and a clearfix is as tall as its floats.)
+                    (y - cm.top_only.value(), CMargin { cleared: true, ..cm.top })
+                } else {
+                    (y + boxes[c].h, cm.bottom)
+                };
+                continue;
+            }
+            if cn.starts_bfc {
                 // A child that ESTABLISHES a BFC does not OVERLAP the floats (§9.5): its whole border box is
                 // placed in the band they leave and narrowed to it — the media-object shift, where a float and
                 // a `flow-root` sibling read as two columns. The BFC barrier keeps its own top margin from
                 // folding a descendant's through, so its collapsed top is deterministic.
                 let t_top = CMargin::of(Input::m(cn.mt));
-                let found = if first && top_open {
+                let found = if hoists {
                     // (…a first child a float pushes down has clearance in effect: its margin is no part of the block's, and
-                    // is spent on the way down — Chrome and Firefox both. What asks for that margin with no float in hand
-                    // asks again among them: `measure_among_floats!`.)
+                    // is spent on the way down — Chrome and Firefox both. Asked, as a `clear` is, of where its margin would
+                    // have it.)
+                    // (…asked before the place it takes, as which the box is to stand)
+                    let pushed = (ctx.lift != 0.0).then(|| {
+                        let top = content_top_rel + ctx.lift;
+                        let uncut: Vec<FloatItem> = ctx.items.iter().enumerate().map(|(at, f)| f.shifted(0.0, if at < ctx.adjoining { 0.0 } else { ctx.lift })).collect();
+                        find_beside_floats!(&uncut, top).0 > top
+                    });
                     let found = find_beside_floats!(&ctx.items, content_top_rel);
-                    if found.0 <= content_top_rel {
+                    if !pushed.unwrap_or(found.0 > content_top_rel) {
                         top_m.merge(t_top);
                     }
                     found
@@ -7116,6 +7275,7 @@ fn measure_contents(
                 boxes[c].y = y;
                 cursor = y + boxes[c].h;
                 pending = cm.bottom;
+                cut = cut.map(|cut| cut.then(&cm));
                 all_children_through = false;
                 has_child = true;
                 first = false;
@@ -7125,7 +7285,7 @@ fn measure_contents(
                 // deterministic (a text block's top_only is of(mt), whether or not it collapses through), so it
                 // can be placed BEFORE measuring — which the narrowing needs, to know each line's owner-frame y.
                 let t_top = CMargin::of(Input::m(cn.mt));
-                let cy = if first && top_open {
+                let cy = if hoists {
                     top_m.merge(t_top);
                     content_top_rel
                 } else {
@@ -7142,11 +7302,12 @@ fn measure_contents(
                 boxes[c].place_across(across);
                 boxes[c].y = cy;
                 let cm = measure(c, child_w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, ctx, cx, cy);
+                cut = cut.map(|cut| cut.then(&cm));
                 has_child = true;
                 if cm.collapse_through {
                     // (…one that holds no line collapses through, as the general path below places such a
                     // child: its bottom joins the run it sits in, and the flow does not move.)
-                    if first && top_open {
+                    if hoists {
                         top_m.merge(cm.bottom);
                     } else {
                         pending.merge(cm.bottom);
@@ -7204,7 +7365,7 @@ fn measure_contents(
             let (y, cm, floats) = match probe {
                 Some(alone) => measure_among_floats!(alone, cx, child_w, |cm: &MInfo| cursor + pending.peek(cm.top_only)),
                 None => {
-                    let mut inner = FloatCtx { items: ctx.items.iter().map(|f| f.shifted(-cx, -content_top_rel)).collect() };
+                    let mut inner = ctx.around_first(cx, content_top_rel);
                     let placed = inner.items.len();
                     let cm = measure(c, child_w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut inner, 0.0, 0.0);
                     (content_top_rel, cm, inner.items.split_off(placed))
@@ -7235,25 +7396,15 @@ fn measure_contents(
         // A child that collapses THROUGH an open top edge leaves the run in this block's own top margin and
         // does not push the next sibling with it — which is also why the escaped floats below cannot wait for
         // the end of the loop body: this arm leaves it early.
-        // (…one that takes CLEARANCE ends the hoisting, as the clear arm above says, and holds this block open.)
-        let hoisted_through = first && top_open && cm.collapse_through && !cn.takes_clearance;
-        if !cm.collapse_through || cn.takes_clearance {
-            all_children_through = false;
-        }
+        let hoisted_through = first && top_open && cm.collapse_through;
+        all_children_through &= cm.collapse_through;
+        cut = cut.map_or(cm.cut.filter(|_| first && top_open), |cut| Some(cut.then(&cm)));
         if first && top_open {
             // The first in-flow child's top margin collapses with this node's top margin (collapse-
-            // through the open top edge): it propagates up, and the child sits AT the content top —
-            // unless CLEARANCE separates the two (§8.3.1), which the record answers structurally, so that
-            // this measure and the one the float paths take agree about a box whose float neither of them
-            // can see. The margin is then no part of this block's own, and the clear arm above is where a
-            // float actually in this context pulls the box down past it.
-            if !cn.takes_clearance {
-                top_m.merge(cm.top);
-            }
+            // through the open top edge): it propagates up, and the child sits AT the content top.
+            top_m.merge(cm.top);
             boxes[c].y = content_top_rel;
-            if cm.collapse_through && cn.takes_clearance {
-                pending = cm.top;
-            } else if cm.collapse_through {
+            if cm.collapse_through {
                 // …and a child that collapses THROUGH leaves the run where it put it — in the parent's own
                 // top margin — without also pushing the next sibling with it, which would count it twice (a
                 // `margin: 20px 0` empty box followed by a `margin: 15px 0` one would put the second at 40 where
@@ -7373,6 +7524,7 @@ fn measure_contents(
     // around a 50px child with a 20px bottom margin is 60 tall, and the root 76 — 78 had the margin passed out). CSS 2.1
     // §8.3.1 asks a `min-height` of zero, which the engines read as one that leaves the height be; `max-height` it does
     // not name.
+    let cut = cut.map(|cut| Cut { open: cut.open && bottom_open && n.height_adjoins && n.minh_adjoins, ..cut });
     let clamped_h = is_auto(n.height) && box_h != flowed;
     if clamped_h && bottom_open && has_child {
         bottom_m = CMargin::of(Input::m(n.mb));
@@ -7384,9 +7536,9 @@ fn measure_contents(
     boxes[i].h = box_h;
     boxes[i].clamped_h = clamped_h;
     boxes[i].natural_h = n.height_is_floor.then_some(flow_h);
-    if n.scroll_container() && has_child && columns.is_none() {
+    if scrolled && has_child {
         let left = n.bl + n.pl;
-        boxes[i].line_rect = Some([left, content_top_rel, left, cursor + pending.value()]);
+        boxes[i].line_rect = Some([left, content_top_rel, left, flow_end.max(cursor + pending.value())]);
     }
     align_contents(i, &n, laid_h, inputs, children, boxes);
 
@@ -7407,9 +7559,9 @@ fn measure_contents(
     if collapse_through {
         let top_only = top_m; // the top run alone — where this box is placed
         top_m.merge(bottom_m); // the run it hands up and down is top and bottom joined
-        return MInfo { top: top_m, top_only, bottom: top_m, collapse_through: true };
+        return MInfo { top: top_m, top_only, bottom: top_m, collapse_through: true, cut: None };
     }
-    MInfo { top: top_m, top_only: top_m, bottom: bottom_m, collapse_through: false }
+    MInfo { cut, ..MInfo::apart(top_m, bottom_m) }
 }
 
 // `Input::block_align`: the contents centred in the content box or at its end — `BLOCK_UNSAFE` also where they are taller than
@@ -8204,9 +8356,14 @@ fn measure_flex(
     let mut read_indefinite = vec![false; cnt];
     // …and the width each whose contents do not stand as it was measured is still to be laid out at.
     let mut owed: Vec<Option<f64>> = vec![None; cnt];
-    // …and the main size of each item of a column that is laid out taller than it, a fieldset as tall as its legend at least:
-    // what the items after it are placed by (Chrome and Firefox).
+    // …and the main size of each item laid out at another, which the items after it are placed by: a fieldset in a column, as
+    // tall as its legend at least, and a table whose collapsed rows or columns are taken out of it (Chrome and Firefox).
     let mut flexed: Vec<Option<f64>> = vec![None; cnt];
+    let placed_main = |p: usize, main: f64, boxes: &[Box]| {
+        let b = &boxes[kids[p]];
+        let (axis, laid) = if main_is_x { (0, b.w) } else { (1, b.h) };
+        Some(main.max(b.placed_size()[axis])).filter(|&main| main > laid && inputs[kids[p]].get().display == DISPLAY_TABLE)
+    };
     if !main_is_x {
         // The column's main size: its definite content height, else a min-height FLOOR (NaN = none); lines break
         // against the definite height or a max-height CAP (NaN = one line).
@@ -8222,7 +8379,7 @@ fn measure_flex(
             Some(sz) => sz,
             None => {
                 failed.set(true);
-                return MInfo { top: CMargin::of(0.0), top_only: CMargin::of(0.0), bottom: CMargin::of(0.0), collapse_through: false };
+                return MInfo::apart(CMargin::new(), CMargin::new());
             }
         };
         for &p in &flow {
@@ -8247,7 +8404,8 @@ fn measure_flex(
             }
             // (…itself no shorter than the padding and the border it declares)
             let main_p = main_p.max(inputs[kids[p]].get().outer().sized_edges_y());
-            flexed[p] = Some(main_p).filter(|&h| boxes[kids[p]].legend_spill != 0.0 && h < boxes[kids[p]].h);
+            let b = &boxes[kids[p]];
+            flexed[p] = if main_p < b.h && b.legend_spill != 0.0 { Some(main_p) } else { placed_main(p, main_p, boxes) };
         }
     } else {
         // (…held for the sizing alone, the line each is then in stretching it)
@@ -8258,7 +8416,7 @@ fn measure_flex(
             Some(ws) => ws,
             None => {
                 failed.set(true);
-                return MInfo { top: CMargin::of(0.0), top_only: CMargin::of(0.0), bottom: CMargin::of(0.0), collapse_through: false };
+                return MInfo::apart(CMargin::new(), CMargin::new());
             }
         };
         for &p in &flow {
@@ -8271,6 +8429,7 @@ fn measure_flex(
             let reads = INDEF_PCT_H_READS.with(|n| n.get());
             let (_, stands) = measure_box(kids[p], widths[p], f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed);
             owed[p] = (!stands).then_some(widths[p]);
+            flexed[p] = placed_main(p, widths[p], boxes);
             read_indefinite[p] = INDEF_PCT_H_READS.with(|n| n.get()) != reads;
         }
     }
@@ -8287,13 +8446,13 @@ fn measure_flex(
         // physical side (a row-reverse item's leading margin is its right margin). The cross is forward here,
         // so the leading cross margin is the ordinary near-side one.
         if main_is_x {
-            mo.push(boxes[c].w + Input::m(cn.ml) + Input::m(cn.mr));
-            co.push(boxes[c].h + Input::m(cn.mt) + Input::m(cn.mb));
+            mo.push(flexed[p].unwrap_or(boxes[c].w) + Input::m(cn.ml) + Input::m(cn.mr));
+            co.push(boxes[c].placed_size()[1] + Input::m(cn.mt) + Input::m(cn.mb));
             ml_lead.push(Input::m(if main_reverse { cn.mr } else { cn.ml }));
             cl_lead.push(Input::m(cn.mt));
         } else {
             mo.push(flexed[p].unwrap_or(boxes[c].h) + Input::m(cn.mt) + Input::m(cn.mb));
-            co.push(boxes[c].w + Input::m(cn.ml) + Input::m(cn.mr));
+            co.push(boxes[c].placed_size()[0] + Input::m(cn.ml) + Input::m(cn.mr));
             ml_lead.push(Input::m(if main_reverse { cn.mb } else { cn.mt }));
             cl_lead.push(Input::m(cn.ml));
         }
@@ -8507,9 +8666,11 @@ fn measure_flex(
                 let c = kids[p];
                 let cn = inputs[c].get();
                 let room = line_lc[li] - Input::m(cn.mt) - Input::m(cn.mb);
-                if cn.flex_stretch && (boxes[c].h != room || read_indefinite[p]) {
-                    measure_stretched(c, boxes[c].w, room, inputs, runs, run_texts, grids, children, boxes, failed);
-                    co[p] = boxes[c].h + Input::m(cn.mt) + Input::m(cn.mb);
+                if cn.flex_stretch && (boxes[c].placed_size()[1] != room || read_indefinite[p]) {
+                    let w = flexed[p].unwrap_or(boxes[c].w);
+                    measure_stretched(c, w, room, inputs, runs, run_texts, grids, children, boxes, failed);
+                    flexed[p] = placed_main(p, w, boxes);
+                    co[p] = boxes[c].placed_size()[1] + Input::m(cn.mt) + Input::m(cn.mb);
                 } else if let Some(w) = owed[p] {
                     measure(c, w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
                 }
@@ -8545,7 +8706,7 @@ fn measure_flex(
                 at += each_auto; // auto main-start margin
             }
             at += ml_lead[p];
-            let m_size = if main_is_x { boxes[c].w } else { flexed[p].unwrap_or(boxes[c].h) };
+            let m_size = flexed[p].unwrap_or(if main_is_x { boxes[c].w } else { boxes[c].h });
             // `at` is the item's abstract border-box start (from main-start). A forward axis maps it
             // straight off the near edge; a reversed axis mirrors it within the main extent (main-start is
             // the far physical edge).
@@ -8559,7 +8720,7 @@ fn measure_flex(
             // cross-end-side). `auto_margin_split`: both auto centre, one auto pushes to the other edge, and
             // an over-constrained item (leftover <= 0) sits flush at the cross-start with a negative trail.
             let cross_margins = (auto & 0b1100 != 0).then(|| {
-                let cross_box = if main_is_x { boxes[c].h } else { boxes[c].w };
+                let cross_box = boxes[c].placed_size()[usize::from(main_is_x)];
                 let lead_m = cl_lead[p];
                 auto_margin_split(auto & 4 != 0, auto & 8 != 0, lead_m, co[p] - cross_box - lead_m, lc, cross_box)
             });
@@ -8644,7 +8805,7 @@ fn measure_flex(
     set_item_baselines(&n, &mut boxes[i], first, last);
     boxes[i].clamped_h = clamped;
     let top = CMargin::of(Input::m(n.mt));
-    MInfo { top, top_only: top, bottom: CMargin::of(Input::m(n.mb)), collapse_through: false }
+    MInfo::apart(top, CMargin::of(Input::m(n.mb)))
 }
 
 // An item laid out as tall as its line or its area stretches it: that is the WRAPPER's height, not a declared one — a table
@@ -8745,8 +8906,11 @@ struct TableGrid {
     captions: Vec<usize>,
     c_count: usize,
     // …and which of those columns are one with a column beside them (`merged_columns`): no width of their own, and no
-    // spacing.
+    // spacing — as one that collapsed has neither, once the columns are sized (`collapse_columns`).
     merged: Vec<bool>,
+    // …and the rows and the columns of `visibility: collapse`, their groups' among them: none of either where none is.
+    collapsed_rows: Vec<bool>,
+    collapsed_columns: Vec<bool>,
 }
 impl TableGrid {
     // How many columns of `from..to` stand on their own, and how much spacing `sp` leaves between those.
@@ -8760,6 +8924,21 @@ impl TableGrid {
     fn gaps(&self, sp: f64) -> f64 {
         table_gaps(self.columns(0, self.c_count).max(self.c_count.min(1)), sp)
     }
+    fn row_collapsed(&self, ri: usize) -> bool {
+        self.collapsed_rows.get(ri).is_some_and(|&c| c)
+    }
+    // Whether the cell `k` of row `ri` spans a row or a column that collapsed.
+    fn cut(&self, ri: usize, k: &Input) -> bool {
+        self.collapsed_rows.get(ri..ri + k.cell_rowspan).is_some_and(|rows| rows.contains(&true))
+            || self.collapsed_columns.get(k.cell_col..k.cell_col + k.cell_colspan).is_some_and(|columns| columns.contains(&true))
+    }
+    // The collapsed columns taken out, each with its spacing, once they have their `widths`.
+    fn collapse_columns(&mut self, widths: &mut [f64]) {
+        for ci in (0..self.c_count).filter(|&ci| self.collapsed_columns[ci]) {
+            widths[ci] = 0.0;
+            self.merged[ci] = true;
+        }
+    }
 }
 // The columns no cell starts in, which only the ones that span reach, and no `<col>` gives a width: each is one with the
 // column before it (Chrome and Firefox; CSS Tables 3 §3.3.2 "Track merging" merges the ones spanned by the same cells alone,
@@ -8768,7 +8947,7 @@ impl TableGrid {
 // shares its width over every column.
 fn merged_columns(i: usize, rows: &[usize], c_count: usize, decls: Option<&TableColumnDecls>, inputs: &[Cell<Input>], children: &[Vec<usize>]) -> Vec<bool> {
     let n = inputs[i].get();
-    if n.table_fixed && !is_auto(n.width) {
+    if n.columns_fixed() {
         return vec![false; c_count];
     }
     let mut merged: Vec<bool> = (0..c_count).map(|ci| decls.is_none_or(|d| ci >= d.count || is_auto(d.spec[ci]) && !(d.pct[ci] > 0.0))).collect();
@@ -8781,6 +8960,11 @@ fn table_grid(i: usize, inputs: &[Cell<Input>], children: &[Vec<usize>], decls: 
     let mut rows: Vec<usize> = Vec::new();
     let mut row_group: Vec<Option<usize>> = Vec::new();
     let mut captions = Vec::new();
+    let (mut collapsed_rows, mut collapsed_columns) = (Vec::new(), Vec::new());
+    let collapse = |tracks: &mut Vec<bool>, range: std::ops::Range<usize>| {
+        tracks.resize(tracks.len().max(range.end), false);
+        tracks[range].fill(true);
+    };
     for &ch in &children[i] {
         // An OUT-OF-FLOW child is no part of the table's structure (§9.7) — not a row, not a caption. The walk
         // emits every one of them under the table, whichever table part it was written in.
@@ -8789,16 +8973,32 @@ fn table_grid(i: usize, inputs: &[Cell<Input>], children: &[Vec<usize>], decls: 
         }
         match inputs[ch].get().display {
             DISPLAY_TABLE_ROW_GROUP => {
+                let from = rows.len();
                 for &r in &children[ch] {
+                    if inputs[r].get().track_collapsed {
+                        collapse(&mut collapsed_rows, rows.len()..rows.len() + 1);
+                    }
                     rows.push(r);
                     row_group.push(Some(ch));
                 }
+                // (…all of them, one of `visibility: visible` too: Chrome and Firefox)
+                if inputs[ch].get().track_collapsed {
+                    collapse(&mut collapsed_rows, from..rows.len());
+                }
             }
             DISPLAY_TABLE_ROW => {
+                if inputs[ch].get().track_collapsed {
+                    collapse(&mut collapsed_rows, rows.len()..rows.len() + 1);
+                }
                 rows.push(ch);
                 row_group.push(None);
             }
-            DISPLAY_TABLE_COLUMN => {}
+            DISPLAY_TABLE_COLUMN => {
+                let k = inputs[ch].get();
+                if k.track_collapsed {
+                    collapse(&mut collapsed_columns, k.cell_col..k.cell_col + k.cell_colspan);
+                }
+            }
             _ => captions.push(ch),
         }
     }
@@ -8830,7 +9030,13 @@ fn table_grid(i: usize, inputs: &[Cell<Input>], children: &[Vec<usize>], decls: 
         }
     }
     let merged = merged_columns(i, &rows, c_count, decls, inputs, children);
-    Some(TableGrid { rows, row_group, captions, c_count, merged })
+    if !collapsed_rows.is_empty() {
+        collapsed_rows.resize(rows.len(), false);
+    }
+    if !collapsed_columns.is_empty() {
+        collapsed_columns.resize(c_count, false);
+    }
+    Some(TableGrid { rows, row_group, captions, c_count, merged, collapsed_rows, collapsed_columns })
 }
 // The border-spacing gaps around and between the columns / rows — (count + 1) of them. Zero for a
 // border-COLLAPSE table (its shared edges are the cells' own halved borders, the outer ones the table's).
@@ -9167,13 +9373,18 @@ fn table_intrinsic_widths(
     let floor = caption_floor(&g.captions, inputs, runs, run_texts, grids, children)?;
     // …and one that sizes its columns with no look at their content, for a width that is a share of its container's, wants
     // whatever there is to share (Chrome and Firefox: a float around `table-layout: fixed; width: 100%` fills its own).
-    if n.table_fixed && (!is_auto(n.pct_sizes[0]) || n.pct_math[0] != NO_MATH) {
+    let fixed_least = || {
         let least: f64 = fixed_column_widths(&fixed_columns(&g, n.sp_x, decls.as_ref(), inputs, children), 0.0).iter().sum();
-        return Some(((least + g.gaps(n.sp_x) + n.decl_edges_x).max(floor), ALL_THE_ROOM));
+        (least + g.gaps(n.sp_x) + n.decl_edges_x).max(floor)
+    };
+    if n.table_fixed && (!is_auto(n.pct_sizes[0]) || n.pct_math[0] != NO_MATH) {
+        return Some((fixed_least(), ALL_THE_ROOM));
     }
     let cols = table_columns(&g, n.sp_x, decls.as_ref(), inputs, runs, run_texts, grids, children)?;
     // An intrinsic CONTRIBUTION reads the table's own edges basis-less, like every other box's (`decl_edges_x`).
-    Some(table_min_max_with_caption(&n, &g, &cols, floor, n.decl_edges_x))
+    let (min, max) = table_min_max_with_caption(&n, &g, &cols, floor, n.decl_edges_x);
+    // (…and one whose width is a keyword needs no more than its columns declare: Chrome and Firefox)
+    Some((if n.columns_fixed() { fixed_least() } else { min }, max))
 }
 // The border-box width a table's CAPTION requires of it: the caption's MARGIN box
 // spans the table's border box (§17.4), and what it cannot be squeezed below is its own min-content contribution
@@ -9228,11 +9439,58 @@ fn table_min_max_with_caption(n: &Input, g: &TableGrid, cols: &TableCols, floor:
             non_pct_max += cmax;
         }
     }
-    let mut pct_max = pct_implied;
-    if sum_pct > 0.0 && sum_pct < 1.0 {
+    // (…its columns' own widths alone for one of `width: max-content`: Chrome and Firefox)
+    let mut pct_max = if n.width_kw == 2 { 0.0 } else { pct_implied };
+    if n.width_kw != 2 && sum_pct > 0.0 && sum_pct < 1.0 {
         pct_max = pct_max.max(non_pct_max / (1.0 - sum_pct));
     }
     ((min_sum + frame).max(floor), (max_sum + frame).max(pct_max + frame).max(floor))
+}
+
+// A cell over `count` rows, from the row `first`, as tall as `height`.
+struct RowSpan {
+    first: usize,
+    count: usize,
+    height: f64,
+}
+// The rows' heights, grown for the cells that span them: what each needs past the rows it covers and the spacing between
+// them, the shorter spans first, is shared by the rows of an `auto` height as tall as they are, or those of a
+// `declared` one where nothing else has a height — or taken by the last, where nothing has any (Chrome and Firefox:
+// 60px over rows of 10 and 20 makes them 20 and 40, over 10 and none 60 and 0). The rows another such cell starts in
+// take it before any, alike (Chrome; Firefox where one is of no height).
+fn grow_spanned_rows(spans: &mut [RowSpan], row_h: &mut [f64], declared: &[bool], sp: f64) {
+    if spans.is_empty() {
+        return;
+    }
+    let mut starts = vec![false; row_h.len()];
+    for span in spans.iter() {
+        starts[span.first] = true;
+    }
+    spans.sort_by_key(|s| s.count);
+    for &mut RowSpan { first, count, height } in spans {
+        let rows = first..first + count;
+        let short = height - row_h[rows.clone()].iter().sum::<f64>() - (count - 1) as f64 * sp;
+        if short <= 0.0 {
+            continue;
+        }
+        let pick = |wanted: &dyn Fn(usize) -> bool| rows.clone().filter(|&ri| wanted(ri)).collect::<Vec<_>>();
+        let started = pick(&|ri| ri != first && starts[ri] && !declared[ri]);
+        if !started.is_empty() {
+            for &ri in &started {
+                row_h[ri] += short / started.len() as f64;
+            }
+            continue;
+        }
+        let auto = pick(&|ri| row_h[ri] > 0.0 && !declared[ri]);
+        let sharing = if auto.is_empty() { pick(&|ri| row_h[ri] > 0.0) } else { auto };
+        let whole: f64 = sharing.iter().map(|&ri| row_h[ri]).sum();
+        for &ri in &sharing {
+            row_h[ri] += short * row_h[ri] / whole;
+        }
+        if sharing.is_empty() {
+            row_h[rows.end - 1] += short;
+        }
+    }
 }
 
 fn measure_table(
@@ -9255,24 +9513,24 @@ fn measure_table(
     let (sx, sy) = (n.sp_x, n.sp_y);
     let bail = |failed: &std::cell::Cell<bool>| {
         failed.set(true);
-        MInfo { top: CMargin::of(0.0), top_only: CMargin::of(0.0), bottom: CMargin::of(0.0), collapse_through: false }
+        MInfo::apart(CMargin::new(), CMargin::new())
     };
 
     // The row / column structure the walk emitted (`table_grid`) and every column's sizing inputs from the
     // cells' own intrinsic widths (`table_columns`).
     let decls = table_col_decls(&n, grids);
-    let g = match table_grid(i, inputs, children, decls.as_ref()) {
+    let mut g = match table_grid(i, inputs, children, decls.as_ref()) {
         Some(g) => g,
         None => return bail(failed),
     };
-    let (rows, row_group, captions, c_count) = (&g.rows, &g.row_group, &g.captions, g.c_count);
-    let r_count = rows.len();
+    let c_count = g.c_count;
+    let r_count = g.rows.len();
     // (…a table of no column spaces nothing: its rows — empty ones, all of them — stack as tall as they declare and no
     // more, with no spacing between or around them; Chrome makes one 20px row in a `border-spacing: 5px` table 20 tall)
     let (sx, sy) = if c_count == 0 { (0.0, 0.0) } else { (sx, sy) };
     // `table-layout: fixed` sizes the columns from the first row's declarations alone, so it measures NO cell —
     // the per-column min/max-content pass is only for the content algorithm.
-    let fixed = n.table_fixed && !is_auto(n.width);
+    let fixed = n.columns_fixed();
     let cols = if fixed {
         None
     } else {
@@ -9284,7 +9542,7 @@ fn measure_table(
 
     // A CAPTION (§17.4 — a block box spanning the table WRAPPER) that needs more than the table floors its
     // border-box width, so the columns share out what is left inside that.
-    let cap_floor = match caption_floor(captions, inputs, runs, run_texts, grids, children) {
+    let cap_floor = match caption_floor(&g.captions, inputs, runs, run_texts, grids, children) {
         Some(v) => v,
         None => return bail(failed),
     };
@@ -9293,23 +9551,33 @@ fn measure_table(
     // where `w` already is the used border box. A table whose columns then OVERFLOW that width simply grows:
     // it self-sizes from its tracks below, rather than letting the cells spill out of the box that is supposed
     // to contain them.
-    let border_w = if n.self_sizes && is_auto(n.width) {
-        // Its own min/max-content (a fixed table never reaches here: it has a declared width).
-        let (imin, imax) = match cols.as_ref().map(|c| table_min_max(&n, &g, c)) {
-            Some(v) => v,
-            None => return bail(failed),
-        };
-        own_used_width(&n, imin.max(w.min(imax)))
-    } else {
-        w
+    let border_w = match &cols {
+        Some(cols) if n.self_sizes && is_auto(n.width) => {
+            let (imin, imax) = table_min_max(&n, &g, cols);
+            own_used_width(&n, imin.max(w.min(imax)))
+        }
+        _ => w,
     };
     let content_w = n.content_w(border_w.max(cap_floor));
     let gaps = g.gaps(sx);
     let assignable = (content_w - gaps).max(0.0);
-    let col_w = match &cols {
+    let mut col_w = match &cols {
         Some(c) => distribute_columns(c, assignable),
         None => fixed_column_widths(&fixed_columns(&g, sx, decls.as_ref(), inputs, children), assignable),
     };
+    let span_w = |g: &TableGrid, col_w: &[f64], k: &Input| -> f64 {
+        let end = k.cell_col + k.cell_colspan; // `table_grid` validated the span against the column count
+        col_w[k.cell_col..end].iter().sum::<f64>() + g.spacing_within(k.cell_col, end, sx)
+    };
+    // A column of `visibility: collapse` is sized as any other, and so are the rows by the cells in it: it is taken out of
+    // what they came to, with its spacing, and the cells that span it are cut to what is left (CSS 2 §17.5.5).
+    let uncut_grid_w = col_w.iter().sum::<f64>() + g.gaps(sx);
+    let uncut = (!g.collapsed_columns.is_empty()).then(|| {
+        let widths: Vec<f64> = g.rows.iter().flat_map(|&r| &children[r]).map(|&c| span_w(&g, &col_w, &inputs[c].get())).collect();
+        g.collapse_columns(&mut col_w);
+        widths
+    });
+    let (g, rows, row_group, captions) = (&g, &g.rows, &g.row_group, &g.captions);
 
     // Then each cell's subtree, at its COLUMN (span) width and with NO height imposed — what its content comes
     // to is what the rows are sized from below — in a fresh float context. The cell's own declared width does not
@@ -9318,11 +9586,13 @@ fn measure_table(
     // it — so the CAPTION, which spans that box, is laid out before the rows: the height it takes is height the
     // rows do NOT get (a table told to be 120 tall holds its caption inside that 120, as Chrome does).
     let sum_col: f64 = col_w.iter().sum();
-    let grid_w = sum_col + gaps;
+    let grid_w = sum_col + g.gaps(sx);
     // With NO columns the tracks say nothing about the width: a populated table's columns have already shared
     // out whatever it was given (so `grid_w` carries it back), while an empty one keeps the width it resolved —
     // its declaration, or the box it was handed — floored by its caption.
-    let table_w = if c_count == 0 { border_w.max(cap_floor) } else { (grid_w + n.edges_x()).max(cap_floor) };
+    // (…and a caption spans the columns taken out as well: Firefox, and Chrome in a flex container or out of flow)
+    let spanned_w = if captions.is_empty() { grid_w } else { uncut_grid_w };
+    let table_w = if c_count == 0 { border_w.max(cap_floor) } else { (spanned_w + n.edges_x()).max(cap_floor) };
     // (…and its ratio makes its height of that one, its content past its `max-width` aside unless that is its `min-width`)
     let (least, most) = n.width_bounds();
     let n = declared.with_ratio_height(if n.content_bound(0) { table_w } else { clamp_min_max(table_w, least, most) });
@@ -9337,16 +9607,26 @@ fn measure_table(
     let cells_w = n.content_w(table_w);
     // (…with NO column the row spans the table's content box: an empty `<tbody>` alone in a table is that wide.)
     let row_w = if c_count == 0 { cells_w } else { sum_col + g.spacing_within(0, c_count, sx) };
+    let offset_in = |b: usize, across: f64| {
+        let mut n = inputs[b].get();
+        n.set_relative_insets(across, f64::NAN);
+        inputs[b].set(n);
+    };
     for (ri, &r) in rows.iter().enumerate() {
-        inputs[r].set(inputs[r].get().with_relative_insets(row_w, f64::NAN));
+        offset_in(r, row_w);
         if let Some(g) = row_group[ri] {
-            inputs[g].set(inputs[g].get().with_relative_insets(cells_w, f64::NAN));
+            offset_in(g, cells_w);
         }
         for &c in &children[r] {
-            let k = inputs[c].get();
+            let mut k = inputs[c].get();
             if k.out_of_flow == 0 {
-                let k = if k.has_percent_edges() { k.with_percent_sizes(cells_w, f64::NAN) } else { Input { basis_w: cells_w, ..k } };
-                inputs[c].set(k.with_relative_insets(row_w, f64::NAN));
+                if k.has_percent_edges() {
+                    k = k.with_percent_sizes(cells_w, f64::NAN);
+                } else {
+                    k.basis_w = cells_w;
+                }
+                k.set_relative_insets(row_w, f64::NAN);
+                inputs[c].set(k);
             }
         }
     }
@@ -9366,7 +9646,9 @@ fn measure_table(
         if h > 0.0 { h } else { f64::NAN }
     };
     for &cap in captions {
-        inputs[cap].set(inputs[cap].get().with_percent_sizes(table_w, f64::NAN).with_relative_insets(table_w, offset_h));
+        let mut k = inputs[cap].get().with_percent_sizes(table_w, f64::NAN);
+        k.set_relative_insets(table_w, offset_h);
+        inputs[cap].set(k);
         resolve_keyword_bounds(cap, table_w, inputs, runs, run_texts, grids, children, failed);
         let k = inputs[cap].get();
         // Its used width fills the wrapper, and is sized from its own content for ONE reason: an intrinsic-size
@@ -9413,16 +9695,11 @@ fn measure_table(
     }
     let caption_h = caption_top_h + caption_bottom_h;
 
-    let span_w = |c: usize| -> f64 {
-        let k = inputs[c].get();
-        let end = k.cell_col + k.cell_colspan; // `table_grid` validated the span against the column count
-        col_w[k.cell_col..end].iter().sum::<f64>() + g.spacing_within(k.cell_col, end, sx)
-    };
     // (…and the width each whose contents do not stand so is still to be laid out at, once its row has a height)
     let mut owed: Vec<Option<f64>> = Vec::new();
     for &r in rows {
         for &c in &children[r] {
-            let cw = span_w(c);
+            let cw = uncut.as_ref().map_or_else(|| span_w(g, &col_w, &inputs[c].get()), |widths| widths[owed.len()]);
             let (_, stands) = measure_box(c, cw, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed);
             owed.push((!stands).then_some(cw));
         }
@@ -9433,8 +9710,8 @@ fn measure_table(
     // floored by what the row itself declared. A cell aligned on the BASELINE contributes differently: the row's
     // baseline is the deepest first-baseline among those cells, each then drops so its own baseline reaches it, and
     // the row must hold the lowest resulting cell bottom — so those are deferred until the row's baseline is known.
-    // A cell that SPANS rows sizes none of them on its own: it joins its FIRST row's baseline group, and whatever
-    // the rows it covers come up short of grows the LAST one it touches.
+    // A cell that SPANS rows sizes none of them on its own: it joins its FIRST row's baseline group, and what the rows it
+    // covers come up short of is shared among them once they all have a height (`grow_spanned_rows`).
     // A PERCENTAGE row height resolves against what the rows share out — the imposed content height less the
     // spacing around and between them — and only when that height is definite; the percentages are taken in
     // RENDER order (header, body, footer — the order the rows arrive in) and cannot overflow the basis (Chrome
@@ -9452,9 +9729,9 @@ fn measure_table(
     };
     let row_pct_basis = if imposed_h > 0.0 { (imposed_h - table_gaps(r_count, sy)).max(0.0) } else { f64::NAN };
     let mut row_h = vec![0.0f64; r_count];
-    let mut row_declared = vec![false; r_count];
+    let mut row_declared = vec![false; r_count]; // (…of the row's own, or a cell's in it)
     let mut row_baseline = vec![0.0f64; r_count];
-    let mut spans: Vec<(usize, usize)> = Vec::new(); // (cell, its first row) — sized when it ENDS
+    let mut spans: Vec<RowSpan> = Vec::new();
     let mut pct_used = 0.0f64;
     for (ri, &r) in rows.iter().enumerate() {
         let rn = inputs[r].get();
@@ -9478,9 +9755,10 @@ fn measure_table(
                 row_baseline[ri] = row_baseline[ri].max(b);
             }
             if k.cell_rowspan > 1 {
-                spans.push((c, ri));
+                spans.push(RowSpan { first: ri, count: k.cell_rowspan.min(r_count - ri), height: boxes[c].h });
                 continue;
             }
+            row_declared[ri] |= !is_auto(k.decl_h);
             if base.is_some() {
                 baseline_cells.push(c);
             } else {
@@ -9495,19 +9773,8 @@ fn measure_table(
             h = h.max(boxes[c].h).max((row_baseline[ri] - base) + nat);
         }
         row_h[ri] = h;
-        // A spanning cell that ENDS on this row grows it by whatever the rows it covers are short of.
-        for &(c, start) in spans.iter() {
-            let end = (start + inputs[c].get().cell_rowspan - 1).min(r_count - 1);
-            if end != ri {
-                continue;
-            }
-            let have: f64 = (start..ri).map(|k| row_h[k] + sy).sum();
-            row_h[ri] = row_h[ri].max(boxes[c].h - have);
-        }
     }
-    // (…a row whose cells all span rows, or that holds none, is as tall as it declares, or nothing: what a spanning cell
-    // needs past the rows it covers goes to the last of them, above — Chrome: two `rowspan=2` cells over an empty row
-    // leave the first row 0 tall and the second 24)
+    grow_spanned_rows(&mut spans, &mut row_h, &row_declared, sy);
 
     // A declared table height TALLER than the grid is shared out over the rows — a click aimed at the visible
     // bottom of a cell has to land inside it. The surplus goes to the BODY group's AUTO rows in proportion to
@@ -9551,13 +9818,26 @@ fn measure_table(
     // have already been grown to fill it — to within the ulp the per-row `room * (row_h[i] / weight)` shares
     // come to — where the floor makes the grid EXACTLY the imposed height.
     let grid_h = (sum_row + table_gaps(r_count, sy)).max(imposed_h);
+    // …and the rows of `visibility: collapse`, sized as any others, are taken out of that, each with its spacing.
+    let uncut_h = (!g.collapsed_rows.is_empty()).then(|| row_h.clone());
+    let mut taken_h = 0.0;
+    for ri in (0..r_count).filter(|&ri| g.row_collapsed(ri)) {
+        taken_h += std::mem::take(&mut row_h[ri]) + sy;
+    }
+    let grid_h = grid_h - taken_h;
+    // (…how tall the rows a cell spans are, at these heights)
+    let span_h = |row_h: &[f64], ri: usize, spanned: usize, collapsed: usize| {
+        row_h[ri..ri + spanned].iter().sum::<f64>() + spanned.saturating_sub(collapsed + 1) as f64 * sy
+    };
+    let last_shown = |rows: std::ops::Range<usize>| rows.rev().find(|&ri| !g.row_collapsed(ri));
     let content_left = n.bl + n.pl;
     let content_top = n.bt + n.pt + caption_top_h;
 
     // Prefix sums (table-relative): a track's start is one border-spacing in, plus every earlier track + its
     // trailing spacing.
     let mut col_x = vec![0.0f64; c_count];
-    let mut acc = content_left + sx;
+    // (…at the inline start of a table its caption holds as wide as it was)
+    let mut acc = content_left + sx + if n.rtl != 0 { spanned_w - grid_w } else { 0.0 };
     for ci in 0..c_count {
         col_x[ci] = acc;
         acc += if g.merged[ci] { 0.0 } else { col_w[ci] + sx };
@@ -9566,12 +9846,13 @@ fn measure_table(
     let mut accy = content_top + sy;
     for ri in 0..r_count {
         row_top[ri] = accy;
-        accy += row_h[ri] + sy;
+        accy += if g.row_collapsed(ri) { 0.0 } else { row_h[ri] + sy };
     }
     let row_x = if c_count == 0 { content_left } else { col_x[0] };
 
     boxes[i].nid = n.nid;
     boxes[i].w = table_w;
+    boxes[i].taken_out = [uncut_grid_w - spanned_w, 0.0];
     boxes[i].h = grid_h + caption_h + n.edges_y();
 
     // Place the caption's MARGIN box at the table WRAPPER's border box (§17.4) — OUTSIDE the table's own
@@ -9611,10 +9892,7 @@ fn measure_table(
             boxes[ch].w = col_w[from..to].iter().sum::<f64>() + g.spacing_within(from, to, sx);
             boxes[ch].x = if n.rtl != 0 { 2.0 * row_x + row_w - x - boxes[ch].w } else { x };
             boxes[ch].y = content_top + if r_count > 0 { sy } else { 0.0 };
-            boxes[ch].h = match r_count {
-                0 => 0.0,
-                _ => row_top[r_count - 1] + row_h[r_count - 1] - row_top[0],
-            };
+            boxes[ch].h = last_shown(0..r_count).map_or(0.0, |last| row_top[last] + row_h[last] - row_top[0]);
             continue;
         }
         if cn.display != DISPLAY_TABLE_ROW_GROUP {
@@ -9635,12 +9913,12 @@ fn measure_table(
         boxes[ch].w = row_w;
         if let Some(f) = first {
             boxes[ch].y = row_top[f];
-            boxes[ch].h = row_top[last] + row_h[last] - row_top[f];
+            boxes[ch].h = last_shown(f..last + 1).map_or(0.0, |last| row_top[last] + row_h[last] - row_top[f]);
         } else {
             // An EMPTY group (a `<tbody>` with no rows — Discourse's topic list) is a zero-height box at the grid's
             // bottom edge, its trailing spacing included: where the flow stands once the rows are placed, before
             // an imposed height floors the grid.
-            boxes[ch].y = content_top + sum_row + table_gaps(r_count, sy);
+            boxes[ch].y = content_top + sum_row + table_gaps(r_count, sy) - taken_h;
             boxes[ch].h = 0.0;
         }
     }
@@ -9662,7 +9940,7 @@ fn measure_table(
         for &c in &children[r] {
             let k = inputs[c].get();
             let owed = owed.next().flatten();
-            let h = row_h[ri..ri + k.cell_rowspan].iter().sum::<f64>() + (k.cell_rowspan as f64 - 1.0) * sy;
+            let h = span_h(uncut_h.as_ref().unwrap_or(&row_h), ri, k.cell_rowspan, 0);
             let content_h = boxes[c].natural_h.unwrap_or(boxes[c].h);
             let definite = if is_auto(k.height) { imposed_h > 0.0 && h > content_h + 0.01 } else { h > 0.0 };
             if k.cell_pct_h_child && definite {
@@ -9699,7 +9977,15 @@ fn measure_table(
             let k = inputs[c].get();
             let (col, rs) = (k.cell_col, k.cell_rowspan);
             let content_h = boxes[c].natural_h.unwrap_or(boxes[c].h);
-            let h = row_h[ri..ri + rs].iter().sum::<f64>() + (rs as f64 - 1.0) * sy;
+            // (…one that starts in a collapsed row none of it: Chrome and Firefox)
+            let h = if g.row_collapsed(ri) { 0.0 } else { span_h(&row_h, ri, rs, (ri..ri + rs).filter(|&ri| g.row_collapsed(ri)).count()) };
+            // (…a cell across what collapsed cut to what is left of it: "the space normally taken up by the row or
+            // column [is] made available", and "contents of spanned rows and columns that intersect the collapsed" are
+            // clipped)
+            if g.cut(ri, &k) {
+                boxes[c].w = span_w(g, &col_w, &k);
+                boxes[c].clip |= CLIP_X | CLIP_Y;
+            }
             let shift = match k.cell_valign {
                 0 => (row_baseline[ri] - boxes[c].first_baseline.unwrap_or(row_baseline[ri])).max(0.0),
                 2 | 3 if h - content_h > 0.01 => {
@@ -9736,7 +10022,7 @@ fn measure_table(
         // it, whatever text they hold: a row of the UA's `middle` cells has no baseline of text — those of one that spans
         // rows only where all its cells do — else, for a row of none, its top.
         let content = content.or(spanning).or(reaching.filter(|_| ri + 1 == r_count).map(|edges| edges.map(|e| e - row_top[ri])));
-        let baseline = row_top[ri] + if aligned { row_baseline[ri] } else { content.map_or(0.0, |edges| n.synthesized_baseline(edges)) };
+        let baseline = row_top[ri] + if g.row_collapsed(ri) { 0.0 } else if aligned { row_baseline[ri] } else { content.map_or(0.0, |edges| n.synthesized_baseline(edges)) };
         table_baselines = Some((table_baselines.map_or(baseline, |(first, _)| first), baseline));
     }
 
@@ -9747,7 +10033,7 @@ fn measure_table(
     boxes[i].inline_block_baseline = boxes[i].first_baseline;
 
     let top = CMargin::of(Input::m(n.mt));
-    MInfo { top, top_only: top, bottom: CMargin::of(Input::m(n.mb)), collapse_through: false }
+    MInfo::apart(top, CMargin::of(Input::m(n.mb)))
 }
 
 // A box's (min-content, max-content) BORDER-box widths — CSS Sizing 3's intrinsic contribution, on the record tree. A
@@ -11002,14 +11288,13 @@ fn place(
     let b = boxes[i];
     boxes[i].rel = crate::writing_modes::physical_vec(outer.wm, [n.rel_x - n.chain_shift[0], n.rel_y - n.chain_shift[1]]);
     let own = outer.place(&mut boxes[i], [b.x + n.rel_x, b.y + n.rel_y, b.w, b.h], &n);
-    place_contents(i, &n, own, inputs, runs, run_texts, grids, children, boxes, failed);
+    place_contents(i, own, inputs, runs, run_texts, grids, children, boxes, failed);
 }
 // …and what a placed box holds: its own lines' fragments and text pieces, its children — in flow, from the frame it lays
 // them out in, `own`, or out of flow — and the anonymous blocks of an inline box broken around its block-level ones.
 #[allow(clippy::too_many_arguments)]
 fn place_contents(
     i: usize,
-    n: &Input,
     own: Frame,
     inputs: &[Cell<Input>],
     runs: &[Run],
@@ -11034,8 +11319,8 @@ fn place_contents(
             on_deep_stack(|| place(c, own, inputs, runs, run_texts, grids, children, boxes, failed));
         }
     }
-    if n.holds_block_parts {
-        block_part_frags(i, n, inputs, children, boxes);
+    if inputs[i].get().holds_block_parts {
+        block_part_frags(i, &inputs[i].get(), inputs, children, boxes);
     }
 }
 // The frame a box lays its children out in (writing_modes.rs), as `place` reaches it: where it is on the page — its
@@ -11408,7 +11693,8 @@ fn place_out_of_flow(
     drop(held);
     measure(c, w, imposed, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
     // (…the size it was laid out at, which a table's columns can have grown past the width asked)
-    let (w, h) = (boxes[c].w, boxes[c].h);
+    let size = [boxes[c].w, boxes[c].h];
+    let [w, h] = boxes[c].placed_size();
     let across = between.then(|| between_insets(w, [left, avail_w, cb_w], [ml, mr], [am & 1 != 0, am & 2 != 0], n.inset_self[0], !n.cb_block_axis_is_x));
     let down = between_v.then(|| between_insets(h, [top, avail_h, cb_h], [mt, mb], [am & 4 != 0, am & 8 != 0], n.inset_self[1], n.cb_block_axis_is_x));
     let [mx_lead, mx_trail] = across.map_or([ml, mr], |(_, margins)| margins);
@@ -11512,8 +11798,8 @@ fn place_out_of_flow(
     boxes[c].used_margins = if am != 0 { Some([my_lead, mx_trail, my_trail, mx_lead]) } else { None };
     boxes[c].area = area;
     let n = inputs[c].get();
-    let own = frame.place(&mut boxes[c], [x, y, w, h], &n);
-    place_contents(c, &n, own, inputs, runs, run_texts, grids, children, boxes, failed);
+    let own = frame.place(&mut boxes[c], [x, y, size[0], size[1]], &n);
+    place_contents(c, own, inputs, runs, run_texts, grids, children, boxes, failed);
 }
 
 // An `<svg>`'s `<foreignObject>` (walk.rs `foreign_object`), laid out at the border box its geometry gives it in the content
@@ -11542,7 +11828,7 @@ fn place_foreign(
     measure(c, across, down, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
     let page = Frame { origin: [boxes[parent].x + left, boxes[parent].y + top], wm: crate::writing_modes::WM_HORIZONTAL_TB, size: room };
     let own = page.place(&mut boxes[c], [x, y, w, h], &n);
-    place_contents(c, &n, own, inputs, runs, run_texts, grids, children, boxes, failed);
+    place_contents(c, own, inputs, runs, run_texts, grids, children, boxes, failed);
 }
 
 // Resolve a block's BORDER-BOX width against containing-block content width `cb_w`. auto → fill the CB
@@ -11797,7 +12083,6 @@ mod tests {
             strut_asc: 0.0,
             float_kind: 0,
             clear: 0,
-            takes_clearance: false,
             starts_bfc: false,
             flex_justify: 0,
             flex_main_gap: 0.0,
@@ -11904,6 +12189,8 @@ mod tests {
             row_height: f64::NAN,
             row_pct: f64::NAN,
             row_rank: 1,
+            track_collapsed: false,
+            first_line: false,
             table_fixed: false,
             flex_stretch: false,
             flex_dir_reverse: false,
