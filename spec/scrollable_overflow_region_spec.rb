@@ -497,4 +497,19 @@ RSpec.describe 'the scrollable overflow region' do
         [[1024, 66]]
     )
   end
+
+  # A margin that collapsed through the end of the last child is still in the flow the scroller holds, which its end padding
+  # follows — once, where an empty child is what it collapsed through.
+  it 'counts a margin that collapsed out of the last child, or of an empty float' do
+    expect_regions(
+      '<div class="m" style="overflow:auto;height:60px"><div><p>a</p><p>b</p></div></div>' =>
+        [[1024, 92]],
+      '<div class="m" style="overflow:auto;height:60px;padding:10px"><div><div><p>a</p><p>b</p></div></div></div>' =>
+        [[1024, 112]],
+      '<div class="m" style="overflow:auto;height:60px"><p>a</p><p>b</p><p></p></div>' =>
+        [[1024, 92]],
+      '<div class="m" style="overflow:auto;height:60px"><div style="height:50px"></div><div style="float:left;height:0;width:50px;margin-bottom:30px"></div></div>' =>
+        [[1024, 80]]
+    )
+  end
 end

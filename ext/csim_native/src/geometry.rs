@@ -12,6 +12,7 @@ use crate::layout::{Box, CB_RECT, CLIP_SCROLLS, OOF_FIXED, POSITION_STICKY};
 use crate::rendered::{contents_skipped, Skips};
 use crate::walk::WalkDisplay;
 use style::servo_arc::Arc;
+use style::computed_values::float::T as Float;
 use style::properties::ComputedValues;
 use style::values::computed::Length;
 use style::values::specified::box_::{Display, DisplayInside, DisplayOutside};
@@ -1281,7 +1282,12 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
         // place the flow gave it, its own relative shift taken back off)
         let m = if margin_box_applies(arena, c) { b.edges.map_or([0.0; 4], |e| [e[8], e[9], e[10], e[11]]) } else { [0.0; 4] };
         let [fx, fy] = [b.x - b.rel[0], b.y - b.rel[1]];
-        union(&mut e.inflow, [fx - m[3], fy - m[0], fx + b.w + m[1], fy + b.h + m[2]]);
+        // (…but for the end margin of an empty one in the flow, which may have collapsed through it: the flow's end,
+        // `line_rect`, has it)
+        let floated = || box_style(arena, c).is_some_and(|s| s.get_box().clone_float() != Float::None);
+        let through = b.h == 0.0 && laid(arena, node).is_some_and(|b| b.line_rect.is_some()) && !floated();
+        let end = if through { 0.0 } else { m[2] };
+        union(&mut e.inflow, [fx - m[3], fy - m[0], fx + b.w + m[1], fy + b.h + end]);
     }
     // (…the root's content the absolute elements in the top layer too, its siblings as they are rendered: Chrome, a popover
     // at `top: 2000px` in a 1000px `overflow: auto` box leaves the box 1000 tall and makes the page 2034)
