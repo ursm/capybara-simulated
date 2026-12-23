@@ -113,7 +113,17 @@ fn pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, paints: bool) -> Result<(), 
     if !paints && laid_out(arena) {
         return Ok(());
     }
+    // (…nor where what moved is nothing a walk reads: a class no rule names, an attribute of the page's own)
+    let held = arena.laid_out_at.is_some() && arena.layout_root == Some(root);
+    let stamp = stamp_of(arena, root);
     arena.laid_out_at = Some(layout_state(arena));
+    if !paints && held && !arena.verify_layout_reuse {
+        let generation = crate::font_resolve::generation(scope, cid);
+        if dom(scope).walk_reuse.get(&cid).is_some_and(|reuse| reuse.stands(generation, stamp)) {
+            return Ok(());
+        }
+    }
+    let arena = realm(scope, cid);
     arena.layout_counts.passes += 1;
     // (…a root of `display: none` has no box, and nothing below it one: no page the walk declines, but an empty one)
     if crate::style::primary_style(arena, root).is_some_and(|s| s.get_box().clone_display().is_none()) {
@@ -126,13 +136,19 @@ fn pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, paints: bool) -> Result<(), 
         match declined {
             None => {
                 counts.walked += 1;
-                return Ok(());
+                // (…laid out again where a style the walk itself computed, a control's placeholder's, asked a container
+                // nothing had laid out to answer it)
+                return if crate::container_queries::settle_read(scope, cid) { pass(scope, cid, paints) } else { Ok(()) };
             }
             Some(why) => *counts.declined.entry(why).or_default() += 1,
         }
     }
     crate::geometry::lay_out_root_alone(scope, cid, root);
     Ok(())
+}
+// When anything in `root`'s flat subtree last changed in a way a walk reads (`NodeData::stamp`).
+fn stamp_of(arena: &RealmArena, root: NodeId) -> u64 {
+    arena.get(root).map_or(u64::MAX, |n| n.stamp.get())
 }
 // The whole pass the Rust walk builds from the arena and the style engine — its records, runs and tables — laid out
 // against the realm's viewport (viewport.rs, the root placed natively): why it declined, or None for one built. The faces
@@ -239,7 +255,10 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
     let (icb_wm, root_rtl) = (walk::principal_wm(arena, root), walk::principal_rtl(arena, root));
     // (…splicing back from the last kept pass what did not change since it: `Walk::splice`; under the check, the pass is
     // walked whole as well, and the two held against each other)
-    let (maths, prior) = d.walk_reuse.entry(cid).or_default().for_walk(generation);
+    let reuse = d.walk_reuse.entry(cid).or_default();
+    // (…and, under the check, whether the last pass would have been left standing: `pass`)
+    let stands = check && arena.layout_root == Some(root) && arena.viewport == [basis.w, basis.h] && reuse.stands(generation, stamp_of(arena, root));
+    let (maths, prior) = reuse.for_walk(generation);
     let (built, whole) = loop {
         arena.faces.with(|faces| faces.at_generation(generation));
         let built = on_deep_stack(|| walk::build(arena, engine, root, basis, &arena.faces, maths, prior));
@@ -253,7 +272,8 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
     // (…a whole walk that could not build what the spliced one built — it asked for a face, a box, or declined — is a
     // difference as much as a record that differs: the spliced one got past what the whole walk met)
     let mismatch = match (&built, &whole) {
-        (Outcome::Built(spliced), Some(Outcome::Built(whole))) => walk_reuse::splice_mismatch(spliced, whole),
+        (Outcome::Built(spliced), Some(Outcome::Built(whole))) => walk_reuse::reuse_mismatch(spliced, whole, "spliced")
+            .or_else(|| walk_reuse::reuse_mismatch(prior.filter(|_| stands)?, whole, "left standing")),
         (Outcome::Built(_), Some(_)) => Some("the whole walk built no pass".to_owned()),
         _ => None,
     };
@@ -314,6 +334,7 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
         on_deep_stack(|| crate::layout::layout_block(inputs, &runs, &run_texts, &grids, &inlines, &maths.values, f64::NAN, f64::NAN, basis.w, basis.h, icb_wm, root_rtl))
     });
     let mismatch = measure.mismatch.take().or_else(|| out.differs_from(&afresh?));
+    let traits: Vec<walk::Traits> = extents.iter().map(|e| e.traits).collect();
     let reuse = dom(scope).walk_reuse.entry(cid).or_default();
     reuse.measure = measure;
     reuse.maths = maths;
@@ -334,17 +355,14 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
         return Ok(Pass::Mismatch(why));
     }
     let crate::layout::Outcome::LaidOut(mut laid) = out else { return Ok(Pass::Declined("native declined".to_owned())) };
-    // (…and each box's `position`, which the walk read off the same style: the writer's own question of it, answered
-    // by the style engine here — and the root and the viewport the geometry reads the boxes against)
+    // (…and what the walk read of each box's style for the geometry)
+    for (b, traits) in laid.boxes.iter_mut().zip(traits) {
+        (b.position, b.traits) = (traits.position, traits.flags);
+    }
     // (…each scroller's anchor held on the boxes this pass replaces, and the offsets it moved its scrollers to on them:
     // scroll_anchoring.rs)
     let mut anchored = Vec::new();
     if let Some(arena) = dom(scope).arena.enter_known(cid) {
-        for b in laid.boxes.iter_mut().filter(|b| b.nid >= 0.0) {
-            b.position = NodeId::from_i64(b.nid as i64)
-                .and_then(|id| crate::geometry::box_style(arena, id))
-                .map_or(0, |s| walk::position_code(s.get_box().clone_position()));
-        }
         crate::scroll_anchoring::hold(arena);
         arena.begin_layout(root, [basis.w, basis.h]);
         crate::geometry::store_layout(arena, &laid, &inputs, &inline_nids, &tall);

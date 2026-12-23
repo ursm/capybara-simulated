@@ -131,12 +131,25 @@ struct ParseKey {
 }
 const PARSED_LIMIT: usize = 64;
 
-// A parse kept (`SheetStore::parsed`): the sheet, whether its text may ask a container its size (container_queries.rs
-// `asks`), and what each `@import` it asked for answered as it landed, in the order it asked — none for a sheet that
-// asked for none.
+// What the engine asks of a sheet's text without walking its rules, read off it once a parse: whether it may ask a
+// container its size (container_queries.rs `asks`), and whether it reads a shadow host's descendants
+// (`host_reads_descendants`).
+#[derive(Clone, Copy)]
+struct Reads {
+    containers: bool,
+    host_has: bool,
+}
+impl Reads {
+    fn of(css: &str) -> Reads {
+        Reads { containers: crate::container_queries::asks(css), host_has: host_reads_descendants(css) }
+    }
+}
+
+// A parse kept (`SheetStore::parsed`): the sheet, what its text reads, and what each `@import` it asked for answered as
+// it landed, in the order it asked — none for a sheet that asked for none.
 struct Kept {
     sheet: DocumentStyleSheet,
-    asks: bool,
+    reads: Reads,
     imports: Rc<[Landed]>,
 }
 // …one of those `@import`s: where its rule is among the sheet's, the media list its sheet was made with, what answered
@@ -157,13 +170,13 @@ struct Answer {
     css: Option<(u64, usize)>,
     quirks: bool,
 }
-// A sheet's `@import`s under way: where it is kept once they all have landed, whether its text may ask a container,
+// A sheet's `@import`s under way: where it is kept once they all have landed, what its text reads,
 // where each rule is among its rules and what landed for it — and, for one made of a kept parse (`interim`), that
 // parse, as long as every one so far answered as that parse's did. Let go of where an import's sheet asks for imports
 // of its own, or CSSOM reaches the sheet (`own`): it is never kept.
 struct Track {
     key: ParseKey,
-    asks: bool,
+    reads: Reads,
     indices: Vec<usize>,
     landed: Vec<Option<Landed>>,
     from: Option<(DocumentStyleSheet, Rc<[Landed]>)>,
@@ -469,7 +482,7 @@ impl SheetStore {
             return Some((was, kept, stored.version));
         }
         let (sheet, version) = (stored.sheet.clone(), stored.version);
-        let kept = Kept { sheet: sheet.clone(), asks: track.asks, imports: track.landed.into_iter().flatten().collect() };
+        let kept = Kept { sheet: sheet.clone(), reads: track.reads, imports: track.landed.into_iter().flatten().collect() };
         self.keep(track.key, kept);
         Some((sheet.clone(), sheet, version))
     }
@@ -492,14 +505,14 @@ impl SheetStore {
         };
         let key_base_free = key.base.is_none();
         let before = self.pending.borrow().len();
-        let (sheet, asks, shared, track) = match self.parsed.get(&key) {
-            Some(kept) if kept.imports.is_empty() => (kept.sheet.clone(), kept.asks, true, None),
+        let (sheet, reads, shared, track) = match self.parsed.get(&key) {
+            Some(kept) if kept.imports.is_empty() => (kept.sheet.clone(), kept.reads, true, None),
             Some(kept) => {
                 let (sheet, from) = (self.interim(lock, source, quirks, kept, id, version), (kept.sheet.clone(), kept.imports.clone()));
                 let indices = from.1.iter().map(|l| l.index).collect::<Vec<_>>();
                 let landed = indices.iter().map(|_| None).collect();
-                let track = Track { key, asks: kept.asks, indices, landed, from: Some(from) };
-                (sheet, track.asks, true, Some(Box::new(track)))
+                let track = Track { key, reads: kept.reads, indices, landed, from: Some(from) };
+                (sheet, track.reads, true, Some(Box::new(track)))
             }
             None => {
                 let url = UrlExtraData::from(url::Url::parse(&source.base).unwrap_or_else(|_| url::Url::parse("about:blank").unwrap()));
@@ -513,14 +526,14 @@ impl SheetStore {
                 let loader = Loader { pending: &self.pending, chain, referrer };
                 let sheet = parse_sheet(lock, &source.css, url, Origin::Author, media, imports, Some(&loader), mode(quirks));
                 let sheet = DocumentStyleSheet(Arc::new(sheet));
-                let asks = crate::container_queries::asks(&source.css);
+                let reads = Reads::of(&source.css);
                 // (…kept at once where it asked for no import — its rules are all it will ever have — and once its imports
                 // have landed where it did, which their rules are told apart by)
                 let mut pending = self.pending.borrow_mut();
                 if pending.len() == before {
                     drop(pending);
-                    self.keep(key, Kept { sheet: sheet.clone(), asks, imports: Rc::from([]) });
-                    (sheet, asks, true, None)
+                    self.keep(key, Kept { sheet: sheet.clone(), reads, imports: Rc::from([]) });
+                    (sheet, reads, true, None)
                 } else {
                     let guard = lock.read();
                     let rules = sheet.0.contents.read_with(&guard).rules(&guard);
@@ -531,18 +544,18 @@ impl SheetStore {
                             p.of = Some((id, version, slot));
                         }
                         let landed = indices.iter().map(|_| None).collect();
-                        Box::new(Track { key, asks, indices, landed, from: None })
+                        Box::new(Track { key, reads, indices, landed, from: None })
                     });
                     drop(guard);
-                    (sheet, asks, false, track)
+                    (sheet, reads, false, track)
                 }
             }
         };
-        self.asks_containers |= asks;
+        self.asks_containers |= reads.containers;
         let rebase = key_base_free.then(|| UrlExtraData::from(url::Url::parse(&source.base).unwrap_or_else(|_| url::Url::parse("about:blank").unwrap())));
         StoredSheet {
             sheet,
-            host_has: host_reads_descendants(&source.css),
+            host_has: reads.host_has,
             version,
             constructed: source.constructed,
             imported: false,

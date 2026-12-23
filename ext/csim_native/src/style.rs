@@ -312,6 +312,11 @@ pub(crate) struct StyleEngine {
     lazy_ruled: Vec<PseudoElement>,
     lazy_visited: RefCell<Vec<(NodeId, Option<Arc<ComputedValues>>)>>,
     lazy_styles: LazyStyles,
+    // The elements whose lazy pseudo-elements a layout walk laid out (`RealmArena::walked_lazily`) that the traversal has
+    // restyled since (`stamp_walked_lazily`).
+    walked_restyled: RefCell<Vec<NodeId>>,
+    // …and how many such elements there were when those no longer rendered were last let go of.
+    walked_pruned: Cell<usize>,
     // The elements the traversal found rendered that were `display: none`: their pseudo-elements' styles before it are no
     // before-change styles, there having been none to see.
     redisplayed: RefCell<rustc_hash::FxHashSet<NodeId>>,
@@ -726,6 +731,8 @@ impl StyleEngine {
             lazy_ruled: Vec::new(),
             lazy_visited: Default::default(),
             lazy_styles: Default::default(),
+            walked_restyled: Default::default(),
+            walked_pruned: Default::default(),
             redisplayed: Default::default(),
             values_displayed: Cell::new(false),
             root_font_moved: Cell::new(false),
@@ -815,6 +822,7 @@ impl StyleEngine {
         self.animated_pseudos.borrow_mut().clear();
         self.lazy_visited.borrow_mut().clear();
         self.lazy_styles.clear();
+        self.walked_restyled.borrow_mut().clear();
         self.redisplayed.borrow_mut().clear();
         self.snapshots.clear();
         self.shadow_styles.clear();
@@ -1208,6 +1216,7 @@ impl StyleEngine {
         };
         self.traverse(arena, doc, restyle_all, flags);
         self.style_lazy_pseudos(arena, false);
+        self.stamp_walked_lazily(arena);
         for opaque in self.snapshots.keys() {
             if let Some(slot) = arena.style_slot(node_of(opaque.0)) {
                 slot.has_snapshot.set(false);
@@ -2573,6 +2582,7 @@ impl StyleEngine {
             self.styled = None;
         }
         self.style_lazy_pseudos(arena, true);
+        self.stamp_walked_lazily(arena);
     }
 
     // `task` left to do once the styles it comes of are settled (container_queries.rs).
@@ -2965,13 +2975,12 @@ impl StyleEngine {
                         _ => self.lazy_pseudo_style(arena, node, &pseudo, &originating, true),
                     })
                     .flatten();
-                // (…a control's placeholder is laid out in it, walk.rs `control_text`, and a list item's marker beside its
-                // content, `Generated::marker_text`)
-                // (…a marker given a rule's style for the first time — the first rule a page has for one — was laid out with
-                // none: its item is stamped whatever the rule says)
+                // (…a list item's marker is laid out in it beside its content, `Generated::marker_text` — one given a rule's
+                // style for the first time, the first rule a page has for one, was laid out with none: its item is stamped
+                // whatever the rule says)
                 if pseudo == PseudoElement::Marker && old.is_none() && new.is_some() {
                     arena.note_restyled(node);
-                } else if matches!(pseudo, PseudoElement::Placeholder | PseudoElement::Marker) && (old.is_some() || new.is_some()) {
+                } else if pseudo == PseudoElement::Marker && (old.is_some() || new.is_some()) {
                     let was = old.clone().or_else(|| self.lazy_pseudo_style(arena, node, &pseudo, &originating, false));
                     let is = new.clone().or_else(|| self.lazy_pseudo_style(arena, node, &pseudo, &originating, false));
                     if was.zip(is).is_some_and(|(was, is)| layout_relevant_change(&was, &is)) {
@@ -2992,6 +3001,39 @@ impl StyleEngine {
                 self.lazy_styles.insert(node, styles);
             }
         }
+    }
+    // The elements the traversal restyled that a layout walk read a lazy pseudo-element's style of: stamped where that is
+    // another now, for the layout — which its rules, its container or what it inherits can make it with the element's own
+    // left as it was (`Recalc::process_preorder` stamps for that one).
+    fn stamp_walked_lazily(&self, arena: &RealmArena) {
+        let restyled = std::mem::take(&mut *self.walked_restyled.borrow_mut());
+        let mut walked = arena.walked_lazily.borrow_mut();
+        // (…one taken from the document is walked again where it comes back, and its node may wait long to be freed)
+        if walked.len() > 2 * self.walked_pruned.get().max(64) {
+            walked.retain(|&node, _| primary_style(arena, node).is_some());
+            self.walked_pruned.set(walked.len());
+        }
+        for node in restyled {
+            let moved = walked.get(&node).zip(primary_style(arena, node)).is_some_and(|(styles, originating)| {
+                styles.iter().any(|(pseudo, was)| {
+                    self.pseudo_style(arena, node, pseudo.clone(), &originating).is_none_or(|is| layout_relevant_change(was, &is))
+                })
+            });
+            // (…and let go of, for the walk to say what it lays out now: a control that shows its value has no placeholder)
+            if moved {
+                walked.remove(&node);
+                arena.note_restyled(node);
+            }
+        }
+    }
+    // The style of `id`'s lazy pseudo-element `pseudo` for a layout walk, which lays it out in it.
+    fn walked_pseudo_style(&self, arena: &RealmArena, id: NodeId, pseudo: PseudoElement) -> Option<Arc<ComputedValues>> {
+        let style = self.pseudo_style(arena, id, pseudo.clone(), &*primary_style(arena, id)?)?;
+        let mut walked = arena.walked_lazily.borrow_mut();
+        let styles = walked.entry(id).or_default();
+        styles.retain(|(of, _)| *of != pseudo);
+        styles.push((pseudo, style.clone()));
+        Some(style)
     }
     // …what its CSS animations and transitions are to do for its style becoming `new` from `old`.
     fn lazy_animation_task(
@@ -3036,7 +3078,7 @@ impl StyleEngine {
     // `id`'s `::placeholder` as the walk lays its text out (walk.rs `control_text`), the style its originating element has
     // now.
     pub(crate) fn placeholder_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
-        self.pseudo_style(arena, id, PseudoElement::Placeholder, &*primary_style(arena, id)?)
+        self.walked_pseudo_style(arena, id, PseudoElement::Placeholder)
     }
     // …and a list item's `::marker`.
     pub(crate) fn marker_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
@@ -3049,11 +3091,11 @@ impl StyleEngine {
     }
     // …and a file `<input>`'s `::file-selector-button`.
     pub(crate) fn file_button_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
-        self.pseudo_style(arena, id, PseudoElement::FileSelectorButton, &*primary_style(arena, id)?)
+        self.walked_pseudo_style(arena, id, PseudoElement::FileSelectorButton)
     }
     // …and a `<details>`'s `::details-content`.
     pub(crate) fn details_content_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
-        self.pseudo_style(arena, id, PseudoElement::DetailsContent, &*primary_style(arena, id)?)
+        self.walked_pseudo_style(arena, id, PseudoElement::DetailsContent)
     }
     // …and a top layer element's `::backdrop` (hit_test.rs).
     pub(crate) fn backdrop_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
@@ -3185,25 +3227,38 @@ fn element_state(arena: &RealmArena, id: NodeId, link: bool) -> ElementState {
     set(ElementState::FOCUS_WITHIN, arena.has_focus_within(id));
     set(ElementState::HOVER, arena.is_hovered(id));
     set(ElementState::ACTIVE, arena.is_active(id));
-    set(ElementState::CHECKED, arena.is_checked(id) || arena.is_selected(id));
-    set(ElementState::INDETERMINATE, arena.is_indeterminate(id));
-    set(ElementState::DISABLED, arena.is_actually_disabled(id));
-    set(ElementState::ENABLED, arena.is_enabled(id));
     let read_write = arena.is_read_write(id);
     set(ElementState::READWRITE, read_write);
     set(ElementState::READONLY, !read_write);
-    set(ElementState::DEFAULT, arena.is_default(id));
-    set(ElementState::OPEN, arena.is_open(id));
-    set(ElementState::PLACEHOLDER_SHOWN, arena.is_placeholder_shown(id));
     set(ElementState::URLTARGET, arena.is_target(id));
     set(ElementState::DEFINED, arena.is_defined(id));
     set(ElementState::MODAL, arena.is_modal(id));
     set(ElementState::POPOVER_OPEN, arena.is_popover_open(id));
-    set(ElementState::SERVO_LIST_BOX, arena.is_list_box(id));
-    set(ElementState::SERVO_NONZERO_BORDER, arena.has_nonzero_border(id));
     let rtl = arena.is_rtl(id);
     set(ElementState::RTL, rtl);
     set(ElementState::LTR, !rtl);
+    if arena.has_states_of_its_own(id) {
+        s.insert(control_state(arena, id));
+    }
+    s
+}
+// …those only an element that has states of its own can have.
+fn control_state(arena: &RealmArena, id: NodeId) -> ElementState {
+    let mut s = ElementState::empty();
+    let mut set = |flag: ElementState, on: bool| {
+        if on {
+            s.insert(flag);
+        }
+    };
+    set(ElementState::CHECKED, arena.is_checked(id) || arena.is_selected(id));
+    set(ElementState::INDETERMINATE, arena.is_indeterminate(id));
+    set(ElementState::DISABLED, arena.is_actually_disabled(id));
+    set(ElementState::ENABLED, arena.is_enabled(id));
+    set(ElementState::DEFAULT, arena.is_default(id));
+    set(ElementState::OPEN, arena.is_open(id));
+    set(ElementState::PLACEHOLDER_SHOWN, arena.is_placeholder_shown(id));
+    set(ElementState::SERVO_LIST_BOX, arena.is_list_box(id));
+    set(ElementState::SERVO_NONZERO_BORDER, arena.has_nonzero_border(id));
     match arena.is_valid_pseudo(id) {
         Some(true) => set(ElementState::VALID, true),
         Some(false) => set(ElementState::INVALID, true),
@@ -3403,7 +3458,7 @@ fn tree_order(arena: &RealmArena, a: NodeId, b: NodeId) -> std::cmp::Ordering {
 }
 
 // The styles the lazy pseudo-elements that can be animated were last given (`StyleEngine::style_lazy_pseudos`), by element.
-type LazyStyles = rustc_hash::FxHashMap<NodeId, Vec<(PseudoElement, Arc<ComputedValues>)>>;
+pub(crate) type LazyStyles = rustc_hash::FxHashMap<NodeId, Vec<(PseudoElement, Arc<ComputedValues>)>>;
 
 fn lazy_style<'a>(lazy: &'a LazyStyles, node: NodeId, pseudo: &PseudoElement) -> Option<&'a Arc<ComputedValues>> {
     lazy.get(&node)?.iter().find(|(of, _)| of == pseudo).map(|(_, style)| style)
@@ -3945,6 +4000,9 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
                 (None, None) => false,
                 _ => true,
             };
+            if data.is_restyle() && el.arena().walked_lazily.borrow().contains_key(&el.id) {
+                engine.walked_restyled.borrow_mut().push(el.id);
+            }
             if before.iter().zip(&after).any(|(o, n)| replaced(o, n)) {
                 // (…and a change that suppresses a scroll anchoring adjustment, the element's or a pseudo-element's of it,
                 // where some box holds an offset to adjust)

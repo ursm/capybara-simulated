@@ -1098,7 +1098,7 @@ RSpec.describe 'native layout L2 text-block' do
     expect_layout(body)
     with_page(body) do |session|
       session.evaluate_script('document.body.offsetHeight')
-      session.evaluate_script("document.getElementById('o').setAttribute('data-x', '1')")
+      session.evaluate_script("document.getElementById('o').setAttribute('title', '1')")
       expect_near(marker_x(session), 60.625, body, 'x')
     end
   end

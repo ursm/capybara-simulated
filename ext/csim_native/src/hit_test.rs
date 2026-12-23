@@ -13,6 +13,7 @@ use crate::dom::{NodeId, NodeKind, RealmArena};
 use crate::style::StyleEngine;
 use crate::clip_path::ClippedOff;
 use crate::geometry::{box_style, flat_parent, laid, laid_frags, laid_out_box, render_parent, transform_chain, M4};
+use crate::layout::{TRAIT_ORDERS, TRAIT_SKIPS};
 use crate::walk::WalkDisplay;
 use rustc_hash::FxHashMap;
 use style::properties::ComputedValues;
@@ -142,12 +143,14 @@ impl<'a> Painting<'a> {
         self.preorder.push(id);
         self.ends.push(at + 1);
         self.skipped.push(skipped);
-        let style = box_style(self.arena, id);
+        // (…its style read where it may say anything of them, as the walk found: `TRAIT_SKIPS`, `TRAIT_ORDERS`)
+        let plain = self.arena.get(id).and_then(|n| laid(self.arena, n)).is_some_and(|b| b.traits & (TRAIT_SKIPS | TRAIT_ORDERS) == 0);
+        let style = if plain { None } else { box_style(self.arena, id) };
         // (…a generated box skips none of its own: its text is no box)
         let element = self.arena.get(id).is_some_and(|n| n.generated_of.is_none());
         let skips = match () {
             _ if skipped => crate::rendered::Skips::All,
-            _ if element => crate::rendered::contents_skipped_in(self.arena, id, style.as_deref()),
+            _ if element && !plain => crate::rendered::contents_skipped_in(self.arena, id, style.as_deref()),
             _ => crate::rendered::Skips::None,
         };
         for c in self.box_children_in(id, style.as_deref()) {
@@ -676,6 +679,10 @@ impl<'a> Painting<'a> {
         })
     }
     fn hits(&self, id: NodeId, x: f64, y: f64, clipped: &mut ClippedOff) -> bool {
+        // (…first what most boxes of a page fail: to be around the point)
+        if !contains_point(self.arena, id, x, y) {
+            return false;
+        }
         let Some(s) = self.style(id) else { return false };
         if s.get_inherited_ui().pointer_events == style::computed_values::pointer_events::T::None {
             return false;
@@ -687,9 +694,8 @@ impl<'a> Painting<'a> {
         if matches!(self.display(id, &s).inside(), DisplayInside::TableColumn | DisplayInside::TableColumnGroup) {
             return false;
         }
-        // (…and not inert: as if absent to a hit, HTML §6.6.2 — asked of a box around the point alone)
-        contains_point(self.arena, id, x, y)
-            && !crate::clip_path::rounded_off(self.arena, id, &s, x, y)
+        // (…and not inert: as if absent to a hit, HTML §6.6.2)
+        !crate::clip_path::rounded_off(self.arena, id, &s, x, y)
             && !clipped_at(self.arena, id, x, y)
             && !clipped.from(self.arena, id)
             && !self.arena.is_inert(id)

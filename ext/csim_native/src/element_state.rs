@@ -215,38 +215,48 @@ impl RealmArena {
     // `:focus-within`: the focused element or one of its FLAT-TREE ancestors (Selectors 4: "an element … whose descendant in
     // the flat tree (including non-element nodes, such as text nodes) matches the conditions for matching :focus" — a slot
     // and what holds it in its shadow tree, its assigned control focused: Chrome), up to the first top layer element, as
-    // `:hover` and `:active` (`user_action_ancestor`).
+    // `:hover` and `:active` (`matches_user_action`).
     pub(crate) fn has_focus_within(&self, id: NodeId) -> bool {
-        !self.focus_hidden && self.focus.is_some_and(|f| self.user_action_ancestor(id, f))
+        !self.focus_hidden && self.focus.is_some_and(|f| self.matches_user_action(0, f, id))
     }
-    // Whether `a` is `b` or one of the flat-tree ancestors a user action pseudo-class matching on `b` matches on too —
+    // Whether `id` is `on` or one of the flat-tree ancestors a user action pseudo-class matching on `on` matches on too —
     // Selectors 4 §9: "they also match on the element's flat tree ancestors, up to and including the first top layer
     // element or the root element, whichever is encountered first" (a modal dialog, a showing popover: WPT
-    // css/selectors focus-within-toplayer-001).
-    fn user_action_ancestor(&self, a: NodeId, b: NodeId) -> bool {
-        let mut at = Some(b);
-        while let Some(n) = at {
-            if n == a {
-                return true;
-            }
-            if self.in_top_layer(n) {
-                return false;
-            }
-            at = crate::geometry::flat_parent(self, n);
+    // css/selectors focus-within-toplayer-001) — by the `which` of the three it is, whose elements are found once a tree
+    // (`RealmArena::user_action_chains`): every element of a page is asked of each.
+    fn matches_user_action(&self, which: usize, on: NodeId, id: NodeId) -> bool {
+        let (at, chain) = &mut self.user_action_chains.borrow_mut()[which];
+        if *at != (self.mutations, Some(on)) {
+            *at = (self.mutations, Some(on));
+            let above = |&n: &NodeId| if self.in_top_layer(n) { None } else { crate::geometry::flat_parent(self, n) };
+            chain.clear();
+            chain.extend(std::iter::successors(Some(on), above));
         }
-        false
+        chain.contains(&id)
+    }
+    // Whether the element is of a kind that has states of its own beside the ones any element may have — the user action
+    // ones, `:defined`, `:target`, `:dir()`, `:read-only` / `:read-write`, a popover's, `:modal`: a control's and its
+    // options' and groups', a form's, a disclosure's, a table's border (style.rs `element_state`).
+    pub(crate) fn has_states_of_its_own(&self, id: NodeId) -> bool {
+        self.get(id).filter(|n| n.is_html()).is_some_and(|n| {
+            n.state & STATE_FORM_ASSOCIATED != 0
+                || matches!(
+                    &*n.local_name,
+                    "button" | "details" | "dialog" | "fieldset" | "form" | "input" | "optgroup" | "option" | "progress" | "select" | "table" | "textarea"
+                )
+        })
     }
     // `:hover`: the hovered element and its FLAT-TREE ancestors (HTML §4.16.3, "Per the definition in Selectors, :hover also
     // matches flat tree ancestors of elements that are designated" — a slot and what holds it in its shadow tree, its
     // assigned content hovered: Chrome, Firefox), and the labeled control of a label among them.
     pub(crate) fn is_hovered(&self, id: NodeId) -> bool {
-        self.hover.is_some_and(|h| self.user_action_ancestor(id, h) || self.hover_controls.contains(&id))
+        self.hover.is_some_and(|h| self.matches_user_action(1, h, id) || self.hover_controls.contains(&id))
     }
     // `:active` (HTML §4.16.3): the element the pointer pressed — any button, a disabled button too ("being activated if
     // it is in a formal activation state"; Chrome, Firefox) — and its flat-tree ancestors, as `:hover`'s; and the labeled
     // control of a label that matches, which "does not count as being activated", so nothing above it matches through it.
     pub(crate) fn is_active(&self, id: NodeId) -> bool {
-        self.active.is_some_and(|a| self.user_action_ancestor(id, a) || self.active_controls.contains(&id))
+        self.active.is_some_and(|a| self.matches_user_action(2, a, id) || self.active_controls.contains(&id))
     }
     // The labeled controls of the labels `id` is or is among the flat-tree ancestors of (HTML §4.10.4): those that match
     // as it does.

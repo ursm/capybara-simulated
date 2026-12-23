@@ -8,7 +8,7 @@
 
 use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeId, NodeKind, RealmArena};
-use crate::layout::{Box, CB_RECT, CLIP_SCROLLS, OOF_FIXED, POSITION_STICKY};
+use crate::layout::{Box, CB_RECT, CLIP_SCROLLS, OOF_FIXED, POSITION_STICKY, TRAIT_NO_MARGINS, TRAIT_SKIPS, TRAIT_TRANSFORMS};
 use crate::rendered::{contents_skipped, Skips};
 use crate::walk::WalkDisplay;
 use style::servo_arc::Arc;
@@ -433,6 +433,7 @@ pub(crate) fn content_box(b: &Box) -> [f64; 4] {
 pub(crate) fn store_layout(arena: &mut RealmArena, laid: &crate::layout::Laid, inputs: &[crate::layout::Input], inline_nids: &[f64], tall: &[(usize, [f64; 4])]) {
     let pass = arena.layout_pass;
     let nid = |v: f64| NodeId::from_i64(v as i64).filter(|_| v >= 0.0);
+    let mut transforms = laid.boxes.iter().any(|b| b.traits & TRAIT_TRANSFORMS != 0);
     let mut by_inline: Vec<Vec<[f64; 4]>> = vec![Vec::new(); inline_nids.len()];
     for &[at, x, y, w, h] in &laid.frags {
         if let Some(list) = by_inline.get_mut(at as usize) {
@@ -442,10 +443,11 @@ pub(crate) fn store_layout(arena: &mut RealmArena, laid: &crate::layout::Laid, i
     // (…an element tabled more than once — an inline box broken around block-level boxes, its pieces and the runs of
     // blocks between them — has its fragments in table order: walk.rs `mixed_block`)
     for (at, frags) in inline_nids.iter().zip(by_inline) {
-        let Some(node) = nid(*at).and_then(|id| arena.get_mut_quietly(id)) else { continue };
-        if frags.is_empty() {
-            continue;
-        }
+        let Some(id) = nid(*at).filter(|_| !frags.is_empty()) else { continue };
+        // (…a widget the lines broke like any inline box, an inline `<fieldset>`, can be transformed as they cannot)
+        transforms = transforms
+            || box_style(arena, id).is_some_and(|s| has_transform(s.get_box())) && arena.get(id).is_some_and(|n| atomic(arena, id, n));
+        let Some(node) = arena.get_mut_quietly(id) else { continue };
         let frags = match node.layout_frags.take().filter(|_| node.laid_at == pass) {
             Some(held) => [&held[..], &frags[..]].concat(),
             None => frags,
@@ -471,6 +473,7 @@ pub(crate) fn store_layout(arena: &mut RealmArena, laid: &crate::layout::Laid, i
         }
     }
     arena.foreign_laid = laid.boxes.iter().any(|b| b.out_of_flow == crate::layout::OOF_FOREIGN);
+    arena.transform_laid = transforms;
     let element_around = |record: usize| std::iter::successors(inputs.get(record), |r| inputs.get(r.parent as usize)).find_map(|r| nid(r.nid));
     let mut anonymous: Vec<(NodeId, [f64; 4])> = Vec::new();
     for (record, b) in laid.boxes.iter().enumerate().filter(|(_, b)| b.nid < 0.0) {
@@ -782,6 +785,9 @@ fn flatten(m: &M4) -> M4 {
 // crossing that FLATTENS (or that carries no map at all): `flatten(A · B)` is `flatten(A) · B` only where B is flat,
 // so across a `preserve-3d` boundary the steps are composed one by one.
 pub(crate) fn transform_chain(arena: &RealmArena, id: NodeId) -> Option<M4> {
+    if !arena.transform_laid {
+        return None;
+    }
     let composed = |outer: Option<M4>, inner: Option<M4>| match (outer, inner) {
         (Some(outer), Some(inner)) => Some(multiply(&outer, &inner)),
         (outer, inner) => outer.or(inner),
@@ -841,8 +847,7 @@ pub(crate) fn unflattened_chain(arena: &RealmArena, id: NodeId) -> Option<M4> {
 // one too — on a box a transform applies to.
 fn declares_transform(arena: &RealmArena, node: NodeId) -> bool {
     let Some(style) = box_style(arena, node) else { return false };
-    let b = style.get_box();
-    (!individual_transforms(b).is_empty() || !b.transform.0.is_empty())
+    has_transform(style.get_box())
         && !is_boxless(arena, node, &style)
         && !non_replaced_inline(arena, node, &style)
 }
@@ -917,16 +922,20 @@ fn perspective_step(arena: &RealmArena, node: NodeId, frame: Frame) -> Option<M4
 // …and a `<foreignObject>`'s the map its box is drawn under inside its `<svg>` (svg_geometry.rs `foreign_step`), its own
 // transform and its containers' in it.
 fn transform_step(arena: &RealmArena, node: NodeId, frame: Frame) -> Option<M4> {
+    // (…what the walk that laid its box out read, where it has one of its own)
+    if laid(arena, arena.get(node)?).is_some_and(|b| b.traits & TRAIT_TRANSFORMS == 0) {
+        return None;
+    }
     if arena.get(node).is_some_and(crate::svg_geometry::is_foreign_object) {
         let [a, b, c, d, e, f] = crate::svg_geometry::foreign_step(arena, node, frame)?;
         return Some([a, b, 0.0, 0.0, c, d, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, e, f, 0.0, 1.0]);
     }
     let style = box_style(arena, node)?;
     let b = style.get_box();
-    let ops = individual_transforms(b);
-    if ops.is_empty() && b.transform.0.is_empty() {
+    if !has_transform(b) {
         return None;
     }
+    let ops = individual_transforms(b);
     if is_boxless(arena, node, &style) || non_replaced_inline(arena, node, &style) {
         return None;
     }
@@ -952,6 +961,11 @@ fn transform_step(arena: &RealmArena, node: NodeId, frame: Frame) -> Option<M4> 
 // so a `rotateX(90deg)` puts a box exactly edge-on, and `rotateY(360deg)` is exactly no turn at all.
 fn exact(m: [f64; 16]) -> M4 {
     m.map(|v| if (v - v.round()).abs() < 1e-12 { v.round() } else { v })
+}
+// Whether a style has a transform at all, by any of the four properties, whatever box it is of.
+pub(crate) fn has_transform(b: &style::properties::style_structs::Box) -> bool {
+    use style::values::computed::transform::{Rotate, Scale, Translate};
+    !(b.transform.0.is_empty() && matches!(b.translate, Translate::None) && matches!(b.rotate, Rotate::None) && matches!(b.scale, Scale::None))
 }
 // `translate`, `rotate` and `scale`, as the transform functions they are.
 pub(crate) fn individual_transforms(b: &style::properties::style_structs::Box) -> Vec<style::values::computed::TransformOperation> {
@@ -1344,7 +1358,7 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
     // (…an `<svg>`'s graphics, a `<foreignObject>` among them, being none of it, clipped or not: Chrome and Firefox)
     let children = if crate::svg_geometry::is_svg(node) && !crate::svg_geometry::is_foreign_object(node) { Vec::new() } else { box_children(arena, id) };
     // (…what it skips is clipped to a box of no room: paint containment, CSS Contain 2 §3.5)
-    let skips = if children.is_empty() { Skips::None } else { contents_skipped(arena, id) };
+    let skips = if children.is_empty() || laid(arena, node).is_some_and(|b| b.traits & TRAIT_SKIPS == 0) { Skips::None } else { contents_skipped(arena, id) };
     // (…a box wholly past the edge it scrolls FROM is no scrollable overflow in either axis: CSS Overflow 3 §2.2 — Chrome:
     // `left: -9999px; top: 3000px` makes the page no taller)
     let unreachable = |[l, t, r, b]: [f64; 4]| {
@@ -1396,7 +1410,7 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
         let Some(b) = b.filter(|b| b.out_of_flow == 0) else { continue };
         // (…by its MARGIN box where it has one — not a table's internal box, CSS 2.1 §17.5, nor a `<br>` — at the
         // place the flow gave it, its own relative shift taken back off)
-        let m = if margin_box_applies(arena, c) { b.edges.map_or([0.0; 4], |e| [e[8], e[9], e[10], e[11]]) } else { [0.0; 4] };
+        let m = if b.traits & TRAIT_NO_MARGINS == 0 { b.edges.map_or([0.0; 4], |e| [e[8], e[9], e[10], e[11]]) } else { [0.0; 4] };
         let [fx, fy] = [b.x - b.rel[0], b.y - b.rel[1]];
         // (…but for the end margin of an empty one in the flow, which may have collapsed through it: the flow's end,
         // `line_rect`, has it)
@@ -1507,10 +1521,10 @@ fn push_box_children(arena: &RealmArena, id: NodeId, out: &mut Vec<NodeId>) {
         }
     }
 }
-fn margin_box_applies(arena: &RealmArena, id: NodeId) -> bool {
+// Whether a box has a MARGIN box: not a table's internal one, nor a `<br>`'s.
+pub(crate) fn margin_box_applies(arena: &RealmArena, id: NodeId, style: &ComputedValues) -> bool {
     let Some(n) = arena.get(id) else { return false };
-    let Some(s) = box_style(arena, id) else { return false };
-    let d = s.get_box().walk_display(n.rendering_tag());
+    let d = style.get_box().walk_display(n.rendering_tag());
     !(n.rendering_tag() == "br" && matches!(d.outside(), DisplayOutside::Inline)) && !matches!(d.outside(), DisplayOutside::InternalTable)
 }
 // The seed of the ROOT's extent: the viewport's scrolling area — the initial containing block, and the root's MARGIN box

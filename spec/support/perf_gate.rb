@@ -216,7 +216,9 @@ module PerfGate
       readAll();
       let i = 0;
       for (const r of rows) { if ((i++ & 1) === 0) r.classList.add('selected'); } // state class on half
-      readAll();                                                  // partial relayout; untouched rows reuse
+      readAll();                                                  // …which only recolours: no layout at all
+      rows[0].style.height = '60px';                              // one row -> partial relayout; untouched rows reuse
+      readAll();
       for (let k = 0; k < 20; k++) document.querySelectorAll('#grid .link').length; // structural queries
       return h;
     })()

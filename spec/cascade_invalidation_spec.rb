@@ -965,6 +965,26 @@ RSpec.describe 'cascade invalidation', engine_global: true do
     expect(got).to eq([true, true, 1])
   end
 
+  # The elements it matches on are found once for a tree as it stands (element_state.rs `matches_user_action`): anew where
+  # the focused element is slotted elsewhere, focused as it was.
+  it 'matches :focus-within along the flat tree as it becomes' do
+    s = simulated_session(styled_page('<div id="host"><button id="b" slot="x">b</button></div>'))
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const root = document.getElementById('host').attachShadow({mode: 'open'}), b = document.getElementById('b');
+        root.innerHTML = '<div id="x"><slot name="x"></slot></div><div id="y"><slot name="y"></slot></div>';
+        const within = () => [...root.querySelectorAll('div:focus-within')].map((e) => e.id);
+        b.focus();
+        const out = [within()];
+        b.slot = 'y'; out.push(within());
+        b.blur(); out.push(within());
+        return out;
+      })()
+    JS
+    expect(got).to eq([['x'], ['y'], []])
+  end
+
   # …and an attribute-only subject the same way (Discourse's `[contenteditable=true]:focus-within`).
   it 'relays out an attribute-only subject without moving the layout epoch' do
     css = '[contenteditable=true]:focus-within { padding: 30px }'

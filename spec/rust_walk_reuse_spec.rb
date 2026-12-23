@@ -600,4 +600,136 @@ RSpec.describe 'the Rust walk puts back what did not change', engine_global: tru
       expect([position, change, got]).to eq([position, change, at])
     end
   end
+
+  # What moves nothing a walk reads leaves the last pass standing (walk_reuse.rs `WalkReuse::stands`): an attribute of the
+  # page's own, a class or a hover no rule names. `write` against a page laid out: the passes the read after it took, and
+  # whether `#t`'s box moved — to where a page written so before it was first laid out has it.
+  def passes_of(body, write, prepare: '')
+    read = 'const r = document.getElementById("t").getBoundingClientRect(); return [r.x, r.y, r.width, r.height]'
+    s    = session(body)
+    s.execute_script(prepare)
+    first, *passes, after = s.evaluate_script(<<~JS)
+      (() => {
+        const read = () => { #{read} };
+        const first = read(), before = RustyRacer.steps.nativeLayoutStats().rust;
+        #{write}
+        const after = read();
+        return [first, before, RustyRacer.steps.nativeLayoutStats().rust, after];
+      })()
+    JS
+    fresh = session(body)
+    fresh.execute_script("#{prepare}\n#{write}")
+    expect(after).to eq(fresh.evaluate_script("(() => { #{read} })()"))
+    [passes[1] - passes[0], after != first]
+  end
+
+  STANDING = {
+    'a class no rule names'        => 't.className = "inert"',
+    'a class that restyles no box' => 't.className = "red"',
+    'a data attribute'             => 't.dataset.controller = "x"',
+    'an ARIA attribute'            => 't.setAttribute("aria-expanded", "true"); t.removeAttribute("aria-expanded")',
+    'a style that moves no box'    => 't.style.color = "red"',
+    'a focus, and such a class'    => 'k.focus(); t.className = "red"'
+  }.freeze
+  STANDING.each do |what, write|
+    it "lays nothing out for #{what}" do
+      expect(passes_of(%(<style>.red, #k:focus { color: red }</style><button id="k">k</button><div id="t">text</div>), write)).to eq([0, false])
+    end
+  end
+
+  it 'lays nothing out for a class of a control no rule names' do
+    expect(passes_of('<input id="t" placeholder="abc">', 't.className = "inert"')).to eq([0, false])
+  end
+
+  # …nor a control's, or an element's above it, that only paints its placeholder, its file button or its contents otherwise:
+  # the walk laid those out in styles of their own.
+  PAINTED = {
+    'a colour of a control'                => ['<style>.w { border-color: red; color: red }</style><input id="t" placeholder="abc">', 't.className = "w"'],
+    'a colour above a control'             => ['<style>.w { color: red }</style><div id="p"><input id="t" placeholder="abc"></div>', 'p.className = "w"'],
+    'a colour of a placeholder'            => ['<style>.w::placeholder { color: red }</style><textarea id="t" placeholder="abc"></textarea>', 't.className = "w"'],
+    'a colour above a file button'         => ['<style>.w { color: red }</style><div id="p"><input id="t" type="file"></div>', 'p.className = "w"'],
+    'a colour of a disclosure'             => ['<style>#p { display: flex } .w { color: red }</style><details id="p" open><summary>s</summary><div id="t">text</div></details>', 'p.className = "w"'],
+    'the frames of a transition of colour' => ['<style>#t { border: 1px solid; transition: border-color 1s } #t:focus { border-color: red }</style><input id="t" placeholder="abc">', <<~JS]
+      t.focus();
+      getComputedStyle(t).borderColor;
+      for (const a of t.getAnimations()) { a.pause(); for (const at of [200, 400, 600]) { a.currentTime = at; t.getBoundingClientRect(); } }
+    JS
+  }.freeze
+  PAINTED.each do |what, (body, write)|
+    it "lays nothing out for #{what}" do
+      expect(passes_of(body, write)).to eq([0, false])
+    end
+  end
+
+  # …whatever became of its placeholder while it showed none, no walk reading it.
+  it 'lays nothing out for a colour of a control whose placeholder moved unseen' do
+    body = '<style>#t:focus::placeholder { font-size: 9px } .w { color: red }</style><input id="t" placeholder="abc">'
+    expect(passes_of(body, 't.className = "w"', prepare: <<~JS)).to eq([0, false])
+      t.focus();
+      t.getBoundingClientRect();
+      t.value = 'x';
+      t.getBoundingClientRect();
+      t.blur();
+      t.getBoundingClientRect();
+      t.style.color = 'blue';
+    JS
+  end
+
+  # …and what a box does read lays the page out again, the ways it reads it beside the element's own style among them.
+  MOVING = {
+    'a class a rule sizes'                 => ['<style>.w { width: 50px }</style><div id="t">text</div>', 't.className = "w"'],
+    'a class a sibling is sized by'        => ['<style>.w + div { width: 50px }</style><p id="p"></p><div id="t">text</div>', 'p.className = "w"'],
+    'a class an ancestor is sized by'      => ['<style>section:has(.w) { width: 50px }</style><section><p id="p"></p><div id="t">text</div></section>', 'p.className = "w"'],
+    'an attribute generated text reads'    => ['<style>#t { float: left } #t::before { content: attr(data-x) }</style><div id="t" data-x="a">text</div>', 't.dataset.x = "a longer one"'],
+    'a class that gives a box its text'    => ['<style>#t { float: left } .w::after { content: "after" }</style><div id="t">text</div>', 't.className = "w"'],
+    'a class that numbers a counter'       => ['<style>#t { float: left } .w { counter-increment: n 1000 } #t::before { content: counter(n) }</style><p id="p"></p><div id="t">text</div>', 'p.className = "w"'],
+    'a class that turns a marker'          => ['<style>.w::marker { content: "a long marker " }</style><ul style="float:left;list-style-position:inside" id="t"><li id="p">text</li></ul>', 'p.className = "w"'],
+    'a class that sets a custom property'  => ['<style>#t { width: var(--w, 9px) } .w { --w: 50px }</style><div id="p"><div id="t">text</div></div>', 'p.className = "w"'],
+    'a class that transforms a box'        => ['<style>.w { transform: translateX(50px) }</style><div id="t">text</div>', 't.className = "w"'],
+    'a class of a shadow host'             => ['<div id="p"><div id="t">text</div></div>', 'p.className = "w"', 'p.attachShadow({mode: "open"}).innerHTML = "<style>:host(.w) { width: 50px }</style><slot></slot>"'],
+    'a class that sizes a placeholder'     => ['<style>.w::placeholder { font-size: 40px }</style><input id="t" placeholder="abc" style="field-sizing:content">', 't.className = "w"'],
+    'a class above that sizes one'         => ['<style>.w ::placeholder { font-size: 40px }</style><div id="p"><input id="t" placeholder="abc" style="field-sizing:content"></div>', 'p.className = "w"'],
+    'a container that sizes one'           => ['<style>#p { container-type: inline-size; width: 200px } ::placeholder { font-size: 10cqw }</style><div id="p"><input id="t" placeholder="abc" style="field-sizing:content"></div>', 'p.style.width = "300px"'],
+    'a class that sizes a file button'     => ['<style>.w::file-selector-button { font-size: 40px }</style><input id="t" type="file">', 't.className = "w"'],
+    'a class that unboxes its contents'    => ['<style>#p { display: flex } .w::details-content { display: contents }</style><details id="p" open><summary>s</summary><p>above</p><div id="t">text</div></details>', 'p.className = "w"'],
+    'an animation of a placeholder'        => ['<input id="t" placeholder="abc" style="field-sizing:content">', 'const a = t.animate({ fontSize: ["40px", "40px"] }, { duration: 1000, pseudoElement: "::placeholder" }); a.pause(); a.currentTime = 500'],
+    'a focus a rule sizes'                 => ['<style>#t:focus { width: 50px }</style><button id="t">text</button>', 't.focus()'],
+    'an attribute that sizes a control'    => ['<input id="t" size="10">', 't.setAttribute("size", "20")']
+  }.freeze
+  MOVING.each do |what, (body, write, prepare)|
+    it "lays the page out for #{what}" do
+      expect(passes_of(body, write, prepare: prepare.to_s)).to match([be_positive, true])
+    end
+  end
+
+  # An inline fieldset is laid out as the lines break it, no box of its own, and is transformed as one all the same (Chrome:
+  # 63.83 wide of 51.99): on a page that transforms nothing else, too.
+  it 'transforms an inline fieldset alone on its page' do
+    page = ->(more) { session(%(<fieldset id="t" style="display:inline;rotate:30deg">text</fieldset>#{more})) }
+    read = '(() => { const r = document.getElementById("t").getBoundingClientRect(); return [r.x, r.y, r.width, r.height, document.getElementById("t").offsetWidth]; })()'
+    got  = page.call('').evaluate_script(read)
+    expect(got).to eq(page.call('<p style="translate:0 1px">z</p>').evaluate_script(read))
+    expect(got[2]).to be > got[4]
+  end
+
+  # What a hit test reads of a box's style the walk read for it (walk.rs `Traits`): a class that changes it alone.
+  it 'hits by the order and the skipping of a class' do
+    s = session(<<~HTML)
+      <style>
+        #f { display: grid } #f > div { grid-area: 1 / 1; height: 20px } .late { order: 1 }
+        #c { height: 20px } .skip { content-visibility: hidden }
+      </style>
+      <div id="f"><div id="a">a</div><div id="b">b</div></div><div id="c"><div id="d">d</div></div>
+    HTML
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const hits = () => [document.elementFromPoint(2, 5).id, document.elementFromPoint(2, 25).id];
+        const out = [hits()];
+        a.className = 'late'; c.className = 'skip'; out.push(hits());
+        a.className = ''; c.className = ''; out.push(hits());
+        return out;
+      })()
+    JS
+    expect(got).to eq([%w[b d], %w[a c], %w[b d]])
+  end
 end

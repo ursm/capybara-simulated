@@ -379,6 +379,8 @@ pub(crate) const STATE_INITIAL_ABOUT_BLANK: u32 = 1 << 23;
 pub(crate) const STATE_HIDDEN: u32 = 1 << 24;
 // The element the mouse pointer pressed, while a button is down (`:active`: pointer.rs, which alone writes it).
 pub(crate) const STATE_ACTIVE: u32 = 1 << 25;
+// …and those the focus and the pointer move from element to element, which nothing but a style reads of one.
+const POINTER_STATES: u32 = STATE_FOCUSED | STATE_HOVERED | STATE_ACTIVE;
 
 // The nodes DOM's tree accessors name (`relativeNode`): a node's parent, its parent where that is an element, its
 // first and last child, its previous and next sibling, and the element ones of those — and the bindings' own upward
@@ -994,6 +996,9 @@ pub(crate) struct RealmArena {
     custom_states: rustc_hash::FxHashMap<NodeId, Vec<String>>,
     // What a file input shows of the files chosen for it (paint/widgets.rs), for those that have any.
     pub(crate) chosen_files: rustc_hash::FxHashMap<NodeId, String>,
+    // The styles a layout walk laid lazy pseudo-elements out in — a control's placeholder, its file button, a disclosure's
+    // contents — by element (style.rs `stamp_walked_lazily`).
+    pub(crate) walked_lazily: std::cell::RefCell<crate::style::LazyStyles>,
     // An element's custom validity (validity.rs `set_custom_validity`), for the few that have one.
     pub(crate) custom_validity: rustc_hash::FxHashMap<NodeId, crate::validity::CustomValidity>,
     // Each document's and shadow root's `adoptedStyleSheets` (CSSOM §6.6: the list the bindings' ObservableArray reads
@@ -1204,6 +1209,9 @@ pub(crate) struct RealmArena {
     // Each form's past names map (HTML §4.10.3): the names its named getter has answered with one element, each with that
     // element, in the order they were first added (`form_named_item`).
     pub(crate) form_past_names: rustc_hash::FxHashMap<NodeId, Vec<(Vec<u16>, NodeId)>>,
+    // The elements `:focus-within`, `:hover` and `:active` match on, each with the `mutations` and the element it was found
+    // for (`matches_user_action`).
+    pub(crate) user_action_chains: std::cell::RefCell<[((u64, Option<NodeId>), Vec<NodeId>); 3]>,
     // Each element's resolved directionality asked so far, true for rtl, as of `mutations` (`is_rtl`)…
     pub(crate) directionality: std::cell::RefCell<(u64, rustc_hash::FxHashMap<NodeId, bool>)>,
     // …which nothing need be asked about until an element has ever been able to decide one of its own — a `dir`
@@ -1447,6 +1455,9 @@ pub(crate) struct RealmState {
     pub(crate) layout_pass: u64,
     // …whether it laid out any `<foreignObject>`: a box inside elements that have none.
     pub(crate) foreign_laid: bool,
+    // …and whether it laid out a box that has a transform (`layout::TRAIT_TRANSFORMS`): the geometry of a page of none maps
+    // no point through one (geometry.rs `transform_chain`).
+    pub(crate) transform_laid: bool,
     // …and the tracks it sized each grid container's grid with, by the container (`layout::grid::UsedTracks`): what
     // `getComputedStyle` reports of its `grid-template-columns` / `-rows` (resolved.rs). Empty on a page with no grid.
     pub(crate) grid_tracks: rustc_hash::FxHashMap<NodeId, crate::layout::grid::UsedTracks>,
@@ -1739,6 +1750,7 @@ impl RealmArena {
         });
         self.custom_states.retain(|id, _| live(slots, id));
         self.chosen_files.retain(|id, _| live(slots, id));
+        self.walked_lazily.get_mut().retain(|id, _| live(slots, id));
         self.custom_validity.retain(|id, _| live(slots, id));
         self.script_lines.retain(|id, _| live(slots, id));
         self.adopted_sheets.retain(|id, _| live(slots, id));
@@ -1836,6 +1848,7 @@ impl RealmArena {
         self.layouts += 1;
         self.state.layout_pass = self.layouts;
         self.state.foreign_laid = false;
+        self.state.transform_laid = false;
         self.state.grid_tracks.clear();
         self.state.column_gaps.clear();
         self.state.tall_glyphs.clear();
@@ -1864,6 +1877,22 @@ impl RealmArena {
         self.mutations += 1;
         self.stamp_change(id);
         self.get_mut_quietly(id)
+    }
+    // …and one of what a layout walk reads through the element's STYLE alone — a class, a declaration, a hover
+    // (`attribute_reads_state`, `POINTER_STATES`) — whose change the style engine stamps where the restyle comes to one
+    // (`note_restyled`), so a class no rule names lays nothing out again. But an element with a generated box is stamped as
+    // any: that one's text may read the attribute (`attr()`), and its `::marker` style is kept by the stamp
+    // (`counters::marker_style`).
+    fn get_mut_styled(&mut self, id: NodeId) -> Option<&mut NodeData> {
+        if self.get(id)?.pseudo_boxes.iter().any(Option::is_some) {
+            return self.get_mut(id);
+        }
+        self.mutations += 1;
+        self.get_mut_quietly(id)
+    }
+    // …the write of the attribute `name`.
+    fn get_mut_attribute(&mut self, id: NodeId, name: &str) -> Option<&mut NodeData> {
+        if attribute_reads_state(name) { self.get_mut(id) } else { self.get_mut_styled(id) }
     }
     // The element `id`'s namespace prefix becomes `prefix` (and its exact units `units`, where it carries a lone
     // surrogate).
@@ -2088,6 +2117,9 @@ impl RealmArena {
         }
         if !self.chosen_files.is_empty() {
             self.chosen_files.remove(&id);
+        }
+        if !self.walked_lazily.get_mut().is_empty() {
+            self.walked_lazily.get_mut().remove(&id);
         }
         if !self.custom_validity.is_empty() {
             self.custom_validity.remove(&id);
@@ -2359,8 +2391,9 @@ impl RealmArena {
     // `id`'s state bits become `bits`. The realm's focused and hovered element is whichever carries that bit last.
     pub(crate) fn set_state(&mut self, id: NodeId, bits: u32) {
         self.state_epoch += 1;
-        let Some(node) = self.get_mut(id) else { return };
-        let had = node.state;
+        let Some(had) = self.get(id).map(|n| n.state) else { return };
+        let pointed = (had ^ bits) & !POINTER_STATES == 0;
+        let Some(node) = (if pointed { self.get_mut_styled(id) } else { self.get_mut(id) }) else { return };
         let was_top = had & STATE_TOP_LAYER != 0;
         node.state = bits;
         self.editing_sources |= bits & STATE_DESIGN_MODE != 0;
@@ -2399,7 +2432,7 @@ impl RealmArena {
         // (…a move of the focus, the hover or the press alone: where it was written, for the style engine to look at what
         // its state reaches — the element and its ancestors — rather than at every element)
         let epoch = self.state.state_epoch;
-        if moved & !(STATE_FOCUSED | STATE_HOVERED | STATE_ACTIVE) == 0 {
+        if pointed {
             self.state.pointer_marks.note(epoch, id);
         }
         if moved & STATE_HOVERED != 0 {
@@ -5336,7 +5369,7 @@ pub(crate) fn store_attribute(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: No
         (lossy, exact)
     });
     before_one_attribute_write(arena, engine, id, key, written.as_ref().map(|(lossy, exact)| (lossy.as_str(), exact.as_deref())));
-    if let Some(node) = arena.get_mut(id) {
+    if let Some(node) = arena.get_mut_attribute(id, key) {
         match written {
             Some((lossy, exact)) => node.set_attr_full(key, lossy, exact),
             None => node.remove_attr(key),
@@ -6218,7 +6251,7 @@ fn keep_written_style(
     let Some(id) = nid_arg(scope, args, at) else { return };
     let Some(style) = crate::cssom_decl::WrittenStyle::new(key, written) else { return };
     let cid = realm_id(scope);
-    if let Some(node) = realm(scope, cid).get_mut(id) {
+    if let Some(node) = realm(scope, cid).get_mut_styled(id) {
         node.written_style = Some(Box::new(style));
     }
 }
@@ -6439,8 +6472,7 @@ fn style_take_animation_events(
 }
 
 // __dom.resetArena() — the CALLING REALM starts a new page (a navigation): its state afresh (`RealmArena::reset`), and
-// its walk's kept pass and measures (`walk_reuse`), which name the old page's nodes: dead the moment the page is, rather
-// than after the idle passes that would evict them (`walk_reuse::IDLE_PASSES`).
+// its walk's kept pass and measures (`walk_reuse`), which name the old page's nodes: dead the moment the page is.
 fn reset_arena(
     scope: &mut v8::PinScope<'_, '_>,
     _args: v8::FunctionCallbackArguments<'_>,
@@ -6813,7 +6845,7 @@ fn attr_set(
     let (arena, engine) = arena_and_engine(scope, cid);
     let was_checked = arena.is_checked(id);
     before_one_attribute_write(arena, engine, id, name, Some((&utf8, u16.as_deref())));
-    if let Some(node) = arena.get_mut(id) {
+    if let Some(node) = arena.get_mut_attribute(id, name) {
         node.set_attr_full(name, utf8, u16);
     }
     attribute_steps(scope, cid, id, &[name], was_checked);
@@ -6874,7 +6906,7 @@ fn attr_delete(
     let (arena, engine) = arena_and_engine(scope, cid);
     let was_checked = arena.is_checked(id);
     before_one_attribute_write(arena, engine, id, name, None);
-    if let Some(node) = arena.get_mut(id) {
+    if let Some(node) = arena.get_mut_attribute(id, name) {
         node.remove_attr(name);
     }
     attribute_steps(scope, cid, id, &[name], was_checked);

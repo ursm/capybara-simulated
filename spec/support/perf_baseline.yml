@@ -8,9 +8,9 @@ grid_table:
     rust_records_walked: 4015
     rust_records_spliced: 2000
   wall:
-    workload_ms: 90.347
-    calib_ms: 2.713
-    ratio: 33.305
+    workload_ms: 44.843
+    calib_ms: 2.705
+    ratio: 16.58
 shadow_host:
   counts:
     passes: 3
@@ -20,9 +20,9 @@ shadow_host:
     rust_records_walked: 4017
     rust_records_spliced: 2004
   wall:
-    workload_ms: 87.465
-    calib_ms: 2.704
-    ratio: 32.345
+    workload_ms: 46.697
+    calib_ms: 2.699
+    ratio: 17.299
 layout_walk:
   counts:
     passes: 3
@@ -32,9 +32,9 @@ layout_walk:
     rust_records_walked: 4340
     rust_records_spliced: 2650
   wall:
-    workload_ms: 125.308
-    calib_ms: 2.782
-    ratio: 45.04
+    workload_ms: 66.166
+    calib_ms: 2.762
+    ratio: 23.959
 flex_shell:
   counts:
     passes: 6
@@ -44,9 +44,9 @@ flex_shell:
     rust_records_walked: 624
     rust_records_spliced: 3000
   wall:
-    workload_ms: 37.701
-    calib_ms: 2.754
-    ratio: 13.69
+    workload_ms: 18.987
+    calib_ms: 2.727
+    ratio: 6.962
 flex_row_shell:
   counts:
     passes: 5
@@ -56,6 +56,6 @@ flex_row_shell:
     rust_records_walked: 3015
     rust_records_spliced: 12000
   wall:
-    workload_ms: 78.472
-    calib_ms: 2.761
-    ratio: 28.426
+    workload_ms: 34.62
+    calib_ms: 2.746
+    ratio: 12.607

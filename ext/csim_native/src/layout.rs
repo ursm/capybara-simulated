@@ -1596,9 +1596,10 @@ pub(crate) struct Box {
     pub(crate) cb: i32,
     pub(crate) cb_inline: i32,
     pub(crate) static_axes: u8,
-    // Its computed `position` (`POSITION_*`), stamped by the walk's build (`walk_ops::layout_build`); 0 where the pass
-    // that built it set none.
+    // Its computed `position` (`POSITION_*`) and what else of its style the geometry asks of every box (`TRAIT_*`), as the
+    // walk read them (walk.rs `Traits`); 0 where the pass that built it set none.
     pub(crate) position: u8,
+    pub(crate) traits: u8,
     // …and how it clips its content (`Input::clip`).
     pub(crate) clip: u8,
     // The rectangle its LINES' content covers, `[left, top, right, bottom]` from its border box's origin — what of it
@@ -1636,9 +1637,15 @@ impl Box {
     }
     // …and the box of node `nid` at `[x, y, w, h]`, and nothing else about it.
     pub(crate) fn at(nid: f64, [x, y, w, h]: [f64; 4]) -> Box {
-        Box { nid, x, y, w, h, first_baseline: None, last_baseline: None, inline_block_baseline: None, orthogonal_baselines: [None; 2], natural_h: None, clamped_h: false, cb_w: None, used_margins: None, rel: [0.0; 2], edges: None, out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None, legend: false, legend_spill: 0.0 }
+        Box { nid, x, y, w, h, first_baseline: None, last_baseline: None, inline_block_baseline: None, orthogonal_baselines: [None; 2], natural_h: None, clamped_h: false, cb_w: None, used_margins: None, rel: [0.0; 2], edges: None, out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, traits: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None, legend: false, legend_spill: 0.0 }
     }
 }
+// A box's style declares a transform, or its element is drawn under one of its own (a `<foreignObject>`); it has no margin
+// box; it skips its contents; it may paint its children in an order of their own (`order`: a flex, grid or legacy box).
+pub(crate) const TRAIT_TRANSFORMS: u8 = 1;
+pub(crate) const TRAIT_NO_MARGINS: u8 = 2;
+pub(crate) const TRAIT_SKIPS: u8 = 4;
+pub(crate) const TRAIT_ORDERS: u8 = 8;
 pub(crate) const CLIP_X: u8 = 1;
 pub(crate) const CLIP_Y: u8 = 2;
 pub(crate) const CLIP_SCROLLS: u8 = 4;
@@ -2148,7 +2155,7 @@ pub(crate) fn layout_block(inputs: &[Input], runs: &[Run], run_texts: &[RunText]
 // …and with the chunks the pass placed, where each root is, and the measures kept of them (`MeasureCache`); `texts` asks
 // for the TEXT PIECES as well (`TextRow`), which every pass of the walk's does (walk_ops.rs `lay_out`) and a measure it
 // keeps holds.
-pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_texts: &[RunText], grids: &[f64], inlines: &[InlineBox], maths: &[f64], root_x: f64, root_y: f64, root_cb_w: f64, root_cb_h: f64, icb_wm: u8, root_from_right: bool, kept: Option<(&mut MeasureCache, rustc_hash::FxHashMap<usize, ChunkRoot>, bool)>, texts: bool) -> Outcome {
+pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_texts: &[RunText], grids: &[f64], inlines: &[InlineBox], maths: &[f64], root_x: f64, root_y: f64, root_cb_w: f64, root_cb_h: f64, icb_wm: u8, root_from_right: bool, kept: Option<(&mut MeasureCache, Vec<Option<ChunkRoot>>, bool)>, texts: bool) -> Outcome {
     let _measure_guard = kept.map(|(cache, roots, check)| MeasureCacheGuard::install(cache, roots, check, inputs.len()));
     if inputs.is_empty() {
         return Outcome::LaidOut(Laid { boxes: Vec::new(), frags: Vec::new(), texts: Vec::new(), tracks: Vec::new(), columns: LaidColumns::default() });
@@ -5310,16 +5317,6 @@ pub(crate) struct MeasureCache {
     pass: u64,
 }
 impl MeasureCache {
-    pub(crate) fn retain_chunks(&mut self, keep: impl Fn(u32) -> bool) {
-        let rows = &mut self.rows;
-        self.by_chunk.retain(|&id, list| {
-            let kept = keep(id);
-            if !kept {
-                *rows -= list.iter().map(Measured::rows).sum::<usize>();
-            }
-            kept
-        });
-    }
     pub(crate) fn rows(&self) -> usize {
         self.rows
     }
@@ -5341,6 +5338,11 @@ impl MeasureCache {
             self.rows -= list.iter().map(Measured::rows).sum::<usize>();
         }
     }
+    // …and every chunk's.
+    pub(crate) fn forget_all(&mut self) {
+        self.by_chunk.clear();
+        self.rows = 0;
+    }
 }
 const MEASURED_PER_CHUNK: usize = 4;
 // A kept measure holds its chunk's WHOLE subtree, the chunks nested in it included — so a measure taken INSIDE one being
@@ -5353,14 +5355,11 @@ const MEASURED_PER_CHUNK: usize = 4;
 // one lays out, both counted in ROWS — a record, a fragment, a text piece and a float each one (`Measured::rows`):
 // counted by its records alone, a text-heavy page's few blocks of many lines each held their lines without limit — and a
 // chunk is not kept the pass it is first placed, since one packed afresh on every edit (a wrapper on the edit's spine)
-// never comes back. At the cap, the measures of the chunks the pass does not place
-// go first, once a pass: refusing instead, a list walked afresh filled it with the measures of chunks it had just
-// replaced, and kept nothing new until they idled out. The pieces counted are the LAST laid-out pass's (this one's are
-// known only at its end), so a page that shrank keeps the larger cap a pass longer; and the cap is met only by a pass
-// that would keep a measure — one that puts every measure back holds what it holds until its chunks idle out
-// (walk_reuse.rs `IDLE_PASSES`).
+// never comes back. The measures of the chunks the pass does not place are gone by then (walk_reuse.rs `chunks`): held
+// on to, a list walked afresh filled the cap with those of chunks it had just replaced. The pieces counted are the LAST
+// laid-out pass's (this one's are known only at its end), so a page that shrank keeps the larger cap a pass longer.
 const MEASURED_ROWS_PER_PASS_ROW: usize = 4;
-// Where a pass placed each chunk: the record of its root, the chunk, its records (the root's included), where its
+// Where a pass placed a chunk, by the record of its root: the chunk, its records (the root's included), where its
 // runs, grid values and inline entries start, and whether the root's own run range and grid are among them.
 #[derive(Clone, Copy)]
 pub(crate) struct ChunkRoot {
@@ -5395,25 +5394,16 @@ impl Input {
 }
 struct MeasurePass {
     cache: MeasureCache,
-    roots: rustc_hash::FxHashMap<usize, ChunkRoot>,
+    roots: Vec<Option<ChunkRoot>>,
     check: bool,
-    // …and whether the pass has made room yet, and whether it is laying out a chunk whose measure it will keep (see
-    // `MEASURED_ROWS_PER_PASS_ROW`).
-    evicted: bool,
+    // …and whether the pass is laying out a chunk whose measure it will keep (see `MEASURED_ROWS_PER_PASS_ROW`).
     keeping: bool,
     answers: Answers,
 }
 impl MeasurePass {
-    // Whether a measure of `rows` more fits under the cap of a pass of `records` (see `MEASURED_ROWS_PER_PASS_ROW`) — room
-    // made first where it does not, once a pass, by forgetting the measures of the chunks the pass does not place.
-    fn room_for(&mut self, rows: usize, records: usize) -> bool {
-        let cap = MEASURED_ROWS_PER_PASS_ROW * (records + self.cache.pass_pieces);
-        if self.cache.rows + rows > cap && !self.evicted {
-            let placed: rustc_hash::FxHashSet<u32> = self.roots.values().map(|r| r.id).collect();
-            self.cache.retain_chunks(|id| placed.contains(&id));
-            self.evicted = true;
-        }
-        self.cache.rows + rows <= cap
+    // Whether a measure of `rows` more fits under the cap of a pass of `records` (see `MEASURED_ROWS_PER_PASS_ROW`).
+    fn room_for(&self, rows: usize, records: usize) -> bool {
+        self.cache.rows + rows <= MEASURED_ROWS_PER_PASS_ROW * (records + self.cache.pass_pieces)
     }
 }
 thread_local! {
@@ -5422,10 +5412,10 @@ thread_local! {
 // The pass's cache, lent to the thread for the pass and handed back when the guard drops.
 struct MeasureCacheGuard<'a>(&'a mut MeasureCache);
 impl<'a> MeasureCacheGuard<'a> {
-    fn install(cache: &'a mut MeasureCache, roots: rustc_hash::FxHashMap<usize, ChunkRoot>, check: bool, records: usize) -> Self {
+    fn install(cache: &'a mut MeasureCache, roots: Vec<Option<ChunkRoot>>, check: bool, records: usize) -> Self {
         let mut taken = std::mem::take(cache);
         taken.pass += 1;
-        MEASURE_PASS.with(|m| *m.borrow_mut() = Some(MeasurePass { cache: taken, roots, check, evicted: false, keeping: false, answers: Answers::of(records) }));
+        MEASURE_PASS.with(|m| *m.borrow_mut() = Some(MeasurePass { cache: taken, roots, check, keeping: false, answers: Answers::of(records) }));
         MeasureCacheGuard(cache)
     }
 }
@@ -6185,7 +6175,7 @@ fn measure_chunk(
 ) -> MInfo {
     // (…and no chunk inside a line-clamp container is put back or kept: its layout depends on the lines counted before it —
     // nor one on the strip of a multi-column container, which reads the lines a layout of it leaves: columns.rs)
-    let root = MEASURE_PASS.with(|m| m.borrow().as_ref().and_then(|p| p.roots.get(&i).copied())).filter(|_| !line_clamping() && !on_strip());
+    let root = MEASURE_PASS.with(|m| m.borrow().as_ref().and_then(|p| *p.roots.get(i)?)).filter(|_| !line_clamping() && !on_strip());
     let Some(root) = root else {
         return measure_uncached(i, w, imposed_h, inputs, runs, run_texts, grids, children, boxes, failed, fc, bfc_x, bfc_y);
     };

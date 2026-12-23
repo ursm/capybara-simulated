@@ -451,8 +451,10 @@ RSpec.describe 'grid rows' do
   end
 
   # A grid in a grid in a grid …, each level's rows asking its items' heights at more than one width: the innermost is
-  # laid out as often as there are levels, not twice as often for each.
+  # laid out as often as there are levels, not twice as often for each — by the answers of a pass, which a run under the
+  # reuse check (`CSIM_NL_REUSE_VERIFY`) goes without: as in layout_nesting_cost_spec, not asked there.
   it 'lays out grids nested deep' do
+    stub_const 'ENV', ENV.to_h.except('CSIM_NL_REUSE_VERIFY')
     levels = 30
     grid   = '<div style="display:grid;justify-items:start"><p style="margin:0;height:100%;min-height:0;aspect-ratio:1">a</p>'
     expect_boxes("#{grid * levels}<b class=m>x</b>#{'</div>' * levels}" => [[0, 288, 10, 22]])

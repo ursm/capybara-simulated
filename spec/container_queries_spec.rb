@@ -284,6 +284,17 @@ RSpec.describe 'container queries' do
     end
   end
 
+  # (…asked by the layout alone, no style read before it. Chrome: 56.375x40)
+  it 'answers a placeholder the first layout lays out' do
+    session = visit(<<~CSS, '<div id=box><input id=input placeholder=abc style="field-sizing: content; padding: 0; border: 0"><input id=sized placeholder=abc style="field-sizing: content; padding: 0; border: 0"></div>')
+      #box { container-type: inline-size; width: 300px }
+      #input::placeholder { font-size: 10cqw }
+      #sized::placeholder { font-size: 30px }
+    CSS
+    width = ->(id) { "document.getElementById('#{id}').getBoundingClientRect().width" }
+    expect(session.evaluate_script(width['input'])).to eq(session.evaluate_script(width['sized']))
+  end
+
   it 'lays nothing out to read a style while nothing asks the container' do
     EngineGlobal.within do
       session = visit('#box { container-type: inline-size } @container (width > 1px) { .none { color: red } }', '<div id=box><p id=t>x</p></div>')
