@@ -8,6 +8,7 @@
 // after are cut into rows of columns of their own (§6).
 
 use super::*;
+use crate::deep_stack::on_deep_stack;
 
 // What the walk says of a box's breaks (`Input::breaks`): a forced break before or after it, one to avoid there, or inside;
 // that it is a SPANNER — a `column-span: all` box in the formatting context of a multicol container — and, of a container,
@@ -241,7 +242,7 @@ pub(super) fn spanned(i: usize, inputs: &[Cell<Input>], children: &[Vec<usize>],
                 let end = at + boxes[c].h + Input::m(n.mb).max(0.0);
                 *sum = (sum.0 + (end - (at - Input::m(n.mt).max(0.0)).max(sum.1)).max(0.0), end.max(sum.1));
             } else if in_flow(&n) && n.display == DISPLAY_BLOCK && !n.starts_bfc {
-                under(c, at, sum, inputs, children, boxes);
+                on_deep_stack(|| under(c, at, sum, inputs, children, boxes));
             }
         }
     }
@@ -362,7 +363,7 @@ impl Strip {
         // box is between the two: a break is not "between a box edge and its content" (CSS Fragmentation 3 §4.1).
         let (inner_top, mut inner_bottom) = (top + n.bt + n.pt, bottom - n.bb - n.pb);
         let (known, end) = (self.counts(), self.end);
-        let glued = self.contents(of, c, top, Some(glue.unwrap_or(top)), inputs, children, boxes);
+        let glued = on_deep_stack(|| self.contents(of, c, top, Some(glue.unwrap_or(top)), inputs, children, boxes));
         if let Some(edge) = glued {
             self.solid(edge, inner_top.min(bottom));
         }
@@ -1151,7 +1152,7 @@ impl Placing<'_> {
             let pieces = pieces.into_iter().map(|p| self.on_page(p, rel)).collect();
             with_store(|s| s.pieces.insert(c, pieces));
         }
-        self.contents(c, rect[1], rel, ends || led);
+        on_deep_stack(|| self.contents(c, rect[1], rel, ends || led));
         (self.until, self.given) = (until, given);
     }
     // Where the line around `y` of block `i`, `top` down the strip, starts: `y` itself where it has none.
@@ -1272,7 +1273,7 @@ impl Placing<'_> {
         for &k in &self.children[c] {
             let n = self.inputs[k].get();
             if !n.placed_after() || self.placed_in(root, &n) {
-                self.carry(root, k, shift, [dx, dy]);
+                on_deep_stack(|| self.carry(root, k, shift, [dx, dy]));
             } else if self.placed_in(self.of + 1, &n) {
                 let b = &self.boxes[k];
                 self.out_of_flow(k, &n, self.on_strip([b.x, b.y, b.w, b.h], [0.0; 2]), [0.0; 2], false);

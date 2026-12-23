@@ -9697,7 +9697,7 @@ fn spanner_widths(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[R
             let widths = if k.spans() {
                 intrinsic_widths(c, inputs, runs, run_texts, grids, children).map(|(min, max)| (min + k.decl_margin_x, max + k.decl_margin_x))
             } else if k.out_of_flow == 0 && !k.starts_bfc {
-                spanner_widths(c, inputs, runs, run_texts, grids, children)
+                on_deep_stack(|| spanner_widths(c, inputs, runs, run_texts, grids, children))
             } else {
                 continue;
             }?;
