@@ -2104,7 +2104,7 @@ pub(super) fn measure_grid(
     let margins = |n: &Input| {
         // A grid establishes an independent formatting context: its margins do not collapse with its items'.
         let top = CMargin::of(Input::m(n.mt));
-        MInfo { top, top_only: top, bottom: CMargin::of(Input::m(n.mb)), collapse_through: false }
+        MInfo::apart(top, CMargin::of(Input::m(n.mb)))
     };
     let pass = Pass { inputs, runs, run_texts, grids, children };
     let content_w = n.content_w(w);

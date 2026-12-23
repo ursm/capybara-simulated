@@ -437,15 +437,14 @@ pub(crate) const CONTROL_VALUE: u8 = 4;
 
 // What the walk knows of a record beyond the record: where the run, grid and inline streams stood as it went in, and —
 // for one a subtree was walked from — where its records and streams ended when the walk returned from it; for a block
-// child of a block container, what its walk read from outside it (`Ctx`) and the floats its formatting context had
-// placed when it was done. A subtree emits all it emits between its root going in and the walk returning from it.
+// child of a block container, what its walk read from outside it (`Ctx`). A subtree emits all it emits between its root
+// going in and the walk returning from it.
 // …and what the geometry asks of its box that no layout reads (`Traits`).
 #[derive(Clone, Copy)]
 pub(crate) struct Extent {
     pub(crate) start: [usize; 3],
     pub(crate) end: Option<[usize; 4]>,
     pub(crate) ctx: Option<Ctx>,
-    pub(crate) saw_out: (bool, bool),
     pub(crate) traits: Traits,
 }
 
@@ -482,18 +481,16 @@ impl Traits {
 }
 
 // What the walk of a container's child box (`Part`) reads from outside the child's subtree, which splicing it back from
-// the last pass needs to be what it was (`Walk::splice`): the floats its formatting context had placed on each side when
-// it began (whether its `clear` separates it), whether it is a multi-column container's (what a `column-span: all` box in
-// it spans), its ancestors' `align` / `<center>` (`legacy_align`), the parent's
-// direction, its writing mode (whether the child, of a `writing-mode` of its own, is an orthogonal flow in it), and the
-// one a flow-relative `float` / `clear` of its own is read in (`flow_relative_rtl`: no box between is its parent — an
-// anonymous cell's is the row's, a `display: contents` element's is none), whether it makes its children items, each
-// of a context of its own, though it skips them and lays them out as blocks (`establishes_bfc`), the kind of box its
+// the last pass needs to be what it was (`Walk::splice`): whether it is a multi-column container's (what a
+// `column-span: all` box in it spans), its ancestors' `align` / `<center>` (`legacy_align`), the parent's direction,
+// its writing mode (whether the child, of a `writing-mode` of its own, is an orthogonal flow in it), and the one a
+// flow-relative `float` / `clear` of its own is read in (`flow_relative_rtl`: no box between is its parent — an
+// anonymous cell's is the row's, a `display: contents` element's is none), whether it makes its children items, each of
+// a context of its own, though it skips them and lays them out as blocks (`establishes_bfc`), the kind of box its
 // record is (whether a table sizes itself, `self_sizes`), what the child is to it, the viewport (a fixed box's
 // containing block) and the flow it has, the principal one, and the root font size (an `<svg>`'s em attributes).
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Ctx {
-    saw_in: (bool, bool),
     columned: bool,
     legacy_align: u8,
     parent_rtl: bool,
@@ -653,7 +650,6 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
         entries: Vec::new(),
         rec_index: FxHashMap::default(),
         root,
-        saw_float: (false, false),
         columned: false,
         entry_el: Vec::new(),
         inline_nids: Vec::new(),
@@ -975,9 +971,8 @@ struct Walk<'a> {
     entries: Vec<InlineBox>,
     // Each element's record, for an out-of-flow box to name its containing block by.
     rec_index: FxHashMap<NodeId, i32>,
-    // The pass root, and whether a float has been placed on the left / right in the formatting context the walk is in.
+    // The pass root.
     root: NodeId,
-    saw_float: (bool, bool),
     // Whether the formatting context being walked is a multi-column container's own, where a `column-span: all` box spans.
     columned: bool,
     // The element each gathered entry is of, the element each tabled one is of (`Built::inline_nids`) — an inline box
@@ -1789,11 +1784,10 @@ enum VaMode {
 }
 
 // What `record_as` settles about a box before its record is built: its `clear` (0 none, 1 left, 2
-// right, 3 both), whether that gives it clearance, which side it floats to (0 none, 1 left, 2 right), and whether it
+// right, 3 both), which side it floats to (0 none, 1 left, 2 right), and whether it
 // establishes a formatting context and spans the columns of the one it is in.
 struct Fresh {
     clear: u8,
-    separates: bool,
     floated: u8,
     bfc: bool,
     spans: bool,
@@ -1912,7 +1906,6 @@ struct Mark {
     inlines: usize,
     maths: usize,
     math_index: usize,
-    saw_float: (bool, bool),
 }
 
 // A text block's inline content as its gather builds it: the block's style (its tab stops, what an inline's font is
@@ -2297,7 +2290,7 @@ impl<'a> Walk<'a> {
         // (…an anonymous box's none)
         let element = NodeId::from_i64(rec.nid as i64).filter(|_| rec.nid >= 0.0);
         let traits = element.and_then(|id| Some(Traits::of(self.arena, id, &*self.raw_style(id).ok()?)));
-        self.extents.push(Extent { start: self.stream_ends(), end: None, ctx: None, saw_out: (false, false), traits: traits.unwrap_or_default() });
+        self.extents.push(Extent { start: self.stream_ends(), end: None, ctx: None, traits: traits.unwrap_or_default() });
         self.inputs.push(rec);
     }
     // Where the run, grid and inline streams stand.
@@ -2664,31 +2657,14 @@ impl<'a> Walk<'a> {
         self.record_as(id, parent, Role::Flow)
     }
     fn record_as(&mut self, id: NodeId, parent: i32, role: Role) -> Step {
-        // Whether a float is already placed in the formatting context this box is in, per side, is the walk's own
-        // document-order state (`Fresh`): a box whose `clear` names such a side has CLEARANCE, and does not
-        // collapse its top margin with its parent's (§8.3.1). A float marks its side; a box that establishes a
-        // formatting context shows its content none of the floats around it.
         let style = self.style(id)?;
         let clear = self.clear_code(id, &style)?;
-        let separates = match clear {
-            1 => self.saw_float.0,
-            2 => self.saw_float.1,
-            3 => self.saw_float.0 || self.saw_float.1,
-            _ => false,
-        };
         // (…the root is no float, whatever it declares: `root`)
         let floated = if parent < 0 { 0 } else { self.float_code(id, &style)? };
-        match floated {
-            1 => self.saw_float.0 = true,
-            2 => self.saw_float.1 = true,
-            _ => {}
-        }
         let bfc = self.establishes_bfc(id, &style);
-        let outer = self.saw_float;
         let spans = self.columned && role == Role::Flow && floated == 0 && spans_columns(&style);
-        let outer = (outer, self.columned);
+        let outer = self.columned;
         if bfc {
-            self.saw_float = (false, false);
             self.columned = multicol(&style);
         } else if self.columned && contains_out_of_flow(&style, self.arena, id, self.node(id)) {
             // (…nor does a box span the columns out of one that everything in it is placed against: a transformed one, a
@@ -2696,15 +2672,11 @@ impl<'a> Walk<'a> {
             self.columned = false;
         }
         let at = self.inputs.len();
-        let done = on_deep_stack(|| self.record_body(id, parent, role, Fresh { clear, separates, floated, bfc, spans }));
-        if bfc {
-            self.saw_float = outer.0;
-        }
-        self.columned = outer.1;
+        let done = on_deep_stack(|| self.record_body(id, parent, role, Fresh { clear, floated, bfc, spans }));
+        self.columned = outer;
         if done.is_ok() && at < self.inputs.len() {
             let [runs, grids, inls] = self.stream_ends();
             self.extents[at].end = Some([self.inputs.len(), runs, grids, inls]);
-            self.extents[at].saw_out = self.saw_float;
         }
         done
     }
@@ -2875,7 +2847,6 @@ impl<'a> Walk<'a> {
         rec.minh_adjoins = auto_or_zero(&pos.min_height);
         rec.bottom_adjoins = rec.height.is_nan();
         rec.clear = fresh.clear;
-        rec.takes_clearance = fresh.separates;
         rec.float_kind = fresh.floated;
         rec.starts_bfc = fresh.bfc;
         rec.breaks = breaks(&style) | if fresh.spans { crate::layout::columns::SPANNER } else { 0 };
@@ -3097,7 +3068,6 @@ impl<'a> Walk<'a> {
             None => *self.root_font_size.insert(self.root_font_size()?),
         };
         Ok(Ctx {
-            saw_in: self.saw_float,
             columned: self.columned,
             legacy_align: self.parent_of(c).map_or(0, |p| self.legacy_align(p)),
             parent_rtl: parent_style.get_inherited_box().direction == Direction::Rtl,
@@ -3210,7 +3180,6 @@ impl<'a> Walk<'a> {
             }
         }
         self.rec_index.insert(c, at as i32);
-        self.saw_float = was.saw_out;
         self.spliced.push(Splice { at, was: j, n: end - j });
         true
     }
@@ -4062,13 +4031,10 @@ impl<'a> Walk<'a> {
         rec.wm = self.wm(id);
         [rec.scrolls_x, rec.scrolls_y] = used_overflow(&style).map(scrolls);
         rec.clip = self.clip_flags(id, &style);
-        let outer = std::mem::take(&mut self.saw_float);
         self.push_record(rec);
         self.rec_index.insert(id, idx);
         let kids: Vec<NodeId> = self.children(id).collect();
-        let done = self.block_contents(&kids, idx, &style);
-        self.saw_float = outer;
-        done
+        self.block_contents(&kids, idx, &style)
     }
 
     // The record of a `<frameset>`, and those of its frames: the size of the viewport and no other, its margins around it
@@ -5235,11 +5201,9 @@ impl<'a> Walk<'a> {
             inlines: self.inlines.len(),
             maths: self.maths.len(),
             math_index: self.math_index.len(),
-            saw_float: self.saw_float,
         }
     }
-    // …every stream, the subtrees spliced back in it with theirs, and the float state the attempt's floats marked: a float
-    // walked again sees only the floats before it.
+    // …every stream, the subtrees spliced back in it with theirs.
     fn rollback(&mut self, m: Mark) {
         self.inputs.truncate(m.inputs);
         self.extents.truncate(m.inputs);
@@ -5270,7 +5234,6 @@ impl<'a> Walk<'a> {
             let maths = m.maths as u32;
             self.math_index.retain(|_, &mut at| at < maths);
         }
-        self.saw_float = m.saw_float;
     }
 
     // Each out-of-flow box whose containing block is an inline box, named by that box's first and last entries in the
@@ -6407,7 +6370,6 @@ pub(crate) fn fresh_record() -> Input {
         strut_asc: 0.0,
         float_kind: 0,
         clear: 0,
-        takes_clearance: false,
         starts_bfc: false,
         flex_justify: 0,
         flex_main_gap: 0.0,

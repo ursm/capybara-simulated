@@ -142,24 +142,44 @@ RSpec.describe 'margin collapsing' do
     expect(plain[0]).to eq([16, 18])
   end
 
-  # WHICH float makes a `clear` a margin separator is answered STRUCTURALLY — is there a float earlier in the
-  # box's formatting context — because a margin is wanted before any float is placed. Chrome asks it two ways
-  # (measured, 153, ~80 shapes): a float placed while the box's OWN parent was laid out separates whatever its
-  # geometry, while an INHERITED one separates only where it reaches below the box. Reading the second like
-  # the first is a bounded gap this engine keeps on purpose, because the structural answer is the one a margin
-  # can be given before any float is placed: a `clear: left; margin-top: 20px` first child of a wrapper that
-  # starts below a 30px float is at 40 here where Chrome says 60. Making it geometric means making the HOIST
-  # geometric, and `marginInfo` runs before a single float is placed.
-  it 'asks structurally whether a clear separates a margin' do
-    above = '<div style="float:left;width:100px;height:30px"></div><div style="height:40px"></div>' \
-            '<div id="w"><div id="c" style="clear:left;margin-top:20px;height:5px"></div></div>'
-    expect(boxes_for(above, ['#w', '#c'])).to eq([[40, 5], [40, 5]])   # Chrome: 60 / 60
+  # A `clear` separates a margin where it gives the box CLEARANCE: where a float it names reaches below the place the box
+  # would have without it (CSS 2 §9.5.2) — a place its own margin, passed out of the boxes it is the first in, is part of.
+  # Chrome's figures, and Firefox's.
+  it 'asks of where a box would be whether its clear separates its margin' do
+    shape = ->(float, inner) {
+      %(<div style="float:left;width:100px;height:#{float}px"></div><div style="height:40px"></div>) +
+        %(<div id="w" style="margin:10px 0">#{inner}</div>)
+    }
+    cleared = '<div id="c" style="clear:left;margin-top:20px;height:5px"></div>'
+    {
+      # …past the float by its margin alone, or not
+      shape.(30, cleared)                                                                                       => [[60, 5], [60, 5]],
+      shape.(55, cleared)                                                                                       => [[60, 5], [60, 5]],
+      shape.(61, cleared)                                                                                       => [[50, 16], [61, 5]],
+      # …through a box more, and past an empty one before it
+      shape.(55, "<div>#{cleared}</div>")                                                                       => [[60, 5], [60, 5]],
+      shape.(61, %(<div style="margin:12px 0"></div>#{cleared}))                                                 => [[52, 14], [61, 5]],
+      # …a float of the box it is in going down with it
+      shape.(30, %(<div style="float:left;width:9px;height:8px"></div>#{cleared}))                               => [[50, 13], [58, 5]],
+      # …and one pulled up by its margin, over a float it would be past without it
+      shape.(45, '<div id="c" style="clear:left;margin-top:-30px;height:5px"></div>')                            => [[50, 0], [45, 5]]
+    }.each {|body, rects| expect([body, boxes_for(body, ['#w', '#c'])]).to eq([body, rects]) }
+    # …and no higher for the margin of a box in it, which its clearance keeps in
+    pulls = '<div style="height:25px"></div><div style="float:right;width:5px;height:3px"></div>' \
+            '<div id="w" style="margin-top:6px"><div id="c" style="clear:both"><div style="margin-top:-20px">x</div></div></div>'
+    expect(boxes_for(pulls, ['#w', '#c']).map(&:first)).to eq([31, 31])
+  end
 
-    # …and where the inherited float DOES reach below the box, structural and geometric agree — the box is on
-    # the clearance line and its margin is spent, which is Chrome's answer too.
-    below = '<div style="float:left;width:100px;height:61px"></div><div style="height:40px"></div>' \
-            '<div id="w"><div id="c" style="clear:left;margin-top:20px;height:5px"></div></div>'
-    expect(boxes_for(below, ['#w', '#c']).last).to eq([61, 5])
+  # …the same however often what it is in is laid out: once to see where it goes among the floats, once where that is.
+  it 'puts a first box pushed down by floats where a layout of it alone would' do
+    beside = '<div style="width:300px;padding-top:1px"><div style="float:right;width:60px;height:15px"></div><div style="float:left;clear:right;width:250px;height:45px"></div>' \
+             '<div><div id="w" style="overflow:hidden;min-width:100px;height:10px;margin-top:20px"><div id="c">x</div></div></div></div>'
+    boxes, = measure(beside, ['#w', '#c'])
+    expect(boxes.map {|box| box.values_at(1, 2) }).to eq([[1, 240], [1, 240]])
+    pulled = '<div style="width:300px;padding-top:1px"><div style="float:right;width:60px"></div><div><div style="clear:right"></div><div id="w">' \
+             '<div style="margin-top:-10px;float:left;width:120px;height:10px"></div><div style="float:right;width:250px;height:50px"></div>' \
+             '<div id="c" style="margin-top:-10px;display:flow-root;height:15px"></div></div></div></div>'
+    expect(boxes_for(pulled, ['#w', '#c'])).to eq([[1, 15], [1, 15]])
   end
 
   # …and the clearance line REPLACES the margin rather than adding to it, even where the margin alone would

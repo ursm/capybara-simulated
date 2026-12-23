@@ -157,11 +157,6 @@ pub(crate) struct Input {
     // (`measure_float`).
     pub(crate) float_kind: u8,
     pub(crate) clear: u8,
-    // Whether that `clear` SEPARATES this box's top margin from its parent's (§8.3.1). Answered by the walk,
-    // STRUCTURALLY — is there a float earlier in this box's formatting context — because the measure that
-    // decides where a box goes cannot see the floats its ancestors inherited, and a box whose margin depends
-    // on them would be placed differently by the two measures the float paths take.
-    pub(crate) takes_clearance: bool,
     pub(crate) starts_bfc: bool,
     // Flex (§9) — PLACEMENT; the sizing inputs are further down (`flex_basis`, `flex_shrink`, …). On a flex
     // CONTAINER: `flex_justify` (main-axis distribution) 0 start / 1 center / 2 end / 3 space-between /
@@ -709,7 +704,7 @@ impl InlineBox {
 }
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, self_sizes, orthogonal, wm, central_lines, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, decl_margin_left, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, rows_math, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, legend_spill, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts, column_count, column_width, breaks, lines_kept } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, self_sizes, orthogonal, wm, central_lines, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, decl_margin_left, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, rows_math, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, legend_spill, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts, column_count, column_width, breaks, lines_kept } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -741,7 +736,6 @@ impl Input {
             && strut_asc.bit_eq(&o.strut_asc)
             && float_kind.bit_eq(&o.float_kind)
             && clear.bit_eq(&o.clear)
-            && takes_clearance.bit_eq(&o.takes_clearance)
             && starts_bfc.bit_eq(&o.starts_bfc)
             && flex_justify.bit_eq(&o.flex_justify)
             && flex_main_gap.bit_eq(&o.flex_main_gap)
@@ -2589,6 +2583,8 @@ fn line_layout(
     let mut open: Vec<OpenBox> = Vec::new();
     let mut line_frags: Vec<usize> = Vec::new();
     let mut line_empties: Vec<usize> = Vec::new();
+    // …and those a float below the top of the line has moved, and how far.
+    let mut moved_below: Vec<(usize, f64)> = Vec::new();
     let mut line_hangs: Vec<usize> = Vec::new();
     // One placement held by box `$f`: a fresh line record where the box has none on
     // this line yet (its extent starting past `$inset`, the box's own opening margin), then its leftmost extent, and
@@ -3183,6 +3179,7 @@ fn line_layout(
             line_no += 1;
             next_line_indent(!$wrap); // a soft wrap is not a forced break
             line_lead.set(0.0);
+            moved_below.clear();
             for (ci, f) in floats_under_line.drain(..) {
                 let (x, y) = place_float(&mut floats.borrow_mut(), f, top + total, cl, cr);
                 placed_floats.push((ci, x, y));
@@ -4421,11 +4418,16 @@ fn line_layout(
                 if line_placed {
                     line_lead.set(line_lead.get() + lead);
                 } else {
-                    // (…and with nothing placed, an empty inline box and an out-of-flow box's corner, all there is to move)
+                    // (…and with nothing placed, an empty inline box and an out-of-flow box's corner, all there is to move —
+                    // the box, by a float further down than the line, where the line comes to hold something: `moved_below`)
+                    let below = y - f.mt > top + total;
                     for fi in line_empties.iter().copied().chain(open.iter().map(|o| o.frag)) {
                         let f = &mut frags[fi];
                         if f.lines.is_empty() && f.open_line == line_no && f.open_top == total {
                             f.open_x += lead;
+                            if below && lead != 0.0 {
+                                moved_below.push((fi, lead));
+                            }
                         }
                     }
                     for oof in &mut line_oofs {
@@ -4468,6 +4470,10 @@ fn line_layout(
     if line_placed {
         place_pending_space!(); // (…white space that ends it hangs)
         close_line!(false, false); // close the final line (a trailing <br>'s fresh empty line is NOT closed)
+    }
+    // (…a line that never held anything is beside no float below its top: Chrome and Firefox)
+    for (fi, lead) in moved_below.drain(..) {
+        frags[fi].open_x -= lead;
     }
     // (…and a float the last line had no room for, where no line closed after it, goes down where the flow ends)
     for (ci, f) in floats_under_line.drain(..) {
@@ -4957,6 +4963,10 @@ impl FloatItem {
         FloatItem { side: self.side, left: self.left + dx, right: self.right + dx,
                     top: self.top + dy, bottom: self.bottom + dy }
     }
+    // Whether a box with `clear` goes below it (CLEAR_LEFT / CLEAR_RIGHT / CLEAR_BOTH).
+    fn cleared_by(&self, clear: u8) -> bool {
+        clear == CLEAR_BOTH || clear == self.side
+    }
     // …and whether it is `o`, to the bit.
     fn same(&self, o: &FloatItem) -> bool {
         self.side == o.side
@@ -4979,7 +4989,7 @@ fn same_floats<'a>(a: impl IntoIterator<Item = &'a FloatItem>, b: impl IntoItera
 // ends above it (`float_band`, `float_fit_y`, `clearance_y`), and nothing in a box is asked above its top — but every one
 // where a negative margin in it (`reaches_up`) can take a box or a line above that top.
 fn floats_met(items: &[FloatItem], top: f64, reaches_up: bool) -> impl Iterator<Item = &FloatItem> {
-    items.iter().filter(move |f| reaches_up || f.bottom > top)
+    items.iter().filter(move |f| reaches_up || f.bottom > top || f.top > top)
 }
 // Whether a negative margin in box `i`'s formatting context can take a box or a line in it above its top: one on a box in
 // it — but not in a box that starts a context of its own, a float or an out-of-flow box, whose contents meet none of its
@@ -4999,10 +5009,38 @@ fn reaches_up(i: usize, inputs: &[Cell<Input>], children: &[Vec<usize>]) -> bool
 }
 struct FloatCtx {
     items: Vec<FloatItem>,
+    // How much further down the box it is handed to would be if no margin that box passes out of its top were cut off by a
+    // clearance: `clear` asks of a box where it would be without one (CSS 2 §9.5.2), its margin still in the run of the
+    // boxes it is the first in — which is not where those are, once it is found to have one.
+    lift: f64,
+    // …and from which of the floats on they are placed in those boxes, and go where they go.
+    adjoining: usize,
 }
 impl FloatCtx {
     fn new() -> Self {
-        FloatCtx { items: Vec::new() }
+        FloatCtx { items: Vec::new(), lift: 0.0, adjoining: 0 }
+    }
+    // These floats as a box whose corner is at `x`, `y` reads them, none of them placed in one it is the first in.
+    fn around(&self, x: f64, y: f64) -> Self {
+        FloatCtx { items: self.items.iter().map(|f| f.shifted(-x, -y)).collect(), lift: 0.0, adjoining: self.items.len() }
+    }
+    // …and as the first box in the one they are handed to does, whose content starts at `y`.
+    fn around_first(&self, x: f64, y: f64) -> Self {
+        FloatCtx { lift: self.lift, adjoining: self.adjoining, ..self.around(x, y) }
+    }
+    // Where a `clear` takes the first box in the one they are handed to, whose content starts at `top` — None where it has
+    // no clearance: the floats it names all end above where it would be without. One placed in a box this is the first in
+    // always gives it one (Chrome, Firefox): it goes down with that box's margin, and this one's would be part of it. (So
+    // it goes below the others too, wherever it would be without.)
+    // (Nor does it go higher than its own margin `mt` has it for a margin of a box in it, which §9.5.2 to the letter would
+    // take it up to the float by: Chrome and Firefox.)
+    fn clearance_of_first(&self, top: f64, mt: f64, clear: u8) -> Option<f64> {
+        let (around, adjoining) = self.items.split_at(self.adjoining);
+        if adjoining.iter().any(|f| f.cleared_by(clear)) {
+            return Some(clearance_y(&self.items, top, clear));
+        }
+        let line = clearance_y(around, f64::NEG_INFINITY, clear);
+        (line > top + self.lift).then_some(line.max(top + mt.min(0.0)))
     }
 }
 
@@ -5072,14 +5110,12 @@ fn beside_floats(cn: &Input, bl: f64, br: f64, cl: f64, cr: f64) -> Input {
 }
 
 // Where a box with `clear` starts: at or below every float bottom on the side(s) it named (`clear`:
-// CLEAR_LEFT / CLEAR_RIGHT / CLEAR_BOTH).
+// CLEAR_LEFT / CLEAR_RIGHT / CLEAR_BOTH) — and every top, where a bottom margin takes the bottom above that: such a float
+// narrows nothing, and is there still to be cleared (Chrome, Firefox). The last one's top is the lowest (`place_float`).
 fn clearance_y(items: &[FloatItem], y: f64, clear: u8) -> f64 {
-    let mut out = y;
+    let mut out = items.iter().rfind(|f| f.cleared_by(clear)).map_or(y, |last| last.top.max(y));
     for f in items {
-        if clear != CLEAR_BOTH && f.side != clear {
-            continue;
-        }
-        if f.bottom > out {
+        if f.cleared_by(clear) && f.bottom > out {
             out = f.bottom;
         }
     }
@@ -5234,6 +5270,42 @@ struct MInfo {
     top_only: CMargin,
     bottom: CMargin,
     collapse_through: bool,
+    // What a clearance has kept out of `top`, as `clear` asks of a box before it (`FloatCtx::lift`).
+    cut: Option<Cut>,
+}
+impl MInfo {
+    // A box whose margins are its own.
+    fn apart(top: CMargin, bottom: CMargin) -> Self {
+        MInfo { top, top_only: top, bottom, collapse_through: false, cut: None }
+    }
+    // …and as one whose boxes have no clearance.
+    fn uncut(self) -> Self {
+        let mut top_only = self.top_only;
+        if let Some(cut) = self.cut {
+            top_only.merge(cut.run);
+        }
+        MInfo { top_only, ..self }
+    }
+}
+// The run of margins that would collapse with a box's top if no box in it had clearance, from the first that has on —
+// `open` as long as that goes through every box after it.
+#[derive(Clone, Copy)]
+struct Cut {
+    run: CMargin,
+    open: bool,
+}
+impl Cut {
+    // …with the next box in the flow.
+    fn then(mut self, next: &MInfo) -> Cut {
+        if self.open {
+            self.run.merge(next.uncut().top_only);
+            self.open = next.collapse_through || next.cut.is_some_and(|c| c.open);
+            if self.open {
+                self.run.merge(next.bottom);
+            }
+        }
+        self
+    }
 }
 
 // ── The measure cache ────────────────────────────────────────────────────────────────────────────────────────────── A
@@ -5261,6 +5333,9 @@ pub(crate) struct Measured {
     // they leave, and a line around them: whether there were any, whether a margin in it can reach above it (`reaches_up`),
     // and those of them it met (`floats_met`) — and the floats it left there: put back with it, as a clearfix row's columns.
     beside: bool,
+    // …and what a first box in it asks of them (`FloatCtx::lift`, and how many of them are placed in a box it is first in)
+    lift: u64,
+    adjoining: usize,
     reaches_up: bool,
     floats: Vec<FloatItem>,
     left: Vec<FloatItem>,
@@ -5562,6 +5637,9 @@ struct Answers {
     laid_out: u64,
     // By record, how tall it is at the least (`least_height`), once one is asked.
     least: Vec<f64>,
+    // …and how far from where its margin would put it among floats it was last found to be, once one is, a first descendant
+    // keeping its own (`measure_among_floats!`).
+    cuts: Vec<f64>,
 }
 // How many answers a pass keeps before it starts afresh: what it forgets it lays out again.
 const ANSWERS_KEPT: usize = 1 << 15;
@@ -5570,7 +5648,7 @@ const ANSWERS_KEPT: usize = 1 << 15;
 const ASKED_LOOKED_AT: usize = 1 << 8;
 impl Answers {
     fn of(records: usize) -> Answers {
-        Answers { given: Vec::new(), asked: Vec::new(), last: vec![0; records], stands: vec![0; records], laid_out: 0, least: Vec::new() }
+        Answers { given: Vec::new(), asked: Vec::new(), last: vec![0; records], stands: vec![0; records], laid_out: 0, least: Vec::new(), cuts: Vec::new() }
     }
     // What box `i` came to where it was asked the same: its answer, and whether its contents stand as that one left them.
     fn find(&self, i: usize, asked: Asked, record: &Input) -> Option<(&Answer, bool)> {
@@ -5600,6 +5678,13 @@ impl Answers {
         self.asked.push((asked, self.last[i]));
         self.last[i] = self.given.len() as u32;
         self.stands[i] = self.last[i];
+    }
+    fn cut_of(&self, i: usize) -> f64 {
+        self.cuts.get(i).copied().unwrap_or(0.0)
+    }
+    fn cut(&mut self, i: usize, by: f64) {
+        self.cuts.resize(self.last.len(), 0.0);
+        self.cuts[i] = by;
     }
 }
 // How tall a box's border box is at the least, whatever width it is laid out at: its borders and padding, and of the blocks
@@ -6187,7 +6272,8 @@ fn measure_chunk(
     let floats_at = fc.items.len();
     // (…and whether one was kept under these conditions but among other floats: see `keeping` below)
     let beside = !fc.items.is_empty();
-    let here = |k: &Measured| k.w == wb && k.imposed_h == hb && k.bfc == bfc && k.beside == beside && k.root.same(&at_rest);
+    let (lift, adjoining) = (fc.lift.to_bits(), floats_at - fc.adjoining);
+    let here = |k: &Measured| k.w == wb && k.imposed_h == hb && k.bfc == bfc && k.beside == beside && k.lift == lift && k.adjoining == adjoining && k.root.same(&at_rest);
     let mut moved_floats = false;
     let hit = MEASURE_PASS.with(|m| {
         let pass = m.borrow();
@@ -6303,6 +6389,8 @@ fn measure_chunk(
         imposed_h: hb,
         bfc,
         beside: floats_at > 0,
+        lift,
+        adjoining,
         reaches_up,
         floats: floats_met(&fc.items[..floats_at], bfc_y, reaches_up).copied().collect(),
         left: fc.items[floats_at..].to_vec(),
@@ -6491,7 +6579,7 @@ fn measure_contents(
             control_lines(i, &n, w, chrome, runs, run_texts, boxes, failed);
         }
         let top = CMargin::of(Input::m(n.mt));
-        return MInfo { top, top_only: top, bottom: CMargin::of(Input::m(n.mb)), collapse_through: false };
+        return MInfo::apart(top, CMargin::of(Input::m(n.mb)));
     }
 
     // A flex container (§9.7): `measure_flex` sizes the items (resolving the flexible lengths) and places them —
@@ -6751,9 +6839,9 @@ fn measure_contents(
         {
             let mut run = top;
             run.merge(CMargin::of(Input::m(n.mb)));
-            return MInfo { top: run, top_only: top, bottom: run, collapse_through: true };
+            return MInfo { top: run, top_only: top, bottom: run, collapse_through: true, cut: None };
         }
-        return MInfo { top, top_only: top, bottom: CMargin::of(Input::m(n.mb)), collapse_through: false };
+        return MInfo::apart(top, CMargin::of(Input::m(n.mb)));
     }
 
     let content_left_rel = n.bl + n.pl;
@@ -6777,6 +6865,7 @@ fn measure_contents(
     let mut pending = CMargin::new(); // the collapsible margin sitting at `cursor`
     let mut first = true;
     let mut has_child = false;
+    let mut cut: Option<Cut> = None; // …what a clearance of the first of them keeps out of `top_m`
     let mut all_children_through = true; // every in-flow child so far collapsed through (empty when childless)
     // The border-box width an in-flow block child takes in `avail` of inline room — which is the content
     // width, or the band a float narrows it to (`block_child_width`). Asked per branch, because each knows
@@ -6863,27 +6952,32 @@ fn measure_contents(
             pending = CMargin::new();
         }
         // This child laid out among the floats of this block, read in its own frame, `$w` wide with its left edge at `$x`: where
-        // `$at` puts it by its margin — `$alone`'s at first, what it came to with no float around it. A first descendant that a
-        // float pushes down keeps its margin to itself, which only the floats tell: where its margin among them puts it
-        // elsewhere it is laid out there, and stays, whatever its margin comes to there (Chrome and Firefox: beside a float
-        // that ends above where the margin would have put it, that margin is spent).
+        // `$at` puts it by its margin — `$alone`'s at first, what it came to with no float around it. A first descendant
+        // that has clearance, or that a float pushes down, keeps its margin to itself, which only the floats tell: where
+        // its margin among them puts it elsewhere it is laid out there, whether that one has any still asked of where it
+        // was (`FloatCtx::lift`) — and where one layout found it, the next one starts (`Answers::cut`): asked at both by
+        // each of `n` such boxes one in another, the innermost would be laid out 2^n times. (One that does not find it
+        // there again is laid out as the first was: where the two places each send it to the other, it is at the one its
+        // margin does not.)
         macro_rules! measure_among_floats {
             ($alone:expr, $x:expr, $w:expr, $at:expr) => {{
                 let alone: MInfo = $alone;
-                let mut y = $at(&alone);
-                let mut again = true;
+                let uncut = $at(&alone.uncut());
+                let mut y = uncut + with_answers(|a| a.cut_of(c)).unwrap_or(0.0);
+                let (mut remembered, mut again) = (y != uncut, true);
                 loop {
-                    let mut inner = FloatCtx { items: ctx.items.iter().map(|f| f.shifted(-$x, -y)).collect() };
+                    let mut inner = FloatCtx { lift: uncut - y, ..ctx.around($x, y) };
                     let placed = inner.items.len();
                     let cm = measure(c, $w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut inner, 0.0, 0.0);
-                    if cm.collapse_through != alone.collapse_through || boxes[c].w != $w {
+                    if boxes[c].w != $w {
                         failed.set(true);
                     }
                     let to = $at(&cm);
-                    if (to - y).abs() <= 0.01 || !std::mem::take(&mut again) {
+                    if (to - y).abs() <= 0.01 || !remembered && !std::mem::take(&mut again) {
                         break (y, cm, inner.items.split_off(placed));
                     }
-                    y = to;
+                    y = if std::mem::take(&mut remembered) { uncut } else { to };
+                    with_answers(|a| a.cut(c, y - uncut));
                 }
             }};
         }
@@ -6957,154 +7051,75 @@ fn measure_contents(
         // below; a plain block container falls through to the general path, which lays it out in this
         // context read in its own frame.
         if !ctx.items.is_empty() {
-            // A cleared child (§9.5.2) moves DOWN to below the floats it named — its margin collapses as
-            // usual, then clearance replaces its position with the float bottom, and it is laid out there in
-            // the context like any other child: a plain block meets the floats in its own frame, one that
-            // starts its own context avoids them.
-            if cn.clear != 0 {
-                // Measure FIRST, in an empty context — the general path's probe: only the COLLAPSING top margin
-                // (cm.top_only) comes out of it — its own margin joined with any a first descendant folds
-                // through its open top edge — which is what the flow advances by; the own declared margin
-                // alone would drop the descendant's.
-                let alone = width_in(c, content_w);
-                let (cm, stands) = measure_box(c, alone, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed);
-                if cm.collapse_through {
-                    // A cleared box that collapses THROUGH — the clearfix `<div style="clear: both">` — stands where its
-                    // margins put it, as any other does, where that is below the floats already. Where it is not, it takes
-                    // clearance, down to their bottom: the margins above it stay above that, and its own start another run,
-                    // for whatever follows (§8.3.1; the flow so goes on from its top margin's height over it) — in this
-                    // block, whose bottom margin that one is no part of. Under an open top edge one that takes clearance
-                    // ends the hoisting: its run was never part of this block's margin (the margin run stops at it) —
-                    // which is also why a block holding floats and a clearfix is as tall as its floats.
-                    let spent = first && top_open;
-                    let placed_at = cursor + if spent { 0.0 } else { pending.peek(cm.top_only) };
-                    let y = clearance_y(&ctx.items, placed_at, cn.clear);
-                    // (One that does NOT take clearance keeps hoisting — which says there is no float on the side
-                    // it names earlier in this context, so its clearance line cannot be below the flow.)
-                    if spent && !cn.takes_clearance && y > placed_at {
-                        failed.set(true);
-                    }
-                    let child_w = width_in(c, content_w);
-                    let across = block_child_across(&n, &cn, content_left_rel, content_left_rel + content_w, child_w);
-                    let cx = across.x;
-                    let mut inner = FloatCtx { items: ctx.items.iter().map(|f| f.shifted(-cx, -y)).collect() };
-                    let placed = inner.items.len();
-                    let cm2 = measure(c, child_w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut inner, 0.0, 0.0);
-                    if !cm2.collapse_through || cm2.top.value() != cm.top.value() || boxes[c].w != child_w {
-                        failed.set(true);
-                    }
-                    boxes[c].place_across(across);
-                    boxes[c].y = y;
-                    ctx.items.extend(inner.items[placed..].iter().map(|f| f.shifted(cx, y)));
-                    has_child = true;
-                    if y > placed_at {
-                        cursor = y - cm.top_only.value();
-                        pending = CMargin { cleared: true, ..cm.top };
-                        first = false;
-                    } else if !spent {
-                        pending.merge(cm.top);
-                        first = false;
-                    } else if cn.takes_clearance {
-                        pending = cm.top;
-                        first = false;
-                    } else {
-                        top_m.merge(cm.top);
-                    }
-                    if cn.takes_clearance {
-                        all_children_through = false;
-                    }
-                    continue;
-                } else {
-                    // §8.3.1: a box that takes CLEARANCE does not collapse its top margin with its parent's —
-                    // the clearance line replaces the margin rather than adding to it, and the parent is not
-                    // moved by it at all (Chrome: a `clear: left; margin-top: 20px` FIRST child of a plain
-                    // wrapper after a 5px float sits at 5, its margin spent, and the wrapper stays at 0 — where
-                    // collapsing it out both moved the wrapper and left the child below its own float).
-                    //
-                    // WHETHER it takes clearance rides the RECORD: the walk answers it off the document — is
-                    // there a float earlier in this box's formatting context — and not from the floats in
-                    // hand. The two are the same question only for a block that can SEE every float in its
-                    // context, and the measure that decides where a box goes is handed an empty one on
-                    // purpose (it wants the margin, not the geometry), so answering from `ctx` made a box's
-                    // margin depend on which measure asked. WHERE it lands is still the geometry's answer
-                    // below, over the floats whose rectangles this pass actually has.
-                    //
-                    // Chrome asks the question two ways and this is one of them (measured, 153, ~80 shapes —
-                    // the campaign memory has the matrix): a float placed while this block was laid out
-                    // separates whatever its geometry, an INHERITED one only where it reaches below the box.
-                    // Reading the second like the first is a bounded KNOWN GAP: making it geometric means making
-                    // the margin HOIST geometric, and that runs before a single float is placed.
-                    let hoists = first && top_open;
-                    let at = |cm: &MInfo| {
-                        let y0 = if hoists { content_top_rel } else { cursor + pending.peek(cm.top_only) };
-                        clearance_y(&ctx.items, y0, cn.clear)
-                    };
-                    // One that starts its own context meets the floats only as the band they leave at the
-                    // clearance line: placed there exactly as the BFC arm below places one from the flow. Past
-                    // every float that band is the whole content width — auto margins and legacy alignment
-                    // included — and the measure above already laid it out in it.
-                    if cn.starts_bfc {
-                        let y = at(&cm);
-                        if hoists && !cn.takes_clearance {
-                            top_m.merge(cm.top);
-                        }
-                        if y < floats_bottom(&ctx.items) {
-                            let (y, cm) = place_beside_floats!(find_beside_floats!(&ctx.items, y));
-                            boxes[c].y = y;
-                            cursor = y + boxes[c].h;
-                            pending = cm.bottom;
-                            all_children_through = false;
-                            has_child = true;
-                            first = false;
-                            continue;
-                        }
-                        if !stands {
-                            measure(c, alone, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
-                        }
-                        boxes[c].place_across(block_child_across(&n, &cn, content_left_rel, content_left_rel + content_w, boxes[c].w));
-                        boxes[c].y = y;
-                        cursor = y + boxes[c].h;
-                        pending = cm.bottom;
-                        all_children_through = false;
-                        has_child = true;
-                        first = false;
-                        continue;
-                    }
-                    // A plain block keeps its full width and meets the floats in its own frame at the clearance
-                    // line, exactly as the general path below reads the context — whether or not a float on the
-                    // side it does not name still reaches that line (§9.5 routes the LINES inside it round one
-                    // that does). Past every float it still is not an empty context: a descendant a negative
-                    // margin pulls ABOVE the clearance line meets the floats there, and clears them or wraps round
-                    // them, so the box is laid out in the shared context, read in its own frame.
-                    let child_w = width_in(c, content_w);
-                    let across = block_child_across(&n, &cn, content_left_rel, content_left_rel + content_w, child_w);
-                    let cx = across.x;
-                    let (y, cm, floats) = measure_among_floats!(cm, cx, child_w, at);
-                    if hoists && !cn.takes_clearance {
-                        top_m.merge(cm.top);
-                    }
-                    boxes[c].place_across(across);
-                    boxes[c].y = y;
-                    ctx.items.extend(floats.iter().map(|f| f.shifted(cx, y)));
-                    cursor = y + boxes[c].h;
-                    pending = cm.bottom;
-                    all_children_through = false;
-                    has_child = true;
-                    first = false;
-                    continue;
+            // A child with CLEARANCE (§9.5.2): the floats it names reach below where it would be without its `clear` —
+            // where its margin puts it, collapsed with those before it and with any a first descendant passes out of its
+            // open top, which only a measure of it tells. It is even with their bottom, wherever that is, its margin no
+            // part of its parent's (§8.3.1): a `clear: left; margin-top: 20px` first child after a 5px float is at 5,
+            // and the parent at 0. One whose floats all end above it is laid out as any other child is, below.
+            let hoists = first && top_open;
+            let cleared = match cn.clear {
+                0 => None,
+                clear if hoists => ctx.clearance_of_first(content_top_rel, Input::m(cn.mt), clear),
+                clear => {
+                    let (alone, _) = measure_box(c, width_in(c, content_w), f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed);
+                    let y = cursor + pending.peek(alone.top_only);
+                    Some(clearance_y(&ctx.items, y, clear)).filter(|&line| line > y)
                 }
-            } else if cn.starts_bfc {
+            };
+            if let Some(line) = cleared {
+                has_child = true;
+                first = false;
+                all_children_through = false;
+                // One that starts its own context meets the floats only as the band they leave there, as the arm below
+                // places one from the flow.
+                let (y, cm) = if cn.starts_bfc {
+                    place_beside_floats!(find_beside_floats!(&ctx.items, line))
+                } else {
+                    // …and a plain block keeps its full width, the lines in it round the floats of a side it does not name.
+                    // Past every float it still is not alone: a descendant a negative margin pulls above that line meets
+                    // the floats there, and clears them or wraps round them.
+                    let child_w = width_in(c, content_w);
+                    let across = block_child_across(&n, &cn, content_left_rel, content_left_rel + content_w, child_w);
+                    let mut inner = ctx.around(across.x, line);
+                    let placed = inner.items.len();
+                    let cm = measure(c, child_w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut inner, 0.0, 0.0);
+                    if boxes[c].w != child_w {
+                        failed.set(true);
+                    }
+                    boxes[c].place_across(across);
+                    ctx.items.extend(inner.items[placed..].iter().map(|f| f.shifted(across.x, line)));
+                    (line, cm)
+                };
+                boxes[c].y = y;
+                cut = if hoists && cm.collapse_through { Some(Cut { run: cm.top, open: true }) } else { cut.map(|cut| cut.then(&cm)) };
+                (cursor, pending) = if cm.collapse_through {
+                    // (The clearfix `<div style="clear: both">`: its margins start another run, for whatever follows, the
+                    // flow going on from its top margin's height over it — in this block, whose bottom margin that run is
+                    // no part of, which is why a block holding floats and a clearfix is as tall as its floats.)
+                    (y - cm.top_only.value(), CMargin { cleared: true, ..cm.top })
+                } else {
+                    (y + boxes[c].h, cm.bottom)
+                };
+                continue;
+            }
+            if cn.starts_bfc {
                 // A child that ESTABLISHES a BFC does not OVERLAP the floats (§9.5): its whole border box is
                 // placed in the band they leave and narrowed to it — the media-object shift, where a float and
                 // a `flow-root` sibling read as two columns. The BFC barrier keeps its own top margin from
                 // folding a descendant's through, so its collapsed top is deterministic.
                 let t_top = CMargin::of(Input::m(cn.mt));
-                let found = if first && top_open {
+                let found = if hoists {
                     // (…a first child a float pushes down has clearance in effect: its margin is no part of the block's, and
-                    // is spent on the way down — Chrome and Firefox both. What asks for that margin with no float in hand
-                    // asks again among them: `measure_among_floats!`.)
+                    // is spent on the way down — Chrome and Firefox both. Asked, as a `clear` is, of where its margin would
+                    // have it.)
+                    // (…asked before the place it takes, as which the box is to stand)
+                    let pushed = (ctx.lift != 0.0).then(|| {
+                        let top = content_top_rel + ctx.lift;
+                        let uncut: Vec<FloatItem> = ctx.items.iter().enumerate().map(|(at, f)| f.shifted(0.0, if at < ctx.adjoining { 0.0 } else { ctx.lift })).collect();
+                        find_beside_floats!(&uncut, top).0 > top
+                    });
                     let found = find_beside_floats!(&ctx.items, content_top_rel);
-                    if found.0 <= content_top_rel {
+                    if !pushed.unwrap_or(found.0 > content_top_rel) {
                         top_m.merge(t_top);
                     }
                     found
@@ -7116,6 +7131,7 @@ fn measure_contents(
                 boxes[c].y = y;
                 cursor = y + boxes[c].h;
                 pending = cm.bottom;
+                cut = cut.map(|cut| cut.then(&cm));
                 all_children_through = false;
                 has_child = true;
                 first = false;
@@ -7125,7 +7141,7 @@ fn measure_contents(
                 // deterministic (a text block's top_only is of(mt), whether or not it collapses through), so it
                 // can be placed BEFORE measuring — which the narrowing needs, to know each line's owner-frame y.
                 let t_top = CMargin::of(Input::m(cn.mt));
-                let cy = if first && top_open {
+                let cy = if hoists {
                     top_m.merge(t_top);
                     content_top_rel
                 } else {
@@ -7142,11 +7158,12 @@ fn measure_contents(
                 boxes[c].place_across(across);
                 boxes[c].y = cy;
                 let cm = measure(c, child_w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, ctx, cx, cy);
+                cut = cut.map(|cut| cut.then(&cm));
                 has_child = true;
                 if cm.collapse_through {
                     // (…one that holds no line collapses through, as the general path below places such a
                     // child: its bottom joins the run it sits in, and the flow does not move.)
-                    if first && top_open {
+                    if hoists {
                         top_m.merge(cm.bottom);
                     } else {
                         pending.merge(cm.bottom);
@@ -7204,7 +7221,7 @@ fn measure_contents(
             let (y, cm, floats) = match probe {
                 Some(alone) => measure_among_floats!(alone, cx, child_w, |cm: &MInfo| cursor + pending.peek(cm.top_only)),
                 None => {
-                    let mut inner = FloatCtx { items: ctx.items.iter().map(|f| f.shifted(-cx, -content_top_rel)).collect() };
+                    let mut inner = ctx.around_first(cx, content_top_rel);
                     let placed = inner.items.len();
                     let cm = measure(c, child_w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut inner, 0.0, 0.0);
                     (content_top_rel, cm, inner.items.split_off(placed))
@@ -7235,25 +7252,15 @@ fn measure_contents(
         // A child that collapses THROUGH an open top edge leaves the run in this block's own top margin and
         // does not push the next sibling with it — which is also why the escaped floats below cannot wait for
         // the end of the loop body: this arm leaves it early.
-        // (…one that takes CLEARANCE ends the hoisting, as the clear arm above says, and holds this block open.)
-        let hoisted_through = first && top_open && cm.collapse_through && !cn.takes_clearance;
-        if !cm.collapse_through || cn.takes_clearance {
-            all_children_through = false;
-        }
+        let hoisted_through = first && top_open && cm.collapse_through;
+        all_children_through &= cm.collapse_through;
+        cut = cut.map_or(cm.cut.filter(|_| first && top_open), |cut| Some(cut.then(&cm)));
         if first && top_open {
             // The first in-flow child's top margin collapses with this node's top margin (collapse-
-            // through the open top edge): it propagates up, and the child sits AT the content top —
-            // unless CLEARANCE separates the two (§8.3.1), which the record answers structurally, so that
-            // this measure and the one the float paths take agree about a box whose float neither of them
-            // can see. The margin is then no part of this block's own, and the clear arm above is where a
-            // float actually in this context pulls the box down past it.
-            if !cn.takes_clearance {
-                top_m.merge(cm.top);
-            }
+            // through the open top edge): it propagates up, and the child sits AT the content top.
+            top_m.merge(cm.top);
             boxes[c].y = content_top_rel;
-            if cm.collapse_through && cn.takes_clearance {
-                pending = cm.top;
-            } else if cm.collapse_through {
+            if cm.collapse_through {
                 // …and a child that collapses THROUGH leaves the run where it put it — in the parent's own
                 // top margin — without also pushing the next sibling with it, which would count it twice (a
                 // `margin: 20px 0` empty box followed by a `margin: 15px 0` one would put the second at 40 where
@@ -7373,6 +7380,7 @@ fn measure_contents(
     // around a 50px child with a 20px bottom margin is 60 tall, and the root 76 — 78 had the margin passed out). CSS 2.1
     // §8.3.1 asks a `min-height` of zero, which the engines read as one that leaves the height be; `max-height` it does
     // not name.
+    let cut = cut.map(|cut| Cut { open: cut.open && bottom_open && n.height_adjoins && n.minh_adjoins, ..cut });
     let clamped_h = is_auto(n.height) && box_h != flowed;
     if clamped_h && bottom_open && has_child {
         bottom_m = CMargin::of(Input::m(n.mb));
@@ -7407,9 +7415,9 @@ fn measure_contents(
     if collapse_through {
         let top_only = top_m; // the top run alone — where this box is placed
         top_m.merge(bottom_m); // the run it hands up and down is top and bottom joined
-        return MInfo { top: top_m, top_only, bottom: top_m, collapse_through: true };
+        return MInfo { top: top_m, top_only, bottom: top_m, collapse_through: true, cut: None };
     }
-    MInfo { top: top_m, top_only: top_m, bottom: bottom_m, collapse_through: false }
+    MInfo { cut, ..MInfo::apart(top_m, bottom_m) }
 }
 
 // `Input::block_align`: the contents centred in the content box or at its end — `BLOCK_UNSAFE` also where they are taller than
@@ -8222,7 +8230,7 @@ fn measure_flex(
             Some(sz) => sz,
             None => {
                 failed.set(true);
-                return MInfo { top: CMargin::of(0.0), top_only: CMargin::of(0.0), bottom: CMargin::of(0.0), collapse_through: false };
+                return MInfo::apart(CMargin::new(), CMargin::new());
             }
         };
         for &p in &flow {
@@ -8258,7 +8266,7 @@ fn measure_flex(
             Some(ws) => ws,
             None => {
                 failed.set(true);
-                return MInfo { top: CMargin::of(0.0), top_only: CMargin::of(0.0), bottom: CMargin::of(0.0), collapse_through: false };
+                return MInfo::apart(CMargin::new(), CMargin::new());
             }
         };
         for &p in &flow {
@@ -8644,7 +8652,7 @@ fn measure_flex(
     set_item_baselines(&n, &mut boxes[i], first, last);
     boxes[i].clamped_h = clamped;
     let top = CMargin::of(Input::m(n.mt));
-    MInfo { top, top_only: top, bottom: CMargin::of(Input::m(n.mb)), collapse_through: false }
+    MInfo::apart(top, CMargin::of(Input::m(n.mb)))
 }
 
 // An item laid out as tall as its line or its area stretches it: that is the WRAPPER's height, not a declared one — a table
@@ -9255,7 +9263,7 @@ fn measure_table(
     let (sx, sy) = (n.sp_x, n.sp_y);
     let bail = |failed: &std::cell::Cell<bool>| {
         failed.set(true);
-        MInfo { top: CMargin::of(0.0), top_only: CMargin::of(0.0), bottom: CMargin::of(0.0), collapse_through: false }
+        MInfo::apart(CMargin::new(), CMargin::new())
     };
 
     // The row / column structure the walk emitted (`table_grid`) and every column's sizing inputs from the
@@ -9747,7 +9755,7 @@ fn measure_table(
     boxes[i].inline_block_baseline = boxes[i].first_baseline;
 
     let top = CMargin::of(Input::m(n.mt));
-    MInfo { top, top_only: top, bottom: CMargin::of(Input::m(n.mb)), collapse_through: false }
+    MInfo::apart(top, CMargin::of(Input::m(n.mb)))
 }
 
 // A box's (min-content, max-content) BORDER-box widths — CSS Sizing 3's intrinsic contribution, on the record tree. A
@@ -11797,7 +11805,6 @@ mod tests {
             strut_asc: 0.0,
             float_kind: 0,
             clear: 0,
-            takes_clearance: false,
             starts_bfc: false,
             flex_justify: 0,
             flex_main_gap: 0.0,
