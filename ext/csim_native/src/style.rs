@@ -53,6 +53,7 @@ use style::servo::attr::{AttrIdentifier, AttrValue as SnapshotValue};
 use style::stylesheets::keyframes_rule::KeyframesStepValue;
 use style::values::specified::animation::{AnimationComposition, AnimationDirection, AnimationFillMode, AnimationPlayState};
 use style::values::specified::color::ColorSchemeFlags;
+use style::values::specified::source_size_list::SourceSizeList;
 use style::values::specified::TransitionBehavior;
 use style::stylesheets::OriginSet;
 use cssparser::{Parser, ParserInput};
@@ -648,16 +649,34 @@ fn system_color(text: &str) -> Option<style::color::AbsoluteColor> {
     Some(style::color::AbsoluteColor::srgb_legacy((hex >> 16) as u8, (hex >> 8) as u8, hex as u8, 1.0))
 }
 
-// Whether the media query list `media` matches on `screen`: as the document's device answers it where the engine shows
-// the page on that screen, else as one made for it (a sheet list built before the engine was told of a resize).
+// Whether the media query list `media` matches on `screen`.
 pub(crate) fn media_matches(engine: Option<&StyleEngine>, arena: &RealmArena, screen: Screen, media: &str) -> bool {
-    if let Some(engine) = engine.filter(|e| e.screen == screen) {
-        return engine.media_matches(media);
-    }
+    on_screen(engine, arena, screen, |device, quirks| {
+        let list = crate::sheets::media_list(media, &crate::cssom_decl::url_data("about:blank"), quirks);
+        list.evaluate(device, quirks, &mut style::stylesheets::CustomMediaEvaluator::none())
+    })
+}
+
+// The source size a `sizes` attribute gives on `screen`, in CSS px (HTML §4.8.4.3.11 "parse a sizes attribute"): the
+// first `<source-size>` whose condition matches, 100vw where none does. An invalid one is passed over, and so is `auto`,
+// which is the image's own to answer (`image_source::select`).
+pub(crate) fn source_size(engine: Option<&StyleEngine>, arena: &RealmArena, screen: Screen, sizes: &str) -> f64 {
+    on_screen(engine, arena, screen, |device, quirks| {
+        let url = crate::cssom_decl::url_data("about:blank");
+        let context = crate::cssom_decl::rule_context(&url, CssRuleType::Media, false);
+        let mut input = ParserInput::new(sizes);
+        SourceSizeList::parse(&context, &mut Parser::new(&mut input)).evaluate(device, quirks).to_f64_px()
+    })
+}
+
+// What `ask` answers of the device of a page shown on `screen`: the document's, where the engine shows it there, else one
+// made for it (a sheet list built before the engine was told of a resize).
+fn on_screen<R>(engine: Option<&StyleEngine>, arena: &RealmArena, screen: Screen, ask: impl FnOnce(&Device, QuirksMode) -> R) -> R {
     let quirks = engine.map_or(QuirksMode::NoQuirks, |e| e.quirks);
-    let url = crate::cssom_decl::url_data("about:blank");
-    let device = device(arena.faces.clone(), quirks, screen, ColorSchemeFlags::empty());
-    crate::sheets::media_list(media, &url, quirks).evaluate(&device, quirks, &mut style::stylesheets::CustomMediaEvaluator::none())
+    match engine.filter(|e| e.screen == screen) {
+        Some(engine) => ask(engine.device(), quirks),
+        None => ask(&device(arena.faces.clone(), quirks, screen, ColorSchemeFlags::empty()), quirks),
+    }
 }
 
 impl StyleEngine {
@@ -864,27 +883,8 @@ impl StyleEngine {
 
     // Whether the media query list `media` matches the document's device now (a `<source media>`).
     pub(crate) fn media_matches(&self, media: &str) -> bool {
-        let list = self.media_list(media, &self.url);
+        let list = crate::sheets::media_list(media, &self.url, self.quirks);
         list.evaluate(self.stylist.device(), self.stylist.quirks_mode(), &mut style::stylesheets::CustomMediaEvaluator::none())
-    }
-
-    fn media_list(&self, media: &str, url: &UrlExtraData) -> MediaList {
-        if media.is_empty() {
-            return MediaList::empty();
-        }
-        let mut context = ParserContext::new(
-            Origin::Author,
-            url,
-            Some(CssRuleType::Media),
-            ParsingMode::DEFAULT,
-            self.quirks,
-            Default::default(),
-            None,
-            None,
-            Default::default(),
-        );
-        let mut input = ParserInput::new(media);
-        MediaList::parse(&mut context, &mut Parser::new(&mut input))
     }
 
     // The document `doc`'s sheets become `sheets` — the realm's (`SheetStore`), in document order.

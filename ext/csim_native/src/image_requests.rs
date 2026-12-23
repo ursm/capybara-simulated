@@ -214,9 +214,9 @@ impl RealmArena {
             r.current.state == State::Unavailable && (!r.current.url.is_empty() || r.stable != r.update)
         })
     }
-    // …the pixel density its current request's source has (1 for none).
+    // …the pixel density its current request's source has (1 for none; infinite, of a source size of 0).
     pub(crate) fn image_density(&self, id: NodeId) -> f64 {
-        self.image(id).map(|r| r.current.density).filter(|&d| d > 0.0 && d.is_finite()).unwrap_or(1.0)
+        self.image(id).map(|r| r.current.density).filter(|&d| d > 0.0).unwrap_or(1.0)
     }
     // …realm `realm`'s fetches and list of available images forgotten with its nodes: a node id a later page reuses is no
     // image of theirs, and its realm's document delays nothing any more.
@@ -336,19 +336,36 @@ fn own_source(arena: &RealmArena, id: NodeId, kind: Kind) -> Option<String> {
     }
 }
 // …and "selecting an image source" at the stable state: an `<img>`'s picture's selected `<source>`'s candidates, or its
-// own `srcset`'s, over its `src` (image_source.rs `select`, a `media` judged on its realm's viewport) — with the pixel
-// density of the one chosen — the others' own.
+// own `srcset`'s, over its `src` (image_source.rs `select`, a `media` and a `sizes` judged on its realm's viewport) — with
+// the pixel density of the one chosen — the others' own.
 pub(crate) fn select_source(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) -> Option<(String, f64)> {
     let kind = crate::dom::realm(scope, cid).get(id).and_then(kind_of)?;
     if kind != Kind::Img {
         return own_source(crate::dom::realm(scope, cid), id, kind).map(|s| (s, 1.0));
     }
+    // (…again once a face its `sizes` was measured without, an `lh`'s, is told)
+    let (selected, stood_in) = select_as_told(scope, cid, id)?;
+    if !stood_in {
+        return selected;
+    }
+    crate::font_resolve::teach_style_faces_of(scope, id);
+    select_as_told(scope, cid, id)?.0
+}
+// …an `<img>`'s, by the faces told so far, and whether its source size may be a stand-in's for one that is not.
+fn select_as_told(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) -> Option<(Option<(String, f64)>, bool)> {
     let viewport = crate::viewport::of(scope, cid).map(|v| v as f32);
     let d = crate::dom::dom(scope);
     let screen = crate::style::Screen { viewport: (viewport[0], viewport[1]), touch: d.touch_input };
     let arena = d.arena.enter_known(cid)?;
     let engine = d.styles.get(&cid);
-    crate::image_source::select(arena, id, screen.viewport, &|media| crate::style::media_matches(engine, arena, screen, media))
+    let stood_in = std::cell::Cell::new(false);
+    let source_size = |sizes: &str| {
+        let size = crate::style::source_size(engine, arena, screen, sizes);
+        stood_in.set(arena.faces.with(|faces| !faces.metrics_missing().is_empty()));
+        size
+    };
+    let selected = crate::image_source::select(arena, id, &|media| crate::style::media_matches(engine, arena, screen, media), &source_size);
+    Some((selected, stood_in.get()))
 }
 
 // What a caller of "update the image data" says of it: its stable state has come already (the parser's images: the
@@ -573,8 +590,7 @@ fn resume(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, host: v8::Loca
     let arena = crate::dom::realm(scope, cid);
     let Some(at) = arena.lazy_images.iter().position(|&(el, _)| el == id) else { return };
     let (_, load) = arena.lazy_images.remove(at);
-    let auto = arena.get(id).and_then(|n| n.plain_attr("sizes")).is_some_and(|s| s.trim_start().get(..4).is_some_and(|a| a.eq_ignore_ascii_case("auto")));
-    let reselected = if auto { select_source(scope, cid, id) } else { None };
+    let reselected = if crate::image_source::allows_auto_sizes(arena, id) { select_source(scope, cid, id) } else { None };
     if let (Some((source, density)), Some(doc)) = (reselected, crate::dom::node_document(scope, id)) {
         let arena = crate::dom::realm(scope, cid);
         let url = arena.parse_document_url(doc, &source).map(|u| u.href().to_owned());

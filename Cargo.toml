@@ -15,19 +15,23 @@ resolver = "2"
 # `extern "C-unwind"`, so a panic on a corrupt stream unwinds to av1.rs's catch_unwind instead of aborting the process,
 # and upstream's 6c6f46378 picked onto it (a frame header left unset by a failed frame's exit, read as `None` instead of
 # panicking: spec/fixtures/media/crash.avif and crash_av1.mp4).
+# The CSS tokenizer is cssparser from its own repository, not a fork: 0.37.0 and the limit on nested blocks that followed
+# it (servo/rust-cssparser#437), without which CSS text nested deep enough ends the process. 0.38.0 has it, over an API
+# stylo is yet to be written for: take that with a stylo that is.
 # Each fork is pinned by the commit of its `csim` branch the build takes — a published gem's source install fetches
 # exactly that, whatever the branch does after. Moving one is a Cargo.toml edit; never rewrite a commit a release pins.
 [patch.crates-io]
 rav1d                = {git = "https://github.com/ursm/rav1d", rev = "ef117794894c035b8654b725845c745ba88c1bfe"}
 html5ever            = {git = "https://github.com/ursm/html5ever", rev = "d6706ec59de31d3380b02b3cb200b858b684c986"}
-stylo                = {git = "https://github.com/ursm/stylo", rev = "5092cf780b606acd8a8438080ffcf0479d32ff95"}
-stylo_derive         = {git = "https://github.com/ursm/stylo", rev = "5092cf780b606acd8a8438080ffcf0479d32ff95"}
-stylo_traits         = {git = "https://github.com/ursm/stylo", rev = "5092cf780b606acd8a8438080ffcf0479d32ff95"}
-stylo_atoms          = {git = "https://github.com/ursm/stylo", rev = "5092cf780b606acd8a8438080ffcf0479d32ff95"}
-stylo_dom            = {git = "https://github.com/ursm/stylo", rev = "5092cf780b606acd8a8438080ffcf0479d32ff95"}
-stylo_static_prefs   = {git = "https://github.com/ursm/stylo", rev = "5092cf780b606acd8a8438080ffcf0479d32ff95"}
-stylo_malloc_size_of = {git = "https://github.com/ursm/stylo", rev = "5092cf780b606acd8a8438080ffcf0479d32ff95"}
-selectors            = {git = "https://github.com/ursm/stylo", rev = "5092cf780b606acd8a8438080ffcf0479d32ff95"}
-servo_arc            = {git = "https://github.com/ursm/stylo", rev = "5092cf780b606acd8a8438080ffcf0479d32ff95"}
-to_shmem             = {git = "https://github.com/ursm/stylo", rev = "5092cf780b606acd8a8438080ffcf0479d32ff95"}
-to_shmem_derive      = {git = "https://github.com/ursm/stylo", rev = "5092cf780b606acd8a8438080ffcf0479d32ff95"}
+cssparser            = {git = "https://github.com/servo/rust-cssparser", rev = "eff8704e994dc54e5df2a936b78b51828ee21464"}
+stylo                = {git = "https://github.com/ursm/stylo", rev = "bed1a6884968f79627923f8024fc8686eb119aa9"}
+stylo_derive         = {git = "https://github.com/ursm/stylo", rev = "bed1a6884968f79627923f8024fc8686eb119aa9"}
+stylo_traits         = {git = "https://github.com/ursm/stylo", rev = "bed1a6884968f79627923f8024fc8686eb119aa9"}
+stylo_atoms          = {git = "https://github.com/ursm/stylo", rev = "bed1a6884968f79627923f8024fc8686eb119aa9"}
+stylo_dom            = {git = "https://github.com/ursm/stylo", rev = "bed1a6884968f79627923f8024fc8686eb119aa9"}
+stylo_static_prefs   = {git = "https://github.com/ursm/stylo", rev = "bed1a6884968f79627923f8024fc8686eb119aa9"}
+stylo_malloc_size_of = {git = "https://github.com/ursm/stylo", rev = "bed1a6884968f79627923f8024fc8686eb119aa9"}
+selectors            = {git = "https://github.com/ursm/stylo", rev = "bed1a6884968f79627923f8024fc8686eb119aa9"}
+servo_arc            = {git = "https://github.com/ursm/stylo", rev = "bed1a6884968f79627923f8024fc8686eb119aa9"}
+to_shmem             = {git = "https://github.com/ursm/stylo", rev = "bed1a6884968f79627923f8024fc8686eb119aa9"}
+to_shmem_derive      = {git = "https://github.com/ursm/stylo", rev = "bed1a6884968f79627923f8024fc8686eb119aa9"}
