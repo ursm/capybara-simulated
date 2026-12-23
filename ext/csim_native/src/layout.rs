@@ -5567,6 +5567,8 @@ struct Answers {
     last: Vec<u32>,
     stands: Vec<u32>,
     laid_out: u64,
+    // By record, how tall it is at the least (`least_height`), once one is asked.
+    least: Vec<f64>,
 }
 // How many answers a pass keeps before it starts afresh: what it forgets it lays out again.
 const ANSWERS_KEPT: usize = 1 << 15;
@@ -5575,7 +5577,7 @@ const ANSWERS_KEPT: usize = 1 << 15;
 const ASKED_LOOKED_AT: usize = 1 << 8;
 impl Answers {
     fn of(records: usize) -> Answers {
-        Answers { given: Vec::new(), asked: Vec::new(), last: vec![0; records], stands: vec![0; records], laid_out: 0 }
+        Answers { given: Vec::new(), asked: Vec::new(), last: vec![0; records], stands: vec![0; records], laid_out: 0, least: Vec::new() }
     }
     // What box `i` came to where it was asked the same: its answer, and whether its contents stand as that one left them.
     fn find(&self, i: usize, asked: Asked, record: &Input) -> Option<(&Answer, bool)> {
@@ -5606,6 +5608,89 @@ impl Answers {
         self.last[i] = self.given.len() as u32;
         self.stands[i] = self.last[i];
     }
+}
+// How tall a box's border box is at the least, whatever width it is laid out at: its borders and padding, and of the blocks
+// and lines in it what their declarations say — a line for a block of text, as tall as the tallest box on one, a block's
+// children one under the other, the tallest of a flex container's or a grid's items, or a table's cells — and nothing for what
+// those don't tell (a percentage, a ratio, a grid whose rows are given, …). Reckoned for all the records at once, a child
+// after its parent in them.
+fn least_height(i: usize, inputs: &[Cell<Input>], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> f64 {
+    with_answers(|a| {
+        if a.least.is_empty() {
+            a.least = least_heights(inputs, run_texts, grids, children);
+        }
+        a.least[i]
+    })
+    .unwrap_or(0.0)
+}
+fn least_heights(inputs: &[Cell<Input>], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Vec<f64> {
+    let mut least = vec![0.0; inputs.len()];
+    // …and how far up the negative margins in it may pull what follows it — its own alone where its contents' stay in it —
+    // and the least the tallest float in it is that no box in it contains: the box that establishes its formatting context
+    // does (CSS 2.2 §10.6.7).
+    let mut pulls = vec![0.0f64; inputs.len()];
+    let mut floats = vec![0.0f64; inputs.len()];
+    for i in (0..inputs.len()).rev() {
+        let n = inputs[i].get();
+        let edge = |k: usize, v: f64| if n.edge_frac[k] == 0.0 && n.edge_math[k] == NO_MATH { Input::m(v) } else { f64::NAN };
+        let pull = |k: usize, v: f64| match edge(k, v) {
+            v if v.is_nan() => f64::INFINITY,
+            v => (-v).max(0.0),
+        };
+        let within = children[i].iter().map(|&c| pulls[c]).sum::<f64>();
+        pulls[i] = pull(0, n.mt) + pull(2, n.mb) + if n.starts_bfc { 0.0 } else { within };
+        // (…an item of a flex container or a grid being no float, whatever it declares)
+        let floated = |k: &Input| k.float_kind != 0 && !matches!(n.display, DISPLAY_FLEX | DISPLAY_GRID);
+        for &c in children[i].iter() {
+            let k = inputs[c].get();
+            let held = if k.out_of_flow != 0 { 0.0 } else if floated(&k) { least[c] } else if k.starts_bfc { 0.0 } else { floats[c] };
+            floats[i] = floats[i].max(held);
+        }
+        // (…of the boxes that are as tall as the tallest thing in them, at the least)
+        let holds_tallest = match n.display {
+            DISPLAY_FLEX => n.flex_main_is_x,
+            DISPLAY_GRID => grid::rows_fit_items(&n, grids),
+            DISPLAY_TABLE | DISPLAY_TABLE_ROW_GROUP | DISPLAY_TABLE_ROW => true,
+            _ => false,
+        };
+        let block = if n.replaced { !is_auto(n.height) } else { holds_tallest || matches!(n.display, DISPLAY_BLOCK | DISPLAY_TEXT_BLOCK | DISPLAY_FLEX) };
+        let block = block && !n.form_control;
+        let told = n.height_kw == 0 && n.height_bound_kw == [0; 2] && !n.pct_size(1) && !n.pct_size(5) && is_auto(n.contain_size[1]);
+        if !block || !told || n.orthogonal || n.multicol() || n.line_clamp > 0 || n.aspect > 0.0 {
+            continue;
+        }
+        let edges = Input::m(edge(4, n.pt)) + Input::m(edge(6, n.pb)) + n.bt + n.bb;
+        let sized = |h: f64| if n.border_box { h } else { h + edges };
+        // (…a table's rows and their groups as tall as their cells, whatever they declare)
+        let rows = matches!(n.display, DISPLAY_TABLE_ROW_GROUP | DISPLAY_TABLE_ROW);
+        // (…an item of a flex container's column by its content where that is its size in it, not by its `flex-basis`)
+        let shrinks = |k: Input| {
+            let content_sized = is_auto(k.flex_basis) && is_auto(k.flex_basis_frac) && k.flex_basis_math == NO_MATH && k.flex_basis_kw == 0;
+            n.display == DISPLAY_FLEX && !n.flex_main_is_x && !(content_sized && !k.scroll_container())
+        };
+        let height = |c: usize| if shrinks(inputs[c].get()) { 0.0 } else { least[c] };
+        let in_flow = || children[i].iter().filter(|&&c| !floated(&inputs[c].get()) && inputs[c].get().out_of_flow == 0);
+        let tallest = || in_flow().map(|&c| height(c) - pulls[c]).fold(0.0, f64::max);
+        let flow = if !is_auto(n.height) && !rows {
+            sized(n.height).max(edges)
+        } else if holds_tallest {
+            edges + tallest()
+        } else if n.display == DISPLAY_TEXT_BLOCK {
+            let lines = n.run_start.max(0) as usize..(n.run_start + n.run_count).max(0) as usize;
+            let word = |c: &u16| char::from_u32(u32::from(*c)).is_some_and(char::is_alphanumeric);
+            let text = run_texts.get(lines).is_some_and(|texts| texts.iter().flatten().any(|text| text.iter().any(word)));
+            edges + if text { n.strut_lh } else { 0.0 }.max(tallest())
+        } else {
+            // (…of a flex container's column that wraps no more than its tallest item, which any of the others may be on a line with)
+            let heights = in_flow().map(|&c| height(c));
+            let stacked = if n.display == DISPLAY_FLEX && n.flex_wrap { heights.fold(0.0, f64::max) } else { heights.sum() };
+            edges + (stacked - in_flow().map(|&c| pulls[c]).sum::<f64>()).max(0.0)
+        };
+        let contains = n.starts_bfc && is_auto(n.height);
+        let content = if contains { flow.max(edges + floats[i] - within) } else { flow };
+        least[i] = if is_auto(n.max_h) || rows { content } else { content.min(sized(n.max_h).max(edges)) };
+    }
+    least
 }
 fn with_answers<T>(f: impl FnOnce(&mut Answers) -> T) -> Option<T> {
     MEASURE_PASS.with(|m| m.borrow_mut().as_mut().map(|p| f(&mut p.answers)))
@@ -6794,9 +6879,12 @@ fn measure_contents(
         macro_rules! find_beside_floats {
             ($floats:expr, $cy:expr) => {{
                 let mut y = $cy;
+                // (…at least as tall as it is at any width: a band that narrows over that is not tried at its start, or a
+                // nest of these is asked at each width twice, and `n` deep 2^n times)
+                let least = least_height(c, inputs, run_texts, grids, children);
                 let mut asked: Option<(f64, (MInfo, bool))> = None;
                 'stops: loop {
-                    let mut tall = 1.0;
+                    let mut tall = least;
                     let mut band = band_beside($floats, y, tall, cl, cr);
                     while let Some((bl, br)) = band {
                         let beside = if bl == cl && br == cr { cn } else { beside_floats(&cn, bl, br, cl, cr) };
@@ -6997,14 +7085,18 @@ fn measure_contents(
                 let found = if first && top_open {
                     // (…a first child a float of this block's pushes down has clearance in effect: its margin is no part of
                     // the block's, and is counted from the block's top — Chrome and Firefox both. Asked of this block's own
-                    // floats, as the measure that asks its margin has no other in hand.)
-                    let own = (ctx.items.len() > inherited).then(|| find_beside_floats!(&ctx.items[inherited..], content_top_rel));
-                    match own {
-                        Some((y, ..)) if y > content_top_rel => find_beside_floats!(&ctx.items, content_top_rel + t_top.value()),
-                        own => {
+                    // floats, as the measure that asks its margin has no other in hand —
+                    // and only of one that all the floats around it do push down, as those alone push it no further.)
+                    let found = find_beside_floats!(&ctx.items, content_top_rel);
+                    if found.0 > content_top_rel && ctx.items.len() > inherited {
+                        let clears = inherited == 0 || find_beside_floats!(&ctx.items[inherited..], content_top_rel).0 > content_top_rel;
+                        if !clears {
                             top_m.merge(t_top);
-                            own.filter(|_| inherited == 0).unwrap_or_else(|| find_beside_floats!(&ctx.items, content_top_rel))
                         }
+                        find_beside_floats!(&ctx.items, content_top_rel + if clears { t_top.value() } else { 0.0 })
+                    } else {
+                        top_m.merge(t_top);
+                        found
                     }
                 } else {
                     pending.merge(t_top);

@@ -743,6 +743,23 @@ RSpec.describe 'native layout float' do
     )
   end
 
+  # The band beside stacked floats is taken over the least height the box can have, whatever its width — which the height an
+  # item of a flex container's column declares is not where its `flex-basis` sizes it, nor the heights of a wrapping column's
+  # items one on top of the other.
+  it 'puts a flex column no shorter than it is beside the float it fits' do
+    page = lambda {|style, items|
+      %(<div style="width:200px"><div style="float:left;width:40px;height:20px"></div><div style="float:left;clear:left;width:60px;height:45px"></div><div class="m" style="overflow:hidden"><div style="display:flex;flex-flow:#{style}">#{items}</div></div></div>)
+    }
+    expect_boxes(
+      page.call('column', '<div style="flex:1;height:30px"></div>')                                                                                 => [[40, 0, 160, 0]],
+      page.call('column', '<div style="flex:1 1 calc(10% + 0px);height:30px"></div>')                                                               => [[40, 0, 160, 0]],
+      page.call('column', '<div style="flex:1 1 0;overflow:auto;float:right;height:30px"></div>')                                                   => [[40, 0, 160, 0]],
+      page.call('column wrap;max-height:25px', '<div style="height:12px;width:9px"></div><div style="height:15px;width:9px"></div>')                => [[40, 0, 160, 15]],
+      '<div style="width:200px"><div style="float:left;width:40px;height:20px"></div><div style="float:left;clear:left;width:60px;height:45px"></div><div class="m" style="display:flex;flex-flow:column wrap"><div style="margin:-30px 0"></div><div style="height:40px;width:9px"></div></div></div>' =>
+        [[40, 0, 160, 0]]
+    )
+  end
+
   # What a shrink-to-fit box wants for its floats is the widest row they make: one that clears starts another, a box with a
   # formatting context of its own stands beside them, and one a negative margin pulls out of the row takes nothing from it.
   it 'fits a box to the rows its floats make' do

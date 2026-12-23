@@ -2082,6 +2082,11 @@ pub(super) fn item_place(size: f64, room: f64, margins: [f64; 2], autos: [bool; 
 // ITEM with a box of its own (§4), walked as an ordinary block record with no element behind it. An out-of-flow child
 // joins no track: it sits at the grid's content origin as its static position and `place_out_of_flow` sizes and places
 // it.
+// Whether the rows of the grid `n` are all `auto`, each as tall as what is in it, whatever that is.
+pub(super) fn rows_fit_items(n: &Input, grids: &[f64]) -> bool {
+    let grid = usize::try_from(n.grid_start).ok().and_then(|at| Grid::read(grids, at, 0, Default::default()));
+    n.subgrid_tracks == 0 && grid.is_some_and(|grid| grid.axes[1].tracks.is_empty() && grid.axes[1].auto.is_empty())
+}
 #[allow(clippy::too_many_arguments)]
 pub(super) fn measure_grid(
     i: usize,
