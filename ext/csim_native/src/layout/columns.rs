@@ -807,6 +807,14 @@ impl<'a> Strip<'a> {
         if n.display == DISPLAY_TEXT_BLOCK {
             let own = lines_of(i);
             let lines: Rc<[Line]> = own.iter().map(|l| l.map(|y| top + y)).collect();
+            // (…the first of them with the box's edge above it, but where a float took it further down)
+            let edge = top + n.bt + n.pt;
+            let lowered = lines.first().is_some_and(|l| l[0] > edge + EPS);
+            if let Some(glue) = glue.filter(|_| lowered) {
+                self.flow.solid(glue, edge);
+                self.flow.tops.push((lines[0][0], None));
+            }
+            let glue = glue.filter(|_| !lowered);
             for (k, &[from, to, _]) in lines.iter().enumerate() {
                 self.flow.solid(glue.filter(|_| k == 0).map_or(from, |glue| glue.min(from)), to);
                 if k > 0 {
