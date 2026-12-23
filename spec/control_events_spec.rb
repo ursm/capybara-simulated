@@ -86,24 +86,24 @@ RSpec.describe 'HTML control event dispatch' do
     expect(session.find('#rb', visible: :all)).not_to be_checked
   end
 
-  it 'select on a single select fires input → change' do
+  it 'select on a single select fires focus → input → change → click' do
     session.select 'X', from: 'sel'
-    expect(event_log).to eq(%w[sel:input sel:change])
+    expect(event_log).to eq(%w[sel:focus sel:input sel:change sel:click])
     expect(session.find('#sel').value).to eq('x')
   end
 
-  it 'select on a multi-select fires input → change per pick' do
+  it 'select on a multi-select fires input → change → click per pick' do
     session.select 'P', from: 'msel'
     session.select 'R', from: 'msel'
-    expect(event_log).to eq(%w[msel:input msel:change msel:input msel:change])
+    expect(event_log).to eq(%w[msel:focus msel:input msel:change OPTION:click msel:input msel:change OPTION:click])
     expect(session.find('#msel').value).to contain_exactly('p', 'r')
   end
 
-  it 'unselect on a multi-select fires input → change' do
+  it 'unselect on a multi-select fires input → change → click' do
     session.select 'P', from: 'msel'
     before_len = event_log.length
     session.unselect 'P', from: 'msel'
-    expect(event_log.drop(before_len)).to eq(%w[msel:input msel:change])
+    expect(event_log.drop(before_len)).to eq(%w[msel:input msel:change OPTION:click])
   end
 
   it 'fill_in on a date input fires focus → input → change' do

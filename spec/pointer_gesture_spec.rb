@@ -253,9 +253,9 @@ RSpec.describe 'pointer gestures' do
   end
 
   # (…Chrome's: Firefox counts the clicks of a WebDriver BiDi action itself, and the probe's two made no double click)
-  # (…the listbox's input, once the click's dispatch is over: an option has no activation behavior, so a script's click
-  # picks nothing, and a canceled one none either — Chrome and Firefox)
-  it 'picks an option a click lands on, unless the click was canceled; a script click picks none' do
+  # (…at the press, whose click may be canceled; an option has no activation behavior, so a script's click picks nothing:
+  # Chrome and Firefox)
+  it 'picks an option a click lands on, the click canceled or not; a script click picks none' do
     gesture {
       <<~JS
         document.body.insertAdjacentHTML('beforeend', `<select id=lb multiple size=3 style="position:absolute;left:300px;top:200px"><option id=o1>one<option id=o2>two<option id=o3>three</select>`);
@@ -268,7 +268,7 @@ RSpec.describe 'pointer gestures' do
     expect([picked.call, log.grep(/^(input|change)/)]).to eq(['o2', %w[input change]])
     session.find('#o3').click
     session.execute_script("document.getElementById('o1').click()")
-    expect([picked.call, log.grep(/^(input|change)/)]).to eq(['o2', []])
+    expect([picked.call, log.grep(/^(input|change)/)]).to eq(['o2,o3', %w[input change]])
   end
 
   # (…mousedown's default action: the caret where the press is, as ProseMirror / Tiptap take a click — none on an atom a

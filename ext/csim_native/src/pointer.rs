@@ -168,11 +168,27 @@ pub(crate) struct MousePointer {
     reading: Option<NodeId>,
     // The editing host whose caret the press sets, handed out to be answered once the text geometry is current.
     placing: Option<NodeId>,
-    // Whether the release's `click` fired and was not canceled: what its default action (`Step::Pick`) asks.
+    // The modifier keys held (keys.rs's bits), and the `<option>` a WebDriver element click is of: what a press selects in
+    // a list box (list_box.rs).
+    held: u32,
+    aimed: Option<NodeId>,
+    // The list box a press is selecting in, until its release tells the page of it (`Step::NotifyPicked`), and whether the
+    // `mousemove` and the `mouseup` that extend the selection and end it were canceled.
+    picking: Option<Picking>,
+    move_canceled: bool,
+    release_canceled: bool,
+    // Whether the release's `click` fired and was not canceled: what its default action (`Step::ClickOption`) asks.
     clicked: bool,
     // The drag step last handed out, to be answered: a drag to begin (its source), a DND event (its type and target).
     beginning: Option<NodeId>,
     last_drag: Option<(&'static str, NodeId)>,
+}
+
+// A press's selecting in a list box: the select, and its options selected as it was pressed — a release that finds others
+// selected fires its `input` and `change` (Chrome; Firefox fires them for a drag back to where it began too).
+struct Picking {
+    select: NodeId,
+    before: Vec<NodeId>,
 }
 
 // A gesture's phases: the pointer moved to its target, a button pressed there, and released — or canceled, the user
@@ -221,9 +237,14 @@ enum Step {
     Caret(NodeId),
     Collapse(NodeId, u32),
     Word(NodeId),
-    // A click's default action of the user agent's listbox and picker: the `<option>` clicked picked — none where the
-    // click was canceled or never fired (`clicked`).
-    Pick(NodeId),
+    // What the pointer does to a select's options, which the engine does (`option_step`): a press selects in a list box, a
+    // move of it held extends that to the option it is over, and a click picks the option of a select of base appearance —
+    // none where the click was canceled or never fired (`clicked`). The bindings show what that changed.
+    PressOption(NodeId),
+    DragOption(NodeId),
+    ClickOption(NodeId),
+    // …and the select's `input` and `change`: as a release ends a press's selecting (`picking`), or the select given.
+    NotifyPicked(Option<NodeId>),
     // A drag of the source node to begin: the bindings make its DataTransfer and hand it over (`begin_drag`)…
     DragBegin(NodeId),
     // …or, of a press that may be on an editor's text, the text geometry to make current first, which the engine reads
@@ -368,24 +389,29 @@ impl MousePointer {
             self.drag_begun = true;
             self.steps.push_back(if self.press_editor.is_some() { Step::ReadText(source) } else { Step::DragBegin(source) });
         }
+        // (…a press in a list box that began a drag selects no further, its `dragstart` canceled or not: Chrome, Firefox)
+        if let Some(at) = self.at.filter(|_| self.picking.is_some() && !self.drag_begun) {
+            self.move_canceled = false;
+            self.steps.push_back(Step::DragOption(at));
+        }
     }
 
-    // The source node of the drag a move begins: none unless the primary button is held, no drag of that press was begun,
-    // and the press's default action was not prevented (a page that cancels `mousedown` drags for itself: jQuery UI) —
-    // the nearest draggable element (HTML §6.11.7, reflect.rs `draggable`) of those the press was in as it was made
-    // (`press_path`), asked now: a listener of the press may have made one draggable (SortableJS sets the attribute at
-    // `pointerdown`) or moved what was pressed out of it, and the drag is of what was under the pointer
+    // The source node of the drag a move begins: none unless the primary button is held, no drag of that press was
+    // begun, and the press's default action was not prevented (a page that cancels `mousedown` drags for itself: jQuery
+    // UI) — the nearest draggable element (HTML §6.11.7, reflect.rs `draggable`) of those the press was in as it was
+    // made (`press_path`), asked now: a listener of the press may have made one draggable (SortableJS sets the
+    // attribute at `pointerdown`) or moved what was pressed out of it, and the drag is of what was under the pointer
     // (html/editing/dnd/platform/mousedown-move-inner-when-dragging-1.html) — once the pointer is `DRAG_THRESHOLD` from
-    // where it was pressed. None for a press in a `<select>` of it, nor for one an editor keeps (`press_holds`: on the
-    // border of a text control here, on the text of a textarea or an editable element as the drag would begin). Any other press drags, as real
-    // input does (2026-12-09, a press at the middle of each and a move of 12 pixels): a text field in a draggable
-    // element, a disabled one, an editable element in one off its text, a draggable text field and a range control in
-    // Chrome and Firefox both; a textarea or a checkbox in one, and a draggable editing host, off their text, in Chrome
-    // alone — Firefox clicks — and Chrome's is taken. Of html/editing/dnd/interactiveelements, five subtests hold the
-    // opposite of both browsers — a press on a text field's text (four), on the border of an editable element in a
-    // draggable one — and four time out in both, a disabled text field getting no `mouseup` to end them. As the driver
-    // says where it says (`NO_DRAG`; `FORCE_DRAG`: what was pressed itself, where nothing of it is draggable). A move
-    // that is only a move pays one test.
+    // where it was pressed. None for a press in a drop-down in it, nor for one a control or an editor keeps
+    // (`press_holds`: on the border of a text control or a list box here, on the text of a textarea or an editable
+    // element as the drag would begin). Any other press drags, as real input does (2026-12-09, a press at the middle of
+    // each and a move of 12 pixels): a text field in a draggable element, a disabled one, an editable element in one
+    // off its text, a draggable text field and a range control in Chrome and Firefox both; a textarea or a checkbox in
+    // one, and a draggable editing host, off their text, in Chrome alone — Firefox clicks — and Chrome's is taken. Of
+    // html/editing/dnd/interactiveelements, five subtests hold the opposite of both browsers — a press on a text
+    // field's text (four), on the border of an editable element in a draggable one — and four time out in both, a
+    // disabled text field getting no `mouseup` to end them. As the driver says where it says (`NO_DRAG`; `FORCE_DRAG`:
+    // what was pressed itself, where nothing of it is draggable). A move that is only a move pays one test.
     fn drag_source(&self, arena: &RealmArena) -> Option<NodeId> {
         if self.buttons & 1 == 0 || self.drag_begun || self.drag_mode == NO_DRAG {
             return None;
@@ -399,8 +425,9 @@ impl MousePointer {
             return None;
         }
         let at = self.press_path.iter().position(|&n| arena.is_connected(n) && crate::reflect::draggable(arena, n));
-        let in_select = |at: usize| self.press_path[..=at].iter().any(|&n| arena.get(n).is_some_and(|d| d.is_html_named("select")));
-        let dragged = at.filter(|&at| forced || !in_select(at)).map(|at| self.press_path[at]);
+        let drop_down = |n: NodeId| arena.get(n).is_some_and(|d| d.is_html_named("select")) && !arena.is_list_box(n);
+        let in_drop_down = |at: usize| self.press_path[..=at].iter().any(|&n| drop_down(n));
+        let dragged = at.filter(|&at| forced || !in_drop_down(at)).map(|at| self.press_path[at]);
         let source = dragged.or(self.pressed.filter(|&p| forced && arena.is_connected(p)))?;
         (forced || !self.held_prevented).then_some(source)
     }
@@ -444,6 +471,11 @@ impl MousePointer {
         if let Some(source) = source {
             self.steps.push_back(Step::Drag("dragend", source, None));
             self.phases |= MOVE;
+        }
+        // (…and the select told of what the press that began it picked: Chrome, Firefox)
+        if self.picking.is_some() {
+            self.release_canceled = false;
+            self.steps.push_back(Step::NotifyPicked(None));
         }
         self.steps.push_back(Step::DragEnd);
     }
@@ -531,7 +563,11 @@ impl MousePointer {
         self.fire("pointerdown", target, None, button, 0, When::Always);
         self.fire("mousedown", target, None, button, self.detail, When::Press);
         self.steps.push_back(Step::Focus(target));
+        self.picking = None;
         if self.button == 0 {
+            if self.aimed.is_some() || arena.html_ancestor(target, "option", true).is_some() {
+                self.steps.push_back(Step::PressOption(target));
+            }
             self.steps.push_back(Step::Caret(target));
             if self.detail == 2 {
                 self.steps.push_back(Step::Word(target));
@@ -576,19 +612,23 @@ impl MousePointer {
             }
         }
         self.fire("mouseup", target, None, button, self.detail, When::CompatRelease);
+        if self.picking.is_some() {
+            self.release_canceled = false;
+            self.steps.push_back(Step::NotifyPicked(None));
+        }
         let pressed = self.pressed.take();
         let click = captured.or_else(|| pressed.and_then(|p| flat_common_ancestor(arena, p, target)));
         self.clicked = false;
         if let Some(click) = click {
             // (…an `auxclick` at a disabled form control all the same: HTML withholds `click` events alone, and Chrome
             // fires it — Firefox does not — as it does the `contextmenu` of a right press)
-            // (…a click on an `<option>` picks it, the user agent's listbox and picker taking it as their input once the
-            // click's dispatch is over and not canceled — not an activation behavior: an option has none, and a script's
-            // `click` picks nothing, as in Chrome and Firefox)
+            // (…a click on an `<option>` of a select of base appearance picks it, once the click's dispatch is over and not
+            // canceled — a list box's is picked at the press — not an activation behavior: an option has none, and a
+            // script's `click` picks nothing, as in Chrome and Firefox)
             if button == 0 {
                 self.fire("click", click, None, button, self.detail, When::Click);
-                if arena.get(click).is_some_and(|n| n.is_html_named("option")) {
-                    self.steps.push_back(Step::Pick(click));
+                if let Some(option) = arena.html_ancestor(click, "option", true) {
+                    self.steps.push_back(Step::ClickOption(option));
                 }
             } else {
                 self.fire("auxclick", click, None, button, self.detail, When::Connected);
@@ -622,7 +662,9 @@ impl MousePointer {
                 self.fire("pointerleave", el, None, -1, 0, When::Connected);
             }
         }
+        let picking = self.picking.take();
         self.abandon();
+        self.picking = picking;
         self.canceled = true;
         self.taken_by_drag = true;
     }
@@ -641,6 +683,7 @@ impl MousePointer {
     fn abandon(&mut self) {
         self.buttons = 0;
         self.pressed = None;
+        self.picking = None;
         self.prevented = false;
         self.pending_capture = None;
         self.capture = None;
@@ -678,6 +721,8 @@ impl MousePointer {
                 self.held_prevented |= canceled;
             }
             Some("pointerup") => self.release_prevented = std::mem::take(&mut self.prevented),
+            Some("mousemove") => self.move_canceled = canceled,
+            Some("mouseup") => self.release_canceled = canceled,
             Some("click") => self.clicked = !canceled,
             _ => {}
         }
@@ -702,8 +747,18 @@ impl MousePointer {
                     set_hovered(arena, doc, Some(to));
                 }
                 Step::Fire(f) if !self.fires(arena, &f) => {}
-                Step::Focus(_) | Step::Caret(_) | Step::Word(_) if self.press_prevented => {}
-                Step::Pick(_) if !std::mem::take(&mut self.clicked) => {}
+                Step::Caret(_) | Step::Word(_) if self.press_prevented => {}
+                // (…an element click of an option focuses its select and picks it whatever the page prevents: ChromeDriver
+                // and geckodriver)
+                Step::Focus(_) | Step::PressOption(_) if self.press_prevented && self.aimed.is_none() => {}
+                Step::DragOption(_) if self.move_canceled => {}
+                Step::ClickOption(_) if !std::mem::take(&mut self.clicked) => {}
+                Step::NotifyPicked(None) => {
+                    let Some(picking) = self.picking.take().filter(|p| !self.release_canceled && arena.is_connected(p.select)) else { continue };
+                    if arena.picked_options(picking.select) != picking.before {
+                        return Some(Step::NotifyPicked(Some(picking.select)));
+                    }
+                }
                 // (…the caret set where the press is in an editing host, none on an atom a caret is placed beside — an
                 // image, a `<br>` — whose click selects it, ProseMirror's `selectClickedLeaf` an `<img>` a collapse made
                 // first would fight)
@@ -783,8 +838,10 @@ const FOCUS: u32 = 3;
 const CARET: u32 = 4;
 const COLLAPSE: u32 = 10;
 const WORD: u32 = 5;
-// …`[PICK, option]`: the option picked as the listbox's click picks it (form-fields.js `pickOption`).
-const PICK: u32 = 11;
+// …`[PICKED, select, changed]`: the options whose selectedness the pointer changed, for the bindings to show
+// (form-fields.js `userPicked`); `[NOTIFY_PICKED, select]`: its `input` and `change` to fire.
+const PICKED: u32 = 11;
+const NOTIFY_PICKED: u32 = 12;
 // …`[READ_TEXT, source]`: the text geometry made current (layout.js `ensureLayout`), and the step answered.
 const READ_TEXT: u32 = 9;
 // …`[DRAG_BEGIN, source]`, answered with a new DataTransfer and its drag data store; `[FIRE_DRAG, type, target,
@@ -794,8 +851,7 @@ const FIRE_DRAG: u32 = 7;
 const DRAG_END: u32 = 8;
 const BUBBLES: u32 = 1;
 const CANCELABLE: u32 = 2;
-// (…`number` a CARET's focus — 1 where the host is to be focused — a COLLAPSE's offset, or a PICK's: 1
-// where the press's default action was prevented)
+// (…`number` a CARET's focus — 1 where the host is to be focused — or a COLLAPSE's offset)
 fn step_value<'s>(scope: &mut v8::PinScope<'s, '_>, step: Step, number: u32) -> v8::Local<'s, v8::Value> {
     let (kind, el) = match step {
         Step::Fire(f) => return fire_value(scope, f),
@@ -803,14 +859,21 @@ fn step_value<'s>(scope: &mut v8::PinScope<'s, '_>, step: Step, number: u32) -> 
         Step::Caret(el) => (CARET, el),
         Step::Collapse(node, _) => (COLLAPSE, node),
         Step::Word(el) => (WORD, el),
-        Step::Pick(el) => (PICK, el),
+        Step::NotifyPicked(Some(select)) => (NOTIFY_PICKED, select),
         Step::DragBegin(el) => (DRAG_BEGIN, el),
         Step::ReadText(el) => (READ_TEXT, el),
-        Step::Drag(..) | Step::DragEnd | Step::Active(_) | Step::Hover(_) => unreachable!("taken by the engine, or made with its drag"),
+        Step::Drag(..)
+        | Step::DragEnd
+        | Step::Active(_)
+        | Step::Hover(_)
+        | Step::PressOption(_)
+        | Step::DragOption(_)
+        | Step::ClickOption(_)
+        | Step::NotifyPicked(None) => unreachable!("taken by the engine, or made with its drag"),
     };
     let kind = v8::Integer::new_from_unsigned(scope, kind).into();
     let el = crate::dom::node_value(scope, Some(el));
-    if matches!(step, Step::Caret(_) | Step::Collapse(..) | Step::Pick(_)) {
+    if matches!(step, Step::Caret(_) | Step::Collapse(..)) {
         let number = v8::Integer::new_from_unsigned(scope, number).into();
         return v8::Array::new_with_elements(scope, &[kind, el, number]).into();
     }
@@ -875,6 +938,51 @@ fn drag_step_value<'s>(scope: &mut v8::PinScope<'s, '_>, step: Step) -> v8::Loca
     v8::Array::new_with_elements(scope, &items).into()
 }
 
+// What the pointer does to a select's options (`Step::PressOption`, `DragOption`, `ClickOption`), the page styled as it
+// stands for which of them are shown: the select and the options whose selectedness that changed, none where it did
+// nothing. An element click of an option toggles it in a `multiple` select and picks it in another, its events fired at
+// once: its press is the driver's (ChromeDriver, geckodriver).
+fn option_step(scope: &mut v8::PinScope<'_, '_>, step: Step) -> Option<(NodeId, Vec<NodeId>)> {
+    let cid = crate::dom::dom(scope).mouse.cid;
+    crate::walk_ops::lay_out(scope, cid).ok()?;
+    let d = crate::dom::dom(scope);
+    let arena = d.arena.enter_known(cid)?;
+    let mouse = &mut d.mouse;
+    let (select, changed) = match step {
+        Step::PressOption(target) => match mouse.aimed {
+            Some(option) => {
+                let select = arena.aimed_select(option)?;
+                let changed = arena.click_option(select, option);
+                if !changed.is_empty() {
+                    mouse.steps.push_front(Step::NotifyPicked(Some(select)));
+                }
+                (select, changed)
+            }
+            None => {
+                let (select, option) = arena.pressed_option(target)?;
+                mouse.picking = Some(Picking { select, before: arena.picked_options(select) });
+                let press = arena.press_with(select, mouse.held);
+                (select, arena.press_option(select, option, press))
+            }
+        },
+        Step::DragOption(at) => {
+            let option = arena.html_ancestor(at, "option", true)?;
+            let select = arena.option_select(option).filter(|&s| mouse.picking.as_ref().is_some_and(|p| p.select == s))?;
+            (select, arena.drag_to_option(select, option))
+        }
+        Step::ClickOption(option) => {
+            let select = arena.base_select_of(option)?;
+            let changed = arena.click_option(select, option);
+            if !changed.is_empty() {
+                mouse.steps.push_front(Step::NotifyPicked(Some(select)));
+            }
+            (select, changed)
+        }
+        _ => unreachable!("no step of a select's options"),
+    };
+    (!changed.is_empty()).then_some((select, changed))
+}
+
 // The gesture's next step to the bindings, or — at its end — what it answers (PRESS_PREVENTED | DRAGGING).
 fn answer_next(scope: &mut v8::PinScope<'_, '_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let d = crate::dom::dom(scope);
@@ -885,6 +993,20 @@ fn answer_next(scope: &mut v8::PinScope<'_, '_>, mut rv: v8::ReturnValue<'_, v8:
         None => None,
     };
     match next {
+        Some(step @ (Step::PressOption(_) | Step::DragOption(_) | Step::ClickOption(_))) => {
+            let Some((select, changed)) = option_step(scope, step) else { return answer_next(scope, rv) };
+            let kind = v8::Integer::new_from_unsigned(scope, PICKED).into();
+            let select = crate::dom::node_value(scope, Some(select));
+            let changed = crate::dom::nodes_value(scope, cid, &changed);
+            rv.set(v8::Array::new_with_elements(scope, &[kind, select, changed]).into());
+        }
+        Some(step @ Step::NotifyPicked(Some(select))) => {
+            if let Some(arena) = d.arena.enter_known(cid) {
+                arena.note_user_picked(select);
+            }
+            let value = step_value(scope, step, 0);
+            rv.set(value);
+        }
         Some(step @ (Step::Drag(..) | Step::DragEnd)) => {
             let value = drag_step_value(scope, step);
             rv.set(value);
@@ -904,7 +1026,6 @@ fn answer_next(scope: &mut v8::PinScope<'_, '_>, mut rv: v8::ReturnValue<'_, v8:
                     u32::from(crate::focus::document_focus(&d.arena, host) != Some(host))
                 }
                 Step::Collapse(_, offset) => offset,
-                Step::Pick(_) => u32::from(d.mouse.held_prevented),
                 _ => 0,
             };
             let value = step_value(scope, step, number);
@@ -918,16 +1039,19 @@ fn answer_next(scope: &mut v8::PinScope<'_, '_>, mut rv: v8::ReturnValue<'_, v8:
     }
 }
 
-// __dom.pointerGesture(phases, nid, button, count) -> the first step of a gesture of the mouse pointer at the element
-// `nid` — where it is from now on, the viewport point (`x`, `y`) — of `phases` (MOVE | PRESS | RELEASE | CANCEL; of a
-// press NO_DRAG or FORCE_DRAG, of a move BEGIN_ONLY; ABANDON alone),
-// its `button` pressed or released the `count`th time; its answer where it has none.
+// __dom.pointerGesture(phases, nid, button, count, x, y, held, aimed) -> the first step of a gesture of the mouse pointer
+// at the element `nid` — where it is from now on, the viewport point (`x`, `y`) — of `phases` (MOVE | PRESS | RELEASE |
+// CANCEL; of a press NO_DRAG or FORCE_DRAG, of a move BEGIN_ONLY; ABANDON alone), its `button` pressed or released the
+// `count`th time, the modifier keys `held` (keys.rs's bits), a press that of an element click of the option `aimed` where
+// that is one; its answer where it has none.
 fn gesture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
     let phases = args.get(0).uint32_value(scope).unwrap_or(0);
     let at = crate::dom::nid_arg(scope, &args, 1);
     let button = args.get(2).uint32_value(scope).unwrap_or(0);
     let detail = args.get(3).uint32_value(scope).unwrap_or(1);
     let point = (args.get(4).number_value(scope).unwrap_or(0.0), args.get(5).number_value(scope).unwrap_or(0.0));
+    let held = args.get(6).uint32_value(scope).unwrap_or(0);
+    let aimed = crate::dom::nid_arg(scope, &args, 7);
     let cid = crate::dom::realm_id(scope);
     end_stale_drag(scope);
     let d = crate::dom::dom(scope);
@@ -955,6 +1079,7 @@ fn gesture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
             }
         }
         d.mouse.drag_mode = phases & (NO_DRAG | FORCE_DRAG);
+        d.mouse.aimed = aimed.filter(|&o| d.arena.enter_known(cid).is_some_and(|arena| arena.pickable_select(o).is_some()));
         if let Some(drag) = dropped {
             let store = v8::Local::new(scope, drag.store);
             crate::drag_data_store::end_drag(scope, store);
@@ -962,6 +1087,7 @@ fn gesture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     }
     let mouse = &mut crate::dom::dom(scope).mouse;
     mouse.at = at.or(mouse.at);
+    mouse.held = held;
     mouse.begin_only = phases & BEGIN_ONLY != 0;
     (mouse.phases, mouse.button, mouse.detail, mouse.cid) = (phases & (MOVE | PRESS | RELEASE | CANCEL), button, detail, cid);
     if phases & ABANDON != 0 {
@@ -980,7 +1106,8 @@ fn gesture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
 // leaves it to the platform and html/editing/dnd/interactiveelements and one browser agree (real input, 2026-12-09):
 // - a press on the BORDER of a text control — or of an editable element that is itself the draggable one — is no
 //   drag, wherever the pointer goes: Firefox, and the WPT (six text fields and textareas, in a draggable element or
-//   draggable) — Chrome drags. An editable element in a draggable one drags from its border in both, against the WPT;
+//   draggable) — Chrome drags. An editable element in a draggable one drags from its border in both, against the WPT. Nor
+//   is one on a list box's, in the WPT; pressed on an option, a group's label or no row, it is dragged (Chrome, Firefox);
 // - a press on the TEXT of a textarea or an editable element selects it, never a drag: Chrome, and the WPT (a textarea,
 //   an editable element in a draggable one, a draggable textarea; a draggable editable element in Firefox too) —
 //   Firefox drags. Not in a text field, which both browsers drag from wherever it is pressed, as they do a textarea or
@@ -995,7 +1122,7 @@ fn press_holds(arena: &RealmArena, target: NodeId, (x, y): (f64, f64)) -> (Optio
         return (None, None);
     }
     let editor = if textarea { Some(target) } else if control { None } else { arena.editing_host(target) };
-    let bordered = control || (editor == Some(target) && crate::reflect::draggable(arena, target));
+    let bordered = control || arena.is_list_box(target) || (editor == Some(target) && crate::reflect::draggable(arena, target));
     (bordered.then_some(target).filter(|&t| on_border(arena, t, x, y)), editor)
 }
 // The drag of `source` begins unless the press was on its editor's text (`press_holds`), the text geometry current.

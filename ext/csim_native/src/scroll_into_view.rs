@@ -347,6 +347,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "driverScrollBy", driver_scroll_by_op);
     crate::dom::register(scope, ns, "driverScrollTo", driver_scroll_to_op);
     crate::dom::register(scope, ns, "revealCaret", reveal_caret_op);
+    crate::dom::register(scope, ns, "revealOption", reveal_option_op);
 }
 
 // __dom.scrollIntoView(nid, block, inline) — `scroll_into_view`, aligned by the `ScrollLogicalPosition`s named.
@@ -375,12 +376,13 @@ pub(crate) fn scroll_if_needed(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: N
     make(scope, cid, plan)
 }
 
-// The move that shows a caret at `rect` (in the viewport) in `root` — a textarea, an editing host that scrolls — as an
-// editor follows its caret: the least move along the block axis that holds the caret's box in its scrollport (`nearest`,
-// Chrome: a 16px font's caret on 20px lines, 21 and then 41; a caret taller than the scrollport moved as `nearest`
-// moves a box larger than it); none where `root` is no scroll container or its scrollport has no height. The
-// rect mapped into `root`'s own frame, as `box_in` maps a target's: a transformed editor scrolls by its content.
-fn caret_reveal_plan(arena: &mut RealmArena, root: NodeId, rect: [f64; 4]) -> Vec<(NodeId, [f64; 2])> {
+// The move that shows what is at `rect` (in the viewport) in `root` — the caret in a textarea or an editing host that
+// scrolls, as an editor follows its caret, or an option in its list box: the least move along the block axis that holds
+// that box in its scrollport (`nearest`, Chrome: a 16px font's caret on 20px lines, 21 and then 41; one taller than the
+// scrollport moved as `nearest` moves a box larger than it); none where `root` is no scroll container or its scrollport
+// has no height. The rect mapped into `root`'s own frame, as `box_in` maps a target's: a transformed editor scrolls by its
+// content.
+fn reveal_plan(arena: &mut RealmArena, root: NodeId, rect: [f64; 4]) -> Vec<(NodeId, [f64; 2])> {
     if !arena.get(root).and_then(|n| laid(arena, n)).is_some_and(|b| b.clip & CLIP_SCROLLS != 0) {
         return Vec::new();
     }
@@ -394,7 +396,7 @@ fn caret_reveal_plan(arena: &mut RealmArena, root: NodeId, rect: [f64; 4]) -> Ve
     plan.done(arena)
 }
 // __dom.revealCaret(rootNid, nid, offset): the caret at (`nid`, `offset`) — its rect as the text geometry has it, the box of
-// what is there where the text has none (text_geometry.rs `caret_rect_of`) — shown in `rootNid` (`caret_reveal_plan`).
+// what is there where the text has none (text_geometry.rs `caret_rect_of`) — shown in `rootNid` (`reveal_plan`).
 fn reveal_caret_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
     let (Some(root), Some(node)) = (nid_arg(scope, &args, 0), nid_arg(scope, &args, 1)) else { return };
@@ -403,7 +405,19 @@ fn reveal_caret_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
         return;
     }
     let Some(rect) = crate::text_geometry::caret_rect_of(scope, cid, node, offset, false, true) else { return };
-    let plan = caret_reveal_plan(realm(scope, cid), root, rect);
+    let plan = reveal_plan(realm(scope, cid), root, rect);
+    make(scope, cid, plan);
+}
+// __dom.revealOption(selectNid, optionNid): the option shown in its list box, as the keyboard moves to it (`reveal_plan`)
+// — the select's scroll alone, no ancestor's (Chrome, Firefox).
+fn reveal_option_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
+    let (Some(select), Some(option)) = (nid_arg(scope, &args, 0), nid_arg(scope, &args, 1)) else { return };
+    if crate::walk_ops::lay_out(scope, cid).is_err() {
+        return;
+    }
+    let Some(rect) = rendered_box(realm(scope, cid), option) else { return };
+    let plan = reveal_plan(realm(scope, cid), select, rect);
     make(scope, cid, plan);
 }
 

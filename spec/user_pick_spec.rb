@@ -4,10 +4,10 @@ require 'capybara/simulated'
 require_relative 'support/session_teardown'
 
 # A user's pick of an option, and an arrow key's default action on a focused radio button or single select, are the
-# engine's (validity.rs `optionPick` / `arrowDefault`): which option or radio button they land on, what they deselect
-# and uncheck, and whether anything changed — the select's `input` / `change` fired only then. The arrow keys' events
-# are Chrome's, measured with real key presses: a radio button focused, then clicked (`click`, `input`, `change`); a
-# select's `input` and `change`, and its `:user-valid`.
+# engine's (pointer.rs `option_step`, list_box.rs, validity.rs `arrowDefault`): which option or radio button they land on,
+# what they deselect and uncheck, and whether anything changed — the select's `input` / `change` fired only then. The
+# arrow keys' events are Chrome's, measured with real key presses: a radio button focused, then clicked (`click`, `input`,
+# `change`); a select's `input` and `change`, and its `:user-valid`.
 RSpec.describe 'User picks' do
   let(:app) {
     lambda {|_env|
@@ -42,7 +42,7 @@ RSpec.describe 'User picks' do
 
   it 'deselects the rest of a single select and fires its events' do
     session.find('#one').find('option', text: 'c').select_option
-    expect([state('one'), session.evaluate_script('fired')]).to eq([%w[c], %w[input:one change:one]])
+    expect([state('one'), session.evaluate_script('fired')]).to eq([%w[c], %w[focus:one input:one change:one click:one]])
   end
 
   it 'picks nothing in a disabled optgroup' do
@@ -53,7 +53,7 @@ RSpec.describe 'User picks' do
   it 'keeps the other picks of a multiple select, and unpicks one' do
     session.find('#many').find('option', text: 'y').select_option
     session.find('#many').find('option', text: 'x').unselect_option
-    expect([state('many'), session.evaluate_script('fired')]).to eq([%w[y], %w[input:many change:many input:many change:many]])
+    expect([state('many'), session.evaluate_script('fired')]).to eq([%w[y], %w[focus:many input:many change:many click:many input:many change:many click:many]])
   end
 
   it 'moves a single select past a disabled option with the arrow keys, stopping at its end' do

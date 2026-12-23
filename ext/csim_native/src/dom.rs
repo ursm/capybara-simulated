@@ -1096,6 +1096,8 @@ pub(crate) struct RealmArena {
     pub(crate) toggle_tasks: crate::toggle_tasks::ToggleTasks,
     // Each image button's selected coordinate (selected_coordinates.rs).
     pub(crate) selected_coordinates: crate::selected_coordinates::SelectedCoordinates,
+    // What a user's gestures on each `multiple` list box extend from (list_box.rs).
+    pub(crate) list_boxes: crate::list_box::ListBoxes,
     // Each document's pending scroll and scrollend event targets (scroll_events.rs).
     pub(crate) pending_scroll_events: crate::scroll_events::PendingScrollEvents,
     // Each top-level document's autofocus candidates (autofocus.rs).
@@ -1607,6 +1609,7 @@ impl RealmArena {
         self.forget_freed_document_states();
         self.forget_freed_toggle_tasks();
         self.forget_freed_selected_coordinates();
+        self.forget_freed_list_boxes();
         self.forget_made_sheets_of(cid);
         self.forget_freed_made_sheets();
         self.forget_dead_focus_records();
@@ -1687,6 +1690,7 @@ impl RealmArena {
         self.forget_freed_document_states();
         self.forget_freed_toggle_tasks();
         self.forget_freed_selected_coordinates();
+        self.forget_freed_list_boxes();
         self.forget_made_sheets_of(cid);
         self.forget_freed_made_sheets();
         self.forget_foreign_observations(Some(cid));
@@ -1970,6 +1974,9 @@ impl RealmArena {
         }
         if !self.selected_coordinates.is_empty() {
             self.selected_coordinates.forget(id);
+        }
+        if !self.list_boxes.is_empty() {
+            self.list_boxes.forget(id);
         }
         self.forget_made_sheet(id);
         if !self.change_baselines.is_empty() {

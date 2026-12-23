@@ -564,15 +564,21 @@ impl RealmArena {
     }
     // …its options in order until `found` says one is the one wanted: whether one was.
     fn find_option(&self, node: NodeId, in_optgroup: bool, found: &mut impl FnMut(NodeId) -> bool) -> bool {
+        self.find_item(node, in_optgroup, &mut |item, option| option && found(item))
+    }
+    // …and the items of its list, the rows that are no option — an optgroup's label, an hr — among them (`found`'s second
+    // argument: whether the item is an option).
+    pub(crate) fn find_item(&self, node: NodeId, in_optgroup: bool, found: &mut impl FnMut(NodeId, bool) -> bool) -> bool {
         let Some(n) = self.get(node) else { return false };
         n.children.iter().any(|&c| {
             let Some(e) = self.get(c).filter(|e| e.kind == NodeKind::Element) else { return false };
             match if e.is_html() { &*e.local_name } else { "" } {
-                "option" => found(c),
-                "hr" | "datalist" | "select" => false,
+                "option" => found(c, true),
+                "hr" => found(c, false),
+                "datalist" | "select" => false,
                 "optgroup" if in_optgroup => false,
-                "optgroup" => on_deep_stack(|| self.find_option(c, true, found)),
-                _ => on_deep_stack(|| self.find_option(c, in_optgroup, found)),
+                "optgroup" => found(c, false) || on_deep_stack(|| self.find_item(c, true, found)),
+                _ => on_deep_stack(|| self.find_item(c, in_optgroup, found)),
             }
         })
     }
@@ -643,6 +649,8 @@ impl RealmArena {
     // every other deselected; none, where it takes none (the select reads back -1, not re-defaulted, as Chrome). The
     // options whose selectedness changed.
     pub(crate) fn select_option(&mut self, select: NodeId, pick: impl Fn(&Self, usize, NodeId) -> bool) -> Vec<NodeId> {
+        // (…and a list box's user extends from it from now on: list_box.rs)
+        self.list_boxes.forget(select);
         let mut changed = Vec::new();
         let mut picked = false;
         for (i, o) in self.list_of_options(select).into_iter().enumerate() {
@@ -970,6 +978,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "formReset", form_reset);
     crate::dom::register(scope, ns, "optionPick", option_pick);
     crate::dom::register(scope, ns, "arrowDefault", arrow_default);
+    crate::dom::register(scope, ns, "optionKey", option_key);
+    crate::dom::register(scope, ns, "optionClickTarget", option_click_target);
     crate::dom::register(scope, ns, "fieldsetListed", fieldset_listed);
     crate::dom::register(scope, ns, "formNamed", form_named);
     crate::dom::register(scope, ns, "formNamedItem", form_named_item);
@@ -1173,6 +1183,7 @@ fn form_reset(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
                 })
                 .collect();
             options.extend(arena.apply_option_states(states));
+            arena.list_boxes.forget(id);
             let states = arena.selectedness(id, None);
             options.extend(arena.apply_option_states(states));
             followers.push(id);
@@ -1208,17 +1219,15 @@ impl RealmArena {
     }
 }
 
-// What a user does to an option (`optionPick`'s `how`): picks it, unpicks it, or clicks it in the select's list — which
-// picks it, alone in a multiple select's list box, and toggles it in its picker or in a list box of `appearance:
-// base-select` — or toggles it in a multiple select's, a click with the control key held (Chrome).
+// What is done to an option (`optionPick`'s `how`): picked, besides what else a multiple select has selected, or alone in
+// it, as typing at the select picks one — or unpicked.
 const PICK: u32 = 0;
 const UNPICK: u32 = 1;
-const CLICK: u32 = 2;
-const TOGGLE: u32 = 3;
+const ALONE: u32 = 2;
 
-// __dom.optionPick(option, how) -> `[select, changed]`, or undefined where the user picks nothing (a disabled option, one
-// in a disabled select, a click on one in none): what a user's pick of an option did — its select (null for none), every
-// option whose selectedness changed, for which the bindings fire the select's `input` and `change` — the user's
+// __dom.optionPick(option, how) -> `[select, changed, shown]` (`picked_value`), or undefined where the user picks nothing
+// (a disabled option, one in a disabled select): what a pick of an option by no click did — its select (null for none),
+// every option whose selectedness changed, for which the bindings fire the select's `input` and `change` — the user's
 // interaction with the select (`:user-valid`) noted, but for an unpick that changed nothing.
 fn option_pick(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(option) = crate::node_handle::nid_of(scope, args.get(0)) else { return };
@@ -1226,88 +1235,91 @@ fn option_pick(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     let Some(cid) = crate::dom::dom(scope).arena.get(option).filter(|n| n.is_html_named("option")).map(|n| n.realm) else { return };
     let arena = crate::dom::realm(scope, cid);
     let select = arena.option_select(option);
-    if select.is_some_and(|s| arena.option_disabled(option) || arena.is_actually_disabled(s)) || (select.is_none() && matches!(how, CLICK | TOGGLE)) {
+    if select.is_some_and(|s| arena.option_disabled(option) || arena.is_actually_disabled(s)) {
         return;
     }
-    // (…the driver's own pick, with no event of a press before it, is a user's press on the option all the same — a
-    // mousedown in the select's list — and activates its window as one does: HTML "activation notification"; a click in
-    // the list had its own)
-    if !matches!(how, CLICK | TOGGLE) {
-        arena.activation_notify(cid);
-    }
-    let selected = arena.get(option).is_some_and(|n| n.state & STATE_SELECTED != 0);
-    let multiple = select.is_some_and(|s| arena.get(s).is_some_and(|n| n.plain_attr("multiple").is_some()));
-    let base = |s: NodeId| crate::style::primary_style(arena, s).is_some_and(|css| css.get_box().clone_appearance() == style::values::computed::Appearance::BaseSelect);
-    let alone = how == CLICK && select.is_some_and(|s| arena.select_display_size(s) > 1 && !base(s));
-    let on = match how {
-        UNPICK => false,
-        CLICK | TOGGLE if multiple && !alone => !selected,
-        _ => true,
-    };
-    let changed = match select.filter(|_| alone) {
+    // (…with no event of a press before it, a user's press on the option all the same — a mousedown in the select's list
+    // — which activates its window as one does: HTML "activation notification")
+    arena.activation_notify(cid);
+    let changed = match select.filter(|_| how == ALONE) {
         Some(select) => arena.select_option(select, |_, _, o| o == option),
-        None => arena.user_pick(select, option, on),
+        None => arena.user_pick(select, option, how != UNPICK),
     };
     if let Some(select) = select.filter(|_| how != UNPICK || !changed.is_empty()) {
-        if let Some(had) = arena.get(select).map(|n| n.state).filter(|s| s & STATE_USER_INTERACTED == 0) {
-            arena.set_state(select, had | STATE_USER_INTERACTED);
-        }
+        arena.note_user_picked(select);
     }
-    picked_value(scope, cid, select, &changed, rv);
+    let shown = select.filter(|&s| how == ALONE && arena.is_list_box(s)).map(|_| option);
+    picked_value(scope, cid, select, &changed, shown, rv);
 }
 
-// `[element, changed]` of a pick — undefined where making an object of either threw, its exception pending.
-fn picked_value(scope: &mut v8::PinScope<'_, '_>, cid: i32, element: Option<NodeId>, changed: &[NodeId], mut rv: v8::ReturnValue<'_, v8::Value>) {
+// `[select, changed, shown]` of a pick, `shown` the option its list box scrolls to (null for none) — undefined where
+// making an object of one threw, its exception pending.
+fn picked_value(scope: &mut v8::PinScope<'_, '_>, cid: i32, select: Option<NodeId>, changed: &[NodeId], shown: Option<NodeId>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let changed = crate::dom::nodes_value(scope, cid, changed);
     if crate::dom::factory_threw(scope) {
         return;
     }
-    let element = crate::dom::node_value(scope, element);
-    if crate::dom::factory_threw(scope) {
-        return;
+    let mut elements = [changed; 2];
+    for (element, id) in elements.iter_mut().zip([select, shown]) {
+        *element = crate::dom::node_value(scope, id);
+        if crate::dom::factory_threw(scope) {
+            return;
+        }
     }
-    rv.set(v8::Array::new_with_elements(scope, &[element, changed]).into());
+    rv.set(v8::Array::new_with_elements(scope, &[elements[0], changed, elements[1]]).into());
 }
 
-// __dom.arrowDefault(control, key) -> `[element, changed]`, or undefined for nothing: an arrow key's default action on a
-// focused control. A radio button's: the next radio of its group not disabled (`ArrowDown` / `ArrowRight`; the previous
-// for `ArrowUp` / `ArrowLeft`), wrapping — the element to focus and click, which checks it (Chrome: `focus`, then a
-// trusted `click`, `input`, `change`), no options. A single select's (`ArrowDown` / `ArrowUp` only): the next option not
-// disabled after the one selected (the previous, up; from the start or the end where none is), not wrapping, picked as
-// the user's, the user's interaction with it noted — the select, its `input` / `change` owed, the options whose
-// selectedness changed.
-fn arrow_default(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(control) = crate::node_handle::nid_of(scope, args.get(0)) else { return };
+// __dom.arrowDefault(radio, key) -> the radio button an arrow key moves to from the focused `radio`, to focus and click —
+// which checks it (Chrome: `focus`, then a trusted `click`, `input`, `change`): the next of its group not disabled
+// (`ArrowDown` / `ArrowRight`; the previous for `ArrowUp` / `ArrowLeft`), wrapping — or undefined for none.
+fn arrow_default(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(radio) = crate::node_handle::nid_of(scope, args.get(0)) else { return };
     let key = args.get(1).to_rust_string_lossy(scope);
     let forward = matches!(&*key, "ArrowDown" | "ArrowRight");
-    let Some(cid) = crate::dom::dom(scope).arena.get(control).map(|n| n.realm) else { return };
+    let Some(cid) = crate::dom::dom(scope).arena.get(radio).map(|n| n.realm) else { return };
     let arena = crate::dom::realm(scope, cid);
-    let Some(n) = arena.get(control) else { return };
-    let (target, changed) = if n.is_html_named("input") && n.input_type() == "radio" {
-        let group: Vec<NodeId> = arena.radio_group(control).into_iter().filter(|&r| !arena.is_actually_disabled(r)).collect();
-        let Some(i) = group.iter().position(|&r| r == control).filter(|_| group.len() >= 2) else { return };
-        let len = group.len();
-        (group[if forward { (i + 1) % len } else { (i + len - 1) % len }], Vec::new())
-    } else if n.is_html_named("select") && n.plain_attr("multiple").is_none() && matches!(&*key, "ArrowDown" | "ArrowUp") {
-        let options = arena.list_of_options(control);
-        let current = options.iter().position(|&o| arena.get(o).is_some_and(|n| n.state & STATE_SELECTED != 0));
-        let enabled = |&&o: &&NodeId| !arena.is_actually_disabled(o);
-        let next = match (current, forward) {
-            (Some(c), true) => options[c + 1..].iter().find(enabled),
-            (None, true) => options.iter().find(enabled),
-            (Some(c), false) => options[..c].iter().rev().find(enabled),
-            (None, false) => options.iter().rev().find(enabled),
-        };
-        let Some(&next) = next else { return };
-        let changed = arena.user_pick(Some(control), next, true);
-        if let Some(had) = arena.get(control).map(|n| n.state).filter(|s| s & STATE_USER_INTERACTED == 0) {
-            arena.set_state(control, had | STATE_USER_INTERACTED);
-        }
-        (control, changed)
-    } else {
+    if !arena.get(radio).is_some_and(|n| n.is_html_named("input") && n.input_type() == "radio") {
         return;
-    };
-    picked_value(scope, cid, Some(target), &changed, rv);
+    }
+    let group: Vec<NodeId> = arena.radio_group(radio).into_iter().filter(|&r| !arena.is_actually_disabled(r)).collect();
+    let Some(i) = group.iter().position(|&r| r == radio).filter(|_| group.len() >= 2) else { return };
+    let len = group.len();
+    rv.set(crate::dom::node_value(scope, Some(group[if forward { (i + 1) % len } else { (i + len - 1) % len }])));
+}
+
+// __dom.optionClickTarget(option) -> the element an element click of the option is played at (list_box.rs
+// `option_click_target`), null for none, the page laid out.
+fn option_click_target(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(option) = crate::node_handle::nid_of(scope, args.get(0)) else { return };
+    let Some(cid) = crate::dom::dom(scope).arena.get(option).map(|n| n.realm) else { return };
+    if crate::walk_ops::lay_out_realm(scope, cid).is_err() {
+        return;
+    }
+    let target = crate::dom::realm(scope, cid).option_click_target(option);
+    rv.set(crate::dom::node_value(scope, target));
+}
+
+// __dom.optionKey(select, key, held) -> `[select, changed, shown]` (`picked_value`), or undefined for nothing: what a key pressed at a
+// focused select with the modifier keys `held` (keys.rs's bits) does to its options (list_box.rs `option_key`) — the
+// options whose selectedness changed, for which the bindings fire its `input` and `change`.
+fn option_key(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(select) = crate::node_handle::nid_of(scope, args.get(0)) else { return };
+    let key = crate::dom::utf16_arg(scope, args.get(1));
+    let held = args.get(2).uint32_value(scope).unwrap_or(0);
+    let Some(cid) = crate::dom::dom(scope).arena.get(select).map(|n| n.realm) else { return };
+    // (…the options shown, as the page stands)
+    if crate::walk_ops::lay_out_realm(scope, cid).is_err() {
+        return;
+    }
+    let arena = crate::dom::realm(scope, cid);
+    if !arena.takes_option_key(select, &key, held) {
+        return;
+    }
+    let (changed, shown) = arena.option_key(select, &key, held);
+    if !changed.is_empty() {
+        arena.note_user_picked(select);
+    }
+    picked_value(scope, cid, Some(select), &changed, shown, rv);
 }
 
 // `option_connecting`'s answer: the select's selectedness setting algorithm runs now; it reconciles per option.

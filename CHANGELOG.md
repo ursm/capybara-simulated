@@ -86,6 +86,14 @@
 
 ### Actions
 
+- **`select`, `unselect` and `option.click` are a click on the select**, as a user's and Selenium's are: it is scrolled to,
+  gets the pointer's and the mouse's events, the focus, `input` and `change`, and then a `click` — where `select` fired
+  `input` and `change` alone, and `option.click` fired them after a `click` on a drop-down's option, which has no box. A
+  test whose page listens for those, or that asserts which element has the focus afterwards, may see the difference. An
+  option selected already is left alone by `select`.
+- **A list box is selected in as in a browser**: at the press, `input` and `change` before the `click` and whether or not
+  that is canceled; with Control and Shift held, and by a drag. Its keys, and a drop-down's, are Chrome's: the arrows with
+  Shift and Control, Home, End, Page Up and Page Down, Space, Control + A and typing, the list scrolled to where they go.
 - `submit` on a `<form>` element itself submits it, and a form whose action is `mailto:` is handed off instead of raising.
 - Tab stops at a frame with nothing focusable in it, and deleting next to a frame in an editor removes the frame alone.
 - A link followed by a scripted `click()` no longer replaces a navigation a timer began first.
