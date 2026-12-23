@@ -1178,15 +1178,15 @@ RSpec.describe 'native layout L2 text-block' do
   end
   # A JUSTIFIED line that wraps right after `aaaa ` and an inline's closing margin: the space is still the
   # line's trailing white space — an edge moves the pen without ending the hang — so nothing is spread over
-  # it. Cut at the pen less the hang, which the margin pushed past the space, the gaps took the whole free
-  # space into it (the marker at 105.6, past the line); they are cut where the hang BEGAN (48). Chrome
+  # it, and the marker closes up to the text before it (38.4). Cut at the pen less the hang, which the margin pushed
+  # past the space, the gaps took the whole free space into it (the marker at 105.6, past the line). Chrome
   # carries the empty span and its marker to the next line with the word glued to them (0, 44) where native
   # leaves them at the end of this one — shared, recorded.
   it 'spreads nothing over a trailing space an inline\'s closing edge follows on a justified line' do
     expect_layout(
       '<div style="position:relative;width:100px;font:16px monospace;text-align:justify">aaaa aaaa aaaa ' \
       '<span style="margin-right:4px"><i id="m" style="position:absolute;width:2px;height:2px"></i></span>bbbbbbbb</div>',
-      shared_x:        48,
+      shared_x:        38.4,
       shared_x_chrome: 0
     )
   end
@@ -2244,6 +2244,27 @@ RSpec.describe 'native text unicode classes' do
       '<div style="width:80px">aa <b class=m>bbbb</b><u></u><i class=m>cc</i>&shy;<b class=m>dd</b></div>' => [[0, 22, 38, 22], [38, 22, 19, 22], [58, 22, 19, 22]],
       '<div style="width:80px">aa <b class=m>bb&shy;</b><i class=m>cccc</i></div>' => [[29, 0, 29, 22], [0, 22, 38, 22]],
       '<div style="width:60px"><u style="float:left;width:8px;height:30px"></u>bbbb&shy;<i class=m>cccc</i></div>' => [[8, 22, 38, 22]]
+    )
+  end
+
+  # The white space at a line's end is removed (CSS Text 3 §4.1.2), so what stands after it on the line — an out-of-flow box's
+  # static position, the edge of an inline box, an empty one — closes up to the last letter.
+  it 'closes up to the text what follows the space a line ends in' do
+    expect_boxes(
+      '<div style="position:relative">hello world <span class="m" style="position:absolute;width:10px;height:10px"></span></div>' =>
+        [[106, 0, 10, 10]],
+      '<div style="position:relative">hello <span class="m" style="position:absolute;width:10px;height:10px"></span> </div>' =>
+        [[48, 0, 10, 10]],
+      '<div style="position:relative">hello <span class="m" style="position:absolute;width:10px;height:10px"></span>foo</div>' =>
+        [[58, 0, 10, 10]],
+      '<b class="m" style="padding:0 3px">hello </b>' =>
+        [[0, 0, 54, 22]],
+      '<div style="width:60px"><b class="m" style="padding:0 3px">hello </b>world</div>' =>
+        [[0, 0, 54, 22]],
+      '<div style="direction:rtl;position:relative">hello <span class="m" style="position:absolute;width:10px;height:10px"></span></div>' =>
+        [[242, 0, 10, 10]],
+      '<div style="text-align:right">hello <i class="m"></i></div>' =>
+        [[300, 0, 0, 22]]
     )
   end
 end

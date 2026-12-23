@@ -2517,6 +2517,8 @@ fn line_layout(
     // that may then wrap away from it, or preserved spaces — which HANGS at a soft wrap: the line ends before it
     // for alignment.
     let mut hang = 0.0f64;
+    // …and where on the line it began, which what stands after it closes up to where the line ends (`closed_up`).
+    let mut hang_at = 0.0f64;
     // …and the same for PRESERVED trailing spaces, kept in a counter of their own. The two are MUTUALLY
     // EXCLUSIVE — every placement zeroes the other — and only a line that WRAPPED hangs the preserved ones
     // (`close_line!`).
@@ -2713,7 +2715,8 @@ fn line_layout(
         }};
     }
     // An inline box OPENING where the flow stands — past a collapsed space still pending, which counts as placed
-    // where the flow met it: that is where an EMPTY one sits.
+    // where the flow met it, and past the opening edges still to go down of the boxes around it: that is where an EMPTY
+    // one sits.
     macro_rules! frag_here {
         ($idx:expr) => {{
             let idx: usize = $idx;
@@ -2721,7 +2724,7 @@ fn line_layout(
                 idx,
                 ib: inline_box(idx).resolved(content_w, pct_h).oriented(bidi.is_some()),
                 lines: Vec::new(),
-                open_x: band_l(total) + line_x + pending_space.map_or(0.0, |p| p.w),
+                open_x: band_l(total) + line_x + pending_space.map_or(0.0, |p| p.w) + open.iter().filter(|o| !o.placed).map(|o| o.w).sum::<f64>(),
                 open_top: total,
                 open_line: line_no,
                 on_line: None,
@@ -2810,6 +2813,9 @@ fn line_layout(
                 note_gap!(band_l(total) + line_x);
                 hang_pre = 0.0;
             }
+            if hang == 0.0 {
+                hang_at = band_l(total) + line_x;
+            }
             line_x += $w;
             hang += $w;
         }};
@@ -2892,6 +2898,21 @@ fn line_layout(
             // a forced break makes it even with nothing on it (Chrome) — a box left EMPTY that OPENED on it, closed or
             // not, learns below (`on_line`), with the line's ascent.
             drop_hangs!(true);
+            // …and what stands after it on the line — the edges of the inline boxes that close or open past it, an empty
+            // box, a `<br>`, an out-of-flow box's static position — closes up to where it began: the white space is REMOVED
+            // (CSS Text 3 §4.1.2), so `<b style="padding: 0 3px">hello </b>` ends 3px after its last letter.
+            let closed_up = |x: f64| if hang > 0.0 && x > hang_at + GAP_CUT_EPS { x - hang } else { x };
+            if hang > 0.0 {
+                for &fi in &line_frags {
+                    if let Some(l) = frags[fi].lines.last_mut().filter(|l| l.line_no == line_no) {
+                        l.min_x = closed_up(l.min_x);
+                        l.max_right = closed_up(l.max_right);
+                    }
+                }
+                for p in &mut line_segs {
+                    (p.at, p.to) = (closed_up(p.at), closed_up(p.to));
+                }
+            }
             let on_line = line_placed || $forced;
             // Every inline box with a fragment on the line grows it to its STRUT (§10.8) — what it placed on the line,
             // a space a wrap then ate included, an empty one, and every one still open across a line a forced break
@@ -3029,10 +3050,13 @@ fn line_layout(
             // the corner it names as far from the line's right end as the pen was from its left.
             match &order {
                 Some(o) => {
-                    let at = o.markers(&line_oofs.iter().map(|&(_, x, _, _, level, item, waited)| (item, waited, justified(x), level)).collect::<Vec<_>>());
+                    let at = o.markers(&line_oofs.iter().map(|&(_, x, _, _, level, item, waited)| (item, waited, justified(closed_up(x)), level)).collect::<Vec<_>>());
                     oofs.extend(line_oofs.drain(..).zip(at).map(|((ci, _, rx, y, ..), at)| (ci, at + base + rx, y)));
                 }
-                None => oofs.extend(line_oofs.drain(..).map(|(ci, x, rx, y, ..)| (ci, x + shift_at(x) + rx, y))),
+                None => oofs.extend(line_oofs.drain(..).map(|(ci, x, rx, y, ..)| {
+                    let x = closed_up(x);
+                    (ci, x + shift_at(x) + rx, y)
+                })),
             }
             for (ci, rx, ry) in under_line.drain(..) {
                 oofs.push((ci, start_edge + rx, total + line_h + ry));
@@ -3108,9 +3132,10 @@ fn line_layout(
                 for fi in line_empties.iter().copied().chain(open.iter().map(|o| o.frag)) {
                     let f = &mut frags[fi];
                     if f.lines.is_empty() && f.open_line == line_no && f.open_top == total {
+                        let open_x = closed_up(f.open_x);
                         f.open_x = match &order {
-                            Some(o) => o.point(justified(f.open_x)) + base,
-                            None => f.open_x + shift_at(f.open_x),
+                            Some(o) => o.point(justified(open_x)) + base,
+                            None => open_x + shift_at(open_x),
                         };
                     }
                 }
@@ -4289,9 +4314,10 @@ fn line_layout(
                 // (top 0, x 0).
                 //
                 // A collapsed space still PENDING is part of where the flow has reached — the box goes after
-                // it (`hello ` + an abspos is x = 35.99, not 31.99) — so its width counts here. It is
+                // it (`hello ` + an abspos + `x` is x = 35.99, not 31.99) — so its width counts here. It is
                 // only PEEKED: the space has not been placed, and the next real content still places it (and
-                // may still wrap away from it), which an out-of-flow box neither prevents nor consumes.
+                // may still wrap away from it), which an out-of-flow box neither prevents nor consumes — nor does it
+                // keep one that ends the line, which closes up before it (`closed_up`).
                 //
                 // An rtl paragraph's pen runs from the right, and the line's close turns the figure round; `place_out_of_flow`
                 // reads an rtl container's corner as the box's right one, as it does block flow's.
@@ -4379,6 +4405,7 @@ fn line_layout(
     }
 
     if line_placed {
+        place_pending_space!(); // (…white space that ends it hangs)
         close_line!(false, false); // close the final line (a trailing <br>'s fresh empty line is NOT closed)
     }
     // (…and a float the last line had no room for, where no line closed after it, goes down where the flow ends)

@@ -470,13 +470,14 @@ impl LineOrder {
                 }
             }
             // (…a box with nothing on the line, beside the text after it — before it where that reads left to right, after
-            // it where it reads right to left — or else the text before it, or the line's start)
+            // it where it reads right to left — or else at the line's end, on the side its paragraph ends it, the last
+            // box outermost)
             let beside = (lo == usize::MAX).then(|| {
                 let text = |j: &usize| chars[*j] < n && !self.segs[chars[*j]].neutral && self.segs[chars[*j]].p.kind == Kind::Text && wide(*j);
-                match ((to..chars.len()).find(text), (0..from).rev().find(text)) {
-                    (Some(j), _) => (rank[j], if level(chars[j]) % 2 == 0 { 0 } else { 2 }),
-                    (None, Some(j)) => (rank[j], if level(chars[j]) % 2 == 0 { 2 } else { 0 }),
-                    (None, None) => if self.rtl { (chars.len(), 0) } else { (0, 0) },
+                match (to..chars.len()).find(text) {
+                    Some(j) => (rank[j], if level(chars[j]) % 2 == 0 { 0 } else { 2 }, frag as i64),
+                    None if self.rtl => (0, 0, -(frag as i64)),
+                    None => (chars.len(), 0, frag as i64),
                 }
             });
             let (mut out, mut inner) = (0u8, 0u8);
@@ -486,7 +487,7 @@ impl LineOrder {
                 // first, an opening edge's the other way round)
                 let rank_out = if opening { inner += 1; u8::MAX - inner } else { out += 1; out };
                 let key = match beside {
-                    Some((r, slot)) => (r, slot, frag as i64, u8::from(!left), if left { u8::MAX - rank_out } else { rank_out }),
+                    Some((r, slot, place)) => (r, slot, place, u8::from(!left), if left { u8::MAX - rank_out } else { rank_out }),
                     None if left => (lo, 0, frag as i64, 0, u8::MAX - rank_out),
                     None => (hi, 2, -(frag as i64), 0, rank_out),
                 };
@@ -497,9 +498,13 @@ impl LineOrder {
         sorted.into_iter().map(|(_, k)| k).collect()
     }
 
-    // Where the stretch `[lo, hi)` of the seg `s` lies once reordered — read from its far side where it reads right to left.
+    // Where the stretch `[lo, hi)` of the seg `s` lies once reordered — read from its far side where it reads right to left,
+    // an edge the way its box does.
     fn mapped(s: &Seg, lo: f64, hi: f64) -> [f64; 2] {
-        let reversed = !matches!(s.p.kind, Kind::Edge { .. }) && s.p.level % 2 == 1;
+        let reversed = match s.p.kind {
+            Kind::Edge { opening, left, .. } => opening != left,
+            _ => s.p.level % 2 == 1,
+        };
         let (lo, hi) = ((lo - s.p.at).clamp(0.0, s.w.max(0.0)), (hi - s.p.at).clamp(0.0, s.w.max(0.0)));
         if reversed { [s.start + s.w - hi, s.start + s.w - lo] } else { [s.start + lo, s.start + hi] }
     }
@@ -510,9 +515,10 @@ impl LineOrder {
     }
 
     // Where the point `x` along the line in logical order is once it is reordered — of a box with nothing on the line, which
-    // has no item to ask by: in the last stretch that holds it.
+    // has no item to ask by: in the last stretch that holds it, but at the line's end on the side its paragraph ends it,
+    // whichever way its last word reads.
     pub(crate) fn point(&self, x: f64) -> f64 {
-        if x < self.origin - SEG_EPS || x > self.end + SEG_EPS {
+        if x < self.origin - SEG_EPS || x > self.end - SEG_EPS {
             return self.off(x, x)[0];
         }
         let holds = |s: &&Seg| x >= s.p.at - SEG_EPS && x <= s.p.to + SEG_EPS;

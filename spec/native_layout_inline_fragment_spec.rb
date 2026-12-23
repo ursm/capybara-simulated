@@ -97,16 +97,12 @@ RSpec.describe 'native layout inline box fragments' do
       '<div style="width:300px;height:200px;font:16px monospace">aa <span style="position:relative;left:min(10%, 20px)"><span style="position:relative;right:max(5%, 2px)">bb <span id="m" style="display:inline-block;width:4px;height:4px"></span></span></span></div>' => [[62.625, 13, 4, 4]],
       '<div style="font:16px monospace;width:300px;height:120px">aa <span id="m" style="position:relative;left:10%;top:20%">bb</span> cc</div>' => [[58.8125, 24, 19.2031, 22]],
       '<div style="font:16px monospace;width:300px">aa <span id="m" style="position:relative;top:20%;bottom:6px">bb</span> cc</div>'           => [[28.8125, -6, 19.2031, 22]],
-      '<div style="font:16px monospace;width:300px;height:120px">aa <span style="position:relative;left:10%;top:10%">bb <span id="m" style="display:inline-block;width:30px;height:12px;position:relative;left:10%"></span></span></div>' => [[117.625, 17, 30, 12]]
+      '<div style="font:16px monospace;width:300px;height:120px">aa <span style="position:relative;left:10%;top:10%">bb <span id="m" style="display:inline-block;width:30px;height:12px;position:relative;left:10%"></span></span></div>' => [[117.625, 17, 30, 12]],
+      # (…an out-of-flow box in the chain moves by it too)
+      '<div style="width:300px;height:200px;font:16px monospace">aa <span style="position:relative;left:max(10%, 5px);bottom:clamp(1px, 5%, 4px)">bb <i id="m" style="position:absolute;width:2px;height:2px"></i></span></div>' => [[78.0156, -4, 2, 2]]
     }.each do |body, chrome|
       expect_fragments(body, chrome: chrome)
     end
-    # …an out-of-flow box in the chain moves by it too (SHARED: its static position is after the space before it,
-    # 57.6 + 30, where Chrome's is before it, 48.02 + 30 — without the chain as well)
-    expect_fragments(
-      '<div style="width:300px;height:200px;font:16px monospace">aa <span style="position:relative;left:max(10%, 5px);bottom:clamp(1px, 5%, 4px)">bb <i id="m" style="position:absolute;width:2px;height:2px"></i></span></div>',
-      shared: [[87.6, -4, 2, 2]], shared_chrome: [[78.0156, -4, 2, 2]]
-    )
   end
   # A SOFT hyphen breaks the line where the next piece does not fit and shows a hyphen there — natively since
   # 2026-09-26 (`take_break!`), where the walk declined every one before. The piece goes plain where the next one fits,
@@ -191,19 +187,18 @@ RSpec.describe 'native layout inline box fragments' do
   # and native places none. One that is not `display: inline` is no inline box: an inline-block `<wbr>` is an atomic.
   # A `<br>` is an inline box with nothing in it, like a `<wbr>`: an EMPTY fragment where it ends its line — and that
   # line's ALIGNMENT moves it with the content before it, not left at the unaligned pen (19.2 for a centred
-  # `aa<br>`): native and Chrome follow the line; an rtl line is a shared gap. A line holding nothing but EMPTY boxes
+  # `aa<br>`), and is reordered with it: at the left end of an rtl one. A line holding nothing but EMPTY boxes
   # and the `<br>` is a line all the same, and aligned as one (Chrome and Firefox: the middle of a centred block).
   it 'gives a <br> the box where its line ends, moved with the line' do
     {
       '<div style="width:300px;text-align:center;font:16px monospace">aa<br id="m">bb</div>' => [[159.59375, 0, 0, 22]],
       '<div style="width:100px;text-align:center;font:16px monospace"><br id="m"></div>' => [[50, 0, 0, 22]],
       '<div style="width:100px;text-align:center;font:16px monospace"><span id="m"></span><br></div>' => [[50, 0, 0, 22]],
-      '<div style="position:relative;font:16px monospace;width:100px;text-align:right">a <span style="padding-right:5px;margin-right:-5px">x<br id="m">y</span> b</div>' => [[100, 0, 0, 22]]
+      '<div style="position:relative;font:16px monospace;width:100px;text-align:right">a <span style="padding-right:5px;margin-right:-5px">x<br id="m">y</span> b</div>' => [[100, 0, 0, 22]],
+      '<div style="display:flow-root;width:300px;direction:rtl"><div style="float:left;width:100px;height:40px"></div><div>aa<br id="m">bb</div></div>' => [[285.796875, 0, 0, 17]]
     }.each do |body, chrome|
       expect_fragments(body, chrome: chrome)
     end
-    expect_fragments('<div style="display:flow-root;width:300px;direction:rtl"><div style="float:left;width:100px;height:40px"></div><div>aa<br id="m">bb</div></div>',
-                     shared: [[300, 0, 0, 17]], shared_chrome: [[285.796875, 0, 0, 17]])
   end
 
   # …and which `<br>` is that break is its `display`'s to say (`isLineBreak`). HTML's UA sheet gives it only
