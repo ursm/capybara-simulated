@@ -2894,11 +2894,26 @@ impl StyleEngine {
             let guards = StylesheetGuards::same(&guard);
             let element = StyleNode::new(arena, id);
             let style = self.stylist.lazily_compute_pseudo_element_style(&guards, element, pseudo, RuleInclusion::All, originating, false, None)?;
-            if origins.iter().all(|&(origin, _)| element.composed_animations(Some(pseudo.clone()), origin).is_none()) {
+            // (…which it computes as laid out in the originating element's own box)
+            if !boxless(arena, id, originating) && origins.iter().all(|&(origin, _)| element.composed_animations(Some(pseudo.clone()), origin).is_none()) {
                 return Some(style);
             }
             Some(self.lazy_pseudo_style_of(arena, id, pseudo, originating, &style, origins))
         })
+    }
+    // The style of the box the pseudo-elements of `id` are laid out in, whose `display` may blockify theirs, where that is
+    // not the box of `id`, a `display: contents` element: the nearest one around it — one no traversal styles as well,
+    // below a `display: none`. (A `<details>`'s contents are in its `::details-content`, which this passes over as the
+    // traversal does for the elements in it.)
+    fn box_style_around(&self, arena: &RealmArena, id: NodeId, style: &ComputedValues) -> Option<Arc<ComputedValues>> {
+        if !boxless(arena, id, style) {
+            return None;
+        }
+        let parent = |&n: &NodeId| crate::geometry::flat_parent(arena, n);
+        std::iter::successors(parent(&id), parent)
+            .filter_map(|n| Some((n, primary_style(arena, n).or_else(|| self.undisplayed_style(arena, n))?)))
+            .find(|(n, style)| !boxless(arena, *n, style))
+            .map(|(_, style)| style)
     }
     // …the style it has by the rules of `style`, those of `origins` as they are now.
     fn lazy_pseudo_style_of(
@@ -2928,7 +2943,20 @@ impl StyleEngine {
                 flags: style.flags.for_cascade_inputs(),
                 included_cascade_flags: RuleCascadeFlags::empty(),
             };
-            self.stylist.compute_pseudo_element_style_with_inputs(inputs, pseudo, &guards, Some(originating), Some(element))
+            let around = self.box_style_around(arena, id, originating);
+            self.stylist.cascade_style_and_visited(
+                Some(element),
+                Some(pseudo),
+                &inputs,
+                &guards,
+                Some(originating),
+                Some(around.as_deref().unwrap_or(originating)),
+                FirstLineReparenting::No,
+                &Default::default(),
+                None,
+                &mut RuleCacheConditions::default(),
+                &mut TreeCountingCaches::default(),
+            )
         })
     }
 
@@ -3850,6 +3878,10 @@ pub(crate) fn element_styles(arena: &RealmArena, id: NodeId) -> Option<ElementDa
 }
 pub(crate) fn primary_style(arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
     element_styles(arena, id)?.styles.get_primary().cloned()
+}
+// Whether `id`, of `style`, generates no box but its contents do: `display: contents`, where that is not `none`.
+fn boxless(arena: &RealmArena, id: NodeId, style: &ComputedValues) -> bool {
+    style.get_box().clone_display().is_contents() && !crate::walk::contents_is_none(arena, id)
 }
 // Whether a box of `style` skips its contents: `content-visibility: hidden` (a `hidden=until-found`'s, in the UA sheet) on
 // a box that can take size containment, which is what `content-visibility` applies to (CSS Contain 2 §3.1).
