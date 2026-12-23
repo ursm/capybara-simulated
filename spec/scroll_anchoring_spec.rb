@@ -107,4 +107,25 @@ RSpec.describe 'scroll anchoring' do
 
     expect(s.evaluate_script('window.scrollY')).to eq(150)
   end
+
+  # A transformed box is an anchor where it is drawn, not where it was laid out, and by as much as its transform moves too.
+  # (Each the offset Chrome 158 and Firefox 146 scroll to from 100.)
+  it 'takes a transformed box for where it is drawn' do
+    rest = '<div style="height:500px"></div>'
+    {
+      # (…laid out above the scrollport, drawn in it)
+      ['<div id="g" style="height:10px"></div><div style="height:40px;transform:translateY(60px)"></div><div id="h" style="height:20px"></div>', {g: 30, h: 50}] => 120,
+      # (…laid out in it, drawn above)
+      ['<div style="height:80px"></div><div id="g" style="height:40px;transform:translateY(-100%)"></div><div style="height:15px"></div>', {g: 80}] => 140,
+      # (…moved by a percentage of what grew, and by half of what a halved box grew)
+      ['<div style="height:80px"></div><div style="transform:translateY(50%)"><div style="height:30px"></div><div id="g" style="height:20px"></div></div>', {g: 80}] => 130,
+      ["<div style=\"transform:scale(.5);transform-origin:0 0\"><div id=\"g\" style=\"height:40px\"></div><div style=\"height:140px\"></div><div style=\"height:50px\"></div>#{rest}</div>", {g: 80}] => 120
+    }.each do |(content, heights), offset|
+      s = simulated_session(page_app("<div id=\"s\" style=\"overflow:auto;width:200px;height:100px\">#{content}#{rest}</div>"))
+      s.visit '/'
+      s.execute_script('s.scrollTop = 100')
+      s.execute_script(heights.map {|id, height| "#{id}.style.height = '#{height}px'" }.join(';'))
+      expect(s.evaluate_script('s.scrollTop')).to eq(offset), content
+    end
+  end
 end

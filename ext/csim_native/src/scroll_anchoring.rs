@@ -30,8 +30,9 @@ use style::values::computed::OverflowAnchor;
 
 use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeId, RealmArena};
-use crate::geometry::{box_children, box_style, flat_inclusive_ancestor, flat_parent, laid, placed_box, reach, scroll_shift};
+use crate::geometry::{box_children, box_style, flat_inclusive_ancestor, flat_parent, laid, placed_box, reach, scroll_shift, transform_chain, transformed_rect};
 use crate::layout::{CLIP_SCROLLS, CLIP_X, CLIP_Y, POSITION_ABSOLUTE, POSITION_FIXED, POSITION_STICKY};
+use crate::scroll_into_view::{inset, rect_in, scroll_padding};
 use crate::walk::Side;
 
 // A realm's scroll anchors, and the suppression triggers fired since its last layout.
@@ -152,16 +153,26 @@ impl Scroller {
         };
         let [x, y, w, h] = port;
         let edge = if far { [x + w, y + h][axis] } else { [x, y][axis] };
-        let region = crate::scroll_into_view::inset([x - sx, y - sy, w, h], crate::scroll_into_view::scroll_padding(arena, id, [w, h]));
+        let region = inset([x - sx, y - sy, w, h], scroll_padding(arena, id, [w, h]));
         Some(Scroller { id, axis, far, edge, region })
     }
     // Its offset in its block axis.
     fn offset(&self, arena: &RealmArena) -> f64 {
         arena.get(self.id).map_or(0.0, |n| n.scroll[self.axis])
     }
+    // `rect` of box `node`, in the layout's coordinates, where the transforms on it and around it in this scroller put
+    // it: a box is seen, and moved, where it is drawn, not where it was laid out (Chrome, Firefox).
+    fn transformed(&self, arena: &RealmArena, node: NodeId, rect: [f64; 4]) -> [f64; 4] {
+        let Some(chain) = transform_chain(arena, node) else { return rect };
+        let [x, y, w, h] = rect;
+        let [sx, sy] = scroll_shift(arena, node);
+        let shown = transformed_rect(&chain, [x - sx, y - sy, w, h]);
+        let shown = if Some(self.id) == arena.layout_root { Some(shown) } else { rect_in(arena, shown, self.id) };
+        shown.map_or(rect, |[x, y, w, h]| [x + sx, y + sy, w, h])
+    }
     // Where the layout put `node`'s block-start edge, from this scroller's (`Anchor::at`).
     fn at(&self, arena: &RealmArena, node: NodeId) -> Option<f64> {
-        let [x, y, w, h] = placed_box(arena, node)?;
+        let [x, y, w, h] = self.transformed(arena, node, placed_box(arena, node)?);
         let start = if self.far { [x + w, y + h][self.axis] } else { [x, y][self.axis] };
         Some(start - self.edge)
     }
@@ -373,14 +384,15 @@ fn examine(arena: &RealmArena, sc: &Scroller, c: NodeId) -> Examined {
     let Some(b) = arena.get(c).and_then(|n| laid(arena, n)) else { return Examined::Descend };
     // (…its SCROLL ANCHORING BOUNDING RECT: its border box, which a box that does not clip its content extends down to
     // the end of its scrollable overflow — Chrome's `RelativeBounds`, which extends no other edge)
-    let [mut x, mut y, w, mut h] = [b.x, b.y, b.w, b.h];
+    let mut h = b.h;
     if b.clip & (CLIP_X | CLIP_Y) == 0 {
         if let Some([_, _, _, bottom]) = reach(arena, c) {
-            h = h.max(bottom - y);
+            h = h.max(bottom - b.y);
         }
     }
+    let [x, y, w, h] = sc.transformed(arena, c, [b.x, b.y, b.w, h]);
     let [sx, sy] = scroll_shift(arena, c);
-    (x, y) = (x - sx, y - sy);
+    let [x, y] = [x - sx, y - sy];
     let [rx, ry, rw, rh] = sc.region;
     if w <= 0.0 || h <= 0.0 || x >= rx + rw || x + w <= rx || y >= ry + rh || y + h <= ry {
         return Examined::Skip;

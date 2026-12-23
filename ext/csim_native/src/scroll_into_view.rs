@@ -248,7 +248,7 @@ pub(crate) fn box_in(arena: &RealmArena, id: NodeId, p: NodeId) -> Option<[f64; 
     rect_in(arena, rendered_box(arena, id)?, p)
 }
 // …a rect of the viewport's so.
-fn rect_in(arena: &RealmArena, r: [f64; 4], p: NodeId) -> Option<[f64; 4]> {
+pub(crate) fn rect_in(arena: &RealmArena, r: [f64; 4], p: NodeId) -> Option<[f64; 4]> {
     match transform_chain(arena, p) {
         Some(m) => Some(transformed_rect(&inverse_homography(&m)?, r)),
         None => Some(r),
