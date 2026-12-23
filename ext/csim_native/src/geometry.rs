@@ -10,6 +10,7 @@ use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeId, NodeKind, RealmArena};
 use crate::layout::{Box, CB_RECT, CLIP_SCROLLS, OOF_FIXED, POSITION_STICKY, TRAIT_NO_MARGINS, TRAIT_SKIPS, TRAIT_TRANSFORMS};
 use crate::rendered::{contents_skipped, Skips};
+use crate::scroll_into_view::inset;
 use crate::walk::WalkDisplay;
 use style::servo_arc::Arc;
 use style::computed_values::float::T as Float;
@@ -1288,23 +1289,37 @@ pub(crate) fn paint_quad(arena: &RealmArena, id: NodeId) -> Option<[f64; 8]> {
 // test's clip is (`hit_test::clipped_at`): an out-of-flow box escapes every clipper between it and its containing
 // block, and a fixed one against the viewport escapes them all (Chrome paints a fixed child of an `overflow: hidden`
 // box whole; it was not painted at all).
-// (…the rectangle a clipping box of border box `border` clips to: its padding box — an `<svg>`'s its content box, as
-// replaced elements have `overflow-clip-margin: content-box`: Chrome; Firefox draws an SVG shape in its padding)
-pub(crate) fn clip_edge(arena: &RealmArena, id: NodeId, [x, y, w, h]: [f64; 4]) -> [f64; 4] {
-    let node = arena.get(id);
-    let mut e = node.and_then(|n| laid(arena, n)?.edges).unwrap_or([0.0; 12]);
-    if node.is_some_and(crate::svg_geometry::is_viewport) {
-        for side in 0..4 {
-            e[4 + side] += e[side];
-        }
-    }
-    [x + e[7], y + e[4], (w - e[5] - e[7]).max(0.0), (h - e[4] - e[6]).max(0.0)]
+// (…the rectangle a clipping box of border box `border` clips to)
+pub(crate) fn clip_edge(arena: &RealmArena, id: NodeId, border: [f64; 4]) -> [f64; 4] {
+    let edges = arena.get(id).and_then(|n| laid(arena, n)?.edges).unwrap_or([0.0; 12]);
+    inset(border, clip_insets(arena, id, edges))
+}
+// …how far inside each side of its border box, of these `edges`: at its padding box — or, of one that is no scroll
+// container, at the box its `overflow-clip-margin` names, and as far out of that as it says (CSS Overflow 3 §3.2, "overflow
+// clip edge"), in the axis it clips where it clips one (Firefox; Chrome heeds it in both or neither). An `<svg>`'s
+// initially at its content box, as replaced elements have `overflow-clip-margin: content-box`: Chrome; Firefox draws an
+// SVG shape in its padding.
+pub(crate) fn clip_insets(arena: &RealmArena, id: NodeId, e: [f64; 12]) -> [f64; 4] {
+    use style::values::generics::box_::OverflowClipMarginBox;
+    let border = [e[4], e[5], e[6], e[7]];
+    let Some(node) = arena.get(id).filter(|n| !laid(arena, n).is_some_and(|b| b.clip & CLIP_SCROLLS != 0)) else { return border };
+    let content = [0, 1, 2, 3].map(|side| e[4 + side] + e[side]);
+    let margin = box_style(arena, id).map(|s| s.get_margin().overflow_clip_margin);
+    let Some(margin) = margin.filter(|m| m.offset.px() != 0.0 || m.visual_box != OverflowClipMarginBox::PaddingBox) else {
+        return if crate::svg_geometry::is_viewport(node) { content } else { border };
+    };
+    let within = match margin.visual_box {
+        OverflowClipMarginBox::ContentBox => content,
+        OverflowClipMarginBox::PaddingBox => border,
+        OverflowClipMarginBox::BorderBox => [0.0; 4],
+    };
+    within.map(|v| v - f64::from(margin.offset.px()))
 }
 pub(crate) struct ClipBox {
     pub(crate) clipper: NodeId,
     pub(crate) rect: [f64; 4],
     pub(crate) m: [f64; 6],
-    // …whether it clips in both axes, where the curve of a rounded padding edge clips too (`clip_path::rounded_edges`).
+    // …whether it clips in both axes, where the curve of a rounded edge clips too (`clip_path::rounded_clip`).
     pub(crate) both: bool,
 }
 pub(crate) fn clip_boxes(arena: &RealmArena, id: NodeId, own: bool) -> Vec<ClipBox> {
@@ -1491,11 +1506,13 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
 fn clipped_reach(arena: &RealmArena, around: NodeId, c: NodeId, b: Option<&Box>) -> Option<[f64; 4]> {
     let mut reach = on_deep_stack(|| extent(arena, c))?.outer;
     if let Some(b) = b.filter(|b| b.clip & (crate::layout::CLIP_X | crate::layout::CLIP_Y) != 0) {
+        // (…no further than its clip edge, where an `overflow-clip-margin` has that outside the box)
+        let [x, y, w, h] = clip_edge(arena, c, [b.x, b.y, b.w, b.h]);
         if b.clip & crate::layout::CLIP_X != 0 {
-            [reach[0], reach[2]] = [b.x, b.x + b.w];
+            [reach[0], reach[2]] = [reach[0].max(x).min(b.x), reach[2].min(x + w).max(b.x + b.w)];
         }
         if b.clip & crate::layout::CLIP_Y != 0 {
-            [reach[1], reach[3]] = [b.y, b.y + b.h];
+            [reach[1], reach[3]] = [reach[1].max(y).min(b.y), reach[3].min(y + h).max(b.y + b.h)];
         }
     }
     if let Some(m) = cross_into(arena, around, transform_step(arena, c, Frame::Page), Frame::Page) {

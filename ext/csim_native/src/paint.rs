@@ -516,14 +516,14 @@ impl Painter<'_> {
         let mut chain = Vec::new();
         for b in boxes.iter().filter(|b| inside(b.clipper, true)) {
             chain.push(self.under(Some(&b.m)));
-            // (…the curve of its padding edge where its corners are rounded: CSS Backgrounds 3 §4.3, as the hit test's)
-            let rounded = b.both.then(|| crate::clip_path::rounded_edges(self.arena, b.clipper)).flatten();
+            // (…the curve of that edge where its corners are rounded: CSS Backgrounds 3 §4.3, as the hit test's)
+            let rounded = b.both.then(|| crate::clip_path::rounded_clip(self.arena, b.clipper)).flatten();
             // (…and a fieldset's its content box too, whose legend lies over that edge)
             if rounded.is_none() || self.arena.get(b.clipper).and_then(|n| crate::geometry::laid(self.arena, n)).is_some_and(|b| b.legend_spill != 0.0) {
                 chain.push(Cmd::Clip(Region::rect(b.rect)));
             }
-            if let Some((_, padding)) = rounded {
-                chain.push(Cmd::Clip(Region::rounded(padding)));
+            if let Some(edge) = rounded {
+                chain.push(Cmd::Clip(Region::rounded(edge)));
             }
         }
         for (clipper, region) in regions.into_iter().filter(|&(clipper, _)| inside(clipper, false) && !self.cut.contains(&clipper)) {

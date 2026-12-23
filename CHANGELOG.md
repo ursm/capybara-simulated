@@ -83,6 +83,7 @@
 - **Scroll snapping** (`scroll-snap-type`, `-align`, `-stop`): a carousel scrolled by a script, or by a scroll into view,
   comes to rest at a slide, and stays at it as the layout around it moves. `scroll-padding` keeps what is scrolled into
   view, by a click too, out from under a sticky header.
+- `overflow-clip-margin` shows what overflows a box of `overflow: clip` as far as it says.
 - A text's rectangles leave out the white space its line starts with, and a grid or flex container is no
   narrower than its own padding and borders.
 - An image's `sizes` takes every length CSS has: `min()`, `max()`, `clamp()`, container units.
