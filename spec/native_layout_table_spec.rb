@@ -1485,21 +1485,14 @@ RSpec.describe 'native layout table' do
     end
   end
   # A FIXED-layout table's first-row cell with a percentage padding: its column is its declared width plus its
-  # horizontal edges resolved against the width being shared out — native resolves the cell's pairs and programs at
-  # that width.
-  # SHARED: Chrome counts a percentage padding as NOTHING in that computation (`padding: 0 10%` beside `width: 100px`
-  # is a 100px column there, 180 here; `max(5%, 30px)` counts 30 in both).
+  # horizontal edges, a percentage counting as nothing (`max(5%, 30px)` as 30: Chrome).
   it 'lays out a fixed table whose first-row cell has a percentage padding natively' do
     [
-      ['<table style="table-layout:fixed;width:400px;border-spacing:0;font:16px monospace"><tr><td id="m" style="width:100px;padding:0 10%">a</td><td>b</td></tr></table>', 180, 100],
-      ['<table style="table-layout:fixed;width:400px;border-spacing:0;font:16px monospace"><tr><td style="width:100px;padding:0 max(5%, 30px)">a</td><td id="m">b</td></tr></table>', 240, nil]
-    ].each do |body, w, chrome|
+      ['<table style="table-layout:fixed;width:400px;border-spacing:0;font:16px monospace"><tr><td id="m" style="width:100px;padding:0 10%">a</td><td>b</td></tr></table>', 100],
+      ['<table style="table-layout:fixed;width:400px;border-spacing:0;font:16px monospace"><tr><td style="width:100px;padding:0 max(5%, 30px)">a</td><td id="m">b</td></tr></table>', 240]
+    ].each do |body, w|
       expect_layout(body)
-      if chrome
-        expect_shared_gap(laid_out_rect(body)[2], shared: w, chrome: chrome, what: body)
-      else
-        expect(laid_out_rect(body)[2]).to eq(w)   # Chrome
-      end
+      expect(laid_out_rect(body)[2]).to be_within(0.05).of(w), body
     end
   end
   # A table may hold row GROUPS and BARE rows side by side (§17.2.1 wraps neither): the rows stack in render order —
@@ -1689,6 +1682,25 @@ RSpec.describe 'native layout table' do
         [[0, 0, 211, 44], [0, 0, 106, 22], [191, 22, 20, 22]],
       '<table class="m" style="border-spacing:0;width:200px"><tr><td colspan="2" style="width:30%;padding:0">abc abc</td><td class="m" style="padding:0">abcd</td></tr><tr><td class="m" style="padding:0">x</td><td colspan="2" style="padding:0">abc abc abc</td></tr></table>' =>
         [[0, 0, 200, 66], [60, 0, 140, 44], [0, 44, 60, 22]]
+    )
+  end
+
+  # The columns of `table-layout: fixed`: percentages give way where they do not all fit, lengths alone take what is left over,
+  # a percentage padding is none to a column — and a table of a percentage width wants all the room there is.
+  it 'sizes the columns of a fixed table' do
+    expect_boxes(
+      '<table class="m" style="table-layout:fixed;width:100%;border-spacing:0"><tr><td class="m" style="width:50%;padding:0">a</td><td class="m" style="width:100%;padding:0">b</td></tr></table>' =>
+        [[0, 0, 300, 22], [0, 0, 100, 22], [100, 0, 200, 22]],
+      '<table class="m" style="table-layout:fixed;width:100%;border-spacing:0"><tr><td class="m" style="width:60px;padding:0">a</td><td class="m" style="width:50%;padding:0">b</td></tr></table>' =>
+        [[0, 0, 300, 22], [0, 0, 150, 22], [150, 0, 150, 22]],
+      '<table class="m" style="table-layout:fixed;width:100%;border-spacing:0"><tr><td class="m" style="width:200px;padding:0">a</td><td class="m" style="width:60%;padding:0">b</td><td class="m" style="padding:0">c</td></tr></table>' =>
+        [[0, 0, 300, 22], [0, 0, 200, 22], [200, 0, 100, 22], [300, 0, 0, 22]],
+      '<table class="m" style="table-layout:fixed;width:100%;border-spacing:0"><tr><td class="m" style="width:80px;padding:0 10%">a</td><td class="m" style="padding:0">b</td></tr></table>' =>
+        [[0, 0, 300, 22], [0, 0, 80, 22], [80, 0, 220, 22]],
+      '<div class="m" style="float:left"><table class="m" style="table-layout:fixed;width:100%"><tr><td>a</td><td>b</td></tr></table></div>' =>
+        [[0, 0, 300, 28], [0, 0, 300, 28]],
+      '<div class="m" style="width:min-content"><table class="m" style="table-layout:fixed;width:100%;border-spacing:2px"><tr><td>aa bb</td><td>b</td></tr></table></div>' =>
+        [[0, 0, 6, 50], [0, 0, 6, 50]]
     )
   end
 end

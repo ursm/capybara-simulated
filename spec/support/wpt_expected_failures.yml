@@ -2194,8 +2194,6 @@ css/css-flexbox/intrinsic-size/row-008.html:
 - ".min-width-flexbox 6"
 - ".min-width-flexbox 7"
 - ".min-width-flexbox 9"
-css/css-flexbox/intrinsic-size/row-compat-001.html:
-- "#gmail-tables .flex 3"
 css/css-flexbox/intrinsic-size/row-use-cases-001.html:
 - no overflow 2
 - same heights

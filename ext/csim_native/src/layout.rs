@@ -8964,67 +8964,78 @@ fn distribute_columns(cols: &TableCols, assignable: f64) -> Vec<f64> {
     }
     (0..n).map(|i| maxes[i] + surplus / n as f64).collect()
 }
+// What a column of a `table-layout: fixed` table was declared, `least` what no other column's share takes of it.
+#[derive(Clone, Copy)]
+enum FixedColumn {
+    Auto,
+    Length(f64),
+    Percentage { least: f64, pct: f64 },
+}
 // `table-layout: fixed` (§17.5.2): the columns come from the FIRST ROW alone — a `<col>` width, then a
 // first-row cell's declared width (a border box: the column holds the whole cell, so a content-box declaration
-// takes the cell's own horizontal edges; a colspan splits it evenly) — and whatever is left is shared EQUALLY
-// among the columns that named nothing. Content never enters into it, which is the whole point: the table lays
-// out without measuring any of it, and a cell's text wraps to its column instead of the column growing to the
-// text. With NO auto column the leftover is spread PROPORTIONALLY over the declared widths (Chrome: two 50px
-// columns in a 300px fixed table are 144 each) — equally when they are all 0 — so the columns always FILL the
-// table; columns that OVERFLOW it keep their widths and the table grows around them instead.
-fn fixed_column_widths(
-    g: &TableGrid,
-    col_decls: Option<&TableColumnDecls>,
-    assignable: f64,
-    inputs: &[Cell<Input>],
-    children: &[Vec<usize>],
-) -> Vec<f64> {
+// takes the cell's own horizontal edges, a percentage padding none; a colspan splits it, less the spacing it
+// covers, evenly). Content never enters into it, which is the whole point: the table lays out without measuring
+// any of it, and a cell's text wraps to its column instead of the column growing to the text.
+fn fixed_columns(g: &TableGrid, sp_x: f64, col_decls: Option<&TableColumnDecls>, inputs: &[Cell<Input>], children: &[Vec<usize>]) -> Vec<FixedColumn> {
     let n = g.c_count;
-    let mut widths: Vec<Option<f64>> = (0..n)
-        .map(|ci| {
-            let d = col_decls.filter(|d| ci < d.count)?;
-            if d.pct[ci] > 0.0 {
-                Some(d.pct[ci] * assignable)
-            } else if !is_auto(d.spec[ci]) {
-                Some(d.spec[ci])
-            } else {
-                None
-            }
+    let mut cols: Vec<FixedColumn> = (0..n)
+        .map(|ci| match col_decls.filter(|d| ci < d.count) {
+            Some(d) if d.pct[ci] > 0.0 => FixedColumn::Percentage { least: 0.0, pct: d.pct[ci] },
+            Some(d) if !is_auto(d.spec[ci]) => FixedColumn::Length(d.spec[ci]),
+            _ => FixedColumn::Auto,
         })
         .collect();
     for &c in g.rows.first().map_or(&[][..], |&r0| &children[r0][..]) {
         let k = inputs[c].get();
+        let edges = if k.decl_border_box { 0.0 } else { k.decl_edges_x };
+        let (from, to) = (k.cell_col.min(n), (k.cell_col + k.cell_colspan).min(n));
+        let each = |border: f64| (border - g.spacing_within(from, to, sp_x)).max(0.0) / k.cell_colspan as f64;
         let declared = if !is_auto(k.cell_pct) {
-            k.cell_pct * assignable
+            FixedColumn::Percentage { least: each(edges), pct: k.cell_pct / k.cell_colspan as f64 }
         } else if !is_auto(k.decl_w) {
-            k.decl_w
+            FixedColumn::Length(each(k.decl_w + edges))
         } else {
             continue;
         };
-        // …a BORDER box, its horizontal edges resolved against the width being shared out: a percentage padding
-        // is a share of THAT.
-        let border = if k.decl_border_box { declared } else { declared + k.with_percent_sizes(assignable, f64::NAN).edges_x() };
-        let each = border / k.cell_colspan as f64;
-        for ci in k.cell_col..(k.cell_col + k.cell_colspan).min(n) {
-            if widths[ci].is_none() {
-                widths[ci] = Some(each);
-            }
+        for col in cols[from..to].iter_mut().filter(|c| matches!(c, FixedColumn::Auto)) {
+            *col = declared;
         }
     }
-    let used: f64 = widths.iter().filter_map(|w| *w).sum();
-    let autos = widths.iter().filter(|w| w.is_none()).count();
-    if autos > 0 {
-        let share = (assignable - used).max(0.0) / autos as f64;
-        return widths.iter().map(|w| w.unwrap_or(share)).collect();
+    cols
+}
+// …and their widths in the room the table has for them: a length its own, a percentage its share of that room (past the
+// cell's edges), the ones that named nothing alike in what is left. The percentages give way where all do not fit
+// (Chrome and Firefox: 50% and 80% in a 294px room are 113 and 181), the lengths never: the table grows around them.
+// With NO auto column the leftover is spread over the lengths, by themselves (Chrome: two 50px columns in a 300px fixed
+// table are 144 each), over the percentages where there is none — equally when they are all 0 — so the columns always
+// FILL the table.
+fn fixed_column_widths(cols: &[FixedColumn], assignable: f64) -> Vec<f64> {
+    let least: Vec<f64> = cols.iter().map(|c| match *c { FixedColumn::Auto => 0.0, FixedColumn::Length(w) => w, FixedColumn::Percentage { least, .. } => least }).collect();
+    let mut widths: Vec<f64> = cols.iter().zip(&least).map(|(c, &least)| match *c { FixedColumn::Percentage { pct, .. } => least + pct * assignable, _ => least }).collect();
+    let used: f64 = widths.iter().sum();
+    let surplus = assignable - used;
+    if surplus <= 0.0 {
+        let floor: f64 = least.iter().sum();
+        let ratio = if used > floor { ((assignable - floor) / (used - floor)).max(0.0) } else { 0.0 };
+        return widths.iter().zip(&least).map(|(w, least)| least + (w - least) * ratio).collect();
     }
-    let extra = assignable - used;
-    if extra <= 0.0 {
-        return widths.iter().map(|w| w.unwrap_or(0.0)).collect();
+    let rungs: [fn(&FixedColumn, f64) -> f64; 4] = [
+        |c, _| if matches!(c, FixedColumn::Auto) { 1.0 } else { 0.0 },
+        |c, w| if matches!(c, FixedColumn::Length(_)) { w } else { 0.0 },
+        |_, w| w,
+        |_, _| 1.0,
+    ];
+    for weight in rungs {
+        let weights: Vec<f64> = cols.iter().zip(&widths).map(|(c, &w)| weight(c, w)).collect();
+        let basis: f64 = weights.iter().sum();
+        if basis > 0.0 {
+            for (w, weight) in widths.iter_mut().zip(&weights) {
+                *w += surplus * weight / basis;
+            }
+            break;
+        }
     }
-    if used > 0.0 {
-        return widths.iter().map(|w| { let v = w.unwrap_or(0.0); v + extra * (v / used) }).collect();
-    }
-    vec![assignable / n as f64; n]
+    widths
 }
 
 // A table's own (min-content, max-content) BORDER-box widths — the answer `intrinsic_widths` gives for a table (its
@@ -9045,8 +9056,14 @@ fn table_intrinsic_widths(
     let n = inputs[i].get();
     let decls = table_col_decls(&n, grids);
     let g = table_grid(i, inputs, children, decls.as_ref())?;
-    let cols = table_columns(&g, n.sp_x, decls.as_ref(), inputs, runs, run_texts, grids, children)?;
     let floor = caption_floor(&g.captions, inputs, runs, run_texts, grids, children)?;
+    // …and one that sizes its columns with no look at their content, for a width that is a share of its container's, wants
+    // whatever there is to share (Chrome and Firefox: a float around `table-layout: fixed; width: 100%` fills its own).
+    if n.table_fixed && (!is_auto(n.pct_sizes[0]) || n.pct_math[0] != NO_MATH) {
+        let least: f64 = fixed_column_widths(&fixed_columns(&g, n.sp_x, decls.as_ref(), inputs, children), 0.0).iter().sum();
+        return Some(((least + g.gaps(n.sp_x) + n.decl_edges_x).max(floor), ALL_THE_ROOM));
+    }
+    let cols = table_columns(&g, n.sp_x, decls.as_ref(), inputs, runs, run_texts, grids, children)?;
     // An intrinsic CONTRIBUTION reads the table's own edges basis-less, like every other box's (`decl_edges_x`).
     Some(table_min_max_with_caption(&n, &g, &cols, floor, n.decl_edges_x))
 }
@@ -9078,6 +9095,8 @@ fn caption_floor(
 fn table_min_max(n: &Input, g: &TableGrid, cols: &TableCols) -> (f64, f64) {
     table_min_max_with_caption(n, g, cols, 0.0, n.edges_x())
 }
+// …as wide as any room is (Chrome's figure for it).
+const ALL_THE_ROOM: f64 = 1_000_000.0;
 fn table_min_max_with_caption(n: &Input, g: &TableGrid, cols: &TableCols, floor: f64, edges: f64) -> (f64, f64) {
     let frame = g.gaps(n.sp_x) + edges;
     let (mut min_sum, mut max_sum, mut sum_pct, mut non_pct_max, mut pct_implied) = (0.0, 0.0, 0.0, 0.0, 0.0f64);
@@ -9172,7 +9191,7 @@ fn measure_table(
     let assignable = (content_w - gaps).max(0.0);
     let col_w = match &cols {
         Some(c) => distribute_columns(c, assignable),
-        None => fixed_column_widths(&g, decls.as_ref(), assignable, inputs, children),
+        None => fixed_column_widths(&fixed_columns(&g, sx, decls.as_ref(), inputs, children), assignable),
     };
 
     // Then each cell's subtree, at its COLUMN (span) width and with NO height imposed — what its content comes
