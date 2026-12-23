@@ -2849,9 +2849,6 @@ css/css-grid/grid-layout-properties.html:
 css/css-grid/grid-model/grid-item-accepts-first-letter-001.html:
 - ".grid,.inline-grid 1"
 - ".grid,.inline-grid 2"
-css/css-grid/grid-model/grid-item-accepts-first-line-001.html:
-- ".grid,.inline-grid 1"
-- ".grid,.inline-grid 2"
 css/css-masking/animations/clip-composition.html:
 - 'Compositing CSS Animations: property <clip> underlying [rect(50px auto auto 50px)]
   from add [rect(50px auto auto 50px)] to add [rect(100px 100px 100px 100px)] at (-1)
@@ -7829,13 +7826,6 @@ css/css-shadow/part/pseudo-elements-after-part.html:
                     font: 20px/1 Ahem;
                   }
                   ::part(mypart)::first-letter {
-                    font-size: 86px;
-                  } and <div part=mypart>X<br>X</div>
-- |-
-  ::part styles with ::part(mypart) {
-                    font: 20px/1 Ahem;
-                  }
-                  ::part(mypart)::first-line {
                     font-size: 86px;
                   } and <div part=mypart>X<br>X</div>
 - |-

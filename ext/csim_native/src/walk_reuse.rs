@@ -405,10 +405,11 @@ fn input_rel(x: &Input, b: &Base) -> Input {
     x
 }
 
-// Whether a record names a place in the grid stream: a grid's or a table's. (Every other record carries a `grid_start`
-// of 0 as it was made, which is no position — rebased as one, a table put in anywhere before a subtree moved its key.)
+// Whether a record names a place in the grid stream: a grid's, a table's or a first line's. (Every other record carries
+// a `grid_start` of 0 as it was made, which is no position — rebased as one, a table put in anywhere before a subtree
+// moved its key.)
 pub(crate) fn has_grid(x: &Input) -> bool {
-    matches!(x.display, DISPLAY_GRID | DISPLAY_TABLE) && x.grid_start >= 0
+    (matches!(x.display, DISPLAY_GRID | DISPLAY_TABLE) || x.first_line) && x.grid_start >= 0
 }
 
 // A run with the record or inline entry it names made the subtree's own.

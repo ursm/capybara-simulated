@@ -508,6 +508,9 @@ pub(crate) struct Input {
     // TABLE ROW, ROW GROUP, COLUMN: `visibility: collapse`, which takes its rows or its columns out of the table once they
     // are all sized (`measure_table`).
     pub(crate) track_collapsed: bool,
+    // LINES the first of which a `::first-line` styles: how tall the strut is on it and its ascent, then each run's —
+    // NaN for one it leaves as it is — are in the grid stream, from `grid_start`.
+    pub(crate) first_line: bool,
     // TABLE: `table-layout: fixed` is declared. With a width to hand out it sizes the columns from the first
     // row alone (`fixed_column_widths`); with `width: auto` there is nothing to distribute and the content
     // algorithm takes over, which an auto `width` already says.
@@ -707,7 +710,7 @@ impl InlineBox {
 }
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, self_sizes, orthogonal, wm, central_lines, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, decl_margin_left, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, track_collapsed, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, rows_math, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, legend_spill, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts, column_count, column_width, breaks, lines_kept } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, self_sizes, orthogonal, wm, central_lines, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, decl_margin_left, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, track_collapsed, first_line, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, rows_math, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, legend_spill, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts, column_count, column_width, breaks, lines_kept } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -843,6 +846,7 @@ impl Input {
             && row_pct.bit_eq(&o.row_pct)
             && row_rank.bit_eq(&o.row_rank)
             && track_collapsed.bit_eq(&o.track_collapsed)
+            && first_line.bit_eq(&o.first_line)
             && table_fixed.bit_eq(&o.table_fixed)
             && flex_stretch.bit_eq(&o.flex_stretch)
             && flex_dir_reverse.bit_eq(&o.flex_dir_reverse)
@@ -1106,6 +1110,11 @@ impl Input {
     // content-box and border-box widths/heights.
     fn edges_x(&self) -> f64 {
         self.pl + self.pr + self.bl + self.br
+    }
+    // What a `::first-line` makes of this block of lines' first (`first_line`), in the grid stream.
+    fn first_line_in<'a>(&self, grids: &'a [f64]) -> &'a [f64] {
+        let at = self.grid_start as usize;
+        if self.first_line { &grids[at..at + 2 + 2 * self.run_count as usize] } else { &[] }
     }
     // Whether a table's columns are the FIXED algorithm's: those of `table-layout: fixed` and a width of anything but
     // `auto` or `max-content` (CSS Tables 3 §3.5.1).
@@ -1920,6 +1929,8 @@ struct Frag {
     on_line: Option<f64>,
     // What it hangs from the line in, if anything (`Extent::hung`).
     hung: usize,
+    // The run that opened it.
+    run: usize,
     // The last line (as `line_no + 1`, 0 none) text of its OWN went down on, or a `<br>` in it ended — what decides the
     // strut of a box the quirk spares only for its own text (`InlineBox::quirky`), line by line.
     direct_line: usize,
@@ -2134,7 +2145,7 @@ fn control_lines(i: usize, n: &Input, w: f64, chrome: Option<f64>, runs: &[Run],
     let (rs, re) = (n.run_start.max(0) as usize, (n.run_start + n.run_count).max(0) as usize);
     let content_w = n.content_w(w);
     let indent = (bounded(n.indent_px + n.indent_frac * content_w, n.indent_math, content_w), n.indent_hanging, n.indent_each_line, n.indent_spent);
-    let style = LineStyle { ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), unicode_bidi: n.unicode_bidi, indent, pct_h: f64::NAN, over_is_end: n.over_is_end() };
+    let style = LineStyle { ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), unicode_bidi: n.unicode_bidi, indent, pct_h: f64::NAN, over_is_end: n.over_is_end(), first: &[] };
     let Some(mut ll) = line_layout(&runs[rs..re], &run_texts[rs..re], n.strut_lh, n.strut_asc, content_w, &mut Vec::new(), &[], 0.0, content_w, 0.0, style) else {
         failed.set(true);
         return;
@@ -2432,7 +2443,7 @@ struct PendingSpace {
 // value because they would otherwise be a row of interchangeable scalars at a 13-argument call: `ws_mode` and
 // `align` are both `u8`, and transposing them compiles clean while quietly making every `nowrap` block wrap.
 #[derive(Clone, Copy)]
-struct LineStyle {
+struct LineStyle<'a> {
     // The BLOCK's own `white-space`, which is the only thing it still decides: whether the line may break at
     // all. A non-wrapping RUN forbids breaks inside itself; the opportunity BEFORE it is the block's to give.
     ws_mode: u8,
@@ -2447,6 +2458,8 @@ struct LineStyle {
     // Whether the line's OVER side is its block-END one (`Input::over_is_end`): the line is laid out from its over side down,
     // as every line is, and what it leaves — its baseline, the boxes on it — is counted from its other side.
     over_is_end: bool,
+    // What a `::first-line` makes of the first line (`Input::first_line`): empty where none styles it.
+    first:   &'a [f64],
 }
 
 // Greedy line layout for a text block's run/marker STREAM (`runs` / `run_texts` parallel, this block's slice). TEXT
@@ -2483,7 +2496,7 @@ fn line_layout(
     top: f64,
     style: LineStyle,
 ) -> Option<LineLayout> {
-    let LineStyle {ws_mode, align, rtl, unicode_bidi, indent, pct_h, over_is_end} = style;
+    let LineStyle {ws_mode, align, rtl, unicode_bidi, indent, pct_h, over_is_end, first} = style;
     let plaintext = unicode_bidi == crate::bidi::BIDI_PLAINTEXT;
     // The direction of the bidi paragraph the line is in: the block's — or, where its paragraphs find their own
     // (`plaintext`), the first strong character's of each, left-to-right where it has none (UAX #9 P3, whatever the
@@ -2602,8 +2615,10 @@ fn line_layout(
     // cursor still means something only while its line is still open — a wrap since then starts it over.
     let mut line_no = 0usize;
     // The current line's box, seeded to the strut and grown by each placed run's ascent / descent.
-    let mut line_asc = strut_asc;
-    let mut line_desc = strut_desc;
+    let (mut line_asc, mut line_desc) = match *first {
+        [lh, asc, ..] => (asc, lh - asc),
+        _ => (strut_asc, strut_desc),
+    };
     // What a LINE-RELATIVE atomic (`vertical-align: top` / `bottom`) asks of the line: not an ascent or a
     // descent — it hangs from an edge the line does not have yet — but a HEIGHT the line must reach.
     let mut line_outer_min = 0.0f64;
@@ -2612,6 +2627,19 @@ fn line_layout(
     // another hung from the edge it names itself.
     let mut line_hung = Hanging::default();
     let mut hung = 0usize;
+    // …of what the run `$run` puts there — or, on a first line a `::first-line` styles, what that makes of it.
+    macro_rules! extent {
+        ($run:expr, $hung:expr, $asc:expr, $desc:expr) => {{
+            let (mut asc, mut desc): (f64, f64) = ($asc, $desc);
+            if line_no == 0 && !first.is_empty() {
+                let [lh, above] = [0, 1].map(|k| first[2 + 2 * $run + k]);
+                if !lh.is_nan() {
+                    (asc, desc) = (above, lh - above);
+                }
+            }
+            Extent { hung: $hung, asc, desc }
+        }};
+    }
     macro_rules! grow {
         ($extent:expr) => {{
             let extent: Extent = $extent;
@@ -2801,7 +2829,7 @@ fn line_layout(
     // where the flow met it, and past the opening edges still to go down of the boxes around it: that is where an EMPTY
     // one sits.
     macro_rules! frag_here {
-        ($idx:expr) => {{
+        ($idx:expr, $run:expr) => {{
             let idx: usize = $idx;
             Frag {
                 idx,
@@ -2812,6 +2840,7 @@ fn line_layout(
                 open_line: line_no,
                 on_line: None,
                 hung,
+                run: $run,
                 direct_line: 0,
                 segs: [line_segs.len(), usize::MAX],
             }
@@ -3009,7 +3038,7 @@ fn line_layout(
                 for fi in line_frags.iter().chain(&line_empties).copied().chain(forced_open) {
                     let ib = &frags[fi].ib;
                     if (ib.strut_lh != 0.0 || ib.strut_asc != 0.0) && (!ib.quirky || frags[fi].direct_line == line_no + 1) {
-                        grow!(Extent { hung: frags[fi].hung, asc: ib.strut_asc, desc: ib.strut_lh - ib.strut_asc });
+                        grow!(extent!(frags[fi].run, frags[fi].hung, ib.strut_asc, ib.strut_lh - ib.strut_asc));
                     }
                 }
             }
@@ -3472,7 +3501,7 @@ fn line_layout(
         }
         match run.kind {
             RUN_OPEN => {
-                let mut f = frag_here!(run.font as usize);
+                let mut f = frag_here!(run.font as usize, ri);
                 if f.ib.line_mode != 0 {
                     f.hung = frags.len() + 1;
                     hung = f.hung;
@@ -3565,7 +3594,7 @@ fn line_layout(
                 // made up).
                 // (At the pen itself: the space before it is down already, so it is no gap still to come.)
                 if run.font >= 0 {
-                    let mut f = frag_here!(run.font as usize);
+                    let mut f = frag_here!(run.font as usize, ri);
                     f.open_x = band_l(total) + line_x;
                     frags.push(f);
                     line_empties.push(frags.len() - 1);
@@ -3673,7 +3702,7 @@ fn line_layout(
                                     ends_open = false;
                                     shy_pending = None;
                                     atomic_break = false;    // …as above: one barrier, and this is it now
-                                    pending_space = Some(PendingSpace { w: space_w, extent: Extent { hung, asc: run.asc, desc: run.line_height - run.asc }, breaks: !no_wrap, sep: true, placed: false });
+                                    pending_space = Some(PendingSpace { w: space_w, extent: extent!(ri, hung, run.asc, run.line_height - run.asc), breaks: !no_wrap, sep: true, placed: false });
                                     body_space = no_wrap;
                                     line_has_content = true;
                                 }
@@ -3805,7 +3834,7 @@ fn line_layout(
                             let (at, to) = advance!(space_w);
                             drop_hangs!(false);
                             note_open!(at, to, false);
-                            grow!(Extent { hung, asc: run.asc, desc: run.line_height - run.asc });
+                            grow!(extent!(ri, hung, run.asc, run.line_height - run.asc));
                             line_has_content = true;
                             line_placed = true;
                             hang = 0.0;
@@ -3951,7 +3980,7 @@ fn line_layout(
                                         } else {
                                             hang_pre += adv;
                                         }
-                                        grow!(Extent { hung, asc: run.asc, desc: run.line_height - run.asc });
+                                        grow!(extent!(ri, hung, run.asc, run.line_height - run.asc));
                                         // …and it REPLACES whatever opportunity the text before it left, just
                                         // as a collapsed space does: ANY trailing white space supersedes it —
                                         // a break where the run wraps, a hard barrier where it does not. A
@@ -3963,7 +3992,7 @@ fn line_layout(
                                         atomic_break = false;    // …the atomic's / `<wbr>`'s opportunity too:
                                                                  // there is ONE pending opportunity, and a
                                                                  // space overwrites whatever stood there
-                                        pending_space = Some(PendingSpace { w: 0.0, extent: Extent { hung, asc: run.asc, desc: run.line_height - run.asc }, breaks: !no_wrap, sep: false, placed: false });
+                                        pending_space = Some(PendingSpace { w: 0.0, extent: extent!(ri, hung, run.asc, run.line_height - run.asc), breaks: !no_wrap, sep: false, placed: false });
                                     }
                                     _ => return None, // \r / \f — not modelled
                                 }
@@ -4264,7 +4293,7 @@ fn line_layout(
                                     hang_gap = None;
                                     hang_pre = 0.0;
                                     let (asc, desc) = text_extent(run, &text[u..gap_end]);
-                                    grow!(Extent { hung, asc, desc });
+                                    grow!(extent!(ri, hung, asc, desc));
                                     line_has_content = true;
                                     line_placed = true;
                                     first = false;
@@ -4333,7 +4362,7 @@ fn line_layout(
                             hang_gap = None;
                             hang_pre = 0.0;
                             let (asc, desc) = text_extent(run, &text[start..i]);
-                            grow!(Extent { hung, asc, desc });
+                            grow!(extent!(ri, hung, asc, desc));
                             line_has_content = true;
                             line_placed = true;
                             atomic_break = false; // consumed the after-atomic break opportunity
@@ -4414,7 +4443,7 @@ fn line_layout(
                 if run.line_mode != 0 {
                     line_outer_min = line_outer_min.max(run.line_height);
                 } else {
-                    grow!(Extent { hung, asc: run.asc, desc: run.line_height - run.asc });
+                    grow!(extent!(ri, hung, run.asc, run.line_height - run.asc));
                 }
                 line_has_content = true;
                 line_placed = true;
@@ -4514,7 +4543,7 @@ fn line_layout(
                 // …an inline box of its own, opened and closed where the flow stands with nothing in it: an EMPTY
                 // fragment there, on a line it makes one as an edge does (Chrome and Firefox: `a<br><wbr>` is two lines).
                 line_placed = true;
-                frags.push(frag_here!(run.font as usize));
+                frags.push(frag_here!(run.font as usize, ri));
                 line_empties.push(frags.len() - 1);
                 // `<wbr>`: a zero-width soft-wrap opportunity — the same thing an atomic inline leaves after
                 // itself. So carry it on `atomic_break` (the after-atomic break
@@ -6796,7 +6825,7 @@ fn measure_contents(
                 .map(|r| measure_float(r.font as usize, content_w, inputs, runs, run_texts, grids, children, boxes, failed))
                 .collect();
             let floats_before = fc.items.len();
-            match line_layout(local, &run_texts[rs..re], n.strut_lh, n.strut_asc, content_w, &mut fc.items, &inline_floats, cl, cr, bfc_top, LineStyle {ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), unicode_bidi: n.unicode_bidi, indent: (bounded(n.indent_px + n.indent_frac * content_w, n.indent_math, content_w), n.indent_hanging, n.indent_each_line, n.indent_spent), pct_h: pct_h_basis, over_is_end: n.over_is_end()}) {
+            match line_layout(local, &run_texts[rs..re], n.strut_lh, n.strut_asc, content_w, &mut fc.items, &inline_floats, cl, cr, bfc_top, LineStyle {ws_mode: n.ws_mode, align: n.text_align, rtl: n.from_right(), unicode_bidi: n.unicode_bidi, indent: (bounded(n.indent_px + n.indent_frac * content_w, n.indent_math, content_w), n.indent_hanging, n.indent_each_line, n.indent_spent), pct_h: pct_h_basis, over_is_end: n.over_is_end(), first: n.first_line_in(grids)}) {
                 Some(mut ll) => {
                     if n.keeps_line && (ll.last.is_none() || n.form_control) {
                         ll.add_line(&n);
@@ -12117,6 +12146,7 @@ mod tests {
             row_pct: f64::NAN,
             row_rank: 1,
             track_collapsed: false,
+            first_line: false,
             table_fixed: false,
             flex_stretch: false,
             flex_dir_reverse: false,
