@@ -588,6 +588,16 @@ RSpec.describe 'the scrollable overflow region' do
     expect_regions('<div style="position:absolute;left:-9999px;top:3000px">a</div>' => [[1024, 768]])
   end
 
+  # …nor one clipped or scaled to no area: a collapsed menu, a `scale(0)` popup.
+  it 'counts no box clipped or scaled to no area' do
+    expect_regions(
+      '<div style="position:absolute;top:900px;width:50px;height:50px;transform:scale(0)"></div>'                                                                     => [[1024, 768]],
+      '<div class="m" style="overflow:auto;height:100px;position:relative"><div style="position:absolute;top:900px;width:50px;height:0;overflow:hidden">a</div></div>' => [[1024, 100]],
+      '<div class="m" style="overflow:auto;height:100px;position:relative"><div style="position:absolute;top:900px;width:0;height:50px;overflow:hidden">a</div></div>' => [[1024, 100]],
+      '<div class="m" style="overflow:auto;height:100px"><div style="height:0;overflow:hidden;margin-top:300px">a</div></div>'                                        => [[1024, 300]]
+    )
+  end
+
   # Glyphs taller than their line-height reach past the line, and are scrollable — with no end padding after them.
   it 'counts glyphs taller than their line' do
     expect_regions(

@@ -1421,10 +1421,6 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
 // / 2400).
 fn clipped_reach(arena: &RealmArena, around: NodeId, c: NodeId, b: Option<&Box>) -> Option<[f64; 4]> {
     let mut reach = on_deep_stack(|| extent(arena, c))?.outer;
-    // (…an area of none being nowhere: Chrome and Firefox scroll no further for a 0x0 box at `left: 200px`)
-    if reach[0] >= reach[2] || reach[1] >= reach[3] {
-        return None;
-    }
     if let Some(b) = b.filter(|b| b.clip & (crate::layout::CLIP_X | crate::layout::CLIP_Y) != 0) {
         if b.clip & crate::layout::CLIP_X != 0 {
             [reach[0], reach[2]] = [b.x, b.x + b.w];
@@ -1437,7 +1433,9 @@ fn clipped_reach(arena: &RealmArena, around: NodeId, c: NodeId, b: Option<&Box>)
         let [l, t, r, b] = reach;
         reach = corners(transformed_rect(&m, [l, t, r - l, b - t]));
     }
-    Some(reach)
+    // (…an area of none being nowhere, clipped or scaled to none too: Chrome and Firefox scroll no further for a 0x0 box at
+    // `left: 200px`, a menu collapsed to `height: 0; overflow: hidden`, a `scale(0)` one)
+    (reach[0] < reach[2] && reach[1] < reach[3]).then_some(reach)
 }
 // How far `id`'s box and what it holds reach, `[left, top, right, bottom]` in document coordinates: its border box unioned
 // with its children's reach, a clipping child's taken at its box in the axes it clips (`extent`), and with that of the
