@@ -5,10 +5,11 @@
 
 use style::computed_values::overflow_x::T as Overflow;
 use style::properties::ComputedValues;
-use style::values::computed::Display;
+use style::values::computed::{Display, ScrollSnapType};
 
 use crate::dom::{nid_arg, NodeId, NodeKind, RealmArena};
 use crate::rendered::{rendered, with_engine, with_engine_in};
+use crate::scroll_snap::Aim;
 use crate::style::{primary_style, StyleEngine};
 use crate::walk::{replaced_or_control, scrolls, used_overflow, WalkDisplay};
 
@@ -215,6 +216,11 @@ fn scroll_box(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, to: [Optio
     let to = to.map(|v| v.map(|v| v * scale));
     // (…by 0 the axis stays)
     let to = if by { [0, 1].map(|axis| to[axis].filter(|&d| d != 0.0).map(|d| shown_offset(arena, id, axis) + d)) } else { to };
+    let to = if arena.scroll_snaps.any() {
+        crate::scroll_snap::snapped(arena, id, to, if by { Aim::Way } else { Aim::Place })
+    } else {
+        to
+    };
     scroll_move(scope, cid, id, to);
 }
 // The scale box `id`'s scroll offsets are given and read in: none for the root, whose are the viewport's in its pixels,
@@ -232,15 +238,27 @@ fn shown_offset(arena: &RealmArena, id: NodeId, axis: usize) -> f64 {
     shown.map_or(0.0, |node| node.scroll[axis])
 }
 // …read once its realm is laid out, as a browser's is, so an offset whose content has shrunk since reads at its new end
-// (geometry.rs `reclamp_scrolls`), in the scale it is given in (`offset_scale`) — unless it keeps 0, which is in every
-// range, so no layout can move it and the everyday read pays for none.
+// (geometry.rs `reclamp_scrolls`), in the scale it is given in (`offset_scale`). One that keeps 0, which is in
+// every range, is moved by no layout but one that snaps the box (`may_snap`): the everyday read pays for none.
 fn settled_offset(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, axis: usize) -> f64 {
     let kept = crate::dom::realm(scope, cid).get(id).map_or(0.0, |node| node.scroll[axis]);
-    if kept == 0.0 || crate::walk_ops::lay_out_realm(scope, cid).is_err() {
+    if kept == 0.0 && !may_snap(scope, cid, id) || crate::walk_ops::lay_out_realm(scope, cid).is_err() {
         return 0.0;
     }
     let arena = crate::dom::realm(scope, cid);
     shown_offset(arena, id, axis) / offset_scale(arena, cid, id)
+}
+// Whether a layout may snap box `id` (scroll_snap.rs), as its style asks — which no style of a page that never named the
+// property does.
+fn may_snap(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) -> bool {
+    if !crate::dom::realm(scope, cid).snaps_named() {
+        return false;
+    }
+    with_engine_in(scope, cid, |engine, arena, now| {
+        engine.flush(arena, now);
+        primary_style(arena, id).is_some_and(|s| s.get_box().scroll_snap_type != ScrollSnapType::none())
+    })
+    .unwrap_or(false)
 }
 // Whether `id`'s node document is in quirks mode.
 fn quirks_of(scope: &mut v8::PinScope<'_, '_>, id: NodeId) -> bool {

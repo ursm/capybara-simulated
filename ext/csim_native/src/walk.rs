@@ -460,7 +460,7 @@ pub(crate) struct Traits {
 }
 impl Traits {
     fn of(arena: &RealmArena, id: NodeId, style: &ComputedValues) -> Traits {
-        use crate::layout::{TRAIT_NO_MARGINS, TRAIT_ORDERS, TRAIT_SKIPS, TRAIT_TRANSFORMS};
+        use crate::layout::{TRAIT_NO_MARGINS, TRAIT_ORDERS, TRAIT_SKIPS, TRAIT_SNAPS, TRAIT_TRANSFORMS};
         let b = style.get_box();
         let foreign = arena.get(id).is_some_and(crate::svg_geometry::is_foreign_object);
         let mut flags = 0;
@@ -475,6 +475,9 @@ impl Traits {
         }
         if matches!(b.clone_display().inside(), DisplayInside::Flex | DisplayInside::Grid | DisplayInside::WebkitBox) {
             flags |= TRAIT_ORDERS;
+        }
+        if crate::scroll_snap::declares(b) {
+            flags |= TRAIT_SNAPS;
         }
         Traits { position: position_code(b.clone_position()), flags }
     }

@@ -8861,8 +8861,6 @@ dom/events/scrolling/scrollend-event-for-user-scroll.html:
 - Tests that the target_div gets scrollend event when sending DOWN key to the target.
 - Tests that the target_div gets scrollend event when touch dragging.
 - "[harness] TIMEOUT"
-dom/events/scrolling/scrollend-with-snap-on-fractional-offset.html:
-- snap to fractional offset fires scrollend exactly once.
 dom/events/scrolling/wheel-event-transactions-basic.html:
 - The wheel event transactions target may not be a scroll frame
 - 'Wheel events should be captured to one target #1'

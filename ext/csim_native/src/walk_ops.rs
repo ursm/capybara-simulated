@@ -361,8 +361,25 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
     }
     // (…each scroller's anchor held on the boxes this pass replaces, and the offsets it moved its scrollers to on them:
     // scroll_anchoring.rs)
-    let mut anchored = Vec::new();
+    let (mut anchored, mut rested) = (Vec::new(), Vec::new());
     if let Some(arena) = dom(scope).arena.enter_known(cid) {
+        rested = crate::scroll_snap::rests(arena);
+        let mut snaps = arena.scroll_snaps.renewed();
+        for b in laid.boxes.iter().filter(|b| b.traits & crate::layout::TRAIT_SNAPS != 0) {
+            let Some(id) = NodeId::from_i64(b.nid as i64) else { continue };
+            if let Some(style) = crate::geometry::box_style(arena, id) {
+                snaps.note(id, &style, id == root || b.clip & crate::layout::CLIP_SCROLLS != 0);
+            }
+        }
+        // (…an inline box an area as any other, asked of only where something snaps)
+        if snaps.any() {
+            for id in inline_nids.iter().filter_map(|&nid| NodeId::from_i64(nid as i64)) {
+                if let Some(style) = crate::geometry::box_style(arena, id) {
+                    snaps.note(id, &style, false);
+                }
+            }
+        }
+        arena.scroll_snaps = snaps;
         crate::scroll_anchoring::hold(arena);
         arena.begin_layout(root, [basis.w, basis.h]);
         crate::geometry::store_layout(arena, &laid, &inputs, &inline_nids, &tall);
@@ -376,6 +393,12 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
     }
     for (scroller, to) in anchored {
         crate::scroll_boxes::anchoring_move(scope, cid, scroller, to);
+    }
+    // (…and each snap container where it rests now)
+    if realm(scope, cid).scroll_snaps.any() {
+        for (container, to) in crate::scroll_snap::resnap(realm(scope, cid), &rested) {
+            crate::scroll_boxes::scroll_move(scope, cid, container, to.map(Some));
+        }
     }
     Ok(Pass::Built)
 }

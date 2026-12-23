@@ -1480,6 +1480,8 @@ pub(crate) struct RealmState {
     // Whether any style the layout walk has read is of a vertical writing mode, once ever: until one is, every box is laid out
     // in the page's own frame and the walk reads its styles as they are (walk.rs `style`, writing_modes.rs).
     pub(crate) vertical_seen: std::cell::Cell<bool>,
+    // …and whether any style text of the realm's has named `scroll-snap-type`, a sheet's apart (`snaps_named`).
+    pub(crate) snap_seen: std::cell::Cell<bool>,
     // The texts of generated content that read the tree — counters, quote depth — as the last pass that needed them made
     // them (counters.rs), standing until a change is stamped after it.
     pub(crate) counted: std::cell::RefCell<Option<std::rc::Rc<crate::counters::Counted>>>,
@@ -1493,6 +1495,8 @@ pub(crate) struct RealmState {
     // …the anchor node each of them keeps in view as the layout moves, and the suppression triggers fired since the last
     // layout (scroll_anchoring.rs).
     pub(crate) scroll_anchors: crate::scroll_anchoring::ScrollAnchors,
+    // …and the boxes of the last layout that snap, and those they snap to (scroll_snap.rs).
+    pub(crate) scroll_snaps: crate::scroll_snap::ScrollSnaps,
     // The document's `@font-face`s, as the page side last listed them (font_faces.rs) — and the faces of the rules its
     // sheets hold, as the style engine last listed them (`current_rule_faces`), which that list begins with.
     pub(crate) font_faces: Vec<crate::font_faces::FaceRecord>,
@@ -1816,13 +1820,13 @@ impl RealmArena {
         }
     }
     // The attributes of `id` that `written` names written: whether what they say of its style — its `style`, or a
-    // presentation attribute of an SVG element (its `d` aside, whose path has no unit in it) — may ask a container its size.
+    // presentation attribute of an SVG element (its `d` aside, whose path has no unit in it) — may ask (`note_style`).
     fn note_style_attributes(&self, id: NodeId, written: impl Fn(&str) -> bool) {
-        let Some(node) = self.get(id).filter(|_| self.generations.get(GEN_CONTAINERS) == 0) else { return };
+        let Some(node) = self.get(id).filter(|_| self.generations.get(GEN_CONTAINERS) == 0 || !self.snap_seen.get()) else { return };
         let svg = node.ns == ns!(svg);
         for (name, value) in &node.attributes {
             if (name == "style" || svg && name != "d") && written(name) {
-                self.generations.note_style(value);
+                self.note_style(value);
             }
         }
     }
@@ -1831,6 +1835,17 @@ impl RealmArena {
     pub(crate) fn note_restyled(&self, id: NodeId) {
         self.stamp_change(id);
         self.mark_shown(1);
+    }
+    // The style text `css` is the realm's: what it may ask of a page that asks nothing of it otherwise.
+    pub(crate) fn note_style(&self, css: &str) {
+        self.generations.note_style(css);
+        if !self.snap_seen.get() && crate::scroll_snap::named(css) {
+            self.snap_seen.set(true);
+        }
+    }
+    // Whether any style of the realm's may be of a `scroll-snap-type`.
+    pub(crate) fn snaps_named(&self) -> bool {
+        self.snap_seen.get() || self.sheets.names_snaps
     }
     // Something a geometry read reads moved: its memo is no longer the page's — `boxes_moved` where it may have moved a
     // box, `scrolled` where it moved a scroll offset alone.
@@ -5606,7 +5621,7 @@ fn rule_insert(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     let css = args.get(2).to_rust_string_lossy(scope);
     let index = args.get(3).uint32_value(scope).unwrap_or(0) as usize;
     let cid = realm_id(scope);
-    realm(scope, cid).generations.note_style(&css);
+    realm(scope, cid).note_style(&css);
     match with_sheets(scope, |store, lock| crate::cssom_rule::insert(store, lock, sheet, parent, &css, index)) {
         Ok((handle, kind, pending)) => {
             rules_moved(scope, Some(sheet));
@@ -6184,7 +6199,9 @@ fn decl_set(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     let name = args.get(4).to_rust_string_lossy(scope);
     let value = args.get(5).to_rust_string_lossy(scope);
     let cid = realm_id(scope);
-    realm(scope, cid).generations.note_style(&value);
+    let arena = realm(scope, cid);
+    arena.note_style(&name);
+    arena.note_style(&value);
     let made = written_style(scope, &args, &key, 7);
     match crate::cssom_decl::set(&key, made, &name, &value, args.get(6).is_true()) {
         Some(written) => {
@@ -6214,6 +6231,8 @@ fn decl_remove(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 fn decl_replace(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let key = decl_key(scope, &args);
     let written = crate::cssom_decl::replace(&key);
+    let cid = realm_id(scope);
+    realm(scope, cid).note_style(&written.text);
     set_str(scope, &mut rv, &written.text);
     keep_written_style(scope, &args, &key, 4, written);
 }

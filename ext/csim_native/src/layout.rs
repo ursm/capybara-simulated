@@ -1635,11 +1635,13 @@ impl Box {
     }
 }
 // A box's style declares a transform, or its element is drawn under one of its own (a `<foreignObject>`); it has no margin
-// box; it skips its contents; it may paint its children in an order of their own (`order`: a flex, grid or legacy box).
+// box; it skips its contents; it may paint its children in an order of their own (`order`: a flex, grid or legacy box);
+// a scroll may snap in it, or to it.
 pub(crate) const TRAIT_TRANSFORMS: u8 = 1;
 pub(crate) const TRAIT_NO_MARGINS: u8 = 2;
 pub(crate) const TRAIT_SKIPS: u8 = 4;
 pub(crate) const TRAIT_ORDERS: u8 = 8;
+pub(crate) const TRAIT_SNAPS: u8 = 16;
 pub(crate) const CLIP_X: u8 = 1;
 pub(crate) const CLIP_Y: u8 = 2;
 pub(crate) const CLIP_SCROLLS: u8 = 4;

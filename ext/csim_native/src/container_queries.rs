@@ -158,6 +158,14 @@ fn content_size(arena: &RealmArena, id: NodeId, display: &Display) -> Answer {
     Size2D::new(Some(Au::from_f64_px(w)), Some(Au::from_f64_px(h)))
 }
 
+// Whether the escape in `css` whose backslash is before `at` is of an ASCII letter.
+pub(crate) fn spells_letter(css: &[u8], at: usize) -> bool {
+    let digits = css[at..].iter().take(6).take_while(|c| c.is_ascii_hexdigit()).count();
+    match std::str::from_utf8(&css[at..at + digits]).ok().and_then(|hex| u32::from_str_radix(hex, 16).ok()) {
+        Some(code) => u8::try_from(code).is_ok_and(|c| c.is_ascii_alphabetic()),
+        None => css.get(at).is_some_and(u8::is_ascii_alphabetic),
+    }
+}
 // Whether the style text `css` can ask a container its size: an `@container` rule, or a number in a container length unit
 // (`cqw`, `cqh`, `cqi`, `cqb`, `cqmin`, `cqmax`), whatever else they are part of — or an escape that spells a letter, which
 // either may be written with (`10c\71w`), and nothing else is.
@@ -171,17 +179,10 @@ pub(crate) fn asks(css: &str) -> bool {
             && (tail.first().is_some_and(|c| b"whib".contains(&c.to_ascii_lowercase()))
                 || tail.get(..3).is_some_and(|t| t.eq_ignore_ascii_case(b"min") || t.eq_ignore_ascii_case(b"max")))
     };
-    let letter = |at: usize| {
-        let digits = css[at..].iter().take(6).take_while(|c| c.is_ascii_hexdigit()).count();
-        match std::str::from_utf8(&css[at..at + digits]).ok().and_then(|hex| u32::from_str_radix(hex, 16).ok()) {
-            Some(code) => u8::try_from(code).is_ok_and(|c| c.is_ascii_alphabetic()),
-            None => css.get(at).is_some_and(u8::is_ascii_alphabetic),
-        }
-    };
     css.iter().enumerate().any(|(at, c)| match c {
         b'@' => css.get(at..at + RULE.len()).is_some_and(|t| t.eq_ignore_ascii_case(RULE)),
         b'c' | b'C' => css.get(at + 1).is_some_and(|q| q.eq_ignore_ascii_case(&b'q')) && unit(at),
-        b'\\' => letter(at + 1),
+        b'\\' => spells_letter(css, at + 1),
         _ => false,
     })
 }

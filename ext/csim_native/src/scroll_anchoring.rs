@@ -26,8 +26,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use style::computed_values::position::T as Position;
 use style::properties::ComputedValues;
-use style::values::computed::{Length, NonNegativeLengthPercentageOrAuto, OverflowAnchor};
-use style::values::generics::length::GenericLengthPercentageOrAuto;
+use style::values::computed::OverflowAnchor;
 
 use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeId, RealmArena};
@@ -153,13 +152,7 @@ impl Scroller {
         };
         let [x, y, w, h] = port;
         let edge = if far { [x + w, y + h][axis] } else { [x, y][axis] };
-        let p = style.get_padding();
-        let pad = |v: &NonNegativeLengthPercentageOrAuto, basis: f64| match v {
-            GenericLengthPercentageOrAuto::LengthPercentage(lp) => f64::from(lp.0.resolve(Length::new(basis as f32)).px()),
-            GenericLengthPercentageOrAuto::Auto => 0.0,
-        };
-        let [top, right, bottom, left] = [pad(&p.scroll_padding_top, h), pad(&p.scroll_padding_right, w), pad(&p.scroll_padding_bottom, h), pad(&p.scroll_padding_left, w)];
-        let region = [x - sx + left, y - sy + top, (w - left - right).max(0.0), (h - top - bottom).max(0.0)];
+        let region = crate::scroll_into_view::inset([x - sx, y - sy, w, h], crate::scroll_into_view::scroll_padding(arena, id, [w, h]));
         Some(Scroller { id, axis, far, edge, region })
     }
     // Its offset in its block axis.
