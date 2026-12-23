@@ -34,11 +34,12 @@ use style::parser::ParserContext;
 use style::properties::animated_properties::AnimationValue;
 use style::properties::{
     parse_one_declaration_into, parse_property_declaration_list, parse_style_attribute, AnimationDeclarations,
-    ComputedValues, LonghandId, OwnedPropertyDeclarationId,
+    ComputedValues, FirstLineReparenting, LonghandId, OwnedPropertyDeclarationId,
     PropertyDeclarationBlock, PropertyDeclarationId, PropertyId, ShorthandId, SourcePropertyDeclaration, StyleBuilder,
 };
 use style::rule_cache::RuleCacheConditions;
 use style::parser::Parse;
+use style::values::specified::position::PositionTryFallbacksTryTactic;
 use style::values::computed::easing::ComputedTimingFunction;
 use style::values::generics::easing::TimingKeyword;
 use style::values::specified::easing::TimingFunction as SpecifiedTimingFunction;
@@ -3126,6 +3127,32 @@ impl StyleEngine {
     pub(crate) fn first_line_style(&self, id: NodeId) -> Option<&Arc<ComputedValues>> {
         self.first_lines.get(&id)
     }
+    // …and the style a box of `style` — `element`'s, or one of its pseudo-elements' — has on a first line, in one of style
+    // `parent` there: what it declares, and what it inherits from that.
+    pub(crate) fn inheriting(&self, arena: &RealmArena, element: NodeId, style: &ComputedValues, parent: &ComputedValues) -> Arc<ComputedValues> {
+        in_arena(arena, self, || {
+            let guard = self.lock.read();
+            let inputs = CascadeInputs {
+                rules: Some(style.rules().clone()),
+                visited_rules: None,
+                flags: style.flags.for_cascade_inputs(),
+                included_cascade_flags: RuleCascadeFlags::empty(),
+            };
+            self.stylist.cascade_style_and_visited(
+                Some(StyleNode::new(arena, element)),
+                style.pseudo().as_ref(),
+                &inputs,
+                &StylesheetGuards::same(&guard),
+                Some(parent),
+                Some(parent),
+                FirstLineReparenting::No,
+                &PositionTryFallbacksTryTactic::default(),
+                None,
+                &mut RuleCacheConditions::default(),
+                &mut TreeCountingCaches::default(),
+            )
+        })
+    }
     // …and a file `<input>`'s `::file-selector-button`.
     pub(crate) fn file_button_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
         self.walked_pseudo_style(arena, id, PseudoElement::FileSelectorButton)
@@ -4052,8 +4079,10 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
                         }
                     }
                 }
+                // (…one of other rules and the same values may differ on a first line, where it inherits others: `inheriting`)
+                let elsewhere = |o: &ComputedValues, n: &ComputedValues| engine.first_line_ruled && o.rules() != n.rules();
                 let laid_out = before.iter().zip(&after).any(|(o, n)| match (o, n) {
-                    (Some(o), Some(n)) => !Arc::ptr_eq(o, n) && layout_relevant_change(o, n),
+                    (Some(o), Some(n)) => !Arc::ptr_eq(o, n) && (layout_relevant_change(o, n) || elsewhere(o, n)),
                     (None, None) => false,
                     _ => true,
                 });

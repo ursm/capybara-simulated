@@ -218,7 +218,7 @@ fn reaches(inputs: &[Input], extents: &[Extent], ends: &[usize]) -> Vec<Reach> {
         } else if x.cb_index == crate::layout::CB_INLINE {
             let (first, last) = (x.cb_rect[0] as usize, x.cb_rect[1] as usize);
             Box::new(move |i: usize| {
-                let e = extents[i];
+                let e = &extents[i];
                 e.end.is_some_and(|q| (e.start[2]..q[3]).contains(&first) && (e.start[2]..q[3]).contains(&last))
             })
         } else if x.cb_index == crate::layout::CB_RECT {

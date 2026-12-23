@@ -509,7 +509,8 @@ pub(crate) struct Input {
     // are all sized (`measure_table`).
     pub(crate) track_collapsed: bool,
     // LINES the first of which a `::first-line` styles: how tall the strut is on it and its ascent, then each run's —
-    // NaN for one it leaves as it is — are in the grid stream, from `grid_start`.
+    // NaN for one it leaves as it is, and for an atomic, with how much further up it is there for its ascent — are in the
+    // grid stream, from `grid_start`.
     pub(crate) first_line: bool,
     // TABLE: `table-layout: fixed` is declared. With a width to hand out it sizes the columns from the first
     // row alone (`fixed_column_widths`); with `width: auto` there is nothing to distribute and the content
@@ -695,11 +696,11 @@ impl Run {
 impl InlineBox {
     pub(crate) fn same(&self, o: &InlineBox) -> bool {
         let InlineBox {
-            ml, right, mr, top, bottom, own_h, own_asc, strut_asc, strut_lh, quirky, line_mode, rel_x, rel_y, bt, br, bb, bl, f_ml,
+            ml, right, mr, top, bottom, own_h, own_asc, own_first, strut_asc, strut_lh, quirky, line_mode, rel_x, rel_y, bt, br, bb, bl, f_ml,
             f_left, f_right, f_mr, f_top, f_bottom, left, math, rel_xf, rel_yf, rel_yi, rel_math, unicode_bidi, rtl,
         } = self;
         ml.bit_eq(&o.ml) && right.bit_eq(&o.right) && mr.bit_eq(&o.mr) && top.bit_eq(&o.top) && bottom.bit_eq(&o.bottom)
-            && own_h.bit_eq(&o.own_h) && own_asc.bit_eq(&o.own_asc) && strut_asc.bit_eq(&o.strut_asc)
+            && own_h.bit_eq(&o.own_h) && own_asc.bit_eq(&o.own_asc) && own_first.unwrap_or([f64::NAN; 2]).bit_eq(&o.own_first.unwrap_or([f64::NAN; 2])) && strut_asc.bit_eq(&o.strut_asc)
             && strut_lh.bit_eq(&o.strut_lh) && *quirky == o.quirky && line_mode.bit_eq(&o.line_mode) && rel_x.bit_eq(&o.rel_x) && rel_y.bit_eq(&o.rel_y)
             && bt.bit_eq(&o.bt) && br.bit_eq(&o.br) && bb.bit_eq(&o.bb) && bl.bit_eq(&o.bl) && f_ml.bit_eq(&o.f_ml)
             && f_left.bit_eq(&o.f_left) && f_right.bit_eq(&o.f_right) && f_mr.bit_eq(&o.f_mr) && f_top.bit_eq(&o.f_top)
@@ -1743,6 +1744,8 @@ pub(crate) struct InlineBox {
     // The box's own font CONTENT height and its ascent above the line's baseline.
     pub(crate) own_h: f64,
     pub(crate) own_asc: f64,
+    // …and both on a first line a `::first-line` gives another font size, where one does.
+    pub(crate) own_first: Option<[f64; 2]>,
     // …and its STRUT: the layout box its font and `line-height` make it, as its ascent above the line's baseline
     // (`vertical-align` included) and its height — what every line it has a fragment on grows to hold, whether
     // anything is in that fragment or not (CSS 2.1 §10.8: "empty inline elements … still have a line height").
@@ -2027,7 +2030,7 @@ impl Drop for FragStore {
 // An inline box's entry — the default where no pass installed a table (a unit test's bare `line_layout`).
 fn inline_box(idx: usize) -> InlineBox {
     FRAG_PASS.with(|m| m.borrow().as_ref().and_then(|p| p.table.get(idx).copied())).unwrap_or(InlineBox {
-        ml: 0.0, right: 0.0, mr: 0.0, top: 0.0, bottom: 0.0, own_h: 0.0, own_asc: 0.0, strut_asc: 0.0, strut_lh: 0.0, quirky: false, line_mode: 0,
+        ml: 0.0, right: 0.0, mr: 0.0, top: 0.0, bottom: 0.0, own_h: 0.0, own_asc: 0.0, own_first: None, strut_asc: 0.0, strut_lh: 0.0, quirky: false, line_mode: 0,
         rel_x: 0.0, rel_y: 0.0, bt: 0.0, br: 0.0, bb: 0.0, bl: 0.0,
         f_ml: 0.0, f_left: 0.0, f_right: 0.0, f_mr: 0.0, f_top: 0.0, f_bottom: 0.0,
         left: 0.0, math: [NO_MATH; 6],
@@ -2635,6 +2638,8 @@ fn line_layout(
                 let [lh, above] = [0, 1].map(|k| first[2 + 2 * $run + k]);
                 if !lh.is_nan() {
                     (asc, desc) = (above, lh - above);
+                } else if !above.is_nan() {
+                    (asc, desc) = (asc + above, desc - above);
                 }
             }
             Extent { hung: $hung, asc, desc }
@@ -3159,7 +3164,8 @@ fn line_layout(
                     Some(o) => o.place(item) + base,
                     None => x + shift_box(before),
                 };
-                atomics.push(PlacedAtomic { run, x, line_top: total, line_base: base_of(hung), line_h });
+                let asc = extent!(run, hung, runs[run].asc, 0.0).asc;
+                atomics.push(PlacedAtomic { run, x, asc, line_top: total, line_base: base_of(hung), line_h });
             }
             // A marker's Y was frozen where it was recorded (its static position is read as one corner, and only
             // its x is ever shifted afterwards): a line that later DROPS below a float moves `total`, and the box
@@ -4613,27 +4619,41 @@ fn line_layout(
     let mut inline_frags: Vec<(usize, [f64; 4])> = Vec::new();
     for f in &frags {
         let ib = f.ib;
-        let h = ib.own_h + ib.top + ib.bottom;
-        // (…how far its own box reaches from that baseline towards the side its line starts at)
-        let own_base = if over_is_end { ib.own_h - ib.own_asc } else { ib.own_asc };
-        let top_of = |l: &FragLine| l.top + l.base - own_base - ib.top;
+        // (…its font box, from how far over the line's baseline to how tall in all, on line `no` — `over` towards the side
+        // its lines start at)
+        let own_box = |no: usize| {
+            let [own_h, own_asc] = ib.own_first.filter(|_| no == 0).unwrap_or([ib.own_h, ib.own_asc]);
+            let over = if over_is_end { own_h - own_asc } else { own_asc };
+            [over + ib.top, own_h + ib.top + ib.bottom]
+        };
+        let down = |l: &FragLine| {
+            let [over, h] = own_box(l.line_no);
+            [l.top + l.base - over, h]
+        };
         let at = inline_frags.len();
         for l in &f.lines {
+            let [top, h] = down(l);
             if !l.pieces.is_empty() {
-                inline_frags.extend(l.pieces.iter().map(|&[a, b]| (f.idx, [a, top_of(l), (b - a).max(0.0), h])));
+                inline_frags.extend(l.pieces.iter().map(|&[a, b]| (f.idx, [a, top, (b - a).max(0.0), h])));
                 continue;
             }
             let right = l.max_right.max(l.hang_right);
             if right == f64::NEG_INFINITY {
                 continue;
             }
-            inline_frags.push((f.idx, [l.min_x, top_of(l), (right - l.min_x).max(0.0), h]));
+            inline_frags.push((f.idx, [l.min_x, top, (right - l.min_x).max(0.0), h]));
         }
         if inline_frags.len() == at {
             let r = match f.lines.first() {
-                Some(l) => [l.min_x, top_of(l), 0.0, h],
+                Some(l) => {
+                    let [top, h] = down(l);
+                    [l.min_x, top, 0.0, h]
+                }
                 None => match f.on_line {
-                    Some(base) => [f.open_x, f.open_top + base - own_base - ib.top, 0.0, h],
+                    Some(base) => {
+                        let [over, h] = own_box(f.open_line);
+                        [f.open_x, f.open_top + base - over, 0.0, h]
+                    }
                     None => [f.open_x + empty, f.open_top, 0.0, 0.0],
                 },
             };
@@ -4780,6 +4800,8 @@ struct PendingMarker {
 struct PlacedAtomic {
     run: usize,
     x: f64,
+    // (…its ascent on that line)
+    asc: f64,
     line_top: f64,
     line_base: f64,
     line_h: f64,
@@ -6866,8 +6888,8 @@ fn measure_contents(
                         let dy = match r.line_mode {
                             1 | 2 if (r.line_mode == 1) != over_is_end => 0.0,
                             1 | 2 => a.line_h - r.line_height,
-                            _ if over_is_end => a.line_base - (r.line_height - r.asc),
-                            _ => a.line_base - r.asc,
+                            _ if over_is_end => a.line_base - (r.line_height - a.asc),
+                            _ => a.line_base - a.asc,
                         };
                         boxes[c].x = n.bl + n.pl + a.x + Input::m(k.ml);
                         boxes[c].y = content_top_rel + a.line_top + dy + Input::m(k.mt);

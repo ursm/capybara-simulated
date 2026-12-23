@@ -84,4 +84,39 @@ RSpec.describe '::first-line line-height' do
     expect(read.('o.firstChild.remove()')).to eq(70)
     expect(read.("o.className = ''")).to eq(40)
   end
+  # (Chrome and Firefox both, outside a `::first-line`: what the marker is by its own line height.)
+  it 'leaves a marker on the line the height it has' do
+    list = ->(style) { "<ul class=\"#{style}\" style=\"line-height:normal;font:16px/normal Arial;list-style:decimal inside\"><li>a</li></ul>" }
+    expect_heights(list.('short') => 18, list.('tall') => 50)
+  end
+
+  # …and an inline box on it, of the font size the line has, is as tall as that font: 30px and then 16.
+  it 'gives an inline box on the line the font size of the line' do
+    boxes = lambda {|style|
+      session = page_of("<style>body { margin: 0 } .large::first-line { font-size: 30px }</style><div class=\"large\" style=\"font:16px/1.5 monospace\"><span style=\"#{style}\">a</span> b<br><span>c</span></div>")
+      session.evaluate_script("[...document.querySelectorAll('span')].map((s) => { const r = s.getBoundingClientRect(); return [r.y, r.height] })")
+             .map {|box| box.map {|v| v.round(1) } }
+    }
+    expect(boxes.('')).to eq([[2, 41], [46, 22]])
+    expect(boxes.('vertical-align:5px')).to eq([[2, 41], [51, 22]])
+    expect(boxes.('vertical-align:middle')).to eq([[5.5, 41], [49.5, 22]])
+    expect(boxes.('vertical-align:text-top')).to eq([[4, 41], [48, 22]])
+    # …but one of a font size of its own, the block's or another, has that — and one of a share of the line's, that of it
+    expect(boxes.('font-size:16px')).to eq([[17, 22], [46, 22]])
+    expect(boxes.('font-size:.5em')).to eq([[18, 20], [46, 22]])
+    # …and an atomic is aligned by the font of the line as well (Chrome's; Firefox raises a `super` 0.8px less)
+    tops = %w[baseline middle text-top text-bottom super].to_h {|align|
+      [align, boxes.("display:inline-block;width:9px;height:9px;overflow:hidden;font-size:0;vertical-align:#{align}")[0]]
+    }
+    expect(tops).to eq('baseline' => [25, 9], 'middle' => [21.5, 9], 'text-top' => [2, 9], 'text-bottom' => [34, 9], 'super' => [14, 9])
+    # …though raised by a length of its own font wherever it is: 8px
+    expect(boxes.('display:inline-block;width:9px;height:9px;overflow:hidden;vertical-align:.5em')[0]).to eq([17, 9])
+  end
+
+  # (Chrome; Firefox lays the line out as it was.)
+  it 'follows a box on the line that comes to declare the size it had' do
+    session = page_of('<style>.f::first-line { font-size: 30px } .s { font-size: 16px }</style><div class="f" style="font:16px monospace">a <span id="t">b</span></div>')
+    heights = ['', "t.classList.add('s')", "t.classList.remove('s')"].map {|step| session.evaluate_script("(() => { #{step}; return t.getBoundingClientRect().height })()") }
+    expect(heights).to eq([41, 22, 41])
+  end
 end

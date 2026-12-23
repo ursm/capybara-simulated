@@ -440,7 +440,7 @@ pub(crate) const CONTROL_VALUE: u8 = 4;
 // child of a block container, what its walk read from outside it (`Ctx`). A subtree emits all it emits between its root
 // going in and the walk returning from it.
 // …and what the geometry asks of its box that no layout reads (`Traits`).
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct Extent {
     pub(crate) start: [usize; 3],
     pub(crate) end: Option<[usize; 4]>,
@@ -492,7 +492,7 @@ impl Traits {
 // a context of its own, though it skips them and lays them out as blocks (`establishes_bfc`), the kind of box its
 // record is (whether a table sizes itself, `self_sizes`), what the child is to it, the viewport (a fixed box's
 // containing block) and the flow it has, the principal one, and the root font size (an `<svg>`'s em attributes).
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct Ctx {
     columned: bool,
     legacy_align: u8,
@@ -507,16 +507,25 @@ pub(crate) struct Ctx {
     root_font_size: u64,
     first_line: Option<FirstLine>,
 }
-// What a `::first-line` makes of its line's height (`Walk::first_line`): the line height `from`, which a box on the
-// line that inherits its own from the block has, is the pseudo-element's `to` there, and the font size likewise. (One
-// that declares what the block has is not told from one that inherits it: the style engine keeps no word of which a
-// value came from.)
-#[derive(Clone, Copy, PartialEq)]
+// What a `::first-line` makes of a block's first line — the block's own, or that of a block it is the first box in: the
+// style the engine gives the pseudo-element, and the one the root inline box of the line has by it, which inherits from
+// the block the line is in (CSS Pseudo-Elements 4 §2.1.3).
+#[derive(Clone)]
 struct FirstLine {
-    from: (LineHeight, f32),
-    to: (LineHeight, f32),
+    pseudo: Arc<ComputedValues>,
+    root: Arc<ComputedValues>,
 }
-type LineHeight = style::values::computed::font::LineHeight;
+// (…as a box in the block reads it from outside, whose own root it makes)
+impl PartialEq for FirstLine {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.pseudo, &other.pseudo)
+    }
+}
+// …as the gather of its lines reads it: that style, and each inline box's, which inherits from its parent's.
+struct FirstStyles {
+    root: Arc<ComputedValues>,
+    boxes: FxHashMap<NodeId, Arc<ComputedValues>>,
+}
 // What a child box is to its container, and what its walk reads of the container as that: a block in its flow, a float,
 // or an atomic inline on its lines; a flex item; a grid item, with its container's `justify-items` and `align-items` and
 // whether the container's inline axis starts at the right (`grid_self`); or a table cell, with the borders it collapses to
@@ -1956,8 +1965,15 @@ struct Gather<'s> {
     pieces: Vec<(NodeId, Piece)>,
     // Whether the lines' dominant baseline is `central` (`Walk::central_baseline`).
     central: bool,
-    // What a `::first-line` makes of the first of them.
-    first_line: Option<FirstLine>,
+    // What a `::first-line` makes of the first of them, where it makes its font another.
+    first: Option<FirstStyles>,
+}
+
+// What `first_line` makes of the lines of a block of style `block`: nothing where it leaves its font as it is, as one of a
+// colour does.
+fn first_styles(first_line: Option<&FirstLine>, block: &ComputedValues) -> Option<FirstStyles> {
+    let root = &first_line?.root;
+    (root.get_font() != block.get_font()).then(|| FirstStyles { root: root.clone(), boxes: FxHashMap::default() })
 }
 
 // A chain of relative offsets as the layout resolves it against the block laying the lines out: `x + xf × W` across, and
@@ -2012,7 +2028,7 @@ enum Pending {
     // code and the parent-font figure it reads), or a line-relative mode (1 top, 2 bottom).
     // (…`replaced`: a replaced element's or a control's, an object in the line's text that ends a word — an inline-block's
     // text goes on with the words around it)
-    Atomic { ws: u8, rec: i32, shift: f64, code: u8, figure: f64, line_mode: u8, replaced: bool },
+    Atomic { ws: u8, rec: i32, shift: f64, moved: f64, code: u8, figure: f64, line_mode: u8, replaced: bool },
 }
 
 // An inline box's edges as its entry and its runs carry them (`Walk::entry`): the margins, the border + padding
@@ -2124,14 +2140,29 @@ struct FontInfo {
     // (…and whether `asc` reaches to the middle of its content box rather than to its alphabetic baseline: on a line
     // whose dominant baseline is `central`, `centred`)
     central: bool,
-    // …and its line height and ascent on a first line a `::first-line` styles (`FirstLine`): none elsewhere.
-    first: Option<[f64; 2]>,
+    // …and what it is on a first line a `::first-line` styles (`FirstLine`): none elsewhere.
+    first: Option<FirstFont>,
+}
+// A font's line height and ascent on such a line, and its content box's.
+#[derive(Clone, Copy, PartialEq)]
+struct FirstFont {
+    lh: f64,
+    asc: f64,
+    content_asc: f64,
+    content_h: f64,
 }
 impl FontInfo {
-    // Its line height and ascent on such a first line, in a box raised by `raise`: none where they are those of any line.
+    // What it is on such a first line, in a box raised by `raise`: none where that is what it is on any line.
+    fn first_font(&self, raise: Raise) -> Option<FirstFont> {
+        self.first.or((raise[0] != raise[1]).then_some(FirstFont { lh: self.lh, asc: self.asc, content_asc: self.content_asc, content_h: self.content_h }))
+    }
+    // …its line height and its ascent there,
     fn on_first_line(&self, raise: Raise) -> Option<[f64; 2]> {
-        let [lh, asc] = self.first.or((raise[0] != raise[1]).then_some([self.lh, self.asc]))?;
-        Some([lh, asc + raise[1]])
+        self.first_font(raise).map(|f| [f.lh, f.asc + raise[1]])
+    }
+    // …and the height and the ascent of its content box.
+    fn content_on_first_line(&self, raise: Raise) -> Option<[f64; 2]> {
+        self.first_font(raise).map(|f| [f.content_h, raise[1] + if self.central { central_ascent(f.content_h) } else { f.content_asc }])
     }
     // How tall a line of `text` is in it: its own, raised where that is `normal` to the other faces the characters are set in.
     fn line_of(&self, text: &[u16], ws_mode: u8) -> f64 {
@@ -2148,7 +2179,7 @@ impl FontInfo {
             return self;
         }
         let drop = self.content_asc - central_ascent(self.content_h);
-        FontInfo { asc: self.asc - drop, central, first: self.first.map(|[lh, asc]| [lh, asc - drop]), ..self }
+        FontInfo { asc: self.asc - drop, central, first: self.first.map(|f| FirstFont { asc: f.asc - (f.content_asc - central_ascent(f.content_h)), ..f }), ..self }
     }
     // How far below the baseline its line aligns its glyphs' alphabetic baseline is, which they are drawn on.
     fn alphabetic_drop(&self) -> f64 {
@@ -2712,7 +2743,7 @@ impl<'a> Walk<'a> {
             // filtered one — Chrome, and WPT css/css-multicol/multicol-span-all-010)
             self.columned = false;
         }
-        let first_line = self.first_line;
+        let first_line = self.first_line.clone();
         if self.engine.is_some_and(StyleEngine::styles_first_lines) {
             self.first_line = self.first_line_in(id, &style);
         }
@@ -2732,15 +2763,13 @@ impl<'a> Walk<'a> {
         if !matches!(self.laid_display(id, style.get_box()).inside(), DisplayInside::Flow | DisplayInside::FlowRoot | DisplayInside::TableCell) {
             return None;
         }
-        let heights = |s: &ComputedValues| (s.get_font().line_height, s.get_font().font_size.computed_size().px());
-        let from = heights(style);
-        // (…which hands its style to the root inline box of that line itself, whatever the block it is in declares)
-        let around = self.first_line.filter(|_| self.holds_first_line(id, style)).map(|f| {
-            let size = if f.to.1 == f.from.1 { from.1 } else { f.to.1 };
-            FirstLine { from, to: (f.to.0, size) }
-        });
-        // (…nothing where it leaves the line as high as it is, as one of a colour does)
-        self.engine.and_then(|e| e.first_line_style(id)).map(|own| FirstLine { from, to: heights(own) }).or(around).filter(|f| f.from != f.to)
+        let engine = self.engine?;
+        if let Some(own) = engine.first_line_style(id) {
+            return Some(FirstLine { pseudo: own.clone(), root: own.clone() });
+        }
+        let pseudo = self.first_line.as_ref().filter(|_| self.holds_first_line(id, style))?.pseudo.clone();
+        let root = engine.inheriting(self.arena, id, &pseudo, style);
+        Some(FirstLine { pseudo, root })
     }
     // Whether the first line of the block the box `id` is in may be in it: one in its flow, not a float's or a positioned
     // box's.
@@ -3122,7 +3151,7 @@ impl<'a> Walk<'a> {
     // (`splice`), walked otherwise — with what its walk read from outside it kept beside its record, for the next pass.
     fn child_box(&mut self, c: NodeId, parent: i32, parent_style: &ComputedValues, part: Part) -> Step {
         let ctx = self.child_ctx(c, parent, parent_style, part)?;
-        if self.splice(c, parent, ctx) {
+        if self.splice(c, parent, &ctx) {
             if ctx.first_line.is_some() && self.holds_first_line(c, &*self.style(c)?) {
                 self.first_line = None;
             }
@@ -3152,7 +3181,7 @@ impl<'a> Walk<'a> {
             basis: [self.basis.w.to_bits(), self.basis.h.to_bits()],
             principal: self.principal_flow(crate::writing_modes::WM_HORIZONTAL_TB),
             root_font_size: root_font_size.to_bits(),
-            first_line: self.first_line,
+            first_line: self.first_line.clone(),
         })
     }
 
@@ -3164,7 +3193,7 @@ impl<'a> Walk<'a> {
     // floats its formatting context had placed when it was done. False where it cannot be, for the caller to walk it.
     // (Never the `<body>`, whose formatting context reads the root's `overflow`, and never a `<legend>`, which its
     // SIBLINGS make its fieldset's rendered legend or not — a change no stamp of its own records.)
-    fn splice(&mut self, c: NodeId, parent: i32, ctx: Ctx) -> bool {
+    fn splice(&mut self, c: NodeId, parent: i32, ctx: &Ctx) -> bool {
         let Some(prior) = self.prior else { return false };
         let Some(node) = self.arena.get(c) else { return false };
         if node.stamp.get() > prior.walked || matches!(node.rendering_tag(), "body" | "frameset") || node.is_html_named("legend") {
@@ -3175,8 +3204,8 @@ impl<'a> Walk<'a> {
         if prior.counted.is_some() && self.counted_moved(prior).contains(&c) {
             return false;
         }
-        let was = prior.extents[j];
-        let (Some(end), Some(was_ctx)) = (was.end, was.ctx) else { return false };
+        let was = &prior.extents[j];
+        let (Some(end), Some(was_ctx)) = (was.end, &was.ctx) else { return false };
         if was_ctx != ctx || prior.reach[j].outside {
             return false;
         }
@@ -3223,12 +3252,13 @@ impl<'a> Walk<'a> {
             } else if x.block_part[1] > 0 {
                 x.block_part[0] += d_inl;
             }
-            let e = prior.extents[k];
+            let e = &prior.extents[k];
             let shift3 = |p: [usize; 3]| [(p[0] as i32 + d_run) as usize, (p[1] as i32 + d_grid) as usize, (p[2] as i32 + d_inl) as usize];
             self.extents.push(Extent {
                 start: shift3(e.start),
                 end: e.end.map(|q| [(q[0] as i32 + d_rec) as usize, (q[1] as i32 + d_run) as usize, (q[2] as i32 + d_grid) as usize, (q[3] as i32 + d_inl) as usize]),
-                ..e
+                ctx: e.ctx.clone(),
+                traits: e.traits,
             });
             self.inputs.push(x);
         }
@@ -3359,10 +3389,11 @@ impl<'a> Walk<'a> {
                 for &el in &within {
                     let es = self.style(el)?;
                     rel = self.chain_rel(el, &es, rel.as_ref())?;
-                    let va = self.vertical_align(el, &es)?;
+                    let parent = self.line_parent(el)?;
+                    let va = self.vertical_align(&es, &parent)?;
                     let font = self.line_font(&es, style, central, None)?;
-                    shift = self.raise(el, va, &font, shift, central)?;
-                    let entry = self.entry(el, &es, &Edges::default(), rel.as_ref(), va.map_or(0, Va::line_mode), shift[0], central)?;
+                    shift = [self.raise(va, &parent, [font.lh, font.asc], shift[0], central)?; 2];
+                    let entry = self.entry(el, &es, &Edges::default(), rel.as_ref(), va.map_or(0, Va::line_mode), shift, &font)?;
                     self.table_inline(entry);
                 }
                 part = Some((within, [first, (self.inlines.len() as i32) - first], rel));
@@ -3434,7 +3465,8 @@ impl<'a> Walk<'a> {
     fn anonymous_run(&mut self, kids: &[NodeId], pieces: Vec<(NodeId, Piece)>, idx: i32, style: &ComputedValues, lines: &RunLines, unspent: &mut bool) -> Step {
         let RunLines { ref font, ws_mode, wrap, ref indent, indent_bits: bits, align } = *lines;
         let first_line = self.first_line.take();
-        let first_font = first_line.map(|f| self.line_font(style, style, font.central, Some(&f))).transpose()?;
+        let first = first_styles(first_line.as_ref(), style);
+        let first_font = first.as_ref().map(|f| self.line_font(style, style, font.central, Some(&f.root))).transpose()?;
         let font = first_font.as_ref().unwrap_or(font);
         let bites = indent.px != 0.0 || indent.frac != 0.0 || indent.prog.is_some();
         let mark = self.mark();
@@ -3444,7 +3476,7 @@ impl<'a> Walk<'a> {
         rec.parent = idx;
         rec.display = DISPLAY_TEXT_BLOCK;
         self.push_record(rec);
-        let mut g = Gather { block: style, idx: anon, runs: Vec::new(), makes_line: false, floats: Vec::new(), rel: None, isolated: false, pieces, central: font.central, first_line };
+        let mut g = Gather { block: style, idx: anon, runs: Vec::new(), makes_line: false, floats: Vec::new(), rel: None, isolated: false, pieces, central: font.central, first };
         self.gather(kids, style, font, ws_mode, wrap, [0.0; 2], &mut g)?;
         let holds_oof = g.runs.iter().any(|r| matches!(r, Pending::Oof { .. }));
         let occupies = g.runs.iter().any(|r| matches!(r, Pending::Open { .. }));
@@ -4231,7 +4263,7 @@ impl<'a> Walk<'a> {
         let faces = other_faces(&font, &text, ws_mode);
         let (owners, sources) = (vec![(0, id.to_f64())], vec![Source { offset: 0, node: id, flags: CONTROL_VALUE }]);
         let run = Pending::Text { font, text, wrap: wrap_mode(owner), ws: ws_mode, shift: [0.0; 2], faces, owners, sources, isolated: false };
-        let g = Gather { block: style, idx, runs: vec![run], makes_line: true, floats: Vec::new(), rel: None, isolated: false, pieces: Vec::new(), central, first_line: None };
+        let g = Gather { block: style, idx, runs: vec![run], makes_line: true, floats: Vec::new(), rel: None, isolated: false, pieces: Vec::new(), central, first: None };
         // (…a drop-down's, by the inside of its frame: Chrome)
         let select = self.node(id).is_html_named("select");
         let drop_down = native_drop_down(self.node(id), style);
@@ -5521,10 +5553,10 @@ impl<'a> Walk<'a> {
         let (indent, indent_bits) = indent(style)?;
         let indent_math = self.math(indent.prog.as_deref());
         let central = self.central_baseline(idx, style);
-        let first_line = self.first_line.take();
-        let font = self.line_font(style, style, central, first_line.as_ref())?;
+        let first = first_styles(self.first_line.take().as_ref(), style);
+        let font = self.line_font(style, style, central, first.as_ref().map(|f| &*f.root))?;
         let align = line_align(style);
-        let mut g = Gather { block: style, idx, runs: Vec::new(), makes_line: false, floats: Vec::new(), rel: None, isolated: false, pieces: Vec::new(), central, first_line };
+        let mut g = Gather { block: style, idx, runs: Vec::new(), makes_line: false, floats: Vec::new(), rel: None, isolated: false, pieces: Vec::new(), central, first };
         self.gather(kids, style, &font, ws_mode, wrap_mode(style), [0.0; 2], &mut g)?;
         // (…the indent and the alignment written before the gather: a block whose content makes no line keeps them
         // too.)
@@ -5558,10 +5590,11 @@ impl<'a> Walk<'a> {
         let rec = &mut self.inputs[idx as usize];
         if let Some(strut) = strut.first {
             (rec.first_line, rec.grid_start) = (true, self.grids.len() as i32);
-            self.grids.extend(strut);
+            self.grids.extend([strut.lh, strut.asc]);
             self.grids.extend(g.runs.iter().flat_map(|r| match r {
                 Pending::Text { font, shift, .. } => font.on_first_line(*shift).unwrap_or([f64::NAN; 2]),
                 Pending::Open { first: Some(first), .. } => *first,
+                Pending::Atomic { moved, .. } => [f64::NAN, *moved],
                 _ => [f64::NAN; 2],
             }));
         }
@@ -5693,7 +5726,10 @@ impl<'a> Walk<'a> {
                         None => None,
                     };
                     let spliced_font = match &spliced {
-                        Some(ps) => Some(self.line_font(ps, g.block, g.central, g.first_line.as_ref())?),
+                        Some(ps) => {
+                            let first = self.parent_of(c).and_then(|p| self.first_style(p, g));
+                            Some(self.line_font(ps, g.block, g.central, first.as_deref())?)
+                        }
                         None => None,
                     };
                     let (owner, font, ws_mode, wrap) = match (&spliced, &spliced_font) {
@@ -5822,7 +5858,9 @@ impl<'a> Walk<'a> {
         if (!matches!(d.inside(), DisplayInside::Flow) && tag != "br") || replaced_or_control(self.arena, c, node) {
             // (…`top` / `bottom` hang it from the LINE, with no ascent of its own; the others move its ascent: a SHIFT
             // by itself, an alignment against the parent's font by the figure the layout reads when the box is laid out)
-            let va = self.vertical_align(c, cs)?;
+            let parent = self.line_parent(c)?;
+            let first_parent = self.first_parent(c, g);
+            let va = self.vertical_align(cs, &parent)?;
             let line_mode = va.map_or(0, Va::line_mode);
             let code = match va {
                 Some(Va { mode: VaMode::Middle, .. }) => 1,
@@ -5831,29 +5869,46 @@ impl<'a> Walk<'a> {
                 Some(Va { mode: VaMode::BaselineMiddle, .. }) => 4,
                 _ => 0,
             };
-            let figure = match va {
-                Some(va) if code != 0 => self.parent_figure(c, va.mode, g.central)?,
-                _ => 0.0,
+            let figure = self.parent_figure(&parent, va, g.central)?;
+            let [shift, first_shift] = if line_mode != 0 { [0.0; 2] } else { shift.map(|of| of + va.map_or(0.0, |va| va.px)) };
+            // (…how much further up it is on a first line, by the font its parent has there: its own style is what it is on
+            // any, Chrome and Firefox)
+            let moved = match &first_parent {
+                Some(parent) if line_mode == 0 => {
+                    let first_va = self.vertical_align(cs, parent)?;
+                    let further = self.parent_figure(parent, first_va, g.central)? - figure;
+                    let px = |va: Option<Va>| va.map_or(0.0, |va| va.px);
+                    first_shift - shift + px(first_va) - px(va) + if code == 3 { -further } else { further }
+                }
+                _ => first_shift - shift,
             };
-            let shift = if line_mode != 0 { 0.0 } else { shift[0] + va.map_or(0.0, |va| va.px) };
             let rec = self.inputs.len() as i32;
             self.inline_level_box(c, g)?;
             let replaced = replaced_or_control(self.arena, c, node);
-            g.runs.push(Pending::Atomic { ws: ws_mode, rec, shift, code, figure, line_mode, replaced });
+            g.runs.push(Pending::Atomic { ws: ws_mode, rec, shift, moved, code, figure, line_mode, replaced });
             g.makes_line = true;
             return Ok(());
         }
         // (…its own `position: relative` offset joins the chain of the boxes it is in)
         let rel = self.chain_rel(c, cs, g.rel.as_ref())?;
-        let cf = self.line_font(cs, g.block, g.central, g.first_line.as_ref())?;
+        let parent = self.line_parent(c)?;
+        let first = self.first_styles_of(c, g);
+        let cf = self.line_font(cs, g.block, g.central, first.as_ref().map(|[own, _]| &**own))?;
         // …and its `vertical-align` moves the baseline of the text it owns.
-        let va = self.vertical_align(c, cs)?;
-        let c_shift = self.raise(c, va, &cf, shift, g.central)?;
+        let va = self.vertical_align(cs, &parent)?;
+        let raised = self.raise(va, &parent, [cf.lh, cf.asc], shift[0], g.central)?;
+        let c_shift = match (&first, cf.first) {
+            (Some([own, parent]), font) => {
+                let (va, font) = (self.vertical_align(own, parent)?, font.map_or([cf.lh, cf.asc], |f| [f.lh, f.asc]));
+                [raised, self.raise(va, parent, font, shift[1], g.central)?]
+            }
+            _ => [raised; 2],
+        };
         let line_mode = va.map_or(0, Va::line_mode);
         // A `<br>` breaks the line, clearing the floats on the side it names; a `<wbr>` is a place it may. Each is an
         // inline box of its own with NO edges, whatever it declares.
         if tag == "br" || (tag == "wbr" && matches!(d.inside(), DisplayInside::Flow)) {
-            let entry = self.entry(c, cs, &Edges::default(), rel.as_ref(), line_mode, c_shift[0], g.central)?;
+            let entry = self.entry(c, cs, &Edges::default(), rel.as_ref(), line_mode, c_shift, &cf)?;
             if tag == "br" {
                 let clear = self.clear_code(c, cs)?;
                 g.runs.push(Pending::Br { ws: ws_mode, clear, entry });
@@ -5889,7 +5944,7 @@ impl<'a> Walk<'a> {
             || close_lands
             || plain_open != 0.0
             || plain_close != 0.0;
-        let entry = self.entry(c, cs, &edges, rel.as_ref(), line_mode, c_shift[0], g.central)?;
+        let entry = self.entry(c, cs, &edges, rel.as_ref(), line_mode, c_shift, &cf)?;
         let opened = g.runs.len();
         g.runs.push(Pending::Open { plain: if edged { plain_open } else { 0.0 }, ws: c_ws, entry, first: cf.on_first_line(c_shift) });
         let outer = g.makes_line;
@@ -5932,9 +5987,9 @@ impl<'a> Walk<'a> {
     // ascent (to the middle of the box on a `central` line), `shift` by which its baseline is raised included, and the
     // relative offset its fragments take.
     #[allow(clippy::too_many_arguments)]
-    fn entry(&mut self, c: NodeId, cs: &ComputedValues, e: &Edges, rel: Option<&Rel>, line_mode: u8, shift: f64, central: bool) -> Result<usize, &'static str> {
-        let face = self.face(cs)?;
-        let own_asc = shift + if central { central_ascent(content_height(cs, &face)) } else { content_ascent(cs, &face) };
+    fn entry(&mut self, c: NodeId, cs: &ComputedValues, e: &Edges, rel: Option<&Rel>, line_mode: u8, shift: Raise, font: &FontInfo) -> Result<usize, &'static str> {
+        let own_h = font.content_h;
+        let own_asc = shift[0] + if font.central { central_ascent(own_h) } else { font.content_asc };
         let math = std::array::from_fn(|k| self.math(e.math[k].as_deref()));
         let none = Rel::default();
         let rel = rel.unwrap_or(&none);
@@ -5946,8 +6001,9 @@ impl<'a> Walk<'a> {
             mr: e.mr,
             top: e.top,
             bottom: e.bottom,
-            own_h: content_height(cs, &face),
+            own_h,
             own_asc,
+            own_first: font.content_on_first_line(shift),
             strut_asc: 0.0,
             strut_lh: 0.0,
             quirky: false,
@@ -5983,8 +6039,13 @@ impl<'a> Walk<'a> {
         let size = font_size(owner);
         let ls = spacing(&owner.get_inherited_text().letter_spacing.0, owner);
         let ws = spacing(&owner.get_inherited_text().word_spacing, owner);
-        let lh = used_line_height(&f.line_height, size, &face);
-        let asc = line_ascent(lh, &face, size);
+        use style::values::generics::font::GenericLineHeight as LineHeight;
+        let lh = match &f.line_height {
+            LineHeight::Normal => normal_line_height(size, face.asc, face.desc, face.gap),
+            LineHeight::Number(n) => js_round(f32_exact(n.0) * size),
+            LineHeight::Length(l) => js_round(f32_exact(l.0.px())),
+        };
+        let asc = ((lh - (js_round(face.asc * size) + js_round(face.desc * size))) / 2.0).floor() + js_round(face.asc * size);
         // The tab stops: the BLOCK's font counts the spaces and gives the half-space minimum, the owner's `tab-size`
         // says how many.
         let block_face = self.face(block)?;
@@ -6015,16 +6076,46 @@ impl<'a> Walk<'a> {
             first: None,
         })
     }
-    // …and as a run on one of `block`'s lines takes it, whose first `first_line` styles.
-    fn line_font(&mut self, owner: &ComputedValues, block: &ComputedValues, central: bool, first_line: Option<&FirstLine>) -> Result<FontInfo, &'static str> {
+    // …and as a run on one of `block`'s lines takes it, of the style `first` on a first line a `::first-line` styles.
+    fn line_font(&mut self, owner: &ComputedValues, block: &ComputedValues, central: bool, first: Option<&ComputedValues>) -> Result<FontInfo, &'static str> {
         let mut font = self.font_info(owner, block)?;
-        if let Some(FirstLine { from, to }) = first_line.filter(|f| f.from.0 == owner.get_font().line_height) {
-            let face = self.face(owner)?;
-            let size = if font.size == f32_exact(from.1) { f32_exact(to.1) } else { font.size };
-            let lh = used_line_height(&to.0, size, &face);
-            font.first = Some([lh, line_ascent(lh, &face, size)]);
+        if let Some(first) = first.filter(|first| first.get_font() != owner.get_font()) {
+            let FontInfo { lh, asc, content_asc, content_h, .. } = self.font_info(first, block)?;
+            font.first = Some(FirstFont { lh, asc, content_asc, content_h });
         }
         Ok(font.centred(central))
+    }
+    // The style of the box `id` on the first line `g` gathers, `[its own, its parent's]`: none where no `::first-line`
+    // styles one. (A `::marker` on it is no part of it, and has its own: Chrome and Firefox.)
+    fn first_styles_of(&self, id: NodeId, g: &mut Gather) -> Option<[Arc<ComputedValues>; 2]> {
+        if matches!(self.generated.box_info(id), Some((_, MARKER, ..))) {
+            let own = self.raw_style(id).ok()?;
+            g.first.as_mut()?.boxes.insert(id, own);
+            return None;
+        }
+        Some([self.first_style(id, g)?, self.first_parent(id, g)?])
+    }
+    // …its parent's,
+    fn first_parent(&self, id: NodeId, g: &Gather) -> Option<Arc<ComputedValues>> {
+        let first = g.first.as_ref()?;
+        Some(self.layout_parent(id).and_then(|p| first.boxes.get(&p)).unwrap_or(&first.root).clone())
+    }
+    // …and its own, as it inherits from its parent's there: a box around it, whose gather asked for it already, one that makes
+    // none (`display: contents`), or the block.
+    fn first_style(&self, id: NodeId, g: &mut Gather) -> Option<Arc<ComputedValues>> {
+        let (engine, first) = (self.engine?, g.first.as_mut()?);
+        let mut around = vec![id];
+        let mut parent = self.parent_of(id);
+        while let Some(p) = parent.filter(|p| !first.boxes.contains_key(p) && self.boxless(*p)) {
+            around.push(p);
+            parent = self.parent_of(p);
+        }
+        let mut style = parent.and_then(|p| first.boxes.get(&p)).unwrap_or(&first.root).clone();
+        for &at in around.iter().rev() {
+            style = engine.inheriting(self.arena, self.generated.box_info(at).map_or(at, |(origin, ..)| origin), &*self.raw_style(at).ok()?, &style);
+            first.boxes.insert(at, style.clone());
+        }
+        Some(style)
     }
 
     // The face `style`'s font resolves to, as the JS side resolved it for its family and styling.
@@ -6042,7 +6133,7 @@ impl<'a> Walk<'a> {
     // A box's resolved `vertical-align`: None on the baseline, else its
     // mode and the SHIFT it declares: `sub` / `super` by the parent's font size, a length, a percentage of its own line
     // height (the shorthand's two longhands, `baseline-shift` and `alignment-baseline`, in the style engine).
-    fn vertical_align(&mut self, id: NodeId, style: &ComputedValues) -> Result<Option<Va>, &'static str> {
+    fn vertical_align(&mut self, style: &ComputedValues, parent: &ComputedValues) -> Result<Option<Va>, &'static str> {
         use style::values::generics::box_::{BaselineShiftKeyword, GenericBaselineShift as BaselineShift};
         use style::values::specified::box_::AlignmentBaseline;
         let b = style.get_box();
@@ -6065,7 +6156,7 @@ impl<'a> Walk<'a> {
                 Some(Va { mode: VaMode::Shift, px: spec_at(&s, basis) })
             }
             BaselineShift::Keyword(k @ (BaselineShiftKeyword::Sub | BaselineShiftKeyword::Super)) => {
-                let size = self.parent_font_size(id)?;
+                let size = font_size(parent);
                 let own = if matches!(k, BaselineShiftKeyword::Super) { size / 3.0 + 1.0 } else { -(size / 5.0 + 1.0) };
                 Some(Va { mode: VaMode::Shift, px: own })
             }
@@ -6084,50 +6175,44 @@ impl<'a> Walk<'a> {
             (None, shift) => shift,
         })
     }
-    // How far the baseline of inline box `id`, of `font`, is raised in a box raised by `around`: by its own shift, or
-    // to where `middle`, `text-top` or `text-bottom` takes the box its line height makes of it against the PARENT's
-    // font (CSS 2 §10.8.1) — but one hung from an edge of the line has its own baseline.
-    fn raise(&mut self, id: NodeId, va: Option<Va>, font: &FontInfo, around: Raise, central: bool) -> Result<Raise, &'static str> {
+    // How far the baseline of an inline box aligned as `va`, its line's height and ascent `[lh, asc]`, is raised in a box
+    // of style `parent` raised by `around`: by its own shift, or to where `middle`, `text-top` or `text-bottom` takes the
+    // box its line height makes of it against the PARENT's font (CSS 2 §10.8.1) — but one hung from an edge of the line has
+    // its own baseline.
+    fn raise(&mut self, va: Option<Va>, parent: &ComputedValues, [lh, asc]: [f64; 2], around: f64, central: bool) -> Result<f64, &'static str> {
         let Some(Va { mode, px }) = va else { return Ok(around) };
-        let figure = self.parent_figure(id, mode, central)?;
-        let own = |lh: f64, asc: f64| match mode {
+        let figure = self.parent_figure(parent, va, central)?;
+        let own = match mode {
+            VaMode::Top | VaMode::Bottom => return Ok(0.0),
             VaMode::Middle | VaMode::BaselineMiddle => lh / 2.0 + figure - asc,
             VaMode::TextTop => figure - asc,
             VaMode::TextBottom => lh - figure - asc,
-            _ => 0.0,
+            VaMode::Shift => 0.0,
         };
-        let [first_lh, first_asc] = font.first.unwrap_or([font.lh, font.asc]);
-        Ok(match mode {
-            VaMode::Top | VaMode::Bottom => [0.0; 2],
-            _ => [around[0] + own(font.lh, font.asc) + px, around[1] + own(first_lh, first_asc) + px],
-        })
+        Ok(around + own + px)
     }
     // The one figure of the parent's font an alignment against it reads: half its x-height for
     // `middle`, its ascent for `text-top`, its descent for `text-bottom` — each off its alphabetic baseline, and so, on a
     // line that aligns the `central` one, moved by the distance between the two (CSS Inline 3 §4.1: the x-middle,
     // text-over and text-under baselines, whatever the dominant one) — but `middle` the central baseline itself under
     // `text-orientation: upright`, where "the alphabetic and x-height baselines are essentially meaningless".
-    fn parent_figure(&mut self, id: NodeId, mode: VaMode, central: bool) -> Result<f64, &'static str> {
-        let p = self.layout_parent(id).filter(|&p| self.node(p).kind == NodeKind::Element).unwrap_or(id);
-        let ps = self.style(p)?;
-        let face = self.face(&ps)?;
-        let size = font_size(&ps);
+    fn parent_figure(&mut self, parent: &ComputedValues, va: Option<Va>, central: bool) -> Result<f64, &'static str> {
+        let Some(Va { mode: mode @ (VaMode::Middle | VaMode::TextTop | VaMode::TextBottom), .. }) = va else { return Ok(0.0) };
+        let (face, size) = (self.face(parent)?, font_size(parent));
         let (asc, desc) = (js_round(face.asc * size), js_round(face.desc * size));
         let drop = if central { asc - central_ascent(asc + desc) } else { 0.0 };
         use style::computed_values::text_orientation::T as TextOrientation;
         Ok(match mode {
-            VaMode::Middle if central && ps.get_inherited_box().text_orientation == TextOrientation::Upright => 0.0,
+            VaMode::Middle if central && parent.get_inherited_box().text_orientation == TextOrientation::Upright => 0.0,
             VaMode::Middle => size * face.xh / 2.0 - drop,
             VaMode::TextTop => asc - drop,
             VaMode::TextBottom => desc + drop,
             _ => 0.0,
         })
     }
-    // …and its font size (`sub` / `super` shift by the PARENT's font).
-    fn parent_font_size(&self, id: NodeId) -> Result<f64, &'static str> {
-        let p = self.layout_parent(id).filter(|&p| self.node(p).kind == NodeKind::Element).unwrap_or(id);
-        let ps = self.style(p)?;
-        Ok(font_size(&ps))
+    // …and the style that font is of: the nearest box's around `id`.
+    fn line_parent(&self, id: NodeId) -> Result<Arc<ComputedValues>, &'static str> {
+        self.style(self.layout_parent(id).filter(|&p| self.node(p).kind == NodeKind::Element).unwrap_or(id))
     }
 
     // The chain of relative offsets an inline box's content moves with: the boxes' around it, and its own where it is
@@ -6666,18 +6751,6 @@ fn edge_run(kind: u8, inline: usize, plain: f64, ws: u8) -> Run {
         block_level: false,
         central: false,
     }
-}
-// A `line-height` as `face` at `size` uses it, and how far above the baseline a line of that height reaches.
-fn used_line_height(line_height: &LineHeight, size: f64, face: &Face) -> f64 {
-    match line_height {
-        LineHeight::Normal => normal_line_height(size, face.asc, face.desc, face.gap),
-        LineHeight::Number(n) => js_round(f32_exact(n.0) * size),
-        LineHeight::Length(l) => js_round(f32_exact(l.0.px())),
-    }
-}
-fn line_ascent(lh: f64, face: &Face, size: f64) -> f64 {
-    let (asc, desc) = (js_round(face.asc * size), js_round(face.desc * size));
-    ((lh - (asc + desc)) / 2.0).floor() + asc
 }
 // Two runs' fonts one run can hold.
 fn same_font(a: &FontInfo, b: &FontInfo) -> bool {
