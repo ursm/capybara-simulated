@@ -170,6 +170,8 @@ struct Row {
     // …where what is in it ends, the last margin before a spanner no part of that — nothing is in a spanner's,
     foot: Place,
     spanner: bool,
+    // Whether it is a spanner right after another with the edge of a box between the two.
+    parted: bool,
     // Whether its columns are filled one after the other to a height they are given, and not balanced.
     filled: bool,
 }
@@ -400,12 +402,19 @@ struct Flow {
     waited: f64,
     raised: Vec<([f64; 2], f64)>,
     raised_tops: Vec<[f64; 2]>,
-    // The out-of-flow boxes in it that are placed against a box on the strip, which balanced columns are long enough for: from
-    // where to where.
-    hung: Vec<[f64; 2]>,
+    // The out-of-flow boxes in it that are placed against a box on the strip, which balanced columns are long enough for.
+    hung: Vec<Hung>,
     // The multi-column container it is the content of, if it is one's: which of the strip's, and whether that has more columns
     // than it asks for, the ones past those in a further row (`Strip::nest`).
     nest: Option<(usize, bool)>,
+}
+// An out-of-flow box: `from` where on the strip it is placed, where it ends, as far down from that as it is, and how many spanners
+// are before it.
+#[derive(Clone, Copy)]
+struct Hung {
+    from: f64,
+    end: f64,
+    row: usize,
 }
 // Where flows go on side by side, each broken by itself (CSS Fragmentation 3 §4.4 "parallel fragmentation flows"): the
 // items of a flex line or a grid row, the cells of a table row; a float, and the content of a box of a height that is not its
@@ -545,12 +554,13 @@ struct Strip<'a> {
     whole_row: f64,
 }
 // A spanner with its margins, `range`, and the one after it; whether it follows something in a box of the container's, not in the
-// container itself; whether a break is forced before and after it; and the flow it is, where a column around its container may
+// container itself; whether the edge of a box is between it and what comes before it there; whether a break is forced before and after it; and the flow it is, where a column around its container may
 // end in it.
 struct Spanner {
     range: [f64; 2],
     margin: f64,
     follows: bool,
+    parted: bool,
     forced: [bool; 2],
     lane: Option<Lane>,
 }
@@ -770,9 +780,16 @@ impl<'a> Strip<'a> {
         self.fork(Fork { top, push, then: (!given).then_some(inner_bottom), least, float: None, clip: clips(n).then_some(bottom), reach: 0.0, forces: false, waited: 0.0, row: 0, loose: false, lanes: vec![lane] });
         true
     }
-    // From where to where out-of-flow box `c`, in box `i` whose border edge is `top` down the strip, goes: one of a height it is
-    // given, as it is laid out once everything else is (`place_out_of_flow`) and the columns with it.
-    fn hangs(&self, i: usize, c: usize, top: f64) -> Option<[f64; 2]> {
+    // Box `c`, in box `i` whose border edge is `top` down the strip, where it is an out-of-flow one placed against a box on that.
+    fn hang(&mut self, i: usize, c: usize, top: f64) {
+        let n = self.inputs[c].get();
+        if n.placed_after() && n.cb_index > self.of as i32 {
+            self.flow.hung.extend(self.hangs(i, c, top));
+        }
+    }
+    // From where to where it goes: one of a height it is given, as it is laid out once everything else is (`place_out_of_flow`)
+    // and the columns with it.
+    fn hangs(&self, i: usize, c: usize, top: f64) -> Option<Hung> {
         let (mut at, mut around, cb) = (top, i, self.inputs[c].get().cb_index as usize);
         while around != cb {
             at -= self.boxes[around].y;
@@ -788,22 +805,28 @@ impl<'a> Strip<'a> {
         let [least, most] = n.height_bounds(height);
         let height = clamp_min_max(height, least, most).max(n.least_height());
         let inset = |k: usize, inset: f64| bounded(inset + n.inset_frac[k] * h, n.inset_math[k], h);
-        let start = match [inset(0, n.inset_top), inset(2, n.inset_bottom)] {
+        // (…a spanner that ends where what it is placed against starts before that, and one that starts there in it)
+        let after = |at: f64| self.spanners.iter().filter(|s| s.range[0] < at - EPS && s.range[1] <= at + EPS).count();
+        let (from, end, row) = match [inset(0, n.inset_top), inset(2, n.inset_bottom)] {
             [above, below] if is_auto(above) && is_auto(below) => {
-                (n.static_corner == 0 && self.inputs[i].get().display == DISPLAY_BLOCK).then_some(top + self.boxes[c].y + Input::m(n.mt))?
+                let start = (n.static_corner == 0 && self.inputs[i].get().display == DISPLAY_BLOCK).then_some(top + self.boxes[c].y + Input::m(n.mt))?;
+                (start, start + height, self.spanners.len())
             }
-            [above, below] if is_auto(above) => at + h - below - Input::m(n.mb) - height,
-            [above, _] => at + above + Input::m(n.mt),
+            [above, below] if is_auto(above) => {
+                let start = at + h - below - Input::m(n.mb) - height;
+                (start, start + height, after(start))
+            }
+            [above, _] => {
+                let from = past_spanners(at, self.spanners.iter().map(|s| s.range));
+                (from, from + above + Input::m(n.mt) + height, after(from))
+            }
         };
-        Some([start, start + height])
+        Some(Hung { from, end, row })
     }
     // The boxes and the lines in box `i`, the first of them to start at `glue`; what is left of that where nothing did.
     fn contents(&mut self, i: usize, top: f64, glue: Option<f64>) -> Option<f64> {
         let (inputs, children, boxes) = (self.inputs, self.children, self.boxes);
         let n = inputs[i].get();
-        for &c in children[i].iter().filter(|&&c| inputs[c].get().placed_after() && inputs[c].get().cb_index > self.of as i32) {
-            self.flow.hung.extend(self.hangs(i, c, top));
-        }
         if n.display == DISPLAY_TEXT_BLOCK {
             let own = lines_of(i);
             let lines: Rc<[Line]> = own.iter().map(|l| l.map(|y| top + y)).collect();
@@ -824,8 +847,11 @@ impl<'a> Strip<'a> {
             self.lines.push((i - self.of, own));
             let left = glue.filter(|_| lines.is_empty());
             self.flow.paragraphs.push((lines, n.lines_kept.map(|k| k as usize)));
-            for &c in children[i].iter().filter(|&&c| inputs[c].get().float_kind != 0) {
-                self.float(c, top + boxes[c].y);
+            for &c in &children[i] {
+                self.hang(i, c, top);
+                if inputs[c].get().float_kind != 0 {
+                    self.float(c, top + boxes[c].y);
+                }
             }
             return left;
         }
@@ -833,6 +859,7 @@ impl<'a> Strip<'a> {
         // (…a single-line flex column's items are one after the other as blocks are, its gaps as margins)
         let stacked = n.display == DISPLAY_FLEX && !n.flex_main_is_x && !n.flex_wrap && !n.flex_main_reverse;
         if n.display != DISPLAY_BLOCK && !stacked {
+            children[i].iter().for_each(|&c| self.hang(i, c, top));
             return self.side_by_side(i, &n, top, glue);
         }
         let mut before: Before = None;
@@ -846,6 +873,7 @@ impl<'a> Strip<'a> {
                 self.flow.solid(glue.take().map_or(at, |glue| glue.min(at)), at + boxes[c].h);
             }
             if cn.out_of_flow != 0 {
+                self.hang(i, c, top);
                 continue;
             }
             if cn.spans() {
@@ -866,7 +894,7 @@ impl<'a> Strip<'a> {
                 // (…of one piece in a container that is in the columns of no other)
                 let lane = (self.depth > 0 && !rigid(&cn)).then(|| on_deep_stack(|| self.aside(start, |s| s.block(c, at, Some(start)))));
                 self.keys.extend(lane.as_ref().map(|lane| (outside(c - self.of), lane.id, None)));
-                self.spanners.push(Spanner { range: [start, end.max(start)], margin, follows, forced: [rule & (BREAK_BEFORE | BREAK_AFTER) != 0, false], lane });
+                self.spanners.push(Spanner { range: [start, end.max(start)], margin, follows, parted: spanned.is_none(), forced: [rule & (BREAK_BEFORE | BREAK_AFTER) != 0, false], lane });
                 self.across.push((c - self.of, boxes[c].x));
                 spanned = Some(last_break(c, inputs, children));
                 self.flow.end = self.flow.end.max(end);
@@ -1094,6 +1122,7 @@ struct Section<'a> {
     avoid_ends: Vec<f64>,
     forced: Vec<[f64; 2]>,
     forks: Vec<(&'a Fork, Vec<Section<'a>>)>,
+    hung: Vec<Hung>,
     flow: &'a Flow,
     // The strip of the container it is the content of, if it is one's (`Flow::nest`).
     nest: Option<std::boxed::Box<Sections<'a>>>,
@@ -1312,6 +1341,10 @@ impl<'a> Section<'a> {
     fn of(strip: &'a Strip<'a>, flow: &'a Flow, row: Option<usize>, from: f64, to: f64, budget: &'a Budget) -> Section<'a> {
         let inside = |list: &[[f64; 2]]| -> Vec<[f64; 2]> { list.iter().copied().filter(|s| s[0] >= from - EPS && s[0] < to - EPS && s[1] > from).map(|s| [s[0], s[1].min(to)]).collect() };
         let margins = inside(&flow.margins);
+        let before = |top: f64, spanners: usize| match row {
+            Some(row) if (top - from).abs() <= EPS || (top - to).abs() <= EPS => spanners == row,
+            _ => top >= from - EPS && top < to - EPS,
+        };
         Section {
             budget,
             from,
@@ -1327,10 +1360,8 @@ impl<'a> Section<'a> {
                 ends
             },
             forced: flow.forced.iter().copied().filter(|f| f[1] > from + EPS && f[1] < to - EPS).collect(),
-            forks: flow.forks.iter().filter(|f| match row {
-                Some(row) if (f.top - from).abs() <= EPS || (f.top - to).abs() <= EPS => f.row == row,
-                _ => f.top >= from - EPS && f.top < to - EPS,
-            }).map(|f| (f, f.lanes.iter().map(|l| on_deep_stack(|| Section::of(strip, &l.flow, None, l.from, f64::INFINITY, budget))).collect())).collect(),
+            hung: flow.hung.iter().copied().filter(|h| before(h.from, h.row)).collect(),
+            forks: flow.forks.iter().filter(|f| before(f.top, f.row)).map(|f| (f, f.lanes.iter().map(|l| on_deep_stack(|| Section::of(strip, &l.flow, None, l.from, f64::INFINITY, budget))).collect())).collect(),
             flow,
             nest: flow.nest.map(|(k, _)| std::boxed::Box::new(Sections::of(&strip.nests[k].1, budget))),
             cuts: Default::default(),
@@ -1669,19 +1700,16 @@ impl<'a> Section<'a> {
     }
     // How far down the out-of-flow boxes in it go,
     fn hung_reach(&self) -> f64 {
-        let own = self.hung().map(|h| h[1]).fold(f64::NEG_INFINITY, f64::max);
+        let own = self.hung.iter().map(|h| h.end).fold(f64::NEG_INFINITY, f64::max);
         self.forks.iter().flat_map(|f| &f.1).map(|lane| on_deep_stack(|| lane.hung_reach())).fold(own, f64::max)
-    }
-    fn hung(&self) -> impl Iterator<Item = [f64; 2]> + '_ {
-        self.flow.hung.iter().copied().filter(|h| h[0] >= self.from - EPS && h[0] < self.to - EPS)
     }
     // …and how much longer `count` columns of `height` have to be for the ones in the `cut` from column `by` on, each from where
     // it is there through all the columns after that.
     fn hung_lacks(&self, cut: &Cut, by: usize, count: usize, height: f64) -> f64 {
-        let own = self.hung().map(|[from, to]| {
-            let k = cut.stretches.partition_point(|s| s.ended <= from + EPS).max(1) - 1;
-            let at = cut.stretches[k].place(from);
-            ((by + at.column) as f64 * height + at.y + to - from) / count as f64 - height
+        let own = self.hung.iter().map(|h| {
+            let k = cut.stretches.partition_point(|s| s.ended <= h.from + EPS).max(1) - 1;
+            let at = cut.stretches[k].place(h.from);
+            ((by + at.column) as f64 * height + at.y + h.end - h.from) / count as f64 - height
         }).fold(0.0, f64::max);
         // (…a flow beside this one that is not cut by itself as this one is)
         let lanes = self.forks.iter().flat_map(|(f, lanes)| f.lanes.iter().zip(lanes)).map(|(lane, section)| {
@@ -1860,7 +1888,7 @@ impl<'a> Sections<'a> {
             let to = spanner.map_or(flow.max(strip.flow.end), |s| s.range[0].max(from));
             let last = spanner.is_none();
             let section = on_deep_stack(|| Section::of(strip, &strip.flow, Some(k), from, if last { f64::INFINITY } else { to }, budget));
-            if to > from + EPS || !section.forks.is_empty() || (last && k == 0) || (last && strip.flow.tops.iter().any(|t| (t.0 - from).abs() <= EPS)) {
+            if to > from + EPS || !section.forks.is_empty() || !section.hung.is_empty() || (last && k == 0) || (last && strip.flow.tops.iter().any(|t| (t.0 - from).abs() <= EPS)) {
                 // (…the last margin before a spanner part of what is shared out only right in the container, or before a
                 // box that starts with it: Chrome and Firefox)
                 let to = if spanner.is_some_and(|s| s.follows) { section.end } else { to };
@@ -1898,7 +1926,7 @@ impl<'a> Sections<'a> {
         let (mut at, mut place) = (top, Place { column: 0, y });
         let mut cut = Cut::of(Vec::new());
         let (mut rows, mut lanes): (Vec<Row>, Vec<PlacedLane>) = (Vec::new(), Vec::new());
-        let row = |index: usize, at: f64, height: f64| Row { index, at, across: 0.0, height, count: 1, stretches: Vec::new(), foot: Place { column: 0, y: 0.0 }, spanner: false, filled: false };
+        let row = |index: usize, at: f64, height: f64| Row { index, at, across: 0.0, height, count: 1, stretches: Vec::new(), foot: Place { column: 0, y: 0.0 }, spanner: false, parted: false, filled: false };
         let stretch = |at: f64, place: Place, height: f64, joined: bool| Stretch { from: from + at - top, at: place, extent: place.y + height, joined, ended: from + at - top };
         let mut forced = false;
         let mut parts = self.parts.iter();
@@ -1929,7 +1957,7 @@ impl<'a> Sections<'a> {
                             cut.first.get_or_insert(0);
                         }
                         cut.stretches.push(stretch(at, place, extent, !rows.is_empty()));
-                        rows.push(Row { stretches: vec![whole], spanner: true, ..row(index, at, extent) });
+                        rows.push(Row { stretches: vec![whole], spanner: true, parted: spanner.parted, ..row(index, at, extent) });
                         at += extent;
                         place = place.down(extent);
                         next = parts.next();
@@ -1964,7 +1992,7 @@ impl<'a> Sections<'a> {
                         let longest = own.longer.get(&k).map_or(whole_column, |longer| longer - top(k));
                         cut.stretches.push(stretch(at, Place { column: place.column + k, y: top(k) }, if k <= foot.column { height } else { longest }, k == 0));
                         if k <= foot.column {
-                            rows.push(Row { stretches: vec![Stretch { from, ended: from, extent: height, ..whole }], spanner: true, ..row(index + k, at, height) });
+                            rows.push(Row { stretches: vec![Stretch { from, ended: from, extent: height, ..whole }], spanner: true, parted: k == 0 && spanner.parted, ..row(index + k, at, height) });
                             at += height;
                             from = (from + height).min(end);
                         }
@@ -2306,8 +2334,16 @@ impl Course<'_> {
         let r = &self.rows[row];
         [self.across(r, at.column), r.at + at.y - y].map(exact)
     }
+    // …a box there that is no spanner, which is in the first column where one is.
+    fn beside(&self, at: (usize, usize), y: f64) -> [f64; 2] {
+        let (row, place) = self.put(at, y);
+        [exact(self.column(&self.rows[row], place.column)), self.moved((row, place), y)[1]]
+    }
     fn across(&self, row: &Row, column: usize) -> f64 {
-        row.across + if row.spanner { 0.0 } else { self.used.plan.column_x(column, self.used.rtl) }
+        if row.spanner { row.across } else { self.column(row, column) }
+    }
+    fn column(&self, row: &Row, column: usize) -> f64 {
+        row.across + self.used.plan.column_x(column, self.used.rtl)
     }
     fn down(&self, y: f64) -> f64 {
         y + self.shift(y)[1]
@@ -2317,12 +2353,16 @@ impl Course<'_> {
         let first = row.stretches.partition_point(|s| s.at.column < column);
         row.stretches[first..].iter().take_while(|s| s.at.column == column).map(|s| s.extent).reduce(f64::max).unwrap_or(row.height)
     }
+    // The row what ends at `y` does in: one the flow went on in after a wait, too, right where that starts.
+    fn row_ended(&self, y: f64) -> usize {
+        self.rows.partition_point(|r| r.stretches[0].from < y - EPS || r.stretches[0].joined && r.stretches[0].from <= y + EPS).max(1) - 1
+    }
     // Where a box that ends at `y` does,
     fn end(&self, y: f64) -> (usize, Place) {
         if self.waited.is_some_and(|waited| y < waited - EPS) {
             return self.put(self.locate(y - 2.0 * EPS), y);
         }
-        let row = self.rows.partition_point(|r| r.stretches[0].from < y - EPS).max(1) - 1;
+        let row = self.row_ended(y);
         // (…a spanner's end is no end of anything before it)
         let row = if self.rows[row].spanner { (0..row).rev().find(|&k| !self.rows[k].spanner).unwrap_or(row) } else { row };
         let r = &self.rows[row];
@@ -2372,9 +2412,9 @@ impl Course<'_> {
         let r = &self.rows[at.0];
         // (…one of no height right after a spanner that nothing follows, below that)
         if r.spanner && h == 0.0 && r.height > EPS && y >= r.stretches[0].from + r.height - EPS {
-            return vec![[x + r.across, r.at + r.height, w, 0.0]];
+            return vec![[x + self.column(r, 0), r.at + r.height, w, 0.0]];
         }
-        let last = self.rows.partition_point(|r| r.stretches[0].from < y + h - EPS).max(at.0 + 1) - 1;
+        let last = self.row_ended(y + h).max(at.0);
         let content = |rows: std::ops::Range<usize>| rows.rev().find(|&k| !self.rows[k].spanner);
         // (…of one that starts with a spanner or ends with one, one of no height on that side of it, where the content around
         // it breaks: Chrome and Firefox)
@@ -2388,14 +2428,17 @@ impl Course<'_> {
         }
         // (…and none after it of one of no height right before a spanner)
         if h == 0.0 && r.height > EPS && y <= r.stretches[0].from + EPS {
-            return if start.0 < at.0 { self.between(x, w, start, start) } else { vec![[x + r.across, r.at, w, 0.0]] };
+            return if start.0 < at.0 { self.between(x, w, start, start) } else { vec![[x + self.column(r, 0), r.at, w, 0.0]] };
         }
-        let mut pieces = match content(start.0..last) {
-            Some(row) => self.between(x, w, start, (row, self.rows[row].foot)),
-            None => self.between(x, w, start, start),
-        };
-        pieces.push([x + self.rows[last].across, self.rows[last].at + self.rows[last].height, w, 0.0]);
+        let row = content(start.0..last).unwrap_or(start.0);
+        let mut pieces = self.between(x, w, start, if self.rows[row].spanner { start } else { (row, self.rows[row].foot) });
+        pieces.extend(self.parted(x, w, row..last));
+        pieces.push([x + self.column(&self.rows[last], 0), self.rows[last].at + self.rows[last].height, w, 0.0]);
         pieces
+    }
+    // …the ones of no height between the spanners of `rows`, where the edge of a box is.
+    fn parted(&self, x: f64, w: f64, rows: std::ops::Range<usize>) -> impl Iterator<Item = [f64; 4]> + '_ {
+        self.rows[rows.start..=rows.end].windows(2).filter(|r| r[0].spanner && r[1].spanner && r[1].parted).map(move |r| [x + self.column(&r[0], 0), r[0].at + r[0].height, w, 0.0])
     }
     // …of one between two places in the columns, where it goes past the spanners between two rows.
     fn between(&self, x: f64, w: f64, start: (usize, Place), end: (usize, Place)) -> Vec<[f64; 4]> {
@@ -2405,13 +2448,14 @@ impl Course<'_> {
             let r = &self.rows[row];
             let last = (row, at.column) == (end.0, end.1.column);
             let foot = if last { end.1.y } else if row < end.0 && at.column >= r.foot.column { if at.column == r.foot.column { r.foot.y } else { 0.0 } } else { self.extent(r, at.column) };
-            pieces.push([x + self.across(r, at.column), r.at + at.y, w, (foot - at.y).max(0.0)]);
+            pieces.push([x + self.column(r, at.column), r.at + at.y, w, (foot - at.y).max(0.0)]);
             if last {
                 return pieces;
             }
             at = Place { column: at.column + 1, y: 0.0 };
             if row < end.0 && at.column >= r.count {
                 let Some(next) = (row + 1..=end.0).find(|&k| !self.rows[k].spanner) else { return pieces };
+                pieces.extend(self.parted(x, w, row..next));
                 (row, at.column) = (next, 0);
             }
         }
@@ -2438,17 +2482,18 @@ impl Course<'_> {
     // The columns an out-of-flow box at `rect` of the strip is in, where the ones its containing block starts in are filled one
     // after the other: that box from `top` to `bottom` of the strip, which is at `end`, it is as far down them from its top —
     // or, `hung`, up from its bottom — as it is from there on the strip, whatever the breaks between left empty, or starts where
-    // it is `put`, its static position, in as many more as it needs. (None past the last of balanced ones, which Chrome
-    // and Firefox lengthen for it.)
+    // it is `put`, its static position, in as many more as it needs.
     fn filled_from(&self, [top, bottom]: [f64; 2], end: (usize, Place), rect: [f64; 4], [hung, spans]: [bool; 2], put: Option<(usize, Place)>) -> Option<(Vec<Row>, f64)> {
-        let (at, start) = self.locate(top);
+        // (…one that starts with a spanner in the row before that)
+        let started = self.locate(top);
+        let (at, start) = if self.rows[started.0].spanner { self.locate_end(top) } else { started };
         // (…the rows to the next spanner: the container's own, which one of its flows may be in fewer of)
         let own = self.used.rows.iter().position(|r| r.index == self.rows[at].index).map_or(&self.rows[at..], |k| &self.used.rows[k..]);
         let rows = &own[..own.iter().take_while(|r| !r.spanner && r.height > EPS).count()];
         let (first, last) = (rows.first()?, rows.last()?);
         // How far down the columns, one under the other, those of each row start, and a place in them is.
         let mut feet = Vec::with_capacity(rows.len());
-        let whole = rows.iter().fold(0.0, |foot, r| {
+        rows.iter().fold(0.0, |foot, r| {
             feet.push(foot);
             foot + r.count as f64 * r.height
         });
@@ -2458,7 +2503,8 @@ impl Course<'_> {
             down(row, Place { y: place.y.min(rows.get(row)?.height), ..place })
         };
         let from = inside(self.put((at, start), top))?;
-        let ends = inside(end);
+        // (…right at its top, where that is past all of it: `past_spanners`)
+        let ends = if top >= bottom - EPS { Some(from) } else { inside(end) };
         let put = put.and_then(|(row, place)| down(self.rows.get(row)?.index.checked_sub(first.index)?, place));
         let to = match put {
             Some(put) => put,
@@ -2468,7 +2514,7 @@ impl Course<'_> {
         };
         // (…as far as its other inset leaves it, where it is as tall as both do)
         let height = ends.filter(|_| spans).map_or(rect[3], |ends| (ends - (bottom - rect[1] - rect[3]) - to).max(0.0));
-        if !last.filled && (ends.is_none() || to < (from / first.height).floor() * first.height - EPS || to + height > whole + EPS) {
+        if !last.filled && (ends.is_none() || to < (from / first.height).floor() * first.height - EPS) {
             return None;
         }
         // (…from the column `to` is in, or the one the box around starts in, and as many more in the last row as it needs)
@@ -2498,6 +2544,10 @@ impl Course<'_> {
     // The place of a box of no height at `y`, which one at a break is before,
     fn locate_end(&self, y: f64) -> (usize, usize) {
         let (row, stretch) = self.locate(y);
+        // (…one right before a spanner too)
+        if let Some(before) = self.rows[..row].iter().rposition(|r| !r.spanner).filter(|&k| self.rows[row].spanner && self.rows[k + 1..=row].iter().all(|r| y <= r.stretches[0].from + EPS)) {
+            return (before, self.rows[before].stretches.len() - 1);
+        }
         let s = &self.rows[row].stretches[stretch];
         (row, if stretch > 0 && !s.joined && y <= s.from + EPS { stretch - 1 } else { stretch })
     }
@@ -2531,6 +2581,11 @@ pub(crate) struct Stitched {
     pub(crate) content: Option<[f64; 4]>,
     // and whether what is in it is in columns by itself, or moved with it.
     pub(crate) open: bool,
+}
+// Where a box that starts at `top` of the strip goes on after the `spanners` it starts with: what an inset puts down from its top
+// comes after the ones before it (Chrome and Firefox).
+fn past_spanners(top: f64, spanners: impl Iterator<Item = [f64; 2]>) -> f64 {
+    spanners.fold(top, |from, [start, end]| if start <= from + EPS && end > from { end } else { from })
 }
 
 // A length without what its last digits are out by after a trip to the strip and back, or a column's share of the width: ten
@@ -2666,7 +2721,7 @@ impl<'a> Placing<'a> {
         let lines = self.inputs[i].get().display == DISPLAY_TEXT_BLOCK;
         let (around, waited) = (self.lane, self.waited);
         // (…and where what is in the flow before a box ends)
-        let mut behind = Behind::Nothing(top);
+        let mut behind = Some(Behind::Nothing(top));
         for &c in &self.children[i] {
             self.lane = self.used.lane(outside(c - self.of)).map(|(lane, _)| lane).or(around);
             let n = self.inputs[c].get();
@@ -2716,7 +2771,7 @@ impl<'a> Placing<'a> {
             }
             if in_flow(&n) && !lines {
                 let end = rect[1] + rect[3];
-                behind = if n.spans() { Behind::Spanner(end) } else { Behind::Box(end, self.waited) };
+                behind = Some(if n.spans() { Behind::Spanner(end) } else { Behind::Box(end, self.waited) });
             }
         }
         (self.lane, self.waited) = (around, waited);
@@ -2879,7 +2934,7 @@ impl<'a> Placing<'a> {
                 on_deep_stack(|| self.settled(root, k));
             } else if !(is_auto(n.inset_top) && is_auto(n.inset_bottom)) {
                 let b = &self.boxes[k];
-                self.out_of_flow(k, &n, self.on_strip([b.x, b.y, b.w, b.h], [0.0; 2]), [0.0; 2], false, Behind::Nothing(0.0));
+                self.out_of_flow(k, &n, self.on_strip([b.x, b.y, b.w, b.h], [0.0; 2]), [0.0; 2], false, None);
             }
         }
     }
@@ -2957,10 +3012,11 @@ impl<'a> Placing<'a> {
     }
     // Out-of-flow box `c`, `rect` on the strip: in the columns with its containing block where that is on it, and otherwise
     // moved with its static position alone.
-    fn out_of_flow(&mut self, c: usize, n: &Input, rect: [f64; 4], rel: [f64; 2], after: bool, behind: Behind) {
+    fn out_of_flow(&mut self, c: usize, n: &Input, mut rect: [f64; 4], rel: [f64; 2], after: bool, behind: Option<Behind>) {
         // (…at its static position at the end of what it comes `after`, where a break is there)
         let hangs = after && n.static_corner == 0 && is_auto(n.inset_top) && is_auto(n.inset_bottom);
-        let place = if hangs { self.course().end_shift(rect[1]) } else { self.course().shift(rect[1]) };
+        let column = |course: Course, y: f64| if behind.is_some() { course.beside(course.locate(y), y) } else { course.shift(y) };
+        let place = if hangs { self.course().beside(self.course().locate_end(rect[1]), rect[1]) } else { column(self.course(), rect[1]) };
         let inset = !(is_auto(n.inset_top) && is_auto(n.inset_bottom));
         let outermost = self.broken.get(&self.of).copied().unwrap_or(self.of);
         let near = self.placed_in(self.root, n);
@@ -2971,32 +3027,38 @@ impl<'a> Placing<'a> {
         if !near && (inset || !self.placed_in(outermost + 1, n)) {
             // (…across with what it comes after, or the box it starts, wherever an inset puts it down)
             let across = match behind {
-                _ if !inset => place[0],
-                Behind::Nothing(top) => self.course().shift(top)[0],
-                Behind::Spanner(end) => self.course().across(&self.rows()[self.course().locate(end - EPS).0], 0),
-                Behind::Box(end, waited) => {
+                Some(Behind::Nothing(at)) if inset => column(self.course(), at)[0],
+                Some(Behind::Spanner(end)) if inset => column(self.course(), end - EPS)[0],
+                Some(Behind::Box(end, waited)) if inset => {
                     let course = self.course_of(self.lane, waited);
                     course.moved(course.end(end), end)[0]
                 }
+                _ => place[0],
             };
             return self.hang(c, n, [across, place[1]]);
         }
-        let at = if n.static_corner == STATIC_CORNER_MARKER { rect[1] + rect[3] / 2.0 } else { rect[1] };
         let around = self.strips.get(&(n.cb_index.max(0) as usize)).filter(|_| near).copied();
-        if let Some(Strips { across: around, end, lane, waited }) = around {
+        if let Some(Strips { across: mut around, end, lane, waited }) = around {
             if !hangs {
                 self.waited = waited;
             }
             let course = self.course_of(lane, waited);
-            // (…of balanced ones, but one at its static position with what it comes after)
             let [from_top, from_bottom] = [n.inset_top, n.inset_bottom].map(|inset| !is_auto(inset));
-            let counted = from_top || from_bottom || course.rows[course.locate(around[0]).0].filled;
+            if from_top {
+                let spanners = self.used.rows.iter().filter(|r| r.spanner).zip(&self.used.spanners).filter(|(_, s)| (n.cb_index.max(0) as usize + 1..c).contains(&(s.0 + self.of)));
+                let past = past_spanners(around[0], spanners.map(|(r, _)| [r.stretches[0].from, r.stretches[0].from + r.height]));
+                let [dx, dy] = crate::writing_modes::physical_vec(self.frame.wm, [0.0, past - around[0]]);
+                (self.boxes[c].x, self.boxes[c].y) = (self.boxes[c].x + dx, self.boxes[c].y + dy);
+                rect[1] += past - around[0];
+                around[0] = past;
+            }
             let put = (!from_top && !from_bottom && n.static_corner == 0).then(|| {
                 let own = self.course();
-                own.put(if hangs { own.locate_end(rect[1]) } else { own.locate(rect[1]) }, rect[1])
+                let at = own.locate(rect[1]);
+                own.put(if hangs || own.rows[at.0].spanner { own.locate_end(rect[1]) } else { at }, rect[1])
             });
             let spans = from_top && from_bottom && is_auto(n.height);
-            if let Some((filled, height)) = course.filled_from(around, end, rect, [from_bottom && !from_top, spans], put).filter(|_| counted) {
+            if let Some((filled, height)) = course.filled_from(around, end, rect, [from_bottom && !from_top, spans], put) {
                 let rect = [rect[0], rect[1], rect[2], height];
                 let (inputs, children) = (self.inputs, self.children);
                 let mut feet = self.feet.clone();
@@ -3010,6 +3072,7 @@ impl<'a> Placing<'a> {
                 return self.settled(c, c);
             }
         }
+        let at = if n.static_corner == STATIC_CORNER_MARKER { rect[1] + rect[3] / 2.0 } else { rect[1] };
         let around = around.map(|around| around.across);
         // (…but whole at the end of the box it is placed in, right before a spanner)
         let beside = around.is_some_and(|[_, bottom]| rect[1] >= bottom - EPS && self.rows().iter().any(|r| r.spanner && r.stretches[0].from >= rect[1] - EPS && r.stretches[0].from < rect[1] + rect[3] - EPS));
@@ -3019,7 +3082,7 @@ impl<'a> Placing<'a> {
         // (…and one that reaches out of that box from the column of the edge it does over: balanced columns are as long as it
         // needs in Chrome and Firefox)
         let at = around.map_or(at, |[top, bottom]| at.min(bottom - 2.0 * EPS).max(top));
-        self.whole_at(c, rect, rel, at, if hangs { place } else { self.course().shift(at) });
+        self.whole_at(c, rect, rel, at, if hangs { place } else { column(self.course(), at) });
     }
     // Whether out-of-flow box `n` is placed against a box from record `root` on: as an ancestor of it is, one in `root`.
     fn placed_in(&self, root: usize, n: &Input) -> bool {
@@ -3052,7 +3115,7 @@ impl<'a> Placing<'a> {
                 on_deep_stack(|| self.carry(root, k, shift, [dx, dy]));
             } else if self.placed_in(self.of + 1, &n) {
                 let b = &self.boxes[k];
-                self.out_of_flow(k, &n, self.on_strip([b.x, b.y, b.w, b.h], [0.0; 2]), [0.0; 2], false, Behind::Nothing(0.0));
+                self.out_of_flow(k, &n, self.on_strip([b.x, b.y, b.w, b.h], [0.0; 2]), [0.0; 2], false, None);
             } else {
                 self.hang(k, &n, shift);
             }
