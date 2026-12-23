@@ -30,3 +30,40 @@ RSpec.describe 'a lazy pseudo-element of an element with an eager one' do
     )
   end
 end
+
+# A `::before` without a `content` generates no box: its style is cascaded when asked for, like a lazy one's.
+RSpec.describe 'a ::before without a content' do
+  def before_styles(body, property)
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, ["<!DOCTYPE html>#{body}"]] })
+    s.visit '/'
+    s.evaluate_script("[...document.querySelectorAll('p, img')].map((e) => getComputedStyle(e, '::before').#{property}).concat(document.getAnimations().length)")
+  end
+
+  # Blockified as one that generates a box is: by the nearest box around it, past a `display: contents` originating
+  # element. Chrome's figures; Firefox's are the same but for the last, which no rule names (`inline`).
+  it 'is blockified by the flex container around a display: contents element' do
+    expect(before_styles(<<~HTML, 'display')).to eq(['inline', 'block', 'block', 'block', 0])
+      <style>
+        div { display: flex }
+        div p { display: contents }
+        .var::before { display: var(--none, inline) }
+        .inline::before { display: inline }
+      </style>
+      <p class=inline>a</p><div><p class=var>b</p><p class=inline>c</p><p>d</p></div>
+    HTML
+  end
+
+  # …which is no matter for one whose `display: contents` computes to `none`, and is the box a hidden subtree would have.
+  # Chrome's and Firefox's figures.
+  it 'is blockified by no box around a replaced element, and by one that is not displayed' do
+    expect(before_styles(<<~HTML, 'display')).to eq(['inline', 'block', 0])
+      <style>
+        .flex { display: flex }
+        .flex > * { display: contents }
+        .flex > ::before { color: red }
+      </style>
+      <div class=flex><img></div>
+      <div hidden><div class=flex><p>a</p></div></div>
+    HTML
+  end
+end
