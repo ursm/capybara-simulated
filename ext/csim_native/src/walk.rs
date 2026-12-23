@@ -2164,6 +2164,10 @@ impl FontInfo {
     fn content_on_first_line(&self, raise: Raise) -> Option<[f64; 2]> {
         self.first_font(raise).map(|f| [f.content_h, raise[1] + if self.central { central_ascent(f.content_h) } else { f.content_asc }])
     }
+    // The same font with a content box of no height, on its baseline.
+    fn of_no_height(self) -> FontInfo {
+        FontInfo { content_asc: 0.0, content_h: 0.0, first: self.first.map(|f| FirstFont { content_asc: 0.0, content_h: 0.0, ..f }), ..self }
+    }
     // How tall a line of `text` is in it: its own, raised where that is `normal` to the other faces the characters are set in.
     fn line_of(&self, text: &[u16], ws_mode: u8) -> f64 {
         if !self.lh_normal || !(has_content(text) || white_space_only_is_content(text, ws_mode)) {
@@ -5908,7 +5912,9 @@ impl<'a> Walk<'a> {
         // A `<br>` breaks the line, clearing the floats on the side it names; a `<wbr>` is a place it may. Each is an
         // inline box of its own with NO edges, whatever it declares.
         if tag == "br" || (tag == "wbr" && matches!(d.inside(), DisplayInside::Flow)) {
-            let entry = self.entry(c, cs, &Edges::default(), rel.as_ref(), line_mode, c_shift, &cf)?;
+            // (…a `<wbr>`'s of no height: Chrome and Firefox)
+            let font = if tag == "br" { cf } else { cf.of_no_height() };
+            let entry = self.entry(c, cs, &Edges::default(), rel.as_ref(), line_mode, c_shift, &font)?;
             if tag == "br" {
                 let clear = self.clear_code(c, cs)?;
                 g.runs.push(Pending::Br { ws: ws_mode, clear, entry });
