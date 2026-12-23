@@ -2114,7 +2114,7 @@ fn is_toggle(node: &crate::dom::NodeData) -> bool {
     is_input(node, &["checkbox", "radio"])
 }
 // …and a select, one that draws the arrow of a drop-down: of its native appearance.
-fn native_drop_down(node: &crate::dom::NodeData, style: &ComputedValues) -> bool {
+pub(crate) fn native_drop_down(node: &crate::dom::NodeData, style: &ComputedValues) -> bool {
     node.is_html_named("select") && style.get_box().clone_appearance() != style::values::computed::Appearance::None
 }
 // The room a drop-down's arrow takes beside its widest option.
@@ -3490,7 +3490,7 @@ impl<'a> Walk<'a> {
             let wide = |lp| sized(lp, taken_w);
             let tall = |lp| sized(lp, taken_h);
             let bounded = |size: f64, least: Option<f64>, most: Option<f64>| size.min(most.unwrap_or(f64::INFINITY)).max(least.unwrap_or(0.0));
-            let width = wide(size_lp(&position.width)).unwrap_or_else(|| self.measure(&font, &text));
+            let width = wide(size_lp(&position.width)).map_or_else(|| self.line_width(&font, &text, &style), Ok)?;
             let height = tall(size_lp(&position.height)).unwrap_or_else(|| font.line_of(&text, ws_mode));
             *widest = widest.max(across + bounded(width, wide(size_lp(&position.min_width)), wide(max_size_lp(&position.max_width))));
             *tallest = tallest.max(top_in + bounded(height, tall(size_lp(&position.min_height)), tall(max_size_lp(&position.max_height))) + bottom_in);
@@ -3867,6 +3867,7 @@ impl<'a> Walk<'a> {
             r.replaced = true;
             r.lays_out_children = true;
             r.form_control = true;
+            r.control_baseline = 2;
             r.compressible = compressible(r, node, style);
             r.ratio = intrinsic.ratio;
             r.ratio_only = intrinsic.ratio_only;

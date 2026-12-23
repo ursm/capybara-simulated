@@ -61971,8 +61971,6 @@ html/rendering/replaced-elements/the-select-element/customizable-select/min-size
 - "== html/rendering/replaced-elements/the-select-element/customizable-select/min-size-empty-001-ref.html"
 html/rendering/replaced-elements/the-select-element/customizable-select/min-size-empty-002.html:
 - "== html/rendering/replaced-elements/the-select-element/customizable-select/min-size-empty-002-ref.html"
-html/rendering/replaced-elements/the-select-element/select-1-line-height.html:
-- "== html/rendering/replaced-elements/the-select-element/select-1-line-height-ref.html"
 html/rendering/sections/headingoffset-and-headingreset.html:
 - "== html/rendering/sections/headingoffset-and-headingreset-ref.html"
 html/rendering/the-details-element/auto-expand-details-text-fragment.html:
