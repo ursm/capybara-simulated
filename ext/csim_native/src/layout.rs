@@ -3020,7 +3020,7 @@ fn line_layout(
             // horizontal margin and its `position: relative` offset both carry its x across gap boundaries
             // while leaving the gaps before it exactly as they were. (Chrome puts a `margin-left: -12px`
             // atomic that OPENS a justified line at −12; counting by x gave it a gap it comes before.)
-            if line_placed {
+            if on_line {
                 let left = band_l(total) + dx;
                 reach = [reach[0].min(left), reach[1].max(left + end + gaps.len() as f64 * extra)];
             }

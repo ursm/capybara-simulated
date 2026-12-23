@@ -1262,17 +1262,36 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
     let mut e = Extent { outer: [x, y, x + w, y + h], inflow: NO_REACH, kids: NO_REACH };
     let node = arena.get(id)?;
     // (…its LINE BOXES' content, which the scrollable overflow holds as it holds boxes — a `nowrap` line, an unbreakable
-    // word — and which the end padding follows as an in-flow child's margin box does)
+    // word — and which the end padding follows as an in-flow child's margin box does; a line that holds nothing of any
+    // width, a `<br>`'s, is only that: Chrome and Firefox scroll a box for its own and none for one in a box in it)
     if let Some((bx, [l, t, r, b])) = laid(arena, node).and_then(|b| Some(((b.x, b.y), b.line_rect?))) {
         let reach = [bx.0 + l, bx.1 + t, bx.0 + r, bx.1 + b];
-        union(&mut e.outer, reach);
-        union(&mut e.kids, reach);
+        if l < r {
+            union(&mut e.outer, reach);
+            union(&mut e.kids, reach);
+        }
         union(&mut e.inflow, reach);
     }
     let scrolls = laid(arena, node).is_some_and(|b| b.clip & CLIP_SCROLLS != 0);
     let children = box_children(arena, id);
     // (…what it skips is clipped to a box of no room: paint containment, CSS Contain 2 §3.5)
     let skips = if children.is_empty() { Skips::None } else { contents_skipped(arena, id) };
+    // (…a box wholly past the edge it scrolls FROM is no scrollable overflow in either axis: CSS Overflow 3 §2.2 — Chrome:
+    // `left: -9999px; top: 3000px` makes the page no taller)
+    let unreachable = |[l, t, r, b]: [f64; 4]| {
+        let root = Some(id) == arena.layout_root;
+        if !(scrolls || root) {
+            return false;
+        }
+        let e = laid(arena, node).and_then(|b| b.edges).unwrap_or([0.0; 12]);
+        let [x0, y0, x1, y1] = if root { [0.0, 0.0, arena.viewport[0], arena.viewport[1]] } else { [x + e[7], y + e[4], x + w - e[5], y + h - e[6]] };
+        let [before, after] = [[r <= x0, b <= y0], [l >= x1, t >= y1]];
+        (before != [false; 2] || after != [false; 2])
+            && box_style(arena, id).is_some_and(|s| {
+                let from_start = scroll_origin(arena, id, &s);
+                (0..2).any(|axis| if from_start[axis] { before[axis] } else { after[axis] })
+            })
+    };
     // (…an out-of-flow box is content of its containing block, however deep in it: Chrome and Firefox scroll a static
     // `overflow: auto` box nowhere for an absolute child of the page's)
     let mut escaping: Vec<NodeId> = Vec::new();
@@ -1298,7 +1317,7 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
             escaping.push(c);
             continue;
         }
-        if let Some(reach) = clipped_reach(arena, id, c, b) {
+        if let Some(reach) = clipped_reach(arena, id, c, b).filter(|&r| !unreachable(r)) {
             union(&mut e.outer, reach);
             union(&mut e.kids, reach);
         }
@@ -1320,7 +1339,7 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
     escaping.retain(|&c| {
         let further = Some(id) != arena.layout_root && !held(c);
         if !further {
-            if let Some(reach) = clipped_reach(arena, id, c, arena.get(c).and_then(|n| laid(arena, n))) {
+            if let Some(reach) = clipped_reach(arena, id, c, arena.get(c).and_then(|n| laid(arena, n))).filter(|&r| !unreachable(r)) {
                 union(&mut e.outer, reach);
                 union(&mut e.kids, reach);
             }
@@ -1359,6 +1378,10 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
 // / 2400).
 fn clipped_reach(arena: &RealmArena, around: NodeId, c: NodeId, b: Option<&Box>) -> Option<[f64; 4]> {
     let mut reach = on_deep_stack(|| extent(arena, c))?.outer;
+    // (…an area of none being nowhere: Chrome and Firefox scroll no further for a 0x0 box at `left: 200px`)
+    if reach[0] >= reach[2] || reach[1] >= reach[3] {
+        return None;
+    }
     if let Some(b) = b.filter(|b| b.clip & (crate::layout::CLIP_X | crate::layout::CLIP_Y) != 0) {
         if b.clip & crate::layout::CLIP_X != 0 {
             [reach[0], reach[2]] = [b.x, b.x + b.w];

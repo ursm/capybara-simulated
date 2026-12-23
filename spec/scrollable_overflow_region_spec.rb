@@ -565,4 +565,26 @@ RSpec.describe 'the scrollable overflow region' do
         [[1024, 80]]
     )
   end
+
+  # A box of no area is no overflow, wherever it is — but an empty line is a line.
+  it 'counts no box of no area' do
+    expect_regions(
+      '<div class="m" style="overflow:auto;width:100px;height:100px"><div style="position:relative;left:200px;width:0;height:0"></div></div>' =>
+        [[100, 100]],
+      '<div class="m" style="overflow:auto;width:100px;height:100px"><div style="width:0;height:0;transform:translate(200px,200px)"></div></div>' =>
+        [[100, 100]],
+      '<div class="m" style="overflow:auto;width:100px;height:100px;position:relative"><div style="position:absolute;top:300px;left:0;right:0"></div></div>' =>
+        [[100, 100]],
+      '<div class="m" style="height:10px;overflow:auto"><br></div>' =>
+        [[1024, 22]],
+      '<div class="m" style="overflow:auto;width:100px;height:100px"><div style="position:relative;left:-200px;height:300px;width:50px"></div></div>' =>
+        [[100, 300]]
+    )
+  end
+
+  # …and one wholly past the edge a box scrolls FROM is none in either axis (CSS Overflow 3 §2.2, the unreachable region;
+  # Chrome — Firefox makes this page 3022 tall).
+  it 'counts no box wholly in the unreachable region' do
+    expect_regions('<div style="position:absolute;left:-9999px;top:3000px">a</div>' => [[1024, 768]])
+  end
 end
