@@ -2371,7 +2371,7 @@ module Capybara
 
       def default_user_agent=(ua)
         @default_user_agent = ua
-        @runtime.user_agent_changed(ua) if ua && @runtime
+        @runtime&.user_agent_changed(ua)
       end
 
       def set_viewport(w, h)
