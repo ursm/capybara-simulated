@@ -81,4 +81,56 @@ RSpec.describe 'the scroll shift' do
       (b => document.elementFromPoint(b.x + 5, b.y + 5).id)(document.getElementById('inner').getBoundingClientRect())
     JS
   end
+
+  # Where a box sticks in a 200x100 scroller scrolled `by`: its `y` from the scroller's.
+  def sticks_at(markup, by)
+    s = page(%(<div id="sc" style="overflow:auto;width:200px;height:100px">#{markup}<div style="height:500px"></div></div>))
+    s.evaluate_script("(sc.scrollTop = #{by}, st.getBoundingClientRect().y - sc.getBoundingClientRect().y)")
+  end
+
+  # A sticky box carries what is in it, a sticky box among that: the inner one sticks from where the outer has.
+  it 'sticks a sticky box from where the one around it has stuck' do
+    expect(sticks_at('<div style="position:sticky;top:10px"><div id="st" style="position:sticky;top:40px;height:20px"></div><div style="height:80px"></div></div>', 60)).to eq(40)
+  end
+
+  # Held at both ends in less room than it takes, a box gives way at its end edge (CSS Position 3 §3.4, "the effective end-edge
+  # inset in the affected axis is reduced").
+  it 'holds a sticky box taller than its scroller by its start' do
+    tall = '<div style="height:80px"></div><div id="st" style="position:sticky;top:10px;bottom:0;height:200px"></div>'
+    expect(sticks_at(tall, 0)).to eq(10)
+    expect(sticks_at(tall, 160)).to eq(10)
+  end
+
+  # …which in a right-to-left block is its left edge.
+  it 'holds a sticky box wider than its scroller by its start, on either side' do
+    {'ltr' => 0, 'rtl' => -200}.each do |dir, x|
+      s = page(%(<div id="sc" style="overflow:auto;width:100px;height:50px;direction:#{dir}"><div style="width:900px"><div id="st" style="position:sticky;left:0;right:0;width:300px;height:20px;margin:0 100px"></div></div></div>))
+      expect(s.evaluate_script("(sc.scrollLeft = #{dir == 'rtl' ? -160 : 160}, st.getBoundingClientRect().x)")).to eq(x), dir
+    end
+  end
+
+  # …the ends being of the block's writing mode: the left edge of a vertical-rl one, the top of one whose lines run up.
+  it 'holds an over-long sticky box by the start of the writing mode it is in' do
+    {
+      'vertical-rl;direction:ltr' => [-10, 10],
+      'vertical-lr;direction:ltr' => [10, 10],
+      'vertical-rl;direction:rtl' => [-10, -10],
+      'vertical-lr;direction:rtl' => [10, -10]
+    }.each do |mode, corner|
+      s = page(%(<div id="sc" style="overflow:auto;width:100px;height:100px"><div style="writing-mode:#{mode};width:800px;height:800px"><div id="st" style="position:sticky;left:10px;right:20px;top:10px;bottom:20px;width:90px;height:90px;margin:250px"></div></div></div>))
+      expect(s.evaluate_script('(sc.scrollLeft = sc.scrollTop = 300, (b => [b.x, b.y])(st.getBoundingClientRect()))')).to eq(corner), mode
+    end
+  end
+
+  # The box's margins stay in its containing block with it.
+  it 'keeps the margins of a sticky box in its containing block' do
+    held = '<div style="height:200px"><div style="border-top:1px solid"></div><div id="st" style="position:sticky;top:0;height:20px;margin:10px 0 30px"></div></div>'
+    expect(sticks_at(held, 190)).to eq(-40)
+  end
+
+  # A stuck box is its children's `offsetParent`, and carries them: their offsets in it are what they were.
+  it 'leaves the offsets of what is in a stuck box as they were' do
+    s = page('<div id="sc" style="overflow:auto;width:200px;height:100px"><div id="st" style="position:sticky;top:0;padding:5px"><p id="p" style="margin:0">x</p></div><div style="height:500px"></div></div>')
+    expect(s.evaluate_script('(sc.scrollTop = 60, [st.offsetTop, p.offsetTop])')).to eq([60, 5])
+  end
 end

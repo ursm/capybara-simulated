@@ -127,6 +127,8 @@ pub(crate) struct Memo {
     epoch: u64,
     chains: rustc_hash::FxHashMap<NodeId, Option<M4>>,
     below: rustc_hash::FxHashMap<NodeId, [f64; 2]>,
+    // How far each sticky box has stuck with the ones around it in its scroller, which carry it (`sticky_delta`).
+    carried: rustc_hash::FxHashMap<NodeId, [f64; 2]>,
     boxes_epoch: u64,
     extents: rustc_hash::FxHashMap<NodeId, Extent>,
     // …and the out-of-flow boxes in each that are content of a box further out (`extent`), where it has any.
@@ -167,6 +169,7 @@ fn memo(arena: &RealmArena) -> std::cell::RefMut<'_, Memo> {
         memo.epoch = epoch;
         memo.chains.clear();
         memo.below.clear();
+        memo.carried.clear();
     }
     let boxes_epoch = arena.boxes_epoch.get();
     if memo.boxes_epoch != boxes_epoch {
@@ -277,17 +280,43 @@ fn unstick(shift: &mut [f64; 2], delta: Option<[f64; 2]>) {
 // block, which pushes it back out (css-position-3 §3.4). Without it a sticky sidebar scrolled off the top of the
 // viewport with the page, and a sticky header stopped covering what it covers.
 fn sticky_delta(arena: &RealmArena, id: NodeId) -> Option<[f64; 2]> {
+    laid(arena, arena.get(id)?).filter(|b| b.position == POSITION_STICKY)?;
+    // …those of the sticky boxes around it in its scroller first, from the outermost in: each carries what is in it
+    let mut around = Vec::new();
+    let mut carried = [0.0; 2];
+    let mut at = id;
+    while let Some((p, _)) = scrolled_by(arena, at) {
+        let Some(b) = arena.get(p).and_then(|n| laid(arena, n)).filter(|b| b.clip & CLIP_SCROLLS == 0 && !is_fixed(b)) else { break };
+        if b.position == POSITION_STICKY {
+            if let Some(&by) = memo(arena).carried.get(&p) {
+                carried = by;
+                break;
+            }
+            around.push(p);
+        }
+        at = p;
+    }
+    for of in around.into_iter().rev() {
+        let [dx, dy] = stuck(arena, of, carried).unwrap_or([0.0; 2]);
+        carried = [carried[0] + dx, carried[1] + dy];
+        memo(arena).carried.insert(of, carried);
+    }
+    stuck(arena, id, carried)
+}
+fn stuck(arena: &RealmArena, id: NodeId, carried: [f64; 2]) -> Option<[f64; 2]> {
     let b = laid(arena, arena.get(id)?).filter(|b| b.position == POSITION_STICKY)?;
-    let cb = sticky_containing_block(arena, id)?;
+    let block = sticky_containing_block(arena, id)?;
     let cb = if b.legend {
         // (…a fieldset's rendered legend's from its own place, over the border, and no more of it than there is unscrolled)
-        let [x, y, w, h] = content_box(laid(arena, arena.get(cb)?)?);
+        let [x, y, w, h] = content_box(laid(arena, arena.get(block)?)?);
         let [left, top] = [x.min(b.x), y.min(b.y)];
         [left, top, (x + w).max(b.x + b.w) - left, (y + h).max(b.y + b.h) - top]
     } else {
-        containing_rect(arena, cb)?
+        containing_rect(arena, block)?
     };
     let port = scrollport(arena, id)?;
+    // (…the sticky boxes it is in having carried it, and its containing block)
+    let port = [port[0] - carried[0], port[1] - carried[1], port[2], port[3]];
     let style = box_style(arena, id)?;
     let pos = style.get_position();
     let inset = |v, basis: f64| {
@@ -295,32 +324,26 @@ fn sticky_delta(arena: &RealmArena, id: NodeId) -> Option<[f64; 2]> {
     };
     let (top, bottom) = (inset(&pos.top, port[3]), inset(&pos.bottom, port[3]));
     let (left, right) = (inset(&pos.left, port[2]), inset(&pos.right, port[2]));
-    let [mut dx, mut dy] = [0.0f64; 2];
-    // (…a far-side inset pulls the box back only where it moves it at all: the near side's offset otherwise stands)
-    let pull = |d: f64, to: f64| match d.min(to) {
-        m if m != 0.0 && !m.is_nan() => m,
-        _ => d,
+    // (…and where both hold it in less room than it takes, the end one gives way: "the effective end-edge inset in the
+    // affected axis is reduced … where end is interpreted relative to the writing mode of the containing block")
+    let held = |least: Option<f64>, most: Option<f64>, from_most: bool| {
+        let [least, most] = [least.unwrap_or(f64::NEG_INFINITY), most.unwrap_or(f64::INFINITY)];
+        if from_most { 0.0f64.max(least).min(most) } else { 0.0f64.min(most).max(least) }
     };
-    if let Some(top) = top {
-        dy = dy.max(port[1] + top - b.y);
-    }
-    if let Some(bottom) = bottom {
-        dy = pull(dy, port[1] + port[3] - bottom - b.h - b.y);
-    }
-    if let Some(left) = left {
-        dx = dx.max(port[0] + left - b.x);
-    }
-    if let Some(right) = right {
-        dx = pull(dx, port[0] + port[2] - right - b.w - b.x);
-    }
-    // …never past its containing block: a sticky box leaves with it rather than outliving it — and only in an axis it
-    // has an inset in, since an axis with none never moves (§3.4: clamping an unmoved axis against the block SHIFTED a
-    // box whose static position overflowed it).
+    let wm = box_style(arena, block)?.writing_mode;
+    let from_right = if wm.is_vertical() { wm.is_vertical_rl() } else { !wm.is_bidi_ltr() };
+    let from_bottom = wm.is_vertical() && !wm.is_inline_tb();
+    let mut dx = held(left.map(|left| port[0] + left - b.x), right.map(|right| port[0] + port[2] - right - b.w - b.x), from_right);
+    let mut dy = held(top.map(|top| port[1] + top - b.y), bottom.map(|bottom| port[1] + port[3] - bottom - b.h - b.y), from_bottom);
+    // …never past its containing block, its margins with it but for what of them is out of it already: a sticky box leaves
+    // with it rather than outliving it — and only in an axis it has an inset in, since an axis with none never moves (§3.4:
+    // clamping an unmoved axis against the block SHIFTED a box whose static position overflowed it).
+    let [mt, mr, mb, ml] = b.edges.map_or([0.0; 4], |e| [e[8], e[9], e[10], e[11]]);
     if top.is_some() || bottom.is_some() {
-        dy = dy.min(cb[1] + cb[3] - (b.y + b.h)).max(cb[1] - b.y);
+        dy = dy.clamp((cb[1] - b.y + mt).min(0.0), (cb[1] + cb[3] - mb - b.y - b.h).max(0.0));
     }
     if left.is_some() || right.is_some() {
-        dx = dx.min(cb[0] + cb[2] - (b.x + b.w)).max(cb[0] - b.x);
+        dx = dx.clamp((cb[0] - b.x + ml).min(0.0), (cb[0] + cb[2] - mr - b.x - b.w).max(0.0));
     }
     (dx != 0.0 || dy != 0.0).then_some([dx, dy])
 }
@@ -581,7 +604,8 @@ pub(crate) fn offsets(arena: &RealmArena, id: NodeId) -> Option<[f64; 5]> {
             _ => [0.0, 0.0],
         },
         Some(p) => {
-            let [bx, by] = offset_origin(arena, p)?;
+            // (…which carries it as far as it has stuck itself)
+            let [bx, by] = first_corner(arena, p)?;
             // (…and a NON-ATOMIC inline offsetParent's BORDER edge: a positioned `<span style="border: 5px">` puts a child
             // at its own border edge 5 from it, where an `inline-block` in the same shape says 0)
             let inline = box_style(arena, p).is_some_and(|s| non_replaced_inline(arena, p, &s));
@@ -596,20 +620,21 @@ pub(crate) fn offsets(arena: &RealmArena, id: NodeId) -> Option<[f64; 5]> {
 // not the union, whose left edge is the leftmost line's (Chrome: a link 36px into a line that wraps is at 36, its
 // bounding rect at 0) — moved by how far it has stuck if it is sticky (`rect.top + scrollY` stays its `offsetTop`).
 fn offset_origin(arena: &RealmArena, id: NodeId) -> Option<[f64; 2]> {
+    let [x, y] = first_corner(arena, id)?;
+    let [dx, dy] = sticky_delta(arena, id).unwrap_or([0.0; 2]);
+    Some([x + dx, y + dy])
+}
+fn first_corner(arena: &RealmArena, id: NodeId) -> Option<[f64; 2]> {
     let style = box_style(arena, id)?;
     if is_boxless(arena, id, &style) {
         return None;
     }
     let node = arena.get(id)?;
-    let [x, y] = match laid_frags(arena, node).filter(|f| f.len() > 1) {
-        Some(frags) => [frags[0][0], frags[0][1]],
-        None => {
-            let [x, y, _, _] = placed_box(arena, id)?;
-            [x, y]
-        }
-    };
-    let [dx, dy] = sticky_delta(arena, id).unwrap_or([0.0; 2]);
-    Some([x + dx, y + dy])
+    if let Some(frags) = laid_frags(arena, node).filter(|f| f.len() > 1) {
+        return Some([frags[0][0], frags[0][1]]);
+    }
+    let [x, y, _, _] = placed_box(arena, id)?;
+    Some([x, y])
 }
 // CSSOM View's `offsetParent`: none for the root, the body, and a FIXED box no ancestor is the containing block of
 // (Chrome: null, and `left: 40px` as its offsetLeft whatever it sits in); else the nearest FLAT-TREE ancestor that is
