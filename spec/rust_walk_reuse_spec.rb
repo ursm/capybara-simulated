@@ -701,4 +701,35 @@ RSpec.describe 'the Rust walk puts back what did not change', engine_global: tru
       expect(passes_of(body, write, prepare: prepare.to_s)).to match([be_positive, true])
     end
   end
+
+  # An inline fieldset is laid out as the lines break it, no box of its own, and is transformed as one all the same (Chrome:
+  # 63.83 wide of 51.99): on a page that transforms nothing else, too.
+  it 'transforms an inline fieldset alone on its page' do
+    page = ->(more) { session(%(<fieldset id="t" style="display:inline;rotate:30deg">text</fieldset>#{more})) }
+    read = '(() => { const r = document.getElementById("t").getBoundingClientRect(); return [r.x, r.y, r.width, r.height, document.getElementById("t").offsetWidth]; })()'
+    got  = page.call('').evaluate_script(read)
+    expect(got).to eq(page.call('<p style="translate:0 1px">z</p>').evaluate_script(read))
+    expect(got[2]).to be > got[4]
+  end
+
+  # What a hit test reads of a box's style the walk read for it (walk.rs `Traits`): a class that changes it alone.
+  it 'hits by the order and the skipping of a class' do
+    s = session(<<~HTML)
+      <style>
+        #f { display: grid } #f > div { grid-area: 1 / 1; height: 20px } .late { order: 1 }
+        #c { height: 20px } .skip { content-visibility: hidden }
+      </style>
+      <div id="f"><div id="a">a</div><div id="b">b</div></div><div id="c"><div id="d">d</div></div>
+    HTML
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const hits = () => [document.elementFromPoint(2, 5).id, document.elementFromPoint(2, 25).id];
+        const out = [hits()];
+        a.className = 'late'; c.className = 'skip'; out.push(hits());
+        a.className = ''; c.className = ''; out.push(hits());
+        return out;
+      })()
+    JS
+    expect(got).to eq([%w[b d], %w[a c], %w[b d]])
+  end
 end

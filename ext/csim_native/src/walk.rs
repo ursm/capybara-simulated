@@ -439,12 +439,46 @@ pub(crate) const CONTROL_VALUE: u8 = 4;
 // for one a subtree was walked from — where its records and streams ended when the walk returned from it; for a block
 // child of a block container, what its walk read from outside it (`Ctx`) and the floats its formatting context had
 // placed when it was done. A subtree emits all it emits between its root going in and the walk returning from it.
+// …and what the geometry asks of its box that no layout reads (`Traits`).
 #[derive(Clone, Copy)]
 pub(crate) struct Extent {
     pub(crate) start: [usize; 3],
     pub(crate) end: Option<[usize; 4]>,
     pub(crate) ctx: Option<Ctx>,
     pub(crate) saw_out: (bool, bool),
+    pub(crate) traits: Traits,
+}
+
+// What the geometry asks of every box's style, read once as its record goes in — a box's own then (`layout::Box`), where a
+// look-up of its style for each cost a page that measures its overflow a twentieth of its layout: its computed `position`
+// and the `TRAIT_*` it has. (…no change of one goes without a walk of its record: each is a change of its style's
+// that `layout_relevant_change` has it stamped for, or of an attribute of its element, a `<details>`'s `open`, whose write
+// stamps it)
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) struct Traits {
+    pub(crate) position: u8,
+    pub(crate) flags: u8,
+}
+impl Traits {
+    fn of(arena: &RealmArena, id: NodeId, style: &ComputedValues) -> Traits {
+        use crate::layout::{TRAIT_NO_MARGINS, TRAIT_ORDERS, TRAIT_SKIPS, TRAIT_TRANSFORMS};
+        let b = style.get_box();
+        let foreign = arena.get(id).is_some_and(crate::svg_geometry::is_foreign_object);
+        let mut flags = 0;
+        if foreign || crate::geometry::has_transform(b) {
+            flags |= TRAIT_TRANSFORMS;
+        }
+        if !crate::geometry::margin_box_applies(arena, id, style) {
+            flags |= TRAIT_NO_MARGINS;
+        }
+        if !matches!(crate::rendered::contents_skipped_in(arena, id, Some(style)), crate::rendered::Skips::None) {
+            flags |= TRAIT_SKIPS;
+        }
+        if matches!(b.clone_display().inside(), DisplayInside::Flex | DisplayInside::Grid | DisplayInside::WebkitBox) {
+            flags |= TRAIT_ORDERS;
+        }
+        Traits { position: position_code(b.clone_position()), flags }
+    }
 }
 
 // What the walk of a container's child box (`Part`) reads from outside the child's subtree, which splicing it back from
@@ -2260,7 +2294,10 @@ fn compressible(rec: &Input, node: &crate::dom::NodeData, style: &ComputedValues
 impl<'a> Walk<'a> {
     // A record goes in — and where each stream stands as it does (`Extent`).
     fn push_record(&mut self, rec: Input) {
-        self.extents.push(Extent { start: self.stream_ends(), end: None, ctx: None, saw_out: (false, false) });
+        // (…an anonymous box's none)
+        let element = NodeId::from_i64(rec.nid as i64).filter(|_| rec.nid >= 0.0);
+        let traits = element.and_then(|id| Some(Traits::of(self.arena, id, &*self.raw_style(id).ok()?)));
+        self.extents.push(Extent { start: self.stream_ends(), end: None, ctx: None, saw_out: (false, false), traits: traits.unwrap_or_default() });
         self.inputs.push(rec);
     }
     // Where the run, grid and inline streams stand.

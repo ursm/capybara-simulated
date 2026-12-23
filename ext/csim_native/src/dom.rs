@@ -1452,6 +1452,9 @@ pub(crate) struct RealmState {
     pub(crate) layout_pass: u64,
     // …whether it laid out any `<foreignObject>`: a box inside elements that have none.
     pub(crate) foreign_laid: bool,
+    // …and whether it laid out a box that has a transform (`layout::TRAIT_TRANSFORMS`): the geometry of a page of none maps
+    // no point through one (geometry.rs `transform_chain`).
+    pub(crate) transform_laid: bool,
     // …and the tracks it sized each grid container's grid with, by the container (`layout::grid::UsedTracks`): what
     // `getComputedStyle` reports of its `grid-template-columns` / `-rows` (resolved.rs). Empty on a page with no grid.
     pub(crate) grid_tracks: rustc_hash::FxHashMap<NodeId, crate::layout::grid::UsedTracks>,
@@ -1842,6 +1845,7 @@ impl RealmArena {
         self.layouts += 1;
         self.state.layout_pass = self.layouts;
         self.state.foreign_laid = false;
+        self.state.transform_laid = false;
         self.state.grid_tracks.clear();
         self.state.column_gaps.clear();
         self.state.tall_glyphs.clear();

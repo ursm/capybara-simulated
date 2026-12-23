@@ -259,6 +259,7 @@ fn reaches(inputs: &[Input], extents: &[Extent], ends: &[usize]) -> Vec<Reach> {
 #[derive(Clone, Copy)]
 pub(crate) struct Walked<'a> {
     inputs: &'a [Input],
+    extents: &'a [Extent],
     runs: &'a [Run],
     run_texts: &'a [RunText],
     grids: &'a [f64],
@@ -267,17 +268,17 @@ pub(crate) struct Walked<'a> {
 }
 impl<'a> From<&'a crate::walk::Built> for Walked<'a> {
     fn from(b: &'a crate::walk::Built) -> Self {
-        Walked { inputs: &b.inputs, runs: &b.runs, run_texts: &b.run_texts, grids: &b.grids, inlines: &b.inlines, inline_nids: &b.inline_nids }
+        Walked { inputs: &b.inputs, extents: &b.extents, runs: &b.runs, run_texts: &b.run_texts, grids: &b.grids, inlines: &b.inlines, inline_nids: &b.inline_nids }
     }
 }
 impl<'a> From<&'a Prior> for Walked<'a> {
     fn from(p: &'a Prior) -> Self {
-        Walked { inputs: &p.inputs, runs: &p.runs, run_texts: &p.run_texts, grids: &p.grids, inlines: &p.inlines, inline_nids: &p.inline_nids }
+        Walked { inputs: &p.inputs, extents: &p.extents, runs: &p.runs, run_texts: &p.run_texts, grids: &p.grids, inlines: &p.inlines, inline_nids: &p.inline_nids }
     }
 }
 // Where a pass that reused the last one's differs from one walked whole (`CSIM_NL_REUSE_VERIFY`) — a walk that spliced
 // subtrees back, or the pass left standing for it (`WalkReuse::stands`), `how` it came by them: None where it does not, in
-// anything the layout reads.
+// anything the layout or the geometry reads.
 pub(crate) fn reuse_mismatch<'a>(a: impl Into<Walked<'a>>, b: impl Into<Walked<'a>>, how: &str) -> Option<String> {
     let (a, b) = (a.into(), b.into());
     if a.inputs.len() != b.inputs.len() || a.runs.len() != b.runs.len() || a.grids.len() != b.grids.len() || a.inlines.len() != b.inlines.len() {
@@ -286,7 +287,7 @@ pub(crate) fn reuse_mismatch<'a>(a: impl Into<Walked<'a>>, b: impl Into<Walked<'
             a.inputs.len(), a.runs.len(), a.grids.len(), a.inlines.len(), b.inputs.len(), b.runs.len(), b.grids.len(), b.inlines.len()
         ));
     }
-    if let Some(k) = (0..a.inputs.len()).find(|&k| !a.inputs[k].same(&b.inputs[k])) {
+    if let Some(k) = (0..a.inputs.len()).find(|&k| !a.inputs[k].same(&b.inputs[k]) || a.extents[k].traits != b.extents[k].traits) {
         return Some(format!("record {k} (nid {}) {how} differently", a.inputs[k].nid));
     }
     if let Some(k) = (0..a.runs.len()).find(|&k| !a.runs[k].same(&b.runs[k]) || a.run_texts[k] != b.run_texts[k]) {

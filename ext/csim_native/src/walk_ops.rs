@@ -334,6 +334,7 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
         on_deep_stack(|| crate::layout::layout_block(inputs, &runs, &run_texts, &grids, &inlines, &maths.values, f64::NAN, f64::NAN, basis.w, basis.h, icb_wm, root_rtl))
     });
     let mismatch = measure.mismatch.take().or_else(|| out.differs_from(&afresh?));
+    let traits: Vec<walk::Traits> = extents.iter().map(|e| e.traits).collect();
     let reuse = dom(scope).walk_reuse.entry(cid).or_default();
     reuse.measure = measure;
     reuse.maths = maths;
@@ -354,17 +355,14 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
         return Ok(Pass::Mismatch(why));
     }
     let crate::layout::Outcome::LaidOut(mut laid) = out else { return Ok(Pass::Declined("native declined".to_owned())) };
-    // (…and each box's `position`, which the walk read off the same style: the writer's own question of it, answered
-    // by the style engine here — and the root and the viewport the geometry reads the boxes against)
+    // (…and what the walk read of each box's style for the geometry)
+    for (b, traits) in laid.boxes.iter_mut().zip(traits) {
+        (b.position, b.traits) = (traits.position, traits.flags);
+    }
     // (…each scroller's anchor held on the boxes this pass replaces, and the offsets it moved its scrollers to on them:
     // scroll_anchoring.rs)
     let mut anchored = Vec::new();
     if let Some(arena) = dom(scope).arena.enter_known(cid) {
-        for b in laid.boxes.iter_mut().filter(|b| b.nid >= 0.0) {
-            b.position = NodeId::from_i64(b.nid as i64)
-                .and_then(|id| crate::geometry::box_style(arena, id))
-                .map_or(0, |s| walk::position_code(s.get_box().clone_position()));
-        }
         crate::scroll_anchoring::hold(arena);
         arena.begin_layout(root, [basis.w, basis.h]);
         crate::geometry::store_layout(arena, &laid, &inputs, &inline_nids, &tall);

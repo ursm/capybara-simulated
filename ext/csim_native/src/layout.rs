@@ -1596,9 +1596,10 @@ pub(crate) struct Box {
     pub(crate) cb: i32,
     pub(crate) cb_inline: i32,
     pub(crate) static_axes: u8,
-    // Its computed `position` (`POSITION_*`), stamped by the walk's build (`walk_ops::layout_build`); 0 where the pass
-    // that built it set none.
+    // Its computed `position` (`POSITION_*`) and what else of its style the geometry asks of every box (`TRAIT_*`), as the
+    // walk read them (walk.rs `Traits`); 0 where the pass that built it set none.
     pub(crate) position: u8,
+    pub(crate) traits: u8,
     // …and how it clips its content (`Input::clip`).
     pub(crate) clip: u8,
     // The rectangle its LINES' content covers, `[left, top, right, bottom]` from its border box's origin — what of it
@@ -1636,9 +1637,15 @@ impl Box {
     }
     // …and the box of node `nid` at `[x, y, w, h]`, and nothing else about it.
     pub(crate) fn at(nid: f64, [x, y, w, h]: [f64; 4]) -> Box {
-        Box { nid, x, y, w, h, first_baseline: None, last_baseline: None, inline_block_baseline: None, orthogonal_baselines: [None; 2], natural_h: None, clamped_h: false, cb_w: None, used_margins: None, rel: [0.0; 2], edges: None, out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None, legend: false, legend_spill: 0.0 }
+        Box { nid, x, y, w, h, first_baseline: None, last_baseline: None, inline_block_baseline: None, orthogonal_baselines: [None; 2], natural_h: None, clamped_h: false, cb_w: None, used_margins: None, rel: [0.0; 2], edges: None, out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, traits: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None, legend: false, legend_spill: 0.0 }
     }
 }
+// A box's style declares a transform, or its element is drawn under one of its own (a `<foreignObject>`); it has no margin
+// box; it skips its contents; it may paint its children in an order of their own (`order`: a flex, grid or legacy box).
+pub(crate) const TRAIT_TRANSFORMS: u8 = 1;
+pub(crate) const TRAIT_NO_MARGINS: u8 = 2;
+pub(crate) const TRAIT_SKIPS: u8 = 4;
+pub(crate) const TRAIT_ORDERS: u8 = 8;
 pub(crate) const CLIP_X: u8 = 1;
 pub(crate) const CLIP_Y: u8 = 2;
 pub(crate) const CLIP_SCROLLS: u8 = 4;
