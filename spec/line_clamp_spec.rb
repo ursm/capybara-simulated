@@ -88,8 +88,8 @@ RSpec.describe 'line clamping' do
     # The lines of an independent formatting context are not the container's (§5.2): an inline-block's three are one line
     # of the container, and a flex child's are none (Chrome 88 and 110; Firefox likewise in its lines)
     "skips an inline-block's lines" => [wrap("#{LINE_CLAMP_STYLE};overflow:hidden", '<span style="display:inline-block">aa<br>bb<br>cc</span> dd<br>ee<br>ff'), [88, 110, 88]],
-    "skips a flex child's lines" => [wrap("#{LINE_CLAMP_STYLE};overflow:hidden", '<div style="display:flex">aa<br>bb<br>cc</div>dd<br>ee<br>ff'), [110, 110, 110]],
-    'counts lines after a block' => [wrap("#{LINE_CLAMP_STYLE};-webkit-line-clamp:3", '<div style="height:30px"></div>aa<br>bb<br>cc<br>dd'), [96, 96, 96]],
+    "skips a flex child's lines" => [wrap("#{LINE_CLAMP_STYLE};overflow:hidden", '<div style="display:flex">aa<br>bb<br>cc</div>dd<br>ee<br>ff'), [110, 132, 110]],
+    'counts lines after a block' => [wrap("#{LINE_CLAMP_STYLE};-webkit-line-clamp:3", '<div style="height:30px"></div>aa<br>bb<br>cc<br>dd'), [96, 118, 96]],
     # A float after the clamp point is suppressed with the rest, and no float makes a line-clamp container taller (§5.3.1
     # "visually clipped to the … block-end content edge"), though it scrolls: Chrome 122, Firefox likewise (117).
     'leaves a float out' => [wrap("#{LINE_CLAMP_STYLE};overflow:hidden", 'aa<br>bb<div style="float:left;height:100px;width:20px"></div><br>cc'), [44, 122, 44]]

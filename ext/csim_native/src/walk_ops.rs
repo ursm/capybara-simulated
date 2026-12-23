@@ -281,7 +281,7 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
         Outcome::NeedsBoxes(_) => unreachable!("the loop above made every generated box the walk asked for"),
         Outcome::NeedsFaces => unreachable!("a walk that needs faces is told them and walked again"),
     };
-    let walk::Built { mut inputs, runs, run_texts, inlines, grids, anon, inline_nids, extents, spliced, walked, paint, counted } = built;
+    let walk::Built { mut inputs, runs, run_texts, inlines, grids, inline_nids, extents, spliced, walked, paint, counted } = built;
     // The layout of every subtree built as the last pass built it is the measure cache's to put back (`walk_reuse`), its
     // text pieces with it (`layout::Measured::texts`).
     let reuse = dom(scope).walk_reuse.entry(cid).or_default();
@@ -315,7 +315,6 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
         grids,
         inlines,
         extents,
-        anon: anon.clone(),
         inline_nids: inline_nids.clone(),
         walked,
         paint,
@@ -339,7 +338,7 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
         }
         crate::scroll_anchoring::hold(arena);
         arena.begin_layout(root, [basis.w, basis.h]);
-        crate::geometry::store_layout(arena, &laid, &inline_nids, &anon);
+        crate::geometry::store_layout(arena, &laid, &inputs, &inline_nids);
         anchored = crate::scroll_anchoring::adjust(arena);
         // (…and where its text is, with the runs the walk kept: text_geometry.rs)
         *arena.text_geometry.borrow_mut() = Some(crate::text_geometry::TextGeometry::new(arena.layout_pass, walked, std::mem::take(&mut laid.texts)));

@@ -395,9 +395,7 @@ pub(crate) struct Built {
     pub(crate) run_texts: Vec<RunText>,
     pub(crate) inlines: Vec<InlineBox>,
     pub(crate) grids: Vec<f64>,
-    // …and what names each box to the JS side: the anonymous ones as `[record, kind, container nid, ordinal]`, and
-    // the element each inline table entry is of, by nid.
-    pub(crate) anon: Vec<[f64; 4]>,
+    // …and the element each inline table entry is of, by nid.
     pub(crate) inline_nids: Vec<f64>,
     // …and what each record's subtree was (`Extent`), the subtrees spliced back from the last pass rather than walked
     // (`Splice`), and the layout epoch the walk began at (`RealmArena::begin_layout_walk`) — for `walk_reuse`.
@@ -505,7 +503,6 @@ pub(crate) struct Prior {
     pub(crate) grids: Vec<f64>,
     pub(crate) inlines: Vec<InlineBox>,
     pub(crate) extents: Vec<Extent>,
-    pub(crate) anon: Vec<[f64; 4]>,
     pub(crate) inline_nids: Vec<f64>,
     pub(crate) by_nid: FxHashMap<u64, usize>,
     pub(crate) ends: Vec<usize>,
@@ -629,7 +626,6 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
         inline_of: FxHashMap::default(),
         inline_cbs: Vec::new(),
         collapse: FxHashMap::default(),
-        anon: Vec::new(),
         extents: Vec::new(),
         prior,
         spliced: Vec::new(),
@@ -677,7 +673,6 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
             inlines: walk.inlines,
             grids: walk.grids,
             inline_nids: walk.inline_nids,
-            anon: walk.anon,
             extents: walk.extents,
             spliced: walk.spliced,
             walked,
@@ -962,10 +957,6 @@ struct Walk<'a> {
     // A collapsing table's cells, each with the half-borders the grid resolved for it (`ensureCollapseBorders`), top
     // right bottom left: what its record carries in place of its own borders.
     collapse: FxHashMap<NodeId, [f64; 4]>,
-    // The ANONYMOUS cells and items the pass holds, each by its record — which kind (1 a table's cell, 2 a flex or grid
-    // container's item), its container, and which of the container's anonymous ones it is: what names it to the JS
-    // side, whose memoised object it is (`tableGrid` / `boxItems`).
-    anon: Vec<[f64; 4]>,
     // What each record's subtree was (`Built::extents`).
     extents: Vec<Extent>,
     // The last kept pass, which an unchanged subtree is spliced back from (`splice`) — None where there is none, or
@@ -1741,9 +1732,7 @@ enum FlexItem {
     Element(NodeId),
     Contents(Vec<NodeId>),
     SummaryLine,
-    // (…and which of the container's anonymous items it is, counted in document order: what names it to the JS side,
-    // whose `boxItems` counts the same one)
-    Text(Vec<NodeId>, u32),
+    Text(Vec<NodeId>),
 }
 
 // A resolved `vertical-align`: its mode and the shift it carries.
@@ -1881,7 +1870,6 @@ impl Splitting {
 #[derive(Clone)]
 struct Mark {
     inputs: usize,
-    anon: usize,
     runs: usize,
     grids: usize,
     spliced: usize,
@@ -3090,7 +3078,7 @@ impl<'a> Walk<'a> {
     // walked, where nothing in its flat subtree has changed since that pass began (`NodeData::stamp`) and nothing its walk
     // read from outside it has either (`Ctx`): its records, runs, grid values and inline entries as they were, every
     // position moved to where they go now — its records' parents, run and grid starts and containing blocks inside it, its
-    // runs' records and inline entries — the anonymous boxes and inline boxes it holds named to the JS side again, and the
+    // runs' records and inline entries — the inline boxes it holds tabled again, and the
     // floats its formatting context had placed when it was done. False where it cannot be, for the caller to walk it.
     // (Never the `<body>`, whose formatting context reads the root's `overflow`, and never a `<legend>`, which its
     // SIBLINGS make its fieldset's rendered legend or not — a change no stamp of its own records.)
@@ -3182,9 +3170,6 @@ impl<'a> Walk<'a> {
             if let Some(el) = NodeId::from_i64(prior.inline_nids[l] as i64).filter(|_| prior.inline_nids[l] >= 0.0) {
                 self.note_tabled(el, (l as i32 + d_inl) as usize);
             }
-        }
-        for row in prior.anon.iter().filter(|r| (j..end).contains(&(r[0] as usize))) {
-            self.anon.push([row[0] + d_rec as f64, row[1], row[2], row[3]]);
         }
         self.rec_index.insert(c, at as i32);
         self.saw_float = was.saw_out;
@@ -4263,8 +4248,7 @@ impl<'a> Walk<'a> {
             });
             let run = std::mem::take(run);
             if kept {
-                let ordinal = items.iter().filter(|(_, it)| matches!(it, FlexItem::Text(..))).count() as u32;
-                items.push((anonymous_order, FlexItem::Text(run, ordinal)));
+                items.push((anonymous_order, FlexItem::Text(run)));
             }
         };
         if self.lacks_summary(id) {
@@ -4607,20 +4591,18 @@ impl<'a> Walk<'a> {
             self.grids.push(spec[k]);
             self.grids.push(pct[k]);
         }
-        // The rows, grouped as their groups hold them, in render order (header, body, footer) — the anonymous cells among
-        // them counted in that order, as `tableGrid` lists them.
-        let mut anon_cells = 0u32;
+        // The rows, grouped as their groups hold them, in render order (header, body, footer).
         let mut i = 0;
         while i < grid.rows.len() {
             let Some(gi) = grid.rows[i].group else {
-                self.table_row(&grid, i, idx, style, &mut anon_cells)?;
+                self.table_row(&grid, i, idx, style)?;
                 i += 1;
                 continue;
             };
             let g = grid.groups[gi].el;
             let at = self.table_part(g, idx, crate::layout::DISPLAY_TABLE_ROW_GROUP)?;
             while i < grid.rows.len() && grid.rows[i].group == Some(gi) {
-                self.table_row(&grid, i, at, style, &mut anon_cells)?;
+                self.table_row(&grid, i, at, style)?;
                 i += 1;
             }
         }
@@ -4854,7 +4836,7 @@ impl<'a> Walk<'a> {
         Ok(())
     }
     // A row and its cells.
-    fn table_row(&mut self, grid: &TableGrid, i: usize, parent: i32, table_style: &ComputedValues, anon_cells: &mut u32) -> Step {
+    fn table_row(&mut self, grid: &TableGrid, i: usize, parent: i32, table_style: &ComputedValues) -> Step {
         let row = &grid.rows[i];
         let at = match row.el {
             Some(el) => {
@@ -4901,8 +4883,7 @@ impl<'a> Walk<'a> {
                     (cell_valign(&cs), size_lp(&cs.get_position().width).and_then(plain_percentage).unwrap_or(f64::NAN), self.pct_height_child(*c)?)
                 }
                 CellEl::Anon(run) => {
-                    self.anonymous_cell(grid.table, grid.container, at, table_style, run, cell.halves, *anon_cells)?;
-                    *anon_cells += 1;
+                    self.anonymous_cell(grid.container, at, table_style, run, cell.halves)?;
                     let mut any = false;
                     for &k in run {
                         any |= self.pct_height_in(k)?;
@@ -4924,14 +4905,8 @@ impl<'a> Walk<'a> {
     // An ANONYMOUS cell around a run of a row's stray content (`anonTableCell`): no element, the TABLE's inherited
     // style, and the run as its children.
     // (…in a collapsing table it is a collapse cell with no borders of its own, holding the halves the grid gave it)
-    // (…named to the JS side by its table and ordinal, where it has a table element: one in an ANONYMOUS table is a box the
-    // JS side has no object for, and needs none — it paints nothing of its own)
-    #[allow(clippy::too_many_arguments)]
-    fn anonymous_cell(&mut self, table: Option<NodeId>, container: NodeId, parent: i32, style: &ComputedValues, run: &[NodeId], halves: Option<[f64; 4]>, ordinal: u32) -> Step {
+    fn anonymous_cell(&mut self, container: NodeId, parent: i32, style: &ComputedValues, run: &[NodeId], halves: Option<[f64; 4]>) -> Step {
         let at = self.inputs.len() as i32;
-        if let Some(table) = table {
-            self.anon.push([at as f64, 1.0, table.to_f64(), ordinal as f64]);
-        }
         let mut rec = Input { height_adjoins: true, minh_adjoins: true, bottom_adjoins: true, ..self.anonymous_record(container, parent, style) };
         if let Some(halves) = halves {
             [rec.bt, rec.br, rec.bb, rec.bl] = halves;
@@ -5176,7 +5151,7 @@ impl<'a> Walk<'a> {
     fn anonymous_item(&mut self, container: NodeId, parent: i32, style: &ComputedValues, item: &FlexItem) -> Step {
         let at = self.inputs.len();
         match item {
-            FlexItem::Text(run, ordinal) => self.text_item(container, parent, style, run, *ordinal)?,
+            FlexItem::Text(run) => self.text_item(container, parent, style, run)?,
             FlexItem::Contents(kids) => self.contents_block(container, parent, style, kids)?,
             FlexItem::SummaryLine => self.summary_line(container, parent, style)?,
             FlexItem::Element(_) => unreachable!("an element's record is its own"),
@@ -5189,9 +5164,8 @@ impl<'a> Walk<'a> {
         Ok(())
     }
     // …the one around a run of the container's bare text: its record (nid −1), and its lines.
-    fn text_item(&mut self, container: NodeId, parent: i32, style: &ComputedValues, run: &[NodeId], ordinal: u32) -> Step {
+    fn text_item(&mut self, container: NodeId, parent: i32, style: &ComputedValues, run: &[NodeId]) -> Step {
         let at = self.inputs.len() as i32;
-        self.anon.push([at as f64, 2.0, container.to_f64(), ordinal as f64]);
         self.push_record(Input { height_adjoins: true, minh_adjoins: true, bottom_adjoins: true, ..self.anonymous_record(container, parent, style) });
         let ws_mode = ws_mode_of(style)?;
         let mut inline = false;
@@ -5216,7 +5190,6 @@ impl<'a> Walk<'a> {
     fn mark(&self) -> Mark {
         Mark {
             inputs: self.inputs.len(),
-            anon: self.anon.len(),
             runs: self.runs.len(),
             grids: self.grids.len(),
             spliced: self.spliced.len(),
@@ -5232,7 +5205,6 @@ impl<'a> Walk<'a> {
     fn rollback(&mut self, m: Mark) {
         self.inputs.truncate(m.inputs);
         self.extents.truncate(m.inputs);
-        self.anon.truncate(m.anon);
         self.runs.truncate(m.runs);
         self.run_texts.truncate(m.runs);
         self.grids.truncate(m.grids);

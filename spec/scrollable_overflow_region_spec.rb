@@ -485,4 +485,16 @@ RSpec.describe 'the scrollable overflow region' do
     session.visit '/'
     expect(session.evaluate_script('[[20, 20], [100, 20]].map(([x, y]) => document.elementFromPoint(x, y).id)')).to eq(['c', ''])
   end
+
+  # …and the lines a block wraps in a box of no element, beside its block children, are its content as any others.
+  it 'counts the lines beside block children' do
+    expect_regions(
+      '<div class="m" style="overflow:auto;width:100px;height:100px"><div style="height:20px"></div><div style="width:50px"><b>aaaaaaaaaaaaaaa</b><p></p></div></div>' =>
+        [[144, 100]],
+      '<div class="m" style="overflow:auto;width:100px;height:100px;display:flex"><div style="flex:none;width:80px"></div>aaaaaaaaaa</div>' =>
+        [[176, 100]],
+      '<div class="m" style="overflow:auto;height:30px"><div style="height:5px">a<p style="margin:0">b</p>c</div></div>' =>
+        [[1024, 66]]
+    )
+  end
 end

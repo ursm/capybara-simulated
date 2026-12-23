@@ -370,10 +370,10 @@ pub(crate) fn content_box(b: &Box) -> [f64; 4] {
 // What a pass laid out, kept on the nodes for the geometry: each record's box (`NodeData::layout_box`), each INLINE
 // box's fragments in place of one, off its fragment rows `[inline index, x, y, w, h]` and the node each inline entry is
 // (`inline_nids`, `NodeData::layout_frags`), each out-of-flow box's containing block, which its record names by its own
-// index (`NodeData::containing_block`), and each container's anonymous boxes, named in `anon` as `[record, kind,
-// container nid, ordinal]` (`NodeData::anon_boxes`) — all of it the current layout's (`laid_at`) — and each grid
+// index (`NodeData::containing_block`), and each element's anonymous boxes, its own by the records of `inputs`
+// (`NodeData::anon_boxes`) — all of it the current layout's (`laid_at`) — and each grid
 // container's tracks (`RealmState::grid_tracks`) and each multi-column one's gaps (`RealmState::column_gaps`).
-pub(crate) fn store_layout(arena: &mut RealmArena, laid: &crate::layout::Laid, inline_nids: &[f64], anon: &[[f64; 4]]) {
+pub(crate) fn store_layout(arena: &mut RealmArena, laid: &crate::layout::Laid, inputs: &[crate::layout::Input], inline_nids: &[f64]) {
     let pass = arena.layout_pass;
     let nid = |v: f64| NodeId::from_i64(v as i64).filter(|_| v >= 0.0);
     let mut by_inline: Vec<Vec<[f64; 4]>> = vec![Vec::new(); inline_nids.len()];
@@ -414,15 +414,19 @@ pub(crate) fn store_layout(arena: &mut RealmArena, laid: &crate::layout::Laid, i
         }
     }
     arena.foreign_laid = laid.boxes.iter().any(|b| b.out_of_flow == crate::layout::OOF_FOREIGN);
-    let mut anon_of: rustc_hash::FxHashMap<NodeId, Vec<[f64; 4]>> = rustc_hash::FxHashMap::default();
-    for &[record, _, container, _] in anon {
-        if let (Some(b), Some(container)) = (laid.boxes.get(record as usize), nid(container)) {
-            anon_of.entry(container).or_default().push([b.x, b.y, b.w, b.h]);
+    let element_around = |record: usize| std::iter::successors(inputs.get(record), |r| inputs.get(r.parent as usize)).find_map(|r| nid(r.nid));
+    let mut anonymous: Vec<(NodeId, [f64; 4])> = Vec::new();
+    for (record, b) in laid.boxes.iter().enumerate().filter(|(_, b)| b.nid < 0.0) {
+        if let Some(container) = element_around(record) {
+            anonymous.push((container, [b.x, b.y, b.w, b.h]));
+            // (…and its lines, as far as they reach past it)
+            anonymous.extend(b.line_rect.map(|[l, t, r, bottom]| (container, [b.x + l, b.y + t, r - l, bottom - t])));
         }
     }
-    for (container, boxes) in anon_of {
-        if let Some(node) = arena.get_mut_quietly(container) {
-            node.anon_boxes = Some(boxes.into_boxed_slice());
+    anonymous.sort_by_key(|&(container, _)| container.idx);
+    for boxes in anonymous.chunk_by(|a, b| a.0 == b.0) {
+        if let Some(node) = arena.get_mut_quietly(boxes[0].0) {
+            node.anon_boxes = Some(boxes.iter().map(|&(_, rect)| rect).collect());
         }
     }
     // (…a box broken over columns keeps its pieces beside it, as an inline box does its fragments)
@@ -435,9 +439,8 @@ pub(crate) fn store_layout(arena: &mut RealmArena, laid: &crate::layout::Laid, i
     arena.column_gaps = laid.columns.gaps.iter().filter_map(|(record, gaps)| Some((of(*record)?, gaps.clone()))).collect();
     arena.stitched = laid.columns.stitched.iter().filter_map(|&(record, stitched)| Some((of(record)?, stitched))).collect();
     if !arena.stitched.is_empty() {
-        let records: rustc_hash::FxHashMap<usize, crate::layout::Stitched> = laid.columns.stitched.iter().copied().collect();
-        for &[record, _, container, _] in anon {
-            let (Some(anonymous), Some(around)) = (records.get(&(record as usize)), nid(container).and_then(|id| arena.stitched.get_mut(&id))) else { continue };
+        for &(record, anonymous) in laid.columns.stitched.iter().filter(|&&(record, _)| of(record).is_none()) {
+            let Some(around) = element_around(record).and_then(|id| arena.stitched.get_mut(&id)) else { continue };
             let mut reach = around.content.unwrap_or(NO_REACH);
             union(&mut reach, corners(anonymous.rect));
             around.content = Some(reach);

@@ -243,8 +243,9 @@ pub(crate) struct NodeData {
     pub(crate) laid_at: u64,
     // …and, for an OUT-OF-FLOW box, the element whose box it was placed against (None: the viewport, or a box in flow).
     pub(crate) containing_block: Option<NodeId>,
-    // …and the ANONYMOUS boxes the pass made of its content — a flex or grid container's anonymous items, a table's
-    // anonymous cells — which no node is, `[x, y, w, h]` each: what the scrollable overflow region of it reaches.
+    // …and the ANONYMOUS boxes the pass made of its content — a block's runs of lines beside its block-level children, a
+    // flex or grid container's anonymous items, a table's anonymous cells — which no node is, `[x, y, w, h]` each: what the
+    // scrollable overflow region of it reaches.
     pub(crate) anon_boxes: Option<Box<[[f64; 4]]>>,
     // Its SCROLL OFFSET, `[x, y]`: the scroll container's (the document scroller's on the root element), 0 on any other.
     pub(crate) scroll: [f64; 2],
