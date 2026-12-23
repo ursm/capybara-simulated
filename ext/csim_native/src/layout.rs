@@ -4964,6 +4964,14 @@ fn next_float_bottom(items: &[FloatItem], y: f64) -> f64 {
     let next = items.iter().map(|f| f.bottom).filter(|&b| b > y).fold(f64::INFINITY, f64::min);
     if next.is_finite() { next } else { y }
 }
+// A box that starts its own context, as the band `[bl, br]` floats leave it in the content box `[cl, cr]` has it: its margins
+// from the content edges, what of them the floats do not cover — so one beside a float narrower than its margin stands off the
+// edge by that margin, and one beside a wider float touches it (Chrome and Firefox; §9.5 asks only that the border box
+// not overlap the float's margin box).
+fn beside_floats(cn: &Input, bl: f64, br: f64, cl: f64, cr: f64) -> Input {
+    Input { ml: (cl + Input::m(cn.ml) - bl).max(0.0), mr: (br - cr + Input::m(cn.mr)).max(0.0), ..*cn }
+}
+
 // Where a box with `clear` starts: at or below every float bottom on the side(s) it named (`clear`:
 // CLEAR_LEFT / CLEAR_RIGHT / CLEAR_BOTH).
 fn clearance_y(items: &[FloatItem], y: f64, clear: u8) -> f64 {
@@ -5470,6 +5478,9 @@ struct Answers {
 }
 // How many answers a pass keeps before it starts afresh: what it forgets it lays out again.
 const ANSWERS_KEPT: usize = 1 << 15;
+// …and among how many of a box's last ones an answer is looked for, which costs less than laying it out: a box nested beside
+// floats is asked at more widths than that, and hardly at one of them twice.
+const ASKED_LOOKED_AT: usize = 1 << 8;
 impl Answers {
     fn of(records: usize) -> Answers {
         Answers { given: Vec::new(), asked: Vec::new(), last: vec![0; records], stands: vec![0; records], laid_out: 0 }
@@ -5477,7 +5488,10 @@ impl Answers {
     // What box `i` came to where it was asked the same: its answer, and whether its contents stand as that one left them.
     fn find(&self, i: usize, asked: Asked, record: &Input) -> Option<(&Answer, bool)> {
         let mut at = self.last[i];
-        while at != 0 {
+        for _ in 0..ASKED_LOOKED_AT {
+            if at == 0 {
+                break;
+            }
             let (under, before) = self.asked[at as usize - 1];
             let answer = &self.given[at as usize - 1];
             if under == asked && answer.record.same(record) {
@@ -6587,6 +6601,7 @@ fn measure_contents(
     let cr = content_left_rel + content_w;
     let mut own = FloatCtx::new();
     let ctx: &mut FloatCtx = if n.starts_bfc { &mut own } else { fc };
+    let inherited = ctx.items.len(); // (…the floats it was handed, before its own)
 
     let mut top_m = CMargin::of(Input::m(n.mt));
     let mut cursor = content_top_rel; // relative border-box bottom of the last non-collapse-through child
@@ -6678,31 +6693,60 @@ fn measure_contents(
             cursor += pending.value();
             pending = CMargin::new();
         }
-        // A box that starts its own context, placed at `$cy` beside the floats (§9.5): its whole border box goes in
-        // the band they leave there, sized to it (an auto width narrows to it, a declared one keeps its size); a box
-        // too WIDE for the band drops below the float instead and re-places in the widened band below it.
+        // Where a box that starts its own context goes beside the floats `$floats` from `$cy` down (§9.5): the first y, of
+        // that and the float bottoms below it, where the border box fits the band the floats leave over its whole height —
+        // an auto width the band's. (The band can narrow over the height that width gives it, so it is asked again until it
+        // holds.) Its margins are the content edges', not the floats' (`beside_floats`). The y, the band, the box as it has
+        // it, its width and what it came to at that — only asked here (`measure_box`): laid out at each width it is tried at,
+        // a box `n` such boxes deep would be laid out 2^n times.
+        macro_rules! find_beside_floats {
+            ($floats:expr, $cy:expr) => {{
+                let mut y = $cy;
+                let mut asked: Option<(f64, (MInfo, bool))> = None;
+                'stops: loop {
+                    let (mut bl, mut br) = float_band($floats, y, 1.0, cl, cr);
+                    loop {
+                        let beside = if bl == cl && br == cr { cn } else { beside_floats(&cn, bl, br, cl, cr) };
+                        let w = width_in(c, (br - bl - Input::m(beside.ml) - Input::m(beside.mr)).max(0.0) + Input::m(cn.ml) + Input::m(cn.mr));
+                        let answer = match asked {
+                            Some((was, answer)) if was == w => answer,
+                            _ => measure_box(c, w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed),
+                        };
+                        asked = Some((w, answer));
+                        // (…its trailing margin may lie over a float, or past the content edge, as any block's may)
+                        let lead = Input::m(if n.from_right() { beside.mr } else { beside.ml });
+                        if (bl, br) != (cl, cr) && boxes[c].w > br - bl - lead + LINE_FIT_EPS {
+                            break;
+                        }
+                        let band = float_band($floats, y, boxes[c].h, cl, cr);
+                        if band.0 <= bl && band.1 >= br {
+                            break 'stops (y, bl, br, beside, w, answer);
+                        }
+                        (bl, br) = (bl.max(band.0), br.min(band.1));
+                    }
+                    y = next_float_bottom($floats, y);
+                }
+            }};
+        }
+        // …and laid out where that `$found` it a place.
         macro_rules! place_beside_floats {
-            ($cy:expr) => {{
-                let cy = $cy;
-                let (ml, mr) = (Input::m(cn.ml), Input::m(cn.mr));
-                let (bl0, br0) = float_band(&ctx.items, cy, 1.0, cl, cr);
-                let cw = width_in(c, (br0 - bl0).max(0.0));
-                let cm = measure(c, cw, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
-                let outer = boxes[c].w + ml + mr;
-                let (y, bl, br) = if outer > br0 - bl0 + LINE_FIT_EPS { // (the tolerance `float_fit_y` takes)
-                    let yy = float_fit_y(&ctx.items, cy, outer, cl, cr, boxes[c].h);
-                    let (l, r) = float_band(&ctx.items, yy, boxes[c].h.max(1.0), cl, cr);
-                    (yy, l, r)
-                } else {
-                    (cy, bl0, br0)
-                };
-                boxes[c].place_across(block_child_across(&n, &cn, bl, br, boxes[c].w));
-                boxes[c].y = y;
-                cursor = y + boxes[c].h;
-                pending = cm.bottom;
-                all_children_through = false;
-                has_child = true;
-                first = false;
+            ($found:expr) => {{
+                let (y, bl, br, beside, w, (cm, stands)) = $found;
+                if !stands {
+                    measure(c, w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
+                }
+                let mut across = block_child_across(&n, &beside, bl, br, boxes[c].w);
+                // (…what an auto margin does not take is reported as declared)
+                if let Some(margins) = &mut across.margins {
+                    if cn.auto_margins & 1 == 0 {
+                        margins[3] = Input::m(cn.ml);
+                    }
+                    if cn.auto_margins & 2 == 0 {
+                        margins[1] = Input::m(cn.mr);
+                    }
+                }
+                boxes[c].place_across(across);
+                (y, cm)
             }};
         }
         // A DIRECT text-block child coexisting with floats routes its lines around them (§9.5). Its
@@ -6802,7 +6846,13 @@ fn measure_contents(
                     // included — and the measure above already laid it out in it.
                     if cn.starts_bfc {
                         if y < floats_bottom(&ctx.items) {
-                            place_beside_floats!(y);
+                            let (y, cm) = place_beside_floats!(find_beside_floats!(&ctx.items, y));
+                            boxes[c].y = y;
+                            cursor = y + boxes[c].h;
+                            pending = cm.bottom;
+                            all_children_through = false;
+                            has_child = true;
+                            first = false;
                             continue;
                         }
                         if !stands {
@@ -6850,14 +6900,29 @@ fn measure_contents(
                 // a `flow-root` sibling read as two columns. The BFC barrier keeps its own top margin from
                 // folding a descendant's through, so its collapsed top is deterministic.
                 let t_top = CMargin::of(Input::m(cn.mt));
-                let cy = if first && top_open {
-                    top_m.merge(t_top);
-                    content_top_rel
+                let found = if first && top_open {
+                    // (…a first child a float of this block's pushes down has clearance in effect: its margin is no part of
+                    // the block's, and is counted from the block's top — Chrome and Firefox both. Asked of this block's own
+                    // floats, as the measure that asks its margin has no other in hand.)
+                    let own = (ctx.items.len() > inherited).then(|| find_beside_floats!(&ctx.items[inherited..], content_top_rel));
+                    match own {
+                        Some((y, ..)) if y > content_top_rel => find_beside_floats!(&ctx.items, content_top_rel + t_top.value()),
+                        own => {
+                            top_m.merge(t_top);
+                            own.filter(|_| inherited == 0).unwrap_or_else(|| find_beside_floats!(&ctx.items, content_top_rel))
+                        }
+                    }
                 } else {
                     pending.merge(t_top);
-                    cursor + pending.value()
+                    find_beside_floats!(&ctx.items, cursor + pending.value())
                 };
-                place_beside_floats!(cy);
+                let (y, cm) = place_beside_floats!(found);
+                boxes[c].y = y;
+                cursor = y + boxes[c].h;
+                pending = cm.bottom;
+                all_children_through = false;
+                has_child = true;
+                first = false;
                 continue;
             } else if cn.display == DISPLAY_TEXT_BLOCK {
                 // A DIRECT text-block child routes its lines around the floats. Its collapsed top is

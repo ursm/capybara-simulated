@@ -681,4 +681,37 @@ RSpec.describe 'native layout float' do
         [[0, 0, 400, 20]]
     )
   end
+
+  # A box that establishes a formatting context keeps its BORDER box off the floats (CSS 2.1 §9.5): its margin is counted
+  # from the edge of the block it is in, and may lie under the float — but a first child that a float pushes down has its
+  # margin in no one else's.
+  it 'lets the margin of a box beside a float lie under the float' do
+    expect_boxes(
+      '<div style="float:left;width:50px;height:50px"></div><div class="m" style="overflow:hidden;margin-left:2px;height:20px"></div>' =>
+        [[50, 0, 250, 20]],
+      '<div style="float:left;width:50px;height:50px"></div><div class="m" style="overflow:hidden;margin-left:70px;height:20px"></div>' =>
+        [[70, 0, 230, 20]],
+      '<div style="float:right;width:50px;height:50px"></div><div class="m" style="overflow:hidden;margin:0 2px;height:20px"></div>' =>
+        [[2, 0, 248, 20]],
+      '<div style="float:left;width:50px;height:50px"></div><div class="m" style="display:flex;margin-left:2px;height:20px"></div>' =>
+        [[50, 0, 250, 20]],
+      '<div style="float:left;width:50px;height:50px"></div><table class="m" style="margin-left:2px;border-spacing:0"><tr><td style="padding:0">x</table>' =>
+        [[50, 0, 10, 22]],
+      '<div class="m"><div style="float:left;width:250px;height:50px"></div><div class="m" style="overflow:hidden;margin:10px 0;width:100px;height:20px"></div></div>' =>
+        [[0, 0, 300, 70], [0, 50, 100, 20]],
+      '<div style="float:left;width:290px;height:50px"></div><div class="m" style="display:grid;border:10px solid"><div class="m">abc</div></div>' =>
+        [[0, 50, 300, 42], [10, 60, 280, 22]]
+    )
+  end
+
+  # …and is tried at the widths the floats leave with one layout at the last: a thread of comments, each beside its avatar and
+  # a wider box under that, takes the time of its comments (it was laid out in every combination of the two widths).
+  it 'lays out boxes nested beside floats in no more than their time' do
+    open = '<div style="float:left;width:20px;height:20px"></div><div style="float:left;clear:left;width:30px;height:9px"></div><div style="overflow:hidden">reply'
+    session = simulated_session(page(%(<div style="width:5000px">#{open * 24}#{'</div>' * 24}</div>)))
+    session.visit '/'
+    from = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    expect(session.evaluate_script('document.documentElement.scrollHeight')).to eq(768)
+    expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - from).to be < 1
+  end
 end
