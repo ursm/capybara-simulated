@@ -129,6 +129,8 @@ pub(crate) struct Memo {
     below: rustc_hash::FxHashMap<NodeId, [f64; 2]>,
     boxes_epoch: u64,
     extents: rustc_hash::FxHashMap<NodeId, Extent>,
+    // …and the out-of-flow boxes in each that are content of a box further out (`extent`), where it has any.
+    escaping: rustc_hash::FxHashMap<NodeId, Vec<NodeId>>,
 }
 fn memo(arena: &RealmArena) -> std::cell::RefMut<'_, Memo> {
     let mut memo = arena.geometry_memo.borrow_mut();
@@ -142,6 +144,7 @@ fn memo(arena: &RealmArena) -> std::cell::RefMut<'_, Memo> {
     if memo.boxes_epoch != boxes_epoch {
         memo.boxes_epoch = boxes_epoch;
         memo.extents.clear();
+        memo.escaping.clear();
     }
     memo
 }
@@ -1217,8 +1220,9 @@ pub(crate) fn clip_boxes(arena: &RealmArena, id: NodeId, own: bool) -> Vec<ClipB
 
 // ── the scrollable overflow region ─────────────────────────────────────────────────────────────────────────────
 // `scrollWidth` / `scrollHeight` (css-overflow-3 §3): how far the box's content reaches from the edge it scrolls FROM.
-// Each box's EXTENT — its own box unioned with what its children reach, a child that clips taken at its own box in the
-// axes it clips, a fixed one not at all — is kept in the memo, so a read is no walk of the subtree it measures.
+// Each box's EXTENT — its own box unioned with what the boxes it is the containing block of reach, one that clips taken at
+// its own box in the axes it clips, a fixed one not at all — is kept in the memo, so a read is no walk of the subtree it
+// measures.
 #[derive(Clone, Copy)]
 pub(crate) struct Extent {
     // The union with the box's own border box as its seed, `[left, top, right, bottom]`…
@@ -1257,6 +1261,10 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
     let children = box_children(arena, id);
     // (…what it skips is clipped to a box of no room: paint containment, CSS Contain 2 §3.5)
     let skips = if children.is_empty() { Skips::None } else { contents_skipped(arena, id) };
+    // (…an out-of-flow box is content of its containing block, however deep in it: Chrome and Firefox scroll a static
+    // `overflow: auto` box nowhere for an absolute child of the page's)
+    let mut escaping: Vec<NodeId> = Vec::new();
+    let held = |c: NodeId| arena.get(c).is_some_and(|n| n.containing_block == Some(id));
     for c in children {
         let Some(cn) = arena.get(c) else { continue };
         if skips.skips(arena, c) {
@@ -1274,9 +1282,17 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
         if scrolls && b.is_some_and(|b| b.legend) {
             continue;
         }
-        let Some(reach) = clipped_reach(arena, c, b) else { continue };
-        union(&mut e.outer, reach);
-        union(&mut e.kids, reach);
+        if b.is_some_and(|b| b.out_of_flow != 0) && !held(c) {
+            escaping.push(c);
+            continue;
+        }
+        if let Some(reach) = clipped_reach(arena, c, b) {
+            union(&mut e.outer, reach);
+            union(&mut e.kids, reach);
+        }
+        if let Some(out) = memo(arena).escaping.get(&c) {
+            escaping.extend(out);
+        }
         let Some(b) = b.filter(|b| b.out_of_flow == 0) else { continue };
         // (…by its MARGIN box where it has one — not a table's internal box, CSS 2.1 §17.5, nor a `<br>` — at the
         // place the flow gave it, its own relative shift taken back off)
@@ -1289,6 +1305,16 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
         let end = if through { 0.0 } else { m[2] };
         union(&mut e.inflow, [fx - m[3], fy - m[0], fx + b.w + m[1], fy + b.h + end]);
     }
+    escaping.retain(|&c| {
+        let further = Some(id) != arena.layout_root && !held(c);
+        if !further {
+            if let Some(reach) = clipped_reach(arena, c, arena.get(c).and_then(|n| laid(arena, n))) {
+                union(&mut e.outer, reach);
+                union(&mut e.kids, reach);
+            }
+        }
+        further
+    });
     // (…the root's content the absolute elements in the top layer too, its siblings as they are rendered: Chrome, a popover
     // at `top: 2000px` in a 1000px `overflow: auto` box leaves the box 1000 tall and makes the page 2034)
     if Some(id) == arena.layout_root {
@@ -1307,10 +1333,14 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
         union(&mut e.kids, reach);
         union(&mut e.inflow, reach);
     }
-    memo(arena).extents.insert(id, e);
+    let mut memo = memo(arena);
+    memo.extents.insert(id, e);
+    if !escaping.is_empty() {
+        memo.escaping.insert(id, escaping);
+    }
     Some(e)
 }
-// How far a child `c` (laid out as `b`) reaches as the content of the box around it: what it holds — but content that
+// How far a box `c` (laid out as `b`) reaches as the content of the box around it: what it holds — but content that
 // overflows a CLIPPING box is scrollable within it, in the axes it clips, and no content of what is around it (Chrome, a
 // 200px `overflow: auto` box over 2400px of rows gives html / body / box 681 / 200 / 2400).
 fn clipped_reach(arena: &RealmArena, c: NodeId, b: Option<&Box>) -> Option<[f64; 4]> {
@@ -1326,10 +1356,19 @@ fn clipped_reach(arena: &RealmArena, c: NodeId, b: Option<&Box>) -> Option<[f64;
     Some(reach)
 }
 // How far `id`'s box and what it holds reach, `[left, top, right, bottom]` in document coordinates: its border box unioned
-// with its children's reach, a clipping child's taken at its box in the axes it clips (`extent`) — measured from its
-// deepest box up, so on a deep stack of the caller's (deep_stack.rs).
+// with its children's reach, a clipping child's taken at its box in the axes it clips (`extent`), and with that of the
+// positioned boxes in it that are content of a box further out ("any space occupied by the element's positioned
+// descendants", WPT css-scroll-anchoring/abspos-contributes-to-static-parent-bounds) — measured from its deepest box up, so
+// on a deep stack of the caller's (deep_stack.rs).
 pub(crate) fn reach(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
-    extent(arena, id).map(|e| e.outer)
+    let mut all = extent(arena, id)?.outer;
+    let escaping = memo(arena).escaping.get(&id).cloned().unwrap_or_default();
+    for c in escaping {
+        if let Some(reach) = clipped_reach(arena, c, arena.get(c).and_then(|n| laid(arena, n))) {
+            union(&mut all, reach);
+        }
+    }
+    Some(all)
 }
 // The boxes an element's box holds: its `::marker`, its `::before`, its flat-tree children — a box-less one replaced by
 // its own, and a container inside an `<svg>` by the `<foreignObject>`s it holds — and its `::after`, each one the current

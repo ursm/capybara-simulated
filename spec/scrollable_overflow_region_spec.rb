@@ -486,6 +486,18 @@ RSpec.describe 'the scrollable overflow region' do
     expect(session.evaluate_script('[[20, 20], [100, 20]].map(([x, y]) => document.elementFromPoint(x, y).id)')).to eq(['c', ''])
   end
 
+  # An absolutely positioned box is scrollable overflow of its containing block, and of no box in between.
+  it 'counts an out-of-flow box in its containing block alone' do
+    expect_regions(
+      '<div class="m" style="overflow:auto;width:100px;height:100px"><div style="position:absolute;left:200px;width:50px;height:50px"></div></div>' =>
+        [[100, 100]],
+      '<div class="m" style="overflow:auto;width:100px;height:100px;position:relative"><div class="m" style="overflow:auto;width:50px;height:50px"><div style="position:absolute;left:200px;width:50px;height:50px"></div></div></div>' =>
+        [[250, 100], [50, 50]],
+      '<div style="overflow:auto;width:100px;height:100px"><div style="position:absolute;left:2000px;width:50px;height:50px"></div></div>' =>
+        [[2050, 768]]
+    )
+  end
+
   # …and the lines a block wraps in a box of no element, beside its block children, are its content as any others.
   it 'counts the lines beside block children' do
     expect_regions(
