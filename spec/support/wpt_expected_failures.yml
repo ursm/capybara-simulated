@@ -8213,11 +8213,7 @@ css/cssom/page-descriptors.html:
 - CSSPageDescriptors properties tests
 css/cssom/serialize-values.html:
 - 'font-family: ''Lucida Grande'''
-- 'orphans: 101'
-- 'orphans: inherit'
 - 'outline-color: invert'
-- 'widows: 101'
-- 'widows: inherit'
 css/filter-effects/animation/filter-interpolation-002.html:
 - 'CSS Animations: property <filter> from [drop-shadow(20px 10px blue)] to [drop-shadow(20px
   10px green)] at (2147483648) should be [drop-shadow(20px 10px #00FF00]'
