@@ -1378,6 +1378,10 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
     // (…an out-of-flow box is content of its containing block, however deep in it: Chrome and Firefox scroll a static
     // `overflow: auto` box nowhere for an absolute child of the page's)
     let mut escaping: Vec<NodeId> = Vec::new();
+    // (…which side the blocks in its flow end at, where it knows how far that goes)
+    let flow_end = laid(arena, node).filter(|b| b.line_rect.is_some()).and_then(|_| box_style(arena, id)).and_then(|s| {
+        crate::writing_modes::physical_sides(crate::writing_modes::wm_of(&s), [false, false, true, false]).iter().position(|&end| end)
+    });
     let held = |c: NodeId| arena.get(c).is_some_and(|n| n.containing_block == Some(id));
     for c in children {
         let Some(cn) = arena.get(c) else { continue };
@@ -1412,12 +1416,14 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
         // place the flow gave it, its own relative shift taken back off)
         let m = if b.traits & TRAIT_NO_MARGINS == 0 { b.edges.map_or([0.0; 4], |e| [e[8], e[9], e[10], e[11]]) } else { [0.0; 4] };
         let [fx, fy] = [b.x - b.rel[0], b.y - b.rel[1]];
-        // (…but for the end margin of an empty one in the flow, which may have collapsed through it: the flow's end,
-        // `line_rect`, has it)
-        let floated = || box_style(arena, c).is_some_and(|s| s.get_box().clone_float() != Float::None);
-        let through = b.h == 0.0 && laid(arena, node).is_some_and(|b| b.line_rect.is_some()) && !floated();
-        let end = if through { 0.0 } else { m[2] };
-        union(&mut e.inflow, [fx - m[3], fy - m[0], fx + b.w + m[1], fy + b.h + end]);
+        let mut sides = [fy - m[0], fx + b.w + m[1], fy + b.h + m[2], fx - m[3]];
+        // (…but for the end of a block in the flow, whose margin is collapsed with others: `line_rect` has what it came to)
+        if let Some(end) = flow_end.filter(|_| box_style(arena, c).is_some_and(|s| s.get_box().clone_float() == Float::None && s.get_box().clone_display().outside() != DisplayOutside::Inline)) {
+            let start = (end + 2) % 4;
+            sides[end] = if m[start] > 0.0 { sides[start] } else { [fy, fx + b.w, fy + b.h, fx][start] };
+        }
+        let [t, r, bottom, l] = sides;
+        union(&mut e.inflow, [l, t, r, bottom]);
     }
     escaping.retain(|&c| {
         let further = Some(id) != arena.layout_root && !held(c);

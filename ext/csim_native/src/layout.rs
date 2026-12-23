@@ -1598,7 +1598,7 @@ pub(crate) struct Box {
     pub(crate) clip: u8,
     // The rectangle its LINES' content covers, `[left, top, right, bottom]` from its border box's origin — what of it
     // overflows the box is scrollable overflow (geometry.rs `extent`) — or, of a scroll container of blocks, a line at its
-    // start as long as its flow, the end margin that collapsed through its last child in it; none for any other box.
+    // start as far down as its flow comes: past each box in it, by the margin collapsed after it; none for any other box.
     pub(crate) line_rect: Option<[f64; 4]>,
     // A line-clamp container's CLAMP POINT, from its border box's top, where it has one (`LineClampPass`): its content
     // after it is visually suppressed — no hit (hit_test.rs `suppressed_at`). It is scrollable overflow all the same, where
@@ -6882,11 +6882,17 @@ fn measure_contents(
     let mut last_in_flow: Option<usize> = None;
     let mut clamp_holder: Option<usize> = None;
     let mut after_spanner = false;
+    // How far down the flow has come, the margin open after a box in it, where that is scrolled over (`Box::line_rect`).
+    let scrolled = n.scroll_container() && columns.is_none();
+    let mut flow_end = f64::NEG_INFINITY;
 
     for &c in &children[i] {
         let cn = inputs[c].get();
         if cn.out_of_flow == OOF_LEGEND {
             continue;
+        }
+        if scrolled {
+            flow_end = flow_end.max(cursor + pending.value());
         }
         if cn.placed_after() {
             // §4.1: an absolute/fixed child neither sizes nor shifts the flow. Positioned NATIVELY, it only records
@@ -7392,9 +7398,9 @@ fn measure_contents(
     boxes[i].h = box_h;
     boxes[i].clamped_h = clamped_h;
     boxes[i].natural_h = n.height_is_floor.then_some(flow_h);
-    if n.scroll_container() && has_child && columns.is_none() {
+    if scrolled && has_child {
         let left = n.bl + n.pl;
-        boxes[i].line_rect = Some([left, content_top_rel, left, cursor + pending.value()]);
+        boxes[i].line_rect = Some([left, content_top_rel, left, flow_end.max(cursor + pending.value())]);
     }
     align_contents(i, &n, laid_h, inputs, children, boxes);
 
