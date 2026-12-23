@@ -1703,4 +1703,19 @@ RSpec.describe 'native layout table' do
         [[0, 0, 6, 50], [0, 0, 6, 50]]
     )
   end
+
+  # Percentages that leave nothing for a column that wants something ask for a table of no finite width: it takes all it is
+  # offered, the idiom of a stretching column beside one its content sizes.
+  it 'fills its container where percentages leave no room for a column' do
+    expect_boxes(
+      '<table class="m" style="border-spacing:0"><tr><td class="m" style="width:100%;padding:0">a</td><td class="m" style="padding:0">bb</td></tr></table>' =>
+        [[0, 0, 300, 22], [0, 0, 281, 22], [281, 0, 19, 22]],
+      '<table class="m" style="border-spacing:0"><tr><td class="m" style="width:60%;padding:0">a</td><td class="m" style="width:50px;padding:0">bb</td><td class="m" style="width:40%;padding:0">c</td></tr></table>' =>
+        [[0, 0, 300, 22], [0, 0, 168, 22], [168, 0, 19, 22], [188, 0, 112, 22]],
+      '<table class="m" style="border-spacing:0"><tr><td class="m" style="width:100%;padding:0">a</td></tr></table>' =>
+        [[0, 0, 10, 22], [0, 0, 10, 22]],
+      '<div style="white-space:nowrap"><div class="m" style="float:left"><table class="m" style="table-layout:fixed;width:100%"><tr><td>a</td><td>b</td></tr></table></div></div>' =>
+        [[0, 0, 300, 28], [0, 0, 300, 28]]
+    )
+  end
 end

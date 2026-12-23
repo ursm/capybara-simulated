@@ -9092,8 +9092,17 @@ fn caption_floor(
 // …from columns already measured: the figure `measure_table` needs, where the frame carries the table's edges as
 // the box uses them (RESOLVED) rather than as an intrinsic contribution reads them (basis-less), and the caption's
 // floor is applied by the caller.
+// …and where the percentages leave nothing for a column that wants something, no width is enough: the table takes all it is
+// offered (Chrome and Firefox: `<td width="100%">` beside another cell fills the container, the idiom a table's one
+// stretching column is written in). Only of the table itself: what it contributes to a box sized around it is where they
+// part, Chrome's as wide, Firefox's its columns'.
 fn table_min_max(n: &Input, g: &TableGrid, cols: &TableCols) -> (f64, f64) {
-    table_min_max_with_caption(n, g, cols, 0.0, n.edges_x())
+    let (min, max) = table_min_max_with_caption(n, g, cols, 0.0, n.edges_x());
+    let full = cols.pct.iter().sum::<f64>() >= 1.0 - 1e-9;
+    if full && (0..g.c_count).any(|ci| cols.pct[ci] <= 0.0 && cols.max[ci] > 0.0) {
+        return (min, max.max(ALL_THE_ROOM));
+    }
+    (min, max)
 }
 // …as wide as any room is (Chrome's figure for it).
 const ALL_THE_ROOM: f64 = 1_000_000.0;
