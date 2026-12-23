@@ -1675,9 +1675,10 @@ impl<'a> Section<'a> {
             let at = cut.stretches[k].place(from);
             ((by + at.column) as f64 * height + at.y + to - from) / count as f64 - height
         }).fold(0.0, f64::max);
-        let lanes = cut.lanes.iter().filter_map(|l| {
-            let lane = self.forks.iter().flat_map(|(f, lanes)| f.lanes.iter().zip(lanes)).find(|(lane, _)| lane.id == l.id)?.1;
-            Some(on_deep_stack(|| lane.hung_lacks(&l.cut, by + l.column, count, height)))
+        // (…a flow beside this one that is not cut by itself as this one is)
+        let lanes = self.forks.iter().flat_map(|(f, lanes)| f.lanes.iter().zip(lanes)).map(|(lane, section)| {
+            let (cut, by) = cut.lanes.iter().find(|l| l.id == lane.id).map_or((cut, by), |l| (&*l.cut, by + l.column));
+            on_deep_stack(|| section.hung_lacks(cut, by, count, height))
         });
         lanes.fold(own, f64::max)
     }
@@ -2681,12 +2682,15 @@ impl<'a> Placing<'a> {
                     self.whole_at(c, rect, own, rect[1], self.course().shift(rect[1]));
                 }
             } else if n.spans() {
-                let across = self.used.spanners.iter().find(|s| s.0 == c - self.of).map_or(0.0, |s| self.used.left + s.1 - rect[0]);
+                let k = self.used.spanners.iter().position(|s| s.0 == c - self.of);
+                let across = k.map_or(0.0, |k| self.used.left + self.used.spanners[k].1 - rect[0]);
                 if self.used.lane(outside(c - self.of)).is_some() {
                     self.whole(c, [across, 0.0]);
                     self.block(c, &n, [rect[0] + across, rect[1], rect[2], rect[3]], own, false, false);
                 } else {
-                    let [row, down] = self.course().shift(rect[1]);
+                    // (…in its own row, where one of no height is where the next starts too)
+                    let row = k.and_then(|k| self.used.rows.iter().filter(|r| r.spanner).nth(k));
+                    let [row, down] = row.map_or_else(|| self.course().shift(rect[1]), |r| [r.across, r.at - r.stretches[0].from].map(exact));
                     self.whole(c, [across + row, down]);
                 }
             } else if lines && n.float_kind == 0 {
