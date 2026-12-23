@@ -131,6 +131,34 @@ pub(crate) struct Memo {
     extents: rustc_hash::FxHashMap<NodeId, Extent>,
     // …and the out-of-flow boxes in each that are content of a box further out (`extent`), where it has any.
     escaping: rustc_hash::FxHashMap<NodeId, Vec<NodeId>>,
+    // Whether an extent is being measured, and how many times a scroll was asked for meanwhile (`scroll_asked_of_extent`).
+    measuring: bool,
+    misasked: std::cell::Cell<u32>,
+}
+// An extent is of the page as it was laid out: no scroll offset enters it — and none may, as a sticky box's sticking is
+// itself of how far its scroller scrolls, an extent, and asking for the one in the other never ends. So a scroll asked for
+// while one is measured answers as the page laid out has it, none, and is counted: a box was read in `Frame::Viewport` there,
+// which every spec session fails on at its end, as on a page the walk declined (`layout_stats`).
+struct Measuring<'a>(&'a RealmArena, bool);
+impl<'a> Measuring<'a> {
+    fn extent(arena: &'a RealmArena) -> Self {
+        Measuring(arena, std::mem::replace(&mut arena.geometry_memo.borrow_mut().measuring, true))
+    }
+}
+impl Drop for Measuring<'_> {
+    fn drop(&mut self) {
+        self.0.geometry_memo.borrow_mut().measuring = self.1;
+    }
+}
+fn scroll_asked_of_extent(arena: &RealmArena) -> bool {
+    let memo = arena.geometry_memo.borrow();
+    if memo.measuring {
+        memo.misasked.set(memo.misasked.get() + 1);
+    }
+    memo.measuring
+}
+pub(crate) fn scrolls_misasked(arena: &RealmArena) -> u32 {
+    arena.geometry_memo.borrow().misasked.get()
 }
 fn memo(arena: &RealmArena) -> std::cell::RefMut<'_, Memo> {
     let mut memo = arena.geometry_memo.borrow_mut();
@@ -158,6 +186,9 @@ pub(crate) fn is_fixed(b: &Box) -> bool {
 // container's around it, compounding up its containing-block chain — less the distance a STICKY box among them (it
 // included) has stuck.
 pub(crate) fn scroll_shift(arena: &RealmArena, id: NodeId) -> [f64; 2] {
+    if scroll_asked_of_extent(arena) {
+        return [0.0; 2];
+    }
     let Some(node) = arena.get(id) else { return [0.0; 2] };
     // A `position: fixed` box is laid out against the VIEWPORT, so no scrolling moves it — that is what fixed means, and
     // how a pinned header stays put while the page scrolls under it.
@@ -199,6 +230,9 @@ pub(crate) fn scrolled_by(arena: &RealmArena, id: NodeId) -> Option<(NodeId, boo
 // …the shift of the boxes `p` holds: its own scroll where it is the root or a scroll container, less what it has stuck
 // if it is sticky, and its ancestors' — none past a FIXED one, whose own scroll still moves its content.
 pub(crate) fn shift_below(arena: &RealmArena, p: NodeId) -> [f64; 2] {
+    if scroll_asked_of_extent(arena) {
+        return [0.0; 2];
+    }
     // (…walked up and summed back down, as `transform_chain` is)
     let mut pending = Vec::new();
     let mut next = Some(p);
@@ -1260,6 +1294,7 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
     if let Some(&e) = memo(arena).extents.get(&id) {
         return Some(e);
     }
+    let _measuring = Measuring::extent(arena);
     let [x, y, w, h] = if Some(id) == arena.layout_root { root_scroll_seed(arena, id) } else { placed_box(arena, id)? };
     let mut e = Extent { outer: [x, y, x + w, y + h], inflow: NO_REACH, kids: NO_REACH };
     let node = arena.get(id)?;

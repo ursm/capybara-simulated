@@ -183,7 +183,12 @@ fn layout_stats(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArg
     let cid = realm_id(scope);
     let counted = &realm(scope, cid).layout_counts;
     let (passes, walked) = (counted.passes, counted.walked);
-    let declined: Vec<_> = counted.declined.iter().map(|(why, &n)| (why.clone(), n)).collect();
+    let mut declined: Vec<_> = counted.declined.iter().map(|(why, &n)| (why.clone(), n)).collect();
+    // (…and what no page may ask: a scroll, in the measure of a scrollable overflow)
+    let misasked = crate::geometry::scrolls_misasked(realm(scope, cid));
+    if misasked > 0 {
+        declined.push(("a scroll read in measuring a scrollable overflow".to_owned(), misasked));
+    }
     let counts = |scope: &mut v8::PinScope<'_, '_>, object: v8::Local<'_, v8::Object>, entries: &[(&str, u32)]| {
         for &(name, n) in entries {
             let Some(key) = v8::String::new(scope, name) else { continue };

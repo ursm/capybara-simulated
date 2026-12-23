@@ -1481,7 +1481,7 @@ pub(crate) fn content_rect(arena: &RealmArena, svg: NodeId) -> Option<[f64; 4]> 
 }
 // The user space of the content of an outer `<svg>`, from its content box.
 fn content_map(arena: &RealmArena, outer: NodeId) -> Option<Space> {
-    let [_, _, w, h] = content_box(arena, outer)?;
+    let [_, _, w, h] = content_box_in(arena, outer, Frame::Page)?;
     root_map(arena, outer, w, h)
 }
 // …of the content of the container `p` of it, `p`'s parent's `space` given, and what `p` clips that content to: each

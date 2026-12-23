@@ -600,6 +600,13 @@ RSpec.describe 'the scrollable overflow region' do
     )
   end
 
+  # What a `<foreignObject>` holds is measured where its `<svg>` was laid out: in a sticky box, whose sticking is of how far its
+  # scroller scrolls, the two asked for each other without end.
+  it 'measures a foreignObject in a sticky box' do
+    svg = '<svg width="100" height="100" style="display:block"><foreignObject width="50" height="50"><p>x</p></foreignObject></svg>'
+    expect_regions(%(<div class="m" style="overflow:auto;width:200px;height:200px"><div style="position:sticky;top:0">#{svg}</div><div style="height:400px"></div></div>) => [[200, 500]])
+  end
+
   # A sticky box holds for as long as its scroller has content to scroll, whatever that content is — bare text, a transformed
   # box, an absolute one in a child — its own transform among it. (Chrome and Firefox: where `#s` is with the scroller at its
   # end.)
