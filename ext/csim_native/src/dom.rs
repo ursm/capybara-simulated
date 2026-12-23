@@ -6469,8 +6469,7 @@ fn style_take_animation_events(
 }
 
 // __dom.resetArena() — the CALLING REALM starts a new page (a navigation): its state afresh (`RealmArena::reset`), and
-// its walk's kept pass and measures (`walk_reuse`), which name the old page's nodes: dead the moment the page is, rather
-// than after the idle passes that would evict them (`walk_reuse::IDLE_PASSES`).
+// its walk's kept pass and measures (`walk_reuse`), which name the old page's nodes: dead the moment the page is.
 fn reset_arena(
     scope: &mut v8::PinScope<'_, '_>,
     _args: v8::FunctionCallbackArguments<'_>,

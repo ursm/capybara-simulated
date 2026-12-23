@@ -23,18 +23,12 @@ use crate::layout::{ChunkRoot, InlineBox, Input, MeasureCache, Run, RunText};
 use crate::walk::{Extent, MathTable, Prior, Splice};
 use crate::layout::{DISPLAY_GRID, DISPLAY_TABLE, RUN_ATOMIC, RUN_BR, RUN_CLOSE, RUN_FLOAT, RUN_OOF, RUN_OPEN, RUN_WBR};
 
-// A chunk not placed for this many passes is forgotten, its measures with it.
-const IDLE_PASSES: u64 = 16;
-
 #[derive(Default)]
 pub(crate) struct WalkReuse {
     last: Option<Prior>,
     // What the faces were resolved as when the last pass was built: a pass under another generation keeps nothing.
     generation: u64,
-    pass: u64,
     next_id: u32,
-    // The chunk ids in play, each by the pass that last placed it.
-    used: FxHashMap<u32, u64>,
     // How many records the walks have spliced back rather than built (`Walk::splice`), and built afresh — for a spec, and
     // the perf gate's count of the walk's own work.
     pub(crate) spliced_records: u64,
@@ -46,10 +40,10 @@ pub(crate) struct WalkReuse {
     pub(crate) maths: MathTable,
 }
 
-// What `WalkReuse::chunks` makes of a pass.
+// What `WalkReuse::chunks` makes of a pass, each by its record.
 #[derive(Default)]
 pub(crate) struct Pass {
-    pub(crate) roots: FxHashMap<usize, ChunkRoot>,
+    pub(crate) roots: Vec<Option<ChunkRoot>>,
     pub(crate) ends: Vec<usize>,
     pub(crate) ids: Vec<u32>,
 }
@@ -70,9 +64,10 @@ pub(crate) struct Streams<'a> {
 const MATH_TABLE_CAP: usize = 1 << 20;
 
 impl WalkReuse {
-    // The last kept pass dropped: nothing is spliced back from it, nor held against it.
+    // The last kept pass dropped: nothing is spliced back from it, nor held against it, and no chunk of it comes back.
     pub(crate) fn forget(&mut self) {
         self.last = None;
+        self.measure.forget_all();
     }
     // Whether a walk of the page as it is would build the last kept pass again: its faces resolved as they were, and
     // nothing in the root's flat subtree stamped since (`stamp`, the root's own).
@@ -88,23 +83,25 @@ impl WalkReuse {
     pub(crate) fn for_walk(&mut self, generation: u64) -> (&mut MathTable, Option<&Prior>) {
         if generation != self.generation {
             self.generation = generation;
-            self.last = None;
+            self.forget();
         }
         if self.maths.values.len() > MATH_TABLE_CAP {
             self.maths = MathTable::default();
-            self.last = None;
+            self.forget();
         }
         (&mut self.maths, self.last.as_ref())
     }
 
-    // The chunks of this pass, by root record, for the layout to key its measures on — what `keep` needs of it.
+    // The chunks of this pass, by root record, for the layout to key its measures on — what `keep` needs of it. A chunk of
+    // the last pass that is none of this one's is forgotten, its measures with it: a chunk is carried from one pass to the
+    // next alone.
     pub(crate) fn chunks(&mut self, s: &Streams) -> Pass {
-        self.pass += 1;
         let Some(ends) = subtree_ends(s.inputs) else { return Pass::default() };
         let n = s.inputs.len();
         let mut same = vec![false; n];
         let mut ids = vec![0u32; n];
-        let mut roots = FxHashMap::default();
+        let mut roots = vec![None; n];
+        let mut carried = vec![false; self.last.as_ref().map_or(0, |last| last.ids.len())];
         // (…each record of a spliced subtree, by the one it was in the last pass)
         let mut spliced_from: Vec<Option<usize>> = vec![None; n];
         let spliced = s.spliced.iter().map(|sp| sp.n as u64).sum::<u64>();
@@ -131,7 +128,10 @@ impl WalkReuse {
                 _ => false,
             };
             let kept = match (&self.last, was) {
-                (Some(last), Some(j)) if same[i] && last.ids[j] != 0 => Some(last.ids[j]),
+                (Some(last), Some(j)) if same[i] && last.ids[j] != 0 => {
+                    carried[j] = true;
+                    Some(last.ids[j])
+                }
                 _ => None,
             };
             let id = kept.unwrap_or_else(|| {
@@ -139,9 +139,8 @@ impl WalkReuse {
                 self.next_id
             });
             ids[i] = id;
-            self.used.insert(id, self.pass);
             let [runs_at, grids_at, inl_at] = s.extents[i].start;
-            roots.insert(i, ChunkRoot {
+            roots[i] = Some(ChunkRoot {
                 id,
                 n: ends[i] - i,
                 runs_at,
@@ -152,16 +151,9 @@ impl WalkReuse {
                 fresh: kept.is_none(),
             });
         }
-        if self.pass % IDLE_PASSES == 0 {
-            let pass = self.pass;
-            let measure = &mut self.measure;
-            self.used.retain(|&id, &mut at| {
-                let live = pass - at < IDLE_PASSES;
-                if !live {
-                    measure.forget(id);
-                }
-                live
-            });
+        let ids_were = self.last.iter().flat_map(|last| &last.ids);
+        for (&id, _) in ids_were.zip(carried).filter(|&(&id, carried)| id != 0 && !carried) {
+            self.measure.forget(id);
         }
         Pass { roots, ends, ids }
     }
@@ -173,10 +165,11 @@ impl WalkReuse {
     // This pass, kept for the next to be held against — and spliced from (`Prior`).
     pub(crate) fn keep(&mut self, built: KeptPass, ends: Vec<usize>, ids: Vec<u32>) {
         if ends.len() != built.inputs.len() {
-            self.last = None;
+            self.forget();
             return;
         }
-        let by_nid = built.inputs.iter().enumerate().filter(|(_, r)| r.nid >= 0.0).map(|(i, r)| (r.nid.to_bits(), i)).collect();
+        let mut by_nid = FxHashMap::with_capacity_and_hasher(built.inputs.len(), Default::default());
+        by_nid.extend(built.inputs.iter().enumerate().filter(|(_, r)| r.nid >= 0.0).map(|(i, r)| (r.nid.to_bits(), i)));
         let reach = reaches(&built.inputs, &built.extents, &ends);
         let KeptPass { inputs, runs, run_texts, grids, inlines, extents, inline_nids, walked, paint, counted } = built;
         self.last = Some(Prior { inputs, runs, run_texts, grids, inlines, extents, inline_nids, by_nid, ends, ids, reach, walked, paint, counted });
