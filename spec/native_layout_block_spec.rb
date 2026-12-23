@@ -1727,4 +1727,24 @@ x</div>))
         [[0, 0, 300, 90], [0, 0, 90, 90]]
     )
   end
+
+  # `overflow: clip` "does not cause the element to establish a new formatting context" (CSS Overflow 3 §3.1), nor a
+  # scroll container: margins collapse through its edges, a float reaches out of it, and its automatic minimum size is its
+  # content's — where `hidden` does each the other way.
+  it 'establishes no formatting context for overflow: clip' do
+    expect_boxes(
+      '<div class="m" style="margin:10px 0;overflow:clip"><div class="m" style="margin:20px 0;height:10px"></div></div><p class="m">x</p>' =>
+        [[0, 20, 300, 10], [0, 20, 300, 10], [0, 50, 300, 22]],
+      '<div class="m" style="margin:10px 0;overflow-y:clip"><div class="m" style="margin:20px 0;height:10px"></div></div><p class="m">x</p>' =>
+        [[0, 20, 300, 10], [0, 20, 300, 10], [0, 50, 300, 22]],
+      '<div class="m" style="overflow:clip"><div class="m" style="float:left;height:50px;width:50px"></div>a</div><p class="m">x</p>' =>
+        [[0, 0, 300, 22], [0, 0, 50, 50], [0, 38, 300, 22]],
+      '<div class="m" style="overflow:hidden"><div class="m" style="margin:20px 0;height:10px"></div></div><p class="m">x</p>' =>
+        [[0, 0, 300, 50], [0, 20, 300, 10], [0, 66, 300, 22]],
+      '<div class="m" style="overflow:clip;aspect-ratio:2;width:40px"><div class="m" style="height:60px"></div></div>' =>
+        [[0, 0, 40, 60], [0, 0, 40, 60]],
+      '<div class="m" style="overflow:hidden;aspect-ratio:2;width:40px"><div class="m" style="height:60px"></div></div>' =>
+        [[0, 0, 40, 20], [0, 0, 40, 60]]
+    )
+  end
 end

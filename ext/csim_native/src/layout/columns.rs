@@ -406,7 +406,7 @@ struct Lane {
 // first stage's — into columns of its own (CSS Fragmentation 3 §4.1 "monolithic"; Chrome and Firefox take a box of
 // `overflow: hidden` for one).
 fn rigid(n: &Input) -> bool {
-    n.replaced || n.form_control || n.is_button || n.clip & CLIP_SCROLLS != 0 || !is_auto(n.contain_size[1]) || n.orthogonal || n.line_clamp > 0 || n.multicol()
+    n.replaced || n.form_control || n.is_button || n.scroll_container() || !is_auto(n.contain_size[1]) || n.orthogonal || n.line_clamp > 0 || n.multicol()
 }
 // Whether nothing past the end of a box is shown.
 fn clips(n: &Input) -> bool {

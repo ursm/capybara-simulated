@@ -405,7 +405,7 @@ pub(crate) struct Input {
     pub(crate) scrolls_y: bool,
     // Whether the box CLIPS its content, per axis, and whether it is a SCROLL CONTAINER (`CLIP_X` / `CLIP_Y` /
     // `CLIP_SCROLLS`) — its overflow once the viewport has taken the root's, and the body's where the root has none
-    // (`Walk::clip_flags`). No layout reads it: it rides to the box, for the geometry (geometry.rs).
+    // (`Walk::clip_flags`). It rides to the box, for the geometry (geometry.rs).
     pub(crate) clip: u8,
     // A `<button>`, or an image button that is its label: as wide as its CONTENT wants, whatever display it has and however
     // much room it is given (HTML's button layout IS shrink-to-fit — `block_child_width` routes an auto-width one through
@@ -1048,6 +1048,10 @@ impl Input {
     fn pct_size(&self, k: usize) -> bool {
         !self.pct_sizes[k].is_nan() || self.pct_math[k] != NO_MATH
     }
+    // Whether it is a scroll container, whose automatic minimum size is zero (CSS Sizing 4 §4.3): `clip` makes none.
+    fn scroll_container(&self) -> bool {
+        self.clip & CLIP_SCROLLS != 0
+    }
     // Whether a flex COLUMN's item, or a box as tall as its ratio makes it, is no shorter than its content: its `min-height`
     // is `auto` — which a percentage that finds no height to be of is not, but no minimum at all (CSS 2.2 §10.7).
     fn has_automatic_min_h(&self) -> bool {
@@ -1075,13 +1079,13 @@ impl Input {
         // laid out as one, so it flexes its items into its content, not into the ratio: Chrome's `aspect-ratio: 2`
         // column of a 300px item is 300 tall — where a wrapping one breaks its lines at the ratio's, a definite main
         // size, flex-aspect-ratio-008)
-        if n.display == DISPLAY_FLEX && !n.flex_main_is_x && !n.flex_wrap && n.clip == 0 && n.has_automatic_min_h() {
+        if n.display == DISPLAY_FLEX && !n.flex_main_is_x && !n.flex_wrap && !n.scroll_container() && n.has_automatic_min_h() {
             n.min_h = if is_auto(n.max_h) || n.max_h < 0.0 { h } else { h.min(n.max_h) }; // (…no more than the box may be)
             return n;
         }
         n.height = h;
         // (…the automatic minimum only where `min-height` is `auto`: a `min-height: 0` box keeps its ratio)
-        n.height_is_floor = n.clip == 0 && n.has_automatic_min_h();
+        n.height_is_floor = !n.scroll_container() && n.has_automatic_min_h();
         n
     }
     // The border-box height its contents' flow came to, or the one size containment gives it in its place.
@@ -7589,7 +7593,7 @@ fn flex_column_sizes(
         held.hold(c, at);
         let mut w = shrink_to_fit_width(c, room, inputs, runs, run_texts, grids, children)?;
         // (…no narrower than its lines where a ratio makes it of that size: the automatic minimum, CSS Sizing 4 §4.3)
-        if at.aspect > 0.0 && at.clip == 0 && is_auto(k.min_w) {
+        if at.aspect > 0.0 && !at.scroll_container() && is_auto(k.min_w) {
             held.hold(c, Input { aspect: 0.0, ..at });
             w = w.max(shrink_to_fit_width(c, room, inputs, runs, run_texts, grids, children)?);
         }
@@ -9508,7 +9512,7 @@ fn intrinsic_widths_of(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts
     // minimum (CSS Sizing 4 §4.3): Chrome's `height: 100px; aspect-ratio: 1/2; min-width: 0` flex item is 50 wide.
     let (inner_min, inner_max) = match ratio_width(&n).filter(|_| !n.replaced && is_auto(n.decl_w)) {
         Some(border_w) => {
-            let floor = if is_auto(n.min_w) && n.clip == 0 && n.bound_kw == [0; 2] { inner_min } else { 0.0 };
+            let floor = if is_auto(n.min_w) && !n.scroll_container() && n.bound_kw == [0; 2] { inner_min } else { 0.0 };
             let transferred = (border_w - n.edges_x()).max(floor);
             (transferred, transferred)
         }
@@ -10951,7 +10955,7 @@ fn place_out_of_flow(
     let imposed = if fills_v { (avail_h - mt - mb).max(0.0) } else { f64::NAN };
     // (…no shorter than its content where it has a ratio and its `min-height` is `auto`: the automatic minimum, CSS Sizing 4
     // §4.3 — Chrome's and Firefox's `top: 0; bottom: 0; aspect-ratio: 1` box of a 22px line in a 10px block is 10 x 22)
-    if fills_v && n.aspect > 0.0 && n.clip == 0 && n.has_automatic_min_h() {
+    if fills_v && n.aspect > 0.0 && !n.scroll_container() && n.has_automatic_min_h() {
         inputs[c].set(Input { height_is_floor: true, ..n });
     }
     // (…the height it has while its width is asked, which a percentage in it may hang on)
@@ -11213,7 +11217,7 @@ fn block_child_width(
 // width as it is — an orthogonal flow root's too, its block size, which its own layout made of its ratio already.
 fn ratio_floor(c: usize, w: f64, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> f64 {
     let n = inputs[c].get();
-    if n.orthogonal || !is_auto(n.width) || n.replaced || ratio_width(&n).is_none() || !is_auto(n.min_w) || n.bound_kw[0] != 0 || n.clip != 0 {
+    if n.orthogonal || !is_auto(n.width) || n.replaced || ratio_width(&n).is_none() || !is_auto(n.min_w) || n.bound_kw[0] != 0 || n.scroll_container() {
         return w;
     }
     let content = content_min_width(c, &n, inputs, runs, run_texts, grids, children);

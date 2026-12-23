@@ -6271,7 +6271,8 @@ impl<'a> Walk<'a> {
         if b.clone_float() != Float::None || matches!(b.clone_position(), Position::Absolute | Position::Fixed) {
             return true;
         }
-        if self.clip_flags(id, style) != 0 {
+        // (…a SCROLL CONTAINER: `clip` "does not cause the element to establish a new formatting context", CSS Overflow 3 §3.1)
+        if self.clip_flags(id, style) & crate::layout::CLIP_SCROLLS != 0 {
             return true;
         }
         // (…a block container whose writing mode is not its parent box's: CSS Writing Modes 4 §3.1, "If the box is a block
