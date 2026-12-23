@@ -58,6 +58,8 @@
   table cell. A checkbox or radio button of `appearance: none` is a box like any other, with the `::before` / `::after` it is
   drawn with; a list box is as wide as its options and shows its groups' labels and its options' `label`s; a progress bar
   and a meter are sized by their font; and an absolutely positioned control fills the room between its insets.
+- **`field-sizing: content`**: a `<textarea>`, a text field or a `<select>` is as large as what it shows, and grows and
+  shrinks with it.
 - A script that nests elements tens of thousands deep no longer crashes the process, and neither does a style sheet's
   text: rules, selectors and functions are invalid past 75 levels of nesting, as in Firefox.
 - An image's `sizes` takes every length CSS has: `min()`, `max()`, `clamp()`, container units.

@@ -150,6 +150,10 @@ pub(crate) fn own_hints(node: &NodeData, container: &[Option<String>; 2], out: &
     if matches!(tag, "td" | "th") && attr("nowrap").is_some() {
         decl("white-space", "nowrap");
     }
+    // HTML §15.5.18: a `<textarea>`'s `wrap=off`.
+    if tag == "textarea" && attr("wrap").is_some_and(|w| w.eq_ignore_ascii_case("off")) {
+        decl("white-space", "pre");
+    }
 
     // §15.4 and the table family: the "maps to the dimension property" attributes. `(width, height)` says which of
     // the two an element maps and whether a parsed zero counts ("ignoring zero": it does not).

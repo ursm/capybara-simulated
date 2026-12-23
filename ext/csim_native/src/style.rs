@@ -4834,6 +4834,7 @@ mod tests {
             ("img", &[("width", "10"), ("height", "20"), ("hspace", "2"), ("vspace", "3"), ("border", "4"), ("align", "absmiddle")]),
             ("img", &[("align", "middle")]),
             ("input", &[("type", "IMAGE"), ("width", "1"), ("height", "2"), ("align", "left"), ("border", "-1")]),
+            ("textarea", &[("wrap", "OFF")]),
             ("canvas", &[("width", "300"), ("height", "150")]),
             ("iframe", &[("frameborder", "0"), ("width", "100%")]),
             ("hr", &[("align", "right"), ("size", "7"), ("color", "green"), ("width", "40")]),

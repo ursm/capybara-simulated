@@ -2143,13 +2143,30 @@ fn number_columns(node: &crate::dom::NodeData) -> Option<f64> {
 // …and whether that size is its content's, which size containment sets aside: a control's is its label's, its options' or
 // its image's, where it has any, and otherwise the UA's own (Chrome and Firefox: a contained text field or checkbox is as
 // large as any).
-fn sized_by_content(node: &crate::dom::NodeData) -> bool {
+fn sized_by_content(node: &crate::dom::NodeData, style: &ComputedValues) -> bool {
     match node.rendering_tag() {
         "textarea" => false,
-        "input" => is_input(node, &["submit", "reset", "button", "image", "file"]),
+        "input" => labelled_input(node) || fits_field(node, style),
         _ => true,
     }
 }
+// Whether an `<input>` shows a label of its own, an image or a button beside the names of its files, no line of text to edit.
+fn labelled_input(node: &crate::dom::NodeData) -> bool {
+    is_input(node, &["submit", "reset", "button", "image", "file"])
+}
+// Whether a control is an "element with default preferred size" (HTML §15.5) that takes its content's instead: CSS Forms 1
+// §7.1 `field-sizing: content`, on a field that shows text, a `<select>` and a `<textarea>`. (HTML leaves a file field to
+// the engine: Firefox's is as wide either way.)
+fn fits_field(node: &crate::dom::NodeData, style: &ComputedValues) -> bool {
+    style.get_ui().clone_field_sizing() == style::computed_values::field_sizing::T::Content
+        && match node.rendering_tag() {
+            "input" => matches!(node.input_type(), "text" | "search" | "url" | "tel" | "email" | "password" | "number"),
+            tag => matches!(tag, "select" | "textarea"),
+        }
+}
+// The least a field sized to its content is across, its caret's width, whatever it shows (Chrome; HTML §15.5.6 and §15.5.18
+// let it count, and Firefox counts none).
+const CARET: f64 = 1.0;
 // …or no natural size at all but the one the UA style declares for it (HTML §15.5; Chrome and Firefox).
 fn sized_by_style(node: &crate::dom::NodeData) -> bool {
     matches!(node.rendering_tag(), "progress" | "meter") || is_input(node, &["color"])
@@ -2220,12 +2237,14 @@ pub(crate) fn widget_tag(tag: &str) -> bool {
 // In which axes, [x, y], a replaced box is COMPRESSIBLE (CSS Sizing 3 §5.2.2): sized by a percentage width or height there —
 // or across, any but a form control, a `<meter>` or a `<progress>`, as Chrome and Firefox have it, by a percentage `max-width`,
 // whatever width it declares; a percentage `max-height` compresses nothing in either (an image of `max-height: 40%` in a
-// 100px column is 40 tall in both, wherever its siblings crowd it) — and no control like a button, whose label is its content.
-fn compressible(rec: &Input, tag: &str, input_type: Option<&str>) -> [bool; 2] {
+// 100px column is 40 tall in both, wherever its siblings crowd it) — and no control like a button, whose label is its content,
+// nor one sized to its content (CSS Forms 1 §7.1: "the UA must stop treating the element as a replaced element for
+// min-content contribution"; Chrome, where Firefox compresses it).
+fn compressible(rec: &Input, node: &crate::dom::NodeData, style: &ComputedValues) -> [bool; 2] {
     let percentage = |k: usize| !rec.pct_sizes[k].is_nan() || rec.pct_math[k] != crate::layout::NO_MATH;
-    let button = tag == "input" && input_type.is_some_and(|t| ["button", "reset", "submit", "color"].iter().any(|b| t.eq_ignore_ascii_case(b)));
+    let incompressible = is_input(node, &["button", "reset", "submit", "color"]) || fits_field(node, style);
     // (…`pct_sizes` holds width, height, min-width, max-width, min-height, max-height)
-    [!button && (percentage(0) || (!rec.form_control && percentage(3))), !button && percentage(1)]
+    [!incompressible && (percentage(0) || (!rec.form_control && percentage(3))), !incompressible && percentage(1)]
 }
 
 impl<'a> Walk<'a> {
@@ -2368,12 +2387,15 @@ impl<'a> Walk<'a> {
     // and a generated box's, its text. A
     // `display: contents` child generates NO box: it is replaced by its own children, in its place (CSS Display 3
     // §3.1), so the plain name is the one that looks through — every box-level enumeration asks it.
-    // (…but a fieldset's rendered legend, which is no part of its content: `legend_record`)
+    // (…but a fieldset's rendered legend, which is no part of its content: `legend_record`; nor is text beside its options
+    // a select's: Chrome and Firefox)
     fn children(&self, id: NodeId) -> std::vec::IntoIter<NodeId> {
         let mut out = Vec::new();
         self.push_children(id, &mut out);
-        if self.node(id).is_html_named("fieldset") {
-            out.retain(|&c| !self.rendered_legend(c));
+        match self.node(id).rendering_tag() {
+            "fieldset" => out.retain(|&c| !self.rendered_legend(c)),
+            "select" => out.retain(|&c| self.node(c).kind != NodeKind::Text),
+            _ => {}
         }
         out.into_iter()
     }
@@ -2655,12 +2677,14 @@ impl<'a> Walk<'a> {
         let display = self.laid_display(id, b);
         // (…a block container: a block-level one, or an `inline-block`, which the gather walks as an ATOMIC)
         // (…a widget's block-level displays other than flex and grid are a flow-root block's, `WIDGET_BLOCK_DISPLAYS`)
-        let items = matches!(display.inside(), DisplayInside::Flex | DisplayInside::Grid);
+        // (…a control that flows its content one of neither: its editor or its rows are in a block, whatever its display)
+        let flows = self.flows_content(id, &style);
+        let items = !flows && matches!(display.inside(), DisplayInside::Flex | DisplayInside::Grid);
         let widget_block = widget_tag(tag) && !items && !matches!(display.outside(), DisplayOutside::Inline);
         // (…and a REPLACED element — a control, an image, a frame — is a box of its own intrinsic size, whatever it holds)
         let intrinsic = self.intrinsic(id)?;
         // (…a cell or a caption only where a table lays it out, as the walk's role for it says)
-        let container = intrinsic.is_some() || widget_block || match (role, display.outside()) {
+        let container = intrinsic.is_some() || widget_block || flows || match (role, display.outside()) {
             (Role::Cell, _) => matches!(display.inside(), DisplayInside::TableCell),
             (Role::Caption, _) => matches!(display.outside(), DisplayOutside::TableCaption),
             (_, DisplayOutside::Block) => matches!(display.inside(), DisplayInside::Flow | DisplayInside::FlowRoot | DisplayInside::Flex | DisplayInside::Grid | DisplayInside::Table),
@@ -2720,8 +2744,9 @@ impl<'a> Walk<'a> {
             // (…a fieldset's RENDERED LEGEND sizes an auto width as `fit-content`, shrink-to-fit whatever its display —
             // `isRenderedLegend`)
             Size::Auto if self.rendered_legend(id) => 3,
-            // (…and a block-level checkbox or radio button in the flow is no wider than its content, as any control: Chrome)
-            Size::Auto if widget_block && !out_of_flow && self.item_container(id).is_none() && plain_toggle(self.arena, id, node) => 3,
+            // (…and a block-level checkbox or radio button in the flow, or a control that flows its content, is no wider than
+            // that, as any control: Chrome)
+            Size::Auto if widget_block && !out_of_flow && self.item_container(id).is_none() && (flows || plain_toggle(self.arena, id, node)) => 3,
             ref size => content_kw(size_kw(size)),
         };
         rec.height_kw = content_kw(size_kw(&pos.height));
@@ -2815,6 +2840,7 @@ impl<'a> Walk<'a> {
         [rec.scrolls_x, rec.scrolls_y] = used_overflow(&style).map(scrolls);
         rec.clip = self.clip_flags(id, &style);
         rec.contained = self.takes_layout_containment(id, &style);
+        rec.form_control = flows;
         rec.line_clamp = line_clamp(&style);
         // (…and its preferred aspect ratio, which a non-replaced box's automatic height goes through: a replaced one's is in
         // its intrinsic size, `intrinsic`)
@@ -2858,21 +2884,24 @@ impl<'a> Walk<'a> {
         if let Some(intrinsic) = intrinsic {
             return self.replaced(id, idx, &style, intrinsic);
         }
+        if flows && tag == "textarea" {
+            return self.flowed_text(id, idx, &style);
+        }
         // (…a `<details>` that is a flex or grid container lays those out as its items: `box_items`)
         let skips = crate::rendered::contents_skipped_in(self.arena, id, Some(&style));
         if !items && self.node(id).is_html_named("details") && self.details_apart(id, &skips)? {
             return self.contents_apart(id, idx, &style, skips);
         }
-        if matches!(display.inside(), DisplayInside::Flex) && !widget_block {
+        if items && matches!(display.inside(), DisplayInside::Flex) && !widget_block {
             return self.flex(id, idx, &style);
         }
-        if matches!(display.inside(), DisplayInside::Grid) && !widget_block {
+        if items && matches!(display.inside(), DisplayInside::Grid) && !widget_block {
             return self.grid(id, idx, &style);
         }
-        if matches!(display.inside(), DisplayInside::Table) && !widget_block {
+        if matches!(display.inside(), DisplayInside::Table) && !widget_block && !flows {
             return self.table(id, idx, &style, role, parent);
         }
-        if multicol(&style) {
+        if multicol(&style) && !flows {
             self.columns(idx, &style)?;
         }
         let kids: Vec<NodeId> = self.children(id).collect();
@@ -3386,7 +3415,7 @@ impl<'a> Walk<'a> {
         let Some(content) = self.content_intrinsic(id)? else { return Ok(None) };
         let empty = match self.node(id).rendering_tag() {
             "select" => self.empty_select(id)?,
-            _ if sized_by_content(self.node(id)) => [0.0; 2],
+            _ if sized_by_content(self.node(id), &*self.style(id)?) => [0.0; 2],
             _ => [content.w, content.h],
         };
         let contained = contained_size(&*self.style(id)?, empty);
@@ -3540,6 +3569,7 @@ impl<'a> Walk<'a> {
                         self.label_size(id, &label)?
                     }
                     // (…a text field its `size` in characters, a number field what its bounds take)
+                    _ if fits_field(node, &*self.style(id)?) => self.field_size(id, ty == "number")?,
                     _ => {
                         let range = (ty == "number").then(|| number_columns(node)).flatten();
                         let size = node.get_attr("size").filter(|_| ty != "number").and_then(crate::validity::parse_positive);
@@ -3560,6 +3590,8 @@ impl<'a> Walk<'a> {
                     false => Intrinsic::of(self.svg_natural(id)?),
                 }
             }
+            // (…none for one whose content flows in it: `flows_content`)
+            "select" | "textarea" if self.flows_content(id, &*self.style(id)?) => return Ok(None),
             "select" => {
                 if self.arena.is_list_box(id) {
                     let [widest, rows] = self.list_box_size(id)?;
@@ -3568,8 +3600,14 @@ impl<'a> Walk<'a> {
                 // (…a drop-down is its widest option and an arrow, in whole px)
                 let style = self.style(id)?;
                 let font = self.font_info(&style, &style)?;
-                let widest = self.widest_option(id, &font, &style, 0.0, 0.0)?;
                 let [arrow, line] = self.empty_select(id)?;
+                // (…or the one it shows)
+                if fits_field(node, &style) {
+                    let shown = self.arena.shown_text(id).map_or(Vec::new(), |(text, _)| text);
+                    let shown = crate::rendered::case_transformed(&shown, style.get_inherited_text().text_transform, true).unwrap_or(shown);
+                    return Ok(Some(sized(self.line_width(&font, &shown, &style)? + arrow, line)));
+                }
+                let widest = self.widest_option(id, &font, &style, 0.0, 0.0)?;
                 sized((widest + arrow).ceil(), line)
             }
             // (…its `cols` characters of its average width and its `rows` lines, and a scroll bar beside them, HTML
@@ -3593,7 +3631,7 @@ impl<'a> Walk<'a> {
         let font = self.font_info(owner, block)?;
         let node = self.node(id);
         let drop_down = native_drop_down(node, block);
-        if !drop_down && (node.rendering_tag() != "input" || sized_by_content(node)) {
+        if !drop_down && (node.rendering_tag() != "input" || labelled_input(node)) {
             return Ok(font);
         }
         let face = self.face(owner)?;
@@ -3606,6 +3644,55 @@ impl<'a> Walk<'a> {
         let style = self.style(id)?;
         let font = self.control_font(id, &style, &style)?;
         Ok((crate::font::with_font(font.face, |fm| fm.char_widths(font.size)).unwrap_or_default(), font.lh))
+    }
+    // Whether a control's content is laid out in it as any block's is, which sizes it (`fits_field`): the text of a
+    // `<textarea>`, in lines as wide as it is, and the rows of a list box.
+    fn flows_content(&self, id: NodeId, style: &ComputedValues) -> bool {
+        let node = self.node(id);
+        match node.rendering_tag() {
+            "textarea" => fits_field(node, style),
+            "select" => fits_field(node, style) && self.arena.is_list_box(id),
+            _ => false,
+        }
+    }
+    // The content box of a text field sized to its content: the line it shows, its value or its placeholder (`shown_text`),
+    // and as tall as its own line however small a placeholder is — one of a line of its own, `normal` whatever it asks for
+    // (Chrome and Firefox). A number field's spinner is beside its value; a placeholder is over both (Chrome).
+    fn field_size(&mut self, id: NodeId, number: bool) -> Result<Intrinsic, &'static str> {
+        let style = self.style(id)?;
+        let font = self.control_font(id, &style, &style)?;
+        let spinner = if number { NUMBER_SPINNER * f64::from(style.effective_zoom.value()) } else { 0.0 };
+        let sized = |w: f64, h: f64| Intrinsic { w, h, ratio: false, ratio_only: false };
+        let Some((text, placeholder)) = self.arena.shown_text(id).filter(|(t, _)| !t.is_empty()) else {
+            return Ok(sized(CARET + spinner, font.lh));
+        };
+        let own = if placeholder { Some(self.placeholder_style(id)?) } else { None };
+        let owner = own.as_deref().unwrap_or(&style);
+        let text = crate::rendered::case_transformed(&text, owner.get_inherited_text().text_transform, true).unwrap_or(text);
+        if !placeholder {
+            return Ok(sized(self.line_width(&font, &text, &style)?.max(CARET) + spinner, font.line_of(&text, WS_PRE)));
+        }
+        let shown = self.font_info(owner, &style)?;
+        let face = self.face(owner)?;
+        let line = FontInfo { lh: normal_line_height(shown.size, face.asc, face.desc, face.gap), ..shown }.line_of(&text, WS_PRE);
+        Ok(sized(self.line_width(&shown, &text, owner)?.max(CARET + spinner), font.lh.max(line)))
+    }
+    // The width of `text` on the one line of a control, after its `text-indent`.
+    fn line_width(&self, font: &FontInfo, text: &[u16], style: &ComputedValues) -> Result<f64, &'static str> {
+        if text.is_empty() {
+            return Ok(0.0);
+        }
+        let (indent, _) = indent(style)?;
+        Ok((indent.px + self.measure(font, text)).max(0.0))
+    }
+    // The height of a control's text in the font of `style`, and how far its line's baseline is down it.
+    fn font_box(&mut self, style: &ComputedValues, central: bool) -> Result<(f64, f64), &'static str> {
+        let face = self.face(style)?;
+        let h = content_height(style, &face);
+        Ok((h, if central { central_ascent(h) } else { content_ascent(style, &face) }))
+    }
+    fn placeholder_style(&self, id: NodeId) -> Result<Arc<ComputedValues>, &'static str> {
+        self.engine.and_then(|e| e.placeholder_style(self.arena, id)).ok_or("placeholder-unstyled")
     }
     // A button `<input>`'s content box: its label, a line per line of it, measured in its font (`buttonInputSize`).
     fn label_size(&mut self, id: NodeId, label: &[u16]) -> Result<Intrinsic, &'static str> {
@@ -3780,7 +3867,7 @@ impl<'a> Walk<'a> {
             r.replaced = true;
             r.lays_out_children = true;
             r.form_control = true;
-            r.compressible = compressible(r, tag, None);
+            r.compressible = compressible(r, node, style);
             r.ratio = intrinsic.ratio;
             r.ratio_only = intrinsic.ratio_only;
             let kids: Vec<NodeId> = self.children(id).collect();
@@ -3794,9 +3881,15 @@ impl<'a> Walk<'a> {
                 ));
         let baseline = if draws_text {
             // (…its text on its own lines' baseline: the middle of its content box on a `central` one)
-            let face = self.face(style)?;
-            let h = content_height(style, &face);
-            let asc = if self.central_baseline(idx, style) { central_ascent(h) } else { content_ascent(style, &face) };
+            let central = self.central_baseline(idx, style);
+            let (mut h, mut asc) = self.font_box(style, central)?;
+            // (…its placeholder's in a field that is as tall as that: Chrome)
+            if tag == "input" && fits_field(node, style) && self.arena.shown_text(id).is_some_and(|(_, placeholder)| placeholder) {
+                let taller = self.font_box(&*self.placeholder_style(id)?, central)?;
+                if taller.0 > h {
+                    (h, asc) = taller;
+                }
+            }
             // (…a file input's below the top of its box, and a colour's above the bottom of its own: the room round its swatch)
             Some(if is_input(node, &["file"]) {
                 let line = self.file_line(id)?.1;
@@ -3821,7 +3914,7 @@ impl<'a> Walk<'a> {
         r.ratio = intrinsic.ratio;
         r.ratio_only = intrinsic.ratio_only;
         r.form_control = matches!(tag, "input" | "select" | "textarea" | "meter" | "progress");
-        r.compressible = compressible(r, tag, node.get_attr("type"));
+        r.compressible = compressible(r, node, style);
         match baseline {
             Some((font_box, asc)) => {
                 // (…a list box's baseline is its content box's bottom, a textarea's its first line's, and a text control's
@@ -3971,8 +4064,9 @@ impl<'a> Walk<'a> {
 
     // The text a form control SHOWS (`RealmArena::shown_text`) as its record's runs, which the layout lays out as lines in
     // its content box and its size never reads (layout.rs `control_lines`): a textarea's wrapped as its own `white-space`
-    // says — the UA's `pre-wrap` — and any other control's on a line of its own, preserved, as its inner editor holds
-    // it. In the control's font, or its `::placeholder`'s while that is what it shows.
+    // says, its spaces and its line breaks its value's to keep whatever that says (Chrome and Firefox), and any other
+    // control's on a line of its own, preserved, as its inner editor holds it. In the control's font, or its
+    // `::placeholder`'s while that is what it shows.
     fn control_text(&mut self, id: NodeId, idx: i32, style: &ComputedValues) -> Step {
         // (…but a CUSTOMIZABLE select, `appearance: base-select`, which shows no drop-down face)
         if style.get_box().clone_appearance() == style::values::computed::Appearance::BaseSelect {
@@ -3981,7 +4075,7 @@ impl<'a> Walk<'a> {
         let Some((text, placeholder)) = self.arena.shown_text(id).filter(|(t, _)| !t.is_empty()) else { return Ok(()) };
         let own;
         let owner: &ComputedValues = if placeholder {
-            own = self.engine.and_then(|e| e.placeholder_style(self.arena, id)).ok_or("placeholder-unstyled")?;
+            own = self.placeholder_style(id)?;
             &own
         } else {
             style
@@ -3991,7 +4085,14 @@ impl<'a> Walk<'a> {
         // (…in the case its `text-transform` lays it out in)
         let text = crate::rendered::case_transformed(&text, owner.get_inherited_text().text_transform, true).unwrap_or(text);
         let textarea = self.node(id).rendering_tag() == "textarea";
-        let ws_mode = if textarea { ws_mode_of(owner)? } else { WS_PRE };
+        let ws_mode = match ws_mode_of(owner)? {
+            _ if !textarea => WS_PRE,
+            WS_NOWRAP => WS_PRE,
+            WS_NORMAL | WS_PRE_LINE => WS_PRE_WRAP,
+            mode => mode,
+        };
+        // (…and a line for the caret after a line break the value ends in: Chrome and Firefox)
+        let caret_line = textarea && !placeholder && text.last() == Some(&0x0A);
         let faces = other_faces(&font, &text, ws_mode);
         let (owners, sources) = (vec![(0, id.to_f64())], vec![Source { offset: 0, node: id, flags: CONTROL_VALUE }]);
         let run = Pending::Text { font, text, wrap: wrap_mode(owner), ws: ws_mode, shift: 0.0, faces, owners, sources, isolated: false };
@@ -3999,7 +4100,12 @@ impl<'a> Walk<'a> {
         // (…a drop-down's, by the inside of its frame: Chrome)
         let select = self.node(id).is_html_named("select");
         let drop_down = native_drop_down(self.node(id), style);
-        let strut = if drop_down { self.control_font(id, style, style)? } else { self.font_info(style, style)? }.centred(central);
+        // …and a textarea's placeholder is a block of its own (Chrome and Firefox)
+        let strut = match (drop_down, textarea) {
+            (true, _) => self.control_font(id, style, style)?.centred(central),
+            (_, true) => font,
+            _ => self.font_info(style, style)?.centred(central),
+        };
         let (indent, indent_bits) = indent(style)?;
         let indent_math = self.math(indent.prog.as_deref());
         let r = &mut self.inputs[idx as usize];
@@ -4015,11 +4121,30 @@ impl<'a> Walk<'a> {
         r.indent_hanging = indent_bits & 256 != 0;
         r.indent_each_line = indent_bits & 512 != 0;
         r.text_overflows = textarea || !(placeholder || select);
+        r.keeps_line = caret_line;
         self.commit(idx, g);
         if let Some(mark) = self.paint.last_mut().filter(|_| placeholder) {
             mark.placeholder = true;
         }
         Ok(())
+    }
+
+    // …and the text of a `<textarea>` its lines size (`flows_content`): a text block's, with a line for its caret where there
+    // is no text to be on, and never smaller than the caret (Chrome).
+    fn flowed_text(&mut self, id: NodeId, idx: i32, style: &ComputedValues) -> Step {
+        let caret = self.font_info(style, style)?.centred(self.central_baseline(idx, style));
+        // (…or its `text-indent` where it is on a line of its own, a first one, which `hanging` leaves out: Chrome and Firefox)
+        let empty = self.arena.shown_text(id).is_none_or(|(text, _)| text.is_empty());
+        let (indent, indent_bits) = indent(style)?;
+        let least = if empty && indent_bits & 256 == 0 { indent.px.max(CARET) } else { CARET };
+        let r = &mut self.inputs[idx as usize];
+        r.display = DISPLAY_TEXT_BLOCK;
+        r.strut_lh = caret.lh;
+        r.strut_asc = caret.asc;
+        r.intrinsic_w = least;
+        r.intrinsic_h = caret.lh;
+        r.keeps_line = true;
+        self.control_text(id, idx, style)
     }
 
     // Does a replaced box lay CSS boxes out inside itself: a rendered element child?
