@@ -16,6 +16,7 @@
 // line-box baselines, atomic inlines, `<br>` / `<wbr>`, and each inline box's fragments; relative, absolute and fixed
 // positioning from the static position; replaced elements and form controls; flex layout on either axis (line breaking,
 // flexible lengths, alignment, baselines); grid (`layout/grid.rs`); CSS Tables 3 auto and fixed table layout with captions;
+// multi-column containers, their content broken into columns (`layout/columns.rs`);
 // vertical writing modes, orthogonal flows and rtl. A subtree the walk built as the last pass built it gets its measure
 // back from `MeasureCache`. A construct it does not model declines the WHOLE pass (`Outcome::Unsupported`): layout.js
 // then lays out the root box alone and counts the decline by reason — never a page laid out partly. This module is pure
@@ -24,6 +25,9 @@
 use crate::deep_stack::on_deep_stack;
 use std::cell::Cell;
 
+pub(crate) mod columns;
+use columns::{ColumnStore, StripLines, StripScope, UsedColumns, break_columns, columns_in, on_strip, place_columns, shift_columns, spanner_room, store_columns, store_lines};
+pub(crate) use columns::{LaidColumns, Stitched};
 pub(crate) mod grid;
 use grid::{GridMemo, TrackStore, align_frac, grid_intrinsic_widths, hand_again, handed_to, item_place, measure_grid, store_tracks, tracks_in};
 
@@ -633,6 +637,11 @@ pub(crate) struct Input {
     pub(crate) block_part: [i32; 2],
     // …and whether one of its children is such a box, which only then are asked.
     pub(crate) holds_block_parts: bool,
+    // A MULTI-COLUMN container's `column-count` (0 for `auto`) and `column-width` (NaN for `auto`), its gap in `flex_main_gap`
+    // and the two beside that; and what any box says of its breaks, and a container of its `column-fill` (columns.rs `BREAK_*`).
+    pub(crate) column_count: u16,
+    pub(crate) column_width: f32,
+    pub(crate) breaks: u8,
 }
 
 // Whether two records are the same to the BIT — NaN is itself and -0 is not 0 — as a layout cache has to ask of the
@@ -646,10 +655,15 @@ impl BitEq for f64 {
         self.to_bits() == o.to_bits()
     }
 }
+impl BitEq for f32 {
+    fn bit_eq(&self, o: &f32) -> bool {
+        self.to_bits() == o.to_bits()
+    }
+}
 macro_rules! bit_eq_by_eq {
     ($($t:ty),*) => { $(impl BitEq for $t { fn bit_eq(&self, o: &$t) -> bool { self == o } })* };
 }
-bit_eq_by_eq!(bool, u8, i32, u32, u64, usize);
+bit_eq_by_eq!(bool, u8, u16, i32, u32, u64, usize);
 impl<T: BitEq, const N: usize> BitEq for [T; N] {
     fn bit_eq(&self, o: &[T; N]) -> bool {
         self.iter().zip(o).all(|(a, b)| a.bit_eq(b))
@@ -684,7 +698,7 @@ impl InlineBox {
 }
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, self_sizes, orthogonal, wm, central_lines, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, legend_spill, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, self_sizes, orthogonal, wm, central_lines, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, legend_spill, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts, column_count, column_width, breaks } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -858,6 +872,9 @@ impl Input {
             && fits_content.bit_eq(&o.fits_content)
             && block_part.bit_eq(&o.block_part)
             && holds_block_parts.bit_eq(&o.holds_block_parts)
+            && column_count.bit_eq(&o.column_count)
+            && column_width.bit_eq(&o.column_width)
+            && breaks.bit_eq(&o.breaks)
     }
 }
 // `cb_index` for a box that has no containing block of this kind — an in-flow one.
@@ -1145,6 +1162,11 @@ impl Input {
         }
         let border_h = clamp_min_max(self.border_height(self.height), self.border_height(self.min_h), self.border_height(self.max_h));
         Some((border_h.max(0.0) - self.edges_y()).max(0.0))
+    }
+    // The most content height it may have, whatever is in it: its definite one, or its `max-height`'s; infinite for neither.
+    fn most_content_h(&self) -> f64 {
+        let most = if is_auto(self.max_h) || self.content_height_bound(1) { f64::INFINITY } else { (self.border_height(self.max_h) - self.edges_y()).max(0.0) };
+        self.definite_content_h().filter(|_| !self.height_is_floor).unwrap_or(most)
     }
     // The content height percentages of this box's are of: its definite one, or the one its aspect ratio gives a single-line
     // flex column, a floor to its content (`with_ratio_height`, which leaves no other's height automatic) — NaN where it has
@@ -1640,6 +1662,9 @@ impl Outcome {
         if a.frags != b.frags {
             return Some("fragments laid out otherwise afresh".to_owned());
         }
+        if a.columns != b.columns {
+            return Some("columns laid out otherwise afresh".to_owned());
+        }
         (a.tracks != b.tracks).then(|| "grid tracks laid out otherwise afresh".to_owned())
     }
 }
@@ -1650,6 +1675,8 @@ pub(crate) struct Laid {
     pub(crate) texts: Vec<TextRow>,
     // …and the tracks each grid container was laid out with, by its record (`grid::UsedTracks`).
     pub(crate) tracks: Vec<(usize, grid::UsedTracks)>,
+    // …and what the columns of its multi-column containers leave (columns.rs).
+    pub(crate) columns: LaidColumns,
 }
 
 // An inline box the run stream opens — its entry in the walk's inline table, which the OPEN / CLOSE / WBR runs
@@ -2097,7 +2124,7 @@ pub(crate) fn layout_block(inputs: &[Input], runs: &[Run], run_texts: &[RunText]
 pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_texts: &[RunText], grids: &[f64], inlines: &[InlineBox], maths: &[f64], root_x: f64, root_y: f64, root_cb_w: f64, root_cb_h: f64, icb_wm: u8, root_from_right: bool, kept: Option<(&mut MeasureCache, rustc_hash::FxHashMap<usize, ChunkRoot>, bool)>, texts: bool) -> Outcome {
     let _measure_guard = kept.map(|(cache, roots, check)| MeasureCacheGuard::install(cache, roots, check, inputs.len()));
     if inputs.is_empty() {
-        return Outcome::LaidOut(Laid { boxes: Vec::new(), frags: Vec::new(), texts: Vec::new(), tracks: Vec::new() });
+        return Outcome::LaidOut(Laid { boxes: Vec::new(), frags: Vec::new(), texts: Vec::new(), tracks: Vec::new(), columns: LaidColumns::default() });
     }
     // Precompute each node's in-flow child boxes (input indices), in document order. A text block has no
     // child records (its text is in `texts`); a block-container's children are block-level boxes.
@@ -2133,6 +2160,7 @@ pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_text
     let _iw_guard = IwMemo::install(inputs.len());
     let _grid_guard = GridMemo::install();
     let _track_guard = TrackStore::install();
+    let _column_guard = ColumnStore::install();
     let _frag_guard = FragStore::install(inlines, inputs.len(), texts);
     let _icb_guard = IcbGuard::install([root_cb_w, root_cb_h]);
     // Each record in a CELL: a parent resolves its children's percentages against the box it lays them out in
@@ -2195,6 +2223,7 @@ pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_text
     if failed.get() {
         return Outcome::Unsupported; // an out-of-flow box sized in `place` met a construct the measure declines
     }
+    let columns = place_columns(inputs, &children, &mut boxes);
     // …and the basis each box's percentages resolved against, the pass root's being the one it was handed, and the edges
     // they resolved to (each record holds the copy its parent resolved last, on that same basis).
     // (…the edges the page's sides, from the frames they are of: its padding and borders its own, its margins the one it is
@@ -2229,7 +2258,7 @@ pub(crate) fn layout_block_in_place(inputs: &mut [Input], runs: &[Run], run_text
     // bug to see, not a box to guess at.
     let (frags, texts) = FragStore::take();
     MEASURE_PASS.with(|m| m.borrow_mut().as_mut().map(|p| p.cache.pass_pieces = frags.len() + texts.len()));
-    Outcome::LaidOut(Laid { boxes, frags, texts, tracks: TrackStore::take() })
+    Outcome::LaidOut(Laid { boxes, frags, texts, tracks: TrackStore::take(), columns })
 }
 
 // Measure text in a run's font (px), at a pen standing `from` px from the BLOCK's content edge. Only a TAB
@@ -2479,10 +2508,10 @@ fn line_layout(
     // coordinate says where the hang began.
     let mut hang_gap: Option<usize> = None;
     let mut total = 0.0f64;
-    // …and each line box's baseline and bottom, from the content top — a line only where something made one (`on_line`) —
-    // kept only where a line-clamp container counts them.
-    let counts_lines = line_clamping();
-    let mut counted_lines: Vec<(f64, f64)> = Vec::new();
+    // …and each line box, from the content top — a line only where something made one (`on_line`) — kept only where a
+    // line-clamp container counts them or columns break between them.
+    let counts_lines = line_clamping() || on_strip();
+    let mut counted_lines: Vec<CountedLine> = Vec::new();
     // How many lines have CLOSED. A marker waiting on an opening edge recorded the cursor it stood at; that
     // cursor still means something only while its line is still open — a wrap since then starts it over.
     let mut line_no = 0usize;
@@ -3086,7 +3115,7 @@ fn line_layout(
             }
             tail_gaps.clear();
             if on_line && counts_lines {
-                counted_lines.push((total + line_base, total + line_h));
+                counted_lines.push(CountedLine { top: total, baseline: total + line_base, bottom: total + line_h });
             }
             total += line_h;
             line_no += 1;
@@ -4537,12 +4566,20 @@ struct PlacedAtomic {
     line_base: f64,
     line_h: f64,
 }
+// A line box, from the content top: what a line-clamp container counts (`line_clamp_lines`) and columns break between
+// (columns.rs).
+#[derive(Clone, Copy)]
+struct CountedLine {
+    top: f64,
+    baseline: f64,
+    bottom: f64,
+}
 // What `line_layout` lays out: the line count, the content height, and the first / last line as (top, baseline from there)
 // within the content box — the baselines a box hands its container.
 struct LineLayout {
     height: f64,
-    // Each line box's baseline and bottom, from the content top (a line-clamp container's count, `line_clamp_lines`).
-    counted_lines: Vec<(f64, f64)>,
+    // Each line box, from the content top, where it is asked for (`CountedLine`).
+    counted_lines: Vec<CountedLine>,
     first: Option<(f64, f64)>,
     last: Option<(f64, f64)>,
     // How far the lines' content reaches across, `[left, right]` from the content box's origin — none for no line.
@@ -5096,6 +5133,8 @@ pub(crate) struct Measured {
     runs_at: usize,
     // …and the tracks of the grids in it (`grid::UsedTracks`).
     tracks: Vec<(usize, grid::UsedTracks)>,
+    // …and the columns of the multi-column containers in it.
+    columns: Vec<(usize, UsedColumns)>,
     // …and what the subgrids in it were handed, which their records name.
     handed: Vec<(u64, grid::HandedAxes)>,
     indef: u64,
@@ -5112,6 +5151,7 @@ impl Measured {
             + self.floats.len()
             + self.left.len()
             + self.tracks.len()
+            + self.columns.iter().map(|(_, c)| c.rows()).sum::<usize>()
             + self.handed.len()
     }
 }
@@ -5264,13 +5304,15 @@ impl Drop for MeasureCacheGuard<'_> {
     }
 }
 // A subtree's layout state, for the check and for a layout that is a question (`orthogonal_box`): its records, boxes,
-// fragments, text pieces, grid tracks and the indefinite-percentage count.
+// fragments, text pieces, grid tracks, columns, lines on a strip and the indefinite-percentage count.
 struct MeasureState {
     inputs: Vec<Input>,
     boxes: Vec<Box>,
     frags: Vec<Vec<FragRow>>,
     texts: Vec<Vec<TextRow>>,
     tracks: Vec<(usize, grid::UsedTracks)>,
+    columns: Vec<(usize, UsedColumns)>,
+    lines: StripLines,
     indef: u64,
 }
 impl MeasureState {
@@ -5281,6 +5323,8 @@ impl MeasureState {
             frags: (i..i + n).map(frags_of).collect(),
             texts: (i..i + n).map(texts_of).collect(),
             tracks: tracks_in(i..i + n),
+            columns: columns_in(i..i + n),
+            lines: StripLines::of(i..i + n),
             indef: INDEF_PCT_H_READS.with(|c| c.get()),
         }
     }
@@ -5296,6 +5340,8 @@ impl MeasureState {
             store_texts(i + k, rows.clone());
         }
         put_back_tracks(i, self.boxes.len(), &self.tracks);
+        put_back_columns(i, self.boxes.len(), &self.columns);
+        self.lines.restore(i..i + self.boxes.len());
         INDEF_PCT_H_READS.with(|c| c.set(self.indef));
     }
     // (…the root's box by its SIZE only: its position is its caller's.)
@@ -5316,6 +5362,9 @@ impl MeasureState {
         if self.tracks != o.tracks {
             return Some(format!("grid tracks {:?}, laid out {:?}", self.tracks, o.tracks));
         }
+        if self.columns != o.columns {
+            return Some(format!("columns {:?}, laid out {:?}", self.columns, o.columns));
+        }
         // (…WHETHER one was read, which is all the layout around it asks: a grid counts what its items' first measures read
         // once)
         ((self.indef > 0) != (o.indef > 0)).then(|| format!("indefinite percentage reads {} against {}", self.indef, o.indef))
@@ -5328,6 +5377,15 @@ fn put_back_tracks(i: usize, n: usize, tracks: &[(usize, grid::UsedTracks)]) {
     }
     for (off, held) in tracks {
         store_tracks(i + off, Some(held.clone()));
+    }
+}
+// …and the columns `columns`.
+fn put_back_columns(i: usize, n: usize, columns: &[(usize, UsedColumns)]) {
+    for (off, _) in columns_in(i..i + n) {
+        store_columns(i + off, None);
+    }
+    for (off, held) in columns {
+        store_columns(i + off, Some(held.clone()));
     }
 }
 fn frags_of(i: usize) -> Vec<FragRow> {
@@ -5351,14 +5409,16 @@ fn texts_of(i: usize) -> Vec<TextRow> {
 // boxes in it — says so (`contents_moved`, `measure_chunk`). What its parent writes in the box's OWN row (its place, its
 // margins, a height it is stretched to) is none of them: an answer gives the box's figures anew.
 //
-// The conditions are all that a layout reads from outside the box: its width, the height imposed on it and the record its
-// parent resolved for it, every record inside it being written by the layout itself, on the way down. A box asked with
+// The conditions are all that a layout reads from outside the box: its width, the height imposed on it, the width a spanner
+// takes there (`columns::spanner_room`) and the record its parent resolved for it, every record inside it being written by the layout itself, on the way down. A box asked with
 // floats around it, which are too many to key on, is laid out each time; any other is asked in a formatting context of
 // its own, whose frame starts at it and whose floats nobody reads after.
 #[derive(Clone, Copy, PartialEq)]
 struct Asked {
     w: u64,
     imposed_h: u64,
+    // …and, on the strip of a multi-column container, the width of a spanner in it.
+    spanner: u64,
 }
 struct Answer {
     record: Input,
@@ -5802,7 +5862,7 @@ fn measure_in_frame(
         laying_out(i);
         return (measure_chunk(i, w, imposed_h, inputs, runs, run_texts, grids, children, boxes, failed, fc, bfc_x, bfc_y), true);
     }
-    let (asked, record) = (Asked { w: w.to_bits(), imposed_h: imposed_h.to_bits() }, inputs[i].get());
+    let (asked, record) = (Asked { w: w.to_bits(), imposed_h: imposed_h.to_bits(), spanner: spanner_room().to_bits() }, inputs[i].get());
     debug_assert!(bfc_x == 0.0 && bfc_y == 0.0);
     if let Some(answer) = answered(i, asked, &record, contents, boxes) {
         return answer;
@@ -5898,8 +5958,9 @@ fn measure_chunk(
     bfc_x: f64,
     bfc_y: f64,
 ) -> MInfo {
-    // (…and no chunk inside a line-clamp container is put back or kept: its layout depends on the lines counted before it)
-    let root = MEASURE_PASS.with(|m| m.borrow().as_ref().and_then(|p| p.roots.get(&i).copied())).filter(|_| !line_clamping());
+    // (…and no chunk inside a line-clamp container is put back or kept: its layout depends on the lines counted before it —
+    // nor one on the strip of a multi-column container, which reads the lines a layout of it leaves: columns.rs)
+    let root = MEASURE_PASS.with(|m| m.borrow().as_ref().and_then(|p| p.roots.get(&i).copied())).filter(|_| !line_clamping() && !on_strip());
     let Some(root) = root else {
         return measure_uncached(i, w, imposed_h, inputs, runs, run_texts, grids, children, boxes, failed, fc, bfc_x, bfc_y);
     };
@@ -5953,6 +6014,7 @@ fn measure_chunk(
             store_texts(i + off, rows.iter().map(|r| { let mut r = *r; r[0] += shift; r }).collect());
         }
         put_back_tracks(i, root.n, &k.tracks);
+        put_back_columns(i, root.n, &k.columns);
         hand_again(&k.handed);
         INDEF_PCT_H_READS.with(|n| n.set(n.get() + k.indef));
         Some(k.info)
@@ -6044,6 +6106,7 @@ fn measure_chunk(
         }).collect(),
         runs_at: root.runs_at,
         tracks: tracks_in(i..i + root.n),
+        columns: columns_in(i..i + root.n),
         indef: INDEF_PCT_H_READS.with(|n| n.get()) - indef0,
         used: std::cell::Cell::new(MEASURE_PASS.with(|m| m.borrow().as_ref().map_or(0, |p| p.cache.pass))),
     };
@@ -6136,7 +6199,10 @@ fn measure_contents(
     boxes[i].clamped_h = false; // (set by the arms below, where an auto height's clamp moves it)
     boxes[i].clamp_point = None; // (…and by a line-clamp container's, where it clamps)
     let content_top_rel = n.bt + n.pt;
-    let content_w = n.content_w(w);
+    // (…a multi-column container's children in a column of it, but for the ones that span them all: columns.rs)
+    let columns = n.column_plan(n.content_w(w));
+    let content_w = columns.map_or(n.content_w(w), |c| c.width);
+    let _strip = StripScope::enter(&n, columns.as_ref());
     // This box is its in-flow children's containing block: their percentage sizes resolve against its content
     // width and — where it is definite — its content height (a flex COLUMN's main size, floor included). Resolved
     // afresh on every measure, so a box measured again at
@@ -6163,6 +6229,7 @@ fn measure_contents(
         if k.anon_group {
             inputs[c].set(Input { group_pct_h: pct_h_basis, ..k });
         } else if k.out_of_flow == 0 {
+            let content_w = if k.spans() { spanner_room() } else { content_w };
             // (…a GRID's item's is its area's height, which `grid.rs` hands it)
             inputs[c].set(if n.display == DISPLAY_GRID { k.on_basis(content_w, f64::NAN) } else { n.told_child(&k, content_w, pct_h_basis) });
             resolve_keyword_bounds(c, content_w, inputs, runs, run_texts, grids, children, failed);
@@ -6366,7 +6433,8 @@ fn measure_contents(
                     // taken into account", and an atomic of a later line is suppressed (§5.3.1) — every one of a block
                     // entered past the point, whose own record has no node for the hit test to find (an anonymous one).
                     let entered = line_clamped();
-                    let clamp = line_clamp_lines(i, ll.counted_lines.len()).and_then(|k| ll.counted_lines.get(k.checked_sub(1)?).copied());
+                    let clamp = line_clamp_lines(i, ll.counted_lines.len()).and_then(|k| ll.counted_lines.get(k.checked_sub(1)?).map(|l| (l.baseline, l.bottom)));
+                    store_lines(i, content_top_rel, &ll.counted_lines);
                     if let Some((baseline, _)) = clamp {
                         boxes[i].last_baseline = Some(content_top_rel + baseline);
                         boxes[i].inline_block_baseline = boxes[i].last_baseline;
@@ -6426,6 +6494,10 @@ fn measure_contents(
         } else {
             failed.set(true);
             0.0
+        };
+        let content_h = match columns {
+            Some(plan) => break_columns(i, &n, plan, content_top_rel + content_h, n.most_content_h(), inputs, children, boxes),
+            None => content_h,
         };
         // What the lines alone came to — the auto height, and a table cell's `natural_h` (whose declared height
         // is a FLOOR the content grows past, §17.5.3).
@@ -6502,6 +6574,7 @@ fn measure_contents(
     let mut clamp_at: Option<(f64, CMargin, bool)> = None;
     let mut last_in_flow: Option<usize> = None;
     let mut clamp_holder: Option<usize> = None;
+    let mut after_spanner = false;
 
     for &c in &children[i] {
         let cn = inputs[c].get();
@@ -6549,6 +6622,28 @@ fn measure_contents(
             clamp_holder = last_in_flow;
         }
         last_in_flow = Some(c);
+        // A SPANNER, out of the columns: across the container's content box, its margins its own but for the ones it collapses
+        // with of a spanner right before it (CSS Multi-column 1 §6.1). It takes its room on the strip, and moves from there.
+        if cn.spans() {
+            let room = spanner_room();
+            let spanner_w = width_in(c, room);
+            let cm = measure(c, spanner_w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
+            boxes[c].place_across(block_child_across(&n, &cn, 0.0, room, boxes[c].w));
+            if !after_spanner {
+                cursor = (cursor + pending.value()).max(floats_bottom(&ctx.items));
+                pending = CMargin::new();
+            }
+            pending.merge(cm.top);
+            boxes[c].y = cursor + pending.value();
+            cursor = boxes[c].y + boxes[c].h;
+            pending = cm.bottom;
+            (after_spanner, first, has_child, all_children_through) = (true, false, true, false);
+            continue;
+        }
+        if std::mem::take(&mut after_spanner) {
+            cursor += pending.value();
+            pending = CMargin::new();
+        }
         // A box that starts its own context, placed at `$cy` beside the floats (§9.5): its whole border box goes in
         // the band they leave there, sized to it (an auto width narrows to it, a declared one keeps its size); a box
         // too WIDE for the band drops below the float instead and re-places in the widened band below it.
@@ -6906,6 +7001,10 @@ fn measure_contents(
         }
     }
 
+    if after_spanner {
+        cursor += pending.value();
+        pending = CMargin::new();
+    }
     if clamp_at.is_none() && line_clamp_behind(None, clamp_entered) {
         clamp_at = Some((cursor, pending, has_child));
         clamp_holder = last_in_flow;
@@ -6936,12 +7035,21 @@ fn measure_contents(
     boxes[i].last_baseline = lb;
     boxes[i].inline_block_baseline = ib;
 
+    // (…a multi-column container's floats and last margin in its columns with the rest)
+    let (cursor, pending) = match columns {
+        Some(plan) => {
+            let flow = (cursor + pending.value()).max(floats_bottom(&ctx.items));
+            (content_top_rel + break_columns(i, &n, plan, flow, n.most_content_h(), inputs, children, boxes), CMargin::new())
+        }
+        None => (cursor, pending),
+    };
+
     let mut bottom_m = CMargin::of(Input::m(n.mb));
     // What the flow alone came to: the auto height, a table cell's `natural_h`, what a keyword `min-height` or `max-height`
     // of a declared height stands for (`height_bounds`), and what `align-content` places in that height — `laid_h` before
     // size containment has its say.
     let laid_h = if is_auto(n.height) || n.height_is_floor || n.block_align != 0 || n.content_height_bound(0) || n.content_height_bound(1) {
-        let flow_bottom = if !has_child {
+        let flow_bottom = if !has_child && columns.is_none() {
             content_top_rel // empty block: just its own vertical edges (0 when all open)
         } else if bottom_open {
             // The last child's trailing margin collapses with this node's bottom margin (open bottom
@@ -6954,7 +7062,7 @@ fn measure_contents(
         // A block that OWNS a float context CONTAINS its floats: its auto height grows to the lowest of
         // them (§9.5 — the `overflow:hidden` / `flow-root` clearfix). Only the owner grows; -inf else.
         // (…but for a clamp point it holds: a float before it is clipped at the content edge, one after it suppressed, §5.3.1)
-        let floats_to = if n.starts_bfc && clamp_at.is_none() { floats_bottom(&ctx.items) } else { f64::NEG_INFINITY };
+        let floats_to = if n.starts_bfc && clamp_at.is_none() && columns.is_none() { floats_bottom(&ctx.items) } else { f64::NEG_INFINITY };
         // The CONTENT height is what floors at zero — a net-negative run of collapse-through children can
         // leave the flow ABOVE the content top, and the block is then zero-content-tall, not zero-tall: its
         // own padding and borders still take their room.
@@ -6962,7 +7070,9 @@ fn measure_contents(
     } else {
         f64::NAN
     };
-    let flow_h = if laid_h.is_nan() { laid_h } else { n.flow_height(laid_h) };
+    // (…the spanners in it, which are out of the columns it is in, no part of the height it asks for: columns.rs)
+    let (spanned, below) = if columns.is_none() { columns::spanned(i, inputs, children, boxes) } else { (0.0, 0.0) };
+    let flow_h = if laid_h.is_nan() { laid_h } else { n.flow_height(laid_h - spanned) };
     let box_h = if is_auto(n.height) {
         flow_h
     } else if n.height_is_floor {
@@ -6985,6 +7095,7 @@ fn measure_contents(
         bottom_m = CMargin::of(Input::m(n.mb));
     }
 
+    let box_h = if spanned > 0.0 { (box_h + spanned).max(below) } else { box_h };
     boxes[i].nid = n.nid;
     boxes[i].w = w;
     boxes[i].h = box_h;
@@ -7045,8 +7156,11 @@ fn align_contents(i: usize, n: &Input, laid_h: f64, inputs: &[Cell<Input>], chil
 }
 // What box `i` holds, moved down it: its children — an out-of-flow one's static position is in its flow too — and its own
 // lines, with the fragments and the text on them. (…not a fieldset's rendered legend, which is out of the box its contents
-// are in: HTML §15.3.13)
+// are in: HTML §15.3.13) A multi-column container's are on its strip, and its columns move.
 fn shift_contents(i: usize, shift: f64, inputs: &[Cell<Input>], children: &[Vec<usize>], boxes: &mut [Box]) {
+    if inputs[i].get().multicol() {
+        return shift_columns(i, shift);
+    }
     for &c in children[i].iter().filter(|&&c| inputs[c].get().legend_align == 0) {
         boxes[c].y += shift;
     }
@@ -9534,8 +9648,8 @@ fn content_intrinsic(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: 
             let mut line = 0.0f64; // floats pack beside each other on a line, as inline boxes would
             for &c in &children[i] {
                 let k = inputs[c].get();
-                if k.out_of_flow != 0 {
-                    continue; // out of flow: sizes nothing
+                if k.out_of_flow != 0 || k.spans() {
+                    continue; // out of flow: sizes nothing (…and a spanner is the multi-column container's: `spanner_widths`)
                 }
                 // Each child contributes its MARGIN box (a negative margin narrows it; auto is 0) — basis-less,
                 // as every figure an intrinsic measure reads is.
@@ -9565,12 +9679,32 @@ fn content_intrinsic(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: 
         }
         _ => None,
     }?;
+    let (min, max) = if n.multicol() { columns::intrinsic(&n, (min, max), spanner_widths(i, inputs, runs, run_texts, grids, children)?) } else { (min, max) };
     // (…"the greater of the min-content inline size of the rendered legend and the min-content inline size of the anonymous
     // fieldset content box", and of their max-content ones: HTML §15.3.12)
     let Some(&legend) = children[i].first().filter(|&&c| inputs[c].get().out_of_flow == OOF_LEGEND) else { return Some((min, max)) };
     let (legend_min, legend_max) = intrinsic_widths(legend, inputs, runs, run_texts, grids, children)?;
     let margins = inputs[legend].get().decl_margin_x;
     Some((min.max(legend_min + margins), max.max(legend_max + margins)))
+}
+
+// The widest intrinsic widths of the spanners on the strip of multi-column container `i`, at any depth of its flow.
+fn spanner_widths(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Widths {
+    let (mut min, mut max) = (0.0f64, 0.0f64);
+    if inputs[i].get().display == DISPLAY_BLOCK {
+        for &c in &children[i] {
+            let k = inputs[c].get();
+            let widths = if k.spans() {
+                intrinsic_widths(c, inputs, runs, run_texts, grids, children).map(|(min, max)| (min + k.decl_margin_x, max + k.decl_margin_x))
+            } else if k.out_of_flow == 0 && !k.starts_bfc {
+                on_deep_stack(|| spanner_widths(c, inputs, runs, run_texts, grids, children))
+            } else {
+                continue;
+            }?;
+            (min, max) = (min.max(widths.0), max.max(widths.1));
+        }
+    }
+    Some((min, max))
 }
 
 // A text block's own run stream measured as INLINE content (`text_intrinsic`).
@@ -10500,6 +10634,8 @@ impl Frame {
 fn block_part_frags(i: usize, n: &Input, inputs: &[Cell<Input>], children: &[Vec<usize>], boxes: &[Box]) {
     let kids = &children[i];
     let (x, w, pct_h) = (boxes[i].x + n.bl + n.pl, (boxes[i].w - n.bl - n.pl - n.br - n.pr).max(0.0), n.percentage_h());
+    // (…a multi-column container's in a column: they are on its strip)
+    let w = n.column_plan(w).map_or(w, |plan| plan.width);
     let mut rows: Vec<FragRow> = Vec::new();
     let mut k = 0;
     while k < kids.len() {
@@ -11331,6 +11467,9 @@ mod tests {
             inset_left: f64::NAN,
             fits_content: 0,
             block_part: [-1, 0],
+            column_count: 0,
+            column_width: f32::NAN,
+            breaks: 0,
             holds_block_parts: false,
             auto_margins: 0,
             legacy_align: 0,

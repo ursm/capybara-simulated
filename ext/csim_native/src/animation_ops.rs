@@ -620,7 +620,7 @@ fn border_box_size(engine: &StyleEngine, arena: &RealmArena, id: AnimationId) ->
     let model = &engine.web_animations;
     let effect = model.animations.get(&id)?.effect?;
     let target = model.effects.get(&effect)?.target.as_ref()?.node;
-    let [_, _, w, h] = crate::rendered::has_own_box(arena, target).then(|| crate::geometry::laid_out_box(arena, target)).flatten()?;
+    let [_, _, w, h] = crate::rendered::has_own_box(arena, target).then(|| crate::geometry::own_box(arena, target)).flatten()?;
     Some([w, h])
 }
 

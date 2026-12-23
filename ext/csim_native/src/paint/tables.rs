@@ -16,8 +16,8 @@ use super::{affine_product, Painter, IDENTITY};
 use crate::canvas_state::Color;
 use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeId, RealmArena};
-use crate::geometry::{box_children, box_style, laid_out_box};
-use crate::walk::WalkDisplay;
+use crate::geometry::{box_children, box_style, laid, laid_frags, laid_out_box};
+use crate::walk::{Side, WalkDisplay};
 
 // What a box is of a table: the table, a row or a row group, a column or a column group, or a cell.
 #[derive(Clone, Copy, PartialEq)]
@@ -103,6 +103,25 @@ pub(super) fn cell_pieces(arena: &RealmArena, el: NodeId, s: &ComputedValues, re
     // (…inside the cell's own corners)
     let edge = |cell: NodeId, r: [f64; 4]| box_style(arena, cell).map_or(Rounded::square(r), |s| Piece::unbroken(&s, r, [0.0; 4], [0.0; 4]).edge);
     Some(cells.into_iter().map(|(cell, r)| Piece { edge: edge(cell, snap(r)), whole, ..Piece::unbroken(s, whole, [0.0; 4], [0.0; 4]) }).collect())
+}
+
+// Piece `k` of `el` where the page's scrolling carried it.
+fn client_piece(arena: &RealmArena, el: NodeId, k: usize) -> Option<[f64; 4]> {
+    let node = arena.get(el)?;
+    let (b, whole) = (laid(arena, node)?, laid_out_box(arena, el)?);
+    let [x, y, w, h] = *laid_frags(arena, node)?.get(k)?;
+    Some([x - b.x + whole[0], y - b.y + whole[1], w, h])
+}
+// What of `el`, of the box `whole`, is in `piece` of its table: its own pieces there, or it — all of it where the table is
+// in one.
+fn parts_within(arena: &RealmArena, el: NodeId, whole: [f64; 4], piece: Option<[f64; 4]>) -> Vec<[f64; 4]> {
+    let Some([left, top, w, h]) = piece else { return vec![whole] };
+    let own = arena.get(el).and_then(|n| laid_frags(arena, n)).map_or(0, |pieces| pieces.len());
+    let rects = if own == 0 { vec![whole] } else { (0..own).filter_map(|k| client_piece(arena, el, k)).collect() };
+    rects.into_iter().filter(|r| {
+        let [x, y] = [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
+        x >= left && x <= left + w && y >= top && y <= top + h
+    }).collect()
 }
 
 // A border that would be drawn on an edge of the grid.
@@ -200,16 +219,44 @@ impl Painter<'_> {
         if self.skipped.node(arena, table) {
             return;
         }
+        let borders = borders_of(&s);
+        let Some(pieces) = arena.get(table).and_then(|n| laid_frags(arena, n)).map(|pieces| pieces.len()) else {
+            return self.paint_grid(table, borders, None);
+        };
+        // (…a grid of its own in each piece of one broken over columns, with no border of the table's at a break: `slice`, CSS
+        // Fragmentation 3 §5.4)
+        let [start, end, ..] = crate::walk::flow_sides(&s).map(|side| match side {
+            Side::Top => 0,
+            Side::Right => 1,
+            Side::Bottom => 2,
+            Side::Left => 3,
+        });
+        for k in 0..pieces {
+            let mut borders = borders.clone();
+            if k > 0 {
+                borders[start].width = 0.0;
+            }
+            if k + 1 < pieces {
+                borders[end].width = 0.0;
+            }
+            self.paint_grid(table, borders, client_piece(arena, table, k));
+        }
+    }
+    // …the lines of the part of it in `piece`, or of all of it, `borders` the table's own.
+    fn paint_grid(&mut self, table: NodeId, borders: [Border; 4], piece: Option<[f64; 4]>) {
+        let arena = self.arena;
         let (mut cells, mut bare) = (Vec::new(), false);
         cells_under(arena, table, &mut cells, &mut bare);
+        let within = |el: NodeId, whole: [f64; 4]| parts_within(arena, el, whole, piece);
+        let cells: Vec<(NodeId, [f64; 4])> = cells.into_iter().flat_map(|(cell, r)| within(cell, r).into_iter().map(move |r| (cell, r))).collect();
         let Some(grid) = cells.iter().map(|c| c.1).reduce(super::around) else { return };
         // The boxes whose borders meet, the cells first and the table last.
         let mut boxes: Vec<([f64; 4], [Border; 4])> = cells.iter().filter_map(|&(cell, r)| Some((r, borders_of(&*box_style(arena, cell)?)))).collect();
         let mut outer = Vec::new();
-        self.parts_of(table, &mut outer);
+        self.parts_of(table, piece, &mut outer);
         outer.sort_by_key(|&(rank, ..)| rank);
         boxes.extend(outer.into_iter().map(|(_, r, borders)| (r, borders)));
-        boxes.push((grid, borders_of(&s)));
+        boxes.push((grid, borders));
 
         // Its lines, by where they are, in 64ths of a pixel.
         let units = |v: f64| (v * 64.0).round() as i64;
@@ -262,7 +309,7 @@ impl Painter<'_> {
         });
     }
     // The rows, the row groups, the columns and the column groups under `el`, in the order their borders are weighed in.
-    fn parts_of(&self, el: NodeId, out: &mut Vec<(u8, [f64; 4], [Border; 4])>) {
+    fn parts_of(&self, el: NodeId, piece: Option<[f64; 4]>, out: &mut Vec<(u8, [f64; 4], [Border; 4])>) {
         for child in box_children(self.arena, el) {
             let Some(s) = box_style(self.arena, child) else { continue };
             let Some(kind @ (Part::Rows | Part::Columns)) = part(self.arena, child, &s) else { continue };
@@ -273,8 +320,9 @@ impl Painter<'_> {
                 (_, Some(DisplayInside::TableColumn)) => 2,
                 _ => 3,
             };
-            out.extend(laid_out_box(self.arena, child).map(|r| (rank, r, borders_of(&s))));
-            on_deep_stack(|| self.parts_of(child, out));
+            let rects = laid_out_box(self.arena, child).map_or(Vec::new(), |r| parts_within(self.arena, child, r, piece));
+            out.extend(rects.into_iter().map(|r| (rank, r, borders_of(&s))));
+            on_deep_stack(|| self.parts_of(child, piece, out));
         }
     }
 }

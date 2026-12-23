@@ -37,6 +37,7 @@ use style::properties::ComputedValues;
 
 mod background;
 mod borders;
+mod columns;
 mod edges;
 mod effects;
 mod gradients;
@@ -549,6 +550,10 @@ impl Painter<'_> {
     // …one inked as far as `past` around it — a shadow's or an outline's reach — which one of no size may be.
     fn inked_frame(&self, el: NodeId, past: f64) -> Option<([f64; 4], Option<[f64; 6]>)> {
         let r = crate::rendered::has_own_box(self.arena, el).then(|| crate::geometry::laid_out_box(self.arena, el)).flatten()?;
+        Some((r, self.shown_under(el, grown(r, past))?))
+    }
+    // The matrix `el` is drawn under, where what it inks in the rectangle `r` can show.
+    fn shown_under(&self, el: NodeId, r: [f64; 4]) -> Option<Option<[f64; 6]>> {
         let m = match crate::geometry::paint_transform(self.arena, el) {
             None => None,
             // (…a transform the painter cannot express at all)
@@ -558,7 +563,7 @@ impl Painter<'_> {
         };
         // …and the off-frame test asks about the box the transform PUTS there: a `translate` can bring a box on screen
         // from far outside it, and can carry one off.
-        (!self.off_frame(self.bounds(grown(r, past), m.unwrap_or(IDENTITY)))).then_some((r, m))
+        (!self.off_frame(self.bounds(r, m.unwrap_or(IDENTITY)))).then_some(m)
     }
     // The rectangle of the canvas around `r` under the matrix `m`.
     fn bounds(&self, r: [f64; 4], m: [f64; 6]) -> [f64; 4] {
@@ -1027,6 +1032,7 @@ impl Painter<'_> {
                     } else {
                         self.paint_box(page, el);
                     }
+                    self.paint_column_rules(el);
                     continue;
                 }
                 Layer::Outline(el) => {

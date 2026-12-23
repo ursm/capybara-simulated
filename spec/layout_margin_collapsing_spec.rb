@@ -176,10 +176,13 @@ RSpec.describe 'margin collapsing' do
 
   # `contain` and multicol establish a formatting context as surely as `overflow` does.
   it 'keeps the margin in for every kind of formatting context' do
-    ['contain:layout', 'contain:paint', 'display:flow-root', 'column-count:2'].each do |style|
+    ['contain:layout', 'contain:paint', 'display:flow-root', 'column-count:1'].each do |style|
       (wrap,) = boxes_for(%(<div id="w" style="#{style}"><p id="p">x</p></div>), ['#w', '#p'])
       expect([style, wrap[0], wrap[1]]).to eq([style, 0, 50])
     end
+    # (…two columns with the last margin dropped, as short as the first and the line together)
+    (wrap,) = boxes_for('<div id="w" style="column-count:2"><p id="p">x</p></div>', ['#w', '#p'])
+    expect(wrap).to eq([0, 34])
   end
 
   # The bottom margin travels through a last child that collapses through, too.

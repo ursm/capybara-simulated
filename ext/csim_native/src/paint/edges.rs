@@ -104,18 +104,21 @@ fn pieces_of(arena: &RealmArena, el: NodeId, s: &ComputedValues, area: BorderAre
     let of = |k: usize| -> [f64; 4] { std::array::from_fn(|i| edges[k + i]) };
     let (padding, border) = (of(0), of(4));
     let snap = |r: [f64; 4]| if map[..4] == IDENTITY[..4] { snapped(r, [map[4], map[5]]) } else { r };
-    let fragments = arena.get(el).and_then(|n| crate::geometry::laid_frags(arena, n)).filter(|f| f.len() > 1);
+    let node = arena.get(el);
+    let fragments = node.and_then(|n| crate::geometry::laid_frags(arena, n)).filter(|f| f.len() > 1);
+    // (…a box broken over columns down its block axis, an inline one over lines along its inline axis)
+    let columns = node.is_some_and(|n| crate::geometry::laid(arena, n).is_some());
     let Some(fragments) = fragments else {
         return vec![Piece { gap: area.gap.map(snap), ..Piece::unbroken(s, snap(area.rect), border, padding) }];
     };
     // (…a run of blocks the box is broken around is one of its client rects, and none of its boxes)
-    let blocks = blocks_in(arena, el);
+    let blocks = if columns { Vec::new() } else { blocks_in(arena, el) };
     let around_blocks = |f: &[f64; 4]| blocks.iter().any(|b| b[0] >= f[0] - 0.01 && b[1] >= f[1] - 0.01 && b[0] + b[2] <= f[0] + f[2] + 0.01 && b[1] + b[3] <= f[1] + f[3] + 0.01);
     let lines: Vec<[f64; 4]> = fragments.iter().filter(|f| !around_blocks(f)).copied().collect();
     let [sx, sy] = crate::geometry::scroll_shift(arena, el);
-    let vertical = s.writing_mode.is_vertical();
-    let reversed = !s.writing_mode.is_bidi_ltr();
-    // (…along the line: its start side and its end side, and how long each piece is)
+    let vertical = s.writing_mode.is_vertical() != columns;
+    let reversed = if columns { s.writing_mode.is_vertical_rl() } else { !s.writing_mode.is_bidi_ltr() };
+    // (…along that axis: its start side and its end side, and how long each piece is)
     let (start, end, length) = match (vertical, reversed) {
         (false, false) => (3, 1, 2),
         (false, true) => (1, 3, 2),

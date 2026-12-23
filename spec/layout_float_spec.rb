@@ -118,19 +118,17 @@ RSpec.describe 'floats' do
     end
   end
 
-  # Multicol is such a context too — but Chrome also COLUMNISES, which this engine does not model: it
-  # balances the 50px float into two 25px columns and puts the cleared box at 55, where one column puts it
-  # at 80. What is pinned here is the containment; the column layout is backlog.
-  it 'contains a multicol float, in the one column it lays out' do
+  # Multicol is such a context too, and balances the 50px float into two 25px columns: the cleared box is at 55.
+  it 'contains a float of a multicol container, in its columns' do
     boxes, = floated(<<~HTML, ['#w', '#n'])
       <div id="w" style="column-count:2"><div style="float:left;width:50px;height:50px"></div></div>
       <div id="n" style="clear:left;margin-top:30px;height:5px"></div>
     HTML
-    expect(boxes[0][3]).to eq(50)   # Chrome: 25, over two balanced columns
-    expect(boxes[1][1]).to eq(80)   # Chrome: 55
+    expect(boxes[0][3]).to eq(25)
+    expect(boxes[1][1]).to eq(55)
 
-    # …and `column-width: inherit` under a real one is a multicol box too: it holds its child's margin in
-    # (30 down inside a 40-tall box), where Chrome columnises the same content into a 20-tall pair.
+    # …and `column-width: inherit` under a real one is a multicol box too: it holds its child's margin in (30
+    # down inside a 40-tall box, of one piece in its parent's columns, where Chrome breaks it into them).
     inherited, = floated('<div style="column-width:100px"><div id="w" style="column-width:inherit">' \
                          '<div id="p" style="margin-top:30px;height:10px"></div></div></div>', ['#w', '#p'])
     expect(inherited[0][3]).to eq(40)   # Chrome: 20

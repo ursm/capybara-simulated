@@ -71,6 +71,20 @@ RSpec.describe 'A deeply nested tree' do
     RUBY
   end
 
+  it 'is broken across columns' do
+    expect(deep(<<~'RUBY')).to eq(['50', '2', '2', '10'])
+      s.execute_script("document.body.style.cssText = 'columns: 2; column-gap: 0; width: 100px; line-height: 10px'")
+      s.execute_script("nest(4000)")
+      s.execute_script("document.getElementById('leaf').innerHTML = 'a<br>b<br>c<br>d'")
+      puts s.evaluate_script("document.getElementById('top').firstChild.getClientRects()[0].width")
+      puts s.evaluate_script("document.getElementById('top').getClientRects().length")
+      Fiber.new { puts s.evaluate_script("document.getElementById('leaf').parentNode.getClientRects().length") }.resume
+      s.execute_script("document.getElementById('leaf').innerHTML = '<div style=\"column-span: all\">s</div>'")
+      s.execute_script("document.body.style.width = 'max-content'")
+      puts s.evaluate_script("document.getElementById('leaf').firstChild.getBoundingClientRect().height")
+    RUBY
+  end
+
   it 'is styled by a rule that searches it' do
     expect(deep(<<~'RUBY')).to eq(['rgb(255, 0, 0)', 'rgb(0, 0, 0)'])
       s.execute_script("nest(3000)")

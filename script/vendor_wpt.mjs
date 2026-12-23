@@ -332,6 +332,10 @@ const TREES = [
   'css/css-grid',                      // HARNESS-ONLY (below): grid track sizing and placement, the grid items'
                                        // alignment and the grid's own computed values — the grid layout layout.rs
                                        // runs, measured against the tests that assert its numbers.
+  'css/css-multicol',                  // Multi-column layout: the used column count and width, content broken across the
+                                       // columns and balanced in them, `column-span`, `column-rule`, and a box's
+                                       // fragments — the card walls and long lists `columns: 3` lays out. Mostly
+                                       // reftests, which the painter renders.
   'css/css-box',                       // HARNESS-ONLY: margin / padding / `margin-trim`, their parsing, computed
                                        // values and used geometry.
   'css/CSS2',                          // HARNESS-ONLY: the CSS 2.1 suite's testharness slice — block formatting,
@@ -472,6 +476,7 @@ const SUPPORT_FILES = [
   // reference is missing can only be reported as a failure — see
   // WptRunner#run_reftest.
   'css/reference/blank.html',
+  'css/reference/nothing.html',
   'css/reference/ref-filled-green-100px-square-only.html',
   'css/reference/ref-filled-green-100px-square.xht',
   'css/reference/ref-filled-green-200px-square.html',
