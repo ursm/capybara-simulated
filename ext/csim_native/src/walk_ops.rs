@@ -126,7 +126,9 @@ fn pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, paints: bool) -> Result<(), 
         match declined {
             None => {
                 counts.walked += 1;
-                return Ok(());
+                // (…laid out again where a style the walk itself computed, a control's placeholder's, asked a container
+                // nothing had laid out to answer it)
+                return if crate::container_queries::settle_read(scope, cid) { pass(scope, cid, paints) } else { Ok(()) };
             }
             Some(why) => *counts.declined.entry(why).or_default() += 1,
         }

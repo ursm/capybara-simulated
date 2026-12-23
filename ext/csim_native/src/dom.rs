@@ -994,6 +994,9 @@ pub(crate) struct RealmArena {
     custom_states: rustc_hash::FxHashMap<NodeId, Vec<String>>,
     // What a file input shows of the files chosen for it (paint/widgets.rs), for those that have any.
     pub(crate) chosen_files: rustc_hash::FxHashMap<NodeId, String>,
+    // The styles a layout walk laid lazy pseudo-elements out in — a control's placeholder, its file button, a disclosure's
+    // contents — by element (style.rs `stamp_walked_lazily`).
+    pub(crate) walked_lazily: std::cell::RefCell<crate::style::LazyStyles>,
     // An element's custom validity (validity.rs `set_custom_validity`), for the few that have one.
     pub(crate) custom_validity: rustc_hash::FxHashMap<NodeId, crate::validity::CustomValidity>,
     // Each document's and shadow root's `adoptedStyleSheets` (CSSOM §6.6: the list the bindings' ObservableArray reads
@@ -1739,6 +1742,7 @@ impl RealmArena {
         });
         self.custom_states.retain(|id, _| live(slots, id));
         self.chosen_files.retain(|id, _| live(slots, id));
+        self.walked_lazily.get_mut().retain(|id, _| live(slots, id));
         self.custom_validity.retain(|id, _| live(slots, id));
         self.script_lines.retain(|id, _| live(slots, id));
         self.adopted_sheets.retain(|id, _| live(slots, id));
@@ -2088,6 +2092,9 @@ impl RealmArena {
         }
         if !self.chosen_files.is_empty() {
             self.chosen_files.remove(&id);
+        }
+        if !self.walked_lazily.get_mut().is_empty() {
+            self.walked_lazily.get_mut().remove(&id);
         }
         if !self.custom_validity.is_empty() {
             self.custom_validity.remove(&id);

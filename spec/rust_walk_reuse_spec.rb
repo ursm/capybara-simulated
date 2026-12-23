@@ -600,4 +600,52 @@ RSpec.describe 'the Rust walk puts back what did not change', engine_global: tru
       expect([position, change, got]).to eq([position, change, at])
     end
   end
+
+  # `write` against a page laid out: the passes the read after it took, and
+  # whether `#t`'s box moved — to where a page written so before it was first laid out has it.
+  def passes_of(body, write, prepare: '')
+    read = 'const r = document.getElementById("t").getBoundingClientRect(); return [r.x, r.y, r.width, r.height]'
+    s    = session(body)
+    s.execute_script(prepare)
+    first, *passes, after = s.evaluate_script(<<~JS)
+      (() => {
+        const read = () => { #{read} };
+        const first = read(), before = RustyRacer.steps.nativeLayoutStats().rust;
+        #{write}
+        const after = read();
+        return [first, before, RustyRacer.steps.nativeLayoutStats().rust, after];
+      })()
+    JS
+    fresh = session(body)
+    fresh.execute_script("#{prepare}\n#{write}")
+    expect(after).to eq(fresh.evaluate_script("(() => { #{read} })()"))
+    [passes[1] - passes[0], after != first]
+  end
+
+  # What a box reads lays the page out again, the ways it reads it beside the element's own style among them.
+  MOVING = {
+    'a class a rule sizes'                 => ['<style>.w { width: 50px }</style><div id="t">text</div>', 't.className = "w"'],
+    'a class a sibling is sized by'        => ['<style>.w + div { width: 50px }</style><p id="p"></p><div id="t">text</div>', 'p.className = "w"'],
+    'a class an ancestor is sized by'      => ['<style>section:has(.w) { width: 50px }</style><section><p id="p"></p><div id="t">text</div></section>', 'p.className = "w"'],
+    'an attribute generated text reads'    => ['<style>#t { float: left } #t::before { content: attr(data-x) }</style><div id="t" data-x="a">text</div>', 't.dataset.x = "a longer one"'],
+    'a class that gives a box its text'    => ['<style>#t { float: left } .w::after { content: "after" }</style><div id="t">text</div>', 't.className = "w"'],
+    'a class that numbers a counter'       => ['<style>#t { float: left } .w { counter-increment: n 1000 } #t::before { content: counter(n) }</style><p id="p"></p><div id="t">text</div>', 'p.className = "w"'],
+    'a class that turns a marker'          => ['<style>.w::marker { content: "a long marker " }</style><ul style="float:left;list-style-position:inside" id="t"><li id="p">text</li></ul>', 'p.className = "w"'],
+    'a class that sets a custom property'  => ['<style>#t { width: var(--w, 9px) } .w { --w: 50px }</style><div id="p"><div id="t">text</div></div>', 'p.className = "w"'],
+    'a class that transforms a box'        => ['<style>.w { transform: translateX(50px) }</style><div id="t">text</div>', 't.className = "w"'],
+    'a class of a shadow host'             => ['<div id="p"><div id="t">text</div></div>', 'p.className = "w"', 'p.attachShadow({mode: "open"}).innerHTML = "<style>:host(.w) { width: 50px }</style><slot></slot>"'],
+    'a class that sizes a placeholder'     => ['<style>.w::placeholder { font-size: 40px }</style><input id="t" placeholder="abc" style="field-sizing:content">', 't.className = "w"'],
+    'a class above that sizes one'         => ['<style>.w ::placeholder { font-size: 40px }</style><div id="p"><input id="t" placeholder="abc" style="field-sizing:content"></div>', 'p.className = "w"'],
+    'a container that sizes one'           => ['<style>#p { container-type: inline-size; width: 200px } ::placeholder { font-size: 10cqw }</style><div id="p"><input id="t" placeholder="abc" style="field-sizing:content"></div>', 'p.style.width = "300px"'],
+    'a class that sizes a file button'     => ['<style>.w::file-selector-button { font-size: 40px }</style><input id="t" type="file">', 't.className = "w"'],
+    'a class that unboxes its contents'    => ['<style>#p { display: flex } .w::details-content { display: contents }</style><details id="p" open><summary>s</summary><p>above</p><div id="t">text</div></details>', 'p.className = "w"'],
+    'an animation of a placeholder'        => ['<input id="t" placeholder="abc" style="field-sizing:content">', 'const a = t.animate({ fontSize: ["40px", "40px"] }, { duration: 1000, pseudoElement: "::placeholder" }); a.pause(); a.currentTime = 500'],
+    'a focus a rule sizes'                 => ['<style>#t:focus { width: 50px }</style><button id="t">text</button>', 't.focus()'],
+    'an attribute that sizes a control'    => ['<input id="t" size="10">', 't.setAttribute("size", "20")']
+  }.freeze
+  MOVING.each do |what, (body, write, prepare)|
+    it "lays the page out for #{what}" do
+      expect(passes_of(body, write, prepare: prepare.to_s)).to match([be_positive, true])
+    end
+  end
 end
