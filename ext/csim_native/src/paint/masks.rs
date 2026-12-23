@@ -28,14 +28,35 @@ impl Painter<'_> {
             return None;
         }
         let pieces = of.pieces(self.arena);
-        self.picture([left, top, left + w, top + h], |p| p.paint_mask(of, rect, &pieces, 0)).map(|(list, _)| list)
+        self.picture([left, top, left + w, top + h], |p| p.paint_mask(of, rect, &pieces)).map(|(list, _)| list)
     }
-    // Its layers from `i` on, each composited with those under it, which are the rest.
-    fn paint_mask(&mut self, of: &Subject<'_>, rect: [f64; 4], pieces: &[Piece], i: usize) {
+    // Its layers, the last first, each composited with those under it, which are drawn already.
+    fn paint_mask(&mut self, of: &Subject<'_>, rect: [f64; 4], pieces: &[Piece]) {
+        let svg = of.s.get_svg();
+        let last = svg.mask_image.0.len() - 1;
+        for i in (0..=last).rev() {
+            let op = match *nth(&svg.mask_composite.0, i) {
+                _ if i == last => "source-over",
+                MaskComposite::Add => "source-over",
+                MaskComposite::Subtract => "source-out",
+                MaskComposite::Intersect => "source-in",
+                MaskComposite::Exclude => "xor",
+            };
+            if op == "source-over" {
+                self.paint_mask_layer(of, rect, pieces, i);
+            } else if let Some((list, at)) = self.apart(self.everywhere(), |p| p.paint_mask_layer(of, rect, pieces, i)) {
+                self.under_op(op, |p| p.list.group(Group::of(list, at)));
+            }
+        }
+    }
+    // …an image by its alpha unless told otherwise, a `<mask>` as its `mask-type` says unless it is.
+    fn paint_mask_layer(&mut self, of: &Subject<'_>, rect: [f64; 4], pieces: &[Piece], i: usize) {
         let (s, m) = (of.s, of.m);
         let svg = s.get_svg();
         let mode = *nth(&svg.mask_mode.0, i);
-        let element = self.mask_element(of.el, &svg.mask_image.0[i]);
+        if let Some(mask) = self.mask_element(of.el, &svg.mask_image.0[i]) {
+            return self.paint_mask_element(of, rect, mask, mode);
+        }
         let image = |p: &mut Self| {
             let under = p.under(Some(&m));
             p.list.cmds.push(under);
@@ -47,35 +68,11 @@ impl Painter<'_> {
                 p.paint_layer(s, &mask_layer(s, i), piece, &shown, Some(m));
             }
         };
-        // (…an image by its alpha unless told otherwise, a `<mask>` as its `mask-type` says unless it is)
-        let layer = |p: &mut Self| match element {
-            Some(mask) => p.paint_mask_element(of, rect, mask, mode),
-            None if mode == MaskMode::Luminance => {
-                if let Some((list, rect)) = p.apart(p.everywhere(), image) {
-                    p.list.group(Group { steps: vec![Step::Luminance], ..Group::of(list, rect) });
-                }
-            }
-            None => image(p),
-        };
-        if i + 1 == svg.mask_image.0.len() {
-            return layer(self);
+        if mode != MaskMode::Luminance {
+            image(self);
+        } else if let Some((list, rect)) = self.apart(self.everywhere(), image) {
+            self.list.group(Group { steps: vec![Step::Luminance], ..Group::of(list, rect) });
         }
-        let everywhere = self.everywhere();
-        let composite = *nth(&svg.mask_composite.0, i);
-        if matches!(composite, MaskComposite::Add | MaskComposite::Exclude) {
-            self.paint_mask(of, rect, pieces, i + 1);
-        }
-        if composite == MaskComposite::Add {
-            return layer(self);
-        }
-        let Some((list, at)) = self.apart(everywhere, layer) else { return };
-        let mask = match composite {
-            MaskComposite::Exclude => None,
-            _ => self.apart(everywhere, |p| p.paint_mask(of, rect, pieces, i + 1)).map(|(rest, _)| (rest, composite == MaskComposite::Subtract)),
-        };
-        // (…only where the rest is not, and the rest only where it is not)
-        let op = if composite == MaskComposite::Exclude { "xor" } else { "source-over" };
-        self.under_op(op, |p| p.list.group(Group { mask, ..Group::of(list, at) }));
     }
     // The `<mask>` an image of a mask names, where it does: a reference to anything else is an image that is none, and shows
     // nothing.

@@ -760,7 +760,7 @@ fn make_order(named: &[Vec<u32>], place: usize, placed: &mut [bool], order: &mut
     }
     placed[place] = true;
     for &n in &named[place] {
-        make_order(named, n as usize, placed, order);
+        crate::deep_stack::on_deep_stack(|| make_order(named, n as usize, placed, order));
     }
     order.push(place as u32);
 }

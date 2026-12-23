@@ -997,7 +997,7 @@ impl RealmArena {
                     }
                     if k.is_html_named("slot") {
                         if let Some(host) = self.slot_host(c) {
-                            return self.is_rtl(host);
+                            return crate::deep_stack::on_deep_stack(|| self.is_rtl(host));
                         }
                     }
                     stack.extend(k.children.iter().rev().copied());

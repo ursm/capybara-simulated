@@ -11,6 +11,7 @@ use rustc_hash::FxHashMap;
 
 use crate::canvas::Region;
 use crate::canvas_path::Ring;
+use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeId, RealmArena};
 use crate::geometry::{box_style, declared_edges, is_boxless, laid_frags, laid_out_box, render_parent};
 use crate::intersection::intersect;
@@ -42,7 +43,7 @@ impl ClippedOff {
         if let Some(&off) = self.boxes.get(&id) {
             return off;
         }
-        let off = clips_away(arena, id, self.at) || render_parent(arena, id).is_some_and(|p| self.from(arena, p));
+        let off = clips_away(arena, id, self.at) || render_parent(arena, id).is_some_and(|p| on_deep_stack(|| self.from(arena, p)));
         self.boxes.insert(id, off);
         off
     }

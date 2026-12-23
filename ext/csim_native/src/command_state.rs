@@ -14,6 +14,7 @@
 use std::collections::HashMap;
 use rustc_hash::FxHashMap;
 
+use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeId, NodeKind, RealmArena};
 use crate::style::StyleEngine;
 
@@ -346,7 +347,7 @@ impl Query<'_> {
         }
         let inside = |node: NodeId| node != id && self.arena.is_inclusive_ancestor(id, node);
         !self.children(id).is_empty()
-            && self.children(id).iter().all(|&c| self.is_effectively_contained(c, range))
+            && self.children(id).iter().all(|&c| on_deep_stack(|| self.is_effectively_contained(c, range)))
             && (!inside(start.0) || !self.is_text(start.0) || start.1 == 0)
             && (!inside(end.0) || !self.is_text(end.0) || end.1 == self.length(end.0))
     }

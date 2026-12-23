@@ -487,4 +487,21 @@ RSpec.describe 'painted boxes' do
       [2, 152] => red, [12, 152] => green
     })
   end
+
+  # …in more groups than nest (paint.rs `SURFACES_NESTED`), each a picture in the one around it: the innermost box's own
+  # opacity and mask, and those of the ones just around it; a mask of as many layers; and a `<foreignObject>`. (Chrome's and Firefox's shades.)
+  it 'paints a box in a hundred groups, and one under a hundred layers of mask' do
+    nested  = ->(box) { "#{'<div style="opacity:.9999">' * 100}#{box}#{'</div>' * 100}" }
+    session = visit(<<~HTML, css: 'i{position:absolute;top:10px;width:60px;height:40px;background:#000}')
+      #{nested.('<div style="opacity:.5"><i style="left:10px;opacity:.5"></i></div>')}
+      #{nested.('<i style="left:80px;opacity:0"></i>')}
+      #{nested.('<i style="left:150px;mask:linear-gradient(90deg,#000 50%,transparent 50%)"></i>')}
+      <i style="left:220px;mask:#{(['linear-gradient(#000 0 0) intersect'] * 99).join(',')},linear-gradient(90deg,#000 50%,transparent 50%)"></i>
+      #{nested.('<svg style="position:absolute;left:290px;top:10px" width="60" height="40"><foreignObject width="60" height="40"><i style="top:0"></i></foreignObject></svg>')}
+    HTML
+    expect_pixels(shot(session), {
+      [40, 30] => [191, 191, 165], [110, 30] => page, [160, 30] => black, [200, 30] => page, [230, 30] => black, [270, 30] => page,
+      [320, 30] => black
+    })
+  end
 end

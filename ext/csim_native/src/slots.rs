@@ -9,6 +9,7 @@
 // A shadow root in MANUAL mode assigns each slot its `assign()`ed nodes that are the host's children, in assignment
 // order; the lists are the slots' (`manual_assigned`, which `assign_manual` writes from the nodes a script handed over).
 
+use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeId, NodeKind, RealmArena};
 
 // Whether a node is a slottable: an element or a text node.
@@ -146,7 +147,7 @@ pub(crate) fn flattened(arena: &RealmArena, slot: NodeId, out: &mut Vec<NodeId>)
     };
     for n in own {
         if is_slot(arena, n) && enclosing_shadow_root(arena, n).is_some() {
-            flattened(arena, n, out);
+            on_deep_stack(|| flattened(arena, n, out));
         } else {
             out.push(n);
         }

@@ -21,6 +21,7 @@
 // then lays out the root box alone and counts the decline by reason — never a page laid out partly. This module is pure
 // (no V8), so its algorithms are unit-tested here.
 
+use crate::deep_stack::on_deep_stack;
 use std::cell::Cell;
 
 pub(crate) mod grid;
@@ -6092,7 +6093,7 @@ fn measure_uncached(
     bfc_y: f64,
 ) -> MInfo {
     lay_legend(i, w, imposed_h, inputs, runs, run_texts, grids, children, boxes, failed);
-    let info = measure_contents(i, w, imposed_h, inputs, runs, run_texts, grids, children, boxes, failed, fc, bfc_x, bfc_y);
+    let info = on_deep_stack(|| measure_contents(i, w, imposed_h, inputs, runs, run_texts, grids, children, boxes, failed, fc, bfc_x, bfc_y));
     let n = inputs[i].get();
     boxes[i].legend_spill = n.legend_spill;
     if n.legend_spill != 0.0 {
@@ -9317,7 +9318,7 @@ fn frame_widths(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[Run
     if let Some(answer) = hit {
         return answer;
     }
-    let answer = intrinsic_widths_of(i, inputs, runs, run_texts, grids, children);
+    let answer = on_deep_stack(|| intrinsic_widths_of(i, inputs, runs, run_texts, grids, children));
     IW_MEMO.with(|m| {
         if let Some(m) = m.borrow_mut().as_mut() {
             match m.first.get_mut(i) {
@@ -10443,9 +10444,9 @@ fn place_contents(
     }
     for &c in &children[i] {
         if inputs[c].get().placed_after() {
-            place_out_of_flow(c, i, own, inputs, runs, run_texts, grids, children, boxes, failed);
+            on_deep_stack(|| place_out_of_flow(c, i, own, inputs, runs, run_texts, grids, children, boxes, failed));
         } else {
-            place(c, own, inputs, runs, run_texts, grids, children, boxes, failed);
+            on_deep_stack(|| place(c, own, inputs, runs, run_texts, grids, children, boxes, failed));
         }
     }
     if n.holds_block_parts {
@@ -10964,7 +10965,7 @@ fn flow_right(c: usize, inputs: &[Cell<Input>], children: &[Vec<usize>], boxes: 
         if inputs[k].get().placed_after() {
             continue;
         }
-        reach = reach.max(boxes[k].x + inputs[k].get().rel_x + flow_right(k, inputs, children, boxes));
+        reach = reach.max(boxes[k].x + inputs[k].get().rel_x + on_deep_stack(|| flow_right(k, inputs, children, boxes)));
     }
     reach
 }

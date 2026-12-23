@@ -124,7 +124,7 @@ impl Painter<'_> {
             p.list.cmds.push(under);
             draw(p);
         }) else { return };
-        self.list.group(Group { mask: Some((text, false)), ..Group::of(list, rect) });
+        self.list.group(Group { mask: Some(text), ..Group::of(list, rect) });
     }
 
     // Whether a transform is applied to `el` or to a box it is in, one that moves nothing included.

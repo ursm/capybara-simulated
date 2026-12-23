@@ -247,11 +247,12 @@ pub(super) fn isolated_by(arena: &RealmArena, painting: &crate::hit_test::Painti
 }
 
 impl Painter<'_> {
-    // The group of `el` — what `paint` paints, which inks the rectangle `ink` of the canvas at most — drawn with its effects.
-    pub(super) fn paint_group(&mut self, el: NodeId, ink: [f64; 4], paint: impl FnOnce(&mut Self)) {
+    // The group of `el` — what `paint` paints, which inks the rectangle `ink` of the canvas at most — drawn with its effects,
+    // `opacity` for its own.
+    pub(super) fn paint_group(&mut self, el: NodeId, opacity: f64, ink: [f64; 4], paint: impl FnOnce(&mut Self)) {
         let Some((s, rect)) = box_style(self.arena, el).zip(laid_out_box(self.arena, el)) else { return };
         let of = self.subject(el, &s, rect);
-        self.composite(&of, ink, paint);
+        self.composite(&of, opacity, ink, paint);
     }
     fn subject<'s>(&self, el: NodeId, s: &'s ComputedValues, rect: [f64; 4]) -> Subject<'s> {
         let m = crate::geometry::paint_transform(self.arena, el).flatten().unwrap_or(IDENTITY);
@@ -303,10 +304,10 @@ impl Painter<'_> {
         }
         (self.view, self.within) = (view, within);
     }
-    // What `paint` paints of `of`, which inks the rectangle `ink` of the canvas at most, drawn with its effects.
-    pub(super) fn composite(&mut self, of: &Subject<'_>, ink: [f64; 4], paint: impl FnOnce(&mut Self)) {
+    // What `paint` paints of `of`, which inks the rectangle `ink` of the canvas at most, drawn with its effects at
+    // `opacity`.
+    pub(super) fn composite(&mut self, of: &Subject<'_>, opacity: f64, ink: [f64; 4], paint: impl FnOnce(&mut Self)) {
         let effects = of.s.get_effects();
-        let opacity = f64::from(effects.opacity);
         if opacity <= 0.0 {
             return;
         }
@@ -333,7 +334,7 @@ impl Painter<'_> {
         }
         let Some((list, rect)) = made else { return };
         let steps = self.steps(of, filter, rect, false);
-        let mask = self.mask_of(of, rect).map(|mask| (mask, false));
+        let mask = self.mask_of(of, rect);
         let clips = if clipped {
             self.clip_chain(of.el, false)
         } else if cut {

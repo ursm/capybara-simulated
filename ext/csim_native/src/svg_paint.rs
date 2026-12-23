@@ -25,6 +25,7 @@ use style_traits::ToCss;
 use crate::canvas::Region;
 use crate::canvas_path::Ring;
 use crate::canvas_state::Color;
+use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeData, NodeId, RealmArena};
 use crate::svg_geometry::{self as geometry, Affine, IDENTITY};
 
@@ -67,7 +68,7 @@ fn written(
     write: impl FnOnce(&mut Writer) -> Option<()>,
 ) -> Option<Document> {
     let mut writer = Writer { arena, svg: from, objects, page, out: String::new(), defs: String::new(), made: FxHashMap::default(), ids: 0, size, images: Vec::new(), srgb: false };
-    geometry::with_instance_styles(engine, || crate::deep_stack::on_deep_stack(|| write(&mut writer)))?;
+    geometry::with_instance_styles(engine, || on_deep_stack(|| write(&mut writer)))?;
     let [w, h] = size;
     let text = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"><defs>{}</defs>{}</svg>"#, writer.defs, writer.out);
     Some(Document { text, images: writer.images })
@@ -162,7 +163,7 @@ pub(crate) fn raster(document: &Document, limit: [f64; 4], images: &[Picture], o
         Some(([left, top, right - left, bottom - top], crate::image_decode::unpremultiplied(&pixmap)))
     };
     // (…a document the renderer cannot take draws nothing, the rest of the page as it is)
-    crate::deep_stack::on_deep_stack(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(render))).ok().flatten()
+    on_deep_stack(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(render))).ok().flatten()
 }
 // RGBA pixels as the PNG such a picture is, made for its speed.
 pub(crate) fn png([w, h]: [u32; 2], rgba: &[u8]) -> Picture {
@@ -242,7 +243,7 @@ impl<'a> Writer<'a> {
     }
     fn children(&mut self, n: Option<&NodeData>, at: At) {
         for &c in n.iter().flat_map(|n| &n.children) {
-            self.element(c, at, [None; 2]);
+            on_deep_stack(|| self.element(c, at, [None; 2]));
         }
     }
 
@@ -869,7 +870,7 @@ impl<'a> Writer<'a> {
                 let _ = write!(self.out, r#" {flood} lighting-color="{}" color-interpolation-filters="{space}""#, color(&s, &s.get_svg().lighting_color).0);
             }
             self.out.push('>');
-            self.primitives(n, turned, of_box);
+            on_deep_stack(|| self.primitives(n, turned, of_box));
             let _ = write!(self.out, "</{tag}>");
         }
     }

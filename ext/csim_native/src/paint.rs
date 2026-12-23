@@ -53,7 +53,7 @@ use effects::isolated_by;
 
 use crate::canvas::{Blurred, Region};
 use crate::canvas_path::Ring;
-use crate::canvas_state::{CanvasStateHandle, Color};
+use crate::canvas_state::{CanvasStateHandle, Color, COMPOSITE_OPS};
 use crate::dom::{NodeId, RealmArena};
 use crate::hit_test::Layer;
 use crate::style::StyleEngine;
@@ -127,15 +127,14 @@ struct Svg {
 // A group of layers drawn as one at its opacity (CSS Color 4 §4: "the element (including its content) is rendered into an
 // off-screen image"): its list, over what is `behind` it on the canvas where a `backdrop-filter` shows that, and the
 // rectangle of the canvas it is the picture of, `[left, top, width, height]` — taken through the `steps` of a filter, and of
-// which only what is under the ink of `mask`, a list for the same rectangle, shows — or, where that is so marked, only what is
-// not.
+// which only what is under the ink of `mask`, a list for the same rectangle, shows.
 struct Group {
     list: List,
     rect: [f64; 4],
     behind: Option<effects::Backdrop>,
     steps: Vec<effects::Step>,
     opacity: f64,
-    mask: Option<(List, bool)>,
+    mask: Option<List>,
     // …or, of a text's shadow, whose shape alone is drawn: a colour of the list the group is in, and how far it blurs in px
     // of the canvas (a shadow's blur radius, twice the deviation).
     shadow: Option<(usize, f64)>,
@@ -165,6 +164,8 @@ struct View {
     canvas: [f64; 2],
     reach: [f64; 4],
     limit: [f64; 4],
+    // …and how many surfaces the canvas is drawn within.
+    surfaces: usize,
 }
 
 // A text's font as layout measured it: the face its style's text was laid out with (walk.rs `Faces::laid_out`, -1 for
@@ -300,7 +301,7 @@ impl List {
             Cmd::Group(at) => {
                 let Group { list, rect: rect @ [left, top, w, h], behind, steps, opacity, mask, shadow } = &self.groups[*at];
                 let behind = behind.as_ref().and_then(|behind| Some((behind, behind.shown(scope, g)?)));
-                let mask = mask.as_ref().map(|(mask, out)| (mask.pixels(scope, *w, *h).unwrap_or_default(), *out));
+                let mask = mask.as_ref().map(|mask| mask.pixels(scope, *w, *h).unwrap_or_default());
                 // (…what is behind the box under the picture of its group, and not in it: nothing in the box sees it, or blends
                 // with it — a Backdrop Root's ancestors are no part of its image, Filter Effects 2 §3; Chrome)
                 let content = list.pixels(scope, *w, *h);
@@ -313,14 +314,15 @@ impl List {
                     }),
                     None => content,
                 };
-                // (…a `<filter>` drawing something of nothing: a flood)
-                let made = || steps.iter().any(effects::Step::makes_ink).then(|| vec![0; (w * h) as usize * 4]);
+                // (…a `<filter>` drawing something of nothing: a flood; or a mask's layer of nothing, leaving nothing of those under it)
+                let cuts = matches!(COMPOSITE_OPS[usize::from(g.state().composite)], "source-in" | "source-out");
+                let made = || (cuts || steps.iter().any(effects::Step::makes_ink)).then(|| vec![0; (w * h) as usize * 4]);
                 if let Some(mut rgba) = drawn.or_else(made) {
                     if effects::filtered(&mut rgba, *w as usize, steps, crate::canvas::Edges::Held).is_err() {
                         return crate::canvas::throw_oom(scope);
                     }
-                    if let Some((mask, out)) = mask {
-                        masked(&mut rgba, &mask, out);
+                    if let Some(mask) = mask {
+                        masked(&mut rgba, &mask);
                     }
                     if let Some((color, blur)) = shadow {
                         crate::canvas::shadow_of(&mut rgba, *w as usize, *blur, self.colors[*color].rgb);
@@ -363,11 +365,10 @@ fn drawn_on(scope: &mut v8::PinScope<'_, '_>, [w, h]: [f64; 2], draw: impl FnOnc
     let pixels = g.readable_bitmap(scope);
     Some(crate::canvas::bytes_read(pixels, None)?.into_owned())
 }
-// RGBA pixels as deep as those of `mask` are, or (`out`) are not — none past its end.
-fn masked(rgba: &mut [u8], mask: &[u8], out: bool) {
+// RGBA pixels as deep as those of `mask` are — none past its end.
+fn masked(rgba: &mut [u8], mask: &[u8]) {
     for (i, px) in rgba.chunks_exact_mut(4).enumerate() {
         let depth = mask.get(i * 4 + 3).copied().unwrap_or(0);
-        let depth = if out { 255 - depth } else { depth };
         px[3] = ((u32::from(px[3]) * u32::from(depth) + 127) / 255) as u8;
     }
 }
@@ -420,6 +421,9 @@ struct Painter<'a> {
     texts_in: Option<FxHashMap<NodeId, Vec<NodeId>>>,
     baselines: Option<FxHashMap<u64, Vec<f64>>>,
 }
+// How many surfaces nest, each drawn on the one it is a picture in — a box's group, a `<foreignObject>`'s content: all are
+// held at once as the innermost is drawn, each up to the size of the whole picture, by a call within the last's.
+const SURFACES_NESTED: usize = 64;
 
 impl Painter<'_> {
     fn value(&mut self, id: NodeId, name: &str, pseudo: Option<&str>) -> Option<String> {
@@ -673,7 +677,7 @@ impl Painter<'_> {
         let fill = |p: &mut Self| p.paint_background(None, el, &s, &[edges::Piece::unbroken(&s, rect, [0.0; 4], [0.0; 4])], None);
         if effects::groups(&s) {
             let of = effects::Subject { el, of_box: false, s: &s, rect, m: IDENTITY, map: self.view.map, bbox: None };
-            self.composite(&of, self.bounds(rect, IDENTITY), fill);
+            self.composite(&of, f64::from(s.get_effects().opacity), self.bounds(rect, IDENTITY), fill);
         } else {
             self.list.clips(Vec::new());
             fill(self);
@@ -796,8 +800,13 @@ impl Painter<'_> {
         Some(SvgFrame { content, map, clips, bounds })
     }
     // The content of the `<foreignObject>` `el`, its `layers` in order, painted as a list of its own for the rectangle of
-    // the canvas it shows in: its box, or, with a visible `overflow`, all it reaches. None where that is out of the frame.
+    // the canvas it shows in: its box, or, with a visible `overflow`, all it reaches. None where that is out of the frame,
+    // or in twice as many surfaces as nest: what is in it can't be drawn in another's as a group's can (`groups_of`), so it
+    // has room past theirs.
     fn paint_object(&mut self, page: &Page<'_>, el: NodeId, layers: &[usize]) -> Option<(List, [f64; 4])> {
+        if self.view.surfaces >= 2 * SURFACES_NESTED {
+            return None;
+        }
         let clips = crate::style::primary_style(self.arena, el).is_none_or(|s| s.get_box().overflow_x != style::computed_values::overflow_x::T::Visible);
         let reach = if clips {
             let r = crate::geometry::laid_out_box(self.arena, el)?;
@@ -869,7 +878,8 @@ impl Painter<'_> {
         }
         let map = affine_product(&[1.0, 0.0, 0.0, 1.0, -left, -top], &self.view.map);
         let limit = moved_edges(self.view.limit, [-left, -top]);
-        let outer = std::mem::replace(&mut self.view, View { map, canvas: [width, height], reach: [0.0, 0.0, width, height], limit });
+        let surfaces = self.view.surfaces + 1;
+        let outer = std::mem::replace(&mut self.view, View { map, canvas: [width, height], reach: [0.0, 0.0, width, height], limit, surfaces });
         let list = std::mem::replace(&mut self.list, List::under(map));
         paint(self);
         self.view = outer;
@@ -900,7 +910,7 @@ impl Painter<'_> {
         self.clipped(el, m, true, |p| {
             p.list.cmds.extend([Cmd::Save, Cmd::Matrix(under), Cmd::Clip(edge), Cmd::Matrix(map), Cmd::Frame(p.list.frames.len()), Cmd::Restore]);
             let dark = p.dark(el);
-            p.list.frames.push(Frame { container: el, view: View { map, canvas: p.view.canvas, reach, limit: p.view.limit }, dark, list: None });
+            p.list.frames.push(Frame { container: el, view: View { map, canvas: p.view.canvas, reach, limit: p.view.limit, surfaces: p.view.surfaces }, dark, list: None });
         });
     }
     // The page's layers `order` names, in it: those of a box with a graphical effect — each a run of them, as such a box is a
@@ -933,7 +943,8 @@ impl Painter<'_> {
                 continue;
             };
             if let Some(ink) = self.reached(page, layers, groups, depth + 1) {
-                self.paint_group(el, ink, |p| p.paint_grouped(page, layers, groups, depth + 1));
+                let opacity = self.opacity_within(el, depth.checked_sub(1).map(|around| groups[0].of[around]));
+                self.paint_group(el, opacity, ink, |p| p.paint_grouped(page, layers, groups, depth + 1));
             }
         }
     }
@@ -951,7 +962,23 @@ impl Painter<'_> {
             self.list.group(Group { opacity, ..Group::of(list, rect) });
         }
     }
-    // The boxes drawn as one picture a layer is of, or in, outermost first.
+    // What of `el`'s group shows in the group of `around`, the next one out that is painted: its opacity, and that of each
+    // between the two that `groups_of` leaves out.
+    fn opacity_within(&mut self, el: NodeId, around: Option<NodeId>) -> f64 {
+        let arena = self.arena;
+        let opacity = |el: NodeId| crate::geometry::box_style(arena, el).map_or(1.0, |s| f64::from(s.get_effects().opacity));
+        let mut shown = opacity(el);
+        let mut at = el;
+        while shown > 0.0 {
+            let Some(group) = crate::geometry::render_parent(arena, at).and_then(|p| self.grouped_by(p)).filter(|&g| Some(g) != around) else { break };
+            shown *= opacity(group);
+            at = group;
+        }
+        shown
+    }
+    // The boxes drawn as one picture a layer is of, or in, outermost first — as many as nest: in more, the innermost follows
+    // the outermost ones, and those between them are its opacity's (`opacity_within`), their other effects left out, and what
+    // they draw themselves each a picture of its own.
     fn groups_of(&mut self, layer: Layer) -> Vec<NodeId> {
         let (Layer::Box(el) | Layer::Content(el) | Layer::Outline(el) | Layer::Collapsed(el)) = layer else { return Vec::new() };
         let mut out = Vec::new();
@@ -960,7 +987,13 @@ impl Painter<'_> {
             out.push(group);
             at = crate::geometry::render_parent(self.arena, group);
         }
+        let innermost = out.first().copied();
         out.reverse();
+        let room = SURFACES_NESTED.saturating_sub(self.view.surfaces).max(1);
+        if out.len() > room {
+            out.truncate(room - 1);
+            out.extend(innermost);
+        }
         out
     }
     // The nearest of `el` and the boxes it is in drawn as one picture — inside a `<foreignObject>`, whose own is its `<svg>`'s
@@ -1382,7 +1415,7 @@ fn list_of(scope: &mut v8::PinScope<'_, '_>, cid: i32, view: View, framed: Optio
         let (engine, arena) = (d.styles.get_mut(&cid)?, d.arena.enter_known(cid)?);
         // (…what the paint's own recording pass placed, taken: none where it laid nothing out)
         let painted = painted.get_or_insert_with(|| arena.painted.take().unwrap_or_default());
-        let mut list = display_list(arena, engine, painted, cid, view, framed, now);
+        let mut list = crate::deep_stack::on_deep_stack(|| display_list(arena, engine, painted, cid, view, framed, now));
         if last || !crate::font_resolve::teach_style_faces(scope, cid) {
             paint_frames(scope, &mut list);
             return Some(list);
@@ -1421,7 +1454,7 @@ fn paint_page_unguarded(scope: &mut v8::PinScope<'_, '_>, cid: i32, args: &v8::F
     // (…a filter's picture of what is around the page, a page more each way at most)
     let past = [width, height].map(|v| v.min(effects::PAST));
     let limit = [-past[0], -past[1], width + past[0], height + past[1]];
-    let view = View { map: [1.0, 0.0, 0.0, 1.0, dx, dy], canvas: [width, height], reach: [0.0, 0.0, width, height], limit };
+    let view = View { map: [1.0, 0.0, 0.0, 1.0, dx, dy], canvas: [width, height], reach: [0.0, 0.0, width, height], limit, surfaces: 0 };
     let Some(list) = list_of(scope, cid, view, None) else { return };
     let Some((_surface, g)) = crate::canvas_state::surface(scope, width, height) else { return };
     list.draw(scope, g);

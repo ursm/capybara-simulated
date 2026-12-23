@@ -33,14 +33,15 @@ fn retarget_out(arena: &RealmArena, mut a: NodeId) -> NodeId {
     }
     a
 }
-pub(crate) fn retarget_node(arena: &RealmArena, mut a: NodeId, b: NodeId) -> NodeId {
-    loop {
-        let root = arena.root_of(a);
-        match host_of(arena, root) {
-            Some(host) if !arena.shadow_including_ancestor(root, b) => a = host,
-            _ => return a,
-        }
+pub(crate) fn retarget_node(arena: &RealmArena, a: NodeId, b: NodeId) -> NodeId {
+    // (…a node, then the host of the tree it is in, and so on out, each with the root it is under)
+    let out = |id: NodeId| std::iter::successors(Some((id, arena.root_of(id))), |&(_, root)| host_of(arena, root).map(|host| (host, arena.root_of(host))));
+    if host_of(arena, arena.root_of(a)).is_none() {
+        return a;
     }
+    let (from, against) = (out(a).collect::<Vec<_>>(), out(b).collect::<Vec<_>>());
+    let shared = from.iter().rev().zip(against.iter().rev()).take_while(|(a, b)| a.1 == b.1).count();
+    from[from.len() - shared.max(1)].0
 }
 
 // The slot `id` is assigned to — a slottable (an element or text) whose parent is a shadow host.

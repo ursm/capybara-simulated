@@ -9,6 +9,7 @@
 // holds the clipboard's actions too, whichever of a script and the user asks: what is decided here, and what the bindings
 // walk, firing the events it names — page code runs between them, so each part of the plan is asked after the last's has.
 
+use crate::deep_stack::on_deep_stack;
 use crate::dom::{realm, NodeId, NodeKind, RealmArena};
 use crate::editing_insert::Edit;
 
@@ -710,7 +711,7 @@ impl PlainText {
                 }
                 let pre = pre || n.is_html_named("pre") || n.is_html_named("listing");
                 for &c in &n.children {
-                    self.walk(arena, c, pre);
+                    on_deep_stack(|| self.walk(arena, c, pre));
                 }
                 if block {
                     self.owed_break = true;

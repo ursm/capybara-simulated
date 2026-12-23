@@ -18,6 +18,7 @@
 
 mod grid;
 
+use crate::deep_stack::on_deep_stack;
 use crate::font::central_ascent;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -631,6 +632,8 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
         spliced: Vec::new(),
         root_font_size: None,
         holds_block: RefCell::new(FxHashMap::default()),
+        legacy_aligned: RefCell::new(FxHashMap::default()),
+        inline_shifts: FxHashMap::default(),
         counted_moved: None,
         quirky_lines: {
             let doc = arena.shadow_including_root(root);
@@ -967,6 +970,10 @@ struct Walk<'a> {
     root_font_size: Option<f64>,
     // Which inline boxes hold a block-level one (`holds_block_level`), asked of each by every box up and down from it.
     holds_block: RefCell<FxHashMap<NodeId, bool>>,
+    // The alignment each element asked about gives its block-level descendants (`legacy_align`).
+    legacy_aligned: RefCell<FxHashMap<NodeId, u8>>,
+    // The shift each inline box asked about carries to what is in it (`inline_parent_shift`).
+    inline_shifts: FxHashMap<NodeId, f64>,
     // The elements a tree-order text has moved under since the last kept pass (`counted_moved`), once asked.
     counted_moved: Option<rustc_hash::FxHashSet<NodeId>>,
     // Whether the document is in quirks or limited-quirks mode, where the line height calculation quirk takes the strut
@@ -2357,7 +2364,7 @@ impl<'a> Walk<'a> {
             if self.boxless(c) {
                 // (…what a closed `<details>` skips in a box of no size, where it has one of its own: none here)
                 let from = out.len();
-                self.push_children(c, out);
+                on_deep_stack(|| self.push_children(c, out));
                 if self.node(c).is_html_named("details") && self.node(c).plain_attr("open").is_none() {
                     let kept: Vec<NodeId> = out.drain(from..).filter(|&k| !Skips::Details(c).skips(self.arena, k)).collect();
                     out.extend(kept);
@@ -2577,7 +2584,7 @@ impl<'a> Walk<'a> {
             self.saw_float = (false, false);
         }
         let at = self.inputs.len();
-        let done = self.record_body(id, parent, role, Fresh { clear, separates, floated, bfc });
+        let done = on_deep_stack(|| self.record_body(id, parent, role, Fresh { clear, separates, floated, bfc }));
         if bfc {
             self.saw_float = outer;
         }
@@ -3207,7 +3214,8 @@ impl<'a> Walk<'a> {
                     s.solid = true;
                     s.path.push(c);
                     let kids: Vec<NodeId> = self.children(c).collect();
-                    self.split_flow(&kids, ws_mode_of(&*self.style(c)?)?, s)?;
+                    let ws_mode = ws_mode_of(&*self.style(c)?)?;
+                    on_deep_stack(|| self.split_flow(&kids, ws_mode, s))?;
                     s.path.pop();
                     s.piece(c).last = true;
                     s.solid = true;
@@ -3361,7 +3369,7 @@ impl<'a> Walk<'a> {
             let inside = left_in + right_in;
             let across = around + left + inside + right;
             if self.node(c).rendering_tag() != "option" && self.generated.box_info(c).is_none() {
-                self.list_box_rows(c, across, widest, tallest)?;
+                on_deep_stack(|| self.list_box_rows(c, across, widest, tallest))?;
                 continue;
             }
             let mut text = Vec::new();
@@ -3608,7 +3616,7 @@ impl<'a> Walk<'a> {
             }
             if n.rendering_tag() != "option" {
                 let inner = if n.rendering_tag() == "optgroup" { indent + self.measure(font, &[u16::from(b' '); 4]) } else { indent };
-                widest = self.widest_option(c, font, select, widest, inner)?;
+                widest = on_deep_stack(|| self.widest_option(c, font, select, widest, inner))?;
                 continue;
             }
             let label: Vec<u16> = match n.plain_attr_units("label") {
@@ -3630,7 +3638,7 @@ impl<'a> Walk<'a> {
             let n = self.node(c);
             match n.kind {
                 NodeKind::Text => out.extend_from_slice(&n.data),
-                NodeKind::Element => self.collect_text(c, out),
+                NodeKind::Element => on_deep_stack(|| self.collect_text(c, out)),
                 _ => {}
             }
         }
@@ -3646,7 +3654,7 @@ impl<'a> Walk<'a> {
             if &*child.local_name == "text" {
                 self.svg_text_content_faces(c);
             } else if crate::svg_geometry::renders_children(child) {
-                self.svg_text_faces(c);
+                on_deep_stack(|| self.svg_text_faces(c));
             }
         }
     }
@@ -3657,7 +3665,7 @@ impl<'a> Walk<'a> {
         let Some(node) = self.arena.get(id) else { return };
         for &c in &node.children {
             if self.arena.get(c).is_some_and(|n| n.kind == NodeKind::Element && crate::svg_geometry::is_svg(n)) && crate::svg_geometry::rendered_text(self.arena, c) {
-                self.svg_text_content_faces(c);
+                on_deep_stack(|| self.svg_text_content_faces(c));
             }
         }
     }
@@ -3844,7 +3852,7 @@ impl<'a> Walk<'a> {
             let zoom = f64::from(style.effective_zoom.value());
             let (cells, border) = crate::framesets::cells(self.arena, id, [w, h], outer, zoom);
             for (child, cell) in cells {
-                self.frameset(child, idx, cell, Some(border))?;
+                on_deep_stack(|| self.frameset(child, idx, cell, Some(border)))?;
             }
         }
         Ok(())
@@ -4685,7 +4693,7 @@ impl<'a> Walk<'a> {
         if size_lp(&pos.height).is_some() || matches!(self.laid_display(c, b).inside(), DisplayInside::Table) {
             return Ok(false);
         }
-        self.pct_height_child(c)
+        on_deep_stack(|| self.pct_height_child(c))
     }
     // A table's structure (`tableGrid` / `placeCells`).
     fn table_grid(&self, table: Option<NodeId>, container: NodeId, kids: &[NodeId]) -> Result<TableGrid, &'static str> {
@@ -5586,7 +5594,7 @@ impl<'a> Walk<'a> {
         let outer_rel = std::mem::replace(&mut g.rel, rel);
         let outer_isolated = g.isolated;
         g.isolated |= isolates(cs);
-        let gathered = self.gather(&kids, cs, &cf, c_ws, c_wrap, c_shift, g);
+        let gathered = on_deep_stack(|| self.gather(&kids, cs, &cf, c_ws, c_wrap, c_shift, g));
         g.rel = outer_rel;
         g.isolated = outer_isolated;
         gathered?;
@@ -5772,6 +5780,9 @@ impl<'a> Walk<'a> {
         if self.node(p).kind != NodeKind::Element {
             return Ok(0.0);
         }
+        if let Some(&shift) = self.inline_shifts.get(&p) {
+            return Ok(shift);
+        }
         let ps = self.style(p)?;
         let d = self.laid_display(p, ps.get_box());
         if !(matches!(d.outside(), DisplayOutside::Inline) && matches!(d.inside(), DisplayInside::Flow))
@@ -5779,10 +5790,12 @@ impl<'a> Walk<'a> {
         {
             return Ok(0.0);
         }
-        Ok(match self.vertical_align(p, &ps)? {
+        let shift = match on_deep_stack(|| self.vertical_align(p, &ps))? {
             Some(Va { mode: VaMode::Shift, px }) => px,
             _ => 0.0,
-        })
+        };
+        self.inline_shifts.insert(p, shift);
+        Ok(shift)
     }
     // Where an inline box's font box reaches above the baseline, `vertical-align` included: a shift moves it; `middle`,
     // `text-top` and `text-bottom` place it against the PARENT's font.
@@ -5890,7 +5903,7 @@ impl<'a> Walk<'a> {
         if let Some(&holds) = self.holds_block.borrow().get(&id) {
             return Ok(holds);
         }
-        let holds = self.holds_flow(&self.children(id).collect::<Vec<_>>())?;
+        let holds = on_deep_stack(|| self.holds_flow(&self.children(id).collect::<Vec<_>>()))?;
         self.holds_block.borrow_mut().insert(id, holds);
         Ok(holds)
     }
@@ -6063,27 +6076,39 @@ impl<'a> Walk<'a> {
     // HTML's LEGACY alignment for this block's block-level descendants: `<center>`, or an `align` on a `div` / `p` /
     // heading, the nearest ancestor-or-self deciding (`Input::legacy_align`: 1 center, 2 right, 3 left).
     fn legacy_align(&self, id: NodeId) -> u8 {
-        let mut cur = Some(id);
-        while let Some(at) = cur {
-            let Some(node) = self.get(at) else { break };
-            if node.kind != NodeKind::Element {
-                break;
+        let mut known = self.legacy_aligned.borrow_mut();
+        let (mut at, mut asked) = (id, 0);
+        let align = loop {
+            if let Some(&align) = known.get(&at) {
+                break align;
             }
-            let tag = node.rendering_tag();
-            if tag == "center" {
-                return 1;
+            asked += 1;
+            let node = self.get(at).filter(|n| n.kind == NodeKind::Element);
+            match (node.and_then(own_legacy_align), node.and_then(|_| self.parent_of(at))) {
+                (Some(align), _) => break align,
+                (None, Some(parent)) => at = parent,
+                (None, None) => break 0,
             }
-            if matches!(tag, "div" | "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6") {
-                match node.get_attr("align").map(|v| v.trim().to_ascii_lowercase()).as_deref() {
-                    Some("center" | "middle") => return 1,
-                    Some("right") => return 2,
-                    Some("left") => return 3,
-                    _ => {}
-                }
-            }
-            cur = self.parent_of(at);
-        }
-        0
+        };
+        known.extend(std::iter::successors(Some(id), |&at| self.parent_of(at)).take(asked).map(|at| (at, align)));
+        align
+    }
+}
+
+// …the one an element gives itself.
+fn own_legacy_align(node: &crate::dom::NodeData) -> Option<u8> {
+    let tag = node.rendering_tag();
+    if tag == "center" {
+        return Some(1);
+    }
+    if !matches!(tag, "div" | "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6") {
+        return None;
+    }
+    match node.get_attr("align")?.trim().to_ascii_lowercase().as_str() {
+        "center" | "middle" => Some(1),
+        "right" => Some(2),
+        "left" => Some(3),
+        _ => None,
     }
 }
 

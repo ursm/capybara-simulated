@@ -305,7 +305,7 @@ pub(crate) fn has_content(arena: &RealmArena, id: NodeId) -> bool {
         NodeKind::Text => !n.data.is_empty(),
         NodeKind::Element if n.is_html_named("br") => false,
         NodeKind::Element if crate::caret::CARET_VOID_TAGS.contains(&&*n.local_name) => true,
-        _ => n.children.iter().any(|&c| has_content(arena, c)),
+        _ => n.children.iter().any(|&c| crate::deep_stack::on_deep_stack(|| has_content(arena, c))),
     })
 }
 

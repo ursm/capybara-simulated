@@ -3,6 +3,7 @@
 // ArrowUp / ArrowDown go) and a range's rects. The runs, their texts and their marks are the pass the walk keeps
 // (`walk::Prior`), read through a `TextView`; the rows are the layout's, kept here.
 
+use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeId, NodeKind, RealmArena};
 use crate::layout::{text_row_point, text_row_rect, Run, RunText, TextRow, RUN_CLOSE, RUN_OPEN, RUN_TEXT};
 use crate::walk::{PaintMark, Prior, Source, CONTROL_VALUE, STRIPPED_CR_FF, STRIPPED_SHY};
@@ -733,7 +734,7 @@ impl RealmArena {
             None => Some((block, 0)),
             Some((_, d)) if d.kind == NodeKind::Element && d.local_name.as_ref() == "br" => None,
             Some((k, d)) if d.kind == NodeKind::Element && crate::rendered::is_atomic_inline(self, k) && !crate::caret::CARET_VOID_TAGS.contains(&&*d.local_name) => {
-                self.box_edge(k, end)
+                on_deep_stack(|| self.box_edge(k, end))
             }
             _ => Some((block, if end { n.children.len() as u32 } else { 0 })),
         }
@@ -751,7 +752,7 @@ impl RealmArena {
                     return self.run_place(g, r[0] as usize, if end { r[2] } else { r[1] } as u32);
                 }
             }
-            if let Some(place) = self.get(c).filter(|d| d.kind == NodeKind::Element).and_then(|_| self.inner_edge(g, c, end)) {
+            if let Some(place) = self.get(c).filter(|d| d.kind == NodeKind::Element).and_then(|_| on_deep_stack(|| self.inner_edge(g, c, end))) {
                 return Some(place);
             }
         }

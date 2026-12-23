@@ -23,6 +23,7 @@ use web_atoms::ns;
 use crate::canvas::Region;
 use crate::canvas_path::Ring;
 use crate::clip_path::{Clips, Left};
+use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeData, NodeId, NodeKind, RealmArena};
 
 // An affine map `[a, b, c, d, e, f]`: (x, y) → (a·x + c·y + e, b·x + d·y + f).
@@ -172,7 +173,7 @@ fn instance_style(arena: &RealmArena, id: NodeId, instance: &Expansion) -> Optio
     let cloned = instance.inherits.as_ref().filter(|_| arena.shadow_including_inclusive_ancestor(instance.root, id));
     let style = match cloned {
         Some(inherits) => {
-            let parent = if id == instance.root { Some(inherits.clone()) } else { arena.get(id)?.parent.and_then(|p| instance_style(arena, p, instance)) };
+            let parent = if id == instance.root { Some(inherits.clone()) } else { arena.get(id)?.parent.and_then(|p| on_deep_stack(|| instance_style(arena, p, instance))) };
             parent.and_then(|parent| engine.inheriting_style(arena, id, &parent, instance.root))
         }
         None => crate::style::primary_style(arena, id).or_else(|| engine.undisplayed_style(arena, id)),
@@ -906,7 +907,7 @@ fn children_bbox(arena: &RealmArena, n: &NodeData, vp: [f64; 2], map: &Affine, o
         if disabled(cn, cs.as_deref(), vp) {
             continue;
         }
-        let Some(b) = bbox_in(arena, c, vp, of) else { continue };
+        let Some(b) = on_deep_stack(|| bbox_in(arena, c, vp, of)) else { continue };
         let m = then(map, &own);
         let corners = [[b[0], b[1]], [b[2], b[1]], [b[0], b[3]], [b[2], b[3]]].map(|[x, y]| apply(&m, x, y));
         out = union_boxes(out, union_points(corners.into_iter()));
@@ -970,7 +971,7 @@ fn expand_as<R>(root: NodeId, inherits: Option<Arc<ComputedValues>>, take: impl 
     EXPANSIONS.set(serial);
     EXPANDING.with_borrow_mut(|stack| stack.push(Expansion { root, inherits, serial }));
     let _pop = Pop;
-    take()
+    on_deep_stack(take)
 }
 // …and on the instance the `<use>` `id`, of style `s`, makes of `target`: None for one that makes none.
 pub(crate) fn expand_use<R>(arena: &RealmArena, id: NodeId, s: Option<&Arc<ComputedValues>>, target: NodeId, take: impl FnOnce() -> R) -> Option<R> {
@@ -1151,7 +1152,7 @@ pub(crate) fn text_layout(arena: &RealmArena, text: NodeId, part: Option<NodeId>
                     // (…a `display: none` element's characters, which are not rendered, none of it — nor of what the style
                     // system, which does not style inside one, has no style for)
                     NodeKind::Element if is_svg(cn) && !NOT_RENDERED.contains(&&*cn.local_name) && rendered_text(self.arena, c) => {
-                        self.gather(c, in_part || Some(c) == self.part);
+                        on_deep_stack(|| self.gather(c, in_part || Some(c) == self.part));
                     }
                     _ => {}
                 }

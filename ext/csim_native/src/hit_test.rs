@@ -2,12 +2,13 @@
 // viewport point (`elementFromPoint`, Capybara's click target and its obscured check), and the order the painter draws
 // the boxes in — one order, so painting and hit-testing agree about what is on top.
 //
-// A box is placed in its stacking context by a KEY compared entry by entry, a key that runs out first painting first:
+// A box is placed in its stacking context by a KEY compared level by level, a key that runs out first painting first:
 // the stacking chain it lives in (each enclosing context or painting unit's phase and place in the tree), then its own
 // phase and place. A layer is a box, the CONTENT a box owns (its text runs and a replaced element's image), which
 // paints in the inline phase of whatever the box paints inside, its outline, a table's collapsed borders, or a top layer
 // element's `::backdrop`.
 
+use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeId, NodeKind, RealmArena};
 use crate::style::StyleEngine;
 use crate::clip_path::ClippedOff;
@@ -63,11 +64,24 @@ struct Backdrop {
     inked: bool,
 }
 
-// A paint key and how much of its chain the enclosing stacking contexts make up (`real`).
-#[derive(Clone)]
+// A KEY of the painting order, by its last level's place in `Painting::levels`: each level a phase and a place in the tree
+// inside that phase, after the levels it is `under` — which the keys of all that is in one box share, a page nesting boxes
+// as deep as it likes.
+type Key = usize;
+#[derive(Clone, Copy)]
+struct Level {
+    under: Key,
+    depth: usize,
+    place: [f64; 2],
+}
+// The key of no level.
+const NO_LEVEL: Key = 0;
+
+// The key of what encloses a box, and how much of it the enclosing stacking contexts make up (`real`).
+#[derive(Clone, Copy)]
 struct Chain {
-    key: Vec<f64>,
-    real: usize,
+    key: Key,
+    real: Key,
 }
 
 // One question about the page's painting: the boxes in tree order (`order`, each box's place, the flex and grid items
@@ -81,6 +95,7 @@ pub(crate) struct Painting<'a> {
     preorder: Vec<NodeId>,
     // …the index past each box's subtree in `preorder`.
     ends: Vec<usize>,
+    levels: Vec<Level>,
     chains: FxHashMap<NodeId, Chain>,
     // …and each box's painted rect, as an occlusion test found it (`painted_rect`).
     painted: FxHashMap<NodeId, Option<[f64; 4]>>,
@@ -95,7 +110,7 @@ impl<'a> Painting<'a> {
             arena,
             engine,
             stacking_animated: STACKING_ANIMATED.iter().map(|p| p.to_string()).collect(),
-            order: FxHashMap::default(), preorder: Vec::new(), ends: Vec::new(), chains: FxHashMap::default(), painted: FxHashMap::default(),
+            order: FxHashMap::default(), preorder: Vec::new(), ends: Vec::new(), levels: vec![Level { under: NO_LEVEL, depth: 0, place: [0.0; 2] }], chains: FxHashMap::default(), painted: FxHashMap::default(),
             skipped: Vec::new()
         };
         if let Some(root) = arena.layout_root {
@@ -137,7 +152,7 @@ impl<'a> Painting<'a> {
         };
         for c in self.box_children_in(id, style.as_deref()) {
             let skipped = skips.skips(self.arena, c);
-            self.visit(c, skipped);
+            on_deep_stack(|| self.visit(c, skipped));
         }
         self.ends[at] = self.preorder.len();
     }
@@ -317,47 +332,65 @@ impl<'a> Painting<'a> {
     // containers it is in there, which are no boxes.
     fn chain(&mut self, id: NodeId) -> Chain {
         if let Some(c) = self.chains.get(&id) {
-            return c.clone();
+            return *c;
         }
         let foreign = self.foreign_svg(id);
         let parent = foreign.or_else(|| render_parent(self.arena, id)).filter(|&p| self.arena.get(p).is_some_and(|n| n.kind == NodeKind::Element));
-        let mut chain = Chain { key: Vec::new(), real: 0 };
+        let mut chain = Chain { key: NO_LEVEL, real: NO_LEVEL };
         if let Some(parent) = parent {
-            let up = self.chain(parent);
-            chain = up.clone();
+            chain = on_deep_stack(|| self.chain(parent));
             if let Some(ps) = self.style(parent).filter(|_| !self.boxless(parent)) {
                 if self.establishes(parent, &ps) {
-                    chain.key.extend(self.place(parent, &ps));
-                    chain.real = chain.key.len();
+                    chain.key = self.level(chain.key, self.place(parent, &ps));
+                    chain.real = chain.key;
                 } else if self.paints_as_unit(parent, &ps) {
-                    chain.key.extend(self.place(parent, &ps));
+                    chain.key = self.level(chain.key, self.place(parent, &ps));
                 }
             }
-            if foreign.is_none() && chain.key.len() > chain.real && self.style(id).is_some_and(|s| self.positioned(&s) || self.establishes(id, &s)) {
-                chain.key.truncate(chain.real);
+            if foreign.is_none() && chain.key != chain.real && self.style(id).is_some_and(|s| self.positioned(&s) || self.establishes(id, &s)) {
+                chain.key = chain.real;
             }
         }
-        self.chains.insert(id, chain.clone());
+        self.chains.insert(id, chain);
         chain
+    }
+    // The key of the level at `place` under `under`.
+    fn level(&mut self, under: Key, place: [f64; 2]) -> Key {
+        self.levels.push(Level { under, depth: self.levels[under].depth + 1, place });
+        self.levels.len() - 1
+    }
+    // Where two keys PART: the place each has at the first level they differ in, None for one that ends before it.
+    fn parting(&self, a: Key, b: Key) -> [Option<[f64; 2]>; 2] {
+        let (mut at, mut last) = ([a, b], [None; 2]);
+        while at[0] != at[1] {
+            let [la, lb] = at.map(|key| self.levels[key]);
+            if la.depth != lb.depth || la.place != lb.place {
+                last = [(la.depth >= lb.depth).then_some(la.place), (lb.depth >= la.depth).then_some(lb.place)];
+            }
+            at = [if la.depth >= lb.depth { la.under } else { at[0] }, if lb.depth >= la.depth { lb.under } else { at[1] }];
+        }
+        last
     }
     // Where a LAYER sits in the painting order: a box; the content it owns, which paints in the inline phase of
     // whatever the box paints inside — its own context or unit if it is one — just after the box itself; its outline, over
     // that; a table's collapsed borders, over its cells; or a backdrop, just under its element in the top layer.
-    fn key(&mut self, layer: Layer) -> Vec<f64> {
+    fn key(&mut self, layer: Layer) -> Key {
         let (id, phase) = match layer {
             Layer::Box(id) => (id, None),
             Layer::Content(id) => (id, Some(PAINT_INLINE)),
             Layer::Outline(id) => (id, Some(PAINT_OUTLINE)),
             Layer::Collapsed(id) => (id, Some(PAINT_COLLAPSED)),
-            Layer::Backdrop(id) => return self.arena.top_layer_place(id).map_or_else(Vec::new, |i| vec![PAINT_TOP_LAYER, (2 * i) as f64]),
+            Layer::Backdrop(id) => return self.arena.top_layer_place(id).map_or(NO_LEVEL, |i| self.level(NO_LEVEL, [PAINT_TOP_LAYER, (2 * i) as f64])),
         };
-        let Some(s) = self.style(id) else { return Vec::new() };
+        let Some(s) = self.style(id) else { return NO_LEVEL };
         let mut key = self.chain(id).key;
         if phase.is_none() || self.establishes(id, &s) || self.paints_as_unit(id, &s) {
-            key.extend(self.place(id, &s));
+            key = self.level(key, self.place(id, &s));
         }
         if let Some(phase) = phase {
-            key.extend([phase, self.order_of(id), 0.0]);
+            // (…a level more than a box in that phase has: over it)
+            key = self.level(key, [phase, self.order_of(id)]);
+            key = self.level(key, [0.0; 2]);
         }
         key
     }
@@ -366,7 +399,7 @@ impl<'a> Painting<'a> {
     // (`descendant_above`). Not transitive in every shape — a block inside an inline under a float is above the inline,
     // the inline above the float and the float above the block — so a sort by it is exact only where no such cycle
     // overlaps.
-    fn above(&self, cand: Layer, kc: &[f64], best: Layer, kb: &[f64]) -> bool {
+    fn above(&self, cand: Layer, kc: Key, best: Layer, kb: Key) -> bool {
         if let (Layer::Box(c), Layer::Box(b)) = (cand, best) {
             if self.is_ancestor(b, c) {
                 return self.descendant_above(b, kb, kc);
@@ -375,30 +408,37 @@ impl<'a> Painting<'a> {
                 return !self.descendant_above(c, kc, kb);
             }
         }
-        let n = kc.len().min(kb.len());
-        let i = (0..n).find(|&i| kc[i] != kb[i]).unwrap_or(n);
-        if i == n { kc.len() >= kb.len() } else { kc[i] > kb[i] }
+        match self.parting(kc, kb) {
+            [Some(c), Some(b)] => c > b,
+            [c, b] => c.is_some() || b.is_none(),
+        }
     }
     // An element's own box never covers what is inside it, except content pushed behind it with a negative `z-index`,
     // the box being a block that is the context or unit the content belongs to — its background paints first — and a
     // FLOAT inside a non-atomic inline, whose fragments paint over the floats.
-    fn descendant_above(&self, anc: NodeId, ka: &[f64], kd: &[f64]) -> bool {
-        let n = ka.len().min(kd.len());
-        let i = (0..n).find(|&i| ka[i] != kd[i]).unwrap_or(n);
-        // (…a phase only where the keys part at a RANK, an even index: the ranks and orders alternate)
-        let d = if i % 2 == 0 { kd.get(i).copied() } else { None };
+    fn descendant_above(&self, anc: NodeId, ka: Key, kd: Key) -> bool {
+        let [a, d] = self.parting(ka, kd).map(|place| place.map(|[phase, _]| phase));
+        // (…a phase only where the keys part at one, not at a place in the same)
+        let d = d.filter(|&d| a != Some(d));
         let inline_box = self.style(anc).is_some_and(|s| self.paints_box_inline(anc, &s));
-        if i == ka.len() {
+        if a.is_none() {
             return !(inline_box && d.is_some_and(|d| d < 0.0 || d == PAINT_FLOAT));
         }
         if d.is_some_and(|d| d < 0.0) {
             return false;
         }
-        !(d == Some(PAINT_FLOAT) && ka[i] == PAINT_INLINE && inline_box)
+        !(d == Some(PAINT_FLOAT) && a == Some(PAINT_INLINE) && inline_box)
     }
     // (…what is INSIDE a box being what is drawn inside it: an element in the top layer is inside none of its
     // ancestors)
     fn is_ancestor(&self, a: NodeId, b: NodeId) -> bool {
+        // (…by their places in the tree where each has one, and nothing is out of its own)
+        if self.arena.top_layer.is_empty() {
+            // (…the root at 0, whatever order the painting gives it)
+            if let [Some(a), Some(b)] = [a, b].map(|id| self.order.get(&id).map(|&at| at.max(0.0) as usize)) {
+                return a < b && b < self.ends[a];
+            }
+        }
         let mut p = render_parent(self.arena, b);
         while let Some(at) = p {
             if at == a {
@@ -411,9 +451,9 @@ impl<'a> Painting<'a> {
 
     // The painter's order of `layers`, bottom first.
     pub(crate) fn sort(&mut self, layers: &[Layer]) -> Vec<usize> {
-        let keys: Vec<Vec<f64>> = layers.iter().map(|&layer| self.key(layer)).collect();
+        let keys: Vec<Key> = layers.iter().map(|&layer| self.key(layer)).collect();
         let mut idx: Vec<usize> = (0..layers.len()).collect();
-        merge_sort(&mut idx, &|&a: &usize, &b: &usize| self.above(layers[b], &keys[b], layers[a], &keys[a]));
+        merge_sort(&mut idx, &|&a: &usize, &b: &usize| self.above(layers[b], keys[b], layers[a], keys[a]));
         idx
     }
 
@@ -439,7 +479,7 @@ impl<'a> Painting<'a> {
         let Some(root) = self.arena.layout_root else { return Vec::new() };
         // (…every one where a shape may be over the topmost box, in a `<foreignObject>` of its `<svg>`)
         let (topmost, all) = (!all, all || self.arena.foreign_laid);
-        let mut found: Vec<(Layer, Vec<f64>)> = Vec::new();
+        let mut found: Vec<(Layer, Key)> = Vec::new();
         let mut clipped = ClippedOff::at(x, y);
         // (…of an SVG document, its root's)
         let svg_root = self.arena.get(root).is_some_and(crate::svg_geometry::is_viewport).then_some(root);
@@ -467,7 +507,7 @@ impl<'a> Painting<'a> {
                 self.offer(&mut found, Layer::Backdrop(e), key, all);
             }
         }
-        merge_sort(&mut found, &|a: &(Layer, Vec<f64>), b: &(Layer, Vec<f64>)| self.above(a.0, &a.1, b.0, &b.1));
+        merge_sort(&mut found, &|a: &(Layer, Key), b: &(Layer, Key)| self.above(a.0, a.1, b.0, b.1));
         let mut out: Vec<NodeId> = Vec::new();
         for (layer, _) in found {
             let id = layer.node();
@@ -519,10 +559,10 @@ impl<'a> Painting<'a> {
         self.arena.top_layer.iter().copied().filter(|&e| self.has_box(e)).collect()
     }
     // A layer the point hits, with its key: one more of them where `all`, else the topmost so far.
-    fn offer(&self, found: &mut Vec<(Layer, Vec<f64>)>, layer: Layer, key: Vec<f64>, all: bool) {
+    fn offer(&self, found: &mut Vec<(Layer, Key)>, layer: Layer, key: Key, all: bool) {
         if all {
             found.push((layer, key));
-        } else if found.first().is_none_or(|(best, kb)| self.above(layer, &key, *best, kb)) {
+        } else if found.first().is_none_or(|&(best, kb)| self.above(layer, key, best, kb)) {
             *found = vec![(layer, key)];
         }
     }
@@ -579,7 +619,7 @@ impl<'a> Painting<'a> {
                 continue;
             }
             let key = self.key(Layer::Box(id));
-            if self.above(Layer::Box(id), &key, Layer::Box(target), &tkey) {
+            if self.above(Layer::Box(id), key, Layer::Box(target), tkey) {
                 return true;
             }
         }
@@ -587,7 +627,7 @@ impl<'a> Painting<'a> {
         // — a popover's, transparent, does not)
         self.backdrops().into_iter().any(|e| {
             let key = self.key(Layer::Backdrop(e));
-            self.backdrop(e).inked && self.above(Layer::Backdrop(e), &key, Layer::Box(target), &tkey)
+            self.backdrop(e).inked && self.above(Layer::Backdrop(e), key, Layer::Box(target), tkey)
         })
     }
     // A box's rendered rect as the clips above it leave it, `[x0, y0, x1, y1]` — None where they leave nothing — once
@@ -915,7 +955,7 @@ pub(crate) fn painting_in<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, ask: im
         }
         &*engine
     });
-    Some(crate::deep_stack::on_deep_stack(|| ask(&mut Painting::new(arena, engine))))
+    Some(on_deep_stack(|| ask(&mut Painting::new(arena, engine))))
 }
 
 // __dom.hitTest(x, y) -> the topmost element a hit at the viewport point lands on (`Painting::hit`), or null.
