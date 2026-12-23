@@ -1264,4 +1264,18 @@ RSpec.describe 'table layout' do
         [[0, 33, 20, 22], [20, 0, 20, 50]]
     )
   end
+
+  # A collapsing table has no padding (CSS 2 §17.6.2) and, with no cell, no border to share: Chrome and Firefox. What
+  # `getComputedStyle` reports of the padding is what it declares, as in Chrome; Firefox gives the declaration, `10%` too.
+  it 'gives a collapsing table no padding, cells or not' do
+    pad = 'border-collapse:collapse;padding:20px;border:4px solid'
+    expect_boxes(
+      "<table class=\"m\" style=\"#{pad}\"></table>" => [[0, 0, 0, 0]],
+      "<table class=\"m\" style=\"#{pad}\"><tr></tr></table>" => [[0, 0, 0, 0]],
+      "<table class=\"m\" style=\"#{pad}\"><tr><td class=\"m\" style=\"padding:0;width:50px;height:20px\"></td></tr></table>" =>
+        [[0, 0, 58, 28], [2, 2, 54, 24]]
+    )
+    session = measure("<table id=\"t\" style=\"#{pad}\"><tr><td>a</td></tr></table>", ['#t']).last
+    expect(session.evaluate_script('getComputedStyle(t).padding')).to eq('20px')
+  end
 end

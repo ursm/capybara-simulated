@@ -1617,11 +1617,7 @@ fn scroll_region(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
     let e = if scrolls { b.edges } else { declared_edges(arena, id) }.unwrap_or([0.0; 12]);
     let [pt, pr, pb, pl, bt, br, bb, bl] = [e[0], e[1], e[2], e[3], e[4], e[5], e[6], e[7]];
     // (…a border-collapse TABLE's region runs to its BORDER box's far corner: Chrome counts the far outer-half border in)
-    let to_border = {
-        use style::computed_values::border_collapse::T as BorderCollapse;
-        matches!(style.get_box().clone_display().inside(), DisplayInside::Table)
-            && style.get_inherited_table().border_collapse == BorderCollapse::Collapse
-    };
+    let to_border = is_collapsing_table(&style);
     let pad = [b.x + bl, b.y + bt, b.x + b.w - if to_border { 0.0 } else { br }, b.y + b.h - if to_border { 0.0 } else { bb }];
     let pad = [pad[0], pad[1], pad[2].max(pad[0]), pad[3].max(pad[1])];
     let kid = [
@@ -1643,6 +1639,10 @@ fn scroll_region(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
     let w = axis(from_left, pad[0], pad[2], kid[0], kid[2], inflow[0], inflow[2]);
     let h = axis(from_top, pad[1], pad[3], kid[1], kid[3], inflow[1], inflow[3]);
     Some([w, h, f64::from(u8::from(from_left)), f64::from(u8::from(from_top))])
+}
+fn is_collapsing_table(style: &ComputedValues) -> bool {
+    use style::computed_values::border_collapse::T as BorderCollapse;
+    matches!(style.get_box().clone_display().inside(), DisplayInside::Table) && style.get_inherited_table().border_collapse == BorderCollapse::Collapse
 }
 // Box `id` broken over columns, or as one that may be, and what is in it, each reaching `[left, top, right, bottom]` with the
 // columns one after the other in one (Chrome: a 300px child of a box 192px wide in two columns makes its `scrollWidth` 300,
@@ -1775,15 +1775,17 @@ fn zoomed_used_value(arena: &RealmArena, id: NodeId, property: &str) -> Option<f
         let used = arena.get(id).and_then(|n| laid(arena, n)).and_then(|b| b.used_margins).map(|m| m[k]).filter(|m| !m.is_nan());
         used.unwrap_or(e[8 + k])
     };
+    // (…a collapsing table's padding what it declares, though it has none: Chrome)
+    let padding = |k: usize| if is_collapsing_table(&style) { declared_by_style(arena, id).map_or(0.0, |e| e[k]) } else { e[k] };
     Some(match property {
         "width" if border_box => w,
         "width" => (w - e[3] - e[7] - e[1] - e[5]).max(0.0),
         "height" if border_box => h,
         "height" => (h - e[0] - e[4] - e[2] - e[6]).max(0.0),
-        "padding-top" => e[0],
-        "padding-right" => e[1],
-        "padding-bottom" => e[2],
-        "padding-left" => e[3],
+        "padding-top" => padding(0),
+        "padding-right" => padding(1),
+        "padding-bottom" => padding(2),
+        "padding-left" => padding(3),
         "margin-top" => margin(0),
         "margin-right" => margin(1),
         "margin-bottom" => margin(2),
@@ -2035,8 +2037,12 @@ pub(crate) fn edges(arena: &RealmArena, id: NodeId) -> Option<[f64; 12]> {
     if b.is_none() && laid_frags(arena, node).is_none() {
         return None;
     }
+    declared_by_style(arena, id)
+}
+// …as its style declares them.
+fn declared_by_style(arena: &RealmArena, id: NodeId) -> Option<[f64; 12]> {
     let style = box_style(arena, id)?;
-    let basis = b.and_then(|b| b.cb_w).or_else(|| {
+    let basis = arena.get(id).and_then(|n| laid(arena, n)).and_then(|b| b.cb_w).or_else(|| {
         let p = crate::hit_test::box_parent(arena, id)?;
         Some(content_box(laid(arena, arena.get(p)?)?)[2])
     }).unwrap_or(0.0);

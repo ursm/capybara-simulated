@@ -4542,10 +4542,12 @@ impl<'a> Walk<'a> {
         if grid.rows.is_empty() && grid.captions.is_empty() && kids.iter().any(|&c| self.node(c).kind == NodeKind::Text && has_content(&self.node(c).data)) {
             return Err("table of bare text");
         }
-        // A COLLAPSING table (§17.6.2) spaces nothing, and where it has a grid its border is the outer half of its rim
-        // cells' collapsed borders and it keeps no padding: the cells hold the inner halves (`edgeInsets`).
-        if collapses && !grid.rows.is_empty() && grid.col_count > 0 {
-            let [top, right, bottom, left] = self.collapse_borders(&mut grid, style)?;
+        // A COLLAPSING table (§17.6.2) spaces nothing and has no padding, and its border is the outer half of its rim
+        // cells' collapsed borders, whose inner halves the cells hold (`edgeInsets`): none where it has no grid (Chrome,
+        // Firefox).
+        if collapses {
+            let gridded = !grid.rows.is_empty() && grid.col_count > 0;
+            let [top, right, bottom, left] = if gridded { self.collapse_borders(&mut grid, style)? } else { [0.0; 4] };
             let r = &mut self.inputs[idx as usize];
             // (…none: a percentage padding resolves to nothing either, its fraction and its program dropped with it)
             [r.pt, r.pr, r.pb, r.pl] = [0.0; 4];
