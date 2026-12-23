@@ -9738,20 +9738,29 @@ fn intrinsic_widths_of(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts
     let extra = n.decl_edges_x;
     let (inner_min, inner_max) = if !is_auto(n.decl_w) {
         let w = if n.decl_border_box { (n.decl_w - extra).max(0.0) } else { n.decl_w };
+        // (…a table's columns are no narrower than their content for it, but where `table-layout: fixed` asks it of none)
+        let w = if n.display == DISPLAY_TABLE && !n.table_fixed {
+            w.max(table_intrinsic_widths(i, inputs, runs, run_texts, grids, children)?.0 - extra)
+        } else {
+            w
+        };
         (w, w)
     } else if let Some(w) = Some(&n).filter(|n| n.replaced).and_then(|n| replaced_own_width(n, None)) {
         let w = (w - n.edges_x()).max(0.0);
         (w, w)
     } else if n.display == DISPLAY_TABLE {
         // A table brings its own algorithm for the same question, and its rows are not blocks to be measured one
-        // at a time. That answer is already a BORDER-box figure (the frame included), unclamped, so it stands as
-        // it is — no edges, no min/max-width clamp. KNOWN GAP: returning here also skips the keyword PIN below,
+        // at a time. That answer is already a BORDER-box figure (the frame included), so it takes no edges; its
+        // min / max-width bound it as another box's do, but to no less than its columns need. KNOWN GAP: returning
+        // here also skips the keyword PIN below,
         // so a `width: min-content` TABLE contributes its range where Chrome contributes the one figure
         // (`<div style="width:min-content"><table style="width:max-content">aa bb cc` is 52.41 in Chrome, 16
         // here). Its ratio makes its width of a height it declares, or of its `min-height`, as another box's does, and
         // its `max-width` holds that one.
         let (min, max) = table_intrinsic_widths(i, inputs, runs, run_texts, grids, children)?;
-        let widest = if is_auto(n.decl_max_w) { f64::INFINITY } else { n.decl_max_w + if n.decl_border_box { 0.0 } else { extra } };
+        let to_border = |v: f64| if n.decl_border_box { v } else { v + extra };
+        let widest = if is_auto(n.decl_max_w) { f64::INFINITY } else { to_border(n.decl_max_w) };
+        let narrowest = if is_auto(n.decl_min_w) { 0.0 } else { to_border(n.decl_min_w) };
         let (min, max) = match ratio_width(&n) {
             Some(w) => (min.max(w.min(widest)), min.max(w.min(widest))),
             None => {
@@ -9760,6 +9769,7 @@ fn intrinsic_widths_of(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts
                 (min.max(least), max.min(most).max(least))
             }
         };
+        let (min, max) = (min.max(narrowest), max.min(widest).max(min).max(narrowest));
         return if n.bound_kw == [0; 2] { Some((min, max)) } else { within_bounds(i, &n, (min, max), inputs, runs, run_texts, grids, children) };
     } else {
         content_intrinsic(i, inputs, runs, run_texts, grids, children)?

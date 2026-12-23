@@ -1718,4 +1718,16 @@ RSpec.describe 'native layout table' do
         [[0, 0, 300, 28], [0, 0, 300, 28]]
     )
   end
+
+  # A table's min-width and max-width bound what it asks of a shrink-to-fit box, but for what its columns need.
+  it 'bounds what a table contributes by its min-width and max-width' do
+    expect_boxes(
+      '<div class="m" style="float:left"><table class="m" style="max-width:60px;border-spacing:0"><tr><td style="padding:0">aa bb cc</td></tr></table></div>' =>
+        [[0, 0, 60, 44], [0, 0, 60, 44]],
+      '<div class="m" style="float:left"><table class="m" style="min-width:200px;border-spacing:0"><tr><td style="padding:0">aa bb cc</td></tr></table></div>' =>
+        [[0, 0, 200, 22], [0, 0, 200, 22]],
+      '<div class="m" style="float:left"><table class="m" style="max-width:10px;border-spacing:0"><tr><td style="padding:0">aa bb cc</td></tr></table></div>' =>
+        [[0, 0, 19, 66], [0, 0, 19, 66]]
+    )
+  end
 end
