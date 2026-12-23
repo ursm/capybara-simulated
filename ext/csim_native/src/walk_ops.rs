@@ -299,6 +299,10 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
         crate::layout::Outcome::LaidOut(laid) if paints => Some(paint_rows(&laid.texts, &paint, &runs, &run_texts)),
         _ => None,
     };
+    let tall = match &out {
+        crate::layout::Outcome::LaidOut(laid) => tall_glyphs(&laid.texts, &paint, &inputs),
+        _ => Vec::new(),
+    };
     // (…and, under the check, the pass laid out again with nothing kept, from one pass to the next or within one)
     let afresh = check.then(|| {
         let inputs = &built_inputs;
@@ -338,7 +342,7 @@ fn build_pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, root: NodeId, basis: B
         }
         crate::scroll_anchoring::hold(arena);
         arena.begin_layout(root, [basis.w, basis.h]);
-        crate::geometry::store_layout(arena, &laid, &inputs, &inline_nids);
+        crate::geometry::store_layout(arena, &laid, &inputs, &inline_nids, &tall);
         anchored = crate::scroll_anchoring::adjust(arena);
         // (…and where its text is, with the runs the walk kept: text_geometry.rs)
         *arena.text_geometry.borrow_mut() = Some(crate::text_geometry::TextGeometry::new(arena.layout_pass, walked, std::mem::take(&mut laid.texts)));
@@ -472,6 +476,28 @@ fn space_between(a: &crate::layout::TextRow, b: &crate::layout::TextRow, runs: &
     out[3] = if std::ptr::eq(from, a) == forwards { left } else { right - width };
     out[6] = width;
     Some((out, at as u32))
+}
+// The text pieces whose glyphs — their font's content box, on their baseline — reach past their line's edges, where its
+// line-height is less than it: each its record, a control's own lines aside, and that box in the document.
+fn tall_glyphs(rows: &[crate::layout::TextRow], paint: &[walk::PaintMark], inputs: &[crate::layout::Input]) -> Vec<(usize, [f64; 4])> {
+    let mut at = 0; // (…the mark of the last row's run, or the next one's: the rows are in all but the runs' order)
+    let past = rows.iter().filter_map(|r| {
+        let run = r[0] as usize;
+        let is = |k: usize| paint.get(k).is_some_and(|m| m.run == run);
+        at = if is(at) { at } else if is(at + 1) { at + 1 } else { paint.binary_search_by_key(&run, |m| m.run).ok()? };
+        let mark = &paint[at];
+        let [ascent, height] = mark.content;
+        let top = r[5] - mark.shift - ascent;
+        (top < r[4] || top + height > r[4] + r[9]).then(|| (r[0] as i32, crate::layout::text_row_rect(r, [r[3], top, r[6], height])))
+    });
+    let mut past = past.collect::<Vec<_>>();
+    past.sort_unstable_by_key(|p| p.0);
+    let mut out = Vec::with_capacity(past.len());
+    for (at, n) in inputs.iter().enumerate().filter(|(_, n)| !past.is_empty() && n.run_start >= 0 && n.run_count > 0 && !n.form_control) {
+        let from = past.partition_point(|p| p.0 < n.run_start);
+        out.extend(past[from..].iter().take_while(|p| p.0 < n.run_start + n.run_count).map(|&(_, rect)| (at, rect)));
+    }
+    out
 }
 
 // Each text row (`layout::TextRow`) as the painter draws it — whether its owner's `::placeholder` is what it is drawn

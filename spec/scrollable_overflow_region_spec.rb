@@ -587,4 +587,16 @@ RSpec.describe 'the scrollable overflow region' do
   it 'counts no box wholly in the unreachable region' do
     expect_regions('<div style="position:absolute;left:-9999px;top:3000px">a</div>' => [[1024, 768]])
   end
+
+  # Glyphs taller than their line-height reach past the line, and are scrollable — with no end padding after them.
+  it 'counts glyphs taller than their line' do
+    expect_regions(
+      '<div class="m" style="overflow:auto;line-height:12px;font-size:16px">a</div>' =>
+        [[1024, 17]],
+      '<div class="m" style="overflow:auto"><p style="margin:0;line-height:10px">a</p></div>' =>
+        [[1024, 16]],
+      '<div class="m" style="overflow:auto;padding:5px;line-height:10px">a</div>' =>
+        [[1024, 21]]
+    )
+  end
 end

@@ -377,7 +377,7 @@ pub(crate) fn content_box(b: &Box) -> [f64; 4] {
 // index (`NodeData::containing_block`), and each element's anonymous boxes, its own by the records of `inputs`
 // (`NodeData::anon_boxes`) — all of it the current layout's (`laid_at`) — and each grid
 // container's tracks (`RealmState::grid_tracks`) and each multi-column one's gaps (`RealmState::column_gaps`).
-pub(crate) fn store_layout(arena: &mut RealmArena, laid: &crate::layout::Laid, inputs: &[crate::layout::Input], inline_nids: &[f64]) {
+pub(crate) fn store_layout(arena: &mut RealmArena, laid: &crate::layout::Laid, inputs: &[crate::layout::Input], inline_nids: &[f64], tall: &[(usize, [f64; 4])]) {
     let pass = arena.layout_pass;
     let nid = |v: f64| NodeId::from_i64(v as i64).filter(|_| v >= 0.0);
     let mut by_inline: Vec<Vec<[f64; 4]>> = vec![Vec::new(); inline_nids.len()];
@@ -431,6 +431,11 @@ pub(crate) fn store_layout(arena: &mut RealmArena, laid: &crate::layout::Laid, i
     for boxes in anonymous.chunk_by(|a, b| a.0 == b.0) {
         if let Some(node) = arena.get_mut_quietly(boxes[0].0) {
             node.anon_boxes = Some(boxes.iter().map(|&(_, rect)| rect).collect());
+        }
+    }
+    for &(record, rect) in tall {
+        if let Some(element) = element_around(record) {
+            union(arena.tall_glyphs.entry(element).or_insert(NO_REACH), corners(rect));
         }
     }
     // (…a box broken over columns keeps its pieces beside it, as an inline box does its fragments)
@@ -1271,6 +1276,12 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
             union(&mut e.kids, reach);
         }
         union(&mut e.inflow, reach);
+    }
+    // (…and their glyphs, where those are taller — which no padding follows: Chrome and Firefox scroll a `line-height: 20px`
+    // line of 24px text 3px down)
+    if let Some(&reach) = arena.tall_glyphs.get(&id) {
+        union(&mut e.outer, reach);
+        union(&mut e.kids, reach);
     }
     let scrolls = laid(arena, node).is_some_and(|b| b.clip & CLIP_SCROLLS != 0);
     let children = box_children(arena, id);

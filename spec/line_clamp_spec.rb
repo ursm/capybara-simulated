@@ -68,9 +68,8 @@ RSpec.describe 'line clamping' do
     'clamps whether or not it clips' => [wrap(LINE_CLAMP_STYLE), [44, 66, 44]],
     # …its padding and border around the two lines (Chrome 58)
     'keeps its own edges round the clamped lines' => [wrap("#{LINE_CLAMP_STYLE};overflow:hidden;padding:5px;border:2px solid"), [58, 76, 54]],
-    # (Chrome scrolls 61: its last line's glyphs reach 1px past the 20px line box, a gap of the line model that is no
-    # clamp's — a 40px box of the same lines without one scrolls 61 too)
-    'counts in its own line height' => [wrap("#{LINE_CLAMP_STYLE};overflow:hidden;line-height:20px"), [40, 60, 40]],
+    # (…its last line's glyphs 1px past the 20px line box)
+    'counts in its own line height' => [wrap("#{LINE_CLAMP_STYLE};overflow:hidden;line-height:20px"), [40, 61, 40]],
     'clamps to one line' => [wrap("#{LINE_CLAMP_STYLE};overflow:hidden;-webkit-line-clamp:1"), [22, 66, 22]],
     # …and no clamp point for content with fewer lines, nor with exactly N and nothing after them (§5.2: "there are no clamp
     # opportunities after it")
