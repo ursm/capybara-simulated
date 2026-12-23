@@ -798,12 +798,12 @@ impl RealmArena {
         false
     }
 
-    // The element a run of `owner`'s moves with: `owner`, or the nearest flat-tree ancestor with a box (a box-less one's
-    // text is laid out in its parent's line — as paint.rs `box_owner` finds it).
+    // The element a run of `owner`'s moves with: `owner`, or the nearest flat-tree ancestor that carries what is in it (a
+    // box-less one's text is laid out in its parent's line, and so is an inline box's).
     fn box_owner(&self, owner: NodeId) -> Option<NodeId> {
         let mut at = Some(owner);
         while let Some(n) = at {
-            if self.get(n).is_some_and(|d| crate::geometry::laid(self, d).is_some()) {
+            if crate::geometry::carries(self, n) {
                 return Some(n);
             }
             at = crate::geometry::flat_parent(self, n);

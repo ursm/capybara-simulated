@@ -78,7 +78,8 @@
   what has no area (a collapsed menu, a `scale(0)` popup), what an `<svg>` draws, and an absolutely positioned box whose
   containing block is further out.
 - **`position: sticky`**: a box holds for as long as its scroller scrolls, sticks from where the sticky box around it has
-  stuck, keeps its margins in its containing block, and is held by its start where it is larger than its scroller.
+  stuck, keeps its margins in its containing block, and is held by its start where it is larger than its scroller. An
+  inline box sticks too.
 - **Scroll snapping** (`scroll-snap-type`, `-align`, `-stop`): a carousel scrolled by a script, or by a scroll into view,
   comes to rest at a slide, and stays at it as the layout around it moves. `scroll-padding` keeps what is scrolled into
   view, by a click too, out from under a sticky header.

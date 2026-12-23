@@ -6062,8 +6062,14 @@ impl<'a> Walk<'a> {
     // The chain of relative offsets an inline box's content moves with: the boxes' around it, and its own where it is
     // `position: relative`.
     fn chain_rel(&self, id: NodeId, style: &ComputedValues, base: Option<&Rel>) -> Result<Option<Rel>, &'static str> {
-        if style.get_box().clone_position() != Position::Relative {
-            return Ok(base.cloned());
+        match style.get_box().clone_position() {
+            Position::Relative => {}
+            position => {
+                if position == Position::Sticky {
+                    self.arena.sticky_inline_seen.set(true);
+                }
+                return Ok(base.cloned());
+            }
         }
         Ok(match inline_rel_spec(style, self.flow_relative_rtl(id)?)? {
             None => base.cloned(),

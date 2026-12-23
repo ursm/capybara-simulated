@@ -1482,6 +1482,8 @@ pub(crate) struct RealmState {
     pub(crate) vertical_seen: std::cell::Cell<bool>,
     // …and whether any style text of the realm's has named `scroll-snap-type`, a sheet's apart (`snaps_named`).
     pub(crate) snap_seen: std::cell::Cell<bool>,
+    // …and whether any INLINE box it has read is sticky, which has no record to say so of (geometry.rs `sticky_box`).
+    pub(crate) sticky_inline_seen: std::cell::Cell<bool>,
     // The texts of generated content that read the tree — counters, quote depth — as the last pass that needed them made
     // them (counters.rs), standing until a change is stamped after it.
     pub(crate) counted: std::cell::RefCell<Option<std::rc::Rc<crate::counters::Counted>>>,

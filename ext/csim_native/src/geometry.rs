@@ -280,14 +280,16 @@ fn unstick(shift: &mut [f64; 2], delta: Option<[f64; 2]>) {
 // block, which pushes it back out (css-position-3 §3.4). Without it a sticky sidebar scrolled off the top of the
 // viewport with the page, and a sticky header stopped covering what it covers.
 fn sticky_delta(arena: &RealmArena, id: NodeId) -> Option<[f64; 2]> {
-    laid(arena, arena.get(id)?).filter(|b| b.position == POSITION_STICKY)?;
+    sticky_box(arena, id)?;
     // …those of the sticky boxes around it in its scroller first, from the outermost in: each carries what is in it
     let mut around = Vec::new();
     let mut carried = [0.0; 2];
     let mut at = id;
     while let Some((p, _)) = scrolled_by(arena, at) {
-        let Some(b) = arena.get(p).and_then(|n| laid(arena, n)).filter(|b| b.clip & CLIP_SCROLLS == 0 && !is_fixed(b)) else { break };
-        if b.position == POSITION_STICKY {
+        if arena.get(p).and_then(|n| laid(arena, n)).is_some_and(|b| b.clip & CLIP_SCROLLS != 0 || is_fixed(b)) {
+            break;
+        }
+        if sticky_box(arena, p).is_some() {
             if let Some(&by) = memo(arena).carried.get(&p) {
                 carried = by;
                 break;
@@ -303,14 +305,40 @@ fn sticky_delta(arena: &RealmArena, id: NodeId) -> Option<[f64; 2]> {
     }
     stuck(arena, id, carried)
 }
+// `id` as a sticky box — its border box, its margins and whether it is a rendered legend — None for any other. An INLINE
+// box is one too (§2.1: `sticky` "applies to: all elements except table-column-group and table-column boxes"): the box
+// around its fragments, which stick together.
+struct StickyBox {
+    rect: [f64; 4],
+    margins: [f64; 4],
+    legend: bool,
+}
+fn sticky_box(arena: &RealmArena, id: NodeId) -> Option<StickyBox> {
+    let node = arena.get(id)?;
+    if let Some(b) = laid(arena, node) {
+        let margins = b.edges.map_or([0.0; 4], |e| [e[8], e[9], e[10], e[11]]);
+        return (b.position == POSITION_STICKY).then_some(StickyBox { rect: [b.x, b.y, b.w, b.h], margins, legend: b.legend });
+    }
+    if !arena.sticky_inline_seen.get() || line_frags(arena, node).is_none_or(<[_]>::is_empty) {
+        return None;
+    }
+    box_style(arena, id).filter(|s| s.get_box().clone_position() == style::computed_values::position::T::Sticky)?;
+    // (…its margins those across its line too, which take no room there: Chrome and Firefox)
+    let margins = edges(arena, id).map_or([0.0; 4], |e| [e[8], e[9], e[10], e[11]]);
+    Some(StickyBox { rect: placed_box(arena, id)?, margins, legend: false })
+}
+// Whether what is in `id` moves with it: a box the layout placed, or an inline one that sticks.
+pub(crate) fn carries(arena: &RealmArena, id: NodeId) -> bool {
+    arena.get(id).is_some_and(|n| laid(arena, n).is_some()) || sticky_box(arena, id).is_some()
+}
 fn stuck(arena: &RealmArena, id: NodeId, carried: [f64; 2]) -> Option<[f64; 2]> {
-    let b = laid(arena, arena.get(id)?).filter(|b| b.position == POSITION_STICKY)?;
+    let StickyBox { rect: [bx, by, bw, bh], margins: [mt, mr, mb, ml], legend } = sticky_box(arena, id)?;
     let block = sticky_containing_block(arena, id)?;
-    let cb = if b.legend {
+    let cb = if legend {
         // (…a fieldset's rendered legend's from its own place, over the border, and no more of it than there is unscrolled)
         let [x, y, w, h] = content_box(laid(arena, arena.get(block)?)?);
-        let [left, top] = [x.min(b.x), y.min(b.y)];
-        [left, top, (x + w).max(b.x + b.w) - left, (y + h).max(b.y + b.h) - top]
+        let [left, top] = [x.min(bx), y.min(by)];
+        [left, top, (x + w).max(bx + bw) - left, (y + h).max(by + bh) - top]
     } else {
         containing_rect(arena, block)?
     };
@@ -333,17 +361,16 @@ fn stuck(arena: &RealmArena, id: NodeId, carried: [f64; 2]) -> Option<[f64; 2]> 
     let wm = box_style(arena, block)?.writing_mode;
     let from_right = if wm.is_vertical() { wm.is_vertical_rl() } else { !wm.is_bidi_ltr() };
     let from_bottom = wm.is_vertical() && !wm.is_inline_tb();
-    let mut dx = held(left.map(|left| port[0] + left - b.x), right.map(|right| port[0] + port[2] - right - b.w - b.x), from_right);
-    let mut dy = held(top.map(|top| port[1] + top - b.y), bottom.map(|bottom| port[1] + port[3] - bottom - b.h - b.y), from_bottom);
+    let mut dx = held(left.map(|left| port[0] + left - bx), right.map(|right| port[0] + port[2] - right - bw - bx), from_right);
+    let mut dy = held(top.map(|top| port[1] + top - by), bottom.map(|bottom| port[1] + port[3] - bottom - bh - by), from_bottom);
     // …never past its containing block, its margins with it but for what of them is out of it already: a sticky box leaves
     // with it rather than outliving it — and only in an axis it has an inset in, since an axis with none never moves (§3.4:
     // clamping an unmoved axis against the block SHIFTED a box whose static position overflowed it).
-    let [mt, mr, mb, ml] = b.edges.map_or([0.0; 4], |e| [e[8], e[9], e[10], e[11]]);
     if top.is_some() || bottom.is_some() {
-        dy = dy.clamp((cb[1] - b.y + mt).min(0.0), (cb[1] + cb[3] - mb - b.y - b.h).max(0.0));
+        dy = dy.clamp((cb[1] - by + mt).min(0.0), (cb[1] + cb[3] - mb - by - bh).max(0.0));
     }
     if left.is_some() || right.is_some() {
-        dx = dx.clamp((cb[0] - b.x + ml).min(0.0), (cb[0] + cb[2] - mr - b.x - b.w).max(0.0));
+        dx = dx.clamp((cb[0] - bx + ml).min(0.0), (cb[0] + cb[2] - mr - bx - bw).max(0.0));
     }
     (dx != 0.0 || dy != 0.0).then_some([dx, dy])
 }
@@ -385,21 +412,17 @@ fn containing_rect(arena: &RealmArena, cb: NodeId) -> Option<[f64; 4]> {
     Some([if from_left == 1.0 { x } else { right - w }, if from_top == 1.0 { y } else { bottom - h }, w, h])
 }
 
-// The nearest scroll container around `id` — a fieldset being none to its rendered legend, nor to what is in that
-// (`scrolled_by`).
+// The nearest scroll container that scrolls `id` — not one between an out-of-flow box it is in and that one's containing
+// block, nor a fieldset its rendered legend (`scrolled_by`).
 fn scroller_around(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
-    let boxed = |at: NodeId| arena.get(at).and_then(|n| laid(arena, n));
-    let mut within = boxed(id);
-    let mut at = render_parent(arena, id);
-    while let Some(p) = at {
-        let b = boxed(p);
-        if b.is_some_and(|b| b.clip & CLIP_SCROLLS != 0) && !within.is_some_and(|b| b.legend) {
+    let mut at = id;
+    loop {
+        let (p, scrolls_it) = scrolled_by(arena, at)?;
+        if scrolls_it && arena.get(p).and_then(|n| laid(arena, n)).is_some_and(|b| b.clip & CLIP_SCROLLS != 0) {
             return Some(p);
         }
-        within = b.or(within);
-        at = render_parent(arena, p);
+        at = p;
     }
-    None
 }
 // The SCROLLPORT a sticky box sticks within, `[x, y, width, height]` in the document coordinates the boxes are in: its
 // nearest scroll container's padding box inset by its padding (Chrome pins a sticky child of a `border: 10px; padding:
