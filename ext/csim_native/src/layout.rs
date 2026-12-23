@@ -442,6 +442,8 @@ pub(crate) struct Input {
     // …and the vertical padding + border likewise, the horizontal ones of its record turned (`Input::turned`).
     pub(crate) decl_edges_y: f64,
     pub(crate) decl_margin_x: f64,
+    // …and the left one of those margins alone, which a float is behind (`intrinsic_widths_of`).
+    pub(crate) decl_margin_left: f64,
     // Whether `height` is a USED size settled OUTSIDE this box — a flex line's cross size, an inset box's — rather
     // than its own declaration; set by the layout where it imposes one. Only a TABLE reads it, and the two differ for one: a
     // DECLARED height is shared out over the rows with the caption stacked on top (Chrome: `height: 120px` plus
@@ -707,7 +709,7 @@ impl InlineBox {
 }
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, self_sizes, orthogonal, wm, central_lines, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, rows_math, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, legend_spill, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts, column_count, column_width, breaks, lines_kept } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, self_sizes, orthogonal, wm, central_lines, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, decl_margin_left, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, rows_math, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, legend_spill, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts, column_count, column_width, breaks, lines_kept } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -821,6 +823,7 @@ impl Input {
             && decl_edges_x.bit_eq(&o.decl_edges_x)
             && decl_edges_y.bit_eq(&o.decl_edges_y)
             && decl_margin_x.bit_eq(&o.decl_margin_x)
+            && decl_margin_left.bit_eq(&o.decl_margin_left)
             && height_from_outside.bit_eq(&o.height_from_outside)
             && cell_pct.bit_eq(&o.cell_pct)
             && height_is_floor.bit_eq(&o.height_is_floor)
@@ -9773,6 +9776,32 @@ fn compressed_height(n: &Input, own: f64) -> f64 {
     height
 }
 
+// The floats packed beside one line of a max-content measure, as wide together on each side of it.
+#[derive(Default)]
+struct PackedFloats {
+    left: f64,
+    right: f64,
+}
+impl PackedFloats {
+    fn width(&self) -> f64 {
+        self.left + self.right
+    }
+    // One of side `side`, its margin box `width` wide. (…one its margins pull out of the line takes nothing from it: Chrome,
+    // Firefox)
+    fn add(&mut self, side: u8, width: f64) {
+        *(if side == FLOAT_RIGHT { &mut self.right } else { &mut self.left }) += width.max(0.0);
+    }
+    // A box with `clear` goes below those of its side(s).
+    fn clear(&mut self, clear: u8) {
+        if clear == CLEAR_BOTH || clear == FLOAT_LEFT {
+            self.left = 0.0;
+        }
+        if clear == CLEAR_BOTH || clear == FLOAT_RIGHT {
+            self.right = 0.0;
+        }
+    }
+}
+
 // What a box CONTAINS, as (min-content, max-content) content widths: a text block's inline content
 // (`text_intrinsic`); a grid's tracks; a flex container's items along its main axis (`flex_intrinsic_widths`);
 // a block container's children, each contributing its margin box (a float packs on a line, a block-level child
@@ -9822,7 +9851,7 @@ fn content_intrinsic(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: 
         DISPLAY_FLEX => flex_intrinsic_widths(i, inputs, runs, run_texts, grids, children),
         DISPLAY_BLOCK => {
             let (mut min, mut max) = (0.0f64, 0.0f64);
-            let mut line = 0.0f64; // floats pack beside each other on a line, as inline boxes would
+            let mut floats = PackedFloats::default();
             for &c in &children[i] {
                 let k = inputs[c].get();
                 if k.out_of_flow != 0 || k.spans() {
@@ -9832,20 +9861,24 @@ fn content_intrinsic(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: 
                 // as every figure an intrinsic measure reads is.
                 let (cmin, cmax) = intrinsic_widths(c, inputs, runs, run_texts, grids, children)?;
                 let m = k.decl_margin_x;
+                min = min.max(cmin + m);
+                // Floats pack beside each other, and a box that starts its own context packs beside them; a block of the
+                // flow lies behind them, and any but a float ends them.
+                let beside = k.float_kind != 0 || k.starts_bfc;
+                if beside && k.clear != 0 {
+                    max = max.max(floats.width());
+                    floats.clear(k.clear);
+                }
                 if k.float_kind != 0 {
-                    // A FLOAT packs beside its neighbours like an inline-level box: its max-content joins the
-                    // line, its min-content stands alone (no line end).
-                    line += cmax + m;
-                    min = min.max(cmin + m);
+                    floats.add(k.float_kind, cmax + m);
                     continue;
                 }
-                // A block-level child ends the line the floats were packing, then contributes on its own.
-                max = max.max(line);
-                line = 0.0;
-                min = min.max(cmin + m);
-                max = max.max(cmax + m);
+                let PackedFloats { left, right } = std::mem::take(&mut floats);
+                // (…its margins behind the floats, as `beside_floats` puts it, but for a negative one, which pulls it over them)
+                let behind = |margin: f64, float: f64| if margin < 0.0 { float + margin } else { margin.max(float) };
+                max = max.max(if beside { behind(k.decl_margin_left, left) + cmax + behind(m - k.decl_margin_left, right) } else { (left + right).max(cmax + m) });
             }
-            let max = max.max(line);
+            let max = max.max(floats.width());
             // …and a NON-WRAPPING block container is ONE unbreakable token whatever it holds, its block children
             // and its floats' line included: `min = max` for a `nowrap` / `pre` block container (a flex
             // container's items are blocks of their own, so it pins nothing). KNOWN GAP: Chrome pins only inline
@@ -10187,6 +10220,8 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
     let (mut wraps, mut preserve, mut break_nl, mut brk_spaces);
     let (mut min, mut max) = (0.0f64, 0.0f64);
     let (mut line, mut word) = (0.0f64, 0.0f64);
+    // The floats beside the line and, of ones a cleared float went below, the widest together; and the widest line without its floats.
+    let (mut floats, mut above, mut widest) = (PackedFloats::default(), 0.0f64, 0.0f64);
     // `text-indent` narrows the line it applies to, so both figures carry it — and it is TAKEN by the first thing
     // that occupies the line (a word, an atomic, an inline box, a `<br>`, a `<wbr>`, a preserved segment), never
     // seeded into the pen: a line nothing occupies carries none (Chrome-measured — an empty `<td>` under an
@@ -10235,8 +10270,10 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
     }
     macro_rules! end_line {
         () => {{
-            max = max.max(line);
+            widest = widest.max(line);
+            max = max.max(line + above.max(std::mem::take(&mut floats).width()));
             min = min.max(word);
+            above = 0.0;
             line = 0.0;
             word = 0.0;
             pending_space = 0.0;
@@ -10291,9 +10328,13 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
             RUN_FLOAT => {
                 let c = run.font as usize;
                 let (imin, imax) = intrinsic_widths(c, inputs, all_runs, all_texts, grids, children)?;
-                let m = inputs[c].get().decl_margin_x;
-                line += imax + m;
-                min = min.max(imin + m);
+                let k = inputs[c].get();
+                if k.clear != 0 {
+                    above = above.max(floats.width());
+                    floats.clear(k.clear);
+                }
+                floats.add(k.float_kind, imax + k.decl_margin_x);
+                min = min.max(imin + k.decl_margin_x);
             }
             RUN_OPEN => {
                 take_indent!(); // an inline box occupies the line, edges or not
@@ -10508,10 +10549,12 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
             _ => return None, // a run this measure does not model
         }
     }
-    max = max.max(line); // the last line closes without a reset
+    // (…the last line closes without a reset)
+    widest = widest.max(line);
+    max = max.max(line + above.max(floats.width()));
     min = min.max(word);
     if pin {
-        min = max;
+        min = min.max(widest); // (…its floats go below one another all the same: Chrome, Firefox)
     }
     // KNOWN GAP (measured): a box can come back wanting MORE at min-content than at max — a SOFT
     // HYPHEN puts its width in `min` alone (`aaaa&shy;` is 33.73/28.41 here, 33.73/33.73 in Chrome, which
@@ -11621,6 +11664,7 @@ mod tests {
             decl_edges_x: 0.0,
             decl_edges_y: 0.0,
             decl_margin_x: 0.0,
+            decl_margin_left: 0.0,
             cell_pct: f64::NAN,
             height_is_floor: false,
             aspect: 0.0,

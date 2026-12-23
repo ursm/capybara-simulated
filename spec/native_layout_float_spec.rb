@@ -730,4 +730,25 @@ RSpec.describe 'native layout float' do
         [[50, 0, 10, 22]]
     )
   end
+
+  # What a shrink-to-fit box wants for its floats is the widest row they make: one that clears starts another, a box with a
+  # formatting context of its own stands beside them, and one a negative margin pulls out of the row takes nothing from it.
+  it 'fits a box to the rows its floats make' do
+    expect_boxes(
+      '<div class="m" style="float:left"><div style="float:left;width:50px;height:50px"></div><div style="float:right;width:30px;height:9px"></div><div style="float:left;width:50px;height:50px"></div></div>' =>
+        [[0, 0, 130, 50]],
+      '<div class="m" style="float:left"><div style="float:left;width:50px;height:50px"></div><div style="float:left;clear:left;width:70px;height:9px"></div></div>' =>
+        [[0, 0, 70, 59]],
+      '<div class="m" style="float:left"><div style="float:left;width:50px;height:50px"></div><div style="overflow:hidden">abc</div></div>' =>
+        [[0, 0, 79, 50]],
+      '<div class="m" style="float:left"><div style="float:left;margin-left:-100px;width:30px">b</div><div style="float:left">b</div></div>' =>
+        [[0, 0, 10, 22]],
+      '<div class="m" style="float:left">a <b style="float:left;width:50px;height:9px"></b><b style="float:left;clear:left;width:70px;height:9px"></b>c</div>' =>
+        [[0, 0, 99, 31]],
+      '<div class="m" style="float:left">a <b style="float:left;width:50px;height:9px"></b><b style="float:right;width:40px;height:9px"></b><b style="float:right;clear:both;width:70px;height:9px"></b>c</div>' =>
+        [[0, 0, 119, 31]],
+      '<div class="m" style="float:left;width:min-content;white-space:nowrap">a <b style="float:left;width:50px;height:9px"></b>c</div>' =>
+        [[0, 0, 50, 31]]
+    )
+  end
 end

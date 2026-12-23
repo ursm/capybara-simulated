@@ -422,9 +422,7 @@ RSpec.describe 'native layout L2 text-block' do
   end
   # …and where the container's pin DOES change something, the layout's rule is not Chrome's, which pins only
   # inline content: a child that declares a wrapping mode of its own keeps its min-content there (the block
-  # 57.6 wide, the marker below its three lines; native one 259.2-wide line), and an EMPTY inline beside
-  # floats — the empty-content record, which carried no mode at all until the review of 2b98ec5b (40 then,
-  # 70 now) — pins them too. Shared, recorded.
+  # 57.6 wide, the marker below its three lines; native one 259.2-wide line). Shared, recorded.
   it 'pins a non-wrapping container over a child with its own wrapping mode (shared)' do
     expect_layout(
       '<div style="font:16px monospace"><div style="width:min-content"><div style="white-space:nowrap">' \
@@ -434,12 +432,11 @@ RSpec.describe 'native layout L2 text-block' do
       shared_y_chrome: 123
     )
   end
-  it 'pins a non-wrapping block of an empty inline and floats (shared)' do
+  it 'stacks the floats beside an empty inline in a non-wrapping block' do
     expect_layout(
       '<div style="font:16px monospace"><div style="width:min-content"><div style="white-space:nowrap"><span></span>' \
       '<div style="float:left;width:30px;height:5px"></div><div style="float:left;width:40px;height:5px"></div></div></div><b id="m" style="display:inline-block;width:4px;height:4px"></b></div>',
-      shared_x:        70,
-      shared_x_chrome: 40
+      40
     )
   end
   # An empty inline box TAKES a first-line indent in Chrome (77 at max-content beside two floats), and native's

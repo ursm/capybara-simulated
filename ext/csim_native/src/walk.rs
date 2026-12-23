@@ -2832,6 +2832,7 @@ impl<'a> Walk<'a> {
         let [_, mr, _, ml, pt, pr, pb, pl] = EdgeParts::values(&edges, 0.0)?;
         rec.decl_edges_x = pr + pl + rec.bl + rec.br;
         rec.decl_edges_y = pt + pb + rec.bt + rec.bb;
+        rec.decl_margin_left = ml;
         rec.decl_margin_x = mr + ml;
         rec.height_adjoins = auto_or_zero(&pos.height);
         rec.minh_adjoins = auto_or_zero(&pos.min_height);
@@ -6499,6 +6500,7 @@ pub(crate) fn fresh_record() -> Input {
         decl_edges_x: 0.0,
         decl_edges_y: 0.0,
         decl_margin_x: 0.0,
+        decl_margin_left: 0.0,
         height_from_outside: false,
         cell_pct: 0.0,
         height_is_floor: false,
