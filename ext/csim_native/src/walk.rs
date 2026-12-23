@@ -4467,7 +4467,11 @@ impl<'a> Walk<'a> {
         let at = self.inputs.len() as i32;
         let rec = self.anonymous_record(container, parent, style);
         self.push_record(rec);
-        self.table_of(None, container, kids, at, style, Role::Flow, parent)
+        // (…a formatting context of its own, out of which no box spans the columns)
+        let columned = std::mem::take(&mut self.columned);
+        let done = self.table_of(None, container, kids, at, style, Role::Flow, parent);
+        self.columned = columned;
+        done
     }
     #[allow(clippy::too_many_arguments)]
     fn table_of(&mut self, table: Option<NodeId>, container: NodeId, kids: &[NodeId], idx: i32, style: &ComputedValues, role: Role, parent: i32) -> Step {
@@ -4767,6 +4771,8 @@ impl<'a> Walk<'a> {
         r.run_start = -1;
         r.wm = self.wm(el);
         r.scrolls_y = scrolls(style.get_box().overflow_y);
+        // (…paint containment has no effect on one: CSS Containment 1 §3.3)
+        r.breaks = breaks(&style) & !crate::layout::columns::PAINT_CONTAINED;
         // (…a relative row or row group moves with the cells that start in it, a column with nothing: CSS Position 3 §3.3)
         if display != crate::layout::DISPLAY_TABLE_COLUMN && style.get_box().clone_position() == Position::Relative {
             self.relative(el, false, &style, &mut r)?;

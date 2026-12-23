@@ -31,6 +31,13 @@ RSpec.describe 'multi-column layout' do
 
   def columns(style, content) = %(<div class="m" style="width:400px;#{style}">#{content}</div>)
   def box(height, style = '') = %(<div class="m" style="height:#{height}px;#{style}"></div>)
+  def solid(height) = box(height, 'contain:size')
+  def spanner = box(10, 'column-span:all')
+  def within(style, *content) = %(<div class="m" style="#{style}">#{content.join}</div>)
+  # A flex row of two items, 120px and 60px tall.
+  def row(style = '') = within("display:flex;#{style}", box(120, 'width:50px'), box(60, 'width:50px'))
+  # Two columns of 190px, 210px apart, filled one after the other to 100px.
+  def fill = 'columns:2;gap:20px;column-fill:auto;height:100px'
 
   it 'has as many columns as fit, of the used width (§3.4)' do
     expect_fragments(
@@ -256,6 +263,298 @@ RSpec.describe 'multi-column layout' do
     )
   end
 
+  it 'breaks what goes on side by side each by itself (CSS Fragmentation 3 §4.4)' do
+    expect_fragments(
+      # (…each of the two broken between its own boxes, and the row as tall as the longer comes to)
+      # (Firefox stretches no item of a row that grew: 20 of the first in the second column)
+      columns(fill, box(40) + within('display:flex', within('width:50px', solid(50), solid(20)), within('width:50px', solid(30), solid(40))) + box(10)) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 40]], [[0, 40, 190, 60], [210, 0, 190, 40]], [[0, 40, 50, 60], [210, 0, 50, 40]], [[0, 40, 50, 50]], [[210, 0, 50, 20]], [[50, 40, 50, 60], [260, 0, 50, 40]], [[50, 40, 50, 30]], [[260, 0, 50, 40]], [[210, 40, 190, 10]]],
+      # (…all of it in the next column where one of them has no room to start)
+      columns(fill, box(70) + within('display:flex', within('width:50px', solid(40)), within('width:50px', box(40)))) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 70]], [[210, 0, 190, 40]], [[210, 0, 50, 40]], [[210, 0, 50, 40]], [[260, 0, 50, 40]], [[260, 0, 50, 40]]],
+      # (…a grid; Firefox breaks in no row of one that a column has room for)
+      columns(fill, box(40) + within('display:grid;grid-template-columns:50px 50px', within('', solid(50), solid(20)), within('', solid(30), solid(40))) + box(10)) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 40]], [[0, 40, 190, 60], [210, 0, 190, 40]], [[0, 40, 50, 60], [210, 0, 50, 40]], [[0, 40, 50, 50]], [[210, 0, 50, 20]], [[50, 40, 50, 60], [260, 0, 50, 40]], [[50, 40, 50, 30]], [[260, 0, 50, 40]], [[210, 40, 190, 10]]],
+      # (…the cells of a table; Firefox breaks in no row of one that a column has room for)
+      columns(fill, box(40) + within('display:table;width:100px', within('display:table-cell;width:50px;vertical-align:top', solid(50), solid(20)), within('display:table-cell;width:50px;vertical-align:top', solid(30), solid(40))) + box(10)) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 40]], [[0, 40, 100, 60], [210, 0, 100, 40]], [[0, 40, 50, 60], [210, 0, 50, 40]], [[0, 40, 50, 50]], [[210, 0, 50, 20]], [[50, 40, 50, 60], [260, 0, 50, 40]], [[50, 40, 50, 30]], [[260, 0, 50, 40]], [[210, 40, 190, 10]]],
+      # (…a float beside the box after it)
+      columns(fill, box(40) + within('display:flow-root', within('float:left;width:50px', solid(50), solid(20)), box(30)) + box(10)) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 40]], [[0, 40, 190, 60], [210, 0, 190, 20]], [[0, 40, 50, 60], [210, 0, 50, 20]], [[0, 40, 50, 50]], [[210, 0, 50, 20]], [[0, 40, 190, 30]], [[210, 20, 190, 10]]]
+    )
+  end
+
+  it 'keeps a row of a table whole where it is at most half as tall as a column and as it is wide (CSS Tables 3 §6.1)' do
+    expect_fragments(
+      # (Firefox; Chrome breaks in every row)
+      columns(fill, box(80) + within('display:table;width:50px', within('display:table-row', within('display:table-cell', box(50))))) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 80]], [[210, 0, 50, 50]], [[210, 0, 50, 50]], [[210, 0, 50, 50]], [[210, 0, 50, 50]]],
+      # (Chrome; Firefox breaks in none)
+      columns(fill, box(80) + within('display:table;width:50px', within('display:table-row', within('display:table-cell', box(51))))) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 80]], [[0, 80, 50, 20], [210, 0, 50, 31]], [[0, 80, 50, 20], [210, 0, 50, 31]], [[0, 80, 50, 20], [210, 0, 50, 31]], [[0, 80, 50, 20], [210, 0, 50, 31]]],
+      # (…a break before a cell one before its row: Chrome)
+      columns(fill, within('display:table;width:50px', within('display:table-row', within('display:table-cell', box(20))), within('display:table-row', within('display:table-cell;break-before:column', box(20))))) =>
+        [[[0, 0, 400, 100]], [[0, 0, 50, 100], [210, 0, 50, 20]], [[0, 0, 50, 20]], [[0, 0, 50, 20]], [[0, 0, 50, 20]], [[210, 0, 50, 20]], [[210, 0, 50, 20]], [[210, 0, 50, 20]]],
+      # (…and nothing in a table spans the columns: Firefox)
+      columns(fill, within('display:table-row', within('width:50px;height:20px;column-span:all'))) =>
+        [[[0, 0, 400, 100]], [[0, 0, 50, 20]], [[0, 0, 50, 20]]]
+    )
+  end
+
+  it 'breaks a wall of cards between their rows and between the cards' do
+    expect_fragments(
+      columns('columns:3;gap:20px', within('margin-bottom:10px', solid(40), within('display:flex', box(20, 'width:20px;contain:size'), within('width:60px', solid(20), solid(20)))) * 4) =>
+        [[[0, 0, 400, 130]], [[0, 0, 120, 80]], [[0, 0, 120, 40]], [[0, 40, 120, 40]], [[0, 40, 20, 20]], [[20, 40, 60, 40]], [[20, 40, 60, 20]], [[20, 60, 60, 20]], [[0, 90, 120, 40], [140, 0, 120, 40]], [[0, 90, 120, 40]], [[140, 0, 120, 40]], [[140, 0, 20, 20]], [[160, 0, 60, 40]], [[160, 0, 60, 20]], [[160, 20, 60, 20]], [[140, 50, 120, 80]], [[140, 50, 120, 40]], [[140, 90, 120, 40]], [[140, 90, 20, 20]], [[160, 90, 60, 40]], [[160, 90, 60, 20]], [[160, 110, 60, 20]], [[280, 0, 120, 80]], [[280, 0, 120, 40]], [[280, 40, 120, 40]], [[280, 40, 20, 20]], [[300, 40, 60, 40]], [[300, 40, 60, 20]], [[300, 60, 60, 20]]],
+      columns('columns:3;gap:20px', within('margin-bottom:10px;break-inside:avoid', solid(40), within('display:flex', box(20, 'width:20px;contain:size'), within('width:60px', solid(20), solid(20)))) * 4) =>
+        [[[0, 0, 400, 170]], [[0, 0, 120, 80]], [[0, 0, 120, 40]], [[0, 40, 120, 40]], [[0, 40, 20, 20]], [[20, 40, 60, 40]], [[20, 40, 60, 20]], [[20, 60, 60, 20]], [[0, 90, 120, 80]], [[0, 90, 120, 40]], [[0, 130, 120, 40]], [[0, 130, 20, 20]], [[20, 130, 60, 40]], [[20, 130, 60, 20]], [[20, 150, 60, 20]], [[140, 0, 120, 80]], [[140, 0, 120, 40]], [[140, 40, 120, 40]], [[140, 40, 20, 20]], [[160, 40, 60, 40]], [[160, 40, 60, 20]], [[160, 60, 60, 20]], [[140, 90, 120, 80]], [[140, 90, 120, 40]], [[140, 130, 120, 40]], [[140, 130, 20, 20]], [[160, 130, 60, 40]], [[160, 130, 60, 20]], [[160, 150, 60, 20]]]
+    )
+  end
+
+  it 'takes the gap at a break, and leaves a margin of an item' do
+    expect_fragments(
+      # (Firefox ends the first piece with its row)
+      columns(fill, box(60) + within('display:grid;row-gap:40px', box(20), box(30))) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 60]], [[0, 60, 190, 40], [210, 0, 190, 30]], [[0, 60, 190, 20]], [[210, 0, 190, 30]]],
+      # (Firefox leaves the rest of the gap)
+      columns(fill, box(60) + within('display:flex;flex-wrap:wrap;row-gap:40px', box(20, 'width:100%'), box(30, 'width:100%'))) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 60]], [[0, 60, 190, 40], [210, 0, 190, 30]], [[0, 60, 190, 20]], [[210, 0, 190, 30]]],
+      columns(fill, box(60) + within('display:flex;flex-wrap:wrap', box(20, 'width:100%'), box(30, 'width:100%;margin-top:40px'))) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 60]], [[0, 60, 190, 40], [210, 0, 190, 50]], [[0, 60, 190, 20]], [[210, 20, 190, 30]]],
+      # (…and starts a column at a forced one inside: Chrome)
+      columns(fill, box(10) + within('display:grid;row-gap:40px', box(20), box(30, 'break-before:column'))) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 10]], [[0, 10, 190, 90], [210, 0, 190, 30]], [[0, 10, 190, 20]], [[210, 0, 190, 30]]]
+    )
+  end
+
+  it 'goes on after a box of a height it is given where that ends, whatever is in it' do
+    expect_fragments(
+      columns(fill, box(30) + within('height:90px', solid(40), solid(50)) + box(20)) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 30]], [[0, 30, 190, 70], [210, 0, 190, 20]], [[0, 30, 190, 40]], [[210, 0, 190, 50]], [[210, 20, 190, 20]]],
+      # (…what overflows it in the columns it reaches, the box of no height there)
+      columns('columns:3;gap:20px;column-fill:auto;height:60px', box(20) + within('height:30px', box(130)) + box(20)) =>
+        [[[0, 0, 400, 60]], [[0, 0, 120, 20]], [[0, 20, 120, 30], [140, 0, 120, 0], [280, 0, 120, 0]], [[0, 20, 120, 40], [140, 0, 120, 60], [280, 0, 120, 30]], [[0, 50, 120, 10], [140, 0, 120, 10]]],
+      # (…before a spanner too)
+      columns('columns:2;gap:20px', box(20) + within('height:20px', box(100)) + spanner + box(20)) =>
+        [[[0, 0, 400, 80]], [[0, 0, 190, 20]], [[0, 20, 190, 20], [210, 0, 190, 0]], [[0, 20, 190, 40], [210, 0, 190, 60]], [[0, 60, 400, 10]], [[0, 70, 190, 10], [210, 70, 190, 10]]]
+    )
+  end
+
+  it 'breaks before the end edge of a box with the float it is as tall as, and leaves an item its margin' do
+    expect_fragments(
+      columns(fill, box(40) + within('display:flow-root;border-bottom:2px solid', within('float:left;width:50px', box(28), box(32))) + box(20)) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 40]], [[210, 0, 190, 62]], [[210, 0, 50, 60]], [[210, 0, 50, 28]], [[210, 28, 50, 32]], [[210, 62, 190, 20]]],
+      # (…what is beside the float going on where that ends, not the box)
+      columns(fill, box(50) + within('display:flow-root', within('float:left;width:50px', solid(30), solid(30), solid(30)), box(35), solid(30)) + box(10)) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 50]], [[0, 50, 190, 50], [210, 0, 190, 60]], [[0, 50, 50, 50], [210, 0, 50, 60]], [[0, 50, 50, 30]], [[210, 0, 50, 30]], [[210, 30, 50, 30]], [[0, 50, 190, 35]], [[210, 0, 190, 30]], [[210, 60, 190, 10]]],
+      # (…a margin past the end of the column: Firefox; Chrome breaks before the row)
+      columns(fill, box(30) + within('display:flex', within('width:50px;margin-bottom:20px', box(60)), box(90, 'width:50px'))) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 30]], [[0, 30, 190, 70], [210, 0, 190, 20]], [[0, 30, 50, 70]], [[0, 30, 50, 60]], [[50, 30, 50, 70], [260, 0, 50, 20]]]
+    )
+  end
+
+  it 'goes on after a row that broke as after any box' do
+    tall = within('display:flex', box(120, 'width:50px'))
+
+    expect_fragments(
+      # (…one to be kept whole right after the row goes on in the next column by itself)
+      columns(fill, tall + box(90, 'break-inside:avoid')) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 100], [210, 0, 190, 20]], [[0, 0, 50, 100], [210, 0, 50, 20]], [[420, 0, 190, 90]]],
+      columns('columns:3;gap:20px', within('display:flex;height:100px') + box(90, 'break-inside:avoid')) =>
+        [[[0, 0, 400, 90]], [[0, 0, 120, 90], [140, 0, 120, 10]], [[280, 0, 120, 90]]],
+      # (…one a negative margin takes up is as far above where the row ends)
+      columns(fill, tall + box(30, 'margin-top:-10px')) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 100], [210, 0, 190, 20]], [[0, 0, 50, 100], [210, 0, 50, 20]], [[210, 10, 190, 30]]],
+      # (…and what overflows a box before the row stays where it is)
+      columns(fill, within('height:20px', box(60)) + within('display:flex', box(110, 'width:50px')) + box(10)) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 20]], [[0, 0, 190, 60]], [[0, 20, 190, 80], [210, 0, 190, 30]], [[0, 20, 50, 80], [210, 0, 50, 30]], [[210, 30, 190, 10]]]
+    )
+  end
+
+  it 'leaves what comes before a row that broke, or is placed against the box it is in, where it is' do
+    broken = [[[0, 0, 190, 60], [210, 0, 190, 60]], [[0, 0, 190, 60], [210, 0, 190, 60]], [[0, 0, 50, 60], [210, 0, 50, 60]], [[50, 0, 50, 60]]]
+
+    expect_fragments(
+      columns('columns:2;gap:20px', within('position:relative', row, box(15, 'position:absolute;top:30px;width:20px'))) =>
+        [[[0, 0, 400, 60]], *broken, [[0, 30, 20, 15]]],
+      columns('columns:2;gap:20px', within('position:relative', row, box(15, 'position:absolute;bottom:0;width:20px'))) =>
+        [[[0, 0, 400, 60]], *broken, [[210, 45, 20, 15]]],
+      columns('columns:2;gap:20px', within('position:relative', row, within('position:absolute;inset:0'))) =>
+        [[[0, 0, 400, 60]], *broken, [[0, 0, 190, 60], [210, 0, 190, 60]]],
+      # (…as tall as its insets leave it, whatever the row's break makes of the box)
+      columns('columns:2;gap:20px', within('position:relative', row, within('position:absolute;top:10px;bottom:10px;right:0;width:20px'))) =>
+        [[[0, 0, 400, 60]], *broken, [[170, 10, 20, 50], [380, 0, 20, 50]]],
+      columns(fill, within('position:relative;margin-top:-12px', box(30), within('position:absolute;inset:0'))) =>
+        [[[0, 0, 400, 100]], [[0, -12, 190, 30]], [[0, -12, 190, 30]], [[0, -12, 190, 30]]],
+      columns('columns:2;gap:20px', within('position:relative;margin-top:-12px', box(30), within('position:absolute;inset:0')) + box(30)) =>
+        [[[0, 0, 400, 24]], [[0, -12, 190, 30]], [[0, -12, 190, 30]], [[0, -12, 190, 30]], [[0, 18, 190, 6], [210, 0, 190, 24]]],
+      # (…wholly above that box, up from its top)
+      columns(fill, box(50) + within('position:relative', box(15, 'position:absolute;width:20px;bottom:calc(100% + 5px)'), solid(20) * 4)) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 50]], [[0, 50, 190, 50], [210, 0, 190, 40]], [[0, 30, 20, 15]], [[0, 50, 190, 20]], [[0, 70, 190, 20]], [[210, 0, 190, 20]], [[210, 20, 190, 20]]],
+      columns('columns:3;gap:20px', box(50) + within('position:relative', box(15, 'position:absolute;width:20px;bottom:100%'), solid(20) * 4) + solid(20) * 3) =>
+        [[[0, 0, 400, 70]], [[0, 0, 120, 50]], [[0, 50, 120, 20], [140, 0, 120, 60]], [[0, 35, 20, 15]], [[0, 50, 120, 20]], [[140, 0, 120, 20]], [[140, 20, 120, 20]], [[140, 40, 120, 20]], [[280, 0, 120, 20]], [[280, 20, 120, 20]], [[280, 40, 120, 20]]],
+      # (…before the first column of a box it is in that is out of flow too; Firefox has a piece of the first box there as well)
+      columns(fill, within('transform:translateX(0)', box(150), within('position:absolute;width:20px;height:150px', within('position:fixed;top:0;width:20px;height:150px')))) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 100], [210, 0, 190, 50]], [[0, 0, 190, 100], [210, 0, 190, 50]], [[210, 50, 20, 50], [420, 0, 20, 100]], [[0, 0, 20, 100], [210, 0, 20, 50]]],
+      # (…one placed against a box around the container is across where its static position is)
+      within('position:relative;width:400px', columns('columns:2;gap:20px', box(120) + box(10, 'position:absolute;bottom:0;width:20px'))) =>
+        [[[0, 0, 400, 60]], [[0, 0, 400, 60]], [[0, 0, 190, 60], [210, 0, 190, 60]], [[210, 50, 20, 10]]],
+      # (…a row a negative margin takes up beside what is before it)
+      columns(fill, box(80) + row('margin-top:-30px')) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 80]], [[0, 50, 190, 50], [210, 0, 190, 70]], [[0, 50, 50, 50], [210, 0, 50, 70]], [[50, 50, 50, 50], [260, 0, 50, 10]]],
+      columns(fill, box(20) + box(40) + row('margin-top:-30px')) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 20]], [[0, 20, 190, 40]], [[0, 30, 190, 70], [210, 0, 190, 50]], [[0, 30, 50, 70], [210, 0, 50, 50]], [[50, 30, 50, 60]]]
+    )
+  end
+
+  it 'has a box a negative margin takes up beside a row that did not break where it would be after any box' do
+    expect_fragments(
+      columns(fill, within('display:flex', box(100, 'width:50px'), box(20, 'width:50px')) + box(20, 'contain:size;margin-top:-10px')) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 100]], [[0, 0, 50, 100]], [[50, 0, 50, 20]], [[210, 0, 190, 20]]],
+      # (…a row in gutters)
+      columns('columns:2;gap:20px', within('display:flex;margin:-6px', within('width:50px;padding:6px', box(80)), within('width:50px;padding:6px', box(40))) + solid(80)) =>
+        [[[0, 0, 400, 86]], [[-6, -6, 202, 92]], [[-6, -6, 62, 92]], [[0, 0, 50, 80]], [[56, -6, 62, 92]], [[62, 0, 50, 40]], [[210, 0, 190, 80]]],
+      # (…and one to be kept together goes on whole after a row that broke)
+      columns('columns:3;gap:20px', row + box(30, 'margin-top:-10px;break-inside:avoid') + box(40)) =>
+        [[[0, 0, 400, 70]], [[0, 0, 120, 70], [140, 0, 120, 50]], [[0, 0, 50, 70], [140, 0, 50, 50]], [[50, 0, 50, 60]], [[140, 40, 120, 30]], [[280, 0, 120, 40]]],
+      columns('columns:3;gap:20px', row + box(60, 'margin-top:-20px;break-inside:avoid')) =>
+        [[[0, 0, 400, 60]], [[0, 0, 120, 60], [140, 0, 120, 60]], [[0, 0, 50, 60], [140, 0, 50, 60]], [[50, 0, 50, 60]], [[280, 0, 120, 60]]]
+    )
+  end
+
+  it 'has what is past the end of a box in pieces, or above its start, past or above that' do
+    broken = [[[0, 20, 190, 70], [210, 0, 190, 50]], [[0, 20, 190, 70], [210, 0, 190, 50]], [[0, 20, 50, 70], [210, 0, 50, 50]], [[50, 20, 50, 60]]]
+
+    expect_fragments(
+      columns('columns:2;gap:20px', box(20) + within('position:relative', row, box(15, 'position:absolute;bottom:-8px;width:20px')) + box(40)) =>
+        [[[0, 0, 400, 90]], [[0, 0, 190, 20]], *broken, [[210, 43, 20, 15]], [[210, 50, 190, 40]]],
+      columns('columns:2;gap:20px', box(20) + within('position:relative', row, box(15, 'position:absolute;top:100%;width:20px')) + box(40)) =>
+        [[[0, 0, 400, 90]], [[0, 0, 190, 20]], *broken, [[210, 50, 20, 15]], [[210, 50, 190, 40]]],
+      # (…at its static position; Firefox has a piece of the box there too)
+      columns(fill, within('position:relative', solid(120), box(15, 'position:absolute;width:20px'))) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 120]], [[0, 0, 190, 120]], [[210, 20, 20, 15]]],
+      # (…an item taller than its line, after a row that broke)
+      columns(fill, within('display:flex', box(150, 'width:50px'), box(20, 'width:50px')) + within('display:flex;align-items:flex-end;height:20px', box(40, 'width:50px'))) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 100], [210, 0, 190, 50]], [[0, 0, 50, 100], [210, 0, 50, 50]], [[50, 0, 50, 20]], [[210, 50, 190, 20]], [[210, 30, 50, 40]]],
+      # (…an empty box that ends one with padding ends in the column that one does)
+      columns('columns:3;gap:20px', within('padding-bottom:8px', box(80), box(0, 'margin-top:10px')) + solid(20) * 4) =>
+        [[[0, 0, 400, 60]], [[0, 0, 120, 60], [140, 0, 120, 38]], [[0, 0, 120, 60], [140, 0, 120, 20]], [[140, 30, 120, 0]], [[140, 38, 120, 20]], [[280, 0, 120, 20]], [[280, 20, 120, 20]], [[280, 40, 120, 20]]],
+      # (…and an empty box below a margin that goes out of the one around it is no more of that; Firefox's columns are 50 tall)
+      columns('columns:2;gap:20px', box(30) + within('', box(20), box(20, 'margin:16px 0'), box(0))) =>
+        [[[0, 0, 400, 51]], [[0, 0, 190, 30]], [[0, 30, 190, 21], [210, 0, 190, 20]], [[0, 30, 190, 20]], [[210, 0, 190, 20]], [[210, 36, 190, 0]]]
+    )
+  end
+
+  it 'goes on after a row where its longest item ends' do
+    expect_fragments(
+      columns('columns:2;gap:20px', within('display:flex', within('width:50px', box(120)), within('width:50px;margin-top:-10px', box(60))) + box(20)) =>
+        [[[0, 0, 400, 70]], [[0, 0, 190, 70], [210, 0, 190, 50]], [[0, 0, 50, 70], [210, 0, 50, 50]], [[0, 0, 50, 70], [210, 0, 50, 50]], [[50, -10, 50, 80], [260, 0, 50, 50]], [[50, -10, 50, 60]], [[210, 50, 190, 20]]],
+      columns('columns:2;gap:20px', within('display:flex;height:70px', within('width:50px'), box(100, 'width:50px;align-self:center')) + box(20)) =>
+        [[[0, 0, 400, 45]], [[0, 0, 190, 45], [210, 0, 190, 25]], [[0, 0, 50, 45], [210, 0, 50, 25]], [[50, -15, 50, 60], [260, 0, 50, 40]], [[210, 25, 190, 20]]],
+      # (…beside one longer than its column, which is of one piece; Chrome goes on after it with nothing of the row)
+      columns(fill, within('display:flex', within('width:50px', solid(130)), within('width:50px')) + box(40)) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 130], [210, 0, 190, 30]], [[0, 0, 50, 130]], [[0, 0, 50, 130]], [[50, 0, 50, 100], [260, 0, 50, 30]], [[210, 30, 190, 40]]]
+    )
+  end
+
+  it 'breaks a row by where its items are in it' do
+    expect_fragments(
+      # (…an item in the middle of its line starts in the next column by itself; Firefox's row is as much longer)
+      columns(fill, box(50) + within('display:flex;align-items:center', box(24, 'width:24px;contain:size'), box(80, 'width:50px'))) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 50]], [[0, 50, 190, 50], [210, 0, 190, 30]], [[210, 0, 24, 24]], [[24, 50, 50, 50], [234, 0, 50, 30]]],
+      # (…and one at its end is no taller than it is)
+      columns(fill, box(20) + within('display:flex;align-items:flex-end', within('width:50px', box(28)), box(150, 'width:50px'))) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 20]], [[0, 20, 190, 80], [210, 0, 190, 70]], [[210, 42, 50, 28]], [[210, 42, 50, 28]], [[50, 20, 50, 80], [260, 0, 50, 70]]],
+      # (…the padding below the taller of two goes with it)
+      columns('columns:3;gap:20px', within('display:flex;padding:8px', solid(60), box(20))) =>
+        [[[0, 0, 400, 76]], [[0, 0, 120, 76]], [[8, 8, 0, 60]], [[8, 8, 0, 20]]],
+      # (…an item as tall as its line leaves out no margin in it at a break, another does; Firefox's row there is 111 tall)
+      columns(fill, within('display:flex', within('width:50px', solid(90), box(5, 'margin-bottom:16px'))) + box(20)) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 100], [210, 0, 190, 11]], [[0, 0, 50, 100], [210, 0, 50, 11]], [[0, 0, 50, 90]], [[0, 90, 50, 5]], [[210, 11, 190, 20]]],
+      columns(fill, within('display:flex;align-items:center', within('width:50px', solid(90), box(5, 'margin-bottom:16px')), box(20, 'width:50px')) + box(20)) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 100]], [[0, 0, 50, 100]], [[0, 0, 50, 90]], [[0, 90, 50, 5]], [[50, 45.5, 50, 20]], [[210, 0, 190, 20]]],
+      # (…but not one of a grid, which moves with its row)
+      columns(fill, box(80) + within('display:grid;grid-template-columns:50px 50px;align-items:center', box(40), solid(20))) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 80]], [[210, 0, 190, 40]], [[210, 0, 50, 40]], [[260, 10, 50, 20]]],
+      # (…nor one of a box to be kept whole; Firefox's text is 16px wide)
+      columns('columns:2;gap:20px', within('break-inside:avoid;display:flex;align-items:baseline;margin-bottom:10px', solid(60), within('', 'a')) * 3) =>
+        [[[0, 0, 400, 138]], [[0, 0, 190, 64]], [[0, 0, 0, 60]], [[0, 44, 9.6, 20]], [[0, 74, 190, 64]], [[0, 74, 0, 60]], [[0, 118, 9.6, 20]], [[210, 0, 190, 64]], [[210, 0, 0, 60]], [[210, 44, 9.6, 20]]],
+      # (…and a line of them after a forced break starts with their margins: Chrome; Firefox's second item is 50px up)
+      columns(fill, within('display:flex;flex-wrap:wrap', box(150, 'width:90px'), box(100, 'width:90px;margin-top:50px'), box(150, 'width:50px;margin-top:50px'), box(100, 'width:50px;margin-top:100px;break-before:column'))) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 100], [210, 0, 190, 100], [420, 0, 190, 100], [630, 0, 190, 100]], [[0, 0, 90, 100], [210, 0, 90, 50]], [[90, 50, 90, 50], [300, 0, 90, 50]], [[420, 50, 50, 50], [630, 0, 50, 100]], [[680, 0, 50, 100]]]
+    )
+  end
+
+  it 'keeps a float whole, and starts nothing past the end of a column' do
+    expect_fragments(
+      # (…a box of no height around a float, to be kept whole; Firefox has a piece of it at the float's end too)
+      columns('columns:2;gap:20px', within('break-inside:avoid', box(80, 'float:left;width:50px')) + box(20, 'clear:both')) =>
+        [[[0, 0, 400, 80]], [[0, 0, 190, 0]], [[0, 0, 50, 80]], [[210, 0, 190, 20]]],
+      # (…one in a margin a break takes)
+      columns(fill, solid(100) + box(20, 'float:right;width:40px') + box(20, 'margin:10px 0')) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 100]], [[360, 0, 40, 20]], [[210, 0, 190, 20]]],
+      # (…what overflows a box in one to be kept whole is no part of it)
+      columns('columns:2;gap:20px', within('break-inside:avoid', within('height:30px', solid(20), solid(20))) + solid(30)) =>
+        [[[0, 0, 400, 40]], [[0, 0, 190, 30]], [[0, 0, 190, 30]], [[0, 0, 190, 20]], [[0, 20, 190, 20]], [[210, 0, 190, 30]]],
+      # (…what starts at the end of a column that something of one piece makes longer, or past it)
+      columns(fill, box(110, 'float:left;width:40px;contain:size') + box(100) + box(60)) =>
+        [[[0, 0, 400, 100]], [[0, 0, 40, 110]], [[0, 0, 190, 100]], [[210, 0, 190, 60]]],
+      columns(fill, solid(120) + box(40, 'margin-top:-15px') + box(10)) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 120]], [[210, 0, 190, 40]], [[210, 40, 190, 10]]],
+      # (…a box of no height after a spanner, below it)
+      columns('columns:2;gap:20px', box(30) + spanner + box(0)) =>
+        [[[0, 0, 400, 25]], [[0, 0, 190, 15], [210, 0, 190, 15]], [[0, 15, 400, 10]], [[0, 25, 190, 0]]]
+    )
+  end
+
+  # (Chrome; Firefox forces no break to a column.)
+  it 'starts a column at a break forced after what went on beside, and between rows' do
+    filled = 'columns:3;gap:20px;column-fill:auto;height:100px'
+    row    = ->(height, style = '') { within("display:table-row;#{style}", within('display:table-cell', box(height))) }
+
+    expect_fragments(
+      columns(filled, box(40) + within('display:flex;break-after:column', box(80, 'width:50px')) + box(20)) =>
+        [[[0, 0, 400, 100]], [[0, 0, 120, 40]], [[0, 40, 120, 60], [140, 0, 120, 20]], [[0, 40, 50, 60], [140, 0, 50, 20]], [[280, 0, 120, 20]]],
+      columns(filled, box(40) + within('display:flow-root;break-after:column', box(80, 'float:left;width:50px')) + box(20)) =>
+        [[[0, 0, 400, 100]], [[0, 0, 120, 40]], [[0, 40, 120, 60], [140, 0, 120, 20]], [[0, 40, 50, 60], [140, 0, 50, 20]], [[280, 0, 120, 20]]],
+      columns(filled, box(40) + box(80, 'float:left;width:50px') + box(20, 'break-before:column;clear:left')) =>
+        [[[0, 0, 400, 100]], [[0, 0, 120, 40]], [[0, 40, 50, 60], [140, 0, 50, 20]], [[280, 0, 120, 20]]],
+      columns(fill, within('display:table;width:50px', row.(20), row.(20, 'break-before:column'))) =>
+        [[[0, 0, 400, 100]], [[0, 0, 50, 100], [210, 0, 50, 20]], [[0, 0, 50, 20]], [[0, 0, 50, 20]], [[0, 0, 50, 20]], [[210, 0, 50, 20]], [[210, 0, 50, 20]], [[210, 0, 50, 20]]],
+      columns(fill, within('display:table;width:50px', row.(20, 'break-after:column'), row.(20))) =>
+        [[[0, 0, 400, 100]], [[0, 0, 50, 100], [210, 0, 50, 20]], [[0, 0, 50, 20]], [[0, 0, 50, 20]], [[0, 0, 50, 20]], [[210, 0, 50, 20]], [[210, 0, 50, 20]], [[210, 0, 50, 20]]]
+    )
+  end
+
+  it 'balances boxes of a height they are given with what overflows them (Chrome: 249 tall)' do
+    boxes = (0...20).map {|k| within("height:#{20 + k * 7 % 31}px", 'a<br>b') }.join
+
+    expect(laid_out(columns('columns:3', boxes)).evaluate_script("document.querySelector('.m').getBoundingClientRect().height")).to eq(249)
+  end
+
+  it 'ends a box around a spanner with what is before it, and starts it again after' do
+    expect_fragments(
+      columns('columns:2;gap:20px', within('', box(40), spanner) + box(20)) =>
+        [[[0, 0, 400, 40]], [[0, 0, 190, 20], [210, 0, 190, 20], [0, 30, 190, 0]], [[0, 0, 190, 20], [210, 0, 190, 20]], [[0, 20, 400, 10]], [[0, 30, 190, 10], [210, 30, 190, 10]]],
+      columns('columns:2;gap:20px', box(40) + within('', spanner, box(20))) =>
+        [[[0, 0, 400, 40]], [[0, 0, 190, 20], [210, 0, 190, 20]], [[210, 20, 190, 0], [0, 30, 190, 10], [210, 30, 190, 10]], [[0, 20, 400, 10]], [[0, 30, 190, 10], [210, 30, 190, 10]]],
+      columns('columns:2;gap:20px', within('', solid(40), solid(20), spanner, box(20))) =>
+        [[[0, 0, 400, 60]], [[0, 0, 190, 40], [210, 0, 190, 20], [0, 50, 190, 10], [210, 50, 190, 10]], [[0, 0, 190, 40]], [[210, 0, 190, 20]], [[0, 40, 400, 10]], [[0, 50, 190, 10], [210, 50, 190, 10]]]
+    )
+  end
+
+  # (Chrome gives a box of 1e7px a piece for each column, up to the 2^25px a length may have, and Firefox does not answer.)
+  it 'cuts a box of any length into so many columns and no more' do
+    tall    = ['calc(infinity * 1px)', '3e9px', '1e7px']
+    columns = ->(content) { %(<div style="width:300px;columns:3;gap:0;column-fill:auto;height:10px">#{content}</div>) }
+    counts  = ->(content) { laid_out(columns.(content)).evaluate_script("[...document.querySelectorAll('.m')].map((e) => e.getClientRects().length)") }
+
+    # (…what clears a float further down than a length without end is where that ends, and what is cut after them is cut)
+    cleared = ->(h) { %(<div style="padding-bottom:#{h}"><div class="m" style="float:left"><div style="height:19px"></div><div style="height:40px;contain:size"></div></div></div><div class="m" style="clear:both"></div>) }
+    expect(tall.map {|h| counts.(%(<div style="display:flex"><div>#{cleared.(h)}</div><div class="m" style="height:25px;width:5px"></div></div>)) }).to eq([[3, 1, 3]] * 3)
+    expect(tall.map {|h| counts.(%(<div class="m" style="height:#{h}"></div>)) }).to all(match([be_between(1, 10_001)]))
+    expect(counts.(%(<div style="display:flex">#{%(<div class="m" style="width:1px;height:1e7px"></div>) * 300}</div>)).sum).to be_between(300, 1 << 20)
+  end
+
   # A container in another's column is of one piece there: a first stage's. The browsers break it as anything else.
   it 'keeps a nested container together (Chrome and Firefox: 35 tall, the inner one in both columns)' do
     expect_fragments(
@@ -409,6 +708,16 @@ RSpec.describe 'multi-column layout' do
 
     expect(colours).to eq(
       [[0, 0, 255], [0, 128, 0], [0, 128, 0], [255, 0, 0], [255, 0, 0], [255, 255, 255], [255, 255, 255]]
+    )
+  end
+
+  it 'paints the last border of a box where it ends, and none in the columns what overflows it goes on in' do
+    session = laid_out('<div style="width:300px;columns:3;gap:0;column-fill:auto;height:60px"><div style="border:8px solid rgb(0, 0, 255);height:20px"><div style="height:120px;width:20px;background:rgb(0, 128, 0)"></div></div></div>')
+    image   = Raster.new(session.driver.browser.screenshot_png(full: false))
+    colours = [[60, 4], [60, 32], [110, 4], [160, 4], [260, 4], [260, 12]].map {|x, y| image[x, y].first(3) }
+
+    expect(colours).to eq(
+      [[0, 0, 255], [0, 0, 255], [0, 128, 0], [255, 255, 255], [255, 255, 255], [255, 255, 255]]
     )
   end
 

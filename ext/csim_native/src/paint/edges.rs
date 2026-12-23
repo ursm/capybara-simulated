@@ -128,6 +128,9 @@ fn pieces_of(arena: &RealmArena, el: NodeId, s: &ComputedValues, area: BorderAre
     let sliced = s.get_border().box_decoration_break == BoxDecorationBreak::Slice;
     let total: f64 = lines.iter().map(|f| f[length]).sum();
     let mut before = 0.0;
+    // (…and past the end of a box in columns, where what overflows it goes on, there is none of it to draw)
+    let shown = |(i, f): &(usize, [f64; 4])| !columns || *i == 0 || f[length] > 0.0;
+    let lines: Vec<[f64; 4]> = lines.into_iter().enumerate().filter(shown).map(|(_, f)| f).collect();
     let count = lines.len();
     lines
         .into_iter()
