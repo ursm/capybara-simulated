@@ -1574,7 +1574,7 @@ pub(crate) fn svg_length(v: &str, em: f64, rem: f64) -> Option<f64> {
 // An svg `viewBox`: its width and height, where all four numbers are and both are positive (`parseViewBox`).
 pub(crate) fn view_box(v: &str) -> Option<(f64, f64)> {
     let n: Vec<f64> = v.trim().split(|c: char| c.is_whitespace() || c == ',').filter(|p| !p.is_empty()).map(|p| p.parse::<f64>()).collect::<Result<_, _>>().ok()?;
-    (n.len() == 4 && n.iter().all(|v| v.is_finite()) && n[2] > 0.0 && n[3] > 0.0).then_some((n[2], n[3]))
+    (n.len() == 4 && n.iter().all(|v| v.is_finite()) && n[2] > 0.0 && n[3] > 0.0).then(|| (n[2], n[3]))
 }
 
 // A table's structure (`tableGrid`): its rows in render order, its groups, captions, columns and out-of-flow children,

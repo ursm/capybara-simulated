@@ -281,6 +281,13 @@ RSpec.describe 'SVG geometry' do
     expect(s.evaluate_script(rects)).to eq(['both 20 10 100 40 1', 'grouped 40 0 65 100 1', 'contents 0 0 0 0 0', 'inside 0 0 0 0 0'])
   end
 
+  # …and a `viewBox` that is not four numbers is none.
+  it 'lays out an svg whose viewBox is cut short' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, ['<!doctype html><meta charset=utf-8><svg viewBox="0" width=70 height=20></svg><svg viewBox="0 0 10" width=30></svg>']] })
+    s.visit '/'
+    expect(s.evaluate_script("[...document.querySelectorAll('svg')].map((e) => (r => [r.width, r.height])(e.getBoundingClientRect()))")).to eq([[70, 20], [30, 150]])
+  end
+
   # Conditional processing (SVG 2 §5.6): a `<switch>` renders the first of its children whose `requiredExtensions` and
   # `systemLanguage` test true — `display: none` or not — and an element whose own test false is not rendered anywhere, each
   # as if of `display: none`: no box, no hit, no part of its container's. (Chrome's figures; Firefox's too but for
