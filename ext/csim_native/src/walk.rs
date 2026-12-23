@@ -4902,6 +4902,8 @@ impl<'a> Walk<'a> {
                 }
             };
             let r = &mut self.inputs[ci as usize];
+            // (…a column is sized by its cells' lengths and percentages: a keyword is no more than `auto`, as in Chrome)
+            r.width_kw = 0;
             r.cell_valign = valign;
             r.cell_pct = pct;
             r.height_is_floor = true;

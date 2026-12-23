@@ -1107,6 +1107,11 @@ impl Input {
     fn edges_x(&self) -> f64 {
         self.pl + self.pr + self.bl + self.br
     }
+    // Whether a table's columns are the FIXED algorithm's: those of `table-layout: fixed` and a width of anything but
+    // `auto` or `max-content` (CSS Tables 3 §3.5.1).
+    fn columns_fixed(&self) -> bool {
+        self.table_fixed && (!is_auto(self.width) || matches!(self.width_kw, 1 | 3))
+    }
     // The CONTENT width inside a border box — `w - (left edges) - (right edges)`, subtracted ONE SIDE AT A TIME
     // because floating-point subtraction is not associative. It matters on exactly the box this is for: a
     // SHRINK-TO-FIT width is `max-content + edges` by construction, so its content width lands on the line-break
@@ -8823,7 +8828,7 @@ impl TableGrid {
 // shares its width over every column.
 fn merged_columns(i: usize, rows: &[usize], c_count: usize, decls: Option<&TableColumnDecls>, inputs: &[Cell<Input>], children: &[Vec<usize>]) -> Vec<bool> {
     let n = inputs[i].get();
-    if n.table_fixed && !is_auto(n.width) {
+    if n.columns_fixed() {
         return vec![false; c_count];
     }
     let mut merged: Vec<bool> = (0..c_count).map(|ci| decls.is_none_or(|d| ci >= d.count || is_auto(d.spec[ci]) && !(d.pct[ci] > 0.0))).collect();
@@ -9249,13 +9254,18 @@ fn table_intrinsic_widths(
     let floor = caption_floor(&g.captions, inputs, runs, run_texts, grids, children)?;
     // …and one that sizes its columns with no look at their content, for a width that is a share of its container's, wants
     // whatever there is to share (Chrome and Firefox: a float around `table-layout: fixed; width: 100%` fills its own).
-    if n.table_fixed && (!is_auto(n.pct_sizes[0]) || n.pct_math[0] != NO_MATH) {
+    let fixed_least = || {
         let least: f64 = fixed_column_widths(&fixed_columns(&g, n.sp_x, decls.as_ref(), inputs, children), 0.0).iter().sum();
-        return Some(((least + g.gaps(n.sp_x) + n.decl_edges_x).max(floor), ALL_THE_ROOM));
+        (least + g.gaps(n.sp_x) + n.decl_edges_x).max(floor)
+    };
+    if n.table_fixed && (!is_auto(n.pct_sizes[0]) || n.pct_math[0] != NO_MATH) {
+        return Some((fixed_least(), ALL_THE_ROOM));
     }
     let cols = table_columns(&g, n.sp_x, decls.as_ref(), inputs, runs, run_texts, grids, children)?;
     // An intrinsic CONTRIBUTION reads the table's own edges basis-less, like every other box's (`decl_edges_x`).
-    Some(table_min_max_with_caption(&n, &g, &cols, floor, n.decl_edges_x))
+    let (min, max) = table_min_max_with_caption(&n, &g, &cols, floor, n.decl_edges_x);
+    // (…and one whose width is a keyword needs no more than its columns declare: Chrome and Firefox)
+    Some((if n.columns_fixed() { fixed_least() } else { min }, max))
 }
 // The border-box width a table's CAPTION requires of it: the caption's MARGIN box
 // spans the table's border box (§17.4), and what it cannot be squeezed below is its own min-content contribution
@@ -9310,8 +9320,9 @@ fn table_min_max_with_caption(n: &Input, g: &TableGrid, cols: &TableCols, floor:
             non_pct_max += cmax;
         }
     }
-    let mut pct_max = pct_implied;
-    if sum_pct > 0.0 && sum_pct < 1.0 {
+    // (…its columns' own widths alone for one of `width: max-content`: Chrome and Firefox)
+    let mut pct_max = if n.width_kw == 2 { 0.0 } else { pct_implied };
+    if n.width_kw != 2 && sum_pct > 0.0 && sum_pct < 1.0 {
         pct_max = pct_max.max(non_pct_max / (1.0 - sum_pct));
     }
     ((min_sum + frame).max(floor), (max_sum + frame).max(pct_max + frame).max(floor))
@@ -9354,7 +9365,7 @@ fn measure_table(
     let (sx, sy) = if c_count == 0 { (0.0, 0.0) } else { (sx, sy) };
     // `table-layout: fixed` sizes the columns from the first row's declarations alone, so it measures NO cell —
     // the per-column min/max-content pass is only for the content algorithm.
-    let fixed = n.table_fixed && !is_auto(n.width);
+    let fixed = n.columns_fixed();
     let cols = if fixed {
         None
     } else {
@@ -9375,15 +9386,12 @@ fn measure_table(
     // where `w` already is the used border box. A table whose columns then OVERFLOW that width simply grows:
     // it self-sizes from its tracks below, rather than letting the cells spill out of the box that is supposed
     // to contain them.
-    let border_w = if n.self_sizes && is_auto(n.width) {
-        // Its own min/max-content (a fixed table never reaches here: it has a declared width).
-        let (imin, imax) = match cols.as_ref().map(|c| table_min_max(&n, &g, c)) {
-            Some(v) => v,
-            None => return bail(failed),
-        };
-        own_used_width(&n, imin.max(w.min(imax)))
-    } else {
-        w
+    let border_w = match &cols {
+        Some(cols) if n.self_sizes && is_auto(n.width) => {
+            let (imin, imax) = table_min_max(&n, &g, cols);
+            own_used_width(&n, imin.max(w.min(imax)))
+        }
+        _ => w,
     };
     let content_w = n.content_w(border_w.max(cap_floor));
     let gaps = g.gaps(sx);

@@ -1278,4 +1278,20 @@ RSpec.describe 'table layout' do
     session = measure("<table id=\"t\" style=\"#{pad}\"><tr><td>a</td></tr></table>", ['#t']).last
     expect(session.evaluate_script('getComputedStyle(t).padding')).to eq('20px')
   end
+
+  # A fixed table of an intrinsic width is as wide as its first row declares, whatever is in the cells, and so are its
+  # columns; one of `max-content` as wide as its columns' content, whatever share of it their percentages are; and a cell's
+  # own keyword is no more than `auto` (Chrome: Firefox takes a cell's `min-content`).
+  it 'sizes a table of an intrinsic width by its columns' do
+    cells = ->(first, style = '') {
+      "<table class=\"m\" style=\"border-spacing:0;#{style}\"><tr><td class=\"m\" style=\"padding:0;#{first}\"><i style=\"display:block;width:40px;height:20px\"></i></td>" \
+        '<td class="m" style="padding:0"><i style="display:block;width:60px;height:20px"></i></td></tr></table>'
+    }
+    expect_boxes(
+      cells.('width:30px', 'width:min-content;table-layout:fixed') => [[0, 0, 30, 20], [0, 0, 30, 20], [30, 0, 0, 20]],
+      cells.('width:30px', 'width:max-content;table-layout:fixed') => [[0, 0, 100, 20], [0, 0, 40, 20], [40, 0, 60, 20]],
+      cells.('width:20%', 'width:max-content')                     => [[0, 0, 100, 20], [0, 0, 40, 20], [40, 0, 60, 20]],
+      cells.('width:max-content', 'width:200px')                   => [[0, 0, 200, 20], [0, 0, 80, 20], [80, 0, 120, 20]]
+    )
+  end
 end
