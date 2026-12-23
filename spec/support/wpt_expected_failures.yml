@@ -7197,24 +7197,6 @@ css/css-multicol/getclientrects-004.html:
 - "#2 top"
 - "#2 width"
 - Rectangle count
-css/css-multicol/getclientrects-005.html:
-- "#col1"
-- "#col2"
-- "#col3"
-- "#col4"
-- "#group"
-css/css-multicol/getclientrects-006.html:
-- "#col1"
-- "#col2"
-- "#col3"
-- "#col4"
-- "#group"
-css/css-multicol/getclientrects-007.html:
-- "#col1"
-- "#col2"
-- "#col3"
-- "#col4"
-- "#group"
 css/css-multicol/going-out-of-flow-after-spanner.html:
 - Going out of flow and still fragmented
 css/css-multicol/max-height-stretch-relayout.html:
@@ -7337,8 +7319,6 @@ css/css-multicol/multicol-span-all-children-height-009.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-multicol/multicol-span-all-children-height-010.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
-css/css-multicol/multicol-span-all-children-height-013.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
 css/css-multicol/multicol-span-all-margin-nested-002.xht:
 - "== css/css-multicol/multicol-span-all-margin-nested-001-ref.xht"
 css/css-multicol/multicol-span-all-margin-nested-firstchild-001.xht:
@@ -7433,12 +7413,8 @@ css/css-multicol/spanner-in-child-after-parallel-flow-001.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-multicol/spanner-in-child-after-parallel-flow-002.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
-css/css-multicol/spanner-in-child-after-parallel-flow-003.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
 css/css-multicol/spanner-in-child-after-parallel-flow-004.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
-css/css-multicol/table/balance-table-with-border-spacing.html:
-- Balanced multicol with table with border spacing
 css/css-multicol/table/table-cell-multicol-nested-001.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
 css/css-multicol/table/table-cell-multicol-nested-002.html:
