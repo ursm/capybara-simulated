@@ -3345,7 +3345,36 @@ fn line_layout(
         }};
     }
 
+    // A `<br>`, or a preserved newline its text ends in, ends the line past the inline boxes that close right after it: their
+    // closing edges go on that line, and they have no fragment on the next (Chrome and Firefox: `<b style="padding: 0
+    // 3px">a<br></b>c` has `c` at 0). So the break waits here for the next run that is no CLOSE — the run it is in, and what
+    // a `<br>` clears.
+    let mut forced_break: Option<(usize, u8)> = None;
+    macro_rules! end_forced_line {
+        () => {{
+            if let Some((ri, clear)) = forced_break.take() {
+                break_line!(ri + 1, 0); // an empty line's box is the bare strut
+                // …and a `<br clear>` moves the flow past the floats it names before the next line opens
+                // (HTML's pre-CSS float break, `clearance_y`). The side arrives resolved on the run — 1 left,
+                // 2 right, 3 both — because `clear: inline-start` is a question about the containing block's
+                // direction, which the walk has and this does not. Moving `total` is the whole move:
+                // `band_l` / `band_w` read it when they are called, so the band, the indent and the rtl origin
+                // all come from the new y.
+                if clear != 0 {
+                    let fy = top + total;
+                    let below = clearance_y(&floats.borrow(), fy, clear);
+                    if below > fy {
+                        total += below - fy;
+                    }
+                }
+            }
+        }};
+    }
+
     for (ri, run) in runs.iter().enumerate() {
+        if run.kind != RUN_CLOSE {
+            end_forced_line!();
+        }
         match run.kind {
             RUN_OPEN => {
                 let f = frag_here!(run.font as usize);
@@ -3424,14 +3453,13 @@ fn line_layout(
                 // A `<br>` puts every opening edge still pending down on the line it ENDS, then breaks (Chrome
                 // gives `<span style="padding-left:20px"><br>b</span>` two fragments, the first that padding),
                 // which is exactly what the preserved-newline arm does: settle the markers waiting on those
-                // edges, flush them DIRECT, break. The inline then continues on the next line with its edge
-                // already down, and its CLOSE lands there.
+                // edges, flush them DIRECT, break (`end_forced_line!`). An inline still open then continues on the next
+                // line with its edge already down, and its CLOSE lands there.
                 settle_pending_oofs!();
-                if let Some(o) = open.last() {
-                    frags[o.frag].direct_line = line_no + 1;
-                }
                 // …the edges this break puts down landing after a collapsed space still pending, as at a close.
-                place_pending_space!();
+                if let Some(p) = place_pending_space!() {
+                    pending_space = Some(PendingSpace { w: 0.0, placed: true, ..p });
+                }
                 flush_each_open_edge!();
                 // …and a `<br>` element's own box — an inline box with nothing in it, like a `<wbr>`'s — an EMPTY
                 // fragment where the line ends (`font` names its inline entry; negative for a segment break the walk
@@ -3443,21 +3471,10 @@ fn line_layout(
                     frags.push(f);
                     line_empties.push(frags.len() - 1);
                 }
-                break_line!(ri + 1, 0); // an empty line's box is the bare strut
-                // …and a `<br clear>` moves the flow past the floats it names before the next line opens
-                // (HTML's pre-CSS float break, `clearance_y`). The side arrives resolved on the run — 1 left,
-                // 2 right, 3 both — because `clear: inline-start` is a question about the containing block's
-                // direction, which the walk has and this does not. Moving `total` is the whole move:
-                // `band_l` / `band_w` read it when they are called, so the band, the indent and the rtl origin
-                // all come from the new y.
-                let clear = run.metric as u8;
-                if clear != 0 {
-                    let fy = top + total;
-                    let below = clearance_y(&floats.borrow(), fy, clear);
-                    if below > fy {
-                        total += below - fy;
-                    }
+                if let Some(o) = open.last() {
+                    frags[o.frag].direct_line = line_no + 1;
                 }
+                forced_break = Some((ri, run.metric as u8));
             }
             RUN_TEXT => {
                 // (…an atomic's after-side opportunity is the common ancestor's to give — `boundary_wraps!`)
@@ -3725,6 +3742,11 @@ fn line_layout(
                                         // the flow met it — as at a `<br>`.)
                                         place_pending_space!();
                                         flush_each_open_edge!();   // …DIRECT, as at a `<br>`
+                                        if i + 1 == text.len() {
+                                            forced_break = Some((ri, 0));
+                                            i += 1;
+                                            break;
+                                        }
                                         break_line!(ri, i + 1); // newline → forced break
                                         body_started = false; // …and the next segment is a placement of its own
                                         // …and the SEGMENT it opens drops below a float as one unit, exactly
@@ -3881,7 +3903,12 @@ fn line_layout(
                                 settle_pending_oofs!();
                                 place_pending_space!();
                                 flush_each_open_edge!();   // …DIRECT, as at a `<br>`
-                                for _ in 0..nl {
+                                for _ in 1..nl {
+                                    break_line!(ri, i);
+                                }
+                                if i == text.len() {
+                                    forced_break = Some((ri, 0));
+                                } else {
                                     break_line!(ri, i);
                                 }
                             }
@@ -4404,6 +4431,10 @@ fn line_layout(
         }
     }
 
+    #[allow(unused_assignments)] // (nothing reads the state of the line it opens after the last)
+    {
+        end_forced_line!();
+    }
     if line_placed {
         place_pending_space!(); // (…white space that ends it hangs)
         close_line!(false, false); // close the final line (a trailing <br>'s fresh empty line is NOT closed)

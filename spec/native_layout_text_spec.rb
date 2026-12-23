@@ -738,21 +738,17 @@ RSpec.describe 'native layout L2 text-block' do
       expect_layout(%(<div style="width:400px;font:16px monospace">x #{inline}#{marker} y</div>), chrome_x, chrome_y: 35)
     end
   end
-  # …and one native gets wrong: Chrome keeps a CLOSING edge on the line a `<br>` ENDS when the break
-  # is the last thing in the inline — the marker after it at 0 — where native carries it to the next line
-  # (two fragments, the second only the edge). Shared, recorded: it declined until the refusal above went,
-  # so no instrument could see it. With anything after the break, even an empty inline, Chrome moves the
-  # close down too and agrees.
+  # …but a CLOSING edge stays on the line a `<br>` ENDS when the break is the last thing in the inline, the marker after
+  # it at 0. With anything after the break, even an empty inline, the close moves down.
   {
     'a margin'                         => '<b style="margin:0 5px"><br></b>',
     'padding, after text on the line'  => '<b style="padding-right:5px">t<br></b>'
   }.each do |name, inline|
-    it "carries a closing edge past a <br> that ends the inline: #{name}" do
+    it "keeps a closing edge on the line of a <br> that ends the inline: #{name}" do
       expect_layout(
         %(<div style="width:400px;font:16px monospace">x #{inline}<i id="m" style="display:inline-block;width:4px;height:4px"></i> y</div>),
-        chrome_y:        35,
-        shared_x:        5,
-        shared_x_chrome: 0
+        0,
+        chrome_y: 35
       )
     end
   end
@@ -2265,6 +2261,19 @@ RSpec.describe 'native text unicode classes' do
         [[242, 0, 10, 10]],
       '<div style="text-align:right">hello <i class="m"></i></div>' =>
         [[300, 0, 0, 22]]
+    )
+  end
+
+  # An inline box that closes right after a `<br>`, or a preserved newline, ends on the line it breaks: its closing edge goes
+  # there, and it has no fragment on the next.
+  it 'keeps a closing edge on the line a forced break ends' do
+    expect_boxes(
+      '<b class="m" style="padding:0 3px">a<br></b><i class="m">c</i>' =>
+        [[0, 0, 16, 22], [0, 22, 10, 22]],
+      %(<div style="white-space:pre"><b class="m" style="padding:0 3px">a\n</b><i class="m">c</i></div>) =>
+        [[0, 0, 16, 22], [0, 22, 10, 22]],
+      '<b class="m" style="padding:0 3px">a<br><u class="m">b</u></b>' =>
+        [[0, 0, 13, 44], [0, 22, 10, 22]]
     )
   end
 end
