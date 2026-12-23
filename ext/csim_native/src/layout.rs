@@ -11315,11 +11315,11 @@ fn own_used_width(n: &Input, auto_w: f64) -> f64 {
     let (least, most) = n.width_bounds();
     let w = clamp_min_max(border_w, least, most);
     // A BORDER box is never smaller than the border and padding inside it — the content box floors at zero, it
-    // does not go negative. The floor comes LAST, AFTER the clamp: a
+    // does not go negative, whether its width is declared or the room it fills. The floor comes LAST, AFTER the clamp: a
     // `max-width` below the box's own edges clamps the width under them and the floor lifts it back
     // (`box-sizing: border-box; padding: 0 10px; max-width: 5px` is 20 wide in Chrome, not 5). Floored first,
     // the max would clamp it below its own padding again.
-    if n.border_box { w.max(n.edges_x()) } else { w.max(0.0) }
+    w.max(n.edges_x())
 }
 
 

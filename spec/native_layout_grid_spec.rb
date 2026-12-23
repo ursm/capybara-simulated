@@ -1092,4 +1092,17 @@ RSpec.describe 'native layout grid' do
       expect(laid_out_session(body).evaluate_script("document.getElementById('g').getBoundingClientRect().width")).to eq(10_007), count
     end
   end
+
+  # A grid container's box is no narrower than its own edges, whatever room it is given: its content box floors at zero
+  # (CSS Sizing 3 §3.3) — beside a float that leaves less, it goes below.
+  it 'keeps a container as wide as its own borders and padding' do
+    expect_boxes(
+      '<div style="width:10px"><div class="m" style="display:grid;border:10px solid;padding:3px"><div class="m">abc</div></div></div>' =>
+        [[0, 0, 26, 48], [13, 13, 29, 22]],
+      '<div class="m" style="display:grid;width:5px;border:10px solid;box-sizing:border-box"><div class="m">abc</div></div>' =>
+        [[0, 0, 20, 42], [10, 10, 29, 22]],
+      '<div style="width:10px"><div class="m" style="display:flex;border:10px solid"><div class="m">abc</div></div></div>' =>
+        [[0, 0, 20, 42], [10, 10, 29, 22]]
+    )
+  end
 end
