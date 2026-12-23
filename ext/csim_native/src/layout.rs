@@ -5174,10 +5174,13 @@ fn floats_bottom(items: &[FloatItem]) -> f64 {
 struct CMargin {
     pos: f64,
     neg: f64,
+    // Whether the run starts at a clearance, which holds it in the block it is in: it does not collapse with the bottom
+    // margin of that one (§8.3.1).
+    cleared: bool,
 }
 impl CMargin {
     fn new() -> Self {
-        CMargin { pos: 0.0, neg: 0.0 }
+        CMargin { pos: 0.0, neg: 0.0, cleared: false }
     }
     fn of(m: f64) -> Self {
         let mut c = CMargin::new();
@@ -6950,22 +6953,21 @@ fn measure_contents(
                 let alone = width_in(c, content_w);
                 let (cm, stands) = measure_box(c, alone, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed);
                 if cm.collapse_through {
-                    // A cleared box that collapses THROUGH — the clearfix `<div style="clear: both">` — does
-                    // not advance the flow by a height of its own; the clearance line moves the flow ITSELF
-                    // (§8.3.1), from where the last border box ended, and the box sits past the margins above
-                    // it there. Its run then stays open past the line for whatever follows. Under an open top
-                    // edge one that takes clearance ends the hoisting: its run was never part of this block's
-                    // margin (the margin run stops at it), so it opens here and the next child is placed below
-                    // it — which is also why a block holding floats and a clearfix is as tall as its floats.
+                    // A cleared box that collapses THROUGH — the clearfix `<div style="clear: both">` — stands where its
+                    // margins put it, as any other does, where that is below the floats already. Where it is not, it takes
+                    // clearance, down to their bottom: the margins above it stay above that, and its own start another run,
+                    // for whatever follows (§8.3.1; the flow so goes on from its top margin's height over it) — in this
+                    // block, whose bottom margin that one is no part of. Under an open top edge one that takes clearance
+                    // ends the hoisting: its run was never part of this block's margin (the margin run stops at it) —
+                    // which is also why a block holding floats and a clearfix is as tall as its floats.
                     let spent = first && top_open;
-                    let clear_to = clearance_y(&ctx.items, cursor, cn.clear);
+                    let placed_at = cursor + if spent { 0.0 } else { pending.peek(cm.top_only) };
+                    let y = clearance_y(&ctx.items, placed_at, cn.clear);
                     // (One that does NOT take clearance keeps hoisting — which says there is no float on the side
                     // it names earlier in this context, so its clearance line cannot be below the flow.)
-                    if spent && !cn.takes_clearance && clear_to > cursor {
+                    if spent && !cn.takes_clearance && y > placed_at {
                         failed.set(true);
                     }
-                    cursor = cursor.max(clear_to);
-                    let y = (cursor + if spent { 0.0 } else { pending.peek(cm.top_only) }).max(clear_to);
                     let child_w = width_in(c, content_w);
                     let across = block_child_across(&n, &cn, content_left_rel, content_left_rel + content_w, child_w);
                     let cx = across.x;
@@ -6979,7 +6981,11 @@ fn measure_contents(
                     boxes[c].y = y;
                     ctx.items.extend(inner.items[placed..].iter().map(|f| f.shifted(cx, y)));
                     has_child = true;
-                    if !spent {
+                    if y > placed_at {
+                        cursor = y - cm.top_only.value();
+                        pending = CMargin { cleared: true, ..cm.top };
+                        first = false;
+                    } else if !spent {
                         pending.merge(cm.top);
                         first = false;
                     } else if cn.takes_clearance {
@@ -7336,13 +7342,13 @@ fn measure_contents(
     let laid_h = if is_auto(n.height) || n.height_is_floor || n.block_align != 0 || n.content_height_bound(0) || n.content_height_bound(1) {
         let flow_bottom = if !has_child && columns.is_none() {
             content_top_rel // empty block: just its own vertical edges (0 when all open)
-        } else if bottom_open {
+        } else if bottom_open && !pending.cleared {
             // The last child's trailing margin collapses with this node's bottom margin (open bottom
             // edge, auto height): it propagates up rather than adding to the height.
             bottom_m.merge(pending);
             cursor
         } else {
-            cursor + pending.value() // closed bottom: the trailing margin is contained
+            cursor + pending.value() // closed bottom, or a run of its own: the trailing margin is contained
         };
         // A block that OWNS a float context CONTAINS its floats: its auto height grows to the lowest of
         // them (§9.5 — the `overflow:hidden` / `flow-root` clearfix). Only the owner grows; -inf else.

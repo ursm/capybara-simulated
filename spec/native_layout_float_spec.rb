@@ -177,18 +177,17 @@ RSpec.describe 'native layout float' do
     end
   end
 
-  # …and where the clearfix has MARGINS of its own, or a margin is still open above it, Chrome lets the clearance
-  # absorb them: the box sits AT the float bottom and the flow continues from there less the margin above it. This
-  # engine adds the margins past the clearance line instead — recorded rather than fixed.
-  it 'adds a clearfix\'s margins past the clearance line (Chrome: absorbs them)' do
+  # …and where the clearfix has MARGINS of its own, or a margin is still open above it, the clearance absorbs them: the box
+  # stands AT the float bottom, and the flow goes on from there less its top margin.
+  it 'counts the margins of a clearfix from above the clearance line' do
     {
-      '<div style="width:200px"><div style="float:left;width:50px;height:50px"></div><div style="clear:both;margin-top:12px"></div><div id="m">x</div></div>'                      => [62, 50],
-      '<div style="width:200px"><p style="margin:0 0 15px">pp</p><div style="float:left;width:40px;height:30px"></div><div id="m" style="clear:both"></div><div>x</div></div>'     => [78, 63],
-      '<div style="width:200px"><div style="float:left;width:50px;height:50px"></div><div style="clear:both;margin:10px 0 25px"></div><p id="m" style="margin:16px 0">p</p></div>' => [75, 65],
-      '<div style="width:300px;overflow:hidden"><div style="float:left;width:100px;height:60px"></div><div id="m" style="clear:left;margin:20px 0"></div></div>'                   => [80, 60]
-    }.each do |body, (shared, chrome)|
+      '<div style="width:200px"><div style="float:left;width:50px;height:50px"></div><div style="clear:both;margin-top:12px"></div><div id="m">x</div></div>'                      => 50,
+      '<div style="width:200px"><p style="margin:0 0 15px">pp</p><div style="float:left;width:40px;height:30px"></div><div id="m" style="clear:both"></div><div>x</div></div>'     => 63,
+      '<div style="width:200px"><div style="float:left;width:50px;height:50px"></div><div style="clear:both;margin:10px 0 25px"></div><p id="m" style="margin:16px 0">p</p></div>' => 65,
+      '<div style="width:300px;overflow:hidden"><div style="float:left;width:100px;height:60px"></div><div id="m" style="clear:left;margin:20px 0"></div></div>'                   => 60
+    }.each do |body, y|
       expect_layout(body)
-      expect_shared_gap(laid_out_rect(body)[1], shared: shared, chrome: chrome, what: "#{body}: #m y")
+      expect(laid_out_rect(body)[1]).to eq(y), body
     end
   end
 
@@ -740,6 +739,22 @@ RSpec.describe 'native layout float' do
         [[100, 0, 0, 0], [100, 0, 0, 0]],
       '<div style="width:200px"><b class="m" style="position:absolute">b</b><div style="float:left;width:50px;height:20px"></div>c</div>' =>
         [[50, 0, 10, 22]]
+    )
+  end
+
+  # An empty box that clears (a hand-written clearfix) goes to the bottom of the floats and no lower: the margin above it
+  # stays above it, and its own start a run of their own there, in the block's height (CSS 2.2 §8.3.1, §9.5.2). Past the
+  # floats already, it takes no clearance, and its margins collapse as any do.
+  it 'puts an empty box that clears at the bottom of the floats, whatever margin is above it' do
+    page = lambda {|clearing, float: 60, after: '', margin: 12|
+      %(<div style="width:200px"><div style="float:left;width:50px;height:#{float}px"></div><p style="margin:0 0 #{margin}px">text</p><div class="m" style="clear:both;#{clearing}"></div>#{after}</div><div class="m">after</div>)
+    }
+    expect_boxes(
+      page.call('')                                                                             => [[0, 60, 200, 0], [0, 60, 300, 22]],
+      page.call('margin:10px 0 25px')                                                           => [[0, 60, 200, 0], [0, 75, 300, 22]],
+      page.call('margin:10px 0 20px', after: '<p class="m" style="margin:15px 0">x</p>')        => [[0, 60, 200, 0], [0, 70, 200, 22], [0, 107, 300, 22]],
+      page.call('', margin: 45)                                                                 => [[0, 67, 200, 0], [0, 67, 300, 22]],
+      page.call('', float: 25)                                                                  => [[0, 34, 200, 0], [0, 34, 300, 22]]
     )
   end
 
