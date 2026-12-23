@@ -657,17 +657,29 @@ fn positioned(arena: &RealmArena, id: NodeId) -> bool {
 
 // …and where the page's scrolling has carried it to: in VIEWPORT coordinates, untransformed.
 pub(crate) fn laid_out_box(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
-    let [x, y, w, h] = placed_box(arena, id)?;
-    let [sx, sy] = scroll_shift(arena, id);
-    Some([x - sx, y - sy, w, h])
+    Some(Frame::Viewport.of(arena, id, placed_box(arena, id)?))
+}
+// The coordinates a box is asked in: the viewport's, or the page's as it was laid out, which no scrolling moves.
+#[derive(Clone, Copy)]
+pub(crate) enum Frame {
+    Viewport,
+    Page,
+}
+impl Frame {
+    // Rect `[x, y, w, h]` of `id`, of the page as it was laid out.
+    pub(crate) fn of(self, arena: &RealmArena, id: NodeId, [x, y, w, h]: [f64; 4]) -> [f64; 4] {
+        let [sx, sy] = match self {
+            Frame::Viewport => scroll_shift(arena, id),
+            Frame::Page => [0.0; 2],
+        };
+        [x - sx, y - sy, w, h]
+    }
 }
 
 // …with its own size: what its transform goes by (Chrome and Firefox: `scale(0.5)` of a box in two columns, each 192px wide,
 // is about 96px in).
-fn reference_box(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
-    let [x, y, w, h] = own_box(arena, id)?;
-    let [sx, sy] = scroll_shift(arena, id);
-    Some([x - sx, y - sy, w, h])
+fn reference_box(arena: &RealmArena, id: NodeId, frame: Frame) -> Option<[f64; 4]> {
+    Some(frame.of(arena, id, own_box(arena, id)?))
 }
 
 // ── transforms ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -721,15 +733,15 @@ pub(crate) fn transform_chain(arena: &RealmArena, id: NodeId) -> Option<M4> {
         if let Some(&known) = memo(arena).chains.get(&of) {
             break known;
         }
-        let mut m = transform_step(arena, of);
+        let mut m = transform_step(arena, of, Frame::Viewport);
         let mut at = of;
         let flattened = loop {
             let Some(up) = render_parent(arena, at).filter(|&n| arena.get(n).is_some_and(|n| n.kind == NodeKind::Element)) else { break None };
-            let crossed = cross_into(arena, up, m);
+            let crossed = cross_into(arena, up, m, Frame::Viewport);
             if m.is_none() || !shares_context(arena, up) {
                 break Some((up, crossed));
             }
-            m = composed(transform_step(arena, up), crossed);
+            m = composed(transform_step(arena, up, Frame::Viewport), crossed);
             at = up;
         };
         let Some((up, crossed)) = flattened else {
@@ -751,12 +763,12 @@ pub(crate) fn transform_chain(arena: &RealmArena, id: NodeId) -> Option<M4> {
 // it, an identity transform too (Chrome: a plain child of a `perspective` box is visible, a `translateZ(0)` one is not).
 // None where nothing transforms it.
 pub(crate) fn unflattened_chain(arena: &RealmArena, id: NodeId) -> Option<M4> {
-    let mut m = transform_step(arena, id);
+    let mut m = transform_step(arena, id, Frame::Viewport);
     let mut transformed = declares_transform(arena, id);
     let mut at = id;
     while let Some(up) = render_parent(arena, at).filter(|&n| arena.get(n).is_some_and(|n| n.kind == NodeKind::Element)) {
-        let perspective = if transformed { perspective_step(arena, up) } else { None };
-        for step in [perspective, transform_step(arena, up)].into_iter().flatten() {
+        let perspective = if transformed { perspective_step(arena, up, Frame::Viewport) } else { None };
+        for step in [perspective, transform_step(arena, up, Frame::Viewport)].into_iter().flatten() {
             m = Some(m.map_or(step, |inner| multiply(&step, &inner)));
         }
         transformed |= declares_transform(arena, up);
@@ -773,9 +785,9 @@ fn declares_transform(arena: &RealmArena, node: NodeId) -> bool {
         && !is_boxless(arena, node, &style)
         && !non_replaced_inline(arena, node, &style)
 }
-fn cross_into(arena: &RealmArena, node: NodeId, m: Option<M4>) -> Option<M4> {
+fn cross_into(arena: &RealmArena, node: NodeId, m: Option<M4>, frame: Frame) -> Option<M4> {
     let mut m = m?;
-    if let Some(p) = perspective_step(arena, node) {
+    if let Some(p) = perspective_step(arena, node, frame) {
         m = multiply(&p, &m);
     }
     Some(if shares_context(arena, node) { m } else { flatten(&m) })
@@ -818,9 +830,9 @@ fn will_change_groups(b: &style::properties::style_structs::Box) -> bool {
     names.split(", ").any(|n| GROUPING.contains(&n))
 }
 
-// The parent's `perspective`, about its `perspective-origin`, in viewport coordinates — None for `none` (a negative depth
+// The parent's `perspective`, about its `perspective-origin`, in the coordinates of `frame` — None for `none` (a negative depth
 // is no value; zero is one, floored at a pixel as the function is).
-fn perspective_step(arena: &RealmArena, node: NodeId) -> Option<M4> {
+fn perspective_step(arena: &RealmArena, node: NodeId, frame: Frame) -> Option<M4> {
     use style::values::generics::box_::Perspective;
     let style = box_style(arena, node)?;
     let b = style.get_box();
@@ -828,7 +840,7 @@ fn perspective_step(arena: &RealmArena, node: NodeId) -> Option<M4> {
     if is_boxless(arena, node, &style) {
         return None;
     }
-    let [x, y, w, h] = reference_box(arena, node)?;
+    let [x, y, w, h] = reference_box(arena, node, frame)?;
     let origin = &b.perspective_origin;
     let ox = resolve(&origin.horizontal, w);
     let oy = resolve(&origin.vertical, h);
@@ -843,9 +855,9 @@ fn perspective_step(arena: &RealmArena, node: NodeId) -> Option<M4> {
 // leaves `a:hover { transform: translateY(-1px) }` measuring where the link is), or one that generates no box.
 // …and a `<foreignObject>`'s the map its box is drawn under inside its `<svg>` (svg_geometry.rs `foreign_step`), its own
 // transform and its containers' in it.
-fn transform_step(arena: &RealmArena, node: NodeId) -> Option<M4> {
+fn transform_step(arena: &RealmArena, node: NodeId, frame: Frame) -> Option<M4> {
     if arena.get(node).is_some_and(crate::svg_geometry::is_foreign_object) {
-        let [a, b, c, d, e, f] = crate::svg_geometry::foreign_step(arena, node)?;
+        let [a, b, c, d, e, f] = crate::svg_geometry::foreign_step(arena, node, frame)?;
         return Some([a, b, 0.0, 0.0, c, d, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, e, f, 0.0, 1.0]);
     }
     let style = box_style(arena, node)?;
@@ -857,7 +869,7 @@ fn transform_step(arena: &RealmArena, node: NodeId) -> Option<M4> {
     if is_boxless(arena, node, &style) || non_replaced_inline(arena, node, &style) {
         return None;
     }
-    let [x, y, w, h] = reference_box(arena, node)?;
+    let [x, y, w, h] = reference_box(arena, node, frame)?;
     let reference = euclid::default::Rect::new(
         euclid::default::Point2D::origin(),
         euclid::default::Size2D::new(Length::new(w as f32), Length::new(h as f32)),
@@ -1221,8 +1233,8 @@ pub(crate) fn clip_boxes(arena: &RealmArena, id: NodeId, own: bool) -> Vec<ClipB
 // ── the scrollable overflow region ─────────────────────────────────────────────────────────────────────────────
 // `scrollWidth` / `scrollHeight` (css-overflow-3 §3): how far the box's content reaches from the edge it scrolls FROM.
 // Each box's EXTENT — its own box unioned with what the boxes it is the containing block of reach, one that clips taken at
-// its own box in the axes it clips, a fixed one not at all — is kept in the memo, so a read is no walk of the subtree it
-// measures.
+// its own box in the axes it clips, a transformed one where its transform puts it, a fixed one not at all — is kept in the
+// memo, so a read is no walk of the subtree it measures.
 #[derive(Clone, Copy)]
 pub(crate) struct Extent {
     // The union with the box's own border box as its seed, `[left, top, right, bottom]`…
@@ -1286,7 +1298,7 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
             escaping.push(c);
             continue;
         }
-        if let Some(reach) = clipped_reach(arena, c, b) {
+        if let Some(reach) = clipped_reach(arena, id, c, b) {
             union(&mut e.outer, reach);
             union(&mut e.kids, reach);
         }
@@ -1308,7 +1320,7 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
     escaping.retain(|&c| {
         let further = Some(id) != arena.layout_root && !held(c);
         if !further {
-            if let Some(reach) = clipped_reach(arena, c, arena.get(c).and_then(|n| laid(arena, n))) {
+            if let Some(reach) = clipped_reach(arena, id, c, arena.get(c).and_then(|n| laid(arena, n))) {
                 union(&mut e.outer, reach);
                 union(&mut e.kids, reach);
             }
@@ -1320,7 +1332,7 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
     if Some(id) == arena.layout_root {
         for &t in arena.top_layer.iter().filter(|&&t| t != id) {
             let b = arena.get(t).and_then(|n| laid(arena, n));
-            if let Some(reach) = b.filter(|b| !is_fixed(b)).and_then(|_| clipped_reach(arena, t, b)) {
+            if let Some(reach) = b.filter(|b| !is_fixed(b)).and_then(|_| clipped_reach(arena, id, t, b)) {
                 union(&mut e.outer, reach);
                 union(&mut e.kids, reach);
             }
@@ -1340,10 +1352,12 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
     }
     Some(e)
 }
-// How far a box `c` (laid out as `b`) reaches as the content of the box around it: what it holds — but content that
-// overflows a CLIPPING box is scrollable within it, in the axes it clips, and no content of what is around it (Chrome, a
-// 200px `overflow: auto` box over 2400px of rows gives html / body / box 681 / 200 / 2400).
-fn clipped_reach(arena: &RealmArena, c: NodeId, b: Option<&Box>) -> Option<[f64; 4]> {
+// How far a box `c` (laid out as `b`) reaches as the content of the box `around` it: what it holds, where its transform
+// puts it (CSS Overflow 3 §2.2, "accounting for transforms by projecting each box onto the plane of the element") — None
+// where that is nowhere — but content that overflows a CLIPPING box is scrollable within it, in the axes it clips, and no
+// content of what is around it (Chrome, a 200px `overflow: auto` box over 2400px of rows gives html / body / box 681 / 200
+// / 2400).
+fn clipped_reach(arena: &RealmArena, around: NodeId, c: NodeId, b: Option<&Box>) -> Option<[f64; 4]> {
     let mut reach = on_deep_stack(|| extent(arena, c))?.outer;
     if let Some(b) = b.filter(|b| b.clip & (crate::layout::CLIP_X | crate::layout::CLIP_Y) != 0) {
         if b.clip & crate::layout::CLIP_X != 0 {
@@ -1352,6 +1366,10 @@ fn clipped_reach(arena: &RealmArena, c: NodeId, b: Option<&Box>) -> Option<[f64;
         if b.clip & crate::layout::CLIP_Y != 0 {
             [reach[1], reach[3]] = [b.y, b.y + b.h];
         }
+    }
+    if let Some(m) = cross_into(arena, around, transform_step(arena, c, Frame::Page), Frame::Page) {
+        let [l, t, r, b] = reach;
+        reach = corners(transformed_rect(&m, [l, t, r - l, b - t]));
     }
     Some(reach)
 }
@@ -1364,7 +1382,7 @@ pub(crate) fn reach(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
     let mut all = extent(arena, id)?.outer;
     let escaping = memo(arena).escaping.get(&id).cloned().unwrap_or_default();
     for c in escaping {
-        if let Some(reach) = clipped_reach(arena, c, arena.get(c).and_then(|n| laid(arena, n))) {
+        if let Some(reach) = clipped_reach(arena, id, c, arena.get(c).and_then(|n| laid(arena, n))) {
             union(&mut all, reach);
         }
     }
@@ -1494,7 +1512,7 @@ fn stitched_reach(arena: &RealmArena, id: NodeId) -> Option<([f64; 4], [f64; 4])
         }
         match arena.stitched.get(&c) {
             // (…one moved whole, with all it has)
-            Some(s) if !s.open => if let (Some([x, y, ..]), Some([l, t, r, b])) = (placed_box(arena, c), clipped_reach(arena, c, b)) {
+            Some(s) if !s.open => if let (Some([x, y, ..]), Some([l, t, r, b])) = (placed_box(arena, c), clipped_reach(arena, id, c, b)) {
                 let [dx, dy] = [s.rect[0] - x, s.rect[1] - y];
                 union(&mut reach, [l + dx, t + dy, r + dx, b + dy]);
             },

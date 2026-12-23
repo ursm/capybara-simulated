@@ -7279,14 +7279,6 @@ css/css-multicol/multicol-nested-margin-004.xht:
 - "== css/css-multicol/multicol-nested-margin-004-ref.xht"
 css/css-multicol/multicol-nested-margin-005.xht:
 - "== css/css-multicol/multicol-nested-margin-004-ref.xht"
-css/css-multicol/multicol-overflow-positioned-transform-001.html:
-- Check scrollHeight before and after transform chage
-- Check scrollWidth and scrollHeight before and after transform chage
-- Check scrollWidth before and after transform chage
-css/css-multicol/multicol-overflow-transform-001.html:
-- Check scrollHeight before and after transform chage
-- Check scrollWidth and scrollHeight before and after transform chage
-- Check scrollWidth before and after transform chage
 css/css-multicol/multicol-rule-002.xht:
 - "== css/css-multicol/multicol-rule-ref.xht"
 css/css-multicol/multicol-rule-fraction-003.xht:

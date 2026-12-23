@@ -25,6 +25,7 @@ use crate::canvas_path::Ring;
 use crate::clip_path::{Clips, Left};
 use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeData, NodeId, NodeKind, RealmArena};
+use crate::geometry::Frame;
 
 // An affine map `[a, b, c, d, e, f]`: (x, y) → (a·x + c·y + e, b·x + d·y + f).
 pub(crate) type Affine = [f64; 6];
@@ -411,7 +412,10 @@ pub(crate) fn root_map(arena: &RealmArena, svg: NodeId, w: f64, h: f64) -> Optio
 }
 // The outer `<svg>`'s content box in viewport coordinates — its layout box less its borders and padding.
 pub(crate) fn content_box(arena: &RealmArena, svg: NodeId) -> Option<[f64; 4]> {
-    let [x, y, w, h] = crate::geometry::laid_out_box(arena, svg)?;
+    content_box_in(arena, svg, Frame::Viewport)
+}
+fn content_box_in(arena: &RealmArena, svg: NodeId, frame: Frame) -> Option<[f64; 4]> {
+    let [x, y, w, h] = frame.of(arena, svg, crate::geometry::placed_box(arena, svg)?);
     // (…its edges padding, border and margin, each top / right / bottom / left)
     let e = crate::geometry::edges(arena, svg).unwrap_or([0.0; 12]);
     Some([x + e[7] + e[3], y + e[4] + e[0], (w - e[5] - e[7] - e[1] - e[3]).max(0.0), (h - e[4] - e[6] - e[0] - e[2]).max(0.0)])
@@ -524,13 +528,13 @@ pub(crate) fn foreign_lengths(arena: &RealmArena, id: NodeId, outer: NodeId, s: 
         _ => None,
     }
 }
-// …and that map, in viewport coordinates: out of its zoom, and through its transform and its ancestors' to the content
+// …and that map, in the coordinates of `frame`: out of its zoom, and through its transform and its ancestors' to the content
 // box. None where that is no map at all.
-pub(crate) fn foreign_step(arena: &RealmArena, id: NodeId) -> Option<Affine> {
+pub(crate) fn foreign_step(arena: &RealmArena, id: NodeId, frame: Frame) -> Option<Affine> {
     let outer = outer_svg(arena, id)?;
     let (m, _) = user_map(arena, id, outer)?;
     let m = then(&m, &scaling(1.0 / zoom_of(style(arena, id).as_deref())));
-    let [x, y, _, _] = content_box(arena, outer)?;
+    let [x, y, _, _] = content_box_in(arena, outer, frame)?;
     (m != IDENTITY).then(|| then(&then(&translation(x, y), &m), &translation(-x, -y)))
 }
 

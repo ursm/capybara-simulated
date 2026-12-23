@@ -486,6 +486,47 @@ RSpec.describe 'the scrollable overflow region' do
     expect(session.evaluate_script('[[20, 20], [100, 20]].map(([x, y]) => document.elementFromPoint(x, y).id)')).to eq(['c', ''])
   end
 
+  # A transformed box is scrollable overflow where its transform puts it, with what it holds — the box it was laid out as stays
+  # in the flow, and what is transformed inside a clip stays in the clip (CSS Overflow 3 §2.2).
+  it 'counts a transformed box where its transform puts it' do
+    expect_regions(
+      '<div class="m" style="overflow:auto;width:100px;height:100px"><div style="width:50px;height:50px;transform:translate(100px,80px)"></div></div>' =>
+        [[150, 130]],
+      '<div class="m" style="overflow:auto;width:100px;height:100px"><div style="width:50px;height:50px;transform:scale(4)"></div></div>' =>
+        [[125, 125]],
+      '<div class="m" style="overflow:auto;width:100px;height:100px"><div style="width:150px;height:150px;transform:scale(.5)"></div></div>' =>
+        [[150, 150]],
+      '<div class="m" style="overflow:auto;width:100px;height:100px"><div style="transform:translate(50px,20px)"><div style="width:90px;height:150px"></div></div></div>' =>
+        [[150, 170]],
+      '<div class="m" style="overflow:auto;width:100px;height:100px"><div style="overflow:hidden;width:90px;height:50px"><div style="width:400px;height:300px;transform:translate(60px,70px)"></div></div></div>' =>
+        [[100, 100]],
+      '<div style="width:50px;height:50px;transform:translate(2000px,3000px)"></div>' =>
+        [[2050, 3050]],
+      '<div style="position:absolute;left:100%;width:50px;height:50px;transform:translate(-100%,0)"></div>' =>
+        [[1024, 768]]
+    )
+  end
+
+  # …wherever the page or the box is scrolled to: what a box holds is as large (Chrome and Firefox).
+  it 'counts a transformed box alike however far it is scrolled' do
+    html = <<~HTML
+      <!DOCTYPE html><meta charset="utf-8">
+      <body style="margin:0;height:3000px"><div id="m" style="overflow:auto;width:100px;height:100px;perspective:400px">
+      <div style="height:200px;transform:scale(1.5)"></div></div></body>
+    HTML
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [html]] })
+    session.visit '/'
+    sizes = session.evaluate_script(<<~JS)
+      [[0, 0], [70, 0], [70, 90], [0, 20]].map(([page, box]) => {
+        scrollTo(0, page);
+        m.scrollTop = box;
+        m.firstElementChild.style.paddingTop = `${page % 7}px`; // (…laid out again where it is scrolled to)
+        return [m.scrollWidth, m.scrollHeight];
+      })
+    JS
+    expect(sizes).to eq([[125, 250]] * 4)
+  end
+
   # An absolutely positioned box is scrollable overflow of its containing block, and of no box in between.
   it 'counts an out-of-flow box in its containing block alone' do
     expect_regions(
