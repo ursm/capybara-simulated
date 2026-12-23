@@ -6781,7 +6781,6 @@ fn measure_contents(
     let cr = content_left_rel + content_w;
     let mut own = FloatCtx::new();
     let ctx: &mut FloatCtx = if n.starts_bfc { &mut own } else { fc };
-    let inherited = ctx.items.len(); // (…the floats it was handed, before its own)
 
     let mut top_m = CMargin::of(Input::m(n.mt));
     let mut cursor = content_top_rel; // relative border-box bottom of the last non-collapse-through child
@@ -6872,6 +6871,31 @@ fn measure_contents(
         if std::mem::take(&mut after_spanner) {
             cursor += pending.value();
             pending = CMargin::new();
+        }
+        // This child laid out among the floats of this block, read in its own frame, `$w` wide with its left edge at `$x`: where
+        // `$at` puts it by its margin — `$alone`'s at first, what it came to with no float around it. A first descendant that a
+        // float pushes down keeps its margin to itself, which only the floats tell: where its margin among them puts it
+        // elsewhere it is laid out there, and stays, whatever its margin comes to there (Chrome and Firefox: beside a float
+        // that ends above where the margin would have put it, that margin is spent).
+        macro_rules! measure_among_floats {
+            ($alone:expr, $x:expr, $w:expr, $at:expr) => {{
+                let alone: MInfo = $alone;
+                let mut y = $at(&alone);
+                let mut again = true;
+                loop {
+                    let mut inner = FloatCtx { items: ctx.items.iter().map(|f| f.shifted(-$x, -y)).collect() };
+                    let placed = inner.items.len();
+                    let cm = measure(c, $w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut inner, 0.0, 0.0);
+                    if cm.collapse_through != alone.collapse_through || boxes[c].w != $w {
+                        failed.set(true);
+                    }
+                    let to = $at(&cm);
+                    if (to - y).abs() <= 0.01 || !std::mem::take(&mut again) {
+                        break (y, cm, inner.items.split_off(placed));
+                    }
+                    y = to;
+                }
+            }};
         }
         // Where a box that starts its own context goes beside the floats `$floats` from `$cy` down (§9.5): the first y, of
         // that and the float bottoms below it, where the border box fits the band the floats leave over its whole height —
@@ -7018,21 +7042,20 @@ fn measure_contents(
                     // separates whatever its geometry, an INHERITED one only where it reaches below the box.
                     // Reading the second like the first is a bounded KNOWN GAP: making it geometric means making
                     // the margin HOIST geometric, and that runs before a single float is placed.
-                    let y0 = if first && top_open {
-                        if !cn.takes_clearance {
-                            top_m.merge(cm.top);
-                        }
-                        content_top_rel
-                    } else {
-                        pending.merge(cm.top_only);
-                        cursor + pending.value()
+                    let hoists = first && top_open;
+                    let at = |cm: &MInfo| {
+                        let y0 = if hoists { content_top_rel } else { cursor + pending.peek(cm.top_only) };
+                        clearance_y(&ctx.items, y0, cn.clear)
                     };
-                    let y = clearance_y(&ctx.items, y0, cn.clear);
                     // One that starts its own context meets the floats only as the band they leave at the
                     // clearance line: placed there exactly as the BFC arm below places one from the flow. Past
                     // every float that band is the whole content width — auto margins and legacy alignment
                     // included — and the measure above already laid it out in it.
                     if cn.starts_bfc {
+                        let y = at(&cm);
+                        if hoists && !cn.takes_clearance {
+                            top_m.merge(cm.top);
+                        }
                         if y < floats_bottom(&ctx.items) {
                             let (y, cm) = place_beside_floats!(find_beside_floats!(&ctx.items, y));
                             boxes[c].y = y;
@@ -7064,19 +7087,15 @@ fn measure_contents(
                     let child_w = width_in(c, content_w);
                     let across = block_child_across(&n, &cn, content_left_rel, content_left_rel + content_w, child_w);
                     let cx = across.x;
-                    let mut inner = FloatCtx { items: ctx.items.iter().map(|f| f.shifted(-cx, -y)).collect() };
-                    let placed = inner.items.len();
-                    let cm2 = measure(c, child_w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut inner, 0.0, 0.0);
-                    // (The same backstops the general path keeps: a margin the floats changed, or a used width
-                    // the measure settled for itself, and the frame the floats were read in is stale.)
-                    if cm2.collapse_through || cm2.top_only.value() != cm.top_only.value() || boxes[c].w != child_w {
-                        failed.set(true);
+                    let (y, cm, floats) = measure_among_floats!(cm, cx, child_w, at);
+                    if hoists && !cn.takes_clearance {
+                        top_m.merge(cm.top);
                     }
                     boxes[c].place_across(across);
                     boxes[c].y = y;
-                    ctx.items.extend(inner.items[placed..].iter().map(|f| f.shifted(cx, y)));
+                    ctx.items.extend(floats.iter().map(|f| f.shifted(cx, y)));
                     cursor = y + boxes[c].h;
-                    pending = cm2.bottom;
+                    pending = cm.bottom;
                     all_children_through = false;
                     has_child = true;
                     first = false;
@@ -7089,21 +7108,14 @@ fn measure_contents(
                 // folding a descendant's through, so its collapsed top is deterministic.
                 let t_top = CMargin::of(Input::m(cn.mt));
                 let found = if first && top_open {
-                    // (…a first child a float of this block's pushes down has clearance in effect: its margin is no part of
-                    // the block's, and is counted from the block's top — Chrome and Firefox both. Asked of this block's own
-                    // floats, as the measure that asks its margin has no other in hand —
-                    // and only of one that all the floats around it do push down, as those alone push it no further.)
+                    // (…a first child a float pushes down has clearance in effect: its margin is no part of the block's, and
+                    // is spent on the way down — Chrome and Firefox both. What asks for that margin with no float in hand
+                    // asks again among them: `measure_among_floats!`.)
                     let found = find_beside_floats!(&ctx.items, content_top_rel);
-                    if found.0 > content_top_rel && ctx.items.len() > inherited {
-                        let clears = inherited == 0 || find_beside_floats!(&ctx.items[inherited..], content_top_rel).0 > content_top_rel;
-                        if !clears {
-                            top_m.merge(t_top);
-                        }
-                        find_beside_floats!(&ctx.items, content_top_rel + if clears { t_top.value() } else { 0.0 })
-                    } else {
+                    if found.0 <= content_top_rel {
                         top_m.merge(t_top);
-                        found
                     }
+                    found
                 } else {
                     pending.merge(t_top);
                     find_beside_floats!(&ctx.items, cursor + pending.value())
@@ -7190,37 +7202,25 @@ fn measure_contents(
         } else {
             Some(measure_flowed(c, child_w, inputs, runs, run_texts, grids, children, boxes, failed, &mut sub))
         };
-        let cy = match &probe {
-            None => content_top_rel,
-            Some(p) => cursor + pending.peek(p.top_only),
-        };
         // In an rtl block the in-flow children start at the RIGHT content edge (r1): the child's own right
         // edge sits at content_right - margin_right, so its left is that minus its width. A block that fills
         // the width lands back at content_left + margin_left, so this covers both.
         let across = block_child_across(&n, &cn, content_left_rel, content_left_rel + content_w, child_w);
         let cx = across.x;
+        let mut among = None; // (…where it is among the floats: `measure_among_floats!`)
         let cm = if !ctx.items.is_empty() {
-            let mut inner = FloatCtx { items: ctx.items.iter().map(|f| f.shifted(-cx, -cy)).collect() };
-            let placed = inner.items.len();
-            let cm2 = measure(c, child_w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut inner, 0.0, 0.0);
-            // The floats were translated to the position the probe's margin gave the box; if this measure
-            // would put it anywhere else, that translation is stale and so is everything laid out against it.
-            // A BACKSTOP, and deliberately so: a margin that depends on the floats around it is the thing
-            // this design cannot have, and the one case known to produce one — a cleared descendant, whose
-            // margin would depend on whether the floats were in hand — is answered on the record instead
-            // (`takes_clearance`). Nothing known reaches this; it stays because the alternative to a decline
-            // here is a box laid out against a frame nobody believes.
-            // It compares the POSITION rather than the margins on purpose: a run joins `pos` and `neg`
-            // independently, so two different margin sets can share a value and still place the box
-            // differently — reading `CMargin::value()` here would be 10px of silent wrongness.
-            if let Some(p) = probe {
-                let cy2 = cursor + pending.peek(cm2.top_only);
-                if cm2.collapse_through != p.collapse_through || (cy2 - cy).abs() > 0.01 {
-                    failed.set(true);
+            let (y, cm, floats) = match probe {
+                Some(alone) => measure_among_floats!(alone, cx, child_w, |cm: &MInfo| cursor + pending.peek(cm.top_only)),
+                None => {
+                    let mut inner = FloatCtx { items: ctx.items.iter().map(|f| f.shifted(-cx, -content_top_rel)).collect() };
+                    let placed = inner.items.len();
+                    let cm = measure(c, child_w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut inner, 0.0, 0.0);
+                    (content_top_rel, cm, inner.items.split_off(placed))
                 }
-            }
-            sub.items = inner.items.split_off(placed);
-            cm2
+            };
+            sub.items = floats;
+            among = Some(y);
+            cm
         } else {
             match probe {
                 Some(p) => p,
@@ -7275,7 +7275,7 @@ fn measure_contents(
             // Place at the run ABOVE the child's own bottom (top_only) — for a through child that is its
             // top margin only, so its bottom does not push it down; for a normal child top_only == top.
             pending.merge(cm.top_only);
-            let y = cursor + pending.value();
+            let y = among.unwrap_or(cursor + pending.value());
             boxes[c].y = y;
             if cm.collapse_through {
                 pending.merge(cm.bottom); // then the child's bottom folds on to the next sibling

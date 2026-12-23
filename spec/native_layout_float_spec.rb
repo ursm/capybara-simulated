@@ -758,6 +758,34 @@ RSpec.describe 'native layout float' do
     )
   end
 
+  # Whether a first child's margin is its parent's is asked of the parent's own floats, where they would be alone: the measure
+  # that asks has no float of a box around it in hand, and a page the two answered apart on was not laid out at all.
+  it 'keeps the margin of a first child a float pushes down, its own block\'s or one of a box around it' do
+    expect_boxes(
+      '<div style="width:200px"><div style="float:left;width:150px;height:50px"></div><p style="margin:0;height:15px"></p><div class="m"><div style="float:left;width:100px;height:60px"></div><div class="m" style="overflow:hidden;width:150px;height:15px;margin-top:10px"></div></div></div>' =>
+        [[0, 15, 200, 110], [0, 110, 150, 15]],
+      '<div style="width:200px"><div style="float:left;width:30px;height:90px"></div><p style="margin:0;height:15px"></p><div class="m"><div style="float:left;width:20px;height:40px"></div><div style="float:left;width:160px;height:50px"></div><div class="m" style="overflow:hidden;width:60px;height:15px;margin-top:10px"></div></div></div>' =>
+        [[0, 25, 200, 15], [50, 25, 60, 15]],
+      '<div style="width:200px"><div style="float:left;width:120px;height:40px"></div><div class="m"><div class="m" style="overflow:hidden;margin-top:20px;width:100px;height:15px"></div></div></div>' =>
+        [[0, 0, 200, 55], [0, 40, 100, 15]],
+      '<div style="width:200px"><p style="margin:0;height:9px"></p><div style="float:left;width:20px;height:40px"></div><div style="float:left;clear:left;width:150px;height:55px"></div><div class="m"><div class="m" style="overflow:hidden;margin-top:20px;width:100px;height:35px"></div></div></div>' =>
+        [[0, 9, 200, 35], [20, 9, 100, 35]]
+    )
+  end
+
+  # …and that margin is spent on the way down: the box stands at the floats' bottom, however large it is or below zero.
+  it 'spends the margin of a first child a float pushes down' do
+    page = lambda {|margin|
+      %(<div style="width:200px"><div class="m"><div style="float:right;width:40px;height:20px"></div><div class="m" style="overflow:hidden;width:190px;height:10px;margin-top:#{margin}px"></div></div></div>)
+    }
+    expect_boxes(
+      page.call(30)  => [[0, 0, 200, 30], [0, 20, 190, 10]],
+      page.call(-10) => [[0, 0, 200, 30], [0, 20, 190, 10]],
+      '<div style="display:flow-root;width:200px"><div style="float:right;width:40px;height:50px"></div><div class="m" style="margin-top:40px"><div class="m" style="overflow:hidden;width:190px;height:10px;margin-top:30px"></div></div></div>' =>
+        [[0, 40, 200, 20], [0, 50, 190, 10]]
+    )
+  end
+
   # The band beside stacked floats is taken over the least height the box can have, whatever its width — which the height an
   # item of a flex container's column declares is not where its `flex-basis` sizes it, nor the heights of a wrapping column's
   # items one on top of the other.
