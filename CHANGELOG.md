@@ -61,6 +61,7 @@
   as its `aspect-ratio` makes of it.
 - **`field-sizing: content`**: a `<textarea>`, a text field or a `<select>` is as large as what it shows, and grows and
   shrinks with it.
+- A list box whose options have a percentage padding is as tall as they are.
 - `elementFromPoint` over an option of a list box answers the option, and a click at a point of the box lands on it, as in
   a browser.
 - A script that nests elements tens of thousands deep no longer crashes the process, and neither does a style sheet's

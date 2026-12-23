@@ -322,6 +322,38 @@ RSpec.describe 'the layout of form controls' do
     expect(hits).to eq(%w[o g l d])
   end
 
+  # …and as many of its tallest row high, a percentage padding of the rows that of its width there (Chrome 95.3 — and 212.4,
+  # 292.4 and 148.4, its scroll bar's 15px out of the width; Firefox 125.6 in its larger font, 222.8, 302.8 and 158.8).
+  it "sizes a list box by its rows' percentage padding" do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><style>body{margin:0} select{display:block} option{padding-block:10%}</style>
+      <select size=4><option>alpha<option>b</select>
+      <select size=4 style="width:200px"><option>alpha<option>b</select>
+      <div style="display:flex;width:300px"><select size=4 style="flex:1"><option>alpha<option>b</select></div>
+      <div style="width:120px"><select size=4 style="width:200px;max-width:100%"><option>alpha<option>b</select></div>
+      <select size=4 style="width:300px;scrollbar-width:none"><option style="padding-block:calc(10% - 20px)">a</select>
+      <select size=4 style="width:300px;scrollbar-width:none"><option style="padding-block:min(10%,5px)">a</select>
+      <select size=4 style="width:300px;scrollbar-width:none"><option style="box-sizing:border-box;height:50px">a</select>
+      <select size=4 style="width:300px;scrollbar-width:none;max-height:min-content"><option>alpha<option>b</select>
+      <select size=4 style="width:300px;scrollbar-width:none;height:10px;min-height:min-content"><option>alpha<option>b</select>
+      <div style="display:flex;flex-direction:column;width:300px"><select size=4 style="scrollbar-width:none;max-height:min-content"><option>a</select></div>
+    HTML
+    s.visit '/'
+    expect(s.evaluate_script('[...document.querySelectorAll("select")].map((e) => Math.round(e.getBoundingClientRect().height * 10) / 10)')).to eq([95.3, 224.4, 304.4, 160.4, 144.4, 106, 240.4, 304.4, 304.4, 304.4])
+    # (…a vertical one as wide, at its height: Chrome 95.3 and 304.4, 38.6 and 300 tall)
+    expect(s.evaluate_script("[...document.querySelectorAll('select')].slice(0, 2).map((e, i) => { e.style.cssText = 'scrollbar-width:none;writing-mode:vertical-lr;' + (i ? 'height:300px' : ''); return Math.round(e.getBoundingClientRect().width * 10) / 10; })")).to eq([95.3, 304.4])
+  end
+
+  # (Chrome and Firefox: the control's own height for a list box, no bound at all for these others.)
+  it 'bounds a control by the height of its content' do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><style>* {height:10px;min-height:min-content} html, body, head {height:auto} option {height:auto}</style>
+      <input type=range><meter></meter><progress></progress><iframe></iframe><input type=range style="height:300px;min-height:0;max-height:min-content">
+    HTML
+    s.visit '/'
+    expect(s.evaluate_script('[...document.body.children].map((e) => e.clientHeight)')).to eq([10, 10, 10, 150, 300])
+  end
+
   # …so a click on a multiple select lands on the option at its centre, and picks that alone, as a press in the list does;
   # an element click of an option toggles it, as WebDriver's does, and so does one with the control key held (Chrome).
   it 'picks the option of a list box a click lands on' do
