@@ -4726,7 +4726,15 @@ pub(crate) struct NaturalSize {
     pub(crate) view_box: Option<(f64, f64)>,
 }
 
+// The density an infinite one — an image's of a source size of 0 — divides a natural size by: one that leaves it 0 to the
+// layout (`NaturalSize::own`), and its ratio, which both browsers go on sizing and fitting the image by.
+const DENSEST: f64 = 1e30;
+
 impl NaturalSize {
+    // The length `v`, a natural dimension, is on its own: 0 where it is one of an image infinitely dense.
+    pub(crate) fn own(v: f64) -> f64 {
+        if v < 1e-15 { 0.0 } else { v }
+    }
     // A raster image's.
     pub(crate) fn sized(width: f64, height: f64) -> NaturalSize {
         NaturalSize { width: Some(width), height: Some(height), view_box: None }
@@ -4754,7 +4762,7 @@ impl RealmArena {
         let size = |v: Option<f64>| v.filter(|v| v.is_finite() && *v >= 0.0);
         // (…an image's divided by its source's pixel density: a `2x` candidate's 100x50 bitmap is 50x25 — HTML's
         // density-corrected natural size, which lays it out)
-        let density = self.image_density(id);
+        let density = self.image_density(id).min(DENSEST);
         let natural = natural.map(|n| NaturalSize {
             width: size(n.width).map(|w| w / density),
             height: size(n.height).map(|h| h / density),

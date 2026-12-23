@@ -23,6 +23,7 @@
 // (no V8), so its algorithms are unit-tested here.
 
 use crate::deep_stack::on_deep_stack;
+use crate::dom::NaturalSize;
 use std::cell::Cell;
 
 pub(crate) mod columns;
@@ -10440,8 +10441,8 @@ fn replaced_box(n: &Input, auto_w: f64) -> (f64, f64) {
     let (w_decl, h_decl) = (!is_auto(n.width), !is_auto(n.height));
     let grow = (w_decl || h_decl) && !n.border_box;
     let sized = !n.ratio_only;
-    let mut width = if w_decl { n.width + if grow { extra_w } else { 0.0 } } else if sized { n.intrinsic_w + extra_w } else { auto_w };
-    let mut height = if h_decl { n.height + if grow { extra_h } else { 0.0 } } else if sized { n.intrinsic_h + extra_h } else { 0.0 };
+    let mut width = if w_decl { n.width + if grow { extra_w } else { 0.0 } } else if sized { NaturalSize::own(n.intrinsic_w) + extra_w } else { auto_w };
+    let mut height = if h_decl { n.height + if grow { extra_h } else { 0.0 } } else if sized { NaturalSize::own(n.intrinsic_h) + extra_h } else { 0.0 };
     // (…a preferred aspect ratio of the BORDER box — `aspect-ratio: <ratio>` under `box-sizing: border-box` — ties the
     // border box's axes, not the content box's: CSS Sizing 4 §4.1, a 20x50 image with 80px and 50px of padding 100 by
     // 100 at `aspect-ratio: 1`)

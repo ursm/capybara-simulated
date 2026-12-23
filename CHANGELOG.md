@@ -59,6 +59,7 @@
   drawn with; a list box is as wide as its options and shows its groups' labels and its options' `label`s; a progress bar
   and a meter are sized by their font; and an absolutely positioned control fills the room between its insets.
 - A script that nests elements tens of thousands deep no longer crashes the process.
+- An image's `sizes` takes every length CSS has: `min()`, `max()`, `clamp()`, container units.
 - A disabled control's computed colours, a list box's selected option's, and a `<textarea>`'s `resize: both` are the ones
   Chrome reports.
 
