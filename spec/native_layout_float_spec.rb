@@ -758,6 +758,20 @@ RSpec.describe 'native layout float' do
     )
   end
 
+  # A box as wide as the band beside a float and its own negative margins stands beside it only where the band is no less than
+  # those margins come to: a `margin: 0 -10px` row goes below a float that leaves it under 20px.
+  it 'puts a box of negative margins below a float that leaves it less than they come to' do
+    page = lambda {|float, style|
+      %(<div style="width:200px"><div style="float:left;width:#{float};height:20px"></div><div class="m" style="height:9px;margin:0 -10px;#{style}"></div></div>)
+    }
+    expect_boxes(
+      page.call('100%', 'display:flex')                       => [[-10, 20, 220, 9]],
+      page.call('181px', 'overflow:hidden')                   => [[-10, 20, 220, 9]],
+      page.call('179px', 'overflow:hidden')                   => [[179, 0, 21, 9]],
+      page.call('190px', 'overflow:hidden;width:min-content') => [[190, 0, 0, 9]]
+    )
+  end
+
   # Whether a first child's margin is its parent's is asked of the parent's own floats, where they would be alone: the measure
   # that asks has no float of a box around it in hand, and a page the two answered apart on was not laid out at all.
   it 'keeps the margin of a first child a float pushes down, its own block\'s or one of a box around it' do

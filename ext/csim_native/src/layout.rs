@@ -6913,7 +6913,9 @@ fn measure_contents(
                 'stops: loop {
                     let mut tall = least;
                     let mut band = band_beside($floats, y, tall, cl, cr);
-                    while let Some((bl, br)) = band {
+                    // (…one as wide as its band of negative margins that come to more than the band is below it: Chrome and Firefox)
+                    let pull = if is_auto(cn.width) && cn.width_kw == 0 && !cn.pct_size(0) { -Input::m(cn.ml) - Input::m(cn.mr) } else { 0.0 };
+                    while let Some((bl, br)) = band.filter(|&(bl, br)| (bl, br) == (cl, cr) || br - bl >= pull) {
                         let beside = if bl == cl && br == cr { cn } else { beside_floats(&cn, bl, br, cl, cr) };
                         let w = width_in(c, (br - bl - Input::m(beside.ml) - Input::m(beside.mr)).max(0.0) + Input::m(cn.ml) + Input::m(cn.mr));
                         let answer = match asked {
