@@ -4512,7 +4512,8 @@ fn line_layout(
             }
             RUN_WBR => {
                 // …an inline box of its own, opened and closed where the flow stands with nothing in it: an EMPTY
-                // fragment there.
+                // fragment there, on a line it makes one as an edge does (Chrome and Firefox: `a<br><wbr>` is two lines).
+                line_placed = true;
                 frags.push(frag_here!(run.font as usize));
                 line_empties.push(frags.len() - 1);
                 // `<wbr>`: a zero-width soft-wrap opportunity — the same thing an atomic inline leaves after

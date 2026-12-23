@@ -3380,7 +3380,7 @@ impl<'a> Walk<'a> {
         let mut g = Gather { block: style, idx: anon, runs: Vec::new(), makes_line: false, floats: Vec::new(), rel: None, isolated: false, pieces, central: font.central };
         self.gather(kids, style, font, ws_mode, wrap, 0.0, &mut g)?;
         let holds_oof = g.runs.iter().any(|r| matches!(r, Pending::Oof { .. }));
-        let occupies = g.runs.iter().any(|r| matches!(r, Pending::Open { .. } | Pending::Wbr { .. }));
+        let occupies = g.runs.iter().any(|r| matches!(r, Pending::Open { .. }));
         if !g.makes_line && !occupies && !holds_oof {
             let floats: Vec<NodeId> = g.floats.clone();
             self.rollback(mark);
@@ -5469,9 +5469,9 @@ impl<'a> Walk<'a> {
         rec.unicode_bidi = unicode_bidi(style);
         rec.ws_mode = ws_mode;
         rec.lines_kept = lines_kept(style);
-        // Only white space: an empty block — unless an inline box or a `<wbr>` occupies a line, where a first-line
+        // Only white space: an empty block — unless an inline box occupies a line, where a first-line
         // indent is taken, or the block keeps a line for nothing (`keeps_line`).
-        if !rec.keeps_line && !g.makes_line && !g.runs.iter().any(|r| matches!(r, Pending::Open { .. } | Pending::Wbr { .. })) {
+        if !rec.keeps_line && !g.makes_line && !g.runs.iter().any(|r| matches!(r, Pending::Open { .. })) {
             rec.display = DISPLAY_BLOCK;
             return Ok(());
         }
@@ -5774,10 +5774,10 @@ impl<'a> Walk<'a> {
             if tag == "br" {
                 let clear = self.clear_code(c, cs)?;
                 g.runs.push(Pending::Br { ws: ws_mode, clear, entry });
-                g.makes_line = true;
             } else {
                 g.runs.push(Pending::Wbr { ws: ws_mode, entry });
             }
+            g.makes_line = true;
             return Ok(());
         }
         // (…an inline box holding a block-level box is broken around it, a piece of it in each run of lines its block

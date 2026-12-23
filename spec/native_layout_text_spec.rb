@@ -511,14 +511,12 @@ RSpec.describe 'native layout L2 text-block' do
       chrome_y: 92
     )
   end
-  # SHARED: a `<wbr>` beside a float makes a LINE in Chrome (22 tall, so the marker after the block sits on the
-  # line below it, y 35), and a line of nothing here (13).
-  it 'makes no line of a <wbr> beside a float (shared)' do
+  # A `<wbr>` beside a float makes a LINE: 22 tall, so the marker after the block sits on the line below it.
+  it 'makes a line of a <wbr> beside a float' do
     expect_layout(
       '<div style="font:16px monospace;width:max-content"><div style="text-indent:7px"><wbr><div style="float:left;width:30px;height:5px"></div></div>' \
       '<b id="m" style="display:inline-block;width:4px;height:4px"></b></div>',
-      shared_y:        13,
-      shared_y_chrome: 35
+      chrome_y: 35
     )
   end
   # A collapsible space at a LINE START is deleted, and no break opportunity with it (CSS Text 3 §4.1.2): the
@@ -548,15 +546,13 @@ RSpec.describe 'native layout L2 text-block' do
       chrome_y: 13
     )
   end
-  # …and a LONE `<wbr>` opens a line box in Chrome (the block 22 tall around its two floats) and not here
-  # (5): shared, recorded.
-  it 'opens no line for a lone <wbr> (shared)' do
+  # …and a LONE `<wbr>` opens a line box: the block is 22 tall around its two floats.
+  it 'opens a line for a lone <wbr>' do
     expect_layout(
       '<div style="font:16px monospace"><div style="text-indent:7px"><wbr><div style="float:left;width:30px;height:5px"></div>' \
       '<div style="float:left;width:40px;height:5px"></div></div><div style="clear:both"><b id="m" style="display:inline-block;width:4px;height:4px"></b></div></div>',
       0,
-      shared_y:        18,
-      shared_y_chrome: 35
+      chrome_y: 35
     )
   end
   # …and a PRESERVED one — a CR or an FF under `pre` / `pre-wrap` / `break-spaces` — is text that is not there: zero
