@@ -1605,8 +1605,8 @@ fn stitched_reach(arena: &RealmArena, id: NodeId) -> Option<([f64; 4], [f64; 4])
             continue;
         }
         match arena.stitched.get(&c) {
-            // (…one moved whole, with all it has)
-            Some(s) if !s.open => if let (Some([x, y, ..]), Some([l, t, r, b])) = (placed_box(arena, c), clipped_reach(arena, id, c, b)) {
+            // (…one moved whole, with all it has: a container, too, that ends in no column around it)
+            Some(s) if !s.open || arena.column_gaps.contains_key(&c) && laid_frags(arena, arena.get(c)?).is_none() => if let (Some([x, y, ..]), Some([l, t, r, b])) = (placed_box(arena, c), clipped_reach(arena, id, c, b)) {
                 let [dx, dy] = [s.rect[0] - x, s.rect[1] - y];
                 union(&mut reach, [l + dx, t + dy, r + dx, b + dy]);
             },
