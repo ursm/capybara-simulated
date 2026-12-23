@@ -400,6 +400,9 @@ struct Flow {
     waited: f64,
     raised: Vec<([f64; 2], f64)>,
     raised_tops: Vec<[f64; 2]>,
+    // The out-of-flow boxes in it that are placed against a box on the strip, which balanced columns are long enough for: from
+    // where to where.
+    hung: Vec<[f64; 2]>,
     // The multi-column container it is the content of, if it is one's: which of the strip's, and whether that has more columns
     // than it asks for, the ones past those in a further row (`Strip::nest`).
     nest: Option<(usize, bool)>,
@@ -767,10 +770,40 @@ impl<'a> Strip<'a> {
         self.fork(Fork { top, push, then: (!given).then_some(inner_bottom), least, float: None, clip: clips(n).then_some(bottom), reach: 0.0, forces: false, waited: 0.0, row: 0, loose: false, lanes: vec![lane] });
         true
     }
+    // From where to where out-of-flow box `c`, in box `i` whose border edge is `top` down the strip, goes: one of a height it is
+    // given, as it is laid out once everything else is (`place_out_of_flow`) and the columns with it.
+    fn hangs(&self, i: usize, c: usize, top: f64) -> Option<[f64; 2]> {
+        let (mut at, mut around, cb) = (top, i, self.inputs[c].get().cb_index as usize);
+        while around != cb {
+            at -= self.boxes[around].y;
+            around = usize::try_from(self.inputs[around].get().parent).ok()?;
+        }
+        let (block, b) = (self.inputs[cb].get(), &self.boxes[cb]);
+        let (at, h) = (at + block.bt, (b.h - block.bt - block.bb).max(0.0));
+        let n = self.inputs[c].get().with_percent_sizes((b.w - block.bl - block.br).max(0.0), h);
+        if n.orthogonal || is_auto(n.height) {
+            return None;
+        }
+        let height = n.border_height(n.height);
+        let [least, most] = n.height_bounds(height);
+        let height = clamp_min_max(height, least, most).max(n.least_height());
+        let inset = |k: usize, inset: f64| bounded(inset + n.inset_frac[k] * h, n.inset_math[k], h);
+        let start = match [inset(0, n.inset_top), inset(2, n.inset_bottom)] {
+            [above, below] if is_auto(above) && is_auto(below) => {
+                (n.static_corner == 0 && self.inputs[i].get().display == DISPLAY_BLOCK).then_some(top + self.boxes[c].y + Input::m(n.mt))?
+            }
+            [above, below] if is_auto(above) => at + h - below - Input::m(n.mb) - height,
+            [above, _] => at + above + Input::m(n.mt),
+        };
+        Some([start, start + height])
+    }
     // The boxes and the lines in box `i`, the first of them to start at `glue`; what is left of that where nothing did.
     fn contents(&mut self, i: usize, top: f64, glue: Option<f64>) -> Option<f64> {
         let (inputs, children, boxes) = (self.inputs, self.children, self.boxes);
         let n = inputs[i].get();
+        for &c in children[i].iter().filter(|&&c| inputs[c].get().placed_after() && inputs[c].get().cb_index > self.of as i32) {
+            self.flow.hung.extend(self.hangs(i, c, top));
+        }
         if n.display == DISPLAY_TEXT_BLOCK {
             let own = lines_of(i);
             let lines: Rc<[Line]> = own.iter().map(|l| l.map(|y| top + y)).collect();
@@ -1626,6 +1659,28 @@ impl<'a> Section<'a> {
         let own = self.solids.iter().chain(avoided).map(|s| s[1] - s[0].max(least));
         own.chain(self.nest.iter().map(|nest| nest.whole())).chain(self.forks.iter().flat_map(|(f, lanes)| lanes.iter().map(|lane| on_deep_stack(|| lane.whole(f.top))))).fold(0.0, f64::max)
     }
+    // How far down the out-of-flow boxes in it go,
+    fn hung_reach(&self) -> f64 {
+        let own = self.hung().map(|h| h[1]).fold(f64::NEG_INFINITY, f64::max);
+        self.forks.iter().flat_map(|f| &f.1).map(|lane| on_deep_stack(|| lane.hung_reach())).fold(own, f64::max)
+    }
+    fn hung(&self) -> impl Iterator<Item = [f64; 2]> + '_ {
+        self.flow.hung.iter().copied().filter(|h| h[0] >= self.from - EPS && h[0] < self.to - EPS)
+    }
+    // …and how much longer `count` columns of `height` have to be for the ones in the `cut` from column `by` on, each from where
+    // it is there through all the columns after that.
+    fn hung_lacks(&self, cut: &Cut, by: usize, count: usize, height: f64) -> f64 {
+        let own = self.hung().map(|[from, to]| {
+            let k = cut.stretches.partition_point(|s| s.ended <= from + EPS).max(1) - 1;
+            let at = cut.stretches[k].place(from);
+            ((by + at.column) as f64 * height + at.y + to - from) / count as f64 - height
+        }).fold(0.0, f64::max);
+        let lanes = cut.lanes.iter().filter_map(|l| {
+            let lane = self.forks.iter().flat_map(|(f, lanes)| f.lanes.iter().zip(lanes)).find(|(lane, _)| lane.id == l.id)?.1;
+            Some(on_deep_stack(|| lane.hung_lacks(&l.cut, by + l.column, count, height)))
+        });
+        lanes.fold(own, f64::max)
+    }
     // …into `count` columns as short as they can be, and no longer than `most` (CSS Multi-column 1 §7.1): from what the
     // content comes to shared out among them — by the runs its forced breaks make of it, `flow` its height with its last margin
     // — lengthened by the least that lets something more into one of them, while they are too many or broken badly.
@@ -1639,14 +1694,15 @@ impl<'a> Section<'a> {
         }
         let whole = self.whole(self.from);
         let mut height = runs.iter().map(share).fold(whole, f64::max).min(most);
-        let longest = self.forks.iter().map(|f| f.0.reach).fold(flow, f64::max).max(self.from + whole) - self.from;
+        let longest = self.forks.iter().map(|f| f.0.reach).fold(flow.max(self.hung_reach()), f64::max).max(self.from + whole) - self.from;
         let mut steps = 0;
         loop {
             let cut = self.cut_all(Lengths::Even(height));
             // (…to the end of the longest thing in them, too)
             let over = Some(cut.longer.values().copied().fold(height, f64::max) - height).filter(|&over| over > EPS);
             let settled = cut.last < count.max(runs.len()) && cut.worst == 0 && over.is_none();
-            let lacks = over.map_or(cut.lacks, |over| over.min(cut.lacks));
+            let hung = if settled { self.hung_lacks(&cut, 0, count, height) } else { 0.0 };
+            let (settled, lacks) = if hung > EPS { (false, hung) } else { (settled, over.map_or(cut.lacks, |over| over.min(cut.lacks))) };
             if settled || height >= most.min(longest) || !lacks.is_finite() || self.budget.spent() {
                 return (height, cut);
             }
@@ -2519,6 +2575,14 @@ struct Strips {
     lane: Option<usize>,
     waited: Option<f64>,
 }
+// What an out-of-flow box comes after in the flow of the box it is in: nothing, where that starts, or what ends there, a box after
+// what it waited for.
+#[derive(Clone, Copy)]
+enum Behind {
+    Nothing(f64),
+    Spanner(f64),
+    Box(f64, Option<f64>),
+}
 struct Placing<'a> {
     of: usize,
     // The first box of what is placed: all in the container, or an out-of-flow box in columns of its own.
@@ -2593,7 +2657,7 @@ impl<'a> Placing<'a> {
         let lines = self.inputs[i].get().display == DISPLAY_TEXT_BLOCK;
         let (around, waited) = (self.lane, self.waited);
         // (…and where what is in the flow before a box ends)
-        let mut behind = None;
+        let mut behind = Behind::Nothing(top);
         for &c in &self.children[i] {
             self.lane = self.used.lane(outside(c - self.of)).map(|(lane, _)| lane).or(around);
             let n = self.inputs[c].get();
@@ -2639,7 +2703,8 @@ impl<'a> Placing<'a> {
                 self.block(c, &n, rect, own, ends, after_break && !ends && self.course().room_at(rect[1]) > EPS && self.led(c, rect[1]));
             }
             if in_flow(&n) && !lines {
-                behind = Some((rect[1] + rect[3], n.spans(), self.waited));
+                let end = rect[1] + rect[3];
+                behind = if n.spans() { Behind::Spanner(end) } else { Behind::Box(end, self.waited) };
             }
         }
         (self.lane, self.waited) = (around, waited);
@@ -2802,7 +2867,7 @@ impl<'a> Placing<'a> {
                 on_deep_stack(|| self.settled(root, k));
             } else if !(is_auto(n.inset_top) && is_auto(n.inset_bottom)) {
                 let b = &self.boxes[k];
-                self.out_of_flow(k, &n, self.on_strip([b.x, b.y, b.w, b.h], [0.0; 2]), [0.0; 2], false, None);
+                self.out_of_flow(k, &n, self.on_strip([b.x, b.y, b.w, b.h], [0.0; 2]), [0.0; 2], false, Behind::Nothing(0.0));
             }
         }
     }
@@ -2880,7 +2945,7 @@ impl<'a> Placing<'a> {
     }
     // Out-of-flow box `c`, `rect` on the strip: in the columns with its containing block where that is on it, and otherwise
     // moved with its static position alone.
-    fn out_of_flow(&mut self, c: usize, n: &Input, rect: [f64; 4], rel: [f64; 2], after: bool, behind: Option<(f64, bool, Option<f64>)>) {
+    fn out_of_flow(&mut self, c: usize, n: &Input, rect: [f64; 4], rel: [f64; 2], after: bool, behind: Behind) {
         // (…at its static position at the end of what it comes `after`, where a break is there)
         let hangs = after && n.static_corner == 0 && is_auto(n.inset_top) && is_auto(n.inset_bottom);
         let place = if hangs { self.course().end_shift(rect[1]) } else { self.course().shift(rect[1]) };
@@ -2892,11 +2957,16 @@ impl<'a> Placing<'a> {
         }
         // (…one at its static position goes on in the columns that is in, wherever in them its containing block is)
         if !near && (inset || !self.placed_in(outermost + 1, n)) {
-            // (…across with what it comes after, wherever an inset puts it down)
-            let across = behind.filter(|_| inset).map_or(place[0], |(y, spans, waited)| if spans { self.course().across(&self.rows()[self.course().locate(y - EPS).0], 0) } else { {
-                let course = self.course_of(self.lane, waited);
-                course.moved(course.end(y), y)[0]
-            } });
+            // (…across with what it comes after, or the box it starts, wherever an inset puts it down)
+            let across = match behind {
+                _ if !inset => place[0],
+                Behind::Nothing(top) => self.course().shift(top)[0],
+                Behind::Spanner(end) => self.course().across(&self.rows()[self.course().locate(end - EPS).0], 0),
+                Behind::Box(end, waited) => {
+                    let course = self.course_of(self.lane, waited);
+                    course.moved(course.end(end), end)[0]
+                }
+            };
             return self.hang(c, n, [across, place[1]]);
         }
         let at = if n.static_corner == STATIC_CORNER_MARKER { rect[1] + rect[3] / 2.0 } else { rect[1] };
@@ -2970,7 +3040,7 @@ impl<'a> Placing<'a> {
                 on_deep_stack(|| self.carry(root, k, shift, [dx, dy]));
             } else if self.placed_in(self.of + 1, &n) {
                 let b = &self.boxes[k];
-                self.out_of_flow(k, &n, self.on_strip([b.x, b.y, b.w, b.h], [0.0; 2]), [0.0; 2], false, None);
+                self.out_of_flow(k, &n, self.on_strip([b.x, b.y, b.w, b.h], [0.0; 2]), [0.0; 2], false, Behind::Nothing(0.0));
             } else {
                 self.hang(k, &n, shift);
             }
