@@ -64,6 +64,12 @@ RSpec.describe '::first-line line-height' do
     )
   end
 
+  # Firefox: 66, 66 and 55, by the font box it has.
+  it 'aligns the box its line height makes against the font it is in' do
+    aligned = ->(value) { %(<div class="tall" style="font-family:Arial">a<span style="vertical-align:#{value}">b</span></div>) }
+    expect_heights(aligned.('text-top') => 66, aligned.('text-bottom') => 67, aligned.('super') => 56)
+  end
+
   # The subtree a pass laid out is not walked again where nothing in it changed: its first line may have.
   it 'follows a rule that comes and goes, in a block inside too' do
     session = page_of('<section id="o"><div id="i">a<br>b</div><div id="z">c</div></section>')

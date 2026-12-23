@@ -355,6 +355,26 @@ RSpec.describe 'vertical-align' do
     expect(moved).to eq([true, true, false, true])
   end
 
+  # `middle`, `text-top` and `text-bottom` align the box its LINE HEIGHT makes, not its glyphs' (CSS 2 §10.8.1) — and what is
+  # in it goes with it. Chrome's figures.
+  it 'aligns an inline box by its line height' do
+    figures = ->(value, line, own, inside = 'y') {
+      body = %(<div id="c" style="width:400px;line-height:#{line}px">x<span id="b" style="vertical-align:#{value};line-height:#{own}px">#{inside}</span></div>)
+      boxes, = measure(body, ['#c', '#b', *('#b u' if inside.include?('<u>'))])
+      line_box, *insides = boxes
+      [line_box[3], *insides.map {|box| box[1] - line_box[1] }].map {|px| px.round(1) }
+    }
+    expect(%w[middle text-top text-bottom].map {|value| figures.(value, 40, 60) }).to eq([[60, 21], [71, 32], [72, 21]])
+    expect(%w[middle text-top text-bottom].map {|value| figures.(value, 60, 20) }).to eq([[60, 21.8], [60, 22], [60, 19]])
+    expect(figures.('middle', 60, 20, 'y<u>z</u>')).to eq([60, 21.8, 21.8])
+    expect(figures.('10px', 60, 20, 'y<i style="display:contents"><u>z</u></i>')).to eq([60, 11, 11])
+    # …against the font of the box it is in, past one that makes none
+    around = 'a<span style="display:contents;font-size:9px"><b id="b" style="vertical-align:text-bottom;font-size:30px">x</b></span>'
+    boxes, = measure(%(<div id="c">#{around}</div>), ['#c', '#b'])
+    plain, = measure(%(<div id="c">#{around.sub('display:contents;font-size:9px', '')}</div>), ['#c', '#b'])
+    expect(boxes).to eq(plain)
+  end
+
   # HTML's own sheet raises and shrinks `<sup>` and `<sub>`, and both halves show.
   it 'gives sup and sub their UA rules' do
     body = %(<div id="c" style="width:400px">x#{ruler}<sup id="s">2</sup></div>)

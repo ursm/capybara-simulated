@@ -677,7 +677,6 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
         first_line: None,
         holds_block: RefCell::new(FxHashMap::default()),
         legacy_aligned: RefCell::new(FxHashMap::default()),
-        inline_shifts: FxHashMap::default(),
         counted_moved: None,
         quirky_lines: {
             let doc = arena.shadow_including_root(root);
@@ -1015,8 +1014,6 @@ struct Walk<'a> {
     holds_block: RefCell<FxHashMap<NodeId, bool>>,
     // The alignment each element asked about gives its block-level descendants (`legacy_align`).
     legacy_aligned: RefCell<FxHashMap<NodeId, u8>>,
-    // The shift each inline box asked about carries to what is in it (`inline_parent_shift`).
-    inline_shifts: FxHashMap<NodeId, f64>,
     // The elements a tree-order text has moved under since the last kept pass (`counted_moved`), once asked.
     counted_moved: Option<rustc_hash::FxHashSet<NodeId>>,
     // Whether the document is in quirks or limited-quirks mode, where the line height calculation quirk takes the strut
@@ -1783,7 +1780,11 @@ enum FlexItem {
     Text(Vec<NodeId>),
 }
 
-// A resolved `vertical-align`: its mode and the shift it carries.
+// How far the baseline of what is in an inline box is above its line's — and on a first line a `::first-line` styles,
+// where a box aligned by its line height is elsewhere (`Walk::raise`): of that one the line's height is made, and the
+// boxes are placed by the other.
+type Raise = [f64; 2];
+// A resolved `vertical-align`: its mode and the shift it declares.
 #[derive(Clone, Copy)]
 struct Va {
     mode: VaMode,
@@ -1997,7 +1998,7 @@ enum Pending {
     // (…and whether some of its characters are set in faces other than its own, which raise the lines they are on:
     // `other_faces`)
     // (…and whether an inline box around it isolates it: `Run::isolated`)
-    Text { font: FontInfo, text: Vec<u16>, wrap: u8, ws: u8, shift: f64, faces: bool, owners: Vec<(u32, f64)>, sources: Vec<Source>, isolated: bool },
+    Text { font: FontInfo, text: Vec<u16>, wrap: u8, ws: u8, shift: Raise, faces: bool, owners: Vec<(u32, f64)>, sources: Vec<Source>, isolated: bool },
     // (…and its strut on a first line a `::first-line` styles: `FontInfo::first`)
     Open { plain: f64, ws: u8, entry: usize, first: Option<[f64; 2]> },
     Close { plain: f64, ws: u8, entry: usize, lands: bool },
@@ -2127,6 +2128,11 @@ struct FontInfo {
     first: Option<[f64; 2]>,
 }
 impl FontInfo {
+    // Its line height and ascent on such a first line, in a box raised by `raise`: none where they are those of any line.
+    fn on_first_line(&self, raise: Raise) -> Option<[f64; 2]> {
+        let [lh, asc] = self.first.or((raise[0] != raise[1]).then_some([self.lh, self.asc]))?;
+        Some([lh, asc + raise[1]])
+    }
     // How tall a line of `text` is in it: its own, raised where that is `normal` to the other faces the characters are set in.
     fn line_of(&self, text: &[u16], ws_mode: u8) -> f64 {
         if !self.lh_normal || !(has_content(text) || white_space_only_is_content(text, ws_mode)) {
@@ -3348,11 +3354,15 @@ impl<'a> Walk<'a> {
                 part = None;
             } else if part.as_ref().is_none_or(|(els, ..)| *els != within) {
                 let first = self.inlines.len() as i32;
-                let mut rel: Option<Rel> = None;
+                let (mut rel, mut shift): (Option<Rel>, Raise) = Default::default();
+                let central = lines.font.central;
                 for &el in &within {
                     let es = self.style(el)?;
                     rel = self.chain_rel(el, &es, rel.as_ref())?;
-                    let entry = self.entry(el, &es, &Edges::default(), rel.as_ref(), lines.font.central)?;
+                    let va = self.vertical_align(el, &es)?;
+                    let font = self.line_font(&es, style, central, None)?;
+                    shift = self.raise(el, va, &font, shift, central)?;
+                    let entry = self.entry(el, &es, &Edges::default(), rel.as_ref(), va.map_or(0, Va::line_mode), shift[0], central)?;
                     self.table_inline(entry);
                 }
                 part = Some((within, [first, (self.inlines.len() as i32) - first], rel));
@@ -3435,7 +3445,7 @@ impl<'a> Walk<'a> {
         rec.display = DISPLAY_TEXT_BLOCK;
         self.push_record(rec);
         let mut g = Gather { block: style, idx: anon, runs: Vec::new(), makes_line: false, floats: Vec::new(), rel: None, isolated: false, pieces, central: font.central, first_line };
-        self.gather(kids, style, font, ws_mode, wrap, 0.0, &mut g)?;
+        self.gather(kids, style, font, ws_mode, wrap, [0.0; 2], &mut g)?;
         let holds_oof = g.runs.iter().any(|r| matches!(r, Pending::Oof { .. }));
         let occupies = g.runs.iter().any(|r| matches!(r, Pending::Open { .. }));
         if !g.makes_line && !occupies && !holds_oof {
@@ -4220,7 +4230,7 @@ impl<'a> Walk<'a> {
         let caret_line = textarea && !placeholder && text.last() == Some(&0x0A);
         let faces = other_faces(&font, &text, ws_mode);
         let (owners, sources) = (vec![(0, id.to_f64())], vec![Source { offset: 0, node: id, flags: CONTROL_VALUE }]);
-        let run = Pending::Text { font, text, wrap: wrap_mode(owner), ws: ws_mode, shift: 0.0, faces, owners, sources, isolated: false };
+        let run = Pending::Text { font, text, wrap: wrap_mode(owner), ws: ws_mode, shift: [0.0; 2], faces, owners, sources, isolated: false };
         let g = Gather { block: style, idx, runs: vec![run], makes_line: true, floats: Vec::new(), rel: None, isolated: false, pieces: Vec::new(), central, first_line: None };
         // (…a drop-down's, by the inside of its frame: Chrome)
         let select = self.node(id).is_html_named("select");
@@ -5515,7 +5525,7 @@ impl<'a> Walk<'a> {
         let font = self.line_font(style, style, central, first_line.as_ref())?;
         let align = line_align(style);
         let mut g = Gather { block: style, idx, runs: Vec::new(), makes_line: false, floats: Vec::new(), rel: None, isolated: false, pieces: Vec::new(), central, first_line };
-        self.gather(kids, style, &font, ws_mode, wrap_mode(style), 0.0, &mut g)?;
+        self.gather(kids, style, &font, ws_mode, wrap_mode(style), [0.0; 2], &mut g)?;
         // (…the indent and the alignment written before the gather: a block whose content makes no line keeps them
         // too.)
         let rec = &mut self.inputs[idx as usize];
@@ -5550,7 +5560,7 @@ impl<'a> Walk<'a> {
             (rec.first_line, rec.grid_start) = (true, self.grids.len() as i32);
             self.grids.extend(strut);
             self.grids.extend(g.runs.iter().flat_map(|r| match r {
-                Pending::Text { font: FontInfo { first: Some([lh, asc]), .. }, shift, .. } => [*lh, asc + shift],
+                Pending::Text { font, shift, .. } => font.on_first_line(*shift).unwrap_or([f64::NAN; 2]),
                 Pending::Open { first: Some(first), .. } => *first,
                 _ => [f64::NAN; 2],
             }));
@@ -5561,7 +5571,7 @@ impl<'a> Walk<'a> {
         let mut table: Vec<Option<usize>> = Vec::new();
         for r in g.runs {
             let run = match r {
-                Pending::Text { font, text, wrap, ws, shift, faces, owners, sources, isolated } => {
+                Pending::Text { font, text, wrap, ws, shift: [shift, _], faces, owners, sources, isolated } => {
                     // (…its glyphs drawn on their alphabetic baseline, below a central one its line aligns)
                     let mark_shift = shift - font.alphabetic_drop();
                     self.paint.push(PaintMark { run: self.runs.len(), shift: mark_shift, content: [font.content_asc, font.content_h], owners: owners.into(), sources: sources.into(), placeholder: false });
@@ -5670,7 +5680,7 @@ impl<'a> Walk<'a> {
 
     // The runs of `parent`'s children in the inline formatting context `g` builds: `owner` the
     // element whose font, `white-space` and wrap mode its text takes — the block, or the inline box it is in.
-    fn gather(&mut self, kids: &[NodeId], owner: &ComputedValues, font: &FontInfo, ws_mode: u8, wrap: u8, shift: f64, g: &mut Gather) -> Step {
+    fn gather(&mut self, kids: &[NodeId], owner: &ComputedValues, font: &FontInfo, ws_mode: u8, wrap: u8, shift: Raise, g: &mut Gather) -> Step {
         for &c in kids {
             let cn = self.node(c);
             match cn.kind {
@@ -5783,7 +5793,7 @@ impl<'a> Walk<'a> {
                         g.floats.push(c);
                         continue;
                     }
-                    self.inline_child(c, &cs, ws_mode, g)?;
+                    self.inline_child(c, &cs, ws_mode, shift, g)?;
                 }
                 _ => {}
             }
@@ -5792,7 +5802,7 @@ impl<'a> Walk<'a> {
     }
 
     // One element in the inline content: a `<br>`, a `<wbr>`, or an inline box around content of its own.
-    fn inline_child(&mut self, c: NodeId, cs: &ComputedValues, ws_mode: u8, g: &mut Gather) -> Step {
+    fn inline_child(&mut self, c: NodeId, cs: &ComputedValues, ws_mode: u8, shift: Raise, g: &mut Gather) -> Step {
         let node = self.node(c);
         let tag = node.rendering_tag();
         // (…an `<svg>` in HTML is a replaced element here, the SVG inside it its own business; any other element is the
@@ -5825,7 +5835,7 @@ impl<'a> Walk<'a> {
                 Some(va) if code != 0 => self.parent_figure(c, va.mode, g.central)?,
                 _ => 0.0,
             };
-            let shift = if line_mode != 0 { 0.0 } else { va.map_or(0.0, |va| va.px) };
+            let shift = if line_mode != 0 { 0.0 } else { shift[0] + va.map_or(0.0, |va| va.px) };
             let rec = self.inputs.len() as i32;
             self.inline_level_box(c, g)?;
             let replaced = replaced_or_control(self.arena, c, node);
@@ -5836,10 +5846,14 @@ impl<'a> Walk<'a> {
         // (…its own `position: relative` offset joins the chain of the boxes it is in)
         let rel = self.chain_rel(c, cs, g.rel.as_ref())?;
         let cf = self.line_font(cs, g.block, g.central, g.first_line.as_ref())?;
+        // …and its `vertical-align` moves the baseline of the text it owns.
+        let va = self.vertical_align(c, cs)?;
+        let c_shift = self.raise(c, va, &cf, shift, g.central)?;
+        let line_mode = va.map_or(0, Va::line_mode);
         // A `<br>` breaks the line, clearing the floats on the side it names; a `<wbr>` is a place it may. Each is an
         // inline box of its own with NO edges, whatever it declares.
         if tag == "br" || (tag == "wbr" && matches!(d.inside(), DisplayInside::Flow)) {
-            let entry = self.entry(c, cs, &Edges::default(), rel.as_ref(), g.central)?;
+            let entry = self.entry(c, cs, &Edges::default(), rel.as_ref(), line_mode, c_shift[0], g.central)?;
             if tag == "br" {
                 let clear = self.clear_code(c, cs)?;
                 g.runs.push(Pending::Br { ws: ws_mode, clear, entry });
@@ -5875,22 +5889,11 @@ impl<'a> Walk<'a> {
             || close_lands
             || plain_open != 0.0
             || plain_close != 0.0;
-        let entry = self.entry(c, cs, &edges, rel.as_ref(), g.central)?;
+        let entry = self.entry(c, cs, &edges, rel.as_ref(), line_mode, c_shift[0], g.central)?;
         let opened = g.runs.len();
-        g.runs.push(Pending::Open { plain: if edged { plain_open } else { 0.0 }, ws: c_ws, entry, first: None });
+        g.runs.push(Pending::Open { plain: if edged { plain_open } else { 0.0 }, ws: c_ws, entry, first: cf.on_first_line(c_shift) });
         let outer = g.makes_line;
         g.makes_line = false;
-        // Its `vertical-align` moves the baseline of the text it owns — a shift by itself, an alignment against the
-        // parent's font by the distance that takes its text's baseline there, a line-relative one not at all.
-        let va = self.vertical_align(c, cs)?;
-        let c_shift = match va {
-            None => 0.0,
-            Some(Va { mode: VaMode::Shift, px }) => px,
-            Some(va) => self.inline_ascent(c, cs, Some(va), cf.asc, g.central)? - cf.asc,
-        };
-        if let (Some([lh, asc]), Pending::Open { first, .. }) = (cf.first, &mut g.runs[opened]) {
-            *first = Some([lh, asc + c_shift]);
-        }
         let kids: Vec<NodeId> = match piece {
             Some(p) => p.kids,
             None => self.children(c).collect(),
@@ -5911,7 +5914,7 @@ impl<'a> Walk<'a> {
         let quirky = self.quirky_lines && edges.left == 0.0 && edges.f_left == 0.0 && edges.right == 0.0 && edges.f_right == 0.0 && !varies(1) && !varies(2);
         if !quirky || owns_text(&g.runs[opened + 1..]) {
             let strut = &mut self.entries[entry];
-            strut.strut_asc = cf.asc + c_shift;
+            strut.strut_asc = cf.asc + c_shift[0];
             strut.strut_lh = cf.lh;
             strut.quirky = quirky;
         }
@@ -5926,12 +5929,12 @@ impl<'a> Walk<'a> {
     }
 
     // An inline box's entry: its edges — lengths, fractions and programs — its own font box and
-    // ascent (to the middle of the box on a `central` line), and the relative offset its fragments take.
-    fn entry(&mut self, c: NodeId, cs: &ComputedValues, e: &Edges, rel: Option<&Rel>, central: bool) -> Result<usize, &'static str> {
+    // ascent (to the middle of the box on a `central` line), `shift` by which its baseline is raised included, and the
+    // relative offset its fragments take.
+    #[allow(clippy::too_many_arguments)]
+    fn entry(&mut self, c: NodeId, cs: &ComputedValues, e: &Edges, rel: Option<&Rel>, line_mode: u8, shift: f64, central: bool) -> Result<usize, &'static str> {
         let face = self.face(cs)?;
-        let va = self.vertical_align(c, cs)?;
-        let base = if central { central_ascent(content_height(cs, &face)) } else { content_ascent(cs, &face) };
-        let own_asc = self.inline_ascent(c, cs, va, base, central)?;
+        let own_asc = shift + if central { central_ascent(content_height(cs, &face)) } else { content_ascent(cs, &face) };
         let math = std::array::from_fn(|k| self.math(e.math[k].as_deref()));
         let none = Rel::default();
         let rel = rel.unwrap_or(&none);
@@ -5948,7 +5951,7 @@ impl<'a> Walk<'a> {
             strut_asc: 0.0,
             strut_lh: 0.0,
             quirky: false,
-            line_mode: va.map_or(0, Va::line_mode),
+            line_mode,
             rel_x: rel.x,
             rel_y: rel.y,
             bt: e.bt,
@@ -6037,13 +6040,11 @@ impl<'a> Walk<'a> {
     }
 
     // A box's resolved `vertical-align`: None on the baseline, else its
-    // mode and the SHIFT it carries — its own (`sub` / `super` by the parent's font size, a length, a percentage of
-    // its own line height) plus the one the inline box it is in carries, which a box that declares nothing still
-    // takes (the shorthand's two longhands, `baseline-shift` and `alignment-baseline`, in the style engine).
+    // mode and the SHIFT it declares: `sub` / `super` by the parent's font size, a length, a percentage of its own line
+    // height (the shorthand's two longhands, `baseline-shift` and `alignment-baseline`, in the style engine).
     fn vertical_align(&mut self, id: NodeId, style: &ComputedValues) -> Result<Option<Va>, &'static str> {
         use style::values::generics::box_::{BaselineShiftKeyword, GenericBaselineShift as BaselineShift};
         use style::values::specified::box_::AlignmentBaseline;
-        let inherited = self.inline_parent_shift(id)?;
         let b = style.get_box();
         let aligned = match b.alignment_baseline {
             AlignmentBaseline::Baseline => None,
@@ -6076,51 +6077,29 @@ impl<'a> Walk<'a> {
         Ok(match (aligned, shift) {
             // (…an alignment AND a shift: the box aligned, then shifted from there — CSS Inline 3 applies
             // `baseline-shift` after `alignment-baseline` — and a line-relative shift wins outright)
-            (Some(mode), Some(Va { mode: VaMode::Shift, px })) if px.is_finite() => Some(Va { mode, px: px + inherited }),
-            (Some(_), Some(Va { mode, .. })) => Some(Va { mode, px: inherited }),
-            (Some(mode), None) => Some(Va { mode, px: inherited }),
-            (None, Some(Va { mode: VaMode::Shift, px })) if px.is_finite() => Some(Va { mode: VaMode::Shift, px: px + inherited }),
-            (None, Some(Va { mode, .. })) if mode != VaMode::Shift => Some(Va { mode, px: inherited }),
-            _ if inherited != 0.0 => Some(Va { mode: VaMode::Shift, px: inherited }),
-            _ => None,
+            (Some(mode), Some(Va { mode: VaMode::Shift, px })) if px.is_finite() => Some(Va { mode, px }),
+            (Some(_), Some(Va { mode, .. })) => Some(Va { mode, px: 0.0 }),
+            (Some(mode), None) => Some(Va { mode, px: 0.0 }),
+            (None, Some(Va { mode: VaMode::Shift, px })) if !px.is_finite() => None,
+            (None, shift) => shift,
         })
     }
-    // The shift the inline box a box sits in carries — one broken around a block-level box too, in each of its pieces: a
-    // BLOCK ends the walk.
-    fn inline_parent_shift(&mut self, id: NodeId) -> Result<f64, &'static str> {
-        let Some(p) = self.parent_of(id) else { return Ok(0.0) };
-        if self.node(p).kind != NodeKind::Element {
-            return Ok(0.0);
-        }
-        if let Some(&shift) = self.inline_shifts.get(&p) {
-            return Ok(shift);
-        }
-        let ps = self.style(p)?;
-        let d = self.laid_display(p, ps.get_box());
-        if !(matches!(d.outside(), DisplayOutside::Inline) && matches!(d.inside(), DisplayInside::Flow))
-            || replaced_or_control(self.arena, p, self.node(p))
-        {
-            return Ok(0.0);
-        }
-        let shift = match on_deep_stack(|| self.vertical_align(p, &ps))? {
-            Some(Va { mode: VaMode::Shift, px }) => px,
+    // How far the baseline of inline box `id`, of `font`, is raised in a box raised by `around`: by its own shift, or
+    // to where `middle`, `text-top` or `text-bottom` takes the box its line height makes of it against the PARENT's
+    // font (CSS 2 §10.8.1) — but one hung from an edge of the line has its own baseline.
+    fn raise(&mut self, id: NodeId, va: Option<Va>, font: &FontInfo, around: Raise, central: bool) -> Result<Raise, &'static str> {
+        let Some(Va { mode, px }) = va else { return Ok(around) };
+        let figure = self.parent_figure(id, mode, central)?;
+        let own = |lh: f64, asc: f64| match mode {
+            VaMode::Middle | VaMode::BaselineMiddle => lh / 2.0 + figure - asc,
+            VaMode::TextTop => figure - asc,
+            VaMode::TextBottom => lh - figure - asc,
             _ => 0.0,
         };
-        self.inline_shifts.insert(p, shift);
-        Ok(shift)
-    }
-    // Where an inline box's font box reaches above the baseline, `vertical-align` included: a shift moves it; `middle`,
-    // `text-top` and `text-bottom` place it against the PARENT's font.
-    fn inline_ascent(&mut self, id: NodeId, style: &ComputedValues, va: Option<Va>, base: f64, central: bool) -> Result<f64, &'static str> {
-        let Some(va) = va else { return Ok(base) };
-        let outer = content_height(style, &self.face(style)?);
-        Ok(match va.mode {
-            VaMode::Top | VaMode::Bottom => base,
-            VaMode::Shift => base + va.px,
-            VaMode::Middle => outer / 2.0 + self.parent_figure(id, va.mode, central)? + va.px,
-            VaMode::TextTop => self.parent_figure(id, va.mode, central)? + va.px,
-            VaMode::TextBottom => outer - self.parent_figure(id, va.mode, central)? + va.px,
-            VaMode::BaselineMiddle => outer / 2.0 + va.px,
+        let [first_lh, first_asc] = font.first.unwrap_or([font.lh, font.asc]);
+        Ok(match mode {
+            VaMode::Top | VaMode::Bottom => [0.0; 2],
+            _ => [around[0] + own(font.lh, font.asc) + px, around[1] + own(first_lh, first_asc) + px],
         })
     }
     // The one figure of the parent's font an alignment against it reads: half its x-height for
@@ -6129,7 +6108,7 @@ impl<'a> Walk<'a> {
     // text-over and text-under baselines, whatever the dominant one) — but `middle` the central baseline itself under
     // `text-orientation: upright`, where "the alphabetic and x-height baselines are essentially meaningless".
     fn parent_figure(&mut self, id: NodeId, mode: VaMode, central: bool) -> Result<f64, &'static str> {
-        let p = self.parent_of(id).filter(|&p| self.node(p).kind == NodeKind::Element).unwrap_or(id);
+        let p = self.layout_parent(id).filter(|&p| self.node(p).kind == NodeKind::Element).unwrap_or(id);
         let ps = self.style(p)?;
         let face = self.face(&ps)?;
         let size = font_size(&ps);
@@ -6146,7 +6125,7 @@ impl<'a> Walk<'a> {
     }
     // …and its font size (`sub` / `super` shift by the PARENT's font).
     fn parent_font_size(&self, id: NodeId) -> Result<f64, &'static str> {
-        let p = self.parent_of(id).filter(|&p| self.node(p).kind == NodeKind::Element).unwrap_or(id);
+        let p = self.layout_parent(id).filter(|&p| self.node(p).kind == NodeKind::Element).unwrap_or(id);
         let ps = self.style(p)?;
         Ok(font_size(&ps))
     }
@@ -6688,7 +6667,6 @@ fn edge_run(kind: u8, inline: usize, plain: f64, ws: u8) -> Run {
         central: false,
     }
 }
-// Two runs' fonts one run can hold.
 // A `line-height` as `face` at `size` uses it, and how far above the baseline a line of that height reaches.
 fn used_line_height(line_height: &LineHeight, size: f64, face: &Face) -> f64 {
     match line_height {
@@ -6701,12 +6679,13 @@ fn line_ascent(lh: f64, face: &Face, size: f64) -> f64 {
     let (asc, desc) = (js_round(face.asc * size), js_round(face.desc * size));
     ((lh - (asc + desc)) / 2.0).floor() + asc
 }
+// Two runs' fonts one run can hold.
 fn same_font(a: &FontInfo, b: &FontInfo) -> bool {
     a.face == b.face && a.size == b.size && a.ls == b.ls && a.ws == b.ws && a.lh == b.lh && a.lh_normal == b.lh_normal && a.tab_px == b.tab_px && a.tab_min == b.tab_min
         && a.central == b.central && a.first == b.first
 }
-// The face's content box at the element's size (ascent + descent, each rounded) and its ascent (what `inline_ascent`
-// answers of a box on the baseline).
+// The face's content box at the element's size (ascent + descent, each rounded) and its ascent (an inline box's on the
+// baseline).
 fn content_height(style: &ComputedValues, face: &Face) -> f64 {
     let size = font_size(style);
     js_round(face.asc * size) + js_round(face.desc * size)
