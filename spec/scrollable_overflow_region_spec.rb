@@ -29,6 +29,22 @@ RSpec.describe 'the scrollable overflow region' do
                               return [s.scrollWidth, s.scrollHeight]; })()")
   end
 
+  # What each shape's `.m`s report, or the page where it has none: `[scrollWidth, scrollHeight]` — Chrome's and Firefox's.
+  def expect_regions(shapes)
+    got = shapes.keys.to_h {|body|
+      html = %(<!DOCTYPE html><meta charset="utf-8"><style>body { margin: 0; font: 16px/22px monospace }</style>#{body})
+      session = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [html]] })
+      session.visit '/'
+      [body, session.evaluate_script(<<~JS)]
+        (() => {
+          const marked = [...document.querySelectorAll('.m')];
+          return (marked.length ? marked : [document.documentElement]).map((m) => [m.scrollWidth, m.scrollHeight]);
+        })()
+      JS
+    }
+    expect(got).to eq(shapes)
+  end
+
   # …and a descendant that starts or stops CLIPPING changes it with no box moving at all: what the clip is is kept
   # under the box's stamp across passes (`clipsContent`), so a class that changes nothing but `overflow` has to reach it.
   # Chrome: 310 (the grandchild's overflow, not extended by the end padding), 170, 310.
@@ -445,5 +461,28 @@ RSpec.describe 'the scrollable overflow region' do
       (() => { const s = document.getElementById('s'); s.scrollTop = 9999; return [s.scrollTop, s.scrollHeight, s.clientHeight]; })()
     JS
     expect(got).to eq([200, 300, 100])
+  end
+
+  # What overflows a box with paint containment is clipped to it (CSS Contain 2 §3.5), and no scrollable overflow of a box
+  # around it — which an inline box cannot have.
+  it 'counts nothing that overflows a box with paint containment' do
+    expect_regions(
+      '<div class="m" style="overflow:auto;width:100px;height:100px"><div style="contain:paint;width:50px;height:50px"><div style="width:300px;height:300px"></div></div></div>' =>
+        [[100, 100]],
+      '<div class="m" style="overflow:auto;width:100px;height:100px"><div style="content-visibility:auto;width:50px;height:50px"><div style="width:300px;height:300px"></div></div></div>' =>
+        [[100, 100]],
+      '<div style="contain:content;width:50px;height:50px"><div style="width:3000px;height:3000px"></div></div>' =>
+        [[1024, 768]],
+      '<div class="m" style="overflow:auto;width:100px;height:100px"><span style="contain:paint"><i style="display:inline-block;width:300px;height:300px"></i></span></div>' =>
+        [[300, 305]]
+    )
+  end
+
+  # …nor is it there to be hit (Chrome and Firefox).
+  it 'hits nothing that overflows a box with paint containment' do
+    html = %(<!DOCTYPE html><meta charset="utf-8"><body style="margin:0"><div id="p" style="contain:paint;width:50px;height:50px"><div id="c" style="width:300px;height:300px"></div></div></body>)
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [html]] })
+    session.visit '/'
+    expect(session.evaluate_script('[[20, 20], [100, 20]].map(([x, y]) => document.elementFromPoint(x, y).id)')).to eq(['c', ''])
   end
 end

@@ -1393,7 +1393,7 @@ fn spans_columns(style: &ComputedValues) -> bool {
 // What a box says of the breaks around it and in it (columns.rs `BREAK_*`): one forced for a page breaks no column, nor is
 // one avoided there avoided here (CSS Fragmentation 3 §3.1).
 fn breaks(style: &ComputedValues) -> u8 {
-    use crate::layout::columns::{AVOID_AFTER, AVOID_BEFORE, AVOID_INSIDE, BREAK_AFTER, BREAK_BEFORE, PAINT_CONTAINED};
+    use crate::layout::columns::{AVOID_AFTER, AVOID_BEFORE, AVOID_INSIDE, BREAK_AFTER, BREAK_BEFORE};
     use style::values::computed::{BreakBetween, BreakWithin};
     let b = style.get_box();
     let between = |v: BreakBetween, forced: u8, avoid: u8| match v {
@@ -1404,7 +1404,18 @@ fn breaks(style: &ComputedValues) -> u8 {
     between(b.break_before, BREAK_BEFORE, AVOID_BEFORE)
         | between(b.break_after, BREAK_AFTER, AVOID_AFTER)
         | if matches!(b.break_inside, BreakWithin::Avoid | BreakWithin::AvoidColumn) { AVOID_INSIDE } else { 0 }
-        | if b.contain.contains(style::values::computed::Contain::PAINT) { PAINT_CONTAINED } else { 0 }
+}
+// Whether a box of `display` has paint containment, of `contain` or of a `content-visibility` that turns it on (CSS Contain
+// 2 §4): any but an inline box and a table's row or column boxes (§3.5).
+fn contains_paint(style: &ComputedValues, display: &style::values::specified::Display) -> bool {
+    use style::computed_values::content_visibility::T as ContentVisibility;
+    let b = style.get_box();
+    (b.contain.contains(style::values::computed::Contain::PAINT) || b.content_visibility != ContentVisibility::Visible)
+        && match display.outside() {
+            DisplayOutside::Inline => !matches!(display.inside(), DisplayInside::Flow),
+            DisplayOutside::InternalTable => matches!(display.inside(), DisplayInside::TableCell),
+            _ => true,
+        }
 }
 // The fewest lines of a paragraph a break may leave before it and after it (CSS Fragmentation 3 §3.3).
 fn lines_kept(style: &ComputedValues) -> [u16; 2] {
@@ -4823,8 +4834,7 @@ impl<'a> Walk<'a> {
         r.run_start = -1;
         r.wm = self.wm(el);
         r.scrolls_y = scrolls(style.get_box().overflow_y);
-        // (…paint containment has no effect on one: CSS Containment 1 §3.3)
-        r.breaks = breaks(&style) & !crate::layout::columns::PAINT_CONTAINED;
+        r.breaks = breaks(&style);
         // (…a relative row or row group moves with the cells that start in it, a column with nothing: CSS Position 3 §3.3)
         if display != crate::layout::DISPLAY_TABLE_COLUMN && style.get_box().clone_position() == Position::Relative {
             self.relative(el, false, &style, &mut r)?;
@@ -6273,7 +6283,8 @@ impl<'a> Walk<'a> {
     // neither the scrollport a sticky box sticks within nor one a script can scroll — an `<svg>`'s `hidden`, a replaced
     // element's, is `clip` (CSS Overflow 4 §3.1: "the used values of all computed values other than visible is clip";
     // Chrome and Firefox scroll none). The axes are kept apart because
-    // `clip` beside `visible` stays so, and a child hanging off the SIDE of an `overflow-y: clip` box is visible.
+    // `clip` beside `visible` stays so, and a child hanging off the SIDE of an `overflow-y: clip` box is visible. PAINT
+    // containment clips as `overflow: clip` does, in both axes (CSS Contain 2 §3.5).
     fn clip_flags(&self, id: NodeId, style: &ComputedValues) -> u8 {
         use crate::layout::{CLIP_SCROLLS, CLIP_X, CLIP_Y};
         let node = self.node(id);
@@ -6283,23 +6294,24 @@ impl<'a> Walk<'a> {
         if !svg && matches!(d.outside(), DisplayOutside::Inline) && matches!(d.inside(), DisplayInside::Flow) {
             return 0;
         }
+        let contained = contains_paint(style, &d);
         let visible = |s: &ComputedValues| s.get_box().overflow_x == Overflow::Visible && s.get_box().overflow_y == Overflow::Visible;
         let parent = self.parent_of(id).and_then(|p| self.get(p).map(|n| (p, n)));
         match parent {
             Some((_, pn)) if pn.kind == NodeKind::Document => return 0,
             Some((p, pn)) if node.rendering_tag() == "body" && pn.is_html_named("html") && self.parent_of(p).and_then(|d| self.get(d)).is_some_and(|d| d.kind == NodeKind::Document) => {
                 if self.style(p).is_ok_and(|ps| visible(&ps)) {
-                    return 0;
+                    return if contained { CLIP_X | CLIP_Y } else { 0 };
                 }
             }
             _ => {}
         }
         let [x, y] = used_overflow(style);
         let mut flags = 0;
-        if x != Overflow::Visible {
+        if x != Overflow::Visible || contained {
             flags |= CLIP_X;
         }
-        if y != Overflow::Visible {
+        if y != Overflow::Visible || contained {
             flags |= CLIP_Y;
         }
         if !svg && (scrolls(x) || scrolls(y)) {

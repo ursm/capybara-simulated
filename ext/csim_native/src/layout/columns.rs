@@ -17,8 +17,7 @@ use std::rc::Rc;
 
 // What the walk says of a box's breaks (`Input::breaks`): a forced break before or after it, one to avoid there, or inside;
 // that it is a SPANNER — a `column-span: all` box in the formatting context of a multicol container — and, of a container,
-// that its columns are filled one after the other (`column-fill: auto`); and that its content is painted in it alone (paint
-// containment).
+// that its columns are filled one after the other (`column-fill: auto`).
 pub(crate) const BREAK_BEFORE: u8 = 1;
 pub(crate) const BREAK_AFTER: u8 = 2;
 pub(crate) const AVOID_BEFORE: u8 = 4;
@@ -26,7 +25,6 @@ pub(crate) const AVOID_AFTER: u8 = 8;
 pub(crate) const AVOID_INSIDE: u8 = 16;
 pub(crate) const SPANNER: u8 = 32;
 pub(crate) const FILL_AUTO: u8 = 64;
-pub(crate) const PAINT_CONTAINED: u8 = 128;
 
 // Two lengths this near are one: a strip's positions are summed box by box.
 const EPS: f64 = 1e-6;
@@ -410,7 +408,7 @@ fn rigid(n: &Input) -> bool {
 }
 // Whether nothing past the end of a box is shown.
 fn clips(n: &Input) -> bool {
-    n.clip & CLIP_Y != 0 || n.breaks & PAINT_CONTAINED != 0
+    n.clip & CLIP_Y != 0
 }
 impl Flow {
     fn solid(&mut self, top: f64, bottom: f64) {

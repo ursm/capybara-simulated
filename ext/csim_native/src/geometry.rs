@@ -1251,7 +1251,7 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
     }
     let scrolls = laid(arena, node).is_some_and(|b| b.clip & CLIP_SCROLLS != 0);
     let children = box_children(arena, id);
-    // (…what it skips is clipped to a box of no room: paint containment, CSS Contain 2 §3.3)
+    // (…what it skips is clipped to a box of no room: paint containment, CSS Contain 2 §3.5)
     let skips = if children.is_empty() { Skips::None } else { contents_skipped(arena, id) };
     for c in children {
         let Some(cn) = arena.get(c) else { continue };

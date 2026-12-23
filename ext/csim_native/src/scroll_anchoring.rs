@@ -26,7 +26,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use style::computed_values::position::T as Position;
 use style::properties::ComputedValues;
-use style::values::computed::{Contain, Length, NonNegativeLengthPercentageOrAuto, OverflowAnchor};
+use style::values::computed::{Length, NonNegativeLengthPercentageOrAuto, OverflowAnchor};
 use style::values::generics::length::GenericLengthPercentageOrAuto;
 
 use crate::deep_stack::on_deep_stack;
@@ -379,9 +379,9 @@ fn examine(arena: &RealmArena, sc: &Scroller, c: NodeId) -> Examined {
     }
     let Some(b) = arena.get(c).and_then(|n| laid(arena, n)) else { return Examined::Descend };
     // (…its SCROLL ANCHORING BOUNDING RECT: its border box, which a box that does not clip its content extends down to
-    // the end of its scrollable overflow — Chrome's `RelativeBounds`, which extends no other edge; paint containment clips)
+    // the end of its scrollable overflow — Chrome's `RelativeBounds`, which extends no other edge)
     let [mut x, mut y, w, mut h] = [b.x, b.y, b.w, b.h];
-    if b.clip & (CLIP_X | CLIP_Y) == 0 && !style.get_box().contain.contains(Contain::PAINT) {
+    if b.clip & (CLIP_X | CLIP_Y) == 0 {
         if let Some([_, _, _, bottom]) = reach(arena, c) {
             h = h.max(bottom - y);
         }
