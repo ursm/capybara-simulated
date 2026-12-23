@@ -1588,7 +1588,8 @@ fn scroll_region(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
 // columns one after the other in one (Chrome: a 300px child of a box 192px wide in two columns makes its `scrollWidth` 300,
 // not the 508 to the second column): None for any other box.
 fn stitched_reach(arena: &RealmArena, id: NodeId) -> Option<([f64; 4], [f64; 4])> {
-    let own = arena.stitched.get(&id).filter(|s| s.open)?;
+    // (…but of a container with columns of its own, which are in those of another, each where it is)
+    let own = arena.stitched.get(&id).filter(|s| s.open && !arena.column_gaps.contains_key(&id))?;
     let mut reach = NO_REACH;
     if let Some(content) = own.content {
         union(&mut reach, content);
@@ -1604,14 +1605,14 @@ fn stitched_reach(arena: &RealmArena, id: NodeId) -> Option<([f64; 4], [f64; 4])
             continue;
         }
         match arena.stitched.get(&c) {
-            // (…one moved whole, with all it has)
-            Some(s) if !s.open => if let (Some([x, y, ..]), Some([l, t, r, b])) = (placed_box(arena, c), clipped_reach(arena, id, c, b)) {
+            // (…one moved whole, with all it has: a container, too, that ends in no column around it)
+            Some(s) if !s.open || arena.column_gaps.contains_key(&c) && laid_frags(arena, arena.get(c)?).is_none() => if let (Some([x, y, ..]), Some([l, t, r, b])) = (placed_box(arena, c), clipped_reach(arena, id, c, b)) {
                 let [dx, dy] = [s.rect[0] - x, s.rect[1] - y];
                 union(&mut reach, [l + dx, t + dy, r + dx, b + dy]);
             },
             Some(s) => {
                 union(&mut reach, corners(s.rect));
-                if b.is_none_or(|b| b.clip == 0) {
+                if b.is_none_or(|b| b.clip == 0) && !arena.column_gaps.contains_key(&c) {
                     if let Some(content) = s.content {
                         union(&mut reach, content);
                     }

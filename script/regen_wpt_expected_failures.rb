@@ -54,6 +54,16 @@ TENTATIVE_REASON = 'Unratified `.tentative` spec — auto-classified out-of-scop
   '(chasing in-flux specs bakes in churn). Re-enters in-scope automatically when WPT ' \
   'drops the tentative path/suffix. CLAUDE.md rule 1.'
 
+# A `-print` reftest is one WPT prints, comparing the pages. css/css-break's failing ones need the page boxes themselves:
+# the driver has the screen alone, and nothing a page's script or a session can ask is answered from a printed page. What
+# they share with the columns of a multi-column container (break rules, boxes of one piece) the rest of that tree holds.
+def print_path?(rel)
+  rel.match?(%r{\Acss/css-break/.*-print\.\w+\z})
+end
+PRINT_REASON = 'Needs a PAGED medium: the test is printed and its pages compared (the `-print` name flag of WPT). The driver ' \
+  'renders to the screen alone, with no page boxes, and nothing a script or a session can ask reads a printed page. ' \
+  'Fragmentation itself is in scope, over the columns of a multi-column container.'
+
 # WICG / pre-standard files that are morally `.tentative` (an idea-stage proposal no
 # browser ships and no app depends on) but DON'T carry a `tentative` path. Listed
 # explicitly — NOT auto-routed by "links to WICG", because a WICG-linked feature we DO
@@ -369,6 +379,7 @@ def record_harness_error(rel, out_existing, in_map, out_map)
   kept   = out_existing.dig(rel, WptRunner::HARNESS_ERROR)
   reason = if kept && !kept.empty? then kept.shift.to_s
            elsif tentative_path?(rel) then TENTATIVE_REASON
+           elsif print_path?(rel) then PRINT_REASON
            else WICG_OUT[rel] || proposal_reason(rel)
            end
   if reason
@@ -405,6 +416,8 @@ files.each do |rel|
         out_list << { 'name' => name, 'reason' => earned[global_twin].to_s }
       elsif tentative_path?(rel)
         out_list << { 'name' => name, 'reason' => TENTATIVE_REASON }
+      elsif print_path?(rel)
+        out_list << { 'name' => name, 'reason' => PRINT_REASON }
       elsif WICG_OUT.key?(rel)
         out_list << { 'name' => name, 'reason' => WICG_OUT[rel] }
       elsif (reason = proposal_reason(rel))

@@ -44,6 +44,7 @@
 - **Multi-column layout** (`columns`, `column-gap`, `column-fill`, `column-span`, `column-rule`, `break-before`,
   `break-after`, `break-inside`, `orphans`, `widows`): the content is broken into columns, so what is in the second one is
   found, measured and clicked there — the items of a flex or grid row, the cells of a table's and a float each by itself.
+  A container in the columns of another is broken with them.
 - **The top layer**: modal dialogs, popovers and their `::backdrop` are laid out, painted and hit above the page.
 - **List markers** are boxes, and `counter()` and quotes are counted; `-webkit-line-clamp` and the legacy `-webkit-box`
   are laid out.

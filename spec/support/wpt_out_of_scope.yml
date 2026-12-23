@@ -30870,6 +30870,313 @@ css/css-animations/event-dispatch.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+css/css-break/break-inside-avoid-multicol-001-print.html:
+- name: "== css/css-break/break-inside-avoid-multicol-001-print-ref.html"
+  reason: 'Needs a PAGED medium: the test is printed and its pages compared (the `-print`
+    name flag of WPT). The driver renders to the screen alone, with no page boxes,
+    and nothing a script or a session can ask reads a printed page. Fragmentation
+    itself is in scope, over the columns of a multi-column container.'
+css/css-break/flexbox/flex-container-fragmentation-007.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square-only.html"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/flexbox/multi-line-column-flex-fragmentation-036.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square.xht"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/flexbox/multi-line-row-flex-fragmentation-041.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square.xht"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/flexbox/multi-line-row-flex-fragmentation-042.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square.xht"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/flexbox/multi-line-row-flex-fragmentation-063-print.html:
+- name: "== css/css-break/flexbox/multi-line-row-flex-fragmentation-063-print-ref.html"
+  reason: 'Needs a PAGED medium: the test is printed and its pages compared (the `-print`
+    name flag of WPT). The driver renders to the screen alone, with no page boxes,
+    and nothing a script or a session can ask reads a printed page. Fragmentation
+    itself is in scope, over the columns of a multi-column container.'
+css/css-break/flexbox/multi-line-row-flex-fragmentation-064-print.html:
+- name: "== css/css-break/flexbox/multi-line-row-flex-fragmentation-064-print-ref.html"
+  reason: 'Needs a PAGED medium: the test is printed and its pages compared (the `-print`
+    name flag of WPT). The driver renders to the screen alone, with no page boxes,
+    and nothing a script or a session can ask reads a printed page. Fragmentation
+    itself is in scope, over the columns of a multi-column container.'
+css/css-break/flexbox/multi-line-row-flex-fragmentation-075-print.html:
+- name: "== css/css-break/flexbox/multi-line-row-flex-fragmentation-075-print-ref.html"
+  reason: 'Needs a PAGED medium: the test is printed and its pages compared (the `-print`
+    name flag of WPT). The driver renders to the screen alone, with no page boxes,
+    and nothing a script or a session can ask reads a printed page. Fragmentation
+    itself is in scope, over the columns of a multi-column container.'
+css/css-break/flexbox/multi-line-row-flex-fragmentation-076-print.html:
+- name: "== css/css-break/flexbox/multi-line-row-flex-fragmentation-076-print-ref.html"
+  reason: 'Needs a PAGED medium: the test is printed and its pages compared (the `-print`
+    name flag of WPT). The driver renders to the screen alone, with no page boxes,
+    and nothing a script or a session can ask reads a printed page. Fragmentation
+    itself is in scope, over the columns of a multi-column container.'
+css/css-break/flexbox/single-line-row-flex-fragmentation-042-print.html:
+- name: "== css/css-break/flexbox/single-line-row-flex-fragmentation-042-print-ref.html"
+  reason: 'Needs a PAGED medium: the test is printed and its pages compared (the `-print`
+    name flag of WPT). The driver renders to the screen alone, with no page boxes,
+    and nothing a script or a session can ask reads a printed page. Fragmentation
+    itself is in scope, over the columns of a multi-column container.'
+css/css-break/float-014.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square.xht"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/float-015.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square.xht"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/grid/grid-item-fragmentation-027.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square.xht"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/ink-overflow-001-print.html:
+- name: "== about:blank (both renderings blank)"
+  reason: 'Needs a PAGED medium: the test is printed and its pages compared (the `-print`
+    name flag of WPT). The driver renders to the screen alone, with no page boxes,
+    and nothing a script or a session can ask reads a printed page. Fragmentation
+    itself is in scope, over the columns of a multi-column container.'
+css/css-break/overflowed-abs-pos-with-percentage-height-print.html:
+- name: "== css/css-break/overflowed-abs-pos-with-percentage-height-print-ref.html
+    (both renderings blank)"
+  reason: 'Needs a PAGED medium: the test is printed and its pages compared (the `-print`
+    name flag of WPT). The driver renders to the screen alone, with no page boxes,
+    and nothing a script or a session can ask reads a printed page. Fragmentation
+    itself is in scope, over the columns of a multi-column container.'
+css/css-break/root-margin-001-print.html:
+- name: "== css/css-break/root-margin-001-print-ref.html"
+  reason: 'Needs a PAGED medium: the test is printed and its pages compared (the `-print`
+    name flag of WPT). The driver renders to the screen alone, with no page boxes,
+    and nothing a script or a session can ask reads a printed page. Fragmentation
+    itself is in scope, over the columns of a multi-column container.'
+css/css-break/table/repeated-section/abspos-in-monolithic.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square.xht"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/table/repeated-section/abspos-uncontained.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square.xht"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/table/repeated-section/abspos.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square.xht"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/table/repeated-section/background-001.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square.xht"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/table/repeated-section/block-in-inline.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square.xht"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/table/repeated-section/break-avoidance-in-bottom-caption.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square.xht"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/table/repeated-section/captions.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square.xht"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/table/repeated-section/fixedpos-in-footer-forced-break-print.html:
+- name: "== css/css-break/table/repeated-section/fixedpos-in-footer-forced-break-print-ref.html"
+  reason: 'Needs a PAGED medium: the test is printed and its pages compared (the `-print`
+    name flag of WPT). The driver renders to the screen alone, with no page boxes,
+    and nothing a script or a session can ask reads a printed page. Fragmentation
+    itself is in scope, over the columns of a multi-column container.'
+css/css-break/table/repeated-section/footer.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square.xht"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/table/repeated-section/forced-break-before-repeated-footer-001.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square.xht"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/table/repeated-section/forced-break-before-repeated-footer-002.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square.xht"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/table/repeated-section/forced-break-before-repeated-footer-003.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square.xht"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/table/repeated-section/header-after-break.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square.xht"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/table/repeated-section/header-footer.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square.xht"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/table/repeated-section/header.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square.xht"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/table/repeated-section/hit-test-relative-in-transform.tentative.html:
+- name: after second
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: before second
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: second
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/table/repeated-section/hit-test-relative.tentative.html:
+- name: after second
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: before second
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: second
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/table/repeated-section/hit-test.tentative.html:
+- name: after second
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: second
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/table/repeated-section/image.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square.xht"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/table/repeated-section/inline-block.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square.xht"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/table/repeated-section/multicol.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square.xht"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/table/repeated-section/multiple-row-groups.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square.xht"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/table/repeated-section/repeated-header-border-spacing.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square.xht"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/table/repeated-section/tall-monolithic-after-repeated-header.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square.xht"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/table/table-collapsed-borders-paint-at-boundary.tentative.html:
+- name: "== css/css-break/table/table-collapsed-borders-paint-at-boundary-ref.html"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/table/table-fragmentation-003a-print.html:
+- name: "== css/css-break/table/table-fragmentation-003a-print-ref.html"
+  reason: 'Needs a PAGED medium: the test is printed and its pages compared (the `-print`
+    name flag of WPT). The driver renders to the screen alone, with no page boxes,
+    and nothing a script or a session can ask reads a printed page. Fragmentation
+    itself is in scope, over the columns of a multi-column container.'
+css/css-break/table/table-fragmentation-003b-print.html:
+- name: "== css/css-break/table/table-fragmentation-003a-print-ref.html"
+  reason: 'Needs a PAGED medium: the test is printed and its pages compared (the `-print`
+    name flag of WPT). The driver renders to the screen alone, with no page boxes,
+    and nothing a script or a session can ask reads a printed page. Fragmentation
+    itself is in scope, over the columns of a multi-column container.'
+css/css-break/table/table-fragmentation-003c-print.html:
+- name: "== css/css-break/table/table-fragmentation-003c-print-ref.html"
+  reason: 'Needs a PAGED medium: the test is printed and its pages compared (the `-print`
+    name flag of WPT). The driver renders to the screen alone, with no page boxes,
+    and nothing a script or a session can ask reads a printed page. Fragmentation
+    itself is in scope, over the columns of a multi-column container.'
+css/css-break/table/table-fragmentation-003d-print.html:
+- name: "== css/css-break/table/table-fragmentation-003c-print-ref.html"
+  reason: 'Needs a PAGED medium: the test is printed and its pages compared (the `-print`
+    name flag of WPT). The driver renders to the screen alone, with no page boxes,
+    and nothing a script or a session can ask reads a printed page. Fragmentation
+    itself is in scope, over the columns of a multi-column container.'
+css/css-break/tall-content-inside-constrained-block-000.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square.xht"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/tall-content-inside-constrained-block-001.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square.xht"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/tall-content-inside-constrained-block-002.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square.xht"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/tall-content-inside-constrained-block-003.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square.xht"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/tall-content-inside-constrained-block-004.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square.xht"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/tall-content-inside-constrained-block-005.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square.xht"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/tall-content-inside-constrained-block-006.tentative.html:
+- name: "== css/reference/ref-filled-green-100px-square.xht"
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+css/css-break/transform-024-print.html:
+- name: "== css/css-break/transform-024-print-ref.html"
+  reason: 'Needs a PAGED medium: the test is printed and its pages compared (the `-print`
+    name flag of WPT). The driver renders to the screen alone, with no page boxes,
+    and nothing a script or a session can ask reads a printed page. Fragmentation
+    itself is in scope, over the columns of a multi-column container.'
+css/css-break/underflow-from-next-page-print.html:
+- name: "== css/css-break/underflow-from-next-page-print-ref.html"
+  reason: 'Needs a PAGED medium: the test is printed and its pages compared (the `-print`
+    name flag of WPT). The driver renders to the screen alone, with no page boxes,
+    and nothing a script or a session can ask reads a printed page. Fragmentation
+    itself is in scope, over the columns of a multi-column container.'
 css/css-conditional/container-queries/scroll-state/scroll-state-stuck-snapshot-after-scroll.tentative.html:
 - name: Test that stuck state is updated in the resizeObserver loop
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux

@@ -127,12 +127,12 @@ RSpec.describe 'floats' do
     expect(boxes[0][3]).to eq(25)
     expect(boxes[1][1]).to eq(55)
 
-    # …and `column-width: inherit` under a real one is a multicol box too: it holds its child's margin in (30
-    # down inside a 40-tall box, of one piece in its parent's columns, where Chrome breaks it into them).
+    # …and `column-width: inherit` under a real one is a multicol box too: it holds its child's margin in,
+    # before the break in its parent's columns, which its child is after.
     inherited, = floated('<div style="column-width:100px"><div id="w" style="column-width:inherit">' \
                          '<div id="p" style="margin-top:30px;height:10px"></div></div></div>', ['#w', '#p'])
-    expect(inherited[0][3]).to eq(40)   # Chrome: 20
-    expect(inherited[1][1]).to eq(30)   # Chrome: 0, in the second column
+    expect(inherited[0][3]).to eq(30)   # Chrome: 20, Firefox: 10
+    expect(inherited[1][0, 2]).to eq([158, 0])
   end
 
   # What the predicate reads is CASCADED text, so a CSS-WIDE keyword arrives verbatim and has to be resolved

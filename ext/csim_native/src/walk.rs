@@ -1372,11 +1372,12 @@ impl FlexPlan {
     }
 }
 
-// Whether a box is a multi-column container, where it is a block container, and whether it spans the columns of the one it
+// Whether a box is a multi-column container, which only a block container is, and whether it spans the columns of the one it
 // is in the formatting context of, where it is a block-level box in that one's flow.
 fn multicol(style: &ComputedValues) -> bool {
     let col = style.get_column();
-    !col.column_count.is_auto() || !col.column_width.is_auto()
+    (!col.column_count.is_auto() || !col.column_width.is_auto())
+        && !matches!(style.get_box().clone_display().inside(), DisplayInside::Table | DisplayInside::Flex | DisplayInside::Grid)
 }
 fn spans_columns(style: &ComputedValues) -> bool {
     style.get_column().column_span == style::computed_values::column_span::T::All && !matches!(style.get_box().clone_display().outside(), DisplayOutside::Inline)
