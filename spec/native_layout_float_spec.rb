@@ -714,4 +714,20 @@ RSpec.describe 'native layout float' do
     expect(session.evaluate_script('document.documentElement.scrollHeight')).to eq(768)
     expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - from).to be < 1
   end
+
+  # An empty inline box starts where its line does, past a float that comes after it — as does an out-of-flow one.
+  it 'moves an empty inline box past a left float that follows it' do
+    expect_boxes(
+      '<span class="m"></span><div style="float:left;width:50px;height:50px"></div>' =>
+        [[50, 0, 0, 0]],
+      '<span class="m"><div style="float:left;width:50px;height:50px"></div></span>' =>
+        [[50, 0, 0, 0]],
+      '<div style="text-align:center"><span class="m"></span><div style="float:left;width:50px;height:50px"></div></div>' =>
+        [[175, 0, 0, 0]],
+      '<b class="m"><i class="m"></i><div style="float:left;width:50px;height:50px"></div></b><div style="float:left;width:50px;height:50px"></div>' =>
+        [[100, 0, 0, 0], [100, 0, 0, 0]],
+      '<div style="width:200px"><b class="m" style="position:absolute">b</b><div style="float:left;width:50px;height:20px"></div>c</div>' =>
+        [[50, 0, 10, 22]]
+    )
+  end
 end

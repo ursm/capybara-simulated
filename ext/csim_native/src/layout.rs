@@ -4406,8 +4406,20 @@ fn line_layout(
                 let left_before = raw_band_l(total);
                 let (x, y) = place_float(&mut floats.borrow_mut(), f, top + total, cl, cr);
                 placed_floats.push((run.font as usize, x, y));
+                let lead = raw_band_l(total) - left_before;
                 if line_placed {
-                    line_lead.set(line_lead.get() + raw_band_l(total) - left_before);
+                    line_lead.set(line_lead.get() + lead);
+                } else {
+                    // (…and with nothing placed, an empty inline box and an out-of-flow box's corner, all there is to move)
+                    for fi in line_empties.iter().copied().chain(open.iter().map(|o| o.frag)) {
+                        let f = &mut frags[fi];
+                        if f.lines.is_empty() && f.open_line == line_no && f.open_top == total {
+                            f.open_x += lead;
+                        }
+                    }
+                    for oof in &mut line_oofs {
+                        oof.1 += lead;
+                    }
                 }
             }
             RUN_WBR => {
