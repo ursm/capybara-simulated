@@ -601,7 +601,8 @@ RSpec.describe 'the Rust walk puts back what did not change', engine_global: tru
     end
   end
 
-  # `write` against a page laid out: the passes the read after it took, and
+  # What moves nothing a walk reads leaves the last pass standing (walk_reuse.rs `WalkReuse::stands`): an attribute of the
+  # page's own, a class or a hover no rule names. `write` against a page laid out: the passes the read after it took, and
   # whether `#t`'s box moved — to where a page written so before it was first laid out has it.
   def passes_of(body, write, prepare: '')
     read = 'const r = document.getElementById("t").getBoundingClientRect(); return [r.x, r.y, r.width, r.height]'
@@ -622,7 +623,59 @@ RSpec.describe 'the Rust walk puts back what did not change', engine_global: tru
     [passes[1] - passes[0], after != first]
   end
 
-  # What a box reads lays the page out again, the ways it reads it beside the element's own style among them.
+  STANDING = {
+    'a class no rule names'        => 't.className = "inert"',
+    'a class that restyles no box' => 't.className = "red"',
+    'a data attribute'             => 't.dataset.controller = "x"',
+    'an ARIA attribute'            => 't.setAttribute("aria-expanded", "true"); t.removeAttribute("aria-expanded")',
+    'a style that moves no box'    => 't.style.color = "red"',
+    'a focus, and such a class'    => 'k.focus(); t.className = "red"'
+  }.freeze
+  STANDING.each do |what, write|
+    it "lays nothing out for #{what}" do
+      expect(passes_of(%(<style>.red, #k:focus { color: red }</style><button id="k">k</button><div id="t">text</div>), write)).to eq([0, false])
+    end
+  end
+
+  it 'lays nothing out for a class of a control no rule names' do
+    expect(passes_of('<input id="t" placeholder="abc">', 't.className = "inert"')).to eq([0, false])
+  end
+
+  # …nor a control's, or an element's above it, that only paints its placeholder, its file button or its contents otherwise:
+  # the walk laid those out in styles of their own.
+  PAINTED = {
+    'a colour of a control'                => ['<style>.w { border-color: red; color: red }</style><input id="t" placeholder="abc">', 't.className = "w"'],
+    'a colour above a control'             => ['<style>.w { color: red }</style><div id="p"><input id="t" placeholder="abc"></div>', 'p.className = "w"'],
+    'a colour of a placeholder'            => ['<style>.w::placeholder { color: red }</style><textarea id="t" placeholder="abc"></textarea>', 't.className = "w"'],
+    'a colour above a file button'         => ['<style>.w { color: red }</style><div id="p"><input id="t" type="file"></div>', 'p.className = "w"'],
+    'a colour of a disclosure'             => ['<style>#p { display: flex } .w { color: red }</style><details id="p" open><summary>s</summary><div id="t">text</div></details>', 'p.className = "w"'],
+    'the frames of a transition of colour' => ['<style>#t { border: 1px solid; transition: border-color 1s } #t:focus { border-color: red }</style><input id="t" placeholder="abc">', <<~JS]
+      t.focus();
+      getComputedStyle(t).borderColor;
+      for (const a of t.getAnimations()) { a.pause(); for (const at of [200, 400, 600]) { a.currentTime = at; t.getBoundingClientRect(); } }
+    JS
+  }.freeze
+  PAINTED.each do |what, (body, write)|
+    it "lays nothing out for #{what}" do
+      expect(passes_of(body, write)).to eq([0, false])
+    end
+  end
+
+  # …whatever became of its placeholder while it showed none, no walk reading it.
+  it 'lays nothing out for a colour of a control whose placeholder moved unseen' do
+    body = '<style>#t:focus::placeholder { font-size: 9px } .w { color: red }</style><input id="t" placeholder="abc">'
+    expect(passes_of(body, 't.className = "w"', prepare: <<~JS)).to eq([0, false])
+      t.focus();
+      t.getBoundingClientRect();
+      t.value = 'x';
+      t.getBoundingClientRect();
+      t.blur();
+      t.getBoundingClientRect();
+      t.style.color = 'blue';
+    JS
+  end
+
+  # …and what a box does read lays the page out again, the ways it reads it beside the element's own style among them.
   MOVING = {
     'a class a rule sizes'                 => ['<style>.w { width: 50px }</style><div id="t">text</div>', 't.className = "w"'],
     'a class a sibling is sized by'        => ['<style>.w + div { width: 50px }</style><p id="p"></p><div id="t">text</div>', 'p.className = "w"'],

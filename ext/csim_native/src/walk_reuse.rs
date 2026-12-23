@@ -74,6 +74,11 @@ impl WalkReuse {
     pub(crate) fn forget(&mut self) {
         self.last = None;
     }
+    // Whether a walk of the page as it is would build the last kept pass again: its faces resolved as they were, and
+    // nothing in the root's flat subtree stamped since (`stamp`, the root's own).
+    pub(crate) fn stands(&self, generation: u64, stamp: u64) -> bool {
+        generation == self.generation && self.last.as_ref().is_some_and(|last| stamp <= last.walked)
+    }
     // The realm's math table for the walk to build a pass with — started afresh past its cap, the last pass forgotten
     // with it — and the last kept pass, for the walk to splice unchanged subtrees back from: asked ONCE, at the start of
     // the pass. (Asked again after the walk had pushed the table past the cap, it handed the layout an empty table under
@@ -250,29 +255,51 @@ fn reaches(inputs: &[Input], extents: &[Extent], ends: &[usize]) -> Vec<Reach> {
     reach
 }
 
-// Where a walk that spliced subtrees back differs from one that walked them all (`CSIM_NL_REUSE_VERIFY`): None where
-// it does not, in anything the layout or the JS side reads.
-pub(crate) fn splice_mismatch(a: &crate::walk::Built, b: &crate::walk::Built) -> Option<String> {
+// What a pass laid out is made of, for two of them to be held against each other.
+#[derive(Clone, Copy)]
+pub(crate) struct Walked<'a> {
+    inputs: &'a [Input],
+    runs: &'a [Run],
+    run_texts: &'a [RunText],
+    grids: &'a [f64],
+    inlines: &'a [InlineBox],
+    inline_nids: &'a [f64],
+}
+impl<'a> From<&'a crate::walk::Built> for Walked<'a> {
+    fn from(b: &'a crate::walk::Built) -> Self {
+        Walked { inputs: &b.inputs, runs: &b.runs, run_texts: &b.run_texts, grids: &b.grids, inlines: &b.inlines, inline_nids: &b.inline_nids }
+    }
+}
+impl<'a> From<&'a Prior> for Walked<'a> {
+    fn from(p: &'a Prior) -> Self {
+        Walked { inputs: &p.inputs, runs: &p.runs, run_texts: &p.run_texts, grids: &p.grids, inlines: &p.inlines, inline_nids: &p.inline_nids }
+    }
+}
+// Where a pass that reused the last one's differs from one walked whole (`CSIM_NL_REUSE_VERIFY`) — a walk that spliced
+// subtrees back, or the pass left standing for it (`WalkReuse::stands`), `how` it came by them: None where it does not, in
+// anything the layout reads.
+pub(crate) fn reuse_mismatch<'a>(a: impl Into<Walked<'a>>, b: impl Into<Walked<'a>>, how: &str) -> Option<String> {
+    let (a, b) = (a.into(), b.into());
     if a.inputs.len() != b.inputs.len() || a.runs.len() != b.runs.len() || a.grids.len() != b.grids.len() || a.inlines.len() != b.inlines.len() {
         return Some(format!(
-            "streams {}/{}/{}/{} spliced, {}/{}/{}/{} walked",
+            "streams {}/{}/{}/{} {how}, {}/{}/{}/{} walked",
             a.inputs.len(), a.runs.len(), a.grids.len(), a.inlines.len(), b.inputs.len(), b.runs.len(), b.grids.len(), b.inlines.len()
         ));
     }
     if let Some(k) = (0..a.inputs.len()).find(|&k| !a.inputs[k].same(&b.inputs[k])) {
-        return Some(format!("record {k} (nid {}) spliced differently", a.inputs[k].nid));
+        return Some(format!("record {k} (nid {}) {how} differently", a.inputs[k].nid));
     }
     if let Some(k) = (0..a.runs.len()).find(|&k| !a.runs[k].same(&b.runs[k]) || a.run_texts[k] != b.run_texts[k]) {
-        return Some(format!("run {k} spliced differently"));
+        return Some(format!("run {k} {how} differently"));
     }
     if let Some(k) = (0..a.grids.len()).find(|&k| a.grids[k].to_bits() != b.grids[k].to_bits()) {
-        return Some(format!("grid value {k} spliced differently"));
+        return Some(format!("grid value {k} {how} differently"));
     }
     if let Some(k) = (0..a.inlines.len()).find(|&k| !a.inlines[k].same(&b.inlines[k])) {
-        return Some(format!("inline entry {k} spliced differently"));
+        return Some(format!("inline entry {k} {how} differently"));
     }
     if a.inline_nids.iter().map(|v| v.to_bits()).ne(b.inline_nids.iter().map(|v| v.to_bits())) {
-        return Some("inline boxes named differently".to_owned());
+        return Some(format!("inline boxes named otherwise, {how}"));
     }
     None
 }

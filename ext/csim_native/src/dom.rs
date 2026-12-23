@@ -379,6 +379,8 @@ pub(crate) const STATE_INITIAL_ABOUT_BLANK: u32 = 1 << 23;
 pub(crate) const STATE_HIDDEN: u32 = 1 << 24;
 // The element the mouse pointer pressed, while a button is down (`:active`: pointer.rs, which alone writes it).
 pub(crate) const STATE_ACTIVE: u32 = 1 << 25;
+// …and those the focus and the pointer move from element to element, which nothing but a style reads of one.
+const POINTER_STATES: u32 = STATE_FOCUSED | STATE_HOVERED | STATE_ACTIVE;
 
 // The nodes DOM's tree accessors name (`relativeNode`): a node's parent, its parent where that is an element, its
 // first and last child, its previous and next sibling, and the element ones of those — and the bindings' own upward
@@ -1869,6 +1871,22 @@ impl RealmArena {
         self.stamp_change(id);
         self.get_mut_quietly(id)
     }
+    // …and one of what a layout walk reads through the element's STYLE alone — a class, a declaration, a hover
+    // (`attribute_reads_state`, `POINTER_STATES`) — whose change the style engine stamps where the restyle comes to one
+    // (`note_restyled`), so a class no rule names lays nothing out again. But an element with a generated box is stamped as
+    // any: that one's text may read the attribute (`attr()`), and its `::marker` style is kept by the stamp
+    // (`counters::marker_style`).
+    fn get_mut_styled(&mut self, id: NodeId) -> Option<&mut NodeData> {
+        if self.get(id)?.pseudo_boxes.iter().any(Option::is_some) {
+            return self.get_mut(id);
+        }
+        self.mutations += 1;
+        self.get_mut_quietly(id)
+    }
+    // …the write of the attribute `name`.
+    fn get_mut_attribute(&mut self, id: NodeId, name: &str) -> Option<&mut NodeData> {
+        if attribute_reads_state(name) { self.get_mut(id) } else { self.get_mut_styled(id) }
+    }
     // The element `id`'s namespace prefix becomes `prefix` (and its exact units `units`, where it carries a lone
     // surrogate).
     pub(crate) fn set_prefix(&mut self, id: NodeId, prefix: Option<String>, units: Option<Vec<u16>>) {
@@ -2366,8 +2384,9 @@ impl RealmArena {
     // `id`'s state bits become `bits`. The realm's focused and hovered element is whichever carries that bit last.
     pub(crate) fn set_state(&mut self, id: NodeId, bits: u32) {
         self.state_epoch += 1;
-        let Some(node) = self.get_mut(id) else { return };
-        let had = node.state;
+        let Some(had) = self.get(id).map(|n| n.state) else { return };
+        let pointed = (had ^ bits) & !POINTER_STATES == 0;
+        let Some(node) = (if pointed { self.get_mut_styled(id) } else { self.get_mut(id) }) else { return };
         let was_top = had & STATE_TOP_LAYER != 0;
         node.state = bits;
         self.editing_sources |= bits & STATE_DESIGN_MODE != 0;
@@ -2406,7 +2425,7 @@ impl RealmArena {
         // (…a move of the focus, the hover or the press alone: where it was written, for the style engine to look at what
         // its state reaches — the element and its ancestors — rather than at every element)
         let epoch = self.state.state_epoch;
-        if moved & !(STATE_FOCUSED | STATE_HOVERED | STATE_ACTIVE) == 0 {
+        if pointed {
             self.state.pointer_marks.note(epoch, id);
         }
         if moved & STATE_HOVERED != 0 {
@@ -5343,7 +5362,7 @@ pub(crate) fn store_attribute(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: No
         (lossy, exact)
     });
     before_one_attribute_write(arena, engine, id, key, written.as_ref().map(|(lossy, exact)| (lossy.as_str(), exact.as_deref())));
-    if let Some(node) = arena.get_mut(id) {
+    if let Some(node) = arena.get_mut_attribute(id, key) {
         match written {
             Some((lossy, exact)) => node.set_attr_full(key, lossy, exact),
             None => node.remove_attr(key),
@@ -6225,7 +6244,7 @@ fn keep_written_style(
     let Some(id) = nid_arg(scope, args, at) else { return };
     let Some(style) = crate::cssom_decl::WrittenStyle::new(key, written) else { return };
     let cid = realm_id(scope);
-    if let Some(node) = realm(scope, cid).get_mut(id) {
+    if let Some(node) = realm(scope, cid).get_mut_styled(id) {
         node.written_style = Some(Box::new(style));
     }
 }
@@ -6820,7 +6839,7 @@ fn attr_set(
     let (arena, engine) = arena_and_engine(scope, cid);
     let was_checked = arena.is_checked(id);
     before_one_attribute_write(arena, engine, id, name, Some((&utf8, u16.as_deref())));
-    if let Some(node) = arena.get_mut(id) {
+    if let Some(node) = arena.get_mut_attribute(id, name) {
         node.set_attr_full(name, utf8, u16);
     }
     attribute_steps(scope, cid, id, &[name], was_checked);
@@ -6881,7 +6900,7 @@ fn attr_delete(
     let (arena, engine) = arena_and_engine(scope, cid);
     let was_checked = arena.is_checked(id);
     before_one_attribute_write(arena, engine, id, name, None);
-    if let Some(node) = arena.get_mut(id) {
+    if let Some(node) = arena.get_mut_attribute(id, name) {
         node.remove_attr(name);
     }
     attribute_steps(scope, cid, id, &[name], was_checked);
