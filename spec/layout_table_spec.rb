@@ -1294,4 +1294,22 @@ RSpec.describe 'table layout' do
       cells.('width:max-content', 'width:200px')                   => [[0, 0, 200, 20], [0, 0, 80, 20], [80, 0, 120, 20]]
     )
   end
+
+  # What a cell needs past the rows it spans goes to the ones of an `auto` height, by how tall they are, and to those that
+  # declare one where nothing else has any; what a table's own height leaves goes past a row whose cell declares one too.
+  it 'shares the height a spanning cell needs among its rows' do
+    block = ->(height) { "<i style=\"display:block;width:20px;height:#{height}px\"></i>" }
+    rows  = ->(first, second) {
+      "<table style=\"border-spacing:0\"><tr class=\"m\" #{first}</tr><tr class=\"m\" #{second}</tr></table>"
+    }
+    spanning = "><td rowspan=2 style=\"padding:0\">#{block.(60)}</td>"
+    cell     = "<td style=\"padding:0\">#{block.(10)}</td>"
+    expect_boxes(
+      rows.("#{spanning}#{cell}", ">#{cell}#{cell.sub('10px', '20px')}")   => [[0, 0, 60, 20], [0, 20, 60, 40]],
+      rows.("#{spanning}#{cell}", '>')                                    => [[0, 0, 40, 60], [0, 60, 40, 0]],
+      rows.("#{spanning}#{cell}", "style=\"height:10px\">#{cell}")        => [[0, 0, 40, 50], [0, 50, 40, 10]],
+      rows.("#{spanning}#{cell.sub('0"', '0;height:10px"')}", ">#{cell}") => [[0, 0, 40, 10], [0, 10, 40, 50]],
+      rows.(">#{cell.sub('0"', '0;height:10px"')}", ">#{cell}").sub('0"', '0;height:100px"') => [[0, 0, 20, 10], [0, 10, 20, 90]]
+    )
+  end
 end

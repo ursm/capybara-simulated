@@ -1204,7 +1204,7 @@ RSpec.describe 'native layout table' do
     # NOTE (native vs Chrome, pre-existing): Chrome SPREADS a spanning cell's deficit over the rows it
     # covers (39/39 for a rowspan=2 80px cell over two auto rows); native gives it all to the last row
     # (20/58). These expectations pin the driver's own model, not Chrome's — see the campaign's table backlog.
-    it 'grows the last row a spanning cell touches by what the rows it covers are short of' do
+    it 'shares what the rows a spanning cell covers are short of among them' do
       expect_layout('<table style="border-spacing:4px"><tr><td rowspan="2" style="height:80px">tall</td><td>a</td></tr><tr><td>b</td></tr></table>')
       expect_layout('<table style="border-spacing:4px"><tr><td rowspan="3" style="height:100px">tall</td><td>a</td></tr><tr><td style="height:20px">b</td></tr><tr><td>c</td></tr></table>')
       expect_layout('<table style="border-spacing:4px"><tr><td rowspan="2">short</td><td style="height:40px">a</td></tr><tr><td style="height:40px">b</td></tr></table>')

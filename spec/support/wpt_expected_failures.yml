@@ -62254,7 +62254,6 @@ html/rendering/non-replaced-elements/tables/hidden-attr.html:
 html/rendering/non-replaced-elements/tables/table-attribute.html:
 - table_td height attribute percentage is correct
 - table_th height attribute percentage is correct
-- td height attribute pixel is correct
 html/rendering/non-replaced-elements/tables/table-row-pagination-001-print.html:
 - "== html/rendering/non-replaced-elements/tables/table-row-pagination-001-print-ref.html"
 html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-painting-order.html:

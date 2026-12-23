@@ -9328,6 +9328,52 @@ fn table_min_max_with_caption(n: &Input, g: &TableGrid, cols: &TableCols, floor:
     ((min_sum + frame).max(floor), (max_sum + frame).max(pct_max + frame).max(floor))
 }
 
+// A cell over `count` rows, from the row `first`, as tall as `height`.
+struct RowSpan {
+    first: usize,
+    count: usize,
+    height: f64,
+}
+// The rows' heights, grown for the cells that span them: what each needs past the rows it covers and the spacing between
+// them, the shorter spans first, is shared by the rows of an `auto` height as tall as they are, or those of a
+// `declared` one where nothing else has a height — or taken by the last, where nothing has any (Chrome and Firefox:
+// 60px over rows of 10 and 20 makes them 20 and 40, over 10 and none 60 and 0). The rows another such cell starts in
+// take it before any, alike (Chrome; Firefox where one is of no height).
+fn grow_spanned_rows(spans: &mut [RowSpan], row_h: &mut [f64], declared: &[bool], sp: f64) {
+    if spans.is_empty() {
+        return;
+    }
+    let mut starts = vec![false; row_h.len()];
+    for span in spans.iter() {
+        starts[span.first] = true;
+    }
+    spans.sort_by_key(|s| s.count);
+    for &mut RowSpan { first, count, height } in spans {
+        let rows = first..first + count;
+        let short = height - row_h[rows.clone()].iter().sum::<f64>() - (count - 1) as f64 * sp;
+        if short <= 0.0 {
+            continue;
+        }
+        let pick = |wanted: &dyn Fn(usize) -> bool| rows.clone().filter(|&ri| wanted(ri)).collect::<Vec<_>>();
+        let started = pick(&|ri| ri != first && starts[ri] && !declared[ri]);
+        if !started.is_empty() {
+            for &ri in &started {
+                row_h[ri] += short / started.len() as f64;
+            }
+            continue;
+        }
+        let auto = pick(&|ri| row_h[ri] > 0.0 && !declared[ri]);
+        let sharing = if auto.is_empty() { pick(&|ri| row_h[ri] > 0.0) } else { auto };
+        let whole: f64 = sharing.iter().map(|&ri| row_h[ri]).sum();
+        for &ri in &sharing {
+            row_h[ri] += short * row_h[ri] / whole;
+        }
+        if sharing.is_empty() {
+            row_h[rows.end - 1] += short;
+        }
+    }
+}
+
 fn measure_table(
     i: usize,
     w: f64,
@@ -9533,8 +9579,8 @@ fn measure_table(
     // floored by what the row itself declared. A cell aligned on the BASELINE contributes differently: the row's
     // baseline is the deepest first-baseline among those cells, each then drops so its own baseline reaches it, and
     // the row must hold the lowest resulting cell bottom — so those are deferred until the row's baseline is known.
-    // A cell that SPANS rows sizes none of them on its own: it joins its FIRST row's baseline group, and whatever
-    // the rows it covers come up short of grows the LAST one it touches.
+    // A cell that SPANS rows sizes none of them on its own: it joins its FIRST row's baseline group, and what the rows it
+    // covers come up short of is shared among them once they all have a height (`grow_spanned_rows`).
     // A PERCENTAGE row height resolves against what the rows share out — the imposed content height less the
     // spacing around and between them — and only when that height is definite; the percentages are taken in
     // RENDER order (header, body, footer — the order the rows arrive in) and cannot overflow the basis (Chrome
@@ -9552,9 +9598,9 @@ fn measure_table(
     };
     let row_pct_basis = if imposed_h > 0.0 { (imposed_h - table_gaps(r_count, sy)).max(0.0) } else { f64::NAN };
     let mut row_h = vec![0.0f64; r_count];
-    let mut row_declared = vec![false; r_count];
+    let mut row_declared = vec![false; r_count]; // (…of the row's own, or a cell's in it)
     let mut row_baseline = vec![0.0f64; r_count];
-    let mut spans: Vec<(usize, usize)> = Vec::new(); // (cell, its first row) — sized when it ENDS
+    let mut spans: Vec<RowSpan> = Vec::new();
     let mut pct_used = 0.0f64;
     for (ri, &r) in rows.iter().enumerate() {
         let rn = inputs[r].get();
@@ -9578,9 +9624,10 @@ fn measure_table(
                 row_baseline[ri] = row_baseline[ri].max(b);
             }
             if k.cell_rowspan > 1 {
-                spans.push((c, ri));
+                spans.push(RowSpan { first: ri, count: k.cell_rowspan.min(r_count - ri), height: boxes[c].h });
                 continue;
             }
+            row_declared[ri] |= !is_auto(k.decl_h);
             if base.is_some() {
                 baseline_cells.push(c);
             } else {
@@ -9595,19 +9642,8 @@ fn measure_table(
             h = h.max(boxes[c].h).max((row_baseline[ri] - base) + nat);
         }
         row_h[ri] = h;
-        // A spanning cell that ENDS on this row grows it by whatever the rows it covers are short of.
-        for &(c, start) in spans.iter() {
-            let end = (start + inputs[c].get().cell_rowspan - 1).min(r_count - 1);
-            if end != ri {
-                continue;
-            }
-            let have: f64 = (start..ri).map(|k| row_h[k] + sy).sum();
-            row_h[ri] = row_h[ri].max(boxes[c].h - have);
-        }
     }
-    // (…a row whose cells all span rows, or that holds none, is as tall as it declares, or nothing: what a spanning cell
-    // needs past the rows it covers goes to the last of them, above — Chrome: two `rowspan=2` cells over an empty row
-    // leave the first row 0 tall and the second 24)
+    grow_spanned_rows(&mut spans, &mut row_h, &row_declared, sy);
 
     // A declared table height TALLER than the grid is shared out over the rows — a click aimed at the visible
     // bottom of a cell has to land inside it. The surplus goes to the BODY group's AUTO rows in proportion to
