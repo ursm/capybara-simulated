@@ -1756,6 +1756,8 @@ css/css-conditional/container-queries/idlharness.html:
   object''s "constructor" property'
 - 'CSSSupportsConditionRule interface: existence and properties of interface prototype
   object''s @@unscopables property'
+css/css-conditional/container-queries/inline-size-bfc-floats.html:
+- "== css/css-conditional/container-queries/inline-size-bfc-floats-ref.html"
 css/css-conditional/container-queries/inner-first-line-non-matching.html:
 - "== css/css-conditional/container-queries/inner-first-line-non-matching-ref.html"
 css/css-conditional/container-queries/percentage-padding-orthogonal.html:

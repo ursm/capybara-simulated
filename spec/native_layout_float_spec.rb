@@ -704,6 +704,18 @@ RSpec.describe 'native layout float' do
     )
   end
 
+  # …below the floats where they leave it less than nothing: those of the two sides overlapping, or one wider than the block
+  # (Firefox; Chrome leaves a box beside one such float alone, 0 wide past its edge).
+  it 'puts a box below floats that overlap across the block' do
+    inline_blocks = '<i style="display:inline-block;width:30px;height:12px"></i>' * 6
+    expect_boxes(
+      %(<div style="width:120px"><div style="float:left;width:100px;height:70px"></div><div style="float:right;clear:both;width:45px;height:30px"></div><div class="m" style="overflow:hidden">#{inline_blocks}</div></div>) =>
+        [[0, 70, 75, 66]],
+      '<div style="width:90px"><div style="float:right;width:100px;height:20px"></div><div class="m" style="overflow:hidden">text</div></div>' =>
+        [[0, 20, 90, 22]]
+    )
+  end
+
   # …and is tried at the widths the floats leave with one layout at the last: a thread of comments, each beside its avatar and
   # a wider box under that, takes the time of its comments (it was laid out in every combination of the two widths).
   it 'lays out boxes nested beside floats in no more than their time' do

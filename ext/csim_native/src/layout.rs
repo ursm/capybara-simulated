@@ -5002,6 +5002,17 @@ impl FloatCtx {
 // The band [l, r] a line or box of height `h` starting at `y` has to itself: the content edges
 // [left, right] moved in by every float overlapping [y, y + max(h, 1)).
 fn float_band(items: &[FloatItem], y: f64, h: f64, left: f64, right: f64) -> (f64, f64) {
+    let (l, r) = float_edges(items, y, h, left, right);
+    (l, r.max(l))
+}
+// …or none where the floats leave less than nothing: those of the two sides overlap over it, or one is wider than the box
+// itself. (Firefox; Chrome leaves a box beside one such float alone, 0 wide past the edge, and none beside two.)
+fn band_beside(items: &[FloatItem], y: f64, h: f64, left: f64, right: f64) -> Option<(f64, f64)> {
+    let edges = float_edges(items, y, h, left, right);
+    (edges.0 <= edges.1 || edges == (left, right)).then_some(edges)
+}
+// The edges themselves, the right one before the left where the floats leave less than nothing.
+fn float_edges(items: &[FloatItem], y: f64, h: f64, left: f64, right: f64) -> (f64, f64) {
     let mut l = left;
     let mut r = right;
     let bottom = y + h.max(1.0);
@@ -5018,7 +5029,7 @@ fn float_band(items: &[FloatItem], y: f64, h: f64, left: f64, right: f64) -> (f6
             r = f.left;
         }
     }
-    (l, r.max(l))
+    (l, r)
 }
 
 // The first y at or below `y` where a band of height `h` is at least `w` wide (§9.5.1 rule 3) — where a
@@ -6785,8 +6796,9 @@ fn measure_contents(
                 let mut y = $cy;
                 let mut asked: Option<(f64, (MInfo, bool))> = None;
                 'stops: loop {
-                    let (mut bl, mut br) = float_band($floats, y, 1.0, cl, cr);
-                    loop {
+                    let mut tall = 1.0;
+                    let mut band = band_beside($floats, y, tall, cl, cr);
+                    while let Some((bl, br)) = band {
                         let beside = if bl == cl && br == cr { cn } else { beside_floats(&cn, bl, br, cl, cr) };
                         let w = width_in(c, (br - bl - Input::m(beside.ml) - Input::m(beside.mr)).max(0.0) + Input::m(cn.ml) + Input::m(cn.mr));
                         let answer = match asked {
@@ -6799,11 +6811,12 @@ fn measure_contents(
                         if (bl, br) != (cl, cr) && boxes[c].w > br - bl - lead + LINE_FIT_EPS {
                             break;
                         }
-                        let band = float_band($floats, y, boxes[c].h, cl, cr);
-                        if band.0 <= bl && band.1 >= br {
+                        // (…each height it is asked at taking in the one before: the band only narrows)
+                        band = band_beside($floats, y, boxes[c].h.max(tall), cl, cr);
+                        if band == Some((bl, br)) {
                             break 'stops (y, bl, br, beside, w, answer);
                         }
-                        (bl, br) = (bl.max(band.0), br.min(band.1));
+                        tall = tall.max(boxes[c].h);
                     }
                     y = next_float_bottom($floats, y);
                 }
