@@ -610,6 +610,12 @@ RSpec.describe 'the scrollable overflow region' do
     )
   end
 
+  # An `<svg>`'s graphics are no scrollable overflow, a `<foreignObject>` among them, though they are drawn outside it.
+  it 'counts nothing an svg draws' do
+    svg = '<svg style="display:block;overflow:visible" width="70" height="100"><rect width="50" height="300"/><foreignObject x="5" y="5" width="50" height="300"><p>x</p></foreignObject></svg>'
+    expect_regions(%(<div class="m" style="overflow:auto;width:150px;height:100px">#{svg}</div>) => [[150, 100]])
+  end
+
   # What a `<foreignObject>` holds is measured where its `<svg>` was laid out: in a sticky box, whose sticking is of how far its
   # scroller scrolls, the two asked for each other without end.
   it 'measures a foreignObject in a sticky box' do

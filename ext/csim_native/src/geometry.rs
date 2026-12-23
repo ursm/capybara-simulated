@@ -1341,7 +1341,8 @@ fn extent(arena: &RealmArena, id: NodeId) -> Option<Extent> {
         union(&mut e.kids, reach);
     }
     let scrolls = laid(arena, node).is_some_and(|b| b.clip & CLIP_SCROLLS != 0);
-    let children = box_children(arena, id);
+    // (…an `<svg>`'s graphics, a `<foreignObject>` among them, being none of it, clipped or not: Chrome and Firefox)
+    let children = if crate::svg_geometry::is_svg(node) && !crate::svg_geometry::is_foreign_object(node) { Vec::new() } else { box_children(arena, id) };
     // (…what it skips is clipped to a box of no room: paint containment, CSS Contain 2 §3.5)
     let skips = if children.is_empty() { Skips::None } else { contents_skipped(arena, id) };
     // (…a box wholly past the edge it scrolls FROM is no scrollable overflow in either axis: CSS Overflow 3 §2.2 — Chrome:
