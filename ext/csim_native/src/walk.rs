@@ -5000,36 +5000,10 @@ impl<'a> Walk<'a> {
         for &col in &grid.columns {
             col_defs += span_attr(self.node(col).get_attr("span"), 1, SPAN_MAX);
         }
-        let spanned = self.place_cells(&mut grid, usize::MAX);
-        // The columns the cells make — those a cell of one column starts in, under the AUTO layout, where Chrome and
-        // Firefox drop a column only a span reaches; every slot a cell covers under the FIXED one, which keeps them
-        // (Chrome and Firefox: `<td colspan=3>` under a one-cell row of a fixed 300px table is three columns of 100).
-        let fixed = table.is_some_and(|t| {
-            use style::computed_values::table_layout::T as TableLayout;
-            self.style(t).is_ok_and(|s| s.get_table().table_layout == TableLayout::Fixed && !s.get_position().width.is_auto())
-        });
-        let mut count = col_defs;
-        for row in &grid.rows {
-            for cell in &row.cells {
-                let reach = if fixed { cell.col + cell.col_span } else if cell.col_span == 1 { cell.col + 1 } else { 0 };
-                count = count.max(reach);
-            }
-        }
-        grid.col_count = count.max(if grid.rows.iter().any(|r| !r.cells.is_empty()) { 1 } else { 0 });
-        // …and a spanning cell clamped to those columns, placed again: one that STARTS past them — pushed there by a row
-        // span above it — makes a column of its own (Chrome: `<td rowspan=2>` over a `<td colspan=2>` is two columns,
-        // the span clamped to the one it starts in), which may move what follows it, so until no cell starts past them.
-        if spanned {
-            loop {
-                let n = grid.col_count;
-                self.place_cells(&mut grid, n);
-                let past = grid.rows.iter().flat_map(|r| &r.cells).map(|c| c.col + 1).max().unwrap_or(0);
-                if past <= n {
-                    break;
-                }
-                grid.col_count = past;
-            }
-        }
+        self.place_cells(&mut grid);
+        // (…every slot a cell covers: the ones only spanning cells reach take no room of their own, which the layout
+        // settles — layout.rs `merged_columns`)
+        grid.col_count = grid.rows.iter().flat_map(|r| &r.cells).map(|c| c.col + c.col_span).fold(col_defs, usize::max);
         Ok(grid)
     }
     fn collect_table(&self, kids: &[NodeId], group: Option<usize>, grid: &mut TableGrid) -> Step {
@@ -5148,11 +5122,10 @@ impl<'a> Walk<'a> {
         }
         Ok(out)
     }
-    // Each row's cells placed in the grid (`placeCells`): a column past those rows above still take, a `colspan` capped
-    // at `limit`, a `rowspan` at its group's last row (`rowspan=0` fills it). Whether any spans.
-    fn place_cells(&self, grid: &mut TableGrid, limit: usize) -> bool {
+    // Each row's cells placed in the grid (`placeCells`): a column past those rows above still take, a `rowspan` capped
+    // at its group's last row (`rowspan=0` fills it).
+    fn place_cells(&self, grid: &mut TableGrid) {
         let mut taken: Vec<rustc_hash::FxHashSet<usize>> = vec![Default::default(); grid.rows.len()];
-        let mut spanned = false;
         let n_rows = grid.rows.len();
         for r in 0..n_rows {
             let pending = std::mem::take(&mut grid.rows[r].pending);
@@ -5169,13 +5142,10 @@ impl<'a> Walk<'a> {
                     CellEl::El(e) => self.node(*e).get_attr(name).map(str::to_owned),
                     CellEl::Anon(_) => None,
                 };
-                let col_span = if spans { span_attr(attr("colspan").as_deref(), 1, SPAN_MAX).min(limit.saturating_sub(c)).max(1) } else { 1 };
+                let col_span = if spans { span_attr(attr("colspan").as_deref(), 1, SPAN_MAX) } else { 1 };
                 let room = ((last_row - r as i32 + 1).max(1)) as usize;
                 let declared = if spans { span_attr(attr("rowspan").as_deref(), 0, ROWSPAN_MAX) } else { 1 };
                 let row_span = if declared == 0 { room } else { declared.min(room) };
-                if col_span > 1 || row_span > 1 {
-                    spanned = true;
-                }
                 cells.push(GridCell { el: cell.clone(), col: c, col_span, row_span, halves: None });
                 for dr in 0..row_span {
                     if r + dr < n_rows {
@@ -5189,7 +5159,6 @@ impl<'a> Walk<'a> {
             grid.rows[r].pending = pending;
             grid.rows[r].cells = cells;
         }
-        spanned
     }
 
     // An ANONYMOUS flex or grid item: a block of no element, which takes the container's inherited style and every other

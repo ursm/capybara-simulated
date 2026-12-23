@@ -8626,7 +8626,7 @@ fn flex_distribution(code: u8, free: f64, n: usize) -> (f64, f64) {
 // and its caption.
 // A table's ROW / COLUMN structure, recovered from the record tree the walk emitted (the walk's `table_grid`
 // resolved the anonymous boxes and the render order): every row in render order with the row GROUP it belongs
-// to, the captions (the table's other children, its columns apart), and the column count: `declared_cols` (the
+// to, the captions (the table's other children, its columns apart), and the column count: `decls`' (the
 // walk's, which a `<col>` / `<colgroup span>` raises past the cells' own reach) or the last column any cell
 // reaches, whichever is larger. `None` for a table that can't be read (no columns over rows that have cells, a
 // malformed span).
@@ -8636,8 +8636,40 @@ struct TableGrid {
     // …and its CAPTIONS, in document order: each is stacked above the grid or below it by its own `caption-side`.
     captions: Vec<usize>,
     c_count: usize,
+    // …and which of those columns are one with a column beside them (`merged_columns`): no width of their own, and no
+    // spacing.
+    merged: Vec<bool>,
 }
-fn table_grid(i: usize, inputs: &[Cell<Input>], children: &[Vec<usize>], declared_cols: usize) -> Option<TableGrid> {
+impl TableGrid {
+    // How many columns of `from..to` stand on their own, and how much spacing `sp` leaves between those.
+    fn columns(&self, from: usize, to: usize) -> usize {
+        self.merged[from..to].iter().filter(|&&m| !m).count()
+    }
+    fn spacing_within(&self, from: usize, to: usize, sp: f64) -> f64 {
+        self.columns(from, to).saturating_sub(1) as f64 * sp
+    }
+    // …and all of it, around and between the table's.
+    fn gaps(&self, sp: f64) -> f64 {
+        table_gaps(self.columns(0, self.c_count).max(self.c_count.min(1)), sp)
+    }
+}
+// The columns no cell starts in, which only the ones that span reach, and no `<col>` gives a width: each is one with the
+// column before it (Chrome and Firefox; CSS Tables 3 §3.3.2 "Track merging" merges the ones spanned by the same cells alone,
+// which leaves one apart that a cell of another row ends before).
+// `<td colspan="3">` alone in its row is one column wide, with no spacing inside it. Not under `table-layout: fixed`, which
+// shares its width over every column.
+fn merged_columns(i: usize, rows: &[usize], c_count: usize, decls: Option<&TableColumnDecls>, inputs: &[Cell<Input>], children: &[Vec<usize>]) -> Vec<bool> {
+    let n = inputs[i].get();
+    if n.table_fixed && !is_auto(n.width) {
+        return vec![false; c_count];
+    }
+    let mut merged: Vec<bool> = (0..c_count).map(|ci| decls.is_none_or(|d| ci >= d.count || is_auto(d.spec[ci]) && !(d.pct[ci] > 0.0))).collect();
+    for &c in rows.iter().flat_map(|&r| &children[r]) {
+        merged[inputs[c].get().cell_col] = false;
+    }
+    merged
+}
+fn table_grid(i: usize, inputs: &[Cell<Input>], children: &[Vec<usize>], decls: Option<&TableColumnDecls>) -> Option<TableGrid> {
     let mut rows: Vec<usize> = Vec::new();
     let mut row_group: Vec<Option<usize>> = Vec::new();
     let mut captions = Vec::new();
@@ -8662,7 +8694,7 @@ fn table_grid(i: usize, inputs: &[Cell<Input>], children: &[Vec<usize>], declare
             _ => captions.push(ch),
         }
     }
-    let mut c_count = declared_cols;
+    let mut c_count = decls.map_or(0, |d| d.count);
     for &r in &rows {
         for &c in &children[r] {
             let k = inputs[c].get();
@@ -8689,27 +8721,39 @@ fn table_grid(i: usize, inputs: &[Cell<Input>], children: &[Vec<usize>], declare
             }
         }
     }
-    Some(TableGrid { rows, row_group, captions, c_count })
+    let merged = merged_columns(i, &rows, c_count, decls, inputs, children);
+    Some(TableGrid { rows, row_group, captions, c_count, merged })
 }
 // The border-spacing gaps around and between the columns / rows — (count + 1) of them. Zero for a
 // border-COLLAPSE table (its shared edges are the cells' own halved borders, the outer ones the table's).
 fn table_gaps(count: usize, sp: f64) -> f64 {
     if count == 0 { 0.0 } else { (count as f64 + 1.0) * sp }
 }
-// Each column's sizing inputs. `min` / `max` are the widest its cells NEED and
-// WANT (their own `intrinsic_widths`, so a cell's declared width and min/max-width already speak there); `spec`
-// is the width a column was GIVEN by a cell's declared LENGTH and `pct` the fraction a `%` gave it, 0 for
-// neither — either makes the column "constrained" (`given`: a length, a zero one too), sharing out space beyond
-// max-content only after the columns that are not; `cells` whether any cell ORIGINATES in it. A
-// cell that SPANS columns sizes none of them on its own: it only tops up whatever the ones it covers are short
-// of (`distribute_span`), the spacing it swallows discounted.
+// Each column's sizing inputs. `min` / `max` are the widest its cells NEED and WANT (their own `intrinsic_widths`, so a
+// cell's min/max-width already speaks there; a width it declares is what it wants), `pct` the fraction a `%` gave it, 0 for
+// none; `given` whether a LENGTH gave it its `max`, a zero one too — either makes the column "constrained", sharing out
+// space beyond max-content only after the columns that are not; `cells` whether any cell ORIGINATES in it. A cell that
+// SPANS columns sizes none of them on its own: it only tops up whatever the ones it covers are short of, the spacing it
+// swallows discounted.
+#[derive(Clone)]
 struct TableCols {
     min: Vec<f64>,
     max: Vec<f64>,
-    spec: Vec<f64>,
     pct: Vec<f64>,
     given: Vec<bool>,
     cells: Vec<bool>,
+}
+impl TableCols {
+    // …of the columns `range` alone.
+    fn of(&self, range: std::ops::Range<usize>) -> TableCols {
+        TableCols {
+            min: self.min[range.clone()].to_vec(),
+            max: self.max[range.clone()].to_vec(),
+            pct: self.pct[range.clone()].to_vec(),
+            given: self.given[range.clone()].to_vec(),
+            cells: self.cells[range].to_vec(),
+        }
+    }
 }
 // A table's COLUMNS as the walk marshalled them on its side-channel (`grid_start`): how many there are — a
 // count a `<col>` / `<colgroup span>` raises past the cells' own reach — and what each one was
@@ -8752,15 +8796,17 @@ fn table_columns(
     children: &[Vec<usize>],
 ) -> Option<TableCols> {
     let n = g.c_count;
-    let mut cols = TableCols { min: vec![0.0; n], max: vec![0.0; n], spec: vec![0.0; n], pct: vec![0.0; n], given: vec![false; n], cells: vec![false; n] };
-    let mut spans: Vec<(usize, usize, f64, f64)> = Vec::new(); // (col, colspan, min, max)
+    let mut cols = TableCols { min: vec![0.0; n], max: vec![0.0; n], pct: vec![0.0; n], given: vec![false; n], cells: vec![false; n] };
+    let mut lengths = vec![0.0f64; n]; // (…what the ones GIVEN a length were given)
+    let mut spans: Vec<(usize, usize, f64, f64, f64, bool)> = Vec::new(); // (col, colspan, min, max, percentage, given a length)
     for &r in &g.rows {
         for &c in &children[r] {
             let k = inputs[c].get();
             let (imin, imax) = intrinsic_widths(c, inputs, runs, run_texts, grids, children)?;
-            // A cell's declared width is no narrower than its content's min-content: the column's minimum is the
-            // larger of the two (CSS 2.1 §17.5.2.2, CSS Tables 3) — Chrome makes `<td style="width: 1px;
-            // white-space: nowrap">` as wide as its line, the idiom a table's shrink-to-content column is written in.
+            // A cell's declared width is what its column WANTS, not what it needs: a column can be squeezed to the cell's
+            // min-content whatever width it declares (CSS Tables 3 §3.8.2: the outer min-content width has no `width` in
+            // it), and is no narrower than that — Chrome makes `<td style="width: 1px; white-space: nowrap">` as wide as its
+            // line, the idiom a table's shrink-to-content column is written in.
             // (…the floor clamped by the cell's own min / max-width, as its contribution is: Chrome makes a `width: 10px;
             // max-width: 5px` cell around a long word 7 wide)
             let (imin, imax) = if is_auto(k.decl_w) {
@@ -8770,13 +8816,13 @@ fn table_columns(
                 let to_border = |v: f64| if is_auto(v) || k.decl_border_box { v } else { v + extra };
                 let content = content_intrinsic(c, inputs, runs, run_texts, grids, children)?.0;
                 let floor = clamp_min_max(content + extra, to_border(k.decl_min_w), to_border(k.decl_max_w));
-                (imin.max(floor), imax.max(floor))
+                (floor, imax.max(floor))
             };
-            if k.cell_col < n {
+            if k.cell_col < n && !g.merged[k.cell_col] {
                 cols.cells[k.cell_col] = true;
             }
             if k.cell_colspan > 1 {
-                spans.push((k.cell_col, k.cell_colspan, imin, imax));
+                spans.push((k.cell_col, k.cell_colspan, imin, imax, k.cell_pct, !is_auto(k.decl_w)));
                 continue;
             }
             let col = k.cell_col;
@@ -8785,7 +8831,7 @@ fn table_columns(
             if !is_auto(k.cell_pct) {
                 cols.pct[col] = cols.pct[col].max(k.cell_pct);
             } else if !is_auto(k.decl_w) {
-                cols.spec[col] = cols.spec[col].max(imax);
+                lengths[col] = lengths[col].max(imax);
                 cols.given[col] = true;
             }
         }
@@ -8793,9 +8839,9 @@ fn table_columns(
     // A `<col>` names the column instead of a cell, so it carries no padding of its own: its length / fraction
     // constrains the column just as a cell's declaration does.
     if let Some(d) = col_decls {
-        for ci in 0..n.min(d.count) {
+        for ci in (0..n.min(d.count)).filter(|&ci| !g.merged[ci]) {
             if !is_auto(d.spec[ci]) {
-                cols.spec[ci] = cols.spec[ci].max(d.spec[ci]);
+                lengths[ci] = lengths[ci].max(d.spec[ci]);
                 cols.given[ci] = true;
             }
             if d.pct[ci] > 0.0 {
@@ -8803,40 +8849,78 @@ fn table_columns(
             }
         }
     }
-    for &(col, span, smin, smax) in &spans {
-        let inner = (span as f64 - 1.0) * sp_x; // the spacing a span covers is width it doesn't need
-        distribute_span(&mut cols.min, col, span, smin - inner);
-        distribute_span(&mut cols.max, col, span, smax - inner);
+    // …and a column GIVEN a length wants that, or what it needs, and nothing its other cells want past it (CSS Tables 3
+    // §3.8.2: the max-content width of a constrained column is of its constrained cells).
+    for ci in 0..n {
+        if cols.given[ci] {
+            cols.max[ci] = cols.min[ci].max(lengths[ci]);
+        }
+    }
+    cap_percentages(&mut cols.pct);
+    // …the narrower spans first, each of whose columns the wider ones then share out as they stand (CSS Tables 3 §3.8.3,
+    // "based on cells of span up to N").
+    spans.sort_by_key(|s| s.1);
+    for spans in spans.chunk_by(|a, b| a.1 == b.1) {
+        // (…each cell of a span by the columns as the narrower ones left them, whichever comes first, and a column taking the
+        // most of what they give it)
+        let before = cols.clone();
+        // …a spanning cell's percentage is its columns' together: what the ones that have one leave of it goes to the
+        // others, by what they want (or alike, where they want nothing).
+        for &(col, span, _, _, pct, _) in spans {
+            let own: f64 = before.pct[col..col + span].iter().sum();
+            if pct > own {
+                let free: Vec<usize> = (col..col + span).filter(|&ci| !g.merged[ci] && !(before.pct[ci] > 0.0)).collect();
+                let wants: f64 = free.iter().map(|&ci| before.max[ci]).sum();
+                for &ci in &free {
+                    let share = (pct - own) * if wants > 0.0 { before.max[ci] / wants } else { 1.0 / free.len() as f64 };
+                    cols.pct[ci] = cols.pct[ci].max(share);
+                }
+            }
+        }
+        cap_percentages(&mut cols.pct);
+        // …and what it needs or wants past what they do is shared as a table's own room is, over them alone.
+        for &(col, span, smin, smax, _, given) in spans {
+            let range = col..col + span;
+            let inner = g.spacing_within(col, col + span, sp_x); // the spacing a span covers is width it doesn't need
+            let give = |to: &mut [f64], width: f64| {
+                for (to, share) in to[range.clone()].iter_mut().zip(distribute_columns(&before.of(range.clone()), width)) {
+                    *to = to.max(share);
+                }
+            };
+            if smin - inner > before.min[range.clone()].iter().sum() {
+                give(&mut cols.min, smin - inner);
+            }
+            // (…but columns each GIVEN a length want no more than that for a cell that was given none: Chrome and Firefox, two
+            // 60px columns over a `<td colspan="2">` of a sentence)
+            let settled = !given && range.clone().all(|ci| g.merged[ci] || cols.given[ci]);
+            if !settled && smax - inner > before.max[range.clone()].iter().sum() {
+                give(&mut cols.max, smax - inner);
+            }
+        }
+        for (max, &min) in cols.max.iter_mut().zip(&cols.min) {
+            *max = max.max(min);
+        }
     }
     Some(cols)
 }
-// Share a spanning cell's shortfall over the columns it covers, in proportion to what they already want
-// (equally when they want nothing at all).
-fn distribute_span(widths: &mut [f64], start: usize, span: usize, required: f64) {
-    let end = (start + span).min(widths.len());
-    if end <= start {
-        return;
-    }
-    let total: f64 = widths[start..end].iter().sum();
-    let deficit = required - total;
-    if deficit <= 0.0 {
-        return;
-    }
-    let count = (end - start) as f64;
-    for w in widths[start..end].iter_mut() {
-        *w += if total > 0.0 { deficit * (*w / total) } else { deficit / count };
+// The columns' percentages are no more than all of the table together, each cut to what the ones before it leave.
+fn cap_percentages(pct: &mut [f64]) {
+    let mut left = 1.0;
+    for pct in pct {
+        *pct = pct.min(left);
+        left -= *pct;
     }
 }
 // CSS Tables 3 §"Distributing width to columns" — a ladder of guesses, each a wider table than the last, with
 // the assignable width interpolated between whichever two it falls between: min-content (every column at its
-// minimum), specified-width (…and the columns GIVEN a width or a percentage raised to it), max-content (…and
-// every remaining column raised to its maximum), beyond (the surplus shared, in this order, over: the columns given
-// neither, by their max-content where any wants width, else EQUALLY among those a cell originates in; the columns given
-// a length, by their max-content; the columns given a percentage, by it; every column, equally). Chrome 158 and Firefox
-// 162 alike, measured 2026-12-11 on 700px tables: an empty column beside a `width: 300px` one 400, not 0 — none for a
-// `<col>` no cell is in; `width: 100px` + `width: 20%` 560 + 140; a `width: 0` column its min-content (a length all the
-// same). Chrome-exact on every branch, and Firefox but for the percentages' share (Chrome's, the spec's: 20% + 10% at
-// 460 + 240, where Firefox has 451.7 + 248.3).
+// minimum), min-content-percentage (…and the columns given a percentage raised to it), min-content-specified (…and
+// the columns GIVEN a width to that), max-content (…and every remaining column raised to its maximum), beyond (the
+// surplus shared, in this order, over: the columns given neither, by their max-content where any wants width, else
+// EQUALLY among those a cell originates in; the columns given a length, by their max-content; the columns given a
+// percentage, by it; every column, equally). Chrome 158 and Firefox 162 alike, measured 2026-12-11 on 700px tables: an
+// empty column beside a `width: 300px` one 400, not 0 — none for a `<col>` no cell is in; `width: 100px` + `width: 20%`
+// 560 + 140; a `width: 0` column its min-content (a length all the same). Chrome-exact on every branch, and Firefox but
+// for the percentages' share (Chrome's, the spec's: 20% + 10% at 460 + 240, where Firefox has 451.7 + 248.3).
 fn distribute_columns(cols: &TableCols, assignable: f64) -> Vec<f64> {
     let n = cols.min.len();
     if n == 0 {
@@ -8848,19 +8932,20 @@ fn distribute_columns(cols: &TableCols, assignable: f64) -> Vec<f64> {
     }
     // A percentage column is only now resolvable: its basis is the width being shared out, not the table's own
     // box (Chrome: `width: 25%` of a 400px table is 98.5 — a quarter of the 394 left after border-spacing).
-    let specified: Vec<f64> = (0..n).map(|i| cols.min[i].max(cols.spec[i]).max(cols.pct[i] * assignable)).collect();
-    let maxes: Vec<f64> = (0..n).map(|i| cols.max[i].max(specified[i])).collect();
-    let spec_sum: f64 = specified.iter().sum();
-    let max_sum: f64 = maxes.iter().sum();
-    if assignable <= spec_sum {
-        let ratio = (assignable - min_sum) / (spec_sum - min_sum);
-        return (0..n).map(|i| cols.min[i] + (specified[i] - cols.min[i]) * ratio).collect();
+    let shares: Vec<f64> = (0..n).map(|i| cols.min[i].max(cols.pct[i] * assignable)).collect();
+    let maxes: Vec<f64> = (0..n).map(|i| if cols.pct[i] > 0.0 { shares[i] } else { cols.max[i].max(cols.min[i]) }).collect();
+    let specified: Vec<f64> = (0..n).map(|i| if cols.given[i] { maxes[i] } else { shares[i] }).collect();
+    let mut least = &cols.min;
+    let mut least_sum = min_sum;
+    for guess in [&shares, &specified, &maxes] {
+        let sum: f64 = guess.iter().sum();
+        if assignable <= sum {
+            let ratio = (assignable - least_sum) / (sum - least_sum);
+            return (0..n).map(|i| least[i] + (guess[i] - least[i]) * ratio).collect();
+        }
+        (least, least_sum) = (guess, sum);
     }
-    if assignable <= max_sum {
-        let ratio = (assignable - spec_sum) / (max_sum - spec_sum);
-        return (0..n).map(|i| specified[i] + (maxes[i] - specified[i]) * ratio).collect();
-    }
-    let surplus = assignable - max_sum;
+    let surplus = assignable - least_sum;
     let pct = |i: usize| cols.pct[i] > 0.0;
     let free = |i: usize| !cols.given[i] && !pct(i);
     // (…each rung's columns weighted; the first rung with any weight takes the surplus)
@@ -8959,7 +9044,7 @@ fn table_intrinsic_widths(
 ) -> Option<(f64, f64)> {
     let n = inputs[i].get();
     let decls = table_col_decls(&n, grids);
-    let g = table_grid(i, inputs, children, decls.as_ref().map_or(0, |d| d.count))?;
+    let g = table_grid(i, inputs, children, decls.as_ref())?;
     let cols = table_columns(&g, n.sp_x, decls.as_ref(), inputs, runs, run_texts, grids, children)?;
     let floor = caption_floor(&g.captions, inputs, runs, run_texts, grids, children)?;
     // An intrinsic CONTRIBUTION reads the table's own edges basis-less, like every other box's (`decl_edges_x`).
@@ -8994,15 +9079,15 @@ fn table_min_max(n: &Input, g: &TableGrid, cols: &TableCols) -> (f64, f64) {
     table_min_max_with_caption(n, g, cols, 0.0, n.edges_x())
 }
 fn table_min_max_with_caption(n: &Input, g: &TableGrid, cols: &TableCols, floor: f64, edges: f64) -> (f64, f64) {
-    let frame = table_gaps(g.c_count, n.sp_x) + edges;
+    let frame = g.gaps(n.sp_x) + edges;
     let (mut min_sum, mut max_sum, mut sum_pct, mut non_pct_max, mut pct_implied) = (0.0, 0.0, 0.0, 0.0, 0.0f64);
     for ci in 0..g.c_count {
-        min_sum += cols.min[ci].max(cols.spec[ci]);
-        let cmax = cols.max[ci].max(cols.spec[ci]);
+        min_sum += cols.min[ci];
+        let cmax = cols.max[ci].max(cols.min[ci]);
         max_sum += cmax;
         if cols.pct[ci] > 0.0 {
             sum_pct += cols.pct[ci];
-            pct_implied = pct_implied.max(cmax.max(cols.min[ci]) / cols.pct[ci]);
+            pct_implied = pct_implied.max(cmax / cols.pct[ci]);
         } else {
             non_pct_max += cmax;
         }
@@ -9040,7 +9125,7 @@ fn measure_table(
     // The row / column structure the walk emitted (`table_grid`) and every column's sizing inputs from the
     // cells' own intrinsic widths (`table_columns`).
     let decls = table_col_decls(&n, grids);
-    let g = match table_grid(i, inputs, children, decls.as_ref().map_or(0, |d| d.count)) {
+    let g = match table_grid(i, inputs, children, decls.as_ref()) {
         Some(g) => g,
         None => return bail(failed),
     };
@@ -9083,7 +9168,7 @@ fn measure_table(
         w
     };
     let content_w = n.content_w(border_w.max(cap_floor));
-    let gaps = table_gaps(c_count, sx);
+    let gaps = g.gaps(sx);
     let assignable = (content_w - gaps).max(0.0);
     let col_w = match &cols {
         Some(c) => distribute_columns(c, assignable),
@@ -9097,7 +9182,7 @@ fn measure_table(
     // it — so the CAPTION, which spans that box, is laid out before the rows: the height it takes is height the
     // rows do NOT get (a table told to be 120 tall holds its caption inside that 120, as Chrome does).
     let sum_col: f64 = col_w.iter().sum();
-    let grid_w = sum_col + table_gaps(c_count, sx);
+    let grid_w = sum_col + gaps;
     // With NO columns the tracks say nothing about the width: a populated table's columns have already shared
     // out whatever it was given (so `grid_w` carries it back), while an empty one keeps the width it resolved —
     // its declaration, or the box it was handed — floored by its caption.
@@ -9115,7 +9200,7 @@ fn measure_table(
     // content box moves it 13px, on its row group 15px; `top: 50%` nothing).
     let cells_w = n.content_w(table_w);
     // (…with NO column the row spans the table's content box: an empty `<tbody>` alone in a table is that wide.)
-    let row_w = if c_count == 0 { cells_w } else { sum_col + (c_count - 1) as f64 * sx };
+    let row_w = if c_count == 0 { cells_w } else { sum_col + g.spacing_within(0, c_count, sx) };
     for (ri, &r) in rows.iter().enumerate() {
         inputs[r].set(inputs[r].get().with_relative_insets(row_w, f64::NAN));
         if let Some(g) = row_group[ri] {
@@ -9194,12 +9279,8 @@ fn measure_table(
 
     let span_w = |c: usize| -> f64 {
         let k = inputs[c].get();
-        let last = k.cell_col + k.cell_colspan - 1; // `table_grid` validated the span against the column count
-        let mut wsum = col_w[k.cell_col];
-        for ci in (k.cell_col + 1)..=last {
-            wsum += sx + col_w[ci];
-        }
-        wsum
+        let end = k.cell_col + k.cell_colspan; // `table_grid` validated the span against the column count
+        col_w[k.cell_col..end].iter().sum::<f64>() + g.spacing_within(k.cell_col, end, sx)
     };
     // (…and the width each whose contents do not stand so is still to be laid out at, once its row has a height)
     let mut owed: Vec<Option<f64>> = Vec::new();
@@ -9343,7 +9424,7 @@ fn measure_table(
     let mut acc = content_left + sx;
     for ci in 0..c_count {
         col_x[ci] = acc;
-        acc += col_w[ci] + sx;
+        acc += if g.merged[ci] { 0.0 } else { col_w[ci] + sx };
     }
     let mut row_top = vec![0.0f64; r_count];
     let mut accy = content_top + sy;
@@ -9389,9 +9470,9 @@ fn measure_table(
         }
         // (…and its columns, each as wide as the ones it spans and as tall as the rows)
         if cn.display == DISPLAY_TABLE_COLUMN {
-            let last = cn.cell_col + cn.cell_colspan - 1;
-            let x = col_x[cn.cell_col];
-            boxes[ch].w = col_x[last] + col_w[last] - x;
+            let (from, to) = (cn.cell_col, cn.cell_col + cn.cell_colspan);
+            let x = col_x[from];
+            boxes[ch].w = col_w[from..to].iter().sum::<f64>() + g.spacing_within(from, to, sx);
             boxes[ch].x = if n.rtl != 0 { 2.0 * row_x + row_w - x - boxes[ch].w } else { x };
             boxes[ch].y = content_top + if r_count > 0 { sy } else { 0.0 };
             boxes[ch].h = match r_count {
@@ -11520,7 +11601,6 @@ mod tests {
         let cols = |max: &[f64], spec: &[f64], pct: &[f64], cells: &[bool]| TableCols {
             min: max.to_vec(),
             max: max.to_vec(),
-            spec: spec.to_vec(),
             pct: pct.to_vec(),
             given: spec.iter().map(|s| !s.is_nan()).collect(),
             cells: cells.to_vec()
@@ -12537,10 +12617,9 @@ mod tests {
 
     #[test]
     fn table_spanning_cells_top_up_the_columns_they_cover() {
-        // col 1 is covered only by spans (row0 cols 0-1, row1 cols 1-2): no colspan==1 cell sizes it, so it gets
-        // only what the spans are short of, shared in proportion to what the covered columns already want
-        // (`distribute_span`). col0 = 30 → topped to 50 by the first span; col2 = 20 → topped to 40 by the
-        // second; col1 stays 0 both times (it wants nothing, and its neighbour takes the whole deficit).
+        // col 1 is covered only by spans (row0 cols 0-1, row1 cols 1-2): no colspan==1 cell sizes it, so it takes what
+        // the spans are short of (`table_columns`; Chrome and Firefox). The 50 over col0 = 30 leaves it 20, and the 40
+        // over it and col2 = 20 is there already. (Content as wide, declaring nothing, is 90 wide: col0 and col2 grow.)
         let inputs = vec![
             tbl(0.0, -1, 0.0, 0.0),
             rowgroup(1.0, 0),
@@ -12552,11 +12631,11 @@ mod tests {
             cell(7.0, 5, 40.0, 20.0, 1, 2, 1), // cols 1-2
         ];
         let bx = boxes(layout_block(&inputs, &[], &[], &[], &[], &[], 0.0, 0.0, 800.0, 600.0, 0, false));
-        assert_eq!([bx[0].w, bx[0].h], [90.0, 40.0]); // 50 + 0 + 40 ; two 20px rows
+        assert_eq!([bx[0].w, bx[0].h], [70.0, 40.0]); // 30 + 20 + 20 ; two 20px rows
         assert_eq!([bx[3].x, bx[3].w], [0.0, 50.0]);  // row0: the 0-1 span
-        assert_eq!([bx[4].x, bx[4].w], [50.0, 40.0]); // row0: col 2
-        assert_eq!([bx[6].x, bx[6].w], [0.0, 50.0]);  // row1: col 0
-        assert_eq!([bx[7].x, bx[7].w], [50.0, 40.0]); // row1: the 1-2 span
+        assert_eq!([bx[4].x, bx[4].w], [50.0, 20.0]); // row0: col 2
+        assert_eq!([bx[6].x, bx[6].w], [0.0, 30.0]);  // row1: col 0
+        assert_eq!([bx[7].x, bx[7].w], [30.0, 40.0]); // row1: the 1-2 span
     }
 
     // t4 — the caption (a block box, the table's only non-row/-group child). The `<table>` box is the WRAPPER:

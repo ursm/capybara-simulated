@@ -1602,12 +1602,12 @@ RSpec.describe 'native layout table' do
     expect(laid_out_rect(body)[3]).to eq(98)
     expect_layout(body)
   end
-  # An inline-table holding nothing but a column is as wide as that column (34) under a min-content width, where Chrome
-  # makes it 7.11, the width of the `a` beside it; with room to spare both say 34.
-  it 'gives a column-only inline-table its column under min-content' do
+  # An inline-table holding nothing but a column is as wide as that column (34) with room to spare, and gives it up under a
+  # min-content width, where it is as wide as the `a` beside it.
+  it 'squeezes the column of a column-only inline-table under min-content' do
     body = '<div style="width:min-content">a<table id="m" style="display:inline-table"><colgroup><col style="width:30px"></colgroup></table></div>'
     expect_layout(body)
-    expect_shared_gap(laid_out_rect(body)[2], shared: 34, chrome: 7.11, what: "#{body}: #m's width")
+    expect(laid_out_rect(body)[2]).to be_within(0.05).of(7.11)
   end
 
   # …and takes no hit: what is in the cells does.
@@ -1656,6 +1656,39 @@ RSpec.describe 'native layout table' do
         [[0, 0, 25, 28], [2, 2, 21, 24], [25, 0, 5, 28]],
       '<div style="display:flex;width:30px"><table class="m" style="width:60px;min-width:50px"><tr><td class="m">aa</table><div class="m" style="width:20px"></div></div>' =>
         [[0, 0, 50, 28], [2, 2, 46, 24], [50, 0, 0, 28]]
+    )
+  end
+
+  # A width a cell declares is what its column wants, not what it needs (CSS Tables 3 §3.8.2, the outer min-content width), and
+  # a percentage column has its share of the table before any column has the width of its content.
+  it 'squeezes columns past their declared widths, and gives a percentage column its share' do
+    expect_boxes(
+      '<div style="width:130px"><table class="m" style="border-collapse:collapse"><tr><td class="m" style="width:100px;border:4px solid">a</td><td class="m" style="width:100px;border:4px solid">b</td></tr></table></div>' =>
+        [[0, 0, 130, 32], [2, 2, 63, 28], [65, 2, 63, 28]],
+      '<table style="border-spacing:0"><tr><td class="m" style="padding:0;width:50%">aaa bbb ccc ddd eee fff ggg hhh iii</td><td class="m" style="padding:0">hello world</td></tr></table>' =>
+        [[0, 0, 150, 66], [150, 0, 150, 66]],
+      '<table style="border-spacing:0;width:100%"><tr><td class="m" style="padding:0;width:50%"><div style="width:100%">aaa bbb ccc ddd eee fff ggg hhh iii</div></td><td class="m" style="padding:0">x</td></tr></table>' =>
+        [[0, 0, 150, 66], [150, 0, 150, 66]],
+      '<table style="border-spacing:0;width:100%"><tr><td class="m" style="padding:0;width:50%"><img style="display:block;width:100%;height:20px"></td><td class="m" style="padding:0">x</td></tr></table>' =>
+        [[0, 0, 150, 22], [150, 0, 150, 22]],
+      '<table style="border-spacing:0;width:100%"><tr><td class="m" style="padding:0;width:20%">aa bb cc dd ee ff gg hh</td><td class="m" style="padding:0;width:50%">aa bb cc dd ee ff gg hh aa bb cc dd ee ff gg hh</td><td class="m" style="padding:0">x</td></tr></table>' =>
+        [[0, 0, 60, 88], [60, 0, 150, 88], [210, 0, 90, 88]],
+      '<table class="m" style="border-spacing:4px"><tr><td class="m" colspan=3>abc def ghi</td></tr></table>' =>
+        [[0, 0, 116, 32], [4, 4, 108, 24]],
+      '<table class="m" style="border-spacing:4px"><tr><td>a</td><td>b</td></tr><tr><td class="m" colspan=5>a b c d</td></tr></table>' =>
+        [[0, 0, 77, 60], [4, 32, 69, 24]],
+      '<table class="m" style="border-spacing:4px"><tr><td class="m" colspan=2>A</td><td class="m" style="width:40px">b</td></tr><tr><td class="m" style="width:30px">c</td><td class="m" colspan=2>DE</td></tr></table>' =>
+        [[0, 0, 90, 60], [4, 4, 36, 24], [44, 4, 42, 24], [4, 32, 32, 24], [40, 32, 46, 24]],
+      '<table class="m" style="border-spacing:0"><tr><td class="m" style="width:40px;padding:0">a</td><td class="m" style="width:50px;padding:0">b</td></tr><tr><td colspan="2" style="padding:0">a longer note under both</td></tr></table>' =>
+        [[0, 0, 90, 110], [0, 0, 40, 22], [40, 0, 50, 22]],
+      '<table class="m" style="border-spacing:0"><tr><td class="m" style="width:40px;padding:0">a</td><td class="m" style="padding:0">b</td></tr><tr><td colspan="2" style="padding:0">a longer note under both</td></tr></table>' =>
+        [[0, 0, 230, 44], [0, 0, 40, 22], [40, 0, 190, 22]],
+      '<table><colgroup><col><col class="m" span="2"></colgroup><tr><td style="padding:0">a</td><td colspan="2" style="padding:0">b</td></tr></table>' =>
+        [[14, 2, 10, 22]],
+      '<table class="m" style="border-spacing:0"><tr><td class="m" style="padding:0">id</td><td colspan="2" style="padding:0">hello world</td></tr><tr><td colspan="2" style="padding:0">hello world</td><td class="m" style="width:20px;padding:0">x</td></tr></table>' =>
+        [[0, 0, 211, 44], [0, 0, 106, 22], [191, 22, 20, 22]],
+      '<table class="m" style="border-spacing:0;width:200px"><tr><td colspan="2" style="width:30%;padding:0">abc abc</td><td class="m" style="padding:0">abcd</td></tr><tr><td class="m" style="padding:0">x</td><td colspan="2" style="padding:0">abc abc abc</td></tr></table>' =>
+        [[0, 0, 200, 66], [60, 0, 140, 44], [0, 44, 60, 22]]
     )
   end
 end
