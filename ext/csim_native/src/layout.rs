@@ -305,7 +305,7 @@ pub(crate) struct Input {
     // (`LineClampPass`).
     pub(crate) line_clamp: u32,
     // A block's OWN `white-space` mode — a text block's, and a block container's too, whose
-    // intrinsic measure PINS min to max under 1 / 2 (`content_intrinsic`): 0 normal, 1 nowrap, 2 pre, 3 pre-wrap, 4 pre-line,
+    // lines an intrinsic measure breaks by it: 0 normal, 1 nowrap, 2 pre, 3 pre-wrap, 4 pre-line,
     // 5 break-spaces. The three orthogonal behaviours it names — COLLAPSE whitespace (0/1/4) vs PRESERVE it
     // (2/3/5), SOFT-WRAP at break opportunities (0/3/4/5) vs never (1/2), a NEWLINE forcing a break (2/3/4/5)
     // — belong to the RUN they are
@@ -9879,13 +9879,7 @@ fn content_intrinsic(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: 
                 max = max.max(if beside { behind(k.decl_margin_left, left) + cmax + behind(m - k.decl_margin_left, right) } else { (left + right).max(cmax + m) });
             }
             let max = max.max(floats.width());
-            // …and a NON-WRAPPING block container is ONE unbreakable token whatever it holds, its block children
-            // and its floats' line included: `min = max` for a `nowrap` / `pre` block container (a flex
-            // container's items are blocks of their own, so it pins nothing). KNOWN GAP: Chrome pins only inline
-            // content, so a float, or a child that declares a wrapping mode of its own, keeps its min-content there
-            // — the only cases where this pin changes anything, each pinned as a gap in the specs. (A child with
-            // no mode of its own already pinned itself.)
-            Some((if matches!(n.ws_mode, 1 | 2) { max } else { min }, max))
+            Some((min, max))
         }
         _ => None,
     }?;

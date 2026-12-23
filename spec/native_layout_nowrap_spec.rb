@@ -120,4 +120,17 @@ RSpec.describe 'native layout nowrap' do
       expect_layout(body, chrome_x)
     end
   end
+
+  # A box whose lines never wrap is as wide at the least as its widest line — which is what its own text says, and not what the
+  # blocks and floats in it do.
+  it 'keeps the blocks and floats in a nowrap box to their own least width' do
+    expect_boxes(
+      '<div class="m" style="float:left;width:min-content;white-space:nowrap"><p style="margin:0;white-space:normal">abc def</p></div>' =>
+        [[0, 0, 29, 44]],
+      '<div class="m" style="float:left;width:min-content;white-space:nowrap"><div style="float:left;width:30px;height:9px"></div><div style="float:left;width:40px;height:9px"></div></div>' =>
+        [[0, 0, 40, 18]],
+      '<div class="m" style="float:left;width:min-content;white-space:pre"><p style="margin:0">abc def</p></div>' =>
+        [[0, 0, 67, 22]]
+    )
+  end
 end

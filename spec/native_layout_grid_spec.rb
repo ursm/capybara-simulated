@@ -403,13 +403,10 @@ RSpec.describe 'native layout grid' do
       expect_layout(%(<div style="#{two_auto}"><div style="display:flex"><div style="padding:0 10%;min-width:50px;width:20px;height:10px"></div></div><div style="height:10px">b</div></div>))
       expect_layout(%(<div style="#{two_auto}"><div><table style="padding:0 10%"><tr><td>hello</td></tr></table></div><div style="height:10px">b</div></div>))
     end
-    # A nowrap / pre block CONTAINER is one unbreakable token, its children included — `min = max` — and native
-    # pins it so (its record carries the container's own `white-space`). A float pair and a `white-space: normal`
-    # child are the shapes a pin reaches that the children's own pins do not.
-    # (…in a `min-content` column, where the pin is asked at all: an `auto auto` grid this wide never reads a
-    # min-content, and the examples passed with no pin. The two shapes the pin CHANGES are not Chrome's rule,
-    # which pins only inline content — the normal child's column is 57.6 there, the floats' 40.)
-    it 'measures a nowrap / pre block container itself, pinning the whole box' do
+    # A nowrap / pre block CONTAINER pins its lines alone: a `white-space: normal` child and a pair of floats come to
+    # their own min-content in it (57.6 and 40, Chrome and Firefox).
+    # (…in a `min-content` column, where that is asked at all: an `auto auto` grid this wide never reads one.)
+    it 'measures the children of a nowrap / pre block container each by its own mode' do
       mc = 'display:grid;grid-template-columns:min-content auto;width:600px;font:16px monospace'
       expect_layout(%(<div style="#{mc}"><div style="white-space:nowrap"><p style="margin:0">block child under nowrap</p></div><div style="height:10px">b</div></div>))
       expect_layout(%(<div style="#{mc}"><div style="white-space:pre"><p style="margin:0">block child under pre</p></div><div style="height:10px">b</div></div>))
@@ -825,7 +822,7 @@ RSpec.describe 'native layout grid' do
     # Measuring every character of it says 40 under `pre`; the grid algorithm says 0. This is the shape a spec
     # written from the element side alone would miss.
     it 'renders no anonymous item for whitespace, in any mode' do
-      # …every mode, `nowrap` and `pre` included: a nowrap / pre container's non-wrapping pin is a BLOCK's, and a
+      # …every mode, `nowrap` and `pre` included: what never wraps is a LINE, and a
       # grid is not measured with a pen — its items each answer under their own mode.
       ['', 'white-space:normal', 'white-space:pre', 'white-space:pre-wrap', 'white-space:nowrap'].each do |ws|
         expect_chrome_width(%(<div style="width:max-content"><div id="g" style="display:grid;#{ws}">          </div></div>), 0)
