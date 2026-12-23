@@ -41,9 +41,9 @@
 - **Bidirectional text** is put in its visual order (`direction`, `dir`, `unicode-bidi`, `<bdi>` / `<bdo>`).
 - **Grid**: `subgrid`, baseline alignment, and `getComputedStyle`'s `grid-template-columns` / `-rows` as the tracks laid
   out. A percentage padding or margin counts as nothing in what an item asks of its track.
-- **Multi-column layout** (`columns`, `column-gap`, `column-fill`, `column-span`, `column-rule`, `break-inside`): the
-  content is broken into columns, so what is in the second one is found, measured and clicked there. `break-before:
-  column`, `orphans` and `widows` are not read yet.
+- **Multi-column layout** (`columns`, `column-gap`, `column-fill`, `column-span`, `column-rule`, `break-before`,
+  `break-after`, `break-inside`, `orphans`, `widows`): the content is broken into columns, so what is in the second one is
+  found, measured and clicked there.
 - **The top layer**: modal dialogs, popovers and their `::backdrop` are laid out, painted and hit above the page.
 - **List markers** are boxes, and `counter()` and quotes are counted; `-webkit-line-clamp` and the legacy `-webkit-box`
   are laid out.
