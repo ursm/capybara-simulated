@@ -336,6 +336,9 @@ const TREES = [
                                        // columns and balanced in them, `column-span`, `column-rule`, and a box's
                                        // fragments — the card walls and long lists `columns: 3` lays out. Mostly
                                        // reftests, which the painter renders.
+  'css/css-break',                     // Fragmentation, of which multi-column layout's columns are the only fragmentainers here:
+                                       // where a box, a table, a flex or a grid container breaks over them, what it leaves
+                                       // there, and `box-decoration-break`.
   'css/css-box',                       // HARNESS-ONLY: margin / padding / `margin-trim`, their parsing, computed
                                        // values and used geometry.
   'css/CSS2',                          // HARNESS-ONLY: the CSS 2.1 suite's testharness slice — block formatting,
@@ -480,9 +483,11 @@ const SUPPORT_FILES = [
   'css/reference/ref-filled-green-100px-square-only.html',
   'css/reference/ref-filled-green-100px-square.xht',
   'css/reference/ref-filled-green-200px-square.html',
+  'css/reference/ref-filled-greenish-100px-square.html',
   'css/reference/pass_if_square_96px_black.html',
   'css/reference/pass_if_pass_below.html',
   'css/support/60x60-green.png',
+  'css/support/cat.png',
   // The class libraries css/css-grid's harness tests are written in: `grid.css` (`.grid` is `display: grid`, the
   // `firstRowFirstColumn` / `sizedToGridArea` placements, `directionRTL`), `alignment.css` (`alignSelfCenter`,
   // `justifyContentEnd`, …) and the keyword-size classes. Without them 165 grid tests lay out a stack of BLOCKS and
