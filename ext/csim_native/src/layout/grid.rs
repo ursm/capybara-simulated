@@ -1973,7 +1973,8 @@ impl<'a> Laid<'a> {
             if let Some(k) = m.own {
                 laid_out[k] = Some(LaidItem { stands, w, indefinite: INDEF_PCT_H_READS.with(|n| n.get()) != reads });
             }
-            heights.push((boxes[c].h, boxes[c].h));
+            let [_, h] = boxes[c].placed_size();
+            heights.push((h, h));
         }
         let laid = |at: usize| {
             let item = inputs[members[at].c].get();
@@ -2181,7 +2182,7 @@ pub(super) fn measure_grid(
             _ => item.grid_self[a],
         });
         let (x, [ml, mr]) = item_place(item_w, area_w, [Input::m(item.ml), Input::m(item.mr)], [auto & 1 != 0, auto & 2 != 0], across_at, from_right);
-        let (y, [mt, mb]) = item_place(boxes[c].h, area_h, [Input::m(item.mt), Input::m(item.mb)], [auto & 4 != 0, auto & 8 != 0], down_at, false);
+        let (y, [mt, mb]) = item_place(boxes[c].placed_size()[1], area_h, [Input::m(item.mt), Input::m(item.mb)], [auto & 4 != 0, auto & 8 != 0], down_at, false);
         boxes[c].x = content_left + left + x;
         boxes[c].y = content_top + rows.starts[down.start] + y;
         boxes[c].used_margins = (auto != 0).then_some([mt, mr, mb, ml]);

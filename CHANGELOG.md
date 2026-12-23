@@ -72,7 +72,7 @@
   above it, a float's shrink-to-fit parent is as wide as the widest row its floats make, and a page of thousands of floats
   is laid out in near linear time.
 - **Tables**: the columns of an automatic and of a fixed table are sized as in a browser, percentages, `min-width` and
-  `max-width` among them.
+  `max-width` among them, and `visibility: collapse` takes a row or a column out.
 - **How far a box scrolls** (`scrollWidth`, `scrollHeight`) counts transformed boxes, lines beside block children, glyphs
   taller than their line and a last child's margin; it leaves out what `overflow: clip` or paint containment cuts off,
   what has no area (a collapsed menu, a `scale(0)` popup), what an `<svg>` draws, and an absolutely positioned box whose

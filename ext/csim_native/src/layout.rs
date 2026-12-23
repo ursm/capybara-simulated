@@ -505,6 +505,9 @@ pub(crate) struct Input {
     pub(crate) row_height: f64,
     pub(crate) row_pct: f64,
     pub(crate) row_rank: u8,
+    // TABLE ROW, ROW GROUP, COLUMN: `visibility: collapse`, which takes its rows or its columns out of the table once they
+    // are all sized (`measure_table`).
+    pub(crate) track_collapsed: bool,
     // TABLE: `table-layout: fixed` is declared. With a width to hand out it sizes the columns from the first
     // row alone (`fixed_column_widths`); with `width: auto` there is nothing to distribute and the content
     // algorithm takes over, which an auto `width` already says.
@@ -704,7 +707,7 @@ impl InlineBox {
 }
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, self_sizes, orthogonal, wm, central_lines, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, decl_margin_left, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, rows_math, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, legend_spill, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts, column_count, column_width, breaks, lines_kept } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, self_sizes, orthogonal, wm, central_lines, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, decl_margin_left, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, track_collapsed, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, rows_math, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, legend_spill, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts, column_count, column_width, breaks, lines_kept } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -839,6 +842,7 @@ impl Input {
             && row_height.bit_eq(&o.row_height)
             && row_pct.bit_eq(&o.row_pct)
             && row_rank.bit_eq(&o.row_rank)
+            && track_collapsed.bit_eq(&o.track_collapsed)
             && table_fixed.bit_eq(&o.table_fixed)
             && flex_stretch.bit_eq(&o.flex_stretch)
             && flex_dir_reverse.bit_eq(&o.flex_dir_reverse)
@@ -1617,8 +1621,15 @@ pub(crate) struct Box {
     // its legend takes past the border it declares (`Input::legend_spill`).
     pub(crate) legend: bool,
     pub(crate) legend_spill: f64,
+    // Of a table, the width and the height its columns of `visibility: collapse` have taken out of it, which the box it is
+    // laid out in places it by all the same (Chrome and Firefox).
+    pub(crate) taken_out: [f64; 2],
 }
 impl Box {
+    // Its size as the box it is in places it.
+    fn placed_size(&self) -> [f64; 2] {
+        [self.w + self.taken_out[0], self.h + self.taken_out[1]]
+    }
     // A box as a pass starts it for record `n`: nowhere yet, clipping as the record says.
     fn of(n: &Input) -> Box {
         Box { clip: n.clip, ..Box::at(n.nid, [0.0; 4]) }
@@ -1626,12 +1637,13 @@ impl Box {
     // An orthogonal flow root's box, laid out in its own frame, as its parent has it: the other way round.
     fn turn(&mut self) {
         (self.w, self.h) = (self.h, self.w);
+        self.taken_out.reverse();
         self.orthogonal_baselines = [self.first_baseline, self.last_baseline];
         (self.first_baseline, self.last_baseline, self.inline_block_baseline, self.natural_h) = (None, None, None, None);
     }
     // …and the box of node `nid` at `[x, y, w, h]`, and nothing else about it.
     pub(crate) fn at(nid: f64, [x, y, w, h]: [f64; 4]) -> Box {
-        Box { nid, x, y, w, h, first_baseline: None, last_baseline: None, inline_block_baseline: None, orthogonal_baselines: [None; 2], natural_h: None, clamped_h: false, cb_w: None, used_margins: None, rel: [0.0; 2], edges: None, out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, traits: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None, legend: false, legend_spill: 0.0 }
+        Box { nid, x, y, w, h, first_baseline: None, last_baseline: None, inline_block_baseline: None, orthogonal_baselines: [None; 2], natural_h: None, clamped_h: false, cb_w: None, used_margins: None, rel: [0.0; 2], edges: None, out_of_flow: 0, cb: CB_NONE, cb_inline: -1, static_axes: 0, position: 0, traits: 0, clip: 0, line_rect: None, clamp_point: None, suppressed: false, area: None, legend: false, legend_spill: 0.0, taken_out: [0.0; 2] }
     }
 }
 // A box's style declares a transform, or its element is drawn under one of its own (a `<foreignObject>`); it has no margin
@@ -8220,9 +8232,14 @@ fn measure_flex(
     let mut read_indefinite = vec![false; cnt];
     // …and the width each whose contents do not stand as it was measured is still to be laid out at.
     let mut owed: Vec<Option<f64>> = vec![None; cnt];
-    // …and the main size of each item of a column that is laid out taller than it, a fieldset as tall as its legend at least:
-    // what the items after it are placed by (Chrome and Firefox).
+    // …and the main size of each item laid out at another, which the items after it are placed by: a fieldset in a column, as
+    // tall as its legend at least, and a table whose collapsed rows or columns are taken out of it (Chrome and Firefox).
     let mut flexed: Vec<Option<f64>> = vec![None; cnt];
+    let placed_main = |p: usize, main: f64, boxes: &[Box]| {
+        let b = &boxes[kids[p]];
+        let (axis, laid) = if main_is_x { (0, b.w) } else { (1, b.h) };
+        Some(main.max(b.placed_size()[axis])).filter(|&main| main > laid && inputs[kids[p]].get().display == DISPLAY_TABLE)
+    };
     if !main_is_x {
         // The column's main size: its definite content height, else a min-height FLOOR (NaN = none); lines break
         // against the definite height or a max-height CAP (NaN = one line).
@@ -8263,7 +8280,8 @@ fn measure_flex(
             }
             // (…itself no shorter than the padding and the border it declares)
             let main_p = main_p.max(inputs[kids[p]].get().outer().sized_edges_y());
-            flexed[p] = Some(main_p).filter(|&h| boxes[kids[p]].legend_spill != 0.0 && h < boxes[kids[p]].h);
+            let b = &boxes[kids[p]];
+            flexed[p] = if main_p < b.h && b.legend_spill != 0.0 { Some(main_p) } else { placed_main(p, main_p, boxes) };
         }
     } else {
         // (…held for the sizing alone, the line each is then in stretching it)
@@ -8287,6 +8305,7 @@ fn measure_flex(
             let reads = INDEF_PCT_H_READS.with(|n| n.get());
             let (_, stands) = measure_box(kids[p], widths[p], f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed);
             owed[p] = (!stands).then_some(widths[p]);
+            flexed[p] = placed_main(p, widths[p], boxes);
             read_indefinite[p] = INDEF_PCT_H_READS.with(|n| n.get()) != reads;
         }
     }
@@ -8303,13 +8322,13 @@ fn measure_flex(
         // physical side (a row-reverse item's leading margin is its right margin). The cross is forward here,
         // so the leading cross margin is the ordinary near-side one.
         if main_is_x {
-            mo.push(boxes[c].w + Input::m(cn.ml) + Input::m(cn.mr));
-            co.push(boxes[c].h + Input::m(cn.mt) + Input::m(cn.mb));
+            mo.push(flexed[p].unwrap_or(boxes[c].w) + Input::m(cn.ml) + Input::m(cn.mr));
+            co.push(boxes[c].placed_size()[1] + Input::m(cn.mt) + Input::m(cn.mb));
             ml_lead.push(Input::m(if main_reverse { cn.mr } else { cn.ml }));
             cl_lead.push(Input::m(cn.mt));
         } else {
             mo.push(flexed[p].unwrap_or(boxes[c].h) + Input::m(cn.mt) + Input::m(cn.mb));
-            co.push(boxes[c].w + Input::m(cn.ml) + Input::m(cn.mr));
+            co.push(boxes[c].placed_size()[0] + Input::m(cn.ml) + Input::m(cn.mr));
             ml_lead.push(Input::m(if main_reverse { cn.mb } else { cn.mt }));
             cl_lead.push(Input::m(cn.ml));
         }
@@ -8523,9 +8542,11 @@ fn measure_flex(
                 let c = kids[p];
                 let cn = inputs[c].get();
                 let room = line_lc[li] - Input::m(cn.mt) - Input::m(cn.mb);
-                if cn.flex_stretch && (boxes[c].h != room || read_indefinite[p]) {
-                    measure_stretched(c, boxes[c].w, room, inputs, runs, run_texts, grids, children, boxes, failed);
-                    co[p] = boxes[c].h + Input::m(cn.mt) + Input::m(cn.mb);
+                if cn.flex_stretch && (boxes[c].placed_size()[1] != room || read_indefinite[p]) {
+                    let w = flexed[p].unwrap_or(boxes[c].w);
+                    measure_stretched(c, w, room, inputs, runs, run_texts, grids, children, boxes, failed);
+                    flexed[p] = placed_main(p, w, boxes);
+                    co[p] = boxes[c].placed_size()[1] + Input::m(cn.mt) + Input::m(cn.mb);
                 } else if let Some(w) = owed[p] {
                     measure(c, w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
                 }
@@ -8561,7 +8582,7 @@ fn measure_flex(
                 at += each_auto; // auto main-start margin
             }
             at += ml_lead[p];
-            let m_size = if main_is_x { boxes[c].w } else { flexed[p].unwrap_or(boxes[c].h) };
+            let m_size = flexed[p].unwrap_or(if main_is_x { boxes[c].w } else { boxes[c].h });
             // `at` is the item's abstract border-box start (from main-start). A forward axis maps it
             // straight off the near edge; a reversed axis mirrors it within the main extent (main-start is
             // the far physical edge).
@@ -8575,7 +8596,7 @@ fn measure_flex(
             // cross-end-side). `auto_margin_split`: both auto centre, one auto pushes to the other edge, and
             // an over-constrained item (leftover <= 0) sits flush at the cross-start with a negative trail.
             let cross_margins = (auto & 0b1100 != 0).then(|| {
-                let cross_box = if main_is_x { boxes[c].h } else { boxes[c].w };
+                let cross_box = boxes[c].placed_size()[usize::from(main_is_x)];
                 let lead_m = cl_lead[p];
                 auto_margin_split(auto & 4 != 0, auto & 8 != 0, lead_m, co[p] - cross_box - lead_m, lc, cross_box)
             });
@@ -8761,8 +8782,11 @@ struct TableGrid {
     captions: Vec<usize>,
     c_count: usize,
     // …and which of those columns are one with a column beside them (`merged_columns`): no width of their own, and no
-    // spacing.
+    // spacing — as one that collapsed has neither, once the columns are sized (`collapse_columns`).
     merged: Vec<bool>,
+    // …and the rows and the columns of `visibility: collapse`, their groups' among them: none of either where none is.
+    collapsed_rows: Vec<bool>,
+    collapsed_columns: Vec<bool>,
 }
 impl TableGrid {
     // How many columns of `from..to` stand on their own, and how much spacing `sp` leaves between those.
@@ -8775,6 +8799,21 @@ impl TableGrid {
     // …and all of it, around and between the table's.
     fn gaps(&self, sp: f64) -> f64 {
         table_gaps(self.columns(0, self.c_count).max(self.c_count.min(1)), sp)
+    }
+    fn row_collapsed(&self, ri: usize) -> bool {
+        self.collapsed_rows.get(ri).is_some_and(|&c| c)
+    }
+    // Whether the cell `k` of row `ri` spans a row or a column that collapsed.
+    fn cut(&self, ri: usize, k: &Input) -> bool {
+        self.collapsed_rows.get(ri..ri + k.cell_rowspan).is_some_and(|rows| rows.contains(&true))
+            || self.collapsed_columns.get(k.cell_col..k.cell_col + k.cell_colspan).is_some_and(|columns| columns.contains(&true))
+    }
+    // The collapsed columns taken out, each with its spacing, once they have their `widths`.
+    fn collapse_columns(&mut self, widths: &mut [f64]) {
+        for ci in (0..self.c_count).filter(|&ci| self.collapsed_columns[ci]) {
+            widths[ci] = 0.0;
+            self.merged[ci] = true;
+        }
     }
 }
 // The columns no cell starts in, which only the ones that span reach, and no `<col>` gives a width: each is one with the
@@ -8797,6 +8836,11 @@ fn table_grid(i: usize, inputs: &[Cell<Input>], children: &[Vec<usize>], decls: 
     let mut rows: Vec<usize> = Vec::new();
     let mut row_group: Vec<Option<usize>> = Vec::new();
     let mut captions = Vec::new();
+    let (mut collapsed_rows, mut collapsed_columns) = (Vec::new(), Vec::new());
+    let collapse = |tracks: &mut Vec<bool>, range: std::ops::Range<usize>| {
+        tracks.resize(tracks.len().max(range.end), false);
+        tracks[range].fill(true);
+    };
     for &ch in &children[i] {
         // An OUT-OF-FLOW child is no part of the table's structure (§9.7) — not a row, not a caption. The walk
         // emits every one of them under the table, whichever table part it was written in.
@@ -8805,16 +8849,32 @@ fn table_grid(i: usize, inputs: &[Cell<Input>], children: &[Vec<usize>], decls: 
         }
         match inputs[ch].get().display {
             DISPLAY_TABLE_ROW_GROUP => {
+                let from = rows.len();
                 for &r in &children[ch] {
+                    if inputs[r].get().track_collapsed {
+                        collapse(&mut collapsed_rows, rows.len()..rows.len() + 1);
+                    }
                     rows.push(r);
                     row_group.push(Some(ch));
                 }
+                // (…all of them, one of `visibility: visible` too: Chrome and Firefox)
+                if inputs[ch].get().track_collapsed {
+                    collapse(&mut collapsed_rows, from..rows.len());
+                }
             }
             DISPLAY_TABLE_ROW => {
+                if inputs[ch].get().track_collapsed {
+                    collapse(&mut collapsed_rows, rows.len()..rows.len() + 1);
+                }
                 rows.push(ch);
                 row_group.push(None);
             }
-            DISPLAY_TABLE_COLUMN => {}
+            DISPLAY_TABLE_COLUMN => {
+                let k = inputs[ch].get();
+                if k.track_collapsed {
+                    collapse(&mut collapsed_columns, k.cell_col..k.cell_col + k.cell_colspan);
+                }
+            }
             _ => captions.push(ch),
         }
     }
@@ -8846,7 +8906,13 @@ fn table_grid(i: usize, inputs: &[Cell<Input>], children: &[Vec<usize>], decls: 
         }
     }
     let merged = merged_columns(i, &rows, c_count, decls, inputs, children);
-    Some(TableGrid { rows, row_group, captions, c_count, merged })
+    if !collapsed_rows.is_empty() {
+        collapsed_rows.resize(rows.len(), false);
+    }
+    if !collapsed_columns.is_empty() {
+        collapsed_columns.resize(c_count, false);
+    }
+    Some(TableGrid { rows, row_group, captions, c_count, merged, collapsed_rows, collapsed_columns })
 }
 // The border-spacing gaps around and between the columns / rows — (count + 1) of them. Zero for a
 // border-COLLAPSE table (its shared edges are the cells' own halved borders, the outer ones the table's).
@@ -9277,12 +9343,12 @@ fn measure_table(
     // The row / column structure the walk emitted (`table_grid`) and every column's sizing inputs from the
     // cells' own intrinsic widths (`table_columns`).
     let decls = table_col_decls(&n, grids);
-    let g = match table_grid(i, inputs, children, decls.as_ref()) {
+    let mut g = match table_grid(i, inputs, children, decls.as_ref()) {
         Some(g) => g,
         None => return bail(failed),
     };
-    let (rows, row_group, captions, c_count) = (&g.rows, &g.row_group, &g.captions, g.c_count);
-    let r_count = rows.len();
+    let c_count = g.c_count;
+    let r_count = g.rows.len();
     // (…a table of no column spaces nothing: its rows — empty ones, all of them — stack as tall as they declare and no
     // more, with no spacing between or around them; Chrome makes one 20px row in a `border-spacing: 5px` table 20 tall)
     let (sx, sy) = if c_count == 0 { (0.0, 0.0) } else { (sx, sy) };
@@ -9300,7 +9366,7 @@ fn measure_table(
 
     // A CAPTION (§17.4 — a block box spanning the table WRAPPER) that needs more than the table floors its
     // border-box width, so the columns share out what is left inside that.
-    let cap_floor = match caption_floor(captions, inputs, runs, run_texts, grids, children) {
+    let cap_floor = match caption_floor(&g.captions, inputs, runs, run_texts, grids, children) {
         Some(v) => v,
         None => return bail(failed),
     };
@@ -9322,10 +9388,23 @@ fn measure_table(
     let content_w = n.content_w(border_w.max(cap_floor));
     let gaps = g.gaps(sx);
     let assignable = (content_w - gaps).max(0.0);
-    let col_w = match &cols {
+    let mut col_w = match &cols {
         Some(c) => distribute_columns(c, assignable),
         None => fixed_column_widths(&fixed_columns(&g, sx, decls.as_ref(), inputs, children), assignable),
     };
+    let span_w = |g: &TableGrid, col_w: &[f64], k: &Input| -> f64 {
+        let end = k.cell_col + k.cell_colspan; // `table_grid` validated the span against the column count
+        col_w[k.cell_col..end].iter().sum::<f64>() + g.spacing_within(k.cell_col, end, sx)
+    };
+    // A column of `visibility: collapse` is sized as any other, and so are the rows by the cells in it: it is taken out of
+    // what they came to, with its spacing, and the cells that span it are cut to what is left (CSS 2 §17.5.5).
+    let uncut_grid_w = col_w.iter().sum::<f64>() + g.gaps(sx);
+    let uncut = (!g.collapsed_columns.is_empty()).then(|| {
+        let widths: Vec<f64> = g.rows.iter().flat_map(|&r| &children[r]).map(|&c| span_w(&g, &col_w, &inputs[c].get())).collect();
+        g.collapse_columns(&mut col_w);
+        widths
+    });
+    let (g, rows, row_group, captions) = (&g, &g.rows, &g.row_group, &g.captions);
 
     // Then each cell's subtree, at its COLUMN (span) width and with NO height imposed — what its content comes
     // to is what the rows are sized from below — in a fresh float context. The cell's own declared width does not
@@ -9334,11 +9413,13 @@ fn measure_table(
     // it — so the CAPTION, which spans that box, is laid out before the rows: the height it takes is height the
     // rows do NOT get (a table told to be 120 tall holds its caption inside that 120, as Chrome does).
     let sum_col: f64 = col_w.iter().sum();
-    let grid_w = sum_col + gaps;
+    let grid_w = sum_col + g.gaps(sx);
     // With NO columns the tracks say nothing about the width: a populated table's columns have already shared
     // out whatever it was given (so `grid_w` carries it back), while an empty one keeps the width it resolved —
     // its declaration, or the box it was handed — floored by its caption.
-    let table_w = if c_count == 0 { border_w.max(cap_floor) } else { (grid_w + n.edges_x()).max(cap_floor) };
+    // (…and a caption spans the columns taken out as well: Firefox, and Chrome in a flex container or out of flow)
+    let spanned_w = if captions.is_empty() { grid_w } else { uncut_grid_w };
+    let table_w = if c_count == 0 { border_w.max(cap_floor) } else { (spanned_w + n.edges_x()).max(cap_floor) };
     // (…and its ratio makes its height of that one, its content past its `max-width` aside unless that is its `min-width`)
     let (least, most) = n.width_bounds();
     let n = declared.with_ratio_height(if n.content_bound(0) { table_w } else { clamp_min_max(table_w, least, most) });
@@ -9429,16 +9510,11 @@ fn measure_table(
     }
     let caption_h = caption_top_h + caption_bottom_h;
 
-    let span_w = |c: usize| -> f64 {
-        let k = inputs[c].get();
-        let end = k.cell_col + k.cell_colspan; // `table_grid` validated the span against the column count
-        col_w[k.cell_col..end].iter().sum::<f64>() + g.spacing_within(k.cell_col, end, sx)
-    };
     // (…and the width each whose contents do not stand so is still to be laid out at, once its row has a height)
     let mut owed: Vec<Option<f64>> = Vec::new();
     for &r in rows {
         for &c in &children[r] {
-            let cw = span_w(c);
+            let cw = uncut.as_ref().map_or_else(|| span_w(g, &col_w, &inputs[c].get()), |widths| widths[owed.len()]);
             let (_, stands) = measure_box(c, cw, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed);
             owed.push((!stands).then_some(cw));
         }
@@ -9567,13 +9643,26 @@ fn measure_table(
     // have already been grown to fill it — to within the ulp the per-row `room * (row_h[i] / weight)` shares
     // come to — where the floor makes the grid EXACTLY the imposed height.
     let grid_h = (sum_row + table_gaps(r_count, sy)).max(imposed_h);
+    // …and the rows of `visibility: collapse`, sized as any others, are taken out of that, each with its spacing.
+    let uncut_h = (!g.collapsed_rows.is_empty()).then(|| row_h.clone());
+    let mut taken_h = 0.0;
+    for ri in (0..r_count).filter(|&ri| g.row_collapsed(ri)) {
+        taken_h += std::mem::take(&mut row_h[ri]) + sy;
+    }
+    let grid_h = grid_h - taken_h;
+    // (…how tall the rows a cell spans are, at these heights)
+    let span_h = |row_h: &[f64], ri: usize, spanned: usize, collapsed: usize| {
+        row_h[ri..ri + spanned].iter().sum::<f64>() + spanned.saturating_sub(collapsed + 1) as f64 * sy
+    };
+    let last_shown = |rows: std::ops::Range<usize>| rows.rev().find(|&ri| !g.row_collapsed(ri));
     let content_left = n.bl + n.pl;
     let content_top = n.bt + n.pt + caption_top_h;
 
     // Prefix sums (table-relative): a track's start is one border-spacing in, plus every earlier track + its
     // trailing spacing.
     let mut col_x = vec![0.0f64; c_count];
-    let mut acc = content_left + sx;
+    // (…at the inline start of a table its caption holds as wide as it was)
+    let mut acc = content_left + sx + if n.rtl != 0 { spanned_w - grid_w } else { 0.0 };
     for ci in 0..c_count {
         col_x[ci] = acc;
         acc += if g.merged[ci] { 0.0 } else { col_w[ci] + sx };
@@ -9582,12 +9671,13 @@ fn measure_table(
     let mut accy = content_top + sy;
     for ri in 0..r_count {
         row_top[ri] = accy;
-        accy += row_h[ri] + sy;
+        accy += if g.row_collapsed(ri) { 0.0 } else { row_h[ri] + sy };
     }
     let row_x = if c_count == 0 { content_left } else { col_x[0] };
 
     boxes[i].nid = n.nid;
     boxes[i].w = table_w;
+    boxes[i].taken_out = [uncut_grid_w - spanned_w, 0.0];
     boxes[i].h = grid_h + caption_h + n.edges_y();
 
     // Place the caption's MARGIN box at the table WRAPPER's border box (§17.4) — OUTSIDE the table's own
@@ -9627,10 +9717,7 @@ fn measure_table(
             boxes[ch].w = col_w[from..to].iter().sum::<f64>() + g.spacing_within(from, to, sx);
             boxes[ch].x = if n.rtl != 0 { 2.0 * row_x + row_w - x - boxes[ch].w } else { x };
             boxes[ch].y = content_top + if r_count > 0 { sy } else { 0.0 };
-            boxes[ch].h = match r_count {
-                0 => 0.0,
-                _ => row_top[r_count - 1] + row_h[r_count - 1] - row_top[0],
-            };
+            boxes[ch].h = last_shown(0..r_count).map_or(0.0, |last| row_top[last] + row_h[last] - row_top[0]);
             continue;
         }
         if cn.display != DISPLAY_TABLE_ROW_GROUP {
@@ -9651,12 +9738,12 @@ fn measure_table(
         boxes[ch].w = row_w;
         if let Some(f) = first {
             boxes[ch].y = row_top[f];
-            boxes[ch].h = row_top[last] + row_h[last] - row_top[f];
+            boxes[ch].h = last_shown(f..last + 1).map_or(0.0, |last| row_top[last] + row_h[last] - row_top[f]);
         } else {
             // An EMPTY group (a `<tbody>` with no rows — Discourse's topic list) is a zero-height box at the grid's
             // bottom edge, its trailing spacing included: where the flow stands once the rows are placed, before
             // an imposed height floors the grid.
-            boxes[ch].y = content_top + sum_row + table_gaps(r_count, sy);
+            boxes[ch].y = content_top + sum_row + table_gaps(r_count, sy) - taken_h;
             boxes[ch].h = 0.0;
         }
     }
@@ -9678,7 +9765,7 @@ fn measure_table(
         for &c in &children[r] {
             let k = inputs[c].get();
             let owed = owed.next().flatten();
-            let h = row_h[ri..ri + k.cell_rowspan].iter().sum::<f64>() + (k.cell_rowspan as f64 - 1.0) * sy;
+            let h = span_h(uncut_h.as_ref().unwrap_or(&row_h), ri, k.cell_rowspan, 0);
             let content_h = boxes[c].natural_h.unwrap_or(boxes[c].h);
             let definite = if is_auto(k.height) { imposed_h > 0.0 && h > content_h + 0.01 } else { h > 0.0 };
             if k.cell_pct_h_child && definite {
@@ -9715,7 +9802,15 @@ fn measure_table(
             let k = inputs[c].get();
             let (col, rs) = (k.cell_col, k.cell_rowspan);
             let content_h = boxes[c].natural_h.unwrap_or(boxes[c].h);
-            let h = row_h[ri..ri + rs].iter().sum::<f64>() + (rs as f64 - 1.0) * sy;
+            // (…one that starts in a collapsed row none of it: Chrome and Firefox)
+            let h = if g.row_collapsed(ri) { 0.0 } else { span_h(&row_h, ri, rs, (ri..ri + rs).filter(|&ri| g.row_collapsed(ri)).count()) };
+            // (…a cell across what collapsed cut to what is left of it: "the space normally taken up by the row or
+            // column [is] made available", and "contents of spanned rows and columns that intersect the collapsed" are
+            // clipped)
+            if g.cut(ri, &k) {
+                boxes[c].w = span_w(g, &col_w, &k);
+                boxes[c].clip |= CLIP_X | CLIP_Y;
+            }
             let shift = match k.cell_valign {
                 0 => (row_baseline[ri] - boxes[c].first_baseline.unwrap_or(row_baseline[ri])).max(0.0),
                 2 | 3 if h - content_h > 0.01 => {
@@ -9752,7 +9847,7 @@ fn measure_table(
         // it, whatever text they hold: a row of the UA's `middle` cells has no baseline of text — those of one that spans
         // rows only where all its cells do — else, for a row of none, its top.
         let content = content.or(spanning).or(reaching.filter(|_| ri + 1 == r_count).map(|edges| edges.map(|e| e - row_top[ri])));
-        let baseline = row_top[ri] + if aligned { row_baseline[ri] } else { content.map_or(0.0, |edges| n.synthesized_baseline(edges)) };
+        let baseline = row_top[ri] + if g.row_collapsed(ri) { 0.0 } else if aligned { row_baseline[ri] } else { content.map_or(0.0, |edges| n.synthesized_baseline(edges)) };
         table_baselines = Some((table_baselines.map_or(baseline, |(first, _)| first), baseline));
     }
 
@@ -11424,7 +11519,8 @@ fn place_out_of_flow(
     drop(held);
     measure(c, w, imposed, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
     // (…the size it was laid out at, which a table's columns can have grown past the width asked)
-    let (w, h) = (boxes[c].w, boxes[c].h);
+    let size = [boxes[c].w, boxes[c].h];
+    let [w, h] = boxes[c].placed_size();
     let across = between.then(|| between_insets(w, [left, avail_w, cb_w], [ml, mr], [am & 1 != 0, am & 2 != 0], n.inset_self[0], !n.cb_block_axis_is_x));
     let down = between_v.then(|| between_insets(h, [top, avail_h, cb_h], [mt, mb], [am & 4 != 0, am & 8 != 0], n.inset_self[1], n.cb_block_axis_is_x));
     let [mx_lead, mx_trail] = across.map_or([ml, mr], |(_, margins)| margins);
@@ -11528,7 +11624,7 @@ fn place_out_of_flow(
     boxes[c].used_margins = if am != 0 { Some([my_lead, mx_trail, my_trail, mx_lead]) } else { None };
     boxes[c].area = area;
     let n = inputs[c].get();
-    let own = frame.place(&mut boxes[c], [x, y, w, h], &n);
+    let own = frame.place(&mut boxes[c], [x, y, size[0], size[1]], &n);
     place_contents(c, &n, own, inputs, runs, run_texts, grids, children, boxes, failed);
 }
 
@@ -11919,6 +12015,7 @@ mod tests {
             row_height: f64::NAN,
             row_pct: f64::NAN,
             row_rank: 1,
+            track_collapsed: false,
             table_fixed: false,
             flex_stretch: false,
             flex_dir_reverse: false,

@@ -4824,6 +4824,7 @@ impl<'a> Walk<'a> {
         r.wm = self.wm(el);
         r.scrolls_y = scrolls(style.get_box().overflow_y);
         r.breaks = breaks(&style);
+        r.track_collapsed = style.get_inherited_box().visibility == style::computed_values::visibility::T::Collapse;
         // (…a relative row or row group moves with the cells that start in it, a column with nothing: CSS Position 3 §3.3)
         if display != crate::layout::DISPLAY_TABLE_COLUMN && style.get_box().clone_position() == Position::Relative {
             self.relative(el, false, &style, &mut r)?;
@@ -6483,6 +6484,7 @@ pub(crate) fn fresh_record() -> Input {
         row_height: nan,
         row_pct: nan,
         row_rank: 0,
+        track_collapsed: false,
         table_fixed: false,
         flex_stretch: false,
         flex_dir_reverse: false,
