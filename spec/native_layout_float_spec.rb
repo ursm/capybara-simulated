@@ -669,4 +669,16 @@ RSpec.describe 'native layout float' do
     expect(session.evaluate_script('document.documentElement.scrollHeight')).to eq(2400)
     expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - from).to be < 1
   end
+
+  # A float whose margin box has no width shortens no line and moves no box beside it.
+  it 'narrows nothing beside a float of no width' do
+    expect_boxes(
+      '<div style="float:left;width:0;margin-left:9px;height:30px"></div><div style="width:20px"><span class="m">aaaa</span></div>' =>
+        [[0, 30, 38, 22]],
+      '<div style="border:1px solid"><div style="float:left;margin:15px 0 0"></div></div><span class="m">a</span>' =>
+        [[0, 2, 10, 22]],
+      '<div style="float:left;width:0;height:30px"></div><div class="m" style="overflow:hidden;width:400px;height:20px"></div>' =>
+        [[0, 0, 400, 20]]
+    )
+  end
 end

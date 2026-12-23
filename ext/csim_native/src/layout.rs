@@ -4925,7 +4925,8 @@ fn float_band(items: &[FloatItem], y: f64, h: f64, left: f64, right: f64) -> (f6
     let mut r = right;
     let bottom = y + h.max(1.0);
     for f in items {
-        if f.bottom <= y || f.top >= bottom {
+        // (…one of no width narrows nothing, wherever it is: Chrome, Firefox)
+        if f.bottom <= y || f.top >= bottom || f.right <= f.left {
             continue;
         }
         if f.side == FLOAT_LEFT {
