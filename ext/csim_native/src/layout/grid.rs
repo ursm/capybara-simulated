@@ -1232,7 +1232,8 @@ impl Pass<'_> {
     fn on_area(&self, c: usize, [area_w, area_h]: [f64; 2], failed: &Cell<bool>) -> Input {
         let Pass { inputs, runs, run_texts, grids, children } = *self;
         let told = inputs[c].get();
-        let item = told.on_basis(area_w, area_h);
+        let mut item = told;
+        item.set_basis(area_w, area_h);
         inputs[c].set(if item.orthogonal && is_auto(area_h) {
             Input { orth_room: told.orth_room, ..item.through_outer(|o| o.with_percent_heights(area_h)) }
         } else {

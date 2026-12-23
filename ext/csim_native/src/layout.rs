@@ -225,7 +225,7 @@ pub(crate) struct Input {
     // in `rel_pct[6]` where that height is not. [0, 0, 0] for none.
     pub(crate) chain_rel: [f64; 3],
     // …and that chain's LENGTH parts, which `rel_pct[5..6]` (the base) already holds — kept apart so
-    // the chain's WHOLE shift (`chain_shift`: these plus the fractions and programs at the basis, `with_relative_insets`)
+    // the chain's WHOLE shift (`chain_shift`: these plus the fractions and programs at the basis, `set_relative_insets`)
     // can be taken back off, leaving the box's own (`Box::rel`).
     pub(crate) chain_px: [f64; 2],
     pub(crate) chain_shift: [f64; 2],
@@ -425,7 +425,7 @@ pub(crate) struct Input {
     // a flex or grid container, or a row of a table, that has none (`item_baseline`, `synthesized_baseline`).
     pub(crate) central_lines: bool,
     // An orthogonal flow root's available INLINE space as its containing block gives it — that block's definite size
-    // along the root's inline axis (its parent's block axis), resolved where its percentages are (`on_basis`), or the
+    // along the root's inline axis (its parent's block axis), resolved where its percentages are (`set_basis`), or the
     // initial containing block's where that is not definite (CSS Writing Modes 4 §7.3.1) — written into the record so a
     // kept measure is keyed on it. NaN on every other box, and on a root not yet resolved.
     pub(crate) orth_room: f64,
@@ -1250,7 +1250,9 @@ impl Input {
         }
         n.basis_w = cb_w;
         n.orth_room = if self.orthogonal { self.orthogonal_room(cb_h) } else { f64::NAN };
-        n.with_percent_edges(cb_w).with_relative_insets(cb_w, cb_h)
+        let mut n = n.with_percent_edges(cb_w);
+        n.set_relative_insets(cb_w, cb_h);
+        n
     }
     // …and its margins and padding, of `cb_w` all eight.
     fn with_percent_edges(self, cb_w: f64) -> Input {
@@ -1402,11 +1404,13 @@ impl Input {
         let Input { height, min_h, max_h, .. } = self.with_percent_sizes(cb_h, cb_h);
         Input { height, min_h, max_h, ..self }
     }
-    // Its in-flow child `k` told of its content box, as `on_basis` does — an orthogonal flow root of the room it has along a
+    // Its in-flow child `k` told of its content box, as `set_basis` does — an orthogonal flow root of the room it has along a
     // height that is not definite too (`block_room`).
-    fn told_child(&self, k: &Input, content_w: f64, content_h: f64) -> Input {
-        let told = k.on_basis(content_w, content_h);
-        if k.orthogonal && content_h.is_nan() { told.with_inline_room(self.block_room(content_h)) } else { told }
+    fn tell_child(&self, k: &mut Input, content_w: f64, content_h: f64) {
+        k.set_basis(content_w, content_h);
+        if k.orthogonal && content_h.is_nan() {
+            *k = k.with_inline_room(self.block_room(content_h));
+        }
     }
     // …and, for an orthogonal flow root, its inline sizes, along that height of its containing block's, and the room it has
     // there: what its contribution to an intrinsic width of that block is laid out in, as its layout will be (Chrome and
@@ -1416,27 +1420,28 @@ impl Input {
         Input { width, min_w, max_w, orth_room, ..self }
     }
     // …or, for a box with no percentage to resolve, only the note of the basis it was laid out on (`basis_w`): a record
-    // whose percentages the walk already resolved still reports the width a geometry read resolves them against.
-    fn on_basis(self, cb_w: f64, cb_h: f64) -> Input {
+    // whose percentages the walk already resolved still reports the width a geometry read resolves them against. (In place:
+    // every box is told on every measure, and a record is a thousand bytes to copy.)
+    fn set_basis(&mut self, cb_w: f64, cb_h: f64) {
         if self.has_percent_sizes() {
-            self.with_percent_sizes(cb_w, cb_h)
+            *self = self.with_percent_sizes(cb_w, cb_h);
         } else {
-            Input { basis_w: cb_w, orth_room: if self.orthogonal { self.orthogonal_room(cb_h) } else { f64::NAN }, ..self }
+            self.basis_w = cb_w;
+            self.orth_room = if self.orthogonal { self.orthogonal_room(cb_h) } else { f64::NAN };
         }
     }
     // …and a `position: relative` box's percentage insets, onto the base the record carried — apart from the sizes
     // for the one box whose two bases differ: a table CAPTION, whose `%` height resolves against nothing while its
     // offset resolves against the table's height (`measure_table`).
-    fn with_relative_insets(self, cb_w: f64, cb_h: f64) -> Input {
-        let mut n = self;
+    fn set_relative_insets(&mut self, cb_w: f64, cb_h: f64) {
         let [x_frac, top_frac, top_px, bottom_frac, bottom_px, base_x, base_y] = self.rel_pct;
         let [chain_xf, chain_yf, chain_yi] = self.chain_rel;
         let [chain_xm, chain_ym] = self.chain_math;
         let chained = chain_xf != 0.0 || chain_yf != 0.0 || chain_yi != 0.0 || chain_xm != NO_MATH || chain_ym != NO_MATH;
         if x_frac.is_nan() && !chained {
-            return n;
+            return;
         }
-        n.chain_shift = self.chain_px;
+        self.chain_shift = self.chain_px;
         // (…re-derived from the base every time, so a box measured again at another basis never adds a figure twice.)
         let (mut x, mut y) = (base_x, base_y);
         if !x_frac.is_nan() {
@@ -1468,11 +1473,10 @@ impl Input {
             let cy = if is_auto(cb_h) { chain_yi } else { chain_yf * cb_h + bounded(0.0, chain_ym, cb_h) };
             x += cx;
             y += cy;
-            n.chain_shift = [self.chain_px[0] + cx, self.chain_px[1] + cy];
+            self.chain_shift = [self.chain_px[0] + cx, self.chain_px[1] + cy];
         }
-        n.rel_x = x;
-        n.rel_y = y;
-        n
+        self.rel_x = x;
+        self.rel_y = y;
     }
     fn has_percent_sizes(&self) -> bool {
         self.pct_sizes.iter().any(|f| !f.is_nan())
@@ -6353,7 +6357,9 @@ fn lay_legend(
     if inputs[c].get().pct_h_decl && content_h.is_nan() {
         INDEF_PCT_H_READS.with(|n| n.set(n.get() + 1));
     }
-    inputs[c].set(n.told_child(&inputs[c].get(), content_w, content_h));
+    let mut legend = inputs[c].get();
+    n.tell_child(&mut legend, content_w, content_h);
+    inputs[c].set(legend);
     resolve_keyword_bounds(c, content_w, inputs, runs, run_texts, grids, children, failed);
     let legend_w = block_child_width(c, content_w, inputs, runs, run_texts, grids, children, failed);
     measure(c, legend_w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
@@ -6656,7 +6662,7 @@ fn measure_contents(
         n.percentage_h()
     };
     for &c in &children[i] {
-        let k = inputs[c].get();
+        let mut k = inputs[c].get();
         if k.pct_h_decl && pct_h_basis.is_nan() && k.out_of_flow == 0 {
             INDEF_PCT_H_READS.with(|n| n.set(n.get() + 1));
         }
@@ -6665,7 +6671,12 @@ fn measure_contents(
         } else if k.out_of_flow == 0 {
             let content_w = if k.spans() { spanner_room() } else { content_w };
             // (…a GRID's item's is its area's height, which `grid.rs` hands it)
-            inputs[c].set(if n.display == DISPLAY_GRID { k.on_basis(content_w, f64::NAN) } else { n.told_child(&k, content_w, pct_h_basis) });
+            if n.display == DISPLAY_GRID {
+                k.set_basis(content_w, f64::NAN);
+            } else {
+                n.tell_child(&mut k, content_w, pct_h_basis);
+            }
+            inputs[c].set(k);
             resolve_keyword_bounds(c, content_w, inputs, runs, run_texts, grids, children, failed);
         }
     }
@@ -9596,16 +9607,26 @@ fn measure_table(
     let cells_w = n.content_w(table_w);
     // (…with NO column the row spans the table's content box: an empty `<tbody>` alone in a table is that wide.)
     let row_w = if c_count == 0 { cells_w } else { sum_col + g.spacing_within(0, c_count, sx) };
+    let offset_in = |b: usize, across: f64| {
+        let mut n = inputs[b].get();
+        n.set_relative_insets(across, f64::NAN);
+        inputs[b].set(n);
+    };
     for (ri, &r) in rows.iter().enumerate() {
-        inputs[r].set(inputs[r].get().with_relative_insets(row_w, f64::NAN));
+        offset_in(r, row_w);
         if let Some(g) = row_group[ri] {
-            inputs[g].set(inputs[g].get().with_relative_insets(cells_w, f64::NAN));
+            offset_in(g, cells_w);
         }
         for &c in &children[r] {
-            let k = inputs[c].get();
+            let mut k = inputs[c].get();
             if k.out_of_flow == 0 {
-                let k = if k.has_percent_edges() { k.with_percent_sizes(cells_w, f64::NAN) } else { Input { basis_w: cells_w, ..k } };
-                inputs[c].set(k.with_relative_insets(row_w, f64::NAN));
+                if k.has_percent_edges() {
+                    k = k.with_percent_sizes(cells_w, f64::NAN);
+                } else {
+                    k.basis_w = cells_w;
+                }
+                k.set_relative_insets(row_w, f64::NAN);
+                inputs[c].set(k);
             }
         }
     }
@@ -9625,7 +9646,9 @@ fn measure_table(
         if h > 0.0 { h } else { f64::NAN }
     };
     for &cap in captions {
-        inputs[cap].set(inputs[cap].get().with_percent_sizes(table_w, f64::NAN).with_relative_insets(table_w, offset_h));
+        let mut k = inputs[cap].get().with_percent_sizes(table_w, f64::NAN);
+        k.set_relative_insets(table_w, offset_h);
+        inputs[cap].set(k);
         resolve_keyword_bounds(cap, table_w, inputs, runs, run_texts, grids, children, failed);
         let k = inputs[cap].get();
         // Its used width fills the wrapper, and is sized from its own content for ONE reason: an intrinsic-size
@@ -11265,14 +11288,13 @@ fn place(
     let b = boxes[i];
     boxes[i].rel = crate::writing_modes::physical_vec(outer.wm, [n.rel_x - n.chain_shift[0], n.rel_y - n.chain_shift[1]]);
     let own = outer.place(&mut boxes[i], [b.x + n.rel_x, b.y + n.rel_y, b.w, b.h], &n);
-    place_contents(i, &n, own, inputs, runs, run_texts, grids, children, boxes, failed);
+    place_contents(i, own, inputs, runs, run_texts, grids, children, boxes, failed);
 }
 // …and what a placed box holds: its own lines' fragments and text pieces, its children — in flow, from the frame it lays
 // them out in, `own`, or out of flow — and the anonymous blocks of an inline box broken around its block-level ones.
 #[allow(clippy::too_many_arguments)]
 fn place_contents(
     i: usize,
-    n: &Input,
     own: Frame,
     inputs: &[Cell<Input>],
     runs: &[Run],
@@ -11297,8 +11319,8 @@ fn place_contents(
             on_deep_stack(|| place(c, own, inputs, runs, run_texts, grids, children, boxes, failed));
         }
     }
-    if n.holds_block_parts {
-        block_part_frags(i, n, inputs, children, boxes);
+    if inputs[i].get().holds_block_parts {
+        block_part_frags(i, &inputs[i].get(), inputs, children, boxes);
     }
 }
 // The frame a box lays its children out in (writing_modes.rs), as `place` reaches it: where it is on the page — its
@@ -11777,7 +11799,7 @@ fn place_out_of_flow(
     boxes[c].area = area;
     let n = inputs[c].get();
     let own = frame.place(&mut boxes[c], [x, y, size[0], size[1]], &n);
-    place_contents(c, &n, own, inputs, runs, run_texts, grids, children, boxes, failed);
+    place_contents(c, own, inputs, runs, run_texts, grids, children, boxes, failed);
 }
 
 // An `<svg>`'s `<foreignObject>` (walk.rs `foreign_object`), laid out at the border box its geometry gives it in the content
@@ -11806,7 +11828,7 @@ fn place_foreign(
     measure(c, across, down, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
     let page = Frame { origin: [boxes[parent].x + left, boxes[parent].y + top], wm: crate::writing_modes::WM_HORIZONTAL_TB, size: room };
     let own = page.place(&mut boxes[c], [x, y, w, h], &n);
-    place_contents(c, &n, own, inputs, runs, run_texts, grids, children, boxes, failed);
+    place_contents(c, own, inputs, runs, run_texts, grids, children, boxes, failed);
 }
 
 // Resolve a block's BORDER-BOX width against containing-block content width `cb_w`. auto → fill the CB
