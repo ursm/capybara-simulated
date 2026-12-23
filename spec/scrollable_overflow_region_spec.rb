@@ -599,4 +599,23 @@ RSpec.describe 'the scrollable overflow region' do
         [[1024, 21]]
     )
   end
+
+  # A sticky box holds for as long as its scroller has content to scroll, whatever that content is — bare text, a transformed
+  # box, an absolute one in a child — its own transform among it. (Chrome and Firefox: where `#s` is with the scroller at its
+  # end.)
+  it 'holds a sticky box for all its scroller scrolls' do
+    sticky = '<div id="s" style="position:sticky;top:0;height:20px"></div>'
+    {
+      "#{sticky}a<br>b<br>c<br>d"                                                                                           => 0,
+      "#{sticky}<div style='transform:translateY(100px);height:30px'></div>"                                                => 0,
+      "#{sticky}<div style='position:relative'><div style='position:absolute;top:50px;height:100px;width:9px'></div></div>" => 0,
+      '<div id="s" style="position:sticky;top:0;height:50px"></div>a'                                                       => -10,
+      '<div id="s" style="position:sticky;top:130px;height:20px;transform:scale(1.3)"></div>'                               => 17
+    }.each do |body, y|
+      html = %(<!DOCTYPE html><meta charset="utf-8"><body style="margin:0"><div id="o" style="overflow:auto;height:40px;font:16px/20px monospace">#{body}</div></body>)
+      session = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [html]] })
+      session.visit '/'
+      expect(session.evaluate_script('(o.scrollTop = 1000, s.getBoundingClientRect().y)')).to be_within(0.05).of(y), body
+    end
+  end
 end

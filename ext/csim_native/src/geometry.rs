@@ -313,23 +313,19 @@ fn sticky_containing_block(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
 
 // The rect a sticky box may not leave, its containing block's content box — all of it a SCROLL CONTAINER scrolls
 // through, where it is one: a sticky child of a scroller sticks for as long as the scroller has content to scroll
-// (Chrome and Firefox: stuck 5px into a 200px scroller scrolled 250px down, where the content box alone let it go).
+// (Chrome and Firefox: stuck 5px into a 200px scroller scrolled 250px down, where the content box alone let it go),
+// short of its padding.
 fn containing_rect(arena: &RealmArena, cb: NodeId) -> Option<[f64; 4]> {
-    let node = arena.get(cb)?;
-    let b = laid(arena, node)?;
-    let mut rect = content_box(b);
-    if b.clip & CLIP_SCROLLS != 0 {
-        let [mut right, mut bottom] = [rect[0] + rect[2], rect[1] + rect[3]];
-        for c in flat_children(arena, node).iter().chain(node.pseudo_boxes.iter().flatten()) {
-            let Some(cb) = arena.get(*c).and_then(|n| laid(arena, n)) else { continue };
-            let m = cb.edges.map_or([0.0; 4], |e| [e[8], e[9], e[10], e[11]]);
-            right = right.max(cb.x + cb.w + m[1]);
-            bottom = bottom.max(cb.y + cb.h + m[2]);
-        }
-        rect[2] = right - rect[0];
-        rect[3] = bottom - rect[1];
+    let b = laid(arena, arena.get(cb)?)?;
+    let [x, y, w, h] = content_box(b);
+    if b.clip & CLIP_SCROLLS == 0 || Some(cb) == arena.layout_root {
+        return Some([x, y, w, h]);
     }
-    Some(rect)
+    let e = b.edges.unwrap_or([0.0; 12]);
+    let [across, down, from_left, from_top] = scroll_region(arena, cb)?;
+    let (w, h) = (w.max(across - e[1] - e[3]), h.max(down - e[0] - e[2]));
+    let [right, bottom] = [b.x + b.w - e[5] - e[1], b.y + b.h - e[6] - e[2]];
+    Some([if from_left == 1.0 { x } else { right - w }, if from_top == 1.0 { y } else { bottom - h }, w, h])
 }
 
 // The nearest scroll container around `id` — a fieldset being none to its rendered legend, nor to what is in that
@@ -664,7 +660,8 @@ fn positioned(arena: &RealmArena, id: NodeId) -> bool {
 pub(crate) fn laid_out_box(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
     Some(Frame::Viewport.of(arena, id, placed_box(arena, id)?))
 }
-// The coordinates a box is asked in: the viewport's, or the page's as it was laid out, which no scrolling moves.
+// The coordinates a box is asked in: the viewport's, or the page's as it was laid out, which no scrolling moves — nor a
+// sticky box's sticking, itself of how far its scroller scrolls (`containing_rect`).
 #[derive(Clone, Copy)]
 pub(crate) enum Frame {
     Viewport,
@@ -1477,6 +1474,9 @@ fn root_scroll_seed(arena: &RealmArena, root: NodeId) -> [f64; 4] {
 // viewport's, from the initial containing block. None for a box that has no scrolling area: none at all, or a
 // non-replaced inline.
 pub(crate) fn scroll_size(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
+    scroll_region(arena, id).map(|region| region.map(f64::round))
+}
+fn scroll_region(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
     let node = arena.get(id)?;
     let style = box_style(arena, id)?;
     if is_boxless(arena, id, &style) || non_replaced_inline(arena, id, &style) {
@@ -1489,7 +1489,7 @@ pub(crate) fn scroll_size(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
         let [vw, vh] = arena.viewport;
         let w = if from_left { ext.outer[2].max(ext.kids[2]) } else { vw - ext.outer[0].min(ext.kids[0]) };
         let h = if from_top { ext.outer[3].max(ext.kids[3]) } else { vh - ext.outer[1].min(ext.kids[1]) };
-        return Some([w.round(), h.round(), f64::from(u8::from(from_left)), f64::from(u8::from(from_top))]);
+        return Some([w, h, f64::from(u8::from(from_left)), f64::from(u8::from(from_top))]);
     }
     let b = laid(arena, node)?;
     let scrolls = b.clip & CLIP_SCROLLS != 0;
@@ -1519,11 +1519,11 @@ pub(crate) fn scroll_size(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
     if let Some((own, kids)) = on_deep_stack(|| stitched_reach(arena, id)) {
         let w = if from_left { (own[2] - br).max(kids[2]) - own[0] - bl } else { own[2] - br - (own[0] + bl).min(kids[0]) };
         let h = if from_top { (own[3] - bb).max(kids[3]) - own[1] - bt } else { own[3] - bb - (own[1] + bt).min(kids[1]) };
-        return Some([w.round(), h.round(), f64::from(u8::from(from_left)), f64::from(u8::from(from_top))]);
+        return Some([w, h, f64::from(u8::from(from_left)), f64::from(u8::from(from_top))]);
     }
     let w = axis(from_left, pad[0], pad[2], kid[0], kid[2], inflow[0], inflow[2]);
     let h = axis(from_top, pad[1], pad[3], kid[1], kid[3], inflow[1], inflow[3]);
-    Some([w.round(), h.round(), f64::from(u8::from(from_left)), f64::from(u8::from(from_top))])
+    Some([w, h, f64::from(u8::from(from_left)), f64::from(u8::from(from_top))])
 }
 // Box `id` broken over columns, or as one that may be, and what is in it, each reaching `[left, top, right, bottom]` with the
 // columns one after the other in one (Chrome: a 300px child of a box 192px wide in two columns makes its `scrollWidth` 300,
