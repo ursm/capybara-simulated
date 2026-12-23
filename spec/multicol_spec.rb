@@ -36,7 +36,10 @@ RSpec.describe 'multi-column layout' do
   def within(style, *content) = %(<div class="m" style="#{style}">#{content.join}</div>)
   # A flex row of two items, 120px and 60px tall.
   def row(style = '') = within("display:flex;#{style}", box(120, 'width:50px'), box(60, 'width:50px'))
-  # Two columns of 190px, 210px apart, filled one after the other to 100px.
+  # Two columns of 190px, 210px apart, and two of 90px, 100px apart, in one of those;
+  def two   = 'columns:2;gap:20px'
+  def inner = 'columns:2;gap:10px'
+  # …the first two filled one after the other to 100px.
   def fill = 'columns:2;gap:20px;column-fill:auto;height:100px'
 
   it 'has as many columns as fit, of the used width (§3.4)' do
@@ -555,12 +558,208 @@ RSpec.describe 'multi-column layout' do
     expect(counts.(%(<div style="display:flex">#{%(<div class="m" style="width:1px;height:1e7px"></div>) * 300}</div>)).sum).to be_between(300, 1 << 20)
   end
 
-  # A container in another's column is of one piece there: a first stage's. The browsers break it as anything else.
-  it 'keeps a nested container together (Chrome and Firefox: 35 tall, the inner one in both columns)' do
+  # (…Firefox shares the content of the third, "auto" of no height, out among the columns another way: 35 tall.)
+  it 'breaks a nested container with the columns it is in' do
     expect_fragments(
-      columns('columns:2;gap:20px', %(<div class="m" style="columns:2;gap:10px">#{box(40) * 2}</div>#{box(30)})) =>
-        [[[0, 0, 400, 40]], [[0, 0, 190, 40]], [[0, 0, 90, 40]], [[100, 0, 90, 40]], [[210, 0, 190, 30]]]
+      columns(two, within(inner, box(40) * 2) + box(30)) =>
+        [[[0, 0, 400, 35]], [[0, 0, 190, 35], [210, 0, 190, 5]], [[0, 0, 90, 35], [100, 0, 90, 5]], [[100, 5, 90, 30], [210, 0, 90, 5], [310, 0, 90, 5]], [[210, 5, 190, 30]]],
+      columns(fill, box(70) + within(inner, box(40), box(80)) + box(20)) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 70]], [[0, 70, 190, 30], [210, 0, 190, 30]], [[0, 70, 90, 30], [100, 70, 90, 10]], [[100, 80, 90, 20], [210, 0, 90, 30], [310, 0, 90, 30]], [[210, 30, 190, 20]]],
+      columns(two, within("#{inner};column-fill:auto", box(40), box(80))) =>
+        [[[0, 0, 400, 30]], [[0, 0, 190, 30], [210, 0, 190, 30]], [[0, 0, 90, 30], [100, 0, 90, 10]], [[100, 10, 90, 20], [210, 0, 90, 30], [310, 0, 90, 30]]],
+      columns(fill, box(70) + within("#{inner};height:60px", box(20)) + box(20)) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 70]], [[0, 70, 190, 30], [210, 0, 190, 30]], [[0, 70, 90, 10], [100, 70, 90, 10]], [[210, 30, 190, 20]]],
+      columns(fill, box(80) + within(inner, within('columns:3;gap:0', box(180)))) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 80]], [[0, 80, 190, 20], [210, 0, 190, 10]], [[0, 80, 90, 20], [100, 80, 90, 20], [210, 0, 90, 10], [310, 0, 90, 10]], [[0, 80, 30, 20], [30, 80, 30, 20], [60, 80, 30, 20], [100, 80, 30, 20], [130, 80, 30, 20], [160, 80, 30, 20], [210, 0, 30, 10], [240, 0, 30, 10], [270, 0, 30, 10], [310, 0, 30, 10], [340, 0, 30, 10], [370, 0, 30, 10]]],
+      columns(fill, box(80) + within("#{inner};direction:rtl", box(100))) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 80]], [[0, 80, 190, 20], [210, 0, 190, 30]], [[100, 80, 90, 20], [0, 80, 90, 20], [310, 0, 90, 30], [210, 0, 90, 30]]],
+      columns("#{fill};direction:rtl", box(80) + within(inner, box(100))) =>
+        [[[0, 0, 400, 100]], [[210, 0, 190, 80]], [[210, 80, 190, 20], [0, 0, 190, 30]], [[310, 80, 90, 20], [210, 80, 90, 20], [100, 0, 90, 30], [0, 0, 90, 30]]],
+      columns(fill, box(80) + within("#{inner};break-inside:avoid", box(100))) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 80]], [[210, 0, 190, 50]], [[210, 0, 90, 50], [310, 0, 90, 50]]],
+      columns(fill, box(80) + within("#{inner};padding:10px 0;border:5px solid", box(100))) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 80]], [[0, 80, 190, 20], [210, 0, 190, 60]], [[5, 95, 85, 5], [100, 95, 85, 5], [215, 0, 85, 45], [310, 0, 85, 45]]],
+      columns(fill, box(80) + within(inner, within('', box(40), box(40, 'break-before:column')))) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 80]], [[0, 80, 190, 20], [210, 0, 190, 20]], [[0, 80, 90, 20], [100, 80, 90, 20], [210, 0, 90, 20], [310, 0, 90, 20]], [[0, 80, 90, 20], [100, 80, 90, 20]], [[210, 0, 90, 20], [310, 0, 90, 20]]],
+      columns(fill, %(<div class="m" style="display:flex">#{within("#{inner};width:190px", box(300))}</div>)) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 100], [210, 0, 190, 50]], [[0, 0, 190, 100], [210, 0, 190, 50]], [[0, 0, 90, 100], [100, 0, 90, 100], [210, 0, 90, 50], [310, 0, 90, 50]]]
     )
+  end
+
+  it 'breaks a nested container with a spanner, and in it' do
+    expect_fragments(
+      columns(fill, box(80) + within(inner, box(20), spanner, box(60))) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 80]], [[0, 80, 190, 20], [210, 0, 190, 30]], [[0, 80, 90, 10], [100, 80, 90, 10]], [[0, 90, 190, 10]], [[210, 0, 90, 30], [310, 0, 90, 30]]],
+      columns(fill, box(70) + within(inner, box(60), spanner, box(20))) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 70]], [[0, 70, 190, 30], [210, 0, 190, 20]], [[0, 70, 90, 30], [100, 70, 90, 30]], [[210, 0, 190, 10]], [[210, 10, 90, 10], [310, 10, 90, 10]]],
+      columns(fill, box(90) + within(inner, box(40, 'column-span:all'), box(20))) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 90]], [[0, 90, 190, 10], [210, 0, 190, 40]], [[0, 90, 190, 10], [210, 0, 190, 30]], [[210, 30, 90, 10], [310, 30, 90, 10]]]
+    )
+  end
+
+  # (…the first is Chrome's: Firefox balances the box alone, 37.5 tall.)
+  it 'balances the last margin before a spanner with the content where the spanner is in the container itself' do
+    expect_fragments(
+      columns(two, box(30, 'margin-bottom:20px') + spanner + box(20)) =>
+        [[[0, 0, 400, 45]], [[0, 0, 190, 25], [210, 0, 190, 5]], [[0, 25, 400, 10]], [[0, 35, 190, 10], [210, 35, 190, 10]]],
+      columns('columns:1', box(30, 'margin-bottom:20px') + spanner + box(20)) =>
+        [[[0, 0, 400, 80]], [[0, 0, 400, 30]], [[0, 50, 400, 10]], [[0, 60, 400, 20]]],
+      columns('columns:1', within('', box(30, 'margin-bottom:20px'), spanner, box(20))) =>
+        [[[0, 0, 400, 60]], [[0, 0, 400, 30], [0, 40, 400, 20]], [[0, 0, 400, 30]], [[0, 30, 400, 10]], [[0, 40, 400, 20]]],
+      columns(two, within('', box(30, 'margin-bottom:20px'), spanner, box(20))) =>
+        [[[0, 0, 400, 35]], [[0, 0, 190, 15], [210, 0, 190, 15], [0, 25, 190, 10], [210, 25, 190, 10]], [[0, 0, 190, 15], [210, 0, 190, 15]], [[0, 15, 400, 10]], [[0, 25, 190, 10], [210, 25, 190, 10]]]
+    )
+  end
+
+  it 'keeps what overflows a box before the spanner after it' do
+    expect_fragments(
+      columns(two, within('height:20px', box(60)) + spanner + box(20)) =>
+        [[[0, 0, 400, 50]], [[0, 0, 190, 20], [210, 0, 190, 0]], [[0, 0, 190, 30], [210, 0, 190, 30]], [[0, 30, 400, 10]], [[0, 40, 190, 10], [210, 40, 190, 10]]],
+      columns(two, within('height:30px', box(20), spanner, box(40))) =>
+        [[[0, 0, 400, 40]], [[0, 0, 190, 10], [210, 0, 190, 10], [0, 20, 190, 10], [210, 20, 190, 0]], [[0, 0, 190, 10], [210, 0, 190, 10]], [[0, 10, 400, 10]], [[0, 20, 190, 20], [210, 20, 190, 20]]],
+      columns(two, box(60, 'float:left;width:50px') + spanner + box(20)) =>
+        [[[0, 0, 400, 50]], [[0, 0, 50, 30], [210, 0, 50, 30]], [[0, 30, 400, 10]], [[0, 40, 190, 10], [210, 40, 190, 10]]],
+      columns(two, within('padding:5px', box(30), box(0, 'margin-top:10px'))) =>
+        [[[0, 0, 400, 25]], [[0, 0, 190, 25], [210, 0, 190, 25]], [[5, 5, 180, 20], [215, 0, 180, 10]], [[215, 20, 180, 0]]]
+    )
+  end
+
+  it 'has a piece of a box between the spanners in it with the edge of one between the two' do
+    expect_fragments(
+      columns(two, within('', box(40), within('', spanner), spanner)) =>
+        [[[0, 0, 400, 40]], [[0, 0, 190, 20], [210, 0, 190, 20], [0, 30, 190, 0], [0, 40, 190, 0]], [[0, 0, 190, 20], [210, 0, 190, 20]], [[210, 20, 190, 0], [0, 30, 190, 0]], [[0, 20, 400, 10]], [[0, 30, 400, 10]]],
+      columns(two, within('', box(40), spanner, spanner)) =>
+        [[[0, 0, 400, 40]], [[0, 0, 190, 20], [210, 0, 190, 20], [0, 40, 190, 0]], [[0, 0, 190, 20], [210, 0, 190, 20]], [[0, 20, 400, 10]], [[0, 30, 400, 10]]]
+    )
+  end
+
+  # (…Firefox has a piece of no height more: of the box around in the third, of the box itself in the fourth.)
+  it 'balances columns as long as the out-of-flow boxes in them need' do
+    expect_fragments(
+      columns(two, within('position:relative', box(60), box(100, 'position:absolute;top:0;width:20px'))) =>
+        [[[0, 0, 400, 50]], [[0, 0, 190, 50], [210, 0, 190, 10]], [[0, 0, 190, 50], [210, 0, 190, 10]], [[0, 0, 20, 50], [210, 0, 20, 50]]],
+      columns('columns:1', within('position:relative', box(20), box(100, 'position:absolute;top:20px;width:20px'))) =>
+        [[[0, 0, 400, 120]], [[0, 0, 400, 20]], [[0, 0, 400, 20]], [[0, 20, 20, 100]]],
+      columns(two, within('position:relative', box(60), box(100, 'position:absolute;width:20px'))) =>
+        [[[0, 0, 400, 80]], [[0, 0, 190, 60]], [[0, 0, 190, 60]], [[0, 60, 20, 20], [210, 0, 20, 80]]],
+      columns(two, within('position:relative', box(60), box(50, 'position:absolute;bottom:-40px;width:20px'))) =>
+        [[[0, 0, 400, 50]], [[0, 0, 190, 50], [210, 0, 190, 10]], [[0, 0, 190, 50], [210, 0, 190, 10]], [[210, 0, 20, 50]]],
+      columns('columns:1', within('position:relative', box(150, 'position:absolute;top:0;width:20px'), spanner)) =>
+        [[[0, 0, 400, 160]], [[0, 0, 400, 0], [0, 160, 400, 0]], [[0, 0, 20, 150]], [[0, 150, 400, 10]]]
+    )
+  end
+
+  # (…the pieces of the paragraph are Chrome's: Firefox has the one with the line in it alone.)
+  it 'starts a line below a float where that ends' do
+    expect_fragments(
+      columns(fill, box(110, 'float:left;width:190px') + within('', '1')) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 100], [210, 0, 190, 10]], [[0, 0, 190, 100], [210, 0, 190, 30]]],
+      columns("#{fill};height:90px", box(110, 'float:left;width:190px') + within('padding-top:10px', '1<br>2')) =>
+        [[[0, 0, 400, 90]], [[0, 0, 190, 90], [210, 0, 190, 20]], [[0, 0, 190, 90], [210, 0, 190, 60]]]
+    )
+  end
+
+  it 'has the box around a spanner in the first column of a right-to-left container' do
+    expect_fragments(
+      columns("#{two};direction:rtl", within('', spanner, box(40))) =>
+        [[[0, 0, 400, 30]], [[210, 0, 190, 0], [210, 10, 190, 20], [0, 10, 190, 20]], [[0, 0, 400, 10]], [[210, 10, 190, 20], [0, 10, 190, 20]]],
+      columns("#{two};direction:rtl", within('', box(40), spanner)) =>
+        [[[0, 0, 400, 30]], [[210, 0, 190, 20], [0, 0, 190, 20], [210, 30, 190, 0]], [[210, 0, 190, 20], [0, 0, 190, 20]], [[0, 20, 400, 10]]],
+      columns("#{two};direction:rtl", box(40) + box(0, 'display:flex;column-span:all') + box(40)) =>
+        [[[0, 0, 400, 40]], [[210, 0, 190, 20], [0, 0, 190, 20]], [[0, 20, 400, 0]], [[210, 20, 190, 20], [0, 20, 190, 20]]]
+    )
+  end
+
+  it 'puts an out-of-flow box beside a spanner in the first column' do
+    page = laid_out(%(<div style="width:400px;columns:2;gap:20px;direction:rtl"><div style="column-span:all;height:10px"></div><div id="a" style="position:absolute;top:0;width:20px;height:10px"></div><div style="height:40px"></div></div>))
+    expect(page.evaluate_script('a.getBoundingClientRect().x')).to eq(380)
+  end
+
+  it 'lays out the `column-span: all` boxes in a table with `columns`, which is no container of any' do
+    expect_fragments(
+      %(<div dir="rtl" style="width:300px"><div class="m" style="display:table;columns:2">#{spanner}</div></div>) =>
+        [[[300, 0, 0, 10]], [[300, 0, 0, 10]]],
+      %(<div dir="rtl" style="width:300px"><div class="m" style="display:table;columns:2;transform:rotate(90deg)">#{spanner}</div></div>) =>
+        [[[295, 5, 10, 0]], [[295, 5, 10, 0]]]
+    )
+  end
+
+  # Neither the time nor the memory of a level in another is that of the two multiplied: containers past the eighth level, or
+  # past the pieces there are for all of them together, are of one piece.
+  it 'cuts containers in containers into so many pieces and no more' do
+    nested = ->(levels, style, content) { (%(<div class="m" style="gap:0;#{style}">) * levels) + content + ('</div>' * levels) }
+    counts = ->(html) { laid_out(html).evaluate_script("[...document.querySelectorAll('.m')].map((e) => e.getClientRects().length)") }
+
+    expect(counts.(nested.(40, 'columns:2', box(40) * 20)).sum).to be_between(60, 10_000)
+    expect(counts.(nested.(4, 'columns:50;column-fill:auto;height:1px', box(30_000) * 5))).to all(be_between(1, 10_001))
+  end
+
+  # Figures both browsers have.
+  it 'keeps the end edge of a nested container with what is in it' do
+    expect_fragments(
+      columns(fill, box(75) + within("#{inner};border:4px solid", box(36)) + box(9)) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 75]], [[210, 0, 190, 26]], [[214, 4, 86, 18], [310, 4, 86, 18]], [[210, 26, 190, 9]]],
+      columns(two, within("#{inner};padding:20px 0") + box(10)) =>
+        [[[0, 0, 400, 40]], [[0, 0, 190, 40]], [[210, 0, 190, 10]]],
+      columns(two, within("#{inner};padding:20px 0", box(4)) + box(10)) =>
+        [[[0, 0, 400, 42]], [[0, 0, 190, 42]], [[0, 20, 90, 2], [100, 20, 90, 2]], [[210, 0, 190, 10]]]
+    )
+  end
+
+  it 'has all the pieces of a container two levels down' do
+    expect_fragments(
+      columns('columns:4;gap:0;height:30px;column-fill:auto', within('columns:1', within('columns:2;gap:0', box(180)))) =>
+        [[[0, 0, 400, 30]], [[0, 0, 100, 30], [100, 0, 100, 30], [200, 0, 100, 30]], [[0, 0, 100, 30], [100, 0, 100, 30], [200, 0, 100, 30]],
+         [[0, 0, 50, 30], [50, 0, 50, 30], [100, 0, 50, 30], [150, 0, 50, 30], [200, 0, 50, 30], [250, 0, 50, 30]]]
+    )
+  end
+
+  it 'shares nothing out of a container with no height for `column-fill: auto` to fill' do
+    expect_fragments(
+      columns('columns:2;gap:20px;column-fill:auto', within('columns:1;column-fill:auto;min-height:100px')) =>
+        [[[0, 0, 400, 100]], [[0, 0, 190, 100]]],
+      columns('columns:1;column-fill:auto', within("#{inner};column-fill:auto", box(100, 'overflow:hidden')) + box(30)) =>
+        [[[0, 0, 400, 130]], [[0, 0, 400, 100]], [[0, 0, 195, 100]], [[0, 100, 400, 30]]],
+      columns(two, within("#{inner};column-fill:auto;min-height:120px")) =>
+        [[[0, 0, 400, 60]], [[0, 0, 190, 60], [210, 0, 190, 60]]]
+    )
+  end
+
+  it 'balances columns around a nested container that is to be kept together' do
+    expect_fragments(
+      columns(two, box(40) + within('break-inside:avoid', within("#{inner};height:60px", box(130)))) =>
+        [[[0, 0, 400, 60]], [[0, 0, 190, 40]], [[210, 0, 190, 60]], [[210, 0, 190, 60]], [[210, 0, 90, 60], [310, 0, 90, 60], [410, 0, 90, 10]]],
+      columns("#{two};height:50px", within("#{inner};position:relative", box(120), box(60, 'position:absolute;top:10px;left:0;width:9px'))) =>
+        [[[0, 0, 400, 50]], [[0, 0, 190, 35], [210, 0, 190, 25]], [[0, 0, 90, 35], [100, 0, 90, 35], [210, 0, 90, 25], [310, 0, 90, 25]], [[0, 10, 9, 25], [210, 0, 9, 35]]]
+    )
+  end
+
+  # (…Chrome's: Firefox shares the first out otherwise, 3.73 tall, and starts the spanner of the second at the top of a column.)
+  it 'has a place for everything around a spanner in a nested container' do
+    expect_fragments(
+      columns('columns:3;gap:5px', within('columns:2;gap:0', within('column-span:all;break-before:column', box(5), box(5, 'break-before:column')))) =>
+        [[[0, 0, 400, 5]], [[0, 0, 130, 5], [135, 0, 130, 5]], [[0, 0, 130, 5], [135, 0, 130, 5]], [[0, 0, 130, 5]], [[135, 0, 130, 5]]],
+      columns('columns:1;gap:10px;height:70px', box(120) + within('columns:2;gap:10px', within('height:10px', box(90)), box(0), spanner)) =>
+        [[[0, 0, 400, 70]], [[0, 0, 400, 70], [410, 0, 400, 50]], [[410, 50, 400, 20], [820, 0, 400, 35]], [[410, 50, 195, 10], [615, 50, 195, 0], [820, 0, 195, 0], [1025, 0, 195, 0]], [[410, 50, 195, 20], [615, 50, 195, 20], [820, 0, 195, 25], [1025, 0, 195, 25]], [[410, 60, 195, 0]], [[820, 25, 400, 10]]]
+    )
+  end
+
+  it 'lays out a spanner that shows less than it has, in the columns of no height around its container' do
+    text = '<div style="margin:10px 0">text here text here text here text here text here text here</div>'
+    page = laid_out(%(<div style="columns:1;max-height:0"><div><div style="columns:2"><div style="column-span:all;overflow:hidden;display:table">#{text}</div></div></div></div><div id="a">after</div>))
+    expect(page.evaluate_script('a.getBoundingClientRect().y')).to eq(0)
+  end
+
+  it 'has an out-of-flow box in the column its empty box ends' do
+    expect_fragments(
+      columns(two, box(100) + within('', box(5, 'position:absolute;top:0;width:5px')) + box(160, 'break-inside:avoid')) =>
+        [[[0, 0, 400, 160]], [[0, 0, 190, 100]], [[0, 100, 190, 0]], [[0, 0, 5, 5]], [[210, 0, 190, 160]]]
+    )
+  end
+
+  it 'scrolls a box around a container to the columns that overflow it, in a column as out of any' do
+    page = laid_out(%(<div style="width:400px;columns:1;height:80px"><div id="a"><div style="columns:2;gap:10px;height:20px"><div style="height:140px"></div></div></div></div>))
+    expect(page.evaluate_script('a.scrollWidth')).to eq(1425)
   end
 
   # `break-before: always` forces a break in the columns too (css-break-4 §3.1), where Chrome and Firefox drop it: the
