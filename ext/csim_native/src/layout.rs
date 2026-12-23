@@ -1788,20 +1788,20 @@ impl InlineBox {
 }
 // …and what the pass answers for one: [inline index, x, y, w, h] per fragment, in document coordinates.
 pub(crate) type FragRow = [f64; 5];
-// One TEXT PIECE a line placed, for a painter: [run, start, end, x, y, baseline, width, justify, pen, height, line end] — the
+// One TEXT PIECE a line placed, for a painter: [run, start, end, x, y, baseline, width, justify, pen, height, beside] — the
 // run's index in the pass's stream and the UTF-16 range of its text the piece draws (an EMPTY range is the HYPHEN a soft
 // hyphen shows where the line breaks at it, which is in no text — at the end of the piece the soft hyphen ends), where
 // its advance starts, the top and the baseline of its LINE (the run's own `vertical-align` shift is the painter's to
 // apply), the advance the line reserved for it, what a justified line added to each no-break space inside it, the pen it
 // was measured from — its distance from the content edge before the line was aligned, which a tab's stop is counted
-// from — its line's height, the band a point on the line falls in, and the pen its line's content ends at (its hanging
-// white space off), which says whether a space after the piece is on the line; then how many pieces of its line come
-// before it — a line's pieces are consecutive rows, so one line is the rows from a 0 to the next 0 — and 1 where a soft
-// wrap ended its line (not a `<br>`, a preserved newline, or its block's end), the white space it hangs a wrap's; and its
-// bidi level (bidi.rs), its characters running from its right edge where that is odd — it reads right to left — and the
-// levels of the characters just before and after it, which the white space there is drawn at (`Levels::around`). In
-// the block's border-box frame until `place` moves it into the document's, as a fragment is. Only glyph-bearing pieces:
-// white space draws nothing.
+// from — its line's height, the band a point on the line falls in, and what the line holds beside it (its hanging white
+// space aside: `BESIDE_BEFORE`, `BESIDE_AFTER`), which says whether a space on that side is on the line; then how many
+// pieces of its line come before it — a line's pieces are consecutive rows, so one line is the rows from a 0 to the
+// next 0 — and 1 where a soft wrap ended its line (not a `<br>`, a preserved newline, or its block's end), the white
+// space it hangs a wrap's; and its bidi level (bidi.rs), its characters running from its right edge where that is odd —
+// it reads right to left — and the levels of the characters just before and after it, which the white space there is
+// drawn at (`Levels::around`). In the block's border-box frame until `place` moves it into the document's, as a
+// fragment is. Only glyph-bearing pieces: white space draws nothing.
 pub(crate) type TextRow = [f64; TEXT_ROW_LEN];
 // …the length of one: the sixteen fields above, then the FRAME its line is in where that is a vertical writing mode's
 // (writing_modes.rs) — its writing mode, its physical origin and its size, `[inline, block]` — and the piece's other
@@ -1809,6 +1809,10 @@ pub(crate) type TextRow = [f64; TEXT_ROW_LEN];
 // and `text_row_point` turn into the page's and back. A horizontal piece's writing mode is 0 and its figures the page's.
 pub(crate) const TEXT_ROW_LEN: usize = 21;
 pub(crate) const TEXT_ROW_WM: usize = 16;
+// …and the sides of a piece its line holds something on: content before it — no edge of an inline box is any, after which
+// a space still starts the line — and anything after it, to where the line's content ends.
+pub(crate) const BESIDE_BEFORE: u8 = 1;
+pub(crate) const BESIDE_AFTER: u8 = 2;
 // A rectangle `[x, y, w, h]` in the frame of text piece `r`, as the page's.
 pub(crate) fn text_row_rect(r: &TextRow, rect: [f64; 4]) -> [f64; 4] {
     if r[TEXT_ROW_WM] == 0.0 {
@@ -2628,7 +2632,7 @@ fn line_layout(
     // content edge, advance, the relative offset of the inlines around it) — settled at close against the line's
     // alignment and baseline, and the pieces every closed line settled. Nothing is recorded otherwise.
     let recording = records_texts();
-    let mut line_pieces: Vec<(usize, f64, f64, f64, f64, f64, f64, [u8; 3], usize)> = Vec::new();
+    let mut line_pieces: Vec<(usize, f64, f64, f64, f64, f64, f64, [u8; 3], usize, bool)> = Vec::new();
     let mut texts: Vec<TextRow> = Vec::new();
     // A piece of text that DRAWS went down at `$at`, `$w` wide: text `$start..$end` of run `$ri` (empty for a soft
     // hyphen's hyphen), inside the inline box `$inner` — whose `position: relative` offset moves its glyphs. That offset
@@ -2646,7 +2650,7 @@ fn line_layout(
             match &bidi {
                 None => {
                     if recording {
-                        line_pieces.push((ri, start as f64, end as f64, at, w, rx, ry, [0; 3], 0));
+                        line_pieces.push((ri, start as f64, end as f64, at, w, rx, ry, [0; 3], 0, line_has_content));
                     }
                 }
                 Some(levels) => {
@@ -2656,7 +2660,7 @@ fn line_layout(
                         let sw = if k + 1 == stretches.len() { at + w - x } else { measure_at(&runs[ri], &run_texts[ri].as_deref()?[s..e], x)? };
                         let (before, after) = levels.around(ri, s, e.max(s + 1));
                         if recording {
-                            line_pieces.push((ri, s as f64, e as f64, x, sw, rx, ry, [level, before, after], line_segs.len()));
+                            line_pieces.push((ri, s as f64, e as f64, x, sw, rx, ry, [level, before, after], line_segs.len(), line_has_content || k > 0));
                         }
                         line_segs.push(crate::bidi::Placed { at: x, to: x + sw, level, kind: crate::bidi::Kind::Text, before, after });
                         x += sw;
@@ -3067,8 +3071,9 @@ fn line_layout(
             // (…a piece that goes on from the last across one plain space of its run, on a line no justification spreads,
             // one piece with it: the pen over the run's text puts each character where the line did, and a painter draws
             // the space as the line laid it — a row a word otherwise, which every pass that records copies)
-            let (line_end, line_rows) = (end, texts.len());
-            for (ri, start, end, x, w, rx, ry, [level, before, after], item) in line_pieces.drain(..) {
+            let line_rows = texts.len();
+            let line_end = if hang > 0.0 { hang_at } else { band_l(total) + end };
+            for (ri, start, end, x, w, rx, ry, [level, before, after], item, follows) in line_pieces.drain(..) {
                 let inside = if extra > 0.0 { gaps.iter().filter(|&&g| g >= x && g < x + w).count() } else { 0 };
                 let justify = if inside > 0 { extra } else { 0.0 };
                 let this_line = texts.len() > line_rows;
@@ -3078,14 +3083,16 @@ fn line_layout(
                     Some(o) => o.place(item) + base,
                     None => x + shift_at(x),
                 };
+                let beside = if follows { BESIDE_BEFORE } else { 0 } | if x + w < line_end - 0.01 { BESIDE_AFTER } else { 0 };
                 let mut row = [0.0; TEXT_ROW_LEN];
-                row[..16].copy_from_slice(&[ri as f64, start, end, left + rx, total + ry, total + line_asc + ry, width, justify, x, line_h, line_end, on_line, wrapped, f64::from(level), f64::from(before), f64::from(after)]);
+                row[..16].copy_from_slice(&[ri as f64, start, end, left + rx, total + ry, total + line_asc + ry, width, justify, x, line_h, f64::from(beside), on_line, wrapped, f64::from(level), f64::from(before), f64::from(after)]);
                 let spaced = |at: f64| run_texts.get(ri).and_then(|t| t.as_deref()).and_then(|t| t.get(at as usize)) == Some(&0x20);
                 // (…of one level, and never a right-to-left one, whose next piece is on its left)
                 match texts.last_mut().filter(|l| this_line && extra == 0.0 && l[0] == row[0] && l[2] + 1.0 == start && l[5] == row[5] && l[13] == row[13] && level % 2 == 0 && spaced(l[2])) {
                     Some(last) => {
                         last[2] = end;
                         last[6] = row[3] + row[6] - last[3];
+                        last[10] = f64::from(last[10] as u8 & BESIDE_BEFORE | beside & BESIDE_AFTER);
                         last[15] = row[15];
                     }
                     None => texts.push(row),
