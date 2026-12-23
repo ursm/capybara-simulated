@@ -1442,14 +1442,16 @@ module Capybara
         tick_real_time
         invalidate_find_cache
         ensure_alive_after_tick(handle)
-        init = click_event_init(handle, keys, opts)
+        init  = click_event_init(handle, keys, opts)
         delay = opts[:delay].to_f
+        # (…Selenium's element click, or its action chain where the click says anything of its own)
+        resolve = {'interceptCheck' => true, 'actions' => Array(keys).any? || delay > 0 || !(opts[:x] || opts[:y]).nil?}
         action =
           if delay > 0
             # Wall-sleep between mousedown and mouseup so click handlers
             # reading `Date.now()` see the elapsed gap (selenium parity).
             init['mouseDownOnly'] = true
-            partial = dom_call('clickResolve', handle, init, {'interceptCheck' => true})
+            partial = dom_call('clickResolve', handle, init, resolve)
             # An intercepted click never dispatched its mousedown — surface it
             # here rather than letting clickFinish fire the up/click half against
             # the covered target.
@@ -1461,7 +1463,7 @@ module Capybara
               dom_call('clickFinish')
             end
           else
-            dom_call('clickResolve', handle, init, {'interceptCheck' => true})
+            dom_call('clickResolve', handle, init, resolve)
           end
         unless action.is_a?(Hash)
           settle

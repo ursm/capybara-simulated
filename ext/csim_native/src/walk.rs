@@ -1454,20 +1454,25 @@ impl FlexBasisSpec {
 }
 
 // A replaced element's intrinsic size: its figures, whether they carry a ratio, and whether ONLY the ratio does (an
-// svg with a viewBox and no size).
+// svg with a viewBox and no size) — and a list box's height at its width, where that is one (`Input::rows_math`).
 #[derive(Clone, Copy)]
 struct Intrinsic {
     w: f64,
     h: f64,
     ratio: bool,
     ratio_only: bool,
+    rows_math: u32,
 }
 
 impl Intrinsic {
+    // …of no ratio.
+    fn sized(w: f64, h: f64) -> Intrinsic {
+        Intrinsic { w, h, ratio: false, ratio_only: false, rows_math: crate::layout::NO_MATH }
+    }
     // An image's — an `<img>`'s decoded one, an inline `<svg>` — from its natural size: its dimensions, a missing one
     // through the view box's ratio else the default object size's; with no dimension, the view box as a ratio only.
     fn of(n: NaturalSize) -> Intrinsic {
-        let i = |w: f64, h: f64, ratio: bool, ratio_only: bool| Intrinsic { w, h, ratio, ratio_only };
+        let i = |w: f64, h: f64, ratio: bool, ratio_only: bool| Intrinsic { ratio, ratio_only, ..Intrinsic::sized(w, h) };
         let (w, h) = n.concrete();
         match (n.width, n.height, n.view_box) {
             (Some(_), Some(_), _) => i(w, h, true, false),
@@ -1475,6 +1480,14 @@ impl Intrinsic {
             (_, _, vb) => i(w, h, vb.is_some(), false),
         }
     }
+}
+// What a list box's rows come to: the widest and the tallest, percentages of its width counted for nothing — and each row
+// of percentage padding above and below, as the program of its height at that width.
+#[derive(Default)]
+struct Rows {
+    widest: f64,
+    tallest: f64,
+    percent: Vec<Vec<f64>>,
 }
 // A label's lines, at each line break it holds (CR LF, CR or LF: `LABEL_BREAK_RE`).
 fn split_label_lines(label: &[u16]) -> Vec<&[u16]> {
@@ -3401,8 +3414,8 @@ impl<'a> Walk<'a> {
             // (…a `<ratio>` overriding the natural one, an `auto && <ratio>` standing in only where there is none: the
             // natural width kept, the height through the ratio — a view box's ratio only, a ratio only still)
             Some((ratio, auto)) if !(auto && natural.ratio) => match natural.ratio_only {
-                true => Intrinsic { w: ratio, h: 1.0, ratio: true, ratio_only: true },
-                false => Intrinsic { w: natural.w, h: natural.w / ratio, ratio: true, ratio_only: false },
+                true => Intrinsic { ratio: true, ratio_only: true, ..Intrinsic::sized(ratio, 1.0) },
+                false => Intrinsic { ratio: true, ..Intrinsic::sized(natural.w, natural.w / ratio) },
             },
             _ => natural,
         }))
@@ -3429,7 +3442,7 @@ impl<'a> Walk<'a> {
             None => [content.w, content.h],
         };
         let [w, h] = [0, 1].map(|axis| if contained[axis].is_nan() { natural[axis] } else { contained[axis] });
-        Ok(Some(Intrinsic { w, h, ratio: false, ratio_only: false }))
+        Ok(Some(Intrinsic::sized(w, h)))
     }
     // A `<select>`'s content box with no option in it: a drop-down's arrow beside its text's height — its font's, in 1px of
     // padding, whatever its `line-height`; in one of `appearance: none`, no arrow and the line it asks for — and a list
@@ -3451,15 +3464,27 @@ impl<'a> Walk<'a> {
         (row * 64.0).round() / 64.0 * self.arena.select_display_size(id) as f64
     }
     // A list box's content box: as wide as the widest of its rows and as tall as so many of its tallest as it shows (HTML
-    // §15.5.16).
-    fn list_box_size(&mut self, id: NodeId) -> Result<[f64; 2], &'static str> {
-        let [mut widest, mut tallest] = [0.0f64; 2];
-        self.list_box_rows(id, 0.0, &mut widest, &mut tallest)?;
-        if tallest == 0.0 { self.empty_select(id) } else { Ok([widest, self.rows_of(id, tallest)]) }
+    // §15.5.16) — which a row's percentage padding, of the list box's width, has the layout find out at the width it gives
+    // it (`rows_math`; Chrome and Firefox).
+    fn list_box_size(&mut self, id: NodeId) -> Result<Intrinsic, &'static str> {
+        let mut rows = Rows::default();
+        self.list_box_rows(id, 0.0, &mut rows)?;
+        let [w, h] = if rows.tallest == 0.0 { self.empty_select(id)? } else { [rows.widest, self.rows_of(id, rows.tallest)] };
+        let mut size = Intrinsic::sized(w, h);
+        if !rows.percent.is_empty() {
+            let mut prog = vec![MATH_LINE, rows.tallest, 0.0];
+            for row in rows.percent {
+                prog.extend(row);
+                prog.extend([MATH_MAX, 0.0, 0.0]);
+            }
+            prog.extend([MATH_SCALE, self.arena.select_display_size(id) as f64, 0.0]);
+            size.rows_math = self.math(Some(&prog));
+        }
+        Ok(size)
     }
     // …the rows in `node`: its options and the labels of its groups (ua.css), each in its own style, `around` what the
     // boxes it is in have on its two sides.
-    fn list_box_rows(&mut self, node: NodeId, around: f64, widest: &mut f64, tallest: &mut f64) -> Step {
+    fn list_box_rows(&mut self, node: NodeId, around: f64, rows: &mut Rows) -> Step {
         for c in self.children(node).collect::<Vec<_>>() {
             if self.node(c).kind != NodeKind::Element && self.generated.box_info(c).is_none() {
                 continue;
@@ -3475,7 +3500,7 @@ impl<'a> Walk<'a> {
             let inside = left_in + right_in;
             let across = around + left + inside + right;
             if self.node(c).rendering_tag() != "option" && self.generated.box_info(c).is_none() {
-                on_deep_stack(|| self.list_box_rows(c, across, widest, tallest))?;
+                on_deep_stack(|| self.list_box_rows(c, across, rows))?;
                 continue;
             }
             let mut text = Vec::new();
@@ -3492,8 +3517,32 @@ impl<'a> Walk<'a> {
             let bounded = |size: f64, least: Option<f64>, most: Option<f64>| size.min(most.unwrap_or(f64::INFINITY)).max(least.unwrap_or(0.0));
             let width = wide(size_lp(&position.width)).map_or_else(|| self.line_width(&font, &text, &style), Ok)?;
             let height = tall(size_lp(&position.height)).unwrap_or_else(|| font.line_of(&text, ws_mode));
-            *widest = widest.max(across + bounded(width, wide(size_lp(&position.min_width)), wide(max_size_lp(&position.max_width))));
-            *tallest = tallest.max(top_in + bounded(height, tall(size_lp(&position.min_height)), tall(max_size_lp(&position.max_height))) + bottom_in);
+            rows.widest = rows.widest.max(across + bounded(width, wide(size_lp(&position.min_width)), wide(max_size_lp(&position.max_width))));
+            let row = top_in + bounded(height, tall(size_lp(&position.min_height)), tall(max_size_lp(&position.max_height))) + bottom_in;
+            rows.tallest = rows.tallest.max(row);
+            if [edges[4], edges[6]].into_iter().flatten().any(|lp| lp.has_percentage()) {
+                // (…its padding and borders above and below, each padding no less than 0)
+                let mut around = vec![MATH_LINE, borders[0] + borders[2], 0.0];
+                for lp in [edges[4], edges[6]].into_iter().flatten() {
+                    let spec = spec(lp)?;
+                    around.extend(spec.prog.unwrap_or_else(|| vec![MATH_LINE, spec.px, spec.frac]));
+                    around.extend([MATH_LINE, 0.0, 0.0, MATH_MAX, 0.0, 0.0, MATH_SUM, 0.0, 0.0]);
+                }
+                rows.percent.push(if position.box_sizing == BoxSizing::BorderBox {
+                    // (…which the sizes it declares have in them, and it is no less tall than)
+                    let whole = |lp: Option<&LengthPercentage>| lp.filter(|lp| !lp.has_percentage()).map(px);
+                    let mut row = match whole(size_lp(&position.height)) {
+                        Some(height) => vec![MATH_LINE, height, 0.0],
+                        None => [&[MATH_LINE, height, 0.0], &around[..], &[MATH_SUM, 0.0, 0.0]].concat(),
+                    };
+                    for (bound, fold) in [(whole(max_size_lp(&position.max_height)), MATH_MIN), (whole(size_lp(&position.min_height)), MATH_MAX)] {
+                        row.extend(bound.into_iter().flat_map(|bound| [MATH_LINE, bound, 0.0, fold, 0.0, 0.0]));
+                    }
+                    [&row[..], &around[..], &[MATH_MAX, 0.0, 0.0]].concat()
+                } else {
+                    [&[MATH_LINE, row - top_in - bottom_in, 0.0], &around[..], &[MATH_SUM, 0.0, 0.0]].concat()
+                });
+            }
         }
         Ok(())
     }
@@ -3514,7 +3563,7 @@ impl<'a> Walk<'a> {
     }
     // …a control's as its lines run, its inline size the width.
     fn content_along_lines(&mut self, id: NodeId) -> Result<Option<Intrinsic>, &'static str> {
-        let sized = |w: f64, h: f64| Intrinsic { w, h, ratio: false, ratio_only: false };
+        let sized = Intrinsic::sized;
         let node = self.node(id);
         // (…a control's own size with its text's)
         let zoomed = |w: f64, h: f64| -> Result<Intrinsic, &'static str> {
@@ -3586,7 +3635,7 @@ impl<'a> Walk<'a> {
                 // (…a document's root as large as the initial containing block where nothing sizes it, whatever its
                 // view box: Chrome and Firefox)
                 match id == self.root {
-                    true => Intrinsic { w: self.basis.w, h: self.basis.h, ratio: false, ratio_only: false },
+                    true => sized(self.basis.w, self.basis.h),
                     false => Intrinsic::of(self.svg_natural(id)?),
                 }
             }
@@ -3594,8 +3643,7 @@ impl<'a> Walk<'a> {
             "select" | "textarea" if self.flows_content(id, &*self.style(id)?) => return Ok(None),
             "select" => {
                 if self.arena.is_list_box(id) {
-                    let [widest, rows] = self.list_box_size(id)?;
-                    return Ok(Some(sized(widest, rows)));
+                    return Ok(Some(self.list_box_size(id)?));
                 }
                 // (…a drop-down is its widest option and an arrow, in whole px)
                 let style = self.style(id)?;
@@ -3662,7 +3710,7 @@ impl<'a> Walk<'a> {
         let style = self.style(id)?;
         let font = self.control_font(id, &style, &style)?;
         let spinner = if number { NUMBER_SPINNER * f64::from(style.effective_zoom.value()) } else { 0.0 };
-        let sized = |w: f64, h: f64| Intrinsic { w, h, ratio: false, ratio_only: false };
+        let sized = Intrinsic::sized;
         let Some((text, placeholder)) = self.arena.shown_text(id).filter(|(t, _)| !t.is_empty()) else {
             return Ok(sized(CARET + spinner, font.lh));
         };
@@ -3698,7 +3746,7 @@ impl<'a> Walk<'a> {
     fn label_size(&mut self, id: NodeId, label: &[u16]) -> Result<Intrinsic, &'static str> {
         let style = self.style(id)?;
         let font = self.font_info(&style, &style)?;
-        let sized = |w: f64, h: f64| Intrinsic { w, h, ratio: false, ratio_only: false };
+        let sized = Intrinsic::sized;
         if label.is_empty() {
             return Ok(sized(0.0, font.lh));
         }
@@ -3731,7 +3779,7 @@ impl<'a> Walk<'a> {
             })
             .sum();
         let (button, gap) = if ty == "time" { (1.05 * font.size + 6.0 * zoom, 8.0 * zoom) } else { (font.size + 4.0 * zoom, 0.0) };
-        Ok(Intrinsic { w: fields.ceil() + gap + button, h: (font.lh + 2.0 * zoom).max(button), ratio: false, ratio_only: false })
+        Ok(Intrinsic::sized(fields.ceil() + gap + button, (font.lh + 2.0 * zoom).max(button)))
     }
     // …and a file `<input>`'s: 34 zeros wide, its line reaching as far above and below its baseline as its text and the
     // margin box of the button on it, its `::file-selector-button`, take together (Chrome).
@@ -3864,6 +3912,7 @@ impl<'a> Walk<'a> {
             let r = &mut self.inputs[idx as usize];
             r.intrinsic_w = intrinsic.w;
             r.intrinsic_h = intrinsic.h;
+            r.rows_math = [crate::layout::NO_MATH, intrinsic.rows_math];
             r.replaced = true;
             r.lays_out_children = true;
             r.form_control = true;
@@ -3916,6 +3965,10 @@ impl<'a> Walk<'a> {
         r.ratio_only = intrinsic.ratio_only;
         r.form_control = matches!(tag, "input" | "select" | "textarea" | "meter" | "progress");
         r.compressible = compressible(r, node, style);
+        // (…these have no content that a `min-content` bound would be of: Chrome, Firefox)
+        if matches!(tag, "meter" | "progress") || is_input(node, &["range", "color"]) {
+            r.height_bound_kw = [0; 2];
+        }
         match baseline {
             Some((font_box, asc)) => {
                 // (…a list box's baseline is its content box's bottom, a textarea's its first line's, and a text control's
@@ -6430,6 +6483,7 @@ pub(crate) fn fresh_record() -> Input {
         flex_main_gap_math: NO_MATH,
         flex_cross_gap_math: NO_MATH,
         indent_math: NO_MATH,
+        rows_math: [NO_MATH; 2],
         flex_cross_gap_frac: 0.0,
         flex_basis_kw: 0,
         scrolls_x: false,

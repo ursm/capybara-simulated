@@ -254,7 +254,7 @@ pub(crate) const INTERACTIVE: u32 = 1 << 3;
 pub(crate) const KEYPRESS: u32 = 1 << 4;
 // Escape's: a close request (HTML §6.10.1).
 pub(crate) const CLOSE_REQUEST: u32 = 1 << 5;
-// An arrow on a `<select>` or a radio: the adjacent option, the next or previous radio of its group.
+// An arrow on a radio: the next or previous radio of its group.
 pub(crate) const ARROW_CHOICE: u32 = 1 << 6;
 // ArrowUp / ArrowDown on a stepped `<input>` (number, range, date …) with no `readonly` or `disabled`: a step.
 pub(crate) const STEP: u32 = 1 << 7;
@@ -273,15 +273,19 @@ pub(crate) const SELECT_ALL: u32 = 1 << 12;
 pub(crate) const CUT: u32 = 1 << 13;
 pub(crate) const COPY: u32 = 1 << 14;
 pub(crate) const PASTE: u32 = 1 << 15;
-// A character typed at a single `<select>`, no Control / Alt / Meta held: its typeahead — the option its text begins
-// with picked (Chrome and Firefox). (Control / Meta + Z, Y — undo, redo — take no part: with no undo history kept there
-// is nothing to undo, where Chrome and Firefox fire neither `beforeinput` nor `input`.)
+// A character typed at a `<select>`, no Control / Alt / Meta held: its typeahead — the option its text begins with picked,
+// alone in a `multiple` one (Chrome; Firefox with Shift held extends to it). (Control / Meta + Z, Y — undo, redo — take no
+// part: with no undo history kept there is nothing to undo, where Chrome and Firefox fire neither `beforeinput` nor
+// `input`.)
 pub(crate) const TYPEAHEAD: u32 = 1 << 16;
 // ArrowDown / ArrowUp on an `<input list>` of a type a list applies to: its datalist shown (open-ui's customizable
 // combobox) — `<input type=radio list>` none, whose arrows move in its group (`ARROW_CHOICE`).
 pub(crate) const COMBOBOX_SHOW: u32 = 1 << 17;
 // Control / Meta + B, I, U in an editing host: bold, italic, underline (Chrome).
 pub(crate) const FORMAT: u32 = 1 << 18;
+// A key a `<select>` takes for its options (list_box.rs `option_key`): an arrow, Page Up / Down, Home, End — in a
+// `multiple` list box Control + A, and Space where it toggles.
+pub(crate) const OPTION_KEY: u32 = 1 << 19;
 // The modifiers held, as `plan` takes them.
 pub(crate) const CTRL: u32 = 1;
 pub(crate) const META: u32 = 1 << 1;
@@ -318,7 +322,7 @@ pub(crate) fn plan(arena: &RealmArena, id: NodeId, key: &[u16], char: Option<&[u
     let arrow = is("ArrowDown") || is("ArrowUp") || is("ArrowLeft") || is("ArrowRight");
     let combobox = tag == "input" && n.input_has(crate::input_types::LIST) && n.plain_attr("list").is_some();
     set(COMBOBOX_SHOW, combobox && (is("ArrowDown") || is("ArrowUp")));
-    set(ARROW_CHOICE, arrow && (tag == "select" || input_type == "radio"));
+    set(ARROW_CHOICE, arrow && input_type == "radio");
     set(STEP, (is("ArrowUp") || is("ArrowDown")) && tag == "input" && control && n.input_has(crate::input_types::NUMERIC));
     set(IMPLICIT_SUBMIT, is("Enter") && tag == "input" && !chord && !arena.is_actually_disabled(id));
     let link = tag == "a" && n.is_hyperlink();
@@ -327,12 +331,14 @@ pub(crate) fn plan(arena: &RealmArena, id: NodeId, key: &[u16], char: Option<&[u
     set(FOCUS_NAVIGATION, is("Tab") && !chord);
     let command = modifiers & (CTRL | META) != 0;
     let letter = |l: u8| matches!(key, [u] if u8::try_from(*u).is_ok_and(|b| b.to_ascii_lowercase() == l));
-    set(SELECT_ALL, command && modifiers & SHIFT == 0 && letter(b'a'));
+    let option_key = arena.takes_option_key(id, key, modifiers);
+    set(OPTION_KEY, option_key);
+    set(SELECT_ALL, command && modifiers & SHIFT == 0 && letter(b'a') && !option_key);
     set(CUT, command && letter(b'x'));
     set(COPY, command && letter(b'c'));
     set(PASTE, command && letter(b'v'));
-    let single_select = tag == "select" && n.plain_attr("multiple").is_none() && !arena.is_actually_disabled(id);
-    set(TYPEAHEAD, single_select && !chord && one_character(key) && char == Some(key));
+    let select = tag == "select" && !arena.is_actually_disabled(id);
+    set(TYPEAHEAD, select && !option_key && !chord && one_character(key) && char == Some(key));
     set(FORMAT, command && host && (letter(b'b') || letter(b'i') || letter(b'u')));
     plan
 }
@@ -588,7 +594,7 @@ pub(crate) fn motion(arena: &RealmArena, id: NodeId, key: &[u16], modifiers: u32
 fn one_character(units: &[u16]) -> bool {
     char::decode_utf16(units.iter().copied()).count() == 1
 }
-fn is_units(units: &[u16], ascii: &str) -> bool {
+pub(crate) fn is_units(units: &[u16], ascii: &str) -> bool {
     units.iter().copied().eq(ascii.bytes().map(u16::from))
 }
 
@@ -763,6 +769,7 @@ enum Step {
     CaretLast(NodeId),
     CloseRequest(NodeId),
     Arrow(NodeId, Vec<u16>),
+    OptionKey(NodeId, Vec<u16>, u32),
     ComboboxShow(NodeId),
     StepValue(NodeId, bool),
     Commit(NodeId),
@@ -1306,8 +1313,14 @@ impl KeyGesture {
                     p.at = PressAt::KeyUp;
                     return;
                 }
-                // An arrow on a select or a radio button: the adjacent option picked, the next or previous radio button
-                // of its group focused and clicked (validity.rs `arrowDefault`).
+                // A key of a select's own: its options picked or toggled (validity.rs `optionKey`).
+                if p.plan & OPTION_KEY != 0 {
+                    self.tell(Step::OptionKey(self.to, p.key.key.clone(), p.held));
+                    p.at = PressAt::KeyUp;
+                    return;
+                }
+                // An arrow on a radio button: the next or previous one of its group focused and clicked (validity.rs
+                // `arrowDefault`).
                 if p.plan & ARROW_CHOICE != 0 {
                     self.tell(Step::Arrow(self.to, p.key.key.clone()));
                     p.at = PressAt::KeyUp;
@@ -1707,6 +1720,7 @@ const TURN: u32 = 26;
 const SET_EVENTS: u32 = 27;
 const SWITCH: u32 = 28;
 const COMBOBOX: u32 = 29;
+const OPTION_KEY_STEP: u32 = 30;
 const CANCELABLE: u32 = 1;
 const TARGET_SELECTION: u32 = 2;
 const PLAIN: u32 = 4;
@@ -1753,6 +1767,7 @@ fn step_value<'s>(scope: &mut v8::PinScope<'s, '_>, step: Step) -> v8::Local<'s,
         Step::CloseRequest(el) => vec![int(scope, CLOSE), node(scope, el)],
         Step::ComboboxShow(el) => vec![int(scope, COMBOBOX), node(scope, el)],
         Step::Arrow(el, key) => vec![int(scope, ARROW), node(scope, el), crate::dom::utf16_value(scope, &key)],
+        Step::OptionKey(el, key, held) => vec![int(scope, OPTION_KEY_STEP), node(scope, el), crate::dom::utf16_value(scope, &key), int(scope, held)],
         Step::StepValue(el, up) => vec![int(scope, STEP_VALUE), node(scope, el), v8::Boolean::new(scope, up).into()],
         Step::Commit(el) => vec![int(scope, COMMIT), node(scope, el)],
         Step::Activate(el, modifiers) => vec![int(scope, ACTIVATE), node(scope, el), int(scope, modifiers)],

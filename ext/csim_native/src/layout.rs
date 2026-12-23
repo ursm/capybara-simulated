@@ -552,6 +552,10 @@ pub(crate) struct Input {
     // Its content's size — and of a `<textarea>` its text sizes, no replaced box, the least that is: its caret's.
     pub(crate) intrinsic_w: f64,
     pub(crate) intrinsic_h: f64,
+    // …and, per axis, the PROGRAM a list box whose rows have a padding of percentages has its size of (walk.rs
+    // `list_box_size`): its height at its content's width — once `turned`, its width at its content's height — the
+    // intrinsic size the one without them.
+    pub(crate) rows_math: [u32; 2],
     // An OUT-OF-FLOW box (`out_of_flow`), positioned by `place_out_of_flow`: the record index of its CONTAINING
     // BLOCK (or `CB_RECT` / `CB_INLINE`, below; `CB_NONE` on an in-flow box), its insets' length parts (NaN =
     // auto), resolved against the CB's padding box with `inset_frac`, and which of its margins are `auto` (bit 1
@@ -703,7 +707,7 @@ impl InlineBox {
 }
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, self_sizes, orthogonal, wm, central_lines, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, legend_spill, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts, column_count, column_width, breaks, lines_kept } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, takes_clearance, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, self_sizes, orthogonal, wm, central_lines, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, height_from_outside, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, table_fixed, flex_stretch, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, rows_math, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, legend_spill, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts, column_count, column_width, breaks, lines_kept } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -853,6 +857,7 @@ impl Input {
             && text_overflows.bit_eq(&o.text_overflows)
             && intrinsic_w.bit_eq(&o.intrinsic_w)
             && intrinsic_h.bit_eq(&o.intrinsic_h)
+            && rows_math.bit_eq(&o.rows_math)
             && cb_index.bit_eq(&o.cb_index)
             && area_start.bit_eq(&o.area_start)
             && cb_block_axis_is_x.bit_eq(&o.cb_block_axis_is_x)
@@ -1289,7 +1294,7 @@ impl Input {
     }
     fn turned(self, orthogonal: bool) -> Input {
         let Input {
-            width, height, min_w, min_h, max_w, max_h, pt, pr, pb, pl, bt, br, bb, bl, intrinsic_w, intrinsic_h, scrolls_x, scrolls_y,
+            width, height, min_w, min_h, max_w, max_h, pt, pr, pb, pl, bt, br, bb, bl, intrinsic_w, intrinsic_h, rows_math, scrolls_x, scrolls_y,
             compressible, pct_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, decl_w, decl_min_w, decl_max_w, decl_h,
             decl_min_h, decl_max_h, decl_edges_x, decl_edges_y, width_kw, height_kw, bound_kw, height_bound_kw, aspect,
             contain_size, stretch, ..
@@ -1339,6 +1344,7 @@ impl Input {
             br: bb,
             intrinsic_w: intrinsic_h,
             intrinsic_h: intrinsic_w,
+            rows_math: [rows_math[1], rows_math[0]],
             scrolls_x: scrolls_y,
             scrolls_y: scrolls_x,
             compressible: [compressible[1], compressible[0]],
@@ -6212,7 +6218,11 @@ fn measure_contents(
     } else {
         (w, imposed_h)
     };
-    let n = inputs[i].get().with_imposed_height(imposed_h).with_ratio_height(w);
+    let mut n = inputs[i].get().with_imposed_height(imposed_h).with_ratio_height(w);
+    if n.lays_out_children {
+        // (…its bounds applied, those of its content's height being of the control's, not of the rows it holds)
+        n.height_bound_kw = [0; 2];
+    }
     let _line_clamp = LineClampScope::enter(i, &n);
     boxes[i].clamped_h = false; // (set by the arms below, where an auto height's clamp moves it)
     boxes[i].clamp_point = None; // (…and by a line-clamp container's, where it clamps)
@@ -10459,8 +10469,17 @@ fn replaced_box(n: &Input, auto_w: f64) -> (f64, f64) {
     let (w_decl, h_decl) = (!is_auto(n.width), !is_auto(n.height));
     let grow = (w_decl || h_decl) && !n.border_box;
     let sized = !n.ratio_only;
-    let mut width = if w_decl { n.width + if grow { extra_w } else { 0.0 } } else if sized { NaturalSize::own(n.intrinsic_w) + extra_w } else { auto_w };
-    let mut height = if h_decl { n.height + if grow { extra_h } else { 0.0 } } else if sized { NaturalSize::own(n.intrinsic_h) + extra_h } else { 0.0 };
+    let to_border_w = |v: f64| if is_auto(v) || n.border_box { v } else { v + extra_w };
+    let clamp_w = |bw: f64| clamp_min_max(bw, to_border_w(n.min_w), to_border_w(n.max_w));
+    let to_border_h = |v: f64| if is_auto(v) || n.border_box { v } else { v + extra_h };
+    // (…a list box's size across its lines at its size along them, `rows_math`)
+    let own_w = || {
+        let along = clamp_min_max(if h_decl { to_border_h(n.height) } else { n.intrinsic_h + extra_h }, to_border_h(n.min_h), to_border_h(n.max_h));
+        bounded(n.intrinsic_w, n.rows_math[0], (along - extra_h).max(0.0))
+    };
+    let mut width = if w_decl { n.width + if grow { extra_w } else { 0.0 } } else if sized { NaturalSize::own(own_w()) + extra_w } else { auto_w };
+    let own_h = NaturalSize::own(bounded(n.intrinsic_h, n.rows_math[1], (clamp_w(width) - extra_w).max(0.0))) + extra_h;
+    let mut height = if h_decl { n.height + if grow { extra_h } else { 0.0 } } else if sized { own_h } else { 0.0 };
     // (…a preferred aspect ratio of the BORDER box — `aspect-ratio: <ratio>` under `box-sizing: border-box` — ties the
     // border box's axes, not the content box's: CSS Sizing 4 §4.1, a 20x50 image with 80px and 50px of padding 100 by
     // 100 at `aspect-ratio: 1`)
@@ -10483,10 +10502,9 @@ fn replaced_box(n: &Input, auto_w: f64) -> (f64, f64) {
             width = (height - ry).max(0.0) * ratio + rx;
         }
     }
-    let to_border_w = |v: f64| if is_auto(v) || n.border_box { v } else { v + extra_w };
-    let to_border_h = |v: f64| if is_auto(v) || n.border_box { v } else { v + extra_h };
-    let clamp_w = |bw: f64| clamp_min_max(bw, to_border_w(n.min_w), to_border_w(n.max_w));
-    let clamp_h = |bh: f64| clamp_min_max(bh, to_border_h(n.min_h), to_border_h(n.max_h));
+    // (…a bound of its content's height, `min-height: min-content`, what an auto height is — but where a ratio makes it)
+    let bound_h = |k: usize, v: f64| if ratio == 0.0 && n.content_height_bound(k) { own_h } else { to_border_h(v) };
+    let clamp_h = |bh: f64| clamp_min_max(bh, bound_h(0, n.min_h), bound_h(1, n.max_h));
     if ratio > 0.0 {
         // CSS 2.1 §10.4's constraint table for a box whose axes are tied by a ratio: whichever clamp binds hardest
         // wins, the other axis follows the ratio and is clamped in turn; only an AUTO axis follows.
@@ -10541,10 +10559,11 @@ fn replaced_own_width(n: &Input, room: Option<f64>) -> Option<f64> {
     }
 }
 // …and its height at the border-box width `w` it is laid out at: the one of its own size, or — squeezed or stretched to
-// another by its container — through its ratio from that width.
+// another by its container — through its ratio from that width, or as its rows are there (`rows_math`).
 fn replaced_height(n: &Input, w: f64) -> f64 {
     let (own, h) = replaced_box(n, w);
-    if (own - w).abs() < 1e-6 || !n.ratio || !is_auto(n.height) {
+    let follows = (n.ratio && is_auto(n.height)) || n.rows_math[1] != NO_MATH;
+    if (own - w).abs() < 1e-6 || !follows {
         return h;
     }
     let width = if n.border_box { w } else { (w - n.edges_x()).max(0.0) };
@@ -11436,6 +11455,7 @@ mod tests {
             flex_main_gap_math: NO_MATH,
             flex_cross_gap_math: NO_MATH,
             indent_math: NO_MATH,
+            rows_math: [NO_MATH; 2],
             flex_cross_gap_frac: 0.0,
             flex_basis_kw: 0,
             scrolls_x: false,

@@ -699,6 +699,10 @@ RSpec.describe 'element state in the native arena', engine_global: true do
           '<input id=len maxlength=3 value=abcdef>';
       JS
       expect(native_ids(':user-invalid, :invalid')).to eq(%w[us])
+      # (…a pick of what is selected already none: Selenium clicks nothing)
+      session.find('#us').select('-')
+      expect(native_ids(':user-invalid')).to eq([])
+      session.find('#us').select('a')
       session.find('#us').select('-')
       expect(native_ids(':user-invalid')).to eq(%w[us])
       session.find('#len').fill_in(with: 'abcde')
