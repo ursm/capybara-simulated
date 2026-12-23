@@ -1209,6 +1209,9 @@ pub(crate) struct RealmArena {
     // Each form's past names map (HTML §4.10.3): the names its named getter has answered with one element, each with that
     // element, in the order they were first added (`form_named_item`).
     pub(crate) form_past_names: rustc_hash::FxHashMap<NodeId, Vec<(Vec<u16>, NodeId)>>,
+    // The elements `:focus-within`, `:hover` and `:active` match on, each with the `mutations` and the element it was found
+    // for (`matches_user_action`).
+    pub(crate) user_action_chains: std::cell::RefCell<[((u64, Option<NodeId>), Vec<NodeId>); 3]>,
     // Each element's resolved directionality asked so far, true for rtl, as of `mutations` (`is_rtl`)…
     pub(crate) directionality: std::cell::RefCell<(u64, rustc_hash::FxHashMap<NodeId, bool>)>,
     // …which nothing need be asked about until an element has ever been able to decide one of its own — a `dir`

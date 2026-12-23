@@ -3227,25 +3227,38 @@ fn element_state(arena: &RealmArena, id: NodeId, link: bool) -> ElementState {
     set(ElementState::FOCUS_WITHIN, arena.has_focus_within(id));
     set(ElementState::HOVER, arena.is_hovered(id));
     set(ElementState::ACTIVE, arena.is_active(id));
-    set(ElementState::CHECKED, arena.is_checked(id) || arena.is_selected(id));
-    set(ElementState::INDETERMINATE, arena.is_indeterminate(id));
-    set(ElementState::DISABLED, arena.is_actually_disabled(id));
-    set(ElementState::ENABLED, arena.is_enabled(id));
     let read_write = arena.is_read_write(id);
     set(ElementState::READWRITE, read_write);
     set(ElementState::READONLY, !read_write);
-    set(ElementState::DEFAULT, arena.is_default(id));
-    set(ElementState::OPEN, arena.is_open(id));
-    set(ElementState::PLACEHOLDER_SHOWN, arena.is_placeholder_shown(id));
     set(ElementState::URLTARGET, arena.is_target(id));
     set(ElementState::DEFINED, arena.is_defined(id));
     set(ElementState::MODAL, arena.is_modal(id));
     set(ElementState::POPOVER_OPEN, arena.is_popover_open(id));
-    set(ElementState::SERVO_LIST_BOX, arena.is_list_box(id));
-    set(ElementState::SERVO_NONZERO_BORDER, arena.has_nonzero_border(id));
     let rtl = arena.is_rtl(id);
     set(ElementState::RTL, rtl);
     set(ElementState::LTR, !rtl);
+    if arena.has_states_of_its_own(id) {
+        s.insert(control_state(arena, id));
+    }
+    s
+}
+// …those only an element that has states of its own can have.
+fn control_state(arena: &RealmArena, id: NodeId) -> ElementState {
+    let mut s = ElementState::empty();
+    let mut set = |flag: ElementState, on: bool| {
+        if on {
+            s.insert(flag);
+        }
+    };
+    set(ElementState::CHECKED, arena.is_checked(id) || arena.is_selected(id));
+    set(ElementState::INDETERMINATE, arena.is_indeterminate(id));
+    set(ElementState::DISABLED, arena.is_actually_disabled(id));
+    set(ElementState::ENABLED, arena.is_enabled(id));
+    set(ElementState::DEFAULT, arena.is_default(id));
+    set(ElementState::OPEN, arena.is_open(id));
+    set(ElementState::PLACEHOLDER_SHOWN, arena.is_placeholder_shown(id));
+    set(ElementState::SERVO_LIST_BOX, arena.is_list_box(id));
+    set(ElementState::SERVO_NONZERO_BORDER, arena.has_nonzero_border(id));
     match arena.is_valid_pseudo(id) {
         Some(true) => set(ElementState::VALID, true),
         Some(false) => set(ElementState::INVALID, true),
