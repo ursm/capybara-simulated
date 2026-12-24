@@ -1625,8 +1625,8 @@ pub(crate) fn view_box(v: &str) -> Option<(f64, f64)> {
     (n.len() == 4 && n.iter().all(|v| v.is_finite()) && n[2] > 0.0 && n[3] > 0.0).then(|| (n[2], n[3]))
 }
 
-// A table's structure (`tableGrid`): its rows in render order, its groups, captions, columns and out-of-flow children,
-// and how many columns it has.
+// A table's structure (`tableGrid`): its rows in render order, its groups, captions and columns, and how many columns it
+// has.
 struct TableGrid {
     // (…the table's element — None for an ANONYMOUS table around misparented table boxes (CSS 2.1 §17.2.1), which has
     // none — and the element whose style it inherits and whose alignment its cells take: the table, or the block the
@@ -1640,7 +1640,6 @@ struct TableGrid {
     // (…and each `<colgroup>` that defines its columns through `<col>` children, with them: its own border collapses
     // at the group's rim)
     column_groups: Vec<(NodeId, Vec<NodeId>)>,
-    oof: Vec<NodeId>,
     col_count: usize,
 }
 // A row — an element's, or an anonymous one around stray content — its group, its content, and its cells placed.
@@ -1655,6 +1654,8 @@ struct GridGroup {
     el: NodeId,
     first: i32,
     last: i32,
+    // (…and, of an empty one, how many rows come before it: before the render order is made, the ones written before it)
+    above: usize,
     // (…0 header, 1 body, 2 footer: the order a table renders its groups in, `rowGroupRankOf`)
     rank: u8,
 }
@@ -3236,6 +3237,18 @@ impl<'a> Walk<'a> {
         if [false, true].into_iter().any(|fixed| prior.reach[j].above[usize::from(fixed)].is_some_and(|was| above(fixed) != Some(was))) {
             return false;
         }
+        // (…nor where a table in it with a percentage column is in another kind of container now — an anonymous one's is not
+        // asked)
+        let moved = |x: &Input| match x.pct_columns {
+            0 => false,
+            was => match NodeId::from_i64(x.nid as i64) {
+                Some(table) if x.nid >= 0.0 => self.in_sizing_container(Some(table), c) != Ok(was == crate::layout::PCT_COLUMNS_ALONE),
+                _ => true,
+            },
+        };
+        if prior.reach[j].pct_columns && prior.inputs[j..end[0]].iter().any(moved) {
+            return false;
+        }
         let [end, runs_end, grids_end, inls_end] = end;
         let [runs_at, grids_at, inls_at] = was.start;
         // (…and the marks of its text runs, carried on whole)
@@ -4555,7 +4568,7 @@ impl<'a> Walk<'a> {
 
     // A TABLE: its structure — its record, the
     // column declarations on the grids stream, a record per row group and row, its cells walked under their rows (an
-    // anonymous one around each run of stray content), its captions and its out-of-flow children.
+    // anonymous one around each run of stray content) and its captions.
     fn table(&mut self, id: NodeId, idx: i32, style: &ComputedValues, role: Role, parent: i32) -> Step {
         let kids: Vec<NodeId> = self.children(id).collect();
         self.table_of(Some(id), id, &kids, idx, style, role, parent)
@@ -4736,22 +4749,28 @@ impl<'a> Walk<'a> {
             self.grids.push(pct[k]);
         }
         // The rows, grouped as their groups hold them, in render order (header, body, footer).
+        let mut percentages = pct.iter().any(|&pct| pct > 0.0);
         let mut i = 0;
         while i < grid.rows.len() {
             let Some(gi) = grid.rows[i].group else {
-                self.table_row(&grid, i, idx, style)?;
+                percentages |= self.table_row(&grid, i, idx, style)?;
                 i += 1;
                 continue;
             };
             let g = grid.groups[gi].el;
             let at = self.table_part(g, idx, crate::layout::DISPLAY_TABLE_ROW_GROUP)?;
             while i < grid.rows.len() && grid.rows[i].group == Some(gi) {
-                self.table_row(&grid, i, at, style)?;
+                percentages |= self.table_row(&grid, i, at, style)?;
                 i += 1;
             }
         }
+        if percentages {
+            let alone = self.in_sizing_container(table, container)?;
+            self.inputs[idx as usize].pct_columns = if alone { crate::layout::PCT_COLUMNS_ALONE } else { crate::layout::PCT_COLUMNS_WIDEN };
+        }
         for g in grid.groups.iter().filter(|g| g.first < 0) {
-            self.table_part(g.el, idx, crate::layout::DISPLAY_TABLE_ROW_GROUP)?;
+            let at = self.table_part(g.el, idx, crate::layout::DISPLAY_TABLE_ROW_GROUP)?;
+            self.inputs[at as usize].cell_col = g.above;
         }
         let mut starts = rustc_hash::FxHashMap::default();
         let mut at = 0;
@@ -4772,9 +4791,6 @@ impl<'a> Walk<'a> {
             use style::computed_values::caption_side::T as CaptionSide;
             let bottom = self.style(cap)?.get_inherited_table().caption_side == CaptionSide::Bottom;
             self.inputs[at as usize].caption_side = bottom as u8;
-        }
-        for &c in &grid.oof {
-            self.out_of_flow(c, idx)?;
         }
         Ok(())
     }
@@ -4980,8 +4996,29 @@ impl<'a> Walk<'a> {
         }
         Ok(())
     }
-    // A row and its cells.
-    fn table_row(&mut self, grid: &TableGrid, i: usize, parent: i32, table_style: &ComputedValues) -> Step {
+    // Whether a flex or grid container or a table's cell is among the containing blocks of `table`, or of an anonymous one in
+    // `container`.
+    fn in_sizing_container(&self, table: Option<NodeId>, container: NodeId) -> Result<bool, &'static str> {
+        let around = |id: NodeId| -> Result<Option<NodeId>, &'static str> {
+            match self.style(id)?.get_box().clone_position() {
+                position @ (Position::Absolute | Position::Fixed) => self.containing_block(id, position == Position::Fixed),
+                _ => Ok(self.layout_parent(id).filter(|&p| self.node(p).kind == NodeKind::Element)),
+            }
+        };
+        let mut at = match table {
+            Some(table) => around(table)?,
+            None => Some(container),
+        };
+        while let Some(id) = at {
+            if matches!(self.laid_display(id, self.style(id)?.get_box()).inside(), DisplayInside::Flex | DisplayInside::Grid | DisplayInside::TableCell) {
+                return Ok(true);
+            }
+            at = around(id)?;
+        }
+        Ok(false)
+    }
+    // A row and its cells: whether a percentage of theirs sizes a column.
+    fn table_row(&mut self, grid: &TableGrid, i: usize, parent: i32, table_style: &ComputedValues) -> Result<bool, &'static str> {
         let row = &grid.rows[i];
         let at = match row.el {
             Some(el) => {
@@ -5013,6 +5050,7 @@ impl<'a> Walk<'a> {
             None => 1,
         };
         self.inputs[at as usize].row_rank = rank;
+        let mut percentages = false;
         for cell in &row.cells {
             let ci = self.inputs.len() as i32;
             let (valign, pct, pct_h_child) = match &cell.el {
@@ -5053,8 +5091,9 @@ impl<'a> Walk<'a> {
             r.cell_col = cell.col;
             r.cell_colspan = cell.col_span;
             r.cell_rowspan = cell.row_span;
+            percentages |= pct > 0.0;
         }
-        Ok(())
+        Ok(percentages)
     }
     // An ANONYMOUS cell around a run of a row's stray content (`anonTableCell`): no element, the TABLE's inherited
     // style, and the run as its children.
@@ -5100,7 +5139,7 @@ impl<'a> Walk<'a> {
     }
     // A table's structure (`tableGrid` / `placeCells`).
     fn table_grid(&self, table: Option<NodeId>, container: NodeId, kids: &[NodeId]) -> Result<TableGrid, &'static str> {
-        let mut grid = TableGrid { table, container, rows: Vec::new(), groups: Vec::new(), captions: Vec::new(), columns: Vec::new(), column_groups: Vec::new(), oof: Vec::new(), col_count: 0 };
+        let mut grid = TableGrid { table, container, rows: Vec::new(), groups: Vec::new(), captions: Vec::new(), columns: Vec::new(), column_groups: Vec::new(), col_count: 0 };
         self.collect_table(kids, None, &mut grid)?;
         // Each row's content as cells: a run of anything but a cell is an anonymous one.
         for row in &mut grid.rows {
@@ -5126,6 +5165,9 @@ impl<'a> Walk<'a> {
         let ranks: Vec<u8> = grid.rows.iter().map(|r| r.group.map_or(1, |g| grid.groups[g].rank)).collect();
         let mut order: Vec<usize> = (0..grid.rows.len()).collect();
         order.sort_by_key(|&i| ranks[i]);
+        for g in &mut grid.groups {
+            g.above = ranks.iter().enumerate().filter(|&(i, &rank)| rank < g.rank || rank == g.rank && i < g.above).count();
+        }
         let mut rows: Vec<GridRow> = Vec::with_capacity(grid.rows.len());
         let mut taken: Vec<Option<GridRow>> = std::mem::take(&mut grid.rows).into_iter().map(Some).collect();
         for i in order {
@@ -5168,14 +5210,12 @@ impl<'a> Walk<'a> {
                     if d.is_none() {
                         continue;
                     }
-                    if matches!(b.clone_position(), Position::Absolute | Position::Fixed) {
-                        grid.oof.push(c);
-                        continue;
-                    }
+                    // (…an out-of-flow box is stray content like any other, blockified as it is: the anonymous row and cell
+                    // around it take the room of any empty ones, CSS Tables 3 §2.1, Chrome and Firefox)
                     match (d.outside(), d.inside()) {
                         (DisplayOutside::InternalTable, DisplayInside::TableRow) => {
                             anon = None;
-                            let nodes = self.row_content(c, grid)?;
+                            let nodes = self.row_content(c)?;
                             grid.rows.push(GridRow { el: Some(c), group, nodes, pending: Vec::new(), cells: Vec::new() });
                         }
                         // (…a row GROUP, a caption or a column belongs to a table: inside a row group it is content
@@ -5185,12 +5225,14 @@ impl<'a> Walk<'a> {
                             if group.is_none() =>
                         {
                             anon = None;
+                            // (…one header and one footer: any other is a body where it stands, CSS 2 §17.2)
                             let rank = match inside {
                                 DisplayInside::TableHeaderGroup => 0,
                                 DisplayInside::TableFooterGroup => 2,
                                 _ => 1,
                             };
-                            grid.groups.push(GridGroup { el: c, first: -1, last: -1, rank });
+                            let rank = if grid.groups.iter().any(|g| g.rank == rank) { 1 } else { rank };
+                            grid.groups.push(GridGroup { el: c, first: -1, last: -1, above: grid.rows.len(), rank });
                             let gi = grid.groups.len() - 1;
                             let rows: Vec<NodeId> = self.children(c).collect();
                             self.collect_table(&rows, Some(gi), grid)?;
@@ -5233,31 +5275,18 @@ impl<'a> Walk<'a> {
         }
         Ok(())
     }
-    // A row's content (`rowContent`): its non-blank text and its elements, an out-of-flow one set apart.
-    fn row_content(&self, row: NodeId, grid: &mut TableGrid) -> Result<Vec<NodeId>, &'static str> {
+    // A row's content (`rowContent`): its non-blank text and its elements.
+    fn row_content(&self, row: NodeId) -> Result<Vec<NodeId>, &'static str> {
         let mut out = Vec::new();
-        for c in self.children(row).collect::<Vec<_>>() {
+        for c in self.children(row) {
             let n = self.node(c);
-            match n.kind {
-                NodeKind::Text => {
-                    if !js_trim_empty(&n.data) {
-                        out.push(c);
-                    }
-                }
-                NodeKind::Element => {
-                    let cs = self.style(c)?;
-                    let b = cs.get_box();
-                    let d = self.laid_display(c, b);
-                    if d.is_none() {
-                        continue;
-                    }
-                    if matches!(b.clone_position(), Position::Absolute | Position::Fixed) {
-                        grid.oof.push(c);
-                        continue;
-                    }
-                    out.push(c);
-                }
-                _ => {}
+            let holds = match n.kind {
+                NodeKind::Text => !js_trim_empty(&n.data),
+                NodeKind::Element => !self.laid_display(c, self.style(c)?.get_box()).is_none(),
+                _ => false,
+            };
+            if holds {
+                out.push(c);
             }
         }
         Ok(out)
@@ -6678,6 +6707,7 @@ pub(crate) fn fresh_record() -> Input {
         row_rank: 0,
         track_collapsed: false,
         table_fixed: false,
+        pct_columns: 0,
         flex_stretch: false,
         stretches_auto_cross: false,
         flex_dir_reverse: false,

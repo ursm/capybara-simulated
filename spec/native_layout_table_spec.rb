@@ -1434,10 +1434,9 @@ RSpec.describe 'native layout table' do
     end
   end
 
-  # An EMPTY row group (a `<tbody>` with no rows — Discourse's topic list) is laid out natively: zero height at the
-  # grid's bottom edge, its trailing spacing included, the rows' width — the table's content box where there is no
-  # column. SHARED: Chrome keeps it in DOCUMENT order (y 0 before a populated `<tbody>`, where native says 28) and
-  # shares an imposed height out to it too.
+  # An EMPTY row group (a `<tbody>` with no rows — Discourse's topic list) is laid out natively: zero height under the row
+  # before it, the rows' width — the table's content box where there is no column. SHARED: Chrome shares an imposed height
+  # out to it too.
   it 'lays an empty row group out natively' do
     [
       '<table style="width:300px"><thead><tr><th>Topic</th><th>Replies</th></tr></thead><tbody id="m"></tbody></table>',
@@ -1449,7 +1448,8 @@ RSpec.describe 'native layout table' do
     expect(laid_out_rect('<table style="width:300px"><tbody id="m"></tbody></table>')).to eq([0, 0, 300, 0])
     ordered = '<table style="width:300px;border-spacing:4px"><tbody id="m"></tbody><tbody><tr><td>a</td></tr></tbody></table>'
     expect_layout(ordered)
-    expect_shared_gap(laid_out_rect(ordered)[1], shared: 28, chrome: 0, what: "#{ordered}: #m y")
+    expect(laid_out_rect(ordered)[1]).to eq(0)
+    expect_layout('<table style="border-spacing:0"><tfoot id="m"></tfoot><tbody><tr><td>a</td></tr></tbody><thead><tr><td>b</td></tr></thead><tbody></tbody></table>')
   end
 
   # A CELL's width that is a `calc()` or a comparison of a percentage constrains no column — Chrome splits the 400 as
@@ -1717,6 +1717,70 @@ RSpec.describe 'native layout table' do
       '<div style="white-space:nowrap"><div class="m" style="float:left"><table class="m" style="table-layout:fixed;width:100%"><tr><td>a</td><td>b</td></tr></table></div></div>' =>
         [[0, 0, 300, 28], [0, 0, 300, 28]]
     )
+  end
+
+  # …and a percentage column widens the table a block sizes itself around, so that it is that share of it — but no flex or
+  # grid item, and nothing in one or in a cell, where the table asks for its columns' content.
+  it 'widens a table for its percentage columns where no flex, grid or cell is around it' do
+    table = '<table class="m" style="border-spacing:0"><tr><td style="width:25%;padding:0">aaa</td><td style="padding:0">bbb</td></tr></table>'
+    expect_boxes(
+      %(<div class="m" style="float:left">#{table}</div>)                                                                         => [[0, 0, 115, 22], [0, 0, 115, 22]],
+      %(<div style="display:flex">#{table}</div>)                                                                                 => [[0, 0, 58, 22]],
+      %(<div style="display:grid;justify-items:start"><div class="m">#{table}</div></div>)                                       => [[0, 0, 58, 22], [0, 0, 58, 22]],
+      %(<table style="border-spacing:0"><tr><td class="m" style="padding:0">#{table}</td></tr></table>)                          => [[0, 0, 58, 22], [0, 0, 58, 22]],
+      %(<div style="display:flex"><div class="m" style="width:200px">#{table}</div></div>)                                        => [[0, 0, 200, 22], [0, 0, 115, 22]]
+    )
+  end
+
+  # …and is asked again as an element around it becomes one, or stops being one.
+  it 'follows what is around a table with percentage columns' do
+    html = '<!doctype html><body style="margin:0"><div id="a"><div><div><table id="t" style="border-spacing:0"><tr>' \
+           '<td style="width:25%;padding:0">aaa</td><td style="padding:0">bbb</td></tr></table></div></div></div>'
+    with_simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] }) do |s|
+      s.visit '/'
+      width = -> { s.evaluate_script("document.getElementById('t').getBoundingClientRect().width") }
+      block = width.call
+      s.execute_script("document.getElementById('a').style.display = 'flex'")
+      expect(width.call).to be < block / 1.5
+      s.execute_script("document.getElementById('a').style.display = 'block'")
+      expect(width.call).to eq(block)
+    end
+  end
+
+  # One header group and one footer group: any other is a body where it stands.
+  it 'takes a second header or footer group for a body' do
+    group = ->(tag, text) { "<#{tag}><tr><td>#{text}</td></tr></#{tag}>" }
+    expect_layout(%(<table style="border-spacing:2px">#{group['tfoot', 'f1']}#{group['tfoot', 'f2']}#{group['tbody', 'b']}</table>))
+    expect_layout(%(<table style="border-spacing:2px">#{group['thead', 'h1']}#{group['tbody', 'b']}#{group['thead', 'h2']}</table>))
+  end
+
+  # An empty row group takes a gap out of a height the table has to share, and none out of its own.
+  it 'spaces an empty row group in a declared height' do
+    expect_layout('<table style="height:100px;border-spacing:4px"><tbody></tbody><tr><td>a</td></tr></table>')
+    expect_layout('<table style="height:200px;border-spacing:4px"><tbody></tbody><tr><td>a</td></tr><tbody></tbody></table>')
+  end
+
+  # `width: min-content` and `max-content` are the one figure a table asks for.
+  it 'asks for the keyword width of a table' do
+    table = ->(w) { %(<table class="m" style="width:#{w};border-spacing:0"><tr><td style="padding:0">aa bb</td><td style="padding:0">ccc</td></tr></table>) }
+    expect_boxes(
+      %(<div style="display:flex">#{table['min-content']}</div>)              => [[0, 0, 48, 44]],
+      %(<div class="m" style="float:left">#{table['min-content']}</div>)      => [[0, 0, 48, 44], [0, 0, 48, 44]],
+      %(<div class="m" style="width:min-content">#{table['max-content']}</div>) => [[0, 0, 77, 22], [0, 0, 77, 22]]
+    )
+  end
+
+  # An out-of-flow child of a table, a row group or a row is stray content as any other is: in an anonymous cell, its row's.
+  it 'puts an out-of-flow box between a table and its cells in an anonymous cell' do
+    oof = '<div style="position:absolute;width:8px;height:6px"></div>'
+    expect_layout(%(<div style="display:table;border-spacing:4px">#{oof}<div style="display:table-row"><div style="display:table-cell">a</div></div></div>))
+    expect_layout(%(<div style="display:table;border-spacing:4px"><div style="display:table-row-group">#{oof}<div style="display:table-row"><div style="display:table-cell">a</div></div></div></div>))
+    expect_layout(%(<div style="display:table;border-spacing:4px"><div style="display:table-row"><div style="display:table-cell">a</div>#{oof}<div style="display:table-cell">b</div></div></div>))
+  end
+
+  # A scroller's baseline is no lower than its own bottom edge, in a cell as in a line.
+  it 'aligns a cell by the baseline of a scroller cut short' do
+    expect_layout('<table style="border-spacing:0"><tr style="vertical-align:baseline"><td>a</td><td><div style="overflow:hidden;height:12px">s</div></td></tr></table>')
   end
 
   # A table's min-width and max-width bound what it asks of a shrink-to-fit box, but for what its columns need.

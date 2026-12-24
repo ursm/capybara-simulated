@@ -260,7 +260,8 @@ pub(crate) struct Input {
     // A table CELL's grid placement: its starting COLUMN (the Nth cell in a row is NOT at column N once a
     // colspan or a rowspan-from-above shifts it, so the walk's table grid resolves it) and its colspan /
     // rowspan. A spanning cell sits at col_x[col] / row_top[row] and is as large as the tracks it spans plus
-    // the spacing between them. 0 / 1 / 1 on a non-cell node.
+    // the spacing between them. 0 / 1 / 1 on a non-cell node — but a COLUMN's, which are the columns it is, and an empty
+    // row GROUP's, whose first is how many rows are above it.
     pub(crate) cell_col: usize,
     pub(crate) cell_colspan: usize,
     pub(crate) cell_rowspan: usize,
@@ -524,6 +525,10 @@ pub(crate) struct Input {
     // row alone (`fixed_column_widths`); with `width: auto` there is nothing to distribute and the content
     // algorithm takes over, which an auto `width` already says.
     pub(crate) table_fixed: bool,
+    // TABLE: what its percentage columns make of its max-content width (`table_min_max_with_caption`): 0 for one with none,
+    // `PCT_COLUMNS_WIDEN` what each would be that fraction of, `PCT_COLUMNS_ALONE` nothing past the columns' own,
+    // `PCT_COLUMNS_OWN` as in its own layout.
+    pub(crate) pct_columns: u8,
     pub(crate) flex_stretch: bool,
     // …or is where its cross size, `stretch`, finds no definite one to fill (`stretched_child`).
     pub(crate) stretches_auto_cross: bool,
@@ -721,7 +726,7 @@ impl InlineBox {
 }
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, stretch_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, self_sizes, orthogonal, wm, central_lines, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, decl_margin_left, height_from_outside, height_is_own, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, track_collapsed, first_line, table_fixed, flex_stretch, stretches_auto_cross, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_line_h, control_line_asc, text_overflows, intrinsic_w, intrinsic_h, rows_math, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, legend_spill, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts, column_count, column_width, breaks, lines_kept } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, stretch_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, self_sizes, orthogonal, wm, central_lines, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, decl_margin_left, height_from_outside, height_is_own, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, track_collapsed, first_line, table_fixed, pct_columns, flex_stretch, stretches_auto_cross, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_line_h, control_line_asc, text_overflows, intrinsic_w, intrinsic_h, rows_math, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, legend_spill, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts, column_count, column_width, breaks, lines_kept } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -861,6 +866,7 @@ impl Input {
             && track_collapsed.bit_eq(&o.track_collapsed)
             && first_line.bit_eq(&o.first_line)
             && table_fixed.bit_eq(&o.table_fixed)
+            && pct_columns.bit_eq(&o.pct_columns)
             && flex_stretch.bit_eq(&o.flex_stretch)
             && stretches_auto_cross.bit_eq(&o.stretches_auto_cross)
             && flex_dir_reverse.bit_eq(&o.flex_dir_reverse)
@@ -907,6 +913,10 @@ impl Input {
             && lines_kept.bit_eq(&o.lines_kept)
     }
 }
+// `Input::pct_columns`.
+pub(crate) const PCT_COLUMNS_WIDEN: u8 = 1;
+pub(crate) const PCT_COLUMNS_ALONE: u8 = 2;
+const PCT_COLUMNS_OWN: u8 = 3;
 // `cb_index` for a box that has no containing block of this kind — an in-flow one.
 pub(crate) const CB_NONE: i32 = -1;
 // …for an out-of-flow box whose containing block is not in the pass but whose RECTANGLE is (cb_rect).
@@ -9583,7 +9593,12 @@ fn table_intrinsic_widths(
     }
     let cols = table_columns(&g, n.sp_x, decls.as_ref(), inputs, runs, run_texts, grids, children)?;
     // An intrinsic CONTRIBUTION reads the table's own edges basis-less, like every other box's (`decl_edges_x`).
-    let (min, max) = table_min_max_with_caption(&n, &g, &cols, floor, n.decl_edges_x);
+    let (min, max) = if n.pct_columns == PCT_COLUMNS_OWN {
+        let (min, max) = table_min_max(&n, &g, &cols, n.decl_edges_x);
+        (min.max(floor), max.max(floor))
+    } else {
+        table_min_max_with_caption(&n, &g, &cols, floor, n.decl_edges_x)
+    };
     // (…and one whose width is a keyword needs no more than its columns declare: Chrome and Firefox)
     Some((if n.columns_fixed() { fixed_least() } else { min }, max))
 }
@@ -9616,8 +9631,9 @@ fn caption_floor(
 // offered (Chrome and Firefox: `<td width="100%">` beside another cell fills the container, the idiom a table's one
 // stretching column is written in). Only of the table itself: what it contributes to a box sized around it is where they
 // part, Chrome's as wide, Firefox's its columns'.
-fn table_min_max(n: &Input, g: &TableGrid, cols: &TableCols) -> (f64, f64) {
-    let (min, max) = table_min_max_with_caption(n, g, cols, 0.0, n.edges_x());
+fn table_min_max(n: &Input, g: &TableGrid, cols: &TableCols, edges: f64) -> (f64, f64) {
+    let n = &Input { pct_columns: PCT_COLUMNS_OWN, ..*n };
+    let (min, max) = table_min_max_with_caption(n, g, cols, 0.0, edges);
     let full = cols.pct.iter().sum::<f64>() >= 1.0 - 1e-9;
     if full && (0..g.c_count).any(|ci| cols.pct[ci] <= 0.0 && cols.max[ci] > 0.0) {
         return (min, max.max(ALL_THE_ROOM));
@@ -9640,11 +9656,15 @@ fn table_min_max_with_caption(n: &Input, g: &TableGrid, cols: &TableCols, floor:
             non_pct_max += cmax;
         }
     }
-    // (…its columns' own widths alone for one of `width: max-content`: Chrome and Firefox)
-    let mut pct_max = if n.width_kw == 2 { 0.0 } else { pct_implied };
-    if n.width_kw != 2 && sum_pct > 0.0 && sum_pct < 1.0 {
-        pct_max = pct_max.max(non_pct_max / (1.0 - sum_pct));
-    }
+    // (…its columns' own widths alone for one of `width: max-content`, and for what it adds to a flex or grid
+    // container's or a cell's: Chrome and Firefox)
+    let pct_max = if n.width_kw == 2 || n.pct_columns == PCT_COLUMNS_ALONE {
+        0.0
+    } else if sum_pct > 0.0 && sum_pct < 1.0 {
+        pct_implied.max(non_pct_max / (1.0 - sum_pct))
+    } else {
+        pct_implied
+    };
     ((min_sum + frame).max(floor), (max_sum + frame).max(pct_max + frame).max(floor))
 }
 
@@ -9754,7 +9774,7 @@ fn measure_table(
     // to contain them.
     let border_w = match &cols {
         Some(cols) if n.self_sizes && is_auto(n.width) => {
-            let (imin, imax) = table_min_max(&n, &g, cols);
+            let (imin, imax) = table_min_max(&n, &g, cols, n.edges_x());
             own_used_width(&n, imin.max(w.min(imax)))
         }
         _ => w,
@@ -9928,7 +9948,12 @@ fn measure_table(
         let capped = if is_auto(n.max_h) { declared } else { declared.min(to_content(n.max_h)) };
         if is_auto(n.min_h) { capped } else { capped.max(to_content(n.min_h)) }
     };
-    let row_pct_basis = if imposed_h > 0.0 { (imposed_h - table_gaps(r_count, sy)).max(0.0) } else { f64::NAN };
+    // (…which an empty row group takes a gap of, as a row does: Chrome and Firefox)
+    let gaps = match imposed_h > 0.0 && sy > 0.0 {
+        true => table_gaps(r_count + children[i].iter().filter(|&&g| inputs[g].get().display == DISPLAY_TABLE_ROW_GROUP && children[g].is_empty()).count(), sy),
+        false => table_gaps(r_count, sy),
+    };
+    let row_pct_basis = if imposed_h > 0.0 { (imposed_h - gaps).max(0.0) } else { f64::NAN };
     let mut row_h = vec![0.0f64; r_count];
     let mut row_declared = vec![false; r_count]; // (…of the row's own, or a cell's in it)
     let mut row_baseline = vec![0.0f64; r_count];
@@ -9987,7 +10012,7 @@ fn measure_table(
     // its height and takes none); a header / footer row is held at its natural height. Failing any body auto row
     // it goes to the body's declared rows, then to any auto row, then to every row by height.
     if imposed_h > 0.0 {
-        let grid_h: f64 = row_h.iter().sum::<f64>() + table_gaps(r_count, sy);
+        let grid_h: f64 = row_h.iter().sum::<f64>() + gaps;
         let room = imposed_h - grid_h;
         if room > 0.0 {
             let body: Vec<usize> = (0..r_count).filter(|&i| inputs[rows[i]].get().row_rank == 1).collect();
@@ -10120,10 +10145,9 @@ fn measure_table(
             boxes[ch].y = row_top[f];
             boxes[ch].h = last_shown(f..last + 1).map_or(0.0, |last| row_top[last] + row_h[last] - row_top[f]);
         } else {
-            // An EMPTY group (a `<tbody>` with no rows — Discourse's topic list) is a zero-height box at the grid's
-            // bottom edge, its trailing spacing included: where the flow stands once the rows are placed, before
-            // an imposed height floors the grid.
-            boxes[ch].y = content_top + sum_row + table_gaps(r_count, sy) - taken_h;
+            // An EMPTY group (a `<tbody>` with no rows — Discourse's topic list) is a zero-height box under the row
+            // before it, at the grid's top before them all (Chrome; Firefox spaces it as a row of its own).
+            boxes[ch].y = cn.cell_col.checked_sub(1).map_or(content_top, |above| row_top[above] + row_h[above]);
             boxes[ch].h = 0.0;
         }
     }
@@ -10351,12 +10375,8 @@ fn intrinsic_widths_of(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts
     } else if n.display == DISPLAY_TABLE {
         // A table brings its own algorithm for the same question, and its rows are not blocks to be measured one
         // at a time. That answer is already a BORDER-box figure (the frame included), so it takes no edges; its
-        // min / max-width bound it as another box's do, but to no less than its columns need. KNOWN GAP: returning
-        // here also skips the keyword PIN below,
-        // so a `width: min-content` TABLE contributes its range where Chrome contributes the one figure
-        // (`<div style="width:min-content"><table style="width:max-content">aa bb cc` is 52.41 in Chrome, 16
-        // here). Its ratio makes its width of a height it declares, or of its `min-height`, as another box's does, and
-        // its `max-width` holds that one.
+        // min / max-width bound it as another box's do, but to no less than its columns need. Its ratio makes its width
+        // of a height it declares, or of its `min-height`, as another box's does, and its `max-width` holds that one.
         let (min, max) = table_intrinsic_widths(i, inputs, runs, run_texts, grids, children)?;
         let to_border = |v: f64| if n.decl_border_box { v } else { v + extra };
         let widest = if is_auto(n.decl_max_w) { f64::INFINITY } else { to_border(n.decl_max_w) };
@@ -10369,7 +10389,7 @@ fn intrinsic_widths_of(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts
                 (min.max(least), max.min(most).max(least))
             }
         };
-        let (min, max) = (min.max(narrowest), max.min(widest).max(min).max(narrowest));
+        let (min, max) = pinned(n.width_kw, (min.max(narrowest), max.min(widest).max(min).max(narrowest)));
         return if n.bound_kw == [0; 2] { Some((min, max)) } else { within_bounds(i, &n, (min, max), inputs, runs, run_texts, grids, children) };
     } else {
         content_intrinsic(i, inputs, runs, run_texts, grids, children)?
@@ -10392,16 +10412,18 @@ fn intrinsic_widths_of(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts
         }
     };
     let inner_min = if n.compressible[0] { compressed_width(&n, inner_min) } else { inner_min };
-    // `width: min-content` / `max-content` PIN the box to that one figure (CSS Sizing 3 §5) — the box asks for
-    // the same width whatever room it is offered, so both of an ancestor's figures see it; `fit-content` leaves
-    // the range, and the room decides between them. (A keyword is basis-independent, so the same bit that
-    // resolved the used width answers here.)
-    let (inner_min, inner_max) = match n.width_kw {
-        1 => (inner_min, inner_min),
-        2 => (inner_max, inner_max),
-        _ => (inner_min, inner_max),
-    };
+    let (inner_min, inner_max) = pinned(n.width_kw, (inner_min, inner_max));
     within_bounds(i, &n, (inner_min + extra, inner_max + extra), inputs, runs, run_texts, grids, children)
+}
+// `width: min-content` / `max-content` PIN a box to that one figure (CSS Sizing 3 §5) — it asks for the same width whatever
+// room it is offered, so both of an ancestor's figures see it; `fit-content` leaves the range, and the room decides between
+// them. (A keyword is basis-independent, so the same bit that resolved the used width answers here.)
+fn pinned(width_kw: u8, (min, max): (f64, f64)) -> (f64, f64) {
+    match width_kw {
+        1 => (min, min),
+        2 => (max, max),
+        _ => (min, max),
+    }
 }
 // The OUTER contributions `(min, max)` of box `i`, clamped by its own min/max-width (CSS Sizing 3 §5.1) in its box-sizing
 // model — a keyword's being the box's own two figures, `fit-content` the one that is asked
@@ -11432,14 +11454,9 @@ fn child_baselines(n: &Input, order: impl Iterator<Item = usize> + Clone, inputs
         if cn.out_of_flow != 0 || cn.float_kind != 0 || cn.contained || cn.opposes(n) {
             continue;
         }
-        if first.is_none() {
-            if let Some(b) = boxes[c].first_baseline {
-                first = Some(boxes[c].y + b);
-            }
-        }
-        if let Some(b) = boxes[c].last_baseline {
-            last = Some(boxes[c].y + b);
-        }
+        // (…a scroller's within its border box, CSS Align 3 §9.1)
+        first = first.or_else(|| own_baseline(&cn, &boxes[c], false).map(|b| boxes[c].y + b));
+        last = own_baseline(&cn, &boxes[c], true).map(|b| boxes[c].y + b).or(last);
         // A scroll container gives its bottom margin edge (`hangs_by_edge`).
         //
         // …and a TABLE child answers NOTHING here, at every level: an atomic hangs from a LINE BOX (CSS 2.1
@@ -12170,9 +12187,17 @@ fn shrink_to_fit_width(
     grids: &[f64],
     children: &[Vec<usize>],
 ) -> Option<f64> {
-    let (imin, imax) = intrinsic_widths(c, inputs, runs, run_texts, grids, children)?;
+    let k = inputs[c].get();
+    let (imin, imax) = if k.display == DISPLAY_TABLE && !k.orthogonal {
+        // (…of a table, as its own layout has it, whatever its percentage columns add to its container)
+        let mut held = Held::new(inputs);
+        held.hold(c, Input { pct_columns: PCT_COLUMNS_OWN, ..k });
+        remembered_widths(c, IwMemo::key(&k).wrapping_add(7), || intrinsic_widths_of(c, inputs, runs, run_texts, grids, children))?
+    } else {
+        intrinsic_widths(c, inputs, runs, run_texts, grids, children)?
+    };
     // (…an orthogonal flow root's across its parent, which its figures are of: `Input::outer`)
-    let pct = inputs[c].get().outer().pct_edges_x();
+    let pct = k.outer().pct_edges_x();
     Some((imin + pct).max(room).min(imax + pct))
 }
 // The BORDER-BOX width an in-flow BLOCK-LEVEL child uses, given the inline room its containing block leaves it
@@ -12514,6 +12539,7 @@ mod tests {
             track_collapsed: false,
             first_line: false,
             table_fixed: false,
+            pct_columns: 0,
             flex_stretch: false,
             stretches_auto_cross: false,
             flex_dir_reverse: false,
