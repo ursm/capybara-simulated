@@ -737,9 +737,9 @@ fn soft_update_due_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallb
 // Fetch's main fetch on a response that is not filtered, a `new Response()` of a handler's or a cache's ("If response is not a
 // network error and response is not a filtered response"): "basic", its headers and body a page's to read — where the text
 // makes the filtered response of its request's tainting, "cors" or "opaque" for one of another origin, Chrome and Firefox
-// leave it "basic" whatever its request's mode is, a `fetch()`'s and a script's, whose errors are not muted. Not another
-// element's no-cors request of another origin, `opaque` as the text has it: an image taints a canvas and a style sheet hides
-// its rules in Firefox, as in no Chrome. (A redirect isn't filtered: HTTP fetch follows it first.) Empty for one already
+// leave it "basic" for a `fetch()` of any mode and for a script, whose errors are not muted. Another element's no-cors
+// request of another origin is `opaque`, as the text has it: there the two part, an image tainting its canvas and a style
+// sheet hiding its rules in Firefox alone. (A redirect isn't filtered: HTTP fetch follows it first.) Empty for one already
 // filtered.
 fn response_filter(kind: &str, status: i32, mode: &str, url: &str, origin: &str, destination: &str) -> &'static str {
     if kind != "default" || matches!(status, 301 | 302 | 303 | 307 | 308) {

@@ -432,6 +432,15 @@ RSpec.describe 'grid rows' do
     )
   end
 
+  # …but for a grid stretched in an area of another's, which is as tall as that says: its rows are sized in it again, a
+  # scroll container's as tall as it leaves, in Chrome and in Firefox.
+  it "sizes a stretched item's rows in its `max-height`" do
+    expect_boxes(
+      '<div class="m" style="display:grid"><div class="m" style="display:grid;max-height:40px"><div class="m" style="overflow:auto"><div style="height:80px"></div></div><div class="m" style="height:20px"></div></div></div>' =>
+        [[0, 0, 300, 40], [0, 0, 300, 40], [0, 0, 300, 20], [0, 20, 300, 20]]
+    )
+  end
+
   # The text is four lines tall beside the column its neighbour's ratio made 22px wider than its first one, and its row as
   # tall (CSS Grid 2 §12.1, step 4). The container is the 88 of the first round, the text past it, in Chrome and Firefox;
   # §5.2's "sum of its grid container's track sizes" as the grid is sized would be the 132 of the second.

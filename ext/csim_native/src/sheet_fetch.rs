@@ -573,7 +573,13 @@ fn blob_sheet_text(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'
 #[allow(clippy::too_many_arguments)]
 fn preloaded_sheet(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, env: &Env, url: &str, owner: Option<Owner>, environment: Option<&str>, referrer: Option<&str>) -> Result<Option<Sheet>, Terminated> {
     let Some(response) = sheet_preload(scope, cid, host, env, url, owner, referrer)? else { return Ok(None) };
-    let Some(resp) = response else { return Ok(Some(Sheet::none(url))) };
+    let Some(resp) = response else {
+        // (…a preload's network error: no sheet, as the text has it for any — Chrome none, Firefox an empty one)
+        if let Some(owner) = owner {
+            request_of(realm(scope, cid), owner.id).made_none = true;
+        }
+        return Ok(Some(Sheet::none(url)));
+    };
     let facts = resp.facts();
     let verdict = judge_sheet(scope, cid, env, owner, &facts, SRC_NETWORK, &|| resp.body().to_vec());
     let text = (verdict & V_OK != 0).then(|| decode(scope, cid, env, url, resp.body(), resp.header("content-type").unwrap_or(""), owner, environment));
@@ -816,7 +822,7 @@ pub(crate) fn encoding_of(arena: &mut crate::dom::RealmArena, cid: i32, url: &st
 // (dom.rs `style_import_in`). An import CYCLE would ask for ever, so a chain deeper than any real page nests is answered
 // with nothing.
 // One that fails is an empty sheet, its rule's `styleSheet`, as a `<link>`'s is (sheet_feed.rs `fetched_sheet`): Chrome and
-// Firefox, whatever failed it.
+// Firefox, whatever failed its fetch. (One whose URL doesn't parse is fetched by no one, and its `styleSheet` null.)
 // Each is fetched in parallel (`begin_import`), dated as the sheet importing it came in; one of the sheet `made` of
 // `owner`, a `<style>`'s or a `<link>`'s, is handed over as its owner's load task lands it — its rules none before, nor
 // its Resource Timing entry — however soon its response came in (`ImportTree`, `imports_land`): Chrome and Firefox,

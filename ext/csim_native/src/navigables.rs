@@ -2100,7 +2100,8 @@ fn download_allowed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 // (url_ops.rs `element_target`). A `javascript:` URL's script run in another navigable that target
 // chooses goes through the window open steps ("open", `features` its noopener's: a new window with none has
 // an opaque origin, which runs no javascript: URL of this document's — Chrome); a `download` link's resource of
-// this document's origin, a `blob:` or `data:` URL's included, planned to be saved (none from a document sandboxed against downloads: HTML "allowed to download"), under the referrer policy its
+// this document's origin, a `blob:` or `data:` URL's included, planned to be saved (none from a document sandboxed
+// against downloads: HTML "allowed to download"), under the referrer policy its
 // `rel` / `referrerpolicy` set (Firefox 159 follows both and Chrome 156 the attribute: measured 2026-10-31); anything
 // else navigated there ("navigate") — another origin's `download` link too, in Chrome and Firefox, where the text has the
 // attribute alone decide: what comes is a page to show, but for a response that downloads of itself.

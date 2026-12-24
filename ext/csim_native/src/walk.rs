@@ -2547,10 +2547,11 @@ impl<'a> Walk<'a> {
         }
     }
     // An element no UA renders though its style says it is there (`uaNotRendered`): an `<embed>` with no resource, which
-    // Chrome gives no box at all while its computed `display` stays `inline` — so it is no child of any box here.
+    // Chrome gives no box at all while its computed `display` stays `inline` — so it is no child of any box here; and an
+    // SVG element outside an `<svg>`.
     fn not_rendered(&self, c: NodeId) -> bool {
         let n = self.node(c);
-        n.rendering_tag() == "embed" && n.get_attr("src").is_none()
+        n.rendering_tag() == "embed" && n.get_attr("src").is_none() || crate::svg_geometry::unrendered(self.arena, n)
     }
     // The `white-space` a text node collapses by: the box-less element's it is spliced out of where it is (the one
     // inherited property it takes from there that decides whether its white space is content), else `ws_mode`, its box's.

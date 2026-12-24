@@ -704,7 +704,7 @@ impl<'a> Painting<'a> {
 }
 
 // Is `id`'s box under the viewport point VISUALLY SUPPRESSED (CSS Overflow 4 §5.3) — "treated as content hidden by
-// 'overflow: clip'", and so not hit? Chrome and Firefox still hit it; the explicit text decides. It is where it, or a box
+// 'overflow: clip'", and so not hit, as in Firefox, where Chrome hits it. It is where it, or a box
 // it is in, is one the layout suppressed (`Box::suppressed`), or where the fragment of an inline box under the point is
 // on a line after the clamp point — of the container's own flow, through plain blocks alone, not the lines of an
 // inline-block or another formatting context of their own — short of a line-clamp container that has one (an inner

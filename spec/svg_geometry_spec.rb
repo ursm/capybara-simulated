@@ -522,4 +522,26 @@ RSpec.describe 'SVG geometry' do
     expect(s.find('svg', match: :first).text).to eq('seen')
     expect(s.evaluate_script('(b => [b.width, b.height])(u.getBBox())')).to eq([0, 0])
   end
+
+  # `checkVisibility()` answers for a box: such an element has one in an `<svg>` that is shown, none under contents that are
+  # skipped or in no `<svg>`, where no SVG element has any — in Chrome 159 and Firefox 162.
+  it 'gives an SVG element a box in a rendered svg alone' do
+    names = %w[symbol defs clipPath g rect]
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><body style="margin:0;font:16px/22px monospace">
+      <svg width=9 height=9><defs id=a><rect id=b width=9 height=9 /></defs></svg>
+      <div style="content-visibility:hidden"><svg><defs id=c><rect id=d width=9 height=9 /></defs></svg></div>
+      <details><summary>s</summary><svg><defs id=e></defs></svg></details><div id=out></div>
+    HTML
+    s.visit '/'
+    expect(s.evaluate_script('[a, b, c, d, e].map((el) => el.checkVisibility())')).to eq([true, true, false, false, false])
+    expect(s.evaluate_script(<<~JS)).to eq([[false, 0]] * names.size)
+      #{names.to_json}.map((name) => {
+        const el = document.createElementNS('http://www.w3.org/2000/svg', name);
+        el.append('text');
+        out.replaceChildren(el);
+        return [el.checkVisibility(), out.offsetHeight];
+      })
+    JS
+  end
 end

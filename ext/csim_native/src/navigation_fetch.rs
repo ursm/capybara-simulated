@@ -55,8 +55,8 @@ impl Nav {
     // The hop's cookie context, and whether a document above the navigable is cross-site to its URL — by Fetch's
     // "determine the same-site mode": cross-site where the hop's URL is cross-site to the initiator's origin (step 2,
     // `initiator_cross_site`), where "request's client's has cross-site ancestor is true" (step 4: the
-    // INITIATOR's, as the client of a navigation is its initiating document's environment), or where the chain's
-    // redirect-taint is "cross-site" (step 5).
+    // INITIATOR's, as the client of a navigation is its initiating document's environment; not of a top-level one, below),
+    // or where the chain's redirect-taint is "cross-site" (step 5).
     // - Step 2, "If request's top-level navigation initiator origin is non-null and is not same site with request's URL's
     //   origin, then return 'unset-or-less'", is not applied to a top-level GET: read as it stands it would
     //   withhold the Lax cookie from every cross-site top-level GET — a link from another site's page — which no browser

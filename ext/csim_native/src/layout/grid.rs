@@ -2165,11 +2165,11 @@ pub(super) fn measure_grid(
         let stretched = stretches_down(&item);
         let room = stretched_height(&item, area_h);
         // (…laid out as it was to size the rows where it comes out the same: at the same width, with no percentage in it
-        // that its area's height now answers, and as tall as its area stretches it — or a block of flow content, whose
-        // height places nothing in it)
+        // that its area's height now answers, and as tall as its area stretches it by its content, not a bound of its own,
+        // which its content was not laid out in — or a block of flow content, whose height places nothing in it)
         let as_was = laid_out[k].filter(|laid| laid.w == item_w && !laid.indefinite && !item.pct_h_decl && item.subgrid_tracks == 0);
         let flows = matches!(item.display, DISPLAY_BLOCK | DISPLAY_TEXT_BLOCK) && !item.replaced && !(item.aspect > 0.0) && item.block_align == 0 && !own.orthogonal;
-        if stretched && !(as_was.is_some() && (flows || boxes[c].h == room)) {
+        if stretched && !(as_was.is_some() && (flows || boxes[c].h == room && !boxes[c].clamped_h)) {
             measure_stretched(c, item_w, room, laid_out[k].is_some() && item.height_at(room) == boxes[c].h, inputs, runs, run_texts, grids, children, boxes, failed);
         } else {
             if !as_was.is_some_and(|laid| laid.stands) {
