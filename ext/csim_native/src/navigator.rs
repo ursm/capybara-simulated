@@ -73,11 +73,11 @@ fn user_agent_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     }
 }
 
-// __dom.setUserAgent(ua): the user agent string a session configured, from now on.
+// __dom.setUserAgent(ua): the user agent string a session configured, from now on — the driver's own again for null.
 fn set_user_agent_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
-    let ua = args.get(0).to_rust_string_lossy(scope);
-    crate::dom::realm(scope, cid).navigator.user_agent = Some(ua);
+    let ua = (!args.get(0).is_null_or_undefined()).then(|| args.get(0).to_rust_string_lossy(scope));
+    crate::dom::realm(scope, cid).navigator.user_agent = ua;
 }
 
 // __dom.onLine() -> whether the realm's navigator is online.

@@ -29,6 +29,25 @@ RSpec.describe 'driver settings and teardown' do
     expect(Capybara::Simulated.take_next_driver_shape).to eq([nil, nil])
   end
 
+  # A user agent set for the session is let go of again: its live page's navigator answers the driver's own, as the
+  # requests that follow send it, and so does the next one's after a reset.
+  it 'goes back to its own user agent' do
+    driver = Capybara::Simulated::Driver.new(->(_) { [200, {'content-type' => 'text/html'}, ['<p>x</p>']] })
+    asked  = -> { driver.evaluate_script('navigator.userAgent') }
+    driver.visit('/')
+    driver.browser.default_user_agent = 'Foo/1'
+    expect(asked.call).to eq('Foo/1')
+    driver.browser.default_user_agent = nil
+    expect(asked.call).to eq(Capybara::Simulated::Browser::USER_AGENT)
+    driver.browser.default_user_agent = 'Foo/1'
+    driver.reset!
+    driver.browser.default_user_agent = nil
+    driver.visit('/')
+    expect(asked.call).to eq(Capybara::Simulated::Browser::USER_AGENT)
+  ensure
+    driver&.quit
+  end
+
   # A window's teardown is steps that each let go of what no other does: one that raises is warned of, and the rest —
   # its isolate's disposal among them — still run.
   it 'runs every teardown step of a window whatever one of them raises' do

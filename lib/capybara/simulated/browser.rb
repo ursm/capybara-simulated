@@ -2371,7 +2371,7 @@ module Capybara
 
       def default_user_agent=(ua)
         @default_user_agent = ua
-        @runtime.user_agent_changed(ua) if ua && @runtime
+        @runtime&.user_agent_changed(ua)
       end
 
       def set_viewport(w, h)
@@ -3880,6 +3880,10 @@ module Capybara
         @browsing_context_group.renew
         @runtime.reset_page
         @runtime.call('forgetOrigins')
+        # (…and the timers the last test's page had still to run gone with it: told of no more, or the next test's first
+        # visit would run the outgoing about:blank's due tasks, of which it has none — `flush_outgoing_page_init`. An
+        # animation of it still running has the host told so on: its style engine is the next document's to clear)
+        @runtime.call('timersIdle')
         # (…the console's lines wanted by nothing of the last test's: the trace it had is pending, its listeners gone)
         tell_console_wanted
         reset_timer_state
@@ -8095,12 +8099,22 @@ module Capybara
       # (dom-nodes.js `promptDocumentToUnload`). Whether it may: false where the user declined the prompt a handler asked
       # for — the driver's dialog policy the user (`handle_modal`: confirmed, but in a `dismiss_confirm` block) — which
       # stops the navigation, the traversal or the close (HTML "navigate", "apply the history step", "definitely close").
-      def prompt_page_to_unload(traversal: false) = (@runtime.call('promptToUnload', traversal) rescue nil)
+      # (…asked of no page nothing has touched, which has no handler to ask: V8Runtime#page_untouched?)
+      def prompt_page_to_unload(traversal: false)
+        @runtime.call('promptToUnload', traversal) unless @runtime.page_untouched?
+      rescue StandardError
+        nil
+      end
       # The document-teardown pair (pagehide+unload), this window AND its nested
       # frames, theirs first — fired as a navigation replaces the page's document
       # (`boot_response_into_ctx`), and by the Driver before an explicitly-closed aux
       # window's VM is parked/disposed (redirect-keepalive "[new window][unload]").
-      def fire_document_teardown        = (@runtime.call('fireWindowUnloadDeep') rescue nil)
+      # (…at no page nothing has touched, where nothing listens)
+      def fire_document_teardown
+        @runtime.call('fireWindowUnloadDeep') unless @runtime.page_untouched?
+      rescue StandardError
+        nil
+      end
 
       # Whether another window of the session, or a worker of this one, posted to a BroadcastChannel or changed a storage
       # area since this window last took its mail (`deliver_window_messages`).
@@ -12138,8 +12152,9 @@ module Capybara
         @runtime.call('forgetPageOpenings')
         @browsing_context_group.leave(isolated)
       end
-      # Rebuild the JS Context and load `html` into it. Called from
-      # every code path that handles a full-page Rack response (`navigate`).
+      # Rebuild the JS Context — or take the one the session's reset left untouched —
+      # and load `html` into it. Called from every code path that handles a
+      # full-page Rack response (`navigate`).
       #
       # The post-nav grace bridges Capybara's outer-synchronize gap when
       # the new page has no scripts of its own to flip `@timers_active`

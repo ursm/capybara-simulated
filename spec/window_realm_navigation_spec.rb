@@ -21,6 +21,7 @@ RSpec.describe 'a window open() made, navigated' do
       when '/p3' then html.('<!DOCTYPE html><title>P3</title><img src="/i.png">', {'referrer-policy' => 'no-referrer'})
       when '/sj' then [200, {'content-type' => 'text/html; charset=shift_jis'}, ["<!DOCTYPE html><title>\x93\xFA\x96\x7B</title>".b]]
       when '/dl' then [200, {'content-type' => 'text/plain', 'content-disposition' => 'attachment; filename=x.txt'}, ['x']]
+      when '/x' then [200, {'content-type' => 'application/xhtml+xml'}, ['<html xmlns="http://www.w3.org/1999/xhtml"><body/></html>']]
       when '/i.png' then (seen << env['HTTP_REFERER']) && [200, {'content-type' => 'image/png'}, ['']]
       when '/r' then (seen << env['PATH_INFO']) && html.('<!DOCTYPE html><title>R</title>')
       when '/u'
@@ -53,6 +54,13 @@ RSpec.describe 'a window open() made, navigated' do
     session.execute_script('window.v = open("", "pop2"); v.location.href = "/r"; w.location.href = "/p2"')
     expect(poll_until { session.evaluate_script('[w.document.title, v.document.title]') == %w[P2 R] }).to be(true)
     expect(session.current_path).to eq('/')
+  end
+
+  # (…its initial about:blank's Window kept, which was in quirks mode, for a document whose parse says no mode)
+  it 'holds an XML document in no-quirks mode' do
+    session.visit('/')
+    session.execute_script("window.x = open('about:blank', '_blank'); x.location = '/x'")
+    expect(poll_until { session.evaluate_script("x.document.contentType === 'application/xhtml+xml' && x.document.compatMode") }).to eq('CSS1Compat')
   end
 
   # …and its reload reloads its document — `location.reload()`'s and `history.go(0)`'s — not the page's.

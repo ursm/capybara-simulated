@@ -30,6 +30,16 @@ RSpec.describe 'session reset' do
     expect(browser.steps_pending?).to be(false)
   end
 
+  # A page's own timers go with it: the reset leaves the event loop no work to be stepped for.
+  it 'lets go of the timers the last page had still to run' do
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!doctype html><script>setInterval(() => {}, 50)</script>']] })
+    session.visit('/')
+    browser = session.driver.browser
+    expect(browser.steps_pending?).to be(true)
+    session.reset_session!
+    expect(browser.steps_pending?).to be(false)
+  end
+
   # A navigation deferred on a service worker still activating: not the next test's to make, nor to keep it stepping.
   context 'with a navigation deferred on an activating worker', :every_host_local, :https do
     let(:session) do
