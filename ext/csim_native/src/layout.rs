@@ -4772,7 +4772,7 @@ fn line_layout(
 // of it and `center` by half — clamped at zero in ltr, where an overflowing line stays at the start edge; in rtl the
 // overflow hangs off the LEFT, so the shift goes negative. `start` / `end` (4 / 5) are resolved against the paragraph's
 // direction, and a `justify` line whose gaps do not spread starts at the inline-start edge, which in rtl is the far one.
-fn align_shift(align: u8, rtl: bool, free: f64) -> f64 {
+pub(crate) fn align_shift(align: u8, rtl: bool, free: f64) -> f64 {
     match (align, rtl) {
         (1 | 3 | 4, true) => free,
         (1 | 5, false) => free.max(0.0),

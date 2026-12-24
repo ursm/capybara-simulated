@@ -7427,7 +7427,7 @@ fn indent(style: &ComputedValues) -> Result<(Spec, u32), &'static str> {
 }
 // A block's line alignment code (`Input::text_align`): 0 left, 1 right, 2 center, 3 justify — `start` and `end` folded
 // through its direction, or, where its paragraphs find their own (`plaintext`), kept for them to: 4 start, 5 end.
-fn line_align(style: &ComputedValues) -> u8 {
+pub(crate) fn line_align(style: &ComputedValues) -> u8 {
     let (start, end) = if plaintext(style) { (4, 5) } else if starts_at_right(style) { (1, 0) } else { (0, 1) };
     match style.get_inherited_text().text_align {
         TextAlign::Left | TextAlign::MozLeft => 0,
