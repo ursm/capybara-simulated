@@ -57,11 +57,34 @@ dialog:modal {
   inset-block: 0;
   max-width: calc(100% - 6px - 2em);
   max-height: calc(100% - 6px - 2em);
+  /* (…shown over a hidden page: not in HTML's sheet, but in Chrome's and Firefox's) */
+  visibility: visible;
 }
 /* (CSS Positioned Layout 4 §3.1: an element in the top layer — a modal dialog, a showing popover — and its ::backdrop
    take an absolute position where they declare no other, and a `display: contents` one a box: the style engine's
-   adjustment of an internal property only this sheet can set, as Firefox's sheet sets its `-moz-top-layer`) */
-:modal, :popover-open, :modal::backdrop, :popover-open::backdrop { -servo-top-layer: top !important; }
+   adjustment of an internal property only this sheet can set, as Firefox's sheet sets its `-moz-top-layer` — but for the
+   root made fullscreen, laid out as it was) */
+:modal:not(:root), :popover-open, :modal::backdrop, :popover-open::backdrop { -servo-top-layer: top !important; }
+/* (Fullscreen API, "User-agent level style sheet defaults") */
+*|*:not(:root):fullscreen {
+  position: fixed !important;
+  inset: 0 !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  width: 100% !important;
+  height: 100% !important;
+  transform: none !important;
+  object-fit: contain;
+}
+iframe:fullscreen {
+  border: none !important;
+  padding: 0 !important;
+}
+*|*:not(:root):fullscreen::backdrop { background: black; }
 /* (CSS Positioned Layout 4 §3.2) */
 ::backdrop { position: fixed; inset: 0; }
 dialog::backdrop { background: rgba(0, 0, 0, 0.1); }

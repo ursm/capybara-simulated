@@ -521,9 +521,9 @@ impl<'a> Element for NodeRef<'a> {
             "optional" => arena.requiredness(id) == Some(false),
             "popover-open" => arena.is_popover_open(id),
             "modal" => arena.is_modal(id),
+            "fullscreen" => arena.is_fullscreen(id),
             "filtered" => arena.is_filtered(id),
-            // No history, no autofill and no fullscreen (`document.fullscreenElement` is always null): nothing is
-            // visited, autofilled or fullscreen.
+            // No history and no autofill: nothing is visited or autofilled.
             _ => false,
         }
     }
@@ -589,9 +589,8 @@ impl<'a> Element for NodeRef<'a> {
 }
 
 // The non-tree-structural pseudo-classes this engine knows — any other is invalid. Their state is the arena's
-// (element_state.rs); `:visited`, `:autofill` and `:fullscreen` parse and never match (no history, no autofill, no
-// fullscreen element). The crate's BUILT-INS bypass this list: the tree-structural ones,
-// `:scope`, and `:host`.
+// (element_state.rs); `:visited` and `:autofill` parse and never match (no history, no autofill). The crate's BUILT-INS
+// bypass this list: the tree-structural ones, `:scope`, and `:host`.
 fn is_native_pseudo_class(name: &str) -> bool {
     matches!(
         name,

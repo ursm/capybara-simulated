@@ -95,6 +95,7 @@ mod form_entries;
 mod form_state;
 mod fontconfig;
 mod system_fonts;
+mod fullscreen;
 mod geolocation;
 mod gvl;
 mod geometry;

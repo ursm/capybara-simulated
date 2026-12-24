@@ -78,16 +78,18 @@ fn candidate(arena: &RealmArena, id: NodeId, n: &NodeData) -> bool {
             return true;
         }
     }
-    n.is_hyperlink() || editing_host(arena, id)
+    // (…a link in an editing host is text its user edits: no focus stop, nor does `focus()` move to it — Chrome, Firefox)
+    (n.is_hyperlink() && !arena.is_editable(id)) || editing_host(arena, id)
 }
 // A valid `tabindex`: an integer by the HTML rules, in the range of the IDL attribute's `long` (Chrome and Firefox,
 // measured, ignore one past it).
 fn tabindex(n: &NodeData) -> Option<i64> {
     n.plain_attr("tabindex").and_then(crate::validity::parse_html_integer).filter(|t| i32::try_from(*t).is_ok())
 }
-// Whether a focusable element is left out of the sequential order: a negative `tabindex`, or a `<dialog>` with none.
+// Whether a focusable element is left out of the sequential order: a negative `tabindex`, or a `<dialog>` with none
+// that is no editing host.
 fn out_of_sequence(n: &NodeData) -> bool {
-    tabindex(n).map_or(n.is_html_named("dialog"), |t| t < 0)
+    tabindex(n).map_or(n.is_html_named("dialog") && n.contenteditable_state() != Some(true), |t| t < 0)
 }
 // An editing host itself (element_state.rs `editing_host`): one its own attribute makes one, or a design-mode
 // document's document element.
@@ -95,8 +97,11 @@ fn editing_host(arena: &RealmArena, id: NodeId) -> bool {
     let Some(n) = arena.get(id) else { return false };
     match n.contenteditable_state() {
         Some(own) => own,
-        None => n.is_html() && arena.parent_of(id).and_then(|p| arena.get(p)).is_some_and(|p| p.kind == NodeKind::Document && p.state & crate::dom::STATE_DESIGN_MODE != 0),
+        None => n.is_html() && design_mode_root(arena, id),
     }
+}
+fn design_mode_root(arena: &RealmArena, id: NodeId) -> bool {
+    arena.parent_of(id).and_then(|p| arena.get(p)).is_some_and(|p| p.kind == NodeKind::Document && p.state & crate::dom::STATE_DESIGN_MODE != 0)
 }
 // The element ancestors of `id`, nearest first, up to the first node that is none (a shadow root, a document).
 fn element_ancestors(arena: &RealmArena, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
@@ -166,7 +171,9 @@ impl Navigator<'_> {
     fn classify(&mut self, el: NodeId) -> Option<Item> {
         let n = self.arena.get(el)?;
         let tabindex = tabindex(n);
-        let negative = out_of_sequence(n);
+        // (…nor, with no `tabindex`, is a `contenteditable` in an editing host already a stop: Chrome, Firefox)
+        let nested = || tabindex.is_none() && n.contenteditable_state() == Some(true) && self.arena.parent_of(el).is_some_and(|p| self.arena.is_editable(p));
+        let negative = out_of_sequence(n) || nested();
         let group = if negative { 0 } else { tabindex.unwrap_or(0) };
         let owner = |kind, sub| Some(Item { el, kind, sub: Some(sub), included: !negative, group, tree_pos: 0 });
         // (…a slot or a host that is a popover trigger too: its popovers in its scope, after the rest)
@@ -233,7 +240,7 @@ impl Navigator<'_> {
     }
 
     // The scope of `nodes` (a shadow root's children, a slot's assigned nodes, the document's): its candidates, an
-    // owner's contents being a scope of their own, and an editable host's no candidates at all.
+    // owner's contents being a scope of their own.
     fn scope(&mut self, owner: Option<NodeId>, nodes: &[NodeId]) -> Scope {
         let mut tree = Vec::new();
         let mut stack: Vec<NodeId> = nodes.iter().rev().copied().collect();
@@ -245,10 +252,10 @@ impl Navigator<'_> {
             if self.owned.get(&el).is_some_and(|&trigger| owner != Some(trigger)) {
                 continue;
             }
-            let editable = editing_host(self.arena, el);
             let item = on_deep_stack(|| self.classify(el));
             // (…a slot's and a host's children are theirs; a popover trigger's are its own owner's, as the trigger's are)
-            let descend = !editable && !item.as_ref().is_some_and(|x| x.owner() && !self.triggered.contains_key(&x.el));
+            // (…and what a document in design mode holds is no stop: Chrome, Firefox)
+            let descend = !design_mode_root(self.arena, el) && !item.as_ref().is_some_and(|x| x.owner() && !self.triggered.contains_key(&x.el));
             if let Some(mut item) = item {
                 item.tree_pos = tree.len();
                 tree.push(item);
@@ -347,7 +354,7 @@ impl Scope {
 
 // The element sequential navigation moves focus to from `current` (the focused element; None for none) in the document
 // `doc`, forwards or `reverse`: stepping out scope by scope from where `current` is an item, else — focused but no item
-// (not focusable, a negative tabindex, inside an editable host) — from its place in tree order, which only tells where
+// (not focusable, a negative tabindex) — from its place in tree order, which only tells where
 // the order goes on while that order IS tree order. None past its end: the user agent's own controls take focus (HTML
 // §6.6.5 "sequential focus navigation": "the user agent should transfer focus to its own controls"; Chrome leaves the
 // document, its body the active element — Firefox, with no controls in a headless window, keeps it). With nothing focused

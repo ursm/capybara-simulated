@@ -466,9 +466,22 @@ fn reveal_option_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     if crate::walk_ops::lay_out(scope, cid).is_err() {
         return;
     }
+    reveal_option(scope, cid, select, option);
+}
+// …the document laid out, where the option has a box.
+fn reveal_option(scope: &mut v8::PinScope<'_, '_>, cid: i32, select: NodeId, option: NodeId) {
     let Some(rect) = rendered_box(realm(scope, cid), option) else { return };
     let plan = reveal_plan(realm(scope, cid), select, rect);
     make(scope, cid, plan);
+}
+// …and the options selected since the last layout, each in its list box (list_box.rs `options_to_reveal`).
+pub(crate) fn reveal_selected(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
+    if realm(scope, cid).option_reveals.is_empty() {
+        return;
+    }
+    for (select, option) in realm(scope, cid).options_to_reveal() {
+        reveal_option(scope, cid, select, option);
+    }
 }
 
 // __dom.driverScrollBy(nid, dx, dy): Capybara's `scroll_to(:current, offset: [dx, dy])`.

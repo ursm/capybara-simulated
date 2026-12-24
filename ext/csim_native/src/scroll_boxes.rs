@@ -244,10 +244,12 @@ fn shown_offset(arena: &RealmArena, id: NodeId, axis: usize) -> f64 {
 }
 // …read once its realm is laid out, as a browser's is, so an offset whose content has shrunk since reads at its new end
 // (geometry.rs `reclamp_scrolls`), in the scale it is given in (`offset_scale`). One that keeps 0, which is in
-// every range, is moved by no layout but one that snaps the box (`may_snap`): the everyday read pays for none.
+// every range, is moved by no layout but one that snaps the box (`may_snap`) or shows an option selected in it
+// (list_box.rs `options_to_reveal`): the everyday read pays for none.
 fn settled_offset(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, axis: usize) -> f64 {
-    let kept = crate::dom::realm(scope, cid).get(id).map_or(0.0, |node| node.scroll[axis]);
-    if kept == 0.0 && !may_snap(scope, cid, id) || crate::walk_ops::lay_out_realm(scope, cid).is_err() {
+    let arena = crate::dom::realm(scope, cid);
+    let still = arena.get(id).is_none_or(|node| node.scroll[axis] == 0.0) && (arena.option_reveals.is_empty() || !arena.is_list_box(id));
+    if still && !may_snap(scope, cid, id) || crate::walk_ops::lay_out_realm(scope, cid).is_err() {
         return 0.0;
     }
     let arena = crate::dom::realm(scope, cid);

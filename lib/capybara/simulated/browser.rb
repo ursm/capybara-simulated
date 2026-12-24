@@ -1887,7 +1887,7 @@ module Capybara
         mark_action_baseline
         tick_real_time
         invalidate_find_cache
-        ensure_alive_after_tick(handle)
+        ensure_alive_after_tick(handle) unless handle.zero?
         play_keys('sendKeys', handle, keys.map {|k| key_atom(k) })
         drain_after_user_action
       end
@@ -2648,14 +2648,13 @@ module Capybara
         h = dom_call('activeElement').to_i
         h.zero? ? nil : h
       end
-      # Session-level keystrokes (`page.send_keys`), to the focused element — the body where none is.
+      # Session-level keystrokes (`page.send_keys`), to what is focused — in a shadow tree too — or the body where nothing
+      # is.
       def send_session_keys(keys)
-        # The keys to what is focused, as one `send_keys` — the engine reads them as an element's are (a modifier held to
-        # the end or `:null`, an array a chord: keys.rs `KeyGesture`), each key going where focus is as it is pressed;
-        # backtab Shift + Tab.
-        handle = active_element_handle
-        handle = current_document_handle if handle.nil? || handle.zero?
-        send_keys(handle, Array(keys).map {|k| k == :backtab ? [:shift, :tab] : k })
+        # The keys as one `send_keys` of no element's (handle 0) — the engine reads them as an element's are (a modifier
+        # held to the end or `:null`, an array a chord: keys.rs `KeyGesture`), each key going where focus is as it is
+        # pressed; backtab Shift + Tab.
+        send_keys(0, Array(keys).map {|k| k == :backtab ? [:shift, :tab] : k })
       end
 
       attr_reader :trace, :pending_trace, :trace_mode
@@ -13239,7 +13238,7 @@ module Capybara
           driver_action(:set, -> { "set #{describe_node_handle(handle)} = #{value.inspect[0, 80]}" }) { super }
         end
         def send_keys(handle, keys)
-          driver_action(:send_keys, -> { "send_keys #{describe_node_handle(handle)} #{keys.inspect[0, 80]}" }) { super }
+          driver_action(:send_keys, -> { "send_keys #{describe_node_handle(handle.zero? ? dom_call('activeElement').to_i : handle)} #{keys.inspect[0, 80]}" }) { super }
         end
         def select_option(handle)
           driver_action(:select, -> { "select #{describe_node_handle(handle)}" }) { super }

@@ -10,7 +10,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::close_watchers::{OrTerminated, Owner, Stop};
 use crate::toggle_tasks::Tracker;
-use crate::dom::{dom, NodeData, NodeId, RealmArena, STATE_MODAL, STATE_POPOVER_OPEN};
+use crate::dom::{dom, NodeData, NodeId, RealmArena, STATE_FULLSCREEN, STATE_MODAL, STATE_POPOVER_OPEN};
 
 // A `popover` attribute's state, of its value (none: no attribute): none, auto (empty, `auto`), hint, or manual (any other
 // value, `manual` an invalid one too) — ASCII case-insensitively. A showing popover's "opened in popover mode" is AUTO or
@@ -238,7 +238,7 @@ impl RealmArena {
 
 // What "check popover validity" refuses, and the other exceptions showing and hiding throw (the bindings' messages, by
 // these codes): no `popover`, NotSupportedError; disconnected, of a document not fully active, moved to another document,
-// a modal dialog, during another popover's show or hide, its `popover` changed while others were hidden —
+// a modal dialog, during another popover's show or hide, its `popover` changed while others were hidden, fullscreen —
 // InvalidStateError.
 const NOT_A_POPOVER: u32 = 1;
 const DISCONNECTED: u32 = 2;
@@ -248,6 +248,7 @@ const MODAL_DIALOG: u32 = 5;
 const DURING_SHOW: u32 = 6;
 const DURING_HIDE: u32 = 7;
 const TYPE_CHANGED: u32 = 8;
+const FULLSCREEN: u32 = 9;
 
 // HTML "check popover validity" of `el`, expected to be showing or not, in `expected_doc` where given: Ok(true) where it
 // may be shown or hidden, Ok(false) where it already is as asked, the exception it throws otherwise. A showing popover
@@ -276,6 +277,9 @@ fn check_validity(scope: &mut v8::PinScope<'_, '_>, el: NodeId, expected_showing
     }
     if n.is_html_named("dialog") && n.state & STATE_MODAL != 0 {
         return Err(MODAL_DIALOG);
+    }
+    if n.state & STATE_FULLSCREEN != 0 {
+        return Err(FULLSCREEN);
     }
     Ok(true)
 }

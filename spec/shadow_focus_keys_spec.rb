@@ -23,4 +23,31 @@ RSpec.describe 'keys to a focused element in a shadow tree' do
       ['a', ['keydown:a', 'keypress:a', 'keyup:a']]
     )
   end
+  it 'sends the session\'s keys to the document element of a document with no body' do
+    session = simulated_session(->(_env) { [200, {'content-type' => 'image/svg+xml'}, ['<svg xmlns="http://www.w3.org/2000/svg"/>']] })
+    session.visit '/'
+    session.execute_script("document.addEventListener('keydown', (e) => { document.documentElement.setAttribute('at', e.target.nodeName) })")
+    session.send_keys 'a'
+    expect(session.evaluate_script("document.documentElement.getAttribute('at')")).to eq('svg')
+  end
+
+  # (…the session's own keys too, a host that takes focus itself taking none from the tree it holds: Chrome, Firefox)
+  it 'types the session\'s keys into the focused input of a closed tree, its host focusable' do
+    s = simulated_session(->(_env) {
+      [200, {'content-type' => 'text/html'}, [<<~HTML]]
+        <!DOCTYPE html><meta charset="utf-8"><div id="host" tabindex="0"></div>
+        <script>
+          const root = host.attachShadow({mode: 'closed'});
+          root.innerHTML = '<input><input>';
+          root.firstChild.focus();
+          const state = () => [root.activeElement === root.lastChild ? 'second' : 'first', ...[...root.children].map((i) => i.value)];
+        </script>
+      HTML
+    })
+    s.visit '/'
+    s.send_keys 'a'
+    s.send_keys :tab
+    s.send_keys 'b'
+    expect(s.evaluate_script('state()')).to eq(['second', 'a', 'b'])
+  end
 end

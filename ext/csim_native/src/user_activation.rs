@@ -171,12 +171,14 @@ fn consume_activation(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallb
 
 // What `showPicker()` refuses with (HTML's showPicker steps), in their order: a control that is not mutable — disabled
 // (an InvalidStateError), read-only — a document cross-origin with its top-level one (a SecurityError: a pure origin
-// compare, `document.domain` relaxing nothing; a file or a colour input exempt), and no transient activation (a
-// NotAllowedError); none consumes it.
+// compare, `document.domain` relaxing nothing; a file or a colour input exempt), no transient activation (a
+// NotAllowedError), and a select not being rendered (a NotSupportedError) — in contents `content-visibility: hidden`
+// skips too, as WPT and Chrome have it; none consumes it.
 const PICKER_DISABLED: u32 = 1;
 const PICKER_READ_ONLY: u32 = 2;
 const PICKER_CROSS_ORIGIN: u32 = 3;
 const PICKER_NO_ACTIVATION: u32 = 4;
+const PICKER_NOT_RENDERED: u32 = 5;
 // __dom.showPickerRefusal(control) -> the refusal (`PICKER_*`) of a `showPicker()` of the control, or 0 — its window's
 // activation consumed.
 fn show_picker_refusal(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -196,7 +198,14 @@ fn show_picker_refusal(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     if !exempt && top != cid && arena.origin_key_of(top) != arena.origin_key_of(cid) {
         return rv.set_uint32(PICKER_CROSS_ORIGIN);
     }
-    rv.set_uint32(if realm(scope, cid).consume_activation(cid) { 0 } else { PICKER_NO_ACTIVATION });
+    if !arena.transiently_activated(cid) {
+        return rv.set_uint32(PICKER_NO_ACTIVATION);
+    }
+    if !input && crate::rendered::rendered_in(scope, cid, id, true, true) == Some(false) {
+        return rv.set_uint32(PICKER_NOT_RENDERED);
+    }
+    realm(scope, cid).consume_activation(cid);
+    rv.set_uint32(0);
 }
 
 #[cfg(test)]

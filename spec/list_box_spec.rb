@@ -364,4 +364,50 @@ RSpec.describe 'a select under a user', :engine_global do
       expect([picked, scroll_top('long')]).to eq(['l1', 1])
     end
   end
+  describe 'scrolled by a script' do
+    it 'shows the option a script selects, by an index, a value or the option itself' do
+      js('long.selectedIndex = 7')
+      expect(scroll_top('long')).to eq(4)
+      # (…one in view already moves nothing)
+      js('long.selectedIndex = 6')
+      expect(scroll_top('long')).to eq(4)
+      js("long.value = 'b1'")
+      expect(scroll_top('long')).to eq(1)
+      js('l1.selected = false; l11.selected = true')
+      expect(scroll_top('long')).to eq(8)
+      # (…of the last selection made before the box is looked at, the first of the options selected: Chrome)
+      js('l0.selected = true')
+      expect(scroll_top('long')).to eq(0)
+      js('long.scrollTop = 1000; long.selectedIndex = 0')
+      expect(scroll_top('long')).to eq(0)
+    end
+
+    it 'shows the option selected as the list box is first shown' do
+      js("l9.setAttribute('selected', ''); const copy = long.cloneNode(true); copy.id = 'copy'; long.replaceWith(copy)")
+      expect(scroll_top('copy')).to eq(6)
+    end
+
+    it 'shows it in a frame, laid out after its page' do
+      js(<<~JS)
+        const frame = document.createElement('iframe');
+        frame.id = 'frame';
+        frame.srcdoc = `<select id=s size=3>${Array.from({length: 12}, (_, i) => `<option${i === 9 ? ' selected' : ''}>${i}`).join('')}</select>`;
+        document.body.append(frame);
+      JS
+      session.document.synchronize(2) do
+        ready = session.evaluate_script("frame.contentDocument?.getElementById('s')?.options.length === 12 && document.body.offsetHeight > 0")
+        raise Capybara::ElementNotFound unless ready
+      end
+      box = "frame.contentDocument.getElementById('s')"
+      expect(session.evaluate_script("Math.round(#{box}.scrollTop / #{box}.options[0].offsetHeight)")).to eq(7)
+    end
+
+    it 'leaves what the user scrolled to at a pick there, and the page where it is' do
+      js("long.scrollTop = long.options[0].offsetHeight * 5; long.options[0].selected = true; document.body.style.paddingTop = '3000px'")
+      expect([scroll_top('long'), session.evaluate_script('scrollY')]).to eq([0, 0])
+      js('long.scrollTop = long.options[0].offsetHeight * 5')
+      session.find('#l6').click(:control)
+      expect([picked, scroll_top('long')]).to eq(['l0,l6', 5])
+    end
+  end
 end

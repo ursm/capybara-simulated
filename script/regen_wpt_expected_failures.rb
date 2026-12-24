@@ -211,7 +211,72 @@ IN_SCOPE_NOTES = {
     '2026-12-22). Re-check when the test or the text changes.',
   **%w[003-cross-origin 003-same-origin 004-cross-origin 004-same-origin].to_h {|name| ["intersection-observer/transformed-iframe-#{name}.html", TARGET_IN_A_FRAME_ON_EDGE] },
   'html/browsers/the-window-object/close-method.window.js' => PAGEHIDE_OF_INITIAL_ABOUT_BLANK,
-  'html/browsers/the-window-object/self-et-al.window.js' => PAGEHIDE_OF_INITIAL_ABOUT_BLANK
+  'html/browsers/the-window-object/self-et-al.window.js' => PAGEHIDE_OF_INITIAL_ABOUT_BLANK,
+  'clipboard-apis/async-navigator-clipboard-basics.https.html' =>
+    'IN SCOPE, against the test: `write()` of two items fails there, and one of an image that is none is a TypeError. ' \
+    'Current Clipboard APIs "write(data)": "If data\'s size is greater than 1, and the current operating system does ' \
+    'not support multiple native clipboard items on the system clipboard, then add data[0] to dataList"; and "If ' \
+    'sanitization was attempted and was not successfully completed, then … Reject p with "NotAllowedError"" ' \
+    '(w3c/clipboard-apis#235, open: each engine has an error of its own). Measured 2026-12-24. Re-check when the test ' \
+    'or the text changes.',
+  'clipboard-apis/async-write-image-read-image.https.html' =>
+    'IN SCOPE, against the test: a DataError for an image that does not decode, where Clipboard APIs "write(data)" ' \
+    'says "If sanitization was attempted and was not successfully completed, then … Reject p with "NotAllowedError" ' \
+    'DOMException in realm" (w3c/clipboard-apis#235, open). Re-check when the test or the text changes.',
+  'clipboard-apis/clipboard-item.https.html' =>
+    'IN SCOPE, against the test: it makes a ClipboardItem of the key "not a/real type". Current Clipboard APIs, the ' \
+    'constructor steps: "Let mimeType be the result of parsing a MIME type given key. … If mimeType is failure, then ' \
+    'throw a TypeError" — a space is no HTTP token code point. Firefox throws it, Chrome takes the key (measured ' \
+    '2026-12-24). Re-check when the test or the text changes.',
+  'clipboard-apis/permissions/readText-granted.https.html' =>
+    'IN SCOPE, against the test: `readText()` of an empty clipboard succeeds there. Current Clipboard APIs ' \
+    '"readText()" ends in "Reject p with "NotFoundError" DOMException in realm" where no representation is text; ' \
+    'Chrome and Firefox resolve with the empty string (measured 2026-12-24). Re-check when the test or the text ' \
+    'changes.',
+  'html/semantics/forms/the-button-element/active-onblur.html' =>
+    'IN SCOPE, against the test: it asserts that `document.querySelector(\':active\')` is the button Space is held on, ' \
+    'and says of itself "This behavior is not explicitly specified". HTML has a button "in a formal activation state" ' \
+    'be "being activated", and notes ":active also matches flat tree ancestors of elements that are being activated" ' \
+    '— so the first match is the `html` element, as under a pointer. Re-check when the test or the text changes.',
+  'html/semantics/forms/the-input-element/input-type-change-value.html' =>
+    'IN SCOPE, against the test: it asserts that a color input\'s "#000000", never set, is "" as its type becomes ' \
+    'text. Current HTML "update an input element\'s type" changes the value only where the old state\'s or the new ' \
+    'one\'s `value` is in another mode than "value", and ends in "Invoke the value sanitization algorithm", which ' \
+    'leaves "#000000" a text input\'s value: the color state\'s own sanitization had set it. Chrome keeps it, Firefox ' \
+    'does not (measured 2026-12-24). Re-check when the test or the text changes.',
+  'html/semantics/interactive-elements/the-dialog-element/dialog-focus-previous-outside.html' =>
+    'IN SCOPE, against the test: it asserts that closing a dialog in a shadow tree restores the focus from a button ' \
+    'slotted into it. Current HTML "close the dialog" restores it only "If subject\'s node document\'s focused area of ' \
+    'the document\'s DOM anchor is a shadow-including inclusive descendant of subject, or wasModal is true", and a ' \
+    'slotted element is a descendant of the host, not of the dialog. Chrome and Firefox restore it (measured ' \
+    '2026-12-24). Re-check when the test or the text changes.',
+  'html/semantics/interactive-elements/the-dialog-element/dialog-showModal.html' =>
+    'IN SCOPE, against the test: "the most recently opened is rendered on top" has a dialog whose `open` attribute was ' \
+    'removed go on top as `showModal()` shows it again. Current HTML "show a modal dialog": "If subject\'s node document\'s ' \
+    'top layer does not already contain subject, then add an element to the top layer given subject" — it is in it still, ' \
+    'where it was. Chrome and Firefox keep it there too (measured 2026-12-24). Re-check when the test or the text changes.',
+  'html/semantics/popovers/light-dismiss-remove-target.html' =>
+    'IN SCOPE, against the test: it asserts that a popover stays open as the target of a `pointerdown` is removed by ' \
+    'its listener. Current HTML "light dismiss open popovers" sets the "popover pointerdown target" at the ' \
+    'pointerdown and, at the pointerup, "Let sameTarget be true if ancestor is document\'s popover pointerdown target" ' \
+    '— null for both, outside every popover — then hides. Firefox hides it, Chrome does not (measured 2026-12-24). ' \
+    'Re-check when the test or the text changes.',
+  'html/semantics/popovers/popover-light-dismiss-contextmenu.html' =>
+    'IN SCOPE, against the test: it asserts that a popover a `contextmenu` listener shows survives the `pointerup` of ' \
+    'that press. Current HTML "light dismiss open popovers" has no word of a button: "set document\'s popover ' \
+    'pointerdown target to the result of running topmost clicked popover" is skipped at the pointerdown, no popover ' \
+    'being open yet, and the pointerup finds the same null target and hides it. Firefox hides it, Chrome does not ' \
+    '(measured 2026-12-24). Re-check when the test or the text changes.',
+  'html/semantics/popovers/popover-events.html' =>
+    'IN SCOPE, against the test: "The toggle event is still fired if the popover is removed during focus/blur" ' \
+    'expects two `toggle` events. Current HTML "queue a popover toggle event task" coalesces them: where the tracker ' \
+    'is not null, "Set oldState to element\'s popover toggle task tracker\'s old state" and "Remove element\'s popover ' \
+    'toggle task tracker\'s task from its task queue" — one event. Firefox fires one (measured 2026-12-24). Re-check ' \
+    'when the test or the text changes.',
+  'html/semantics/popovers/popover-remove-attribute-during-focusing-steps.html' =>
+    'IN SCOPE, against the test: it expects two `toggle` events of a popover hidden in its own focusing steps, which ' \
+    'current HTML "queue a popover toggle event task" coalesces into one (see popover-events.html). Re-check when the ' \
+    'test or the text changes.'
 }.freeze
 
 files = WptRunner.test_files

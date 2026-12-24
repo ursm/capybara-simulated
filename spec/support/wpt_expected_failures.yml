@@ -21,12 +21,24 @@ IndexedDB/file_support.sub.html:
 - Composed slices of a file can be stored and retrieved from IndexedDB
 - Saves and loads back File objects from IndexedDB
 - Sliced file can be stored and retrieved from IndexedDB
+# IN SCOPE, against the test: `write()` of two items fails there, and one of an image that is none is a TypeError.
+# Current Clipboard APIs "write(data)": "If data's size is greater than 1, and the current operating system does not
+# support multiple native clipboard items on the system clipboard, then add data[0] to dataList"; and "If
+# sanitization was attempted and was not successfully completed, then … Reject p with "NotAllowedError""
+# (w3c/clipboard-apis#235, open: each engine has an error of its own). Measured 2026-12-24. Re-check when the test or
+# the text changes.
 clipboard-apis/async-navigator-clipboard-basics.https.html:
-- navigator.clipboard.readText() succeeds
 - navigator.clipboard.write([>1 ClipboardItems]) fails (not implemented)
 - navigator.clipboard.write(image/png DOMString) fails
+# IN SCOPE, against the test: a DataError for an image that does not decode, where Clipboard APIs "write(data)" says
+# "If sanitization was attempted and was not successfully completed, then … Reject p with "NotAllowedError"
+# DOMException in realm" (w3c/clipboard-apis#235, open). Re-check when the test or the text changes.
 clipboard-apis/async-write-image-read-image.https.html:
 - Verify write error on malformed data [image/png ClipboardItem]
+# IN SCOPE, against the test: it makes a ClipboardItem of the key "not a/real type". Current Clipboard APIs, the
+# constructor steps: "Let mimeType be the result of parsing a MIME type given key. … If mimeType is failure, then
+# throw a TypeError" — a space is no HTTP token code point. Firefox throws it, Chrome takes the key (measured
+# 2026-12-24). Re-check when the test or the text changes.
 clipboard-apis/clipboard-item.https.html:
 - ClipboardItem({string, Blob}) succeeds with different types
 - getType(DOMString invalid type) converts DOMString to Blob
@@ -69,6 +81,9 @@ clipboard-apis/permissions-policy/clipboard-read/clipboard-read-enabled-by-permi
     allow="clipboard-write" attribute
 ? clipboard-apis/permissions-policy/clipboard-write/clipboard-write-enabled-by-permissions-policy-cross-origin-tentative.https.sub.html
 : - Permissions-Policy header clipboard-write=* allows cross-origin iframes.
+# IN SCOPE, against the test: `readText()` of an empty clipboard succeeds there. Current Clipboard APIs "readText()"
+# ends in "Reject p with "NotFoundError" DOMException in realm" where no representation is text; Chrome and Firefox
+# resolve with the empty string (measured 2026-12-24). Re-check when the test or the text changes.
 clipboard-apis/permissions/readText-granted.https.html:
 - navigator.clipboard.readText() succeeds when permission granted
 content-security-policy/connect-src/connect-src-webtransport-allowed.sub.https.html:
@@ -7774,8 +7789,6 @@ css/css-scroll-anchoring/abspos-in-multicol-002.html:
 - Anchoring with text wrapping changes.
 css/css-scroll-anchoring/abspos-in-multicol-003.html:
 - Anchoring with text wrapping changes.
-css/css-scroll-anchoring/fullscreen-crash.html:
-- "[crashtest] never dropped test-wait"
 css/css-scroll-anchoring/reading-scroll-forces-anchoring.html:
 - Reading scroll position forces scroll anchoring adjustment.
 - "[harness] ERROR"
@@ -8860,20 +8873,6 @@ dom/events/scrolling/wheel-event-transactions-target-resize.html:
 - Resize the initial target and use a passive:false listener
 - Resize the initial target and use a passive:true listener
 dom/idlharness.window.js:
-- 'Document interface: attribute fullscreen'
-- 'Document interface: attribute fullscreenEnabled'
-- 'Document interface: new Document() must inherit property "fullscreen" with the
-  proper type'
-- 'Document interface: new Document() must inherit property "fullscreenEnabled" with
-  the proper type'
-- 'Document interface: xmlDoc must inherit property "fullscreen" with the proper type'
-- 'Document interface: xmlDoc must inherit property "fullscreenEnabled" with the proper
-  type'
-- 'Element interface: calling requestFullscreen(optional FullscreenOptions) on element
-  with too few arguments must throw TypeError'
-- 'Element interface: element must inherit property "requestFullscreen(optional FullscreenOptions)"
-  with the proper type'
-- 'Element interface: operation requestFullscreen(optional FullscreenOptions)'
 - Stringification of new XSLTProcessor()
 - XSLTProcessor interface object length
 - XSLTProcessor interface object name
@@ -8949,7 +8948,6 @@ dom/nodes/moveBefore/selection-preserve.html:
 - moveBefore anchor node moved up to expand selection and absorb nodes
 - moveBefore focus node moved up to shrink selection and exclude nodes; focus node
   gets reset
-- moveBefore move intersecting nodes out of a selection
 - moveBefore resets selection that enters a subtree, when the whole selection is moved
 - moveBefore selection is not preserved, especially when underlying range gets inverted
 - moveBefore should not reset selection with preceding text
@@ -9045,8 +9043,6 @@ editing/other/delete-in-last-list-item-when-parent-list-is-editing-host.html:
 - Delete in "<ul contenteditable><ul><li>{}</li></ul></ul>"
 editing/other/delete-in-shadow-hosted-in-body.html:
 - "<div contenteditable> in shadow of the <body>"
-- "<input> in shadow of the <body>"
-- "<textarea> in shadow of the <body>"
 editing/other/delete-without-unwrapping-first-line-of-child-block.html:
 - Backspace at <b><br></b><div id="child">[]def<br>ghi</div>
 - Backspace at <b>\\n</b><div id="child">[]def<br>ghi</div>
@@ -62085,55 +62081,25 @@ html/semantics/forms/form-submission-0/form-double-submit-requestsubmit.html:
   true, preventDefault: false, passSubmitter: true'
 - 'test runTest2 with submitterType: input, callRequestSubmit: true, callSubmit: true,
   preventDefault: false, passSubmitter: true'
+# IN SCOPE, against the test: it asserts that `document.querySelector(':active')` is the button Space is held on, and
+# says of itself "This behavior is not explicitly specified". HTML has a button "in a formal activation state" be
+# "being activated", and notes ":active also matches flat tree ancestors of elements that are being activated" — so
+# the first match is the `html` element, as under a pointer. Re-check when the test or the text changes.
 html/semantics/forms/the-button-element/active-onblur.html:
 - Buttons should clear :active when the user tabs away from them while holding spacebar.
-html/semantics/forms/the-input-element/checkable-active-onblur-with-click.html:
-- Checkboxes should clear :active when the user tabs away from them while pressing
-  it with a pointing device
-- Checkboxes should clear :active when the user tabs away from them while pressing
-  the following label with a pointing device
-- Checkboxes should clear :active when the user tabs away from them while pressing
-  the parent label with a pointing device
-- Radios should clear :active when the user tabs away from them while pressing it
-  with a pointing device
-- Radios should clear :active when the user tabs away from them while pressing the
-  following label with a pointing device
-- Radios should clear :active when the user tabs away from them while pressing the
-  parent label with a pointing device
-html/semantics/forms/the-input-element/checkable-active-onblur.html:
-- Checkboxes should clear :active when the user tabs away from them while holding
-  spacebar.
-- Radios should clear :active when the user tabs away from them while holding spacebar.
 html/semantics/forms/the-input-element/color.window.js:
 - "[harness] ERROR"
 - "[harness] no subtests"
+# IN SCOPE, against the test: it asserts that a color input's "#000000", never set, is "" as its type becomes text.
+# Current HTML "update an input element's type" changes the value only where the old state's or the new one's `value`
+# is in another mode than "value", and ends in "Invoke the value sanitization algorithm", which leaves "#000000" a
+# text input's value: the color state's own sanitization had set it. Chrome keeps it, Firefox does not (measured
+# 2026-12-24). Re-check when the test or the text changes.
 html/semantics/forms/the-input-element/input-type-change-value.html:
 - With focus
 - Without focus
 html/semantics/forms/the-input-element/range-list-nonexistent.html:
 - "== html/semantics/forms/the-input-element/range-tick-marks-05-ref.html"
-html/semantics/forms/the-input-element/selection-pointer.html:
-- Selecting texts across <input type=button> should not cancel selection
-- Selecting texts across <input type=checkbox> should not cancel selection
-- Selecting texts across <input type=color> should not cancel selection
-- Selecting texts across <input type=date> should not cancel selection
-- Selecting texts across <input type=datetime-local> should not cancel selection
-- Selecting texts across <input type=email> should not cancel selection
-- Selecting texts across <input type=file> should not cancel selection
-- Selecting texts across <input type=image> should not cancel selection
-- Selecting texts across <input type=month> should not cancel selection
-- Selecting texts across <input type=number> should not cancel selection
-- Selecting texts across <input type=password> should not cancel selection
-- Selecting texts across <input type=radio> should not cancel selection
-- Selecting texts across <input type=range> should not cancel selection
-- Selecting texts across <input type=reset> should not cancel selection
-- Selecting texts across <input type=search> should not cancel selection
-- Selecting texts across <input type=submit> should not cancel selection
-- Selecting texts across <input type=tel> should not cancel selection
-- Selecting texts across <input type=text> should not cancel selection
-- Selecting texts across <input type=time> should not cancel selection
-- Selecting texts across <input type=url> should not cancel selection
-- Selecting texts across <input type=week> should not cancel selection
 html/semantics/forms/the-select-element/customizable-select-listbox/customizable-select-listbox-appearance-focused.html:
 - "== html/semantics/forms/the-select-element/customizable-select-listbox/customizable-select-listbox-appearance-focused-ref.html"
 html/semantics/forms/the-select-element/customizable-select-listbox/customizable-select-listbox-appearance-grid.html:
@@ -62448,10 +62414,6 @@ html/semantics/forms/the-select-element/select-multiple-resize-does-not-autoscro
 - Resizing <select multiple> should not autoscroll the listbox.
 html/semantics/forms/the-select-element/select-multiple-size-1.html:
 - "!= html/semantics/forms/the-select-element/select-multiple-size-1-ref.html"
-html/semantics/forms/the-select-element/show-picker-being-cv-hidden.html:
-- select showPicker() throws when content-visibility hidden
-html/semantics/forms/the-select-element/show-picker-being-rendered.html:
-- select showPicker() throws when not being rendered
 html/semantics/forms/the-textarea-element/textarea-placeholder-lineheight.html:
 - Bounding rect height for textarea must be the same as line-height
 html/semantics/interactive-elements/the-details-element/details-toggle-source.html:
@@ -62466,19 +62428,14 @@ html/semantics/interactive-elements/the-dialog-element/backdrop-inherits.html:
 - "== html/semantics/interactive-elements/the-dialog-element/backdrop-inherits-ref.html"
 html/semantics/interactive-elements/the-dialog-element/backdrop-stacking-order.html:
 - "== html/semantics/interactive-elements/the-dialog-element/backdrop-stacking-order-ref.html"
-html/semantics/interactive-elements/the-dialog-element/dialog-canceling.html:
-- Modal dialogs should close when the escape key is pressed.
+# IN SCOPE, against the test: it asserts that closing a dialog in a shadow tree restores the focus from a button
+# slotted into it. Current HTML "close the dialog" restores it only "If subject's node document's focused area of the
+# document's DOM anchor is a shadow-including inclusive descendant of subject, or wasModal is true", and a slotted
+# element is a descendant of the host, not of the dialog. Chrome and Firefox restore it (measured 2026-12-24).
+# Re-check when the test or the text changes.
 html/semantics/interactive-elements/the-dialog-element/dialog-focus-previous-outside.html:
 - Focus restore should occur when the focused element is slotted into a dialog.
-html/semantics/interactive-elements/the-dialog-element/dialog-focusability.html:
-- The dialog element itself should not be keyboard focusable.
-html/semantics/interactive-elements/the-dialog-element/dialog-focusing-steps-inert.html:
-- 'dialog.showModal(): focusing steps should apply focus fixup rule when dialog is
-  inert'
 html/semantics/interactive-elements/the-dialog-element/dialog-form-submission.html:
-- "[harness] ERROR"
-- calling form.submit() in click handler of submit button should start the submission
-  synchronously
 - input image button should return the coordinates
 html/semantics/interactive-elements/the-dialog-element/dialog-light-dismiss-pointer-capture.html:
 - Light dismiss on dialog with touch input with pointer capture.
@@ -62488,33 +62445,22 @@ html/semantics/interactive-elements/the-dialog-element/dialog-overlay.html:
 - Opening and closing a modal dialog changes computed overlay to 'auto' and back to
   'none'
 - dialog computed overlay initially 'none'
+# IN SCOPE, against the test: "the most recently opened is rendered on top" has a dialog whose `open` attribute was
+# removed go on top as `showModal()` shows it again. Current HTML "show a modal dialog": "If subject's node
+# document's top layer does not already contain subject, then add an element to the top layer given subject" — it is
+# in it still, where it was. Chrome and Firefox keep it there too (measured 2026-12-24). Re-check when the test or
+# the text changes.
 html/semantics/interactive-elements/the-dialog-element/dialog-showModal.html:
 - when opening multiple dialogs, the most recently opened is rendered on top
-html/semantics/interactive-elements/the-dialog-element/inert-node-is-unselectable.html:
-- Test that inert nodes cannot be selected. The test passes if the only text you can
-  select is inside the dialog.
-html/semantics/interactive-elements/the-dialog-element/inertness-with-modal-dialogs-and-iframes.html:
-- Modal dialog in the inner iframe marks outer nodes in that iframe as inert.
-- Modal dialog in the main document marks outer nodes as inert. Contents of the outer
-  iframe aren't marked as inert.
-- Modal dialog in the outer iframe marks outer nodes in that iframe as inert.
-- Modal dialogs in both iframes mark outer nodes in these iframes as inert.
-- Modal dialogs in the main document and both iframes mark outer nodes as inert. Contents
-  of the outer iframe aren't marked as inert.
-- Modal dialogs in the main document and inner iframe mark outer nodes as inert. Contents
-  of the outer iframe aren't marked as inert.
-- Modal dialogs in the main document and outer iframe mark outer nodes as inert. Contents
-  of the outer iframe aren't marked as inert.
 html/semantics/interactive-elements/the-dialog-element/modal-dialog-generated-content.html:
 - "== html/semantics/interactive-elements/the-dialog-element/modal-dialog-generated-content-ref.html"
 html/semantics/interactive-elements/the-dialog-element/modal-dialog-in-replaced-renderer.html:
 - "== html/semantics/interactive-elements/the-dialog-element/modal-dialog-in-replaced-renderer-ref.html"
-html/semantics/interactive-elements/the-dialog-element/modal-dialog-in-visibility-hidden.html:
-- 'Modal dialog should have visibility: visible by default in UA sheet'
-html/semantics/interactive-elements/the-dialog-element/modal-dialog-selection.html:
-- By default, text inside a modal dialog can be selected
-html/semantics/popovers/light-dismiss-event-ordering.html:
-- Tests the order of pointer/mouse events during popover light dismiss.
+# IN SCOPE, against the test: it asserts that a popover stays open as the target of a `pointerdown` is removed by its
+# listener. Current HTML "light dismiss open popovers" sets the "popover pointerdown target" at the pointerdown and,
+# at the pointerup, "Let sameTarget be true if ancestor is document's popover pointerdown target" — null for both,
+# outside every popover — then hides. Firefox hides it, Chrome does not (measured 2026-12-24). Re-check when the test
+# or the text changes.
 html/semantics/popovers/light-dismiss-remove-target.html:
 - Light dismiss should still happen if the clicked element is removed during pointerdown.
 html/semantics/popovers/popover-alignment-002.html:
@@ -62523,6 +62469,11 @@ html/semantics/popovers/popover-anchor-multicol-display.html:
 - ".target 1"
 html/semantics/popovers/popover-backdrop-appearance.html:
 - "== html/semantics/popovers/popover-backdrop-appearance-ref.html"
+# IN SCOPE, against the test: "The toggle event is still fired if the popover is removed during focus/blur" expects
+# two `toggle` events. Current HTML "queue a popover toggle event task" coalesces them: where the tracker is not
+# null, "Set oldState to element's popover toggle task tracker's old state" and "Remove element's popover toggle task
+# tracker's task from its task queue" — one event. Firefox fires one (measured 2026-12-24). Re-check when the test or
+# the text changes.
 html/semantics/popovers/popover-events.html:
 - The toggle event is still fired if the popover is removed during focus/blur
 html/semantics/popovers/popover-focus-5.html:
@@ -62536,10 +62487,13 @@ html/semantics/popovers/popover-focus-5.html:
   button adjacent to invoker, using popovertargetelement
 html/semantics/popovers/popover-focus-inert-invoker.html:
 - Popover focus navigation with an inert invoker
-html/semantics/popovers/popover-focus-slotted.html:
-- Tabbing forward out of a <slot popover> should not hang.
 html/semantics/popovers/popover-hidden-appearance.html:
 - "== compat/green-ref.html (reference not vendored)"
+# IN SCOPE, against the test: it asserts that a popover a `contextmenu` listener shows survives the `pointerup` of
+# that press. Current HTML "light dismiss open popovers" has no word of a button: "set document's popover pointerdown
+# target to the result of running topmost clicked popover" is skipped at the pointerdown, no popover being open yet,
+# and the pointerup finds the same null target and hides it. Firefox hides it, Chrome does not (measured 2026-12-24).
+# Re-check when the test or the text changes.
 html/semantics/popovers/popover-light-dismiss-contextmenu.html:
 - Popovers should not be light dismissed during contextmenu event.
 html/semantics/popovers/popover-light-dismiss-scroll-within.html:
@@ -62555,32 +62509,17 @@ html/semantics/popovers/popover-overlay.html:
 - dialog.showModal() should put popover dialog in top layer
 - dialog.showPopover() should put popover dialog in top layer
 - div.showPopover() should put popover div in top layer
+# IN SCOPE, against the test: it expects two `toggle` events of a popover hidden in its own focusing steps, which
+# current HTML "queue a popover toggle event task" coalesces into one (see popover-events.html). Re-check when the
+# test or the text changes.
 html/semantics/popovers/popover-remove-attribute-during-focusing-steps.html:
 - Remove popover attribute during the popover focusing steps
 html/semantics/popovers/popover-self-invoke.html:
 - touch on a popover button that is its own target should open it.
-html/semantics/popovers/popover-top-layer-combinations.html:
-- 'Popover combination: Fullscreen Open Non-modal Popover Dialog'
-- 'Popover combination: Fullscreen Popover'
-- 'Popover combination: Fullscreen Popover Dialog'
-html/semantics/popovers/popover-top-layer-interactions.html:
-- A Fullscreen Element should *not* close a Fullscreen Element.
-- A Fullscreen Element should *not* close a Modal Dialog.
-- A Fullscreen Element should close a Popover.
-- A Modal Dialog should *not* close a Fullscreen Element.
-- A Popover should *not* close a Fullscreen Element.
 html/semantics/popovers/popover-top-layer-nesting-hints.html:
-- Nested auto/hint ancestors with fullscreen
 - Nested auto/hint ancestors, target is auto with fullscreen
-- Single popover=hint ancestor with fullscreen
 - Unrelated hint, target=auto with fullscreen
 - Unrelated hint, target=hint with fullscreen
-html/semantics/popovers/popover-top-layer-nesting.html:
-- Nested popover=auto ancestors with fullscreen
-- Nested popover=auto ancestors, target is outer with fullscreen
-- Single popover=auto ancestor with fullscreen
-- Single popover=manual ancestor with fullscreen
-- Top layer inside of nested element with fullscreen
 html/semantics/scripting-1/the-script-element/css-module/load-error-events.html:
 - "[harness] ERROR"
 - "[harness] no subtests"
@@ -63329,9 +63268,6 @@ resource-timing/workerStart-tao-protected.https.html:
   is a TAO match
 resource-timing/worklet-rt-entries.https.html:
 - Worklets should generate Resource Timing Entries
-selection/anchor-removal.html:
-- anchorNode snaps up to parent when removed (no asserts)
-- anchorNode snaps up to parent when removed (with asserts)
 selection/bidi/modify-extend-by-character.html:
 - 'LTR-RTL context in LTR paragraph: extend left 3 chars'
 - 'LTR-RTL context in LTR paragraph: extend right 3 chars'
@@ -63376,30 +63312,14 @@ selection/contenteditable/collapse.html:
 - Selection.collapse() must succeed for the descendant
 selection/crashtests/selectall-and-find-svg-text-on-selectstart.html:
 - "[crashtest] never dropped test-wait"
-selection/drag-selection-extend-to-user-select-none.html:
-- Select user-select:text content and then extend selection to the next user-select:text
-  element by crossing the user-select:none element.
-- Select user-select:text content and then extend selection to user-select:none content.
-- Text with user-select:text is selectable even if it is inside a user-select:none
-  element.
-selection/extend-selection-in-shadow-tree.html:
-- Extend selection in shadow tree
 selection/fire-selectionchange-event-on-document-if-textcontrol-element-is-in-shadow-tree.html:
 - selectionchange event fired on the document in case TextControl element is in Shadow
   Tree
 selection/script-and-style-elements.html:
 - 'Selection: STYLE and SCRIPT elements should be included in Selection.toString()
   if they are display!=none'
-selection/selection-content-visibility-hidden.html:
-- 'Text with content-visibility: hidden is not selected'
-selection/selection-direction-on-single-click.html:
-- direction returns "none" when the selection is collapsed
-selection/textcontrols/focus.html:
-- focus() should cancel selection extension by pointer device
 selection/toString-user-select-none.html:
-- 'Selection.toString() excludes basic user-select: none content'
 - 'Selection.toString() excludes nested user-select: none content'
-- Selection.toString() includes selectable children in unselectable container
 selection/user-select-on-input-and-contenteditable.html:
 - selection for all
 - selection for auto
@@ -63640,20 +63560,11 @@ shadow-dom/HighlightRegistry-highlightsFromPoint.html:
   inside a shadow tree in the right order.
 shadow-dom/execcommand-insertList-in-shadow.html:
 - Toggle off List for all the child nodes in the ShadowRoot
-shadow-dom/focus/click-focus-slot-ancestor.html:
-- Select on non-focusable non-editable slot in a contenteditable shadow DOM and inside
-  focusable div will select text
-- Select on non-focusable slot inside focusable div will select text
 shadow-dom/focus/focus-slot-box-generated-tabindex-0.html:
 - slot with tabindex=0 that generates a box should be focusable
-shadow-dom/focus/text-selection-with-delegatesFocus-on-slotted-content.html:
-- select slotted text in shadow root with delegatesFocus.
 shadow-dom/focus/text-selection-with-delegatesFocus-text-control.html:
 - shadow root has selectable text when focus is delegated. Selection goes to text
   control if it is the delegated focusable area.
-shadow-dom/focus/text-selection-with-delegatesFocus.html:
-- shadow root has selectable text when focus is delegated
-- shadow root has selectable text when focus is not delegated
 shadow-dom/layout-slot-no-longer-assigned.html:
 - "== shadow-dom/reference/empty.html (both renderings blank)"
 shadow-dom/layout-slot-no-longer-fallback.html:

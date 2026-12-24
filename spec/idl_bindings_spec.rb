@@ -1121,7 +1121,7 @@ RSpec.describe 'IDL bindings' do
   it 'marks only the [Unscopable] members of each interface' do
     got = outcome('[Document, DocumentFragment, Element].map((i) => Object.keys(i.prototype[Symbol.unscopables]).sort())')
     expect(got).to eq([
-      %w[append prepend replaceChildren],
+      %w[append fullscreen prepend replaceChildren],
       %w[append prepend replaceChildren],
       %w[after append before prepend remove replaceChildren replaceWith slot]
     ])

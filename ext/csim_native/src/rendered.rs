@@ -347,6 +347,17 @@ pub(crate) fn continues_word(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '\'' | '\u{2019}' | '_')
 }
 
+// Who the rendered text is read for: `innerText`, or a driver; the selection's stringifier (Selection API: "the rendered
+// text"), which reads nothing unselectable — a `user-select: none`'s, an inert node's — Chrome and Firefox; or a copy,
+// which besides reads the flat tree, an image as its `alt`, and the text without its `text-transform`, a no-break space a
+// plain one (Chrome's and Firefox's; Firefox's stringifier too but for the flat tree, not Chrome's).
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Reading {
+    InnerText,
+    Selection,
+    Copy,
+}
+
 // The rendered text collection's state, which STREAMS across the walk: whether a collapsible space renders depends on
 // what was emitted before it, across siblings and across nesting.
 struct Walk<'a> {
@@ -358,10 +369,8 @@ struct Walk<'a> {
     clip: Option<((NodeId, u32), (NodeId, u32))>,
     // (…the tree the range is in: a shadow tree a host in the range renders, whole)
     clip_root: Option<NodeId>,
-    // (…what a copy reads, where `innerText` reads otherwise: the flat tree, an image's `alt`, no `text-transform`, nothing a
-    // `user-select: none` holds — Chrome and Firefox — whatever range it reads)
-    copy: bool,
-    // (…each element's used `user-select` none, as the copy walk has found it)
+    reading: Reading,
+    // (…each element's used `user-select` none, as the walk of a selection has found it)
     selectable: rustc_hash::FxHashMap<NodeId, bool>,
     // Nothing rendered yet: a leading collapsible space is dropped.
     at_start: bool,
@@ -405,7 +414,7 @@ impl Walk<'_> {
             if hidden {
                 return Vec::new();
             }
-            if self.copy && node.parent.filter(|&p| arena.is_element(p)).is_some_and(|p| unselectable(arena, p, &mut self.selectable)) {
+            if self.reading != Reading::InnerText && node.parent.filter(|&p| arena.is_element(p)).is_some_and(|p| unselectable(arena, p, &mut self.selectable)) {
                 return Vec::new();
             }
             let Some(((start, from), (end, to))) = self.clip else { return self.text(&node.data, transform, ws) };
@@ -425,12 +434,16 @@ impl Walk<'_> {
             if tag(node) == "textarea" && id != self.root {
                 return Vec::new();
             }
-            // (…an image a copy takes as its `alt`, Chrome and Firefox)
-            // (…what none of is selectable left out: its text — a descendant that makes itself selectable walked to)
-            if self.copy && unselectable(arena, id, &mut self.selectable) && !has_selectable_descendant(arena, id) {
+            // (…a select's options no text of the page's a user selects: Chrome, Firefox)
+            if self.reading != Reading::InnerText && tag(node) == "select" {
                 return Vec::new();
             }
-            if self.copy && tag(node) == "img" && !hidden {
+            // (…what none of is selectable left out: its text — a descendant that makes itself selectable walked to)
+            if self.reading != Reading::InnerText && unselectable(arena, id, &mut self.selectable) && !has_selectable_descendant(arena, id) {
+                return Vec::new();
+            }
+            // (…an image a copy takes as its `alt`, Chrome and Firefox)
+            if self.reading == Reading::Copy && tag(node) == "img" && !hidden {
                 if let Some(alt) = node.plain_attr_units("alt").filter(|a| !a.is_empty()) {
                     self.last_collapsible_only = false;
                     self.any_rendered = true;
@@ -486,7 +499,7 @@ impl Walk<'_> {
         );
         // (…a copy's the flat tree: a host's shadow tree with what its slots take — Chrome, Firefox — where `innerText` reads
         // the node tree, a host's light children through the slots they are assigned to)
-        let flat = self.copy;
+        let flat = self.reading == Reading::Copy;
         let host_root = node.shadow_root.filter(|_| node.kind == NodeKind::Element && !flat);
         let kids = if flat { crate::geometry::flat_children(arena, node) } else { &node.children[..] };
         let mut out: Vec<u16> = Vec::new();
@@ -499,8 +512,9 @@ impl Walk<'_> {
         // (…the last cell and the last row among the children, each found as the first is met: the ones before it are
         // followed by another)
         let (mut last_cell, mut last_row): (Option<Option<NodeId>>, Option<Option<NodeId>>) = (None, None);
+        let (clip, clip_root) = (self.clip, self.clip_root);
         let last_of = |row: bool| {
-            kids.iter().rev().copied().find(|&k| match inside_of(arena, k) {
+            kids.iter().rev().copied().filter(|&k| in_range(arena, k, clip, clip_root)).find(|&k| match inside_of(arena, k) {
                 Some(DisplayInside::TableCell) => !row,
                 Some(DisplayInside::TableRow) => row,
                 // (…a row group's rows its table's, as a row is: one before it is followed by them)
@@ -509,7 +523,7 @@ impl Walk<'_> {
         };
         for &c in kids {
             let Some(cn) = arena.get(c) else { continue };
-            if self.clip.is_some_and(|clip| !intersects(arena, c, clip, self.clip_root)) {
+            if !self.in_range(c) {
                 continue;
             }
             let mut inherited = hidden;
@@ -576,8 +590,11 @@ impl Walk<'_> {
             // `<span style="display:block">` is, a `<div style="display:inline">` is not (Chrome); a `<p>` whatever its
             // display (HTML: two breaks); and a `<br>` that is no line break — block-level, floated, absolutely
             // positioned — is one)
+            // (…an out-of-flow one no line of its own where a selection is read: `base<span style="position:
+            // absolute">abs </span>` is "baseabs", Chrome and Firefox)
             let is_block = is_element
                 && !c_hidden
+                && !(self.reading == Reading::Selection && out_of_flow(arena, c))
                 && (block_display(arena, c) || tag(cn) == "p" || flex_context || (tag(cn) == "br" && generates_box(arena, c) && !is_line_break(arena, c)));
             // (…a block that renders contributes its breaks even with no text — `abc<div></div>def` — but a shadow HOST,
             // whose tree this walk does not descend, has nothing to put between them)
@@ -638,7 +655,7 @@ impl Walk<'_> {
             } else if is_cell {
                 (*last_cell.get_or_insert_with(|| last_of(false)) != Some(c)).then_some(0x09)
             } else if is_row {
-                (*last_row.get_or_insert_with(|| last_of(true)) != Some(c) || row_after(arena, id)).then_some(NEWLINE)
+                (*last_row.get_or_insert_with(|| last_of(true)) != Some(c) || self.row_after(id)).then_some(NEWLINE)
             } else {
                 None
             };
@@ -670,6 +687,30 @@ impl Walk<'_> {
         // (…a trailing required break is NOT written: this element's block-ness is the PARENT's business)
         (self.last_leading, self.last_owed) = (leading, pending);
         out
+    }
+
+    // Whether the range it reads has any of `id` in it: all of it, where it reads none.
+    fn in_range(&self, id: NodeId) -> bool {
+        in_range(self.arena, id, self.clip, self.clip_root)
+    }
+    // Whether a row follows the last row of `id`'s children in their table: one of a later sibling row group's, or a
+    // later sibling row, where `id` is a row group — the rows of a table's every row group in document order, as HTML's
+    // innerText reads them (the WPT "footer\n\ntbody" case: a `<tfoot>` written first is not moved to the end).
+    fn row_after(&self, id: NodeId) -> bool {
+        let arena = self.arena;
+        let mut at = id;
+        while is_row_group(inside_of(arena, at)) {
+            let Some(parent) = arena.parent_of(at) else { return false };
+            let Some(p) = arena.get(parent) else { return false };
+            for &c in p.children.iter().skip_while(|&&c| c != at).skip(1).take_while(|&&c| self.in_range(c)) {
+                let inside = inside_of(arena, c);
+                if inside == Some(DisplayInside::TableRow) || (is_row_group(inside) && arena.get(c).is_some_and(|g| g.children.iter().any(|&r| inside_of(arena, r) == Some(DisplayInside::TableRow)))) {
+                    return true;
+                }
+            }
+            at = parent;
+        }
+        false
     }
 
     // A text node's contribution: CSS white-space processing per node, streaming across nodes.
@@ -719,7 +760,7 @@ impl Walk<'_> {
             }
         };
         // (…a copy's text as the page has it: no `text-transform`, Chrome and Firefox)
-        let mut text = if self.copy { raw } else { apply_transform(raw, transform, !self.in_word) };
+        let mut text = if self.reading == Reading::Copy { raw } else { apply_transform(raw, transform, !self.in_word) };
         if let Some(&last) = text.last() {
             self.in_word = char::from_u32(u32::from(last)).is_some_and(continues_word);
         }
@@ -790,6 +831,10 @@ pub(crate) fn is_atomic_inline(arena: &RealmArena, id: NodeId) -> bool {
         matches!(display.outside(), DisplayOutside::Inline) && matches!(display.inside(), DisplayInside::FlowRoot | DisplayInside::Flex | DisplayInside::Grid | DisplayInside::Table)
     })
 }
+fn out_of_flow(arena: &RealmArena, id: NodeId) -> bool {
+    use style::computed_values::position::T as Position;
+    primary_style(arena, id).is_some_and(|s| matches!(s.get_box().clone_position(), Position::Absolute | Position::Fixed))
+}
 // Does `id` generate a box — anything but `display: contents`?
 fn generates_box(arena: &RealmArena, id: NodeId) -> bool {
     !primary_style(arena, id).is_some_and(|s| s.get_box().clone_display().is_contents())
@@ -812,24 +857,6 @@ pub(crate) fn is_line_break(arena: &RealmArena, id: NodeId) -> bool {
     }
     p.and_then(|p| primary_style(arena, p)).is_some_and(|s| matches!(s.get_box().clone_display().inside(), DisplayInside::Flex | DisplayInside::Grid))
 }
-// Whether a row follows the last row of `id`'s children in their table: one of a later sibling row group's, or a
-// later sibling row, where `id` is a row group — the rows of a table's every row group in document order, as HTML's
-// innerText reads them (the WPT "footer\n\ntbody" case: a `<tfoot>` written first is not moved to the end).
-fn row_after(arena: &RealmArena, id: NodeId) -> bool {
-    let mut at = id;
-    while is_row_group(inside_of(arena, at)) {
-        let Some(parent) = arena.parent_of(at) else { return false };
-        let Some(p) = arena.get(parent) else { return false };
-        for &c in p.children.iter().skip_while(|&&c| c != at).skip(1) {
-            let inside = inside_of(arena, c);
-            if inside == Some(DisplayInside::TableRow) || (is_row_group(inside) && arena.get(c).is_some_and(|g| g.children.iter().any(|&r| inside_of(arena, r) == Some(DisplayInside::TableRow)))) {
-                return true;
-            }
-        }
-        at = parent;
-    }
-    false
-}
 // Whether a `display`'s inner type is a row group's (body, header or footer).
 fn is_row_group(inside: Option<DisplayInside>) -> bool {
     matches!(inside, Some(DisplayInside::TableRowGroup | DisplayInside::TableHeaderGroup | DisplayInside::TableFooterGroup))
@@ -846,12 +873,12 @@ fn inside_of(arena: &RealmArena, id: NodeId) -> Option<DisplayInside> {
 // value, else the rendered text collection from `id` under what its parent hands down — its `text-transform`, its
 // `white-space` mode and its `visibility`.
 pub(crate) fn visible_text(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, now: f64) -> Vec<u16> {
-    visible_text_in(engine, arena, id, None, false, now)
+    visible_text_in(engine, arena, id, None, Reading::InnerText, now)
 }
 // Whether `id`'s used `user-select` is `none` (CSS UI 4 §6.1): its own computed `none`; an `auto` one's the parent's used value
 // — an editable element's `contain` — and an explicit `text`, `all` or `contain` stands. Asked of each element as the walk
 // reaches it, its parent's answer kept (`selectable`), so a deep tree asks each once.
-fn unselectable(arena: &RealmArena, id: NodeId, kept: &mut rustc_hash::FxHashMap<NodeId, bool>) -> bool {
+fn user_select_none(arena: &RealmArena, id: NodeId, kept: &mut rustc_hash::FxHashMap<NodeId, bool>) -> bool {
     use style::values::computed::UserSelect;
     if let Some(&known) = kept.get(&id) {
         return known;
@@ -861,16 +888,24 @@ fn unselectable(arena: &RealmArena, id: NodeId, kept: &mut rustc_hash::FxHashMap
         Some(UserSelect::None) => true,
         Some(UserSelect::Auto) | None => {
             let editable = arena.get(id).is_some_and(|n| n.contenteditable_state() == Some(true)) || arena.editing_host(id) == Some(id);
-            !editable && arena.parent_of(id).filter(|&p| arena.is_element(p)).is_some_and(|p| on_deep_stack(|| unselectable(arena, p, kept)))
+            !editable && arena.parent_of(id).filter(|&p| arena.is_element(p)).is_some_and(|p| on_deep_stack(|| user_select_none(arena, p, kept)))
         }
         Some(_) => false,
     };
     kept.insert(id, none);
     none
 }
-// (…whether anything under `id` makes its own `user-select` other than `none`: the walk goes in for it)
+// …or it is inert: text no user selects (Chrome, Firefox; HTML leaves an inert node's to the user agent).
+pub(crate) fn unselectable(arena: &RealmArena, id: NodeId, kept: &mut rustc_hash::FxHashMap<NodeId, bool>) -> bool {
+    arena.is_inert(id) || user_select_none(arena, id, kept)
+}
+// (…whether anything under `id` makes its own `user-select` other than `none`, or is the modal dialog the rest is inert
+// for: the walk goes in for it)
 fn has_selectable_descendant(arena: &RealmArena, id: NodeId) -> bool {
     use style::values::computed::UserSelect;
+    if arena.topmost_modal().is_some_and(|modal| crate::geometry::flat_inclusive_ancestor(arena, id, modal)) {
+        return true;
+    }
     crate::focus::descendants(arena, id).into_iter().any(|c| {
         primary_style(arena, c).is_some_and(|s| !matches!(s.get_ui().clone_user_select(), UserSelect::None | UserSelect::Auto)) || arena.get(c).is_some_and(|d| d.contenteditable_state() == Some(true))
     })
@@ -891,25 +926,31 @@ fn intersects(arena: &RealmArena, id: NodeId, (start, end): ((NodeId, u32), (Nod
     crate::ranges::compare_points(arena, start, (parent, at + 1)) == Some(std::cmp::Ordering::Less)
         && crate::ranges::compare_points(arena, end, (parent, at)) == Some(std::cmp::Ordering::Greater)
 }
+fn in_range(arena: &RealmArena, id: NodeId, clip: Option<((NodeId, u32), (NodeId, u32))>, root: Option<NodeId>) -> bool {
+    clip.is_none_or(|clip| intersects(arena, id, clip, root))
+}
 // The rendered text of what a Range holds — `innerText`'s of the element holding it, read within it: what a copy holds as
-// text/plain (`<p>one</p><p>two</p>` is `one\n\ntwo`, `display: none` nothing; Chrome, Firefox) — a no-break space a plain
-// one, and a space the range starts or ends with kept where the line shows it, between what is before and after the range
-// (`abc |def` selected from the space is ` def`), Chrome and Firefox.
-pub(crate) fn range_text(engine: &mut StyleEngine, arena: &RealmArena, start: (NodeId, u32), end: (NodeId, u32), now: f64) -> Vec<u16> {
+// text/plain, or the selection stringifies to (`reading`): `<p>one</p><p>two</p>` is `one\n\ntwo`, `display: none`
+// nothing (Chrome, Firefox) — and a space the range starts or ends with kept where the line shows it, between what is
+// before and after the range (`abc |def` selected from the space is ` def`), Chrome and Firefox.
+pub(crate) fn range_text(engine: &mut StyleEngine, arena: &RealmArena, start: (NodeId, u32), end: (NodeId, u32), reading: Reading, now: f64) -> Vec<u16> {
     let common = crate::ranges::common_ancestor(arena, start.0, end.0);
     let root = if arena.is_element(common) || arena.get(common).is_some_and(|n| n.kind == NodeKind::Document) { common } else { arena.parent_of(common).unwrap_or(common) };
     if arena.is_element(root) && unselectable(arena, root, &mut rustc_hash::FxHashMap::default()) && !has_selectable_descendant(arena, root) {
         return Vec::new();
     }
-    let mut text = visible_text_in(engine, arena, root, Some((start, end)), true, now);
-    for u in text.iter_mut() {
-        if *u == 0xA0 {
-            *u = SPACE;
+    let mut text = visible_text_in(engine, arena, root, Some((start, end)), reading, now);
+    if reading == Reading::Copy {
+        for u in text.iter_mut() {
+            if *u == 0xA0 {
+                *u = SPACE;
+            }
         }
     }
     let space = |u: u16| matches!(u, 0x20 | 0x09 | 0x0A | 0x0D | 0xA0);
     let data = |id: NodeId| arena.get(id).filter(|n| n.kind == NodeKind::Text).map(|n| &n.data[..]);
-    let edge = |(node, offset): (NodeId, u32), forward: bool| -> bool {
+    let edge = |point: (NodeId, u32), forward: bool| -> bool {
+        let Some((node, offset)) = text_at_edge(arena, point, forward) else { return false };
         let Some(d) = data(node) else { return false };
         let k = (offset as usize).min(d.len());
         // (…the range's first or last unit a space, and content on its line beyond it, outside the range)
@@ -926,7 +967,24 @@ pub(crate) fn range_text(engine: &mut StyleEngine, arena: &RealmArena, start: (N
     }
     text
 }
-fn visible_text_in(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, clip: Option<((NodeId, u32), (NodeId, u32))>, copy: bool, now: f64) -> Vec<u16> {
+// The text a range's boundary `point` is at the edge of — the point itself in a text node, else the first in the child it
+// starts at, the last in the one it ends after (`end`).
+fn text_at_edge(arena: &RealmArena, (node, offset): (NodeId, u32), end: bool) -> Option<(NodeId, u32)> {
+    let n = arena.get(node)?;
+    if n.kind == NodeKind::Text {
+        return Some((node, offset));
+    }
+    let mut at = if end { n.children.get((offset as usize).checked_sub(1)?) } else { n.children.get(offset as usize) };
+    while let Some(&id) = at {
+        let n = arena.get(id)?;
+        if n.kind == NodeKind::Text {
+            return Some((id, if end { n.data.len() as u32 } else { 0 }));
+        }
+        at = if end { n.children.last() } else { n.children.first() };
+    }
+    None
+}
+fn visible_text_in(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, clip: Option<((NodeId, u32), (NodeId, u32))>, reading: Reading, now: f64) -> Vec<u16> {
     let Some(node) = arena.get(id) else { return Vec::new() };
     let el = if node.kind == NodeKind::Element { Some(id) } else { node.parent };
     if el.and_then(|e| arena.get(e)).is_some_and(|e| e.kind == NodeKind::Element) && !rendered(engine, arena, el.unwrap_or(id), true, true, None, now) {
@@ -945,7 +1003,7 @@ fn visible_text_in(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, cli
         root: id,
         clip,
         clip_root: clip.map(|((start, _), _)| tree_root(arena, start)),
-        copy,
+        reading,
         selectable: rustc_hash::FxHashMap::default(),
         at_start: true,
         ends_collapsible: false,
@@ -1306,7 +1364,7 @@ fn inner_text_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
 fn rendered_range_text_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (Some(start), Some(end)) = (crate::dom::nid_arg(scope, &args, 0), crate::dom::nid_arg(scope, &args, 2)) else { return };
     let (from, to) = (args.get(1).uint32_value(scope).unwrap_or(0), args.get(3).uint32_value(scope).unwrap_or(0));
-    if let Some(text) = with_engine(scope, |engine, arena, now| range_text(engine, arena, (start, from), (end, to), now)) {
+    if let Some(text) = with_engine(scope, |engine, arena, now| range_text(engine, arena, (start, from), (end, to), Reading::Copy, now)) {
         rv.set(crate::dom::utf16_value(scope, &text));
     }
 }

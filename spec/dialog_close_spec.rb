@@ -65,14 +65,14 @@ RSpec.describe 'Closing a dialog' do
       'formdata',
       'image 0,0',
       'formdata',
-      'no button x',
+      'no button ',
       'formdata',
       'valueless keep',
-      'a close true x',
-      'a close true x',
-      'a close true x',
-      'a close true x',
-      'a close true x',
+      'a close true ',
+      'a close true ',
+      'a close true ',
+      'a close true ',
+      'a close true ',
       'b close keep'
     ])
   end
