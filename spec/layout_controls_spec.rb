@@ -383,4 +383,36 @@ RSpec.describe 'the layout of form controls' do
     s.visit '/'
     expect(s.evaluate_script('[...document.querySelectorAll("select")].map(e => getComputedStyle(e).lineHeight)')).to eq(%w[normal 40px 40px])
   end
+
+  # `::placeholder` takes what `::first-line` does (css-pseudo-4 §4.3), `line-height` included, which a textarea's lines
+  # are laid out by: Chrome's figures (Firefox leaves the textarea's own). A single-line field's is no matter of the
+  # placeholder's (WPT input-placeholder-line-height.html).
+  it "lays a textarea's placeholder out by a line-height of its own, and a field's by the field's" do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [<<~HTML]] })
+      <!DOCTYPE html><style>textarea, input { font: 16px/40px sans-serif } .p::placeholder { line-height: 80px }</style>
+      <textarea id="own" rows="1" placeholder="x"></textarea><textarea id="set" class="p" rows="1" placeholder="x&#10;y"></textarea>
+      <input id="plain" placeholder="x"><input id="field" class="p" placeholder="x">
+    HTML
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      ['own', 'set', 'plain', 'field'].map((id) => {
+        const el = document.getElementById(id);
+        return [getComputedStyle(el, '::placeholder').lineHeight === '80px', el.scrollHeight, el.offsetHeight];
+      })
+    JS
+    expect(got).to eq([[false, 44, 46], [true, 164, 46], [false, 42, 46], [false, 42, 46]])
+  end
+
+  # A native drop-down's own `line-height` computes to `normal`, so that is what its options inherit; an `appearance: none`
+  # one's is as declared. Chrome and Firefox.
+  it "gives a drop-down's options no line-height the select declares" do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [<<~HTML]] })
+      <!DOCTYPE html><style>select { line-height: 40px } .l { line-height: 77px }</style>
+      <select id="s"><option id="o">a<option id="l" class="l">b</select>
+      <select id="n" style="appearance: none"><option id="p">a</select>
+    HTML
+    s.visit '/'
+    got = s.evaluate_script("['s', 'o', 'l', 'n', 'p'].map((id) => getComputedStyle(document.getElementById(id)).lineHeight)")
+    expect(got).to eq(%w[normal normal 77px 40px 40px])
+  end
 end

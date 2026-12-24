@@ -2199,8 +2199,6 @@ css/css-break/widows-orphans-002.html:
 css/css-conditional/container-queries/container-for-cue.html:
 - "== css/css-conditional/container-queries/container-for-cue-ref.html (both renderings
   blank)"
-css/css-conditional/container-queries/container-for-shadow-dom.html:
-- Match container for ::before in ::slotted selector's originating element tree
 css/css-conditional/container-queries/container-ident-function.html:
 - Property container value '--c ident("--myident" calc(42 * sign(1em - 1px))) / size'
 - Property container value 'ident("--myident" calc(42 * sign(1em - 1px)))'
@@ -2549,8 +2547,6 @@ css/css-conditional/container-queries/scroll-state/scroll-state-stuck-writing-di
 - bottom edge matching inline-start for vertical-rl/rtl
 css/css-conditional/container-queries/scroll-state/scroll-state-target-query-change.html:
 - 'scroll-state(snapped) queried for #snapped after adding class to #target'
-css/css-conditional/container-queries/style-container-for-shadow-dom.html:
-- Match ::slotted as a container for its ::before
 css/css-flexbox/abspos/flex-abspos-staticpos-justify-content-vertWM-002.html:
 - ".container > div 11"
 - ".container > div 23"
@@ -8448,10 +8444,6 @@ css/css-transitions/properties-value-003.html:
 css/css-transitions/starting-style-adjustment.html:
 - The display property in <legend> @starting-style should be blockified so no transition
   should start
-css/css-transitions/starting-style-rule-pseudo-elements.html:
-- Triggered transition from display:none to display:block
-- Triggered transition from first style update
-- Triggered transition on DOM insertion
 css/css-transitions/starting-style-size-container.html:
 - Triggered transition from first style update based on up-to-date container query
 css/css-transitions/transition-reparented.html:

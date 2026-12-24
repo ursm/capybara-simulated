@@ -790,7 +790,6 @@ const CONTENTS_IS_NONE: [&str; 16] = [
 ];
 // …whether `id`'s does, an SVG element's too: an `<svg>`'s with a CSS box, and any's but a rendered container's, a `<use>`'s
 // and a text content child's; and every MathML element's.
-// (…the style engine's own adjustment for it is compiled for Gecko alone, so what it computes stays `contents`)
 pub(crate) fn contents_is_none(arena: &RealmArena, id: NodeId) -> bool {
     use crate::svg_geometry::{has_css_box, is_svg, renders_children};
     let Some(n) = arena.get(id) else { return false };
@@ -2549,12 +2548,10 @@ impl<'a> Walk<'a> {
         }
     }
     // An element no UA renders though its style says it is there (`uaNotRendered`): an `<embed>` with no resource, which
-    // Chrome gives no box at all while its computed `display` stays `inline` — so it is no child of any box here. Nor is
-    // one whose `display: contents` computes to `none` (`contents_is_none`): an `<img>`'s alt text, a `<canvas>`'s fallback
-    // spliced in by it is no content.
+    // Chrome gives no box at all while its computed `display` stays `inline` — so it is no child of any box here.
     fn not_rendered(&self, c: NodeId) -> bool {
         let n = self.node(c);
-        (n.rendering_tag() == "embed" && n.get_attr("src").is_none()) || (self.boxless(c) && contents_is_none(self.arena, c))
+        n.rendering_tag() == "embed" && n.get_attr("src").is_none()
     }
     // The `white-space` a text node collapses by: the box-less element's it is spliced out of where it is (the one
     // inherited property it takes from there that decides whether its white space is content), else `ws_mode`, its box's.

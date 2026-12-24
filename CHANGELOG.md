@@ -85,6 +85,11 @@
   view, by a click too, out from under a sticky header.
 - **Lines**: text of `vertical-align: top` or `bottom` hangs from the edge of its line and that of `middle` is aligned by its
   line height, `::first-line { line-height }` is the height of the first line, and a `<wbr>` alone makes one.
+- **Pseudo-elements** are styled as elements are: a container query and `@starting-style` reach `::before` and `::after`,
+  `::slotted(…)::before` matches, and a container style query follows an animated custom property. A `::before` whose
+  `content` becomes `none` ends its animations.
+- The contents of a `<details>` that is a flex or grid container itself are laid out in its contents' box, not as its
+  items.
 - An `<img>`, a `<video>`, a `<canvas>` and a frame compute to `overflow: clip`, at their content box.
 - `overflow-clip-margin` shows what overflows a box of `overflow: clip` as far as it says.
 - A text's rectangles leave out the white space its line starts with, and a grid or flex container is no

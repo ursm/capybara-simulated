@@ -70,4 +70,21 @@ RSpec.describe 'the custom properties a computed style lists' do
       })()
     JS
   end
+
+  # An element's map stands on its parent's where that holds many, and one it declares again is in both: it was listed
+  # twice, and the last of the list not at all. Chrome (Firefox lists it twice).
+  it 'lists one of many inherited ones declared again once' do
+    names = (1..10).map {|i| "--a#{i}" }
+    html  = "<!DOCTYPE html><style>#p { #{names.map {|name| "#{name}: 1" }.join('; ')} } #c { --a3: 2; --z: 1 }</style>" \
+            '<div id="p"><div id="c"></div></div>'
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] })
+    s.visit '/'
+    listed = s.evaluate_script(<<~JS)
+      (() => {
+        const style = getComputedStyle(document.getElementById('c'));
+        return Array.from({length: style.length}, (_, i) => style[i]).filter((name) => !name || name.startsWith('--'));
+      })()
+    JS
+    expect(listed).to match_array(names + ['--z'])
+  end
 end
