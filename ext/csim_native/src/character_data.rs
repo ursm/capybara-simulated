@@ -228,6 +228,10 @@ pub(crate) fn replace_data(
         let fields = [kind, node, undefined, undefined, undefined, undefined, undefined, undefined, old.into()];
         crate::mutation_observers::queue_record(scope, cid, id, &fields);
     }
+    if realm(scope, cid).histories.is_recording() {
+        let units = crate::dom::utf16_arg(scope, data.into());
+        realm(scope, cid).note_text_change(id, offset, count, units);
+    }
     crate::ranges::replace_data(scope, id, offset as u32, count as u32, data.length() as u32);
     // (…an append the cons of the two strings — an `appendData` loop and the parser's coalescing copy nothing — a
     // replacement of the whole, the `data` setter's, the string given; any other a splice of the arena's code units, the

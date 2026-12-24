@@ -69,6 +69,7 @@ mod dom;
 mod dom_matrix;
 mod downloads;
 mod easing;
+mod edit_history;
 mod editing;
 mod element_flags;
 mod editing_blocks;

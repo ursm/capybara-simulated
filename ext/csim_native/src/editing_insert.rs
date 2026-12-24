@@ -9,6 +9,7 @@
 use crate::attributes::Changed;
 use crate::cloning::BindingsSteps;
 use crate::dom::{realm, NodeData, NodeId, NodeKind, RealmArena};
+use crate::edit_history::Part;
 use crate::editing::{inline_level, selection_host, block_of, has_content, blank, line_edge, edge, make, make_element, rebalance_space, rebalance_typed, within, Edge};
 use crate::editing_draft::Draft;
 use crate::editing_terms::{Range, Settings};
@@ -45,6 +46,7 @@ fn edit_insert(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     let Ok(steps) = v8::Local::<v8::Array>::try_from(args.get(6)) else { return };
     let caller = crate::dom::realm_id(scope);
     let steps = v8::Local::new(scope, steps);
+    let ends = ((sc, so), (ec, eo));
     let ((sc, so), (ec, eo)) = if kind == TEXT && (sc, so) == (ec, eo) {
         let place = typing_place(&crate::dom::dom(scope).arena, (sc, so));
         if let Some(settings) = crate::dom::node_document(scope, sc).and_then(|doc| crate::dom::dom(scope).arena.document_states.editing_mut(doc)) {
@@ -54,9 +56,11 @@ fn edit_insert(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     } else {
         ((sc, so), (ec, eo))
     };
-    if let Some(made) = insertion(scope, caller, steps, (sc, so), (ec, eo), kind, &text) {
-        crate::editing_commands::answer_made(scope, &mut rv, true, None, made);
-    }
+    crate::edit_history::recorded(scope, ends, Part::Typing, |scope| {
+        if let Some(made) = insertion(scope, caller, steps, (sc, so), (ec, eo), kind, &text) {
+            crate::editing_commands::answer_made(scope, &mut rv, true, None, made);
+        }
+    });
 }
 
 // What an insertion made: the host's realm, where the caret goes (none where a copy's shadow root threw, what it changed

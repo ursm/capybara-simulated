@@ -274,9 +274,7 @@ pub(crate) const CUT: u32 = 1 << 13;
 pub(crate) const COPY: u32 = 1 << 14;
 pub(crate) const PASTE: u32 = 1 << 15;
 // A character typed at a `<select>`, no Control / Alt / Meta held: its typeahead — the option its text begins with picked,
-// alone in a `multiple` one (Chrome; Firefox with Shift held extends to it). (Control / Meta + Z, Y — undo, redo — take no
-// part: with no undo history kept there is nothing to undo, where Chrome and Firefox fire neither `beforeinput` nor
-// `input`.)
+// alone in a `multiple` one (Chrome; Firefox with Shift held extends to it).
 pub(crate) const TYPEAHEAD: u32 = 1 << 16;
 // ArrowDown / ArrowUp on an `<input list>` of a type a list applies to: its datalist shown (open-ui's customizable
 // combobox) — `<input type=radio list>` none, whose arrows move in its group (`ARROW_CHOICE`).
@@ -286,6 +284,10 @@ pub(crate) const FORMAT: u32 = 1 << 18;
 // A key a `<select>` takes for its options (list_box.rs `option_key`): an arrow, Page Up / Down, Home, End — in a
 // `multiple` list box Control + A, and Space where it toggles.
 pub(crate) const OPTION_KEY: u32 = 1 << 19;
+// Control / Meta + Z, no Alt held: the last edit undone; with Shift held too, or Control / Meta + Y, done again — of the
+// focused text control, else of the document's editing hosts, whatever has the focus (Chrome, Firefox).
+pub(crate) const UNDO: u32 = 1 << 20;
+pub(crate) const REDO: u32 = 1 << 21;
 // The modifiers held, as `plan` takes them.
 pub(crate) const CTRL: u32 = 1;
 pub(crate) const META: u32 = 1 << 1;
@@ -339,6 +341,9 @@ pub(crate) fn plan(arena: &RealmArena, id: NodeId, key: &[u16], char: Option<&[u
     set(PASTE, command && letter(b'v'));
     let select = tag == "select" && !arena.is_actually_disabled(id);
     set(TYPEAHEAD, select && !option_key && !chord && one_character(key) && char == Some(key));
+    let shift = modifiers & SHIFT != 0;
+    set(UNDO, command && modifiers & ALT == 0 && letter(b'z') && !shift);
+    set(REDO, command && modifiers & ALT == 0 && (letter(b'z') && shift || letter(b'y') && !shift));
     set(FORMAT, command && host && (letter(b'b') || letter(b'i') || letter(b'u')));
     plan
 }
@@ -1483,6 +1488,8 @@ impl KeyGesture {
                 } else if plan & (CUT | COPY | PASTE) != 0 {
                     let op = if plan & CUT != 0 { "cut" } else if plan & COPY != 0 { "copy" } else { "paste" };
                     self.tell(Step::Clipboard(op, self.to));
+                } else if plan & (UNDO | REDO) != 0 {
+                    self.tell(Step::Command(if plan & UNDO != 0 { "undo" } else { "redo" }));
                 } else if plan & FORMAT != 0 {
                     // (…Control + B, I, U in an editing host: its formatting command, as a user's gesture asks it —
                     // beforeinput, the edit, input: Chrome; Firefox binds none)

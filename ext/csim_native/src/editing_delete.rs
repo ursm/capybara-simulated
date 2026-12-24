@@ -143,9 +143,11 @@ fn edit_delete(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     let (forward, word) = (args.get(4).is_true(), args.get(5).is_true());
     let Ok(steps) = v8::Local::<v8::Array>::try_from(args.get(6)) else { return };
     let steps = v8::Local::new(scope, steps);
-    if let Some(made) = deletion(scope, steps, (sc, so), (ec, eo), forward, word) {
-        crate::editing_commands::answer_made(scope, &mut rv, true, None, made);
-    }
+    crate::edit_history::recorded(scope, ((sc, so), (ec, eo)), crate::edit_history::Part::Deletion, |scope| {
+        if let Some(made) = deletion(scope, steps, (sc, so), (ec, eo), forward, word) {
+            crate::editing_commands::answer_made(scope, &mut rv, true, None, made);
+        }
+    });
 }
 
 // The deletion `editDelete` answers — none where nothing is deleted — what it deleted's styles, where the place it leaves

@@ -7,9 +7,10 @@
 
 use crate::deep_stack::on_deep_stack;
 use crate::dom::{realm, NodeId, NodeKind, RealmArena};
+use crate::edit_history::Part;
 use crate::editing_draft::Draft;
 use crate::editing_insert::Edit;
-use crate::editing_terms::{Style, FONT_SIZES};
+use crate::editing_terms::{Point, Range, Style, FONT_SIZES};
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     crate::dom::register(scope, ns, "editCommand", edit_command);
@@ -42,6 +43,8 @@ enum Action {
     Paste,
     Html,
     SelectAll,
+    // (…a step of the history undone; done again)
+    History { redo: bool },
     Setting(Setting),
 }
 // …an edit: a style toggled, or set to the command's value; the selection's blocks aligned, made a list, indented; ….
@@ -73,7 +76,7 @@ enum Setting {
 // the `inputType` of the `input` event it fires (Input Events §5.1, as Chrome names each; '' for none: `unlink`'s
 // `input` carries none, `copy` fires no `input`), and what the bindings do for it (`Action`). (…`paste` among them, which a
 // script is allowed only with the permission granted: `clipboard_allowed`.)
-const COMMANDS: [(&str, bool, &str, Action); 38] = [
+const COMMANDS: [(&str, bool, &str, Action); 40] = [
     ("bold", false, "formatBold", Action::Edit(Format::Toggle(Style::Bold))),
     ("italic", false, "formatItalic", Action::Edit(Format::Toggle(Style::Italic))),
     ("underline", false, "formatUnderline", Action::Edit(Format::Toggle(Style::Underline))),
@@ -109,6 +112,8 @@ const COMMANDS: [(&str, bool, &str, Action); 38] = [
     ("copy", true, "", Action::Copy),
     ("paste", true, "insertFromPaste", Action::Paste),
     ("selectall", true, "", Action::SelectAll),
+    ("undo", true, "historyUndo", Action::History { redo: false }),
+    ("redo", true, "historyRedo", Action::History { redo: true }),
     ("stylewithcss", false, "", Action::Setting(Setting::StyleWithCss)),
     ("usecss", false, "", Action::Setting(Setting::UseCss)),
     ("defaultparagraphseparator", false, "", Action::Setting(Setting::Separator)),
@@ -144,12 +149,20 @@ fn command_target(scope: &mut v8::PinScope<'_, '_>, cid: i32, name: &str, active
     let Some(support) = command_support(name) else { return (TARGET_NONE, None) };
     let select_all = name.eq_ignore_ascii_case("selectall");
     let cut = name.eq_ignore_ascii_case("cut");
+    let history = ["undo", "redo"].iter().position(|c| name.eq_ignore_ascii_case(c)).map(|k| k == 1);
     let arena = realm(scope, cid);
     if let Some(control) = typed_control(arena, active) {
         let n = arena.get(control).expect("filtered above");
         let refused = support != 1 || (!select_all && (n.is_read_only() || arena.is_actually_disabled(control)));
         let nothing_cut = cut && arena.selected_text(control).is_none();
-        return if refused || nothing_cut { (TARGET_NONE, None) } else { (TARGET_CONTROL, Some(control)) };
+        let nothing_done = history.is_some_and(|redo| !arena.histories.of_control(control, redo));
+        return if refused || nothing_cut || nothing_done { (TARGET_NONE, None) } else { (TARGET_CONTROL, Some(control)) };
+    }
+    if let Some(redo) = history {
+        let Some(doc) = crate::selection::document_of(scope, selection) else { return (TARGET_NONE, None) };
+        let arena = realm(scope, cid);
+        let host = arena.histories.of_document(doc, redo).filter(|&host| arena.is_editable(host)).and_then(|host| arena.editing_root(host));
+        return host.map_or((TARGET_NONE, None), |host| (TARGET_HOST, Some(host)));
     }
     let page = |scope: &mut v8::PinScope<'_, '_>| -> (u32, Option<NodeId>) {
         if !select_all {
@@ -235,10 +248,10 @@ const PLAN_PASTED_FRAGMENT: u32 = 32;
 const PLAN_TARGET_RANGES: u32 = 64;
 fn plan_flags(step: u32, action: Action, asked: u32, plaintext: bool, pasted_markup: bool) -> u32 {
     // (…a user's: a clipboard action's edit, or a formatting command a key asks — Control + B — keys.rs `Command`)
-    let user_edit = asked == GESTURE_AFTER_EVENT && matches!(action, Action::Cut | Action::Paste | Action::Edit(_));
+    let user_edit = asked == GESTURE_AFTER_EVENT && matches!(action, Action::Cut | Action::Paste | Action::Edit(_) | Action::History { .. });
     let html = action == Action::Html;
     (if action == Action::Cut && asked != GESTURE_EDIT { PLAN_WRITE_SELECTION } else { 0 })
-        | (if user_edit && step == STEP_HOST { PLAN_TARGET_RANGES } else { 0 })
+        | (if user_edit && step == STEP_HOST && !matches!(action, Action::History { .. }) { PLAN_TARGET_RANGES } else { 0 })
         | (if user_edit { PLAN_BEFORE_INPUT } else { 0 })
         | (if step == STEP_HOST && action == Action::Paste { PLAN_PASTE_TRANSFER } else { 0 })
         | (if html && (step == STEP_CONTROL || (step == STEP_HOST && plaintext)) { PLAN_MARKUP_TEXT } else { 0 })
@@ -267,7 +280,7 @@ fn command_plan(scope: &mut v8::PinScope<'_, '_>, cid: i32, name: &str, action: 
             let n = arena.get(control).expect("a target is a node");
             let takes = match action {
                 Action::Text | Action::Delete | Action::ForwardDelete | Action::LineBreak | Action::Paragraph => true,
-                Action::Cut => true,
+                Action::Cut | Action::History { .. } => true,
                 Action::Paste => asked >= GESTURE_AFTER_EVENT || arena.selection_applies(n, false),
                 Action::Html => n.is_html_named("textarea") || (n.is_html_named("input") && n.input_has(crate::input_types::FREE_TEXT)),
                 _ => false,
@@ -330,6 +343,8 @@ enum CommandStep {
     Edited(NodeId, ControlEdited),
     // The editing host's edit of the command, with the text, by the bindings (`editCommand`) — `TRANSFER` as above.
     HostEdit(NodeId, Vec<u16>, u32),
+    // …the document's last step undone, or its last undone one done again (`editHistory`), in the host.
+    HostHistory(NodeId, bool),
     // …and of markup's fragment — a paste's parsed as one, nothing of it running.
     HostFragment(NodeId, Vec<u16>, bool, u32),
     // Markup parsed where nothing of it runs; its answer the fragment, whose text the node takes.
@@ -443,7 +458,10 @@ fn clipboard_event(scope: &mut v8::PinScope<'_, '_>, cmd: &mut Command, now: &No
 // the user made (an email or a number field's too, which a script reads none of) — an editing host's the bindings'.
 fn edit(scope: &mut v8::PinScope<'_, '_>, cmd: &mut Command, step: u32, node: NodeId, text: Vec<u16>, transfer: u32) {
     if step == STEP_HOST {
-        cmd.steps.push_back(CommandStep::HostEdit(node, text, transfer));
+        cmd.steps.push_back(match cmd.action {
+            Action::History { redo } => CommandStep::HostHistory(node, redo),
+            _ => CommandStep::HostEdit(node, text, transfer),
+        });
         cmd.last = Some(Asks::Did);
         return;
     }
@@ -523,7 +541,7 @@ fn select_all_what_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
 // A step as the bindings take it: `[CLIPBOARD_EVENT, kind, target | null]`; `[WRITE_SELECTION]`;
 // `[SELECT_ALL, node | null]`; `[BEFORE_INPUT, target, inputType, data | null, flags]`; `[EDITED, control, changed,
 // fire, data, inputType]`; `[HOST_EDIT, host, command, text, inputType, flags]`; `[HOST_FRAGMENT, host, markup, pasted,
-// inputType, flags]`; `[MARKUP_TEXT, markup]`.
+// inputType, flags]`; `[MARKUP_TEXT, markup]`; `[HOST_HISTORY, host, redo, inputType]`.
 const CLIPBOARD_EVENT: u32 = 0;
 const WRITE_SELECTION: u32 = 1;
 const SELECT_ALL: u32 = 2;
@@ -532,6 +550,7 @@ const EDITED: u32 = 4;
 const HOST_EDIT: u32 = 5;
 const HOST_FRAGMENT: u32 = 6;
 const MARKUP_TEXT: u32 = 7;
+const HOST_HISTORY: u32 = 8;
 fn command_step_value<'s>(scope: &mut v8::PinScope<'s, '_>, cmd: &Command, step: CommandStep) -> v8::Local<'s, v8::Value> {
     let int = |scope: &mut v8::PinScope<'s, '_>, n: u32| -> v8::Local<'s, v8::Value> { v8::Integer::new_from_unsigned(scope, n).into() };
     let items: Vec<v8::Local<v8::Value>> = match step {
@@ -556,6 +575,12 @@ fn command_step_value<'s>(scope: &mut v8::PinScope<'s, '_>, cmd: &Command, step:
             crate::dom::utf16_value(scope, &text),
             str_value(scope, cmd.input_type),
             int(scope, flags),
+        ],
+        CommandStep::HostHistory(host, redo) => vec![
+            int(scope, HOST_HISTORY),
+            crate::dom::node_value(scope, Some(host)),
+            v8::Boolean::new(scope, redo).into(),
+            str_value(scope, cmd.input_type),
         ],
         CommandStep::HostFragment(host, markup, pasted, flags) => vec![
             int(scope, HOST_FRAGMENT),
@@ -850,20 +875,27 @@ fn control_command(arena: &mut RealmArena, id: NodeId, action: Action, input_typ
         }
         Action::LineBreak | Action::Paragraph if !textarea => {}
         Action::LineBreak | Action::Paragraph => {
-            let (changed, typed) = arena.type_text(id, &[0x0A], at);
+            let (changed, typed) = arena.type_text(id, &[0x0A], at, Part::Command);
             arena.mark_change(id, true);
             edited.changed = changed;
             edited.fire = !typed.is_empty();
         }
         Action::Cut => {
-            edited.changed = arena.type_text(id, &[], at).0;
+            edited.changed = arena.type_text(id, &[], at, Part::Command).0;
             arena.mark_change(id, true);
             edited.fire = true;
+        }
+        Action::History { redo } => {
+            if let Some(changed) = arena.step_control(id, redo) {
+                arena.mark_change(id, true);
+                edited.changed = changed;
+                edited.fire = true;
+            }
         }
         _ => {
             // (…a line break a single-line control takes a space, a user's paste's as a script's: Chrome, Firefox)
             let lines = if textarea { std::borrow::Cow::Borrowed(value) } else { crate::text_selection::single_line_text(value) };
-            let (changed, typed) = arena.type_text(id, &lines, at);
+            let (changed, typed) = arena.type_text(id, &lines, at, Part::Command);
             arena.mark_change(id, true);
             edited.changed = changed;
             match action {
@@ -910,24 +942,50 @@ fn command_style(scope: &mut v8::PinScope<'_, '_>, cid: i32, property: &str, val
 }
 
 // Where the selection goes after a command: left where it is, collapsed at a place, around a node; or collapsed at a
-// place after an edit that moved its range already, so the change is one to announce however the collapse finds it.
-enum Caret {
+// place after an edit that moved its range already, so the change is one to announce however the collapse finds it; or
+// selected backwards, from the second of two places to the first.
+pub(crate) enum Caret {
     Keep,
     At(NodeId, u32),
     Around(NodeId, u32, NodeId, u32),
     Moved(NodeId, u32),
+    Backward(NodeId, u32, NodeId, u32),
+}
+impl Caret {
+    // The selection from `anchor` to `focus` in the document `doc`, each no further than its node's end now — left where it
+    // is where one is in no tree of the document's.
+    pub(crate) fn selecting(arena: &RealmArena, doc: NodeId, anchor: Point, focus: Point) -> Caret {
+        let there = |(node, offset): Point| (arena.shadow_including_root(node) == doc).then(|| (node, offset.min(crate::range_contents::node_length(arena, node))));
+        let (Some(anchor), Some(focus)) = (there(anchor), there(focus)) else { return Caret::Keep };
+        match crate::ranges::compare_points(arena, anchor, focus) {
+            Some(std::cmp::Ordering::Equal) => Caret::Moved(anchor.0, anchor.1),
+            Some(std::cmp::Ordering::Greater) => Caret::Backward(focus.0, focus.1, anchor.0, anchor.1),
+            Some(std::cmp::Ordering::Less) => Caret::Around(anchor.0, anchor.1, focus.0, focus.1),
+            None => Caret::Keep,
+        }
+    }
+    // …the selection it says, its anchor first: none for one left where it is.
+    fn range(&self) -> Option<Range> {
+        match *self {
+            Caret::Keep => None,
+            Caret::At(node, offset) | Caret::Moved(node, offset) => Some(((node, offset), (node, offset))),
+            Caret::Around(a, ao, b, bo) => Some(((a, ao), (b, bo))),
+            Caret::Backward(a, ao, b, bo) => Some(((b, bo), (a, ao))),
+        }
+    }
 }
 // …by the code `editCommand` answers it with.
 const CARET_KEEP: i32 = 0;
 const CARET_AT: i32 = 1;
 const CARET_AROUND: i32 = 2;
 const CARET_MOVED: i32 = 3;
+const CARET_BACKWARD: i32 = 4;
 
 // __dom.editCommand(hostNid, anchorNid, anchorOffset, focusNid, focusOffset, command, value, documentNid, steps) -> [fire,
 // data, caret, place…, written, (element, change)…, copies, changes…], or undefined for a command it does not know or a
 // selection out of the host: the edit of `command` (`value` its argument) in the editing host `host` over the selection —
 // whether the bindings fire `input` for it, with what `data`; where the selection goes (`Caret`: 0 left, 1 collapsed: node,
-// offset, 2 around: node, offset, node, offset, 3 collapsed, a change to announce: node, offset); the attributes it wrote,
+// offset, 2 around: node, offset, node, offset, 3 collapsed, a change to announce: node, offset, 4 around, backwards); the attributes it wrote,
 // each with its element (attributes.rs `changed_value`); then, as `editInsert` answers them, the elements it copied and the
 // changes of children it made.
 //
@@ -936,16 +994,24 @@ const CARET_MOVED: i32 = 3;
 // did not, true all the same (Chrome): text the selection's deletion for none, a cut's and a paste's `input` only where
 // it deleted or inserted (Chrome, Firefox). Every other is the edit of the selection's range, in the editing host it is in.
 fn edit_command(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let (Some(host), Some(anchor), Some(focus)) = (crate::dom::nid_arg(scope, &args, 0), crate::dom::nid_arg(scope, &args, 1), crate::dom::nid_arg(scope, &args, 3)) else { return };
-    let (ao, fo) = (args.get(2).uint32_value(scope).unwrap_or(0), args.get(4).uint32_value(scope).unwrap_or(0));
+    let (Some(host), Some(selected)) = (crate::dom::nid_arg(scope, &args, 0), selection_arg(scope, &args)) else { return };
     let Some(&(_, _, _, action)) = command(&args.get(5).to_rust_string_lossy(scope)) else { return };
     let value = crate::dom::utf16_arg(scope, args.get(6));
+    let part = if action == Action::Html && value.is_empty() { Part::MarkupDeletion } else { Part::Command };
+    crate::edit_history::recorded(scope, selected, part, |scope| edit_of_command(scope, &args, &mut rv, host, selected, action, value));
+}
+// …the selection it is over, its anchor first.
+fn selection_arg(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>) -> Option<Range> {
+    let (anchor, focus) = (crate::dom::nid_arg(scope, args, 1)?, crate::dom::nid_arg(scope, args, 3)?);
+    let (ao, fo) = (args.get(2).uint32_value(scope).unwrap_or(0), args.get(4).uint32_value(scope).unwrap_or(0));
+    Some(((anchor, ao), (focus, fo)))
+}
+fn edit_of_command(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, rv: &mut v8::ReturnValue<'_, v8::Value>, host: NodeId, (a, f): Range, action: Action, value: Vec<u16>) {
     let Ok(steps) = v8::Local::<v8::Array>::try_from(args.get(8)) else { return };
     let caller = crate::dom::realm_id(scope);
     let Some(cid) = crate::dom::dom(scope).arena.get(host).map(|n| n.realm) else { return };
     crate::cloning::begin_clone(scope);
     let steps = v8::Local::new(scope, steps);
-    let (a, f) = ((anchor, ao), (focus, fo));
     let (mut fire, mut data, mut caret) = (false, None, Caret::Keep);
     let (mut changes, mut copies, mut written, mut held) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     match action {
@@ -988,9 +1054,9 @@ fn edit_command(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
             // selected in a comment: editing.rs `selection_host` — where `host` is the anchor's root editable element (a
             // `contenteditable=true` nested in an editable one edits in its own, the outer root firing `input`); a selection
             // of another host's, or none, edits nothing: Chrome)
-            let Some(doc) = crate::dom::nid_arg(scope, &args, 7) else { return };
+            let Some(doc) = crate::dom::nid_arg(scope, args, 7) else { return };
             let arena = realm(scope, cid);
-            let Some((host, range)) = crate::editing::selection_host(arena, a, f).filter(|_| arena.editing_root(anchor) == Some(host)) else { return };
+            let Some((host, range)) = crate::editing::selection_host(arena, a, f).filter(|_| arena.editing_root(a.0) == Some(host)) else { return };
             let settings = arena.document_states.editing(doc).cloned().unwrap_or_default();
             let edit = Edit { cid, caller, steps, host, changes: &mut changes, copies: &mut copies, written: &mut written, held: &mut held };
             let mut draft = Draft::new(edit, range, &settings);
@@ -1017,7 +1083,7 @@ fn edit_command(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
         }
         _ => return,
     }
-    answer_edit(scope, &mut rv, cid, fire, data.as_deref(), caret, &written, &copies, &changes, held);
+    answer_edit(scope, rv, cid, fire, data.as_deref(), caret, &written, &copies, &changes, held);
 }
 // What a formatting command came to: not one for its value; or carried out — a value that styles nothing too — with its
 // `input`'s `data`.
@@ -1116,15 +1182,17 @@ fn format_edit(scope: &mut v8::PinScope<'_, '_>, draft: &mut Draft<'_, '_>, form
 // insertHTML: the selection deleted before the fragment is made, in the place that left: `Draft::fragment`), the caret at
 // the end of what the last of them holds (Chrome, Firefox and web-platform-tests, where the draft has it after that).
 fn edit_insert_fragment(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let (Some(host), Some(anchor), Some(focus), Some(fragment)) = (crate::dom::nid_arg(scope, &args, 0), crate::dom::nid_arg(scope, &args, 1), crate::dom::nid_arg(scope, &args, 3), crate::dom::nid_arg(scope, &args, 5)) else { return };
-    let (ao, fo) = (args.get(2).uint32_value(scope).unwrap_or(0), args.get(4).uint32_value(scope).unwrap_or(0));
+    let (Some(host), Some(selected), Some(fragment)) = (crate::dom::nid_arg(scope, &args, 0), selection_arg(scope, &args), crate::dom::nid_arg(scope, &args, 5)) else { return };
+    crate::edit_history::recorded(scope, selected, Part::Markup, |scope| fragment_edit(scope, &args, &mut rv, host, selected, fragment));
+}
+fn fragment_edit(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments<'_>, rv: &mut v8::ReturnValue<'_, v8::Value>, host: NodeId, (anchor, focus): Range, fragment: NodeId) {
     let Ok(steps) = v8::Local::<v8::Array>::try_from(args.get(6)) else { return };
     let caller = crate::dom::realm_id(scope);
     let Some(cid) = crate::dom::dom(scope).arena.get(host).map(|n| n.realm) else { return };
     crate::cloning::begin_clone(scope);
     let steps = v8::Local::new(scope, steps);
     let arena = realm(scope, cid);
-    let Some((host, range)) = crate::editing::selection_host(arena, (anchor, ao), (focus, fo)).filter(|_| arena.editing_root(anchor) == Some(host)) else { return };
+    let Some((host, range)) = crate::editing::selection_host(arena, anchor, focus).filter(|_| arena.editing_root(anchor.0) == Some(host)) else { return };
     let kids = arena.get(fragment).map_or_else(Vec::new, |n| n.children.to_vec());
     if kids.is_empty() {
         return;
@@ -1160,7 +1228,7 @@ fn edit_insert_fragment(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
         None if crate::dom::dom(scope).clone_exception.is_some() => Caret::Keep,
         None => return,
     };
-    answer_edit(scope, &mut rv, cid, true, None, caret, &written, &copies, &changes, held);
+    answer_edit(scope, rv, cid, true, None, caret, &written, &copies, &changes, held);
 }
 
 // What the engine's own typing and deleting made (editing_insert.rs `Inserted`), answered as `editCommand` answers.
@@ -1175,7 +1243,7 @@ impl crate::editing_insert::Inserted {
 }
 // (…what `editCommand` answers)
 #[allow(clippy::too_many_arguments)]
-fn answer_edit(
+pub(crate) fn answer_edit(
     scope: &mut v8::PinScope<'_, '_>,
     rv: &mut v8::ReturnValue<'_, v8::Value>,
     cid: i32,
@@ -1187,6 +1255,7 @@ fn answer_edit(
     changes: &[crate::mutation::Change],
     held: Vec<v8::cppgc::Persistent<crate::node_handle::NodeHandle>>,
 ) {
+    realm(scope, cid).histories.note_answer(caret.range(), fire);
     let mut out: Vec<v8::Local<'_, v8::Value>> = vec![
         v8::Boolean::new(scope, fire).into(),
         data_value(scope, data),
@@ -1207,6 +1276,10 @@ fn answer_edit(
         Caret::Moved(node, offset) => {
             out.push(v8::Integer::new(scope, CARET_MOVED).into());
             vec![(node, offset)]
+        }
+        Caret::Backward(a, ao, b, bo) => {
+            out.push(v8::Integer::new(scope, CARET_BACKWARD).into());
+            vec![(a, ao), (b, bo)]
         }
     };
     for (node, offset) in places {
