@@ -1783,6 +1783,11 @@ RSpec.describe 'native layout table' do
     expect_layout('<table style="border-spacing:0"><tr style="vertical-align:baseline"><td>a</td><td><div style="overflow:hidden;height:12px">s</div></td></tr></table>')
   end
 
+  it 'reports the used auto margins of a caption' do
+    expect_layout('<table style="width:200px;border-spacing:0"><caption style="width:60px;margin:0 auto">c</caption><tr><td>a</td></tr></table>')
+    expect_layout('<table style="width:200px;border-spacing:0;direction:rtl"><caption style="width:60px;margin:0 5px 0 auto">c</caption><tr><td>a</td></tr></table>')
+  end
+
   # A table's min-width and max-width bound what it asks of a shrink-to-fit box, but for what its columns need.
   it 'bounds what a table contributes by its min-width and max-width' do
     expect_boxes(

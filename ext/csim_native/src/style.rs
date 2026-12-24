@@ -3357,6 +3357,9 @@ impl StyleEngine {
                 };
                 style_traits::ToCss::to_css_string(&style::values::computed::CSSPixelLength::new(style.effective_zoom.unzoom(zoomed)))
             }
+            // …and a legacy alignment (walk.rs `legacy_align`) by the side it is: HTML §15.3 has `text-align: center` there,
+            // Chrome its own `-webkit-center`, Firefox its own `-moz-center`.
+            PropertyDeclarationId::Longhand(LonghandId::TextAlign) => value.strip_prefix("-moz-").map_or(value.clone(), str::to_owned),
             _ => value,
         }
     }

@@ -414,6 +414,12 @@ RSpec.describe "text-align lines a block's lines up" do
     expect(s.evaluate_script("getComputedStyle(document.getElementById('t')).textAlign")).to eq('right')
   end
 
+  # (HTML §15.3; Chrome computes a `-webkit-center`, Firefox a `-moz-center`.)
+  it 'reports a legacy alignment by its side' do
+    s = page('<center id=c>x</center><table><tr><td id=d align=middle>y</td></tr></table>')
+    expect(s.evaluate_script("['c', 'd'].map(id => getComputedStyle(document.getElementById(id)).textAlign)")).to eq(%w[center center])
+  end
+
   it 'reads the align attribute of a cell, over the UA centring of a header' do
     r = lay('<table style="border-spacing:0"><tr><td align=center style="width:100px;padding:0"><span id=t>ab</span></td>' \
             '<th align=left style="width:100px;padding:0"><span id=u>ab</span></th></tr></table>')

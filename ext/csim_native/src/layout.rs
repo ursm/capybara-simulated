@@ -1578,14 +1578,15 @@ impl Input {
         self.edge_frac.iter().any(|&f| f != 0.0) || self.edge_math.iter().any(|&m| m != NO_MATH)
     }
     // A flex item's resolved basis in a container whose main size is `main`: its percentage of that plus the
-    // constant beside it, or its program (auto where the main size is indefinite), else the length the walk resolved.
+    // constant beside it, or its program, never less than nothing (auto where the main size is indefinite), else the length
+    // the walk resolved.
     fn flex_basis_at(&self, main: f64) -> f64 {
         if self.flex_basis_frac.is_nan() {
             self.flex_basis_cb
         } else if is_auto(main) {
             f64::NAN
         } else {
-            bounded(self.flex_basis_frac * main + self.flex_basis_cb, self.flex_basis_math, main)
+            bounded(self.flex_basis_frac * main + self.flex_basis_cb, self.flex_basis_math, main).max(0.0)
         }
     }
     // This record with no width declared, nor a bound on one, but the keyword `width_kw`.
@@ -1701,11 +1702,12 @@ pub(crate) struct Box {
     // The basis its percentages resolved against (`Input::basis_w`), None where nothing resolved one.
     pub(crate) cb_w: Option<f64>,
     // The margins its placement USED (top / right / bottom / left) where they are not what the record declared —
-    // an `auto` one given the slack, an over-constrained one the remainder — which `getComputedStyle` reports. None where every side is the declared one.
+    // an `auto` one given the slack, an over-constrained one the remainder — which `getComputedStyle` reports. None where every side is the
+    // declared one, and for a grid item, whose `auto` one Chrome and Firefox report as 0.
     pub(crate) used_margins: Option<[f64; 4]>,
     // Its OWN relative shift (x, y), already in `x` / `y` — the whole less the relative inline chain's around it
-    // (`Input::chain_shift`), which belongs to those inlines: what the scrollable overflow region reads (a shifted child extends its scroller from where it SITS, the end padding from where it was laid
-    // out). (0, 0) for a box that did not move itself.
+    // (`Input::chain_shift`), which belongs to those inlines: what the scrollable overflow region reads (a shifted child
+    // extends its scroller from where it SITS, the end padding from where it was laid out). (0, 0) for a box that did not move itself.
     pub(crate) rel: [f64; 2],
     // Its EDGES as the pass used them, the percentages resolved against `cb_w`: padding, border and margin, each top /
     // right / bottom / left, an `auto` margin as 0 — what the geometry reads (`clientWidth`,
@@ -9889,30 +9891,12 @@ fn measure_table(
     }
     // What the wrapper stacks is each caption's MARGIN box (top margin + height + bottom margin), the
     // top ones above the grid and the bottom ones below it, each side in document order — so the vertical margins are
-    // height the rows do not get, and the LEADING horizontal one insets it from the wrapper's inline-start edge — an
-    // `auto` pair centring it, one `auto` pushing it to the other side (§10.3.3), exactly as `block_child_across` places a
-    // block child anywhere else.
-    let mut caps: Vec<(usize, f64, f64, bool)> = Vec::with_capacity(captions.len()); // (caption, lead, top margin, below)
+    // height the rows do not get.
     let (mut caption_top_h, mut caption_bottom_h) = (0.0f64, 0.0f64);
     for &cap in captions {
         let k = inputs[cap].get();
-        let (ml, mr) = (Input::m(k.ml), Input::m(k.mr));
-        let from_right = n.rtl != 0;
-        let (lm, tm) = if from_right { (mr, ml) } else { (ml, mr) };
-        let (lead_auto, trail_auto) = if from_right {
-            (k.auto_margins & 2 != 0, k.auto_margins & 1 != 0)
-        } else {
-            (k.auto_margins & 1 != 0, k.auto_margins & 2 != 0)
-        };
-        let lead = auto_margin_split(lead_auto, trail_auto, lm, tm, table_w, boxes[cap].w).0;
-        let below = k.caption_side == 1;
         let outer = Input::m(k.mt) + boxes[cap].h + Input::m(k.mb);
-        if below {
-            caption_bottom_h += outer;
-        } else {
-            caption_top_h += outer;
-        }
-        caps.push((cap, lead, Input::m(k.mt), below));
+        *(if k.caption_side == 1 { &mut caption_bottom_h } else { &mut caption_top_h }) += outer;
     }
     let caption_h = caption_top_h + caption_bottom_h;
 
@@ -10087,16 +10071,15 @@ fn measure_table(
 
     // Place the caption's MARGIN box at the table WRAPPER's border box (§17.4) — OUTSIDE the table's own
     // border+padding: a top caption at the wrapper's top edge (the grid is offset DOWN past it, via content_top),
-    // a bottom one just below the table's bottom padding+border, each inset by its own top margin. Along the
-    // inline axis it sits one leading margin in from the wrapper's inline-start: the left edge in LTR, and — for
-    // a caption NARROWER than the wrapper — the right edge in rtl (§10.3.3 balances the leading margin). Its
-    // Phase-A subtree follows through `place`.
+    // a bottom one just below the table's bottom padding+border, each inset by its own top margin, and across it as a block
+    // child is anywhere else (§10.3.3). Its Phase-A subtree follows through `place`.
     let (mut top_y, mut bottom_y) = (0.0, content_top + grid_h + n.pb + n.bb);
-    for &(cap, lead, mt, below) in &caps {
-        boxes[cap].x = if n.rtl != 0 { boxes[i].w - boxes[cap].w - lead } else { lead };
-        let y = if below { &mut bottom_y } else { &mut top_y };
-        boxes[cap].y = *y + mt;
-        *y += boxes[cap].h + mt + Input::m(inputs[cap].get().mb);
+    for &cap in captions {
+        let k = inputs[cap].get();
+        let y = if k.caption_side == 1 { &mut bottom_y } else { &mut top_y };
+        boxes[cap].place_across(block_child_across(&n, &k, 0.0, boxes[i].w, boxes[cap].w));
+        boxes[cap].y = *y + Input::m(k.mt);
+        *y += Input::m(k.mt) + boxes[cap].h + Input::m(k.mb);
     }
 
     // Row-group boxes (relative to the table): span their rows across the full row width — and, in the same

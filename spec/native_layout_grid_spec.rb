@@ -119,6 +119,12 @@ RSpec.describe 'native layout grid' do
   it 'matches a grid item with a horizontal auto margin (centred in its track)' do
     expect_layout('<div style="display:grid;grid-template-columns:200px;width:220px"><div style="width:100px;height:20px;margin:0 auto">a</div></div>')
   end
+  # …and an `auto` margin of one is 0 to `getComputedStyle`, where CSSOM has the used one: Chrome and Firefox.
+  it 'reports an auto margin of a grid item as 0' do
+    session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<div style="display:grid;width:300px"><p id="p" style="width:100px;margin:0 10% 0 auto">a</p></div>']] })
+    session.visit '/'
+    expect(session.evaluate_script("['marginLeft', 'marginRight'].map((p) => getComputedStyle(document.getElementById('p'))[p])")).to eq(%w[0px 30px])
+  end
   it 'matches two grid items each auto-margin-centred in their tracks' do
     expect_layout('<div style="display:grid;grid-template-columns:150px 150px;gap:10px;width:320px"><div style="width:80px;height:20px;margin:0 auto">a</div><div style="width:60px;height:20px;margin-left:auto">b</div></div>')
   end

@@ -58,17 +58,20 @@ pub(crate) fn own_hints(node: &NodeData, container: &[Option<String>; 2], out: &
         }
     }
 
-    // §15.3.3 Flow content: `align` on a block is its text alignment.
-    if matches!(tag, "div" | "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "caption") {
-        if let Some(a) = attr("align") {
-            match a.to_ascii_lowercase().as_str() {
-                "left" => decl("text-align", "left"),
-                "right" => decl("text-align", "right"),
-                "center" | "middle" => decl("text-align", "center"),
-                "justify" => decl("text-align", "justify"),
-                "top" | "bottom" if tag == "caption" => decl("caption-side", &a.to_ascii_lowercase()),
-                _ => {}
-            }
+    // §15.3.3 Flow content, §15.3.8 Tables: `align` on a block is its text alignment, and its descendants' too — but a
+    // heading's its text's alone (Chrome; Firefox makes it theirs).
+    if matches!(tag, "div" | "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "td" | "th" | "tr" | "thead" | "tbody" | "tfoot") {
+        let of_descendants = if tag.starts_with('h') { "" } else { "-moz-" };
+        match attr("align").map(str::to_ascii_lowercase).as_deref() {
+            Some(side @ ("left" | "right" | "center")) => decl("text-align", &format!("{of_descendants}{side}")),
+            Some("middle") => decl("text-align", &format!("{of_descendants}center")),
+            Some("justify") => decl("text-align", "justify"),
+            _ => {}
+        }
+    }
+    if tag == "caption" {
+        if let Some(side @ ("top" | "bottom")) = attr("align").map(str::to_ascii_lowercase).as_deref() {
+            decl("caption-side", side);
         }
     }
 
@@ -123,17 +126,6 @@ pub(crate) fn own_hints(node: &NodeData, container: &[Option<String>; 2], out: &
                 decl("margin-inline-end", "auto");
             }
             _ => {}
-        }
-    }
-    if matches!(tag, "td" | "th" | "tr" | "thead" | "tbody" | "tfoot") {
-        if let Some(a) = attr("align") {
-            match a.to_ascii_lowercase().as_str() {
-                "left" => decl("text-align", "left"),
-                "right" => decl("text-align", "right"),
-                "center" | "middle" => decl("text-align", "center"),
-                "justify" => decl("text-align", "justify"),
-                _ => {}
-            }
         }
     }
     if matches!(tag, "td" | "th" | "tr" | "thead" | "tbody" | "tfoot" | "col" | "colgroup") {

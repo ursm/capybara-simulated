@@ -489,7 +489,7 @@ impl Traits {
 
 // What the walk of a container's child box (`Part`) reads from outside the child's subtree, which splicing it back from
 // the last pass needs to be what it was (`Walk::splice`): whether it is a multi-column container's (what a
-// `column-span: all` box in it spans), its ancestors' `align` / `<center>` (`legacy_align`), the parent's direction,
+// `column-span: all` box in it spans), the parent's direction,
 // its writing mode (whether the child, of a `writing-mode` of its own, is an orthogonal flow in it), and the one a
 // flow-relative `float` / `clear` of its own is read in (`flow_relative_rtl`: no box between is its parent — an
 // anonymous cell's is the row's, a `display: contents` element's is none), whether it makes its children items, each of
@@ -499,7 +499,6 @@ impl Traits {
 #[derive(Clone, PartialEq)]
 pub(crate) struct Ctx {
     columned: bool,
-    legacy_align: u8,
     parent_rtl: bool,
     parent_wm: u8,
     flow_rtl: bool,
@@ -689,7 +688,6 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
         root_font_size: None,
         first_line: None,
         holds_block: RefCell::new(FxHashMap::default()),
-        legacy_aligned: RefCell::new(FxHashMap::default()),
         counted_moved: None,
         quirky_lines: {
             let doc = arena.shadow_including_root(root);
@@ -1024,8 +1022,6 @@ struct Walk<'a> {
     first_line: Option<FirstLine>,
     // Which inline boxes hold a block-level one (`holds_block_level`), asked of each by every box up and down from it.
     holds_block: RefCell<FxHashMap<NodeId, bool>>,
-    // The alignment each element asked about gives its block-level descendants (`legacy_align`).
-    legacy_aligned: RefCell<FxHashMap<NodeId, u8>>,
     // The elements a tree-order text has moved under since the last kept pass (`counted_moved`), once asked.
     counted_moved: Option<rustc_hash::FxHashSet<NodeId>>,
     // Whether the document is in quirks or limited-quirks mode, where the line height calculation quirk takes the strut
@@ -3003,7 +2999,7 @@ impl<'a> Walk<'a> {
         if intrinsic.is_none() && crate::geometry::takes_size_containment(self.arena, id, &style.get_box().clone_display()) {
             rec.contain_size = contained_size(&style, [0.0; 2]);
         }
-        rec.legacy_align = self.legacy_align(id);
+        rec.legacy_align = legacy_align(&style);
         rec.legend_align = self.legend_align(id, &style);
         // `position: relative` is a shift applied after the flow (§9.4.3), the root's included (Chrome and Firefox:
         // `html { position: relative; top: 10px }` moves the page down 10px), and a table cell's from where the table put
@@ -3190,7 +3186,6 @@ impl<'a> Walk<'a> {
         };
         Ok(Ctx {
             columned: self.columned,
-            legacy_align: self.parent_of(c).map_or(0, |p| self.legacy_align(p)),
             parent_rtl: parent_style.get_inherited_box().direction == Direction::Rtl,
             parent_wm: self.outer_wm(c),
             flow_rtl: self.style(c).is_ok_and(|s| flow_relative(s.get_box())) && self.flow_relative_rtl(c)?,
@@ -4586,7 +4581,7 @@ impl<'a> Walk<'a> {
         rec.rtl = (style.get_inherited_box().direction == Direction::Rtl) as u8;
         // (…laid out in its container's frame, as an anonymous box inherits its writing mode)
         rec.wm = self.wm(container);
-        rec.legacy_align = self.legacy_align(container);
+        rec.legacy_align = legacy_align(style);
         rec
     }
     // A `<details>` whose contents are in a block of their own (`details_apart`): its summary — a line for the one its UA
@@ -6520,44 +6515,6 @@ impl<'a> Walk<'a> {
         }
         flags
     }
-
-    // HTML's LEGACY alignment for this block's block-level descendants: `<center>`, or an `align` on a `div` / `p` /
-    // heading, the nearest ancestor-or-self deciding (`Input::legacy_align`: 1 center, 2 right, 3 left).
-    fn legacy_align(&self, id: NodeId) -> u8 {
-        let mut known = self.legacy_aligned.borrow_mut();
-        let (mut at, mut asked) = (id, 0);
-        let align = loop {
-            if let Some(&align) = known.get(&at) {
-                break align;
-            }
-            asked += 1;
-            let node = self.get(at).filter(|n| n.kind == NodeKind::Element);
-            match (node.and_then(own_legacy_align), node.and_then(|_| self.parent_of(at))) {
-                (Some(align), _) => break align,
-                (None, Some(parent)) => at = parent,
-                (None, None) => break 0,
-            }
-        };
-        known.extend(std::iter::successors(Some(id), |&at| self.parent_of(at)).take(asked).map(|at| (at, align)));
-        align
-    }
-}
-
-// …the one an element gives itself.
-fn own_legacy_align(node: &crate::dom::NodeData) -> Option<u8> {
-    let tag = node.rendering_tag();
-    if tag == "center" {
-        return Some(1);
-    }
-    if !matches!(tag, "div" | "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6") {
-        return None;
-    }
-    match node.get_attr("align")?.trim().to_ascii_lowercase().as_str() {
-        "center" | "middle" => Some(1),
-        "right" => Some(2),
-        "left" => Some(3),
-        _ => None,
-    }
 }
 
 // A fresh record, before the walk fills it in: every number 0 and every flag off, but the declared sizes, the
@@ -7456,6 +7413,16 @@ pub(crate) fn line_align(style: &ComputedValues) -> u8 {
         TextAlign::Justify => 3,
         TextAlign::Start => start,
         TextAlign::End => end,
+    }
+}
+// HTML's LEGACY alignment of a block's block-level children (`Input::legacy_align`: 1 center, 2 right, 3 left), which a
+// `<center>` and an `align` attribute give their descendants with their text's: the value a table puts back (HTML §15.3.8).
+fn legacy_align(style: &ComputedValues) -> u8 {
+    match style.get_inherited_text().text_align {
+        TextAlign::MozCenter => 1,
+        TextAlign::MozRight => 2,
+        TextAlign::MozLeft => 3,
+        _ => 0,
     }
 }
 // Whether a block's bidi paragraphs each take the direction of their first strong character (`unicode-bidi:
