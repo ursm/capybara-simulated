@@ -48,7 +48,7 @@ RSpec.describe 'XMLHttpRequest bindings' do
     JS
     expect(got).to eq([
       false, true, true,
-      'none',
+      "TypeError: Failed to execute 'send' on 'XMLHttpRequest': parameter 1 is not of type 'ArrayBuffer'.",
       "TypeError: Failed to execute 'send' on 'XMLHttpRequest': The provided ArrayBufferView value must not be shared.",
       "TypeError: Failed to construct 'XMLHttpRequestEventTarget': Illegal constructor",
       '[object XMLHttpRequestUpload]',

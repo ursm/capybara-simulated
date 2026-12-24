@@ -412,41 +412,47 @@ RSpec.describe 'grid rows' do
     )
   end
 
-  # CSS Grid 2 §12.6: where the tracks' growth "would cause the grid to be larger than the grid container's inner size as
-  # limited by its max-width/height", they grow in that size instead. Chrome and Firefox let them past it: the scroll
-  # containers below are 80 and 200 tall there — cut, or overflowing the grid — and the bounded row 60.
-  it 'stops its rows growing at its `max-height`' do
+  # Chrome and Firefox grow the rows of a grid of no definite height to their limits past its `max-height`, and let them
+  # run over it (bugzilla 1990170, WPT css/css-grid/layout-algorithm/grid-track-ignores-max-size-001.html): the text has
+  # them, "larger than the grid container's inner size as limited by its max-width/height", grown in that size instead
+  # (CSS Grid 2 §12.6) — the scroll containers below 60 and 56 tall, the bounded row 48. Its percentages and its `fr`s are
+  # still of the size it comes to.
+  it 'grows its rows past its `max-height`' do
     expect_boxes(
       '<div class="m" style="display:grid;max-height:60px"><div class="m" style="overflow:auto"><div style="height:80px"></div></div></div>' =>
-        [[0, 0, 300, 60], [0, 0, 300, 60]],
+        [[0, 0, 300, 60], [0, 0, 300, 80]],
       '<div class="m" style="display:grid;max-height:100px"><div class="m">head</div><div class="m" style="overflow:auto"><div style="height:200px"></div></div><div class="m">foot</div></div>' =>
-        [[0, 0, 300, 100], [0, 0, 300, 22], [0, 22, 300, 56], [0, 78, 300, 22]],
+        [[0, 0, 300, 100], [0, 0, 300, 22], [0, 22, 300, 200], [0, 222, 300, 22]],
       '<div class="m" style="display:grid;max-height:70px;grid-template-rows:minmax(30px,60px) auto"><div class="m">a</div><div class="m">b</div></div>' =>
-        [[0, 0, 300, 70], [0, 0, 300, 48], [0, 48, 300, 22]]
+        [[0, 0, 300, 70], [0, 0, 300, 60], [0, 60, 300, 22]],
+      '<div class="m" style="display:grid;min-height:60px;max-height:80px;align-items:center"><div class="m" style="height:5px"></div><div class="m" style="overflow:auto"><div style="height:100px"></div></div></div>' =>
+        [[0, 0, 300, 80], [0, 0, 300, 5], [0, 5, 300, 100]],
+      '<div class="m" style="display:grid;max-height:60px;grid-template-rows:auto 1fr"><div class="m" style="height:30px"></div><div class="m" style="min-height:0"><div style="height:80px"></div></div></div>' =>
+        [[0, 0, 300, 60], [0, 0, 300, 30], [0, 30, 300, 30]]
     )
   end
 
-  # CSS Grid 2 §12.1, step 4: "if the min-content contribution of any grid item has changed based on the column sizes and
-  # alignment calculated in step 3, re-resolve the sizes of the grid rows" — the text is four lines tall beside the column
-  # its neighbour's ratio made 22px wider than its first one, its row as tall, and so the container (§5.2: the sum of the
-  # tracks as the grid is sized). Chrome and Firefox leave the container at the 88 of the first round, the text past it.
-  it 'sizes its rows again where its columns changed' do
+  # The text is four lines tall beside the column its neighbour's ratio made 22px wider than its first one, and its row as
+  # tall (CSS Grid 2 §12.1, step 4). The container is the 88 of the first round, the text past it, in Chrome and Firefox;
+  # §5.2's "sum of its grid container's track sizes" as the grid is sized would be the 132 of the second.
+  it 'sizes its rows again where its columns changed, and not itself' do
     text = 'aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll mmmm nnnn oooo pppp qqqq rrrr ssss tttt uuuu vvvv wwww'
     expect_boxes(
       %(<div class="m" style="display:grid;grid-template-columns:auto 1fr"><div style="aspect-ratio:1"></div><p class="m" style="margin:0">#{text}</p></div>) =>
-        [[0, 0, 300, 132], [88, 0, 212, 132]]
+        [[0, 0, 300, 88], [88, 0, 212, 132]]
     )
   end
 
   # …and where the columns changed by the rows of the first round: an item of `height: 100%` is that tall in step 3, so the flex
-  # row in it holds its items at 264 while its width is asked, and comes to Chrome's 321.6 (Firefox has no step 3: 115.2) — at
-  # which width the rows are 189 again, its first neighbour's. Chrome and Firefox leave the row at the 264 of the first round.
+  # row in it holds its items at 264 while its width is asked, and comes to 321.6 (Firefox has no step 3: 115.2) — at which
+  # width the rows would be 189 again, its first neighbour's. The container is the 264 of the first round, as Firefox's
+  # (Chrome's 279, by a first round of its own), and its `auto` row stretched to that.
   it 'sizes its rows again where the first round of them changed its columns' do
     item = '<div class="m" style="overflow:auto">dddddd a cccc cccc<br>dddddd cccc dddddd cccc dddddd bb bb dddddd</div>' \
            '<div class="m" style="flex:1;aspect-ratio:1">dddddd a cccc</div>'
     expect_boxes(
       %(<div class="m" style="display:inline-grid;grid-template-columns:60px auto;width:40px;font:16px/22px monospace"><div style="height:189px">t</div><div class="m" style="display:flex;height:100%"><div class="m" style="display:flex;width:50%">#{item}</div></div></div>) =>
-        [[0, 0, 40, 189], [60, 0, 322, 189], [60, 0, 161, 189], [60, 0, 0, 189], [60, 0, 189, 189]]
+        [[0, 0, 40, 264], [60, 0, 322, 264], [60, 0, 161, 264], [60, 0, 0, 264], [60, 0, 264, 264]]
     )
   end
 

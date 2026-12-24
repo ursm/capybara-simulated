@@ -106,7 +106,7 @@ RSpec.describe 'a download' do
 
   # …and one of no Content-Disposition nor `download` value under the last path segment of its response's URL — the one
   # its redirects led to (HTML "get the suggested filename": "Let filename be the … last path segment of response's
-  # URL") — another origin's opaque response's too.
+  # URL") — another origin's, which the link navigates to, as well.
   it "is saved under its response's URL's name, where a redirect led it" do
     app = lambda {|env|
       req = Rack::Request.new(env)

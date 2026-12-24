@@ -504,4 +504,22 @@ RSpec.describe 'SVG geometry' do
     boxes = s.evaluate_script('[a, b, c, d].map((el) => [el.getBBox().x, el.getBBox().width])')
     expect(boxes).to match([[300, 66.78], [300, 78.34], [193.61, 106.39], [300, 45.41]].map {|box| box.map {|v| be_within(0.5).of(v) } })
   end
+
+  # What an `<svg>` keeps to draw by reference is `display: inline` to a computed style and takes an author's, in Chrome 159
+  # and Firefox 162, where SVG 2's UA stylesheet has it `display: none !important` — and is drawn nowhere either way.
+  it 'draws no element of an svg that is drawn by reference alone, whatever its display' do
+    names = %w[clipPath mask marker pattern linearGradient radialGradient filter symbol defs title desc metadata]
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><svg width=100 height=100>#{names.map {|n| "<#{n} class=k><text>#{n}</text></#{n}>" }.join}<text>seen</text></svg>
+      <svg width=100 height=100><symbol id=none style="display:none"><rect width=10 height=10 /></symbol><use id=u href="#none"/></svg>
+    HTML
+    s.visit '/'
+    displays = "[...new Set([...document.querySelectorAll('.k')].map((e) => getComputedStyle(e).display))]"
+    expect(s.evaluate_script(displays)).to eq(['inline'])
+    expect(s.find('svg', match: :first).text).to eq('seen')
+    s.execute_script("document.querySelectorAll('.k').forEach((e) => { e.style.display = 'block' })")
+    expect(s.evaluate_script(displays)).to eq(['block'])
+    expect(s.find('svg', match: :first).text).to eq('seen')
+    expect(s.evaluate_script('(b => [b.width, b.height])(u.getBBox())')).to eq([0, 0])
+  end
 end

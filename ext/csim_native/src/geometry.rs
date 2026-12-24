@@ -568,7 +568,7 @@ pub(crate) fn scroll_range(arena: &RealmArena, id: NodeId) -> Option<[[f64; 2]; 
         arena.viewport
     } else {
         let b = laid(arena, arena.get(id)?)?;
-        let e = b.edges.unwrap_or([0.0; 12]);
+        let e = scrollport_edges(arena, id, b.edges);
         [b.w - e[5] - e[7], b.h - e[4] - e[6]]
     };
     let span = |size: f64, port: f64, from_start: f64| {
@@ -1107,7 +1107,8 @@ pub(crate) fn rendered_box(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
 // `id`'s CLIENT box as CSSOM reports it, `[clientLeft, clientTop, clientWidth, clientHeight]`, each rounded: its padding
 // box — the scrollport — as the layout sized it, with the top and left borders it lies inside. What a `transform` draws
 // it as is no part of it (Chrome: a 100px scroller under `scale(0.5)` keeps a clientHeight of 100), and a TABLE box's is
-// its whole BORDER box in Blink, its border (and, separate-mode, its padding) not subtracted. None where it has none: no
+// its whole BORDER box in Blink, its border (and, separate-mode, its padding) not subtracted; a text field's lies inside
+// its inline padding too (`scrollport_edges`). None where it has none: no
 // box, a box-less one, a non-replaced inline one. (A scrollbar on the left in RTL would add to `clientLeft`: none is
 // modelled.)
 pub(crate) fn client_box(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
@@ -1116,7 +1117,7 @@ pub(crate) fn client_box(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
         return None;
     }
     let [_, _, w, h] = own_box(arena, id)?;
-    let e = declared_edges(arena, id).unwrap_or([0.0; 12]);
+    let e = scrollport_edges(arena, id, declared_edges(arena, id));
     let zoom = zoom_of(arena, id);
     let round = |v: f64| crate::walk::js_round(v / zoom);
     let [w, h] = if is_table_box(arena, id, &style) { [w, h] } else { [w - e[5] - e[7], h - e[4] - e[6]] };
@@ -1614,7 +1615,7 @@ fn scroll_region(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
     let scrolls = b.clip & CLIP_SCROLLS != 0;
     // (…its padding box starting inside the border it declares — but a scrolling fieldset scrolls the box of its content
     // alone, after its legend: Chrome and Firefox)
-    let e = if scrolls { b.edges } else { declared_edges(arena, id) }.unwrap_or([0.0; 12]);
+    let e = scrollport_edges(arena, id, if scrolls { b.edges } else { declared_edges(arena, id) });
     let [pt, pr, pb, pl, bt, br, bb, bl] = [e[0], e[1], e[2], e[3], e[4], e[5], e[6], e[7]];
     // (…a border-collapse TABLE's region runs to its BORDER box's far corner: Chrome counts the far outer-half border in)
     let to_border = is_collapsing_table(&style);
@@ -1638,7 +1639,34 @@ fn scroll_region(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
     }
     let w = axis(from_left, pad[0], pad[2], kid[0], kid[2], inflow[0], inflow[2]);
     let h = axis(from_top, pad[1], pad[3], kid[1], kid[3], inflow[1], inflow[3]);
+    // (…a text field's one line across its box alone: Chrome and Firefox)
+    let [w, h] = match edited_line(arena, id) {
+        Some(0) => [w, pad[3] - pad[1]],
+        Some(_) => [pad[2] - pad[0], h],
+        None => [w, h],
+    };
     Some([w, h, f64::from(u8::from(from_left)), f64::from(u8::from(from_top))])
+}
+// The axis the line of the text field `id` runs in — 0 across, 1 down — None for anything else.
+fn edited_line(arena: &RealmArena, id: NodeId) -> Option<usize> {
+    arena.get(id).filter(|n| crate::walk::edits_line(n))?;
+    Some(usize::from(box_style(arena, id)?.writing_mode.is_vertical()))
+}
+// `id`'s edges, `e` (its record's, or its declared ones), as its scrollport lies inside them: a text field's
+// padding at either end of its line counted with its border, its line scrolling between them — clientLeft 25 for a border
+// of 5 and a padding of 20, scrollWidth the text's own where it is wider than the field (Chrome 159 and Firefox 162; CSS
+// Working Group resolution of csswg-drafts#13502, 2026-04-29), where CSSOM View's client area is the padding box.
+fn scrollport_edges(arena: &RealmArena, id: NodeId, e: Option<[f64; 12]>) -> [f64; 12] {
+    let mut e = e.unwrap_or([0.0; 12]);
+    let ends = match edited_line(arena, id) {
+        Some(0) => [1, 3],
+        Some(_) => [0, 2],
+        None => return e,
+    };
+    for side in ends {
+        e[4 + side] += std::mem::take(&mut e[side]);
+    }
+    e
 }
 fn is_collapsing_table(style: &ComputedValues) -> bool {
     use style::computed_values::border_collapse::T as BorderCollapse;

@@ -165,8 +165,11 @@ pub(crate) fn rendered(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId,
                 if INVISIBLE_TAGS.contains(&tag(n)) || (cur != id && has_fallback_only_content(arena, n)) {
                     return false;
                 }
-                // (…nor in SVG content its conditional processing excludes, or an `<svg>` whose `display` computes to `none`)
-                if crate::svg_geometry::is_svg(n) && crate::svg_geometry::undisplayed(arena, cur, n, primary_style(arena, cur).as_deref()) {
+                // (…nor in SVG content its conditional processing excludes, an `<svg>` whose `display` computes to `none`, or
+                // SVG content never drawn where it is, HTML in a `<desc>`)
+                if crate::svg_geometry::is_svg(n)
+                    && (crate::svg_geometry::NOT_RENDERED.contains(&&*n.local_name) || crate::svg_geometry::undisplayed(arena, cur, n, primary_style(arena, cur).as_deref()))
+                {
                     return false;
                 }
                 if honour_skips && cur != id && tag(n) == "details" && n.plain_attr("open").is_none() && !summary_seen {
@@ -1307,7 +1310,11 @@ pub(crate) fn rendered_in(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId
     if let Some(r) = Answered::of(crate::dom::realm(scope, cid), cid, id).and_then(|a| a.rendered.get(&id)?[way]) {
         return Some(r);
     }
-    let r = with_engine_in(scope, cid, |engine, arena, now| rendered(engine, arena, id, ignore_visibility, honour_skips, None, now))?;
+    // (…`checkVisibility()`'s way of asking, an SVG resource's box too)
+    let unseen = ignore_visibility && honour_skips;
+    let r = with_engine_in(scope, cid, |engine, arena, now| {
+        rendered(engine, arena, id, ignore_visibility, honour_skips, None, now) || (unseen && crate::svg_geometry::has_unseen_box(arena, id))
+    })?;
     if let Some(a) = Answered::of(crate::dom::realm(scope, cid), cid, id) {
         a.rendered.entry(id).or_default()[way] = Some(r);
     }

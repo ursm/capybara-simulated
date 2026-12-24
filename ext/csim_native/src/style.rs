@@ -3240,15 +3240,15 @@ impl StyleEngine {
     }
 
     // Whether `id` is SHOWN, as the engine styled it: 0 where no box is — it has no style (an ancestor is `display:
-    // none`, which styles none of its descendants, or no slot takes it into the flat tree) or its own `display` is
-    // `none`; 1 where it is displayed and visible, 2 where it is displayed but its `visibility` hides it. Content an
+    // none`, which styles none of its descendants, or no slot takes it into the flat tree), its own `display` is
+    // `none`, or it is SVG content never drawn where it is (`never_drawn`); 1 where it is displayed and visible, 2 where it is displayed but its `visibility` hides it. Content an
     // ancestor's `content-visibility: hidden` SKIPS is shown — laid out, and measured as Chrome measures it — and is
     // what `rendered`'s skips leave out (rendered.rs `Skipped`). One question for what the JS cascade answered by
     // matching the hide rules of every ancestor (`isVisibleNodeImpl`).
     pub(crate) fn shown(&mut self, arena: &RealmArena, id: NodeId, now_ms: f64) -> u8 {
         self.flush(arena, now_ms);
         let Some(style) = primary_style(arena, id) else { return 0 };
-        if style.get_box().clone_display().is_none() {
+        if style.get_box().clone_display().is_none() || crate::svg_geometry::never_drawn(arena, id) {
             return 0;
         }
         if style.get_inherited_box().visibility == style::computed_values::visibility::T::Visible { 1 } else { 2 }

@@ -68,9 +68,8 @@ impl Nav {
     //   (Chrome and Firefox both send it): a top-level GET keeps Strict where steps 2 and 5 leave it same-site, and is Lax
     //   (`LAX_RETRIEVE`) where they do not — so a→b→a's top-level GET back to a is Lax, as Firefox 159 makes it (Chrome
     //   156 sends Strict; measured 2026-10-31) — and step 4, which it returns before, it never reads.
-    // - Step 4 makes a top-level POST from a frame of a's under b's page cross-site, its Strict and Lax cookies withheld,
-    //   though Chrome 156 and Firefox 159 both send them (measured 2026-10-31: a form's POST into a new window); Fetch's
-    //   text is explicit, and the spec wins.
+    // - Step 4 makes a top-level POST from a frame of a's under b's page cross-site, its Strict and Lax cookies withheld;
+    //   Chrome and Firefox send them both, so a top-level navigation is not judged by it.
     // - A frame's navigation is cross-site where a document above the frame it navigates is (`frame_cross`): not Fetch's
     //   step 4, which reads the initiator's, but the cookie layer's — the Lax exception is a top-level navigation's alone,
     //   and the WPT double-nested-frame tests expect a frame under a cross-site one judged so whoever navigates it.
@@ -86,7 +85,7 @@ impl Nav {
         let cross = self.reloaded_cross.unwrap_or_else(|| {
             frame_cross
                 || self.initiator_cross_site(target)
-                || (!top_level_get && self.initiator_cross_site_ancestor)
+                || (!self.top_level && self.initiator_cross_site_ancestor)
                 || self.chain.taint.cross_site()
         });
         let secure = http_origin(target).as_deref().is_some_and(crate::url_ops::potentially_trustworthy);
@@ -1043,9 +1042,9 @@ mod tests {
         assert!(!cross("http://sub.a.test/page", false, "http://a.test/x"));
         assert!(cross("http://b.test/page", false, "http://a.test/x"));
         assert!(cross("http://a.test/page", true, "http://a.test/x"));
-        // (…an initiator with a cross-site ancestor: a top-level POST cross-site, a top-level GET not — step 3 first)
+        // (…an initiator with a cross-site ancestor: no top-level navigation cross-site by that)
         let post = Nav { ancestors: None, top_level: true, initiator_cross_site_ancestor: true, ..nav("POST", "http://a.test/x", "http://a.test/page") };
-        assert_eq!(post.cookies().1 & CROSS_SITE, CROSS_SITE);
+        assert_eq!(post.cookies().1 & CROSS_SITE, 0);
         let get = Nav { ancestors: None, top_level: true, initiator_cross_site_ancestor: true, ..nav("GET", "http://a.test/x", "http://a.test/page") };
         assert_eq!(get.cookies().1 & CROSS_SITE, 0);
         // (…a frame's navigation cross-site by the documents above the frame, however same-site its initiator)

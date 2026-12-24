@@ -907,12 +907,14 @@ fn domain_host(value: &str) -> Option<String> {
     let bare = url.host() == url.hostname() && url.pathname() == "/" && url.search().is_empty() && url.hash().is_empty();
     (bare && url.href() == format!("http://{}/", url.host())).then(|| url.hostname().to_owned())
 }
-// URL "valid domain": what the strict domain parser makes of `text` — UTS #46 ToASCII with CheckHyphens, UseSTD3ASCIIRules
-// and VerifyDnsLength — unless it ends in a number. None for one that is not: an IP address, a percent sign, a tab, an
-// underscore (Chrome and Firefox take `foo_bar.localhost`; the URL Standard's strict rules do not).
+// URL "valid domain": what the strict domain parser makes of `text` — UTS #46 ToASCII with UseSTD3ASCIIRules and
+// VerifyDnsLength — unless it ends in a number. None for one that is not: an IP address, a percent sign, a tab. But an
+// underscore is taken, and hyphens anywhere in a label (`foo_bar.localhost`, `-a.localhost`), as Chrome and Firefox take
+// them of a page's host and of an RP ID, where the text's rules, UseSTD3ASCIIRules and CheckHyphens both true, do not.
 pub(crate) fn valid_domain(text: &str) -> Option<String> {
     use idna::uts46::{AsciiDenyList, DnsLength, Hyphens, Uts46};
-    let domain = Uts46::new().to_ascii(text.as_bytes(), AsciiDenyList::STD3, Hyphens::Check, DnsLength::VerifyAllowRootDot).ok()?;
+    const STD3_BUT_UNDERSCORE: AsciiDenyList = AsciiDenyList::new(true, "!\"#$%&'()*+,/:;<=>?@[\\]^`{|}~");
+    let domain = Uts46::new().to_ascii(text.as_bytes(), STD3_BUT_UNDERSCORE, Hyphens::Allow, DnsLength::VerifyAllowRootDot).ok()?;
     (!ends_in_number(&domain)).then(|| domain.into_owned())
 }
 // URL "ends in a number checker": its last label — before a trailing dot — all digits, or `0x` hexadecimal digits.
@@ -981,7 +983,9 @@ mod tests {
         assert_eq!(valid_domain("Example.COM").as_deref(), Some("example.com"));
         assert_eq!(valid_domain("example.com.").as_deref(), Some("example.com."));
         assert_eq!(valid_domain("☕.example").as_deref(), Some("xn--53h.example"));
-        for text in ["", "foo_bar.example", "a b", "b%2eexample.test", "%62.example.test", "b.example.test\t", "-a.example", "a..b", "1.2.3.4", "a.0x10", "a.12.", "[::1]"] {
+        assert_eq!(valid_domain("foo_bar.example").as_deref(), Some("foo_bar.example"));
+        assert_eq!(valid_domain("-a.b--c.example").as_deref(), Some("-a.b--c.example"));
+        for text in ["", "a!b.example", "a b", "b%2eexample.test", "%62.example.test", "b.example.test\t", "a..b", "1.2.3.4", "a.0x10", "a.12.", "[::1]"] {
             assert_eq!(valid_domain(text), None, "{text}");
         }
         assert_eq!(valid_domain("a.1b").as_deref(), Some("a.1b"));

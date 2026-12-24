@@ -549,4 +549,36 @@ RSpec.describe 'UA stylesheet: the form-control box' do
         [[0, 0, 40, 300], [0, 0, 40, 200], [0, 200, 40, 100]]
     )
   end
+
+  # The client box and the scrolling area of a text input are its text's: its inline padding is around the inner editor
+  # that scrolls, in Chrome 159 and Firefox 162 (a CSSWG resolution, csswg-drafts#13502), where CSSOM View's text, the
+  # padding box of any element, has 140 of each. Its block padding stays within, and every other control's and a textarea's
+  # both.
+  it 'gives a text input the client box of its text' do
+    s = page_with(<<~HTML)
+      <style>input, textarea { border: 5px solid; width: 100px; height: 100px; padding: 10px 20px; box-sizing: content-box }</style>
+      <input id="text"><input id="search" type="search"><input id="password" type="password"><input id="email" type="email">
+      <input id="vertical" style="writing-mode: vertical-rl"><input id="button" type="button"><textarea id="area"></textarea>
+      <input id="long" value="#{'long ' * 60}">
+    HTML
+    client = ->(id) { s.evaluate_script("(e => [e.clientLeft, e.clientTop, e.clientWidth, e.clientHeight])(document.getElementById('#{id}'))") }
+    expect(%w[text search password email].map(&client)).to eq([[25, 5, 100, 120]] * 4)
+    expect(client.call('vertical')).to eq([5, 15, 140, 100])
+    expect(%w[button area].map(&client)).to eq([[5, 5, 140, 120]] * 2)
+    expect(s.evaluate_script('[text.scrollWidth, text.scrollHeight, text.offsetWidth]')).to eq([100, 120, 150])
+    expect(s.evaluate_script('(long.scrollLeft = 1e6, Math.abs(long.scrollLeft - (long.scrollWidth - long.clientWidth)) <= 1)')).to be(true)
+  end
+
+  # What HTML's rendering section leaves out of a control's style and Chrome 159 and Firefox 162 agree on.
+  it 'gives a control the cursor, the wrapping and the selection it has in both engines' do
+    s = page_with(<<~HTML)
+      <input id="submit" type="submit" value="a  b"><input id="date" type="date"><input id="color" type="color"><input id="hidden" type="hidden"><input id="file" type="file">
+      <select id="select"><optgroup id="group" label="g"><option id="option">o</optgroup></select><label id="label">l</label>
+    HTML
+    expect(style(s, 'submit', 'white-space', 'user-select')).to eq(%w[pre none])
+    expect(%w[date color label].map {|id| style(s, id, 'cursor') }).to eq([['default']] * 3)
+    expect(%w[select file option].map {|id| style(s, id, 'text-wrap-mode') }).to eq([['nowrap']] * 3)
+    expect(%w[group option].map {|id| style(s, id, 'font-weight') }).to eq([['700'], ['400']])
+    expect(style(s, 'hidden', 'padding-left', 'border-top-width', 'border-top-style')).to eq(%w[0px 0px none])
+  end
 end

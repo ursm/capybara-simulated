@@ -2267,9 +2267,13 @@ fn labelled_input(node: &crate::dom::NodeData) -> bool {
 fn fits_field(node: &crate::dom::NodeData, style: &ComputedValues) -> bool {
     style.get_ui().clone_field_sizing() == style::computed_values::field_sizing::T::Content
         && match node.rendering_tag() {
-            "input" => matches!(node.input_type(), "text" | "search" | "url" | "tel" | "email" | "password" | "number"),
+            "input" => edits_line(node),
             tag => matches!(tag, "select" | "textarea"),
         }
+}
+// Whether an `<input>` holds a line of text to edit, which its inner editor scrolls.
+pub(crate) fn edits_line(node: &crate::dom::NodeData) -> bool {
+    node.rendering_tag() == "input" && matches!(node.input_type(), "text" | "search" | "url" | "tel" | "email" | "password" | "number")
 }
 // The least a field sized to its content is across, its caret's width, whatever it shows (Chrome; HTML §15.5.6 and §15.5.18
 // let it count, and Firefox counts none).

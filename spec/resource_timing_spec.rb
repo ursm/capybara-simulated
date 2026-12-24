@@ -483,15 +483,20 @@ RSpec.describe 'resource timing', :app_answers_every_host do
       window.__seen = []; window.__buffered = [];
       new PerformanceObserver(function (list) { __seen.push.apply(__seen, list.getEntriesByType('resource').map(function (e) { return e.name.slice(-5); })); }).observe({ entryTypes: ['resource', 'mark'] });
       new PerformanceObserver(function (list) { __buffered.push(list.getEntries().length); }).observe({ type: 'resource', buffered: true });
+      performance.mark('early');
       fetch('/d.json');
     JS
     expect(s.evaluate_script('__seen')).to eq(['.json'])
-    # entryTypes with any other member is a TypeError (Performance Timeline observe() step 3), where Chrome and Firefox
-    # ignore `buffered`.
-    expect(s.evaluate_script(<<~JS)).to eq('TypeError')
-      (() => { try { new PerformanceObserver(() => {}).observe({entryTypes: ['resource'], buffered: true}); } catch (e) { return e.name; } })()
-    JS
     expect(s.evaluate_script('__buffered[0]')).to be >= 4                # everything the page loaded, replayed
+    # `buffered` beside entryTypes replays nothing, as in Chrome and Firefox, where Performance Timeline's observe() step 3
+    # is a TypeError
+    s.execute_script(<<~JS)
+      window.__late = [];
+      new PerformanceObserver((list) => __late.push(...list.getEntries().map((e) => e.name))).observe({entryTypes: ['mark'], buffered: true});
+      performance.mark('late');
+    JS
+    expect(s.evaluate_async_script('setTimeout(arguments[0], 50, 0)')).to eq(0)
+    expect(s.evaluate_script('__late')).to eq(['late'])
     expect(s.evaluate_script('PerformanceObserver.supportedEntryTypes')).to include('resource')
   end
 
