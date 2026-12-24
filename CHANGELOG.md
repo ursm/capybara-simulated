@@ -188,7 +188,7 @@
   a form that gets it. `go_back` after it goes to the page before, not to the same one again, and `history.length` and
   `history.state` (`null`) are the replaced entry's. A form that posts to it adds one, as in both browsers.
 - An `<iframe>` whose `javascript:` URLs are set one after another shows the first one's document, and the page's `load`
-  waits for it.
+  waits for it. Removing the last frame the page's `load` waits for fires it before `remove()` returns.
 - A navigation, or an `open(url, '_self')`, a page makes in its `pagehide` or `visibilitychange` as it goes on to another
   of its origin is followed.
 - A pop-up opened at no URL, or at `about:blank`, has a new `window` once it goes to a page: what the opener set on the
