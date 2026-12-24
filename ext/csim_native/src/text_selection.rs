@@ -305,13 +305,39 @@ impl RealmArena {
     }
 
     // HTML "set the selection range" of `id` to `start`..`end` in `direction`: each clamped to the value's length, the
-    // start no later than the end. Whether that changed it.
+    // start no later than the end. Whether that changed it: to one selected backwards or no longer so, none and forward
+    // the same (Chrome, Firefox).
     pub(crate) fn set_text_selection(&mut self, id: NodeId, start: u32, end: u32, direction: Direction) -> bool {
         let len = self.get(id).map_or(0, |n| self.relevant_value_len(n));
         let end = end.min(len);
         let start = start.min(len).min(end);
         let next = TextSelection { start, end, direction };
-        self.text_selections.insert(id, next) != Some(next)
+        if let Some((_, set)) = self.focusing_control.as_mut().filter(|(control, _)| *control == id) {
+            *set = true;
+        }
+        // (…none set before one at the start of the value, where it was)
+        let was = self.text_selections.insert(id, next).unwrap_or_default();
+        let backward = |sel: TextSelection| sel.direction == Direction::Backward;
+        (was.start, was.end, backward(was)) != (start, end, backward(next))
+    }
+
+    // The user's selection in `id` from `from` — a caret's place, or a word's two ends, which stays selected — to `to`: the
+    // selection it leaves, a caret's direction forward too (Chrome, Firefox).
+    pub(crate) fn select_in_control(&mut self, id: NodeId, from: (u32, u32), to: u32) -> TextSelection {
+        let (start, end, direction) = if to < from.0 {
+            (to, from.1, Direction::Backward)
+        } else {
+            (from.0, to.max(from.1), Direction::Forward)
+        };
+        self.set_text_selection(id, start, end, direction);
+        self.text_selection(id).0
+    }
+
+    // The word of `id`'s value at `at` (`word_at`), the place itself where it is in none.
+    pub(crate) fn word_in_control(&self, id: NodeId, at: u32) -> (u32, u32) {
+        let Some(n) = self.get(id) else { return (at, at) };
+        let (start, end) = crate::caret::word_at(&self.relevant_value(n), at as usize);
+        (start as u32, end as u32)
     }
 
     // `setRangeText(replacement, start, end, mode)` of `id` — `start` / `end` the selection's where not given: the value
@@ -422,6 +448,17 @@ fn cluster_boundaries(value: &[u16], at: usize) -> (usize, Vec<usize>) {
     let to = (at + CLUSTER_WINDOW).min(value.len());
     let segmenter = icu_segmenter::GraphemeClusterSegmenter::new();
     (from, segmenter.segment_utf16(&value[from..to]).map(|b| from + b).collect())
+}
+// …and those of `text` from `from` to `to`, both among them.
+pub(crate) fn cluster_edges(text: &[u16], from: u32, to: u32) -> impl Iterator<Item = u32> {
+    let inner = text.get(from as usize..to as usize).unwrap_or(&[]);
+    let plain = inner.iter().all(|&u| u < 0x300 && u != 0x0D);
+    let bounds: Vec<u32> = if plain {
+        (from..=to).collect()
+    } else {
+        icu_segmenter::GraphemeClusterSegmenter::new().segment_utf16(inner).map(|b| from + b as u32).collect()
+    };
+    bounds.into_iter()
 }
 fn cluster_before(value: &[u16], at: usize) -> usize {
     let (from, bounds) = cluster_boundaries(value, at);

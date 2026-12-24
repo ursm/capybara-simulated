@@ -158,6 +158,27 @@ RSpec.describe 'an element focused or typed in out of view' do
     expect(got).to eq([[930, 0], [0, 575], [0, 575]])
   end
 
+  # (…nothing of a document in a frame that is not rendered is: Chrome 159 and Firefox 162, 2026-12-25)
+  it 'focuses and scrolls nothing in a `display: none` frame' do
+    session.visit('/page')
+    got = session.evaluate_script(<<~JS)
+      ['display: none', ''].map((style) => {
+        document.body.innerHTML = `<div style="${style}"><iframe></iframe></div>`;
+        const { contentWindow: w, contentDocument: d } = document.querySelector('iframe');
+        d.body.innerHTML = '<div style="height: 2000px"></div><textarea id=t>abc</textarea><div style="height: 2000px"></div>';
+        const t = d.getElementById('t'), seen = [];
+        t.focus();
+        seen.push(d.activeElement === t, w.scrollY > 0);
+        w.scrollTo(0, 0);
+        t.scrollIntoView();
+        seen.push(w.scrollY > 0);
+        w.scrollTo(0, 500);
+        return [...seen, w.scrollY];
+      })
+    JS
+    expect(got).to eq([[false, false, false, 0], [true, true, true, 500]])
+  end
+
   it 'is shown again by a key where content above it grew since the last' do
     session.visit('/page')
     session.find('#i').send_keys('a')

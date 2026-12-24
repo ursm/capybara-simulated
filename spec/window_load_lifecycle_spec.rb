@@ -93,14 +93,15 @@ RSpec.describe 'the load of a pop-up', :app_answers_every_host do
     expect(read('[window.seen, w.foo]')).to eq(['42,42', 42])
   end
 
-  # (…one opened at about:blank, or at none, its initial about:blank still — HTML's window open steps run the URL and
-  # history update steps alone — whose Window "create and initialize a Document object" reuses: the spec's explicit rule,
-  # where Chrome and Firefox keep nothing, measured 2026-10-31)
-  it 'keeps what its opener set on a window it opened at about:blank, or at no URL, through the navigation after' do
-    run("window.w = open('about:blank'); w.foo = 42; w.location = '/reads';")
-    expect(read('[window.seen, w.foo]')).to eq(['42,42', 42])
-    run("window.w = open(); w.foo = 43; w.location = '/reads';")
-    expect(read('[window.seen, w.foo]')).to eq(['43,43', 43])
+  # (…but none of one opened at about:blank, or at no URL: over HTML, whose window open steps leave its initial about:blank
+  # the document's, whose Window "create and initialize a Document object" then reuses, the next document's is another —
+  # Chrome 159 and Firefox 162, 2026-12-25)
+  it 'keeps nothing its opener set on a window it opened at about:blank, or at no URL, through the navigation after' do
+    ["open('about:blank')", "open('')", 'open()'].each do |opened|
+      run("window.w = #{opened}; w.foo = 42; w.location = '/reads';")
+      settle
+      expect(read('[window.seen, w.foo]')).to eq([',', nil])
+    end
   end
 
   # (…its initial about:blank unloaded as any document, though never shown: over HTML's text on purpose — "If oldDocument's

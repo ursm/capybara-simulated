@@ -66,9 +66,9 @@ RSpec.describe "a message's source", :app_answers_every_host do
   end
 
   # (…the window's own `postMessage` one object as long as its Window is: kept as a pop-up's initial about:blank goes on
-  # to a document of its origin)
+  # to the document of its origin it was opened for)
   it "keeps a kept Window's own postMessage" do
-    session.execute_script("window.w = open(''); window.before = w.eval('postMessage'); w.location = '/popup'")
+    session.execute_script("window.w = open('/popup'); window.before = w.eval('postMessage')")
     poll_until { session.evaluate_script('w.document.readyState === "complete" && w.location.pathname === "/popup"') }
     expect(session.evaluate_script("[w.eval('postMessage') === before, typeof w.got]")).to eq([true, 'object'])
   end

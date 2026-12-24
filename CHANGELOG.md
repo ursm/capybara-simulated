@@ -184,6 +184,16 @@
 - `document.close()` fires `DOMContentLoaded` before it returns, and `stop()` in a frame the `load` of the page it held up.
 - A `beforeunload` listener put on a pop-up right after `window.open(url)` isn't called for its going to that URL.
 - A page of a `Cross-Origin-Opener-Policy` that its `Content-Security-Policy: sandbox` sandboxes loads.
+- **Going to the URL the page is at adds no history entry**: a second `visit` of it, a link to it, `location.href = …`, or
+  a form that gets it. `go_back` after it goes to the page before, not to the same one again, and `history.length` and
+  `history.state` (`null`) are the replaced entry's. A form that posts to it adds one, as in both browsers.
+- An `<iframe>` whose `javascript:` URLs are set one after another shows the first one's document, and the page's `load`
+  waits for it. Removing the last frame the page's `load` waits for fires it before `remove()` returns.
+- A navigation, or an `open(url, '_self')`, a page makes in its `pagehide` or `visibilitychange` as it goes on to another
+  of its origin is followed.
+- A pop-up opened at no URL, or at `about:blank`, has a new `window` once it goes to a page: what the opener set on the
+  first is gone.
+- A timer that clicks a link and then keeps the page busy no longer ends in a `SystemStackError`.
 
 ### Page APIs
 
@@ -225,6 +235,13 @@
   It is scrolled to the option a script selects, too.
 - **The page's text can be selected by the mouse**: a click places the caret, a double click selects the word, and a drag
   or a click with Shift held selects up to the pointer, `selectstart` first.
+- **So can a text field's and a `<textarea>`'s, and a click in one places its caret where it lands**: `send_keys` after
+  `click` types there, where it typed at the end of the value. Capybara clicks an element's middle, so a field whose text
+  reaches there, or a `<textarea>` with several lines, takes what is typed amid its text; send `:end` first, or call
+  `send_keys` on the field without the click, to type at its end, and `set` replaces the value as before.
+- The up and down arrows move the caret of a text field to its ends, Page Up and Page Down that of a `<textarea>` by what
+  it shows, and the caret's keys work in a read-only control.
+- A click on an empty line of an editor, the first and the last included, places the caret on it.
 - **What is typed in or focused is scrolled into view**: `set`, `send_keys`, Tab, a click on a label and a reported
   validity problem centre the field in the page and in the scroller it is in. `focus()` of what has the focus already, or
   can't take it, scrolls nothing.
@@ -233,7 +250,8 @@
   `window_opened_by` finds none.
 - **`focus()` leaves an element that is in view where it is**, and centres one that isn't; a `<textarea>` scrolls to its caret.
 - **A click on a button or a text field in a link follows the link**, unless the button does something of its own.
-- `blur()` of a field in a frame leaves the focus in the frame.
+- `blur()` of a field in a frame leaves the focus in the frame. Nothing in a frame that is not shown (`display: none`,
+  `visibility: hidden`) takes the focus or is scrolled.
 - `submit` on a `<form>` element itself submits it, and a form whose action is `mailto:` is handed off instead of raising.
 - Tab stops at a frame with nothing focusable in it, and deleting next to a frame in an editor removes the frame alone.
 - Tab past the last field leaves the page, its `<body>` the active element, and stops at the buttons and fields in an
@@ -248,7 +266,8 @@ A page that works in every browser is to work here, so what both engines do goes
 - **A `<link>` whose style sheet failed to load** (a 404, a wrong MIME type, no connection) has an empty `sheet`, in
   `document.styleSheets` as well; so has a failed `@import`. `error` is fired as before.
 - **A `download` link to another origin is followed as any link is**, and only a response that downloads of itself
-  (`Content-Disposition: attachment`) is saved. One to the page's own origin is requested as a navigation.
+  (`Content-Disposition: attachment`) is saved. So is one to the page's own origin that is redirected to another; one to
+  the page's own origin is requested as a navigation.
 - A form posted to a new window, or to the top, from a frame under another site's page sends its `SameSite` cookies.
 - `clientWidth`, `scrollWidth` and `clientLeft` of a text field leave its inline padding out. `img.x` and `img.y` are where
   the image is in the viewport.

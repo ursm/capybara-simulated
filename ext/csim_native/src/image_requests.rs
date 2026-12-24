@@ -264,6 +264,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "imageLazyPending", lazy_pending);
     crate::dom::register(scope, ns, "imageFetchRealm", fetch_realm);
     crate::dom::register(scope, ns, "imagesHoldLoad", hold_load);
+    crate::dom::register(scope, ns, "imagesAwaitStable", await_stable);
     crate::dom::register(scope, ns, "imageFetchLand", fetch_land);
     crate::dom::register(scope, ns, "imageLazyResume", lazy_resume);
     crate::dom::register(scope, ns, "takePictureImages", take_picture_images);
@@ -1009,6 +1010,14 @@ fn hold_load(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArgume
         let unloaded = arena.realm_document(f.realm).is_some_and(|doc| !arena.document_states.lifecycle(doc).is_load_fired());
         unloaded && arena.get(f.node).is_some() && arena.image_request_live(f.node, f.load)
     }));
+}
+// __dom.imagesAwaitStable() -> whether an image of the calling realm's document awaits the stable state that makes its
+// request, which is then to delay the document's load: what a load let go before then waits for (bridge.entry.js
+// `framesRemoved`).
+fn await_stable(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
+    let arena = crate::dom::realm(scope, cid);
+    rv.set_bool(arena.images.iter().any(|(&id, r)| r.stable != r.update && arena.get(id).is_some_and(|n| n.realm == cid)));
 }
 // __dom.imageFetchRealm(id) -> the realm that began the host's request `id` — the one to hand its result to — or -1 for
 // none (a request of a realm gone, or of a page left).

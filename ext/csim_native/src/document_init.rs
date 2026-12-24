@@ -115,7 +115,9 @@ pub(crate) fn commit_order_for_ruby() -> Vec<&'static str> {
 }
 
 // HTML "create and initialize a Document object" step 7: the document a navigation makes keeps the Window of the one it
-// replaces where that is its navigable's initial about:blank (`initial`) and its origin (`own`) "same origin-domain"
+// replaces where that is its navigable's initial about:blank with the navigation it was made for under way (`initial`) —
+// not one a window was opened at, `open('about:blank')`'s or `open()`'s, which Chrome 159 and Firefox 162 both leave with
+// its Window for a new one, as they do a frame's with no `src` — and its origin (`own`) "same origin-domain"
 // with the new document's (`origin`) — a tuple origin of no domain set (`domain_set`: a `document.domain` write of its
 // creator's, which it shares), the new one's a new record of none — none where the response's `csp` sandboxes it into a
 // new opaque origin. (CLAUDE.md: the Document object is kept too, renewed — dom-nodes.js `renewDocument`.)

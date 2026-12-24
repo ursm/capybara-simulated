@@ -223,13 +223,13 @@ RSpec.describe 'a top-level javascript: URL' do
 
     it_behaves_like 'a document of a top-level navigable'
 
-    # HTML "initialize the Document object": its initial about:blank of the origin of what it makes, its Window is the one it
-    # had, though Chrome and Firefox make another.
-    it 'keeps the Window of its initial about:blank, its URL and origin its own' do
+    # (…over HTML "initialize the Document object", which keeps the Window of its initial about:blank, that one being of the
+    # origin of what it makes: Chrome and Firefox make another)
+    it 'has a Window of its own over its initial about:blank, whose URL and origin are its own' do
       session.visit('/opener')
       session.execute_script(%q(window.w = window.open(); w.kept = 1; w.location.href = "javascript:'<title>J</title><body>J'"))
       expect(poll_until { session.evaluate_script('w.document.title') == 'J' }).to be(true)
-      expect(session.evaluate_script('w.kept')).to eq(1)
+      expect(session.evaluate_script('w.kept')).to be_nil
       expect(session.evaluate_script('w.location.href')).to eq('about:blank')
       expect(session.evaluate_script('w.origin')).to eq('http://www.example.com')
       expect(session.evaluate_script('w.document.baseURI')).to eq('http://www.example.com/opener')

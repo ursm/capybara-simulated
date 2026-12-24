@@ -95,6 +95,8 @@ struct FrameNavigation {
     // (document_state.rs `abort_parsing`): the container's load is then none of that document's (`load_due`).
     aborted_document: bool,
     contents: [Option<Content>; CONTENT_SLOTS],
+    // The scripts of the `javascript:` URLs navigated to since one whose build is queued (`hold_javascript`), in order.
+    javascript: Vec<String>,
     // While its navigable has no realm made: the user activation the window of its initial about:blank document has
     // had (user_activation.rs) — its last activation, on the event loop's clock, and the activation notifications
     // that reached it — which that window takes as its realm is made (navigables.rs `set_frame_realm`).
@@ -453,6 +455,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "renavigateFrame", renavigate_frame);
     crate::dom::register(scope, ns, "frameLoadGate", frame_load_gate);
     crate::dom::register(scope, ns, "frameNav", frame_nav);
+    crate::dom::register(scope, ns, "takeHeldJavascript", take_held_javascript);
     crate::dom::register(scope, ns, "frameAttributesNavigate", frame_attributes_navigate);
     crate::dom::register(scope, ns, "takeSwDeferredFrames", take_sw_deferred_frames);
     crate::dom::register(scope, ns, "swDeferredReplays", sw_deferred_replays);
@@ -1194,6 +1197,15 @@ fn renavigate_frame(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     rv.set_bool(later);
 }
 
+// __dom.takeHeldJavascript(containerNid) -> the scripts held for the container's build (`hold_javascript`), held no more.
+fn take_held_javascript(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let Some(container) = nid_arg(scope, &args, 0) else { return };
+    let cid = realm_id(scope);
+    let held = crate::dom::realm(scope, cid).frame_navigations.0.get_mut(&container).map(|nav| std::mem::take(&mut nav.javascript)).unwrap_or_default();
+    let items: Vec<v8::Local<v8::Value>> = held.iter().map(|source| crate::subresource_obtain::text(scope, source)).collect();
+    rv.set(v8::Array::new_with_elements(scope, &items).into());
+}
+
 // __dom.frameNav(containerNid) -> the container's navigation flags.
 fn frame_nav(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(container) = nid_arg(scope, &args, 0) else { return rv.set_uint32(0) };
@@ -1239,10 +1251,11 @@ fn sw_deferred_replays(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
 // delaying by its own load from then on, a navigation that makes none (a 204, a download) delaying nothing — and an
 // iframe delays its document's load while its content navigable is delaying load events. Here: a navigation planned of
 // it, its location's, its reload's or a form's to it, the host has not taken yet — taking it is finalizing it, the fetch
-// and the document it makes run as it is taken: browser.rb `consume_pending_frame_nav`, frame-nav.js `land`.)
+// and the document it makes run as it is taken: browser.rb `consume_pending_frame_nav`, frame-nav.js `land` — and one to a
+// `javascript:` URL whose script is to run still, javascript_urls.rs.)
 fn frame_loads_owed(arena: &RealmArena, cid: i32) -> bool {
     arena.frame_navigations.0.iter().any(|(&container, nav)| {
-        (nav.flags & LOAD_OWED != 0 || nav.delaying_load_events())
+        (nav.flags & LOAD_OWED != 0 || nav.delaying_load_events() || arena.javascript_due_in(container))
             && arena.get(container).is_some_and(|n| n.realm == cid)
             && arena.is_connected(container)
     })
@@ -1258,10 +1271,14 @@ fn frame_navigation_finalized(scope: &mut v8::PinScope<'_, '_>, args: v8::Functi
 }
 impl RealmArena {
     fn navigation_finalized(&self, container: NodeId) -> Option<i32> {
-        if self.frame_navigations.0.get(&container).is_some_and(FrameNavigation::delaying_load_events) {
+        if self.frame_navigations.0.get(&container).is_some_and(FrameNavigation::delaying_load_events) || self.javascript_due_in(container) {
             return None;
         }
         self.get(container).map(|node| node.realm)
+    }
+    // Whether the script of a `javascript:` URL the container's navigable was navigated to is to run still.
+    fn javascript_due_in(&self, container: NodeId) -> bool {
+        self.frame_realm(container).and_then(|r| self.realm_state(r)).is_some_and(|state| state.javascript_due > 0)
     }
 }
 impl FrameNavigation {
@@ -1498,6 +1515,7 @@ fn container_discarded(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     if let Some(nav) = arena.frame_navigations.0.get_mut(&container) {
         nav.contents[CONTENT_NAV] = None;
         nav.contents[CONTENT_LOADED] = None;
+        nav.src = None;
     }
     let items = [v8::Boolean::new(scope, lost).into(), v8::Integer::new(scope, finalized).into()];
     rv.set(v8::Array::new_with_elements(scope, &items).into());
@@ -1590,6 +1608,18 @@ impl RealmArena {
         self.supersede_frame_nav(container);
         true
     }
+    // A navigation of the container's navigable to the `javascript:` URL `url`, where the one its attributes began to another
+    // has its build to come still: its script held for that build, which runs them in the order they were navigated to until
+    // one's string makes a document (bridge.entry.js `frameWindow`; Chrome 159 and Firefox 162 alike). Whether it was.
+    pub(crate) fn hold_javascript(&mut self, container: NodeId, url: &str) -> bool {
+        let Some(nav) = self.frame_navigations.0.get_mut(&container).filter(|nav| nav.flags & BUILD_QUEUED != 0) else { return false };
+        let javascript = |src: &Vec<u16>| ada_url::Url::parse(String::from_utf16_lossy(src), None).is_ok_and(|url| url.protocol() == "javascript:");
+        let holds = nav.src.iter().flatten().any(javascript);
+        if holds {
+            nav.javascript.push(crate::url_ops::javascript_url_source(url));
+        }
+        holds
+    }
     // …and every navigation of the frame of navigable `nav`, a traversal making its document again — HTML "apply the
     // history step" sets its ongoing navigation to "traversal": the one its attributes began and the one the host plans of
     // it (a `location`'s, a link's, a form's of its parent's document), each finalized as it is let go of
@@ -1609,6 +1639,7 @@ impl RealmArena {
         let nav = self.frame_navigation(container);
         nav.generation = nav.generation.wrapping_add(1);
         nav.error_document = None;
+        nav.javascript.clear();
         nav.flags &= !(LOAD_OWED | BUILD_QUEUED);
         if nav.held.take().is_some() {
             let realm = self.get(container).map(|n| n.realm);
@@ -1887,7 +1918,9 @@ fn frame_load_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     }
     let held = arena.frame_navigations.0.get(&container).is_some_and(|n| n.contents[CONTENT_NAV].is_some() || n.restores.is_some());
     let src = arena.get(container).and_then(resource_attribute).map(str::to_owned).filter(|_| !held);
-    let url = src.zip(doc).and_then(|(src, doc)| arena.parse_document_url(doc, &src)).map(|u| u.href().to_owned());
+    let url = src.as_deref().zip(doc).and_then(|(src, doc)| arena.parse_document_url(doc, src)).map(|u| u.href().to_owned());
+    let srcdoc = arena.get(container).is_some_and(|n| srcdoc(n).is_some());
+    let javascript = src.filter(|_| !srcdoc && url.as_deref().is_some_and(|url| url.starts_with("javascript:")));
     if let Some(url) = url.filter(|u| crate::fetch_rules::fetch_route(u, 0, "") == crate::fetch_rules::ROUTE_BLOB) {
         let Ok(response) = crate::subresource_obtain::scheme_response(scope, host, &url) else { return };
         if let Some((bytes, content_type)) = response {
@@ -1899,6 +1932,10 @@ fn frame_load_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     }
     let arena = crate::dom::realm(scope, cid);
     arena.set_frame_nav(container, BUILD_QUEUED, true);
+    // (…a `javascript:` URL's script the one its `src` gives now: `hold_javascript`)
+    if let Some(src) = javascript {
+        arena.frame_navigation(container).src.get_or_insert_with(|| Some(src.encode_utf16().collect()));
+    }
     let run = arena.begin_load_run(container, generation, false);
     answer(scope, rv, LOAD_BUILD, delay, run);
 }

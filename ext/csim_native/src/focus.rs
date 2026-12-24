@@ -643,13 +643,24 @@ use crate::rendered::ask_engine;
 pub(crate) fn focusable_of(scope: &mut v8::PinScope<'_, '_>, el: NodeId) -> Option<Option<bool>> {
     ask_engine(scope, el, |engine, arena, now| focusable(engine, arena, el, now))
 }
+// …HTML "get the focusable area" for `el`, focused: none in a frame that is not rendered (`frames_rendered`).
 pub(crate) fn focus_target_of(scope: &mut v8::PinScope<'_, '_>, el: NodeId) -> Option<Option<NodeId>> {
+    if !in_rendered_frames(scope, el) {
+        return Some(None);
+    }
     Some(ask_engine(scope, el, |engine, arena, now| focus_target(engine, arena, el, now))?.flatten())
 }
 // …and HTML "get the focusable area" for `el` where it is none itself: itself where it is one, else a delegating shadow
 // host's focusable area.
 pub(crate) fn focusable_area_of(scope: &mut v8::PinScope<'_, '_>, el: NodeId) -> Option<Option<NodeId>> {
+    if !in_rendered_frames(scope, el) {
+        return Some(None);
+    }
     Some(ask_engine(scope, el, |engine, arena, now| if focusable(engine, arena, el, now) { Some(el) } else { focusable_area(engine, arena, el, now) })?.flatten())
+}
+fn in_rendered_frames(scope: &mut v8::PinScope<'_, '_>, el: NodeId) -> bool {
+    let realm = crate::dom::dom(scope).arena.document_realm_of(el);
+    realm.is_none_or(|realm| crate::rendered::frames_rendered(scope, realm, true))
 }
 pub(crate) fn press_target_of(scope: &mut v8::PinScope<'_, '_>, n: NodeId) -> Option<Option<NodeId>> {
     Some(ask_engine(scope, n, |engine, arena, now| press_target(engine, arena, n, now))?.flatten())

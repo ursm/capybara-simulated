@@ -1264,6 +1264,20 @@ pub(crate) fn with_engine_in<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, ask:
     });
     answer
 }
+// Whether every frame realm `cid`'s document is in is rendered, where it is in any: nothing of a document in a
+// `display: none` one is (Chrome, Firefox) — nor, with `honour_skips`, in one its page skips (`content-visibility: hidden`)
+// or `visibility` hides.
+pub(crate) fn frames_rendered(scope: &mut v8::PinScope<'_, '_>, mut cid: i32, honour_skips: bool) -> bool {
+    loop {
+        let arena = &crate::dom::dom(scope).arena;
+        let Some((container, outer)) = arena.live_container(cid).and_then(|c| Some((c, arena.get(c)?.realm))).filter(|&(_, outer)| outer != cid) else { return true };
+        let shown = with_engine_in(scope, outer, |engine, arena, now| rendered(engine, arena, container, !honour_skips, honour_skips, None, now));
+        if shown == Some(false) {
+            return false;
+        }
+        cid = outer;
+    }
+}
 // What `ask` measures in realm `cid`'s layout, the engine at hand for the content of a `<clipPath>` or a `<use>`'s
 // instance, which nothing else styles (svg_geometry.rs `with_instance_styles`) — asked again once a face its text is
 // measured with, which nothing measured before, is told (font_resolve.rs `teach_style_faces`), what the pass `kept`

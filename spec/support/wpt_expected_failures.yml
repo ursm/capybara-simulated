@@ -13885,10 +13885,6 @@ html/editing/dnd/interactiveelements/input_text_inside_draggable_element.html:
 html/editing/dnd/interactiveelements/readonly_input_text_inside_draggable_element.html:
 - Readonly input text inside draggable element should not be draggable while attempting
   to select text
-html/editing/dnd/platform/mousedown-drag-select-input-display-change.html:
-- text click after selecting some characters should collapse selection to middle of
-  the value
-- text selection drag should still work when mousedown a display change
 html/interaction/focus/document-level-focus-apis/document-has-system-focus.html:
 - Top-level document receives blur/focus events and loses system focus during opening/closing
   of a popup
@@ -14613,9 +14609,6 @@ input-events/input-events-typing.html:
   with an existing history
 - It triggers beforeinput and input events on typing Undo and Redo key combinations
   without an existing history
-input-events/select-event-drag-remove.html:
-- Drag and remove from the select event doesn't crash
-- "[harness] TIMEOUT"
 # IN SCOPE, against the test: it asserts that a target's own `clip-path: inset(30%)` clips its intersection. Current
 # Intersection Observer §3.2.7 starts from "the result of getting the bounding box for target" with "container be the
 # containing block of target", and only "If container has a content clip or a css clip-path property, update
@@ -15240,13 +15233,6 @@ selection/caret-position-should-be-correct-while-moveup-movedown.html:
   div when selection was bottom to top
 - Caret position should be correct in move right with paragraph granularity for vertical-rl
   div when selection was top to bottom
-selection/caret/move-around-generated-content.html:
-- 'Moving caret between list items using arrow keys: arrow-down should move the caret
-  to the final paragraph'
-- 'Moving caret between list items using arrow keys: arrow-down should move the caret
-  to the second list item'
-- 'Moving caret between list items using arrow keys: arrow-down should move the caret
-  to the third list item'
 selection/crashtests/selectall-and-find-svg-text-on-selectstart.html:
 - "[crashtest] never dropped test-wait"
 selection/fire-selectionchange-event-on-document-if-textcontrol-element-is-in-shadow-tree.html:
@@ -15257,12 +15243,6 @@ selection/script-and-style-elements.html:
   if they are display!=none'
 selection/toString-user-select-none.html:
 - 'Selection.toString() excludes nested user-select: none content'
-selection/user-select-on-input-and-contenteditable.html:
-- selection for all
-- selection for auto
-- selection for contain
-- selection for none
-- selection for text
 service-workers/cache-storage/cache-storage-buckets.https.any.js:
 - "[dedicatedworker] [harness] ERROR"
 - "[dedicatedworker] [harness] no subtests"

@@ -23,6 +23,8 @@ pub(crate) struct Navigation {
     // …the number of the navigation it is, its navigable's ongoing one as it was planned (`Location::ongoing`) — 0 of one
     // no document of the page's planned: what a navigation begun before the host goes on with it ends it by.
     ongoing: u64,
+    // …whether it replaces the session history entry (navigables.rs `navigates_in_place`).
+    replace: bool,
     // (…and the order it was planned in: `plannedNext`)
     planned: u64,
 }
@@ -133,6 +135,18 @@ pub(crate) fn planned_so_far() -> u64 {
 }
 pub(crate) fn next_planned() -> u64 {
     PLANNED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+}
+
+// A navigation of the page its document's Location or `open()` began as the page hid, going on to another: where it goes,
+// whether it replaces the entry, its Referer and policy, and whether its source had transient activation.
+pub(crate) struct Hidden {
+    url: String,
+    replace: bool,
+    referrer: (String, String),
+    activated: bool,
+    // …a `blob:` URL's blob, and the origin of the page it left.
+    blob: Option<v8::Global<v8::Value>>,
+    origin: String,
 }
 
 #[derive(Default)]
@@ -325,6 +339,8 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "takeDownload", take_download);
     register(scope, ns, "takeClickIntent", take_click_intent);
     register(scope, ns, "takeLocation", take_location);
+    register(scope, ns, "hiddenNavigationBegun", hidden_navigation_begun);
+    register(scope, ns, "planAfterHiding", plan_after_hiding);
     register(scope, ns, "takeReload", take_reload);
     register(scope, ns, "takeTraversal", take_traversal);
     register(scope, ns, "takeWindowNavigations", take_window_navigations);
@@ -363,9 +379,12 @@ fn plan_navigation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let (url, referrer_policy) = (text(scope, 0), text(scope, 2));
     let target = crate::dom::utf16_arg(scope, args.get(1));
     let cid = realm_id(scope);
-    if !matches!(realm(scope, cid).choose_navigable(cid, &target), Choice::Current | Choice::TopLevel(_)) {
+    let arena = realm(scope, cid);
+    let choice = arena.choose_navigable(cid, &target);
+    if !matches!(choice, Choice::Current | Choice::TopLevel(_)) {
         return;
     }
+    let replace = arena.chosen_realm(cid, choice).is_some_and(|chosen| arena.navigates_in_place(Some(cid), chosen, &url));
     let blob = crate::blob_urls::navigation_blob(scope, &url);
     let arena = realm(scope, cid);
     let page = arena.is_page(cid);
@@ -380,7 +399,7 @@ fn plan_navigation(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     } else {
         0
     };
-    arena.navigation_plan.navigation = Some(Navigation { url, referrer_policy, blob, activated, ongoing, planned: next_planned() });
+    arena.navigation_plan.navigation = Some(Navigation { url, referrer_policy, blob, activated, ongoing, replace, planned: next_planned() });
 }
 
 // …a form's request told whether its realm's window had transient activation as it was submitted.
@@ -417,7 +436,7 @@ pub(crate) fn navigation_planned(arena: &crate::dom::RealmArena, cid: i32, navig
         })
 }
 
-// __dom.takeNavigation() -> [url, referrerPolicy, blob, activated, ongoing] of the navigation planned, which the realm
+// __dom.takeNavigation() -> [url, referrerPolicy, blob, activated, ongoing, replace] of the navigation planned, which the realm
 // plans no more — or null.
 fn take_navigation(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_null();
@@ -425,11 +444,12 @@ fn take_navigation(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallback
         rv.set(v8::Array::new_with_elements(scope, &values).into());
     }
 }
-fn navigation_taken<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<[v8::Local<'s, v8::Value>; 5]> {
+fn navigation_taken<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<[v8::Local<'s, v8::Value>; 6]> {
     let n = plan(scope).navigation.take()?;
     let blob = n.blob.map_or_else(|| v8::undefined(scope).into(), |b| v8::Local::new(scope, b));
     let (url, policy) = (v8::String::new(scope, &n.url)?, v8::String::new(scope, &n.referrer_policy)?);
-    Some([url.into(), policy.into(), blob, v8::Boolean::new(scope, n.activated).into(), v8::Number::new(scope, n.ongoing as f64).into()])
+    let (activated, replace) = (v8::Boolean::new(scope, n.activated).into(), v8::Boolean::new(scope, n.replace).into());
+    Some([url.into(), policy.into(), blob, activated, v8::Number::new(scope, n.ongoing as f64).into(), replace])
 }
 
 // __dom.takeSubmission() -> the request of the submission planned, which the realm plans no more, or null.
@@ -486,6 +506,46 @@ fn take_click_intent(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallba
     rv.set(v8::Array::new_with_elements(scope, &[vec![kind], values].concat()).into());
 }
 
+// The navigation of the page realm `source`'s document begins as the page hides — in its `pagehide`, its
+// `visibilitychange` — going on to another (navigables.rs `opens_as_hiding`), kept for the document that comes to make
+// (`plan_after_hiding`), where that is of the page's origin: Chrome 159 and Firefox 162 both end at its URL then, over HTML
+// "navigate", "If navigable's active document's unload counter is greater than 0, then … return" — and both leave another
+// site's page be, Firefox another origin's too, as the text has it. They part on the way: Chrome loads that document first
+// and makes an entry of both, as here, Firefox lets it go unmade. (…a location's or an `open()`'s alone: a link's Firefox
+// ignores, a form's both do. And of the page's alone: of a frame's document and a pop-up's Firefox makes it and Chrome
+// doesn't, as they part where it is replaced in its entry, reloaded or left by a traversal, so the text stands there.)
+pub(crate) fn plan_hidden(scope: &mut v8::PinScope<'_, '_>, cid: i32, source: i32, url: String, replace: bool, policy: &str, activated: bool) {
+    let arena = realm(scope, cid);
+    let hiding = arena.opens_as_hiding(cid) || arena.opens_as_hiding(source);
+    if !arena.is_page(cid) || !hiding || crate::url_ops::is_fragment_navigation(arena.location.href(), &url) || url.starts_with("javascript:") {
+        return;
+    }
+    let origin = arena.location.origin().to_owned();
+    let referrer = crate::referrer::navigation_referrer(arena, source, policy);
+    let replace = replace || arena.navigates_in_place(Some(source), cid, &url);
+    let blob = crate::blob_urls::navigation_blob(scope, &url);
+    realm(scope, cid).navigables.walks.hidden = Some(Hidden { url, replace, referrer, activated, blob, origin });
+}
+// __dom.hiddenNavigationBegun() -> whether the page's unloading, done now, left one.
+fn hidden_navigation_begun(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
+    rv.set_bool(realm(scope, cid).navigables.walks.hidden.is_some());
+}
+// __dom.planAfterHiding(): the page, its next document loaded, navigated on as the one it left asked — unless that document
+// is of another origin or at that URL, or navigates the page itself.
+fn plan_after_hiding(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
+    let arena = realm(scope, cid);
+    let Some(Hidden { url, replace, referrer: (source, policy), activated, blob, origin }) = arena.navigables.walks.hidden.take() else { return };
+    let plan = &arena.navigation_plan;
+    let planned = plan.own.location.is_some() || plan.own.reload.is_some() || plan.navigation.is_some() || plan.submission.is_some();
+    // (…an opaque origin the same as no other)
+    if planned || origin == "null" || arena.location.origin() != origin || arena.location.href() == url {
+        return;
+    }
+    plan_referred_location(scope, cid, url, replace, Some((cid, source, policy)), activated, blob);
+}
+
 // The navigation of realm `cid`'s top-level document to `url` planned (`Location`), superseding what it planned before —
 // `initiator` the realm whose script began it, none for the document's own, whose Referer under `policy` (a link's, '' its
 // document's) is taken now (referrer.rs `navigation_referrer`) — and a `blob:` URL's blob as it begins, which a revoke
@@ -500,16 +560,30 @@ pub(crate) fn plan_location(
     activated: bool,
 ) {
     let arena = realm(scope, cid);
-    if arena.navigation_plan.traversal_planned() {
-        return;
-    }
     let initiator = initiator.map(|r| {
         let (source, policy) = crate::referrer::navigation_referrer(arena, r, policy);
         (r, source, policy)
     });
-    let container = crate::referrer::policy_container(arena, initiator.as_ref().map_or(cid, |i| i.0));
     let blob = crate::blob_urls::navigation_blob(scope, &url);
+    plan_referred_location(scope, cid, url, replace, initiator, activated, blob);
+}
+// …its initiator's Referer and its blob taken already.
+#[allow(clippy::too_many_arguments)]
+fn plan_referred_location(
+    scope: &mut v8::PinScope<'_, '_>,
+    cid: i32,
+    url: String,
+    replace: bool,
+    initiator: Option<(i32, String, String)>,
+    activated: bool,
+    blob: Option<v8::Global<v8::Value>>,
+) {
     let arena = realm(scope, cid);
+    if arena.navigation_plan.traversal_planned() {
+        return;
+    }
+    let container = crate::referrer::policy_container(arena, initiator.as_ref().map_or(cid, |i| i.0));
+    let arena = arena.enter(cid);
     arena.navigation_plan.supersede();
     let ongoing = begin_navigation_of(arena, cid, None);
     // (…its document aborted where its parser is active still: HTML "navigate", as a frame's is, frame_navigation.rs

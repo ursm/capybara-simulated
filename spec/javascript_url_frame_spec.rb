@@ -45,6 +45,68 @@ RSpec.describe 'a javascript: URL' do
     expect(poll_until { (g = s.evaluate_script('window.got')).size == 2 && g }).to eq([[a, 'A'], [a, a, 'JS2']])
   end
 
+  # …and its container's document's `load` waits for it to run, and for the document its string makes: Chrome 159, Firefox
+  # 162 (2026-12-25) — whether the frame's window was read before, as where nothing had made it.
+  it "holds the container's document's load" do
+    page = ->(script) { <<~HTML }
+      <!DOCTYPE html><meta charset="utf-8">
+      <script>
+        window.L = [];
+        document.addEventListener('DOMContentLoaded', () => L.push('dcl'));
+        addEventListener('load', () => L.push(`load:${f.contentDocument.body.textContent}`));
+      </script>
+      <iframe id=f onload="L.push('frame')"></iframe><script>#{script}</script>
+    HTML
+    pages = {
+      '/string' => %q{f.src = "javascript:'one'"},
+      '/void'   => %q{f.src = "javascript:parent.L.push('run'); void 0"},
+      '/throw'  => %q{f.src = "javascript:parent.L.push('run'); throw 1"},
+      '/write'  => %q{f.src = "javascript:document.write('three'); document.close()"},
+      '/again'  => %q{f.src = "javascript:document.write('three'); setTimeout(() => document.write(' four'), 20); setTimeout(() => document.close(), 40)"},
+      '/read'   => %q{f.contentWindow.x = 1; f.src = "javascript:parent.L.push('run'); 'two'"}
+    }
+    s = simulated_session(->(env) { [200, {'content-type' => 'text/html'}, [page.(pages[env['PATH_INFO']])]] })
+    log = pages.keys.to_h {|path|
+      s.visit path
+      poll_until { s.evaluate_script('L.some((entry) => entry.startsWith("load"))') }
+      [path, s.evaluate_script('L')]
+    }
+    expect(log).to eq(
+      '/string' => %w[frame dcl frame load:one],
+      '/void'   => %w[frame dcl run load:],
+      '/throw'  => %w[frame dcl run load:],
+      '/write'  => %w[frame dcl frame load:three],
+      '/again'  => ['frame', 'dcl', 'frame', 'load:three four'],
+      '/read'   => %w[frame dcl run frame load:two]
+    )
+  end
+
+  # …and a new frame given several in one task goes to the first whose result is a string, which is its document as the
+  # next would run: Chrome 159, Firefox 162 (2026-12-25).
+  it "keeps a new frame's first string result of several" do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><body>']] })
+    a, b, none = %w[A B].map {|c| "javascript:parent.got.push('#{c}'), '<p>#{c}'" }.push("javascript:parent.got.push('none'), void 0")
+    seen = ->(*steps) {
+      s.visit '/'
+      s.execute_script("window.got = []; const f = document.createElement('iframe'); #{steps.join(';')}")
+      s.evaluate_async_script('setTimeout(arguments[0], 50)')
+      s.evaluate_script("[got, document.querySelector('iframe').contentDocument.body.textContent]")
+    }
+    src = ->(url) { "f.src = #{url.to_json}" }
+    expect(seen.call('document.body.append(f)', src[a], src[b])).to eq([['A'], 'A'])
+    expect(seen.call(src[a], 'document.body.append(f)', src[b])).to eq([['A'], 'A'])
+    expect(seen.call('document.body.append(f)', src[none], src[b])).to eq([%w[none B], 'B'])
+    # (…one made of markup alike, its next by its `src` or its location; and one taken out and put back runs the last alone)
+    s.visit '/'
+    markup = "window.got = []; document.body.innerHTML = '<iframe id=f></iframe>'.replace('id', 'src=\"' + #{a.to_json}.replaceAll('\"', '') + '\" id')"
+    [src[b], "f.contentWindow.location = #{b.to_json}"].each do |then_to|
+      s.execute_script("#{markup}; #{then_to}")
+      s.evaluate_async_script('setTimeout(arguments[0], 50)')
+      expect(s.evaluate_script('[got, f.contentDocument.body.textContent]')).to eq([['A'], 'A'])
+    end
+    expect(seen.call(src[a], 'document.body.append(f)', src[b], 'f.remove()', 'document.body.append(f)')).to eq([['B'], 'B'])
+  end
+
   # …its source a classic script, as a `<script>`'s: a top-level `let` the global's wherever it sits, a `var` too, and a
   # lexical source's string result replacing the frame's document all the same (Chrome: `number` for each, from a link
   # of the top-level page; `LEX`).

@@ -40,12 +40,17 @@ pub(crate) struct Walks {
     // The realms whose documents hide their pages now, their `pagehide` and `visibilitychange` firing, the last begun last:
     // a handler can have another document unloaded.
     hiding: Vec<i32>,
+    // …and the navigation the page's began as it hid last (navigation_plan.rs `plan_hidden`).
+    pub(crate) hidden: Option<crate::navigation_plan::Hidden>,
 }
 
 impl Walks {
-    // Whether realm `cid`'s document hides its page as the page or a window navigates away.
+    // Whether realm `cid`'s document hides its page now — and as the page or a window navigates away.
+    pub(crate) fn hiding(&self, cid: i32) -> bool {
+        self.hiding.contains(&cid)
+    }
     pub(crate) fn hiding_with_page(&self, cid: i32) -> bool {
-        self.hiding.contains(&cid) && self.open.values().any(|w| matches!(w.kind, Kind::Unload { teardown: Teardown::Host { closing: false }, .. }))
+        self.hiding(cid) && self.open.values().any(|w| matches!(w.kind, Kind::Unload { teardown: Teardown::Host { closing: false }, .. }))
     }
 }
 
@@ -279,6 +284,9 @@ impl RealmArena {
     // document holds the root's container, a frame's — the walk its steps come from (`teardown_next`): the navigable of
     // a destroyed one's session history destroyed first.
     pub(crate) fn begin_teardown(&mut self, root: i32, teardown: Teardown) -> u32 {
+        if root == 0 {
+            self.navigables.walks.hidden = None;
+        }
         if matches!(teardown, Teardown::Destroyed { .. }) {
             crate::session_history::destroy_navigable_history(self, root);
         }

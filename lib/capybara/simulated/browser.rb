@@ -339,6 +339,7 @@ module Capybara
         # (…and the clock as a matcher last looked at the page or slept: `retry_wait?`)
         @clock_at_look                = nil
         @ticking                      = false
+        @draining_click_work          = false
         @event_loop_running           = false
         @cors_preflight_cache         = Native.cors_preflight_cache_new
         # Per-test action trace. `@trace` is the live recorder; `reset!`
@@ -612,7 +613,12 @@ module Capybara
         # location_navigation.rs `navigateToFragment`)
         # (…a document's navigation of an absolute URL as it is: a `mailto:` one is no path)
         url = resolve_visit_url(url) unless initiator
-        return if window_has_document? && in_top_context { @runtime.call('fragmentNavigate', url, replace) } == true
+        # (…and the user's to the URL the page is at replaces its entry: `navigates_in_place?`)
+        if window_has_document?
+          return if in_top_context { @runtime.call('fragmentNavigate', url, replace) } == true
+
+          replace ||= initiator.nil? && navigates_in_place?(nil, 0, url)
+        end
 
         navigate(
           url,
@@ -1536,9 +1542,13 @@ module Capybara
       # is the empty string", its mode so "no-cors". Its Sec-Fetch-Dest is that `empty` one (Chrome; Firefox's is
       # `document`), and its Referer the document's under the link's referrer policy (`link_policy`: its `rel=noreferrer` /
       # `referrerpolicy`, '' none; Chrome refers through `rel=noreferrer`). Of the document's own origin, or none
-      # (navigables.rs `follow_hyperlink`) — what a redirect leads it to included, which the browsers navigate to instead.
+      # (navigables.rs `follow_hyperlink`) — and where a redirect leads it to another, that document navigated there instead,
+      # whatever navigable the link's target names and for good though a later hop comes back (Chrome 159 and Firefox 162
+      # both; HTML goes on to save what it leads to).
       def download_link(url, filename_hint, realm, link_policy)
-        client = client_for(realm, link_policy)
+        client    = client_for(realm, link_policy)
+        origin    = url_origin(url)
+        elsewhere = nil
         result = rack_fetch(
           'GET',
           url,
@@ -1555,7 +1565,14 @@ module Capybara
           csp:             client[:csp],
           dest:            '',
           body_raw:        true
-        )
+        ) {|hop|
+          elsewhere = hop unless url_origin(hop) == origin
+          elsewhere.nil?
+        }
+        if elsewhere
+          @runtime.realm_call(realm, 'navigateFrom', elsewhere, realm, link_policy)
+          return drain_pending_navigation
+        end
         return unless result && result['status'].to_i == 200
 
         # (…named by the link's `download` value where its Content-Disposition names nothing, else by its response's URL:
@@ -2156,18 +2173,32 @@ module Capybara
       # first (`tick_real_time`: an analytics flush timer's POST) — none where a task of it began another navigation, which
       # ended this one, whether or not its document is there by now (HTML "set the ongoing navigation"; Chrome 159 ends
       # `setTimeout(() => location = '/a'); link.click()` on `/a`, Firefox 162 on whichever answers first, and neither makes
-      # a document of both).
+      # a document of both). (…of one a task of that work followed, none: an interval that clicks a link and outlasts its own
+      # delay has the next click due at every step, each ending the navigation before — Chrome gets to the link's page,
+      # Firefox never does.)
       def follow_pending_hyperlink(pending)
         ongoing = pending['ongoing'].to_i
-        tick_real_time
+        drain_click_work
         return unless @session_history.page_navigation_ongoing?(ongoing)
 
         navigate_top_from_page(
           pending['url'].to_s,
           blob:           host_blob(pending['blob']),
           policy:         pending['referrerPolicy'],
-          user_activated: pending['userActivated'] == true
+          user_activated: pending['userActivated'] == true,
+          replace:        pending['replace'] == true
         )
+      end
+
+      private def drain_click_work
+        return if @draining_click_work
+
+        begin
+          @draining_click_work = true
+          tick_real_time
+        ensure
+          @draining_click_work = false
+        end
       end
 
       # `<a download>` clicked synthetically (file-saver's saveAs ships
@@ -3223,8 +3254,9 @@ module Capybara
       # leaves something, as a browser follows a chain of redirecting documents at once, up to PLAN_PASSES_PER_POLL — a
       # `<meta>` refresh of 0, again and again, goes on at the next poll rather than without end. Every read a Capybara
       # wait re-calls comes here, by `tick_real_time` or directly: none sees a navigation stand still that a browser makes.
+      # (…but the drain of a click's work, whose own poll takes what it leaves: `drain_click_work`)
       def take_plans_left
-        return unless @plans_left
+        return if !@plans_left || @draining_click_work
 
         PLAN_PASSES_PER_POLL.times do
           break unless @plans_left && !@ticking
@@ -6785,13 +6817,13 @@ module Capybara
       # the transient activation its document has (no driver `visit`'s: no address bar began it) — and the realm of the
       # document it is at then, a navigation's another than it was at.
       private def navigate_client_realm(realm_id, url)
+        # (…HTML "navigate": an entry of its own, but for the URL its document is at already)
+        replace = navigates_in_place?(nil, realm_id, url)
         if realm_id.zero?
-          navigate url, referer: nil, initiator: nil, user_activated: source_activated?(0)
+          navigate url, referer: nil, initiator: nil, user_activated: source_activated?(0), history_handling: replace ? 'replace' : 'push'
           return 0
         end
 
-        # (…HTML "navigate": an entry of its own, but for the URL its document is at already)
-        replace = client_realm_url(realm_id) == url
         return navigate_window_realm(realm_id, 'location', [url, replace]) || realm_id if @runtime.window_key(realm_id)
 
         nav = @runtime.frame_realm_navigable(realm_id)
@@ -7981,8 +8013,10 @@ module Capybara
       end
 
       # …or, opened at about:blank — `url`, a fragment of it its own; none for '' — its initial about:blank at that URL (HTML's
-      # window open steps: the URL and history update steps in place of a navigation), the initial one still.
+      # window open steps: the URL and history update steps in place of a navigation), the initial one still, but whose Window
+      # the next document has none of (document_init.rs `keeps_window`).
       def initial_document_at(realm, url)
+        @runtime.realm_call(realm, 'windowOpenedBlank')
         @runtime.realm_call(realm, 'updateLocation', url.to_s) unless url.to_s.empty? || url.to_s == 'about:blank'
       end
       # ── The windows `window.open` made in this isolate, as the driver addresses them (RealmWindow) ──
@@ -8006,7 +8040,7 @@ module Capybara
       def window_realm_title(realm) = @runtime.realm_call(realm, 'documentTitle').to_s
       # The user's navigation of it (Capybara's `visit` in it): a new document at `url`, no document its initiator.
       def visit_window_realm(realm, url)
-        navigate_window_realm(realm, 'location', [url.to_s, false, nil, nil, nil, true, nil], by_user: true)
+        navigate_window_realm(realm, 'location', [url.to_s, navigates_in_place?(nil, realm, url), nil, nil, nil, true, nil], by_user: true)
         settle
       end
       # …and its reload (Capybara's `refresh`).
@@ -8121,7 +8155,8 @@ module Capybara
       # (`boot_response_into_ctx`), and by the Driver before an explicitly-closed aux
       # window's VM is parked/disposed (redirect-keepalive "[new window][unload]").
       # (…at no page nothing has touched, where nothing listens)
-      # (…`closing` as its window closes: unload_walks.rs `Teardown`)
+      # (…`closing` as its window closes: unload_walks.rs `Teardown`) Returns whether its handlers began a navigation as it
+      # hid (navigation_plan.rs `plan_hidden`).
       def fire_document_teardown(closing: false)
         @runtime.call('fireWindowUnloadDeep', closing) unless @runtime.page_untouched?
       rescue StandardError
@@ -10347,6 +10382,7 @@ module Capybara
       # (…`transport` what sends each hop where it is not the app's or Net::HTTP's — `dispatch_rack_or_http` — and
       # `stream` whether the response is answered with its body unread, `[status, headers, body, url]`, for a reader that
       # takes it as it comes: an event stream's)
+      # (…a block given asked of each URL a redirect leads to whether to go on there: nil where it says no)
       def rack_fetch(method, url, body, headers, redirect_mode, cors_mode = nil, credentials: 'same-origin', env_extras: nil, referrer_policy: nil, referrer: nil, cache_mode: 'default', initiator: nil, site_seed: nil, redirect_taint: nil, redirected_from: nil, cors_preflight: false, origin_null: false, client_url: nil, cookie_cross_site: false, navigation_cross_site: false, nav_dest: nil, body_raw: false, client_origin: nil, client_realm: nil, csp: nil, dest: nil,
                      ancestors: nil, ua_headers: nil, transport: nil, stream: false, redirects: nil)
         # NB: a relative fetch/XHR URL is resolved against the document's API base URL
@@ -10365,6 +10401,8 @@ module Capybara
           navigation_cross_site:, nav_dest:, dest:, ua_headers:
         ) or return nil
         loop do
+          return nil if block_given? && plan.redirected? && http_url?(plan.target) && !yield(plan.target)
+
           t0 = @trace && Process.clock_gettime(Process::CLOCK_MONOTONIC)
           if (refused = plan.begin_hop)
             raise StandardError, refused[1] if refused[1]
@@ -11421,8 +11459,9 @@ module Capybara
         # (…and the number of the check its redirects are asked of: csp.rs `form_blocked`)
         form_check = spec['formCheck']
         # (…its own navigable's entry replaced where its document is not completely loaded yet — HTML "plan to navigate" —
-        # and no other's: a new entry of the page's a frame's form navigates, whatever became of the frame's load)
-        replace = route[:own] && spec['replace'] == true
+        # and no other's: a new entry of the page's a frame's form navigates, whatever became of the frame's load — or a
+        # GET's to the URL the navigable is at: a POST's, which HTML would have replace too, Chrome 159 and Firefox 162 push)
+        replace = (route[:own] && spec['replace'] == true) || (!post && navigates_in_place?(realm_id, at, url))
         case how
         # (…a window's of this isolate navigated as its own location navigates it: `navigate_window_realm`)
         when :window
@@ -11436,6 +11475,11 @@ module Capybara
         when :page
           submit_into_page(realm_id, url, post, referrer, activated, replace: replace, form_check: form_check)
         end
+      end
+      # Whether a navigation of realm `target`'s navigable to `url`, by realm `source`'s document — nil the user's — is to the
+      # URL it is at, its session history entry replaced (navigables.rs `navigates_in_place`).
+      private def navigates_in_place?(source, target, url)
+        @runtime.realm_direct_call(0, 'navigatesInPlace', source, target.to_i, url.to_s) == true
       end
       # …a frame's navigation by a form whose request could not be made: its document asked whether it may be unloaded, its
       # entry made with an error document at the form's action.
@@ -11859,10 +11903,11 @@ module Capybara
       # The top-level browsing context navigated by the page — a link followed in it or `target=_top` from a frame
       # within it — its Referer the browsing context it was followed in, under the policy the link sets (`policy`: its
       # `referrerpolicy`, `no-referrer` for `rel=noreferrer`), else that document's.
-      # (…`user_activated` whether that document's window had transient activation as the link was followed)
-      def navigate_top_from_page(url, blob: nil, policy: nil, user_activated: false)
+      # (…`user_activated` whether that document's window had transient activation as the link was followed, `replace`
+      # whether it was to the URL the page is at)
+      def navigate_top_from_page(url, blob: nil, policy: nil, user_activated: false, replace: false)
         realm = @current_realm_id.to_i
-        navigate_top_from(realm, nil, url, blob: blob, user_activated: user_activated, element_policy: policy)
+        navigate_top_from(realm, nil, url, blob: blob, user_activated: user_activated, element_policy: policy, replace: replace)
       end
       # …by the document of realm `realm`, its Referer `referrer` ([url, policy]) — nil for that document's own, under
       # `element_policy` where a link sets one (`navigation_source`) — a GET, or a POST of `post` ([body, content type]).
@@ -12209,9 +12254,10 @@ module Capybara
         # its frames', while its realms still live — what their handlers send (a beacon, a keepalive fetch) is the old
         # document's, its fetch group's quota with it (`keepalive_document_gone` below). (…what they do to the session
         # history taken by none: navigables.rs `session_history_takes`, HTML's explicit step over Chrome, which keeps a
-        # pagehide's pushState)
+        # pagehide's pushState — and a navigation they begin made once this document has loaded: `hidden`)
+        hidden = false
         commit_steps(
-          unload:           -> { fire_document_teardown },
+          unload:           -> { hidden = fire_document_teardown },
           # (…its controls' state, as its handlers left it, kept by the entry it leaves)
           save_state:       -> { capture_left_page_state },
           # (…the document state the next one is of the one its `window.name` reads and writes from here on: the leaving
@@ -12318,6 +12364,7 @@ module Capybara
         # to land, until they do (each a load gate due as far after its fetch as its server took: `await_document_load`).
         flush_page_init
         await_document_load
+        @runtime.call('planAfterHiding') if hidden
         @load_navigations_due = true
       end
 

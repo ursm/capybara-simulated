@@ -110,7 +110,8 @@ RSpec.describe 'an image its server delays' do
     expect(session.evaluate_script('log')).to eq(['image', 'frame true 100', 'iframe', 'page'])
   end
 
-  # …and a frame removed while its image delays it delays the page's load no more: the page's fires.
+  # …and a frame removed while its image delays it delays the page's load no more: the page's fires,
+  # before `remove()` returns (Chrome 159 and Firefox 162; frame_removed_load_spec.rb).
   it 'fires the page load once a frame whose image delayed it is removed' do
     frame = '<!DOCTYPE html><meta charset="utf-8"><img src="/i.png">'
     app = lambda {|env|
@@ -126,6 +127,6 @@ RSpec.describe 'an image its server delays' do
     session = simulated_session(app)
     session.visit '/'
     poll_until { session.evaluate_script('log.length') >= 2 }
-    expect([session.evaluate_script('log'), session.evaluate_script('document.readyState')]).to eq([%w[removed page], 'complete'])
+    expect([session.evaluate_script('log'), session.evaluate_script('document.readyState')]).to eq([%w[page removed], 'complete'])
   end
 end

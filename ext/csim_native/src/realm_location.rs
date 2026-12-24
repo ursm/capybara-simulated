@@ -229,6 +229,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "opaqueOriginCause", opaque_origin_cause);
     register(scope, ns, "frameOrigins", frame_origins_op);
     register(scope, ns, "keepsWindowFor", keeps_window_for);
+    register(scope, ns, "windowOpenedBlank", window_opened_blank);
     register(scope, ns, "documentCommitOrder", document_commit_order);
     register(scope, ns, "pageSandbox", page_sandbox);
     register(scope, ns, "sandboxed", sandboxed_op);
@@ -486,11 +487,19 @@ fn keeps_window_for(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let cid = realm_id(scope);
     rv.set_bool(keeps_window_of(realm(scope, cid), cid, &url, csp.as_deref(), origin.as_deref()));
 }
+// __dom.windowOpenedBlank() — the calling realm's window opened at its initial about:blank alone (`opened_blank`).
+fn window_opened_blank(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
+    if let Some(state) = realm(scope, cid).realm_state_mut(cid) {
+        state.opened_blank = true;
+    }
+}
 // …realm `cid`'s (frame_response.rs, a frame's build), `origin` none its URL's.
 pub(crate) fn keeps_window_of(arena: &mut crate::dom::RealmArena, cid: i32, url: &str, csp: Option<&str>, origin: Option<&str>) -> bool {
     let origin = origin.map(str::to_owned).or_else(|| crate::document_init::url_origin(url));
     let arena = arena.enter(cid);
-    let initial = arena.realm_document(cid).and_then(|d| arena.get(d)).is_some_and(|n| n.state & crate::dom::STATE_INITIAL_ABOUT_BLANK != 0);
+    let blank = arena.realm_document(cid).and_then(|d| arena.get(d)).is_some_and(|n| n.state & crate::dom::STATE_INITIAL_ABOUT_BLANK != 0);
+    let initial = blank && !arena.realm_state(cid).is_some_and(|s| s.opened_blank);
     let location = &arena.location;
     crate::document_init::keeps_window(initial, location.origin(), location.domain.is_some(), origin.as_deref(), csp)
 }
