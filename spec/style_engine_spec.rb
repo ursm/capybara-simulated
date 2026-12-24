@@ -61,15 +61,14 @@ RSpec.describe 'style engine invalidation', engine_global: true do
 
   # What is SHOWN is the engine's to say (`__dom.styleShown`): a `display: none` anywhere up the flat tree, the element's
   # own `visibility`, and the UA's rules with them — a popover not showing is `display: none` (HTML §15.3.1), unless an
-  # author rule displays it, and so is an SVG `clipPath` (SVG 2 Appendix A's `!important` rule). Chrome and Firefox:
-  # false / false / true / false / true, then true / true — and both report the `clipPath` `inline` and visible, which
-  # the appendix does not.
+  # author rule displays it. An SVG `clipPath`, which SVG 2 Appendix A has `display: none !important`, is `inline` and
+  # visible in Chrome and in Firefox. Both: false / false / true / false / true / true, then true / true.
   it 'answers what is shown off the engine' do
     s = visit('<div style="display:none"><p id="a">a</p></div><p id="b" style="visibility:hidden">b</p><p id="c">c</p>' \
               '<div id="pop" popover>p</div><div id="shown" popover style="display:block">s</div><svg><clipPath id="cp"/></svg>',
               css: '')
     got = s.evaluate_script("['a', 'b', 'c', 'pop', 'shown', 'cp'].map((id) => document.getElementById(id).checkVisibility({visibilityProperty: true}))")
-    expect(got).to eq([false, false, true, false, true, false])
+    expect(got).to eq([false, false, true, false, true, true])
     s.execute_script("document.getElementById('pop').showPopover(); document.querySelector('div').style.display = 'block'")
     expect(s.evaluate_script("['a', 'pop'].map((id) => document.getElementById(id).checkVisibility({visibilityProperty: true}))")).to eq([true, true])
   end
