@@ -113,6 +113,8 @@
   is laid out in near linear time.
 - **Tables**: the columns of an automatic and of a fixed table are sized as in a browser, percentages, `min-width` and
   `max-width` among them, and `visibility: collapse` takes a row or a column out.
+  A table with percentage columns inside a flex or grid container or a cell asks for its columns' own widths, an empty first
+  `<tbody>` is at the table's top, and `<center>` and `align` no longer move the blocks of a table inside them.
 - **How far a box scrolls** (`scrollWidth`, `scrollHeight`) counts transformed boxes, lines beside block children, glyphs
   taller than their line and a last child's margin; it leaves out what `overflow: clip` or paint containment cuts off,
   what has no area (a collapsed menu, a `scale(0)` popup), what an `<svg>` draws, and an absolutely positioned box whose
@@ -125,6 +127,10 @@
   view, by a click too, out from under a sticky header.
 - **Lines**: text of `vertical-align: top` or `bottom` hangs from the edge of its line and that of `middle` is aligned by its
   line height, `::first-line { line-height }` is the height of the first line, and a `<wbr>` alone makes one.
+- **A `line-height` keeps its fraction**: lines of `15px` at `1.5` are 22.5px apart, not 23, so what is below them moves up,
+  and a `<sub>` or a `<sup>` takes the line height around it.
+- A `white-space: nowrap` label or badge that doesn't fit beside what is before it goes to the next line whole, with the
+  elements in it.
 - **Pseudo-elements** are styled as elements are: a container query and `@starting-style` reach `::before` and `::after`,
   `::slotted(…)::before` matches, and a container style query follows an animated custom property. A `::before` whose
   `content` becomes `none` ends its animations.

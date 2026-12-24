@@ -107,7 +107,7 @@ earned-out before as "a subsystem we don't model", then reverted):
   asserts it declined nothing (`spec/support/session_teardown.rb`,
   `rust_declines: true` to opt out), and the layout specs hold each shape to a
   recorded golden (`spec/support/layout_golden.rb`) that also carries Chrome's
-  figures where they differ (`script/golden_vs_chrome.rb`).
+  and Firefox's figures where they differ (`script/golden_vs_browsers.rb`).
 - **FLEX SIZING is IN SCOPE** — `flex_row_sizes` / `flex_column_sizes`
   (`layout.rs`) break lines and distribute free space over `flex-grow` /
   `flex-shrink`. In css-flexbox only `.tentative` files are earned out, nothing
@@ -352,6 +352,10 @@ Firefox 162, but for those that give a date:
 - A grid's `auto` rows grow to their limits past its `max-height`; one whose
   rows are sized a second time keeps the height of the first; a subgrid with an
   automatic span takes one track, however many lines it names.
+- A `<sub>` and a `<sup>` inherit their `line-height`, which HTML's sheet makes
+  `normal`; a table's percentage columns widen nothing of what it asks for inside
+  a flex or grid container or a cell; a grid item's `auto` margin is `0px` to
+  `getComputedStyle`, not the used one.
 - A text field's client and scroll boxes leave its inline padding out
   (csswg-drafts#13502), and `scrollIntoView` reads `block` / `inline` in the
   target's writing mode, not its scroller's (csswg-drafts#11796).
