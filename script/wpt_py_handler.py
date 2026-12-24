@@ -194,6 +194,15 @@ class RequestHeaders(dict):
             raise KeyError(name)
         return v[0] if len(v) == 1 else b', '.join(v)
 
+    def get_list(self, name, default=None):
+        # Every value of a repeated header, one an element (wptserve's; KeyError for none without a default).
+        v = self._vals(name)
+        if v is not None:
+            return v
+        if default is not None:
+            return default
+        raise KeyError(name)
+
     def __contains__(self, name):
         return dict.__contains__(self, _b(name).lower())
 

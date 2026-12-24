@@ -60489,12 +60489,6 @@ html/browsers/browsing-the-web/history-traversal/document-state.https.html:
   used in the document repopulation case
 - A navigation's initiator origin and referrer are stored in the document state and
   used on location.reload()
-html/browsers/browsing-the-web/history-traversal/pagereveal/order-in-bfcache-restore-iframe.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
-html/browsers/browsing-the-web/history-traversal/pagereveal/order-in-bfcache-restore.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
 html/browsers/browsing-the-web/history-traversal/pagereveal/order-in-prerender-activation.https.html:
 - "[harness] ERROR"
 - "[harness] no subtests"
@@ -60870,15 +60864,6 @@ html/browsers/the-windowproxy-exotic-object/windowproxy-prototype-setting-same-o
 - 'Same-origin: setting the prototype to an empty object via __proto__ should throw
   a TypeError'
 - 'Same-origin: the prototype must still be its original value'
-html/browsers/windows/auxiliary-browsing-contexts/named-lookup-noopener.html:
-- Two noopener window.open() calls create separate windows
-- Two rel=noopener <a href> clicks create separate windows
-html/browsers/windows/auxiliary-browsing-contexts/named-lookup-scoped-to-browsing-context-group.html:
-- named lookup scoped to browsing context group
-html/browsers/windows/auxiliary-browsing-contexts/no-proactive-swap-when-other-contexts-in-group.html:
-- no proactive browsing context group change when other contexts in group
-html/browsers/windows/browsing-context-names/duplicate-name-order.html:
-- Duplicate name lookup order
 html/browsers/windows/clear-window-name.https.html:
 - Window.name is not reset if the document.domain is set to the parent domain
 - "[harness] TIMEOUT"
@@ -64000,31 +63985,6 @@ web-animations/timing-model/timelines/sibling-iframe-timeline.html:
 web-animations/timing-model/timelines/timelines.html:
 - Timeline time increases once per animation frame
 - Timeline time increases once per animation frame in an iframe
-web-locks/bfcache/contention.https.window.js:
-- "[harness] ERROR"
-- "[harness] ERROR"
-- "[harness] ERROR"
-- "[harness] ERROR"
-- "[harness] ERROR"
-- "[harness] ERROR"
-- "[harness] ERROR"
-- "[harness] ERROR"
-- "[harness] ERROR"
-- "[harness] ERROR"
-- "[harness] ERROR"
-- "[harness] ERROR"
-- "[harness] no subtests"
-- "[harness] no subtests"
-- "[harness] no subtests"
-- "[harness] no subtests"
-- "[harness] no subtests"
-- "[harness] no subtests"
-- "[harness] no subtests"
-- "[harness] no subtests"
-- "[harness] no subtests"
-- "[harness] no subtests"
-- "[harness] no subtests"
-- "[harness] no subtests"
 webmessaging/postMessage_CryptoKey_insecure.sub.html:
 - insecure context should not receive an object for secure contexts only
 websockets/Close-delayed.any.js:

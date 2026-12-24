@@ -406,6 +406,10 @@ const SUPPORT_TREES = [
   'editing/include',                   // editing/run's harness and the draft's own reference implementation…
   'editing/data',                      // …and its tables.
   'html/browsers/browsing-the-web/resources', // navigating-across-documents' `../resources/helpers.js`
+  // The windows other suites open, navigate and drive from outside: history-traversal's document-state, the history
+  // interface's, the back/forward cache files of IndexedDB, web-locks and websockets.
+  'html/browsers/browsing-the-web/remote-context-helper/resources',
+  'html/browsers/browsing-the-web/back-forward-cache/resources',
   'html/canvas/resources',
   'images',
   'fonts',
