@@ -991,6 +991,11 @@ impl RealmArena {
         }
         (nav.parents.get(&realm).copied().unwrap_or(0), depth, nav.navigable_ids.get(&realm).copied().unwrap_or(0), nav.firsts.contains(&realm))
     }
+    // Whether frame realm `realm`'s document is its navigable's initial about:blank (HTML "is initial about:blank"): the
+    // first document it had, about:blank yet — whatever fragment it was navigated to or URL a script gave it.
+    pub(crate) fn at_initial_about_blank(&self, realm: i32) -> bool {
+        self.navigables.firsts.contains(&realm) && self.realm_state(realm).is_some_and(|s| crate::url_ops::url_matches_about_blank(s.location.href()))
+    }
     // The child navigable of container `container`, by its number (`Child::id`) — none for an element that has none.
     pub(crate) fn child_navigable(&self, container: NodeId) -> Option<u32> {
         self.navigables.children.get(&container).map(|c| c.id)

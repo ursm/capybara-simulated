@@ -3672,9 +3672,7 @@ fn begin_frame_entry_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     }
     let cid = crate::dom::realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
-    let initial = frame_entry(arena, realm, false).is_none()
-        && arena.realm_tree(realm).3
-        && arena.realm_state(realm).and_then(|s| ada_url::Url::parse(s.location.href(), None).ok()).is_some_and(|u| crate::url_ops::matches_about_blank(&u));
+    let initial = arena.at_initial_about_blank(realm);
     let Some((frame, mut seeds)) = entry_seeds(arena, realm) else { return rv.set_null() };
     let mut t = lock(&frame.traversable);
     // (…a replacement too under a top-level navigable at its initial about:blank, which makes the frame no entry at all
@@ -3715,6 +3713,9 @@ fn history_update(arena: &mut crate::dom::RealmArena, cid: i32, url: &str, state
     if !arena.session_history_takes(cid) {
         return;
     }
+    // (…a frame's initial about:blank's entry replaced, whatever its page asks: "If document's is initial about:blank is
+    // true, then set historyHandling to "replace"", "navigate" the same of a fragment — a window's has none)
+    let push = push && !arena.at_initial_about_blank(cid);
     // (…the entry a new one comes after keeping where its document is scrolled to: HTML "save persisted state")
     if push {
         if let Some((_, id)) = active_entry(arena, cid, true) {
