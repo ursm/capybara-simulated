@@ -64,6 +64,7 @@ RSpec.describe 'the load of a pop-up', :app_answers_every_host do
   def log = read("localStorage.getItem('log')")
   # (…the opener's own record of what its listeners heard)
   def heard = read('window.heard')
+  def settle = session.evaluate_async_script('setTimeout(arguments[0], 100)')
 
   it "parses, runs and loads its document as tasks of its own, after its opener's script — DOMContentLoaded, then load" do
     run(<<~JS)
@@ -102,23 +103,74 @@ RSpec.describe 'the load of a pop-up', :app_answers_every_host do
     expect(read('[window.seen, w.foo]')).to eq(['43,43', 43])
   end
 
-  # (…its initial about:blank unloaded all the same, never shown: its `unload` alone, as the Window the next document
-  # keeps hears — HTML "unload a document" fires `pagehide` and hides the document only where its page is showing, which
-  # only "the end" of a parse (or a reactivation) makes it; Chrome and Firefox fire all three, measured 2026-10-31 — the
-  # next document visible)
-  it 'fires the unload alone of the initial about:blank whose Window the next document keeps, which is visible' do
+  # (…its initial about:blank unloaded as any document, though never shown: over HTML's text on purpose — "If oldDocument's
+  # page showing is true: … Fire a page transition event named pagehide", which only "the end" of a parse (or a
+  # reactivation) makes it — as Chrome 159 and Firefox 162 have it, measured 2026-12-24; the next document visible)
+  it 'hides the initial about:blank whose Window the next document keeps, which is visible' do
     run(<<~JS)
       window.heard = [];
       window.w = open('/reads');
       for (const type of ['pagehide', 'visibilitychange', 'unload']) w.addEventListener(type, () => heard.push(type));
     JS
     probe = '[window.seen, heard, w.document.visibilityState, w.document.hidden]'
-    expect(read(probe)).to eq([',', %w[unload], 'visible', false])
+    expect(read(probe)).to eq([',', %w[pagehide visibilitychange unload], 'visible', false])
   end
 
-  # (…closed there, though: all three, over the same text on purpose — "If oldDocument's page showing is true: … Fire a page
-  # transition event named pagehide" — as Chrome 159 and Firefox 162 have it, measured 2026-12-24; Chrome hides the
-  # document before its `pagehide`, a loaded one's too, where Firefox and HTML hide it after)
+  # (…what each hears, both browsers, of a pop-up's document and a frame's: at the document, in the capture phase of the
+  # window — written into, or left before its load, alike. `unload` is Firefox's in each, Chrome's of a pop-up's initial
+  # about:blank alone, which deprecates it elsewhere: HTML fires it)
+  teardown = [['beforeunload', true, 'visible', nil], ['pagehide', true, 'visible', false], ['visibilitychange', true, 'hidden', nil], ['unload', true, 'hidden', nil]]
+  hears = <<~JS
+    window.heard = [];
+    window.hear = (w, d = w.document) => {
+      for (const type of ['beforeunload', 'pagehide', 'visibilitychange', 'unload'])
+        w.addEventListener(type, (e) => heard.push([type, e.target === d, d.visibilityState, e.persisted ?? null]), true);
+    };
+  JS
+  {
+    'open()'                  => 'const w = open(); hear(w);',
+    "open('about:blank')"     => "const w = open('about:blank'); hear(w);",
+    'a document written into' => "const w = open(); w.document.write('<p>receipt'); hear(w);",
+    'a document of no load'   => "const w = open(); w.document.write('<img src=/slowimg>'); w.document.close(); hear(w);",
+    "a frame's about:blank"   => "const w = document.body.appendChild(document.createElement('iframe')).contentWindow; hear(w);"
+  }.each do |of, made|
+    ['/closed', 'http://b.test/closed'].each do |to|
+      it "hides the document of #{of}, navigated away from to #{to}" do
+        run("#{hears}#{made} w.location = '#{to}';")
+        expect(poll_until { read('heard.length > 3 && heard') }).to eq(teardown)
+      end
+    end
+  end
+
+  # (…a navigation that leaves it, though: none to a fragment, nor one a 204 answers, which asked it alone)
+  it 'hides no document a navigation leaves as it is' do
+    run("#{hears}window.w = open(); hear(w); w.location = 'about:blank#x';")
+    settle
+    expect(read('heard')).to eq([])
+    run("w.location = '/204';")
+    settle
+    expect(read('[heard, w.document.visibilityState]')).to eq([teardown.first(1), 'visible'])
+  end
+
+  # (…nor a frame's its container's removal destroys: HTML's "destroy a child navigable", which unloads none, though Chrome
+  # 159 and Firefox 162 fire all three there, measured 2026-12-24. The user ruled for the text (2026-12-24): browsers mean
+  # to follow it, whatwg/html#10194, with Chromium trying the omission out)
+  {
+    'the initial about:blank' => 'void 0',
+    'a document written into' => "f.contentDocument.write('<p>receipt'); f.contentDocument.close()",
+    'a loaded document'       => "f.src = '/framed'"
+  }.each do |of, made|
+    it "fires nothing at #{of} of a frame removed" do
+      run("#{hears}window.f = document.body.appendChild(document.createElement('iframe')); #{made};")
+      settle
+      run('hear(f.contentWindow); f.remove();')
+      settle
+      expect(read('heard')).to eq([])
+    end
+  end
+
+  # (…the window closed: all three too; Chrome hides the document before its `pagehide`, a loaded one's too, where Firefox
+  # and HTML hide it after)
   {"by its opener's script" => ->(session) { session.execute_script('w.close()') },
    'by its own'             => ->(session) { session.execute_script("w.eval('close()')") },
    'by the user'            => ->(session) { session.windows.last.close }}.each do |by, close|

@@ -1,6 +1,6 @@
 // A document's load lifecycle (HTML "the end", "update the current document readiness", "completely finish loading",
 // "abort a document", the document open steps): its readiness, the DOMContentLoaded and the load "the end" queues for it,
-// its page showing, its being completely loaded — kept with the document's state (document_state.rs) and decided here.
+// its being completely loaded — kept with the document's state (document_state.rs) and decided here.
 // The bindings ask what is due and fire what that says (bridge.entry.js `loadDocument`, `realmHooks.taskOfTheEnd`,
 // `fireWindowLoad`); the events are theirs, the decisions are the engine's.
 
@@ -23,11 +23,11 @@ pub(crate) struct Lifecycle {
     // document was there as something was done (storage_areas.rs `storage_event_targets`).
     began: u32,
     // Its DOMContentLoaded fired (HTML "the end" step 6, a task), its load fired at its window (step 9, a task once nothing
-    // delays it), its page showing (step 9: true as `pageshow` fires, false as "unload a document" fires `pagehide`),
-    // and its being completely loaded (HTML "completely finish loading": after `pageshow`).
+    // delays it), and its being completely loaded (HTML "completely finish loading": after `pageshow`). (Its page showing,
+    // step 9's too, is kept nowhere: what alone reads it is "unload a document", whatever it is — platform-globals.js
+    // `fireWindowUnload`.)
     content_loaded: bool,
     load_fired: bool,
-    page_showing: bool,
     pub(crate) completely_loaded: bool,
     // Its first rendering update came (HTML "has been revealed"): what fired its `pagereveal`, once.
     pub(crate) revealed: bool,
@@ -65,7 +65,6 @@ impl Default for Lifecycle {
             began: 0,
             content_loaded: false,
             load_fired: false,
-            page_showing: false,
             completely_loaded: false,
             revealed: false,
             opened: false,
@@ -172,8 +171,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "docLoadDue", load_due);
     crate::dom::register(scope, ns, "docLoadNext", load_next);
     crate::dom::register(scope, ns, "docReleaseWrittenLoad", release_written_load_op);
-    crate::dom::register(scope, ns, "docHidePage", hide_page);
-    crate::dom::register(scope, ns, "docCloses", document_closes);
     crate::dom::register(scope, ns, "docFinishLoading", finish_loading);
     crate::dom::register(scope, ns, "docCompletelyLoaded", completely_loaded);
     crate::dom::register(scope, ns, "docLoadFired", load_fired);
@@ -563,9 +560,7 @@ fn load_phase(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, phase: u3
             step(DOC_LOAD_FIRE, PHASE_SHOW)
         }
         PHASE_SHOW => {
-            let lc = lifecycle_of(scope, doc);
-            lc.load_firing = false;
-            lc.page_showing = true;
+            lifecycle_of(scope, doc).load_firing = false;
             step(DOC_LOAD_SHOW, PHASE_FINISH)
         }
         PHASE_FINISH => step(DOC_LOAD_FINISH, PHASE_FONTS),
@@ -690,25 +685,6 @@ fn set_load_delay(scope: &mut v8::PinScope<'_, '_>, cid: i32, delay: u8) {
     }
 }
 
-// __dom.docHidePage(docNid) -> whether the document's page was showing, which it is no more (HTML "unload a document":
-// `pagehide` fired, the document hidden, where it was) — none of an initial about:blank, which no parse ends, nor of a
-// document left before its load, but where its window closes (`docCloses`).
-fn hide_page(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(doc) = nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
-    let lc = lifecycle_of(scope, doc);
-    rv.set_bool(std::mem::take(&mut lc.page_showing));
-}
-// __dom.docCloses(docNid) — the document's window closing, about to unload it: its page counts as showing, whether or not
-// it was — an initial about:blank, one written into, one whose load has yet to fire — so that it has its `pagehide` and is
-// hidden before its `unload`. Over HTML's text on purpose ("If oldDocument's page showing is true: … Fire a page transition
-// event named pagehide", and page showing is "initially false", set by "the end" of a parse): Chrome and Firefox fire them
-// of each (measured 2026-12-24; window_load_lifecycle_spec.rb).
-fn document_closes(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
-    if let Some(doc) = nid_arg(scope, &args, 0) {
-        lifecycle_of(scope, doc).page_showing = true;
-    }
-}
-
 // __dom.docFinishLoading(docNid) -> the document completely loaded (HTML "completely finish loading"): the declarative
 // refresh that waited for it, `[delayMs, url]`, its delay beginning now (declarative_refresh.rs) — or null for none.
 fn finish_loading(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -808,10 +784,9 @@ mod tests {
         assert!(lc.update_readiness(READY_INTERACTIVE));
         lc.content_loaded = true;
         lc.load_fired = true;
-        lc.page_showing = true;
         lc.begin(2);
         assert_eq!((lc.generation, lc.ready), (2, READY_LOADING));
-        assert!(!lc.content_loaded && !lc.load_fired && !lc.page_showing && !lc.aborted);
+        assert!(!lc.content_loaded && !lc.load_fired && !lc.aborted);
     }
 
     #[test]

@@ -131,7 +131,9 @@
 - **A page can frame itself once**: the frame in the frame stays empty.
 - `window[0]`, `window[1]`, … and a frame's window by its name (`window.checkout`) go by the order the frames were
   inserted in, not where they stand in the page; a frame moved is the last.
-- A pop-up closed before it loaded anything, or before its `load`, has its `pagehide` and `visibilitychange`.
+- A pop-up closed or navigated away from before it loaded anything, or before its `load`, has its `pagehide` and
+  `visibilitychange`, and so has a frame navigated away from. `beforeunload` and `unload` have the document as their
+  target.
 - `visit` of a `blob:` URL the page made shows the blob's document, not the app's 404.
 - `pagereveal` is fired at a page's first rendering; `location.ancestorOrigins` leaves out what a frame's `referrerpolicy`
   hides.

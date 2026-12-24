@@ -8124,8 +8124,8 @@ module Capybara
       # (`boot_response_into_ctx`), and by the Driver before an explicitly-closed aux
       # window's VM is parked/disposed (redirect-keepalive "[new window][unload]").
       # (…at no page nothing has touched, where nothing listens)
-      def fire_document_teardown(closing: false)
-        @runtime.call('fireWindowUnloadDeep', closing) unless @runtime.page_untouched?
+      def fire_document_teardown
+        @runtime.call('fireWindowUnloadDeep') unless @runtime.page_untouched?
       rescue StandardError
         nil
       end
@@ -8216,7 +8216,7 @@ module Capybara
       # …and that close: its document unloaded and its traversable closed at once (HTML "close a top-level traversable"),
       # what a window its script opened reads of its opener after (navigables.rs `opener_now`).
       def close!
-        fire_document_teardown(closing: true)
+        fire_document_teardown
         @session_history.close!
       end
       # …and, its window closed while windows `window.open` made in its isolate are open still — whose host it is kept
