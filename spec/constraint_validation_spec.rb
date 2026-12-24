@@ -38,11 +38,11 @@ RSpec.describe 'constraint validation' do
     expect(got).to eq([false, true, false])
   end
 
-  # HTML "statically validate the constraints": the controls that suffer from a constraint are found FIRST, then each is
-  # fired `invalid` — so an `invalid` handler that fills in a later control does not save it from its own event, nor the
-  # form from failing. Chrome 155 and Firefox both validate each control only as they reach it, and fire none at `b`
-  # (`[false, "a"]`); the spec's steps are explicit, and it is them we follow.
-  it 'finds the invalid controls before it fires any invalid event' do
+  # Chrome 159 and Firefox 162 both validate each control as they reach it, so an `invalid` handler that fills in a later one
+  # saves it from its own event, and one that empties a later one brings it one — over HTML "statically validate the
+  # constraints", which finds the controls that suffer from a constraint first, then fires at each. The controls are the
+  # form's as it began: one inserted meanwhile is not reached.
+  it 'validates each control as its turn comes, the invalid events before it fired' do
     got = run(<<~JS)
       document.body.innerHTML = '<form id=f><input id=a required><input id=b required></form>';
       var log = [], b = document.getElementById('b');
@@ -50,7 +50,15 @@ RSpec.describe 'constraint validation' do
       b.addEventListener('invalid', function () { log.push('b'); });
       return [document.getElementById('f').checkValidity(), log.join()];
     JS
-    expect(got).to eq([false, 'a,b'])
+    expect(got).to eq([false, 'a'])
+    got = run(<<~JS)
+      document.body.innerHTML = '<form id=f><input id=a required><input id=b value=x required><input id=c required><input id=d required></form>';
+      var log = [], f = document.getElementById('f'), el = function (id) { return document.getElementById(id); };
+      f.addEventListener('invalid', function (e) { log.push(e.target.id); }, true);
+      el('a').addEventListener('invalid', function () { el('b').value = ''; el('c').disabled = true; f.insertAdjacentHTML('beforeend', '<input id=e required>'); });
+      return [f.checkValidity(), log.join(), f.checkValidity(), log.join()];
+    JS
+    expect(got).to eq([false, 'a,b,d', false, 'a,b,d,a,b,d,e'])
   end
 
   # HTML leaves how a problem is reported to the user agent; Chrome 155 and Firefox both focus the control whose

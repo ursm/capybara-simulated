@@ -306,6 +306,25 @@ RSpec.describe 'the load of a pop-up', :app_answers_every_host do
     expect(log).to eq('script:loading;DOMContentLoaded;load:true;')
   end
 
+  # (…Chrome 159 and Firefox 162, measured 2026-12-24: neither asks the initial about:blank for the navigation `open(url)`
+  # itself makes, which HTML "navigate" has it asked for as any; both ask it for one made of it after)
+  it 'asks no `beforeunload` of its initial about:blank for the URL it was opened at, but for one after it' do
+    session.execute_script(<<~JS)
+      window.asked = [];
+      const listen = (w, name) => w.addEventListener('beforeunload', () => { asked.push(name); });
+      listen(window.open('/logs'), 'opened');
+      const navigated = window.open('/logs');
+      listen(navigated, 'navigated');
+      navigated.location = '/reads';
+      const blank = window.open('');
+      listen(blank, 'blank');
+      blank.location = '/reads';
+      window.opened = [navigated, blank];
+    JS
+    expect(poll_until { read('opened.every((w) => w.seen)') }).to be(true)
+    expect(read('asked')).to contain_exactly('navigated', 'blank')
+  end
+
   context 'opened by an action of the test' do
     it 'is at its document as `window_opened_by` returns it, a script\'s `window.open` the action ran' do
       window = session.window_opened_by { session.click_button 'open' }

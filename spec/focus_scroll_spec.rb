@@ -90,6 +90,74 @@ RSpec.describe 'an element focused or typed in out of view' do
     expect(got).to eq([0, 0, 0])
   end
 
+  # (…HTML "focus()" centres it whether in view or not)
+  it 'is left where it is by a focus() along an axis it is shown on: wholly down the page, in part across it' do
+    session.visit('/page')
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        document.body.innerHTML = '<div style="height:3000px;width:3000px"></div><button id=a style="position:absolute;left:300px;top:300px;box-sizing:border-box;width:100px;height:40px;border:0">a</button>';
+        const a = document.getElementById('a');
+        const seen = [[0, 0], [0, 200], [250, 0], [350, 100], [300, 300], [0, 1000]].map(([x, y]) => {
+          a.blur();
+          scrollTo(x, y);
+          a.focus();
+          return [scrollX, scrollY];
+        });
+        document.documentElement.style.scrollPaddingTop = '100px';
+        a.blur();
+        scrollTo(0, 200);
+        a.focus();
+        const padded = scrollY;
+        a.blur();
+        scrollTo(0, 250);
+        a.focus();
+        return [seen, padded, scrollY !== 250];
+      })()
+    JS
+    expect(got).to eq([[[0, 0], [0, 200], [250, 0], [350, 100], [300, 300], [0, 0]], 200, true])
+  end
+
+  # (…a textarea longer than the box around it covers that box, and its caret is still to be shown. The figures are Chrome
+  # 159's, which centres the caret; Firefox 162 shows it by the least move, at 121 and 171 for the second and the third.
+  # With text selected Chrome moves nothing and Firefox shows the selection's focus)
+  it "shows a textarea's caret by a focus(), in it and around it" do
+    session.visit('/page')
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        document.body.innerHTML = '<div id=sc style="overflow:auto;height:200px;width:300px"><textarea id=t style="font:16px/20px monospace;box-sizing:border-box;border:0;padding:0;display:block;width:200px"></textarea><div style="height:900px"></div></div>';
+        const t = document.getElementById('t'), sc = document.getElementById('sc');
+        t.value = Array.from({length: 60}, (_, i) => 'line ' + (i + 10)).join('\\n');
+        return [[1200, 0, 0], [1200, 0, 120], [150, 0, 120], [150, 600, 120]].map(([height, before, at]) => {
+          t.blur();
+          t.style.height = height + 'px';
+          t.style.marginTop = before + 'px';
+          t.setSelectionRange(at, at);
+          sc.scrollTop = t.scrollTop = 0;
+          t.focus();
+          return [sc.scrollTop, t.scrollTop];
+        });
+      })()
+    JS
+    expect(got).to eq([[0, 0], [210, 0], [0, 235], [575, 235]])
+  end
+
+  # (…and one it is no longer than centred itself, wherever its caret is in it: Firefox 162's figures and the text's.
+  # Chrome 159 centres the caret, at 918 and 508)
+  it 'centres a textarea out of view, not its caret' do
+    session.visit('/page')
+    got = session.evaluate_script(<<~JS)
+      [['top:1000px;left:0', 'line\\n'.repeat(20)], ['top:0;left:600px', 'line\\n'.repeat(20)], ['top:0;left:600px', '']].map(([at, value]) => {
+        document.body.innerHTML = `<div id=c style="overflow:auto;width:200px;height:200px;position:relative"><textarea id=x style="position:absolute;${at};width:150px;height:60px;box-sizing:border-box"></textarea><div style="width:2000px;height:2000px"></div></div>`;
+        const c = document.getElementById('c'), x = document.getElementById('x');
+        x.value = value;
+        x.setSelectionRange(0, 0);
+        x.focus();
+        return [c.scrollTop, c.scrollLeft];
+      })
+    JS
+    expect(got).to eq([[930, 0], [0, 575], [0, 575]])
+  end
+
   it 'is shown again by a key where content above it grew since the last' do
     session.visit('/page')
     session.find('#i').send_keys('a')

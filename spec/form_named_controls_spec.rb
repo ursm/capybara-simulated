@@ -29,12 +29,10 @@ RSpec.describe 'a form named control' do
     expect(got).to eq([true, 'FORM', '_method', 'submit', true])
   end
 
-  # Web IDL [[OwnPropertyKeys]] of a legacy platform object: its indices, then its supported property names —
-  # [LegacyUnenumerableNamedProperties] keeps them out of Object.keys, not out of the keys — then its own properties.
-  # The names go element by element in tree order: its id, its name (an image button none) and then the past names map's
-  # for it.
-  # (Chrome and Firefox both leave the names out; the spec's step is explicit.)
-  it 'lists its supported property names among its own keys, unenumerable' do
+  # Web IDL's [[OwnPropertyKeys]] of a legacy platform object lists its indices, its supported property names and then its own
+  # properties; Chrome 159 and Firefox 162 both leave a form's names out — of no other object — though it has each as an own
+  # property, unenumerable.
+  it 'lists its indices alone among its own keys, its supported property names own properties all the same' do
     got = session.evaluate_script(<<~JS)
       (() => {
         const f = document.createElement('form');
@@ -43,10 +41,12 @@ RSpec.describe 'a form named control' do
         const b = f.elements.b;
         f.b;
         b.name = 'renamed';
-        const names = Object.getOwnPropertyNames(f).filter((k) => !k.startsWith('_'));
-        return [names, Object.keys(f).filter((k) => !k.startsWith('_'))];
+        f.own = 1;
+        const names = (keys) => keys.filter((k) => !k.startsWith('_'));
+        return [names(Reflect.ownKeys(f)), names(Object.keys(f)), ['x', 'a', 'renamed', 'b', 'pi'].map((k) => Object.hasOwn(f, k)),
+                Object.getOwnPropertyDescriptor(f, 'a').enumerable];
       })()
     JS
-    expect(got).to eq([%w[0 1 2 x a renamed b pi pic fs], %w[0 1 2]])
+    expect(got).to eq([%w[0 1 2 own], %w[0 1 2 own], [true] * 5, false])
   end
 end

@@ -79,16 +79,16 @@ RSpec.describe 'legacy platform objects' do
   end
 
   # [LegacyOverrideBuiltIns] on a form: a control named `submit` shadows the method; [LegacyUnenumerableNamedProperties]:
-  # its names are own properties, listed but not enumerable, read-only, never deleted. Web IDL §3.9.6 [[OwnPropertyKeys]]:
-  # "If O supports named properties, then for each P of O's supported property names that is visible according to the
-  # named property visibility algorithm, append P to keys" — where Chrome and Firefox both list `["0", "1"]` alone.
+  # its names are own properties, not enumerable, read-only, never deleted — and none of its own keys: Chrome 159 and
+  # Firefox 162 both list `["0", "1"]` alone, where Web IDL §3.9.6 [[OwnPropertyKeys]] has every visible supported
+  # property name appended.
   it "answers a form's controls by index and by name" do
     r = probe(<<~JS)
       const f = document.getElementById('f');
       const d = Object.getOwnPropertyDescriptor(f, 'q');
       return [f.submit instanceof HTMLInputElement, f[1] === f.q, Object.getOwnPropertyNames(f), d.enumerable, d.writable, delete f.q];
     JS
-    expect(r).to eq([true, true, ['0', '1', 'submit', 'q'], false, false, false])
+    expect(r).to eq([true, true, ['0', '1'], false, false, false])
   end
 
   # A name an HTML element's NamedNodeMap would find another attribute by (`FOO` for `foo`) is no supported property

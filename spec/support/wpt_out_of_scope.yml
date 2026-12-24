@@ -41951,6 +41951,23 @@ custom-elements/form-associated/ElementInternals-submit-behavior.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+dom/events/Event-dispatch-single-activation-behavior.html:
+- name: When clicking child <LABEL><BUTTON type=button></BUTTON></LABEL> of parent <A></A>,
+    only child should be activated.
+  reason: 'Both engines over the text. DOM "dispatch" activates one target,
+    "the first with activation behavior", and HTML gives a button one whatever its
+    type: "A button element element''s activation behavior given event is …". Chrome
+    159.0.8154.112 and Firefox 162.0.2 (measured 2026-12-24) both follow the link past
+    a button with nothing to do, failing this subtest, and the driver does with them;
+    whatwg/html#1567 is open and neither engine takes it for a bug to fix.'
+- name: When clicking child <LABEL><BUTTON type=button></BUTTON></LABEL> of parent <AREA></AREA>,
+    only child should be activated.
+  reason: 'Both engines over the text. DOM "dispatch" activates one target,
+    "the first with activation behavior", and HTML gives a button one whatever its
+    type: "A button element element''s activation behavior given event is …". Chrome
+    159.0.8154.112 and Firefox 162.0.2 (measured 2026-12-24) both follow the link past
+    a button with nothing to do, failing this subtest, and the driver does with them;
+    whatwg/html#1567 is open and neither engine takes it for a bug to fix.'
 dom/events/EventListener-incumbent-global-1.sub.html:
 - name: Check the incumbent global EventListeners  are called with
   reason: 'The listener is itself an incumbent-reading operation, a bound postMessage
@@ -58847,15 +58864,6 @@ html/browsers/browsing-the-web/navigating-across-documents/010.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-? html/browsers/browsing-the-web/navigating-across-documents/javascript-url-abort/javascript-url-abort-return-value-undefined.tentative.html
-: - name: Not aborting fetch for javascript:undefined navigation
-    reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-      specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-      path/suffix. CLAUDE.md rule 1.
-  - name: "[harness] TIMEOUT"
-    reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-      specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-      path/suffix. CLAUDE.md rule 1.
 html/browsers/browsing-the-web/navigating-across-documents/navigate_too_many_calls.optional.html:
 - name: fragment navigations through navigate are ignored after too many calls
   reason: 'HTML leaves this rate limit to the user agent: a navigable has "an allowed
@@ -61331,20 +61339,6 @@ html/canvas/element/text/2d.text.measure.text-clusters-split.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-html/cross-origin-opener-policy/coop-navigate-same-origin-csp-sandbox.html:
-- name: "[harness] TIMEOUT"
-  reason: 'The popup of the subtest coop-navigate-same-origin-csp-sandbox never loading,
-    a network error by explicit HTML: see that entry.'
-- name: coop-navigate-same-origin-csp-sandbox
-  reason: 'Explicit HTML over the test and both browsers. HTML "create navigation
-    params by fetching": "If finalSandboxFlags is not empty and responseCOOP''s value
-    is not "unsafe-none", then set response to an appropriate network error and break."
-    This test holds a same-origin COOP + CSP sandbox response loading ("Because of
-    CSP:sandbox, the popup is not considered same-origin with its openee"), and both
-    browsers load it (measured 2026-11-06). The text stands: whatwg/html#8481 raises
-    it and annevk defends it ("COOP gives some kind of ''fresh start guarantee''"),
-    and coop-csp-sandbox.https.html is titled "should result in a network error".
-    Re-check if #8481 changes it.'
 html/cross-origin-opener-policy/navigate-top-to-aboutblank.https.html:
 - name: 'Navigate top to about:blank from iframe with opener COOP: |header(Cross-Origin-Opener-Policy,same-origin-allow-popups),
     iframe origin: https://www1.web-platform.test:8443'

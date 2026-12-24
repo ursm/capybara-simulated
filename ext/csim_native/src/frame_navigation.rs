@@ -330,6 +330,12 @@ impl FrameNavigations {
     pub(crate) fn submission_planned(&self, c: NodeId) -> bool {
         self.0.get(&c).and_then(|n| n.host.as_ref()).is_some_and(|(_, h)| matches!(h, HostNavigation::Submit { .. }))
     }
+    // …which it plans no more.
+    pub(crate) fn drop_submission_into(&mut self, c: NodeId) {
+        if let Some(nav) = self.0.get_mut(&c) {
+            nav.host.take_if(|(_, h)| matches!(h, HostNavigation::Submit { .. }));
+        }
+    }
     // …those realm `source`'s document made going on past it (`held`).
     pub(crate) fn hold_submissions_of(&mut self, source: i32) {
         for nav in self.0.values_mut() {
@@ -498,8 +504,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 // document's URL equals url with exclude fragments set to true, then return null", which one is enough for): Chrome and
 // Firefox let a document frame itself once, and stop there (measured 2026-12-24; frame_recursion_spec.rb).
 fn src_nested(arena: &mut crate::dom::RealmArena, container: NodeId) -> bool {
-    let carried = arena.frame_navigations.0.get(&container).is_some_and(|nav| nav.contents[CONTENT_NAV].is_some());
-    let Some(node) = arena.get(container).filter(|n| !carried && srcdoc(n).is_none()) else { return false };
+    let Some(node) = arena.get(container).filter(|n| !carries_document(arena, container) && srcdoc(n).is_none()) else { return false };
     let (realm, src) = (node.realm, node.plain_attr("src").unwrap_or_default().to_owned());
     let doc = arena.shadow_including_root(container);
     if src.is_empty() || arena.get(doc).is_none_or(|n| n.kind != crate::dom::NodeKind::Document) {
@@ -699,6 +704,10 @@ pub(crate) fn carry_pending_blob(scope: &mut v8::PinScope<'_, '_>, container: No
     arena.frame_navigation(container).contents[CONTENT_PENDING_BLOB] = content;
 }
 
+// Whether the navigation of `container`'s navigable carries the document it is to load (`CONTENT_NAV`), not loaded yet.
+pub(crate) fn carries_document(arena: &RealmArena, container: NodeId) -> bool {
+    arena.frame_navigations.0.get(&container).is_some_and(|nav| nav.contents[CONTENT_NAV].is_some())
+}
 // A `javascript:` URL's string result, `markup`, the document the navigation of `container`'s navigable carries at `url`, made
 // with the policy container `policies` (`CONTENT_NAV`).
 pub(crate) fn carry_document(arena: &mut RealmArena, container: NodeId, url: &str, markup: String, (policy, csp): (String, Option<String>)) {
@@ -860,7 +869,7 @@ pub(crate) fn abort_document(arena: &mut crate::dom::RealmArena, realm: i32) -> 
 // parent's document among them), its Referer that of the document of realm `initiator` under `policy` (a link's, '' that
 // document's: referrer.rs `navigation_referrer`), what it takes of the container (`TargetSnapshot`) and `activated` taken now — whether it was:
 // none of a navigable traversing, which HTML "navigate" ignores it for. It ends a `javascript:` URL's begun before it
-// (navigation_plan.rs `plan_javascript`).
+// (session_history.rs `begin_javascript`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_location(
     scope: &mut v8::PinScope<'_, '_>,
@@ -1012,11 +1021,10 @@ impl RealmArena {
     }
 }
 
-// A `javascript:` URL's navigation of container `container`'s navigable begun, its ongoing one now, HTML "navigate" setting it
-// before it branches on the URL's scheme (javascript_urls.rs): the navigation the host plans to make of it let go, and the one its attributes began — but not
-// the form submission it plans to navigate to (`planned`), whose navigation HTML "plan to navigate" begins in a task after,
-// ending that one, nor a reload, which is no ongoing navigation (navigation_plan.rs `let_go`). Chrome and Firefox go on with
-// the one under way; the spec wins, ursm's ruling.
+// The document a `javascript:` URL's string makes of container `container`'s navigable, its navigation from now on
+// (javascript_urls.rs `document_op`), ends the one under way: the navigation the host plans to make of it let go, and the one
+// its attributes began — but not the form submission it plans to navigate to (`planned`), whose navigation HTML "plan to
+// navigate" begins in a task after, ending that one, nor a reload, which is no ongoing navigation (navigation_plan.rs `let_go`).
 pub(crate) fn cancel_location(arena: &mut RealmArena, container: NodeId) {
     arena.stop_attribute_navigation(container);
     if let Some(nav) = arena.frame_navigations.0.get_mut(&container) {

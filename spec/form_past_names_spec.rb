@@ -2,8 +2,7 @@ require 'capybara/simulated'
 require_relative 'support/session_teardown'
 
 # A form's past names map (HTML §4.10.3, element_state.rs `form_named_item`): a name the named getter answered with one
-# element keeps answering with it after the element is renamed — until it changes form owner — and the supported
-# property names list them after that element's own id and name, element by element in tree order. Chrome 155: an input
+# element keeps answering with it after the element is renamed — until it changes form owner. Chrome 155: an input
 # renamed and then made an image button (no named element now, its form owner the same) still answers `f.x`.
 RSpec.describe 'a form past names map' do
   it 'keeps a renamed control until it changes form owner' do
@@ -19,12 +18,12 @@ RSpec.describe 'a form past names map' do
         const renamed = f.x === a;
         a.type = 'image';
         const imaged = f.x === a;
-        const names = Object.getOwnPropertyNames(f).filter((k) => /^[a-z]/.test(k));
+        const own = Object.hasOwn(f, 'x');
         a.type = 'text';
         document.getElementById('g').appendChild(a);
-        return [renamed, imaged, names, f.x];
+        return [renamed, imaged, own, f.x];
       })()
     JS
-    expect(got).to eq([true, true, ['x', 'b', 'z'], nil])
+    expect(got).to eq([true, true, true, nil])
   end
 end

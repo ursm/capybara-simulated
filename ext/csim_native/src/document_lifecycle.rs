@@ -462,6 +462,8 @@ fn content_loaded_due(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
 fn content_loaded_end(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(doc) = nid_arg(scope, &args, 0) else { return };
     lifecycle_of(scope, doc).content_loaded_over = true;
+    let cid = realm_id(scope);
+    crate::document_scroll::scroll_content_loaded(scope, cid, doc);
 }
 
 // Whether "the end"'s load task is due (`docLoadDue`): not, for a parsed document, or for a written one — whose

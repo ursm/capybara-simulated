@@ -482,8 +482,17 @@ impl Machine {
                     }
                 }
                 Phase::Flushed => {
+                    // (…none where a task of the page's its host ran first — due before its response could be there — ended
+                    // it, a reload planned, which no number records yet, too: the user's goes on all the same)
+                    if let (Answer::Bool(reloads), false, Some(history), Some(number)) = (&given, self.by_user, &self.history, self.number) {
+                        if *reloads || !history.is_page_navigation_ongoing(number) {
+                            self.phase = Phase::Done;
+                            return Ok(None);
+                        }
+                    }
                     self.phase = Phase::Prompted;
-                    if self.kind != Kind::Container && !self.traverses() {
+                    let opens = self.kind == Kind::Window && self.history.as_ref().is_some_and(|h| h.opens(self.number));
+                    if self.kind != Kind::Container && !self.traverses() && !opens {
                         return Ok(Some(cmd(ruby, "prompt", &[])));
                     }
                     answer = Answer::Bool(true);
@@ -510,8 +519,7 @@ impl Machine {
                 }
                 Phase::Waited => {
                     // (…none while it is parked; taken again — `resume` — only where it is still its navigable's ongoing
-                    // navigation: one begun since, a `javascript:` URL's among them, a traversal or a reload applied,
-                    // replaced it)
+                    // navigation: one begun since, a traversal or a reload applied, replaced it)
                     if self.deferred {
                         return Ok(None);
                     }
@@ -948,7 +956,7 @@ impl Navigation {
     }
     // #next(answer, now) -> its next step for the host, `[name, *payload]`, which answered the last with `answer` — nil
     // once it is done (`Machine::advance`):
-    // - ['flush'] -> whether the page's tasks ran; ['prompt'] -> whether its document may be unloaded;
+    // - ['flush'] -> whether the page's tasks, run, planned a reload of it (navigation_plan.rs `flushedReload`), nil where none ran or it goes on whatever they planned; ['prompt'] -> whether its document may be unloaded;
     // - ['wait_sw', url, site] -> whether the worker it waits on activated ("stalled": false); ['defer']: parked — #next
     //   again, once the worker activated or died, goes on with it where it is still its navigable's ongoing navigation;
     //   ['deferred'] (a container's): none — its build parks it;

@@ -64,6 +64,25 @@ RSpec.describe 'the navigations a page planned' do
     end
   end
 
+  # (…a page each of whose tasks navigates again got nowhere: no navigation was taken until its tasks ended)
+  it 'takes a navigation of a page whose tasks navigate on and on' do
+    session, = logged_session('<title>two</title>')
+    session.visit '/two'
+    session.execute_script(<<~JS)
+      const {port1, port2} = new MessageChannel;
+      let n = 0;
+      const go = () => {
+        location = '/on?' + ++n;
+        if (n < 3000) port2.postMessage(1);
+      };
+      port1.onmessage = go;
+      setTimeout(go, 0);
+      location = '/land';
+    JS
+    expect(session).to have_title('/on')
+    expect(session.evaluate_script('location.search').delete('?').to_i).to be < 3000
+  end
+
   # A link whose click's handler goes back to an entry of the same document: the traversal applied, and the link followed
   # (Chrome 159 and Firefox 162: `/hl` for each).
   {

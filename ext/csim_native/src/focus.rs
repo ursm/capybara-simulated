@@ -610,7 +610,8 @@ fn active_element(arena: &RealmArena, root: NodeId, doc: NodeId) -> Option<NodeI
     if candidate != doc {
         return Some(candidate);
     }
-    arena.relative(doc, crate::dom::RELATIVE_BODY).or_else(|| arena.first_element_child(doc))
+    let root = || arena.first_element_child(doc).filter(|&e| !arena.get(e).is_some_and(|n| n.is_html_named("html")));
+    arena.relative(doc, crate::dom::RELATIVE_BODY).or_else(root)
 }
 // __dom.activeElement(rootNid, docNid) -> `active_element`, as `node_value` answers it, or null.
 fn active_element_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {

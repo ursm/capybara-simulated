@@ -156,11 +156,12 @@ impl CoopEnforcement {
     // The response at `url` of opener policy `response` and Content-Security-Policy `csp`, enforced: the switch judged
     // against what it follows by coop.rs `switch_needed` (HTML "check if COOP values require a browsing context group
     // switch", the popup check where the document is its initial about:blank), the next judged against this one; and then
-    // false — a network error, the switch it needed standing — for one of a policy but "unsafe-none" to a navigable
-    // sandboxed, by its popup sandboxing flags or that policy's `sandbox` (HTML "create navigation params by fetching":
-    // enforce, then "If finalSandboxFlags is not empty and responseCOOP's value is not "unsafe-none""; responseOrigin
-    // determined with those flags, so opaque under the sandboxed origin browsing context flag). (…the host asked nothing
-    // where both are "unsafe-none", which match: every hop of a page that sets none)
+    // false — a network error, the switch it needed standing — for one of a policy but "unsafe-none" to a navigable whose
+    // popup sandboxing flags sandbox it; responseOrigin determined with those and that policy's `sandbox`, so opaque under
+    // the sandboxed origin browsing context flag. (HTML "create navigation params by fetching" errors for the policy's
+    // `sandbox` too, "If finalSandboxFlags is not empty and responseCOOP's value is not "unsafe-none""; Chrome 159 and
+    // Firefox 162 both load that response, in a group of its own, and refuse a sandboxed pop-up's alone: whatwg/html#8481.)
+    // (…the host asked nothing where both are "unsafe-none", which match: every hop of a page that sets none)
     fn enforce<E>(&mut self, response: Coop, csp: Option<&str>, url: &str, facts: impl FnOnce() -> Result<(String, bool, u32), E>) -> Result<bool, E> {
         let mut origin = http_origin(url).unwrap_or_default();
         if self.coop != Coop::UnsafeNone || response != Coop::UnsafeNone {
@@ -174,7 +175,7 @@ impl CoopEnforcement {
             }
             let from = self.origin.get_or_insert(document_origin);
             self.switch |= crate::coop::switch_needed(initial, from, self.coop, &origin, response);
-            if response != Coop::UnsafeNone && sandbox != 0 {
+            if response != Coop::UnsafeNone && popup != 0 {
                 return Ok(false);
             }
         }
@@ -955,9 +956,9 @@ mod tests {
         assert!(!same.switch);
         assert_eq!(same.enforce(Coop::SameOrigin, None, "http://b.test/y", facts(0)), Ok(true));
         assert!(same.switch);
-        // (…a policy to a navigable sandboxed — by its popup flags or the response's CSP — a network error)
+        // (…a policy to a navigable sandboxed by its popup flags a network error, by the response's CSP none)
         assert_eq!(fresh(Coop::UnsafeNone).enforce(Coop::SameOrigin, None, "http://a.test/", facts(crate::sandbox::SCRIPTS)), Ok(false));
-        assert_eq!(fresh(Coop::UnsafeNone).enforce(Coop::SameOrigin, crate::csp::header_list(&["sandbox".to_owned()], &[]).as_deref(), "http://a.test/", facts(0)), Ok(false));
+        assert_eq!(fresh(Coop::UnsafeNone).enforce(Coop::SameOrigin, crate::csp::header_list(&["sandbox".to_owned()], &[]).as_deref(), "http://a.test/", facts(0)), Ok(true));
         assert_eq!(fresh(Coop::UnsafeNone).enforce(Coop::UnsafeNone, crate::csp::header_list(&["sandbox".to_owned()], &[]).as_deref(), "http://a.test/", facts(0)), Ok(true));
     }
 

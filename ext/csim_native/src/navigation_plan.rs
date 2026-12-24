@@ -276,7 +276,8 @@ impl NavigationPlan {
     }
     // …what was planned let go, by a reload (`plan_reload`): which is no navigation that ends a `javascript:` URL's —
     // HTML "reload a navigable" sets no ongoing navigation, its "apply the reload history step" queued on the traversal
-    // queue instead. (…not a traversal moving a frame, which is no navigation of the document's own: HTML "apply the
+    // queue instead (Firefox 162 runs the script of one begun before a reload, Chrome 159 doesn't; of one begun after it,
+    // Chrome does and Firefox doesn't). (…not a traversal moving a frame, which is no navigation of the document's own: HTML "apply the
     // history step" sets the ongoing navigation of the navigables whose documents it changes alone)
     fn let_go(&mut self) {
         self.navigation = None;
@@ -338,6 +339,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "plannedThrough", planned_through);
     register(scope, ns, "navigationAwaited", navigation_awaited);
     register(scope, ns, "flushedLocation", flushed_location);
+    register(scope, ns, "flushedReload", flushed_reload);
     register(scope, ns, "stopOwnLoading", stop_own_loading);
     register(scope, ns, "flushBegin", flush_begin);
     register(scope, ns, "flushEnd", flush_end);
@@ -403,12 +405,16 @@ fn supersede_planned(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallba
     begin_navigation_of(arena, cid, None);
 }
 
-// Whether a navigation or a submission of realm `cid`'s navigable is planned, which the host is yet to take: one a
-// `javascript:` URL's script planned outranks the document its string result would make (javascript_urls.rs).
-pub(crate) fn navigation_planned(arena: &crate::dom::RealmArena, cid: i32) -> bool {
+// Whether a navigation or a submission the script of realm `cid`'s `javascript:` URL planned — that one's navigation numbered
+// `navigation`, 0 for one a frame was made at — is yet for the host to take: it outranks the document the script's string result
+// would make (javascript_urls.rs), as one planned before it doesn't.
+pub(crate) fn navigation_planned(arena: &crate::dom::RealmArena, cid: i32, navigation: u64) -> bool {
     // (…a frame's: its container's to plan)
     arena.live_container(cid).is_some_and(|c| arena.frame_navigations.submission_planned(c))
-        || arena.realm_state(cid).is_some_and(|st| st.navigation_plan.navigation.is_some() || st.navigation_plan.submission.is_some())
+        || arena.realm_state(cid).is_some_and(|st| {
+            let plan = &st.navigation_plan;
+            plan.submission.is_some() || plan.navigation.is_some() && !crate::session_history::javascript_due_of(arena, cid, navigation)
+        })
 }
 
 // __dom.takeNavigation() -> [url, referrerPolicy, blob, activated, ongoing] of the navigation planned, which the realm
@@ -513,52 +519,26 @@ pub(crate) fn plan_location(
     plan.own.location = Some(Location { url, replace, initiator, activated, blob, ongoing, document: None, container });
     plan.own.planned = next_planned();
 }
-// A navigation of realm `cid`'s navigable — its page's, a window's of this isolate, a frame's — to a `javascript:` URL begun,
-// its task to come (javascript_urls.rs `run`), and the number it is judged ongoing by (session_history.rs
-// `navigation_ongoing_of`); none while a traversal is planned. It is the navigable's
-// ongoing navigation from now on (HTML "navigate", step 20 before step 21's `javascript:` branch: "Set the ongoing
-// navigation for navigable to navigationId."), which ends the one before it, whichever document began it: a location
-// navigation, a hyperlink's of this navigable, another `javascript:` URL's ("navigate to a javascript: URL" step 2: "If
-// targetNavigable's ongoing navigation is no longer navigationId, then return."). Not a form's submission, whose
-// navigation HTML "plan to navigate" begins in a task after this one, ending this one instead; nor a hyperlink's that
-// opens a new window, whose navigation is that navigable's; nor a reload, which HTML "reload a navigable" queues on the
-// traversal queue as "apply the reload history step" and is no ongoing navigation until that step applies (step 8.4,
-// "traversal") — the host's, once the tasks queued on the document's event loop by then have run, this one's among them
-// (`Reload::mark`). (Chrome and Firefox go on with a location navigation set before it — whatwg/html#2590 — and with the first
-// of two `javascript:` URLs — whatwg/html#12120, "Browsers only cancel pending js url navigations in form submission", which
-// calls step 2's text wrong — the spec's text the ruling here.)
-pub(crate) fn plan_javascript(arena: &mut crate::dom::RealmArena, cid: i32) -> Option<u64> {
-    let plan = &mut arena.navigation_plan;
-    if plan.traversal_planned() {
-        return None;
-    }
-    let (submission, reload) = (plan.own.submission.take(), plan.own.reload.take());
-    plan.navigation = None;
-    // (…not a `javascript:` URL's document planned already, whose navigation is past its step 2: "navigate to a javascript: URL"
-    // finalizes it with no more asked of the ongoing navigation — both browsers end on the first, a `void` or another's after it)
-    let location = plan.own.location.take().filter(|l| l.document.is_some());
-    let planned = if location.is_some() { plan.own.planned } else { 0 };
-    // (…not a traversal moving a frame, no navigation of this navigable's: `let_go`)
-    let frame_traversal = plan.own.frame_traversal.take();
-    plan.own = Own { submission, reload, location, planned, frame_traversal, ..Own::default() };
-    Some(begin_navigation_of(arena, cid, None))
-}
-// The string realm `cid`'s top-level document's `javascript:` URL's script returned, `markup`, planned as the document that
-// replaces it at its URL — HTML "navigate to a javascript: URL" finalizing its navigation with a
-// new entry in place of the active one, on the traversal queue, so off the stack of the script that made it. The text judges
-// the ongoing navigation at its step 2 alone, before it evaluates, and clears it at step 3 (javascript_urls.rs `javascriptURLSource`), so what its
-// script did to it is no reason for none: a `stop()` in it, a `document.open()`, a `history.back()` make the document all the
-// same (Chrome, and for the traversal Firefox, measured). None beside a location navigation its script began, which would
-// replace it at once (both browsers make none, the state they end in the same), nor a reload or a window's traversal planned,
-// whose document its navigable goes on to make. It is its navigable's navigation from here, which a later one ends.
-pub(crate) fn plan_javascript_document(arena: &mut crate::dom::RealmArena, cid: i32, markup: String) {
+// The string the script of realm `cid`'s top-level document's `javascript:` URL, its navigation numbered `navigation`, returned,
+// `markup`, planned as the document that replaces it at its URL — HTML "navigate to a javascript: URL" finalizing its navigation
+// with a new entry in place of the active one, on the traversal queue, so off the stack of the script that made it. It is its
+// navigable's navigation from here, ending the one under way and the `javascript:` URLs begun after it, and a later one ends it
+// (`location.href = '/x'; location.href = 'javascript:"…"'` ends on the string's document in Firefox 162, on `/x` in Chrome 159: the
+// text's answer). What its script did to the ongoing navigation is no reason for none: a `stop()` in it, a `document.open()`, a
+// `history.back()` make the document all the same (Chrome, and for the traversal Firefox, measured). None beside a location
+// navigation its script began, which would replace it at once (both browsers make none, the state they end in the same), nor
+// beside the document of a `javascript:` URL before it, which both browsers go on to make, nor a reload or a window's traversal
+// planned, whose document its navigable goes on to make.
+pub(crate) fn plan_javascript_document(arena: &mut crate::dom::RealmArena, cid: i32, navigation: u64, markup: String) {
+    let begun_since = !crate::session_history::javascript_due_of(arena, cid, navigation);
     let own = &arena.navigation_plan.own;
-    if own.location.is_some() || own.reload.is_some() || own.traversal.is_some() {
+    if own.location.as_ref().is_some_and(|l| begun_since || l.document.is_some()) || own.reload.is_some() || own.traversal.is_some() {
         return;
     }
     let ongoing = begin_navigation_of(arena, cid, None);
     let url = arena.location.href().to_owned();
     let plan = &mut arena.navigation_plan;
+    plan.navigation = None;
     plan.own.location = Some(Location { url, replace: true, initiator: None, activated: false, blob: None, ongoing, document: Some(markup), container: Default::default() });
     plan.own.planned = next_planned();
 }
@@ -801,13 +781,15 @@ fn take_reload(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArgu
 // What `planFormSubmission` made of a submission: nothing the event loop's navigation turn takes, one it does, none at all —
 // a new window its document's sandbox refuses or the pop-up blocker does, or a navigable above its own it may not navigate
 // (navigables.rs `origin_navigation_refused`; what the bindings say so of) — or a new window chosen, which the bindings
-// have the host make before its navigation is planned (`planWindowSubmission`).
+// have the host make before its navigation is planned (`planWindowSubmission`), or an action of a `javascript:` URL, which
+// they navigate the navigable chosen to.
 const FORM_PLANNED: u32 = 0;
 const FORM_PLANNED_TURN: u32 = 1;
 const FORM_POPUP_REFUSED: u32 = 2;
 const FORM_POPUP_BLOCKED: u32 = 3;
 const FORM_NEW_WINDOW: u32 = 4;
 const FORM_FORBIDDEN: u32 = 5;
+const FORM_JAVASCRIPT: u32 = 6;
 // __dom.planFormSubmission(formNid, request, interactive) -> FORM_*: HTML "submit" from its action on, the calling realm's
 // document's form's, its request as the bindings made it (form-fields.js `formSerialize`) — ended where the action is no
 // URL (step 14), the navigable it chooses is being unloaded ("navigate"; a teardown handler's submit: `unloading`) or its
@@ -859,6 +841,25 @@ fn plan_form_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     note_activation(scope, object, activated);
     if opens_window {
         return rv.set_uint32(FORM_NEW_WINDOW);
+    }
+    // (…a `javascript:` URL's script run as any other's is, the navigation under way going on past it: Chrome 159 and Firefox
+    // 162 — but in place of a submission planned before it, and of a `javascript:` URL's, HTML's and Firefox's answer)
+    if action.starts_with("javascript:") {
+        let arena = realm(scope, cid);
+        let choice = arena.choose_navigable(cid, &target);
+        if let crate::navigables::Choice::Frame(c) = choice {
+            arena.frame_navigations.drop_submission_into(c);
+        }
+        if let Some(chosen) = arena.chosen_realm(cid, choice) {
+            let arena = realm(scope, chosen);
+            if let Some(c) = arena.live_container(chosen) {
+                arena.frame_navigations.drop_submission_into(c);
+            }
+            arena.navigation_plan.submission = None;
+            arena.navigation_plan.own.submission = None;
+            crate::session_history::end_javascript_of(arena, chosen);
+        }
+        return rv.set_uint32(FORM_JAVASCRIPT);
     }
     if let Some(key) = v8::String::new(scope, "replace") {
         let value = v8::Boolean::new(scope, replace);
@@ -1238,6 +1239,10 @@ fn navigation_awaited(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallb
 // `commit_javascript_document`).
 fn flushed_location(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_bool(plan(scope).flushed.as_ref().is_some_and(|own| own.location.as_ref().is_some_and(|l| l.document.is_none())));
+}
+// __dom.flushedReload() -> …or a reload of it: what ends the navigation under way they were run before (navigate.rs).
+fn flushed_reload(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    rv.set_bool(plan(scope).flushed.as_ref().is_some_and(|own| own.reload.is_some()));
 }
 // __dom.flushBegin(): the tasks due before a navigation of the page about to run — what it planned kept apart, so they
 // plan anew, and what each window `window.open` made in this isolate planned, and the host of its frames (they run on

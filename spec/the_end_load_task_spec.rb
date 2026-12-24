@@ -208,10 +208,10 @@ RSpec.describe 'the load "the end" queues' do
     end
   end
 
-  # A written document's "the end" (`document.close()`) makes it interactive at once and queues its DOMContentLoaded as a
-  # task (HTML "the end" step 6): `close()` returns before it fires — the spec's explicit step, where Firefox 159 fires
-  # it before `close()` returns and Chrome 156 inside it (measured 2026-11-01).
-  it "fires a written document's DOMContentLoaded as a task after close() returns" do
+  # A written document's "the end" (`document.close()`) makes it interactive and fires its DOMContentLoaded before `close()`
+  # returns — Chrome 159 and Firefox 162 both, where HTML "the end" step 6 queues a task for it — and its load as a task, as
+  # HTML and Firefox have it (Chrome fires that in `close()` too).
+  it "fires a written document's DOMContentLoaded before close() returns, its load after" do
     s = session_for('/' => '<!DOCTYPE html><meta charset="utf-8"><body>p')
     s.visit '/'
     s.execute_script(<<~JS)
@@ -223,7 +223,7 @@ RSpec.describe 'the load "the end" queues' do
       log.push('closed ' + w.document.readyState);
     JS
     s.document.synchronize(3) { raise Capybara::ExpectationNotMet unless s.evaluate_script('log.includes("load")') }
-    expect(s.evaluate_script('log')).to eq(['rsc interactive', 'closed interactive', 'dcl', 'rsc complete', 'load'])
+    expect(s.evaluate_script('log')).to eq(['rsc interactive', 'dcl', 'closed interactive', 'rsc complete', 'load'])
   end
 
   # A reload planned as the page parses unloads it by a task queued after those queued by then (HTML "apply the history

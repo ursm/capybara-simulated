@@ -7,9 +7,10 @@ require_relative 'support/session_teardown'
 # activationTarget is null, and parent has activation behavior, then set activationTarget to parent") — the engine's
 # (event_path.rs `activation_target`) — and only its activation behaviour runs: the link is not followed for a click
 # that does not bubble on what is inside it, nor past an element with activation behaviour of its own — a checkbox, a
-# label with a control, a details' summary (Chrome alike) — and, as HTML gives every input and button one ("The
-# activation behavior for input elements are these steps", "A button element element's activation behavior given event
-# is"), nor past a text input or a button: there Chrome and Firefox follow the link, departing from the text.
+# label with a control, a details' summary, a button that submits, resets or shows a popover. HTML gives every input and
+# button one ("The activation behavior for input elements are these steps", "A button element element's activation
+# behavior given event is"), but Chrome 159 and Firefox 162 both follow the link past one that does nothing
+# (whatwg/html#1567), and so does this.
 RSpec.describe 'the activation target of a click' do
   let(:page_html) {
     <<~HTML
@@ -20,6 +21,13 @@ RSpec.describe 'the activation target of a click' do
       <a href="#lab"><label id=lab>lbl<input type=checkbox id=lc></label></a>
       <a href="#sm"><details><summary id=sm>s</summary>body</details></a>
       <a href="#b"><button type=button id=b>b</button></a>
+      <a href="#in"><button><span id=in>b</span></button></a>
+      <a href="#none"><button popovertarget=nope id=none>b</button></a>
+      <a href="#pop"><button popovertarget=po id=pop>b</button></a><div popover id=po>p</div>
+      <a href="#off"><button disabled id=off>b</button></a>
+      <a href="#bsm"><details><summary><button id=bsm>b</button></summary>body</details></a>
+      <a href="#bla"><label><button id=bla>b</button></label></a>
+      <form onsubmit="this.n = 1; return false"><a href="#sub"><button id=sub>b</button></a><a href="#fb"><button type=button id=fb>b</button></a></form>
     HTML
   }
   let(:session) { simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [page_html]] }) }
@@ -38,7 +46,67 @@ RSpec.describe 'the activation target of a click' do
                 document.getElementById('sm').parentNode.open];
       })()
     JS
-    expect(got).to eq(['s1', 'i2', 'c4', 'lab', 'sm', 'b', true, true, true])
+    expect(got).to eq(['s1', 'i2#i2', 'c4', 'lab', 'sm', 'b#b', true, true, true])
+  end
+
+  # (…and past a control with something to do where both browsers do not: a submit button's form submitted, a popover's
+  # invoker — which the two follow the link past in different ways, the text left standing)
+  it 'follows the link past a button with nothing to do, however the click came' do
+    session.visit '/'
+    got = session.evaluate_script(<<~JS)
+      ['in', 'none', 'pop', 'off', 'bsm', 'bla', 'sub', 'fb'].map((id) => {
+        location.hash = '';
+        document.getElementById(id).dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
+        return id + location.hash;
+      })
+    JS
+    expect(got).to eq(['in#in', 'none#none', 'pop', 'off#off', 'bsm#bsm', 'bla#bla', 'sub', 'fb#fb'])
+    expect(session.evaluate_script("[po.matches(':popover-open'), document.forms[0].n, document.querySelectorAll('details[open]').length]")).to eq([true, 1, 0])
+    %w[b i2 in].each do |id|
+      session.execute_script("location.hash = ''")
+      session.find("##{id}").click
+      expect(session.evaluate_script('location.hash')).to eq("##{id}")
+    end
+    session.execute_script("location.hash = ''")
+    session.find('#b').send_keys(:enter)
+    expect(session.evaluate_script('location.hash')).to eq('#b')
+  end
+
+  # (…where they part, the text left standing: Firefox follows no link past a button a label's click was passed on to, and
+  # Chrome none past a file or a colour input a user clicks, whose picker it shows)
+  it "follows no link past a label's button, nor past a picker a user opens" do
+    session.visit '/'
+    session.execute_script(<<~JS)
+      document.body.innerHTML = '<label id=l for=b>l</label><a href="#b"><button type=button id=b>b</button></a><a href="#f"><input type=file id=f></a><a href="#c"><input type=color id=c></a><a href="#d"><input type=date id=d></a>';
+    JS
+    got = %w[l f c d].map {|id|
+      session.execute_script("location.hash = ''")
+      session.find("##{id}").click
+      session.evaluate_script('location.hash')
+    }
+    expect(got).to eq(['', '', '', '#d'])
+    session.execute_script("location.hash = ''; document.getElementById('l').click()")
+    expect(session.evaluate_script('location.hash')).to eq('')
+  end
+
+  # (…a button nested in one by a script: Chrome submits the outer one's form, Firefox and the text don't)
+  it 'activates no button past a button with nothing to do, nor a link past that one' do
+    session.visit '/'
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const inner = document.createElement('button');
+        inner.type = 'button';
+        const click = (outer) => { location.hash = ''; outer.append(inner); inner.click(); return location.hash; };
+        return [click(document.getElementById('sub')), document.forms[0].n, click(document.getElementById('b'))];
+      })()
+    JS
+    expect(got).to eq(['', nil, '#b'])
+  end
+
+  it 'follows no link past a button whose click was canceled' do
+    session.visit '/'
+    session.execute_script("b.addEventListener('click', (e) => e.preventDefault()); b.click()")
+    expect(session.evaluate_script('location.hash')).to eq('')
   end
 
   # The target's event path goes up through slots and, for a composed click, out of its shadow tree to the host — a

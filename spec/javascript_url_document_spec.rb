@@ -117,6 +117,17 @@ RSpec.describe 'a top-level javascript: URL' do
       expect(poll_until { read('document.title') == 'K2' }).to be(true)
       session.evaluate_script('new Promise((resolve) => setTimeout(resolve, 30))')
       expect(read('document.title')).to eq('K2')
+      run(<<~'JS')
+        document.body.innerHTML = '<iframe id="f" src="/target"></iframe>';
+        const f = document.getElementById('f');
+        f.onload = () => {
+          f.onload = null;
+          f.contentWindow.eval(`location.href = "javascript:'<title>K4</title>'"; setTimeout(() => setTimeout(() => { location.href = "javascript:'<title>K5</title>'"; }, 0), 0)`);
+        };
+      JS
+      expect(poll_until { read('document.getElementById("f").contentDocument.title') == 'K4' }).to be(true)
+      session.evaluate_script('new Promise((resolve) => setTimeout(resolve, 30))')
+      expect(read('document.getElementById("f").contentDocument.title')).to eq('K4')
     end
 
     it 'ends the navigation under way, whose document it makes instead' do
