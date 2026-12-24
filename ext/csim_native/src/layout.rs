@@ -2018,6 +2018,8 @@ struct FragLine {
     max_right: f64,
     hang_right: f64,
     hang_pending: bool,
+    // …and which of the line's hangs `min_x` and `max_right` were reached after, 0 none (`hang_no`).
+    past: [u32; 2],
     base: f64,
     // …and, on a line that reorders (bidi.rs `LineOrder`), the pieces the box's stretch of it lies in once it has, each a
     // fragment of its own: one for each run of one bidi level it holds, in logical order (`LineOrder::interval`).
@@ -2031,6 +2033,8 @@ struct Frag {
     ib: InlineBox,
     lines: Vec<FragLine>,
     open_x: f64,
+    // (…past which of its line's hangs, 0 none: `hang_no`)
+    open_past: u32,
     open_top: f64,
     open_line: usize,
     on_line: Option<f64>,
@@ -2704,6 +2708,9 @@ fn line_layout(
     let mut hang = 0.0f64;
     // …and where on the line it began, which what stands after it closes up to where the line ends (`closed_up`).
     let mut hang_at = 0.0f64;
+    // …which hang it is, and how many items the line had before it: what tells what stands after it, a negative margin having
+    // taken the pen back over it (`hang_segs` where the line's items are kept).
+    let (mut hang_no, mut hang_segs) = (0u32, 0usize);
     // …and the same for PRESERVED trailing spaces, kept in a counter of their own. The two are MUTUALLY
     // EXCLUSIVE — every placement zeroes the other — and only a line that WRAPPED hangs the preserved ones
     // (`close_line!`).
@@ -2796,12 +2803,14 @@ fn line_layout(
     let mut moved_below: Vec<(usize, f64)> = Vec::new();
     let mut line_hangs: Vec<usize> = Vec::new();
     // One placement held by box `$f`: a fresh line record where the box has none on
-    // this line yet (its extent starting past `$inset`, the box's own opening margin), then its leftmost extent, and
-    // the right edge of what it placed or of what HANGS (a collapsible space a break may still eat).
+    // this line yet, which starts there — past `$inset`, the box's own opening margin — and the right edge of what it
+    // placed last or of what HANGS (a collapsible space a break may still eat). The box is as long as the pen has gone
+    // from where it opened, whatever a negative margin in it hangs out either way (Chrome and Firefox).
     macro_rules! note {
         ($f:expr, $from:expr, $to:expr, $hangs:expr, $inset:expr) => {{
             let fi: usize = $f;
             let (from, to): (f64, f64) = ($from + $inset, $to);
+            let past = if hang > 0.0 && (!$hangs || from > hang_at + GAP_CUT_EPS) { hang_no } else { 0 };
             let f = &mut frags[fi];
             if f.lines.last().map_or(true, |l| l.line_no != line_no) {
                 f.lines.push(FragLine {
@@ -2811,25 +2820,25 @@ fn line_layout(
                     max_right: f64::NEG_INFINITY,
                     hang_right: f64::NEG_INFINITY,
                     hang_pending: false,
+                    past: [past, 0],
                     base: 0.0,
                     pieces: Vec::new(),
                 });
                 line_frags.push(fi);
             }
             let l = f.lines.last_mut().expect("a line record was just made");
-            if from < l.min_x {
-                l.min_x = from;
-            }
             if $hangs {
                 if !l.hang_pending {
                     l.hang_pending = true;
                     line_hangs.push(fi);
                 }
-                if to > l.hang_right {
-                    l.hang_right = to;
-                }
-            } else if to > l.max_right {
+                l.hang_right = to;
+            } else {
                 l.max_right = to;
+                l.past[1] = past;
+                if !l.hang_pending {
+                    l.hang_right = f64::NEG_INFINITY;
+                }
             }
         }};
     }
@@ -2910,18 +2919,27 @@ fn line_layout(
             }
         }};
     }
-    // What follows the word ending run `$ri` — or the atomic it is, `after_atomic` — with no break opportunity between
-    // (`glued_width`): what has to fit beside it.
+    // What follows the word ending run `$ri`, or the atomic it is, with no break opportunity between (`glued_width`) — past
+    // the space `gap` a run that does not wrap ends in: what has to fit beside it.
     macro_rules! glued {
-        ($ri:expr) => {
-            glued!($ri, false)
-        };
-        ($ri:expr, $after_atomic:expr) => {{
+        ($ri:expr, $after:expr, $gap:expr) => {{
             let wraps_at = |d: usize| -> Option<bool> { Some(if d == 0 { outer_wraps } else { !ws_modes(open[d - 1].ws)?.0 }) };
-            glued_width(&runs[$ri + 1..], &run_texts[$ri + 1..], &ws_modes, content_w, pct_h, Glue { wraps_at: &wraps_at, depth: open.len(), after_atomic: $after_atomic, reorders: bidi.is_some() })?
+            let before = run_texts[$ri].as_deref().map_or((0x20, false), |text| (last_base_code_point(text), breaks_all(&runs[$ri])));
+            glued_width(&runs[$ri + 1..], &run_texts[$ri + 1..], &ws_modes, content_w, pct_h, Glue { wraps_at: &wraps_at, depth: open.len(), after: $after, before, gap: $gap, reorders: bidi.is_some() })?
         }};
     }
     let mut pending_space: Option<PendingSpace> = None;
+    // Where the line ends before a collapsed space pending on it, and that space's advance, `$none` with none: it hangs, and
+    // takes room only once content follows it (`Glue::gap`).
+    macro_rules! before_space {
+        ($none:expr) => {
+            match pending_space {
+                Some(p) if p.placed => (line_x - hang, hang),
+                Some(p) if p.sep => (line_x, p.w),
+                _ => (line_x, $none),
+            }
+        };
+    }
     // (…an isolating box's isolate initiator or PDI, by the box's OPEN or CLOSE run: nothing on the line, but a neutral
     // character at the level it resolved to — never above the level around the box, so it ends every run of a higher
     // level there and what the box holds reorders apart from what is beside it. Past a collapsible space still pending,
@@ -2945,6 +2963,7 @@ fn line_layout(
                 ib: inline_box(idx).resolved(content_w, pct_h).oriented(bidi.is_some()),
                 lines: Vec::new(),
                 open_x: band_l(total) + line_x + pending_space.map_or(0.0, |p| p.w) + open.iter().filter(|o| !o.placed).map(|o| o.w).sum::<f64>(),
+                open_past: if hang > 0.0 { hang_no } else { 0 },
                 open_top: total,
                 open_line: line_no,
                 on_line: None,
@@ -2985,6 +3004,13 @@ fn line_layout(
     // …and the last character a word put on the line, which `word-break: break-all` asks across a run boundary: a
     // closing mark after it, or anything after an opening one, glues to it (`unicode::line_break_glues`).
     let mut last_cp = 0x20u32;
+    // …and whether that word was a `break-all` one, which any other may break after (Chrome and Firefox).
+    let mut after_all = false;
+    // …and whether what follows the space pending, to the next opportunity, was asked for and fits, with nothing placed since:
+    // a row of empty boxes, or of spaces that do not wrap, asks once.
+    let mut unit_fits = false;
+    // …and the last out-of-flow box's run.
+    let mut last_oof = 0usize;
     // …and a SOFT hyphen's piece placed without its hyphen, which is that opportunity too (`ends_open` is set with
     // it) and whose hyphen still shows where the line breaks at it (`take_break!`). Carried across runs like the
     // rest — `aa&shy;<b>bb</b>` breaks after `aa-` — and cleared wherever a later break opportunity supersedes it:
@@ -3037,6 +3063,8 @@ fn line_layout(
             }
             if hang == 0.0 {
                 hang_at = band_l(total) + line_x;
+                hang_no += 1;
+                hang_segs = line_segs.len();
             }
             line_x += $w;
             hang += $w;
@@ -3127,12 +3155,16 @@ fn line_layout(
             if hang > 0.0 {
                 for &fi in &line_frags {
                     if let Some(l) = frags[fi].lines.last_mut().filter(|l| l.line_no == line_no) {
-                        l.min_x = closed_up(l.min_x);
-                        l.max_right = closed_up(l.max_right);
+                        for (x, past) in [(&mut l.min_x, l.past[0]), (&mut l.max_right, l.past[1])] {
+                            if past == hang_no {
+                                *x -= hang;
+                            }
+                        }
                     }
                 }
-                for p in &mut line_segs {
-                    (p.at, p.to) = (closed_up(p.at), closed_up(p.to));
+                for p in &mut line_segs[hang_segs..] {
+                    let after = p.kind != crate::bidi::Kind::Text;
+                    (p.at, p.to) = if after { (p.at - hang, p.to - hang) } else { (closed_up(p.at), closed_up(p.to)) };
                 }
             }
             let on_line = line_placed || $forced;
@@ -3362,7 +3394,7 @@ fn line_layout(
                 for fi in line_empties.iter().copied().chain(open.iter().map(|o| o.frag)) {
                     let f = &mut frags[fi];
                     if f.lines.is_empty() && f.open_line == line_no && f.open_top == total {
-                        let open_x = closed_up(f.open_x);
+                        let open_x = if hang > 0.0 && f.open_past == hang_no { f.open_x - hang } else { closed_up(f.open_x) };
                         f.open_x = match &order {
                             Some(o) => o.point(justified(open_x)) + base,
                             None => open_x + shift_at(open_x),
@@ -3403,23 +3435,13 @@ fn line_layout(
             }
         }};
     }
-    // The opening edges just went onto the line, so every marker waiting on them now knows where the flow had
-    // reached: the cursor that follows them, on the line they landed on — or, a block-level box's, under that line.
     // An inline's opening edge is PLACED: it goes onto the line at the cursor and makes the line a placed one
     // (`line_placed`, which an alignment then reads). Every pending edge goes down, one fragment at a time, each
-    // asked of its own width (a zero one places nothing). A pair that cancels still places BOTH — the pen ends
-    // where it began, which is not the same thing as leaving them pending for someone else's sum to pick up
-    // later.
-    //
-    // Flushing is two different questions. At a box's CLOSE and at a forced BREAK every pending edge goes down
-    // outright (this macro); before content is placed the SUM is asked first (`flush_open_edges!`). Folded
-    // together under the sum, a cancelling pair stays pending at a close and the OUTER close then flushes an
-    // unbalanced sum (`<span ml:-6><span pl:6></span></span>` put the next box at -6, Chrome at 0). So: this
-    // macro at the three DIRECT sites, `flush_open_edges!` at the content sites. The two are indistinguishable
-    // by every instrument we have (~28,000 sweep cases) at the word / atomic sites.
-    // …and each edge that goes down is a placement: the box it opens and every box around it hold it, the box
-    // itself from past its own opening margin.
-    macro_rules! flush_each_open_edge {
+    // asked of its own width (a zero one places nothing). A pair that cancels still places BOTH: the pen ends
+    // where it began, and the boxes start where their own edges put them (Chrome and Firefox: `<b style="margin-left:
+    // -6px"><i style="padding-left: 6px">aa` has both boxes at -6). Each edge that goes down is a placement: the box it
+    // opens and every box around it hold it, the box itself from past its own opening margin.
+    macro_rules! flush_open_edges {
         () => {{
             for k in 0..open.len() {
                 if open[k].placed {
@@ -3447,17 +3469,6 @@ fn line_layout(
                     }
                 }
                 open[k].placed = true;
-            }
-        }};
-    }
-
-    // …and the SUM asked first, for the sites that place content: the sum is what the content has to FIT, and
-    // where the pending edges cancel there is nothing to place.
-    macro_rules! flush_open_edges {
-        () => {{
-            let total_open: f64 = open.iter().filter(|o| !o.placed).map(|o| o.w).sum();
-            if total_open != 0.0 {
-                flush_each_open_edge!();
             }
         }};
     }
@@ -3491,7 +3502,7 @@ fn line_layout(
     macro_rules! soft_break {
         () => {{
             close_line!(true, false);
-            line_x = 0.0; // (`hang` is reset by the content the wrap moves onto the fresh line)
+            line_x = 0.0;
             line_asc = strut_asc;
             line_desc = strut_desc;
             line_outer_min = 0.0;
@@ -3503,6 +3514,7 @@ fn line_layout(
                 line_has_content = false;
                 line_placed = false;
                 shy_pending = None;
+                (hang, hang_gap, hang_pre) = (0.0, None, 0.0);
             }
         }};
     }
@@ -3609,6 +3621,7 @@ fn line_layout(
         if run.kind != RUN_CLOSE {
             end_forced_line!();
         }
+        unit_fits &= !matches!(run.kind, RUN_WBR | RUN_BR | RUN_FLOAT);
         match run.kind {
             RUN_OPEN => {
                 let mut f = frag_here!(run.font as usize, ri);
@@ -3629,9 +3642,6 @@ fn line_layout(
                 // next box at 6), and an out-of-flow child of such a box reads the cursor past the edge.
                 // Settled BEFORE the flush, as at every other flush site: a marker's own edges are the ones
                 // still unflushed, so reading them after would add nothing.
-                // …and flushed PER FRAGMENT, not behind the sum guard: the question is this box's own edge,
-                // and then every pending one goes down, cancelling pairs included.
-                let flushes = open.last().is_some_and(|o| !o.placed && o.w != 0.0);
                 // An edge put down here goes AFTER a collapsed space still pending: that space counts as placed
                 // where the flow met it, so the space's advance and its justification gap come BEFORE the edge.
                 // Kept pending, both would land after it, and a marker inside the inline — past the space, before
@@ -3641,6 +3651,36 @@ fn line_layout(
                 // (…an rtl box's closing halves on a line that reorders are its LEFT ones, which the walk's flag is not about)
                 let closing = &frags[open.last()?.frag].ib;
                 let lands = (run.lands || bidi.is_some()) && (closing.right != 0.0 || closing.mr != 0.0);
+                // (…its closing edge after the opening ones of the boxes around it, too)
+                let flushes = open.last().is_some_and(|o| !o.placed && (o.w != 0.0 || closing.right != 0.0 || closing.mr != 0.0));
+                // A box with an out-of-flow one in it goes to the next line with what follows it where that does not fit beside it,
+                // through the opportunity a space before it left (Chrome and Firefox), and an empty one with what the box around
+                // it holds, whose edge waits for that (Chrome; Firefox leaves the edges behind). Any other stays.
+                let own = open.last()?.frag;
+                let empty = frags[own].lines.is_empty() && line_has_content && !unit_fits && pending_space.is_some_and(|p| p.breaks);
+                if empty && (last_oof > frags[own].run || flushes && awaits_content(&open, &runs[ri + 1..], &run_texts[ri + 1..])) {
+                    let ow: f64 = open.iter().filter(|o| !o.placed).map(|o| o.w).sum();
+                    let (end, space) = before_space!(0.0);
+                    unit_fits = end + ow + glued!(ri - 1, After::Nothing, Some(space)) <= band_w(total) + LINE_FIT_EPS;
+                    if !unit_fits {
+                        place_pending_space!();
+                        take_break!();
+                        pending_space = None;
+                        atomic_break = false;
+                        ends_open = false;
+                        // (…the boxes still empty opening there)
+                        let mut at = band_l(total);
+                        for o in &open {
+                            let f = &mut frags[o.frag];
+                            if f.lines.is_empty() {
+                                (f.open_x, f.open_past, f.open_top, f.open_line) = (at, 0, total, line_no);
+                                at += o.w;
+                            }
+                        }
+                    } else if open.iter().all(|o| o.placed || o.w == 0.0) {
+                        settle_pending_oofs!(); // (…and what it holds stays with it)
+                    }
+                }
                 if flushes || lands {
                     if let Some(p) = place_pending_space!() {
                         pending_space = Some(PendingSpace { w: 0.0, placed: true, ..p });
@@ -3648,9 +3688,12 @@ fn line_layout(
                 }
                 if flushes {
                     settle_pending_oofs!();
-                    flush_each_open_edge!();
+                    flush_open_edges!();
                 }
-                let own = open.pop()?.frag; // LIFO (a CLOSE with nothing open is no stream the walk makes)
+                open.pop(); // LIFO (a CLOSE with nothing open is no stream the walk makes)
+                for m in &mut pending_oofs {
+                    m.depth = m.depth.min(open.len());
+                }
                 hung = open.last().map_or(0, |o| frags[o.frag].hung);
                 boundary_depth = boundary_depth.min(open.len());
                 // The closing edge goes down as its two halves, each only where it is non-zero: the border and
@@ -3691,14 +3734,14 @@ fn line_layout(
                 // A `<br>` puts every opening edge still pending down on the line it ENDS, then breaks (Chrome
                 // gives `<span style="padding-left:20px"><br>b</span>` two fragments, the first that padding),
                 // which is exactly what the preserved-newline arm does: settle the markers waiting on those
-                // edges, flush them DIRECT, break (`end_forced_line!`). An inline still open then continues on the next
+                // edges, flush them, break (`end_forced_line!`). An inline still open then continues on the next
                 // line with its edge already down, and its CLOSE lands there.
                 settle_pending_oofs!();
                 // …the edges this break puts down landing after a collapsed space still pending, as at a close.
                 if let Some(p) = place_pending_space!() {
                     pending_space = Some(PendingSpace { w: 0.0, placed: true, ..p });
                 }
-                flush_each_open_edge!();
+                flush_open_edges!();
                 // …and a `<br>` element's own box — an inline box with nothing in it, like a `<wbr>`'s — an EMPTY
                 // fragment where the line ends (`font` names its inline entry; negative for a segment break the walk
                 // made up).
@@ -3715,9 +3758,19 @@ fn line_layout(
                 forced_break = Some((ri, run.metric as u8));
             }
             RUN_TEXT => {
-                // (…an atomic's after-side opportunity is the common ancestor's to give — `boundary_wraps!`)
-                if after_atomic && !boundary_wraps!() {
-                    atomic_break = false;
+                let asked = std::mem::take(&mut unit_fits);
+                // (…one that wraps itself asks as it fills the line, below)
+                let all = breaks_all(run);
+                if (std::mem::take(&mut after_all) || all) && !(all && !ws_modes(run.ws_mode)?.0) && line_has_content && pending_space.is_none() {
+                    let first = run_texts[ri].as_deref().and_then(|t| crate::font::code_points(t).next());
+                    ends_open |= first.is_some_and(|cp| !crate::unicode::line_break_glues(last_cp, cp));
+                }
+                // (…the opportunity after an atomic, or after what the text before ended in, is the common ancestor's to give
+                // — `boundary_wraps!`)
+                if (after_atomic || ends_open) && !boundary_wraps!() {
+                    atomic_break &= !after_atomic;
+                    ends_open = false;
+                    shy_pending = None;
                 }
                 boundary_depth = open.len();
                 // This TEXT's own `white-space`: whether ITS spaces are real advances, whether a break may
@@ -3743,9 +3796,9 @@ fn line_layout(
                 // where the LINE may break at all (`outer_wraps`, the block's mode): inside an unbreakable block
                 // there is nothing to decide.
                 //
-                // The unit is the run and never more: a `<b>` inside the span is a second run with a second
-                // decision. Under a PRESERVING mode the unit is the first newline-SEGMENT — a newline after it
-                // breaks the line regardless.
+                // The unit is the run and what goes on beside it with no opportunity between (`glued_width`): a `<b>`
+                // inside the span is a second run of the same unit. Under a PRESERVING mode the unit is the first
+                // newline-SEGMENT — a newline after it breaks the line regardless.
                 let space_w = crate::font::probing(|| measure_word(run, &[0x20]))?;
                 // A run of collapsible white space that is not a `pre-line` newline's: ONE space where it collapses
                 // into content, nothing (but its break opportunity) where it does not.
@@ -3780,7 +3833,12 @@ fn line_layout(
                                 // already ends with one makes the waiting space a break, which is how a
                                 // `nowrap` block's space still opens a line for the wrapping inline after it.
                                 Some(ps) if ps.sep => {
-                                    if !no_wrap && !ps.breaks {
+                                    if !no_wrap {
+                                        // (…what is before the opportunity stays on this line, but where an edge that goes
+                                        // with what follows is before it)
+                                        if open.iter().all(|o| o.placed || o.w == 0.0) {
+                                            settle_pending_oofs!();
+                                        }
                                         pending_space = Some(PendingSpace { breaks: true, ..ps });
                                     }
                                 }
@@ -3820,17 +3878,14 @@ fn line_layout(
                         }
                     }};
                 }
-                // How much of the run's own leading white space the pre-pass has already placed, and whether
-                // it placed any (see below).
-                let mut lead_skip = 0usize;
-                let mut lead_space = false;
                 if no_wrap && outer_wraps {
                     // …but only where the answer can change anything: either something OPENS the line here (a
                     // space that breaks, a `<wbr>`/atomic, a hyphen or a wide character) so the unit may move
                     // to the next line, or the line is EMPTY and the unit may drop below a float. Asked before
                     // the measure, so a run glued straight to a letter — the common case — pays two branches.
+                    // (…a word's not before the run's own leading space: UAX #14 LB7)
                     let breaks = line_has_content
-                        && (pending_space.is_some_and(|p| p.breaks) || atomic_break || ends_open);
+                        && (pending_space.is_some_and(|p| p.breaks) || atomic_break || ends_open && !text.first().is_some_and(|&u| is_ws_u16(u)));
                     let may_drop = !line_has_content && !floats.borrow().is_empty();
                     if breaks || may_drop {
                         let end = if break_nl {
@@ -3855,12 +3910,12 @@ fn line_layout(
                         } else {
                             text[..end].iter().any(|&u| !is_ws_u16(u))
                         };
-                        let pending_w = pending_space.map_or(0.0, |p| p.w);
+                        let mut pending_w = pending_space.map_or(0.0, |p| p.w);
                         let ow: f64 = open.iter().filter(|o| !o.placed).map(|o| o.w).sum();
                         let room = band_w(total) + LINE_FIT_EPS;
                         let mut unit = 0.0f64;
-                        // A run with no BODY asks neither question below, so it measures nothing here: the
-                        // collapse branch in the main loop reaches its white space and does that work once.
+                        // …and what of it is the run's own leading space, which a break before it takes away.
+                        let mut lead = 0.0f64;
                         if has_body {
                             let mut k = 0usize;
                             let mut first = true;
@@ -3883,6 +3938,9 @@ fn line_layout(
                                         // …one space per retained gap; a TRAILING collapsible space hangs outside
                                         // the run, so it is no part of what has to fit.
                                         unit += space_w;
+                                        if first {
+                                            lead = space_w;
+                                        }
                                     }
                                 } else {
                                     let w_start = k;
@@ -3893,11 +3951,22 @@ fn line_layout(
                                 }
                                 first = false;
                             }
-                            if k == text.len() && !is_ws_u16(text[k - 1]) {
-                                unit += glued!(ri);
+                            // (…and what goes on beside it: past a space it ends in too, which is no opportunity)
+                            if k == text.len() {
+                                let last = text[k - 1];
+                                unit += glued!(ri, After::word(last), is_ws_u16(last).then_some(if preserve { 0.0 } else { space_w }));
                             }
+                        } else if breaks {
+                            // A run of nothing but a collapsible space goes with what is glued to it, and asks for nothing
+                            // where nothing is.
+                            if !asked {
+                                let (end, space) = before_space!(space_w);
+                                pending_w = end - line_x;
+                                unit = glued!(ri, After::Nothing, Some(space));
+                            }
+                            unit_fits = true;
                         }
-                        if breaks && has_body && line_x + pending_w + ow + unit > room {
+                        if breaks && (has_body || unit > 0.0) && line_x + pending_w + ow + unit > room {
                             // The collapsed space still pending goes down first, as a HANG: it counts as placed
                             // where the flow met it, and that placement ends any run of preserved spaces before
                             // it — dropped with the line instead, the wrapped line would be aligned as if they
@@ -3907,49 +3976,13 @@ fn line_layout(
                             pending_space = None;
                             atomic_break = false;
                             ends_open = false;
-                            // …and `at_line_start` was decided BEFORE this break, so a leading collapsible
-                            // space it kept is part of the body and goes down with it on the fresh line. The
-                            // word loop below would drop it (nothing precedes it there), so it is placed here
-                            // and the loop starts past it.
-                            if !preserve && !at_line_start {
-                                if let Some(w0) = text[..end].iter().position(|&u| !is_ws_u16(u)) {
-                                    if w0 > 0 {
-                                        lead_space = true;
-                                        lead_skip = w0;
-                                    }
-                                }
-                            }
+                            unit -= lead;
                         }
                         // …and a line still too narrow for the whole unit DROPS below the float instead (asked
                         // of the whole run plus the pending open edges, and not of its first word — a `nowrap`
-                        // span beside a float goes under it, not through it). Asked of
-                        // the line the unit LANDS on, which is why the leading space above is only NOTED here
-                        // and placed below: putting it down first would make the line look occupied.
+                        // span beside a float goes under it, not through it). Asked of the line the unit LANDS on.
                         if has_body {
                             drop_below_floats!(unit + ow);
-                        }
-                        // …and only now does the kept leading space go down (it is inside the body, so it rides
-                        // the line the body landed on).
-                        if lead_space {
-                            // …after the open edges, which any content placement puts down first, and as
-                            // CONTENT: it is part of the body.
-                            settle_pending_oofs!();
-                            flush_open_edges!();
-                            // (…the body's first piece, and a separator of it.)
-                            flush_tail_gaps!();
-                            if justifying {
-                                tail_gaps.push(band_l(total) + line_x);
-                            }
-                            body_started = true;
-                            let (at, to) = advance!(space_w);
-                            drop_hangs!(false);
-                            note_open!(at, to, false);
-                            grow!(extent!(ri, hung, run.asc, run.line_height - run.asc));
-                            line_has_content = true;
-                            line_placed = true;
-                            hang = 0.0;
-                            hang_gap = None;
-                            hang_pre = 0.0;
                         }
                     }
                 }
@@ -3958,7 +3991,7 @@ fn line_layout(
                 let run_has_wide = text.iter().any(|&u| is_wide_unit(u));
                 let run_has_hyphen = text.iter().any(|&u| is_hyphen_unit(u));
                 let run_has_shy = text.contains(&SOFT_HYPHEN);
-                let mut i = lead_skip;
+                let mut i = 0;
                 while i < text.len() {
                     if is_ws_u16(text[i]) {
                         if preserve {
@@ -3978,7 +4011,7 @@ fn line_layout(
                                         // (…after a collapsed space still pending, which counts as placed where
                                         // the flow met it — as at a `<br>`.)
                                         place_pending_space!();
-                                        flush_each_open_edge!();   // …DIRECT, as at a `<br>`
+                                        flush_open_edges!();
                                         if i + 1 == text.len() {
                                             forced_break = Some((ri, 0));
                                             i += 1;
@@ -4137,7 +4170,7 @@ fn line_layout(
                                 // it at y 0 in Chrome, not 22).
                                 settle_pending_oofs!();
                                 place_pending_space!();
-                                flush_each_open_edge!();   // …DIRECT, as at a `<br>`
+                                flush_open_edges!();
                                 for _ in 1..nl {
                                     break_line!(ri, i);
                                 }
@@ -4209,7 +4242,7 @@ fn line_layout(
                         // `break_unit_len` either way — one unit per code point under a per-character mode, wide
                         // characters as units of their own otherwise.
                         let wrap_mode = run.metric as u8;
-                        let break_all = wrap_mode == 1 || wrap_mode >= 4;
+                        let break_all = breaks_all(run);
                         // A word holding a WIDE character always breaks into units — it is not a question of
                         // room, the character IS the opportunity — where an in-word Latin break is offered only
                         // to a word too wide for the band. The two cannot both apply: a per-character break is
@@ -4222,8 +4255,10 @@ fn line_layout(
                         // hyphenated word breaks at its hyphen instead of moving whole. Not under `nowrap`, which
                         // soft-wraps nowhere.
                         // (`hyphen_breaks_after` can only be true where the word holds a dash, so the cheap scan
-                        // is a fast path over the same question, not a second condition.)
+                        // is a fast path over the same question, not a second condition.) Nor under `word-break:
+                        // break-all`, where it is one between two characters like any other.
                         let word_hyphen = run_has_hyphen
+                            && !break_all
                             && text[start..i].iter().any(|&u| is_hyphen_unit(u))
                             && (start..i).any(|k| hyphen_breaks_after(text, k, i));
                         // …and a SOFT hyphen likewise (`hyphen_piece_end` cuts after one), whose piece shows a hyphen
@@ -4244,21 +4279,23 @@ fn line_layout(
                         // other between two of its characters (Chrome: `ab<b>cd</b>ef` in 20px is three lines)… unless
                         // the punctuation there forbids one (`abc<b>.</b>` keeps the `.` on the line with the `c`).
                         // The room is what is left after the edges the word opens, as the unit loop asks it. (Not
-                        // under `anywhere` / `break-word`, whose in-word breaks are a last resort: Chrome takes an
-                        // earlier opportunity on the line first and carries the word's placed head down with it,
-                        // which a greedy line cannot take back — recorded.)
+                        // under `anywhere` / `break-word`, whose in-word breaks are a last resort — but for a word glued to
+                        // the text before it, whose head an earlier opportunity took down with the rest of it (`glued!`): what
+                        // is left of the line is what the whole is cut in, to the first opportunity inside this part.)
                         // (The band is read once for both questions: `band_w` walks the float list.)
                         let band = (!no_wrap && (has_wide || word_hyphen || word_shy || wrap_mode != 0)).then(|| band_w(total));
-                        let fills = break_all
-                            && line_has_content
+                        // (…a break-all word with what its rules glue to its last character, in the runs after it)
+                        let glued_tail = if break_all && i == text.len() { glued!(ri, After::word(text[i - 1]), None) } else { 0.0 };
+                        let glued_on = !space_before && !(space_breaks || atomic_break || ends_open);
+                        let fills = line_has_content
+                            && (break_all || wrap_mode != 0 && glued_on)
                             && band.is_some_and(|b| {
-                                line_x + open.iter().filter(|o| !o.placed).map(|o| o.w).sum::<f64>() + width > b + LINE_FIT_EPS
+                                line_x + open.iter().filter(|o| !o.placed).map(|o| o.w).sum::<f64>() + width + glued_tail > b + LINE_FIT_EPS
                             });
                         let glued_break = fills
-                            && !space_before
-                            && !(space_breaks || atomic_break || ends_open)
-                            && !crate::unicode::line_break_glues(last_cp, crate::font::code_points(&text[start..i]).next().unwrap_or(0));
-                        let split_band = band.filter(|&a| has_wide || word_hyphen || word_shy || fills || width > a + LINE_FIT_EPS);
+                            && glued_on
+                            && !(break_all && crate::unicode::line_break_glues(last_cp, crate::font::code_points(&text[start..i]).next().unwrap_or(0)));
+                        let split_band = band.filter(|&a| has_wide || word_hyphen || word_shy || fills || width + glued_tail > a + LINE_FIT_EPS);
                         if let Some(avail) = split_band {
                             // The over-long word's break opportunity before it (a space / atomic) is what `first`
                             // and the loop's fit tests act on; capture it before the fresh-line break clears the
@@ -4274,16 +4311,16 @@ fn line_layout(
                                 // hyphen cuts it. The PIECE is what the fit question is asked of: a per-character
                                 // mode cuts inside one only where that piece alone does not fit the band, which is
                                 // how `super-cali-fragilistic` breaks at its hyphens and only `fragilistic` breaks
-                                // between characters.
+                                // between characters under `overflow-wrap`.
                                 let pend = if word_hyphen || word_shy { hyphen_piece_end(text, u, i) } else { i };
                                 let piece_wide = has_wide && text[u..pend].iter().any(|&c| is_wide_unit(c));
                                 let piece_w = if u == start && pend == i { width } else { measure_word(run, &text[u..pend])? };
-                                let per_char = wrap_mode != 0 && !piece_wide && (fills || piece_w > avail + LINE_FIT_EPS);
+                                let per_char = wrap_mode != 0 && !piece_wide && (fills && (break_all || first) || piece_w + glued_tail > avail + LINE_FIT_EPS);
                                 // break-word / anywhere first move a piece they must cut to a fresh line, where a
                                 // break opportunity sits — exactly the normal break-before condition, which the
                                 // over-long piece always satisfies. break-all takes no fresh line: it fills the
                                 // line it is on.
-                                if per_char && !break_all && line_has_content && (!first || preceded) {
+                                if per_char && !break_all && line_has_content && (!first || preceded && !glued_break) {
                                     take_break!();
                                     space_pending = false; // dropped with the line it closed
                                 }
@@ -4316,7 +4353,11 @@ fn line_layout(
                                         cw = measure_word(run, &text[u..u + ulen])?;
                                     }
                                     let ow_now: f64 = open.iter().filter(|o| !o.placed).map(|o| o.w).sum();
-                                    let glued = if u + ulen == text.len() && !per_char && !ends_word(text[u + ulen - 1]) { glued!(ri) } else { 0.0 };
+                                    let glued = match u + ulen == text.len() {
+                                        true if break_all => glued_tail,
+                                        true if !per_char => glued!(ri, After::word(text[u + ulen - 1]), None),
+                                        _ => 0.0,
+                                    };
                                     // A unit boundary is always an opportunity (`u > start`); the first unit breaks only
                                     // where one already preceded the word (a space / atomic / line start).
                                     let may_break = !first || preceded || !line_has_content || is_wide_unit(text[u]);
@@ -4336,7 +4377,7 @@ fn line_layout(
                                             let npend = hyphen_piece_end(text, pend, i);
                                             let n_wide = has_wide && text[pend..npend].iter().any(|&c| is_wide_unit(c));
                                             let npw = measure_word(run, &text[pend..npend])?;
-                                            let n_per = wrap_mode != 0 && !n_wide && (fills || npw > avail + LINE_FIT_EPS);
+                                            let n_per = wrap_mode != 0 && !n_wide && (fills && break_all || npw > avail + LINE_FIT_EPS);
                                             let mut nlen = break_unit_len(text, pend, npend, n_per, !break_all);
                                             let mut nw = measure_word(run, &text[pend..pend + nlen])?;
                                             if n_per && wrap_mode >= 4 && nw > avail + LINE_FIT_EPS {
@@ -4431,6 +4472,7 @@ fn line_layout(
                             // space (which clears it) or the next run.
                             ends_open = shy_pending.is_some() || ends_with_break(text[i - 1]);
                             last_cp = last_base_code_point(&text[start..i]);
+                            after_all = break_all;
                         } else {
                             let ow: f64 = open.iter().filter(|o| !o.placed).map(|o| o.w).sum();
                             // A break opportunity precedes this word at a collapsed space OR right after an atomic —
@@ -4442,7 +4484,7 @@ fn line_layout(
                             let may_break = space_breaks || atomic_break || ends_open;
                             // (…asked of the whole unit, where the word goes on in the runs after it)
                             let decides = !no_wrap && if line_has_content { may_break } else { !floats.borrow().is_empty() };
-                            let width_glued = width + if decides && i == text.len() && !ends_word(text[i - 1]) { glued!(ri) } else { 0.0 };
+                            let width_glued = width + if break_all { glued_tail } else if decides && i == text.len() { glued!(ri, After::word(text[i - 1]), None) } else { 0.0 };
                             if !no_wrap && line_has_content && may_break && line_x + ow + width_glued > band_w(total) + LINE_FIT_EPS {
                                 take_break!(); // break: close the line (the hanging space is dropped)
                                 broke = true;
@@ -4479,6 +4521,7 @@ fn line_layout(
                             // …and this word leaves one behind when it ENDS in a wide character or a dash.
                             ends_open = ends_with_break(text[i - 1]);
                             last_cp = last_base_code_point(&text[start..i]);
+                            after_all = break_all;
                             shy_pending = None;
                             if space_on_line && !broke {
                                 grow!(space_extent); // the space stayed: its run's metrics grow the line
@@ -4494,6 +4537,7 @@ fn line_layout(
                 // lets it (below, and the text arm's `after_atomic`). A space that is NOT an opportunity does not
                 // become one by having an atomic after it: a non-wrapping run's trailing space leaves a HARD
                 // barrier (`breaks: false`), and the atomic honours it.
+                (after_all, unit_fits) = (false, false);
                 let width = run.metric;
                 let (space_before, sw, space_extent, space_breaks, space_sep, space_placed) = match pending_space.take() {
                     Some(p) => (true, p.w, p.extent, p.breaks, p.sep, p.placed),
@@ -4515,7 +4559,7 @@ fn line_layout(
                 let may_break_here = !space_is_hard && (space_breaks || (atomic_break && !after_atomic) || boundary_wraps!());
                 // …and what follows it with no opportunity between — `<span style="white-space:nowrap"><img>Label`
                 // — has to fit beside it, and goes with it where it does not.
-                let glued = if may_break_here && line_has_content || !space_is_hard && outer_wraps { glued!(ri, true) } else { 0.0 };
+                let glued = if may_break_here && line_has_content || !space_is_hard && outer_wraps { glued!(ri, After::Atomic, None) } else { 0.0 };
                 if may_break_here && line_has_content && line_x + ow + width + glued > band_w(total) + LINE_FIT_EPS {
                     take_break!(); // break before the atomic (drop any hanging space)
                     broke = true;
@@ -4591,12 +4635,13 @@ fn line_layout(
                 } else {
                     run.ls + run.asc * pct_h + bounded(0.0, math_ref(run.tab_min), pct_h)
                 };
-                // An inline box around it with an opening edge still unplaced has not told the flow where it reaches: the
-                // edge goes down when the box's first content does, which may be a later line than this one. Wait for
+                // An inline box around it that holds nothing yet has not told the flow where it reaches: its opening edge goes
+                // down when the box's first content does, which may be a later line than this one. Wait for
                 // it, keeping the cursor as the fallback for an edge that never lands.
                 let pen = line_x + pending_space.map_or(0.0, |p| p.w);
                 let level = bidi.as_ref().map_or(0, |b| b.of(ri, 0));
-                if open.iter().any(|o| !o.placed && o.w != 0.0) {
+                last_oof = ri;
+                if open.iter().any(|o| !o.placed && (o.w != 0.0 || !run.block_level)) {
                     // (`open.len()` is its own inline's depth.)
                     pending_oofs.push(PendingMarker { ci, rx, ry, depth: open.len(), pen, line_no, block_level: run.block_level, level });
                 } else if !run.block_level {
@@ -4650,6 +4695,7 @@ fn line_layout(
                 // …an inline box of its own, opened and closed where the flow stands with nothing in it: an EMPTY
                 // fragment there, on a line it makes one as an edge does (Chrome and Firefox: `a<br><wbr>` is two lines).
                 line_placed = true;
+                settle_pending_oofs!();
                 frags.push(frag_here!(run.font as usize, ri));
                 line_empties.push(frags.len() - 1);
                 // `<wbr>`: a zero-width soft-wrap opportunity — the same thing an atomic inline leaves after
@@ -4680,6 +4726,7 @@ fn line_layout(
         end_forced_line!();
     }
     if line_placed {
+        settle_pending_oofs!();
         place_pending_space!(); // (…white space that ends it hangs)
         close_line!(false, false); // close the final line (a trailing <br>'s fresh empty line is NOT closed)
     }
@@ -4692,10 +4739,7 @@ fn line_layout(
         let (x, y) = place_float(&mut floats.borrow_mut(), f, top + total, cl, cr);
         placed_floats.push((ci, x, y));
     }
-    // An opening edge that never landed (its inline closed holding nothing the flow placed) leaves the cursor
-    // read at the marker standing, the fallback for an inline that has no fragment. Believed UNREACHABLE: an
-    // inline with a non-zero opening edge settles its waiting markers and flushes at its CLOSE. Kept because the
-    // alternative to a wrong answer here is no answer at all.
+    // A marker still waiting, in an inline that closed with nothing on a line that never opened, keeps the cursor read at it.
     for m in pending_oofs.drain(..) {
         if m.block_level {
             oofs.push((m.ci, start_edge + m.rx, total + m.ry));
@@ -4778,15 +4822,59 @@ pub(crate) fn align_shift(align: u8, rtl: bool, free: f64) -> f64 {
         (1 | 5, false) => free.max(0.0),
         (2, true) => (free / 2.0).min(free),
         (2, false) => (free / 2.0).max(0.0),
+        (_, true) => free.min(0.0),
         _ => 0.0,
     }
 }
+// Whether a box around the innermost of `open`, which closes before `runs`, has an opening edge that waits, and content of its
+// own to come that starts in no space.
+fn awaits_content(open: &[OpenBox], runs: &[Run], run_texts: &[RunText]) -> bool {
+    let mut depth = open.len() - 1;
+    let Some(edged) = open[..depth].iter().position(|o| !o.placed && o.w != 0.0) else { return false };
+    for (run, text) in runs.iter().zip(run_texts) {
+        match run.kind {
+            RUN_OPEN => depth += 1,
+            RUN_CLOSE if depth == edged + 1 => return false,
+            RUN_CLOSE => depth -= 1,
+            RUN_ATOMIC => return true,
+            RUN_TEXT => match text.as_deref().and_then(|t| t.first()) {
+                Some(&first) => return !is_ws_u16(first),
+                None => {}
+            },
+            RUN_OOF | RUN_FLOAT => {}
+            _ => return false,
+        }
+    }
+    false
+}
+// Whether what is on the line lets it break after it, where the boundary to what follows wraps: a word that ends in an
+// opportunity (`ends_word`) does but before a space (UAX #14 LB7), an atomic before anything.
+#[derive(Clone, Copy, PartialEq, Default)]
+enum After {
+    #[default]
+    Nothing,
+    Word,
+    Atomic,
+}
+impl After {
+    fn word(last: u16) -> After {
+        if ends_word(last) && !is_ws_u16(last) { After::Word } else { After::Nothing }
+    }
+    fn breaks_before(self, first: u16) -> bool {
+        self == After::Atomic || self == After::Word && !is_ws_u16(first)
+    }
+}
 // Where a `glued_width` lookahead starts: how deep in the line's open inline boxes (`depth`), whether the `white-space` of
-// the box at a depth up to that lets a soft wrap fall (`wraps_at`, 0 the block), and whether what it follows is an atomic.
+// the box at a depth up to that lets a soft wrap fall (`wraps_at`, 0 the block), and what it follows (`after`).
 struct Glue<'a> {
     wraps_at: &'a dyn Fn(usize) -> Option<bool>,
     depth: usize,
-    after_atomic: bool,
+    after: After,
+    // (…the last character of the text it follows, and whether that breaks between any two characters: `breaks_all`)
+    before: (u32, bool),
+    // (…the space a run that does not wrap ended in, no opportunity itself: its advance, none for a preserved one, which is
+    // on the line)
+    gap: Option<f64>,
     // (…and whether the line reorders, where an rtl box's opening edges are its right ones: `InlineBox::oriented`)
     reorders: bool,
 }
@@ -4799,9 +4887,10 @@ fn glued_width(runs: &[Run], run_texts: &[RunText], ws_modes: &impl Fn(u8) -> Op
     // (…how many of the line's open boxes are still open (`base`), the modes of the boxes the lookahead opened past them,
     // and how deep the last content's nearest common ancestor with the next is — no deeper than any box closed since)
     let mut opened: Vec<u8> = Vec::new();
-    let (mut base, mut depth, mut boundary, mut after_atomic) = (glue.depth, glue.depth, glue.depth, glue.after_atomic);
-    // (…and the collapsible space a non-wrapping run ended in, no opportunity, which goes down before what follows)
-    let mut gap = 0.0;
+    let Glue { mut after, mut before, mut gap, .. } = glue;
+    let (mut base, mut depth, mut boundary) = (glue.depth, glue.depth, glue.depth);
+    // (…and the opening edges since the last content, which go with what they open to the next line)
+    let mut lead = 0.0;
     let wraps = |opened: &[u8], base: usize, d: usize| -> Option<bool> {
         if d <= base { (glue.wraps_at)(d) } else { Some(!ws_modes(opened[d - base - 1])?.0) }
     };
@@ -4810,12 +4899,14 @@ fn glued_width(runs: &[Run], run_texts: &[RunText], ws_modes: &impl Fn(u8) -> Op
             RUN_OPEN => {
                 let ib = inline_box(run.font as usize).resolved(content_w, pct_h).oriented(glue.reorders);
                 width += ib.ml + ib.left;
+                lead += ib.ml + ib.left;
                 opened.push(run.ws_mode);
                 depth += 1;
             }
             RUN_CLOSE => {
                 let ib = inline_box(run.font as usize).resolved(content_w, pct_h).oriented(glue.reorders);
                 width += ib.right + ib.mr;
+                lead = 0.0;
                 if opened.pop().is_none() {
                     base = base.saturating_sub(1);
                 }
@@ -4827,52 +4918,59 @@ fn glued_width(runs: &[Run], run_texts: &[RunText], ws_modes: &impl Fn(u8) -> Op
             RUN_WBR if ws_modes(run.ws_mode)?.0 => {}
             RUN_WBR => break,
             RUN_ATOMIC => {
-                if wraps(&opened, base, boundary)? {
-                    break;
+                if gap.is_none() && wraps(&opened, base, boundary)? {
+                    return Some(width - lead);
                 }
-                width += std::mem::take(&mut gap) + run.metric;
-                (boundary, after_atomic) = (depth, true);
+                width += gap.take().unwrap_or(0.0) + run.metric;
+                (boundary, after, before, lead) = (depth, After::Atomic, (0x20, false), 0.0);
             }
             RUN_TEXT => {
                 let text: &[u16] = text.as_ref()?;
-                if std::mem::take(&mut after_atomic) && wraps(&opened, base, boundary)? {
-                    break;
+                let Some(&first) = text.first() else { continue };
+                let (last, all) = std::mem::replace(&mut before, (last_base_code_point(text), breaks_all(run)));
+                // (…under `word-break: break-all` on either side, any boundary its rules glue nothing at)
+                let between = (all || before.1) && !is_ws_u16(first) && !crate::unicode::line_break_glues(last, crate::font::code_points(text).next().unwrap_or(0));
+                if (std::mem::take(&mut after).breaks_before(first) || between) && gap.is_none() && wraps(&opened, base, boundary)? {
+                    return Some(width - lead);
                 }
                 boundary = depth;
                 let (no_wrap, preserve, break_nl) = ws_modes(run.ws_mode)?;
                 if no_wrap {
+                    lead = 0.0;
                     let end = if break_nl { text.iter().position(|&u| u == 0x0A).unwrap_or(text.len()) } else { text.len() };
                     if preserve {
-                        width += std::mem::take(&mut gap) + measure_at(run, &text[..end], 0.0)?;
+                        width += gap.take().unwrap_or(0.0) + measure_at(run, &text[..end], 0.0)?;
+                        gap = text[..end].last().is_some_and(|&u| is_ws_u16(u)).then_some(0.0);
                     } else {
                         let space_w = measure_word(run, &[0x20])?;
                         for piece in text[..end].chunk_by(|&a, &b| is_ws_u16(a) == is_ws_u16(b)) {
                             if is_ws_u16(piece[0]) {
-                                gap = space_w;
+                                gap = Some(space_w);
                             } else {
-                                width += std::mem::take(&mut gap) + measure_word(run, piece)?;
+                                width += gap.take().unwrap_or(0.0) + measure_word(run, piece)?;
                             }
                         }
                     }
                     if end < text.len() {
                         break;
                     }
+                    after = After::word(text[end - 1]);
                     continue;
                 }
                 // (…up to its first opportunity: white space, a hyphen, a wide character — or any character, under `word-break:
                 // break-all`)
-                let end = text.iter().position(|&u| is_ws_u16(u) || is_wide_unit(u)).unwrap_or(text.len());
-                if text.is_empty() {
-                    continue;
-                }
-                if end == 0 || matches!(run.metric as u8, 1 | 4..) {
+                let end = text.iter().position(|&u| is_ws_u16(u) || !before.1 && is_wide_unit(u)).unwrap_or(text.len());
+                if end == 0 {
                     break;
                 }
-                let end = hyphen_piece_end(text, 0, end);
-                width += std::mem::take(&mut gap) + measure_word(run, &text[..end])?;
-                if end < text.len() || ends_word(text[end - 1]) {
+                let end = if before.1 { break_unit_len(text, 0, end, true, false) } else { hyphen_piece_end(text, 0, end) };
+                width += gap.take().unwrap_or(0.0) + measure_word(run, &text[..end])?;
+                lead = 0.0;
+                // (…and no further than a line holds, where every character is asked: no answer past that differs)
+                if end < text.len() || before.1 && width > content_w {
                     break;
                 }
+                after = After::word(text[end - 1]);
             }
             _ => break,
         }
@@ -5008,6 +5106,10 @@ fn cp_back(text: &[u16], i: usize) -> Option<char> {
 }
 fn is_hyphen_unit(u: u16) -> bool {
     matches!(u, 0x2D | 0x2010 | 0x2012 | 0x2013 | 0x2014)
+}
+// Whether a run's words break between any two of their characters (`word-break: break-all`, its `metric`).
+fn breaks_all(run: &Run) -> bool {
+    matches!(run.metric as u8, 1 | 4..)
 }
 // The last code point of a word that is no mark attached to the one before — what UAX #14 asks of a boundary after it
 // (LB9: a combining mark takes the class of the character it attaches to).
@@ -10901,8 +11003,7 @@ fn round_to(value: f64, step: f64, strategy: f64) -> f64 {
 }
 fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64, bool, bool, bool), inputs: &[Cell<Input>], all_runs: &[Run], all_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Option<(f64, f64)> {
     // …per RUN, because an inline may declare its own `white-space` (`Run::ws_mode`) and every one of these is
-    // about the run it belongs to. `pin` is the exception: "this box never wraps, so its min-content IS its
-    // max-content" is a statement about the whole stream, true only while no run in it wraps.
+    // about the run it belongs to.
     // …(wraps, preserves, a newline forces a break, and `break-spaces`' own rule for what a preserved space
     // DOES). `break-spaces` wraps and preserves exactly as `pre-wrap` does — which is why `line_layout` takes
     // the two together — and differs only here: a `pre-wrap` space is a gap the line may break BEFORE and that
@@ -10918,10 +11019,10 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
         5 => Some((true, true, true, true)),     // break-spaces
         _ => None,
     };
-    // `pin` — "this box never wraps, so its min-content IS its max-content" — is the BLOCK's, not the runs':
-    // it is asked of the block's own `white-space` (`ws_mode`). A wrapping inline inside a `nowrap` block does not
-    // unpin it.
-    let pin = !modes(ws_mode)?.0;
+    // `pin` — "this box never wraps, so its min-content IS its max-content" — is asked of the block's own `white-space`
+    // (`ws_mode`) and of each text's: a wrapping inline inside a `nowrap` block breaks at its own spaces (Chrome, Firefox).
+    let block_wraps = modes(ws_mode)?.0;
+    let pin = !block_wraps && runs.iter().all(|r| r.kind != RUN_TEXT || modes(r.ws_mode).is_some_and(|m| !m.0));
     // …while the four behaviours are set from each RUN's own mode as the loop reaches it.
     let (mut wraps, mut preserve, mut break_nl, mut brk_spaces);
     let (mut min, mut max) = (0.0f64, 0.0f64);
@@ -10957,21 +11058,29 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
     // sit in a wrapping box).
     let mut pending_space = 0.0f64;
     let mut pending_joins = false;
-    // Whether an atomic's side is an opportunity is its nearest common ancestor's `white-space` to say, as the line
-    // layout asks it (`boundary_wraps!` there): the modes of the open inline boxes, and how deep the last content's
+    // Whether an atomic's side, or the end of a text that ends in a hyphen or a wide character, is an opportunity is its
+    // nearest common ancestor's `white-space` to say, as the line layout asks it (`boundary_wraps!` there): the modes of the open inline boxes, and how deep the last content's
     // common ancestor with the next is — no deeper than any box closed since (0, the block).
     let mut open_ws: smallvec::SmallVec<[u8; 8]> = smallvec::SmallVec::new();
-    let (mut boundary, mut after_atomic) = (0usize, false);
+    let (mut boundary, mut after) = (0usize, After::Nothing);
     macro_rules! boundary_wraps {
         () => {{
             let d = boundary.min(open_ws.len());
-            if d == 0 { !pin } else { modes(open_ws[d - 1])?.0 }
+            if d == 0 { block_wraps } else { modes(open_ws[d - 1])?.0 }
         }};
     }
     macro_rules! opportunity {
         () => {{
             min = min.max(word);
             word = 0.0;
+        }};
+    }
+    // (…one between two boxes' content: the opening edges since the last, `lead`, go with what they open)
+    let mut lead = 0.0f64;
+    macro_rules! boundary_opportunity {
+        () => {{
+            min = min.max(word - lead);
+            word = lead;
         }};
     }
     macro_rules! end_line {
@@ -10992,8 +11101,11 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
     // (then it joins the word when taken).
     macro_rules! pend {
         ($w:expr) => {{
-            pending_space = $w;
-            pending_joins = !wraps;
+            // (…the first of a run of white space is the one that stays, and any of it may give the opportunity)
+            if pending_space == 0.0 {
+                (pending_space, pending_joins) = ($w, true);
+            }
+            pending_joins &= !wraps;
             if wraps {
                 opportunity!();
             }
@@ -11047,52 +11159,41 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
                 // An inline's EDGES here are the BASIS-LESS ones (`Run::plain`): an intrinsic measure
                 // has no percentage basis, so a `padding: 0 10%` inline contributes nothing where the laid-out
                 // line counts its resolved px.
-                // The matching CLOSE (LIFO) — an inline with ANY horizontal edge takes the pending space at its open.
-                let mut depth = 0i32;
-                let mut close = None;
-                for r in &runs[ri + 1..] {
-                    match r.kind {
-                        RUN_OPEN => depth += 1,
-                        RUN_CLOSE if depth == 0 => {
-                            close = Some(r.plain);
-                            break;
-                        }
-                        RUN_CLOSE => depth -= 1,
-                        _ => {}
-                    }
-                }
-                if run.plain + close? != 0.0 {
-                    take_pending!();
-                }
                 line += run.plain;
                 word += run.plain;
+                lead += run.plain;
                 open_ws.push(run.ws_mode);
             }
             RUN_CLOSE => {
                 line += run.plain;
                 word += run.plain;
+                lead = 0.0;
                 open_ws.pop();
                 boundary = boundary.min(open_ws.len());
             }
             RUN_TEXT => {
                 let text = run_texts.get(ri).and_then(|t| t.as_ref())?;
-                if std::mem::take(&mut after_atomic) && !text.is_empty() && boundary_wraps!() {
-                    opportunity!();
+                let (Some(&first), Some(&last)) = (text.first(), text.last()) else { continue };
+                if after.breaks_before(first) && boundary_wraps!() {
+                    boundary_opportunity!();
                 }
+                lead = 0.0;
                 boundary = open_ws.len();
+                after = After::word(last);
                 // Per-character breaking is the OWNER's mode (the run's `metric`), never conditioned on what the run
                 // holds — a single CJK character in a paragraph must not stop its Latin words from breaking. Whether a
                 // WORD holds a wide character is asked per word below. (A ZWJ binds what follows it into its unit:
                 // `break_unit_len`.)
-                let per_char = matches!(run.metric as u8, 1 | 3 | 4 | 5);
+                // (…and none of a run that does not wrap)
+                let per_char = wraps && matches!(run.metric as u8, 1 | 3 | 4 | 5);
                 // …whose units are glued by break-all's rules, except under `anywhere`, whose emergency breaks
                 // min-content counts between grapheme clusters (Chrome: `ab.` is 9.6 under break-all + anywhere).
                 let grapheme = matches!(run.metric as u8, 3 | 5);
                 let space_w = crate::font::probing(|| measure_word(run, &[0x20]))?;
                 // (`measure_word` only, so the tab pair it carries is never read — a word holds no tab.)
-                let run_has_wide = text.iter().any(|&u| is_wide_unit(u)); // once per run, as in the flow arm
-                let run_has_hyphen = text.iter().any(|&u| is_hyphen_unit(u));
-                let run_has_shy = text.contains(&SOFT_HYPHEN);
+                let run_has_wide = wraps && text.iter().any(|&u| is_wide_unit(u)); // once per run, as in the flow arm
+                let run_has_hyphen = wraps && text.iter().any(|&u| is_hyphen_unit(u));
+                let run_has_shy = wraps && text.contains(&SOFT_HYPHEN);
                 let mut i = 0;
                 while i < text.len() {
                     if is_ws_u16(text[i]) {
@@ -11171,10 +11272,9 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
                         let word_wide = run_has_wide && text[start..i].iter().any(|&u| is_wide_unit(u));
                         // A HYPHEN is an opportunity here too, or min-content would be the whole hyphenated word
                         // where the flow can break it (`well-known` measures `known`, not both halves glued) —
-                        // and it is the ONLY one the word then has: a piece is measured whole however the mode
-                        // would cut it in the flow. (Which is right for `overflow-wrap: break-word`, whose in-word
-                        // breaks min-content ignores anyway, and coarse for the other two.)
+                        // but where the mode cuts it between its characters, which is finer.
                         let word_hyphen = run_has_hyphen
+                            && !per_char
                             && text[start..i].iter().any(|&u| is_hyphen_unit(u))
                             && (start..i).any(|k| hyphen_breaks_after(text, k, i));
                         // …and a SOFT hyphen, whose piece counts the hyphen it would show at the break (the word so
@@ -11242,15 +11342,18 @@ fn text_intrinsic(runs: &[Run], run_texts: &[RunText], ws_mode: u8, indent: (f64
                 let (imin, imax) = intrinsic_widths(c, inputs, all_runs, all_texts, grids, children)?;
                 let m = k.decl_margin_x;
                 take_indent!();
-                take_pending!(); // (…a space a wrapping run queued was its opportunity already: `pend!`)
-                if boundary_wraps!() {
-                    opportunity!();
+                // (…a space a wrapping run queued was its opportunity already, `pend!`, and one of a run that does not wrap gives
+                // none)
+                let hard = pending_joins;
+                take_pending!();
+                if !hard && boundary_wraps!() {
+                    boundary_opportunity!();
                 }
                 line += imax + m;
                 word += imin + m;
                 min = min.max(word);
                 inline_on_line = true;
-                (boundary, after_atomic) = (open_ws.len(), true);
+                (boundary, after, lead) = (open_ws.len(), After::Atomic, 0.0);
             }
             _ => return None, // a run this measure does not model
         }

@@ -9065,15 +9065,6 @@ editing/run/bold.html:
   compare innerHTML'
 - '[["stylewithcss","true"],["bold",""]] "foo[<span style=\"font-weight: bold\">bar]</span>baz"
   queryCommandState("stylewithcss") before'
-editing/run/caret-navigation-around-line-break.html:
-- "<span> separator - move down"
-- "<span> separator - move left"
-- "<span> separator - move right"
-- "<span> separator - move up"
-- two <span> separators - move down
-- two <span> separators - move left
-- two <span> separators - move right
-- two <span> separators - move up
 editing/run/caretnavigation.html:
 - Move with ArrowLeft to BR following an img
 editing/run/createlink.html:

@@ -356,12 +356,8 @@ RSpec.describe 'native layout L2 text-block' do
     end
   end
 
-  # …and a pair of edges that CANCELS, which is the only shape that tells the two flushes apart: a placement
-  # asks the SUM of the pending edges and places nothing when they come to zero (`flush_open_edges!`), a box's
-  # CLOSE places every pending one outright (`flush_each_open_edge!`). Folded into one macro under the sum
-  # guard, a cancelling pair stayed pending and the OUTER close flushed an unbalanced sum — the next box
-  # landed at -6 or +6 where Chrome says 0. No sweep could see it: `edged.txt` has
-  # no negative inline margin in any of its 8,640 shapes (`genedgeopen.rb` now sweeps that axis).
+  # …and a pair of edges that CANCELS: each edge goes down by itself, whatever they come to, so the boxes start where
+  # their own edges put them and the pen ends where it began (`flush_open_edges!`).
   {
     'the outer margin cancels the inner padding' =>
       ['<span style="margin-left:-6px"><span style="padding-left:6px"></span></span>', 0],
@@ -1128,21 +1124,15 @@ RSpec.describe 'native layout L2 text-block' do
       chrome_y: 13.5
     )
   end
-  # …and a marker in an rtl block with LTR text, inside an rtl span whose `padding-left` is its END edge, so nothing holds
-  # the marker back for the word `cc` it is glued to, which wraps: the marker stays on the first line, after `bb` — its
-  # object replacement character, between two left-to-right words, is left-to-right too (UAX #9 N1) — its right edge at
-  # the static position (the containing block is rtl: CSS 2.1 §10.3.7), at the line's right end. Its ltr twin
-  # (`bb <span style="padding-right:4px"><i …></i>cc</span>`) stays on the first line too, at 28.8, on main as well.
-  # Chrome and Firefox carry it to the second line with `cc` (y 22), Firefox at x 77.8 (its right edge at the static
-  # position), Chrome at 80.796875 (its left edge, by the placeholder's own level); the ltr twin there at x 0. A marker
-  # no edge holds is settled where the pen is — the gap both share.
+  # …and a marker in an rtl block with LTR text, inside an rtl span whose `padding-left` is its END edge: the marker goes
+  # to the second line with the word `cc` it is glued to, its right edge at the static position (the containing block is
+  # rtl: CSS 2.1 §10.3.7) as in Firefox. Chrome has it at 80.796875, its left edge, by the placeholder's own level.
   it 'places a marker in an rtl inline-block by its containing block\'s direction (shared)' do
     expect_layout(
       '<div style="position:relative;width:100px;font:16px monospace;direction:rtl"><span style="padding-left:6px">' \
       '<span style="display:inline-block;width:50px">bb <span style="padding-left:4px"><i id="m" style="position:absolute;width:3px;height:3px"></i>cc</span></span></span> t</div>',
-      shared_y:        0,
-      shared_y_chrome: 22,
-      shared_x:        97,
+      chrome_y:        22,
+      shared_x:        77.8,
       shared_x_chrome: 80.796875
     )
   end
@@ -1179,18 +1169,16 @@ RSpec.describe 'native layout L2 text-block' do
     )
   end
   # A JUSTIFIED line that wraps right after `aaaa ` and an inline's closing margin: the space is still the
-  # line's trailing white space — an edge moves the pen without ending the hang — so nothing is spread over
-  # it, and the marker closes up to the text before it (38.4). Cut at the pen less the hang, which the margin pushed
-  # past the space, the gaps took the whole free space into it (the marker at 105.6, past the line). Chrome
-  # carries the empty span and its marker to the next line with the word glued to them (0, 44) where native
-  # leaves them at the end of this one — shared, recorded.
+  # line's trailing white space — an edge moves the pen without ending the hang — so nothing is spread over it, and the
+  # margin closes up to the text before it. An inline with an out-of-flow box in it goes to the next line instead, with
+  # the word glued to it.
   it 'spreads nothing over a trailing space an inline\'s closing edge follows on a justified line' do
-    expect_layout(
+    line = ->(held) {
       '<div style="position:relative;width:100px;font:16px monospace;text-align:justify">aaaa aaaa aaaa ' \
-      '<span style="margin-right:4px"><i id="m" style="position:absolute;width:2px;height:2px"></i></span>bbbbbbbb</div>',
-      shared_x:        38.4,
-      shared_x_chrome: 0
-    )
+      "<span style=\"margin-right:4px\">#{held}</span>bbbbbbbb</div>"
+    }
+    expect_layout(line[''])
+    expect_layout(line['<i id="m" style="position:absolute;width:2px;height:2px"></i>'], 0, chrome_y: 44)
   end
   # …and the rest of that family, found by the review's held-marker and justify sweeps, all older than this
   # work. Each figure is Chrome's.
@@ -1497,10 +1485,11 @@ RSpec.describe 'native layout L2 text-block' do
       expect_layout('<div style="width:60px">foo&#x2011;bar</div>')
       expect_layout('<div style="width:60px">foo/bar</div>')
     end
-    # The PIECE is what the in-word modes ask their fit question of — a per-character break is offered only to a
+    # The PIECE is what `overflow-wrap` asks its fit question of — a per-character break is offered only to a
     # piece too wide for the band, not to the whole word — so `super-cali-fragilistic` breaks at its hyphens and
     # only the piece that still overflows breaks between characters. Cutting the word per character instead laid
-    # it out in three lines against Chrome's four.
+    # it out in three lines against Chrome's four. (`word-break: break-all` cuts it between any two characters, but for one
+    # before a hyphen, UAX #14 LB21: Firefox, where Chrome breaks before it too.)
     it 'cuts inside a hyphen piece only where that piece alone overflows' do
       %w[overflow-wrap:break-word overflow-wrap:anywhere word-break:break-all].each do |mode|
         expect_layout(%(<div style="width:50px;#{mode}">super-cali-fragilistic</div>))
@@ -1512,10 +1501,9 @@ RSpec.describe 'native layout L2 text-block' do
       expect_layout('<div style="width:90px;overflow-wrap:break-word">see-alsoooooooooooooooo</div>')
       expect_layout('<div style="width:90px;word-break:break-all">see-alsoooooooooooooooo</div>')
     end
-    # min-content takes the pieces and nothing finer: a piece is measured whole however the mode would cut it
-    # in the flow.
+    # min-content takes the pieces, or the characters where the mode cuts between those.
     it 'measures a hyphenated word as its widest piece' do
-      ['', 'word-break:break-all', 'overflow-wrap:break-word'].each do |mode|
+      ['', 'word-break:break-all', 'overflow-wrap:break-word', 'overflow-wrap:anywhere'].each do |mode|
         expect_layout(%(<div style="width:min-content;#{mode}">well-known example</div>))
         expect_layout(%(<div style="width:max-content;#{mode}">well-known example</div>))
         expect_layout(%(<div style="display:grid;grid-template-columns:min-content auto;width:400px;#{mode}"><div>e-mail-address</div><div>x</div></div>))
@@ -1810,6 +1798,33 @@ c</span> ddd</div>))
     it 'lays out a NON-wrapping inline inside a line that cannot break' do
       expect_layout('<div style="width:80px;font:16px monospace;white-space:nowrap">aaa <span style="white-space:pre">b  c</span> ddd</div>')
       expect_layout('<div style="width:80px;font:16px monospace;white-space:pre">aaa <span style="white-space:nowrap">bbb ccc</span></div>')
+    end
+    # What cannot break goes to the next line as one, however many elements spell it: up to the opportunity after the last
+    # of them, which is none between a non-wrapping element's space and a non-wrapping one beside it in a wrapping block's.
+    it 'moves a nowrap inline to the next line whole' do
+      nowrap = ->(html) { %(<span style="white-space:nowrap">#{html}</span>) }
+      [
+        "aaaa #{nowrap['b <b>ccccc</b>']} dd",
+        "aaaa #{nowrap['bbb<b> ccccc</b>']} dd",
+        "aaaa #{nowrap["b #{nowrap['cc']} dd"]}",
+        "aaaa #{nowrap['bbb <i style="display:inline-block;width:30px;height:5px"></i>']} dd",
+        "aaa #{nowrap['bbbbb ']}cc",
+        "aaaaa-#{nowrap[' bbbbb']}",
+        "aa #{nowrap['bbb-']}ccccc",
+        "x <i style=\"display:inline-block;width:20px;height:10px\"></i>#{nowrap[' aaa bbb']} zz",
+        "x <i style=\"display:inline-block;width:40px;height:10px\"></i>#{nowrap[' <b>aaa bbb</b>']} zz"
+      ].each {|html| expect_layout(%(<div style="width:80px;font:16px monospace">#{html}</div>)) }
+    end
+    # …and a wrapping inline in a block that does not wrap has the opportunities inside it alone.
+    it 'breaks a wrapping inline of a nowrap block inside it alone' do
+      [
+        'aaaaa <span style="white-space:normal">bbbbbbbb</span>',
+        'aaaaa<span style="white-space:normal">bbb ccc</span>ddd eee',
+        'aaaa-<span style="white-space:normal">bbbb</span>'
+      ].each do |html|
+        expect_layout(%(<div style="width:80px;font:16px monospace;white-space:nowrap">#{html}</div>))
+        expect_layout(%(<div style="width:min-content;font:16px monospace;white-space:nowrap">#{html}</div>))
+      end
     end
     # A space belongs to the run that WROTE it, and so does the break opportunity behind it: a non-wrapping
     # run's trailing space leaves a HARD barrier after it, and everything that consumes the space
@@ -2179,6 +2194,94 @@ bbbbbbbbbb</span></div></div>))
     end
   end
 
+  # `overflow-wrap` breaks a word an element splits as it breaks any other, `break-all` before what follows it but where
+  # UAX #14 lets no break fall, and neither in an inline that does not wrap.
+  it 'cuts a word between elements' do
+    [
+      'width:20px;overflow-wrap:anywhere"><b>aa</b>bb',
+      'width:20px;overflow-wrap:break-word"><b>aa</b>bb',
+      'width:min-content;overflow-wrap:anywhere">aa-bb <b>cc</b>dd',
+      'width:50px"><span style="word-break:break-all">aaaa</span><b>bbbb</b>',
+      'width:30px;word-break:break-all">aaa<b>.</b>b',
+      'width:30px;word-break:break-all">aaa<b>&ndash;</b>b',
+      'width:30px;word-break:break-all">aaa<b>-</b>b',
+      'width:min-content">c <i style="white-space:nowrap">ab-cd 東京 e&shy;f</i>gg',
+      'width:min-content;overflow-wrap:anywhere">c <i style="white-space:nowrap">abcd ef</i>gg',
+      'width:60px;word-break:break-all">foo ba<span style="white-space:nowrap">customer</span>',
+      'width:60px"><span style="white-space:nowrap;word-break:break-all">customer </span>a bb'
+    ].each {|html| expect_layout(%(<div style="font:16px monospace;#{html}</div>)) }
+  end
+
+  # An inline that holds an out-of-flow box is on the line of what follows it, however empty it is.
+  it 'takes an inline with an out-of-flow box in it to the next line with the word after it' do
+    oof = '<i id="m" style="position:absolute;width:2px;height:2px"></i>'
+    [
+      "aaaa <span>#{oof}</span>bbbbbbbb",
+      "aaaa <span>#{oof}bbbbbbbb</span>",
+      "aaaa <span style=\"padding:0 2px\"><b>#{oof}</b></span>bbbbbbbb",
+      "aaaa <span style=\"margin-right:4px\">#{oof}</span>bbbbbbbb",
+      "aaaa <span>#{oof}</span><b style=\"padding-left:9px\">bb</b>",
+      "aaaa <span>#{oof}</span>"
+    ].each {|html| expect_layout(%(<div style="position:relative;width:100px;font:16px monospace">#{html}</div>)) }
+  end
+
+  # …and stays where no word follows it: the space before it hangs, and takes no room from it. (Where a space follows, the
+  # line breaks at that one, after the box: Firefox. Chrome takes the box along.)
+  it 'keeps an inline with an out-of-flow box in it on the line it ends' do
+    tip = '<span style="position:absolute">tip</span>'
+    [
+      %(<div style="float:left;font:16px monospace">aa <span>#{tip}</span></div>),
+      %(<div style="display:flex;font:16px monospace"><div>aa <span style="position:relative">#{tip}</span></div></div>),
+      %(<div style="float:left;font:16px monospace">aa <span style="padding:0 3px">#{tip}</span></div>),
+      %(<div style="float:left;font:16px monospace">aa <b style="padding:0 3px"></b><span>#{tip}</span> </div>),
+      %(<div style="width:25px;font:16px monospace">aa <span style="padding:0 3px">#{tip}</span></div>),
+      %(<div style="width:25px;font:16px monospace">aa <span>#{tip}</span><br>b</div>),
+      %(<div style="width:50px;font:16px monospace">aa <span style="font-size:20px">#{tip} </span> cccc</div>),
+      %(<div style="width:50px;font:16px monospace">aa <span>#{tip} cccc</span></div>),
+      %(<div style="width:50px;font:16px monospace"><span style="white-space:nowrap">aaa bbb <span>#{tip}</span> </span> cc</div>),
+      '<div style="float:left;font:16px monospace">aa <span style="white-space:nowrap;padding:2px 4px"> </span> </div>'
+    ].each {|html| expect_layout(html) }
+  end
+
+  # Of a run of collapsible white space over several elements the first is the one that stays, at its own width.
+  it 'measures the first of the spaces that collapse together' do
+    expect_layout('<div style="display:table;font:16px monospace"><big>aa </big> bb</div>')
+    expect_layout('<div style="width:max-content;font:16px monospace">aa <i style="margin-right:5px"></i> <b style="font-size:20px">bb </b> cc</div>')
+  end
+
+  # A collapsible space before an inline with an edge is one the line may end in, and is not in what the box asks for.
+  it 'measures no space before an empty inline at the end of a line' do
+    ['aa-bb <b style="border:1px solid"></b>', 'aa <b style="border:1px solid"></b> bb', 'aa <b style="border:1px solid"> </b>bb'].each do |html|
+      expect_layout(%(<div style="width:max-content;font:16px monospace">#{html}</div>))
+      expect_layout(%(<div style="width:min-content;font:16px monospace">#{html}</div>))
+    end
+  end
+
+  # A line that overflows an `rtl` block sticks out of its left side whichever side it is aligned to, `left` included.
+  it 'overflows an rtl block to the left' do
+    %w[left right start end center justify].each do |align|
+      expect_layout(%(<div style="margin-left:100px;width:50px;font:16px monospace;direction:rtl;text-align:#{align}">aaaaaaaa bb</div>))
+    end
+  end
+
+  # An inline box starts and ends where the pen is as it opens and closes, whatever the negative margins in it, and the space
+  # its line ends in takes nothing off one that ended before it; one of no text but an edge stays on the line it is on.
+  it 'gives an inline box the extent its edges have' do
+    ib = '<b style="display:inline-block;width:4px;height:4px"></b>'
+    [
+      '<span style="padding-left:6px"><span style="margin-left:-6px">x</span></span>',
+      "<span style=\"padding-left:6px\"><span style=\"margin-left:-6px\"></span></span>#{ib}",
+      '<span style="margin-left:9px"><span style="padding-right:5px"></span> aaaa</span>',
+      '<span style="border-left:3px solid"><span style="margin-left:-3px">x</span></span>',
+      'aaaaaa <span style="padding-left:20px"></span>bb',
+      'aaaaaa <span style="margin-right:20px"></span><b>bb</b>',
+      'aaaaaa <span style="padding-left:40px"></span><span style="white-space:nowrap">bb</span>',
+      '<b style="margin-right:-6px">bbaaaaa</b> cccc',
+      '<b style="margin-right:-6px">bbaa</b> <br>x',
+      '<b>bb<i style="margin-right:-20px">aa</i> </b> cccccccc',
+      'c <i style="margin-left:-20px"><br>bbb c</i>'
+    ].each {|html| expect_layout(%(<div style="width:80px;font:16px monospace">#{html}</div>)) }
+  end
 end
 
 RSpec.describe 'native text unicode classes' do
