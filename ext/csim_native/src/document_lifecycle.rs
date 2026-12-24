@@ -29,6 +29,8 @@ pub(crate) struct Lifecycle {
     load_fired: bool,
     page_showing: bool,
     pub(crate) completely_loaded: bool,
+    // Its first rendering update came (HTML "has been revealed"): what fired its `pagereveal`, once.
+    pub(crate) revealed: bool,
     // Opened (HTML document open steps) since it was loaded: what is written into it the document "the end" is owed for
     // from then on, whose load its container's follows — but where its mute iframe load flag is set: opened while its
     // container's `load` was being fired, the load its written document comes to fires none at that container.
@@ -65,6 +67,7 @@ impl Default for Lifecycle {
             load_fired: false,
             page_showing: false,
             completely_loaded: false,
+            revealed: false,
             opened: false,
             mute_iframe_load: false,
             load_firing: false,

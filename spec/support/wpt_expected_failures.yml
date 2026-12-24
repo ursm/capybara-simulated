@@ -60495,10 +60495,6 @@ html/browsers/browsing-the-web/history-traversal/pagereveal/order-in-bfcache-res
 html/browsers/browsing-the-web/history-traversal/pagereveal/order-in-bfcache-restore.html:
 - "[harness] ERROR"
 - "[harness] no subtests"
-html/browsers/browsing-the-web/history-traversal/pagereveal/order-in-new-document-navigation-iframe.html:
-- pagereveal event fires and in correct order on new-document navigation in an iframe
-html/browsers/browsing-the-web/history-traversal/pagereveal/order-in-new-document-navigation.html:
-- pagereveal event fires and in correct order on new-document navigation
 html/browsers/browsing-the-web/history-traversal/pagereveal/order-in-prerender-activation.https.html:
 - "[harness] ERROR"
 - "[harness] no subtests"
@@ -61572,15 +61568,6 @@ html/dom/idlharness.https.html:
 - 'Origin interface: operation from(any)'
 - 'Origin interface: operation isSameOrigin(Origin)'
 - 'Origin interface: operation isSameSite(Origin)'
-- PageRevealEvent interface object length
-- PageRevealEvent interface object name
-- 'PageRevealEvent interface: attribute viewTransition'
-- 'PageRevealEvent interface: existence and properties of interface object'
-- 'PageRevealEvent interface: existence and properties of interface prototype object'
-- 'PageRevealEvent interface: existence and properties of interface prototype object''s
-  "constructor" property'
-- 'PageRevealEvent interface: existence and properties of interface prototype object''s
-  @@unscopables property'
 - PageSwapEvent interface object length
 - PageSwapEvent interface object name
 - 'PageSwapEvent interface: attribute activation'

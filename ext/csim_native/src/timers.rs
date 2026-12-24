@@ -1597,7 +1597,9 @@ const RENDER_MUTATIONS: u8 = 12; // a backstop delivery of the mutation records 
 // …and what comes after them: a microtask checkpoint, once, then each document's update ended.
 const RENDER_CHECKPOINT: u8 = 13;
 const RENDER_END: u8 = 14;
-const RENDER_ORDER: [u8; 13] = [
+const RENDER_REVEAL: u8 = 15; // "reveal": the document's first update, before the rest of it
+const RENDER_ORDER: [u8; 14] = [
+    RENDER_REVEAL,
     RENDER_AUTOFOCUS,
     RENDER_RESIZE,
     // (…before the animation frame callbacks and the intersection observations: Chrome, on a page that scrolls with an
@@ -1668,6 +1670,14 @@ fn render_step_due(scope: &mut v8::PinScope<'_, '_>, realm: i32, step: u8) -> bo
         // (…those made since the update moved the timeline: what its animation frame callbacks or its style update made,
         // pending until a frame starts them — animations.rs `commit_pending`)
         RENDER_COMMIT => dom(scope).styles.contains_key(&realm) && crate::animation_ops::frame_due(scope, realm),
+        // (…once, and none before there is a body to render — HTML: a document that "allows adding render-blocking elements"
+        // may keep from being rendered — nor of a hidden document, which is no document of the update's)
+        RENDER_REVEAL => arena.realm_document(realm).is_some_and(|doc| {
+            let lifecycle = arena.document_states.lifecycle(doc);
+            !lifecycle.revealed
+                && (lifecycle.ready != crate::document_lifecycle::READY_LOADING || arena.body_element(doc).is_some())
+                && arena.get(doc).is_some_and(|n| n.state & crate::dom::STATE_HIDDEN == 0)
+        }),
         _ => true,
     }
 }
@@ -1713,6 +1723,12 @@ fn render_next(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArgu
                 && let Some(state) = dom(scope).arena.realm_state_mut(realm)
             {
                 state.timers.focus_fixup_owed = false;
+            }
+            // (…and the document revealed from here on)
+            if step == RENDER_REVEAL
+                && let Some(doc) = dom(scope).arena.realm_document(realm)
+            {
+                dom(scope).arena.document_states.lifecycle_mut(doc).revealed = true;
             }
             return rv.set_int32(realm * 16 + i32::from(step));
         }

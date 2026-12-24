@@ -588,6 +588,7 @@ const INTERFACES = [
   ['html', 'PopStateEvent', { event: {} }],
   ['html', 'HashChangeEvent', { event: {} }],
   ['html', 'PageTransitionEvent', { event: {} }],
+  ['html', 'PageRevealEvent', { event: { steps: ['viewTransition'] } }],
   ['CSP', 'SecurityPolicyViolationEvent', { event: {} }],
   ['html', 'BeforeUnloadEvent', { event: {} }],
   ['html', 'ErrorEvent', { event: {} }],
@@ -1381,11 +1382,11 @@ function conversion(t, expr, where, checks, argExtAttrs = []) {
 // Interfaces of specs no implementation here answers, which no value is an object of — a union member of one is
 // none (Trusted Types: with no policy, the string a page passes is what the API takes), a dictionary member of one
 // no member, and anything else converted to one no such object: the Typed OM's values, Animation Triggers', WebCodecs'
-// VideoFrame, InputDeviceCapabilities (a UI event init's `sourceCapabilities` no member, as in Firefox), and Media Source
-// Extensions' MediaSource (`URL.createObjectURL` takes a Blob alone).
+// VideoFrame, InputDeviceCapabilities (a UI event init's `sourceCapabilities` no member, as in Firefox), Media Source
+// Extensions' MediaSource (`URL.createObjectURL` takes a Blob alone), and View Transitions' ViewTransition.
 const ABSENT_INTERFACES = new Set([
   'TrustedHTML', 'TrustedScript', 'TrustedScriptURL', 'CSSNumericValue', 'CSSKeywordValue', 'AnimationTrigger', 'VideoFrame',
-  'InputDeviceCapabilities', 'Sanitizer', 'MediaSource'
+  'InputDeviceCapabilities', 'Sanitizer', 'MediaSource', 'ViewTransition'
 ]);
 // …and the dictionaries and enums of an API none answers, which a member names beside its interface: the Sanitizer's,
 // and two WICG proposals' a RequestInit names — Private State Tokens' `privateToken`, Local Network Access's
