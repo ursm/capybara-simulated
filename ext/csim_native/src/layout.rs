@@ -549,16 +549,16 @@ pub(crate) struct Input {
     // …and in which axes, [x, y], its container can squeeze it to nothing: one sized by a percentage there (walk.rs
     // `compressible`).
     pub(crate) compressible: [bool; 2],
-    // A REPLACED box's baseline: 0 none — every one but a control's; 1 a text-drawing control's font — the font box
-    // (`control_font_box`) centred in the content box plus its ascent (`control_font_asc`); 2 a list box — its content
+    // A REPLACED box's baseline: 0 none — every one but a control's; 1 a text-drawing control's line
+    // (`control_line_h` tall) centred in the content box plus its ascent (`control_line_asc`); 2 a list box — its content
     // box's bottom; 3 the BORDER box's bottom, which every OTHER control gives (a checkbox, a radio, a range, a meter, a
     // progress); 4 a textarea — its bottom on a line, and its first line of text's to a flex or grid container it is an
-    // item of; 5 a file input, whose line is at the top of its content box however tall that is, `control_font_asc` below
-    // it; 6 a colour's swatch, that much above its content box's bottom, which is `control_font_box` below its top at the
+    // item of; 5 a file input, whose line is at the top of its content box however tall that is, `control_line_asc` below
+    // it; 6 a colour's swatch, that much above its content box's bottom, which is `control_line_h` below its top at the
     // least.
     pub(crate) control_baseline: u8,
-    pub(crate) control_font_box: f64,
-    pub(crate) control_font_asc: f64,
+    pub(crate) control_line_h: f64,
+    pub(crate) control_line_asc: f64,
     // Whether the text a control SHOWS (its runs, `control_lines`) is scrollable overflow of its box — all of it but a
     // field's placeholder, which the field clips and never scrolls to (Chrome: an `<input>`'s scrollWidth is its
     // clientWidth whatever placeholder it shows; a `<textarea>`'s grows with one).
@@ -721,7 +721,7 @@ impl InlineBox {
 }
 impl Input {
     pub(crate) fn same(&self, o: &Input) -> bool {
-        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, stretch_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, self_sizes, orthogonal, wm, central_lines, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, decl_margin_left, height_from_outside, height_is_own, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, track_collapsed, first_line, table_fixed, flex_stretch, stretches_auto_cross, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_font_box, control_font_asc, text_overflows, intrinsic_w, intrinsic_h, rows_math, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, legend_spill, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts, column_count, column_width, breaks, lines_kept } = self;
+        let Input { nid, parent, display, border_box, width, height, min_w, max_w, min_h, max_h, mt, mr, mb, ml, pt, pr, pb, pl, bt, br, bb, bl, height_adjoins, minh_adjoins, bottom_adjoins, run_start, run_count, strut_lh, strut_asc, float_kind, clear, starts_bfc, flex_justify, flex_main_gap, flex_cross_align, flex_main_is_x, flex_wrap, flex_cross_flip, flex_align_content, flex_cross_gap, flex_main_reverse, flex_cross_far, rel_x, rel_y, rel_pct, rel_x_px, rel_x_neg, chain_rel, chain_px, chain_shift, chain_math, rel_math, flex_item_auto, out_of_flow, block_level, static_corner, sp_x, sp_y, cell_col, cell_colspan, cell_rowspan, caption_side, rtl, text_align, unicode_bidi, keeps_line, contained, line_clamp, ws_mode, item_auto_height, grid_start, decl_w, decl_min_w, decl_max_w, decl_h, decl_min_h, decl_max_h, flex_basis, flex_grow, decl_border_box, flex_shrink, flex_basis_cb, flex_basis_frac, flex_basis_math, pct_sizes, stretch_sizes, pct_px, pct_math, edge_frac, edge_px, edge_math, basis_w, inset_frac, inset_math, flex_main_gap_frac, flex_main_gap_math, flex_cross_gap_math, indent_math, flex_cross_gap_frac, flex_basis_kw, scrolls_x, scrolls_y, clip, is_button, block_align, self_sizes, orthogonal, wm, central_lines, orth_room, decl_edges_x, decl_edges_y, decl_margin_x, decl_margin_left, height_from_outside, height_is_own, cell_pct, height_is_floor, aspect, aspect_content, contain_size, stretch, grid_self, inset_self, grid_justify, grid_align, subgrid_tracks, cell_valign, cell_pct_h_child, anon_group, group_pct_h, pct_h_decl, pct_offset_y, row_height, row_pct, row_rank, track_collapsed, first_line, table_fixed, flex_stretch, stretches_auto_cross, flex_dir_reverse, replaced, lays_out_children, ratio, ratio_only, form_control, compressible, control_baseline, control_line_h, control_line_asc, text_overflows, intrinsic_w, intrinsic_h, rows_math, cb_index, area_start, cb_block_axis_is_x, inset_top, inset_right, inset_bottom, inset_left, auto_margins, legacy_align, legend_align, legend_spill, indent_px, indent_frac, indent_hanging, indent_each_line, indent_spent, width_kw, height_kw, height_bound_kw, bound_kw, cb_rect, fits_content, block_part, holds_block_parts, column_count, column_width, breaks, lines_kept } = self;
         nid.bit_eq(&o.nid)
             && parent.bit_eq(&o.parent)
             && display.bit_eq(&o.display)
@@ -871,8 +871,8 @@ impl Input {
             && form_control.bit_eq(&o.form_control)
             && compressible.bit_eq(&o.compressible)
             && control_baseline.bit_eq(&o.control_baseline)
-            && control_font_box.bit_eq(&o.control_font_box)
-            && control_font_asc.bit_eq(&o.control_font_asc)
+            && control_line_h.bit_eq(&o.control_line_h)
+            && control_line_asc.bit_eq(&o.control_line_asc)
             && text_overflows.bit_eq(&o.text_overflows)
             && intrinsic_w.bit_eq(&o.intrinsic_w)
             && intrinsic_h.bit_eq(&o.intrinsic_h)
@@ -6793,14 +6793,14 @@ fn measure_contents(
         // SCROLLS is answered before this (a `<textarea>`).
         // (…counted from the block-start side, as a line's own is: from the over side of its line's font box, whichever that is)
         let (over, content_h) = (n.over_is_end(), (h - n.edges_y()).max(0.0));
-        let ascent = if over { n.control_font_box - n.control_font_asc } else { n.control_font_asc };
+        let ascent = if over { n.control_line_h - n.control_line_asc } else { n.control_line_asc };
         let chrome = match n.control_baseline {
-            1 => Some(n.pt + n.bt + (content_h - n.control_font_box) / 2.0 + ascent),
+            1 => Some(n.pt + n.bt + (content_h - n.control_line_h) / 2.0 + ascent),
             2 if over => Some(n.pt + n.bt),
             2 => Some((h - n.pb - n.bb).max(0.0)),
             4 | 5 => Some(n.pt + n.bt + ascent),
-            6 if over => Some(n.pt + n.bt + n.control_font_asc),
-            6 => Some(n.pt + n.bt + content_h.max(n.control_font_box) - n.control_font_asc),
+            6 if over => Some(n.pt + n.bt + n.control_line_asc),
+            6 => Some(n.pt + n.bt + content_h.max(n.control_line_h) - n.control_line_asc),
             _ => None,
         };
         boxes[i].first_baseline = chrome;
@@ -12420,8 +12420,8 @@ mod tests {
             form_control: false,
             compressible: [false; 2],
             control_baseline: 0,
-            control_font_box: 0.0,
-            control_font_asc: 0.0,
+            control_line_h: 0.0,
+            control_line_asc: 0.0,
             text_overflows: false,
             intrinsic_w: 0.0,
             intrinsic_h: 0.0,

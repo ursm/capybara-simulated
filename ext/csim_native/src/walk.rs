@@ -3819,7 +3819,7 @@ impl<'a> Walk<'a> {
         let face = self.face(owner)?;
         let normal = normal_line_height(font.size, face.asc, face.desc, face.gap);
         let lh = if drop_down { normal } else { font.lh.max(normal) };
-        Ok(FontInfo { lh, asc: ((lh - font.content_h) / 2.0).floor() + font.content_asc, ..font })
+        Ok(FontInfo { lh, asc: crate::font::half_leading(lh, font.content_h) + font.content_asc, ..font })
     }
     // The average and the maximum character width of a control's font (`FontMetrics::char_widths`), and its line's height.
     fn char_widths(&mut self, id: NodeId) -> Result<([f64; 2], f64), &'static str> {
@@ -3867,11 +3867,10 @@ impl<'a> Walk<'a> {
         let (indent, _) = indent(style)?;
         Ok((indent.px + self.measure(font, text)).max(0.0))
     }
-    // The height of a control's text in the font of `style`, and how far its line's baseline is down it.
-    fn font_box(&mut self, style: &ComputedValues, central: bool) -> Result<(f64, f64), &'static str> {
-        let face = self.face(style)?;
-        let h = content_height(style, &face);
-        Ok((h, if central { central_ascent(h) } else { content_ascent(style, &face) }))
+    // The height of the line of a control's text, in the font of `owner`, and how far its baseline is down it.
+    fn control_line(&mut self, id: NodeId, owner: &ComputedValues, style: &ComputedValues, central: bool) -> Result<(f64, f64), &'static str> {
+        let font = self.control_font(id, owner, style)?.centred(central);
+        Ok((font.lh, font.asc))
     }
     fn placeholder_style(&self, id: NodeId) -> Result<Arc<ComputedValues>, &'static str> {
         self.engine.and_then(|e| e.placeholder_style(self.arena, id)).ok_or("placeholder-unstyled")
@@ -4066,10 +4065,10 @@ impl<'a> Walk<'a> {
         let baseline = if draws_text {
             // (…its text on its own lines' baseline: the middle of its content box on a `central` one)
             let central = self.central_baseline(idx, style);
-            let (mut h, mut asc) = self.font_box(style, central)?;
+            let (mut h, mut asc) = self.control_line(id, style, style, central)?;
             // (…its placeholder's in a field that is as tall as that: Chrome)
             if tag == "input" && fits_field(node, style) && self.arena.shown_text(id).is_some_and(|(_, placeholder)| placeholder) {
-                let taller = self.font_box(&*self.placeholder_style(id)?, central)?;
+                let taller = self.control_line(id, &*self.placeholder_style(id)?, style, central)?;
                 if taller.0 > h {
                     (h, asc) = taller;
                 }
@@ -4104,9 +4103,9 @@ impl<'a> Walk<'a> {
             r.height_bound_kw = [0; 2];
         }
         match baseline {
-            Some((font_box, asc)) => {
+            Some((line_h, asc)) => {
                 // (…a list box's baseline is its content box's bottom, a textarea's its first line's, and a text control's
-                // its font box's: `Input::control_baseline`)
+                // its line's: `Input::control_baseline`)
                 r.control_baseline = match tag {
                     "textarea" => 4,
                     "input" if is_input(node, &["file"]) => 5,
@@ -4114,8 +4113,8 @@ impl<'a> Walk<'a> {
                     _ if list_box => 2,
                     _ => 1,
                 };
-                r.control_font_box = font_box;
-                r.control_font_asc = asc;
+                r.control_line_h = line_h;
+                r.control_line_asc = asc;
             }
             None if r.form_control && !is_input(node, &["image"]) => r.control_baseline = 3,
             None => {}
@@ -6077,10 +6076,10 @@ impl<'a> Walk<'a> {
         use style::values::generics::font::GenericLineHeight as LineHeight;
         let lh = match &f.line_height {
             LineHeight::Normal => normal_line_height(size, face.asc, face.desc, face.gap),
-            LineHeight::Number(n) => js_round(f32_exact(n.0) * size),
-            LineHeight::Length(l) => js_round(f32_exact(l.0.px())),
+            LineHeight::Number(n) => f32_exact(n.0) * size,
+            LineHeight::Length(l) => f32_exact(l.0.px()),
         };
-        let asc = ((lh - (js_round(face.asc * size) + js_round(face.desc * size))) / 2.0).floor() + js_round(face.asc * size);
+        let asc = crate::font::half_leading(lh, js_round(face.asc * size) + js_round(face.desc * size)) + js_round(face.asc * size);
         // The tab stops: the BLOCK's font counts the spaces and gives the half-space minimum, the owner's `tab-size`
         // says how many.
         let block_face = self.face(block)?;
@@ -6689,8 +6688,8 @@ pub(crate) fn fresh_record() -> Input {
         form_control: false,
         compressible: [false; 2],
         control_baseline: 0,
-        control_font_box: 0.0,
-        control_font_asc: 0.0,
+        control_line_h: 0.0,
+        control_line_asc: 0.0,
         text_overflows: false,
         intrinsic_w: 0.0,
         intrinsic_h: 0.0,
@@ -6794,15 +6793,6 @@ fn edge_run(kind: u8, inline: usize, plain: f64, ws: u8) -> Run {
 fn same_font(a: &FontInfo, b: &FontInfo) -> bool {
     a.face == b.face && a.size == b.size && a.ls == b.ls && a.ws == b.ws && a.lh == b.lh && a.lh_normal == b.lh_normal && a.tab_px == b.tab_px && a.tab_min == b.tab_min
         && a.central == b.central && a.first == b.first
-}
-// The face's content box at the element's size (ascent + descent, each rounded) and its ascent (an inline box's on the
-// baseline).
-fn content_height(style: &ComputedValues, face: &Face) -> f64 {
-    let size = font_size(style);
-    js_round(face.asc * size) + js_round(face.desc * size)
-}
-fn content_ascent(style: &ComputedValues, face: &Face) -> f64 {
-    js_round(face.asc * font_size(style))
 }
 // The used font size: the computed one, 16 where that is 0.
 // (…0 for `font-size: 0`, whose text takes no room and makes no line taller — Chrome: `<div style="font-size:0">

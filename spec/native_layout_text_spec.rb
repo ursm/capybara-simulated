@@ -952,6 +952,22 @@ RSpec.describe 'native layout L2 text-block' do
     expect_layout(%(<div style="width:300px">small text <span style="font-size:28px">BIG</span> small again</div>))
   end
 
+  # A used `line-height` keeps its fraction — `normal` alone comes in whole px, a sum of rounded metrics — in Chrome and
+  # Firefox alike: the lines of `15px / 1.5` are 22.5 apart.
+  it 'keeps the fraction of a line-height' do
+    expect_layout('<div style="font-size:15px;line-height:1.5;width:100px">aa bb cc dd ee ff gg hh</div><p>z</p>')
+    expect_layout('<div style="font-size:16px;line-height:19.3px;width:60px">aa bb cc dd ee ff gg hh</div><p>z</p>')
+    expect_layout('<div style="font-size:15px;line-height:150%"><b style="display:inline-block">aa<br>bb</b> x</div><p>z</p>')
+    expect_layout('<table style="font-size:15px;line-height:1.5"><tr><td>aa<td style="font-size:21px">bb</table>')
+    expect_layout('<div>x <button style="font-size:15px;line-height:1.5">go</button></div>')
+    expect_layout('<div>x <input style="font-size:15px;line-height:22.5px;padding:0;border:0"></div>')
+  end
+
+  # 13.333333px at 1.2 is 16px, however the product of the two comes out.
+  it 'places the text of a line whose height is a product of fractions' do
+    expect_layout('<div style="font:16px/1.2 monospace"><div style="font-size:smaller;line-height:1.2">b</div></div>')
+  end
+
   it 'matches a fixed line-height with mixed font metrics (ascent/descent line box)' do
     # A LENGTH line-height does not scale per run, so the taller 28px run's ascent grows the line box
     # past the 40px line-height — max(ascent)+max(descent), not max(line-height). Diverges unless native
