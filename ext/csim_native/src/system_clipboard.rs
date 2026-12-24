@@ -209,7 +209,9 @@ fn files_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
 }
 
 // __dom.clipboardWrite(partition, entries): the session's clipboard holds `entries` — `[type, bytes, …]`, each's bytes a
-// blob's (blob_data.rs `bytes_arg`) — from now on, its change count moved on.
+// blob's (blob_data.rs `bytes_arg`) — from now on, its change count moved on. A NotAllowedError for an image that is none
+// (§7.3.3: "If sanitization was attempted and was not successfully completed"; Chrome and Firefox refuse it too, each
+// with an error of its own: w3c/clipboard-apis#235), the clipboard as it was.
 fn write_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let partition = partition(scope, &args);
     let mut entries = Vec::new();
@@ -218,6 +220,9 @@ fn write_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
         while k + 1 < list.length() {
             let ty = list.get_index(scope, k).map(|v| v.to_rust_string_lossy(scope)).unwrap_or_default();
             let Some(bytes) = list.get_index(scope, k + 1).map_or_else(|| Some(Vec::new()), |v| crate::blob_data::bytes_arg(scope, v)) else { return };
+            if ty == "image/png" && !matches!(crate::image_decode::decode(&bytes, None), crate::image_decode::Decoded::Bitmap(b) if !b.rgba.is_empty()) {
+                return crate::clone::throw_named(scope, "NotAllowedError", "Failed to execute 'write' on 'Clipboard': Failed to decode the image/png data.");
+            }
             entries.push((ty, bytes));
             k += 2;
         }

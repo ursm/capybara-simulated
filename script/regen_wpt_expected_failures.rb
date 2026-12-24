@@ -212,6 +212,27 @@ IN_SCOPE_NOTES = {
   **%w[003-cross-origin 003-same-origin 004-cross-origin 004-same-origin].to_h {|name| ["intersection-observer/transformed-iframe-#{name}.html", TARGET_IN_A_FRAME_ON_EDGE] },
   'html/browsers/the-window-object/close-method.window.js' => PAGEHIDE_OF_INITIAL_ABOUT_BLANK,
   'html/browsers/the-window-object/self-et-al.window.js' => PAGEHIDE_OF_INITIAL_ABOUT_BLANK,
+  'clipboard-apis/async-navigator-clipboard-basics.https.html' =>
+    'IN SCOPE, against the test: `write()` of two items fails there, and one of an image that is none is a TypeError. ' \
+    'Current Clipboard APIs "write(data)": "If data\'s size is greater than 1, and the current operating system does ' \
+    'not support multiple native clipboard items on the system clipboard, then add data[0] to dataList"; and "If ' \
+    'sanitization was attempted and was not successfully completed, then … Reject p with "NotAllowedError"" ' \
+    '(w3c/clipboard-apis#235, open: each engine has an error of its own). Measured 2026-12-24. Re-check when the test ' \
+    'or the text changes.',
+  'clipboard-apis/async-write-image-read-image.https.html' =>
+    'IN SCOPE, against the test: a DataError for an image that does not decode, where Clipboard APIs "write(data)" ' \
+    'says "If sanitization was attempted and was not successfully completed, then … Reject p with "NotAllowedError" ' \
+    'DOMException in realm" (w3c/clipboard-apis#235, open). Re-check when the test or the text changes.',
+  'clipboard-apis/clipboard-item.https.html' =>
+    'IN SCOPE, against the test: it makes a ClipboardItem of the key "not a/real type". Current Clipboard APIs, the ' \
+    'constructor steps: "Let mimeType be the result of parsing a MIME type given key. … If mimeType is failure, then ' \
+    'throw a TypeError" — a space is no HTTP token code point. Firefox throws it, Chrome takes the key (measured ' \
+    '2026-12-24). Re-check when the test or the text changes.',
+  'clipboard-apis/permissions/readText-granted.https.html' =>
+    'IN SCOPE, against the test: `readText()` of an empty clipboard succeeds there. Current Clipboard APIs ' \
+    '"readText()" ends in "Reject p with "NotFoundError" DOMException in realm" where no representation is text; ' \
+    'Chrome and Firefox resolve with the empty string (measured 2026-12-24). Re-check when the test or the text ' \
+    'changes.',
   'html/semantics/forms/the-button-element/active-onblur.html' =>
     'IN SCOPE, against the test: it asserts that `document.querySelector(\':active\')` is the button Space is held on, ' \
     'and says of itself "This behavior is not explicitly specified". HTML has a button "in a formal activation state" ' \

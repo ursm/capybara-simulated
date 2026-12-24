@@ -12,9 +12,12 @@ require_relative 'support/engine_global'
 # NotFoundError; write() refuses a type no page may write — by its essence, so a key or a Blob type with parameters
 # (`text/plain;charset=utf-8`, writeText's own) writes, where Chrome refuses it.
 RSpec.describe 'Clipboard bindings', engine_global: true do
+  # (…a PNG of one pixel: `write()` refuses what doesn't decode)
+  let(:png_bytes) { 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAEBgIApD5fRAAAAABJRU5ErkJggg=='.unpack1('m').bytes }
   let(:app) {
     lambda do |env|
-      body = env['PATH_INFO'] == '/framed' ? '<iframe src="/blank"></iframe>' : ''
+      body  = "<script>const png = (bytes = #{png_bytes}) => new Blob([new Uint8Array(bytes)], {type: 'image/png'});</script>"
+      body += '<iframe src="/blank"></iframe>' if env['PATH_INFO'] == '/framed'
       [200, {'content-type' => 'text/html'}, ["<!doctype html><meta charset=\"utf-8\"><body>#{body}"]]
     end
   }
@@ -80,7 +83,7 @@ RSpec.describe 'Clipboard bindings', engine_global: true do
         got.push(await settle(read.getType('text/plain')));
         got.push((await navigator.clipboard.read())[0].types);
         got.push(await settle(navigator.clipboard.write([new ClipboardItem({'application/zip': new Blob(['z'], {type: 'application/zip'})})])));
-        await navigator.clipboard.write([new ClipboardItem({'image/png': new Blob(['p'], {type: 'image/png'})})]);
+        await navigator.clipboard.write([new ClipboardItem({'image/png': png()})]);
         got.push(await settle(navigator.clipboard.readText()));
         got.push('done');
       })();
@@ -114,7 +117,7 @@ RSpec.describe 'Clipboard bindings', engine_global: true do
         await navigator.clipboard.write([new ClipboardItem({'web text/custom': 'c', 'text/plain': 'p'})]);
         got.push((await navigator.clipboard.read())[0].types);
         got.push(RustyRacer.steps.clipboardFiles().length);
-        await navigator.clipboard.write([new ClipboardItem({'text/html': 'h', 'image/svg+xml': '<svg/>', 'image/png': new Blob(['p'], {type: 'image/png'})})]);
+        await navigator.clipboard.write([new ClipboardItem({'text/html': 'h', 'image/svg+xml': '<svg/>', 'image/png': png()})]);
         got.push(RustyRacer.steps.clipboardFiles().map((f) => [f instanceof File, f.name, f.type, f.size]));
         const five = await new ClipboardItem({'text/plain': 5}).getType('text/plain');
         got.push([five instanceof Blob, await five.text()]);
@@ -129,7 +132,7 @@ RSpec.describe 'Clipboard bindings', engine_global: true do
     expect(poll_until { session.evaluate_script("window.got.at(-1) === 'done' && window.got") }).to eq([
       ['web text/custom', 'text/plain'],
       0,
-      [[true, 'image.png', 'image/png', 1]],
+      [[true, 'image.png', 'image/png', png_bytes.size]],
       [true, '5'],
       'NotFoundError',
       ['text/html'],
@@ -177,6 +180,16 @@ RSpec.describe 'Clipboard bindings', engine_global: true do
     expect(poll_until { session.evaluate_script('window.got') }).to eq('top')
   end
 
+  # (…"If sanitization was attempted and was not successfully completed": a NotAllowedError)
+  it 'refuses a PNG that does not decode, the clipboard as it was' do
+    session.execute_script(<<~JS)
+      navigator.clipboard.writeText('before')
+        .then(() => navigator.clipboard.write([new ClipboardItem({'image/png': png([1, 2, 3])})]))
+        .catch(async (e) => { window.got = [e.name, await navigator.clipboard.readText()]; });
+    JS
+    expect(poll_until { session.evaluate_script('window.got') }).to eq(['NotAllowedError', 'before'])
+  end
+
   # The clipboard is the session's: another session's is its own, and a reset empties it — a binary representation
   # (an image/png Blob) kept byte for byte meanwhile.
   it 'keeps one clipboard per session, emptied as the session resets' do
@@ -184,11 +197,10 @@ RSpec.describe 'Clipboard bindings', engine_global: true do
     other.visit('/')
     other.driver.grant_permissions('clipboard-read')
     session.execute_script(<<~JS)
-      const png = new Blob([new Uint8Array([0x89, 0x50, 0x00, 0xff])], { type: 'image/png' });
-      window.done = navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]).then(() => navigator.clipboard.read())
+      window.done = navigator.clipboard.write([new ClipboardItem({ 'image/png': png() })]).then(() => navigator.clipboard.read())
         .then(([item]) => item.getType('image/png')).then((b) => b.arrayBuffer()).then((buf) => { window.got = Array.from(new Uint8Array(buf)); });
     JS
-    expect(poll_until { session.evaluate_script('window.got') }).to eq([0x89, 0x50, 0x00, 0xff])
+    expect(poll_until { session.evaluate_script('window.got') }).to eq(png_bytes)
     read = 'navigator.clipboard.read().then((items) => { window.items = items.length; })'
     other.execute_script(read)
     expect(poll_until { other.evaluate_script('window.items') }).to eq(0)
