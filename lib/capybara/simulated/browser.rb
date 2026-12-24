@@ -2556,11 +2556,12 @@ module Capybara
       # entry at `url` of classic history API state `state` (HTML "update document for history step application", the
       # bindings' `updateForHistoryStep`): its location the URL, a `popstate` with the state, and — `hashchange`, its
       # fragment moved — a `hashchange` queued.
-      private def update_document_for_history_step(nav, url, state, hashchange, top: 0)
+      # (…from entry `from` of its session history to `to`, which keep where the document was scrolled to)
+      private def update_document_for_history_step(nav, url, state, hashchange, from, to, top: 0)
         realm = nav.zero? ? top : navigable_realm(nav)
         return unless realm && (realm.zero? || @runtime.frame_realm_alive?(realm))
 
-        @runtime.realm_call(realm, 'updateForHistoryStep', url, state, hashchange)
+        @runtime.realm_call(realm, 'updateForHistoryStep', url, state, hashchange, from, to)
       end
       # …one a window of this isolate, realm `realm`, planned that makes its document again — at `step`, of `entry`
       # (navigation_plan.rs `takeWindowNavigations`) — applied as the page's is (`apply_history_step`: the window asked,
@@ -2585,13 +2586,13 @@ module Capybara
       end
 
       # The history entry the page's document leaves — noted by the engine as a navigation of it begins, before its entry is
-      # made (navigation_commit.rs) — takes the OUTGOING document's form-control state once that document is unloaded, its
+      # made (navigation_commit.rs) — takes the OUTGOING document's scroll position and form-control state once that document is unloaded, its
       # handlers run, its VM still live (`boot_response_into_ctx`), so a later back/forward traversal to it restores the
       # values the user, a script or its pagehide handler set (HTML "persisted user state"), not the markup defaults:
       # Chrome keeps a value a pagehide handler writes, as a frame's entry keeps it (`frame_document_unloaded`).
-      private def capture_left_page_form_state
+      private def capture_left_page_state
         id = @session_history.take_leaving
-        return unless id && (state = @runtime.call('captureFormState'))
+        return unless id && (state = @runtime.call('capturePersistedState', id))
 
         @session_history.update(id, {form_state: state})
       end
@@ -10928,7 +10929,7 @@ module Capybara
         commit_steps(
           unload:           -> { @runtime.realm_call(realm_id, 'fireWindowUnloadDeep') },
           save_state:       lambda {
-            next unless history && (id = history.take_leaving) && (state = @runtime.realm_call(realm_id, 'captureFormState'))
+            next unless history && (id = history.take_leaving) && (state = @runtime.realm_call(realm_id, 'capturePersistedState', id))
 
             history.update(id, {form_state: state})
           },
@@ -11025,10 +11026,16 @@ module Capybara
           # else, of no entry, the one it was at as `reload()` was called) — an HTTP(S) one's request made again, a POST's
           # re-posting (isReloadNavigation), referred as its document state keeps (`navigate_realm_self`); any other by
           # its container's own path, which reuses the bytes it kept — a blob's surviving a revoke, a srcdoc's.
+          # (…a frame of no entry given one all the same, for its document to keep where it is scrolled to, though it goes by
+          # its container's path)
           history, id = frame_entry(realm_id)
-          cur = history&.entry(id)
-          reload_url = cur[:url] if cur && cur[:url]
-          if cur && Native.frame_route(reload_url.to_s, 'GET') == 'fetch' && @runtime.frame_realm_alive?(realm_id)
+          if id
+            reload_url = history.entry(id)[:url] || reload_url
+          else
+            frame_entry(realm_id, create: true)
+          end
+          leave_frame_entry(realm_id, reload_url)
+          if id && Native.frame_route(reload_url.to_s, 'GET') == 'fetch' && @runtime.frame_realm_alive?(realm_id)
             navigate_realm_self(realm_id, reload_url, handling: 'reload', replayed: id, initiator: realm_id)
           else
             # (…by the realm whose document holds its container: a nested frame's, its parent frame's)
@@ -11207,7 +11214,7 @@ module Capybara
       def frame_document_unloaded(realm_id)
         return unless (history, = frame_entry(realm_id)) && (id = history.take_leaving_frame(realm_id))
 
-        history.update(id, {form_state: capture_frame_form_state(realm_id)})
+        history.update(id, {form_state: capture_frame_state(realm_id, id)})
       end
       # …and its realm disposed: the slots of the fetches it made let go of. (The entry a document left with no unload of it
       # — its navigation made no document, a window of it closed — stays noted under a realm number no realm has again,
@@ -11285,11 +11292,11 @@ module Capybara
       rescue StandardError
         nil
       end
-      # Frame realm `realm_id`'s form state, as a history entry persists it (`restore_frame_form_state`), nil for a realm
-      # gone.
-      def capture_frame_form_state(realm_id)
+      # Frame realm `realm_id`'s form state, as history entry `id` keeps it beside its scroll position
+      # (`restore_frame_form_state`), nil for a realm gone.
+      def capture_frame_state(realm_id, id)
         return nil unless @runtime.frame_realm_alive?(realm_id)
-        @runtime.realm_call(realm_id, 'captureFormState')
+        @runtime.realm_call(realm_id, 'capturePersistedState', id)
       end
       # A traversal's step making frame realm `realm_id`'s document of entry `id` of `history` again (HTML "apply the
       # history step"), the entry's persisted form state restored before its container's `load` (bfcache): a document of
@@ -12167,7 +12174,7 @@ module Capybara
         commit_steps(
           unload:           -> { fire_document_teardown },
           # (…its controls' state, as its handlers left it, kept by the entry it leaves)
-          save_state:       -> { capture_left_page_form_state },
+          save_state:       -> { capture_left_page_state },
           # (…the document state the next one is of the one its `window.name` reads and writes from here on: the leaving
           # one's pagehide wrote its own)
           show:             -> { @session_history.show },
@@ -12394,7 +12401,7 @@ module Capybara
       # and both more browser-like: the outgoing page's due-now cookie / storage /
       # `serviceWorker.register()` writes now land BEFORE the navigation request is
       # dispatched (so the request carries what a browser's would), and
-      # `capture_left_page_form_state` sees values its timers set. One is invisible
+      # `capture_left_page_state` sees values its timers set. One is invisible
       # rather than intended: `@navigating` is still false here, so a URL the flush
       # produces doesn't join `@recent_urls` — which is what keeps a polling
       # `have_current_path` from seeing the discarded page's URL.

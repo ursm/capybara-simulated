@@ -1381,9 +1381,6 @@ pub(crate) struct RealmState {
     // target a fragment navigation scrolled to, or where such a node was in the tree as it was removed (focus.rs
     // `StartingPoint`).
     pub(crate) focus_start: Option<crate::focus::StartingPoint>,
-    // The element `focus()` last scrolled into view, and the generations it did so at — the layout's, the tree's, the
-    // style state's, the scroll's, its ancestor documents' too (focus_update.rs `centring_key`).
-    pub(crate) focus_centred: Option<(NodeId, ([u32; 8], u64))>,
     // Its documents' TOP LAYER: the modal dialogs and showing popovers, in the order they went in — the last rendered
     // over the rest (hit_test.rs), the last modal one blocking its document (`is_inert`).
     pub(crate) top_layer: Vec<NodeId>,
@@ -1400,6 +1397,8 @@ pub(crate) struct RealmState {
     pub(crate) pointer_modality: bool,
     // The realm document's target element, when a fragment was scrolled to — what `:target` matches (`is_target`).
     pub(crate) target: Option<DocumentTarget>,
+    // What its document's load scrolled its viewport to, nothing having scrolled it since (document_scroll.rs).
+    pub(crate) load_scrolled: Option<crate::document_scroll::LoadScroll>,
     // The realm's URL, as its `Location` reads it, and its document's target fragment (realm_location.rs).
     pub(crate) location: crate::realm_location::RealmLocation,
     // Its document's CSP list, and the violations its checks found still to be reported (csp.rs).
@@ -2174,6 +2173,7 @@ impl RealmArena {
         self.hover_controls.clear();
         self.active_controls.clear();
         self.target = None;
+        self.load_scrolled = None;
         // (…what the old page's parse changed has no pass left to correct: the next page's are kept from its first)
         self.parsed = Default::default();
         // (…nor is a list of scripts to execute after the old page's parse, one it left before its end, the new one's)
@@ -3759,6 +3759,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::agent_clock::install(scope, ns, context_id, context);
     crate::ce_reactions::install(scope, ns);
     crate::scroll_boxes::install(scope, ns);
+    crate::document_scroll::install(scope, ns);
     crate::form_entries::install(scope, ns);
     crate::caret::install(scope, ns);
     crate::text_geometry::install(scope, ns);
@@ -6410,7 +6411,7 @@ fn style_tick_unguarded(
     // (The Web Animations' frame first: it moves their timeline, and the flush composes what it moved — those of an owner
     // gone from the document since the last canceled or let go before it sends their events, by the timeline as it moved.)
     engine.web_animations_op(|animations| animations.set_timeline_time(now));
-    engine.cancel_unrendered(arena);
+    engine.cancel_unstyled(arena);
     engine.web_animations_op(|animations| animations.tick(now));
     engine.flush(arena, now);
     // (…and then the animations it replaced are removed: what their effects animate, as the flush computed it, is what

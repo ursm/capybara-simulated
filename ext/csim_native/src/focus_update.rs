@@ -445,16 +445,20 @@ fn flush_autofocus_candidates(scope: &mut v8::PinScope<'_, '_>, realm: i32) -> O
 
 // HTML "scroll to the fragment"'s focus for realm `cid`'s document, its target element just set: "Run the focusing steps
 // for target, with the Document's viewport as the fallback target. Move the sequential focus navigation starting point to
-// target." — a link to a fragment taking the focus from the link (Chrome, Firefox).
+// target." — a link to a fragment taking the focus from the link (Chrome, Firefox). (…the viewport of a document the focus
+// is not in, a frame's, taking it from none: Chrome and Firefox both, where the steps as HTML writes them would bring the
+// focus into the frame, out of the field its parent has focused.)
 pub(crate) fn fragment_focus(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<()> {
     let arena = &crate::dom::dom(scope).arena;
     let doc = arena.realm_document(cid)?;
     let target = arena.target_element_of(cid, doc)?;
-    let area = match crate::focus::focus_target_of(scope, target)? {
-        Some(_) => Target::Element(target),
-        None => Target::Viewport(cid),
-    };
-    focusing_steps(scope, area, By::Script)?;
+    let focusable = crate::focus::focus_target_of(scope, target)?.is_some();
+    let arena = &crate::dom::dom(scope).arena;
+    if focusable {
+        focusing_steps(scope, Target::Element(target), By::Script)?;
+    } else if arena.window_focus_chain(arena.top_level_realm(cid)).contains(&cid) {
+        focusing_steps(scope, Target::Viewport(cid), By::Script)?;
+    }
     crate::dom::dom(scope).arena.enter(cid).focus_start = Some(crate::focus::StartingPoint::Node(target));
     Some(())
 }
@@ -496,7 +500,8 @@ fn sequential_navigation(scope: &mut v8::PinScope<'_, '_>, cid: i32, reverse: bo
     match crate::focus::focus_navigation(scope, realm, current, reverse) {
         Some((to_realm, next)) => {
             crate::dom::dom(scope).arena.enter(to_realm).keyboard_modality();
-            focusing_steps(scope, Target::Element(next), By::User)?;
+            let area = focusing_steps(scope, Target::Element(next), By::User)?;
+            show_focused(scope, area);
             Some(true)
         },
         None => {
@@ -621,9 +626,18 @@ pub(crate) fn changed_around(scope: &mut v8::PinScope<'_, '_>, id: NodeId) {
     }
 }
 
-// __dom.focusingSteps(nid, pointer): HTML's focusing steps for the element — the driver's own focusing, a label's
+// The element the user's focus went to scrolled into view where it is not, centred: Tab's, a label's control, a control
+// whose validity problem is reported — Chrome and Firefox alike, where HTML's focusing steps scroll nothing.
+fn show_focused(scope: &mut v8::PinScope<'_, '_>, area: Option<Entry>) {
+    let Some(Entry::Element(el)) = area else { return };
+    if let Some(realm) = crate::dom::dom(scope).arena.document_realm_of(el) {
+        crate::scroll_into_view::scroll_if_needed(scope, realm, el, false);
+    }
+}
+
+// __dom.focusingSteps(nid, pointer, shows): HTML's focusing steps for the element — the driver's own focusing, a label's
 // activation (`pointer`: a pointer's click, which shows no ring — WPT css/selectors focus-visible-026), a reported
-// validity problem, `select()`.
+// validity problem, `select()` — which it then `shows`, or not (`show_focused`).
 fn focusing_steps_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(el) = crate::dom::nid_arg(scope, &args, 0) else { return };
     if args.get(1).is_true() {
@@ -634,34 +648,19 @@ fn focusing_steps_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     }
     if let Some(area) = focusing_steps(scope, Target::Element(el), By::User) {
         owe_fixup_of(scope, area);
-    }
-}
-
-// The generations a scroll into view depends on, in realm `realm` entered: the layout's and the tree's, the style
-// state's, the scroll's — and those of the documents of its ancestor navigables, whose scrolling boxes it scrolls too
-// (scroll_into_view.rs `scroll_into_view`), folded into one word: none for a top-level document's, which walks nothing.
-fn centring_key(arena: &RealmArena, realm: i32) -> ([u32; 8], u64) {
-    let own = std::array::from_fn(|i| arena.generations.get(i));
-    let mut ancestors = 0u64;
-    let mut at = realm;
-    while let Some(parent) = arena.live_container(at).and_then(|c| arena.get(c)).map(|n| n.realm) {
-        let Some(st) = arena.realm_state(parent) else { break };
-        for g in [crate::dom::GEN_DIRTY, crate::dom::GEN_TREE, crate::dom::GEN_STYLE_STATE, crate::dom::GEN_SCROLL] {
-            ancestors = ancestors.wrapping_mul(31).wrapping_add(u64::from(st.generations.get(g)));
+        if args.get(2).is_true() {
+            show_focused(scope, area);
         }
-        at = parent;
     }
-    (own, ancestors)
 }
 
-// __dom.focusMethod(nid, focusVisible, preventScroll): HTMLOrSVGElement's `focus(options)` — "If the allow focus steps
-// given this's node document return false, then return. Run the focusing steps for this. If options["focusVisible"] is
-// true, or does not exist but in an implementation-defined way the user agent determines it would be best to do so, then
-// indicate focus" (`focusVisible`: 1 true, 0 false, -1 absent, the ring then latched as the focus moved) — and, unless
-// `preventScroll`, "scroll a target into view given this, "auto", "center", and "center"": centred on both axes, as HTML
-// says, wherever it was and whatever the focusing steps did. (Chrome and Firefox part from it each their own way —
-// neither scrolls what is in view or focused already; one aligns a box clipped at the top to the top, the other centres
-// it — so the spec's one rule is kept.)
+// __dom.focusMethod(nid, focusVisible, preventScroll): HTMLOrSVGOrMathMLElement's `focus(options)` — "If the allow focus
+// steps given this's node document return false, then return. Let focusUpdated be the result of running the focusing steps
+// for this. If focusUpdated is true, and options["focusVisible"] is true or does not exist but in an
+// implementation-defined way the user agent determines it would be best to do so, then indicate focus. If focusUpdated is
+// true and options["preventScroll"] is false, then scroll a target into view given this, "auto", "center", and "center""
+// (`focusVisible`: 1 true, 0 false, -1 absent, the ring then latched as the focus moved): centred on both axes, in view or
+// not, where Chrome and Firefox leave what is in view. An element focused already, or that takes no focus, is neither.
 fn focus_method_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(el) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let visible = args.get(1).int32_value(scope).unwrap_or(-1);
@@ -672,30 +671,19 @@ fn focus_method_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
         return;
     }
     let updates = arena.focus_updates;
-    let Some(area) = focusing_steps(scope, Target::Element(el), By::Script) else { return };
-    // (…the element focused already: its ring as it was but where `focusVisible` is true, which indicates focus whether or
-    // not the focus moved — HTML's step is unconditional, where Chrome and Firefox show no ring for a button focused
-    // without one — and its scroll skipped where it is centred already and nothing has moved since, what it would leave
-    // as it is)
-    if area.is_some() && crate::dom::dom(scope).arena.focus_updates == updates {
-        let arena = crate::dom::dom(scope).arena.enter(realm);
-        if visible == 1 && crate::focus::document_focus(arena, el) == Some(el) {
-            arena.set_focus_ring(crate::dom::RING_SHOWN);
-        }
-        if arena.focus_centred == Some((el, centring_key(arena, realm))) {
-            return;
-        }
-    } else if let Some(Entry::Element(focused)) = area {
-        let arena = &mut crate::dom::dom(scope).arena;
+    let Some(Some(area)) = focusing_steps(scope, Target::Element(el), By::Script) else { return };
+    let arena = &mut crate::dom::dom(scope).arena;
+    if arena.focus_updates == updates {
+        return;
+    }
+    if let Entry::Element(focused) = area {
         if let Some(realm) = arena.document_realm_of(focused).filter(|_| visible >= 0 && crate::focus::document_focus(arena, focused) == Some(focused)) {
             arena.enter(realm).set_focus_ring(if visible == 0 { crate::dom::RING_HIDDEN } else { crate::dom::RING_SHOWN });
         }
-        owe_fixup_of(scope, area);
+        owe_fixup_of(scope, Some(area));
     }
     if scrolls {
         crate::scroll_into_view::scroll_into_view(scope, realm, el, Align::Center, Align::Center);
-        let arena = crate::dom::dom(scope).arena.enter(realm);
-        arena.focus_centred = Some((el, centring_key(arena, realm)));
     }
 }
 
@@ -750,8 +738,6 @@ fn focus_fixup_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackA
 // where HTML runs only the focusing steps.
 fn flush_autofocus_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = crate::dom::realm_id(scope);
-    let Some(focused) = flush_autofocus_candidates(scope, cid).flatten() else { return };
-    if let Some(realm) = crate::dom::dom(scope).arena.document_realm_of(focused) {
-        crate::scroll_into_view::scroll_if_needed(scope, realm, focused, false);
-    }
+    let focused = flush_autofocus_candidates(scope, cid).flatten();
+    show_focused(scope, focused.map(Entry::Element));
 }

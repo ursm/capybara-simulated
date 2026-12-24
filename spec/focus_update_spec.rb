@@ -1,5 +1,6 @@
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
+require_relative 'support/poll_until'
 
 # The focus update steps as the engine runs them (focus_update.rs): what moves the focus, what blurs and focuses on the
 # way, and when. Each figure Chrome's (2026-11-27) unless said otherwise.
@@ -107,6 +108,20 @@ RSpec.describe 'Focus update steps' do
     expect(session.evaluate_script('document.activeElement.id')).to eq('after')
   end
 
+  # (…the viewport of a document the focus is not in takes it from none: Chrome 159 and Firefox 162, for a frame loaded at a
+  # fragment and one navigated to one.)
+  it 'leaves the focus with a field when a frame scrolls to what takes none' do
+    frame   = '<!doctype html><meta charset=utf-8><div style="height:2000px"></div><p id=t>t'
+    parent  = '<!doctype html><meta charset=utf-8><input id=o><iframe id=f></iframe><script>o.focus(); f.src = "/f#t"</script>'
+    session = simulated_session(->(env) { [200, {'content-type' => 'text/html'}, [env['PATH_INFO'] == '/f' ? frame : parent]] })
+    state   = '[document.activeElement.id, document.hasFocus(), frames[0].document.hasFocus(), frames[0].scrollY > 0]'
+    session.visit('/')
+    poll_until { session.evaluate_script('frames[0].scrollY > 0') }
+    expect(session.evaluate_script(state)).to eq(['o', true, false, true])
+    session.execute_script("frames[0].scrollTo(0, 0); frames[0].location.hash = ''; frames[0].location.hash = 't'")
+    expect(session.evaluate_script(state)).to eq(['o', true, false, true])
+  end
+
   # A `focus` listener's own focus move ends the steps before `focusin` (Chrome, Firefox): a focus trap's `onfocus`.
   it 'fires no focusin at an element a focus listener took the focus from' do
     got = session.evaluate_script(<<~JS)
@@ -202,20 +217,16 @@ RSpec.describe 'Focus update steps' do
     expect(tall.evaluate_script("scrollTo(0, 0); fr.contentDocument.getElementById('y').scrollIntoView(); scrollY > 2000")).to be(true)
   end
 
-  # `focus({focusVisible: false})` of the element focused already leaves its ring as it was; `focusVisible: true`
-  # indicates focus all the same — HTML's step is unconditional (Chrome and Firefox show none for a focused button a click
-  # left without one).
-  it 'leaves the ring of an element focused already, but shows it where focusVisible is true' do
+  # `focus()` of the element focused already updates no focus, which HTML then neither indicates nor scrolls to ("If
+  # focusUpdated is true …"): its ring as it was, whatever `focusVisible` (Chrome 159, Firefox 162).
+  it 'leaves the ring of an element focused already' do
     session.click_button('b')
-    expect(session.evaluate_script("[b.matches(':focus-visible'), (b.focus({focusVisible: true}), b.matches(':focus-visible'))]")).to eq([false, true])
     got = session.evaluate_script(<<~JS)
-      (() => {
-        b.focus({focusVisible: true});
-        const first = b.matches(':focus-visible');
-        b.focus({focusVisible: false});
-        return [first, b.matches(':focus-visible')];
-      })()
+      [{focusVisible: true}, null, {focusVisible: true}, {focusVisible: false}].map((options) => {
+        options ? b.focus(options) : b.blur();
+        return b.matches(':focus-visible');
+      })
     JS
-    expect(got).to eq([true, true])
+    expect(got).to eq([false, false, true, true])
   end
 end

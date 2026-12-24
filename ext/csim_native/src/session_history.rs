@@ -66,6 +66,8 @@ pub(crate) struct Data {
     blob: Option<(Arc<[u8]>, String)>,
     // Its scroll restoration mode "manual" — "auto" else (HTML session history entry; `history.scrollRestoration`).
     scroll_manual: bool,
+    // Its scroll position data: where its document's viewport was as the document last left it (document_scroll.rs).
+    scroll: Option<[f64; 2]>,
 }
 
 impl Data {
@@ -325,8 +327,8 @@ enum Phase {
 // - `UnloadFrames(navigables)`: ask each frame whose document it makes again whether it may be unloaded, and snapshot the
 //   entry it leaves — answered, of each, nil where it has no document to ask, true where it was asked and may be, false
 //   where a handler removed it;
-// - `SameDocument(navigable, url, state, hashchange)`: move navigable within its document to an entry at `url` of classic
-//   history API state `state` ("update document for history step application": its location, `popstate`, `hashchange`);
+// - `SameDocument(move)`: move a navigable within its document to another entry of it ("update document for history step
+//   application": its location, `popstate`, its scroll position, `hashchange`);
 // - `MakeFrame(navigable, entry)`: make frame `navigable`'s document of `entry` again.
 pub(crate) enum Command {
     Flush,
@@ -337,9 +339,23 @@ pub(crate) enum Command {
     SameDocument(Move),
     MakeFrame(u32, u64),
 }
-// A navigable moved within its document by a step: its number, its entry's URL and classic history API state, and whether
-// its fragment changed.
-pub(crate) type Move = (u32, String, Option<Arc<[u8]>>, bool);
+// A navigable moved within its document by a step: its number, the entry it leaves and the one it goes to, that one's URL
+// and classic history API state, and whether its fragment changed.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Move {
+    nav: u32,
+    from: u64,
+    to: u64,
+    url: String,
+    state: Option<Arc<[u8]>>,
+    hashchange: bool,
+}
+impl Move {
+    fn between(nav: u32, from: &Entry, to: &Entry) -> Move {
+        let hashchange = fragment(&from.url) != fragment(&to.url);
+        Move { nav, from: from.id, to: to.id, url: to.url.clone(), state: to.data.state.clone(), hashchange }
+    }
+}
 // …and what the host answers of the step it ran.
 pub(crate) enum Answer {
     Nothing,
@@ -1173,28 +1189,23 @@ impl Traversable {
     }
     // A traversal's step `step` applied that keeps its top-level navigable's document — `changes`, the navigables it
     // moves (`plan`), each moved within its document or made the document of its entry again (HTML "apply the history
-    // step"): the history as it stood kept for `end_step`; the moves within a document returned, each navigable's with
-    // its entry's URL and classic history API state and whether its fragment changed (HTML "update document for history
-    // step application": the location the URL, `popstate` with the state, then a `hashchange`, the host's) — the
+    // step"): the history as it stood kept for `end_step`; the moves within a document returned (HTML "update document for
+    // history step application": the location the URL, `popstate` with the state, then a `hashchange`, the host's) — the
     // top-level document's URL, a traversable a Browser hosts, its traversable's from now (`url`).
     fn begin_step(&mut self, step: i64, changes: &[Change]) -> (Vec<Move>, Stepping) {
         let build = self.build;
         let at = changes.iter().filter(|c| !c.2).filter_map(|&(nav, ..)| self.state.current_entry(nav, build).map(|e| (nav, e.id))).collect();
-        let from: FxHashMap<u32, String> = changes.iter().filter(|c| c.2).filter_map(|&(nav, ..)| self.state.current_entry(nav, build).map(|e| (nav, e.url.clone()))).collect();
+        let moves: Vec<Move> = changes
+            .iter()
+            .filter(|c| c.2)
+            .filter_map(|&(nav, id, _)| Some(Move::between(nav, self.state.current_entry(nav, build)?, self.state.entry(id)?)))
+            .collect();
         let within = changes.iter().any(|c| c.2);
         self.steps_applied += 1;
         let stepping = Stepping { held: self.state.held.clone(), at, before: self.state.current, within, applied: self.steps_applied };
         self.go_to(step);
-        let moves: Vec<Move> = changes
-            .iter()
-            .filter(|c| c.2)
-            .filter_map(|&(nav, id, _)| {
-                let e = self.state.entry(id)?;
-                Some((nav, e.url.clone(), e.data.state.clone(), from.get(&nav).is_none_or(|f| fragment(f) != fragment(&e.url))))
-            })
-            .collect();
-        if let Some((_, url, ..)) = moves.iter().find(|m| m.0 == TOP).filter(|_| self.url.is_some()) {
-            self.url = Some(url.clone());
+        if let Some(top) = moves.iter().find(|m| m.nav == TOP).filter(|_| self.url.is_some()) {
+            self.url = Some(top.url.clone());
         }
         (moves, stepping)
     }
@@ -1823,12 +1834,14 @@ impl SessionHistory {
                 out.push(navs)?;
                 out
             }
-            Command::SameDocument((nav, url, state, hashchange)) => {
+            Command::SameDocument(m) => {
                 let out = row("same_document")?;
-                out.push(nav)?;
-                out.push(url)?;
-                out.push(state.map(|s| ruby.str_from_slice(&s)))?;
-                out.push(hashchange)?;
+                out.push(m.nav)?;
+                out.push(m.url)?;
+                out.push(m.state.map(|s| ruby.str_from_slice(&s)))?;
+                out.push(m.hashchange)?;
+                out.push(m.from)?;
+                out.push(m.to)?;
                 out
             }
             Command::MakeFrame(nav, id) => {
@@ -1876,16 +1889,17 @@ impl SessionHistory {
         Kept(t.state.clone(), t.same_document)
     }
     // …put back where a same-document update — a pushState, a replaceState, a fragment's — was made since, or `lost`.
-    // (…each entry it keeps with the scroll restoration mode written of it since: no step's, nor any same-document
-    // update's to take back)
+    // (…each entry it keeps with the scroll restoration mode and the scroll position written of it since: no step's, nor any
+    // same-document update's to take back)
     pub(crate) fn put_back(&self, kept: Kept, lost: bool) {
         let mut t = self.lock();
         if lost || t.same_document != kept.1 {
             let mut state = kept.0;
             for list in t.state.all_lists() {
                 for e in list {
-                    if let Some(old) = state.entry_mut(e.id).filter(|old| old.data.scroll_manual != e.data.scroll_manual) {
-                        Arc::make_mut(&mut old.data).scroll_manual = e.data.scroll_manual;
+                    if let Some(old) = state.entry_mut(e.id).filter(|old| (old.data.scroll_manual, old.data.scroll) != (e.data.scroll_manual, e.data.scroll)) {
+                        let data = Arc::make_mut(&mut old.data);
+                        (data.scroll_manual, data.scroll) = (e.data.scroll_manual, e.data.scroll);
                     }
                 }
             }
@@ -1893,7 +1907,7 @@ impl SessionHistory {
         }
     }
     // The entry the page's document leaves as a navigation of it commits another (navigation_commit.rs), none where it
-    // leaves none — a reload's, of the same entry (`leaving`).
+    // leaves none (`leaving`).
     pub(crate) fn set_leaving(&self, id: Option<u64>) {
         self.lock().leaving = id;
     }
@@ -1928,13 +1942,16 @@ impl SessionHistory {
     fn take_starting_state(ruby: &magnus::Ruby, rb_self: &Self) -> Option<RString> {
         rb_self.lock().starting_state.take().map(|s| ruby.str_from_slice(&s))
     }
-    // …and its classic history API state none (HTML "apply the history step": StructuredSerializeForStorage(null)).
+    // …and its classic history API state none (HTML "apply the history step": StructuredSerializeForStorage(null)) — nor
+    // what the document it was left at was scrolled to, the one made again being of another origin.
     pub(crate) fn forget_state_of(&self, id: u64) {
         let mut guard = self.lock();
         let t = &mut *guard;
         if let Some(e) = t.state.entry_mut(id) {
-            Arc::make_mut(&mut e.data).state = None;
+            let data = Arc::make_mut(&mut e.data);
+            (data.state, data.scroll) = (None, None);
         }
+        t.leaving.take_if(|left| *left == id);
     }
     // #take_leaving -> the entry the page's document leaves (`leaving`), taken as it unloads.
     fn take_leaving(&self) -> Option<u64> {
@@ -2590,14 +2607,14 @@ mod tests {
     fn a_step_returns_its_moves_within_a_document() {
         let h = history();
         h.push(TOP, TOP, "/a".into(), false, Data::default());
-        h.push(TOP, TOP, "/a#x".into(), true, Data { state: Some(Arc::from(&b"s"[..])), ..Data::default() });
-        h.push(TOP, TOP, "/a?q#x".into(), true, Data::default());
+        let b = h.push(TOP, TOP, "/a#x".into(), true, Data { state: Some(Arc::from(&b"s"[..])), ..Data::default() }).unwrap();
+        let c = h.push(TOP, TOP, "/a?q#x".into(), true, Data::default()).unwrap();
         let (step, changes) = h.plan(-1).unwrap();
         let (moves, _) = h.lock().begin_step(step, &changes);
-        assert_eq!(moves, vec![(TOP, "/a#x".to_owned(), Some(Arc::from(&b"s"[..])), false)]);
+        assert_eq!(moves, vec![Move { nav: TOP, from: c, to: b, url: "/a#x".to_owned(), state: Some(Arc::from(&b"s"[..])), hashchange: false }]);
         let (step, changes) = h.plan(-1).unwrap();
         let (moves, stepping) = h.lock().begin_step(step, &changes);
-        assert!(moves[0].3);
+        assert!(moves[0].hashchange);
         h.lock().end_step(stepping, 0, &[]);
     }
 
@@ -2820,8 +2837,8 @@ mod tests {
         assert!(matches!(t.next_command(token, Answer::Nothing), Some(Command::Flush)));
         t.update(TOP, TOP, "/b#x", None, true);
         assert!(matches!(t.next_command(token, Answer::Bool(true)), Some(Command::PromptPage)));
-        let Some(Command::SameDocument((nav, url, _, hashchange))) = t.next_command(token, Answer::Nothing) else { panic!() };
-        assert_eq!((nav, url.as_str(), hashchange), (TOP, "/b", true));
+        let Some(Command::SameDocument(m)) = t.next_command(token, Answer::Nothing) else { panic!() };
+        assert_eq!((m.nav, m.url.as_str(), m.hashchange), (TOP, "/b", true));
         assert_eq!(t.url.as_deref(), Some("/b"));
         assert!(t.next_command(token, Answer::Nothing).is_none());
         assert!(t.applying.is_empty());
@@ -3004,16 +3021,21 @@ mod tests {
         assert!(t.state.entry(f2).unwrap().data.form_state.is_some());
     }
 
-    // …and a traversal's history put back keeps the scroll restoration mode written since.
+    // …and a traversal's history put back keeps the scroll restoration mode and position written since.
     #[test]
-    fn a_history_put_back_keeps_its_scroll_restoration_modes() {
+    fn a_history_put_back_keeps_its_scroll_restoration() {
         let h = history();
         let a = h.push(TOP, TOP, "/a".into(), false, Data::default()).unwrap();
         let kept = h.keep();
         h.replace_state_for_test("/a?x");
-        Arc::make_mut(&mut h.lock().state.entry_mut(a).unwrap().data).scroll_manual = true;
+        {
+            let mut t = h.lock();
+            let data = Arc::make_mut(&mut t.state.entry_mut(a).unwrap().data);
+            (data.scroll_manual, data.scroll) = (true, Some([0.0, 9.0]));
+        }
         h.put_back(kept, false);
         let t = h.lock();
+        assert_eq!(t.state.entry(a).and_then(|e| e.data.scroll), Some([0.0, 9.0]));
         assert_eq!(t.state.entry(a).map(|e| (e.url.as_str(), e.data.scroll_manual)), Some(("/a", true)));
     }
 }
@@ -3260,11 +3282,12 @@ fn windows_traversing_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCa
 // __dom.applyTraversal(token, all, byHost) -> the traversal of `token`, and those queued before it (`Traversable::take_due`),
 // applied to the session history of the calling realm's traversable (`traversable_of`) — the page's, or a window's
 // `window.open` made in this isolate; a frame's `history` traverses its top-level one's — in order: [top, planned,
-// settled, url, state, hashchange, …] — the realm of the top-level document, which is moved; whether one was planned for
+// settled, url, state, hashchange, from, to, …] — the realm of the top-level document, which is moved; whether one was planned for
 // the host (below), which its navigation turn hands it (timers.js `queueNavigationTurn`); the realms whose load a frame's
 // navigation let go of delays no more (`traversal_cancels_frame`); then of each traversal that moves it within its
-// document its entry's URL and state and whether its fragment changed (HTML "update document for history step
-// application": its location the URL, then `popstate` with the state, then a `hashchange`, which the bindings do). One
+// document its entry's URL and state, whether its fragment changed, and the entries it goes between (HTML "update document
+// for history step application": its location the URL, then `popstate` with the state, then its scroll position, then a
+// `hashchange`, which the bindings do). One
 // that makes its document again is planned in that document's navigation plan (navigation_plan.rs `Traversal`), which
 // the host takes as the task ends — its navigable's ongoing navigation "traversal" from then on, which lets go of the
 // navigations planned of it, another window's too (HTML "apply the history step") — those asked of it after it let go;
@@ -3305,7 +3328,7 @@ fn apply_traversal_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
         let mut due = due.into_iter();
         while let Some(q) = due.next() {
             let Some((step, changes)) = t.traversal(q.delta) else { continue };
-            let from = t.state.current_entry(TOP, t.build).map(|e| e.url.clone()).unwrap_or_default();
+            let from = t.state.current_entry(TOP, t.build).cloned();
             let top_change = changes.iter().find(|c| c.0 == TOP).and_then(|c| t.state.entry(c.1).map(|e| (e.clone(), c.2)));
             if let Some((entry, false)) = top_change {
                 planned = Some(Traversal { step, delta: q.delta, entry: entry.id, by_user: q.by_user });
@@ -3335,13 +3358,12 @@ fn apply_traversal_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
                 continue;
             }
             t.go_to(step);
-            if let Some((entry, _)) = top_change {
+            if let Some(((entry, _), from)) = top_change.zip(from) {
                 // (…the page's URL its traversable's, the host's to read: `move_url`'s, of no step noted)
                 if window.is_none() {
                     t.url = Some(entry.url.clone());
                 }
-                let hashchange = fragment(&from) != fragment(&entry.url);
-                moves.push((entry.url, entry.data.state.clone(), hashchange));
+                moves.push(Move::between(TOP, &from, &entry));
             }
         }
     }
@@ -3355,15 +3377,17 @@ fn apply_traversal_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     if let Some(traversal) = planned {
         crate::dom::realm(scope, top).navigation_plan.plan_traversal(traversal);
     }
-    let mut items: Vec<v8::Local<v8::Value>> = Vec::with_capacity(moves.len() * 3 + 3);
+    let mut items: Vec<v8::Local<v8::Value>> = Vec::with_capacity(moves.len() * 5 + 3);
     items.push(v8::Integer::new(scope, top).into());
     items.push(v8::Boolean::new(scope, host_planned).into());
     items.push(crate::navigables::realm_array(scope, &settled));
-    for (url, state, hashchange) in moves {
-        let Some(url) = v8::String::new(scope, &url) else { return rv.set_null() };
+    for m in moves {
+        let Some(url) = v8::String::new(scope, &m.url) else { return rv.set_null() };
         items.push(url.into());
-        items.push(state_value(scope, state.as_ref()));
-        items.push(v8::Boolean::new(scope, hashchange).into());
+        items.push(state_value(scope, m.state.as_ref()));
+        items.push(v8::Boolean::new(scope, m.hashchange).into());
+        items.push(v8::Number::new(scope, m.from as f64).into());
+        items.push(v8::Number::new(scope, m.to as f64).into());
     }
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
@@ -3543,6 +3567,12 @@ fn history_update(arena: &mut crate::dom::RealmArena, cid: i32, url: &str, state
     if !arena.session_history_takes(cid) {
         return;
     }
+    // (…the entry a new one comes after keeping where its document is scrolled to: HTML "save persisted state")
+    if push {
+        if let Some((_, id)) = active_entry(arena, cid, true) {
+            keep_scroll_of(arena, cid, id, arena.viewport_offset(cid));
+        }
+    }
     let Some((traversable, window)) = traversable_of(arena, cid) else { return };
     if window.map_or(cid == 0, |window| window == cid) {
         let mut t = lock(&traversable);
@@ -3553,6 +3583,44 @@ fn history_update(arena: &mut crate::dom::RealmArena, cid: i32, url: &str, state
     } else if let Some((frame, _)) = frame_entry(arena, cid, true) {
         lock(&frame.traversable).update(frame.nav, frame.parent_nav, url, state, push);
     }
+}
+// The active entry of realm `cid`'s navigable, with the traversable it is of — the page's, a window's, a frame's
+// (`create`, made where that has none) — none for a navigable of no entry.
+fn active_entry(arena: &crate::dom::RealmArena, cid: i32, create: bool) -> Option<(Arc<Mutex<Traversable>>, u64)> {
+    let (traversable, window) = traversable_of(arena, cid)?;
+    if window.map_or(cid == 0, |window| window == cid) {
+        let id = {
+            let t = lock(&traversable);
+            t.state.current_entry(TOP, t.build)?.id
+        };
+        return Some((traversable, id));
+    }
+    frame_entry(arena, cid, create).map(|(frame, id)| (frame.traversable, id))
+}
+// Entry `id` of realm `cid`'s traversable keeping that its document's viewport is at `to` (HTML "save persisted state": its
+// scroll position data).
+pub(crate) fn keep_scroll_of(arena: &crate::dom::RealmArena, cid: i32, id: u64, to: [f64; 2]) {
+    if let Some((traversable, _)) = traversable_of(arena, cid) {
+        if let Some(entry) = lock(&traversable).state.entry_mut(id) {
+            Arc::make_mut(&mut entry.data).scroll = Some(to);
+        }
+    }
+}
+// What entry `id` of realm `cid`'s traversable — none given, its navigable's active one — has for a document that comes to
+// it: the position to restore, or `Manual`, one its scroll restoration mode leaves to the page; none for an entry no
+// document has left, a new navigation's.
+pub(crate) enum KeptScroll {
+    At([f64; 2]),
+    Manual,
+}
+pub(crate) fn kept_scroll_of(arena: &crate::dom::RealmArena, cid: i32, id: Option<u64>) -> Option<KeptScroll> {
+    let (traversable, id) = match id {
+        Some(id) => (traversable_of(arena, cid)?.0, id),
+        None => active_entry(arena, cid, false)?,
+    };
+    let t = lock(&traversable);
+    let data = &t.state.entry(id)?.data;
+    data.scroll.map(|at| if data.scroll_manual { KeptScroll::Manual } else { KeptScroll::At(at) })
 }
 // Realm `cid`'s document navigated to a fragment of its own — HTML "navigate to a fragment" — as `(oldURL, newURL)`, or none
 // where `url` (resolved against the document's URL) is none of its fragments (HTML "navigate": a URL with a fragment, `#`
@@ -3590,22 +3658,10 @@ fn history_scroll_restoration_op(scope: &mut v8::PinScope<'_, '_>, args: v8::Fun
     if !arena.session_history_takes(cid) {
         return rv.set_null();
     }
-    let Some((traversable, window)) = traversable_of(arena, cid) else { return rv.set_null() };
-    let (traversable, id) = if window.map_or(cid == 0, |window| window == cid) {
-        let id = {
-            let t = lock(&traversable);
-            t.state.current_entry(TOP, t.build).map(|e| e.id)
-        };
-        (traversable, id)
-    } else {
-        // (…a frame's made where it has none, as a pushState of it would, so the entries after it take the mode set)
-        match frame_entry(arena, cid, manual.is_some()) {
-            Some((frame, id)) => (frame.traversable, Some(id)),
-            None => (traversable, None),
-        }
-    };
+    // (…a frame's made where it has none, as a pushState of it would, so the entries after it take the mode set)
+    let Some((traversable, id)) = active_entry(arena, cid, manual.is_some()) else { return rv.set_null() };
     let mut t = lock(&traversable);
-    let Some(entry) = id.and_then(|id| t.state.entry_mut(id)) else { return rv.set_null() };
+    let Some(entry) = t.state.entry_mut(id) else { return rv.set_null() };
     match manual {
         Some(manual) => {
             Arc::make_mut(&mut entry.data).scroll_manual = manual;

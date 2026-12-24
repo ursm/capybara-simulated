@@ -449,6 +449,10 @@ frameset, frame { display: block !important; float: none !important; position: s
 
 /* 15.4 Replaced elements */
 iframe { border: 2px inset; }
+/* (…clipped to their content box, which CSS Overflow 4 §3.1 asks a host language's sheet for and HTML's has not yet:
+   Chrome's says it of an `<object>` too, whose fallback content is no replaced element's; Firefox's of an image, a video and
+   a canvas alone) */
+img, video, canvas, iframe, embed { overflow: clip; overflow-clip-margin: content-box; }
 img:is([sizes="auto" i], [sizes^="auto," i]) { contain: size !important; contain-intrinsic-size: 300px 150px; }
 video { object-fit: contain; }
 marquee { display: inline-block; text-align: initial; overflow: hidden !important; }

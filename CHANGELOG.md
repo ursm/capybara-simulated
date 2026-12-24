@@ -85,12 +85,20 @@
   view, by a click too, out from under a sticky header.
 - **Lines**: text of `vertical-align: top` or `bottom` hangs from the edge of its line and that of `middle` is aligned by its
   line height, `::first-line { line-height }` is the height of the first line, and a `<wbr>` alone makes one.
+- An `<img>`, a `<video>`, a `<canvas>` and a frame compute to `overflow: clip`, at their content box.
 - `overflow-clip-margin` shows what overflows a box of `overflow: clip` as far as it says.
 - A text's rectangles leave out the white space its line starts with, and a grid or flex container is no
   narrower than its own padding and borders.
 - An image's `sizes` takes every length CSS has: `min()`, `max()`, `clamp()`, container units.
 - A disabled control's computed colours, a list box's selected option's, and a `<textarea>`'s `resize: both` are the ones
   Chrome reports.
+
+### Navigation
+
+- **A link to a fragment scrolls to it**, as `location.hash` and a page loaded at one do: a `scroll` listener runs, a
+  closed `<details>` or `hidden="until-found"` around the target opens (`beforematch`), and `#top` goes to the top.
+- **Going back, forward and reloading restore the scroll position** of the page, unless `history.scrollRestoration` is
+  `manual`; not yet those of the frames in it.
 
 ### Page APIs
 
@@ -101,6 +109,7 @@
   `requestAnimationFrame` callback is reported.
 - `innerText` separates table rows and cells by their computed `display`, and a changed `min`, `max`, `step`, `multiple`
   or `type` sanitizes an input's value.
+- A CSS animation ends when its element is moved to where no rule names it.
 - `:lang()` knows the page's `Content-Language`, `:host:has()` matches, and the `webkit…` animation and transition events
   are dispatched.
 - Web Crypto refuses malformed RSA keys it used to take, and its RSA no longer leaks a private key through timing
@@ -116,6 +125,9 @@
 - **A list box is selected in as in a browser**: at the press, `input` and `change` before the `click` and whether or not
   that is canceled; with Control and Shift held, and by a drag. Its keys, and a drop-down's, are Chrome's: the arrows with
   Shift and Control, Home, End, Page Up and Page Down, Space, Control + A and typing, the list scrolled to where they go.
+- **What is typed in or focused is scrolled into view**: `set`, `send_keys`, Tab, a click on a label and a reported
+  validity problem centre the field in the page and in the scroller it is in. `focus()` of what has the focus already, or
+  can't take it, scrolls nothing.
 - `submit` on a `<form>` element itself submits it, and a form whose action is `mailto:` is handed off instead of raising.
 - Tab stops at a frame with nothing focusable in it, and deleting next to a frame in an editor removes the frame alone.
 - A link followed by a scripted `click()` no longer replaces a navigation a timer began first.

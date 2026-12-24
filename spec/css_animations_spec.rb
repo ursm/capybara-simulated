@@ -311,6 +311,32 @@ RSpec.describe 'CSS animations and transitions' do
       expect(pair).to eq(['20px', '20px'])
     end
   end
+  # An element moved to where no rule names its animation has it cancelled (CSS Animations 2 §2.1), paused or running,
+  # whether its style was read before or since (Chrome 159, Firefox 162).
+  {
+    'append'     => 'b.append(m, r)',
+    'moveBefore' => 'b.moveBefore(m, null); b.moveBefore(r, null)'
+  }.each do |name, move|
+    it "ends the animations of elements #{name} takes out of the rule that names them" do
+      html = <<~HTML
+        <!doctype html><meta charset="utf-8">
+        <style>@keyframes k { from { width: 100px } to { width: 200px } } #a > * { animation: k 10s linear } #a > #m { animation-play-state: paused }</style>
+        <div id=a><div id=m>x</div><div id=r>x</div></div><div id=b></div>
+      HTML
+      session = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] })
+      session.visit('/')
+      got = session.evaluate_script(<<~JS)
+        (() => {
+          const [m, r, b] = ['m', 'r', 'b'].map((id) => document.getElementById(id));
+          const before = document.getAnimations().length;
+          #{move};
+          return [before, document.getAnimations().length, m.offsetWidth > 300, r.offsetWidth > 300, m.getAnimations().length];
+        })()
+      JS
+      expect(got).to eq([2, 0, true, true, 0])
+    end
+  end
+
   # The live-keyframes filter reads the SHEETS for the names animations reference; a name an
   # element brings in its style attribute is invisible there, and the filter is widened at the
   # attribute write — not when the element's style is first parsed, which for an element nobody

@@ -308,7 +308,7 @@ impl Commit {
 
     // The document it made, of origin `origin` (none an opaque one): its entry pushed or put in place of the active one
     // — the first of a window of none — or the one a replay goes to the step's (HTML "apply the history step":
-    // `made_again`); the entry the leaving document is at noted (a reload's none: its document is the entry's own); the
+    // `made_again`); the entry the leaving document is at noted (a reload's the one it makes its document of again); the
     // origin its document state is of kept; and the navigable's target name, but an opened window's, cleared where that
     // origin is not the one of the document it leaves (HTML "finalize a cross-document navigation").
     // …the document it makes starting with the classic history API state its entry has once the step is applied — a
@@ -327,7 +327,7 @@ impl Commit {
                 self.history.set_leaving(active);
                 self.history.go_to(step);
             } else {
-                self.history.set_leaving(None);
+                self.history.set_leaving(Some(id));
             }
             self.made_again(id, origin);
             return self.history.start_with_state_of(Some(id));

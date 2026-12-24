@@ -62,6 +62,7 @@ mod document_encoding;
 mod document_init;
 mod document_lifecycle;
 mod document_members;
+mod document_scroll;
 mod document_state;
 mod documents;
 mod dom;
