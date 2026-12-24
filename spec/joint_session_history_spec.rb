@@ -582,7 +582,7 @@ RSpec.describe 'the joint session history' do
   it "steps by the push of the document a frame's javascript: src made, not by its initial about:blank's" do
     session.visit '/b'
     # (…its window read before the `src` is navigated to, or not)
-    cases   = ['', 'about:blank', 'javascript:void 0', 'javascript:"<p>made"'].product([false, true])
+    cases   = ['', 'about:blank', 'about:blank#a', 'javascript:void 0', 'javascript:"<p>made"'].product([false, true])
     lengths = cases.map {|src, read|
       session.evaluate_async_script(<<~JS, src, read)
         const [src, read, done] = arguments, frame = document.createElement('iframe');
@@ -596,6 +596,29 @@ RSpec.describe 'the joint session history' do
         }, 50);
       JS
     }
-    expect(lengths).to eq([0, 0, 0, 0, 0, 0, 1, 1])
+    expect(lengths).to eq([0, 0, 0, 0, 0, 0, 0, 0, 1, 1])
+  end
+
+  # …nor is about:blank navigated to after it, whether a script looked into the frame before or not, or the document a script
+  # of its own opened its initial one as (HTML document open steps) — Chrome and Firefox, measured 2026-12-24.
+  it 'steps by the push of a frame navigated to about:blank again, or whose own script opened its document' do
+    session.visit '/b'
+    lengths = ['src', 'read', 'open'].map {|how|
+      session.evaluate_async_script(<<~JS, how)
+        const [how, done] = arguments, frame = document.createElement('iframe');
+        document.body.append(frame);
+        setTimeout(() => {
+          if (how === 'read') frame.contentDocument;
+          if (how === 'open') frame.contentWindow.setTimeout('document.write("x"); document.close()', 0);
+          else frame.src = 'about:blank';
+          setTimeout(() => {
+            const before = history.length;
+            frame.contentWindow.history.pushState(1, '');
+            done(history.length - before);
+          }, 50);
+        }, 50);
+      JS
+    }
+    expect(lengths).to eq([1, 1, 1])
   end
 end

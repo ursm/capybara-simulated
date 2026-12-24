@@ -397,6 +397,7 @@ fn open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_
     }
     let own = arena.realm_document(cid) == Some(doc);
     if own {
+        arena.document_succeeded(cid);
         crate::session_history::frames_written_anew(arena, cid);
     }
     // (…the container whose navigable's active document it is, which another's load does not mute)

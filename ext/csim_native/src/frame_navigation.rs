@@ -211,6 +211,9 @@ pub(crate) const RESOURCE_NAV: u32 = 1 << 17;
 pub(crate) const ERROR_LOADED: u32 = 1 << 15;
 // (…a navigation of its navigable to a URL its document or another made — not its attributes' processing: `frame_source`)
 const URL_NAV: u32 = 1 << 14;
+// Its navigable has been navigated to about:blank: the document made for it, where no script had looked into the frame
+// before, is the first realm it has but not its initial about:blank (`RealmArena::navigated_blank`).
+const NAVIGATED_BLANK: u32 = 1 << 18;
 
 // A navigation the host makes of a frame's navigable, planned by the frame's own document or a hyperlink or a form that
 // targets it (HTML "plan to navigate": the navigable's one, a later one replacing it): to a URL — whether it replaces the
@@ -1115,6 +1118,11 @@ fn renavigate_frame(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     if by_attributes {
         arena.set_frame_nav(container, URL_NAV, false);
     }
+    // (…a frame's in a document, which has the initial one — a fragment's no other document)
+    let blank = || src.as_deref().map(String::from_utf16_lossy).is_none_or(|url| url.is_empty() || !url.contains('#') && crate::url_ops::url_matches_about_blank(&url));
+    if !is_reload && nav_from < 0 && arena.is_connected(container) && blank() {
+        arena.set_frame_nav(container, NAVIGATED_BLANK, true);
+    }
     let resource = by_attributes && !is_reload && nav_from < 0 && arena.get(container).is_some_and(|n| n.is_plugin());
     arena.set_frame_nav(container, RESOURCE_NAV, resource);
     let nav = arena.frame_navigation(container);
@@ -1376,6 +1384,11 @@ fn set_frame_nav(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     crate::dom::realm(scope, cid).set_frame_nav(container, flags, on);
 }
 impl RealmArena {
+    // Whether the next document of the container's navigable is the about:blank it was navigated to (`NAVIGATED_BLANK`), not
+    // the initial one a read makes while that navigation's build is still queued.
+    pub(crate) fn navigated_blank(&self, container: NodeId) -> bool {
+        self.frame_nav(container) & (NAVIGATED_BLANK | BUILD_QUEUED) == NAVIGATED_BLANK
+    }
     // The container's navigation's flags, the bindings' (none of the engine's own), and whether it has them…
     fn frame_nav(&self, container: NodeId) -> u32 {
         self.frame_navigations.0.get(&container).map_or(0, |n| n.flags & !DEFERRED_LISTED)
@@ -1445,7 +1458,7 @@ fn container_discarded(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     let lost = arena.discard_navigable(container);
-    arena.set_frame_nav(container, LOAD_FIRED | LOAD_OWED | CONTEXT_READY | BUILD_QUEUED | COMMIT_PENDING | PROMPT_OWED, false);
+    arena.set_frame_nav(container, LOAD_FIRED | LOAD_OWED | CONTEXT_READY | BUILD_QUEUED | COMMIT_PENDING | PROMPT_OWED | NAVIGATED_BLANK, false);
     arena.supersede_frame_nav(container);
     crate::session_history::begin_navigation_of(arena, cid, Some(container));
     arena.cancel_frame_navigation(container);

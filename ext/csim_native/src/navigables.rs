@@ -370,6 +370,7 @@ impl RealmArena {
             let id = self.navigables.reserved.remove(&container).unwrap_or_else(|| self.navigables.mint());
             self.navigables.children.insert(container, Child { realm: None, last: None, name, id });
         }
+        let went_on = self.navigated_blank(container);
         let nav = &mut self.navigables;
         let Some(child) = nav.children.get_mut(&container) else { return None };
         if let Some(old) = child.realm.take() {
@@ -379,7 +380,7 @@ impl RealmArena {
             }
         }
         child.realm = realm;
-        let first = child.last.is_none();
+        let first = child.last.is_none() && !went_on;
         let navigable = child.id;
         let previous = realm.and_then(|r| child.last.replace(r).filter(|&last| last != r));
         if let Some(realm) = realm {
@@ -996,8 +997,9 @@ impl RealmArena {
     pub(crate) fn at_initial_about_blank(&self, realm: i32) -> bool {
         self.navigables.firsts.contains(&realm) && self.realm_state(realm).is_some_and(|s| crate::url_ops::url_matches_about_blank(s.location.href()))
     }
-    // …another document loading into realm `realm` in the place of the one it had: that of a string its `javascript:` `src`
-    // came to, or of a navigation that keeps its Window.
+    // …another document in realm `realm` in the place of the one it had: that of a string its `javascript:` `src` came to,
+    // of a navigation that keeps its Window, or one a script opens (HTML document open steps: "Set document's is initial
+    // about:blank to false").
     pub(crate) fn document_succeeded(&mut self, realm: i32) {
         self.navigables.firsts.remove(&realm);
     }
@@ -1746,7 +1748,7 @@ fn features_size(tokens: &HashMap<String, String>) -> Option<(Option<u32>, Optio
 // does not move outside the Web-exposed available screen area"; Chrome 159 and Firefox 162 keep all of it there, which
 // on a screen as small as this one would move what WPT open-features-non-integer-* asks for).
 fn features_position(tokens: &HashMap<String, String>) -> [i32; 2] {
-    [("left", 0), ("top", 1)].map(|(name, axis)| feature_integer(tokens, name).clamp(0, crate::viewport::SCREEN[axis] as i64) as i32)
+    [("left", 0), ("top", 1)].map(|(name, axis)| feature_integer(tokens, name).clamp(0, crate::viewport::SCREEN[axis] as i64 - 1) as i32)
 }
 fn feature_integer(tokens: &HashMap<String, String>, name: &str) -> i64 {
     tokens.get(name).and_then(|v| crate::validity::parse_html_integer(v)).unwrap_or(0)
@@ -2844,7 +2846,7 @@ mod tests {
         let position = |features| features_position(&tokenize_features(features));
         assert_eq!(position("left=141, screenY = 3"), [141, 3]);
         assert_eq!(position("top=x"), [0, 0]);
-        assert_eq!(position("left=-204,top=5000"), [0, 768]);
+        assert_eq!(position("left=-204,top=5000"), [0, 767]);
     }
     #[test]
     fn the_open_features_are_tokenized_and_their_booleans_parsed() {
