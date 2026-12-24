@@ -48,6 +48,26 @@ RSpec.describe 'scroll into view' do
     expect([from_above, from_below]).to eq([1549, 1549])
   end
 
+  # Contents a page skips — of a `hidden=until-found`, a `content-visibility: hidden` or a closed `<details>` — are measured
+  # but not shown, and nothing scrolls for them (Chrome 159, Firefox 162); the box that skips them is scrolled to as any.
+  it 'does not scroll to a target in skipped contents' do
+    s = session_with(<<~HTML)
+      <!doctype html><html><body style="margin:0">
+        <div style="height:2000px"></div>
+        <div hidden="until-found"><p id="found">x</p></div>
+        <div style="content-visibility:hidden"><p id="skipped">x</p></div>
+        <details><summary id="summary">s</summary><p id="closed">x</p></details>
+        <div id="box" style="content-visibility:hidden;height:50px"></div>
+        <div style="height:2000px"></div>
+      </body></html>
+    HTML
+    ys = %w[found skipped closed summary box].map {|id|
+      scroll_after(s, "window.scrollTo(0, 0); document.getElementById('#{id}').scrollIntoView()")
+    }
+    expect(ys.first(3)).to eq([0, 0, 0])
+    expect(ys.last(2)).to all(be >= 2000)
+  end
+
   # …but a target only CLIPPED by an edge moves the MINIMUM to its nearest edge, not to the centre.
   # This is Blink's third branch (`kClosestEdge` for a partially visible rect), and the one that
   # keeps a click from jumping the page when what it aims at is nearly on screen already: the
