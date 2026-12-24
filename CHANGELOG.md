@@ -98,7 +98,15 @@
 - **A link to a fragment scrolls to it**, as `location.hash` and a page loaded at one do: a `scroll` listener runs, a
   closed `<details>` or `hidden="until-found"` around the target opens (`beforematch`), and `#top` goes to the top.
 - **Going back, forward and reloading restore the scroll position** of the page, unless `history.scrollRestoration` is
-  `manual`; not yet those of the frames in it.
+  `manual`, and of the frames in it, each at the document it had been navigated to.
+- `visit` of a `blob:` URL the page made shows the blob's document, not the app's 404.
+- `pagereveal` is fired at a page's first rendering; `location.ancestorOrigins` leaves out what a frame's `referrerpolicy`
+  hides.
+- `window.open` resolves its URL against, and is referred by, the page whose script called it; the bars of a popup window
+  (`menubar.visible`, …) are not visible.
+- `scrollIntoView()` of an element in a closed `<details>` or in `hidden="until-found"` scrolls nothing.
+- A page that reloads itself, or goes back, sends the `Sec-Fetch-Site` of the navigation that first led there:
+  `cross-site` where another site's page did.
 
 ### Page APIs
 
