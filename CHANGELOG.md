@@ -85,6 +85,7 @@
   view, by a click too, out from under a sticky header.
 - **Lines**: text of `vertical-align: top` or `bottom` hangs from the edge of its line and that of `middle` is aligned by its
   line height, `::first-line { line-height }` is the height of the first line, and a `<wbr>` alone makes one.
+- An `<img>`, a `<video>`, a `<canvas>` and a frame compute to `overflow: clip`, at their content box.
 - `overflow-clip-margin` shows what overflows a box of `overflow: clip` as far as it says.
 - A text's rectangles leave out the white space its line starts with, and a grid or flex container is no
   narrower than its own padding and borders.

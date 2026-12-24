@@ -41,4 +41,13 @@ RSpec.describe 'overflow-clip-margin' do
     expect(reach['<div style="width:300px;height:20px"></div>']).to eq([110, 80])
     expect(reach['<div style="width:108px;height:20px"></div>']).to eq([108, 80])
   end
+
+  # CSS Overflow 4 §3.1: `overflow` and `overflow-clip-margin` apply to replaced elements, which a host language's sheet
+  # clips to their content box — Chrome's all of these, and an `<object>`; Firefox's an `img`, a `video` and a `canvas`.
+  it 'is the content box of a replaced element, which the UA style sheet clips' do
+    tags    = %w[img video canvas iframe embed]
+    session = page_of('', tags.map {|tag| "<#{tag} class=r></#{tag}>" }.join + '<audio controls class=r></audio><object class=r></object>')
+    styles  = session.evaluate_script('[...document.querySelectorAll(".r")].map((el) => [getComputedStyle(el).overflow, getComputedStyle(el).overflowClipMargin])')
+    expect(styles).to eq([*[['clip', 'content-box']] * tags.size, *[['visible', '0px']] * 2])
+  end
 end
