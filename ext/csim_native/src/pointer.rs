@@ -9,6 +9,7 @@ use std::f64::consts::{FRAC_PI_2, PI};
 
 use crate::dom::{NodeId, NodeKind, RealmArena, STATE_ACTIVE, STATE_HOVERED};
 use crate::drag_and_drop::Drag;
+use crate::text_selection::Direction;
 
 // [tiltX, tiltY, altitudeAngle, azimuthAngle] from an init's members (None for one not given).
 pub(crate) fn orientation(tilt_x: Option<f64>, tilt_y: Option<f64>, altitude: Option<f64>, azimuth: Option<f64>) -> [f64; 4] {
@@ -172,6 +173,9 @@ pub(crate) struct MousePointer {
     // Whether the focus of the press moved the selection: the caret it put in the editing host is none Shift extends from.
     focus_selected: bool,
     selecting: Option<Selecting>,
+    // …and the text control pressed, as its value is selected in (`ControlPress`).
+    in_control: Option<ControlPress>,
+    pressed_at: u32,
     // The modifier keys held (keys.rs's bits), and the `<option>` a WebDriver element click is of: what a press selects in
     // a list box (list_box.rs).
     held: u32,
@@ -201,11 +205,30 @@ struct Selecting {
     host: Option<NodeId>,
     at: (NodeId, u32),
 }
-// What the caret is placed for: a press — in the editing host pressed, or none — or a move of it that selects.
+// What the caret is placed for: a press — in the editing host pressed, or none — or a move of it that selects; or either
+// in the value of the text control pressed.
 #[derive(Clone, Copy, PartialEq)]
 enum Placing {
     Press(Option<NodeId>),
     Drag,
+    PressControl(NodeId),
+    DragControl(NodeId),
+}
+// A press in a text control: whether the control had focus before it, and what the press came to there.
+#[derive(Clone, Copy)]
+struct ControlPress {
+    control: NodeId,
+    had_focus: bool,
+    selecting: InControl,
+}
+#[derive(Clone, Copy)]
+enum InControl {
+    Nothing,
+    // The selection begun: the offsets a move of it selects from — a caret's two the same, a double click's its word's.
+    From(u32, u32),
+    // A press in what is selected — from, to — leaves that selected, to be dragged; the release sets the caret there, where it
+    // is selected still.
+    Collapse(u32, (u32, u32)),
 }
 
 // A gesture's phases: the pointer moved to its target, a button pressed there, and released — or canceled, the user
@@ -260,6 +283,12 @@ enum Step {
     PressExtend(NodeId, u32),
     Select(NodeId),
     Word(NodeId),
+    // …or, in a text control's value: the place pressed, taken before the page hears of the press, the selection extended as
+    // that press moves (`true`; `place_in_control`), a caret set at its release (`ControlCaret`) — and what the engine selected told the
+    // page, with a `select` where that is some text (`ControlSelected`).
+    Control(NodeId, bool),
+    ControlCaret(NodeId, u32, (u32, u32)),
+    ControlSelected(NodeId, bool),
     // What the pointer does to a select's options, which the engine does (`option_step`): a press selects in a list box, a
     // move of it held extends that to the option it is over, and a click picks the option of a select of base appearance —
     // none where the click was canceled or never fired (`clicked`). The bindings show what that changed.
@@ -420,6 +449,68 @@ impl MousePointer {
         if let Some(at) = self.at.filter(|_| self.selecting.is_some() && self.buttons & 1 != 0 && !self.drag_begun) {
             self.steps.push_back(Step::Select(at));
         }
+        let moved = self.past_threshold();
+        if let Some(press) = self.in_control.as_mut().filter(|_| self.buttons & 1 != 0 && !self.drag_begun) {
+            match press.selecting {
+                InControl::From(..) => self.steps.push_back(Step::Control(press.control, true)),
+                // (…what is selected dragged off, no caret set at the release: Chrome, Firefox)
+                InControl::Collapse(..) if moved => press.selecting = InControl::Nothing,
+                _ => {}
+            }
+        }
+    }
+
+    // The caret where the text control focused was pressed (`pressed_at`), the selection extended to there with Shift held, a
+    // second press's word: none in a control a focus listener moved the focus off (Chrome) or selected some of (Chrome,
+    // Firefox). (Chrome and Firefox, real input, 2026-12-25 — where they part: a double click between words selects the one
+    // before, Firefox; Shift extends nothing in a control the press focused, Chrome; a caret a focus listener set is moved,
+    // Chrome.)
+    fn press_in_control(&mut self, arena: &mut RealmArena) -> Option<Step> {
+        let ControlPress { control, had_focus, .. } = self.in_control?;
+        let selected_since = arena.focusing_control.take().is_some_and(|(_, set)| set);
+        if crate::focus::document_focus(arena, control) != Some(control) {
+            return None;
+        }
+        // (…in the value as the press's listeners left it)
+        let at = self.pressed_at.min(arena.get(control).map_or(0, |n| arena.relevant_value_len(n)));
+        let (selected, _) = arena.text_selection(control);
+        let ranged = selected.start != selected.end;
+        let from = if ranged && !had_focus && selected_since {
+            return None;
+        } else if had_focus && self.held & crate::keys::SHIFT != 0 {
+            let anchor = if selected.direction == Direction::Backward { selected.end } else { selected.start };
+            (anchor, anchor)
+        } else if self.button == 0 && self.detail == 2 {
+            arena.word_in_control(control, at)
+        } else if had_focus && ranged && (selected.start..=selected.end).contains(&at) {
+            // (…another button's a context menu's to act on)
+            if let (0, Some(press)) = (self.button, &mut self.in_control) {
+                press.selecting = InControl::Collapse(at, (selected.start, selected.end));
+            }
+            return None;
+        } else {
+            (at, at)
+        };
+        if let Some(press) = &mut self.in_control {
+            press.selecting = InControl::From(from.0, from.1);
+        }
+        // (…a press that focused the control tells the page of the caret it leaves where it was too, which the focus did not
+        // tell of — caret_moves.rs `focusCaret`: Chrome)
+        self.select_in_control(arena, control, from, at).or_else(|| (!had_focus).then_some(Step::ControlSelected(control, false)))
+    }
+    // …and the selection of `control` from `from` to `at`: the step that tells the page, where it is another (a caret's
+    // direction none of it: Chrome, Firefox).
+    fn select_in_control(&self, arena: &mut RealmArena, control: NodeId, from: (u32, u32), at: u32) -> Option<Step> {
+        let (was, _) = arena.text_selection(control);
+        let now = arena.select_in_control(control, from, at);
+        let ranged = now.start != now.end;
+        let same = (was.start, was.end) == (now.start, now.end) && (!ranged || was.direction == now.direction);
+        (!same).then_some(Step::ControlSelected(control, ranged))
+    }
+
+    // Whether the pointer is far enough from where it was pressed to be dragging.
+    fn past_threshold(&self) -> bool {
+        (self.point.0 - self.press_point.0).hypot(self.point.1 - self.press_point.1) >= DRAG_THRESHOLD
     }
 
     // The source node of the drag a move begins: none unless the primary button is held, no drag of that press was
@@ -442,8 +533,7 @@ impl MousePointer {
         if self.buttons & 1 == 0 || self.drag_begun || self.drag_mode == NO_DRAG {
             return None;
         }
-        let (dx, dy) = (self.point.0 - self.press_point.0, self.point.1 - self.press_point.1);
-        if dx.hypot(dy) < DRAG_THRESHOLD {
+        if !self.past_threshold() {
             return None;
         }
         let forced = self.drag_mode == FORCE_DRAG;
@@ -580,6 +670,7 @@ impl MousePointer {
         self.press_prevented = false;
         self.focus_selected = false;
         self.selecting = None;
+        self.in_control = None;
         (self.held_prevented, self.drag_begun, self.taken_by_drag) = (false, false, false);
         self.press_point = self.point;
         self.press_path.clear();
@@ -588,6 +679,9 @@ impl MousePointer {
         }
         self.buttons |= button_bit(self.button);
         self.steps.push_back(Step::Active(Some(target)));
+        if is_text_control(arena, target) {
+            self.steps.push_back(Step::Control(target, false));
+        }
         self.fire("pointerdown", target, None, button, 0, When::Always);
         self.fire("mousedown", target, None, button, self.detail, When::Press);
         self.steps.push_back(Step::Focus(target));
@@ -640,10 +734,14 @@ impl MousePointer {
                 self.boundaries(arena, Some(c), at, None, false);
             }
         }
+        self.release_canceled = false;
         self.fire("mouseup", target, None, button, self.detail, When::CompatRelease);
         if self.picking.is_some() {
-            self.release_canceled = false;
             self.steps.push_back(Step::NotifyPicked(None));
+        }
+        // (…before the `click`, whose listener may select: Firefox — Chrome after it)
+        if let Some(ControlPress { control, selecting: InControl::Collapse(at, selected), .. }) = self.in_control.take() {
+            self.steps.push_back(Step::ControlCaret(control, at, selected));
         }
         let pressed = self.pressed.take();
         let click = captured.or_else(|| pressed.and_then(|p| flat_common_ancestor(arena, p, target)));
@@ -714,6 +812,7 @@ impl MousePointer {
         self.pressed = None;
         self.picking = None;
         self.selecting = None;
+        self.in_control = None;
         self.prevented = false;
         self.pending_capture = None;
         self.capture = None;
@@ -794,6 +893,20 @@ impl MousePointer {
                 // (…the caret set where the press is in an editing host, none on an atom a caret is placed beside — an
                 // image, a `<br>` — whose click selects it, ProseMirror's `selectClickedLeaf` an `<img>` a collapse made
                 // first would fight)
+                Step::Caret(_) if self.in_control.is_some() => {
+                    if let Some(step) = self.press_in_control(arena) {
+                        return Some(step);
+                    }
+                }
+                // (…of a `mouseup` canceled, and none where a listener of the release selected something else: Chrome, Firefox)
+                Step::ControlCaret(control, at, pressed) => {
+                    let (selected, _) = arena.text_selection(control);
+                    if !self.release_canceled && arena.is_connected(control) && (selected.start, selected.end) == pressed {
+                        if let Some(step) = self.select_in_control(arena, control, (at, at), at) {
+                            return Some(step);
+                        }
+                    }
+                }
                 Step::Caret(target) => {
                     if !crate::caret::in_caret_atom(arena, target) {
                         if let Some(host) = arena.editing_host(target) {
@@ -805,8 +918,13 @@ impl MousePointer {
                     }
                 }
                 Step::Select(at) if crate::rendered::unselectable(arena, at, &mut Default::default()) => {}
-                Step::Word(target) if self.selecting.is_none() && arena.editing_host(target).is_none() => {}
-                Step::Focus(_) => {
+                Step::Word(target) if self.in_control.is_some() || (self.selecting.is_none() && arena.editing_host(target).is_none()) => {}
+                Step::Focus(target) => {
+                    if is_text_control(arena, target) && !arena.is_actually_disabled(target) {
+                        let had_focus = crate::focus::document_focus(arena, target) == Some(target);
+                        self.in_control = Some(ControlPress { control: target, had_focus, selecting: InControl::Nothing });
+                        arena.focusing_control = Some((target, false));
+                    }
                     self.last = Some("focus");
                     return Some(step);
                 }
@@ -860,6 +978,10 @@ fn flat_common_ancestor(arena: &RealmArena, a: NodeId, b: NodeId) -> Option<Node
         .find(|&n| arena.is_element(n) && crate::geometry::flat_inclusive_ancestor(arena, n, b))
 }
 
+// Whether `el` is a control the user edits text in, where a press places the caret in its value.
+fn is_text_control(arena: &RealmArena, el: NodeId) -> bool {
+    arena.get(el).is_some_and(|d| d.is_html_named("textarea") || (d.is_html_named("input") && d.input_has(crate::input_types::TYPED)))
+}
 // Whether a press on `target` places the caret in the text there: not a
 // control's or a draggable element's — a link's, an image's — nor text no user selects (rendered.rs `unselectable`), nor
 // what holds none. (Chrome and Firefox, measured 2026-12-24: a press there keeps the selection there is.)
@@ -910,6 +1032,9 @@ const COLLAPSE_OUTSIDE: u32 = 14;
 const EXTEND: u32 = 13;
 const PRESS_EXTEND: u32 = 15;
 const WORD: u32 = 5;
+// …`[CONTROL_SELECTED, control, ranged]`: what the engine selected in a text control's value, for its `selectionchange` —
+// and, some text, its `select` — to be fired.
+const CONTROL_SELECTED: u32 = 16;
 // …`[PICKED, select, changed]`: the options whose selectedness the pointer changed, for the bindings to show
 // (form-fields.js `userPicked`); `[NOTIFY_PICKED, select]`: its `input` and `change` to fire.
 const PICKED: u32 = 11;
@@ -923,13 +1048,15 @@ const FIRE_DRAG: u32 = 7;
 const DRAG_END: u32 = 8;
 const BUBBLES: u32 = 1;
 const CANCELABLE: u32 = 2;
-// (…`number` a CARET's focus — 1 where the host is to be focused — or a COLLAPSE's offset)
+// (…`number` a CARET's focus — 1 where the host is to be focused — a COLLAPSE's offset, or a CONTROL_SELECTED's
+// `select` to fire)
 fn step_value<'s>(scope: &mut v8::PinScope<'s, '_>, step: Step, number: u32) -> v8::Local<'s, v8::Value> {
     let (kind, el) = match step {
         Step::Fire(f) => return fire_value(scope, f),
         Step::Focus(el) => (FOCUS, el),
         Step::Caret(el) => (CARET, el),
-        Step::Select(el) => (CARET, el),
+        Step::Select(el) | Step::Control(el, _) => (CARET, el),
+        Step::ControlSelected(control, _) => (CONTROL_SELECTED, control),
         Step::Collapse(node, _) => (COLLAPSE, node),
         Step::CollapseOutside(node, _) => (COLLAPSE_OUTSIDE, node),
         Step::Extend(node, _) => (EXTEND, node),
@@ -945,11 +1072,12 @@ fn step_value<'s>(scope: &mut v8::PinScope<'s, '_>, step: Step, number: u32) -> 
         | Step::PressOption(_)
         | Step::DragOption(_)
         | Step::ClickOption(_)
+        | Step::ControlCaret(..)
         | Step::NotifyPicked(None) => unreachable!("taken by the engine, or made with its drag"),
     };
     let kind = v8::Integer::new_from_unsigned(scope, kind).into();
     let el = crate::dom::node_value(scope, Some(el));
-    if matches!(step, Step::Caret(_) | Step::Select(_) | Step::Collapse(..) | Step::CollapseOutside(..) | Step::Extend(..) | Step::PressExtend(..)) {
+    if matches!(step, Step::Caret(_) | Step::Select(_) | Step::Control(..) | Step::ControlSelected(..) | Step::Collapse(..) | Step::CollapseOutside(..) | Step::Extend(..) | Step::PressExtend(..)) {
         let number = v8::Integer::new_from_unsigned(scope, number).into();
         return v8::Array::new_with_elements(scope, &[kind, el, number]).into();
     }
@@ -1106,6 +1234,11 @@ fn answer_next(scope: &mut v8::PinScope<'_, '_>, mut rv: v8::ReturnValue<'_, v8:
                     d.mouse.placing = Some(Placing::Drag);
                     0
                 }
+                Step::Control(control, drag) => {
+                    d.mouse.placing = Some(if drag { Placing::DragControl(control) } else { Placing::PressControl(control) });
+                    0
+                }
+                Step::ControlSelected(_, ranged) => u32::from(ranged),
                 Step::Collapse(_, offset) | Step::CollapseOutside(_, offset) | Step::Extend(_, offset) | Step::PressExtend(_, offset) => offset,
                 _ => 0,
             };
@@ -1229,7 +1362,7 @@ fn place_caret(scope: &mut v8::PinScope<'_, '_>, placing: Placing) {
     let host = match (placing, mouse.selecting) {
         (Placing::Press(host), _) => host,
         (Placing::Drag, Some(selecting)) => selecting.host,
-        (Placing::Drag, None) => return,
+        _ => return,
     };
     let element = |node: NodeId| if arena.is_element(node) { Some(node) } else { arena.parent_of(node) };
     let placeable = |el: NodeId| arena.editing_host(el) == host && (host.is_some() || holds_caret(arena, el, placing == Placing::Drag));
@@ -1253,6 +1386,28 @@ fn place_caret(scope: &mut v8::PinScope<'_, '_>, placing: Placing) {
         Step::Collapse
     };
     mouse.steps.push_front(place(node, offset));
+}
+// …in the value of a text control, where the pointer is in it: as it is pressed (`Placing::PressControl`), for the caret its
+// focus is followed by (`MousePointer::press_in_control`) — before the page hears of the press, whose listeners and `:focus`
+// style may move the text (Chrome and Firefox, 2026-12-25) — and as that press moves, the selection extended to there.
+fn place_in_control(scope: &mut v8::PinScope<'_, '_>, control: NodeId, drag: bool) {
+    let mouse = &crate::dom::dom(scope).mouse;
+    let (cid, (x, y)) = (mouse.cid, mouse.point);
+    if !crate::dom::dom(scope).arena.is_connected(control) {
+        return;
+    }
+    // (…at 0 where it shows no value: empty, its placeholder)
+    let (holder, at) = crate::text_geometry::caret_in(scope, cid, x, y, control);
+    let at = if holder == control { at } else { 0 };
+    let d = crate::dom::dom(scope);
+    if !drag {
+        d.mouse.pressed_at = at;
+        return;
+    }
+    let Some(ControlPress { selecting: InControl::From(start, end), .. }) = d.mouse.in_control else { return };
+    if let Some(step) = d.mouse.select_in_control(&mut d.arena, control, (start, end), at) {
+        d.mouse.steps.push_front(step);
+    }
 }
 // Is the viewport point (`x`, `y`) in `id`'s border box and outside its padding box?
 fn on_border(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> bool {
@@ -1301,8 +1456,14 @@ fn next_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
     } else if let Some(source) = d.mouse.reading.take() {
         read_press_text(scope, source);
     } else if let Some(placing) = d.mouse.placing.take() {
-        d.mouse.focus_selected |= canceled;
-        place_caret(scope, placing);
+        match placing {
+            Placing::PressControl(control) => place_in_control(scope, control, false),
+            Placing::DragControl(control) => place_in_control(scope, control, true),
+            Placing::Press(_) | Placing::Drag => {
+                d.mouse.focus_selected |= canceled;
+                place_caret(scope, placing);
+            }
+        }
     } else if let Some((ty, target)) = d.mouse.last_drag.take() {
         drag_fired(scope, ty, target, canceled);
     } else {

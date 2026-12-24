@@ -235,6 +235,13 @@
   It is scrolled to the option a script selects, too.
 - **The page's text can be selected by the mouse**: a click places the caret, a double click selects the word, and a drag
   or a click with Shift held selects up to the pointer, `selectstart` first.
+- **So can a text field's and a `<textarea>`'s, and a click in one places its caret where it lands**: `send_keys` after
+  `click` types there, where it typed at the end of the value. Capybara clicks an element's middle, so a field whose text
+  reaches there, or a `<textarea>` with several lines, takes what is typed amid its text; send `:end` first, or call
+  `send_keys` on the field without the click, to type at its end, and `set` replaces the value as before.
+- The up and down arrows move the caret of a text field to its ends, Page Up and Page Down that of a `<textarea>` by what
+  it shows, and the caret's keys work in a read-only control.
+- A click on an empty line of an editor, the first and the last included, places the caret on it.
 - **What is typed in or focused is scrolled into view**: `set`, `send_keys`, Tab, a click on a label and a reported
   validity problem centre the field in the page and in the scroller it is in. `focus()` of what has the focus already, or
   can't take it, scrolls nothing.

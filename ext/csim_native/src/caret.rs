@@ -215,14 +215,7 @@ impl RealmArena {
     pub(crate) fn caret_word(&self, node: NodeId, offset: u32) -> Option<(NodeId, u32, NodeId, u32)> {
         let (text, offset) = if self.get(node).is_some_and(is_text) { (node, offset) } else { (self.first_nonempty_text(node)?, 0) };
         let data = &self.get(text)?.data;
-        let mut start = (offset as usize).min(data.len());
-        let mut end = start;
-        while start > 0 && word_unit(data[start - 1]) {
-            start -= 1;
-        }
-        while end < data.len() && word_unit(data[end]) {
-            end += 1;
-        }
+        let (start, end) = word_at(data, offset as usize);
         let (mut from, mut to) = ((text, start as u32), (text, end as u32));
         if start == 0 {
             from = self.extend_word(text, false);
@@ -568,6 +561,14 @@ fn word_unit(u: u16) -> bool {
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     crate::dom::register(scope, ns, "caretWord", caret_word);
     crate::dom::register(scope, ns, "caretEdge", caret_edge);
+}
+
+// The word characters either side of `offset` in `text`: where they start and end.
+pub(crate) fn word_at(text: &[u16], offset: usize) -> (usize, usize) {
+    let (before, after) = text.split_at(offset.min(text.len()));
+    let back = before.iter().rev().take_while(|&&u| word_unit(u)).count();
+    let on = after.iter().take_while(|&&u| word_unit(u)).count();
+    (before.len() - back, before.len() + on)
 }
 
 // Whether the element is in an atom a caret is placed beside, never in (`CARET_VOID_TAGS`: it, or an element holding it —

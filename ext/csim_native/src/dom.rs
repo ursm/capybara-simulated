@@ -1148,6 +1148,8 @@ pub(crate) struct RealmArena {
     pub(crate) internal_attributes: crate::element_references::InternalAttributes,
     // Each text control's selection, once it has one (text_selection.rs).
     pub(crate) text_selections: rustc_hash::FxHashMap<NodeId, crate::text_selection::TextSelection>,
+    // …and the control a press focuses, with whether its selection was set since (pointer.rs `ControlPress`).
+    pub(crate) focusing_control: Option<(NodeId, bool)>,
     // The radio buttons that have been checked, by their name and form owner (element_state.rs `note_radio`) — kept so
     // the radio buttons' steps find the checked ones of a group in its size, not the tree's: the parser inserts a checked
     // radio a row, and a walk of the document for each was quadratic. An entry may since have been unchecked, renamed or

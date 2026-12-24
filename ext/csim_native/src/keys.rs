@@ -563,8 +563,8 @@ pub(crate) fn edit(
     Some((input_type, EDIT_TYPE))
 }
 // The caret a key moves in a typeable element (`motion`): to an edge of its line (Home / End — of the whole text with
-// Control), by a character (ArrowLeft / ArrowRight — by a word with Control), or a line over (ArrowUp / ArrowDown);
-// forward (End, ArrowRight, ArrowDown) or back, and extending the selection with Shift.
+// Control), by a character (ArrowLeft / ArrowRight — by a word with Control), a line over (ArrowUp / ArrowDown), or as many
+// as a textarea shows (PageUp / PageDown); forward (End, ArrowRight, ArrowDown, PageDown) or back, and extending the selection with Shift.
 pub(crate) const MOVE_LINE_EDGE: u32 = 1;
 pub(crate) const MOVE_CHAR: u32 = 2;
 pub(crate) const MOVE_LINE: u32 = 3;
@@ -572,12 +572,15 @@ pub(crate) const MOVE_FORWARD: u32 = 1 << 2;
 pub(crate) const MOVE_WHOLE: u32 = 1 << 3;
 pub(crate) const MOVE_WORD: u32 = 1 << 4;
 pub(crate) const MOVE_EXTEND: u32 = 1 << 5;
+pub(crate) const MOVE_PAGE: u32 = 1 << 6;
 
-// The caret motion the key `key` makes in `id` with `modifiers` held, 0 for none — no typeable element, a key that moves
-// nothing, or one with a chord it makes none with: Meta with Home or End, Alt or Meta with ArrowLeft or ArrowRight
-// (Control a word's), any of Control, Alt and Meta with ArrowUp or ArrowDown — Chrome on Linux.
+// The caret motion the key `key` makes in `id` with `modifiers` held, 0 for none — no typeable element, nor a read-only
+// text control, whose caret moves all the same (Chrome, Firefox) — a key that moves nothing, or one with a chord it makes none with: Meta with Home or End, Alt or Meta with ArrowLeft or ArrowRight
+// (Control a word's), any of Control, Alt and Meta with ArrowUp, ArrowDown, PageUp or PageDown — Chrome on Linux. (A page's
+// is a textarea's alone: Chrome moves the caret of no field, Firefox to its text's start or end.)
 pub(crate) fn motion(arena: &RealmArena, id: NodeId, key: &[u16], modifiers: u32) -> u32 {
-    if plan(arena, id, key, None, modifiers) & TYPEABLE == 0 {
+    let plan = plan(arena, id, key, None, modifiers);
+    if plan & TYPEABLE == 0 && !read_only_text(arena, id) {
         return 0;
     }
     let is = |name: &str| is_units(key, name);
@@ -587,7 +590,10 @@ pub(crate) fn motion(arena: &RealmArena, id: NodeId, key: &[u16], modifiers: u32
     } else if is("ArrowLeft") || is("ArrowRight") {
         (if held(ALT | META) { 0 } else { MOVE_CHAR | if held(CTRL) { MOVE_WORD } else { 0 } }, is("ArrowRight"))
     } else if is("ArrowUp") || is("ArrowDown") {
-        (if held(CTRL | ALT | META) { 0 } else { MOVE_LINE }, is("ArrowDown"))
+        // (…which step a number field's value)
+        (if held(CTRL | ALT | META) || plan & STEP != 0 { 0 } else { MOVE_LINE }, is("ArrowDown"))
+    } else if (is("PageUp") || is("PageDown")) && arena.get(id).is_some_and(|n| n.is_html_named("textarea")) {
+        (if held(CTRL | ALT | META) { 0 } else { MOVE_LINE | MOVE_PAGE }, is("PageDown"))
     } else {
         (0, false)
     };
@@ -595,6 +601,12 @@ pub(crate) fn motion(arena: &RealmArena, id: NodeId, key: &[u16], modifiers: u32
         return 0;
     }
     kind | if forward { MOVE_FORWARD } else { 0 } | if held(SHIFT) { MOVE_EXTEND } else { 0 }
+}
+// Whether `id` is a text control no user edits but may select in: a read-only one, not disabled.
+pub(crate) fn read_only_text(arena: &RealmArena, id: NodeId) -> bool {
+    arena.get(id).is_some_and(|n| {
+        (n.is_html_named("textarea") || (n.is_html_named("input") && n.input_has(crate::input_types::TYPED))) && n.is_read_only() && !arena.is_actually_disabled(id)
+    })
 }
 // Whether `units` are one character: one code point, a surrogate pair's two units among them.
 fn one_character(units: &[u16]) -> bool {
@@ -1216,7 +1228,7 @@ fn named_key(name: &[u16]) -> Option<Token> {
 
 // The keys that move the caret by lines, which carry what the last of them left (layout.js `forgetCaretMove`).
 fn line_key(key: &[u16]) -> bool {
-    ["ArrowUp", "ArrowDown", "Home", "End"].iter().any(|k| is_units(key, k))
+    ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].iter().any(|k| is_units(key, k))
 }
 
 impl KeyGesture {
@@ -1325,11 +1337,14 @@ impl KeyGesture {
                     self.tell(Step::CloseRequest(self.to));
                 }
                 // ArrowDown / ArrowUp on a combobox: its datalist shown, where it is not (dom-nodes.js
-                // `showComboboxDatalist`, as its focus shows it).
+                // `showComboboxDatalist`, as its focus shows it) — and its caret moved as any field's (Chrome, Firefox),
+                // a number's value not stepped.
                 if p.plan & COMBOBOX_SHOW != 0 {
                     self.tell(Step::ComboboxShow(self.to));
-                    p.at = PressAt::KeyUp;
-                    return;
+                    if p.plan & STEP != 0 {
+                        p.at = PressAt::KeyUp;
+                        return;
+                    }
                 }
                 // A key of a select's own: its options picked or toggled (validity.rs `optionKey`).
                 if p.plan & OPTION_KEY != 0 {
