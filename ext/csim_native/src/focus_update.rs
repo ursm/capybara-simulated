@@ -445,16 +445,20 @@ fn flush_autofocus_candidates(scope: &mut v8::PinScope<'_, '_>, realm: i32) -> O
 
 // HTML "scroll to the fragment"'s focus for realm `cid`'s document, its target element just set: "Run the focusing steps
 // for target, with the Document's viewport as the fallback target. Move the sequential focus navigation starting point to
-// target." — a link to a fragment taking the focus from the link (Chrome, Firefox).
+// target." — a link to a fragment taking the focus from the link (Chrome, Firefox). (…the viewport of a document the focus
+// is not in, a frame's, taking it from none: Chrome and Firefox both, where the steps as HTML writes them would bring the
+// focus into the frame, out of the field its parent has focused.)
 pub(crate) fn fragment_focus(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<()> {
     let arena = &crate::dom::dom(scope).arena;
     let doc = arena.realm_document(cid)?;
     let target = arena.target_element_of(cid, doc)?;
-    let area = match crate::focus::focus_target_of(scope, target)? {
-        Some(_) => Target::Element(target),
-        None => Target::Viewport(cid),
-    };
-    focusing_steps(scope, area, By::Script)?;
+    let focusable = crate::focus::focus_target_of(scope, target)?.is_some();
+    let arena = &crate::dom::dom(scope).arena;
+    if focusable {
+        focusing_steps(scope, Target::Element(target), By::Script)?;
+    } else if arena.window_focus_chain(arena.top_level_realm(cid)).contains(&cid) {
+        focusing_steps(scope, Target::Viewport(cid), By::Script)?;
+    }
     crate::dom::dom(scope).arena.enter(cid).focus_start = Some(crate::focus::StartingPoint::Node(target));
     Some(())
 }

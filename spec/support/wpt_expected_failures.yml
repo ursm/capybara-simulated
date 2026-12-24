@@ -17,9 +17,6 @@
 FileAPI/url/sandboxed-iframe.html:
 - Blob URL fragment is implemented.
 - Blob URLs can be used in iframes, and are treated same origin
-FileAPI/url/url-in-tags.window.js:
-- Blob URL fragment is implemented.
-- "[harness] TIMEOUT"
 IndexedDB/back-forward-cache-open-connection.window.js:
 - back-forward-cache-open-connection
 IndexedDB/back-forward-cache-open-transaction.window.js:
@@ -7781,12 +7778,8 @@ css/css-scroll-anchoring/abspos-in-multicol-002.html:
 - Anchoring with text wrapping changes.
 css/css-scroll-anchoring/abspos-in-multicol-003.html:
 - Anchoring with text wrapping changes.
-css/css-scroll-anchoring/fragment-scrolling-anchors.html:
-- Verify scroll anchoring interaction with fragment scrolls
 css/css-scroll-anchoring/fullscreen-crash.html:
 - "[crashtest] never dropped test-wait"
-css/css-scroll-anchoring/history-restore-anchors.html:
-- Verify scroll anchoring interaction with history restoration
 css/css-scroll-anchoring/reading-scroll-forces-anchoring.html:
 - Reading scroll position forces scroll anchoring adjustment.
 - "[harness] ERROR"
@@ -60485,6 +60478,80 @@ hr-time/performance-tojson.html:
 hr-time/test_cross_frame_start.html:
 - Child and parent time bases are correct
 - Child created at least 1 second after parent
+html/browsers/browsing-the-web/history-traversal/001.html:
+- pageshow event from traversal
+html/browsers/browsing-the-web/history-traversal/browsing_context_name_cross_origin.html:
+- Restoring window.name on cross-origin history traversal
+html/browsers/browsing-the-web/history-traversal/browsing_context_name_cross_origin_2.html:
+- Restoring window.name on cross-origin history traversal
+html/browsers/browsing-the-web/history-traversal/browsing_context_name_cross_origin_3.html:
+- Restoring window.name on cross-origin history traversal
+html/browsers/browsing-the-web/history-traversal/document-state.https.html:
+- A navigation's initiator origin and referrer are stored in the document state and
+  used in the document repopulation case
+- A navigation's initiator origin and referrer are stored in the document state and
+  used on location.reload()
+html/browsers/browsing-the-web/history-traversal/pagereveal/order-in-bfcache-restore-iframe.html:
+- "[harness] ERROR"
+- "[harness] no subtests"
+html/browsers/browsing-the-web/history-traversal/pagereveal/order-in-bfcache-restore.html:
+- "[harness] ERROR"
+- "[harness] no subtests"
+html/browsers/browsing-the-web/history-traversal/pagereveal/order-in-new-document-navigation-iframe.html:
+- pagereveal event fires and in correct order on new-document navigation in an iframe
+html/browsers/browsing-the-web/history-traversal/pagereveal/order-in-new-document-navigation.html:
+- pagereveal event fires and in correct order on new-document navigation
+html/browsers/browsing-the-web/history-traversal/pagereveal/order-in-prerender-activation.https.html:
+- "[harness] ERROR"
+- "[harness] no subtests"
+html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-cross-origin.sub.html:
+- "[harness] ERROR"
+- pageswap on navigation from script
+html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-iframe.html:
+- "[harness] ERROR"
+html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-initial-navigation.html:
+- "[harness] ERROR"
+html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-push-from-click.html:
+- "[harness] ERROR"
+- pageswap on navigation from user click
+html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-push-navigation-hidden-document.html:
+- "[harness] TIMEOUT"
+- pageswap on navigation from script
+html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-push-navigation.html:
+- "[harness] ERROR"
+- pageswap on navigation from script
+html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-push-with-cross-origin-redirect.sub.html:
+- "[harness] TIMEOUT"
+- pageswap on navigation with same-origin redirect
+html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-push-with-redirect.html:
+- "[harness] ERROR"
+- pageswap on navigation with same-origin redirect
+html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-reload-navigation.html:
+- "[harness] ERROR"
+- pageswap on replace navigation from script
+html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-replace-navigation.html:
+- "[harness] ERROR"
+- pageswap on replace navigation from script
+html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-replace-with-cross-origin-redirect.sub.html:
+- "[harness] TIMEOUT"
+- pageswap on navigation with same-origin redirect
+? html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-traverse-navigation-cross-origin-redirect-no-bfcache.https.sub.html
+: - "[harness] TIMEOUT"
+  - pageswap on traverse navigation from script
+html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-traverse-navigation-no-bfcache.https.html:
+- "[harness] TIMEOUT"
+- pageswap on traverse navigation from script
+html/browsers/browsing-the-web/history-traversal/srcdoc/consecutive-srcdoc.html:
+- "[harness] TIMEOUT"
+- changing srcdoc does a replace navigation since the URL is still about:srcdoc
+- changing srcdoc to about:srcdoc#yo then another srcdoc does two push navigations
+  and we can navigate back
+html/browsers/browsing-the-web/history-traversal/srcdoc/srcdoc-history-entries.html:
+- "[harness] TIMEOUT"
+- 'srcdoc history entries: the container window navigates'
+- 'srcdoc history entries: the iframe itself navigates'
+html/browsers/browsing-the-web/history-traversal/window-name-after-cross-origin-main-frame-navigation.sub.html:
+- window.name should equal "" after a cross-origin main frame navigation
 html/browsers/browsing-the-web/navigating-across-documents/009.html:
 - 'Link with onclick form submit to javascript url with document.write and href navigation '
 - "[harness] TIMEOUT"
@@ -60691,8 +60758,6 @@ html/browsers/history/the-location-interface/location-prototype-setting-goes-cro
   DOMException'
 - 'Became cross-origin via document.domain: the prototype is now null'
 - 'Became cross-origin via document.domain: the prototype must still be null'
-html/browsers/history/the-location-interface/location_hash.html:
-- Setting location.hash on srcdoc iframe
 html/browsers/history/the-location-interface/location_port.html:
 - location port
 html/browsers/history/the-location-interface/location_replace_session_history.html:
@@ -60705,19 +60770,6 @@ html/browsers/history/the-location-interface/reload_document_write_onload.html:
 html/browsers/history/the-location-interface/replace-with-nested-iframe.html:
 - Browser sends Referer header when location.replace is called in iframe document
   on another nested iframe element
-html/browsers/history/the-location-interface/same-hash.html:
-- Using location.assign("about:srcdoc#te%3Cst") must reset scroll position
-- Using location.assign("about:srcdoc#te%3cst") must reset scroll position
-- Using location.assign("about:srcdoc#te<st") must reset scroll position
-- Using location.hash = "#te%3Cst" must not reset scroll position
-- Using location.hash = "#te%3cst" must reset scroll position
-- Using location.hash = "#te<st" must not reset scroll position
-- Using location.hash = "te%3Cst" must not reset scroll position
-- Using location.hash = "te%3cst" must reset scroll position
-- Using location.hash = "te<st" must not reset scroll position
-- Using location.href = "about:srcdoc#te%3Cst" must reset scroll position
-- Using location.href = "about:srcdoc#te%3cst" must reset scroll position
-- Using location.href = "about:srcdoc#te<st" must reset scroll position
 html/browsers/history/the-location-interface/scripted_click_location_assign_during_load.html:
 - location.assign with click during load
 html/browsers/origin/cross-origin-objects/cross-origin-due-to-document-domain-only.html:
@@ -62189,6 +62241,15 @@ html/editing/dnd/platform/mousedown-drag-select-input-display-change.html:
 - text click after selecting some characters should collapse selection to middle of
   the value
 - text selection drag should still work when mousedown a display change
+html/editing/the-hidden-attribute/beforematch-scroll-to-text-fragment.html:
+- Verifies that beforematch is only fired on elements targeted by a text fragment
+  when there is both a text fragment and an element fragment.
+- Verifies that the beforematch event bubbles with scroll to text fragment.
+- Verifies that the beforematch event is fired on the matching element of a ScrollToTextFragment
+  navigation.
+html/editing/the-hidden-attribute/hidden-until-found-text-fragment.html:
+- Verifies that the beforematch event is fired on the matching element of a ScrollToTextFragment
+  navigation.
 html/interaction/focus/document-level-focus-apis/document-has-system-focus.html:
 - Top-level document receives blur/focus events and loses system focus during opening/closing
   of a popup
@@ -62381,8 +62442,6 @@ html/semantics/forms/the-input-element/color.window.js:
 html/semantics/forms/the-input-element/input-type-change-value.html:
 - With focus
 - Without focus
-html/semantics/forms/the-input-element/radio-focused-and-scrolled-into-view.html:
-- Focusing offscreen radio via keyboard should scroll it into view
 html/semantics/forms/the-input-element/range-list-nonexistent.html:
 - "== html/semantics/forms/the-input-element/range-tick-marks-05-ref.html"
 html/semantics/forms/the-input-element/selection-pointer.html:
@@ -62727,8 +62786,6 @@ html/semantics/forms/the-select-element/show-picker-being-rendered.html:
 - select showPicker() throws when not being rendered
 html/semantics/forms/the-textarea-element/textarea-placeholder-lineheight.html:
 - Bounding rect height for textarea must be the same as line-height
-html/semantics/interactive-elements/the-details-element/auto-expand-details-element-fragment.html:
-- auto-expand-details-element-fragment
 html/semantics/interactive-elements/the-details-element/details-toggle-source.html:
 - 'ToggleEvent.source on <details> elements: click details.'
 html/semantics/interactive-elements/the-dialog-element/backdrop-descendant-selector.html:
@@ -63992,9 +64049,6 @@ shadow-dom/focus/click-focus-slot-ancestor.html:
 - Select on non-focusable non-editable slot in a contenteditable shadow DOM and inside
   focusable div will select text
 - Select on non-focusable slot inside focusable div will select text
-shadow-dom/focus/focus-scroll-under-delegatesFocus.html:
-- "[harness] TIMEOUT"
-- delegatesFocus shouldn't cause extra focus steps
 shadow-dom/focus/focus-slot-box-generated-tabindex-0.html:
 - slot with tabindex=0 that generates a box should be focusable
 shadow-dom/focus/text-selection-with-delegatesFocus-on-slotted-content.html:
@@ -64018,23 +64072,6 @@ shadow-dom/offsetParent-across-shadow-boundaries.html:
 - offsetParent must return the fixed position containing block of a fixed element
   when the context object is assigned to a slot within a fixed containing block in
   shadow tree of open mode
-shadow-dom/scroll-to-the-fragment-in-shadow-tree.html:
-- The user agent scroll to the fragment when there is an anchor element with a name
-  attribute exactly equal to the decoded fragid
-- The user agent scroll to the fragment when there is an element with an ID exactly
-  equal to the decoded fragid
-- The user agent should scroll to an anchor element with a name attribute exactly
-  equal to the decoded fragid in the document tree even if there was another element
-  with the same ID inside a closed shadow tree earlier in tree order
-- The user agent should scroll to an anchor element with a name attribute exactly
-  equal to the decoded fragid in the document tree even if there was another element
-  with the same ID inside an open shadow tree earlier in tree order
-- The user agent should scroll to an element with an ID exactly equal to the decoded
-  fragid in the document tree even if there was another element with the same ID inside
-  a closed shadow tree earlier in tree order
-- The user agent should scroll to an element with an ID exactly equal to the decoded
-  fragid in the document tree even if there was another element with the same ID inside
-  an open shadow tree earlier in tree order
 shadow-dom/wheel-event-related-target.html:
 - wheel relatedTarget should be retargeted to shadow host when entering shadow DOM
 streams/readable-streams/global.html:

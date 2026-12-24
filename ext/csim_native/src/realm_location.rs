@@ -183,6 +183,10 @@ impl RealmLocation {
         let decoded = percent_encoding::percent_decode_str(raw).decode_utf8_lossy();
         if decoded == raw { vec![raw.to_owned()] } else { vec![raw.to_owned(), decoded.into_owned()] }
     }
+    // Whether the target fragment is the URL's still: a `pushState` since moves the URL alone.
+    pub(crate) fn is_at_target(&self) -> bool {
+        self.target_hash.as_ref().is_none_or(|hash| *hash == self.parts[HASH])
+    }
 }
 
 impl RealmArena {
@@ -201,12 +205,18 @@ impl RealmArena {
             self.set_target(doc, fragments);
         }
     }
+    // …and the URL's own again, a script having written its document anew.
+    pub(crate) fn retarget_to_url(&mut self, doc: NodeId) {
+        self.location.target_hash = None;
+        self.retarget(Some(doc), None);
+    }
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     register(scope, ns, "locationPart", location_part);
     register(scope, ns, "setLocationURL", set_location_url);
     register(scope, ns, "setTargetHash", set_target_hash);
+    register(scope, ns, "scrollToFragment", scroll_to_fragment_op);
     register(scope, ns, "documentOrigin", document_origin);
     register(scope, ns, "opaqueOriginCause", opaque_origin_cause);
     register(scope, ns, "frameOrigins", frame_origins_op);
@@ -754,8 +764,7 @@ fn set_location_url(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 
 // __dom.setTargetHash(docNid[, hash]) — the realm's target fragment is `hash`, as `location.hash` spells it (none: the
 // one it has, the URL's until something scrolled to one), and its document's target (-1: none in the arena yet) the
-// element it indicates — which a fragment navigation, given its `hash`, focuses as it scrolls to it
-// (focus_update.rs `fragment_focus`).
+// element it indicates — which a traversal, given its `hash`, focuses (focus_update.rs `fragment_focus`), as Chrome's does.
 fn set_target_hash(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let doc = nid_arg(scope, &args, 0);
     let hash = (!args.get(1).is_undefined()).then(|| args.get(1).to_rust_string_lossy(scope));
@@ -765,6 +774,19 @@ fn set_target_hash(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     if navigated {
         crate::focus_update::fragment_focus(scope, cid);
     }
+}
+
+// __dom.scrollToFragment(docNid, hash) — the realm's document navigated to a fragment of its own, `hash` as `location.hash`
+// spells it: its target fragment that, and scrolled to (document_scroll.rs `scroll_to_fragment`) — to the top of the
+// document for an empty one, and for a "top" of any case that names no element (HTML "indicated part").
+fn scroll_to_fragment_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let doc = nid_arg(scope, &args, 0);
+    let hash = args.get(1).to_rust_string_lossy(scope);
+    let cid = realm_id(scope);
+    let arena = realm(scope, cid);
+    arena.retarget(doc, Some(hash));
+    let top = arena.location.target_fragments().last().is_none_or(|decoded| decoded.eq_ignore_ascii_case("top"));
+    crate::document_scroll::scroll_to_fragment(scope, cid, top);
 }
 
 // An origin's effective domain (HTML §7.5.2): `domain`, the one a `document.domain` write set, else its host — None

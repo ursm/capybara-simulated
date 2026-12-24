@@ -145,9 +145,14 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 // first, by the caller.
 pub(crate) fn scroll_move(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, to: [Option<f64>; 2]) -> bool {
     let moved = move_offset(scope, cid, id, to, true);
-    // (…by something other than anchoring: the anchor it kept is selected again, scroll_anchoring.rs)
+    // (…by something other than anchoring: the anchor it kept is selected again, scroll_anchoring.rs — and where its load
+    // scrolled the viewport to, it is no more: document_scroll.rs)
     if moved {
-        crate::dom::realm(scope, cid).scroll_anchors.forget(id);
+        let arena = crate::dom::realm(scope, cid);
+        arena.scroll_anchors.forget(id);
+        if viewport_box(arena, cid) == Some(id) {
+            arena.load_scrolled = None;
+        }
     }
     moved
 }
@@ -207,7 +212,7 @@ fn scroll_element(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, to: [O
 // …and of the box that keeps an offset itself — the root for the VIEWPORT, which is what the window's scrolls and a
 // driver's move whatever element is the document's scrolling element: one there is none of (a quirks page whose body
 // scrolls itself) scrolls all the same (Chrome: `scrollY` 500 after `scrollTo(0, 500)`).
-fn scroll_box(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, to: [Option<f64>; 2], by: bool) {
+pub(crate) fn scroll_box(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, to: [Option<f64>; 2], by: bool) {
     if crate::walk_ops::lay_out_realm(scope, cid).is_err() {
         return;
     }
@@ -286,8 +291,14 @@ fn scroll_viewport_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
         scroll_box(scope, cid, root, to, by);
     }
 }
-fn viewport_box(arena: &RealmArena, cid: i32) -> Option<NodeId> {
+pub(crate) fn viewport_box(arena: &RealmArena, cid: i32) -> Option<NodeId> {
     document_element(arena, arena.realm_document(cid)?)
+}
+impl RealmArena {
+    // Where the viewport of realm `cid`'s document is scrolled to, as it stands.
+    pub(crate) fn viewport_offset(&self, cid: i32) -> [f64; 2] {
+        viewport_box(self, cid).and_then(|root| self.get(root)).map_or([0.0; 2], |root| root.scroll)
+    }
 }
 // __dom.scrollOffset(nid, axis) -> the element's `scrollLeft` (`axis` 0) or `scrollTop` (1): the offset of the box it is
 // kept on (`scroll_holder`, `settled_offset`), 0 where a browser keeps none.

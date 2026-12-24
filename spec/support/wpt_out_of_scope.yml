@@ -38944,15 +38944,6 @@ css/css-scroll-anchoring/dirty-contents-reselect-anchor.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-css/css-scroll-anchoring/ignore-adjustments-while-scrolling-to-anchor.tentative.html:
-- name: Ignore scroll position adjustments during smooth scrolling to anchor
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
-- name: "[harness] TIMEOUT"
-  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
-    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
-    path/suffix. CLAUDE.md rule 1.
 css/css-shadow/host-has-002.tentative.html:
 - name: "== css/reference/ref-filled-green-100px-square-only.html"
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux

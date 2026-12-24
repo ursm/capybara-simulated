@@ -93,6 +93,13 @@
 - A disabled control's computed colours, a list box's selected option's, and a `<textarea>`'s `resize: both` are the ones
   Chrome reports.
 
+### Navigation
+
+- **A link to a fragment scrolls to it**, as `location.hash` and a page loaded at one do: a `scroll` listener runs, a
+  closed `<details>` or `hidden="until-found"` around the target opens (`beforematch`), and `#top` goes to the top.
+- **Going back, forward and reloading restore the scroll position** of the page, unless `history.scrollRestoration` is
+  `manual`; not yet those of the frames in it.
+
 ### Page APIs
 
 - `ResizeObserver` gives an SVG element its bounding box, not 0x0, and has no false "loop completed" error for a target

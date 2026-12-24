@@ -98,6 +98,10 @@ impl Lifecycle {
     fn update_readiness(&mut self, ready: u32) -> bool {
         std::mem::replace(&mut self.ready, ready) != ready
     }
+    // Whether a script opened it (`document.open()`).
+    pub(crate) fn is_opened(&self) -> bool {
+        self.opened
+    }
     // HTML "the end" step 3: `interactive` from `loading` — whether that changed its readiness (none of a document past it).
     pub(crate) fn the_end(&mut self) -> bool {
         self.ready == READY_LOADING && self.update_readiness(READY_INTERACTIVE)
@@ -538,6 +542,7 @@ fn load_phase(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, phase: u3
     match phase {
         PHASE_MUTED => step(DOC_LOAD_ASK_PARENT, PHASE_FIRED),
         PHASE_FIRE => {
+            crate::document_scroll::scroll_loaded(scope, cid);
             lifecycle_of(scope, doc).load_firing = true;
             let arena = &mut crate::dom::dom(scope).arena;
             if let Some(parent) = arena.parent_realm(cid) {

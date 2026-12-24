@@ -1,5 +1,6 @@
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
+require_relative 'support/poll_until'
 
 # The focus update steps as the engine runs them (focus_update.rs): what moves the focus, what blurs and focuses on the
 # way, and when. Each figure Chrome's (2026-11-27) unless said otherwise.
@@ -105,6 +106,20 @@ RSpec.describe 'Focus update steps' do
     expect(session.evaluate_script('[location.hash, document.activeElement.tagName]')).to eq(['#t', 'BODY'])
     session.find(:css, 'body').send_keys(:tab)
     expect(session.evaluate_script('document.activeElement.id')).to eq('after')
+  end
+
+  # (…the viewport of a document the focus is not in takes it from none: Chrome 159 and Firefox 162, for a frame loaded at a
+  # fragment and one navigated to one.)
+  it 'leaves the focus with a field when a frame scrolls to what takes none' do
+    frame   = '<!doctype html><meta charset=utf-8><div style="height:2000px"></div><p id=t>t'
+    parent  = '<!doctype html><meta charset=utf-8><input id=o><iframe id=f></iframe><script>o.focus(); f.src = "/f#t"</script>'
+    session = simulated_session(->(env) { [200, {'content-type' => 'text/html'}, [env['PATH_INFO'] == '/f' ? frame : parent]] })
+    state   = '[document.activeElement.id, document.hasFocus(), frames[0].document.hasFocus(), frames[0].scrollY > 0]'
+    session.visit('/')
+    poll_until { session.evaluate_script('frames[0].scrollY > 0') }
+    expect(session.evaluate_script(state)).to eq(['o', true, false, true])
+    session.execute_script("frames[0].scrollTo(0, 0); frames[0].location.hash = ''; frames[0].location.hash = 't'")
+    expect(session.evaluate_script(state)).to eq(['o', true, false, true])
   end
 
   # A `focus` listener's own focus move ends the steps before `focusin` (Chrome, Firefox): a focus trap's `onfocus`.

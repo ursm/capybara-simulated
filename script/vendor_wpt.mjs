@@ -195,6 +195,11 @@ const TREES = [
   'html/cross-origin-opener-policy',   // COOP: browsing context group switches, the policy a document of no headers
                                        // inherits, cross-origin isolation (coop.rs). Its reporting/ subtree is the
                                        // Reporting API's, not built yet: `EXCLUDED_PREFIXES`.
+  'html/browsers/browsing-the-web/scroll-to-fragid', // HTML "scroll to the fragment": which element a fragment names, where it is
+                                       // scrolled to in each writing mode, the focus it takes and `:target`
+  'html/browsers/browsing-the-web/history-traversal', // what a traversal restores and fires: `popstate`, the scroll position
+                                       // (persisted-user-state-restoration/), `hashchange`, `window.name`, an entry's document state
+  'html/editing/the-hidden-attribute', // `hidden`, and `hidden=until-found` revealed by a fragment navigation (`beforematch`)
   'html/browsers/browsing-the-web/navigating-across-documents', // navigation: the initial about:blank, replace,
                                        // javascript: URLs, the source / target of a navigation
   'eventsource',                       // EventSource (HTML §9.2) — the server-sent events Mastodon and Turbo-ish
