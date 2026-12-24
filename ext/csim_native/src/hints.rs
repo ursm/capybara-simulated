@@ -209,9 +209,14 @@ pub(crate) fn own_hints(node: &NodeData, container: &[Option<String>; 2], out: &
             }
         }
     }
-    // …and the width / height pair is its natural aspect ratio (§15.4.1 "maps to the aspect-ratio property").
+    // …and the width / height pair is its natural aspect ratio (§15.4.3 "maps to the aspect-ratio property") — a canvas's the
+    // integers its bitmap is sized by.
     if matches!(tag, "img" | "video" | "canvas") || input_image {
-        let pair = (attr("width").and_then(number_dimension), attr("height").and_then(number_dimension));
+        let side = |name| {
+            let value = attr(name)?;
+            if tag == "canvas" { crate::validity::parse_non_negative(value).map(|n| n.to_string()) } else { number_dimension(value) }
+        };
+        let pair = (side("width"), side("height"));
         if let (Some(w), Some(h)) = pair {
             decl("aspect-ratio", &format!("auto {w} / {h}"));
         }

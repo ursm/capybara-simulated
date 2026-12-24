@@ -546,4 +546,34 @@ RSpec.describe 'flex sizing' do
       '<div style="display:flex;flex-wrap:wrap;height:120px"><div class="m" style="height:stretch;width:10px"></div><div style="height:60px;width:10px"></div></div>' => [[0, 0, 10, 120]]
     )
   end
+
+  # §9.2 step 3 B: a `flex-basis: content` item of a definite height starts at the width its ratio makes of that, and §4.5: that
+  # width is what its content suggests its automatic minimum be. Chrome's and Firefox's figures.
+  it 'sizes a content basis and an automatic minimum by the ratio of a definite height' do
+    expect_boxes(
+      '<div style="display:flex"><div class="m" style="flex-basis:content;height:50px;aspect-ratio:1;min-width:0"></div><div class="m" style="flex-basis:content;height:50px;aspect-ratio:1;width:20px;min-width:0"></div><div class="m" style="flex-basis:content;height:20px;aspect-ratio:1"><div style="width:50px"></div></div></div>' =>
+        [[0, 0, 50, 50], [50, 0, 50, 50], [100, 0, 50, 20]],
+      '<div style="display:flex;width:0"><div class="m" style="aspect-ratio:1;width:100px;height:100px"></div></div>' =>
+        [[0, 0, 100, 100]],
+      '<div style="display:flex;width:0"><div class="m" style="aspect-ratio:1;width:50px;height:100px"></div></div>' =>
+        [[0, 0, 50, 100]]
+    )
+  end
+
+  # A table's `flex-basis: content` is its max-content width. Chrome's and Firefox's figures.
+  it 'sizes a table of a content basis by its columns' do
+    expect_boxes(
+      '<div style="display:flex"><table class="m" cellspacing="0" cellpadding="0" style="flex:0 1 content;width:200px"><tr><td>aaa bb</td></tr></table><i class="m">x</i></div>' =>
+        [[0, 0, 58, 22], [58, 0, 10, 22]]
+    )
+  end
+
+  # A row's item asks its content's widths twice over, for its contribution and for a keyword bound of it: once each however
+  # deep it is, where every level doubling them took minutes at this depth.
+  it 'sizes rows nested deep in one pass' do
+    level = '<div style="display: flex; flex: 1 1 100px; width: 90px; max-width: max-content">'
+    s     = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, ["<!DOCTYPE html>#{level * 40}a#{'</div>' * 40}"]] })
+    s.visit '/'
+    expect(s.evaluate_script('document.querySelector("div").offsetHeight')).to be > 0
+  end
 end

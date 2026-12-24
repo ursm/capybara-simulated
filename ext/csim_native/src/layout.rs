@@ -806,7 +806,7 @@ impl Input {
             && flex_basis_frac.bit_eq(&o.flex_basis_frac)
             && flex_basis_math.bit_eq(&o.flex_basis_math)
             && pct_sizes.bit_eq(&o.pct_sizes)
-            && stretch_sizes == &o.stretch_sizes
+            && stretch_sizes.bit_eq(&o.stretch_sizes)
             && pct_px.bit_eq(&o.pct_px)
             && pct_math.bit_eq(&o.pct_math)
             && edge_frac.bit_eq(&o.edge_frac)
@@ -861,7 +861,7 @@ impl Input {
             && first_line.bit_eq(&o.first_line)
             && table_fixed.bit_eq(&o.table_fixed)
             && flex_stretch.bit_eq(&o.flex_stretch)
-            && stretches_auto_cross == &o.stretches_auto_cross
+            && stretches_auto_cross.bit_eq(&o.stretches_auto_cross)
             && flex_dir_reverse.bit_eq(&o.flex_dir_reverse)
             && replaced.bit_eq(&o.replaced)
             && lays_out_children.bit_eq(&o.lays_out_children)
@@ -1102,8 +1102,9 @@ impl Input {
             return n;
         }
         n.height = h;
-        // (…the automatic minimum only where `min-height` is `auto`: a `min-height: 0` box keeps its ratio)
-        n.height_is_floor = !n.scroll_container() && n.has_automatic_min_h();
+        // (…the automatic minimum only where `min-height` is `auto`: a `min-height: 0` box keeps its ratio, and so does one of
+        // `min-height: min-content`, that being the size its ratio makes it)
+        n.height_is_floor = !n.scroll_container() && n.has_automatic_min_h() && n.height_bound_kw[0] == 0;
         n
     }
     // The border-box height its contents' flow came to, or the one size containment gives it in its place.
@@ -1575,9 +1576,10 @@ impl Input {
     fn content_bound(&self, k: usize) -> bool {
         matches!(self.bound_kw[k], 1..=3)
     }
-    // …and its `min-height` / `max-height` likewise.
+    // …and its `min-height` / `max-height` likewise — but of a box of a preferred aspect ratio, whose height of its content is
+    // the one its ratio makes: no bound of the height its content comes to.
     fn content_height_bound(&self, k: usize) -> bool {
-        matches!(self.height_bound_kw[k], 1..=3)
+        matches!(self.height_bound_kw[k], 1..=3) && !(self.aspect > 0.0 && !self.replaced)
     }
     // The least and the most its border box may be across (NaN = no bound), a content keyword's being what its ratio makes
     // of its height (`content_bound`) — but on a replaced box, whose ratio may be its natural one.
@@ -6285,7 +6287,7 @@ fn orthogonal_inline_size(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_te
         let (imin, imax) = frame_widths(i, inputs, runs, run_texts, grids, children)?;
         keyword_width(if n.width_kw == 0 { 3 } else { n.width_kw }, imin, imax, room, n.pct_edges_x())
     };
-    Some(own_used_width(&n, auto))
+    Some(own_ratio_floor(i, own_used_width(&n, auto), inputs, runs, run_texts, grids, children))
 }
 // …and what such a root contributes to its parent's intrinsic widths: its block size.
 fn orthogonal_contribution(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Widths {
@@ -6790,6 +6792,9 @@ fn measure_contents(
         // …and the text the control SHOWS, as lines inside it.
         if n.run_count > 0 {
             control_lines(i, &n, w, chrome, runs, run_texts, boxes, failed);
+        } else if n.keeps_line {
+            let [left, top] = [n.bl + n.pl, n.bt + n.pt];
+            boxes[i].line_rect = Some([left, top, left, top + n.strut_lh]);
         }
         let top = CMargin::of(Input::m(n.mt));
         return MInfo::apart(top, CMargin::of(Input::m(n.mb)));
@@ -7810,7 +7815,13 @@ fn flex_row_sizes(
             // go on whole, where `intrinsic_widths` already carries the basis-less ones. Using `content_intrinsic`
             // for BOTH loses the per-display dispatch a nested flex / grid / table item needs (it would be
             // measured as a stack of blocks) — two css-flexbox WPT tests caught exactly that.
-            if k.flex_basis_kw == 1 {
+            // (…through its preferred aspect ratio where its height is definite, §9.2 step 3 B)
+            if let Some(w) = ratio_width(&k).filter(|_| k.flex_basis_kw == 1) {
+                content_based[p] = false;
+                w
+            } else if k.flex_basis_kw == 1 && k.display == DISPLAY_TABLE {
+                table_intrinsic_widths(c, inputs, runs, run_texts, grids, children)?.1 + k.pct_edges_x()
+            } else if k.flex_basis_kw == 1 {
                 content_intrinsic(c, inputs, runs, run_texts, grids, children)?.1 + edges
             } else {
                 let (min, max) = intrinsic_widths(c, inputs, runs, run_texts, grids, children)?;
@@ -8250,16 +8261,39 @@ fn flex_column_sizes(
         }
         Some(heights)
     };
+    // An item neither stretched nor of a width of its own is as wide as its ratio makes of the height it flexed to (Chrome and
+    // Firefox: a `flex: 1; align-self: start` 20x10 canvas is 120 wide in a 60px column) — and as it is of itself at the
+    // height that makes, or a table of no height of its own at the one its caption and rows do: that width, and whether the
+    // height makes it.
+    let of_ratio = |p: usize| {
+        let k = item(p);
+        is_auto(k.width) && (k.aspect > 0.0 || (k.replaced && k.ratio))
+    };
+    let reshaped = |p: usize, h: f64, width: &Vec<f64>, measured: &[Option<Measure>]| -> Option<Option<(f64, bool)>> {
+        let (c, k) = (kids[p], item(p));
+        if !of_ratio(p) || h == decl_h[p] {
+            return Some(None);
+        }
+        let as_is = k.display == DISPLAY_TABLE && k.height_kw == 0 && !k.pct_h_decl && measured[p].is_some_and(|m| m.h == h);
+        if as_is || own_height(p, width)? == h {
+            return Some(Some((ratio_floor(c, own_width(p, width)?, inputs, runs, run_texts, grids, children), false)));
+        }
+        let mut held = Held::new(inputs);
+        held.hold(c, inputs[c].get().with_outer_height(h));
+        // (…a keyword bound being of the widths that height gives it)
+        resolve_keyword_bounds(c, content_w, inputs, runs, run_texts, grids, children, failed);
+        Some(Some((ratio_floor(c, used_width(&inputs[c].get(), width[p]), inputs, runs, run_texts, grids, children), true)))
+    };
     // §9.6 across it: each line as wide as its widest item (its NATURAL cross, handed back in `line_crosses` for
     // the placement to stack by `align-content`), the lines grown by `align-content`; a stretched item is then
     // widened to its grown line, clamped by its min/max-width (`restretched`).
     let mut restretched = vec![false; cnt];
     if multiline {
-        // (…a vertical item's width being of the main size it comes to)
-        for line in lines.iter().filter(|line| line.iter().any(|&p| inputs[kids[p]].get().orthogonal)) {
+        // (…a vertical item's width being of the main size it comes to, and that of one of a ratio)
+        for line in lines.iter().filter(|line| line.iter().any(|&p| inputs[kids[p]].get().orthogonal || of_ratio(p))) {
             let heights = main_sizes(line, &width, &mut measured, &mut auto_min, boxes)?;
             for (&p, h) in line.iter().zip(heights) {
-                if let Some(w) = width_at(p, h)? {
+                if let Some(w) = width_at(p, h)?.or(reshaped(p, h, &width, &measured)?.map(|(w, _)| w)) {
                     width[p] = w;
                 }
             }
@@ -8295,23 +8329,10 @@ fn flex_column_sizes(
         for (j, &p) in line.iter().enumerate() {
             let h = heights[j];
             let (c, k) = (kids[p], item(p));
-            // An item neither stretched nor of a width of its own is as wide as its ratio makes of the height it flexed to
-            // (Chrome and Firefox: a `flex: 1; align-self: start` 20x10 canvas is 120 wide in a 60px column) — and as it is of
-            // itself at the height that makes, or a table of no height of its own at the one its caption and rows do.
             let own_line = if restretched[p] { None } else { width_at(p, h)? };
-            let reshapes = own_line.is_none() && !multiline && !k.flex_stretch && is_auto(k.width) && h != decl_h[p] && (k.aspect > 0.0 || (k.replaced && k.ratio));
-            let as_is = k.display == DISPLAY_TABLE && k.height_kw == 0 && !k.pct_h_decl && measured[p].is_some_and(|m| m.h == h);
-            let reshaped = reshapes && !as_is && own_height(p, &width)? != h;
-            if let Some(w) = own_line {
+            let shape = if own_line.is_some() || multiline || k.flex_stretch { None } else { reshaped(p, h, &width, &measured)? };
+            if let Some(w) = own_line.or(shape.map(|(w, _)| w)) {
                 width[p] = w;
-            } else if reshapes && !reshaped {
-                width[p] = own_width(p, &width)?;
-            } else if reshaped {
-                let mut held = Held::new(inputs);
-                held.hold(c, inputs[c].get().with_outer_height(h));
-                // (…a keyword bound being of the widths that height gives it)
-                resolve_keyword_bounds(c, content_w, inputs, runs, run_texts, grids, children, failed);
-                width[p] = ratio_floor(c, used_width(&inputs[c].get(), width[p]), inputs, runs, run_texts, grids, children);
             }
             // An item that ended up at EXACTLY the height its own measure produced keeps that auto-height layout,
             // definite column or not — unless that measure is no answer to a definite question (its own min/max-height
@@ -8325,7 +8346,7 @@ fn flex_column_sizes(
             // (…and an INLINE size is definite always: the main size of an item whose inline axis runs along it, an orthogonal
             // flow root, csswg-drafts #1679; and so is the main size of an item of a definite `flex-basis`, §9.8)
             let definite = !percentage_h.is_nan() || inputs[c].get().orthogonal || (k.flex_basis_kw == 0 && !is_auto(k.flex_basis_at(percentage_h)));
-            let imposed = restretched[p] || reshaped || (!is_auto(decl_h[p]) && !base_measured[p]) ||
+            let imposed = restretched[p] || shape.is_some_and(|(_, reshaped)| reshaped) || (!is_auto(decl_h[p]) && !base_measured[p]) ||
                           measured[p].map_or(true, |m| m.w != width[p] || m.h != h || (definite && m.stale));
             // (…a table never `AsTall`: that holds the box between bounds, and the bounds of a table are its grid's, its
             // caption not in them)
@@ -9791,20 +9812,16 @@ fn measure_table(
     let mut row_declared = vec![false; r_count]; // (…of the row's own, or a cell's in it)
     let mut row_baseline = vec![0.0f64; r_count];
     let mut spans: Vec<RowSpan> = Vec::new();
-    let mut pct_used = 0.0f64;
+    // (…and what its percentage makes of the height the rows share, all of theirs no more than that)
+    let mut row_target = vec![0.0f64; r_count];
     for (ri, &r) in rows.iter().enumerate() {
         let rn = inputs[r].get();
-        let declared = if !is_auto(rn.row_pct) && !is_auto(row_pct_basis) {
-            let take = (rn.row_pct * row_pct_basis).min(row_pct_basis - pct_used).max(0.0);
-            pct_used += take;
-            Some(take)
-        } else if !is_auto(rn.row_height) {
-            Some(rn.row_height)
-        } else {
-            None
-        };
-        row_declared[ri] = declared.is_some();
-        let mut h = declared.unwrap_or(0.0);
+        let percentage = !is_auto(rn.row_pct) && !is_auto(row_pct_basis);
+        if percentage {
+            row_target[ri] = (rn.row_pct * row_pct_basis).min(row_pct_basis - row_target.iter().sum::<f64>()).max(0.0);
+        }
+        row_declared[ri] = percentage || !is_auto(rn.row_height);
+        let mut h = if is_auto(rn.row_height) { 0.0 } else { rn.row_height };
         let mut baseline_cells: Vec<usize> = Vec::new();
         for &c in &children[r] {
             let k = inputs[c].get();
@@ -9834,6 +9851,14 @@ fn measure_table(
         row_h[ri] = h;
     }
     grow_spanned_rows(&mut spans, &mut row_h, &row_declared, sy);
+    // What the rows leave of that height goes to the percentages first, by what each falls short of its own (Chrome: two of
+    // 80% over a 10px row in 200px are 151.66 and 38.33 — Firefox fills them in order).
+    let short: Vec<f64> = row_target.iter().zip(&row_h).map(|(target, h)| (target - h).max(0.0)).collect();
+    let wanted: f64 = short.iter().sum();
+    if wanted > 0.0 {
+        let share = ((row_pct_basis - row_h.iter().sum::<f64>()).max(0.0) / wanted).min(1.0);
+        row_h.iter_mut().zip(short).for_each(|(h, short)| *h += short * share);
+    }
 
     // A declared table height TALLER than the grid is shared out over the rows — a click aimed at the visible
     // bottom of a cell has to land inside it. The surplus goes to the BODY group's AUTO rows in proportion to
@@ -10159,10 +10184,13 @@ fn intrinsic_widths(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: &
 }
 // …box `i`'s intrinsic widths in its own frame: its min-content and max-content inline sizes.
 fn frame_widths(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Widths {
+    remembered_widths(i, IwMemo::key(&inputs[i].get()), || intrinsic_widths_of(i, inputs, runs, run_texts, grids, children))
+}
+// …`answer`'s, asked once a pass for each `key`.
+fn remembered_widths(i: usize, key: u64, answer: impl FnOnce() -> Widths) -> Widths {
     // The borrow is taken and released around the recursion, never across it (`intrinsic_widths_of` recurses
     // back in here). An answer may be `None`: a subtree the measure does not model is asked about as often as a
     // measurable one.
-    let key = IwMemo::key(&inputs[i].get());
     let hit = IW_MEMO.with(|m| {
         let m = m.borrow();
         let m = m.as_ref()?;
@@ -10174,7 +10202,7 @@ fn frame_widths(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[Run
     if let Some(answer) = hit {
         return answer;
     }
-    let answer = on_deep_stack(|| intrinsic_widths_of(i, inputs, runs, run_texts, grids, children));
+    let answer = on_deep_stack(answer);
     IW_MEMO.with(|m| {
         if let Some(m) = m.borrow_mut().as_mut() {
             match m.first.get_mut(i) {
@@ -10287,8 +10315,8 @@ fn own_widths(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunTe
     }
     let mut held = Held::new(inputs);
     held.hold(i, n);
-    // (…past the memo, which holds the answers of the records as they are)
-    intrinsic_widths_of(i, inputs, runs, run_texts, grids, children)
+    // (…apart from the answers of the record as it is)
+    remembered_widths(i, IwMemo::key(&n).wrapping_add(1), || intrinsic_widths_of(i, inputs, runs, run_texts, grids, children))
 }
 // A box's keyword `min-width` and `max-width` in a containing block that leaves it `room`, written into its record as a
 // length's are.
@@ -10298,7 +10326,7 @@ fn resolve_keyword_bounds(c: usize, room: f64, inputs: &[Cell<Input>], runs: &[R
         return;
     }
     // (…its own widths asked only of a content keyword: `stretch` is of the room alone, and asking costs a pass of the
-    // subtree past the memo)
+    // subtree of its own)
     let own = if n.content_bound(0) || n.content_bound(1) { own_widths(c, inputs, runs, run_texts, grids, children) } else { Some((f64::NAN, f64::NAN)) };
     let Some((min, max)) = own else { return failed.set(true) };
     // (…an orthogonal flow root's inline sizes of the inline space it has, its margins along that axis the parent's
@@ -10528,8 +10556,8 @@ fn min_content_width(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: 
     }
     // (…a box whose preferred aspect ratio transfers a definite height across — its content size suggestion that width,
     // Flexbox §4.5: Chrome and Firefox keep a `height: 50px; aspect-ratio: 2` item 100 wide in a full row)
-    if let Some(transferred) = ratio_width(&n).filter(|_| is_auto(n.width)) {
-        return Some(transferred.max(content));
+    if let Some(transferred) = ratio_width(&n) {
+        return Some(suggested(transferred.max(content)));
     }
     // (…and one whose ratio transfers its `min-height` or `max-height`, between those)
     Some(suggested(within_height_bounds(&n, content)))
@@ -11255,19 +11283,20 @@ fn child_baselines(n: &Input, order: impl Iterator<Item = usize> + Clone, inputs
 fn replaced_box(n: &Input, auto_w: f64) -> (f64, f64) {
     let (extra_w, extra_h) = (n.edges_x(), n.edges_y());
     let (w_decl, h_decl) = (!is_auto(n.width), !is_auto(n.height));
-    let grow = (w_decl || h_decl) && !n.border_box;
     let sized = !n.ratio_only;
-    let to_border_w = |v: f64| if is_auto(v) || n.border_box { v } else { v + extra_w };
+    // (…a border box no smaller than its own edges, whichever length says it — before its ratio makes the other axis of it:
+    // CSS Sizing 3 §3.3, an image of `height: 20px` with 40px of borders at `aspect-ratio: 2` is 80 x 40)
+    let to_border_w = |v: f64| if is_auto(v) { v } else if n.border_box { v.max(extra_w) } else { v + extra_w };
     let clamp_w = |bw: f64| clamp_min_max(bw, to_border_w(n.min_w), to_border_w(n.max_w));
-    let to_border_h = |v: f64| if is_auto(v) || n.border_box { v } else { v + extra_h };
+    let to_border_h = |v: f64| if is_auto(v) { v } else if n.border_box { v.max(extra_h) } else { v + extra_h };
     // (…a list box's size across its lines at its size along them, `rows_math`)
     let own_w = || {
         let along = clamp_min_max(if h_decl { to_border_h(n.height) } else { n.intrinsic_h + extra_h }, to_border_h(n.min_h), to_border_h(n.max_h));
         bounded(n.intrinsic_w, n.rows_math[0], (along - extra_h).max(0.0))
     };
-    let mut width = if w_decl { n.width + if grow { extra_w } else { 0.0 } } else if sized { NaturalSize::own(own_w()) + extra_w } else { auto_w };
+    let mut width = if w_decl { to_border_w(n.width) } else if sized { NaturalSize::own(own_w()) + extra_w } else { auto_w };
     let own_h = NaturalSize::own(bounded(n.intrinsic_h, n.rows_math[1], (clamp_w(width) - extra_w).max(0.0))) + extra_h;
-    let mut height = if h_decl { n.height + if grow { extra_h } else { 0.0 } } else if sized { own_h } else { 0.0 };
+    let mut height = if h_decl { to_border_h(n.height) } else if sized { own_h } else { 0.0 };
     // (…a preferred aspect ratio of the BORDER box — `aspect-ratio: <ratio>` under `box-sizing: border-box` — ties the
     // border box's axes, not the content box's: CSS Sizing 4 §4.1, a 20x50 image with 80px and 50px of padding 100 by
     // 100 at `aspect-ratio: 1`)
@@ -11288,6 +11317,11 @@ fn replaced_box(n: &Input, auto_w: f64) -> (f64, f64) {
             height = (width - rx).max(0.0) / ratio + ry;
         } else if !w_decl && h_decl {
             width = (height - ry).max(0.0) * ratio + rx;
+            // (…a control being no replaced element, it is no narrower than its content: the automatic minimum, CSS Sizing 4
+            // §4.3 — Chrome's and Firefox's `height: 50px; aspect-ratio: 1` drop-down is as wide as its options)
+            if n.form_control && is_auto(n.min_w) && !n.scroll_container() {
+                width = width.max(own_w() + extra_w);
+            }
         }
     }
     // (…a bound of its content's height, `min-height: min-content`, what an auto height is — but where a ratio makes it)
@@ -11782,6 +11816,8 @@ fn place_out_of_flow(
         Some(_) if { let (least, most) = sized.width_bounds(); bounded_by(least) || bounded_by(most) } => as_box.ratio_height(w).unwrap_or(imposed),
         _ => imposed,
     };
+    // (…and an orthogonal one's height, its inline size, that same ratio's of the width its insets stretch it to)
+    let imposed = if n.orthogonal && ratio_sets_height && o.height_kw == 0 { o.ratio_height(w).unwrap_or(imposed) } else { imposed };
     drop(held);
     measure(c, w, imposed, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
     // (…the size it was laid out at, which a table's columns can have grown past the width asked)
@@ -11995,8 +12031,12 @@ fn block_child_width(
 // `max-width`: Chrome's `height: 100px; aspect-ratio: 1/2` box around a 100px-wide child is 100 wide, not 50. Any other
 // width as it is — an orthogonal flow root's too, its block size, which its own layout made of its ratio already.
 fn ratio_floor(c: usize, w: f64, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> f64 {
+    if inputs[c].get().orthogonal { w } else { own_ratio_floor(c, w, inputs, runs, run_texts, grids, children) }
+}
+// …and in its own frame.
+fn own_ratio_floor(c: usize, w: f64, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> f64 {
     let n = inputs[c].get();
-    if n.orthogonal || !is_auto(n.width) || n.replaced || ratio_width(&n).is_none() || !is_auto(n.min_w) || n.bound_kw[0] != 0 || n.scroll_container() {
+    if !is_auto(n.width) || n.replaced || ratio_width(&n).is_none() || !is_auto(n.min_w) || n.bound_kw[0] != 0 || n.scroll_container() {
         return w;
     }
     let content = content_min_width(c, &n, inputs, runs, run_texts, grids, children);
@@ -12081,7 +12121,13 @@ fn stretched_width(n: &Input, room: f64) -> f64 {
 // …as its PARENT lays it out: an orthogonal flow root's width there is its block size (its own frame's height), declared
 // or `auto_w`, within its min / max-height.
 fn used_width(n: &Input, auto_w: f64) -> f64 {
-    if n.orthogonal { own_used_width(&n.outer(), auto_w) } else { own_used_width(n, auto_w) }
+    if n.orthogonal {
+        // (…that size what its ratio made of its inline size where `auto_w` is, its content's floor under it: `with_ratio_height`)
+        let outer = n.outer();
+        own_used_width(&if n.replaced { outer } else { Input { aspect: 0.0, ..outer } }, auto_w)
+    } else {
+        own_used_width(n, auto_w)
+    }
 }
 // …and in its own frame.
 fn own_used_width(n: &Input, auto_w: f64) -> f64 {

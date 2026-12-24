@@ -807,4 +807,48 @@ RSpec.describe 'layout box model' do
         [[5, 6, 290, 95]]
     )
   end
+
+  # CSS Sizing 4 §4: a ratio makes the inline size of a box of a vertical writing mode of its block size and the other way about,
+  # no smaller than its content; `min-height: min-content` is the height it makes; a border box squashed to its borders has the
+  # ratio of those; and a drop-down is no narrower than its options. Chrome's and Firefox's figures.
+  it 'sizes boxes by their aspect ratio' do
+    expect_boxes(
+      '<div class="m" style="writing-mode:vertical-lr;height:100px;aspect-ratio:1/2"><div style="width:100px"></div></div>' =>
+        [[0, 0, 100, 100]],
+      '<div class="m" style="writing-mode:vertical-lr;width:100px;aspect-ratio:2"><div style="height:100px"></div></div>' =>
+        [[0, 0, 100, 100]],
+      '<div style="width:100px;height:60px;position:relative"><div class="m" style="aspect-ratio:2;position:absolute;left:0;right:0;top:0;writing-mode:vertical-lr"></div></div>' =>
+        [[0, 0, 100, 50]],
+      '<div class="m" style="min-height:min-content;width:100px;aspect-ratio:4"><div style="height:50px"></div></div>' =>
+        [[0, 0, 100, 25]],
+      '<img class="m" style="display:block;box-sizing:border-box;border:20px solid;aspect-ratio:2;height:20px" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">' =>
+        [[0, 0, 80, 40]],
+      '<select class="m" style="display:block;height:50px;aspect-ratio:1;margin:0;padding:0;border:0;font:16px monospace;appearance:none"><option>aaaaaaaaaaaa</option></select>' =>
+        [[0, 0, 116, 50]]
+    )
+  end
+
+  # HTML §15.4.3: a canvas's natural ratio is of the integers its `width` and `height` parse as. Chrome's and Firefox's figures.
+  it 'makes the ratio of a canvas of the integers its attributes are' do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [<<~HTML]] })
+      <!DOCTYPE html><canvas width="50%" height="25"></canvas><canvas width="50.5" height="25px"></canvas><canvas width="-5" height="25"></canvas>
+    HTML
+    s.visit '/'
+    expect(s.evaluate_script('[...document.querySelectorAll("canvas")].map((c) => getComputedStyle(c).aspectRatio)')).to eq(['auto 50 / 25', 'auto 50 / 25', 'auto'])
+  end
+
+  # CSS 2 §8.3.1: a `stretch` height that comes to nothing keeps the margins of an empty box apart no more than an `auto` one.
+  # Chrome's and Firefox's figures.
+  it 'collapses the margins of a box through a stretch height of nothing' do
+    expect_boxes(
+      '<p class="m" style="margin:0;height:5px"></p><div class="m" style="margin:20px 0;height:stretch"></div><p class="m" style="margin:0;height:5px"></p>' =>
+        [[0, 0, 300, 5], [0, 25, 300, 0], [0, 25, 300, 5]],
+      '<p class="m" style="margin:0;height:5px"></p><div class="m" style="margin:20px 0;min-height:stretch"></div><p class="m" style="margin:0;height:5px"></p>' =>
+        [[0, 0, 300, 5], [0, 25, 300, 0], [0, 25, 300, 5]],
+      '<p class="m" style="margin:0;height:5px"></p><div class="m" style="margin:20px 0;height:-webkit-fill-available"><div style="height:7px"></div></div><p class="m" style="margin:0;height:5px"></p>' =>
+        [[0, 0, 300, 5], [0, 25, 300, 7], [0, 52, 300, 5]],
+      '<div style="height:40px"><p class="m" style="margin:0;height:5px"></p><div class="m" style="margin:20px 0;height:stretch"></div><p class="m" style="margin:0;height:5px"></p></div>' =>
+        [[0, 0, 300, 5], [0, 25, 300, 40], [0, 85, 300, 5]]
+    )
+  end
 end

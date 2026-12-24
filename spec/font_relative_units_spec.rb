@@ -368,4 +368,26 @@ RSpec.describe 'font-relative units' do
       expect(s.evaluate_async_script("const done = arguments[0]; requestAnimationFrame(() => requestAnimationFrame(() => done(#{read})))")).to eq(%w[32px 32px])
     end
   end
+
+  # A length of the first face is computed again once a web font it is of lands, whatever other sheets have come and had it
+  # asked again since. Chrome's and Firefox's figure.
+  it 'measures ex of a web font an imported sheet declares' do
+    ahem = File.binread(File.expand_path('wpt/fonts/Ahem.ttf', __dir__))
+    s = simulated_session(->(env) {
+      case env['PATH_INFO']
+      when '/ahem.ttf' then [200, {'content-type' => 'font/ttf'}, [ahem]]
+      when '/a.css'    then [200, {'content-type' => 'text/css'}, ['@font-face { font-family: Late; src: url(/ahem.ttf) }']]
+      else                  [200, {'content-type' => 'text/html; charset=utf-8'}, [<<~HTML]]
+        <!DOCTYPE html><style>
+          @import url(/a.css);
+          .c { container-type: size; width: 100px; height: 100px; font: 10px Late }
+          i { display: block; width: 10ex }
+          @container (width > 10px) { i { color: green } }
+        </style><div class="c"><i></i></div>
+      HTML
+      end
+    })
+    s.visit '/'
+    expect(s.evaluate_async_script('document.fonts.ready.then(() => arguments[0](document.querySelector("i").offsetWidth))')).to eq(80)
+  end
 end

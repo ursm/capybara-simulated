@@ -241,6 +241,10 @@ impl Faces {
     pub(crate) fn learn(&mut self, key: FaceKey, face: Option<Face>) -> Told {
         let asked = self.metrics_missing.iter().position(|k| *k == key).map(|at| self.metrics_missing.remove(at)).is_some();
         let unchanged = self.prior.remove(&key).is_some_and(|was| same_face(was, face));
+        // (…what was computed from it standing, and with it that it is to be asked for again)
+        if asked && unchanged {
+            self.note(&key, false);
+        }
         // (…no stand-in from here on: the caller computes the line height again with it, unless the root declares one by now)
         let root_line = self.root_line.as_mut().filter(|(k, _)| *k == key).map(|(_, stood_in)| *stood_in = false).is_some();
         let realm_bound = |f: &Face| crate::font::with_font(f.handle, crate::font::FontMetrics::asks_for_its_realm).unwrap_or(false);
@@ -4248,7 +4252,16 @@ impl<'a> Walk<'a> {
         if style.get_box().clone_appearance() == style::values::computed::Appearance::BaseSelect {
             return Ok(());
         }
-        let Some((text, placeholder)) = self.arena.shown_text(id).filter(|(t, _)| !t.is_empty()) else { return Ok(()) };
+        let textarea = self.node(id).rendering_tag() == "textarea";
+        let Some((text, placeholder)) = self.arena.shown_text(id).filter(|(t, _)| !t.is_empty()) else {
+            // (…a textarea a line for its caret with nothing in it, which it scrolls as tall as: Chrome and Firefox)
+            if textarea {
+                let lh = self.control_font(id, style, style)?.lh;
+                let r = &mut self.inputs[idx as usize];
+                (r.strut_lh, r.keeps_line) = (lh, true);
+            }
+            return Ok(());
+        };
         let own;
         let owner: &ComputedValues = if placeholder {
             own = self.placeholder_style(id)?;
@@ -4260,7 +4273,6 @@ impl<'a> Walk<'a> {
         let font = self.control_font(id, owner, style)?.centred(central);
         // (…in the case its `text-transform` lays it out in)
         let text = crate::rendered::case_transformed(&text, owner.get_inherited_text().text_transform, true).unwrap_or(text);
-        let textarea = self.node(id).rendering_tag() == "textarea";
         let ws_mode = match ws_mode_of(owner)? {
             _ if !textarea => WS_PRE,
             WS_NOWRAP => WS_PRE,
@@ -5001,6 +5013,13 @@ impl<'a> Walk<'a> {
             let ci = self.inputs.len() as i32;
             let (valign, pct, pct_h_child) = match &cell.el {
                 CellEl::El(c) => {
+                    // (…a percentage of the row's the largest of its own and its cells': Chrome's and Firefox's `height: 20%`
+                    // cell in a 300px table makes its row 60 of it. A spanning cell's is no one row's, and counts for none.)
+                    if cell.row_span <= 1 {
+                        let share = size_lp(&self.style(*c)?.get_position().height).and_then(plain_percentage).unwrap_or(f64::NAN);
+                        let row = &mut self.inputs[at as usize];
+                        row.row_pct = row.row_pct.max(share);
+                    }
                     // (…a cell collapses by its OWN `border-collapse`, which it inherits but may declare apart)
                     use style::computed_values::border_collapse::T as BorderCollapse;
                     let halves = cell.halves.filter(|_| self.style(*c).is_ok_and(|cs| cs.get_inherited_table().border_collapse == BorderCollapse::Collapse));
@@ -7313,13 +7332,13 @@ pub(crate) fn spacing(lp: &LengthPercentage, style: &ComputedValues) -> f64 {
     }
     f32_exact(lp.resolve(Length::new(fs as f32)).px())
 }
-// Does a height leave the box's margins adjoining — `auto`, an intrinsic keyword, or a zero length?
+// Does a height leave the box's margins adjoining, where the box comes to nothing — `auto`, a keyword, or a zero length?
 fn auto_or_zero(v: &style::values::computed::Size) -> bool {
     use style::values::generics::length::GenericSize as Size;
     match v {
         Size::LengthPercentage(lp) => lp.0.to_length().is_some_and(|l| l.px() == 0.0) || lp.0.to_percentage().is_some_and(|p| p.0 == 0.0),
-        // (…the intrinsic keywords are auto here, a `stretch` height a definite one)
-        Size::Auto | Size::MinContent | Size::MaxContent | Size::FitContent => true,
+        // (…a `stretch` one of a parent of no height being auto, and one of no room zero: Chrome)
+        Size::Auto | Size::MinContent | Size::MaxContent | Size::FitContent | Size::Stretch | Size::WebkitFillAvailable => true,
         _ => false,
     }
 }

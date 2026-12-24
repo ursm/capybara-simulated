@@ -418,6 +418,36 @@ RSpec.describe 'grid track sizing' do
     )
   end
 
+  # An item of a preferred aspect ratio stretched down its area alone is as wide as its height makes it, and no narrower than its
+  # content (CSS Grid 2 §6.2, WPT grid-aspect-ratio-028). Chrome's figures; Firefox stretches it across all the same.
+  it 'makes a grid item stretched down its area alone as wide as its ratio makes it' do
+    expect_boxes(
+      '<div style="display:grid;grid-template:100px / 200px"><div class="m" style="aspect-ratio:1;align-self:stretch"></div></div>' =>
+        [[0, 0, 100, 100]],
+      '<div style="display:grid;grid-template:100px / 200px;align-items:stretch"><div class="m" style="aspect-ratio:1"></div></div>' =>
+        [[0, 0, 100, 100]],
+      '<div style="display:grid;grid-template:100px / 200px;place-items:stretch"><div class="m" style="aspect-ratio:1"></div></div>' =>
+        [[0, 0, 200, 100]],
+      '<div style="display:grid;grid-template:100px / 50px"><div class="m" style="aspect-ratio:1;align-self:stretch"><div style="width:120px;height:5px"></div></div></div>' =>
+        [[0, 0, 120, 100]]
+    )
+  end
+
+  # …and not one whose height is a keyword's, which nothing stretches. Chrome's figures, and Firefox's
+  # but for the last two: an `auto` one 100 wide, and a canvas of a keyword height stretched, 160x80.
+  it 'stretches no grid item of a keyword height by its ratio' do
+    expect_boxes(
+      '<div style="display:grid;grid-template-columns:100px 1fr;align-items:stretch"><div class="m" style="height:fit-content;aspect-ratio:2"></div><div style="height:80px"></div></div>' =>
+        [[0, 0, 100, 50]],
+      '<div style="display:grid;grid-template-columns:100px 1fr"><div class="m" style="align-self:stretch;height:min-content;aspect-ratio:2"></div><div style="height:80px"></div></div>' =>
+        [[0, 0, 100, 50]],
+      '<div style="display:grid;grid-template-columns:100px 1fr;align-items:stretch"><div class="m" style="aspect-ratio:2"></div><div style="height:80px"></div></div>' =>
+        [[0, 0, 160, 80]],
+      '<div style="display:grid;grid-template-columns:100px 1fr;align-items:stretch"><canvas class="m" width="20" height="10" style="height:fit-content"></canvas><div style="height:80px"></div></div>' =>
+        [[0, 0, 20, 10]]
+    )
+  end
+
   # A `stretch` height fills an item its area made taller, and finds none in one no taller than its own content. Chrome's figures.
   it 'stretches a height in an item its area made taller, and in none as tall as its content' do
     expect_boxes(

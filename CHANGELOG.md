@@ -50,6 +50,12 @@
 - **Flexbox**: a shrink-to-fit container whose column wraps is as wide as all of its columns; a column's
   `align-items: baseline` lines vertical text up; a wrapping column with a `max-height` flexes and justifies each of its
   lines in one height; `justify-content: left` / `right` are sides of the page.
+- **`aspect-ratio`** sizes a flex item from the height its line or its column gives it, a grid item stretched down its area,
+  a box of a vertical writing mode and a form control.
+- A `<textarea>` with nothing in it has a `scrollHeight` of a line, as a script that fits one to its text reads it.
+- A table row is as much of the table's height as the percentage height of one of its cells asks for, and a `<form>` among
+  a table's rows takes no room.
+- A length in `ex`, `ch`, `cap` or `lh` follows a web font that arrives after another style sheet has.
 - **The top layer**: modal dialogs, popovers and their `::backdrop` are laid out, painted and hit above the page.
 - **List markers** are boxes, and `counter()` and quotes are counted; `-webkit-line-clamp` and the legacy `-webkit-box`
   are laid out.

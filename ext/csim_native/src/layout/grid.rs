@@ -1676,7 +1676,7 @@ impl<'a> Laid<'a> {
             let area = [columns.area(self.cells[k][0]), rows.area(self.cells[k][1])];
             let own = self.pass.on_area(c, area, failed);
             let w = item_width(c, &own, area, self.pass, failed);
-            let stretched = own.grid_self[1] == GRID_STRETCH && is_auto(own.height) && own.height_kw == 0;
+            let stretched = stretches_down(&own);
             let n = own.with_imposed_height(if stretched { stretched_height(&own, area[1]) } else { f64::NAN }).with_ratio_height(w).with_contained_height();
             let grid = Laid::of(c, &n, n.content_w(w), self.pass)?;
             let columns = grid.sized[0].clone()?;
@@ -2152,7 +2152,7 @@ pub(super) fn measure_grid(
         let item_w = item_width(c, &own, [area_w, area_h], pass, failed);
         // (…read as the grid's axes run, an orthogonal one's inline size its height: `Input::outer`)
         let item = own.outer();
-        let stretched = item.grid_self[1] == GRID_STRETCH && is_auto(item.height) && item.height_kw == 0;
+        let stretched = stretches_down(&item);
         let room = stretched_height(&item, area_h);
         // (…laid out as it was to size the rows where it comes out the same: at the same width, with no percentage in it
         // that its area's height now answers, and as tall as its area stretches it — or a block of flow content, whose
@@ -2216,7 +2216,7 @@ pub(super) fn measure_grid(
         laid.hand(k, flags, [Some(&columns), Some(&rows)], [0, 1].map(|a| deepest[a].as_deref().or(known[a])));
         let Box { x, y, w, h, used_margins, clamped_h, .. } = boxes[c];
         let item = inputs[c].get();
-        if item.grid_self[1] == GRID_STRETCH && is_auto(item.height) && item.height_kw == 0 {
+        if stretches_down(&item) {
             measure_stretched(c, w, h, false, inputs, runs, run_texts, grids, children, boxes, failed);
         } else {
             measure(c, w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
@@ -2272,6 +2272,10 @@ pub(super) fn measure_grid(
     margins(&n)
 }
 
+// Whether an item is stretched down its area: `align-self` says so, and its height is automatic, no keyword's.
+fn stretches_down(item: &Input) -> bool {
+    item.grid_self[1] == GRID_STRETCH && is_auto(item.height) && item.height_kw == 0
+}
 // The border-box height an item stretches to in an area `area_h` tall.
 fn stretched_height(item: &Input, area_h: f64) -> f64 {
     (area_h - Input::m(item.mt) - Input::m(item.mb)).max(item.edges_y())
@@ -2311,7 +2315,12 @@ fn item_width(c: usize, own: &Input, [area_w, area_h]: [f64; 2], pass: Pass, fai
         // (…one aligned in its area rather than stretched across it is as wide as its content wants there, the
         // shrink-to-fit width: CSS Box Alignment 3 §6.1 — Chrome's `place-items: center` span is its text wide)
         ratio_floor(c, used_width(own, of_content()), inputs, runs, run_texts, grids, children)
-    } else if item.replaced && !is_auto(area_h) && is_auto(item.height) && item.grid_self[1] == GRID_STRETCH {
+    } else if !item.replaced && item.aspect > 0.0 && item.stretch == [false, true] && !is_auto(area_h) && is_auto(item.width) && stretches_down(item) {
+        // (…and one of a preferred aspect ratio that `align-self: stretch` stretches down its area, as wide as that height
+        // makes it: `justify-self: normal` stretches it across where nothing else sizes it)
+        let width = resolve_width(&item.with_imposed_height(stretched_height(item, area_h)), area_w);
+        pass.in_area(c, area_h, || ratio_floor(c, width, inputs, runs, run_texts, grids, children))
+    } else if item.replaced && !is_auto(area_h) && stretches_down(item) {
         // (…a replaced box stretched down its area as wide as its ratio makes it of that: Chrome's 2:1 picture in a 60px
         // row is 120 wide)
         resolve_width(&item.with_imposed_height(stretched_height(item, area_h)), area_w)
