@@ -153,8 +153,9 @@ pub(crate) struct Init {
     pub(crate) opener_policy: String,
     pub(crate) response_origin: String,
     // A frame's: the realm of its container's document, whose origin it may inherit, and the sandboxing flags its
-    // container and that document give it (realm_location.rs `frame_origins`) — none a top-level document's.
-    pub(crate) frame: Option<(i32, u32)>,
+    // container and that document give it (realm_location.rs `frame_origins`), and its container's referrer policy — none a
+    // top-level document's.
+    pub(crate) frame: Option<(i32, u32, String)>,
     // A new window's initial about:blank's: the realm of the document that opened it, whose origin it shares — its domain
     // with it (realm_location.rs `inherit_origin`).
     pub(crate) opener: Option<i32>,
@@ -190,7 +191,7 @@ pub(crate) struct Made {
     pub(crate) parent: Option<PolicyContainer>,
     pub(crate) coop: Option<String>,
     pub(crate) sw: Option<(u64, Option<String>, Option<String>, Option<String>)>,
-    pub(crate) frame: Option<(i32, u32)>,
+    pub(crate) frame: Option<(i32, u32, String)>,
     pub(crate) opener: Option<i32>,
 }
 
@@ -300,7 +301,8 @@ fn realm_base_url(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<String> 
 //   state's, which `replay` (a reload's, a traversal's) makes it with again;
 // - `parent_realm` the realm of its container's document (a frame's): its policy container the one an about:srcdoc
 //   document clones, and the initiator's where none is given; `frame_sandbox` the sandboxing flags the frame's container
-//   gives it (realm_location.rs `frame_origins`), which it is made with (`documentCreate`);
+//   gives it (realm_location.rs `frame_origins`), which it is made with (`documentCreate`), `frame_policy` its container's
+//   referrer policy, which masks its ancestors' origins;
 // - an about:blank document's origin and base URL (HTML "determine the origin": a URL matching about:blank takes the
 //   initiator's origin; its about base URL the initiator's base URL): `creator` `[initiator realm, navigable realm]`,
 //   the initiator's origins (realm_location.rs `navigation_origins`, sandboxed as the navigable is) and its document's
@@ -387,7 +389,8 @@ fn document_init_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     if let Some(parent) = int(scope, "parent_realm") {
         made.parent = realm_policy_container(scope, parent);
         made.initiator = made.initiator.or_else(|| made.parent.clone());
-        made.frame = Some((parent, member(scope, params, "frame_sandbox").and_then(|v| v.uint32_value(scope)).unwrap_or(0)));
+        let sandbox = member(scope, params, "frame_sandbox").and_then(|v| v.uint32_value(scope)).unwrap_or(0);
+        made.frame = Some((parent, sandbox, text(scope, "frame_policy").unwrap_or_default()));
     }
     // (…an about:blank document's origin and base URL, its initiator's)
     let replayed_base = flag(scope, "replay").then(|| kept("about_base")).flatten();
@@ -511,8 +514,8 @@ fn init_value<'s>(scope: &mut v8::PinScope<'s, '_>, init: Init) -> v8::Local<'s,
         let o = v8::Integer::new(scope, opener).into();
         put(scope, "opener", o);
     }
-    if let Some((parent, sandbox)) = init.frame {
-        let items = [v8::Integer::new(scope, parent).into(), v8::Integer::new_from_unsigned(scope, sandbox).into()];
+    if let Some((parent, sandbox, policy)) = init.frame {
+        let items = [v8::Integer::new(scope, parent).into(), v8::Integer::new_from_unsigned(scope, sandbox).into(), string(scope, &policy)];
         let frame = v8::Array::new_with_elements(scope, &items).into();
         put(scope, "frame", frame);
     }
@@ -538,7 +541,8 @@ fn document_create_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
         Some(frame) => {
             let parent = frame.get_index(scope, 0).and_then(|v| v.int32_value(scope)).unwrap_or(0);
             let sandbox = frame.get_index(scope, 1).and_then(|v| v.uint32_value(scope)).unwrap_or(0);
-            crate::realm_location::seed_frame_document(scope, cid, parent, sandbox, origin, location_origin, csp.as_deref());
+            let policy = frame.get_index(scope, 2).map_or_else(String::new, |v| v.to_rust_string_lossy(scope));
+            crate::realm_location::seed_frame_document(scope, cid, parent, sandbox, &policy, origin, location_origin, csp.as_deref());
         }
         None => {
             // (…a new window's initial about:blank's sandboxed by its popup sandboxing flag set alone: HTML "create a new

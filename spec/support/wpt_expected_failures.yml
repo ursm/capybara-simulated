@@ -60478,8 +60478,6 @@ hr-time/performance-tojson.html:
 hr-time/test_cross_frame_start.html:
 - Child and parent time bases are correct
 - Child created at least 1 second after parent
-html/browsers/browsing-the-web/history-traversal/001.html:
-- pageshow event from traversal
 html/browsers/browsing-the-web/history-traversal/browsing_context_name_cross_origin.html:
 - Restoring window.name on cross-origin history traversal
 html/browsers/browsing-the-web/history-traversal/browsing_context_name_cross_origin_2.html:
@@ -60676,16 +60674,6 @@ html/browsers/history/the-location-interface/allow_prototype_cycle_through_locat
 html/browsers/history/the-location-interface/create-script-set-location.html:
 - "[harness] ERROR"
 - "[harness] no subtests"
-html/browsers/history/the-location-interface/location-ancestor-origins-inactive-document.sub.html:
-- location.ancestorOrigins returns empty list after iframe is removed and referenced
-  Location's relevant document is null
-- location.ancestorOrigins returns empty list when iframe navigated away and referenced
-  Location's relevant document is null
-html/browsers/history/the-location-interface/location-ancestor-origins-new-object.html:
-- location.ancestorOrigins new object semantics
-html/browsers/history/the-location-interface/location-ancestor-origins-referrerpolicy-snapshot.html:
-- location.ancestorOrigins snapshot timing of referrerpolicy
-- location.ancestorOrigins snapshot timing of referrerpolicy 1
 html/browsers/history/the-location-interface/location-ancestor-origins.sub.html:
 - A -> about:blank -> B1 -> B2
 - A -> about:blank, that set iframe referrer policy=no-referrer -> B1 -> B2
@@ -60701,10 +60689,8 @@ html/browsers/history/the-location-interface/location-ancestor-origins.sub.html:
 - "[harness] TIMEOUT"
 - about:blank's location.ancestorOrigin policy=no-referrer
 - about:blank's location.ancestorOrigin policy=null
-- test no-referrer attribute on iframe for iframe containing B1
 - test of toggle of masked at first origin != parentDocOrigin, A1 -> B1 -> B2 -> A2
 - test sandboxed iframe in A1, A1 iframe attribute sandbox -> C1 -> B1 -> C2
-- test toggle of masked A1 -> B1 iframe for A2 sets no-referrer -> A2
 html/browsers/history/the-location-interface/location-prototype-setting-goes-cross-origin-domain.sub.html:
 - 'Became cross-origin via document.domain: setting the prototype to an empty object
   via __proto__ should throw a "SecurityError" DOMException'
@@ -60863,7 +60849,6 @@ html/browsers/the-window-object/security-window/window-security.https.html:
 # the test or the text changes.
 html/browsers/the-window-object/self-et-al.window.js:
 - "[harness] TIMEOUT"
-- iframeWindow.globalThis before and after removal
 - popupWindow.frames before, after closing, and after discarding
 - popupWindow.globalThis before, after closing, and after discarding
 - popupWindow.self before, after closing, and after discarding

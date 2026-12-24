@@ -11195,9 +11195,9 @@ module Capybara
       end
       # A frame's navigation made no document — a download, a navigation handed off: neither is a navigation of the frame
       # (HTML, Chrome), its entry never made (`Commit`) — the container's `sandbox` the navigation began with let go
-      # (frame_navigation.rs `releaseFrameSandbox`), and a traversal applying its step told.
+      # (frame_navigation.rs `releaseFrameTarget`), and a traversal applying its step told.
       def frame_navigation_made_no_document(realm_id)
-        @runtime.call('releaseFrameSandbox', realm_id)
+        @runtime.call('releaseFrameTarget', realm_id)
         # (…a traversal's told whenever it is — as it makes the frame's document, or after, a navigation of it it deferred
         # made again: session_history.rs `late`)
         nav, _, _, history = frame_navigable(realm_id)

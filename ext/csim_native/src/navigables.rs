@@ -1377,13 +1377,13 @@ impl RealmArena {
     // that is a download may save it — refused where its sandboxing, or the target's, has the sandboxed downloads flag:
     // the target a frame realm `target`'s navigable (none: a top-level one), whose flags are those its document would be
     // made with (its container's `sandbox` attribute as the navigation began — `begun`, where the navigation carries it,
-    // else as `frame_sandbox` has it — with its container document's flags).
+    // else as `frame_target` has it — with its container document's flags).
     pub(crate) fn download_allowed(&self, source: Option<i32>, target: Option<i32>, begun: Option<Option<&str>>) -> bool {
         let flags = |realm: i32| self.realm_state(realm).map_or(0, |s| s.location.sandbox);
         let target = match target.and_then(|t| self.live_container(t)) {
             Some(c) => {
                 let around = self.get(c).map_or(0, |n| flags(n.realm));
-                let attribute = begun.map_or_else(|| self.frame_sandbox(c), |b| b.map(str::to_owned));
+                let attribute = begun.map_or_else(|| self.frame_target(c).sandbox, |b| b.map(str::to_owned));
                 around | crate::sandbox::sandboxing(None, attribute.as_deref())
             }
             // (…a frame with no document yet — its first navigation's — sandboxed by the attribute it began with, the
@@ -1623,7 +1623,7 @@ impl RealmArena {
         // (…the document the frame is in, for a frame's — its own realm's container's for a realm's own navigation)
         let frame = container.or_else(|| self.live_container(realm)).and_then(|c| self.get(c));
         let around = frame.map(|n| n.realm);
-        let own = container.or_else(|| self.live_container(realm)).and_then(|c| self.frame_sandbox(c));
+        let own = container.or_else(|| self.live_container(realm)).and_then(|c| self.frame_target(c).sandbox);
         if !self.secure_context(around.unwrap_or(realm)) {
             return false;
         }
@@ -2000,7 +2000,7 @@ fn auxiliary_refused(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
 }
 // __dom.downloadAllowed(source, target[, begun]) -> `RealmArena::download_allowed`, each realm -1 for none, `begun` the
 // `[attribute]` the navigation carries where it is no frame's own (else the container's snapshot: frame_navigation.rs
-// `frame_sandbox`).
+// `frame_target`).
 fn download_allowed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let realm = |scope: &mut v8::PinScope<'_, '_>, i: i32| args.get(i).int32_value(scope).filter(|r| *r >= 0);
     let (source, target) = (realm(scope, 0), realm(scope, 1));
@@ -2455,6 +2455,10 @@ fn listener_realm_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallba
 // `same_origin_domain`). An entered context of no realm's may not: fail CLOSED.
 fn check_location_access(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
+    location_accessible(scope, cid);
+}
+// …realm `cid`'s: whether it may, the SecurityError thrown where not.
+fn location_accessible(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
     let entry = entry_realm(scope, cid);
     let arena = &crate::dom::dom(scope).arena;
     // (…its relevant Document its browsing context's active one: the next document's where a navigation replaced its own)
@@ -2463,6 +2467,7 @@ fn check_location_access(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCa
     if !allowed {
         crate::clone::throw_named(scope, "SecurityError", "Blocked a frame from accessing a cross-origin frame.");
     }
+    allowed
 }
 // __dom.incumbentOperation(steps, name, length) -> an operation `name` of `length` arguments, a native function of this
 // realm, whose call is `steps.call(this, incumbent, ...args)` — `incumbent` the global of the incumbent realm, HTML's
@@ -2525,12 +2530,21 @@ fn frame_element_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbac
     let container = container.filter(|&c| arena.get(c).is_some_and(|n| arena.realms_same_origin_domain(cid, n.realm)));
     rv.set(crate::dom::node_value(scope, container));
 }
-// __dom.ancestorOrigins() -> the origins of the calling realm's document's ancestors, nearest first: its parent's, its
-// parent's parent's, … — "null" for an opaque one, and for one whose realm is gone (HTML's Location `ancestorOrigins`).
+// __dom.ancestorOrigins() -> the calling realm's document's ancestor origins list (HTML's Location `ancestorOrigins`):
+// its ancestors' origins, nearest first, as they were when it was made (realm_location.rs `ancestor_origins`) — null where
+// the Location has no relevant Document: its browsing context gone, or gone on to another document (HTML's of a document
+// destroyed, no bfcache keeping one here; Chrome and Firefox alike, WPT location-ancestor-origins-inactive-document) —
+// else a SecurityError where `check_location_access` says so.
 fn ancestor_origins_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
-    let arena = crate::dom::realm(scope, cid);
-    let origins: Vec<String> = arena.ancestor_realms(cid).into_iter().map(|r| arena.realm_state_mut(r).map_or_else(|| "null".to_owned(), |st| st.location.origin().to_owned())).collect();
+    let arena = &crate::dom::dom(scope).arena;
+    if arena.browsing_context_gone(cid) || arena.browsing_context_realm(cid) != cid {
+        return rv.set_null();
+    }
+    if !location_accessible(scope, cid) {
+        return;
+    }
+    let origins = crate::dom::realm(scope, cid).location.ancestor_origins();
     let items: Vec<v8::Local<v8::Value>> = origins.iter().filter_map(|o| v8::String::new(scope, o)).map(Into::into).collect();
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
