@@ -150,7 +150,8 @@ const FOCUS: u32 = 10;
 const CONNECTED_RANGE: u32 = 11;
 // …and its stringifier: the selected text of a text control its document has focused, the slice of its relevant value
 // its own selection selects — which Chrome and Firefox report here, though it is no range of the document's (an email
-// field's unsanitized " foo@bar ", a number field's raw digits) — or else the range's text (`ranges::text_between`).
+// field's unsanitized " foo@bar ", a number field's raw digits) — or else the rendered text of its range (Selection API:
+// "the concatenation of the rendered text if there is a range associated with this"; rendered.rs `range_text`).
 const TEXT: u32 = 12;
 
 // What a change came to: nothing (a point out of the document, or a range a selection that has one does not take),
@@ -251,7 +252,20 @@ fn selection_get(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
             rv.set(v8::String::new(scope, name).expect("a short string").into());
         }
         TEXT => {
-            let text = selection_text(realm(scope, cid), sel.document.get(), s.as_ref().map(|s| (s.start, s.end)));
+            let range = s.as_ref().map(|s| (s.start, s.end));
+            let text = match control_text(realm(scope, cid), sel.document.get()) {
+                Some(text) => text,
+                None => match range.filter(|(start, end)| start != end) {
+                    Some((start, end)) => {
+                        let rendered = crate::rendered::ask_engine(scope, start.0, |engine, arena, now| {
+                            crate::rendered::range_text(engine, arena, start, end, crate::rendered::Reading::Selection, now)
+                        });
+                        let Some(rendered) = rendered else { return };
+                        rendered.unwrap_or_default()
+                    }
+                    None => Vec::new(),
+                },
+            };
             rv.set(crate::dom::utf16_value(scope, &text));
         }
         CONNECTED_RANGE => match s.filter(|s| in_document(realm(scope, cid), sel, s.start.0)).and_then(|_| sel.range(scope)) {
@@ -538,19 +552,18 @@ fn selection_composed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     rv.set(v8::Array::new_with_elements(scope, &[start_node, start_offset.into(), end_node, end_offset.into()]).into());
 }
 
-// The text a selection of document `doc` stringifies to (`TEXT`), its range's points `range`.
-fn selection_text(arena: &mut RealmArena, doc: Option<NodeId>, range: Option<((NodeId, u32), (NodeId, u32))>) -> Vec<u16> {
-    let realm = doc.and_then(|d| arena.get(d)).filter(|d| d.kind == crate::dom::NodeKind::Document).map(|d| d.realm);
-    let focus = realm.and_then(|r| arena.realm_state(r)).and_then(|st| st.focus);
-    if let Some(control) = focus.filter(|&f| arena.get(f).is_some_and(|n| n.is_html_named("textarea") || n.is_html_named("input"))) {
-        let (sel, has) = arena.text_selection(control);
-        if has && sel.end > sel.start {
-            let value = arena.get(control).map(|n| arena.relevant_value(n)).unwrap_or_default();
-            let at = |i: u32| (i as usize).min(value.len());
-            return value[at(sel.start)..at(sel.end)].to_vec();
-        }
+// The selected text of the text control the document `doc` has focused, where it has some selected (`TEXT`).
+fn control_text(arena: &mut RealmArena, doc: Option<NodeId>) -> Option<Vec<u16>> {
+    let realm = doc.and_then(|d| arena.get(d)).filter(|d| d.kind == crate::dom::NodeKind::Document).map(|d| d.realm)?;
+    let focus = arena.realm_state(realm).and_then(|st| st.focus);
+    let control = focus.filter(|&f| arena.get(f).is_some_and(|n| n.is_html_named("textarea") || n.is_html_named("input")))?;
+    let (sel, has) = arena.text_selection(control);
+    if !has || sel.end <= sel.start {
+        return None;
     }
-    range.map(|(start, end)| crate::ranges::text_between(arena, start, end)).unwrap_or_default()
+    let value = arena.get(control).map(|n| arena.relevant_value(n)).unwrap_or_default();
+    let at = |i: u32| (i as usize).min(value.len());
+    Some(value[at(sel.start)..at(sel.end)].to_vec())
 }
 
 // __dom.scheduleSelectionChange(target, firing) — Selection API "schedule a selectionchange event" at a document or a

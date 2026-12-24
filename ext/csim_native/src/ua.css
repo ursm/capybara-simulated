@@ -57,6 +57,8 @@ dialog:modal {
   inset-block: 0;
   max-width: calc(100% - 6px - 2em);
   max-height: calc(100% - 6px - 2em);
+  /* (…shown over a hidden page: not in HTML's sheet, but in Chrome's and Firefox's) */
+  visibility: visible;
 }
 /* (CSS Positioned Layout 4 §3.1: an element in the top layer — a modal dialog, a showing popover — and its ::backdrop
    take an absolute position where they declare no other, and a `display: contents` one a box: the style engine's

@@ -1,0 +1,148 @@
+# frozen_string_literal: true
+
+require 'capybara/simulated'
+require_relative 'support/engine_global'
+require_relative 'support/session_teardown'
+
+# The page's own text selected with the pointer (pointer.rs `place_caret`) — a press places the caret, a drag, a second
+# press or Shift selects — and what a selection reads as (rendered.rs `Reading::Selection`). Every figure Chrome's and
+# Firefox's (real input, 2026-12-24).
+RSpec.describe 'selecting the text of a page', :engine_global do
+  html = <<~HTML
+    <!DOCTYPE html><meta charset=utf-8>
+    <style>body { margin: 0; font: 16px/20px monospace } p { margin: 0 } #no { user-select: none }</style>
+    <p id=one>alpha <b>bold</b> beta</p><p id=two>gamma delta</p><p id=no>nothing</p>
+    <p><button id=button>press</button> <a id=link href="#x">link</a></p>
+    <div id=ed contenteditable><span id=e1>first</span><br><span id=e2>second</span></div>
+    <table id=table><tr><th id=h1>H1</th><th>H2</th></tr><tr><td id=c1>one a</td><td id=c2>two</td><td>three</td></tr></table>
+    <p id=lines>up<br><span id=down>down</span></p><p id=beside style="padding-right: 200px; width: 100px"><a href="#y" id=only>only</a></p>
+    <p><span id=before>be</span><img alt>fore</p><p id=over>base<span style="position: absolute">abs</span></p>
+    <textarea id=area>typed text</textarea><div inert id=inert>inert</div>
+    <script>
+      window.S = getSelection();
+      // The pointer pressed, moved with the button held and released, at the starts and ends of elements.
+      const point = ([el, side]) => { const r = el.getBoundingClientRect(); return [side ? r.right - 1 : r.left + 1, r.top + r.height / 2]; };
+      const drag = (from, ...to) => {
+        const s = RustyRacer.steps, act = (phase, [x, y]) => s.pointerAction(phase, s.pointerTargetAt(null, x, y), x, y, 0, {});
+        act(1, point(from)); act(2, point(from));
+        for (const place of to) act(1, point(place));
+        act(4, point(to.at(-1) || from));
+      };
+    </script>
+  HTML
+  let(:session) { simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] }).tap {|s| s.visit '/' } }
+
+  def js(script) = session.execute_script(script)
+  def value(script) = session.evaluate_script(script)
+
+  describe 'by the pointer' do
+    it 'places the caret at a press, dropping what was selected' do
+      js 'S.selectAllChildren(one)'
+      session.find('#two').click
+      expect(value('[S.isCollapsed, S.anchorNode.data]')).to eq([true, 'gamma delta'])
+    end
+
+    it 'keeps the selection at a press on a control' do
+      js 'S.selectAllChildren(one)'
+      session.find('#button').click
+      expect(value('S.toString()')).to eq('alpha bold beta')
+    end
+
+    it 'selects what a drag passes over' do
+      js 'drag([one, false], [two, false], [one.querySelector("b"), true])'
+      expect(value('S.toString()')).to eq('alpha bold')
+    end
+
+    it 'selects the word a double click is on' do
+      session.find('b').double_click
+      expect(value('S.toString()')).to eq('bold')
+    end
+
+    it 'selects no further than the cell or the line a double click is in' do
+      %w[c2 down before].each do |id|
+        session.find("##{id}").double_click
+        expect(value('S.toString()')).to eq(session.find("##{id}").text)
+      end
+    end
+
+    it 'places the caret in the link beside the press, and selects what a drag passes over in one' do
+      js 'drag([beside, 1])'
+      expect(value('[S.anchorNode === only.firstChild, S.anchorOffset]')).to eq([true, 4])
+      js 'drag([two, 0], [link, 1])'
+      expect(value('S.toString()')).to eq("gamma delta\n\npress link")
+    end
+
+    it 'extends the selection with Shift held' do
+      js 'S.collapse(one.firstChild, 2)'
+      session.find('#two').click(:shift)
+      expect(value('[S.anchorNode.data, S.anchorOffset, S.focusNode.data]')).to eq(['alpha ', 2, 'gamma delta'])
+    end
+
+    it 'asks the page first, by selectstart, which it can refuse' do
+      js "S.selectAllChildren(two); document.addEventListener('selectstart', (e) => { window.started = e.target.nodeName; e.preventDefault(); })"
+      js 'drag([one, false], [one.querySelector("b"), true])'
+      expect(value('[started, S.toString()]')).to eq(['#text', 'gamma delta'])
+    end
+
+    it 'extends nothing with Shift into an editing host it focuses, or out of one' do
+      session.find('#e2').click(:shift)
+      expect(value('[document.activeElement.id, S.anchorNode.data, S.isCollapsed]')).to eq(['ed', 'second', true])
+      js 'S.selectAllChildren(e1)'
+      session.find('#two').click(:shift)
+      expect(value('S.toString()')).to eq('first')
+    end
+
+    it 'extends a selection made backwards from its anchor, in its editing host' do
+      js 'ed.focus(); S.setBaseAndExtent(e2.firstChild, 4, one.firstChild, 3)'
+      session.find('#e1').click(:shift)
+      expect(value('[S.anchorNode.data, S.anchorOffset, S.focusNode.data]')).to eq(['second', 4, 'first'])
+    end
+
+    it 'asks before Shift extends a caret to a selection' do
+      js "S.collapse(one.firstChild, 2); addEventListener('selectstart', (e) => { S.said = e.target.id || e.target.nodeName; e.preventDefault() })"
+      session.find('#two').click(:shift)
+      expect(value('[S.said, S.isCollapsed]')).to eq(['#text', true])
+    end
+
+    it 'places the caret at a press of another button' do
+      session.find('#two').right_click
+      expect(value('S.anchorNode.data')).to eq('gamma delta')
+    end
+
+    it 'places an editing host\'s caret at a press of any button' do
+      js 'ed.focus(); S.collapse(e1.firstChild, 1)'
+      session.find('#e2').right_click
+      expect(value('S.anchorNode.data')).to eq('second')
+    end
+
+    it 'keeps what is selected in an editing host for a context menu asked for on it' do
+      js 'ed.focus(); S.selectAllChildren(e2); ed.oncontextmenu = () => { ed.dataset.seen = S.toString() }'
+      session.find('#e2').right_click
+      expect(value('[ed.dataset.seen, S.toString()]')).to eq(%w[second second])
+    end
+  end
+
+  describe 'read as text' do
+    it 'is the rendered text, without what no user selects' do
+      js 'S.setBaseAndExtent(one, 0, link, 1)'
+      expect(value('S.toString()')).to eq("alpha bold beta\n\ngamma delta\n\npress link")
+    end
+
+    it 'separates the cells and the rows it holds, and no out-of-flow box' do
+      js 'S.setBaseAndExtent(h1.firstChild, 0, c1.firstChild, 5)'
+      expect(value('S.toString()')).to eq("H1\tH2\none a")
+      js 'S.selectAllChildren(over)'
+      expect(value('S.toString()')).to eq('baseabs')
+    end
+
+    it 'is the selected text of the focused text control' do
+      js 'S.selectAllChildren(one); area.focus(); area.setSelectionRange(0, 5)'
+      expect(value('S.toString()')).to eq('typed')
+    end
+
+    it 'leaves out what is inert' do
+      js 'S.selectAllChildren(inert)'
+      expect(value('S.toString()')).to eq('')
+    end
+  end
+end

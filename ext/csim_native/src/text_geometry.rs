@@ -895,9 +895,13 @@ pub(crate) fn with_text<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, ask: impl
 
 // The caret position at the viewport point (`x`, `y`) of realm `cid` (`caret_from_point`), in the element a hit there
 // lands on — none where it lands on none.
-pub(crate) fn caret_at_point(scope: &mut v8::PinScope<'_, '_>, cid: i32, x: f64, y: f64) -> Option<(NodeId, u32)> {
+fn caret_at_point(scope: &mut v8::PinScope<'_, '_>, cid: i32, x: f64, y: f64) -> Option<(NodeId, u32)> {
     let hit = crate::hit_test::painting_in(scope, cid, |p| p.hit(x, y, false).first().copied()).flatten()?;
-    Some(with_text(scope, cid, |arena, g| arena.caret_from_point(g, x, y, hit)).unwrap_or((hit, 0)))
+    Some(caret_in(scope, cid, x, y, hit))
+}
+// …in the element `hit` there.
+pub(crate) fn caret_in(scope: &mut v8::PinScope<'_, '_>, cid: i32, x: f64, y: f64, hit: NodeId) -> (NodeId, u32) {
+    with_text(scope, cid, |arena, g| arena.caret_from_point(g, x, y, hit)).unwrap_or((hit, 0))
 }
 // __dom.caretPositionFromPoint(x, y, shadowRoots) -> [node, offset]: CSSOM View's `caretPositionFromPoint` of the calling
 // realm's document — the caret position at the viewport point (`caret_at_point`), out of each shadow tree `shadowRoots`

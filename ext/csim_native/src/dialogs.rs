@@ -194,7 +194,17 @@ pub(crate) fn show(scope: &mut v8::PinScope<'_, '_>, dialog: NodeId, modal: bool
         let hide_until = arena.topmost_popover_ancestor(doc, dialog, None);
         crate::popovers::hide_popovers_until(scope, doc, hide_until, false, true)?;
     }
-    alive(dialog_focusing_steps(scope, dialog))
+    alive(dialog_focusing_steps(scope, dialog))?;
+    // (…what its focusing steps left focused outside it, which the dialog blocks, loses the focus as it is shown — an
+    // inert dialog's: HTML "will soon be reset", Chrome and Firefox at once)
+    let arena = &dom(scope).arena;
+    if modal
+        && crate::focus::document_focus(arena, dialog).is_some_and(|f| !arena.shadow_including_ancestor(dialog, f))
+        && let Some(realm) = arena.document_realm_of(dialog)
+    {
+        alive(crate::focus_update::focus_fixup(scope, realm))?;
+    }
+    Ok(())
 }
 
 // HTML "dialog focusing steps" of `dialog` — none where its document may not take focus ("allow focus steps"): its

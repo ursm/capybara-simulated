@@ -1301,6 +1301,18 @@ impl KeyGesture {
                     p.at = PressAt::KeyUp;
                     return;
                 }
+                // Space held on a button, a checkbox, a radio or a summary: it is `:active` until the key's release or
+                // its blur (HTML's own example of being "in a formal activation state") — from after its `keypress`,
+                // where Chrome's is so at that already, and Firefox's at neither it nor the `keyup`. (…not one its
+                // keydown disabled: WPT checkable-active-space-key-being-disabled)
+                if p.plan & SPACE_ACTIVATES != 0
+                    && !arena.is_actually_disabled(self.to)
+                    && let Some(realm) = arena.document_realm_of(self.to)
+                {
+                    let cur = arena.cur();
+                    crate::pointer::set_active(arena.enter(realm), Some(self.to));
+                    arena.enter(cur);
+                }
                 // Escape's: a close request (HTML §6.10.1) — its document's Window's close watchers processed, the
                 // newest group's, the last first (close_watchers.rs).
                 if p.plan & CLOSE_REQUEST != 0 {
@@ -1495,6 +1507,11 @@ impl KeyGesture {
             // so unless it, its keydown or its keypress was canceled, or focus left the element its keydown went to.
             PressAt::Activation => {
                 let pressed = !p.moved && p.down == Some(self.to);
+                if is_units(&p.key.key, " ")
+                    && let Some(down) = p.down
+                {
+                    crate::focus_update::deactivate(arena, down);
+                }
                 if !p.blocked && !yes && pressed && is_units(&p.key.key, " ") && plan(arena, self.to) & SPACE_ACTIVATES != 0 {
                     self.tell(Step::Activate(self.to, p.held));
                 }
@@ -1864,11 +1881,12 @@ const RELEASE: u32 = 4;
 const UNKNOWN_KEY: &str = "unknown key: ";
 
 // __dom.keyGesture(kind, element, what, turns) -> the first batch of steps of a gesture of the keyboard (`answer_next`),
-// the host running the event loop at its task boundaries where `turns` (`TURN`) — `send_keys`' keys at `element` (`what`
-// its atoms: `{kind: 'text', value}`, `{kind: 'key', name}`, `{kind: 'combo', parts}`, `{kind: 'webdriver', value}`),
-// `set`'s (`what` its value: a boolean, null, or any other value as its string; `element` null where it vanished, the
-// focused text control or editing host taken instead), a testdriver's key action (`what` the key: a character, or a code
-// point WebDriver names a key by) — its answer where it has none: false where there is no element to play it at.
+// the host running the event loop at its task boundaries where `turns` (`TURN`) — `send_keys`' keys at `element`, null
+// for the session's, to what is focused (`what` its atoms: `{kind: 'text', value}`, `{kind: 'key', name}`, `{kind:
+// 'combo', parts}`, `{kind: 'webdriver', value}`), `set`'s (`what` its value: a boolean, null, or any other value as
+// its string; `element` null where it vanished, the focused text control or editing host taken instead), a testdriver's
+// key action (`what` the key: a character, or a code point WebDriver names a key by) — its answer where it has none:
+// false where there is no element to play it at.
 fn gesture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = crate::dom::realm_id(scope);
     let kind = args.get(0).uint32_value(scope).unwrap_or(SEND_KEYS);
@@ -1883,7 +1901,14 @@ fn gesture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     let n = crate::node_handle::nid_of(scope, args.get(1)).filter(|&id| crate::dom::realm(scope, cid).is_element(id));
     let gesture = match kind {
         SEND_KEYS => {
-            let Some(n) = n else { return rv.set_bool(false) };
+            // (…the session's: to what is focused, in a shadow tree too — whose host, a `tabindex` on it, would take the
+            // focus from it — else the body, or the document element of a document with none)
+            let arena = crate::dom::realm(scope, cid);
+            let active = || {
+                let doc = arena.realm_document(cid)?;
+                focus_of(arena, cid).or_else(|| arena.body_element(doc)).or_else(|| arena.first_element_child(doc))
+            };
+            let Some(n) = (if args.get(1).is_null() { active() } else { n }) else { return rv.set_bool(false) };
             let atoms = atoms_arg(scope, args.get(2));
             // (…a name that names no key refused, as Selenium refuses it: the host raises — `UNKNOWN_KEY`)
             if let Some(name) = atoms.iter().find_map(Atom::unknown) {

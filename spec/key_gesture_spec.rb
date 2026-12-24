@@ -208,16 +208,15 @@ RSpec.describe 'Key gestures' do
 
   # A character typed at a select picks the option its text begins with — its `input` and `change` fired (Chrome and
   # Firefox); Tab past the last element leaves the document, its focused element blurred (HTML: "the user agent should
-  # transfer focus to its own controls"; Chrome) — and kept as the document's focused area, `document.activeElement`,
-  # with `hasFocus()` false: the SPEC over Chrome, whose `activeElement` is the body (the focus update steps designate
-  # only the new chain's entries, and it is empty); undo with no history fires nothing (Chrome and Firefox).
+  # transfer focus to its own controls") and its `activeElement` the body, `hasFocus()` false (Chrome and Firefox); undo
+  # with no history fires nothing (Chrome and Firefox).
   it 'picks by typeahead, leaves the document past the last Tab stop, and undoes nothing' do
     s = session_of('<select id=s><option>apple<option>banana<option>cherry</select><input id=z>')
     s.find('#s').send_keys('c')
     expect(s.evaluate_script('s.value')).to eq('cherry')
     expect(log(s).grep(/input|change/)).to eq(%w[input\ s change\ s])
     s.find('#z').send_keys(:tab)
-    expect(s.evaluate_script('[document.activeElement.id, document.hasFocus()]')).to eq(['z', false])
+    expect(s.evaluate_script('[document.activeElement.nodeName, document.hasFocus()]')).to eq(['BODY', false])
     expect(log(s)).to include('blur z')
     s.find('#z').send_keys('q', [:control, 'z'])
     expect(log(s).grep(/history/)).to eq([])
@@ -245,8 +244,8 @@ RSpec.describe 'Key gestures' do
   # Sequential focus navigation across navigables (HTML §6.6.5): Tab past the last element leaves the document, the next
   # Tab coming back in at its start, Shift + Tab at its end (Chrome); a frame's order goes on into its parent's past its
   # end, and the parent's into a frame it comes to (Chrome and Firefox) — the keys after it typed there. Left, the
-  # document keeps `z` its `activeElement` (the SPEC over Chrome's body: see above), and the page's keys sent to it go
-  # where the focus is, the next Tab in at the start.
+  # document's `activeElement` is its body (see above), and the page's keys go where the focus is, the next Tab in at the
+  # start.
   it 'tabs out of the document and back, into a frame and out of it' do
     s = session_of(%(<input id=a><iframe id=fr srcdoc="<input id=in1><input id=in2>"></iframe><input id=z>))
     ae = -> { s.evaluate_script('document.activeElement.id || document.activeElement.nodeName') }
@@ -260,7 +259,7 @@ RSpec.describe 'Key gestures' do
     s.find('#a').send_keys(:tab, 'x')
     r << ae.() << s.evaluate_script("fr.contentDocument.getElementById('in1').value")
     s.within_frame('fr') { s.find('#in2').send_keys(:tab) }
-    expect(r << ae.()).to eq(%w[z a z fr x z])
+    expect(r << ae.()).to eq(%w[BODY a z fr x z])
   end
 
   # A gesture begun in a frame follows focus out of it to the page (Chrome); session keys read as an element's
@@ -321,7 +320,7 @@ RSpec.describe 'Key gestures' do
     # (…Tab past the last: the focus to the user agent's controls, a new chain empty — the page's Window blurred, as
     # Chrome does — and back at the start, its Window focused first)
     s.send_keys(:tab)
-    expect(path.()).to eq(['z', 'BODY', false])
+    expect(path.()).to eq(['', 'BODY', false])
     s.send_keys(:tab)
     expect(path.()).to eq(['a', 'BODY', false])
     expect(log(s).grep(/^(fr:)?(win)?(focus|blur)/)).to eq(['blur z', 'winblur', 'winfocus', 'focus a'])

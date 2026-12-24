@@ -4,81 +4,86 @@
 // text leaf or at a void element (an image, a `<br>`): the atoms a browser places it beside. (Where the LAID-OUT text
 // says — a line's edges, the line above — is text_geometry.rs's.)
 
-use crate::deep_stack::on_deep_stack;
 use crate::dom::{nid_arg, NodeData, NodeId, NodeKind, RealmArena};
 use crate::style::StyleEngine;
 
 pub(crate) const CARET_VOID_TAGS: [&str; 11] = ["audio", "br", "canvas", "embed", "hr", "iframe", "img", "input", "object", "svg", "video"];
 
+// A replaced element or a control, whose content is no text of the page's.
+fn is_widget_tag(tag: &str) -> bool {
+    CARET_VOID_TAGS.contains(&tag) || matches!(tag, "select" | "textarea" | "meter" | "progress")
+}
 fn is_text(n: &NodeData) -> bool {
     n.kind == NodeKind::Text
 }
 
 impl RealmArena {
-    // The first (last, with `from_end`) caret stop under `root`, searching its children inward from that edge: a text
-    // leaf, or a void element — an EMPTY non-void one passed over (ProseMirror parks empty cursor `<span>`s at mark
-    // boundaries, where a plain deepest-child walk read "no text here" and stopped).
-    fn caret_leaf(&self, root: NodeId, from_end: bool) -> Option<NodeId> {
-        let n = self.get(root)?;
-        if is_text(n) {
-            return Some(root);
-        }
-        if n.kind != NodeKind::Element {
-            return None;
-        }
-        if n.children.is_empty() {
-            return CARET_VOID_TAGS.contains(&&*n.local_name).then_some(root);
-        }
-        let mut kids: Box<dyn Iterator<Item = &NodeId>> = if from_end { Box::new(n.children.iter().rev()) } else { Box::new(n.children.iter()) };
-        kids.find_map(|&c| on_deep_stack(|| self.caret_leaf(c, from_end)))
-    }
-
-    // The text leaf before (after, with `forward`) `start` in its editing host — none past the host's edge: the caret
-    // never leaves it (ArrowLeft at the start of an editor stays put).
-    fn adjacent_text_leaf(&self, start: NodeId, forward: bool) -> Option<NodeId> {
-        let element = match self.get(start)? {
-            n if n.kind == NodeKind::Element => Some(start),
-            n => n.parent,
-        };
-        let host = element.and_then(|e| self.editing_host(e));
-        let mut at = start;
-        while Some(at) != host {
-            let n = self.get(at)?;
-            let parent = n.parent?;
-            let siblings = &self.get(parent)?.children;
-            let i = self.child_index(at);
-            let next = if forward { siblings.get(i + 1).copied() } else { i.checked_sub(1).map(|j| siblings[j]) };
-            match next {
-                Some(sibling) => {
-                    if let Some(leaf) = self.caret_leaf(sibling, !forward).filter(|&l| self.get(l).is_some_and(is_text)) {
-                        return Some(leaf);
-                    }
-                    at = sibling;
+    // The text leaf before (after, with `forward`) `leaf` that its word can run on into: the next one in tree order in
+    // its editing host, none past what ends a word — the edge of a box that is not inline-level (a block, a table's
+    // cell), a line break, a replaced element or a control, a button's edge from inside it (Firefox; Chrome runs into
+    // one backwards alone) — nor in what renders nothing.
+    fn text_beside(&self, leaf: NodeId, forward: bool) -> Option<NodeId> {
+        let host = self.get(leaf)?.parent.and_then(|e| self.editing_host(e));
+        let mut at = leaf;
+        loop {
+            // (…out of the elements it is the last thing in, to the next sibling)
+            let mut next = loop {
+                let parent = self.get(at)?.parent?;
+                let i = self.child_index(at);
+                let siblings = &self.get(parent)?.children;
+                match if forward { siblings.get(i + 1) } else { i.checked_sub(1).and_then(|i| siblings.get(i)) } {
+                    Some(&sibling) => break sibling,
+                    None if Some(parent) == host || self.ends_word(parent) || (self.get(parent).is_some_and(|p| p.is_html_named("button")) && !self.is_boxless(parent)) => return None,
+                    None => at = parent,
                 }
-                None => at = parent,
+            };
+            // (…and into it, from the side it is come to)
+            loop {
+                let n = self.get(next)?;
+                if is_text(n) {
+                    return Some(next);
+                }
+                at = next;
+                let hidden = || crate::style::primary_style(self, next).is_some_and(|s| s.get_box().clone_display().is_none());
+                // (…a `display: contents` widget renders nothing: CSS Display 3 §2.5, Chrome, Firefox)
+                if n.kind != NodeKind::Element || hidden() || (is_widget_tag(&n.local_name) && self.is_boxless(next)) {
+                    break;
+                }
+                if self.ends_word(next) {
+                    return None;
+                }
+                match if forward { n.children.first() } else { n.children.last() } {
+                    Some(&child) => next = child,
+                    None => break,
+                }
             }
         }
-        None
     }
-
-    // The nearest inclusive ancestor of `node` that is a block — by its `display` where it is styled
-    // (`rendered::is_block_level`: a `<span style="display:block">` is one, a `<div style="display:inline">` is not), by
-    // its tag where it is not (`rendered::is_block_tag`).
-    fn block_of(&self, node: NodeId) -> Option<NodeId> {
-        let mut at = Some(node);
-        while let Some(id) = at {
-            let n = self.get(id)?;
-            let block = n.kind == NodeKind::Element
-                && match crate::style::primary_style(self, id) {
-                    Some(_) => crate::rendered::is_block_level(self, id),
-                    None => crate::rendered::is_block_tag(&n.local_name),
-                };
-            if block {
-                return Some(id);
+    fn is_boxless(&self, id: NodeId) -> bool {
+        crate::style::primary_style(self, id).is_some_and(|s| s.get_box().clone_display().is_contents())
+    }
+    // …by its `display` where it is styled (`<span style="display:block">` a block, `<div style="display:inline">` none),
+    // by its tag where it is not.
+    fn ends_word(&self, id: NodeId) -> bool {
+        let Some(n) = self.get(id).filter(|n| n.kind == NodeKind::Element) else { return false };
+        let widget = match &*n.local_name {
+            "br" => false,
+            // (…one showing its fallback is its content, of which a `<param>` is none)
+            "object" => {
+                !crate::rendered::renders_object_fallback(self, n)
+                    || n.children.iter().filter_map(|&c| self.get(c)).all(|c| c.is_html_named("param") || (is_text(c) && c.data.iter().all(|&u| matches!(u, 0x20 | 0x09..=0x0D))))
             }
-            at = n.parent;
+            "button" => n.children.is_empty(),
+            "math" => true,
+            tag => is_widget_tag(tag),
+        };
+        match crate::style::primary_style(self, id) {
+            Some(_) if self.is_boxless(id) => false,
+            _ if widget => true,
+            Some(_) if n.is_html_named("br") => crate::rendered::is_line_break(self, id),
+            Some(_) => crate::rendered::is_inline_level(self, id) == Some(false),
+            None => n.is_html_named("br") || crate::rendered::is_block_tag(&n.local_name),
         }
-        None
     }
 
     // What a caret passes stepping from (`node`, `offset`) on (back, without `forward`), in its editing host — the
@@ -205,7 +210,8 @@ impl RealmArena {
 
     // A double click's word: from (`node`, `offset`) — or, where `node` is no text, its first non-empty text leaf's
     // start — the run of word characters (letters, numbers, `_`) either side, running on across the inline text leaves
-    // of the one block (`<code>code</code><b>bold</b>` is one word, an empty leaf no boundary). None for no word there.
+    // of the one line (`<code>code</code><b>bold</b>` is one word, an empty leaf no boundary: `text_beside`). None for
+    // no word there.
     pub(crate) fn caret_word(&self, node: NodeId, offset: u32) -> Option<(NodeId, u32, NodeId, u32)> {
         let (text, offset) = if self.get(node).is_some_and(is_text) { (node, offset) } else { (self.first_nonempty_text(node)?, 0) };
         let data = &self.get(text)?.data;
@@ -217,25 +223,24 @@ impl RealmArena {
         while end < data.len() && word_unit(data[end]) {
             end += 1;
         }
-        let block = self.block_of(text);
         let (mut from, mut to) = ((text, start as u32), (text, end as u32));
         if start == 0 {
-            from = self.extend_word(text, false, block);
+            from = self.extend_word(text, false);
         }
         if end == data.len() {
-            to = self.extend_word(text, true, block);
+            to = self.extend_word(text, true);
         }
         (from != to).then_some((from.0, from.1, to.0, to.1))
     }
-    // …the word's edge past `leaf`'s, back (on, with `forward`): leaf by leaf while the next leaf in the block starts
+    // …the word's edge past `leaf`'s, back (on, with `forward`): leaf by leaf while the next one starts
     // (ends) with a word character, to where its word ends.
-    fn extend_word(&self, leaf: NodeId, forward: bool, block: Option<NodeId>) -> (NodeId, u32) {
+    fn extend_word(&self, leaf: NodeId, forward: bool) -> (NodeId, u32) {
         let mut edge = (leaf, if forward { self.get(leaf).map_or(0, |n| n.data.len() as u32) } else { 0 });
-        let mut cur = self.adjacent_text_leaf(leaf, forward);
-        while let Some(c) = cur.filter(|&c| self.block_of(c) == block) {
+        let mut cur = self.text_beside(leaf, forward);
+        while let Some(c) = cur {
             let Some(d) = self.get(c).map(|n| &n.data) else { break };
             if d.is_empty() {
-                cur = self.adjacent_text_leaf(c, forward);
+                cur = self.text_beside(c, forward);
                 continue;
             }
             if !word_unit(if forward { d[0] } else { d[d.len() - 1] }) {
@@ -254,7 +259,7 @@ impl RealmArena {
                     break;
                 }
             }
-            cur = self.adjacent_text_leaf(c, forward);
+            cur = self.text_beside(c, forward);
         }
         edge
     }

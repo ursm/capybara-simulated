@@ -499,7 +499,7 @@ impl RealmArena {
     fn renders_owed(&self) -> bool {
         let mut owed = false;
         self.each_event_loop_realm(|r| {
-            owed |= self.realm_state(r).is_some_and(|s| !s.timers.frames.is_empty())
+            owed |= self.realm_state(r).is_some_and(|s| !s.timers.frames.is_empty() || s.timers.focus_fixup_owed)
                 || self.realm_document(r).is_some_and(|doc| self.has_scroll_events(doc));
         });
         owed

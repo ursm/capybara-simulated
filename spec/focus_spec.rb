@@ -160,4 +160,20 @@ RSpec.describe 'focus' do
       'T11_host_tabindex_empty' => 'BODY', 'T12' => 'fbaf'
     )
   end
+  # (…Chrome's and Firefox's, 2026-12-24)
+  it 'stops at the controls in an editing host, whose links are text' do
+    s = simulated_session(->(_env) {
+      [200, {'content-type' => 'text/html'}, [<<~HTML]]
+        <!DOCTYPE html><meta charset=utf-8><input id=a>
+        <div id=ed contenteditable>x <a id=l href="#x">link</a> <button id=b>b</button> <input id=i></div><input id=z>
+        <script>window.L = []; addEventListener('focusin', (e) => L.push(e.target.id));</script>
+      HTML
+    })
+    s.visit '/'
+    s.execute_script('a.focus()')
+    4.times { s.send_keys :tab }
+    expect(s.evaluate_script('L')).to eq(%w[a ed b i z])
+    s.execute_script('l.focus()')
+    expect(s.evaluate_script('document.activeElement.id')).to eq('z')
+  end
 end

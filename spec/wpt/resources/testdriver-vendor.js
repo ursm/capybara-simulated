@@ -134,7 +134,10 @@
 
   window.test_driver.send_keys = function (element, keys) {
     const w = windowOf(element);
-    const h = w.RustyRacer.steps.registerNode && w.RustyRacer.steps.registerNode(element);
+    // (…WebDriver runs the focusing steps for the element, which the body, no focusable area, leaves undone: its keys
+    // go to what is focused)
+    const doc = element.ownerDocument;
+    const h = doc && element === doc.body ? 0 : w.RustyRacer.steps.registerNode && w.RustyRacer.steps.registerNode(element);
     // Dispatch the keys on the NEXT task, not synchronously — real
     // test_driver.send_keys is async, so a test that wires up an EventWatcher
     // AFTER calling send_keys (e.g. `Promise.all([send_keys(...), watcher.wait_for(...)])`,
@@ -145,7 +148,7 @@
         try {
           // (…WebDriver's "element send keys": the engine reads its keys — a modifier held until the NULL key or the
           // end, the code points WebDriver names keys by — keys.rs `webdriver_keys`)
-          if (h && typeof w.RustyRacer.steps.sendKeys === 'function') w.RustyRacer.steps.sendKeys(h, [{ kind: 'webdriver', value: String(keys == null ? '' : keys) }]);
+          if (h !== undefined && typeof w.RustyRacer.steps.sendKeys === 'function') w.RustyRacer.steps.sendKeys(h, [{ kind: 'webdriver', value: String(keys == null ? '' : keys) }]);
         } catch (e) { reject(e); return; }
         if (typeof globalThis.setTimeout === 'function') globalThis.setTimeout(resolve, 0);
         else resolve();

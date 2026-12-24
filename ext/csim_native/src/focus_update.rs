@@ -236,6 +236,17 @@ pub(crate) fn unfocusing_steps(scope: &mut v8::PinScope<'_, '_>, el: NodeId) -> 
     focusing_steps(scope, Target::Viewport(top_doc), By::Script).map(drop)
 }
 
+// `el` no more the element being activated (`:active`), where it is: the focus or the key that held it let go of it.
+pub(crate) fn deactivate(arena: &mut RealmArena, el: NodeId) {
+    let Some(realm) = arena.document_realm_of(el) else { return };
+    let cur = arena.cur();
+    let arena = arena.enter(realm);
+    if arena.active == Some(el) {
+        crate::pointer::set_active(arena, None);
+    }
+    arena.enter(cur);
+}
+
 // HTML "focus update steps" from `old` to `new` (`target`: the new focus target, none where the focus leaves the
 // top-level traversable for the user agent's own controls):
 //
@@ -288,6 +299,8 @@ fn focus_update(scope: &mut v8::PinScope<'_, '_>, mut old: Vec<Entry>, mut new: 
                         arena.designate(realm, None);
                     }
                 }
+                // (…nor is it `:active`, pressed or its Space held as it loses the focus: Chrome, Firefox)
+                deactivate(arena, el);
                 let related = if k + 1 == old.len() { related_blur } else { None };
                 fire_focus_event(scope, "focusLost", el, related)?;
             },
@@ -375,12 +388,21 @@ fn window_focus_event(scope: &mut v8::PinScope<'_, '_>, realm: i32, ty: &str) ->
 
 // The focus out of realm `realm`'s top-level traversable to the user agent's own controls: sequential navigation past its
 // document's last focusable area (HTML §6.6.5: "the user agent should transfer focus to its own controls") — the focus
-// update steps from its current focus chain to none, each document keeping its focused area.
-fn lose_system_focus(scope: &mut v8::PinScope<'_, '_>, realm: i32) -> Option<()> {
-    let arena = &crate::dom::dom(scope).arena;
+// update steps from its current focus chain to none — each document keeping its focused area where `keeps`, as another
+// window takes the focus, but not where Tab took it out of the page: `document.activeElement` is the body from its blur
+// on (Chrome and Firefox; HTML says only which areas a new chain designates).
+fn lose_system_focus(scope: &mut v8::PinScope<'_, '_>, realm: i32, keeps: bool) -> Option<()> {
+    let arena = &mut crate::dom::dom(scope).arena;
     let old = arena.current_focus_chain(arena.top_level_realm(realm));
     if old.is_empty() {
         return Some(());
+    }
+    if !keeps {
+        for &entry in &old {
+            if let (Entry::Element(_), Some(realm)) = (entry, arena.entry_realm(entry)) {
+                arena.designate(realm, None);
+            }
+        }
     }
     focus_update(scope, old, Vec::new(), None, true)
 }
@@ -391,7 +413,7 @@ fn lose_system_focus(scope: &mut v8::PinScope<'_, '_>, realm: i32) -> Option<()>
 // left, a window without the system focus — that element is no focused one: its viewport takes its place silently, as
 // Chrome's (measured 2026-11-27: no events, the page's focus staying where it was) — HTML's focusing steps would take the
 // focus into it from wherever it is.
-fn focus_fixup(scope: &mut v8::PinScope<'_, '_>, realm: i32) -> Option<()> {
+pub(crate) fn focus_fixup(scope: &mut v8::PinScope<'_, '_>, realm: i32) -> Option<()> {
     let arena = &crate::dom::dom(scope).arena;
     let Some(focused) = arena.realm_state(realm).and_then(|st| st.focus).filter(|&f| arena.document_realm_of(f) == Some(realm)) else { return Some(()) };
     if crate::focus::focusable_of(scope, focused)?.unwrap_or(true) {
@@ -499,7 +521,13 @@ fn sequential_navigation(scope: &mut v8::PinScope<'_, '_>, cid: i32, reverse: bo
     let (realm, current) = from.unwrap_or((cid, None));
     match crate::focus::focus_navigation(scope, realm, current, reverse) {
         Some((to_realm, next)) => {
-            crate::dom::dom(scope).arena.enter(to_realm).keyboard_modality();
+            let arena = &mut crate::dom::dom(scope).arena;
+            // (…a label pressed as the user tabs away is let go of, its control with it: Firefox, WPT
+            // checkable-active-onblur-with-click)
+            if let Some(active) = arena.realm_state(realm).and_then(|st| st.active) {
+                deactivate(arena, active);
+            }
+            arena.enter(to_realm).keyboard_modality();
             let area = focusing_steps(scope, Target::Element(next), By::User)?;
             show_focused(scope, area);
             Some(true)
@@ -508,7 +536,7 @@ fn sequential_navigation(scope: &mut v8::PinScope<'_, '_>, cid: i32, reverse: bo
             // (…every document's of the old chain, and the one the navigation began in: none comes back from where it left)
             let mut docs = crate::dom::dom(scope).arena.focus_chain();
             docs.push(cid);
-            lose_system_focus(scope, realm)?;
+            lose_system_focus(scope, realm, false)?;
             for doc in docs {
                 crate::dom::dom(scope).arena.enter(doc).focus_start = None;
             }
@@ -584,7 +612,7 @@ fn system_focus_here_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCal
 // (`lose_system_focus`), so only one window's documents have focus.
 fn system_focus_away_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = crate::dom::realm_id(scope);
-    lose_system_focus(scope, cid);
+    lose_system_focus(scope, cid, true);
 }
 
 // __dom.windowOpened(realm, activated, url) -> whether the new window is to run `url`'s script: a new window

@@ -146,10 +146,12 @@ impl RealmArena {
         let value = submitter.and_then(|s| s.plain_attr("formmethod")).or_else(|| form.plain_attr("method"));
         TABLES[FORM_METHOD].state(value).unwrap_or_default()
     }
-    // …and the result a `dialog` method closes its dialog with: the submitter's `value`, an image button's selected
-    // coordinate ("x,y"); none for no submitter or one with no value.
+    // …and the result a `dialog` method closes its dialog with: the submitter's `value` — none, the dialog's return value
+    // kept, for one with none — an image button's selected coordinate ("x,y"), the empty string for no submitter but the
+    // form (`submit()`, Chrome and Firefox: HTML's null result keeps the return value there too, a spec bug
+    // whatwg/html#13462 has open).
     fn dialog_result(&self, submitter: Option<NodeId>) -> Option<Vec<u16>> {
-        let id = submitter?;
+        let Some(id) = submitter else { return Some(Vec::new()) };
         let s = self.get(id)?;
         if s.is_html_named("input") && s.input_type() == "image" {
             let (x, y) = self.selected_coordinates.get(id);
