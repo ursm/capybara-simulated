@@ -11402,19 +11402,21 @@ module Capybara
         activated = spec['userActivated'] == true
         # (…and the number of the check its redirects are asked of: csp.rs `form_blocked`)
         form_check = spec['formCheck']
+        # (…its own navigable's entry replaced where its document is not completely loaded yet — HTML "plan to navigate" —
+        # and no other's: a new entry of the page's a frame's form navigates, whatever became of the frame's load)
+        replace = route[:own] && spec['replace'] == true
         case how
-        # (…a window's of this isolate navigated as its own location navigates it, its entry replaced by its own form's
-        # submission alone: `navigate_window_realm`)
+        # (…a window's of this isolate navigated as its own location navigates it: `navigate_window_realm`)
         when :window
-          navigate_window_realm(at, 'location', [url, spec['replace'] == true && route[:own], realm_id, *referrer, activated, nil], post: post, form_check: form_check)
+          navigate_window_realm(at, 'location', [url, replace, realm_id, *referrer, activated, nil], post: post, form_check: form_check)
         when :frame
           # (…a GET to a fragment of the document its frame is at moved within it: HTML "navigate to a fragment", the
           # frame's document's to tell — session_history.rs `navigateToFragment`, none of another URL)
           return if !post && @runtime.frame_realm_alive?(at) && @runtime.realm_call(at, 'fragmentNavigate', url, false) == true
 
-          navigate_frame_realm(at, url, post, referrer: referrer, initiator: realm_id, user_activated: activated, form_check: form_check)
+          navigate_frame_realm(at, url, post, handling: replace ? :replace : :push, referrer: referrer, initiator: realm_id, user_activated: activated, form_check: form_check)
         when :page
-          submit_into_page(realm_id, url, post, referrer, activated, replace: route[:own] && spec['replace'] == true, form_check: form_check)
+          submit_into_page(realm_id, url, post, referrer, activated, replace: replace, form_check: form_check)
         end
       end
       # …a frame's navigation by a form whose request could not be made: its document asked whether it may be unloaded, its
@@ -11426,10 +11428,7 @@ module Capybara
           commit_frame_error_document(frame, url, began: began)
         end
       end
-      # …into the page: the page's own form navigating it in place — replacing its session history entry where it is not
-      # completely loaded yet (`replace`) — or a frame's adding the page's entry, whether the frame's document is
-      # completely loaded or not: a form's replaces only its own navigable's (HTML "plan to navigate", the form document
-      # the target's active document). Referred as its route says (`referrer`: the form document's, under its policy or
+      # …into the page: the page's own form navigating it in place, or a frame's (`replace`: `submit_routed_form`). Referred as its route says (`referrer`: the form document's, under its policy or
       # `rel=noreferrer`'s).
       private def submit_into_page(realm_id, url, post, referrer, activated, replace:, form_check:)
         in_top_context { navigate_top_from(realm_id, referrer, url, post: post, replace: replace, user_activated: activated, form_check: form_check) }

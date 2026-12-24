@@ -60624,24 +60624,6 @@ html/browsers/browsing-the-web/navigating-across-documents/refresh/subresource.a
 - Refresh does not affect XMLHttpRequest.
 - "[dedicatedworker] Refresh does not affect Fetch API."
 - "[dedicatedworker] Refresh does not affect XMLHttpRequest."
-html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/form-requestsubmit-during-load.html:
-- Replace during the load event, triggered by formElement.submit()
-html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/form-requestsubmit-during-pageshow.html:
-- Replace during the pageshow event, triggered by formElement.submit()
-html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/form-requestsubmit.html:
-- Replace before load, triggered by formElement.requestSubmit()
-html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/form-submit-button-click-during-load.html:
-- Replace during load, triggered by submitButton.click()
-html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/form-submit-button-click-during-pageshow.html:
-- Replace during pageshow, triggered by submitButton.click()
-html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/form-submit-button-click.html:
-- Replace before load, triggered by submitButton.click()
-html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/form-submit-during-load.html:
-- Replace during the load event, triggered by formElement.submit()
-html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/form-submit-during-pageshow.html:
-- Replace during the pageshow event, triggered by formElement.submit()
-html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/form-submit.html:
-- Replace before load, triggered by same-document formElement.submit()
 html/browsers/browsing-the-web/navigating-across-documents/source/navigate-child-src-about-blank.html:
 - Set the src attribute to about:blank and check referrer
 html/browsers/browsing-the-web/navigating-across-documents/top-level-data-url.window.js:
