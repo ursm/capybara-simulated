@@ -45,6 +45,11 @@
   `break-after`, `break-inside`, `orphans`, `widows`): the content is broken into columns, so what is in the second one is
   found, measured and clicked there — the items of a flex or grid row, the cells of a table's and a float each by itself.
   A container in the columns of another is broken with them.
+- **Sizes of `stretch`** (`-webkit-fill-available`), as a width, a height, a `min-height` or a `max-height`, fill the room
+  the box is in.
+- **Flexbox**: a shrink-to-fit container whose column wraps is as wide as all of its columns; a column's
+  `align-items: baseline` lines vertical text up; a wrapping column with a `max-height` flexes and justifies each of its
+  lines in one height; `justify-content: left` / `right` are sides of the page.
 - **The top layer**: modal dialogs, popovers and their `::backdrop` are laid out, painted and hit above the page.
 - **List markers** are boxes, and `counter()` and quotes are counted; `-webkit-line-clamp` and the legacy `-webkit-box`
   are laid out.

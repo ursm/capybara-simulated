@@ -795,13 +795,10 @@ RSpec.describe 'native layout inline-atomic' do
         expect_layout(%(<div style="width:400px">text #{format(atom, decl)} after</div>))
       end
     end
-    # An auto-width WRAPPING flex container is GROWN past its intrinsic figure once laid out — to what its own
-    # layout reached (`flow_right`) — which takes an item that
-    # cannot SHRINK to see, and is a question of neither axis nor line count: a column's lines add up, and a
-    # row's unshrinkable item overflows the line just the same. The growth moves the pen but not the break: the
-    # line decided where it breaks on the width it reserved. Each wrap mode against a text run that follows it
-    # on a line narrow enough to care, so both halves show; and a DECLARED width, which is never grown.
-    it 'grows an auto-width wrapping flex container to what its layout reached' do
+    # An auto-width WRAPPING flex container asks for the width its lines add up to (CSS Flexbox 1 §9.9.2), and overflows
+    # where an item that cannot SHRINK is wider than its `max-width`. Each wrap mode against a text run that follows it
+    # on a line narrow enough to care.
+    it 'makes an auto-width wrapping flex container as wide as its lines add up to' do
       item = '<div style="width:80px;height:10px;flex-shrink:0"></div>'
       ['flex-wrap:wrap', 'flex-wrap:wrap;flex-direction:row-reverse',
        'flex-wrap:wrap;flex-direction:column;height:60px', 'flex-wrap:wrap;flex-direction:column-reverse;height:60px',
@@ -857,12 +854,10 @@ RSpec.describe 'native layout inline-atomic' do
     expect_layout('<div style="width:400px">text <img id="m"> after</div>')
   end
 
-  # Where an atomic's own box differs from Chrome's: a wrapping inline-flex capped at `max-width: 40px` is as wide as its
-  # 80px item, Chrome's is 40.
-  it 'makes a capped inline-flex wider than Chrome does' do
+  it 'caps a wrapping inline-flex at its max-width, narrower than its item' do
     body = '<div style="width:400px">text <span id="m" style="display:inline-flex;flex-wrap:wrap;max-width:40px"><div style="width:80px;height:10px;flex-shrink:0"></div></span> after</div>'
     expect_layout(body)
-    expect_shared_gap(laid_out_rect(body)[2], shared: 80, chrome: 40, what: "#{body}: #m width")
+    expect(laid_out_rect(body)[2]).to eq(40) # Chrome, Firefox
   end
 
   it 'lays out an inline list box as Chrome does' do

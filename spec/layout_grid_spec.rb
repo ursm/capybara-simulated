@@ -417,4 +417,13 @@ RSpec.describe 'grid track sizing' do
         [[0, 0, 300, 80], [0, 16, 160, 80], [160, 0, 140, 80]]
     )
   end
+
+  # A `stretch` height fills an item its area made taller, and finds none in one no taller than its own content. Chrome's figures.
+  it 'stretches a height in an item its area made taller, and in none as tall as its content' do
+    expect_boxes(
+      '<div style="display:grid"><div><i>x</i><div class="m" style="height:stretch"></div></div></div>' => [[0, 22, 300, 0]],
+      '<div style="display:grid;grid-template-rows:80px"><div><i>x</i><div class="m" style="height:stretch"></div></div></div>' => [[0, 22, 300, 80]],
+      '<div style="display:grid;grid-template-rows:22px"><div><i>x</i><div class="m" style="height:stretch"></div></div></div>' => [[0, 22, 300, 22]]
+    )
+  end
 end

@@ -126,4 +126,19 @@ RSpec.describe 'flex axes' do
         [[0, 0, 20, 50], [0, 0, 20, 50]]
     )
   end
+
+  # `left` and `right` are physical sides wherever the main axis is horizontal, a vertical writing mode's column among them, and
+  # `start` on a vertical block axis (CSS Box Alignment 3 §4.4). Chrome's and Firefox's figures.
+  it 'justifies to the left and the right of a horizontal block axis' do
+    expect_boxes(
+      '<div style="display:flex;flex-direction:column;writing-mode:vertical-rl;width:100px;justify-content:left"><div class="m" style="width:50px;height:50px"></div></div>' =>
+        [[0, 0, 50, 50]],
+      '<div style="display:flex;flex-direction:column;writing-mode:vertical-lr;width:100px;justify-content:right"><div class="m" style="width:50px;height:50px"></div></div>' =>
+        [[50, 0, 50, 50]],
+      '<div style="display:flex;flex-direction:column-reverse;writing-mode:vertical-rl;width:100px;justify-content:right"><div class="m" style="width:50px;height:50px"></div></div>' =>
+        [[50, 0, 50, 50]],
+      '<div style="display:flex;flex-direction:column;height:100px;justify-content:right"><div class="m" style="width:50px;height:50px"></div></div>' =>
+        [[0, 0, 50, 50]]
+    )
+  end
 end

@@ -2160,7 +2160,7 @@ pub(super) fn measure_grid(
         let as_was = laid_out[k].filter(|laid| laid.w == item_w && !laid.indefinite && !item.pct_h_decl && item.subgrid_tracks == 0);
         let flows = matches!(item.display, DISPLAY_BLOCK | DISPLAY_TEXT_BLOCK) && !item.replaced && !(item.aspect > 0.0) && item.block_align == 0 && !own.orthogonal;
         if stretched && !(as_was.is_some() && (flows || boxes[c].h == room)) {
-            measure_stretched(c, item_w, room, inputs, runs, run_texts, grids, children, boxes, failed);
+            measure_stretched(c, item_w, room, laid_out[k].is_some() && boxes[c].h == room, inputs, runs, run_texts, grids, children, boxes, failed);
         } else {
             if !as_was.is_some_and(|laid| laid.stands) {
                 measure(c, item_w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
@@ -2217,7 +2217,7 @@ pub(super) fn measure_grid(
         let Box { x, y, w, h, used_margins, clamped_h, .. } = boxes[c];
         let item = inputs[c].get();
         if item.grid_self[1] == GRID_STRETCH && is_auto(item.height) && item.height_kw == 0 {
-            measure_stretched(c, w, h, inputs, runs, run_texts, grids, children, boxes, failed);
+            measure_stretched(c, w, h, false, inputs, runs, run_texts, grids, children, boxes, failed);
         } else {
             measure(c, w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
         }

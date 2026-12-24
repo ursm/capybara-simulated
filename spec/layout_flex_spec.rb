@@ -531,4 +531,19 @@ RSpec.describe 'flex sizing' do
         [[0, 0, 300, 100], [0, 0, 300, 58], [0, 58, 300, 42]]
     )
   end
+
+  # CSS Sizing 3 §4.2: a `stretch` height fills an item its line made taller, and the line of a row that wraps where that is
+  # taller than the row; in an item no taller than its own content it finds no height, where a percentage does (§9.8).
+  # Chrome's figures; Firefox, which has no `stretch` height, agrees wherever that is `auto`.
+  it 'stretches a height in an item its line made taller, and in none as tall as its content' do
+    expect_boxes(
+      '<div style="display:flex"><div><i>x</i><div class="m" style="height:stretch"></div></div></div>' => [[0, 22, 10, 0]],
+      '<div style="display:flex"><div><i>x</i><div class="m" style="min-height:-webkit-fill-available"></div></div></div>' => [[0, 22, 10, 0]],
+      '<div style="display:flex"><div><i>x</i><div class="m" style="height:100%"></div></div></div>' => [[0, 22, 10, 22]],
+      '<div style="display:flex"><div style="height:60px;width:10px"></div><div><i>x</i><div class="m" style="height:stretch"></div></div></div>' => [[10, 22, 10, 60]],
+      '<div style="display:flex;flex-wrap:wrap;height:120px"><div class="m" style="height:stretch;width:10px"></div><div style="height:300px;width:10px"></div></div>' => [[0, 0, 10, 300]],
+      '<div style="display:flex;flex-wrap:wrap;height:120px"><div class="m" style="height:300px;max-height:stretch;width:10px"></div><div style="height:300px;width:10px"></div></div>' => [[0, 0, 10, 300]],
+      '<div style="display:flex;flex-wrap:wrap;height:120px"><div class="m" style="height:stretch;width:10px"></div><div style="height:60px;width:10px"></div></div>' => [[0, 0, 10, 120]]
+    )
+  end
 end
