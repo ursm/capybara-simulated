@@ -1359,7 +1359,7 @@ pub(crate) struct RealmState {
     pub(crate) answered: crate::rendered::Answered,
     pub(crate) displayed: crate::displayed::Kept,
     // …and what the command queries of its selection found (command_state.rs `Kept`).
-    pub(crate) command_reads: crate::command_state::Kept,
+    pub(crate) command_reads: crate::editing_terms::Kept,
     // The generations its document was last laid out as of (walk_ops.rs `laid_out`), none where it is to be laid out
     // whatever they are — how often it was — and whether each layout is checked against one that reuses nothing.
     pub(crate) laid_out_at: Option<[u32; 3]>,
@@ -6295,11 +6295,35 @@ fn keep_written_style(
         return;
     }
     let Some(id) = nid_arg(scope, args, at) else { return };
-    let Some(style) = crate::cssom_decl::WrittenStyle::new(key, written) else { return };
     let cid = realm_id(scope);
+    keep_inline_style(scope, cid, id, key, written);
+}
+fn keep_inline_style(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, key: &crate::cssom_decl::Key, written: crate::cssom_decl::Written) {
+    let Some(style) = crate::cssom_decl::WrittenStyle::new(key, written) else { return };
     if let Some(node) = realm(scope, cid).get_mut_styled(id) {
         node.written_style = Some(Box::new(style));
     }
+}
+// The property `name` of the inline style of `id` set to `value`, or — none — removed, by an algorithm of the engine's own
+// (an editing command): the text its `style` attribute is to have, for the caller to write; none where that changes nothing.
+pub(crate) fn write_inline_style(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, name: &str, value: Option<&str>) -> Option<String> {
+    let doc = node_document(scope, id);
+    let arena = realm(scope, cid);
+    let base = doc.map_or_else(String::new, |doc| arena.document_base_url(doc));
+    let quirks = arena.document_mode(doc).0;
+    let node = arena.get(id)?;
+    let key = crate::cssom_decl::Key::new(node.style_declarations().unwrap_or_default(), crate::cssom_decl::Kind::Style, quirks, &base);
+    let made = node.written_style.as_ref().and_then(|w| w.for_key(&key));
+    let written = match value {
+        Some(value) => {
+            arena.note_style(value);
+            crate::cssom_decl::set(&key, made, name, value, false)?
+        }
+        None => crate::cssom_decl::remove(&key, made, name).1?,
+    };
+    let text = written.text.clone();
+    keep_inline_style(scope, cid, id, &key, written);
+    Some(text)
 }
 // __dom.declSupports(name, value) -> `CSS.supports(name, value)`.
 fn decl_supports(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {

@@ -1,0 +1,488 @@
+# frozen_string_literal: true
+
+require 'capybara/simulated'
+require_relative 'support/session_teardown'
+
+# `document.execCommand` as the execCommand draft writes its algorithms (editing_draft.rs, editing_style.rs,
+# editing_blocks.rs), and typing where the draft and Firefox agree over Chrome. Each case is the host's markup, `[` and `]`
+# the selection's ends in its text and `{` and `}` between its nodes; the commands carried out; the markup they leave, and
+# the browsers that leave it (C Chrome 159, F Firefox 162, measured 2026-12-24; none where the draft and its tests in
+# web-platform-tests are alone).
+RSpec.describe "execCommand's draft algorithms" do
+  let(:session) {
+    simulated_session(lambda {|_env|
+      [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><div id=e contenteditable></div>']]
+    }).tap {|s| s.visit '/' }
+  }
+  CARRY_OUT = <<~JS
+    (cases) => cases.map(([html, commands]) => {
+      const e = document.getElementById('e');
+      e.innerHTML = html;
+      const points = {};
+      const walk = (n) => {
+        if (n.nodeType === 3) {
+          for (let k; (k = n.data.search(/[\\[\\]{}]/)) >= 0;) {
+            const c = n.data[k];
+            n.deleteData(k, 1);
+            const place = '{}'.includes(c) ? [n.parentNode, [...n.parentNode.childNodes].indexOf(n) + (k > 0 ? 1 : 0)] : [n, k];
+            points['[{'.includes(c) ? 'from' : 'to'] = place;
+          }
+          if (!n.data) {
+            n.remove();
+          }
+        } else {
+          [...n.childNodes].forEach(walk);
+        }
+      };
+      walk(e);
+      e.focus();
+      getSelection().setBaseAndExtent(...points.from, ...points.to);
+      document.execCommand('styleWithCSS', false, 'false');
+      document.execCommand('defaultParagraphSeparator', false, 'div');
+      for (const [name, value] of commands) {
+        document.execCommand(name, false, value ?? '');
+      }
+      return e.innerHTML;
+    })
+  JS
+
+  def self.shapes(description, *cases)
+    it description do
+      got = session.evaluate_script("(#{CARRY_OUT})(#{cases.map {|html, commands, *| [html, commands] }.to_json})")
+      expect(cases.zip(got).map {|(html, commands, *), now| [html, commands, now] }).to eq(cases.map {|html, commands, left, _| [html, commands, left] })
+    end
+  end
+
+  shapes(
+    'takes a style or a link off as it puts it on, and splits an element round what loses it',
+    ['foo[bar]baz', [['bold']], 'foo<b>bar</b>baz', 'CF'],
+    ['foo<b>[bar]</b>baz', [['bold']], 'foobarbaz', 'CF'],
+    ['<b>foo[bar]baz</b>', [['bold']], '<b>foo</b>bar<b>baz</b>', 'CF'],
+    ['<p>f[oo</p><p>ba]r</p>', [['italic']], '<p>f<i>oo</i></p><p><i>ba</i>r</p>', 'CF'],
+    ['foo[bar]baz', [['styleWithCSS', 'true'], ['bold']], 'foo<span style="font-weight: bold;">bar</span>baz', 'CF'],
+    ['foo[bar]baz', [['createLink', 'http://x/']], 'foo<a href="http://x/">bar</a>baz', 'CF'],
+    ['<a href="http://a/">fo[o]</a>', [['unlink']], '<a href="http://a/">fo</a>o', 'CF']
+  )
+  shapes(
+    'makes, joins and takes apart lists',
+    ['<p>f[oo</p><p>ba]r</p>', [['insertUnorderedList']], '<ul><li>foo</li><li>bar</li></ul>', 'F'],
+    ['<ul><li>foo</li><li>[bar]</li><li>baz</li></ul>', [['insertUnorderedList']], '<ul><li>foo</li></ul>bar<ul><li>baz</li></ul>', 'F'],
+    ['<ol><li>f[oo</li><li>ba]r</li></ol>', [['insertUnorderedList']], '<ul><li>foo</li><li>bar</li></ul>', 'F']
+  )
+  shapes(
+    'renames the blocks the selection is in',
+    ['<p>f[o]o</p>', [['formatBlock', '<h1>']], '<h1>foo</h1>', 'CF'],
+    ['f[o]o', [['formatBlock', 'p']], '<p>foo</p>', 'CF']
+  )
+  shapes(
+    "breaks the host's own line into two paragraphs, by the page's separator",
+    ['foo[]bar', [['insertParagraph']], '<div>foo</div><div>bar</div>', 'F'],
+    ['foo[]bar', [['defaultParagraphSeparator', 'p'], ['insertParagraph']], '<p>foo</p><p>bar</p>', 'F'],
+    ['foo[]<div style="display:inline">bar</div>', [['defaultParagraphSeparator', 'p'], ['insertParagraph']], '<div>foo</div><div><div style="display:inline">bar</div></div>', ''],
+    ['<h1>foo[]</h1>', [['defaultParagraphSeparator', 'p'], ['insertParagraph']], '<h1>foo</h1><p><br></p>', 'CF'],
+    ['<p id="x">foo[]bar</p>', [['insertParagraph']], '<p id="x">foo</p><p>bar</p>', 'F'],
+    ['<dl><dt>foo[]</dt></dl>', [['insertParagraph']], '<dl><dt>foo</dt><dd><br></dd></dl>', 'F']
+  )
+  shapes(
+    'styles what is typed next where nothing is selected, and over a selection as it was',
+    ['foo[]', [['bold'], ['insertText', 'x']], 'foo<b>x</b>', 'CF'],
+    ['<b>f[o]o</b>', [['insertText', 'x']], '<b>fxo</b>', 'CF']
+  )
+  shapes(
+    'deletes a run of white space that shows as one space, and empties table cells without taking them',
+    ['foo  []bar', [['delete']], 'foobar', 'CF'],
+    ['foo[]o&#x308;bar', [['forwardDelete']], 'foobar', 'CF'],
+    ['<table><tbody><tr><td>fo[o</td><td>bar</td><td>b]az</td></tr></tbody></table>', [['delete']], '<table><tbody><tr><td>fo</td><td><br></td><td>az</td></tr></tbody></table>', 'F'],
+    ['<ol><li>foo</li></ol>{}<br>', [['delete']], '<ol><li>foo</li></ol>', 'CF']
+  )
+  shapes(
+    'joins a block to one of its kind whole, and to another by its first line, the rest left a block',
+    ['<p>foo</p><p>[]bar<br>baz</p>', [['delete']], '<p>foobar<br>baz</p>', 'F'],
+    ['<p style="color:red">foo</p><p>[]bar</p>', [['delete']], '<p style="color:red">foobar</p>', 'CF'],
+    ['<p>f[oo</p><p>b]ar<br>baz</p>', [['delete']], '<p>far<br>baz</p>', 'F'],
+    ['<h1>foo</h1><p>[]bar<br>baz</p>', [['delete']], '<h1>foobar</h1><p>baz</p>', 'CF'],
+    ['foo<div>[]bar<div>baz</div></div>', [['delete']], 'foobar<div><div>baz</div></div>', 'CF'],
+    ['<p>foo</p>[]bar<br>baz', [['delete']], '<p>foobar</p>baz', 'CF'],
+    ['foo<br><br><p>[]bar<br>baz</p>', [['delete']], 'foo<br><p>bar<br>baz</p>', 'CF'],
+    ['<p>foo</p>b[ar]<p>baz</p>', [['delete']], '<p>foo</p>b<p>baz</p>', 'CF'],
+    ['<p>foo</p>[bar]<p>baz</p>', [['delete']], '<p>foo</p><br><p>baz</p>', 'CF']
+  )
+  shapes(
+    "keeps the page's white space of what a join brings in, a <pre>'s aside",
+    ['<div style="white-space:pre">foo</div><div>[]bar</div>', [['delete']], '<div style="white-space:pre">foo<span style="white-space: normal;">bar</span></div>', 'CF'],
+    [%(<div>foo</div><div style="white-space:pre"><b>[]bar\nbaz</b></div>), [['delete']], '<div>foo<b style="white-space: pre;">bar</b></div><div style="white-space:pre"><b>baz</b></div>', 'CF'],
+    [%(<div>foo</div><pre>[]bar\nbaz</pre>), [['delete']], '<div>foobar</div><pre>baz</pre>', 'CF']
+  )
+  shapes(
+    'takes a media element or a canvas whole, but not forward where nothing follows it in the host',
+    ['abc<video>def</video>[]ghi', [['delete']], 'abcghi', 'CF'],
+    ['abc[]<video>def</video>ghi', [['forwardDelete']], 'abcghi', 'CF'],
+    ['abc[]<video>def</video>', [['forwardDelete']], 'abc<video>def</video>', 'CF'],
+    ['<p>abc[]<canvas></canvas></p><p>x</p>', [['forwardDelete']], '<p>abcx</p>', 'CF']
+  )
+  shapes(
+    'breaks a line with a line feed where the page keeps them, and before what no break splits',
+    [
+      '<p style="white-space:pre-wrap">foo[]bar</p>',
+      [['insertLineBreak']],
+      %(<p style="white-space:pre-wrap">foo\nbar</p>),
+      'C'
+    ],
+    [
+      '<p style="white-space:pre-wrap">foo[]</p>',
+      [['insertLineBreak'], ['insertText', 'x']],
+      %(<p style="white-space:pre-wrap">foo\nx</p>),
+      'C'
+    ],
+    ['<pre>foo[]bar</pre>', [['insertLineBreak']], '<pre>foo<br>bar</pre>', 'CF'],
+    ['<div>x<table><tbody>{}<tr><td>foo</td></tr></tbody></table></div>', [['insertParagraph']], '<div>x</div><div><table><tbody><tr><td>foo</td></tr></tbody></table></div>', 'F']
+  )
+  shapes(
+    'inserts markup outside the inline styles it is in',
+    ['<b>foo[]bar</b>', [['insertHTML', '<i>x</i>']], '<b>foo</b><i>x</i><b>bar</b>', 'CF'],
+    ['<i><b>[]foo</b></i>', [['insertHTML', '<u>x</u>']], '<u>x</u><i><b>foo</b></i>', 'CF']
+  )
+  shapes(
+    'takes a line feed of the source for the space it shows as',
+    [%(<p>foo[]\nbar</p>), [['insertText', ' '], ['insertText', 'x']], '<p>foo x bar</p>', 'CF'],
+    [%(<p>foo\n[bar] baz</p>), [['insertText', 'x']], '<p>foo x baz</p>', 'F'],
+    [%(<p>foo b[]\nar</p>), [['delete'], ['insertText', 'x']], '<p>foo x ar</p>', 'CF'],
+    [%(<p>f\n[x</p><p>yz]</p>), [['insertText', 'x']], '<p>f x</p>', 'CF'],
+    [
+      %(<p>foo\n[]bar</p>),
+      [['insertText', 'x']],
+      %(<p>foo\nxbar</p>),
+      ''
+    ]
+  )
+  shapes(
+    'keeps a line with inline elements in it one line, and a table whole',
+    ['<blockquote>a<b>[b]</b>c</blockquote>', [['outdent']], 'a<b>b</b>c', 'CF'],
+    ['<blockquote><p>a<b>[b]</b>c</p></blockquote>', [['outdent']], '<p>a<b>b</b>c</p>', 'CF'],
+    ['<p>a<b>b[]</b>c</p>', [['indent'], ['indent'], ['outdent']], '<blockquote><p>a<b>b</b>c</p></blockquote>', 'F'],
+    ['<p>a<b>b[]</b>c</p>', [['formatBlock', 'blockquote'], ['formatBlock', 'p']], '<p>a<b>b</b>c</p>', 'CF'],
+    ['<p>a<br>b[] <i>c</i> d</p>', [['formatBlock', 'h1']], '<p>a</p><h1>b <i>c</i> d</h1>', ''],
+    ['<p><b>a<br>b[]</b>c</p>', [['insertUnorderedList']], '<p><b>a</b></p><ul><li><b>b</b>c</li></ul>', ''],
+    ['<blockquote><table><tbody><tr><td>[a</td><td>b]</td></tr></tbody></table></blockquote>', [['outdent']], '<table><tbody><tr><td>a</td><td>b</td></tr></tbody></table>', 'F']
+  )
+  shapes(
+    'keeps the caret in a block whose last line break it takes',
+    ['<p>a[]b<br></p>', [['formatBlock', 'h1'], ['insertText', 'x']], '<h1>axb</h1>', 'C']
+  )
+  shapes(
+    'takes nothing of the line a selection ends at the start of',
+    ['<p>[a</p><p>]b</p>', [['formatBlock', 'h1']], '<h1>a</h1><p>b</p>', 'CF'],
+    ['<p>[a</p><p>]b</p>', [['insertUnorderedList']], '<ul><li>a</li></ul><p>b</p>', 'F'],
+    ['<p>[a</p><p>]b</p>', [['indent']], '<blockquote><p>a</p></blockquote><p>b</p>', 'F']
+  )
+  shapes(
+    'leaves a block round others where it is, each of them an item',
+    ['<div class="w"><p>a[]</p></div>', [['insertUnorderedList']], '<div class="w"><ul><li>a</li></ul></div>', 'F'],
+    ['<div class="w"><p>[a</p><p>b]</p></div>', [['insertUnorderedList']], '<div class="w"><ul><li>a</li><li>b</li></ul></div>', 'F'],
+    ['<div class="w"><p>a[]</p></div>', [['insertUnorderedList'], ['insertUnorderedList']], '<div class="w">a</div>', 'F']
+  )
+  shapes(
+    'makes the block of an empty host, for what is typed next',
+    ['{}', [['justifyCenter'], ['insertText', 'x']], '<div style="text-align: center;">x</div>', 'C'],
+    ['{}', [['indent'], ['insertText', 'x']], '<blockquote>x</blockquote>', 'F'],
+    ['{}', [['formatBlock', 'h2'], ['insertText', 'x']], '<h2>x</h2>', 'CF'],
+    ['{}', [['insertOrderedList'], ['insertText', 'x']], '<ol><li>x</li></ol>', 'CF'],
+    ['{}', [['justifyLeft'], ['insertText', 'x']], 'x', 'C']
+  )
+  shapes(
+    'types over a part of a link in it, and over a link and more in none',
+    ['<p>a<a href="u">b[c]</a>d</p>', [['insertText', 'x']], '<p>a<a href="u">bx</a>d</p>', 'CF'],
+    ['<p>a<a href="u">[b]c</a>d</p>', [['insertText', 'x']], '<p>a<a href="u">xc</a>d</p>', 'CF'],
+    ['<p>a<a href="u"><b>b[c]</b></a>d</p>', [['insertText', 'x']], '<p>a<a href="u"><b>bx</b></a>d</p>', 'CF'],
+    ['<p>a<a href="u">[bc</a>d]e</p>', [['insertText', 'x']], '<p>axe</p>', 'CF'],
+    ['<p>a<b><a href="u">[bc</a>d]e</b></p>', [['insertText', 'x']], '<p>a<b>xe</b></p>', 'F'],
+    ['<p>a<a href="u">b[c</a>d]e</p>', [['insertText', 'x']], '<p>a<a href="u">b</a>xe</p>', 'CF'],
+    ['<p>a[bc]d</p>', [['createLink', 'u'], ['insertText', 'x']], '<p>a<a href="u">x</a>d</p>', 'CF'],
+    ['<p>a<a href="u">b[c]</a>d</p>', [['delete'], ['insertText', 'x']], '<p>a<a href="u">b</a>xd</p>', 'CF']
+  )
+  shapes(
+    'types over a selection from the end of a block in its style',
+    ['<p>f [</p><p><b>y]</b> z</p>', [['insertText', 'x']], '<p>fx z</p>', 'CF'],
+    ['<p>f{</p><p><b>y]</b> z</p>', [['insertText', 'x']], '<p>fx z</p>', 'CF'],
+    ['<p>a[<b>b]</b>c</p>', [['insertText', 'x']], '<p>a<b>x</b>c</p>', 'CF']
+  )
+  shapes(
+    'keeps the white space a deletion across blocks leaves between words, and drops what showed nothing',
+    ['<p>foo [bar</p><p>ba]z</p>', [['delete']], '<p>foo z</p>', 'C'],
+    ['<p>foo [bar</p><p>ba]z</p>', [['insertText', 'x']], '<p>foo xz</p>', 'CF'],
+    ['<p>foo[ bar</p><p>ba] z</p>', [['insertText', 'x']], '<p>foox z</p>', 'CF'],
+    ['<p>foo [</p><p>]bar</p>', [['delete'], ['insertText', 'x']], '<p>fooxbar</p>', 'CF'],
+    ['<p>foo </p><p>[]bar</p>', [['delete'], ['insertText', 'x']], '<p>fooxbar</p>', 'CF'],
+    ['<p>a  [b]</p>', [['delete']], '<p>a&nbsp;</p>', 'CF'],
+    ['<p>a  [b]  c</p>', [['delete'], ['insertText', 'x']], '<p>a x c</p>', 'CF']
+  )
+  shapes(
+    'keeps an empty line a block of its own, and an unselected neighbour apart',
+    ['<p>a</p><p>{}<br></p>', [['formatBlock', 'h1']], '<p>a</p><h1><br></h1>', 'CF'],
+    ['<h1>a</h1><p>{}<br></p>', [['formatBlock', 'h1']], '<h1>a</h1><h1><br></h1>', 'CF'],
+    ['<h1>a</h1><p>b[]</p><h1>c</h1>', [['formatBlock', 'h1']], '<h1>a</h1><h1>b</h1><h1>c</h1>', 'CF'],
+    ['<p>[a</p><p>b]</p>', [['formatBlock', 'h1']], '<h1>a<br>b</h1>', 'C'],
+    ['<div>[a</div><br><div>b]</div>', [['formatBlock', 'p']], '<p>a</p><p><br></p><p>b</p>', 'F'],
+    ['<p>a</p>{}<br>', [['insertHTML', 'q']], '<p>a</p>q', 'CF']
+  )
+  shapes(
+    'takes what is not editable on a line with the line',
+    ['h[]i <span contenteditable="false">@bob</span> there', [['insertUnorderedList']], '<ul><li>hi <span contenteditable="false">@bob</span> there</li></ul>', 'CF'],
+    ['h[]i <span contenteditable="false">@bob</span> there', [['formatBlock', 'h1']], '<h1>hi <span contenteditable="false">@bob</span> there</h1>', 'F'],
+    ['h[]i <span contenteditable="false">@bob</span> there', [['indent']], '<blockquote>hi <span contenteditable="false">@bob</span> there</blockquote>', '']
+  )
+  shapes(
+    "takes the block beside a caret at the host's own edge",
+    ['{}<p>a</p><p>b</p>', [['formatBlock', 'h1'], ['insertText', 'x']], '<h1>xa</h1><p>b</p>', 'C'],
+    ['<p>a</p><p>b</p>{}', [['formatBlock', 'h1'], ['insertText', 'x']], '<p>a</p><h1>bx</h1>', 'C'],
+    ['{}<ul><li>a</li></ul>', [['insertOrderedList']], '<ol><li>a</li></ol>', 'C']
+  )
+  shapes(
+    'keeps the empty line a paragraph breaks after a `<br>`',
+    ['<p>a<br>[]b</p>', [['insertParagraph']], '<p>a<br><br></p><p>b</p>', 'CF'],
+    ['<p>a<br><b>[]b</b></p>', [['insertParagraph']], '<p>a<br><b><br></b></p><p><b>b</b></p>', 'CF'],
+    ['<p><br><b>[c]d</b></p>', [['insertParagraph']], '<p><br><b><br></b></p><p><b>d</b></p>', 'CF'],
+    ['<p>a{}<br>b</p>', [['insertParagraph']], '<p>a</p><p><br>b</p>', 'CF']
+  )
+  shapes(
+    'sizes monospace text by its keywords',
+    ['<code>a[b]c</code>', [['fontSize', '4']], '<code>a<font size="4">b</font>c</code>', 'CF'],
+    ['<code>a[b]c</code>', [['fontSize', '4'], ['fontSize', '4']], '<code>a<font size="4">b</font>c</code>', 'CF']
+  )
+  shapes(
+    "leaves a cell's lines bare where its list is toggled off, and a list's items in the block they are in",
+    ['<table><tbody><tr><td><ol><li>[a</li><li>b]</li></ol></td><td>z</td></tr></tbody></table>', [['insertOrderedList']], '<table><tbody><tr><td>a<br>b</td><td>z</td></tr></tbody></table>', 'CF'],
+    ['<div><ol><li>[a]</li></ol></div>', [['formatBlock', 'div']], '<div><ol><li>a</li></ol></div>', 'CF'],
+    ['<p>{}</p>', [['insertOrderedList'], ['insertText', 'x']], '<ol><li>x</li></ol>', 'F'],
+    ['<p>{}</p>', [['formatBlock', 'h1'], ['insertText', 'x']], '<h1>x</h1>', 'F']
+  )
+  shapes(
+    'joins a space its element keeps to the block before it',
+    ['<div style="white-space:pre"><p>a[]</p> <p><br></p></div>', [['forwardDelete']], '<div style="white-space:pre"><p>a </p><p><br></p></div>', 'CF']
+  )
+  shapes(
+    'leaves an item of a list selected whole',
+    ['{<ul><li>a</li><li>b</li></ul>}', [['insertText', 'x']], '<ul><li>x</li></ul>', 'CF'],
+    ['{<ul><li>a</li><li>b</li></ul>}', [['delete'], ['insertText', 'x']], '<ul><li>x</li></ul>', 'CF'],
+    ['{<ul><li>a</li><li>b</li></ul>}', [['insertParagraph']], '<div><br></div>', 'CF'],
+    ['<ul>{<li>a</li><li>b</li>}</ul>', [['insertText', 'x']], '<ul><li>x</li></ul>', 'CF']
+  )
+  shapes(
+    'keeps the spaces at the ends of the lines an inserted block parts',
+    ['<p>a []b</p>', [['insertHTML', '<h2>q</h2>']], '<p>a&nbsp;</p><h2>q</h2><p>b</p>', 'CF'],
+    ['<p>a[] b</p>', [['insertHTML', '<h2>q</h2>']], '<p>a</p><h2>q</h2><p>&nbsp;b</p>', 'CF']
+  )
+  shapes(
+    'takes a link off the part of it that is selected, and of none a caret is in',
+    ['<a href="u">a[b]c</a>', [['unlink']], '<a href="u">a</a>b<a href="u">c</a>', 'CF'],
+    ['<a href="u">a<b>[b]</b>c</a>', [['unlink']], '<a href="u">a</a><b>b</b><a href="u">c</a>', 'CF'],
+    ['<p><a href="u">a[b</a></p><p><a href="v">c]d</a></p>', [['unlink']], '<p><a href="u">a</a>b</p><p>c<a href="v">d</a></p>', 'CF'],
+    ['<a href="u">a[]bc</a>', [['unlink']], '<a href="u">abc</a>', 'CF']
+  )
+  shapes(
+    'links what is typed where a link was made, but nothing past a break or an image, nor on an empty line',
+    ['a[]b', [['createLink', 'u'], ['insertText', 'x']], 'a<a href="u">x</a>b', 'C'],
+    ['<p>a[]b</p>', [['createLink', 'u'], ['insertLineBreak'], ['insertText', 'x']], '<p>a<br>xb</p>', 'CF'],
+    ['<p>a[]b</p>', [['createLink', 'u'], ['insertParagraph'], ['insertText', 'x']], '<p>a</p><p>xb</p>', 'CF'],
+    ['<p>a[]b</p>', [['createLink', 'u'], ['insertImage', 'i.png'], ['insertText', 'x']], '<p>a<img src="i.png">xb</p>', 'CF'],
+    ['<p>{}<br></p>', [['createLink', 'u'], ['insertText', 'x']], '<p>x</p>', 'CF']
+  )
+  shapes(
+    'sets a value on the font that holds the text, or that it is',
+    ['a[b]c', [['foreColor', 'red'], ['fontSize', '5'], ['foreColor', 'blue']], 'a<font size="5" color="#0000ff">b</font>c', 'CF'],
+    ['x<font color="red"><b>[b]</b></font>y', [['fontSize', '5']], 'x<font color="red" size="5"><b>b</b></font>y', 'CF'],
+    ['x[<font size="5">b</font>]y', [['foreColor', 'red']], 'x<font size="5" color="#ff0000">b</font>y', 'CF'],
+    ['<font color="blue">[a<b>b]</b></font>', [['fontSize', '5']], '<font color="blue" size="5">a<b>b</b></font>', 'CF'],
+    ['<font color="red">a[b]c</font>', [['fontSize', '5']], '<font color="red">a<font size="5">b</font>c</font>', 'CF']
+  )
+  shapes(
+    'sets a style on the span that holds the text, and on any element that is all its block holds',
+    ['a[b]c', [['styleWithCSS', 'true'], ['foreColor', 'red'], ['bold']], 'a<span style="color: red; font-weight: bold;">b</span>c', 'CF'],
+    ['a[b]c', [['fontSize', '5'], ['backColor', 'red']], 'a<font size="5" style="background-color: red;">b</font>c', 'CF'],
+    ['<p><b>[b<i>c]</i></b></p>', [['styleWithCSS', 'true'], ['foreColor', 'red']], '<p><b style="color: red;">b<i>c</i></b></p>', 'CF'],
+    ['<p>[a</p><p><b>b</b></p><p>c]</p>', [['styleWithCSS', 'true'], ['foreColor', 'red']], '<p><span style="color: red;">a</span></p><p><b style="color: red;">b</b></p><p><span style="color: red;">c</span></p>', 'CF'],
+    ['<p><b>[b</b><i>c]</i></p>', [['styleWithCSS', 'true'], ['foreColor', 'red']], '<p><span style="color: red;"><b>b</b><i>c</i></span></p>', 'CF'],
+    ['x<b>[b]</b>y', [['styleWithCSS', 'true'], ['foreColor', 'red']], 'x<b><span style="color: red;">b</span></b>y', 'F'],
+    ['<p>[foo</p><p><br></p><p>bar]</p>', [['styleWithCSS', 'true'], ['bold']], '<p><span style="font-weight: bold;">foo</span></p><p><span style="font-weight: bold;"><br></span></p><p><span style="font-weight: bold;">bar</span></p>', 'CF']
+  )
+  shapes(
+    'styles the text a deletion left a caret for alone',
+    ['foo<sup>[bar]</sup>baz', [['delete'], ['insertText', 'x']], 'foo<sup>x</sup>baz', 'CF'],
+    ['<p>aa<b>b[]</b>c</p>', [['delete'], ['insertText', 'x']], '<p>aa<b>x</b>c</p>', 'C'],
+    ['<p>aa<b>b[]</b>c</p>', [['delete'], ['delete'], ['insertText', 'x']], '<p>axc</p>', 'CF'],
+    ['<p><b>b[]</b></p>', [['delete'], ['insertText', 'x']], '<p><b>x</b></p>', 'CF']
+  )
+  shapes(
+    'takes a run of white space back through the elements it is in, and shows the line a last line feed leaves',
+    ['<b>foo </b> []bar', [['delete']], '<b>foo</b>bar', 'CF'],
+    ['foo <b> </b> []bar', [['delete']], 'foobar', 'CF'],
+    [
+      %(<pre>foo\nb[]</pre>),
+      [['delete']],
+      %(<pre>foo\n<br></pre>),
+      'CF'
+    ]
+  )
+  shapes(
+    'puts an image outside the inline styles it is in',
+    ['<p><b><i>A[]B</i></b></p>', [['insertImage', 'i.png']], '<p><b><i>A</i></b><img src="i.png"><b><i>B</i></b></p>', 'CF'],
+    ['<p><b>A[]</b></p>', [['insertImage', 'i.png']], '<p><b>A</b><img src="i.png"></p>', 'CF']
+  )
+  shapes(
+    'leaves bare lines of the items a list is taken off, and changes the kind of no list but theirs',
+    ['<ol><li>[a</li><li>b]</li></ol>', [['insertOrderedList']], 'a<br>b', 'CF'],
+    ['<ol><li>a</li><li>b[]</li></ol>', [['outdent']], '<ol><li>a</li></ol>b', 'CF'],
+    ['<ul><li>a<ul><li>b[]</li><li>c</li></ul></li></ul>', [['insertOrderedList']], '<ul><li>a<ol><li>b</li></ol><ul><li>c</li></ul></li></ul>', 'CF'],
+    ['<ol><ol><li>[a]</li></ol></ol>', [['insertUnorderedList']], '<ol><ul><li>a</li></ul></ol>', 'CF']
+  )
+  shapes(
+    'indents an item without taking the one before it apart, and outdents it back',
+    ['<ul><li>a<ul><li>b</li></ul></li><li>c[]</li></ul>', [['indent']], '<ul><li>a<ul><li>b</li></ul></li><ul><li>c</li></ul></ul>', 'CF'],
+    ['<ul><li>a</li><li>b[]</li></ul>', [['indent'], ['outdent']], '<ul><li>a</li><li>b</li></ul>', 'CF']
+  )
+  shapes(
+    'makes a list in the `div` whose line it is, and beside the `<br>` before it',
+    ['<div class="k">a[]</div>', [['insertUnorderedList']], '<div class="k"><ul><li>a</li></ul></div>', 'CF'],
+    ['<div>a[]</div><div>b</div>', [['insertUnorderedList']], '<div><ul><li>a</li></ul></div><div>b</div>', 'CF'],
+    ['<div>[a</div><div>b]</div>', [['insertUnorderedList']], '<ul><li>a</li><li>b</li></ul>', 'F'],
+    ['a<br>b[]<br>c', [['insertUnorderedList']], 'a<br><ul><li>b</li></ul>c', 'CF']
+  )
+  shapes(
+    'makes the items of a list inserted in an item its siblings',
+    ['<ul><li>a[]b</li></ul>', [['insertHTML', '<ul><li>q</li></ul>']], '<ul><li>a</li><li>q</li><li>b</li></ul>', 'CF'],
+    ['<ul><li>{}<br></li></ul>', [['insertHTML', '<ul><li>q</li></ul>']], '<ul><li>q</li></ul>', 'CF']
+  )
+  shapes(
+    'takes a quotation off whole, and leaves a margin that is no indentation',
+    ['<blockquote class="k"><p>a[]</p></blockquote>', [['outdent']], '<p>a</p>', 'CF'],
+    ['<div style="margin-left:40px">a[]</div>', [['outdent']], '<div style="margin-left:40px">a</div>', 'CF'],
+    ['<blockquote>a</blockquote><p>b[]</p>', [['indent']], '<blockquote>a</blockquote><blockquote><p>b</p></blockquote>', 'F']
+  )
+  shapes(
+    'aligns the blocks there are, by their style',
+    ['<p>a[]</p>', [['justifyCenter']], '<p style="text-align: center;">a</p>', 'C'],
+    ['<h1>[a</h1><p>b]</p>', [['justifyRight']], '<h1 style="text-align: right;">a</h1><p style="text-align: right;">b</p>', 'C'],
+    ['<p>a[]</p>', [['justifyCenter'], ['justifyLeft']], '<p style="text-align: left;">a</p>', 'C'],
+    ['a[]', [['justifyCenter']], '<div style="text-align: center;">a</div>', 'C']
+  )
+  shapes(
+    'leaves no empty block where the deletion takes a nested one whole',
+    ['<ul><li>[a<ul><li>b]</li></ul></li></ul>', [['delete']], '<ul><li><br></li></ul>', 'CF'],
+    ['<ul><li>[a<ul><li>b]</li></ul></li></ul>', [['insertText', 'x']], '<ul><li>x</li></ul>', 'CF'],
+    ['<ul><li>[a<ul><li>b]</li></ul></li></ul>', [['insertParagraph']], '<div><br></div>', 'CF'],
+    ['<ul><li>[a<ul><li>b]</li></ul></li></ul>', [['insertLineBreak']], '<ul><li><br><br></li></ul>', 'CF'],
+    ['<ul><li>[a<ul><li>b]c</li></ul></li></ul>', [['delete']], '<ul><li><ul><li>c</li></ul></li></ul>', 'CF'],
+    ['<ul><li>[a<ul><li>b]c</li></ul></li></ul>', [['insertText', 'x']], '<ul><li><ul><li>xc</li></ul></li></ul>', 'CF'],
+    ['<blockquote>[a<p>b]</p></blockquote>', [['delete']], '<blockquote><br></blockquote>', 'CF'],
+    ['[a<p>b]</p>', [['insertText', 'x']], 'x', 'CF'],
+    ['[a<p>b]c</p>', [['delete']], '<p>c</p>', 'CF'],
+    ['x<br><br><p>[]d</p>', [['delete']], 'x<br><p>d</p>', 'CF'],
+    ['<ul>{<li>b]</li></ul>', [['insertText', 'x']], '<ul><li>x</li></ul>', 'CF'],
+    ['<ul><li>x</li>{<li>b]</li><li>c</li></ul>', [['insertText', 'q']], '<ul><li>x</li><li>q</li><li>c</li></ul>', 'C'],
+    ['<dl>{<dt>b]</dt></dl>', [['insertText', 'q']], '<dl><dt>q</dt></dl>', 'CF'],
+    ['<ul>{<li>b]</li></ul>', [['insertParagraph'], ['insertText', 'q']], '<div>q</div>', 'CF'],
+    ['[a<p>b]<br><br></p>', [['delete']], '<p><br><br></p>', 'CF'],
+    ['<ul><li>[a<ul><li>b]<br><br></li></ul></li></ul>', [['delete'], ['insertText', 'q']], '<ul><li><ul><li>q<br><br></li></ul></li></ul>', 'CF']
+  )
+  shapes(
+    'takes a paragraph Enter left empty back whole, its styles too',
+    ['<p><b>x[]</b></p>', [['insertParagraph'], ['delete']], '<p><b>x</b></p>', 'CF'],
+    ['<p><b><i>x[]</i></b></p>', [['insertParagraph'], ['delete'], ['insertText', 'q']], '<p><b><i>xq</i></b></p>', 'CF'],
+    ['<h1><i>x[]</i></h1>', [['insertParagraph'], ['delete']], '<h1><i>x</i></h1>', 'CF'],
+    ['<p><b>[]x</b></p>', [['insertParagraph'], ['delete'], ['insertText', 'q']], '<p><b>qx</b></p>', 'CF'],
+    ['<p>x[]</p><p><b><br></b></p>', [['forwardDelete']], '<p>x</p>', 'CF'],
+    ['<p><br></p><p>{}<select><option>v</option></select>y</p>', [['delete']], '<p><select><option>v</option></select>y</p>', 'CF']
+  )
+  shapes(
+    'keeps a heading beside those made of its name',
+    ['<h1>[a</h1><h1>b]</h1>', [['formatBlock', 'h1']], '<h1>a</h1><h1>b</h1>', 'CF'],
+    ['<h1>[a</h1><p>b]</p>', [['formatBlock', 'h1']], '<h1>a</h1><h1>b</h1>', 'CF'],
+    ['<p>[a</p><h1>b]</h1>', [['formatBlock', 'h1']], '<h1>a</h1><h1>b</h1>', 'CF'],
+    ['<p>[a</p><p>b]</p>', [['formatBlock', 'h1']], '<h1>a<br>b</h1>', 'C'],
+    ['<h1>[a<br>b]</h1>', [['formatBlock', 'h1']], '<h1>a<br>b</h1>', 'F']
+  )
+  shapes(
+    'types in the styles of what a deletion took whole, and in none of what an empty insertion took',
+    ['<p>a<b>[c]</b>b</p>', [['insertText', ''], ['insertText', 'q']], '<p>aqb</p>', 'CF'],
+    ['<p>a<b>[c]</b>b</p>', [['insertHTML', ''], ['insertText', 'q']], '<p>aqb</p>', 'CF'],
+    ['<p>a<b>[c]</b>b</p>', [['delete'], ['insertText', 'q']], '<p>a<b>q</b>b</p>', 'CF'],
+    ['<p>a[<b>c</b>]b</p>', [['delete'], ['insertText', 'q']], '<p>a<b>q</b>b</p>', 'CF'],
+    ['<p>a[<b>c]d</b>b</p>', [['delete'], ['insertText', 'q']], '<p>aq<b>d</b>b</p>', 'C'],
+    ['<p>a[<b>c]d</b>b</p>', [['insertText', 'q']], '<p>a<b>qd</b>b</p>', 'CF'],
+    ['<p>{<b>c]d</b>b</p>', [['delete'], ['insertText', 'q']], '<p><b>qd</b>b</p>', 'CF']
+  )
+  shapes(
+    'leaves the rest of a link where it went',
+    ['<p><a href=u>li[]nk</a></p>', [['createLink', 'n'], ['insertText', 'x']], '<p><a href="u">lixnk</a></p>', 'F'],
+    ['<p>[a <a href=u>li]nk</a></p>', [['createLink', 'n']], '<p><a href="n">a li</a><a href="u">nk</a></p>', 'C'],
+    ['<p><a href=u>li[nk</a> b]</p>', [['createLink', 'n']], '<p><a href="u">li</a><a href="n">nk b</a></p>', 'C'],
+    ['<p><a href=u>l[in]k</a></p>', [['createLink', 'n']], '<p><a href="u">l</a><a href="n">in</a><a href="u">k</a></p>', 'C'],
+    ['<p><a href=u>li[]nk</a></p>', [['unlink']], '<p><a href="u">link</a></p>', 'CF'],
+    ['<p><a href=u>a{<img>}b</a></p>', [['createLink', 'n']], '<p><a href="u">a</a><a href="n"><img></a><a href="u">b</a></p>', 'C'],
+    ['<p>a{<img><a href=u>b]c</a></p>', [['createLink', 'n']], '<p>a<a href="n"><img>b</a><a href="u">c</a></p>', 'C'],
+    ['<p><font color=red>a<a href=u>b[c]d</a></font></p>', [['createLink', 'n'], ['delete'], ['insertText', 'q']], '<p><font color="red">a<a href="u">b</a>q<a href="u">d</a></font></p>', 'C']
+  )
+  shapes(
+    'types a space beside an element as one that shows',
+    ['<p><a href=u>link[]</a></p>', [['insertText', ' '], ['insertText', 'q']], '<p><a href="u">link</a>&nbsp;q</p>', 'CF'],
+    ['<p>a[]<b>x</b></p>', [['insertText', ' ']], '<p>a&nbsp;<b>x</b></p>', 'CF'],
+    ['<p>a<b>x</b>[]b</p>', [['insertHTML', '<span contenteditable="false">@m</span>&nbsp;'], ['insertText', 'q']], '<p>a<b>x</b><span contenteditable="false">@m</span>&nbsp;qb</p>', 'CF'],
+    ['<p>a[]b</p>', [['insertText', ' ']], '<p>a b</p>', 'CF'],
+    ['<p>a[x]b</p>', [['bold'], ['bold'], ['insertText', ' '], ['insertText', 'q']], '<p>a qb</p>', 'CF'],
+    ['<p>a[x]b</p>', [['bold'], ['bold'], ['insertText', ' '], ['insertHTML', '<i>z</i>']], '<p>a&nbsp;<i>z</i>b</p>', 'CF'],
+    ['<p>a [x] b</p>', [['insertHTML', '<i>z</i>']], '<p>a&nbsp;<i>z</i>&nbsp;b</p>', 'CF'],
+    ['<p>a []b</p>', [['formatBlock', 'pre'], ['insertHTML', '<i>z</i>']], '<pre>a <i>z</i>b</pre>', 'CF']
+  )
+  shapes(
+    'takes the block a selection from before a block ends in with it, but keeps the item one starts at',
+    ['{<hr><p>a]</p>', [['insertText', 'q']], 'q', 'CF'],
+    ['{<hr><p>a]</p>', [['delete']], '<br>', 'CF'],
+    ['{<hr><p>a]b</p>', [['insertText', 'q']], '<p>qb</p>', 'CF'],
+    ['<p>x</p>{<hr><p>a]</p>', [['insertText', 'q']], '<p>x</p>q', 'CF'],
+    ['{<table><tr><td>z</td></tr></table><p>a]</p>', [['insertText', 'q']], 'q', 'CF'],
+    ['{<p>z</p><ul><li>a]</li></ul>', [['insertText', 'q']], 'q', 'F'],
+    ['{<p>a}</p><p>b</p>', [['delete']], '<br><p>b</p>', 'F'],
+    ['{<p>a]</p>b', [['insertText', 'q']], 'qb', 'F'],
+    ['x{<p>a]</p>b', [['insertText', 'q']], 'xq<br>b', 'C'],
+    ['<ul>{<li>b</li><li>c]</li></ul>', [['insertText', 'q']], '<ul><li>q</li></ul>', 'CF'],
+    ['<ul>{<li>b</li><li>c] </li></ul>', [['insertText', 'q']], '<ul><li>q</li></ul>', 'CF'],
+    ['<ol>{<li>a</li><li><p>b]</p></li></ol>', [['insertText', 'q']], '<ol><li>q</li></ol>', 'CF'],
+    ['<ul>{<li><img><br>}</li></ul>', [['delete'], ['insertText', 'q']], '<ul><li>q</li></ul>', 'CF'],
+    ['<dl>{<dt>a</dt><dd>b]</dd></dl>', [['insertText', 'q']], '<dl><dt>q</dt></dl>', 'CF'],
+    ['<dl>{<dt>a</dt><dd>b]c</dd></dl>', [['insertText', 'q']], '<dl><dd>qc</dd></dl>', 'CF'],
+    ['<ul>{<li>a</li></ul><p>b]c</p>', [['insertText', 'q']], '<ul><li>qc</li></ul>', 'CF'],
+    ['<ul><li>{<h1>z</h1><p>a]</p></li></ul>', [['insertText', 'q']], '<ul><li><h1>q</h1></li></ul>', 'CF'],
+    ['{<p>a}</p>', [['bold'], ['insertText', 'q']], '<p><b>q</b></p>', 'CF'],
+    ['{<p><img>}</p>', [['bold'], ['insertLineBreak']], '<p><br><br></p>', 'CF'],
+    ['{<p><b>a}</b></p>', [['removeFormat'], ['insertText', 'q']], 'q', 'F']
+  )
+  shapes(
+    'types over what it linked in the link, but out of one that took part of another',
+    ['<p>x[b]c</p>', [['createLink', 'n'], ['insertText', 'q']], '<p>x<a href="n">q</a>c</p>', 'C'],
+    ['<p><a href=u>a[b<br>}</a></p>', [['createLink', 'n'], ['insertText', 'q']], '<p><a href="u">a</a><a href="n">q</a><a href="u"><br></a></p>', 'C'],
+    ['<p>[x<a href=u>b]c</a></p>', [['createLink', 'n'], ['insertText', 'q']], '<p>q<a href="u">c</a></p>', 'CF'],
+    ['<p>z<a href=u>a[b</a>c]</p>', [['createLink', 'n'], ['insertText', 'q']], '<p>z<a href="u">a</a>q</p>', 'CF']
+  )
+  shapes(
+    'types over the end of a line, and from the end of a styled text',
+    ['<p>[xb]<br></p>', [['insertText', 'q']], '<p>q<br></p>', 'CF'],
+    ['<p>[xb]<br></p>', [['delete'], ['insertText', 'q']], '<p>q</p>', 'CF'],
+    ['[a<p>b] </p>', [['insertText', 'q']], 'q', 'CF'],
+    ['<b>x{</b><p>a]</p>', [['insertText', 'q']], '<b>xq</b>', 'CF']
+  )
+
+  # …and the block `queryCommandValue` says a selection is in: terms and descriptions of one list in that list, an item in
+  # the block that holds its list (Chrome 159, Firefox 162, web-platform-tests).
+  it 'names the block a selection is in' do
+    got = session.evaluate_script(<<~JS)
+      [['<dl><dt>a</dt><dd>b</dd></dl>', 'formatBlock'], ['<div><ol><li>a</li></ol></div>', 'formatBlock'], ['<dl><dt>a</dt></dl>', 'formatBlock']].map(([html, command]) => {
+        const e = document.getElementById('e');
+        e.innerHTML = html;
+        const texts = document.createTreeWalker(e, NodeFilter.SHOW_TEXT), first = texts.nextNode(), last = texts.nextNode() ?? first;
+        getSelection().setBaseAndExtent(first, 0, last, 1);
+        return [document.queryCommandValue(command), document.queryCommandIndeterm(command)];
+      })
+    JS
+    expect(got).to eq([['dl', false], ['div', false], ['dt', false]])
+  end
+end

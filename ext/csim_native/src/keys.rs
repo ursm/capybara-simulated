@@ -367,6 +367,8 @@ pub(crate) fn send_target(engine: &mut crate::style::StyleEngine, arena: &RealmA
         let caret = match facts & (TYPEABLE | EDITING_HOST) {
             0 => 0,
             _ if active.or(body) == Some(id) => 0,
+            // (…a host nested in it with the focus holding the caret, which stays there: geckodriver)
+            _ if active.is_some_and(|a| arena.is_editable(a) && arena.shadow_including_ancestor(id, a)) => 0,
             TYPEABLE => SEND_CARET_END,
             _ => SEND_CARET_LAST,
         };
@@ -499,13 +501,17 @@ pub(crate) const EDIT_LINE: u32 = 1 << 6;
 pub(crate) const SELECTION_NONE: u32 = 0;
 pub(crate) const SELECTION_RANGE: u32 = 1;
 pub(crate) const SELECTION_COLLAPSED: u32 = 2;
+// …with the bit of one in a `plaintext-only` host, by the outermost it is in (WPT editing/plaintext-only, Firefox; Chrome
+// goes by the nearest).
+pub(crate) const SELECTION_PLAINTEXT: u32 = 1 << 2;
 
 // What the key `key` — typing `char`, its edit `input_type` (`resolve`) — types into `id` with `modifiers` held: the
 // `inputType` of its `beforeinput` and `input`, and its edit (none for Enter in a single-line `<input>`, which submits);
 // None where it types nothing — no typeable element, an editing host with no selection in it, a chord, a key with no
-// edit. Enter in an editing host inserts a paragraph, a line break with Shift. Control alone with Backspace or Delete
-// deletes a word — with Shift, Backspace in a text control to the line's start, `deleteSoftLineBackward` — named so
-// where the selection is collapsed (one that is not is deleted as itself): Chrome on Linux.
+// edit. Enter in an editing host inserts a paragraph, a line break with Shift or in a `plaintext-only` one. Control alone
+// with Backspace or Delete deletes a word — with Shift, Backspace in a text control to the line's start,
+// `deleteSoftLineBackward` — named so where the selection is collapsed (one that is not is deleted as itself): Chrome on
+// Linux.
 pub(crate) fn edit(
     arena: &RealmArena,
     id: NodeId,
@@ -518,7 +524,7 @@ pub(crate) fn edit(
     let facts = plan(arena, id, key, char, modifiers);
     let input_type = input_type?;
     let host = facts & EDITING_HOST != 0;
-    let collapsed = selection == SELECTION_COLLAPSED;
+    let collapsed = selection & !SELECTION_PLAINTEXT == SELECTION_COLLAPSED;
     let shift = modifiers & SHIFT != 0;
     let ctrl_only = modifiers & (CTRL | META | ALT) == CTRL;
     let forward = input_type == "deleteContentForward";
@@ -550,7 +556,7 @@ pub(crate) fn edit(
         if let Some(n) = single_line {
             return n.input_has(crate::input_types::TYPED).then_some(("insertLineBreak", 0));
         }
-        let paragraph = host && !shift;
+        let paragraph = host && !shift && selection & SELECTION_PLAINTEXT == 0;
         let input_type = if paragraph { "insertParagraph" } else { "insertLineBreak" };
         return Some((input_type, if !host { EDIT_TYPE } else if paragraph { EDIT_PARAGRAPH } else { EDIT_LINE_BREAK }));
     }
@@ -2018,8 +2024,8 @@ fn next_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
 
 // __dom.keySelection(n, selectionState) -> `SELECTION_*`: the selection a key edits in editing host `n` — the
 // document's, as its state `selectionState` holds it — none where it is out of the document or starts anywhere but in
-// an editable part of `n` (an editing host nested in it the one edited), else whether it is collapsed: its range as it
-// is, not retargeted out of a shadow tree as the Selection's members are.
+// an editable part of `n` (an editing host nested in it the one edited), else whether it is collapsed, and in a
+// `plaintext-only` one: its range as it is, not retargeted out of a shadow tree as the Selection's members are.
 fn selection_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     rv.set_uint32(SELECTION_NONE);
     let Some(n) = crate::node_handle::nid_of(scope, args.get(0)) else { return };
@@ -2034,7 +2040,8 @@ fn selection_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     };
     let Some(at) = at.filter(|&at| arena.get(at).is_some_and(|a| a.kind == crate::dom::NodeKind::Element) && arena.is_editable(at)) else { return };
     if arena.is_inclusive_ancestor(n, at) {
-        rv.set_uint32(if start == end { SELECTION_COLLAPSED } else { SELECTION_RANGE });
+        let plaintext = arena.editing_root(at).and_then(|root| arena.get(root)).is_some_and(crate::editing_commands::plaintext_only);
+        rv.set_uint32(if start == end { SELECTION_COLLAPSED } else { SELECTION_RANGE } | if plaintext { SELECTION_PLAINTEXT } else { 0 });
     }
 }
 

@@ -31,9 +31,6 @@ RSpec.describe 'queryCommandState, queryCommandIndeterm and queryCommandValue' d
 
   it 'answers false and the empty string with no selection, and for a command with no state' do
     expect(query('getSelection().removeAllRanges()', 'bold', 'foreColor', 'justifyLeft')).to eq([[false, false, '']] * 3)
-    # (…nor for one `queryCommandSupported` says is not carried out)
-    expect(query("inside(t('b'))", 'styleWithCSS')).to eq([[false, false, '']])
-    expect(session.evaluate_script("document.queryCommandSupported('styleWithCSS')")).to be(false)
     expect(query("inside(t('b'))", 'insertText', 'nosuch')).to eq([[false, false, '']] * 2)
   end
 
@@ -93,15 +90,13 @@ RSpec.describe 'queryCommandState, queryCommandIndeterm and queryCommandValue' d
     # (…the draft's "valid floating-point number", then its integer: "1." and "big" are none, "1e1" is 1; ".5" has no
     # integer to take)
     expect(session.evaluate_script("['big', '1.', '.5', '', '+'].map((v) => document.execCommand('fontSize', false, v))")).to eq([false] * 5)
-    expect(session.evaluate_script("[document.execCommand('fontSize', false, '1e1'), t('b').innerHTML]")).to eq([true, '<font size="6"><font size="1">bold</font></font>'])
+    expect(session.evaluate_script("[document.execCommand('fontSize', false, '1e1'), t('b').innerHTML]")).to eq([true, '<font size="1">bold</font>'])
   end
 
   it 'wraps nothing where the selection is the size already' do
     session.visit('/')
     untouched = session.evaluate_script("(inside(t('b')), t('p1').innerHTML)")
     expect(session.evaluate_script("['3', '+0', '-0'].map((v) => document.execCommand('fontSize', false, v))")).to eq([true] * 3)
-    expect(session.evaluate_script("t('p1').innerHTML")).to eq(untouched)
-    session.execute_script("inside(t('p1').querySelector('font')); document.execCommand('fontSize', false, '5')")
     expect(session.evaluate_script("t('p1').innerHTML")).to eq(untouched)
   end
 

@@ -212,7 +212,7 @@ RSpec.describe 'members a page overrides', engine_global: true do
         return ce.innerHTML;
       })()
     JS
-    expect(got).to include('text-align: center').and include('color: red')
+    expect(got).to include('text-align: center').and include('<font color="#ff0000">')
   end
 
   # …and the platform's own microtasks and tasks — a MutationObserver's delivery, a frame's postMessage — are queued by

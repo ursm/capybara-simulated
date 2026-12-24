@@ -107,7 +107,7 @@ pub(crate) struct MarkupState {
 }
 
 #[derive(Default)]
-pub(crate) struct DocumentStates(FxHashMap<NodeId, DocumentState>, FxHashMap<NodeId, DocumentTexts>);
+pub(crate) struct DocumentStates(FxHashMap<NodeId, DocumentState>, FxHashMap<NodeId, DocumentTexts>, FxHashMap<NodeId, crate::editing_terms::Settings>);
 
 // The number the last document a Document object began to hold was given (`next_generation`) — one count across the
 // process, so a document's number also tells whether it was there as something another window did was done (storage
@@ -121,7 +121,7 @@ pub(crate) fn last_generation() -> u32 {
 
 impl DocumentStates {
     pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty() && self.1.is_empty()
+        self.0.is_empty() && self.1.is_empty() && self.2.is_empty()
     }
     // `doc`'s character encoding, UTF-8 until one is set.
     pub(crate) fn encoding(&self, doc: NodeId) -> &str {
@@ -142,6 +142,22 @@ impl DocumentStates {
     pub(crate) fn command_end(&mut self, doc: NodeId) {
         if let Some(state) = self.0.get_mut(&doc) {
             state.command_running = false;
+        }
+    }
+    // What `doc`'s editing commands go by, none until a command said — and to say it.
+    pub(crate) fn editing(&self, doc: NodeId) -> Option<&crate::editing_terms::Settings> {
+        self.2.get(&doc)
+    }
+    pub(crate) fn editing_mut(&mut self, doc: NodeId) -> Option<&mut crate::editing_terms::Settings> {
+        self.2.get_mut(&doc)
+    }
+    pub(crate) fn editing_entry(&mut self, doc: NodeId) -> &mut crate::editing_terms::Settings {
+        self.2.entry(doc).or_default()
+    }
+    // …the overrides of its selection, none where no command of its ever said anything and there are none to keep.
+    pub(crate) fn set_overrides(&mut self, doc: NodeId, overrides: crate::editing_terms::Overrides) {
+        if !overrides.is_empty() || self.2.contains_key(&doc) {
+            self.editing_entry(doc).overrides = overrides;
         }
     }
     // What the steps of dynamic markup insertion ask of it (document_lifecycle.rs `markup_steps`).
@@ -207,6 +223,7 @@ impl DocumentStates {
     pub(crate) fn forget(&mut self, doc: NodeId) {
         self.0.remove(&doc);
         self.1.remove(&doc);
+        self.2.remove(&doc);
     }
 }
 
@@ -355,6 +372,7 @@ impl DocumentStates {
     pub(crate) fn load_anew(&mut self, doc: NodeId, time: Option<f64>) {
         let state = self.0.entry(doc).or_default();
         (state.mode, state.insertions) = (0, 0);
+        self.2.remove(&doc);
         self.1.entry(doc).or_default().last_modified = time;
     }
     // `doc`'s text `field`, none where none is set.

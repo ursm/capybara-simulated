@@ -28,9 +28,10 @@ RSpec.describe 'execCommand in the selection’s editing host' do
 
   # The root editable element (Chrome's and Firefox's): a `contenteditable=true` nested in an editable element edits in
   # place, `input` at the outer root; one in a `contenteditable=false` island is a root of its own (a `plaintext-only`
-  # outer one deciding nothing for it); a focused text control is the target, not a contenteditable the selection was
+  # outer one deciding nothing for it), and none a command changes, where Chrome and Firefox make a bold host a `<span>`;
+  # a focused text control is the target, not a contenteditable the selection was
   # left in; a document with no browsing context edits nothing; in design mode `input` goes to the body. Chrome 155:
-  # `<b>inner</b>` input at #a, island bold input at #bi, the plaintext-only outer's island bold input at #ci, bold with
+  # `<b>inner</b>` input at #a, island unbold input at #bi, the plaintext-only outer's island bold input at #ci, bold with
   # a textarea focused false and nothing changed, a createHTMLDocument's false, design mode's input at BODY.
   it 'acts in the root editable element, a focused text control, or nothing' do
     s = simulated_session(->(_env) {
@@ -67,7 +68,7 @@ RSpec.describe 'execCommand in the selection’s editing host' do
       })()
     JS
     expect(got).to eq([
-      [[true, '<b>inner</b>'], [true, '<b>island</b>'], [true, '<b>pio</b>'], [false, 'eeee'], false, true],
+      [[true, '<b>inner</b>'], [true, '<span style="font-weight: normal;">island</span>'], [true, '<b>pio</b>'], [false, 'eeee'], false, true],
       ['a', 'bi', 'ci', 'BODY']
     ])
   end
@@ -94,6 +95,86 @@ RSpec.describe 'execCommand in the selection’s editing host' do
       })()
     JS
     expect(got).to eq([[true, '<b>k2</b>text'], [false, 'ro'], ['k2']])
+  end
+
+  # A script's selection all in one editing host focuses it, whatever had the focus (Chrome 159, Firefox 162: the active element
+  # after each; Firefox fires the events as the window has the focus); one that starts or ends outside it does not
+  # (Firefox; Chrome focuses its anchor's host), nor a range's own change (Chrome; Firefox focuses it).
+  it 'focuses the editing host a script selects in' do
+    s = simulated_session(->(_env) {
+      [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><input id=i><div id=h contenteditable>one</div><p id=p>plain</p><div contenteditable><div id=n contenteditable=false><div id=k contenteditable>two</div></div></div>']]
+    })
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const at = (id) => document.getElementById(id).firstChild, s = getSelection();
+        const events = [];
+        for (const type of ['blur', 'focus']) document.addEventListener(type, (e) => events.push(type + ':' + e.target.id), true);
+        const active = [
+          () => s.collapse(at('h'), 1),
+          () => s.setBaseAndExtent(at('h'), 0, at('h'), 2),
+          () => s.selectAllChildren(document.getElementById('h')),
+          () => s.collapse(at('k'), 1),
+          () => s.collapse(at('p'), 1),
+          () => s.setBaseAndExtent(at('p'), 0, at('h'), 2),
+          () => { s.collapse(at('p'), 1); s.getRangeAt(0).selectNodeContents(document.getElementById('h')); }
+        ].map((select) => {
+          document.getElementById('i').focus();
+          s.removeAllRanges();
+          select();
+          return document.activeElement.id;
+        });
+        return [active, events.slice(0, 3)];
+      })()
+    JS
+    expect(got).to eq([%w[h h h k i i i], ['focus:i', 'blur:i', 'focus:h']])
+  end
+
+  # A selection the keys start fires a cancelable `selectstart` at its start (Selection API; Chrome — Firefox fires it, and
+  # selects though it was canceled: WPT selection/onselectstart-on-key-in-contenteditable), one they go on with none.
+  it 'fires selectstart as the keys start a selection' do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><div id=h contenteditable>abcd</div>']] })
+    s.visit '/'
+    s.execute_script(<<~JS)
+      window.seen = 0; window.refuse = false;
+      document.addEventListener('selectstart', (e) => { seen++; if (refuse) e.preventDefault(); });
+      getSelection().collapse(document.getElementById('h').firstChild, 1);
+    JS
+    2.times { s.active_element.send_keys %i[shift right] }
+    selected = s.evaluate_script('[String(getSelection()), seen]')
+    s.execute_script("refuse = true; getSelection().collapse(document.getElementById('h').firstChild, 1)")
+    s.active_element.send_keys %i[shift right]
+    expect([selected, s.evaluate_script('[String(getSelection()), seen]')]).to eq([['bc', 1], ['', 2]])
+  end
+
+  # The editing APIs of an XML document throw (Chrome, Firefox; WPT editing/other/non-html-document).
+  it 'refuses an XML document' do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html>']] })
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const xml = document.implementation.createDocument(null, 'r');
+        return ['execCommand', 'queryCommandEnabled', 'queryCommandIndeterm', 'queryCommandState', 'queryCommandSupported', 'queryCommandValue'].map((name) => {
+          try { return xml[name]('bold'); } catch (e) { return e.name; }
+        });
+      })()
+    JS
+    expect(got).to eq(['InvalidStateError'] * 6)
+  end
+
+  # Enter breaks a `plaintext-only` host's paragraph with a `<br>`, a `contenteditable` one's in two — by the outermost host
+  # they are in (WPT editing/plaintext-only, Firefox; Chrome by the nearest).
+  it 'breaks the line of a plaintext-only host at Enter' do
+    s = simulated_session(->(_env) {
+      [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><div id=a contenteditable=plaintext-only><p>ab</p></div><div contenteditable><div id=b contenteditable=plaintext-only><p>ab</p></div></div>']]
+    })
+    s.visit '/'
+    got = %w[a b].map {|id|
+      s.execute_script("getSelection().collapse(document.querySelector('##{id} p').firstChild, 1)")
+      s.active_element.send_keys :enter
+      s.evaluate_script("document.getElementById('#{id}').innerHTML")
+    }
+    expect(got).to eq(['<p>a<br>b</p>', '<p>a</p><p>b</p>'])
   end
 
   # Backspace's and Delete's deletion and a line break in a focused text control, as the keys make them. Chrome 155:
@@ -379,7 +460,7 @@ RSpec.describe 'execCommand in the selection’s editing host' do
 
   # `insertHTML` in an editing host, the Editing draft's: the selection deleted, the fragment made by
   # `createContextualFragment` at the place that left and inserted there — its `input` of no inputType nor data where
-  # anything changed (Chrome, Firefox) — the caret after its last child; a block in a `<p>` the paragraph split around it,
+  # anything changed (Chrome, Firefox) — the caret at the end of its last content (Chrome, Firefox); a block in a `<p>` the paragraph split around it,
   # "fix disallowed ancestors" (Firefox; Chrome merges the paragraphs); nothing with no fragment. A script in it stays
   # "already started" and does not run (Chrome, Firefox): the draft never says one does, and its own note on that step has
   # it that the consequences "might be undesirable"; an image's handler does (Chrome, Firefox).
@@ -423,14 +504,14 @@ RSpec.describe 'execCommand in the selection’s editing host' do
       })()
     JS
     expect(got).to eq([
-      [true, '<p>j<b>x</b>ykl</p>', 'P', 3, ['|null']],
-      [true, '<p><i>x</i></p>', 'P', 1, ['|null']],
-      [true, '<p>j</p><p>x</p><p>y</p><p>kl</p>', 'DIV', 3, ['|null']],
-      [true, '<b>x</b>', 'DIV', 1, ['|null']],
-      [true, '<p><b>x</b></p>', 'P', 1, ['|null']],
+      [true, '<p>j<b>x</b>ykl</p>', '#text', 1, ['|null']],
+      [true, '<p><i>x</i></p>', '#text', 1, ['|null']],
+      [true, '<p>j</p><p>x</p><p>y</p><p>kl</p>', '#text', 1, ['|null']],
+      [true, '<b>x</b>', '#text', 1, ['|null']],
+      [true, '<p><b>x</b></p>', '#text', 1, ['|null']],
       [true, '<p><br></p>', 'P', 0, ['|null']],
       [true, '<p>abc</p>', '#text', 1, []],
-      [true, '<script>window.ran = (window.ran || 0) + 1</script><span onclick="1">s</span>', 'DIV', 2, ['|null']],
+      [true, '<script>window.ran = (window.ran || 0) + 1</script><span onclick="1">s</span>', '#text', 1, ['|null']],
       nil,
       true,
       'plainx'
@@ -474,5 +555,58 @@ RSpec.describe 'execCommand in the selection’s editing host' do
       })()
     JS
     expect(got).to eq(['#text 2 false INPUT', '#text 0 true HTML', '#text 2 false INPUT', '#text 2 false INPUT', ['INPUT', 'BODY', 0]])
+  end
+
+  # A block command changes its own host's lines, whatever holds the host: not those of a host beside it, on its line or in
+  # its list item, nor of one in an island of its own (Chrome 159, Firefox 162). An inline host takes no list (both), and no other block
+  # `formatBlock` makes (Firefox and web-platform-tests; Chrome puts an `<h1>` in it).
+  it 'leaves the editing hosts beside its own as they are' do
+    s = simulated_session(->(_env) {
+      [200, {'content-type' => 'text/html'}, [<<~HTML]]
+        <!DOCTYPE html><meta charset="utf-8"><ul><li id=li><div contenteditable>a</div><div contenteditable>b</div></li></ul>
+        <p id=p><span contenteditable>c</span> - <span contenteditable>d</span></p>
+      HTML
+    })
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      ['li', 'p'].flatMap((id) => [['insertUnorderedList'], ['indent'], ['justifyCenter'], ['formatBlock', 'h1']].map(([command, value]) => {
+        const holder = document.getElementById(id), was = holder.innerHTML, [host, beside] = holder.querySelectorAll('[contenteditable]');
+        host.focus();
+        getSelection().selectAllChildren(host);
+        document.execCommand(command, false, value ?? '');
+        const left = [host.innerHTML !== (id === 'li' ? 'a' : 'c'), beside.innerHTML, holder.children.length];
+        holder.innerHTML = was;
+        return [left.join(' ')];
+      }))
+    JS
+    expect(got).to eq([['true b 2']] * 4 + [['false d 2'], ['true d 2'], ['true d 2'], ['false d 2']])
+  end
+
+  # A custom element a command moves into an element it makes is disconnected and connected once each, in that order
+  # (Firefox 162 `d c`; Chrome 159 wraps the text in it, moving nothing), and one it inserts is connected once.
+  it 'reconnects a custom element once for each move' do
+    s = simulated_session(->(_env) {
+      [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><div id=e contenteditable><p><x-c>c</x-c></p></div>']]
+    })
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const log = [];
+        customElements.define('x-c', class extends HTMLElement {
+          connectedCallback() { log.push('c'); }
+          disconnectedCallback() { log.push('d'); }
+        });
+        const e = document.getElementById('e');
+        const run = (command, value) => {
+          log.length = 0;
+          e.focus();
+          getSelection().selectAllChildren(e);
+          document.execCommand(command, false, value ?? '');
+          return log.join(' ');
+        };
+        return [run('bold'), e.innerHTML, run('insertHTML', '<x-c>q</x-c>')];
+      })()
+    JS
+    expect(got).to eq(['d c', '<p><b><x-c>c</x-c></b></p>', 'd c'])
   end
 end

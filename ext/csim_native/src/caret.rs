@@ -358,7 +358,7 @@ impl Walk<'_> {
     // whether a `<br>` breaks a line, whether a text child of `parent` is hidden by its `visibility`, and whether one
     // collapses its white space; by the style engine's values, or by the tags of a page it does not style.
     fn renders(&mut self, id: NodeId, n: &NodeData) -> bool {
-        if self.styled && (n.is_frame() || n.is_plugin()) {
+        if self.styled && (n.is_frame() || n.is_plugin() || is_widget_tag(&n.local_name)) {
             crate::rendered::generates_frame_box(self.engine, self.arena, id, self.now)
         } else if self.styled {
             crate::rendered::generates_text_box(self.engine, self.arena, id, n, self.now)
@@ -455,10 +455,10 @@ impl Walk<'_> {
                 // is in: a `contenteditable=false` span — a stop the caret passes whole, before it or after it; Chrome
                 // and Firefox, WPT selection/caret/move-around-contenteditable-false. A block island stays lines a step
                 // crosses, as a deletion's joins take it: editing_delete.rs)
-                NodeKind::Element if CARET_VOID_TAGS.contains(&&*c.local_name) || (self.islands && self.host.is_some() && !arena.is_editable(child) && !self.block(child)) => {
+                NodeKind::Element if is_widget_tag(&c.local_name) || (self.islands && self.host.is_some() && !arena.is_editable(child) && !self.block(child)) => {
                     let parent = self.at;
                     self.index = past;
-                    let island = !CARET_VOID_TAGS.contains(&&*c.local_name);
+                    let island = !is_widget_tag(&c.local_name);
                     return Some((Pass::Atom { parent, from, to, island }, false));
                 }
                 NodeKind::Element => {

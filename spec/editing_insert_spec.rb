@@ -71,6 +71,7 @@ RSpec.describe 'inserting in an editing host' do
     ])
   end
 
+  # (…its `id` the first half's alone: Firefox and the execCommand draft, where Chrome gives both it)
   it 'splits the block at the caret, the inline elements around it too, attributes and all' do
     expect([
       typed('<p>abcd</p>', 'e.firstChild.firstChild', 2, :enter),
@@ -86,12 +87,13 @@ RSpec.describe 'inserting in an editing host' do
     ]).to eq([
       ['<p>ab</p><p>cd</p>', 'cd@0'], ['<p>abcd</p><p><br></p>', 'P@0'], ['<p><br></p><p>abcd</p>', 'abcd@0'],
       ['<p><b>ab</b></p><p><b>cd</b></p>', 'cd@0'], ['<p><b>abcd</b></p><p><b><br></b></p>', 'B@0'],
-      '<p id="x" class="y">ab</p><p id="x" class="y">cd</p>', ['<h1>ab</h1><div><br></div>', 'DIV@0'], '<h1>a</h1><h1>b</h1>',
+      '<p id="x" class="y">ab</p><p class="y">cd</p>', ['<h1>ab</h1><div><br></div>', 'DIV@0'], '<h1>a</h1><h1>b</h1>',
       '<p>ab&nbsp;</p><p>cd</p>', ['<p>a</p><p>b</p>', 'b@0']
     ])
   end
 
-  it "breaks the host's own line into a `<div>`, and takes an empty list item out of its list" do
+  # (…the text before the caret in a paragraph of its own too: Firefox and the draft, where Chrome leaves it the host's)
+  it "breaks the host's own line into two `<div>`s, and takes an empty list item out of its list" do
     expect([
       typed('abcd', 'e.firstChild', 2, :enter),
       typed('ab', 'e.firstChild', 0, :enter),
@@ -102,9 +104,9 @@ RSpec.describe 'inserting in an editing host' do
       typed('<ul><li>a</li><li><br></li><li>c</li></ul>', "e.querySelectorAll('li')[1]", 0, :enter),
       typed('<ul><li>a<ul><li><br></li></ul></li></ul>', "e.querySelectorAll('li')[1]", 0, :enter)
     ]).to eq([
-      ['ab<div>cd</div>', 'cd@0'], ['<div><br></div>ab', 'ab@0'], ['ab<div><br></div>', 'DIV@0'], ['a<div>b<br>cd</div>', 'b@0'],
-      ['a<b>b</b><div><b>c</b>d</div>', 'c@0'], ['<ul><li>ab</li><li><br></li></ul>', 'LI@0'],
-      ['<ul><li>a</li></ul><div><br></div><ul><li>c</li></ul>', 'DIV@0'], ['<ul><li>a</li><li><br></li></ul>', 'LI@0']
+      ['<div>ab</div><div>cd</div>', 'cd@0'], ['<div><br></div><div>ab</div>', 'ab@0'], ['<div>ab</div><div><br></div>', 'DIV@0'],
+      ['<div>a</div><div>b<br>cd</div>', 'b@0'], ['<div>a<b>b</b></div><div><b>c</b>d</div>', 'c@0'],
+      ['<ul><li>ab</li><li><br></li></ul>', 'LI@0'], ['<ul><li>a</li></ul><div><br></div><ul><li>c</li></ul>', 'DIV@0'], ['<ul><li>a</li><li><br></li></ul>', 'LI@0']
     ])
   end
 
@@ -134,7 +136,7 @@ RSpec.describe 'inserting in an editing host' do
       typed('ab<br><br>', 'e', 2, 'x').first,
       typed('<p>a b</p>', 'e.firstChild.firstChild', 2, %i[shift enter]).first,
       typed('<br>', 'e', 0, :enter, 'Z').first
-    ]).to eq(['<p>abcd<br>Z</p>', '<pre>ab<br>Z</pre>', 'ab<br>x', '<p>a <br>b</p>', '<br><div>Z</div>'])
+    ]).to eq(['<p>abcd<br>Z</p>', '<pre>ab<br>Z</pre>', 'ab<br>x', '<p>a <br>b</p>', '<div><br></div><div>Z</div>'])
   end
 
   # A document in design mode is edited as a whole: its document element is an editing host (HTML §6.8.1), so its
@@ -247,7 +249,7 @@ RSpec.describe 'inserting in an editing host' do
       inserted.call('plain', 'e.firstChild', 5, 5, "L1\nL2")
     ]).to eq([
       ['<p>xa</p><p>b</p><p>c</p>', 'c@1'], ['<p>x</p><p><br></p><p>q</p><p><br></p>', 'P@0'], ['<p>xa</p><p>b</p>', 'b@1'],
-      ['<p>x1</p><p>2z</p>', '2z@1'], ['plainL1<div>L2</div>', 'L2@2']
+      ['<p>x1</p><p>2z</p>', '2z@1'], ['<div>plainL1</div><div>L2</div>', 'L2@2']
     ])
   end
 
