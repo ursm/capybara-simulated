@@ -1559,9 +1559,16 @@ module WptRunner
     # (…a `.https.sub.` file at the HTTPS one: wptserve serves `.https.` over TLS alone, its substitution or not)
     return SUB_HTTPS_ORIGIN if base.include?('.https.') || query.include?('wpt_flags=https') || query.include?('wpt_flags=h2')
     return SUB_HTTPS_ORIGIN if page.end_with?('.serviceworker.html', '.serviceworker-module.html')
-    return SUB_ORIGIN if base.include?('.sub.')
+    return SUB_ORIGIN if base.include?('.sub.') || SUB_ORIGIN_FILES.include?(rel)
     nil
   end
+  # …the files that need wptserve's origin with no substitution to say so: two take `http://www.example.com` for an origin
+  # that is not their own, and one its URL for one that names a port.
+  SUB_ORIGIN_FILES = %w[
+    html/browsers/history/the-history-interface/001.html
+    html/browsers/history/the-history-interface/002.html
+    html/browsers/history/the-location-interface/location_port.html
+  ].freeze
 
   # Full per-file reset — what Capybara runs between tests, which this long-lived
   # WPT session bypasses (it memoizes ONE session for the whole suite). It gives each

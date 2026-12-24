@@ -60607,19 +60607,7 @@ html/browsers/browsing-the-web/navigating-across-documents/top-level-data-url.wi
 - Navigating a popup using window.open("resources/redirect.py?location=data%3Atext%2Fhtml%2C...",
   "", "undefined")
 html/browsers/history/the-history-interface/001.html:
-- location.hash must be allowed to change (part 2)
-- pushState must be able to set absolute URLs to the same host
-- pushState must not alter location.hash when no URL is provided
-- pushState must not be allowed to create cross-origin URLs
-- pushState must remove all history after the current state
 - pushState must remove any tasks queued by the history traversal task source
-- security errors are expected to be thrown in the context of the document that owns
-  the history object
-html/browsers/history/the-history-interface/002.html:
-- replaceState must be able to set absolute URLs to the same host
-- replaceState must not be allowed to create cross-origin URLs
-- security errors are expected to be thrown in the context of the document that owns
-  the history object
 html/browsers/history/the-history-interface/history-state-after-bfcache.window.js:
 - history-state-after-bfcache
 html/browsers/history/the-history-interface/history_go_too_many_calls.optional.html:
@@ -60688,8 +60676,6 @@ html/browsers/history/the-location-interface/location-prototype-setting-goes-cro
   DOMException'
 - 'Became cross-origin via document.domain: the prototype is now null'
 - 'Became cross-origin via document.domain: the prototype must still be null'
-html/browsers/history/the-location-interface/location_port.html:
-- location port
 html/browsers/history/the-location-interface/location_replace_session_history.html:
 - "[harness] TIMEOUT"
 - location.replace replaces the active session history entry
