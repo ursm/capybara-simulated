@@ -543,7 +543,39 @@ RSpec.describe 'flex sizing' do
       '<div style="display:flex"><div style="height:60px;width:10px"></div><div><i>x</i><div class="m" style="height:stretch"></div></div></div>' => [[10, 22, 10, 60]],
       '<div style="display:flex;flex-wrap:wrap;height:120px"><div class="m" style="height:stretch;width:10px"></div><div style="height:300px;width:10px"></div></div>' => [[0, 0, 10, 300]],
       '<div style="display:flex;flex-wrap:wrap;height:120px"><div class="m" style="height:300px;max-height:stretch;width:10px"></div><div style="height:300px;width:10px"></div></div>' => [[0, 0, 10, 300]],
+      '<div style="display:flex;flex-wrap:wrap;height:120px"><div class="m" style="height:stretch;width:10px;writing-mode:vertical-lr"></div><div style="height:300px;width:10px"></div></div>' => [[0, 0, 10, 300]],
       '<div style="display:flex;flex-wrap:wrap;height:120px"><div class="m" style="height:stretch;width:10px"></div><div style="height:60px;width:10px"></div></div>' => [[0, 0, 10, 120]]
+    )
+  end
+
+  # …whatever makes it no taller: its column's free space, a `max-height`, a box of its own that is as tall, or a height it
+  # declares in a column that has none. Chrome's and Firefox's figures.
+  it 'stretches no height in an item that is as tall as its content' do
+    expect_boxes(
+      '<div style="display:flex;flex-direction:column;height:100px"><div><b style="display:block;height:20px;width:20px"></b><div class="m" style="height:stretch">x</div></div></div>' => [[0, 20, 300, 22]],
+      '<div style="display:flex;flex-direction:column"><div style="height:50px"><b style="display:block;height:20px;width:20px"></b><div class="m" style="height:stretch">x</div></div></div>' => [[0, 20, 300, 22]],
+      '<div style="display:flex"><div style="max-height:25px;width:30px"><b style="display:block;height:20px;width:20px"></b><div class="m" style="height:stretch">x</div></div><div style="height:90px;width:5px"></div></div>' => [[0, 20, 30, 22]],
+      '<div style="display:flex"><div><div style="height:100%"><b style="display:block;height:20px;width:20px"></b><div class="m" style="height:stretch">x</div></div></div></div>' => [[0, 20, 20, 22]],
+      '<div style="display:flex"><div><div class="m" style="height:stretch"><div style="height:40px"></div><div style="height:stretch;margin:10px 0">x</div></div></div></div>' => [[0, 0, 10, 72]],
+      '<div style="display:flex"><div style="display:flex"><div><b style="display:block;height:20px;width:20px"></b><div class="m" style="height:stretch">x</div></div></div></div>' => [[0, 20, 20, 22]]
+    )
+  end
+
+  # …and none makes a box it is in wider: a canvas as tall as its row has its natural width in the row's. Chrome's figures, and
+  # Firefox's.
+  it 'counts a stretch height for nothing in an intrinsic width' do
+    expect_boxes(
+      '<div style="display:flex;height:100px"><div class="m" style="display:grid"><b style="display:block;height:20px;width:20px"></b><canvas width="20" height="10" style="height:stretch;display:block"></canvas></div></div>' => [[0, 0, 20, 100]]
+    )
+  end
+
+  # §9.7: an item shrinks by its flex base size, which its `max-height` does not clamp. Chrome's and Firefox's figures.
+  it 'shrinks an item of a column by the height it declares, not by its max-height' do
+    expect_boxes(
+      '<div style="display:flex;flex-direction:column;height:100px"><div class="m" style="height:20px"></div><div class="m" style="height:200px;max-height:100px;min-height:0"></div></div>' => [[0, 0, 300, 9], [0, 9, 300, 91]],
+      '<div style="display:flex;flex-direction:column;height:100px"><div class="m" style="height:20px"></div><div class="m" style="height:200px;max-height:100%;min-height:0"></div></div>' => [[0, 0, 300, 9], [0, 9, 300, 91]],
+      '<div style="display:flex;flex-direction:column;height:100px"><div class="m" style="height:20px"></div><div class="m" style="height:200px;max-height:stretch;min-height:0"></div></div>' => [[0, 0, 300, 9], [0, 9, 300, 91]],
+      '<div style="display:flex;flex-direction:column;height:100px;align-items:flex-start"><div class="m" style="height:20px"></div><canvas class="m" width="20" height="10" style="height:200px;max-height:100px;min-height:0"></canvas></div>' => [[0, 0, 0, 9], [0, 9, 182, 91]]
     )
   end
 

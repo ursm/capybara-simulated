@@ -449,8 +449,9 @@ pub(crate) struct Input {
     // an 18px caption is 138 tall), while an imposed one is the WRAPPER's, the caption inside it (a stretched
     // flex item is exactly as tall as its line).
     pub(crate) height_from_outside: bool,
-    // …and whether that is the height its content came to by itself: no height for a `stretch` in it to fill, where a
-    // percentage does resolve against it (Chrome's and Firefox's; the text calls it definite for both).
+    // …and whether its height is the one its content came to by itself, or a part of such a box's: no height for a `stretch` in
+    // it to fill, where a percentage does resolve against it (Chrome's; the text calls it definite for both, and Firefox has
+    // no `stretch` height).
     pub(crate) height_is_own: bool,
     // TABLE CELL: the `%` fraction its `width` declared (NaN where it declares none) — a column's `pct`,
     // resolved against the width the columns share out rather than the table's own box (`distribute_columns`).
@@ -1058,6 +1059,10 @@ impl Input {
         n.item_auto_height = false;
         n
     }
+    // The border-box height this record comes to where it is laid out at `h`.
+    fn height_at(&self, h: f64) -> f64 {
+        clamp_min_max(h, self.border_height(self.min_h), self.border_height(self.max_h)).max(self.least_height())
+    }
     // Whether a flex ROW's item is as wide as its ratio makes of the line it is stretched to.
     fn takes_width_of_cross(&self) -> bool {
         self.out_of_flow == 0 && self.flex_stretch && (self.aspect > 0.0 || (self.replaced && self.ratio))
@@ -1447,18 +1452,16 @@ impl Input {
     fn with_heights(self, Input { height, min_h, max_h, .. }: Input) -> Input {
         Input { height, min_h, max_h, ..self }
     }
-    // Whether a height of its is `stretch`.
-    fn has_stretch_height(&self) -> bool {
-        !self.orthogonal && (self.stretch_sizes[1] || self.stretch_sizes[4] || self.stretch_sizes[5])
-    }
     // …and its heights alone, of the size `cb_h` its containing block has along them (an orthogonal flow root's its width).
-    fn with_percent_heights(self, cb_h: f64) -> Input {
-        self.with_heights(self.with_percent_lengths(cb_h, cb_h).stretched_to(cb_h, cb_h))
+    // A `stretch` one is of `room_h`: none where a grid or a flex column asks for widths (Chrome).
+    fn with_percent_heights(self, cb_h: f64, room_h: f64) -> Input {
+        self.with_heights(self.with_percent_lengths(cb_h, cb_h).stretched_to(room_h, room_h))
     }
     // Its in-flow child `k` told of its content box, as `set_basis` does — an orthogonal flow root of the room it has along a
     // height that is not definite too (`block_room`).
     fn tell_child(&self, k: &mut Input, content_w: f64, content_h: f64) {
         k.set_basis(content_w, content_h);
+        k.height_is_own = self.height_is_own && (k.stretch_sizes[1] || !k.pct_sizes[1].is_nan());
         if k.orthogonal && content_h.is_nan() {
             *k = k.with_inline_room(self.block_room(content_h));
         }
@@ -1476,6 +1479,10 @@ impl Input {
             k = k.stretched_past(content_w, content_h, top + bottom);
         } else if self.height_is_own {
             k = k.with_heights(k.stretched_to(content_w, content_h));
+        }
+        // (…one that finds none an `auto` height, which its last child's margin goes through)
+        if self.height_is_own && k.stretch_sizes[1] {
+            k.bottom_adjoins = true;
         }
         if k.stretches_auto_cross {
             let o = k.outer();
@@ -6300,7 +6307,7 @@ fn orthogonal_box(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[R
     // `padding-left: 10%` vertical item of an `auto` column sizes it 16, its text's, and is 17.6 wide in it — and a
     // percentage of its block size `auto`, whatever an earlier layout resolved it to: css-sizing-3 §5.2.1)
     let mut held = Held::new(inputs);
-    held.hold(i, inputs[i].get().with_percent_edges(0.0).with_percent_heights(f64::NAN));
+    held.hold(i, inputs[i].get().with_percent_edges(0.0).with_percent_heights(f64::NAN, f64::NAN));
     let failed = Cell::new(false);
     resolve_keyword_bounds(i, f64::NAN, inputs, runs, run_texts, grids, children, &failed);
     let inline = orthogonal_inline_size(i, inputs, runs, run_texts, grids, children)?;
@@ -7921,9 +7928,9 @@ enum Relaid {
     // …at its auto height: that is what it came to, its contents standing as laid out otherwise;
     AtAuto,
     // …at its flex base size, its own — a table's, its caption on top;
-    AtBase(f64),
-    // …at the size it flexed to, its wrapper's;
-    Flexed(f64),
+    AtBase { h: f64, own: bool },
+    // …at the size it flexed to, its wrapper's, which may be its content's (`Input::height_is_own`);
+    Flexed { h: f64, own: bool },
     // …as tall as that, its height indefinite all the same: what its content came to, flexed in a column that has none.
     AsTall(f64),
 }
@@ -8114,7 +8121,8 @@ fn flex_column_sizes(
         base[p] = if k.flex_basis_kw == 0 && !is_auto(basis) {
             basis + extra
         } else if !is_auto(decl_h[p]) && k.flex_basis_kw == 0 && k.flex_basis_frac.is_nan() {
-            decl_h[p]
+            // (…its min and max set aside, which clamp its hypothetical size alone, §9.2 step 3)
+            if is_auto(k.height) { decl_h[p] } else { k.border_height(k.height).max(k.least_height()) }
         } else if inputs[kids[p]].get().orthogonal && !k.replaced && basis_keyword(p) != 3 {
             // (…§9.2 step 3 E: "treating a value of content as max-content", whatever room the column has)
             let (min, max) = inline_sizes(p, &width)?;
@@ -8353,11 +8361,12 @@ fn flex_column_sizes(
             let relaid = if !imposed {
                 (!measured[p].is_some_and(|m| m.stands)).then_some(Relaid::AtAuto)
             } else if !base_measured[p] && h == base[p] {
-                Some(Relaid::AtBase(h))
+                // (…a height it declares is none for a `stretch` in it where the column has none: Chrome's and Firefox's)
+                Some(Relaid::AtBase { h, own: !definite })
             } else if base_measured[p] && !definite && k.display != DISPLAY_TABLE {
                 Some(Relaid::AsTall(h))
             } else {
-                Some(Relaid::Flexed(h))
+                Some(Relaid::Flexed { h, own: !k.stretch_sizes[4] && measured[p].is_some_and(|m| m.h == h) })
             };
             out[p] = (width[p], h, relaid);
         }
@@ -8491,9 +8500,13 @@ fn measure_flex(
             // their resolved height, definite.
             match h_p {
                 None => {}
-                Some(Relaid::Flexed(h)) => measure_stretched(kids[p], w_p, h, false, inputs, runs, run_texts, grids, children, boxes, failed),
+                Some(Relaid::Flexed { h, own }) => measure_stretched(kids[p], w_p, h, own, inputs, runs, run_texts, grids, children, boxes, failed),
                 Some(Relaid::AtAuto) => lay(MEASURE_AUTO_HEIGHT, boxes),
-                Some(Relaid::AtBase(h)) => lay(h, boxes),
+                Some(Relaid::AtBase { h, own }) => {
+                    let mut held = Held::new(inputs);
+                    held.hold(kids[p], Input { height_is_own: own || n.height_is_own, ..inputs[kids[p]].get() });
+                    lay(h, boxes);
+                }
                 Some(Relaid::AsTall(h)) => {
                     let k = inputs[kids[p]].get();
                     let h = k.declared_height(h);
@@ -8753,15 +8766,18 @@ fn measure_flex(
                 let c = kids[p];
                 let mut cn = inputs[c].get();
                 // (…and one whose `stretch` height filled the container fills a line that is taller: Chrome and Firefox)
-                if n.flex_wrap && definite_cross && line_lc[li] > container_cross && cn.has_stretch_height() {
-                    cn = cn.with_heights(cn.stretched_to(f64::NAN, line_lc[li]));
+                if n.flex_wrap && definite_cross && line_lc[li] > container_cross && cn.stretch_sizes != [false; 6] {
+                    let filled = cn.stretched_to(f64::NAN, line_lc[li]);
+                    cn = if cn.orthogonal { Input { width: filled.width, ..cn } } else { cn.with_heights(filled) };
                     inputs[c].set(cn);
                     owed[p] = Some(flexed[p].unwrap_or(boxes[c].w));
                 }
                 let room = line_lc[li] - Input::m(cn.mt) - Input::m(cn.mb);
-                let own = boxes[c].placed_size()[1] == room;
-                if cn.flex_stretch && (!own || read_indefinite[p]) {
+                let laid = boxes[c].placed_size()[1];
+                if cn.flex_stretch && (laid != room || read_indefinite[p]) {
                     let w = flexed[p].unwrap_or(boxes[c].w);
+                    // (…one laid out at its line's height alone in a row of its own height is of its own height too)
+                    let own = if laid.is_nan() { n.height_is_own } else { cn.outer().height_at(room) == laid };
                     measure_stretched(c, w, room, own, inputs, runs, run_texts, grids, children, boxes, failed);
                     flexed[p] = placed_main(p, w, boxes);
                     co[p] = boxes[c].placed_size()[1] + Input::m(cn.mt) + Input::m(cn.mb);
@@ -9795,7 +9811,7 @@ fn measure_table(
     // A PERCENTAGE row height resolves against what the rows share out — the imposed content height less the
     // spacing around and between them — and only when that height is definite; the percentages are taken in
     // RENDER order (header, body, footer — the order the rows arrive in) and cannot overflow the basis (Chrome
-    // squeezes a later one into what is left).
+    // squeezes a later one into what is left; a header's or a footer's it takes as nothing beside a body, Firefox in full).
     let to_content = |v: f64| if n.border_box { (v - n.edges_y()).max(0.0) } else { v };
     let imposed_h = {
         // A DECLARED height is the ROWS' to share, and the caption stacks on top of it (Chrome: 120 + 18 = 138);
@@ -10015,11 +10031,12 @@ fn measure_table(
     // Which cells: one holding a percentage-height descendant (`cell_pct_h_child`, the walk's answer) AND
     // either a definite height of its own or a table height imposed from somewhere — a row that is merely
     // TALLER because a sibling cell is does NOT make it definite, which is why `imposed_h` is asked here and
-    // not just `h > content_h` (…and not the one a flex line or a grid area stretches the table to: Chrome's and Firefox's
-    // `height: 100%` in one is 0). Its height is then definite if it declared one, or if the row stretched it past
+    // not just `h > content_h` (…and not the one its flex line, column or grid area gives a table that declares none:
+    // Chrome's and Firefox's `height: 100%` in one is 0). Its height is then definite if it declared one, or if the row stretched it past
     // its own content; an auto-height cell whose own CONTENT drives the row stays INDEFINITE, and re-laying
     // that one reproduces the first pass exactly — same box, same floor — so only the definite ones are
     // measured again.
+    let stretched = n.height_from_outside && is_auto(inputs[i].get().height);
     let mut owed = owed.into_iter();
     for (ri, &r) in rows.iter().enumerate() {
         for &c in &children[r] {
@@ -10027,7 +10044,7 @@ fn measure_table(
             let owed = owed.next().flatten();
             let h = span_h(uncut_h.as_ref().unwrap_or(&row_h), ri, k.cell_rowspan, 0);
             let content_h = boxes[c].natural_h.unwrap_or(boxes[c].h);
-            let definite = if is_auto(k.height) { imposed_h > 0.0 && !n.height_from_outside && h > content_h + 0.01 } else { h > 0.0 };
+            let definite = if is_auto(k.height) { imposed_h > 0.0 && !stretched && h > content_h + 0.01 } else { h > 0.0 };
             if k.cell_pct_h_child && definite {
                 measure(c, boxes[c].w, h, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
             } else if let Some(w) = owed {
@@ -10436,7 +10453,8 @@ fn content_intrinsic(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: 
         } else if k.orthogonal && !by_area(&k) {
             held.hold(c, k.with_inline_room(n.block_room(height_for(&k))));
         } else if k.pct_h_decl {
-            held.hold(c, k.with_percent_heights(height_for(&k)));
+            let height = height_for(&k);
+            held.hold(c, k.with_percent_heights(height, if n.display == DISPLAY_FLEX && !n.flex_main_is_x { f64::NAN } else { height }));
         }
     }
     let (min, max) = match n.display {
@@ -11733,13 +11751,6 @@ fn place_out_of_flow(
     let or0 = |v: f64| if is_auto(v) { 0.0 } else { v };
     let avail_w = (cb_w - or0(left) - or0(right)).max(0.0);
     let avail_h = if between_v { (cb_h - top - bottom).max(0.0) } else { 0.0 };
-    // (…a `stretch` size what its insets leave of its containing block)
-    let room_h = (cb_h - or0(top) - or0(bottom)).max(0.0);
-    inputs[c].set(n.stretched_to(avail_w, room_h));
-    resolve_keyword_bounds(c, avail_w, inputs, runs, run_texts, grids, children, failed);
-    let n = inputs[c].get();
-    // (…its sizes as its containing block's flow reads them, an orthogonal box's turned: `Input::outer`)
-    let o = n.outer();
     // The static position its parent recorded (relative to the parent's border box), read before the box is sized.
     let (static_rx, static_ry) = (boxes[c].x, boxes[c].y);
     // Between BOTH insets the room is what they leave less the box's own margins — what an auto width fills and what an
@@ -11749,15 +11760,27 @@ fn place_out_of_flow(
     // §10.3.7 — the edge the content of a flex or grid container starts at, wherever its alignment puts the box in that:
     // Firefox, and Chrome where it is the start)
     let pn = inputs[parent].get();
-    let past_static = if n.static_corner != 0 || !is_auto(left) || !is_auto(right) || (pn.display == DISPLAY_GRID && n.cb_index == parent as i32) {
+    let boxed = matches!(pn.display, DISPLAY_FLEX | DISPLAY_GRID);
+    let in_area = pn.display == DISPLAY_GRID && n.cb_index == parent as i32;
+    let past_static = if n.static_corner != 0 || !is_auto(left) || !is_auto(right) || in_area {
         avail_w
     } else {
-        let boxed = matches!(pn.display, DISPLAY_FLEX | DISPLAY_GRID);
         match pn.from_right() && pn.display != DISPLAY_TABLE {
             true => (if boxed { frame.size[0] - pn.br - pn.pr } else { static_rx }) - cb_x,
             false => cb_x + cb_w - if boxed { pn.bl + pn.pl } else { static_rx },
         }
     };
+    // (…a `stretch` size what its insets, or its static position, leave of its containing block)
+    let room_h = if n.static_corner != 0 || !is_auto(top) || !is_auto(bottom) || in_area {
+        cb_h - or0(top) - or0(bottom)
+    } else {
+        cb_y + cb_h - if boxed { pn.bt + pn.pt } else { static_ry }
+    };
+    inputs[c].set(n.stretched_to(past_static.max(0.0), room_h.max(0.0)));
+    resolve_keyword_bounds(c, avail_w, inputs, runs, run_texts, grids, children, failed);
+    let n = inputs[c].get();
+    // (…its sizes as its containing block's flow reads them, an orthogonal box's turned: `Input::outer`)
+    let o = n.outer();
     let fill_w = (past_static - ml - mr).max(0.0);
     // A box with a preferred aspect ratio takes its height through it from a width it has — declared, or between its
     // insets — whatever its block insets say (Chrome and Firefox: `top: 0; bottom: 0; width: 40px; aspect-ratio: 2` is
@@ -13391,7 +13414,7 @@ mod tests {
         assert_eq!(intrinsic_widths(0, &inputs.map(Cell::new), &[], &[], &[], &children), Some((128.0, 128.0)));
     }
 
-    // A row item's flex-basis caps its contribution where it may not grow and floors it where it may not shrink; the
+    // A row item's flex-basis pins its contribution, or — when the item may grow — only raises its max; the
     // item's own min/max-width then clamp; a wrapping row's min is its widest item.
     #[test]
     fn flex_intrinsic_basis_grow_and_wrap() {

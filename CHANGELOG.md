@@ -49,7 +49,8 @@
   the box is in.
 - **Flexbox**: a shrink-to-fit container whose column wraps is as wide as all of its columns; a column's
   `align-items: baseline` lines vertical text up; a wrapping column with a `max-height` flexes and justifies each of its
-  lines in one height; `justify-content: left` / `right` are sides of the page.
+  lines in one height; an item of a column shrinks by the height it declares, whatever its `max-height`;
+  `justify-content: left` / `right` are sides of the page.
 - **`aspect-ratio`** sizes a flex item from the height its line or its column gives it, a grid item stretched down its area,
   a box of a vertical writing mode and a form control.
 - A `<textarea>` with nothing in it has a `scrollHeight` of a line, as a script that fits one to its text reads it.

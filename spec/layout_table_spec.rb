@@ -1358,13 +1358,15 @@ RSpec.describe 'table layout' do
   end
 
   # A cell with no height of its own has one for its content to fill where its table declares one, and none where a flex line
-  # stretches the table. Chrome's and Firefox's figures.
+  # stretches the table — but for a column's flexing one that declares a height. Chrome's and Firefox's figures.
   it 'has no height for the content of a cell to fill in a table a flex line stretches' do
     expect_boxes(
       '<div style="display:flex;height:100px"><table class="m" cellspacing="0" cellpadding="0"><tr><td class="m">a<div class="m" style="height:100%"></div></td></tr></table></div>' =>
         [[0, 0, 10, 100], [0, 0, 10, 100], [0, 61, 10, 0]],
       '<div style="display:flex;height:100px"><table cellspacing="0" cellpadding="0"><tr><td>a<div class="m" style="height:stretch"></div></td></tr></table></div>' =>
-        [[0, 61, 10, 0]]
+        [[0, 61, 10, 0]],
+      '<div style="display:flex;flex-direction:column;height:100px"><table cellspacing="0" cellpadding="0" style="height:50px;flex:1"><tr><td style="height:100%"><div class="m" style="height:100%">x</div></td></tr></table></div>' =>
+        [[0, 0, 300, 100]]
     )
   end
 end

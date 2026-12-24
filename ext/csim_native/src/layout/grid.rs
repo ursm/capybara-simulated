@@ -1235,7 +1235,7 @@ impl Pass<'_> {
         let mut item = told;
         item.set_basis(area_w, area_h);
         inputs[c].set(if item.orthogonal && is_auto(area_h) {
-            Input { orth_room: told.orth_room, ..item.through_outer(|o| o.with_percent_heights(area_h)) }
+            Input { orth_room: told.orth_room, ..item.through_outer(|o| o.with_percent_heights(area_h, f64::NAN)) }
         } else {
             item
         });
@@ -1254,7 +1254,7 @@ impl Pass<'_> {
         // not known)
         let told = if raw.orthogonal { raw } else { raw.with_percent_edges(0.0) };
         let record = told.through_outer(|item| {
-            let item = item.with_percent_heights(area_h);
+            let item = item.with_percent_heights(area_h, f64::NAN);
             if is_auto(area_h) {
                 return item;
             }
@@ -1833,7 +1833,7 @@ impl<'a> Laid<'a> {
             (!is_auto(item.decl_w) || item.width_kw != 0 || item.bound_kw[0] != 0, floor, item.decl_edges_x, item.decl_margin_x, item.scrolls_x)
         } else {
             // (…its area's height is what is asked, so a percentage of it is `auto` here)
-            let item = item.with_percent_heights(f64::NAN);
+            let item = item.with_percent_heights(f64::NAN, f64::NAN);
             let floor = if item.pct_size(4) { 0.0 } else { item.min_h };
             let floor = item.border_height(floor);
             (!is_auto(item.height) || item.height_kw != 0, floor, item.edges_y(), Input::m(item.mt) + Input::m(item.mb), item.scrolls_y)
@@ -1862,7 +1862,7 @@ impl<'a> Laid<'a> {
             if raw.orthogonal && !raw.replaced && is_auto(raw.width) {
                 return self.pass.orthogonal_heights(c);
             }
-            let item = raw.outer().with_percent_heights(f64::NAN);
+            let item = raw.outer().with_percent_heights(f64::NAN, f64::NAN);
             let height = if item.replaced {
                 replaced_height(&item, used_width(&item, replaced_own_width(&item, None)?))
             } else {
@@ -2160,9 +2160,13 @@ pub(super) fn measure_grid(
         let as_was = laid_out[k].filter(|laid| laid.w == item_w && !laid.indefinite && !item.pct_h_decl && item.subgrid_tracks == 0);
         let flows = matches!(item.display, DISPLAY_BLOCK | DISPLAY_TEXT_BLOCK) && !item.replaced && !(item.aspect > 0.0) && item.block_align == 0 && !own.orthogonal;
         if stretched && !(as_was.is_some() && (flows || boxes[c].h == room)) {
-            measure_stretched(c, item_w, room, laid_out[k].is_some() && boxes[c].h == room, inputs, runs, run_texts, grids, children, boxes, failed);
+            measure_stretched(c, item_w, room, laid_out[k].is_some() && item.height_at(room) == boxes[c].h, inputs, runs, run_texts, grids, children, boxes, failed);
         } else {
             if !as_was.is_some_and(|laid| laid.stands) {
+                // (…a height of its area's that is its content's is its own)
+                if own.stretch_sizes[1] || !own.pct_sizes[1].is_nan() {
+                    inputs[c].set(Input { height_is_own: laid_out[k].is_some() && item.height_at(item.border_height(item.height)) == boxes[c].h, ..own });
+                }
                 measure(c, item_w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
             }
             if stretched {

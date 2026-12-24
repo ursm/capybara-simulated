@@ -452,6 +452,8 @@ RSpec.describe 'grid track sizing' do
   it 'stretches a height in an item its area made taller, and in none as tall as its content' do
     expect_boxes(
       '<div style="display:grid"><div><i>x</i><div class="m" style="height:stretch"></div></div></div>' => [[0, 22, 300, 0]],
+      '<div style="display:grid"><div style="height:stretch"><b style="display:block;height:20px;width:20px"></b><div class="m" style="height:stretch">x</div></div></div>' => [[0, 20, 300, 22]],
+      '<div style="display:grid;height:100px"><div style="max-height:25px"><b style="display:block;height:20px;width:20px"></b><div class="m" style="height:stretch">x</div></div></div>' => [[0, 20, 300, 22]],
       '<div style="display:grid;grid-template-rows:80px"><div><i>x</i><div class="m" style="height:stretch"></div></div></div>' => [[0, 22, 300, 80]],
       '<div style="display:grid;grid-template-rows:22px"><div><i>x</i><div class="m" style="height:stretch"></div></div></div>' => [[0, 22, 300, 22]]
     )
