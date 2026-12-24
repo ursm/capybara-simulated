@@ -12,6 +12,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "runJavascriptURL", run_op);
     register(scope, ns, "frameJavascriptURL", frame_url_op);
     register(scope, ns, "javascriptURLSource", source_op);
+    register(scope, ns, "javascriptURLDone", done_op);
     register(scope, ns, "javascriptMarkup", markup_op);
     register(scope, ns, "javascriptDocument", document_op);
     register(scope, ns, "javascriptFrameDocument", frame_document_op);
@@ -36,7 +37,13 @@ pub(crate) fn run(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &str, source:
     if container.is_some_and(|c| arena.frame_navigations.submission_planned(c)) || arena.navigation_plan.traversal_planned() || traversing_of(arena, cid) {
         return Some(());
     }
+    if container.is_some_and(|c| arena.hold_javascript(c, url)) {
+        return Some(());
+    }
     let navigation = begin_javascript_of(arena, cid);
+    if let Some(state) = container.and_then(|_| arena.realm_state_mut(cid)) {
+        state.javascript_due += 1;
+    }
     let args = [v8::String::new(scope, url)?.into(), v8::Number::new(scope, navigation as f64).into(), v8::Boolean::new(scope, container.is_some()).into()];
     call_host_step(scope, "queueJavascriptURL", &args).map(drop)
 }
@@ -98,6 +105,23 @@ fn source_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     if javascript_due_of(arena, cid, navigation) && !arena.sandboxed(cid, crate::sandbox::SCRIPTS) {
         rv.set(crate::subresource_obtain::text(scope, &crate::url_ops::javascript_url_source(&url)));
     }
+}
+// __dom.javascriptURLDone(realm) -> the container of the frame whose document is realm `realm`'s, its document's load delayed
+// no more by one `javascript:` URL the frame was navigated to — run, and the document it made navigated to, if any
+// (`frameNavigationFinalized`) — or null where it has none by now.
+fn done_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    rv.set_null();
+    let Some(cid) = args.get(0).int32_value(scope) else { return };
+    let arena = &mut dom(scope).arena;
+    if let Some(state) = arena.realm_state_mut(cid) {
+        state.javascript_due = state.javascript_due.saturating_sub(1);
+    }
+    // (…but by the document its script opened, till that is loaded: Chrome, Firefox)
+    if let Some(doc) = arena.realm_document(cid) {
+        crate::document_lifecycle::hold_opened_load(arena, cid, doc);
+    }
+    let container = arena.live_container(cid);
+    rv.set(node_value(scope, container));
 }
 // __dom.javascriptMarkup(result, navigation) -> the markup the completion value of the script of the navigation `navigation`
 // (0: one a frame was made at) makes a document of, or null: for anything but a string, and where the script planned a

@@ -262,17 +262,16 @@ RSpec.describe 'a window made in its opener\'s isolate', :app_answers_every_host
     end
   end
 
-  # HTML "create and initialize a Document object": a navigation of its initial about:blank to a document of its origin
-  # keeps its Window — what its opener set on it, its listeners — but nothing of the document it replaces; one whose
+  # HTML "create and initialize a Document object": a navigation of its initial about:blank to the document of its origin
+  # it was opened for keeps its Window — what its opener set on it, its listeners — but nothing of the document it replaces; one whose
   # document was opened (`document.open()`) is no initial about:blank, and keeps none.
   it 'keeps the Window of its initial about:blank for a document of its origin, and nothing of that document' do
     session.execute_script(<<~JS)
-      window.w = window.open();
+      window.w = window.open('/second');
       w.kept = 'kept';
       w.addEventListener('load', () => { w.loads = (w.loads || 0) + 1; });
       w.document.addEventListener('click', () => { w.clicked = true; });
       w.document.designMode = 'on';
-      w.location = '/second';
     JS
     session.within_window(session.windows.last) { expect(session).to have_css('#second') }
     session.execute_script('w.document.body.click()')
@@ -685,14 +684,13 @@ RSpec.describe 'a window made in its opener\'s isolate', :app_answers_every_host
 
   it 'renews the document it keeps: its adopted sheets, its selection, the observers on it none of the next' do
     session.execute_script(<<~JS)
-      window.w = window.open();
+      window.w = window.open('/second');
       const sheet = new w.CSSStyleSheet();
       w.document.adoptedStyleSheets = [sheet];
       w.document.body.textContent = 'x';
       w.getSelection().selectAllChildren(w.document.body);
       window.records = 0;
       new MutationObserver((r) => { records += r.length; }).observe(w.document, {childList: true, subtree: true});
-      w.location = '/second';
     JS
     session.within_window(session.windows.last) { expect(session).to have_css('#second') }
     expect(session.evaluate_script('[w.document.adoptedStyleSheets.length, w.getSelection().rangeCount, records]')).to eq([0, 0, 0])
@@ -700,14 +698,13 @@ RSpec.describe 'a window made in its opener\'s isolate', :app_answers_every_host
 
   it 'keeps the observers of the nodes of its realm out of the document it renews' do
     session.execute_script(<<~JS)
-      window.w = window.open();
+      window.w = window.open('/second');
       window.parsed = new w.DOMParser().parseFromString('<p>x</p>', 'text/html');
       window.detached = w.document.createElement('div');
       window.recs = [];
       const mo = new MutationObserver((rs) => rs.forEach((r) => recs.push(r.type)));
       mo.observe(parsed.body, {childList: true});
       mo.observe(detached, {attributes: true});
-      w.location = '/second';
     JS
     session.within_window(session.windows.last) { expect(session).to have_css('#second') }
     session.execute_script("parsed.body.append('y'); detached.setAttribute('f1', '1');")

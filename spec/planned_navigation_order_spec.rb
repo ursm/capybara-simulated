@@ -44,6 +44,18 @@ RSpec.describe 'the navigations a page planned' do
     end
   end
 
+  # A link an interval clicks, whose callback is as long as the interval, so that every step of the clock runs it again: its
+  # navigation is taken once the first click's is under way (Chrome 159; Firefox 162 never gets there) — not another click's
+  # inside it, one in the next, without end.
+  it "follows a link an interval clicks over and over" do
+    session, log = logged_session('<a id=l href=/hl>hl</a>')
+    session.visit '/two'
+    log.clear
+    session.execute_script("setInterval(() => { document.getElementById('l').click(); const t = Date.now(); while (Date.now() - t < 30); }, 10)")
+    expect(session).to have_title('/hl')
+    expect(log).to eq(['/hl'])
+  end
+
   # A scripted click's link, and a 0 ms timer that navigates before the host goes on with it: one document comes of the
   # two, the timer's — "set the ongoing navigation" ends the link's — where the link's used to be followed from the page
   # the timer's had made. Chrome 159: `/timer`, whichever was written first; Firefox 162 `/timer` too, but for the timer

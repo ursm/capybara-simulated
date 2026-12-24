@@ -462,6 +462,96 @@ RSpec.describe 'unloading the page as a navigation replaces it', engine_global: 
     end
   end
 
+  # A navigation the page begins as it is hidden goes on from the document that replaces it, once that has loaded: over
+  # HTML, whose ongoing navigation is past being replaced by then. Chrome 159 and Firefox 162, 2026-12-25 — left by a
+  # link, a location or a visit; a form's submission, a timer's and a frame's own go nowhere, as the text has it, and so
+  # does what a page being reloaded begins, which one of the two alone follows.
+  describe 'navigating as it is hidden' do
+    let(:requests) { [] }
+
+    # The page left for `/next`, `script` run at its `event`.
+    def leave(script, event: 'pagehide', target: 'window', by: "location = '/next'", frame: false)
+      page = <<~HTML
+        <form id=f action="/target"></form>
+        <script>#{target}.addEventListener('#{event}', () => { #{script} }, {once: true})</script>
+      HTML
+      session = simulated_session(lambda {|env|
+        requests << env['PATH_INFO']
+        body = case env['PATH_INFO']
+               when '/page' then "#{page unless frame == true}#{'<iframe name=f src="/leaves"></iframe>' if frame}"
+               when '/leaves' then frame == true ? page : 'beside'
+               else "<script>addEventListener('load', () => sessionStorage.setItem('loaded', (sessionStorage.getItem('loaded') || '') + location.pathname))</script>"
+               end
+        [200, {'content-type' => 'text/html'}, ["<!doctype html><meta charset=utf-8>#{body}"]]
+      })
+      session.visit '/page'
+      requests.clear
+      block_given? ? yield(session) : session.execute_script(by)
+      session.evaluate_async_script('setTimeout(arguments[0], 50)')
+      session
+    end
+
+    {
+      '`location`'          => ["location = '/target'", {}],
+      '`location.replace()`' => ["location.replace('/target')", {}],
+      "`open()` of '_self'" => ["open('/target', '_self')", {}],
+      'its visibility'      => ["location = '/target'", {event: 'visibilitychange', target: 'document'}],
+      'the last of two'     => ["location = '/first'; location = '/target'", {}]
+    }.each do |name, (script, how)|
+      it "goes on to it from the next document, loaded: #{name}" do
+        session = leave(script, **how)
+        expect([session.current_path, requests]).to eq(['/target', %w[/next /target]])
+        expect(session.evaluate_script("sessionStorage.getItem('loaded')")).to eq('/next/target')
+      end
+    end
+
+    it 'goes on to it where a visit left the page' do
+      session = leave("location = '/target'") {|s| s.visit '/next' }
+      expect([session.current_path, requests]).to eq(['/target', %w[/next /target]])
+    end
+
+    it 'goes nowhere by a form, a timer or a reload' do
+      expect(leave("document.getElementById('f').submit()").current_path).to eq('/next')
+      expect(leave("setTimeout(() => { location = '/target' })").current_path).to eq('/next')
+      expect(leave("location = '/target'", by: 'location.reload()').current_path).to eq('/page')
+    end
+
+    it "goes on to a `blob:` URL's document, made as it was" do
+      session = leave("location = URL.createObjectURL(new Blob(['<p>blob'], {type: 'text/html'}))")
+      expect(session.text).to eq('blob')
+    end
+
+    it "goes on to it by a frame's script too, called as the page hides" do
+      expect(leave("f.eval('top.location = \"/target\"')", frame: :beside).current_path).to eq('/target')
+    end
+
+    # (…to the document it is left for, once)
+    it 'makes no second document of the one the page is left for' do
+      session = leave("location = '/next'")
+      expect([session.current_path, requests]).to eq(['/next', %w[/next]])
+    end
+
+    # (…another site's in both; another port's Chrome goes on from, the text and Firefox not)
+    it 'goes nowhere from the document of another origin', :app_answers_every_host do
+      %w[http://other.test/next http://www.example.com:81/next].each do |url|
+        expect(leave("location = 'http://www.example.com/target'", by: "location = '#{url}'").current_url).to eq(url)
+      end
+    end
+
+    it "goes nowhere in a frame" do
+      session = leave("location = '/target'", by: "f.location = '/next'", frame: true)
+      expect(session.evaluate_script('f.location.pathname')).to eq('/next')
+    end
+
+    # (…and the window it is in is answered, though no navigation is: Chrome, Firefox)
+    it "answers `open()` of '_self' with its window" do
+      %w[pagehide beforeunload].each do |event|
+        session = leave("sessionStorage.setItem('own', open('/target', '_self') === window)", event: event)
+        expect(session.evaluate_script("sessionStorage.getItem('own')")).to eq('true')
+      end
+    end
+  end
+
   it 'ends a walk a failed call left open' do
     app = ->(env) { [200, {'content-type' => 'text/html'}, ["<!doctype html><meta charset=utf-8><body>#{env['PATH_INFO']}"]] }
     s = simulated_session(app)

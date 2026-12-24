@@ -1310,6 +1310,9 @@ pub(crate) struct RealmState {
     // Whether its document's load event is delayed — fired once nothing delays it — and, where it is, its container's
     // load owed to the parent after it (frame_navigation.rs `LOAD_DELAYED`, `CONTAINER_LOAD_OWED`).
     pub(crate) load_delay: u8,
+    // …and how many `javascript:` URLs its navigable was navigated to are to run still, a frame's holding its container's
+    // document's load till they have (javascript_urls.rs `done_op`).
+    pub(crate) javascript_due: u32,
     // …and the work it waits for that is a task of its own (load_gates.rs).
     pub(crate) load_gates: crate::load_gates::LoadGates,
     // Its window viewport and its resize steps' (viewport.rs).
@@ -1320,6 +1323,9 @@ pub(crate) struct RealmState {
     pub(crate) geolocation: crate::geolocation::Geolocation,
     // …and its document's active WebAuthn request (webauthn.rs).
     pub(crate) webauthn_request: Option<Box<crate::webauthn::ActiveRequest>>,
+    // Whether the window it was made for was opened at no other document than its initial about:blank, whose Window the
+    // next document doesn't keep (document_init.rs `keeps_window`).
+    pub(crate) opened_blank: bool,
     // What its document planned for its navigable, for the host to take (navigation_plan.rs).
     pub(crate) navigation_plan: crate::navigation_plan::NavigationPlan,
     // Its parse's list of scripts to execute after parsing (script.rs `list_parser_script`), until "the end" takes it.

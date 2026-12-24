@@ -18,6 +18,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "navigateFrom", navigate_from_op);
     register(scope, ns, "navigateToFragment", navigate_to_fragment_op);
     register(scope, ns, "reloadDocument", reload_document_op);
+    register(scope, ns, "navigatesInPlace", navigates_in_place_op);
 }
 
 // The document of the entry settings object — that of the script that called a Location's member, whichever window's it
@@ -109,7 +110,8 @@ fn location_part_navigation_op(scope: &mut v8::PinScope<'_, '_>, args: v8::Funct
     }
 }
 
-// A navigation as it begins: to `url`, an absolute one, the session history entry replaced where `replace`; the realm of
+// A navigation as it begins: to `url`, an absolute one, the session history entry replaced where `replace` — or where the
+// document is at that URL already (navigables.rs `navigates_in_place`); the realm of
 // the document that begins it; the referrer policy a link's `rel` / `referrerpolicy` sets, '' its document's; and whether
 // that document's window had transient activation as it began — HTML's source snapshot params', which its request's
 // user-activation (`Sec-Fetch-User`) is of.
@@ -125,11 +127,16 @@ struct Begun {
 
 // HTML "navigate" for realm `cid`'s document: none of one not fully active — its frame navigated away or removed, a script
 // of its still running: its Location's relevant Document is null, which navigates nothing — nor of one being unloaded, or
-// asked whether it may be: ignored while its unload counter is above 0, the one unloading it the one that wins (Chrome).
+// asked whether it may be: ignored while its unload counter is above 0, the one unloading it the one that wins — but the
+// page's as it hides (navigation_plan.rs `plan_hidden`).
 // None where the bindings' steps were terminated.
 fn navigate(scope: &mut v8::PinScope<'_, '_>, cid: i32, begun: Begun) -> Option<()> {
     let arena = realm(scope, cid);
-    if !arena.navigables.fully_active(cid) || arena.unloading(cid) {
+    if !arena.navigables.fully_active(cid) {
+        return Some(());
+    }
+    if arena.unloading(cid) {
+        crate::navigation_plan::plan_hidden(scope, cid, begun.initiator.unwrap_or(cid), begun.url, begun.replace, &begun.policy, begun.activated);
         return Some(());
     }
     if begun.url.starts_with("javascript:") {
@@ -138,6 +145,7 @@ fn navigate(scope: &mut v8::PinScope<'_, '_>, cid: i32, begun: Begun) -> Option<
     if fragment(scope, cid, &begun.url, begun.replace)? {
         return Some(());
     }
+    let replace = begun.replace || realm(scope, cid).navigates_in_place(Some(begun.initiator.unwrap_or(cid)), cid, &begun.url);
     // A frame's is its container's to plan, so the child realm is never disposed while its own Location's setter is on the
     // stack…
     let arena = realm(scope, cid);
@@ -151,7 +159,7 @@ fn navigate(scope: &mut v8::PinScope<'_, '_>, cid: i32, begun: Begun) -> Option<
             let (url, navigator) = (v8::String::new(scope, &begun.url)?.into(), v8::Integer::new(scope, navigator).into());
             call_host_step(scope, "carryPartitionedBlob", &[container, url, navigator])?;
         }
-        if crate::frame_navigation::plan_location(scope, cid, container, begun.url, begun.replace, navigator, &begun.policy, begun.activated) {
+        if crate::frame_navigation::plan_location(scope, cid, container, begun.url, replace, navigator, &begun.policy, begun.activated) {
             call_host_step(scope, "queueNavigationTurn", &[])?;
         }
         return Some(());
@@ -161,7 +169,7 @@ fn navigate(scope: &mut v8::PinScope<'_, '_>, cid: i32, begun: Begun) -> Option<
     // due at this instant, ahead of what falls due later: left to the end of the driver's step, a pop-up's document came after
     // every timer its opener had due in that step, 30 ms on and more (Chrome and Firefox: `t0, t4, popup-script`, rvw
     // `L01`, `R13`)
-    crate::navigation_plan::plan_location(scope, cid, begun.url, begun.replace, begun.initiator, &begun.policy, begun.activated);
+    crate::navigation_plan::plan_location(scope, cid, begun.url, replace, begun.initiator, &begun.policy, begun.activated);
     if dom(scope).arena.is_stepped_window(cid) {
         call_host_step(scope, "queueNavigationTurn", &[])?;
     }
@@ -192,7 +200,7 @@ fn navigate_location_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     navigate(scope, cid, Begun { url, replace, initiator, policy: String::new(), activated });
 }
 // __dom.navigateFrom(url, initiatorRealm, policy, activated, replace): the calling realm's document navigated to `url` with
-// history handling "auto" — a new entry, even as it loads — by the document of realm `initiatorRealm`: `open()`'s of a
+// history handling "auto" — a new entry, even as it loads, but to the URL it is at — by the document of realm `initiatorRealm`: `open()`'s of a
 // navigable it chose, a hyperlink's (`policy` the referrer policy its `rel` / `referrerpolicy` sets) — the document's own
 // one's too, a link in a pop-up to its own window — or, `initiatorRealm` null, by the document itself: a declarative
 // refresh's (`replace`, with no activation: no user involved). None of a `javascript:` URL across origins (`navigation_verdict`).
@@ -216,6 +224,15 @@ fn navigate_to_fragment_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionC
     let cid = realm_id(scope);
     let url = args.get(0).to_rust_string_lossy(scope);
     rv.set_bool(fragment(scope, cid, &url, args.get(1).is_true()).unwrap_or(false));
+}
+
+// __dom.navigatesInPlace(source, target, url) -> navigables.rs `navigates_in_place`, of a navigation the host makes: a form's,
+// by realm `source`'s document, or — null — the user's.
+fn navigates_in_place_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let source = if args.get(0).is_null() { None } else { args.get(0).int32_value(scope) };
+    let target = args.get(1).int32_value(scope).unwrap_or(0);
+    let url = args.get(2).to_rust_string_lossy(scope);
+    rv.set_bool(dom(scope).arena.navigates_in_place(source, target, &url));
 }
 
 // __dom.reloadDocument(): HTML's Location `reload()` — a frame's planned for the host as its navigation is — and a top-level

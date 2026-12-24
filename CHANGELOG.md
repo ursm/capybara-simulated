@@ -184,6 +184,16 @@
 - `document.close()` fires `DOMContentLoaded` before it returns, and `stop()` in a frame the `load` of the page it held up.
 - A `beforeunload` listener put on a pop-up right after `window.open(url)` isn't called for its going to that URL.
 - A page of a `Cross-Origin-Opener-Policy` that its `Content-Security-Policy: sandbox` sandboxes loads.
+- **Going to the URL the page is at adds no history entry**: a second `visit` of it, a link to it, `location.href = …`, or
+  a form that gets it. `go_back` after it goes to the page before, not to the same one again, and `history.length` and
+  `history.state` (`null`) are the replaced entry's. A form that posts to it adds one, as in both browsers.
+- An `<iframe>` whose `javascript:` URLs are set one after another shows the first one's document, and the page's `load`
+  waits for it.
+- A navigation, or an `open(url, '_self')`, a page makes in its `pagehide` or `visibilitychange` as it goes on to another
+  of its origin is followed.
+- A pop-up opened at no URL, or at `about:blank`, has a new `window` once it goes to a page: what the opener set on the
+  first is gone.
+- A timer that clicks a link and then keeps the page busy no longer ends in a `SystemStackError`.
 
 ### Page APIs
 
@@ -248,7 +258,8 @@ A page that works in every browser is to work here, so what both engines do goes
 - **A `<link>` whose style sheet failed to load** (a 404, a wrong MIME type, no connection) has an empty `sheet`, in
   `document.styleSheets` as well; so has a failed `@import`. `error` is fired as before.
 - **A `download` link to another origin is followed as any link is**, and only a response that downloads of itself
-  (`Content-Disposition: attachment`) is saved. One to the page's own origin is requested as a navigation.
+  (`Content-Disposition: attachment`) is saved. So is one to the page's own origin that is redirected to another; one to
+  the page's own origin is requested as a navigation.
 - A form posted to a new window, or to the top, from a frame under another site's page sends its `SameSite` cookies.
 - `clientWidth`, `scrollWidth` and `clientLeft` of a text field leave its inline padding out. `img.x` and `img.y` are where
   the image is in the viewport.

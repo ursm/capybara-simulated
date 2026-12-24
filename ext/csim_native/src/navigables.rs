@@ -903,6 +903,12 @@ impl RealmArena {
     pub(crate) fn opens_as_hiding(&self, cid: i32) -> bool {
         self.navigables.walks.hiding_with_page(cid) && crate::session_history::goes_on_from(self, cid)
     }
+    // …and an `open()` of its own navigable by it answers its window — navigating it nowhere, but as the page's hides
+    // (navigation_plan.rs `plan_hidden`) — while it hides, or is asked whether it may be unloaded: both again. (…in
+    // `unload`, which Chrome 159 fires in none of these pages, null.)
+    fn answers_own(&self, cid: i32) -> bool {
+        self.navigables.walks.hiding(cid) || self.navigables.prompting.contains_key(&cid)
+    }
     // (…HTML's opener browsing context is the browsing context's, null once disowned whatever document it shows next)
     // The window realm `realm`'s document is of let go of the session history it owns, which a Browser of its own takes as
     // the window leaves this isolate (browser.rb `hand_over_window_traversable`) — kept here, unowned, until the window's
@@ -1398,6 +1404,16 @@ impl RealmArena {
         }
         let javascript = url.get(..11).is_some_and(|scheme| scheme.eq_ignore_ascii_case("javascript:"));
         if javascript && !self.realms_same_origin_domain(source, target) { "ignored" } else { "navigate" }
+    }
+    // Whether a navigation of realm `target`'s navigable to `url` (absolute) with history handling "auto" replaces its active
+    // session history entry, made by realm `source`'s document — none the user's (HTML "navigate": "If url equals navigable's
+    // active document's URL, and either userInvolvement is "browser UI" or initiatorOriginSnapshot is same origin with
+    // navigable's active document's origin, then set historyHandling to "replace""): a link to the page it is on,
+    // `location.href = location.href`, a visit of its URL. Chrome 159 and Firefox 162 alike, but for a form's POST, which
+    // both push where the text would replace. A GET form's to its document's URL Firefox replaces, as the text says, and
+    // Chrome pushes.
+    pub(crate) fn navigates_in_place(&self, source: Option<i32>, target: i32, url: &str) -> bool {
+        self.realm_state(target).is_some_and(|s| s.location.href() == url) && source.is_none_or(|source| self.same_origin(source, target))
     }
     // HTML "familiar with": whether realm `a`'s browsing context is familiar with realm `b`'s — their documents of one
     // origin; `a`'s top-level traversable `b`; `b` an auxiliary one (a window `window.open` made) whose opener `a` is
@@ -2227,7 +2243,8 @@ fn new_window_members<'s>(scope: &mut v8::PinScope<'s, '_>, window: &NewWindow) 
 //   `origin_navigation_refused`) — `window` "top" where that is the top-level one, whose WindowProxy the call returns
 //   all the same (Firefox, as HTML has it once a navigable is chosen; Chrome null), else '' (null, both); "none" (step 1,
 //   the event loop's termination nesting level nonzero: a document of the agent being unloaded or asked whether it may
-//   be, but one hiding its page as the top-level navigable goes on to another (`opens_as_hiding`); one its sandbox does not let it navigate; or the calling realm's document not fully active: it has no browsing
+//   be, but one hiding its page as the top-level navigable goes on to another (`opens_as_hiding`) and its own navigable
+//   opened (`answers_own`); one its sandbox does not let it navigate; or the calling realm's document not fully active: it has no browsing
 //   context to choose a navigable from); "refused" (a new one its sandbox lets it make none of); "blocked" (a new one the
 //   pop-up blocker refuses: `popup_allowed`); or "new";
 // - `silent`: whether the call returns no WindowProxy of a navigable there was — the features set `noopener`, and the
@@ -2249,7 +2266,8 @@ fn window_open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     let keyword = matches!(target_keyword(&String::from_utf16_lossy(&target)), TARGET_TOP | TARGET_PARENT) || String::from_utf16_lossy(&target).eq_ignore_ascii_case("_self");
     let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
-    let route = if (arena.terminating() && !arena.opens_as_hiding(cid)) || !arena.navigables.fully_active(cid) { OpenRoute::None } else { arena.open_route(cid, &target) };
+    let route = if arena.navigables.fully_active(cid) { arena.open_route(cid, &target) } else { OpenRoute::None };
+    let route = if arena.terminating() && !arena.opens_as_hiding(cid) && !(matches!(route, OpenRoute::Own) && arena.answers_own(cid)) { OpenRoute::None } else { route };
     let mut made = None;
     let (kind, at, window, container) = match route {
         OpenRoute::Own => {
