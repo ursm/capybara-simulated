@@ -158,30 +158,48 @@ module Capybara
           @attached   = []
           @generation = 0
           @steps      = {}
+          @untouched  = false
         end
 
         # ── Context surface ─────────────────────────────────────────
         # rusty drains microtasks at call-depth zero (V8's default kAuto
         # policy), so a returned eval/call has already run its end-of-script
         # microtasks.
-        def eval(src)                               = @ctx.eval(src)
-        def eval_void(src, filename: '<eval>')      = @ctx.eval_void(src, filename: filename)
-        def eval_primitive(src, filename: '<eval>') = @ctx.eval_primitive(src, filename: filename)
+        def eval(src)                               = touched.eval(src)
+        def eval_void(src, filename: '<eval>')      = touched.eval_void(src, filename: filename)
+        def eval_primitive(src, filename: '<eval>') = touched.eval_primitive(src, filename: filename)
         # The realm's step `name` (engine.js `hostSteps`), resolved as it is first called (`V8Runtime.step_of`).
-        def step(name) = (@steps[name] ||= @ctx.function(ENGINE_PATHS[name]))
+        def step(name)
+          @untouched &&= QUIET_STEPS.include?(name)
+          @steps[name] ||= @ctx.function(ENGINE_PATHS[name])
+        end
+
+        # Whether the realm is as `init_page_realm` left it, holding the initial about:blank no script has run in and
+        # nothing has been asked of but the QUIET_STEPS: those a session's reset ends with and a visit begins with, which
+        # read the realm, collect what the last one left, or write what the document that loads into it is told anew.
+        QUIET_STEPS = %w[
+          clockTell collectDiscarded documentInit forgetOrigins navigationAwaited realmIdentify setBrowsingContextGroup
+          setTraceActive timersActive timersIdle
+        ].to_set.freeze
+        def untouched? = @untouched
+        def untouched! = @untouched = true
+        private def touched
+          @untouched = false
+          @ctx
+        end
 
         # Record every attach so `create_context` can replay them: the bridge
         # in a per-frame realm reaches the same Ruby host fns as the main
         # context, but rusty's attach is per-context.
         def attach(name, prc)
           @attached << [name, prc]
-          @ctx.attach(name, prc)
+          touched.attach(name, prc)
         end
 
         # One rendezvous for the whole host-fn table (vs one per fn).
         def attach_many(fns)
           @attached.concat(fns.to_a)
-          @ctx.attach_many(fns)
+          touched.attach_many(fns)
         end
 
         # Bumped on every realm reset: realm-bound caches (module handles)
@@ -195,15 +213,15 @@ module Capybara
         # replay record so the caller's re-attach doesn't accumulate stale
         # entries visit over visit.
         def reset
-          @ctx.reset
+          touched.reset
           @attached.clear
           @steps.clear
           @generation += 1
         end
 
-        def compile(src, **kw)        = @ctx.compile(src, **kw)
-        def compile_module(src, **kw) = @ctx.compile_module(src, **kw)
-        def synthetic_module(*value, **kw) = @ctx.synthetic_module(*value, **kw)
+        def compile(src, **kw)        = touched.compile(src, **kw)
+        def compile_module(src, **kw) = touched.compile_module(src, **kw)
+        def synthetic_module(*value, **kw) = touched.synthetic_module(*value, **kw)
 
         # ── Isolate surface ─────────────────────────────────────────
         def terminate                        = @iso.terminate
@@ -857,7 +875,8 @@ module Capybara
       # leak) — keeping the isolate's in-memory compilation cache + tiered-up
       # code warm across visits (measured −4.5..19% suite wall). Only a refused
       # reset falls back to the cold route: dispose the isolate and build a
-      # fresh one (synchronously, on this thread).
+      # fresh one (synchronously, on this thread). And a realm nothing has touched
+      # since it was made is as fresh: kept (`reuse_untouched_realm`).
       # (…`keep_windows`: a navigation of the page, which the windows it opened outlive — not the session's reset;
       # `client_id` the reserved client id of the navigation whose document the realm is for: `init_page_realm`)
       def rebuild_ctx(keep_windows: true, client_id: nil, document: true)
@@ -875,6 +894,7 @@ module Capybara
         # frame) would otherwise compile against a disposed context and be
         # dropped, leaving the disk cache permanently cold for that body.
         ScriptCache.warm_pending!
+        return @ctx if @ctx&.untouched? && reuse_untouched_realm
         # Drop the previous page's iframe realms (a new visit = new nested
         # browsing contexts). Explicit — under warm-compile the isolate
         # survives, so nothing else would ever release them.
@@ -949,6 +969,28 @@ module Capybara
         # workers follow it back on — Browser#run_worker's `worker_clock_step`)
         @ctx = build_and_track_ctx
       end
+
+      # The realm of the session's last reset, or of its start, made the next document's where nothing has touched it
+      # since (`Ctx#untouched?`): a visit is mostly a test's first act, and the realm it would make — some 4 ms of
+      # deserialized snapshot and host functions — the very one it would throw away. What a realm is told of its document
+      # as it is made is told again — its clock, its group and its client — and what it is told of the session (its user
+      # agent, its network) reaches it as it changes, which touches it. No frame, window, blob URL or port is of a realm no
+      # script ran in, and a navigation that leaves its browsing context group — for a cross-origin isolated one, which a
+      # Window is made for — has touched it (Browser#leave_browsing_context_group). Whether it was: false where a step
+      # failed, its realm to be made again.
+      private def reuse_untouched_realm
+        V8Runtime.engine_call(@ctx, 'clockTell', @window_clock.id)
+        tell_group(@ctx, page_group.first)
+        relieve_heap_pressure(session_reset: false)
+        adopt_page_client(@ctx)
+        true
+      rescue StandardError => e
+        # (…loudly, as a refused reset is: `rebuild_ctx`)
+        warn "[capybara-simulated] the reset's realm could not be reused, making another: #{e.class}: #{e.message}"
+        false
+      end
+      # Whether the session's page is an initial about:blank nothing has touched — or not made yet, as nothing has asked.
+      def page_untouched? = @ctx.nil? || @ctx.untouched?
 
       # Capybara calls `Driver#reset!` between tests; Browser delegates
       # here. With per-visit rebuild already running, the inter-test
@@ -1134,9 +1176,13 @@ module Capybara
         # state begins anew with each top-level document, as `reset!` begins one: keys.rs `RELEASE`)
         V8Runtime.engine_call(c, 'keyRelease')
         V8Runtime.engine_call(c, 'makeInitialAboutBlank') unless @page_document
+        adopt_page_client(c)
+        c.untouched! unless @page_document
+        @page_document = false
+      end
+      private def adopt_page_client(c)
         adopt_client_id(c, @page_client_id || @browser.mint_resulting_client_id, realm_id: 0)
         @page_client_id = nil
-        @page_document  = false
       end
 
       # A window realm's own state (`initRealm()`: its document skeleton, its Window's members, what of its interfaces it
@@ -1152,13 +1198,15 @@ module Capybara
       # the page's)
       def init_realm(c, group = nil)
         name, isolated = group || page_group
-        V8Runtime.engine_call(c, 'setBrowsingContextGroup', name, "w#{@browser.object_id}")
+        tell_group(c, name)
         V8Runtime.engine_call(c, 'setSessionHistory', @browser.session_history_id)
         V8Runtime.engine_call(c, 'setServiceWorkerRegistry', @browser.sw_partition)
         V8Runtime.engine_call(c, 'initRealm', isolated == true)
         V8Runtime.engine_call(c, 'setUserAgent', @browser.default_user_agent) if @browser.default_user_agent
         V8Runtime.network_conditions(c, @browser)
       end
+
+      private def tell_group(c, name) = V8Runtime.engine_call(c, 'setBrowsingContextGroup', name, "w#{@browser.object_id}")
 
       # The network the browser emulates (Browser#online=, #slow_uploads=), told a realm as it is made — no event for it.
       def self.network_conditions(c, browser)
