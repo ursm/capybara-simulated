@@ -22,6 +22,9 @@
 # One more kind is earned: a test that holds text the spec has since WITHDRAWN, where the
 # current draft says the opposite (spec over a stale test, as over Blink — CLAUDE.md rule 1, case 3).
 # Its reason quotes both texts, so it can be re-checked the day the test is updated.
+# And a third: a test that holds the text where Chrome and Firefox both do the same other thing, which the driver does with
+# them. Its reason quotes the text and both engines' answer with their versions; where the two differ, the text
+# decides and the subtest stays in scope.
 #
 # The gate (spec/support/wpt_gate.rb) merges this with the in-scope file and checks the union
 # symmetrically, so an out-of-scope subtest that starts PASSing still turns RED (move
@@ -31316,6 +31319,69 @@ css/css-flexbox/flex-container-min-content-002.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+css/css-flexbox/intrinsic-size/row-005.html:
+- name: ".floating-flexbox 1"
+  reason: 'Over the text as Chrome 159 and Firefox 162 both have it, by the user''s
+    ruling (2026-12-24): CSS Flexbox 1 §9.9.3 has an item contribute "the larger of
+    its outer min-content size and outer preferred size if that is not an automatic
+    size"; both browsers have the preferred size alone: 100px here and in both, 200px
+    in the test (measured 2026-12-24).'
+- name: ".floating-flexbox 2"
+  reason: 'Over the text as Chrome 159 and Firefox 162 both have it, by the user''s
+    ruling (2026-12-24): CSS Flexbox 1 §9.9.3 has an item contribute "the larger of
+    its outer min-content size and outer preferred size if that is not an automatic
+    size"; both browsers have the preferred size alone: 100px here and in both, 200px
+    in the test (measured 2026-12-24).'
+- name: ".floating-flexbox 3"
+  reason: 'Over the text as Chrome 159 and Firefox 162 both have it, by the user''s
+    ruling (2026-12-24): CSS Flexbox 1 §9.9.3 has an item contribute "the larger of
+    its outer min-content size and outer preferred size if that is not an automatic
+    size"; both browsers have the preferred size alone: 100px here and in both, 200px
+    in the test (measured 2026-12-24).'
+- name: ".floating-flexbox 6"
+  reason: 'CSS Flexbox 1 §9.9.1.1, whose "ideal algorithm" the test holds and which
+    "is not Web-compatible": "an implementation is conformant … if it conforms to
+    either the Ideal Algorithm or the Web-compatible Algorithm", and both browsers
+    run the latter: 400px here and in both Chrome 159 and Firefox 162, 600px in the
+    test (measured 2026-12-24).'
+- name: ".floating-flexbox 7"
+  reason: 'CSS Flexbox 1 §9.9.1.1, whose "ideal algorithm" the test holds and which
+    "is not Web-compatible": "an implementation is conformant … if it conforms to
+    either the Ideal Algorithm or the Web-compatible Algorithm", and both browsers
+    run the latter: 250px here and in both Chrome 159 and Firefox 162, 400px in the
+    test (measured 2026-12-24). The latter has 300 by its text, which has an item
+    contribute "the larger of its outer min-content size and outer preferred size
+    if that is not an automatic size"; both browsers have the preferred size alone.'
+css/css-flexbox/intrinsic-size/row-wrap-001.html:
+- name: ".floating-flexbox 1"
+  reason: 'Over the text as Chrome 159 and Firefox 162 both have it, by the user''s
+    ruling (2026-12-24): CSS Flexbox 1 §9.9.3 has an item contribute "the larger of
+    its outer min-content size and outer preferred size if that is not an automatic
+    size"; both browsers have the preferred size alone: 50px here and in both, 100px
+    in the test (measured 2026-12-24).'
+- name: ".floating-flexbox 2"
+  reason: 'Over the text as Chrome 159 and Firefox 162 both have it, by the user''s
+    ruling (2026-12-24): CSS Flexbox 1 §9.9.3 has an item''s min-content contribution
+    "capped by the item''s flex base size if the item is not growable, floored by
+    the item''s flex base size if the item is not shrinkable", in a row that wraps
+    too; both browsers leave the flex base size out there: 200px here and in both,
+    100px in the test (measured 2026-12-24).'
+- name: ".floating-flexbox 4"
+  reason: 'Over the text as Chrome 159 and Firefox 162 both have it, by the user''s
+    ruling (2026-12-24): CSS Flexbox 1 §9.9.3 has an item contribute "the larger of
+    its outer min-content size and outer preferred size if that is not an automatic
+    size"; both browsers have the preferred size alone, and leave out of a row that
+    wraps that the contribution is then "capped by the item''s flex base size if the
+    item is not growable, floored by the item''s flex base size if the item is not
+    shrinkable": 350px here and in both, 450px in the test (measured 2026-12-24).'
+- name: ".floating-flexbox 5"
+  reason: 'Over the text as Chrome 159 and Firefox 162 both have it, by the user''s
+    ruling (2026-12-24): CSS Flexbox 1 §9.9.3 has an item contribute "the larger of
+    its outer min-content size and outer preferred size if that is not an automatic
+    size"; both browsers have the preferred size alone, and leave out of a row that
+    wraps that the contribution is then "capped by the item''s flex base size if the
+    item is not growable, floored by the item''s flex base size if the item is not
+    shrinkable": 350px here and in both, 450px in the test (measured 2026-12-24).'
 css/css-fonts/variations/font-weight-matching.html:
 - name: Test @font-face matching for weight 100
   reason: 'Glyph SHAPING (kerning): every face of the test is a CSSTest Weights font,

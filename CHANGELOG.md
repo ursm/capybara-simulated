@@ -49,7 +49,9 @@
   the box is in.
 - **Flexbox**: a shrink-to-fit container whose column wraps is as wide as all of its columns; a column's
   `align-items: baseline` lines vertical text up; a wrapping column with a `max-height` flexes and justifies each of its
-  lines in one height; an item of a column shrinks by the height it declares, whatever its `max-height`;
+  lines in one height; an item of a column shrinks by the height it declares, whatever its `max-height`; a shrink-to-fit
+  row (a nested one, a float, `width: max-content`) takes an item that may grow and shrink for as wide as its `width` or
+  its content, not its `flex-basis`, and one that may not grow or shrink for as wide as its content or its `flex-basis`;
   `justify-content: left` / `right` are sides of the page.
 - **`aspect-ratio`** sizes a flex item from the height its line or its column gives it, a grid item stretched down its area,
   a box of a vertical writing mode and a form control.
