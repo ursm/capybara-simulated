@@ -736,8 +736,8 @@ RSpec.describe 'WebAuthn bindings', :app_answers_every_host do
   end
 
   # An RP ID is a valid domain string (§4; URL's strict domain parser), and HTML "is a registrable domain suffix of or is
-  # equal to" compares what it parses to: a percent sign and a tab are no such string. Chrome and Firefox refuse capitals,
-  # though they parse to the domain, and take an underscore, in the page's own host too, which UseSTD3ASCIIRules forbids.
+  # equal to" compares what it parses to: a percent sign and a tab are no such string. Chrome and Firefox refuse capitals, a
+  # circled letter and a soft hyphen, though they parse to the domain, and take an underscore, in the page's own host too, which UseSTD3ASCIIRules forbids.
   it 'checks the host an RP ID parses to' do
     session = simulated_session(app)
     session.visit 'https://a.rp.example.test/'
@@ -746,10 +746,10 @@ RSpec.describe 'WebAuthn bindings', :app_answers_every_host do
       #{base64url}
       const made = await navigator.credentials.create(options({rp: {name: 'x', id: 'rp.example.test'}}));
       const refused = (id) => rejection(navigator.credentials.create(options({rp: {name: 'x', id}})));
-      return [b64(made.response.getAuthenticatorData()), await refused('RP.Example.TEST'), await refused('a b'), await refused('rp%2eexample.test'), await refused('%72p.example.test'), await refused('rp.example.test\t')];
+      return [b64(made.response.getAuthenticatorData()), await refused('RP.Example.TEST'), await refused('ⓡp.example.test'), await refused('r\u00adp.example.test'), await refused('a b'), await refused('rp%2eexample.test'), await refused('%72p.example.test'), await refused('rp.example.test\t')];
     JS
     expect(WebauthnVerifier.authenticator_data(WebauthnVerifier.decode(out[0]))[:rp_id_hash]).to eq(Digest::SHA256.digest('rp.example.test'))
-    expect(out[1..]).to eq(['SecurityError'] * 5)
+    expect(out[1..]).to eq(['SecurityError'] * 7)
 
     session.visit 'https://foo_bar.example.test/'
     out = run(session, <<~JS)

@@ -544,4 +544,27 @@ RSpec.describe 'SVG geometry' do
       })
     JS
   end
+
+  # …nor has an SVG element in a `<foreignObject>`, whose content is CSS boxes, or anything else in an SVG one's content,
+  # whose button no user can click.
+  it 'gives no box to HTML in SVG content, nor to an SVG element in that of a `<foreignObject>`' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><svg width=99 height=99><desc><button id=b>AA</button></desc><g id=g></g>
+        <foreignObject id=fo width=50 height=50><p id=p>P</p></foreignObject></svg>
+    HTML
+    s.visit '/'
+    expect(s.evaluate_script(<<~JS)).to eq([[false] * 5, true, [0, 0], 'P'])
+      (() => {
+        const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+        text.textContent = 'TX';
+        fo.append(text);
+        const div = document.createElement('div');
+        div.innerHTML = 'HTM<svg><rect width=5 height=5 /></svg>';
+        g.append(div);
+        const els = [b, text, div, div.querySelector('svg'), div.querySelector('rect')];
+        return [els.map((el) => el.checkVisibility()), p.checkVisibility(), [text, div].map((el) => el.getClientRects().length), document.body.innerText];
+      })()
+    JS
+    expect(s.has_button?('AA')).to be(false)
+  end
 end

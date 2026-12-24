@@ -116,7 +116,8 @@ impl Displayedness<'_> {
     }
 
     // Whether nothing up the composed tree leaves `id` out of it: a closed `<details>`, of which its summaries alone are
-    // shown, a host with no slot for a child of its, a slot that something is assigned to for its fallback content.
+    // shown, a host with no slot for a child of its, a slot that something is assigned to for its fallback content, and SVG
+    // content for what is no SVG element. (…where the atom finds a button in a `<desc>` displayed, which no user sees)
     // (…a `display: none` ancestor the style engine has answered for: it styles nothing in one.)
     fn composed(&self, id: NodeId) -> bool {
         let mut at = id;
@@ -127,7 +128,7 @@ impl Displayedness<'_> {
             }
             let closed = named(pn, "details") && pn.plain_attr("open").is_none() && !named(n, "summary");
             let replaced = n.parent == Some(p) && pn.is_html_named("slot") && !pn.assigned.is_empty();
-            if closed || replaced {
+            if closed || replaced || crate::svg_geometry::unrendered(self.arena, n) {
                 return false;
             }
             at = p;

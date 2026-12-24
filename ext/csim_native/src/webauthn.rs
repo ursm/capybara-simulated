@@ -148,8 +148,8 @@ impl Caller {
     // "effectiveDomain" and the RP ID of a request, `requested` or that domain (§5.1.3 steps 6-8, §5.1.4.1, §5.1.10.1):
     // an opaque origin a NotAllowedError, and a SecurityError for a host that is no valid domain and for a requested ID
     // that is none either (§4: "a valid domain string"), or is neither the domain nor a registrable domain suffix of it
-    // (no public suffix). One with a capital in it is none: Chrome and Firefox refuse `LOCALHOST` on `localhost`, whose
-    // check is of the domain it parses to in the text.
+    // (no public suffix). One that is not the domain it parses to is none: Chrome and Firefox refuse `LOCALHOST`, a circled
+    // `ⓛocalhost` or one with a soft hyphen on `localhost`, where the text's check is of that domain.
     fn rp_id(&self, requested: Option<&str>) -> Outcome<String> {
         let Some(domain) = self.effective_domain.as_deref() else {
             return fail("NotAllowedError", "The origin is opaque.");
@@ -159,7 +159,7 @@ impl Caller {
         }
         match requested {
             None => Ok(domain.to_owned()),
-            Some(rp_id) if !rp_id.contains(|c: char| c.is_ascii_uppercase()) && crate::realm_location::valid_domain(rp_id).is_some_and(|host| crate::realm_location::registrable_domain_suffix(&host, domain)) => Ok(rp_id.to_owned()),
+            Some(rp_id) if crate::realm_location::valid_domain(rp_id).is_some_and(|host| host == rp_id && crate::realm_location::registrable_domain_suffix(&host, domain)) => Ok(rp_id.to_owned()),
             Some(rp_id) => fail("SecurityError", format!("The relying party ID '{rp_id}' is not a registrable domain suffix of, nor equal to the current domain.")),
         }
     }

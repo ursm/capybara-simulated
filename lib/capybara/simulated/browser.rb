@@ -2186,15 +2186,15 @@ module Capybara
       def saved_downloads = @saved_downloads || []
 
       # A download's resource saved to `downloads_directory` — `download` the one a hyperlink planned (navigation_plan.rs
-      # `takeDownload`: its URL, file name, the realm whose document planned it and the link's referrer policy), by that
-      # document, which its sandbox may refuse (`save_downloaded_response`): a `blob:` URL's bytes from the page, a `data:`
-      # URL's its own, anything else fetched — each named as any download is (downloads.rs `filename`: the hint a file's
+      # `takeDownload`: its URL, file name, the realm whose document planned it, the link's referrer policy and a `blob:`
+      # URL's blob as it was followed), by that document, which its sandbox may refuse (`save_downloaded_response`): a
+      # `blob:` URL's bytes from the page — or, another window's, the registry — a `data:` URL's its own, anything else fetched — each named as any download is (downloads.rs `filename`: the hint a file's
       # name alone, never a path).
       def save_download(download)
         url, filename, realm = download['url'].to_s, download['filename'].to_s, download['realm'].to_i
         from_document(realm) do
           if url.start_with?('blob:')
-            blob = read_blob_for_window(url)
+            blob = host_blob(download['blob']) || read_blob_for_window(url)
             save_downloaded_response(url, {'content-type' => blob[:type]}, [blob[:bytes].to_s], hint: filename) if blob
           elsif url.match?(/\Adata:/i)
             save_data_url(url, hint: filename)
@@ -7971,6 +7971,7 @@ module Capybara
       # activation `activated`: whether that document's window had it before the new window consumed it — under the
       # referrer policy `policy`, a hyperlink's ('' for the document's).
       def plan_window_realm_navigation(realm, url, initiator, activated, policy = '')
+        window_history(realm).opening = true
         @runtime.realm_call(realm, 'navigateFrom', url.to_s, initiator.to_i, policy, activated)
       end
 
@@ -10864,6 +10865,7 @@ module Capybara
         when 'download'
           headers, body = hop ? [hop.headers, hop.rack_body || [hop.document]] : [{'content-type' => type.to_s}, [(payload || blob[:bytes]).to_s]]
           from_document(source) { save_downloaded_response(url, headers, body) }
+          @runtime.realm_call(realm_id, 'closeWindow') if history.close_for_download
           return
         # (…a network error an error document at the URL it failed at, as the page's is: `commit_error_document`)
         when 'error'
@@ -11481,7 +11483,11 @@ module Capybara
           element_policy: route[:referrer][1].to_s,
           form_check:     spec['formCheck']
         }
-        return @driver.window_browser(@driver.open_aux_window(**window))&.realm if made['opener']
+        if made['opener']
+          window = @driver.window_browser(@driver.open_aux_window(**window)) or return
+          window_history(window.realm).opening = true
+          return window.realm
+        end
 
         method, url, body, content_type = request
         @driver.open_aux_window(url, **window, post: ({body: body, content_type: content_type} unless method == 'GET')) if url
@@ -12022,6 +12028,7 @@ module Capybara
           headers, body = hop ? [hop.headers, hop.rack_body || [hop.document]] : [{'content-type' => type.to_s}, [(payload || blob[:bytes]).to_s]]
           save_downloaded_response(url, headers, body)
           navigation_made_no_document
+          script_close if @session_history.close_for_download
         when 'error'
           commit_error_document(url, coop_switch: fetch.coop_switch?, referrer: referrer)
         # HTML "create a document for inline content that doesn't have a DOM", a PDF's — its viewer's (mime.rs

@@ -76,10 +76,11 @@ pub(crate) fn has_css_box(arena: &RealmArena, n: &NodeData) -> bool {
 // The elements whose content is never rendered: their subtrees are templates, resources, metadata.
 pub(crate) const NOT_RENDERED: [&str; 12] =
     ["defs", "symbol", "clipPath", "mask", "marker", "pattern", "linearGradient", "radialGradient", "filter", "title", "desc", "metadata"];
-// …whether `n` is one, or in no `<svg>` at all, its parent no SVG element (Chrome and Firefox: a `<g>` in a `<div>` has no
-// box).
+// …whether the element `n` is one, or is where Chrome and Firefox give it no box: an SVG one but an `<svg>` outside an SVG
+// one's content (a `<g>` in a `<div>` or in a `<foreignObject>`), and any other in that (a `<div>` in a `<g>` or a `<desc>`).
 pub(crate) fn unrendered(arena: &RealmArena, n: &NodeData) -> bool {
-    is_svg(n) && (NOT_RENDERED.contains(&&*n.local_name) || !is_viewport(n) && n.parent.and_then(|p| arena.get(p)).is_none_or(|p| !is_svg(p)))
+    let in_svg = n.parent.and_then(|p| arena.get(p)).is_some_and(|p| is_svg(p) && !is_foreign_object(p));
+    if is_svg(n) { NOT_RENDERED.contains(&&*n.local_name) || !in_svg && !is_viewport(n) } else { in_svg }
 }
 // …whether `id` is so, or in one that is, up to the `<svg>` a CSS box is: rendered nowhere itself, whatever its style.
 pub(crate) fn never_drawn(arena: &RealmArena, id: NodeId) -> bool {
@@ -94,8 +95,8 @@ pub(crate) fn never_drawn(arena: &RealmArena, id: NodeId) -> bool {
 }
 // …and whether Chrome and Firefox make it a box no geometry read finds, which `checkVisibility()` answers for (CSSOM View
 // has only "an associated box"): a resource, or an element drawn where one draws — not what describes, nor what a
-// gradient or a filter is made of — each shown by its style, in an `<svg>` with a CSS box.
-pub(crate) fn has_unseen_box(arena: &RealmArena, id: NodeId) -> bool {
+// gradient or a filter is made of — each shown by its style: the `<svg>` with a CSS box it has it in, where that one is rendered.
+pub(crate) fn unseen_box_in(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
     const DESCRIBES: [&str; 3] = ["title", "desc", "metadata"];
     const PAINTS: [&str; 3] = ["linearGradient", "radialGradient", "filter"];
     let mut at = Some(id);
@@ -103,11 +104,11 @@ pub(crate) fn has_unseen_box(arena: &RealmArena, id: NodeId) -> bool {
         let name = &*n.local_name;
         let left_out = DESCRIBES.contains(&name) || (cur != id && PAINTS.contains(&name)) || !(renders_children(n) || cur == id || NOT_RENDERED.contains(&name));
         if left_out || style(arena, cur).is_none_or(|s| undisplayed(arena, cur, n, Some(&s))) {
-            return false;
+            return None;
         }
         at = n.parent;
     }
-    at.is_some_and(|at| at != id && arena.get(at).is_some_and(is_viewport))
+    at.filter(|&at| at != id && arena.get(at).is_some_and(is_viewport))
 }
 // The containers whose children are rendered: a shape's, a text's, an image's are not.
 const CONTAINERS: [&str; 4] = ["svg", "g", "a", "switch"];

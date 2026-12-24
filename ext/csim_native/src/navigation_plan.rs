@@ -104,6 +104,15 @@ pub(crate) struct FrameTraversal {
     pub(crate) by_user: bool,
 }
 
+// A hyperlink's download: its URL, the file name its `download` suggests, the link's referrer policy ('' the document's)
+// and a `blob:` URL's blob, taken as it was followed — the page may revoke the URL as soon as `click()` returns.
+struct Download {
+    url: String,
+    filename: String,
+    policy: String,
+    blob: Option<v8::Global<v8::Value>>,
+    planned: u64,
+}
 // A reload: whether the document had transient activation as it began, and — one of a document at a `blob:` URL — the
 // blob it was made of, taken then (a window's, whose document no session history entry of the host keeps).
 pub(crate) struct Reload {
@@ -134,7 +143,7 @@ pub(crate) struct NavigationPlan {
     // 2026-11-01 downloads them — each its URL, file name, and the referrer policy the hyperlink's `rel` /
     // `referrerpolicy` set, '' none)
     // (…each with the order it was planned in: `plannedNext`)
-    download: std::collections::VecDeque<(String, String, String, u64)>,
+    download: std::collections::VecDeque<Download>,
     // (…its own: a location navigation, a reload, a frame's submission to it, a traversal of its session history)
     own: Own,
     // What the plan was as the host began running the tasks due before a navigation of the document — kept apart while
@@ -255,10 +264,10 @@ impl Own {
 }
 
 impl NavigationPlan {
-    // A `download` hyperlink's resource at `url` to be saved as `filename`, under referrer policy `policy` ('' the
-    // document's), in the order it was planned among the rest.
-    pub(crate) fn plan_download(&mut self, url: String, filename: String, policy: String) {
-        self.download.push_back((url, filename, policy, next_planned()));
+    // A `download` hyperlink's resource at `url` to be saved as `filename`, in the order it was planned among the rest
+    // (`Download`).
+    pub(crate) fn plan_download(&mut self, url: String, filename: String, policy: String, blob: Option<v8::Global<v8::Value>>) {
+        self.download.push_back(Download { url, filename, policy, blob, planned: next_planned() });
     }
     // What was planned let go, a navigation planned after it — which begins the navigable's ongoing navigation, as the
     // caller has the traversable record (session_history.rs `begin_navigation_of`).
@@ -424,7 +433,7 @@ fn take_submission(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallback
     rv.set(v8::Local::new(scope, request));
 }
 
-// __dom.takeDownload() -> [url, filename, realm, policy] of a download a document of this isolate planned — the calling
+// __dom.takeDownload() -> [url, filename, realm, policy, blob] of a download a document of this isolate planned — the calling
 // realm's, else a frame's, else a window's: each realm keeps its own plan, and a frame's script (a timer's, one the driver
 // runs in it) plans one the host takes as any task ends — `realm` the one whose document planned it, the download's
 // initiator — which it plans no more, or null.
@@ -434,7 +443,7 @@ fn take_download(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackAr
         rv.set(v8::Array::new_with_elements(scope, &values).into());
     }
 }
-fn download_taken<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<[v8::Local<'s, v8::Value>; 4]> {
+fn download_taken<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<[v8::Local<'s, v8::Value>; 5]> {
     let own = realm_id(scope);
     let arena = &crate::dom::dom(scope).arena;
     let others: Vec<i32> = arena.linked_frame_realms().into_iter().chain(arena.stepped_windows()).filter(|&r| r != own).collect();
@@ -445,9 +454,10 @@ fn download_taken<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<[v8::Local<'s,
             break;
         }
     }
-    let (cid, (url, filename, policy, _)) = found?;
+    let (cid, Download { url, filename, policy, blob, .. }) = found?;
+    let blob = blob.map_or_else(|| v8::undefined(scope).into(), |b| v8::Local::new(scope, b));
     let (url, filename, policy) = (v8::String::new(scope, &url)?, v8::String::new(scope, &filename)?, v8::String::new(scope, &policy)?);
-    Some([url.into(), filename.into(), v8::Integer::new(scope, cid).into(), policy.into()])
+    Some([url.into(), filename.into(), v8::Integer::new(scope, cid).into(), policy.into(), blob])
 }
 
 // __dom.takeClickIntent() -> what a click's release left for the host to make, the first of: the submission planned
@@ -1199,7 +1209,7 @@ fn planned_next(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     let awaited = frames.first_awaited();
     let window_at = windows.into_iter().filter_map(|w| window_planned_at(scope, w)).min().filter(|&at| awaited.is_none_or(|frame| at < frame));
     consider(K::Window, window_at);
-    let download = std::iter::once(own).chain(others).filter_map(|cid| realm(scope, cid).navigation_plan.download.front().map(|d| d.3)).min();
+    let download = std::iter::once(own).chain(others).filter_map(|cid| realm(scope, cid).navigation_plan.download.front().map(|d| d.planned)).min();
     consider(K::Download, download);
     let plan = plan(scope);
     let own = &plan.own;

@@ -104,6 +104,46 @@ RSpec.describe 'a download' do
     expect(hits).to eq(['GET /dl', 'GET /a', 'POST /dl', 'GET /a'])
   end
 
+  # A window opened for a navigation that downloads is closed, its document never made — a link's, a form's, a script's —
+  # and one its script navigates later stays (Chrome 159 and Firefox 162).
+  it 'closes the window it was opened in, where it was opened for it' do
+    s = simulated_session(lambda {|env|
+      next [200, {'content-type' => 'text/plain', 'content-disposition' => 'attachment; filename="d.txt"'}, ['x']] if env['PATH_INFO'] == '/dl'
+      [200, {'content-type' => 'text/html'}, [<<~HTML]]
+        <!DOCTYPE html><meta charset=utf-8><a href="/dl" target=_blank>link</a><a href="/dl" target=named rel=opener>opener</a>
+        <form action="/dl" target=_blank><button>get</button></form><form action="/dl" target=_blank rel=opener method=post><button>post</button></form>
+        <button onclick="w = window.open('/dl')">open</button><button onclick="w = window.open(); w.location = '/dl'">later</button>
+        <button onclick="w = window.open('/page'); w.onload = () => { w.location = '/dl' }">second</button>
+      HTML
+    })
+    s.visit '/'
+    counts = %w[link opener get post open later second].to_h do |name|
+      s.click_on name
+      sleep 0.05 until File.exist?(File.join(@dir, 'd.txt')) || s.evaluate_script('false')
+      File.delete File.join(@dir, 'd.txt')
+      s.evaluate_script('1')
+      count = s.windows.size
+      s.windows.drop(1).each(&:close)
+      [name, count]
+    end
+    expect(counts).to eq('link' => 1, 'opener' => 1, 'get' => 1, 'post' => 1, 'open' => 1, 'later' => 2, 'second' => 2)
+  end
+
+  # The blob is the one its URL named as the link was followed: a page revokes it as soon as `click()` returns.
+  it 'saves a blob whose URL is revoked after the click' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8>']] })
+    s.visit '/'
+    s.execute_script(<<~JS)
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob(['a,b'], {type: 'text/csv'}));
+      a.download = 'z.csv';
+      a.click();
+      URL.revokeObjectURL(a.href);
+    JS
+    s.evaluate_script('1')
+    expect(File.read(File.join(@dir, 'z.csv'))).to eq('a,b')
+  end
+
   # …and one of no Content-Disposition nor `download` value under the last path segment of its response's URL — the one
   # its redirects led to (HTML "get the suggested filename": "Let filename be the … last path segment of response's
   # URL") — another origin's, which the link navigates to, as well.

@@ -2128,7 +2128,9 @@ fn follow_hyperlink(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     } else if let Some(download) = download.filter(|_| matches!(url.protocol(), "blob:" | "data:") || url.origin() == arena.location.origin()) {
         let realm = arena.get(id).map_or(cid, |n| n.realm);
         if !arena.sandboxed(realm, crate::sandbox::DOWNLOADS) {
-            arena.navigation_plan.plan_download(url.href().to_owned(), download, policy.to_owned());
+            let policy = policy.to_owned();
+            let blob = crate::blob_urls::navigation_blob(scope, url.href());
+            crate::dom::realm(scope, cid).navigation_plan.plan_download(url.href().to_owned(), download, policy, blob);
         }
         return;
     } else {
