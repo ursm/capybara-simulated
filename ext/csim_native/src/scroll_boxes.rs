@@ -163,6 +163,10 @@ pub(crate) fn anchoring_move(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: Nod
     move_offset(scope, cid, id, to.map(Some), false);
 }
 fn move_offset(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, to: [Option<f64>; 2], ends: bool) -> bool {
+    // (…a document in a `display: none` frame has no scrolling box: Chrome, Firefox)
+    if !crate::rendered::frames_rendered(scope, cid, false) {
+        return false;
+    }
     let arena = crate::dom::realm(scope, cid);
     let range = crate::geometry::scroll_range(arena, id);
     let Some(node) = arena.get(id) else { return false };

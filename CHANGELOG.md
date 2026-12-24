@@ -243,7 +243,8 @@
   `window_opened_by` finds none.
 - **`focus()` leaves an element that is in view where it is**, and centres one that isn't; a `<textarea>` scrolls to its caret.
 - **A click on a button or a text field in a link follows the link**, unless the button does something of its own.
-- `blur()` of a field in a frame leaves the focus in the frame.
+- `blur()` of a field in a frame leaves the focus in the frame. Nothing in a frame that is not shown (`display: none`,
+  `visibility: hidden`) takes the focus or is scrolled.
 - `submit` on a `<form>` element itself submits it, and a form whose action is `mailto:` is handed off instead of raising.
 - Tab stops at a frame with nothing focusable in it, and deleting next to a frame in an editor removes the frame alone.
 - Tab past the last field leaves the page, its `<body>` the active element, and stops at the buttons and fields in an
