@@ -44,6 +44,7 @@ impl RealmArena {
         }
         windows.extend(same);
         for window in windows {
+            self.note_activated_site(window);
             if let Some(state) = self.realm_state_mut(window) {
                 state.last_activation = Some(now);
                 state.history_action = true;
@@ -87,6 +88,10 @@ impl RealmArena {
     // Whether realm `realm`'s window has sticky activation: it was ever activated (a consumed activation sticks).
     pub(crate) fn sticky_activated(&self, realm: i32) -> bool {
         self.realm_state(realm).is_some_and(|s| s.last_activation.is_some())
+    }
+    // …or a document of its site before it in its navigable was (navigables.rs `Child::activated_site`).
+    pub(crate) fn ever_activated(&self, realm: i32) -> bool {
+        self.sticky_activated(realm) || self.in_activated_site(realm)
     }
     // HTML "consume user activation" of realm `realm`'s window: every window of its top-level traversable's inclusive
     // descendant navigables that was ever activated, consumed (negative infinity) — what its having transient activation

@@ -311,9 +311,14 @@ fn creation(arena: &mut RealmArena, cid: i32, url: &str, sandbox: u32) -> Creati
 }
 // …a frame's, loading `url` ('' for none: about:blank), its container's `sandbox` attribute `sandbox` and its response's
 // Content-Security-Policy `csp` (None for none): sandboxed by either, and by this document, whose flags every frame it
-// makes takes on (HTML "determine the creation sandboxing flags").
+// makes takes on (HTML "determine the creation sandboxing flags") — the top-level document's origin's doing where the
+// attribute, or this document's own sandboxing, is of a document of that origin.
 pub(crate) fn frame_origins(arena: &mut RealmArena, cid: i32, url: &str, sandbox: Option<&str>, csp: Option<&str>) -> Creation {
-    let flags = arena.location.sandbox | crate::sandbox::sandboxing(csp, sandbox);
+    let inherited = arena.location.sandbox;
+    let mut flags = inherited | crate::sandbox::sandboxing(csp, sandbox);
+    if (sandbox.is_some() || inherited != 0) && arena.of_top_level_origin(cid) {
+        flags |= crate::sandbox::BY_TOP_LEVEL_ORIGIN;
+    }
     creation(arena, cid, url, flags)
 }
 // …and an about:blank popup's: sandboxed as this document is where its sandbox propagates to the auxiliary browsing
@@ -883,6 +888,12 @@ pub(crate) fn site(url: &str) -> Option<String> {
     }
     Some(format!("{}//{}", url.protocol(), registrable_domain(host).as_deref().unwrap_or(host)))
 }
+// Whether `url` is of origin `origin` (its serialization), or of its scheme and registrable domain, where it has one.
+pub(crate) fn same_origin_or_domain(url: &str, origin: &str) -> bool {
+    let (Ok(url), Ok(other)) = (ada_url::Url::parse(url, None), ada_url::Url::parse(origin, None)) else { return false };
+    let domain = |u: &ada_url::Url| registrable_domain(u.hostname());
+    url.origin() == origin || (url.protocol() == other.protocol() && domain(&url).is_some() && domain(&url) == domain(&other))
+}
 pub(crate) fn site_for_ruby(url: String) -> Option<String> {
     site(&url)
 }
@@ -977,6 +988,17 @@ mod tests {
     }
 
     #[test]
+    fn a_url_is_of_an_origin_or_of_its_registrable_domain() {
+        assert!(same_origin_or_domain("http://localhost:3000/x", "http://localhost:3000"));
+        assert!(same_origin_or_domain("https://a.example.com:8443/", "https://example.com"));
+        assert!(!same_origin_or_domain("http://example.com/", "https://example.com"));
+        // (…no registrable domain where the host is one label, an address or a public suffix: its origin alone)
+        for (url, origin) in [("http://localhost:3001/", "http://localhost:3000"), ("http://127.0.0.1:81/", "http://127.0.0.1"), ("http://co.uk:81/", "http://co.uk")] {
+            assert!(!same_origin_or_domain(url, origin), "{url}");
+        }
+    }
+
+    #[test]
     fn a_site_is_a_registrable_domain_by_the_public_suffix_list() {
         assert_eq!(site("https://a.b.example.com/x").as_deref(), Some("https://example.com"));
         assert_eq!(site("https://a.example.co.uk/").as_deref(), Some("https://example.co.uk"));
@@ -1046,13 +1068,18 @@ mod tests {
         assert_eq!(origins(&mut arena, "http://b.test/", Some(""), None), (Some("null".to_owned()), None));
         assert_eq!(origins(&mut arena, "", Some("allow-same-origin"), None), inherited);
         assert_eq!(origins(&mut arena, "http://a.test/", None, crate::csp::header_list(&["sandbox".to_owned()], &[]).as_deref()), (Some("null".to_owned()), None));
-        assert_eq!(frame_origins(&mut arena, 0, "", Some("allow-scripts"), None).sandbox, crate::sandbox::sandboxing(None, Some("allow-scripts")));
+        let by_page = crate::sandbox::BY_TOP_LEVEL_ORIGIN;
+        assert_eq!(frame_origins(&mut arena, 0, "", Some("allow-scripts"), None).sandbox, crate::sandbox::sandboxing(None, Some("allow-scripts")) | by_page);
+        // (…its response's own policy no doing of this document's)
+        let policy = crate::csp::header_list(&["sandbox".to_owned()], &[]);
+        assert_eq!(frame_origins(&mut arena, 0, "", None, policy.as_deref()).sandbox & by_page, 0);
         // (…an opaque origin inherited, its key with it; a sandboxed creator's frames each a new one, its flags theirs)
         arena.location.set_document_origin(Some("null|k".to_owned()));
         assert_eq!(origins(&mut arena, "", None, None), (Some("null|k".to_owned()), Some("null")));
         arena.location.sandbox = crate::sandbox::sandboxing(None, Some("allow-scripts"));
         assert_eq!(origins(&mut arena, "", None, None), (Some("null".to_owned()), Some("null")));
-        // (…what this document restricts restricted still, whatever the frame's attribute lifts)
+        // (…what this document restricts restricted still, whatever the frame's attribute lifts — and its doing, with none)
+        assert!(frame_origins(&mut arena, 0, "", None, None).sandbox & by_page != 0);
         assert!(frame_origins(&mut arena, 0, "", Some("allow-forms"), None).sandbox & crate::sandbox::FORMS != 0);
     }
 

@@ -517,12 +517,12 @@ RSpec.describe "a form submission's request", :app_answers_every_host do
       case key
       when 'a.test/' then html.('<iframe src="https://b.test/p"></iframe><iframe src="/s"></iframe>')
       when 'b.test/p' then html.('<iframe src="https://c.test/c"></iframe>')
-      when 'c.test/c' then html.('<script>function go() { parent.location.href = "https://b.test/p2"; top.frames[1].location.href = "https://a.test/t"; }</script>')
+      when 'c.test/c' then html.('<button onclick="go()">go</button><script>function go() { open("https://b.test/p2", "_parent"); top.frames[1].location.href = "https://a.test/t"; }</script>')
       else html.(env['PATH_INFO'])
       end
     })
     s.visit 'https://a.test/'
-    s.within_frame(0) { s.within_frame(0) { s.execute_script('go()') } }
+    s.within_frame(0) { s.within_frame(0) { s.click_button 'go' } }
     s.evaluate_script('1')
     expect(seen['a.test/t']).to eq('cross-site')
   end

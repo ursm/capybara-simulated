@@ -173,6 +173,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "docLoadNext", load_next);
     crate::dom::register(scope, ns, "docReleaseWrittenLoad", release_written_load_op);
     crate::dom::register(scope, ns, "docHidePage", hide_page);
+    crate::dom::register(scope, ns, "docCloses", document_closes);
     crate::dom::register(scope, ns, "docFinishLoading", finish_loading);
     crate::dom::register(scope, ns, "docCompletelyLoaded", completely_loaded);
     crate::dom::register(scope, ns, "docLoadFired", load_fired);
@@ -691,11 +692,21 @@ fn set_load_delay(scope: &mut v8::PinScope<'_, '_>, cid: i32, delay: u8) {
 
 // __dom.docHidePage(docNid) -> whether the document's page was showing, which it is no more (HTML "unload a document":
 // `pagehide` fired, the document hidden, where it was) — none of an initial about:blank, which no parse ends, nor of a
-// document left before its load.
+// document left before its load, but where its window closes (`docCloses`).
 fn hide_page(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(doc) = nid_arg(scope, &args, 0) else { return rv.set_bool(false) };
     let lc = lifecycle_of(scope, doc);
     rv.set_bool(std::mem::take(&mut lc.page_showing));
+}
+// __dom.docCloses(docNid) — the document's window closing, about to unload it: its page counts as showing, whether or not
+// it was — an initial about:blank, one written into, one whose load has yet to fire — so that it has its `pagehide` and is
+// hidden before its `unload`. Over HTML's text on purpose ("If oldDocument's page showing is true: … Fire a page transition
+// event named pagehide", and page showing is "initially false", set by "the end" of a parse): Chrome and Firefox fire them
+// of each (measured 2026-12-24; window_load_lifecycle_spec.rb).
+fn document_closes(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    if let Some(doc) = nid_arg(scope, &args, 0) {
+        lifecycle_of(scope, doc).page_showing = true;
+    }
 }
 
 // __dom.docFinishLoading(docNid) -> the document completely loaded (HTML "completely finish loading"): the declarative

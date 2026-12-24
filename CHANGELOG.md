@@ -104,6 +104,16 @@
   closed `<details>` or `hidden="until-found"` around the target opens (`beforematch`), and `#top` goes to the top.
 - **Going back, forward and reloading restore the scroll position** of the page, unless `history.scrollRestoration` is
   `manual`, and of the frames in it, each at the document it had been navigated to.
+- **A frame of another origin can't navigate the page around it until the user has clicked or typed in it**, as in Chrome
+  and Firefox: `top.location = …` throws a `SecurityError`, and `window.open(url, '_top')`, a link or a form with
+  `target="_top"` or `"_parent"` does nothing but say so in the console. A test that clicks the link or the button in the
+  frame goes on working; one whose embedded page (a payment or a sign-in widget, say) redirects the whole window by
+  itself, from a timer or as it loads, now stays where it was, as it would in a browser. Frames of the page's own origin,
+  a redirect to the page's own site, and a frame the page gives `sandbox="allow-top-navigation"` are not affected.
+- **A page can frame itself once**: the frame in the frame stays empty.
+- `window[0]`, `window[1]`, … and a frame's window by its name (`window.checkout`) go by the order the frames were
+  inserted in, not where they stand in the page; a frame moved is the last.
+- A pop-up closed before it loaded anything, or before its `load`, has its `pagehide` and `visibilitychange`.
 - `visit` of a `blob:` URL the page made shows the blob's document, not the app's 404.
 - `pagereveal` is fired at a page's first rendering; `location.ancestorOrigins` leaves out what a frame's `referrerpolicy`
   hides.
@@ -128,6 +138,8 @@
 - `getSelection().toString()` is the text as it is rendered: no hidden text, a line break between blocks.
 - A modal dialog takes the focus from what it blocks as it is shown, and one closed by a form submitted without a
   submitter has the empty string for its `returnValue`.
+- `navigator.clipboard.readText()` resolves with the empty string where the clipboard holds no text, and a dialog in a
+  shadow tree gives the focus back from an element slotted into it.
 - An image that does not decode can't be written to the clipboard (`NotAllowedError`).
 - `:lang()` knows the page's `Content-Language`, `:host:has()` matches, and the `webkit…` animation and transition events
   are dispatched.
