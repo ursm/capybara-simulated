@@ -101,6 +101,7 @@
   `requestAnimationFrame` callback is reported.
 - `innerText` separates table rows and cells by their computed `display`, and a changed `min`, `max`, `step`, `multiple`
   or `type` sanitizes an input's value.
+- A CSS animation ends when its element is moved to where no rule names it.
 - `:lang()` knows the page's `Content-Language`, `:host:has()` matches, and the `webkit…` animation and transition events
   are dispatched.
 - Web Crypto refuses malformed RSA keys it used to take, and its RSA no longer leaks a private key through timing

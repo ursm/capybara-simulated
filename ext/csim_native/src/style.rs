@@ -2626,24 +2626,27 @@ impl StyleEngine {
                 self.web_animations.target_restyled(task.node);
             }
         }
-        self.cancel_unrendered(arena);
+        self.cancel_unstyled(arena);
         self.web_animations.forget_completed_transitions(|owner| is_rendered(arena, &self.lazy_styles, owner));
     }
-    // …those of an owner no longer rendered gone, by the styles as they stand: a rendering update's first, before its
-    // animations' events are sent, where an owner gone from the document since its last — whose style it no longer
-    // has — cancels a transition a script finished in the task that removed it (Chrome 159, Firefox 162 `tcancel`;
-    // `css_transitions::transition_state`), not ended at that update's events first.
-    pub(crate) fn cancel_unrendered(&mut self, arena: &RealmArena) {
+    // …those of an owner no longer rendered gone, and the CSS animations of one whose style names none, by the styles as
+    // they stand: a rendering update's first, before its animations' events are sent, where an owner gone from the document
+    // since its last — whose style it no longer has — cancels a transition a script finished in the task that removed it
+    // (Chrome 159, Firefox 162 `tcancel`; `css_transitions::transition_state`), not ended at that update's events first.
+    pub(crate) fn cancel_unstyled(&mut self, arena: &RealmArena) {
         let model = &self.web_animations;
-        let unrendered: Vec<waapi::AnimationId> = model
+        // (…a style given anew, an element's moved in the document, compared with none before it: what an animation of it no
+        // rule names there goes by, which no task of the traversal's tells)
+        let unlisted = |owner: &waapi::Target| target_style(arena, &self.lazy_styles, owner).is_some_and(|style| !style.get_ui().specifies_animations());
+        let unstyled: Vec<waapi::AnimationId> = model
             .css_owners()
             .flat_map(|node| model.css_by_owner[&node].iter().copied())
             .filter(|id| {
-                let owner = model.animations[id].css.as_ref().and_then(|css| css.owner.as_ref());
-                owner.is_some_and(|o| !self.rendered_unanimated(arena, o))
+                let Some((css, owner)) = model.animations[id].css.as_ref().and_then(|css| Some((css, css.owner.as_ref()?))) else { return false };
+                !self.rendered_unanimated(arena, owner) || css.animation().is_some() && unlisted(owner)
             })
             .collect();
-        for id in unrendered {
+        for id in unstyled {
             self.web_animations.unrendered(id);
         }
     }

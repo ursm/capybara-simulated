@@ -6410,7 +6410,7 @@ fn style_tick_unguarded(
     // (The Web Animations' frame first: it moves their timeline, and the flush composes what it moved — those of an owner
     // gone from the document since the last canceled or let go before it sends their events, by the timeline as it moved.)
     engine.web_animations_op(|animations| animations.set_timeline_time(now));
-    engine.cancel_unrendered(arena);
+    engine.cancel_unstyled(arena);
     engine.web_animations_op(|animations| animations.tick(now));
     engine.flush(arena, now);
     // (…and then the animations it replaced are removed: what their effects animate, as the flush computed it, is what
