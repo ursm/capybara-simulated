@@ -332,14 +332,27 @@ Firefox 162, but for those that give a date:
 - A fragment navigation in a frame without the focus leaves the focus where it
   is, which HTML moves into the frame (2026-12-24).
 - A frame no user has activated can't navigate a parent or top of another
-  origin, but to a page of that one's own site.
+  origin, but to a page of that one's own site; and no document, activated or
+  not, a frame beside it that is of another origin and in no document of its
+  own: that one's `location` throws, and its name finds it not. HTML asks about
+  sandboxing alone.
 - A page frames itself one level deep, which HTML refuses.
 - `window[n]` is in the order the frames were inserted, HTML's in tree order.
-- A pop-up closed before it has loaded a page has its `pagehide` and
-  `visibilitychange`, which HTML keeps to a page that was showing.
+- A document closed or navigated away from before its load, a pop-up's or a
+  frame's initial `about:blank` too, has its `pagehide` and `visibilitychange`,
+  which HTML keeps to a page that was showing.
+- `beforeunload` has the document as its target, HTML's the window.
 - `clipboard.readText()` of a clipboard with no text is `''`, not a rejection.
 - Closing a dialog in a shadow tree gives the focus back to an element slotted
   into it.
+- A flex item with a `width` asks that of a row as wide as its content, however
+  wide its own content is, where css-flexbox §9.9.3 has the larger of the two;
+  and what it asks of the least width of a row that wraps leaves its
+  `flex-basis` out.
+
+**Kept to the text, against both engines**, by the first exception: an iframe
+removed from the page fires no `pagehide`, `visibilitychange` or `unload`
+(whatwg/html#10194: Chromium is trying the text's way; 2026-12-24).
 
 ## 2. No library-shaped hacks
 

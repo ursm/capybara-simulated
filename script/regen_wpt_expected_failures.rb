@@ -153,18 +153,12 @@ IN_SCOPE_NOTES = {
     'text itself asks: "this will cause the referrer of the resulting Document to be null; is that correct?". Chrome ' \
     'keeps it, Firefox has none (measured 2026-11-07). Its `no-referrer` subtest passes either way.',
   'css/css-flexbox/intrinsic-size/row-005.html' =>
-    'IN SCOPE, a row item\'s contribution as in row-wrap-001.html: current CSS Flexbox 1 §9.9.3 makes it "the larger of its ' \
-    'outer min-content size and outer preferred size if that is not an automatic size", then "capped by the item\'s flex ' \
-    'base size if the item is not growable, floored by the item\'s flex base size if the item is not shrinkable". Chrome 159 ' \
-    'and Firefox agree with the driver, against it, on subtests 1 to 3 (100, the test\'s 200) and 6 (400, its 600); on 4 it is ' \
-    'Firefox\'s 100 of the test\'s 300, Chrome\'s 250. On 5, 8 and 9 the driver is alone (100, 500 and 1300, where the test ' \
-    'and Chrome have 200, 600 and 700): a gap of its own (`flex_intrinsic_widths`, layout.rs; measured 2026-12-24).',
-  'css/css-flexbox/intrinsic-size/row-wrap-001.html' =>
-    'IN SCOPE, the text against both engines: current CSS Flexbox 1 §9.9.3 has "The main-size min-content contribution of a ' \
-    'flex item is the larger of its outer min-content size and outer preferred size if that is not an automatic size", so an ' \
-    'item of `flex: 1 1 200px; width: 50px` with 100px of content contributes 100. Chrome 159 and Firefox take the ' \
-    'preferred size alone, 50, as the driver does (subtests 1, 4 and 5: 50, 350 and 350 of the test\'s 100, 450 and 450; ' \
-    'measured 2026-12-24). On 2 it is 50, where the test has 100 and both engines 200.',
+    'IN SCOPE, subtest 4 (items of `flex: 1 0 200px` and `flex: 1 1 400px`, `width: 50px` each, 100px of content in them): ' \
+    'CSS Flexbox 1 §9.9.3 makes an item\'s contribution "the larger of its outer min-content size and outer preferred size ' \
+    'if that is not an automatic size", then "capped by the item\'s flex base size if the item is not growable, floored by ' \
+    'the item\'s flex base size if the item is not shrinkable", 300 in all. The driver has 250, as Chrome 159, which leaves ' \
+    '"the larger of" out; Firefox 162, which leaves the floor out too, 100. The two differ, so the text decides, and no ' \
+    'browser follows it (measured 2026-12-24).',
   'url/javascript-urls.window.js' =>
     'IN SCOPE, against the test: it asserts that both of two `javascript:` URL navigations begun in one task run ' \
     '("Property is ... once the navigation happened" after a second `anchor.click()` to `javascript:globalThis.verify()`). ' \
@@ -545,6 +539,9 @@ out_hdr = <<~H
   # One more kind is earned: a test that holds text the spec has since WITHDRAWN, where the
   # current draft says the opposite (spec over a stale test, as over Blink — CLAUDE.md rule 1, case 3).
   # Its reason quotes both texts, so it can be re-checked the day the test is updated.
+  # And a third: a test that holds the text where Chrome and Firefox both do the same other thing, which the driver does with
+  # them (CLAUDE.md rule 1, case 4). Its reason quotes the text and both engines' answer with their versions; where the
+  # two differ, the text decides and the subtest stays in scope.
   #
   # The gate (spec/support/wpt_gate.rb) merges this with the in-scope file and checks the union
   # symmetrically, so an out-of-scope subtest that starts PASSing still turns RED (move

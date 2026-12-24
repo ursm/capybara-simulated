@@ -9,7 +9,7 @@ require_relative 'support/poll_until'
 # `target=_top` / `_parent` — which Chrome and Firefox refuse a frame of another origin that no user has clicked or typed
 # in, over HTML, whose "allowed by sandboxing to navigate" asks about its sandboxing alone ("If source's active document's
 # active sandboxing flag set does not have its sandboxed navigation browsing context flag set, then return true"): a
-# deliberate departure (navigables.rs `ancestor_navigation_refused`). Where the two engines differ, HTML's answer stands.
+# deliberate departure (navigables.rs `origin_navigation_refused`). Where the two engines differ, HTML's answer stands.
 # Each figure measured 2026-12-24 in Chrome 159 and Firefox 162, their pop-up blockers on.
 RSpec.describe 'a frame navigating a window above it', :every_host_local do
   top     = 'http://shop.example'

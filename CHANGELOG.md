@@ -49,7 +49,12 @@
   the box is in.
 - **Flexbox**: a shrink-to-fit container whose column wraps is as wide as all of its columns; a column's
   `align-items: baseline` lines vertical text up; a wrapping column with a `max-height` flexes and justifies each of its
-  lines in one height; an item of a column shrinks by the height it declares, whatever its `max-height`;
+  lines in one height; an item of a column shrinks by the height it declares, whatever its `max-height`; a shrink-to-fit
+  row (a nested one, a float, `width: max-content`) takes an item that may grow and shrink for as wide as its `width` or
+  its content, not its `flex-basis`, and one that may not grow or shrink for as wide as its content or its `flex-basis`;
+  a `<table>` with a `flex-basis` of `max-content`, `min-content` or `fit-content` is laid out by its columns, where the
+  whole page had no layout; those keywords size an image, a form control, an item with an `aspect-ratio` and a vertical one,
+  which were 0 wide; and `fit-content` leaves room for the item's padding and borders;
   `justify-content: left` / `right` are sides of the page.
 - **`aspect-ratio`** sizes a flex item from the height its line or its column gives it, a grid item stretched down its area,
   a box of a vertical writing mode and a form control.
@@ -122,10 +127,16 @@
   frame goes on working; one whose embedded page (a payment or a sign-in widget, say) redirects the whole window by
   itself, from a timer or as it loads, now stays where it was, as it would in a browser. Frames of the page's own origin,
   a redirect to the page's own site, and a frame the page gives `sandbox="allow-top-navigation"` are not affected.
+- **A frame can't navigate another frame of another origin** either, as in Chrome and Firefox, clicked in or not:
+  `parent.frames[1].location = …` throws a `SecurityError`, and a link, a form or `window.open` that names one goes on to
+  the next frame of the name, or opens a new window. A frame of its own origin, or in a page of its own origin, it may
+  navigate; and the page may navigate each of its frames.
 - **A page can frame itself once**: the frame in the frame stays empty.
 - `window[0]`, `window[1]`, … and a frame's window by its name (`window.checkout`) go by the order the frames were
   inserted in, not where they stand in the page; a frame moved is the last.
-- A pop-up closed before it loaded anything, or before its `load`, has its `pagehide` and `visibilitychange`.
+- A pop-up closed or navigated away from before it loaded anything, or before its `load`, has its `pagehide` and
+  `visibilitychange`, and so has a frame navigated away from. `beforeunload` and `unload` have the document as their
+  target.
 - `visit` of a `blob:` URL the page made shows the blob's document, not the app's 404.
 - `pagereveal` is fired at a page's first rendering; `location.ancestorOrigins` leaves out what a frame's `referrerpolicy`
   hides.

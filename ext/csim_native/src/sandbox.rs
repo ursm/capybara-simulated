@@ -24,7 +24,7 @@ pub(crate) const DOWNLOADS: u32 = 1 << 15;
 pub(crate) const CUSTOM_PROTOCOLS_NAVIGATION: u32 = 1 << 16;
 pub(crate) const STORAGE_ACCESS_BY_USER_ACTIVATION: u32 = 1 << 17;
 // …and beside them, no flag of HTML's: whether the sandboxing is the top-level document's origin's doing, which its
-// `allow-top-navigation` then speaks for (navigables.rs `ancestor_navigation_refused`; given by `frame_origins`, handed
+// `allow-top-navigation` then speaks for (navigables.rs `origin_navigation_refused`; given by `frame_origins`, handed
 // down with the flags).
 pub(crate) const BY_TOP_LEVEL_ORIGIN: u32 = 1 << 18;
 

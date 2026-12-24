@@ -2563,32 +2563,19 @@ css/css-flexbox/balance/flex-wrap-valid.html:
 - e.style['flex-wrap'] = "balance" should set the property value
 - e.style['flex-wrap'] = "wrap balance" should set the property value
 - e.style['flex-wrap'] = "wrap-reverse balance" should set the property value
-css/css-flexbox/flex-basis-intrinsics-001.html:
-- ".flex-item 7"
-- ".flex-item 9"
 css/css-flexbox/flex-item-compressible-002.html:
 - ".flexbox 12"
-css/css-flexbox/flex-minimum-size-001.html:
-- ".flexbox, .inline-flexbox 6"
 css/css-flexbox/flex-minimum-size-single-axis-scroll-container.html:
 - ".item 2"
 - ".item 4"
-# IN SCOPE, a row item's contribution as in row-wrap-001.html: current CSS Flexbox 1 §9.9.3 makes it "the larger of
-# its outer min-content size and outer preferred size if that is not an automatic size", then "capped by the item's
-# flex base size if the item is not growable, floored by the item's flex base size if the item is not shrinkable".
-# Chrome 159 and Firefox agree with the driver, against it, on subtests 1 to 3 (100, the test's 200) and 6 (400, its
-# 600); on 4 it is Firefox's 100 of the test's 300, Chrome's 250. On 5, 8 and 9 the driver is alone (100, 500 and
-# 1300, where the test and Chrome have 200, 600 and 700): a gap of its own (`flex_intrinsic_widths`, layout.rs;
-# measured 2026-12-24).
+# IN SCOPE, subtest 4 (items of `flex: 1 0 200px` and `flex: 1 1 400px`, `width: 50px` each, 100px of content in
+# them): CSS Flexbox 1 §9.9.3 makes an item's contribution "the larger of its outer min-content size and outer
+# preferred size if that is not an automatic size", then "capped by the item's flex base size if the item is not
+# growable, floored by the item's flex base size if the item is not shrinkable", 300 in all. The driver has 250, as
+# Chrome 159, which leaves "the larger of" out; Firefox 162, which leaves the floor out too, 100. The two differ, so
+# the text decides, and no browser follows it (measured 2026-12-24).
 css/css-flexbox/intrinsic-size/row-005.html:
-- ".floating-flexbox 1"
-- ".floating-flexbox 2"
-- ".floating-flexbox 3"
 - ".floating-flexbox 4"
-- ".floating-flexbox 5"
-- ".floating-flexbox 6"
-- ".floating-flexbox 8"
-- ".floating-flexbox 9"
 css/css-flexbox/intrinsic-size/row-008.html:
 - ".min-width-flexbox 10"
 - ".min-width-flexbox 11"
@@ -2603,16 +2590,6 @@ css/css-flexbox/intrinsic-size/row-use-cases-001.html:
 - no overflow 2
 - same heights
 - zero width
-# IN SCOPE, the text against both engines: current CSS Flexbox 1 §9.9.3 has "The main-size min-content contribution
-# of a flex item is the larger of its outer min-content size and outer preferred size if that is not an automatic
-# size", so an item of `flex: 1 1 200px; width: 50px` with 100px of content contributes 100. Chrome 159 and Firefox
-# take the preferred size alone, 50, as the driver does (subtests 1, 4 and 5: 50, 350 and 350 of the test's 100, 450
-# and 450; measured 2026-12-24). On 2 it is 50, where the test has 100 and both engines 200.
-css/css-flexbox/intrinsic-size/row-wrap-001.html:
-- ".floating-flexbox 1"
-- ".floating-flexbox 2"
-- ".floating-flexbox 4"
-- ".floating-flexbox 5"
 css/css-flexbox/justify-content-rounding.html:
 - The last item should match the end edge.
 css/css-flexbox/main-axis-margin-rounding.html:
@@ -7724,8 +7701,6 @@ css/css-sizing/aspect-ratio/aspect-ratio-minimum-size-single-axis-scroll-contain
 - ".target 4"
 css/css-sizing/aspect-ratio/flex-aspect-ratio-038.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/flex-aspect-ratio-055.html:
-- "== css/reference/ref-filled-green-100px-square-only.html"
 css/css-sizing/aspect-ratio/quirks-mode-003.html:
 - 'body height should match documentElement due to min-height: auto'
 css/css-transforms/3d-point-mapping-deep.html:
