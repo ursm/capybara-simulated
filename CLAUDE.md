@@ -349,6 +349,32 @@ Firefox 162, but for those that give a date:
   wide its own content is, where css-flexbox §9.9.3 has the larger of the two;
   and what it asks of the least width of a row that wraps leaves its
   `flex-basis` out.
+- A grid's `auto` rows grow to their limits past its `max-height`; one whose
+  rows are sized a second time keeps the height of the first; a subgrid with an
+  automatic span takes one track, however many lines it names.
+- A text field's client and scroll boxes leave its inline padding out
+  (csswg-drafts#13502), and `scrollIntoView` reads `block` / `inline` in the
+  target's writing mode, not its scroller's (csswg-drafts#11796).
+- `img.x` / `y` are relative to the viewport, not the initial containing block.
+- `<defs>`, `<clipPath>`, `<symbol>` and the like compute to `display: inline`,
+  drawn no more than SVG's `none !important` has them.
+- A `<link>` or an `@import` whose sheet failed to load has an empty one, in
+  `styleSheets` too, where HTML makes none; a constructed sheet's `href` is null.
+- A `download` link to another origin is followed as any link is, and one to its
+  own origin is requested as a navigation (Sec-Fetch-Mode `navigate`).
+- A top-level POST from a frame under another site's page sends its `SameSite`
+  cookies, which Fetch's step 4 withholds.
+- What a service worker makes with `new Response()` is `basic`, not filtered by
+  its request's tainting — but for another element's no-cors request than a
+  script's, where the two part and the text stands.
+- An RP ID that is not already the domain it parses to is refused, and a host
+  with an underscore taken.
+- `DOMParser` makes an `XMLDocument` of XML; `PerformanceObserver.observe` takes
+  other members beside `entryTypes`; `surroundContents` makes a mutation record
+  for each child; `:fullscreen` matches no shadow host; a canceled `copy` with
+  nothing set leaves the clipboard as it was; `unwrapKey('jwk')` of no JSON
+  object is a DataError, an `ImageData` side past 2³¹ an IndexSizeError, and a
+  SharedArrayBuffer to `Blob`, XHR, WebSocket or `sendBeacon` a TypeError.
 
 **Kept to the text, against both engines**, by the first exception: an iframe
 removed from the page fires no `pagehide`, `visibilitychange` or `unload`
