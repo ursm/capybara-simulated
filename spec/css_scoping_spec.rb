@@ -295,4 +295,24 @@ RSpec.describe 'css-scoping selectors' do
     s.visit '/'
     expect(s.evaluate_script('window.R')).to eq(%w[0px 5px])
   end
+
+  # `::slotted()` may be followed by a tree-abiding pseudo-element (css-scoping §3.3), as `::before` is, and by no other.
+  # Chrome and Firefox.
+  it 'takes a tree-abiding pseudo-element after ::slotted(), and no other' do
+    html = '<!DOCTYPE html><meta charset="utf-8"><body style="font: 16px monospace"><div id="h"><b id="b" style="display: inline-block">t</b></div>'
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] })
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const root = document.getElementById('h').attachShadow({mode: 'open'}), b = document.getElementById('b');
+        const after = ['before', 'after', 'marker', 'placeholder', 'file-selector-button', 'details-content', 'first-line', 'first-letter', 'selection'];
+        root.innerHTML = '<style>' + after.map((name) => `::slotted(i)::${name} { color: red }`).join('') +
+          '::slotted(b)::before { content: "xxx" } ::slotted(#b)::after { content: "yy" }</style><slot></slot>';
+        const kept = [...root.querySelector('style').sheet.cssRules].map((r) => r.selectorText).filter((s) => s.includes('(i)'));
+        return [kept, getComputedStyle(b, '::before').content, getComputedStyle(b, '::after').content, Math.round(b.offsetWidth / 9.6)];
+      })()
+    JS
+    kept = %w[before after marker placeholder file-selector-button details-content].map {|name| "::slotted(i)::#{name}" }
+    expect(got).to eq([kept, '"xxx"', '"yy"', 6])
+  end
 end

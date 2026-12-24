@@ -348,4 +348,94 @@ RSpec.describe 'CSS animations and transitions' do
     expect(s.evaluate_script("getComputedStyle(document.getElementById('a')).width")).to eq('100px')
   end
 
+  # A `::before` with no `content` generates no box, and animates nothing: its style, which an inherited `display` keeps,
+  # is no box's. Chrome and Firefox.
+  it 'runs no animation or transition of a ::before with no content' do
+    s = page(<<~HTML)
+      <style>
+        i::before { display: inherit; animation: col 100s }
+        #none::before { content: none } #normal::before { content: normal } #text::before { content: 'x' } #empty::before { content: '' }
+        #t::before { display: inherit; opacity: 1; transition: opacity 100s } #t.on::before { opacity: 0 }
+      </style>
+      <i id="unset">t</i><i id="none">t</i><i id="normal">t</i><i id="text">t</i><i id="empty">t</i><b id="t">t</b>
+    HTML
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        document.body.offsetWidth;
+        document.getElementById('t').className = 'on';
+        document.body.offsetWidth;
+        return document.getAnimations().map((a) => a.effect.target.id).sort();
+      })()
+    JS
+    expect(got).to eq(%w[empty text])
+  end
+
+  # …and starts them as a `content` comes, ends them as it goes, and transitions from no style it had without one.
+  # Chrome and Firefox.
+  it 'starts the animations of a ::before with its content, and ends them with it' do
+    s = page(<<~HTML)
+      <style>
+        i::before { display: inherit; content: normal; animation: col 100s } i.on::before { content: 'x' }
+        b::before { display: inherit; content: normal; opacity: 0; transition: opacity 100s } b.on::before { content: 'x'; opacity: 1 }
+      </style>
+      <i id="comes">t</i><i id="goes" class="on">t</i><b id="t">t</b>
+    HTML
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const running = () => document.getAnimations().map((a) => a.effect.target.id);
+        const all = [running()];
+        document.getElementById('comes').className = document.getElementById('t').className = 'on';
+        document.getElementById('goes').className = '';
+        document.body.offsetWidth;
+        return [...all, running()];
+      })()
+    JS
+    expect(got).to eq([%w[goes], %w[comes]])
+  end
+
+  # …but one whose own keyframes take the `content` away goes on, and brings it back. Firefox (Chrome ends it).
+  it 'goes on with an animation that itself leaves a ::before no content' do
+    s = page(<<~HTML)
+      <style>
+        @keyframes dots { 0%, 49% { content: none } 50%, 100% { content: 'xx' } }
+        b { display: inline-block } b::before { display: inherit; content: 'xx'; animation: dots 100s linear }
+      </style>
+      <b id="b"></b>
+    HTML
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const b = document.getElementById('b'), [animation] = document.getAnimations(), shown = () => b.offsetWidth > 0;
+        const all = [shown()];
+        animation.currentTime = 60000;
+        all.push(shown());
+        animation.currentTime = 20000;
+        return [...all, shown(), document.getAnimations().length];
+      })()
+    JS
+    expect(got).to eq([false, true, false, 1])
+  end
+
+  # …and gives the box back as it ends, however it does. Firefox (Chrome generates one again at the next restyle).
+  it 'generates the ::before an animation left no content once that ends' do
+    s = page(<<~HTML)
+      <style>
+        @keyframes gone { from, to { content: none } }
+        b { display: inline-block } b::before { display: inherit; content: 'xx' }
+        #finished::before, #undeclared::before { animation: gone 100s } #undeclared.off::before { animation: none }
+      </style>
+      <b id="finished"></b><b id="undeclared"></b><b id="cancelled"></b>
+    HTML
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const all = [...document.querySelectorAll('b')], shown = () => all.map((b) => b.offsetWidth > 0);
+        const cancelled = all[2].animate({content: ['none', 'none']}, {duration: 1000, pseudoElement: '::before'});
+        const during = shown();
+        document.getAnimations().find((a) => a.effect.target === all[0]).finish();
+        all[1].className = 'off';
+        cancelled.cancel();
+        return [during, shown()];
+      })()
+    JS
+    expect(got).to eq([[false, false, false], [true, true, true]])
+  end
 end

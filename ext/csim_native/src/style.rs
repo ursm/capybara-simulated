@@ -43,11 +43,10 @@ use style::values::specified::position::PositionTryFallbacksTryTactic;
 use style::values::computed::easing::ComputedTimingFunction;
 use style::values::generics::easing::TimingKeyword;
 use style::values::specified::easing::TimingFunction as SpecifiedTimingFunction;
-use style::rule_tree::RuleCascadeFlags;
 use style::style_resolver::{PrimaryStyle, PseudoElementResolution, ResolvedStyle, StyleResolverForElement};
 use style::stylesheets::container_rule::ContainerSizeQuery;
 use style::values::computed::Context;
-use style::rule_tree::{CascadeLevel, CascadeOrigin};
+use style::rule_tree::{CascadeLevel, CascadeOrigin, RuleCascadeFlags, RuleTree};
 use style::stylesheets::layer_rule::LayerOrder;
 use style::selector_parser::SnapshotMap;
 use style::servo::attr::{AttrIdentifier, AttrValue as SnapshotValue};
@@ -322,8 +321,8 @@ pub(crate) struct StyleEngine {
     walked_restyled: RefCell<Vec<NodeId>>,
     // …and how many such elements there were when those no longer rendered were last let go of.
     walked_pruned: Cell<usize>,
-    // The elements the traversal found rendered that were `display: none`: their pseudo-elements' styles before it are no
-    // before-change styles, there having been none to see.
+    // The elements animated values displayed, which were `display: none`: their pseudo-elements' styles before that are no
+    // before-change styles, there having been none to see. (The style engine sees to those its own traversal displays.)
     redisplayed: RefCell<rustc_hash::FxHashSet<NodeId>>,
     // Whether a traversal of animated values alone displayed one, whose descendants it leaves unstyled: `ensure_styled`'s.
     values_displayed: Cell<bool>,
@@ -2898,10 +2897,10 @@ impl StyleEngine {
             let element = StyleNode::new(arena, id);
             let style = self.stylist.lazily_compute_pseudo_element_style(&guards, element, pseudo, RuleInclusion::All, originating, false, None)?;
             // (…which it computes as laid out in the originating element's own box)
-            if !boxless(arena, id, originating) && origins.iter().all(|&(origin, _)| element.composed_animations(Some(pseudo.clone()), origin).is_none()) {
+            if !boxless(originating) && origins.iter().all(|&(origin, _)| element.composed_animations(Some(pseudo.clone()), origin).is_none()) {
                 return Some(style);
             }
-            Some(self.lazy_pseudo_style_of(arena, id, pseudo, originating, &style, origins))
+            Some(self.lazy_pseudo_style_of(arena, id, pseudo, originating, &style, origins, RuleCascadeFlags::empty()))
         })
     }
     // The style of the box the pseudo-elements of `id` are laid out in, whose `display` may blockify theirs, where that is
@@ -2909,16 +2908,16 @@ impl StyleEngine {
     // below a `display: none`. (A `<details>`'s contents are in its `::details-content`, which this passes over as the
     // traversal does for the elements in it.)
     fn box_style_around(&self, arena: &RealmArena, id: NodeId, style: &ComputedValues) -> Option<Arc<ComputedValues>> {
-        if !boxless(arena, id, style) {
+        if !boxless(style) {
             return None;
         }
         let parent = |&n: &NodeId| crate::geometry::flat_parent(arena, n);
         std::iter::successors(parent(&id), parent)
-            .filter_map(|n| Some((n, primary_style(arena, n).or_else(|| self.undisplayed_style(arena, n))?)))
-            .find(|(n, style)| !boxless(arena, *n, style))
-            .map(|(_, style)| style)
+            .filter_map(|n| primary_style(arena, n).or_else(|| self.undisplayed_style(arena, n)))
+            .find(|style| !boxless(style))
     }
-    // …the style it has by the rules of `style`, those of `origins` as they are now.
+    // …the style it has by the rules of `style`, those of `origins` as they are now, and the ones of `included` — a
+    // `@starting-style`'s — which no other style takes.
     fn lazy_pseudo_style_of(
         &self,
         arena: &RealmArena,
@@ -2927,6 +2926,7 @@ impl StyleEngine {
         originating: &ComputedValues,
         style: &ComputedValues,
         origins: &[(waapi::AnimationOrigin, CascadeOrigin)],
+        included: RuleCascadeFlags,
     ) -> Arc<ComputedValues> {
         in_arena(arena, self, || {
             let guard = self.lock.read();
@@ -2944,7 +2944,7 @@ impl StyleEngine {
                 rules: Some(rules),
                 visited_rules: None,
                 flags: style.flags.for_cascade_inputs(),
-                included_cascade_flags: RuleCascadeFlags::empty(),
+                included_cascade_flags: included,
             };
             let around = self.box_style_around(arena, id, originating);
             self.stylist.cascade_style_and_visited(
@@ -3013,7 +3013,7 @@ impl StyleEngine {
                     .then(|| match &old {
                         // (…its animated values alone: the rules a change of the document gives it are for the traversal of
                         // all its styles to find, which its transitions start from)
-                        Some(old) if values => Some(self.lazy_pseudo_style_of(arena, node, &pseudo, &originating, old, LAZY_ORIGINS)),
+                        Some(old) if values => Some(self.lazy_pseudo_style_of(arena, node, &pseudo, &originating, old, LAZY_ORIGINS, RuleCascadeFlags::empty())),
                         _ => self.lazy_pseudo_style(arena, node, &pseudo, &originating, true),
                     })
                     .flatten();
@@ -3110,12 +3110,19 @@ impl StyleEngine {
     ) {
         let animates = |style: &Arc<ComputedValues>| style.get_ui().specifies_animations();
         let transitions = |style: &Arc<ComputedValues>| style.get_ui().specifies_transitions();
+        // (…one that had no style starts from its starting style, where it has one: css-transitions-2 §3.3)
+        let before = old.or_else(|| {
+            let new = new.filter(|new| transitions(new) && RuleTree::has_starting_style(new.rules()))?;
+            let pseudo = target.pseudo.as_ref()?;
+            let starting = self.lazy_pseudo_style_of(arena, target.node, pseudo, originating, new, &[], RuleCascadeFlags::STARTING_STYLE);
+            (!starting.get_box().clone_display().is_none()).then_some(starting)
+        });
         let mut tasks = UpdateAnimationsTasks::empty();
         if new.is_some_and(animates) || self.web_animations.has_css_animations(target) {
             tasks |= UpdateAnimationsTasks::CSS_ANIMATIONS;
         }
         // (…one whose element had no style ends none, as that element does)
-        if old.is_some() && new.is_some_and(transitions) || had_style && self.web_animations.has_css_transitions(target) {
+        if before.is_some() && new.is_some_and(transitions) || had_style && self.web_animations.has_css_transitions(target) {
             tasks |= UpdateAnimationsTasks::CSS_TRANSITIONS;
         }
         if targeted {
@@ -3131,7 +3138,7 @@ impl StyleEngine {
         self.owe_animation_task(AnimationTask {
             node: target.node,
             pseudo: target.pseudo.clone(),
-            before_change_style: old,
+            before_change_style: before,
             after_change_style: after,
             tasks,
         });
@@ -3279,15 +3286,7 @@ impl StyleEngine {
                     "0px".to_owned()
                 }
             }
-            // …a native drop-down's `line-height`, `normal` whatever it declares, as its one line is (Chrome and Firefox)
-            PropertyDeclarationId::Longhand(LonghandId::LineHeight)
-                if arena.get(id).is_some_and(|n| crate::walk::native_drop_down(n, style))
-                    && style.get_box().clone_appearance() != style::values::computed::Appearance::BaseSelect
-                    && !arena.is_list_box(id) =>
-            {
-                "normal".to_owned()
-            }
-            // …and any other's other than `normal` — a length stylo computes zoomed, a number it resolves against the
+            // …a `line-height` other than `normal` — a length stylo computes zoomed, a number it resolves against the
             // zoomed font size — in the element's own coordinate space (CSS Viewport 1 §5): Chrome's and Firefox's
             // `line-height: 15px`, and `1.5` of a 10px font, under `zoom: 2` are `15px`.
             PropertyDeclarationId::Longhand(LonghandId::LineHeight) => {
@@ -3299,8 +3298,6 @@ impl StyleEngine {
                 };
                 style_traits::ToCss::to_css_string(&style::values::computed::CSSPixelLength::new(style.effective_zoom.unzoom(zoomed)))
             }
-            // …and a `display: contents` that computes to `none` (CSS Display 3 Appendix B).
-            PropertyDeclarationId::Longhand(LonghandId::Display) if value == "contents" && crate::walk::contents_is_none(arena, id) => "none".to_owned(),
             _ => value,
         }
     }
@@ -3637,20 +3634,19 @@ fn eager_style(data: &style::data::ElementData, pseudo: &PseudoElement) -> Optio
 }
 
 // Whether an effect's target is rendered: neither it nor — a pseudo-element's — its originating element `display: none`
-// (whose pseudo-elements generate no box, whatever styles they were last given). Asked without taking the style, as a sweep
+// (whose pseudo-elements generate no box, whatever styles they were last given), nor it a `::before` or `::after` with
+// no `content`, whose style is kept where its `display` or its `content` is inherited. Asked without taking the style, as a sweep
 // over every completed transition asks it on every flush.
 fn is_rendered(arena: &RealmArena, lazy: &LazyStyles, target: &waapi::Target) -> bool {
     let Some(slot) = arena.style_slot(target.node) else { return false };
     // SAFETY: no traversal runs while a style is read.
     let Some(data) = unsafe { &*slot.data.get() }.as_ref() else { return false };
     let data = data.borrow();
-    let shown = |style: &Arc<ComputedValues>| !style.get_box().clone_display().is_none();
-    data.styles.get_primary().is_some_and(shown)
-        && match &target.pseudo {
-            None => true,
-            Some(pseudo) if pseudo.is_eager() => data.styles.pseudos.get(pseudo).is_some_and(shown),
-            Some(pseudo) => lazy_style(lazy, target.node, pseudo).is_some_and(shown),
-        }
+    data.styles.get_primary().is_some_and(|style| !style.get_box().clone_display().is_none())
+        && target.pseudo.as_ref().is_none_or(|pseudo| {
+            let style = if pseudo.is_eager() { data.styles.pseudos.get(pseudo) } else { lazy_style(lazy, target.node, pseudo) };
+            style.is_some_and(|style| pseudo.should_exist(style))
+        })
 }
 
 // An `animation-composition` as the model composites.
@@ -3795,7 +3791,8 @@ fn hint_animated_values(el: StyleNode, hint: RestyleHint) {
     }
 }
 
-// Whether `id`'s style, or an eager pseudo-element's of it, has `flag`.
+// Whether `id`'s style, or an eager pseudo-element's of it, has `flag` — a container query's, of a pseudo-element it
+// generates none of too.
 fn uses(arena: &RealmArena, id: NodeId, flag: ComputedValueFlags) -> bool {
     let Some(slot) = arena.existing_style_slot(id) else { return false };
     // SAFETY: no traversal runs while a style is read.
@@ -3803,6 +3800,7 @@ fn uses(arena: &RealmArena, id: NodeId, flag: ComputedValueFlags) -> bool {
     let data = data.borrow();
     let pseudos = data.styles.pseudos.as_array().iter().flatten();
     data.styles.get_primary().into_iter().chain(pseudos).any(|style| style.flags.contains(flag))
+        || data.styles.pseudos.container_query_flags().contains(flag)
 }
 
 // Every flat-tree ancestor of `el` has a dirty descendant, up to the first that already knew.
@@ -3883,9 +3881,9 @@ pub(crate) fn element_styles(arena: &RealmArena, id: NodeId) -> Option<ElementDa
 pub(crate) fn primary_style(arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
     element_styles(arena, id)?.styles.get_primary().cloned()
 }
-// Whether `id`, of `style`, generates no box but its contents do: `display: contents`, where that is not `none`.
-fn boxless(arena: &RealmArena, id: NodeId, style: &ComputedValues) -> bool {
-    style.get_box().clone_display().is_contents() && !crate::walk::contents_is_none(arena, id)
+// Whether an element of `style` generates no box but its contents do: `display: contents`.
+fn boxless(style: &ComputedValues) -> bool {
+    style.get_box().clone_display().is_contents()
 }
 // Whether a box of `style` skips its contents: `content-visibility: hidden` (a `hidden=until-found`'s, in the UA sheet) on
 // a box that can take size containment, which is what `content-visibility` applies to (CSS Contain 2 §3.1).
@@ -4077,13 +4075,11 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
                 engine.lazy_visited.borrow_mut().push((el.id, before[0].clone()));
             }
             let hidden = |style: &Option<Arc<ComputedValues>>| style.as_ref().is_some_and(|s| s.get_box().clone_display().is_none());
-            if hidden(&before[0]) && !hidden(&after[0]) {
+            if context.shared.traversal_flags.for_animation_only() && hidden(&before[0]) && !hidden(&after[0]) {
                 engine.redisplayed.borrow_mut().insert(el.id);
-                if context.shared.traversal_flags.for_animation_only() {
-                    unsafe { el.set_dirty_descendants() };
-                    mark_ancestors_dirty(el);
-                    engine.values_displayed.set(true);
-                }
+                unsafe { el.set_dirty_descendants() };
+                mark_ancestors_dirty(el);
+                engine.values_displayed.set(true);
                 // (…its pseudo-elements' animations start, whatever styles those had while it was hidden: stylo looks for a
                 // change of theirs alone)
                 for (pseudo, style) in PSEUDOS.iter().zip(&after[1..]) {
@@ -4782,6 +4778,9 @@ impl<'a> TElement for StyleNode<'a> {
     }
     fn skip_item_display_fixup(&self) -> bool {
         false
+    }
+    fn display_contents_is_none(&self) -> bool {
+        crate::walk::contents_is_none(self.arena(), self.id)
     }
     fn may_have_animations(&self) -> bool {
         true

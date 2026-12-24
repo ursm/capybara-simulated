@@ -83,12 +83,11 @@ pub(crate) fn renders_children(n: &NodeData) -> bool {
 }
 
 // Whether an element is left out of what is rendered, by its style and its conditional processing (SVG 2 §5.6): of
-// `display: none` — or of a `display: contents` that computes to it (walk.rs `contents_is_none`) — or "excluded
-// because of conditional processing", as if it were: one of its tests false, or a child of a `<switch>` that is not the first whose tests are true. (…of its rendered children: a
-// `<title>` is none of them, as Firefox has it — Chrome renders nothing of a `<switch>` that begins with one)
+// `display: none`, or "excluded because of conditional processing", as if it were: one of its tests false, or a child of a
+// `<switch>` that is not the first whose tests are true. (…of its rendered children: a `<title>` is none of them, as
+// Firefox has it — Chrome renders nothing of a `<switch>` that begins with one)
 pub(crate) fn undisplayed(arena: &RealmArena, id: NodeId, n: &NodeData, s: Option<&ComputedValues>) -> bool {
-    let display = s.map(|s| s.get_box().clone_display());
-    if display.is_some_and(|d| d.is_none() || (d.is_contents() && crate::walk::contents_is_none(arena, id))) || !tests_true(n) {
+    if s.is_some_and(|s| s.get_box().clone_display().is_none()) || !tests_true(n) {
         return true;
     }
     let switch = n.parent.and_then(|p| arena.get(p)).filter(|p| is_svg(p) && &*p.local_name == "switch");

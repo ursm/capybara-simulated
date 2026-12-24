@@ -317,4 +317,18 @@ RSpec.describe 'display: contents', engine_global: true do
     session.visit '/'
     expect(session.evaluate_script("(() => { const m = document.getElementById('m'); return [m.offsetParent.id, m.offsetTop]; })()")).to eq(['w', 5])
   end
+
+  # `display: contents` computes to `none` on a replaced element or a control (CSS Display 3 Appendix B): it is no box-less
+  # element whose pseudo-elements stand in its place, items of the flex container around it. Chrome and Firefox.
+  it "leaves a replaced element's ::before as it is where display: contents computes to none" do
+    session = simulated_session(page(<<~HTML))
+      <style>.f { display: flex } .f > * { display: contents } .f > *::before { content: 'x' }</style>
+      <div class="f"><img id="img"><input id="input"><textarea id="textarea"></textarea><select id="select"></select><b id="b"></b></div>
+    HTML
+    session.visit '/'
+    got = %w[img input textarea select b].map {|id|
+      session.evaluate_script("[getComputedStyle(#{id = "document.getElementById('#{id}')"}).display, getComputedStyle(#{id}, '::before').display]")
+    }
+    expect(got).to eq([%w[none inline]] * 4 + [%w[contents block]])
+  end
 end

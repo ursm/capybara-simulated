@@ -294,4 +294,45 @@ RSpec.describe 'starting a transition' do
     JS
     expect(got).to eq(['rgb(255, 0, 0)', 0])
   end
+
+  # A pseudo-element that had no style — its element inserted or shown, a `content` or a `display` given it — starts from
+  # its own starting style (css-transitions-2 §3.3), as an element does. Chrome and Firefox.
+  it "starts a pseudo-element's transition from its @starting-style" do
+    s = page('<div id="w"></div><dialog id="g">d</dialog>', <<~CSS)
+      #a::before, #b.on::before, #c::before, #d::before, #e.on::before { content: 'x'; opacity: 1; transition: opacity 1s linear }
+      #c { display: none } #c.on { display: block }
+      #d::before { display: none } #d.on::before { display: inline }
+      #e { opacity: 0.3 }
+      #f.on { display: list-item } #f::marker { color: rgb(0, 100, 0); transition: color 1s linear }
+      #g::backdrop { opacity: 1; transition: opacity 1s linear }
+      @starting-style {
+        #a::before, #b.on::before, #c::before, #d::before, #g::backdrop { opacity: 0 }
+        #e.on::before { opacity: inherit }
+        #f::marker { color: rgb(0, 0, 0) }
+      }
+    CSS
+    got = s.evaluate_script(<<~JS)
+      (() => {
+        const started = () => {
+          const all = document.getAnimations().map((a) => {
+            const name = a.transitionProperty;
+            return [a.effect.target.id + a.effect.pseudoElement, ...a.effect.getKeyframes().map((k) => k[name])].join(' ');
+          });
+          document.getAnimations().forEach((a) => a.cancel());
+          return all.sort();
+        };
+        document.getElementById('w').innerHTML = [...'abcdef'].map((id) => `<div id="${id}">t</div>`).join('');
+        document.body.offsetWidth;
+        const inserted = started();
+        for (const id of 'bcdef') document.getElementById(id).className = 'on';
+        document.getElementById('g').showModal();
+        document.body.offsetWidth;
+        return [inserted, started()];
+      })()
+    JS
+    expect(got).to eq([
+      ['a::before 0 1'],
+      ['b::before 0 1', 'c::before 0 1', 'd::before 0 1', 'e::before 0.3 1', 'f::marker rgb(0, 0, 0) rgb(0, 100, 0)', 'g::backdrop 0 1']
+    ])
+  end
 end

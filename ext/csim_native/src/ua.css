@@ -407,6 +407,8 @@ textarea { resize: both; }
 select:-servo-list-box option:checked { color: rgb(16, 16, 16); background-color: rgb(206, 206, 206); }
 select:-servo-list-box:focus option:checked { color: rgb(255, 255, 255) !important; background-color: rgb(25, 103, 210) !important; }
 ::placeholder { color: rgb(117, 117, 117); }
+/* (…its line is the field's, whatever it declares: input-placeholder-line-height.html. A textarea's may have its own) */
+input::placeholder { line-height: inherit !important; }
 /* (…fainter while it is disabled) */
 input:disabled, textarea:disabled {
   color: rgb(84, 84, 84);

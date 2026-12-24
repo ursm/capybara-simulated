@@ -388,4 +388,54 @@ RSpec.describe 'container queries' do
     expect(session.evaluate_script('halfway().sort()')).to eq(%w[::before ::marker])
     expect(session.evaluate_script('read()')).to eq(%w[90px 30px])
   end
+
+  # A style query that only a pseudo-element's rule asks is the pseudo-element's alone: its element's style depends on
+  # none, and was all that said who is to be matched again. Chrome's figures; Firefox computes the same `content` and
+  # leaves the box it had.
+  it 'matches a pseudo-element of an element no style query styles again' do
+    session = visit(
+      '@container style(--on: 1) { b::before { content: "xxxx" } } @container nm style(--n: 1) { u::before { content: "xxxx" } } ' \
+      'b, u { display: inline-block; font: 16px monospace } u { --n: 1 }',
+      '<div id=p><b id=b>t</b></div><u id=u>t</u>'
+    )
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const p = document.getElementById('p'), b = document.getElementById('b'), u = document.getElementById('u');
+        const read = (el) => [getComputedStyle(el, '::before').content, Math.round(el.offsetWidth / 9.6)];
+        const all = [read(b), read(u)];
+        p.style.setProperty('--on', 1);
+        u.style.containerName = 'nm';
+        all.push(read(b), read(u));
+        p.style.removeProperty('--on');
+        u.style.containerName = '';
+        all.push(read(b), read(u));
+        b.style.setProperty('--on', 1);
+        all.push(read(b));
+        return all;
+      })()
+    JS
+    shown = ['"xxxx"', 5]
+    none  = ['none', 1]
+    expect(got).to eq([none, none, shown, shown, none, none, shown])
+  end
+
+  # …and one in a length of the root's font, animated, of a pseudo-element not generated so far. Chrome (Firefox computes
+  # the `content` and leaves the box it had).
+  it "generates a pseudo-element by a query in rem as the root's font is animated" do
+    session = visit(
+      '#c { container-type: inline-size; width: 400px; font-size: 16px } b { display: inline-block; font: 16px monospace } ' \
+      '@container (width <= 20rem) { b::before { content: "xxxx" } }',
+      '<div id=c><div><b id=b>t</b></div></div>'
+    )
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const b = document.getElementById('b'), all = [b.offsetWidth];
+        const animation = document.documentElement.animate({fontSize: ['30px', '30px']}, 1000);
+        all.push(b.offsetWidth);
+        animation.cancel();
+        return [...all, b.offsetWidth].map((width) => Math.round(width / 9.6));
+      })()
+    JS
+    expect(got).to eq([1, 5, 1])
+  end
 end
