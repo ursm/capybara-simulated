@@ -318,6 +318,33 @@ RSpec.describe 'display: contents', engine_global: true do
     expect(session.evaluate_script("(() => { const m = document.getElementById('m'); return [m.offsetParent.id, m.offsetTop]; })()")).to eq(['w', 5])
   end
 
+  # A `<details>`'s contents are in the box of its `::details-content` (HTML 15.5.4), so they are items of no flex
+  # container the `<details>` is, but of the one that box is — unless a rule leaves it out. Nor are those of a `display: contents` one of them.
+  # Chrome and Firefox.
+  it 'blockifies the summary of a flex <details> and not its contents' do
+    app = page(<<~HTML)
+      <style>.f { display: flex } .c { display: contents } .h::details-content { display: contents } .g::details-content { display: grid }</style>
+      <details class="f" open id="d"><summary id="s">s</summary><i id="a">a</i><b class="c"><i id="b">b</i></b></details>
+      <details class="f h" open><summary>s</summary><i id="e">a</i><b class="c"><i id="g">b</i></b></details>
+      <div class="f"><details class="c" open><summary>s</summary><i id="k">a</i></details></div>
+      <details class="g" open><summary>s</summary><i id="m">a</i></details>
+      <div class="f"><details class="c h" open><summary>s</summary><i id="o">a</i></details></div>
+    HTML
+    session = simulated_session(app)
+    session.visit '/'
+    display = ->(id) { session.evaluate_script("getComputedStyle(document.getElementById('#{id}')).display") }
+    expect(%w[s a b e g k m o].to_h {|id| [id, display.(id)] }).to eq(
+      's' => 'list-item', 'a' => 'inline', 'b' => 'inline', 'e' => 'block', 'g' => 'block', 'k' => 'inline', 'm' => 'block', 'o' => 'block'
+    )
+
+    session.execute_script("document.getElementById('d').className = 'f h'")
+    expect(%w[a b].map(&display)).to eq(%w[block block])
+    session.execute_script("document.getElementById('d').className = 'f'")
+    expect(%w[a b].map(&display)).to eq(%w[inline inline])
+    session.execute_script("document.body.style.display = 'none'")
+    expect(display.('o')).to eq('block')
+  end
+
   # `display: contents` computes to `none` on a replaced element or a control (CSS Display 3 Appendix B): it is no box-less
   # element whose pseudo-elements stand in its place, items of the flex container around it. Chrome and Firefox.
   it "leaves a replaced element's ::before as it is where display: contents computes to none" do

@@ -40,6 +40,7 @@ use style::properties::{
 use style::rule_cache::RuleCacheConditions;
 use style::parser::Parse;
 use style::values::specified::position::PositionTryFallbacksTryTactic;
+use style::values::specified::Display;
 use style::values::computed::easing::ComputedTimingFunction;
 use style::values::generics::easing::TimingKeyword;
 use style::values::specified::easing::TimingFunction as SpecifiedTimingFunction;
@@ -2905,8 +2906,8 @@ impl StyleEngine {
     }
     // The style of the box the pseudo-elements of `id` are laid out in, whose `display` may blockify theirs, where that is
     // not the box of `id`, a `display: contents` element: the nearest one around it — one no traversal styles as well,
-    // below a `display: none`. (A `<details>`'s contents are in its `::details-content`, which this passes over as the
-    // traversal does for the elements in it.)
+    // below a `display: none`. (A `<details>`'s contents are in its `::details-content`, which this passes over: no
+    // pseudo-element styled here is an item.)
     fn box_style_around(&self, arena: &RealmArena, id: NodeId, style: &ComputedValues) -> Option<Arc<ComputedValues>> {
         if !boxless(style) {
             return None;
@@ -3198,6 +3199,19 @@ impl StyleEngine {
     // …and a `<details>`'s `::details-content`.
     pub(crate) fn details_content_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
         self.walked_pseudo_style(arena, id, PseudoElement::DetailsContent)
+    }
+    // …and its `display` as the document's rules have it now, the `<details>` of the style `originating`: a block, but for a
+    // rule's.
+    fn details_content_display(&self, details: StyleNode, originating: &ComputedValues) -> Display {
+        if !self.lazy_ruled.contains(&PseudoElement::DetailsContent) {
+            return Display::Block;
+        }
+        // (…asked while a style is resolved: `lazy_pseudo_style` may resolve another, for the box around, which says nothing
+        // of what is asked here)
+        let guard = self.lock.read();
+        let guards = StylesheetGuards::same(&guard);
+        let style = self.stylist.lazily_compute_pseudo_element_style(&guards, details, &PseudoElement::DetailsContent, RuleInclusion::All, originating, false, None);
+        style.map_or(Display::Block, |style| style.get_box().clone_display())
     }
     // …and a top layer element's `::backdrop` (hit_test.rs).
     pub(crate) fn backdrop_style(&self, arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues>> {
@@ -3895,7 +3909,7 @@ pub(crate) fn skips_contents(style: &ComputedValues) -> bool {
 // Whether a (non-replaced) box of display `d` can take size containment: not one with no principal box, a non-atomic inline (a
 // `ruby` container among them), a table, or an internal table or ruby box — a hidden `<span>`, `<tr>`, `<td>` or `<rt>`
 // skips nothing, as Firefox shows.
-pub(crate) fn takes_size_containment(d: &style::values::specified::Display) -> bool {
+pub(crate) fn takes_size_containment(d: &Display) -> bool {
     use style::values::specified::box_::{DisplayInside, DisplayOutside};
     !d.is_none()
         && !d.is_contents()
@@ -4043,6 +4057,13 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
                     .map(|v| v.cloned())
             };
             let before = styles_of(&data);
+            // (…whether a `<details>`'s contents are items is its `::details-content`'s to say, whose style the element's own
+            // says nothing of)
+            if el.engine().lazy_ruled.contains(&PseudoElement::DetailsContent) && data.has_styles() && !data.hint.is_empty() && el.node().is_html_named("details") {
+                for child in el.traversal_children() {
+                    hint_element(child, RestyleHint::recascade_subtree());
+                }
+            }
             // (…the root's, whose line height the engine computes for `rlh` whether any style reads it or not:
             // `Faces::for_line_height`)
             let root = traversal_data.current_dom_depth == 0 && selectors::Element::is_root(&el);
@@ -4778,6 +4799,27 @@ impl<'a> TElement for StyleNode<'a> {
     }
     fn skip_item_display_fixup(&self) -> bool {
         false
+    }
+    // The contents of a `<details>` are in its `::details-content`, whatever box it has itself (unless a rule leaves that one
+    // out) — and so is what is spliced through a `display: contents` element of them.
+    fn is_in_item_container(&self, parent_style: Option<&ComputedValues>) -> Option<bool> {
+        let mut child = *self;
+        let mut given = parent_style;
+        while let Some(parent) = TElement::traversal_parent(&child) {
+            let data = if given.is_none() { parent.borrow_data() } else { None };
+            let style = given.take().or_else(|| data.as_ref()?.styles.get_primary().map(|style| &**style))?;
+            if parent.node().is_html_named("details") && !self.arena().is_details_summary(child.id) {
+                let display = self.engine().details_content_display(parent, style);
+                if !display.is_contents() {
+                    return Some(display.is_item_container());
+                }
+            }
+            if !boxless(style) {
+                return None;
+            }
+            child = parent;
+        }
+        None
     }
     fn display_contents_is_none(&self) -> bool {
         crate::walk::contents_is_none(self.arena(), self.id)
