@@ -264,13 +264,11 @@ RSpec.describe 'unloading the page as a navigation replaces it', engine_global: 
     expect(s.evaluate_script('frames[0].location.pathname')).to eq('/f2')
   end
 
-  # The documents are asked in tree order — the navigable's inclusive descendant navigables, each document's containers
-  # in shadow-including tree order (HTML "checking if unloading is canceled", "descendant navigables") — whichever frame's
-  # document was made first, and unloaded each after its frames' (HTML "unload a document and its descendants"). Both
-  # explicit, both departed from by Chrome 156 and Firefox 159 (measured 2026-11-01): they ask `b` (made first) before
-  # `a`, and unload the page first (Chrome: top a c b; Firefox: top b a c). Which of a document's frames unloads first
-  # HTML leaves open ("in what order?") and the two disagree: `a` before `b` is our choice, tree order as the prompt's.
-  it 'asks the frames in tree order and unloads each after its own frames' do
+  # The documents are asked, and then unloaded, each before its frames', which go in the order they were made — wherever
+  # their containers are in the tree — as Chrome 159 and Firefox 162 both have it (measured 2026-12-24). HTML asks them in
+  # tree order ("checking if unloading is canceled", "descendant navigables") and unloads each after its frames' ("unload a
+  # document and its descendants").
+  it 'asks and unloads each document before its frames, those in the order they were made' do
     log = <<~JS
       const log = (s) => localStorage.setItem('log', (localStorage.getItem('log') || '') + s + ' ');
       addEventListener('beforeunload', () => log('beforeunload:' + name));
@@ -309,15 +307,43 @@ RSpec.describe 'unloading the page as a navigation replaces it', engine_global: 
     expect(s.evaluate_script("localStorage.getItem('log')").split).to eq(
       %w[
         beforeunload:top
+        beforeunload:b
         beforeunload:a
         beforeunload:c
-        beforeunload:b
-        unload:c
-        unload:a
-        unload:b
         unload:top
+        unload:b
+        unload:a
+        unload:c
       ]
     )
+  end
+
+  # A frame the page's own `pagehide` handler removes is unloaded as it goes, one it adds with the rest (Chrome, Firefox).
+  it "unloads a frame the page's pagehide handler removes as it does, and one it adds in its turn" do
+    log = "const log = (s) => localStorage.log = (localStorage.log || '') + s + ' '; addEventListener('pagehide', () => log(name));"
+    app = lambda do |env|
+      body = case env['PATH_INFO']
+             when '/top' then <<~HTML
+               <iframe name="a" src="/f"></iframe><iframe name="b" src="/f"></iframe><script>
+                 #{log}
+                 addEventListener('pagehide', () => {
+                   document.querySelector('[name=a]').remove();
+                   const z = document.body.appendChild(document.createElement('iframe'));
+                   z.contentWindow.addEventListener('pagehide', () => log('z'));
+                   log('done');
+                 });
+               </script>
+             HTML
+             when '/f' then "<script>#{log}</script>"
+             else env['PATH_INFO']
+             end
+      [200, {'content-type' => 'text/html'}, ["<!doctype html><meta charset=utf-8><body>#{body}"]]
+    end
+    s = simulated_session(app)
+    s.visit '/top'
+    s.execute_script("name = 'top'")
+    s.visit '/after'
+    expect(s.evaluate_script('localStorage.log').split).to eq(%w[top a done b z])
   end
 
   # A frame whose own `beforeunload` handler removes it as the page is asked is destroyed once its handlers are done

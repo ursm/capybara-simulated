@@ -12571,8 +12571,6 @@ html/browsers/browsing-the-web/navigating-across-documents/009.html:
 html/browsers/browsing-the-web/navigating-across-documents/012.html:
 - 'Link with onclick navigation to javascript url with delayed document.write and
   href navigation '
-html/browsers/browsing-the-web/navigating-across-documents/014.html:
-- " Link with javascript onclick form submission script order "
 html/browsers/browsing-the-web/navigating-across-documents/abort-document-window-stop.sub.window.js:
 - abort-document-window-stop
 html/browsers/browsing-the-web/navigating-across-documents/failure-check-sequence.https.html:
@@ -15532,20 +15530,6 @@ shadow-dom/wheel-event-related-target.html:
 - wheel relatedTarget should be retargeted to shadow host when entering shadow DOM
 streams/readable-streams/global.html:
 - Reader objects in correct global
-# IN SCOPE, against the test: it asserts that both of two `javascript:` URL navigations begun in one task run
-# ("Property is ... once the navigation happened" after a second `anchor.click()` to
-# `javascript:globalThis.verify()`). Current HTML "navigate" sets the ongoing navigation before its `javascript:`
-# branch (step 20: "Set the ongoing navigation for navigable to navigationId."; step 21: "If url's scheme is
-# "javascript", then: ... Queue a global task ... to navigate to a javascript: URL"), and "navigate to a javascript:
-# URL" step 2 returns: "If targetNavigable's ongoing navigation is no longer navigationId, then return." So the
-# second ends the first, which runs nothing. The text is not withdrawn (whatwg/html#2590 and #12120, "Browsers only
-# cancel pending js url navigations in form submission", are open); the user ruled for the text over Chrome and
-# Firefox. Re-check when the test or the text changes.
-url/javascript-urls.window.js:
-- 'javascript: URL containing a JavaScript string split over path and query'
-- 'javascript: URL containing a JavaScript string split over path and query and has
-  a U+000A in scheme'
-- 'javascript: URL without an opaque path'
 wasm/serialization/module/serialization-via-notifications-api.any.js:
 - 'WebAssembly.Module cloning via the Notifications API''s data member: basic case'
 - 'WebAssembly.Module cloning via the Notifications API''s data member: is interleaved

@@ -20,6 +20,9 @@ use crate::walk_ops::lay_out_realm;
 pub(crate) enum Align {
     Start,
     Center,
+    // …`Center`, but where the box is shown already — wholly, down the page, or in part, across it: a focused element's
+    // (focus_update.rs).
+    CenterUnlessShown,
     End,
     Nearest,
 }
@@ -109,7 +112,8 @@ fn align_through(
             if let (Some(port), Some(rect)) = (viewing_region(arena, p, is_root), target(arena).and_then(|r| rect_in(arena, r, p))) {
                 let [x, y, w, h] = grown(rect, margin);
                 let dy = align_delta(y - port[1], h, port[3], ay);
-                let dx = align_delta(x - port[0], w, port[2], ax);
+                let part_shown = x < port[0] + port[2] && x + w > port[0];
+                let dx = if ax == Align::CenterUnlessShown && part_shown { 0.0 } else { align_delta(x - port[0], w, port[2], ax) };
                 if dx != 0.0 || dy != 0.0 {
                     plan.step(arena, p, [dx, dy]);
                 }
@@ -279,7 +283,8 @@ fn physical(arena: &RealmArena, id: NodeId, block: Align, inline: Align) -> [Ali
 // sticking out aligns the END edge (the minimal move, since the long box covers the port either way).
 fn align_delta(pos: f64, size: f64, visible: f64, align: Align) -> f64 {
     match align {
-        Align::Center => pos - (visible - size) / 2.0,
+        Align::CenterUnlessShown if fits_within(pos, size, visible) => 0.0,
+        Align::Center | Align::CenterUnlessShown => pos - (visible - size) / 2.0,
         Align::End => (pos + size) - visible,
         Align::Start => pos,
         Align::Nearest if fits_within(pos, size, visible) => 0.0,
@@ -375,8 +380,56 @@ pub(crate) fn scroll_into_view(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: N
     let aligns = physical(arena, id, block, inline);
     let plan = cssom_plan(arena, id, aligns);
     make(scope, cid, plan);
+    let landed = rendered_box(realm(scope, cid), id);
+    scroll_frames(scope, cid, landed, aligns);
+}
+// The element `id` a `focus()` focused shown: centred along an axis it isn't shown on — a `<textarea>` with no text selected
+// scrolled to its caret first, and that centred in the boxes around it where it still isn't shown, the textarea longer
+// than they are (Chrome 159 centres the caret itself, whatever of the textarea is shown; Firefox 162 the textarea, and
+// shows the caret by the least move after; HTML's focus() scrolls the element alone).
+pub(crate) fn scroll_focused(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) {
+    let aligns = [Align::CenterUnlessShown; 2];
+    let caret = textarea_caret(scope, cid, id);
+    if let Some(caret) = &caret {
+        let arena = realm(scope, cid);
+        let (mut plan, _) = align_through(arena, Some((id, true)), caret, [0.0; 4], aligns);
+        plan.retain(|&(p, _)| p == id);
+        make(scope, cid, plan);
+    }
+    scroll_into_view(scope, cid, id, aligns[0], aligns[1]);
+    if let Some(caret) = &caret {
+        let arena = realm(scope, cid);
+        let around = scrolled_by(arena, id);
+        let (plan, landed) = align_through(arena, around, caret, [0.0; 4], aligns);
+        make(scope, cid, plan);
+        scroll_frames(scope, cid, landed, aligns);
+    }
+}
+// Where the caret of the `<textarea>` `id` is, no text of it selected: its rectangle in the viewport as it and what is around
+// it now scroll, carried by the textarea and by its own scrolling from where it was as it was measured. None where it isn't
+// shown.
+fn textarea_caret(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) -> Option<impl Fn(&RealmArena) -> Option<[f64; 4]> + use<>> {
+    let arena = realm(scope, cid);
+    arena.get(id).filter(|n| n.is_html_named("textarea"))?;
+    let (selection, _) = arena.text_selection(id);
+    let offset = (selection.start == selection.end).then_some(selection.end)?;
+    if lay_out_realm(scope, cid).is_err() || Skipped::default().node(realm(scope, cid), id) {
+        return None;
+    }
+    let [cx, cy, w, h] = crate::text_geometry::caret_rect_of(scope, cid, id, offset, false, true)?;
+    let arena = realm(scope, cid);
+    let [x, y, ..] = rendered_box(arena, id)?;
+    let scrolled = arena.get(id)?.scroll;
+    Some(move |arena: &RealmArena| {
+        let [bx, by, ..] = rendered_box(arena, id)?;
+        let now = arena.get(id)?.scroll;
+        Some([cx + (bx - x) - (now[0] - scrolled[0]), cy + (by - y) - (now[1] - scrolled[1]), w, h])
+    })
+}
+// A box realm `cid`'s document scrolled into view, now `target` in its viewport, shown by the documents of its ancestor
+// navigables.
+fn scroll_frames(scope: &mut v8::PinScope<'_, '_>, cid: i32, mut target: Option<[f64; 4]>, aligns: [Align; 2]) {
     let mut inner = cid;
-    let mut target = rendered_box(realm(scope, cid), id);
     while let Some(rect) = target {
         let arena = &dom(scope).arena;
         let Some(container) = arena.live_container(inner) else { return };

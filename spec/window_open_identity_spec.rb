@@ -94,25 +94,31 @@ RSpec.describe 'window.open choosing an existing navigable' do
     expect(session.evaluate_script("popup.open('', 'main') === window && window.opener === popup")).to be(true)
   end
 
-  # (…the spec's rule over both browsers: Chrome 158 and Firefox 159 both read `opener === null` in the second
-  # document, rvw `L12`, 2026-12-09 — Chrome setting none, Firefox losing a top-level window's across the navigation)
-  it "keeps a window its own opener in the document open(url, '_self') navigated it to" do
+  # (…both browsers' over the steps' text, which keep the opener they set, the browsing context's: Chrome 159 sets none,
+  # Firefox 162 loses it across the navigation. A window a script opened has another opener, and there they part — Chrome
+  # answers that one, Firefox the window itself — so the text's stands)
+  it "is its own opener no more in the document open(url, '_self') navigated it to, but for a window a script opened" do
     app = ->(env) { [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=utf-8><body>#{env['PATH_INFO']}"]] }
     session = simulated_session(app)
     session.visit '/first'
     session.execute_script("window.open('/second', '_self')")
     poll_until { session.current_path == '/second' }
-    expect(session.evaluate_script('[window.opener === window, window.opener === null]')).to eq([true, false])
+    expect(session.evaluate_script('[window.opener === window, window.opener === null]')).to eq([false, true])
+    session.execute_script("window.p = window.open('/first')")
+    poll_until { session.evaluate_script("p.location.pathname === '/first'") }
+    session.execute_script(%q{p.eval("open('/third', '_self')")})
+    poll_until { session.evaluate_script("p.location.pathname === '/third'") }
+    expect(session.evaluate_script('p.opener === p')).to be(true)
   end
 
   # HTML's window open steps, step 1: "If the event loop's termination nesting level is nonzero, return null" — while a
-  # document is unloaded or asked whether it may be. (Chrome 157 and Firefox 159 both open one from `pagehide`, and
-  # split on `beforeunload` and `unload`: the step is explicit.)
-  it 'opens no window from a beforeunload, pagehide or unload handler' do
+  # document is unloaded or asked whether it may be. Chrome 159 and Firefox 162 both open one from `pagehide` all the same,
+  # where the top-level document navigates away; they split on `beforeunload` and `unload`, and the step stands there.
+  it 'opens a window from a pagehide handler of a page navigating away, none from its beforeunload or unload' do
     page = <<~HTML
       <script>
         for (const type of ['beforeunload', 'pagehide', 'unload']) {
-          addEventListener(type, () => localStorage.setItem(type, window.open('/popup') === null ? 'null' : 'window'));
+          addEventListener(type, () => localStorage.setItem(type, window.open('/popup?' + type) === null ? 'null' : 'window'));
         }
       </script>
     HTML
@@ -120,13 +126,61 @@ RSpec.describe 'window.open choosing an existing navigable' do
     session = simulated_session(app)
     session.visit '/'
     session.visit '/next'
-    expect(session.evaluate_script("['beforeunload', 'pagehide', 'unload'].map((type) => localStorage.getItem(type))")).to eq(%w[null null null])
-    expect(session.windows.size).to eq(1)
+    expect(session.evaluate_script("['beforeunload', 'pagehide', 'unload'].map((type) => localStorage.getItem(type))")).to eq(%w[null window null])
+    expect(session.windows.size).to eq(2)
+    session.within_window(session.windows.last) do
+      expect(poll_until { session.current_url.end_with?('/popup?pagehide') }).to be(true)
+    end
+  end
+
+  # (…where they part, Chrome opening none and Firefox one: the document replaced in its own entry, reloaded or traversed from)
+  {
+    'location.assign'     => ["location.assign('/next')", 'window'],
+    'location.replace'    => ["location.replace('/next')", 'null'],
+    'a reload'            => ['location.reload()', 'null'],
+    'a traversal'         => ['history.back()', 'null'],
+    'a string\'s document' => [%q(location = 'javascript:"s"'), 'null']
+  }.each do |name, (script, opened)|
+    it "answers #{opened} to a window.open() in the pagehide of a page left by #{name}" do
+      page = "<script>addEventListener('pagehide', () => { localStorage.opened ??= window.open('/popup') === null ? 'null' : 'window'; })</script>"
+      session = simulated_session(->(env) { [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=utf-8><body>#{page if env['PATH_INFO'] == '/'}"]] })
+      session.visit '/first'
+      session.visit '/'
+      session.execute_script(script)
+      expect(poll_until { session.evaluate_script('localStorage.opened') }).to eq(opened)
+    end
+  end
+
+  it 'opens one from a pagehide handler that had a frame unloaded first' do
+    page = <<~HTML
+      <iframe id=f srcdoc="<script>addEventListener('pagehide', () => {})</script>"></iframe>
+      <script>addEventListener('pagehide', () => { f.contentDocument.open(); f.remove(); localStorage.opened = window.open('/popup') === null ? 'null' : 'window'; });</script>
+    HTML
+    session = simulated_session(->(env) { [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=utf-8><body>#{page if env['PATH_INFO'] == '/'}"]] })
+    session.visit '/'
+    session.visit '/next'
+    expect(session.evaluate_script('localStorage.opened')).to eq('window')
+  end
+
+  # (…a frame's as the page goes, but not as the frame alone navigates, nor a window's as it closes: Chrome none, Firefox one)
+  it 'opens a window from the pagehide of a frame the page takes with it, none as the frame alone goes' do
+    app = ->(env) {
+      body = env['PATH_INFO'] == '/' ? '<iframe id=f src=/f></iframe>' : ''
+      body = "<script>addEventListener('pagehide', () => { localStorage.opened = (localStorage.opened || '') + (window.open('/popup') === null ? 'null ' : 'window ') })</script>" if env['PATH_INFO'] == '/f'
+      [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><meta charset=utf-8><body>#{body}"]]
+    }
+    session = simulated_session(app)
+    session.visit '/'
+    session.execute_script("f.src = '/f?2'")
+    poll_until { session.evaluate_script("f.contentWindow.location.search === '?2' && f.contentDocument.readyState === 'complete'") }
+    session.visit '/next'
+    expect(session.evaluate_script('localStorage.opened')).to eq('null window ')
+    expect(session.windows.size).to eq(2)
   end
 
   # …and the rules for choosing a navigable, which `open()`, a hyperlink and a form share, choose no new one then either:
   # the spec says so of `open()` alone, and Chrome 158 and Firefox 159 open none for a link clicked in an `unload`
-  # handler (rvw `W02`; in `pagehide` Firefox alone — `W01`, `W03` — which is `open()`'s answer there too).
+  # handler (rvw `W02`; in `pagehide` they part: `W01`, `W03`).
   %w[pagehide unload].each do |type|
     it "opens no window for a hyperlink followed or a form submitted in a #{type} handler" do
       page = <<~HTML

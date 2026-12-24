@@ -983,7 +983,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "fieldsetListed", fieldset_listed);
     crate::dom::register(scope, ns, "formNamed", form_named);
     crate::dom::register(scope, ns, "formNamedItem", form_named_item);
-    crate::dom::register(scope, ns, "formSupportedNames", form_supported_names);
     crate::dom::register(scope, ns, "editingHost", editing_host);
     crate::dom::register(scope, ns, "optionText", option_text_op);
     crate::dom::register(scope, ns, "isLabelable", is_labelable);
@@ -1080,17 +1079,6 @@ fn node_answer(
     rv.set(crate::dom::node_value(scope, node));
 }
 
-// __dom.formSupportedNames(formNid) -> the names its named elements are reachable by (`form_supported_names`).
-fn form_supported_names(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope);
-    let Some(form) = crate::dom::nid_arg(scope, &args, 0) else { return };
-    let names = crate::dom::realm(scope, cid).form_supported_names(form);
-    let items: Vec<v8::Local<v8::Value>> = names
-        .iter()
-        .filter_map(|n| v8::String::new_from_two_byte(scope, n, v8::NewStringType::Normal).map(Into::into))
-        .collect();
-    rv.set(v8::Array::new_with_elements(scope, &items).into());
-}
 // __dom.formNamed(formNid, name) -> the form's named elements of `name` (`element_state::form_named`), from its tree.
 fn form_named(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = crate::dom::realm_id(scope);

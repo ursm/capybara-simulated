@@ -386,16 +386,16 @@ RSpec.describe 'a window made in its opener\'s isolate', :app_answers_every_host
     end
   end
 
-  # (…a navigation to a javascript: URL its ongoing one until its task runs: one planned before it aborted, one after it
-  # aborting it — HTML "navigate to a javascript: URL", navigation_plan.rs `plan_javascript`)
-  it 'runs a javascript: URL its opener navigates it to in place of the navigation planned before it, none planned after' do
+  # (…a navigation to a javascript: URL ending none planned before it, ended by one planned after it: Chrome 159 and
+  # Firefox 162, where HTML "navigate" ends the one before — session_history.rs `begin_javascript`)
+  it 'runs a javascript: URL its opener navigates it to beside the navigation planned before it, none planned after' do
     session.execute_script("window.w = window.open(); w.location = '/second';")
     session.within_window(session.windows.last) { expect(session).to have_css('#second') }
-    session.execute_script("w.location = '/third'; w.location = 'javascript:void(document.title = \"ran\")'")
-    expect(session.evaluate_script('[w.document.title, w.location.pathname]')).to eq(['ran', '/second'])
-    session.execute_script("w.location = 'javascript:void(document.title = \"again\")'; w.location = '/third'")
+    session.execute_script("window.ran = []; w.location = '/third'; w.location = 'javascript:void(opener.ran.push(1))'")
     session.within_window(session.windows.last) { expect(session).to have_css('#third') }
-    expect(session.evaluate_script('w.document.title')).to eq('third')
+    session.execute_script("w.location = 'javascript:void(opener.ran.push(2))'; w.location = '/second'")
+    session.within_window(session.windows.last) { expect(session).to have_css('#second') }
+    expect(session.evaluate_script('ran')).to eq([1])
   end
 
   # (…but not a form's submission its click listener made, whose navigation HTML "plan to navigate" begins in a task
@@ -526,15 +526,15 @@ RSpec.describe 'a window made in its opener\'s isolate', :app_answers_every_host
     session.within_window(popup) { expect(session).to have_css('#second') }
   end
 
-  # (…a frame's `javascript:` URL by the same rule as a top-level document's: ending the location navigation planned
-  # before it, ended by one planned after it)
-  it "runs a frame's javascript: URL in place of the navigation planned before it, none planned after" do
+  # (…a frame's `javascript:` URL by the same rule as a top-level document's)
+  it "runs a frame's javascript: URL beside the navigation planned before it, none planned after" do
     session.execute_script("document.body.insertAdjacentHTML('beforeend', '<iframe id=\"jf\" src=\"/second\"></iframe>')")
     session.within_frame('jf') { expect(session).to have_css('#second') }
     session.execute_script("window.ran = 0; window.jf = document.getElementById('jf'); jf.contentWindow.eval(\"location.href = '/third'; location.href = 'javascript:void(parent.ran = 1)'\")")
-    expect(session.evaluate_script('[ran, jf.contentWindow.location.pathname]')).to eq([1, '/second'])
-    session.execute_script("ran = 0; jf.contentWindow.eval(\"location.href = 'javascript:void(parent.ran = 1)'; location.href = '/third'\")")
     session.within_frame('jf') { expect(session).to have_css('#third') }
+    expect(session.evaluate_script('ran')).to eq(1)
+    session.execute_script("ran = 0; jf.contentWindow.eval(\"location.href = 'javascript:void(parent.ran = 1)'; location.href = '/second'\")")
+    session.within_frame('jf') { expect(session).to have_css('#second') }
     expect(session.evaluate_script('ran')).to eq(0)
   end
 

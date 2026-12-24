@@ -54,13 +54,15 @@ RSpec.describe 'a server that takes its time' do
     end
 
     # (…"apply the reload history step" sets the ongoing navigation to "traversal": both browsers reload, staying.)
-    it 'reloads where a timer asked for it as the response was awaited' do
-      go('/a')
-      run("sessionStorage.removeItem('L'); location = '/slow'; setTimeout(() => { location.reload(); }, 30)")
-      expect(poll_until { read('sessionStorage.L').to_s.include?('/a') }).to be(true)
-      settle
-      expect(read('location.pathname')).to eq('/a')
-      expect(read('sessionStorage.L')).not_to include('/slow')
+    [0, 30].each do |delay|
+      it "reloads where a #{delay} ms timer asked for it as the response was awaited" do
+        go('/a')
+        run("sessionStorage.removeItem('L'); location = '/slow'; setTimeout(() => { location.reload(); }, #{delay})")
+        expect(poll_until { read('sessionStorage.L').to_s.include?('/a') }).to be(true)
+        settle
+        expect(read('location.pathname')).to eq('/a')
+        expect(read('sessionStorage.L')).not_to include('/slow')
+      end
     end
 
     it 'goes where a form a timer submitted goes, as the response was awaited' do

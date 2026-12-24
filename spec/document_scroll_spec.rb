@@ -142,6 +142,37 @@ RSpec.describe 'where a navigation scrolls a document' do
       expect([scroll, target, log]).to eq([2000, 't', ['DOMContentLoaded:2000', 'load:2000']])
     end
 
+    # (…HTML tries it until the parser stops, and no more: Chrome and Firefox both go on to what a module script or a
+    # DOMContentLoaded listener inserted — Firefox scrolling there as the load is done — and part on what comes later)
+    {
+      'a DOMContentLoaded listener' => "addEventListener('DOMContentLoaded', () => { add(); if (!sessionStorage.seen) scrollTo(0, 77); sessionStorage.seen = 1; })",
+      'a module script'             => 'add()'
+    }.each do |what, script|
+      it "scrolls to its fragment's element #{what} inserted" do
+        pages['/'] = <<~HTML
+          #{head}<script>const add = () => { document.body.insertAdjacentHTML('beforeend', '<div id=t tabindex=-1></div>') }</script>
+          <div id=sp></div><script#{' type="module"' if what.include?('module')}>#{script}</script>
+        HTML
+        session.visit('/#t')
+        expect([scroll, target, session.evaluate_script('document.activeElement.id')]).to eq([2000, 't', 't'])
+        # (…a reload's is where the entry was left, its target element the target all the same)
+        session.execute_script('scrollTo(0, 500)')
+        session.refresh
+        expect([scroll, target]).to eq([500, 't'])
+      end
+    end
+
+    it 'scrolls to no element a task after its DOMContentLoaded inserted' do
+      pages['/'] = <<~HTML
+        #{head}<div id=sp></div><script>
+          addEventListener('DOMContentLoaded', () => setTimeout(() => document.body.insertAdjacentHTML('beforeend', '<div id=t></div>')))
+        </script>
+      HTML
+      session.visit('/#t')
+      poll_until { session.evaluate_script("document.getElementById('t') !== null") }
+      expect([scroll, target]).to eq([0, nil])
+    end
+
     it 'has nothing to scroll to for a "top", or an unknown one' do
       session.visit('/#top')
       expect(scroll).to eq(0)

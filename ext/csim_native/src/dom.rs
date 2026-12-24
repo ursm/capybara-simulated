@@ -2583,6 +2583,14 @@ impl RealmArena {
             target.tries = false;
         }
     }
+    // …but once more, its `DOMContentLoaded` fired, where it indicated nothing (document_scroll.rs `scroll_content_loaded`):
+    // whether it indicates an element now, the target from then on.
+    pub(crate) fn retry_target(&mut self, doc: NodeId) -> bool {
+        let Some(target) = self.target.as_ref().filter(|t| t.doc == doc && t.element.is_none()) else { return false };
+        let fragments = target.fragments.clone();
+        self.set_target(doc, fragments);
+        self.target.as_ref().is_some_and(|t| t.element.is_some())
+    }
     // Whether the focus shows its ring (`focus_ring`).
     pub(crate) fn set_focus_ring(&mut self, ring: u8) {
         if self.focus_ring != ring {
@@ -6554,6 +6562,7 @@ fn reset_arena(
     // page's microtask would have before it went; and a page of the main realm's begins with no call running)
     if cid == 0 {
         dom(scope).arena.ce_reactions.unwind();
+        dom(scope).arena.forget_own_opener();
     }
     dom(scope).arena.forget_reactions_of(cid);
     crate::text_codec::drop_realm(scope, cid);   // (…a page's stream decoders die with it)

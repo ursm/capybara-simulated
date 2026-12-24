@@ -172,7 +172,8 @@ RSpec.describe 'Popover and dialog steps' do
   # HTML "get the target popover": a `<button commandfor>` with a form owner is no popover's but where its `type` is
   # `button` — "If element's type attribute is in the Reset Button state, then return null. If element's type attribute
   # is in the Auto state, then return null." — so pressing a reset or untyped one light-dismisses the popover it names.
-  # Chrome and Firefox keep it open for all three (the reviewer's cap4); the explicit rule is kept: [false, false, true].
+  # Chrome 159 and Firefox 162 keep it open for all three, which both have accepted as a bug, a patch for it in each
+  # (crbug.com/530875852, bugzil.la/2051243, after whatwg/html#12184): the text's [false, false, true].
   it 'light-dismisses past a reset or untyped command button in a form' do
     s = session_with(<<~HTML)
       <div id=p popover>pop</div>

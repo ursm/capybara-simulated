@@ -158,16 +158,17 @@ RSpec.describe "a navigation response's cross-origin opener policy", :every_host
     session.within_window(session.windows.last) { expect(session.evaluate_script('[location.href, document.title, origin]')).to eq(['https://b.test/coi', '', 'null']) }
   end
 
-  # (…and a page's, by its response's own Content-Security-Policy sandbox: an error document)
-  it 'refuses a page a response of an opener policy that its own policy sandboxes' do
+  # (…but not for its response's own Content-Security-Policy sandbox, which HTML refuses by the same step: Chrome 159 and
+  # Firefox 162 both load it, of a new opaque origin)
+  it 'loads a page of a response of an opener policy that its own policy sandboxes' do
     session.visit('https://a.test/sbx')
-    expect(session).to have_no_css('#p')
+    expect(session).to have_css('#p')
     expect(session.evaluate_script('origin')).to eq('null')
   end
 
-  # (…and a pop-up's, its switch needed by the redirect before: its error document committed in the new group at the last
-  # hop's URL, of a new opaque origin all the same)
-  it "commits a switched pop-up's error document of an opaque origin at its last hop" do
+  # (…and a pop-up's, its switch needed by the redirect before: its document committed in the new group at the last hop's
+  # URL, of a new opaque origin all the same)
+  it "commits a switched pop-up's sandboxed document of an opaque origin at its last hop" do
     session.visit('https://a.test/plain')
     window = session.window_opened_by { session.execute_script("window.w = open('https://a.test/hopsbx')") }
     expect(session.evaluate_script('w.closed')).to be(true)
@@ -456,7 +457,7 @@ RSpec.describe "a navigation response's cross-origin opener policy", :every_host
       end
     end
 
-    it 'leaves the group a hop of a policy needed, the error document of none after it' do
+    it 'leaves the group a hop of a policy needed, a sandboxed document after it' do
       session.visit('https://a.test/plain')
       window = popup('https://a.test/plain')
       session.visit('https://a.test/hopsbx')
@@ -464,7 +465,6 @@ RSpec.describe "a navigation response's cross-origin opener policy", :every_host
       session.within_window(window) { expect(session.evaluate_script('opener === null')).to be(true) }
     end
 
-    # (…the response refused all the same: HTML enforces its policy, then errors)
     it 'leaves a group of no policy for a response of one that its own policy sandboxes' do
       session.visit('https://a.test/plain')
       window = popup('https://a.test/plain')

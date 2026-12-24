@@ -111,6 +111,22 @@ pub(crate) fn scroll_parsed(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: Nod
     }
     realm(scope, cid).load_scrolled = Some(to);
 }
+// …and, its `DOMContentLoaded` fired, to its fragment where that indicated nothing as its parser stopped and indicates an
+// element now: one a deferred or module script, or a `DOMContentLoaded` listener, inserted. HTML gives up as the parser
+// stops ("If … document's parser … has stopped parsing …, then abort these steps"); Chrome 159 scrolls there as the event is
+// done, Firefox 162 as the load is, whatever scrolled the page meanwhile (whatwg/html#10914) — an element inserted later, or
+// in a document a script opened, by one of the two alone, and the text not. One come to the position its entry was left at
+// has its target element, and stays there.
+pub(crate) fn scroll_content_loaded(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId) {
+    let arena = realm(scope, cid);
+    if arena.document_states.lifecycle(doc).is_opened() || !arena.location.is_at_target() || !arena.retry_target(doc) {
+        return;
+    }
+    if kept_scroll_of(arena, cid, None).is_none() {
+        scroll_to_fragment(scope, cid, false);
+        realm(scope, cid).load_scrolled = Some(LoadScroll::Fragment);
+    }
+}
 // …and again as its `load` is about to fire, whose images and sheets may have moved what it scrolled to since, or made room
 // to scroll — where nothing else has scrolled it (`load_scrolled`, `scroll_move`): Chrome and Firefox both end there. (HTML
 // has the restoration "continue to attempt to do so periodically", and the fragment tried until it is found.)

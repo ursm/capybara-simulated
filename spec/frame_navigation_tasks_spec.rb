@@ -888,22 +888,35 @@ RSpec.describe 'a frame navigation as tasks' do
     expect(log).to eq(%w[c rs:complete:false])
   end
 
-  # A `javascript:` URL's navigation aborts the one under way: HTML "navigate" sets the ongoing navigation before it branches
-  # on the scheme (ursm's ruling, spec over browsers). Chrome and Firefox go on with `?b` in all three: `… JS old:ph old:un
-  # b:script b:load final:…?b`.
+  # A `javascript:` URL's navigation ends none under way: its script runs, and the navigation goes on — Chrome 159 and Firefox
+  # 162 both, over HTML "navigate", which sets the ongoing navigation before it branches on the scheme (whatwg/html#2590).
+  # A script that returns a string makes the document, and ends it.
   {
     'a src, a src'           => "f.src = '/child?b'; f.src = 'javascript:void(top.L.push(\"JS\"))';",
     'a src, a location'      => "f.src = '/child?b'; f.contentWindow.location.href = 'javascript:void(top.L.push(\"JS\"))';",
     'a location, a src'      => "f.contentWindow.location.href = '/child?b'; f.src = 'javascript:void(top.L.push(\"JS\"))';"
   }.each do |what, run|
-    it "ends a navigation with a javascript: URL's: #{what}" do
+    it "goes on with a navigation past a javascript: URL's: #{what}" do
       log = log_of(<<~JS)
         #{run}
         setTimeout(() => L.push('final:' + U(f)), 200);
       JS
-      expect(log).to include('JS', 'final:child?old')
-      expect(log).not_to include('b:script')
+      expect(log).to include('JS', 'b:script', 'final:child?b')
     end
+  end
+
+  it "ends a javascript: URL's not yet run with a navigation begun after it, and runs each of two" do
+    log = log_of(<<~JS)
+      f.src = 'javascript:void(top.L.push("JS1"))';
+      f.src = 'javascript:void(top.L.push("JS2"))';
+      setTimeout(() => {
+        f.src = 'javascript:void(top.L.push("JS3"))';
+        f.src = '/child?b';
+      }, 50);
+      setTimeout(() => L.push('final:' + U(f)), 300);
+    JS
+    expect(log).to include('JS1', 'JS2', 'final:child?b')
+    expect(log).not_to include('JS3')
   end
 
   # A traversal cancels a navigation queued with it, in either order: HTML "apply the history step" sets the ongoing navigation
@@ -1271,9 +1284,9 @@ RSpec.describe 'a frame navigation as tasks' do
 
   # `stop()` against a server that takes its time: a `/slow/<ms>/<name>` answers after that long, the event loop going on
   # meanwhile as the virtual clock moves (the app's `sleep`). Each page as Chrome 157 and Firefox 159 ran it (rvfn `k*_`,
-  # `h_*`, `m_*`, `z3_*`, 2026-11-06). They fire a parent's `load` inside the `stop()` that ended what delayed it, where HTML
-  # "the end" queues a task for it ("Queue a global task on the DOM manipulation task source"), and read `complete` there:
-  # the explicit text the ruling, so `Pload` comes after the `stop()` here, and a page not aborted reads `interactive` in it.
+  # `h_*`, `m_*`, `z3_*`, 2026-11-06). They fire a parent's `load` inside the `stop()` that ended what delayed it, and read
+  # `complete` there (Chrome 159 and Firefox 162 still), where HTML "the end" queues a task for it ("Queue a global task on the
+  # DOM manipulation task source").
   describe 'stop() as a server takes its time' do
     SLOW_TYPES = {'js' => 'text/javascript', 'css' => 'text/css', 'png' => 'image/png', 'html' => 'text/html'}.freeze
     REAL_PNG   = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='.unpack1('m').freeze
@@ -1334,8 +1347,7 @@ RSpec.describe 'a frame navigation as tasks' do
     # HTML "abort a document": an aborted document's load never fires, and so delays its parent's no more.
     it "fires its parent's load after a frame's stop() cancels its image" do
       log = frame_log("#{CHILD_LOAD}<img src=\"/slow/60/i.png\">#{CHILD_STOP}")
-      # Chrome and Firefox: dcl Pload cstop:complete, the load inside the stop()
-      expect(log).to eq('dcl cstop:complete load rs:complete')
+      expect(log).to eq('dcl load cstop:complete rs:complete')
     end
 
     it "fires its parent's load with another frame's in it fired before" do
@@ -1344,8 +1356,7 @@ RSpec.describe 'a frame navigation as tasks' do
           document.getElementById('g').onload = () => L.push('Gload');
         </script>
       HTML
-      # Chrome and Firefox: dcl Gload load cstop:complete
-      expect(log).to eq('dcl cstop:complete Gload load rs:complete').or eq('dcl Gload cstop:complete load rs:complete')
+      expect(log).to eq('dcl Gload load cstop:complete rs:complete').or eq('dcl cstop:complete Gload load rs:complete')
     end
 
     it "fires the page's load after its own stop() ends what only its frame delayed" do
@@ -1353,8 +1364,26 @@ RSpec.describe 'a frame navigation as tasks' do
         "#{CHILD_LOAD}<img src=\"/slow/300/i.png\"><script>setTimeout(() => { stop(); top.L.push('cstop:' + document.readyState); }, 50)</script>",
         parent: "setTimeout(() => { stop(); L.push('stopped'); }, 30);"
       )
-      # Chrome and Firefox: dcl load stopped cstop:complete, the frame's abort in the stop(), and no cload, no Fload
-      expect(log).to eq('dcl stopped load cstop:complete rs:complete')
+      expect(log).to eq('dcl load stopped cstop:complete rs:complete')
+    end
+
+    # (…a frame's document whose own load went on fires it, and its container's, on the way)
+    it "fires the loads a stop() of a frame's lets go, from the innermost out, before it returns" do
+      log = page_log(<<~HTML, at: 700, pages: {'/c' => "#{CHILD_LOAD}<iframe src=\"/i\"></iframe>", '/i' => '<img src="/slow/500/i.png">'})
+        <iframe id="f" src="/c" onload="L.push('Fload')"></iframe><script>
+          setTimeout(() => { f.contentWindow.stop(); L.push('stopped:' + document.readyState); }, 100);
+        </script>
+      HTML
+      expect(log).to eq('dcl cload Fload load stopped:complete rs:complete')
+    end
+
+    it "fires the loads a page's own stop() lets go, from the innermost out, before it returns" do
+      log = page_log(<<~HTML, at: 700, pages: {'/c' => "#{CHILD_LOAD}<iframe src=\"/i\"></iframe>", '/i' => '<img src="/slow/500/i.png">'})
+        <iframe id="f" src="/c" onload="L.push('Fload')"></iframe><script>
+          setTimeout(() => { stop(); L.push('stopped:' + document.readyState); }, 100);
+        </script>
+      HTML
+      expect(log).to eq('dcl cload Fload load stopped:complete rs:complete')
     end
 
     it "fires no load of a page with an image of its own after its stop(), a frame in it or not" do
@@ -1581,7 +1610,7 @@ RSpec.describe 'a frame navigation as tasks' do
     # stopped, delays its parent's load no more — the held build let go of (Chrome: `resrc c2 if-load load`).
     {
       'superseded' => ["setTimeout(() => { document.querySelector('iframe').src = '/c'; L.push('resrc'); }, 50)", 'dcl resrc sf? if-load load rs:complete'],
-      'stopped'    => ["setTimeout(() => { stop(); L.push('stopped'); }, 50)", 'dcl stopped load rs:complete']
+      'stopped'    => ["setTimeout(() => { stop(); L.push('stopped'); }, 50)", 'dcl load stopped rs:complete']
     }.each do |what, (script, logged)|
       it "fires the load of a page whose frame's held navigation was #{what}" do
         log = page_log(%(<iframe src="/slow/300/f.html" onload="L.push('if-load')"></iframe><script>#{script}</script>), at: 200, pages: {'/c' => '<title>c</title>'})
@@ -1981,8 +2010,7 @@ RSpec.describe 'a frame navigation as tasks' do
           setTimeout(() => L.push(g.contentWindow.location.href), 200);
         </script>
       HTML
-      # Chrome and Firefox: dcl load stopped about:blank
-      expect(log).to eq('dcl stopped load about:blank rs:complete')
+      expect(log).to eq('dcl load stopped about:blank rs:complete')
     end
 
     it 'navigates a frame again as the response of its last navigation is fetched' do

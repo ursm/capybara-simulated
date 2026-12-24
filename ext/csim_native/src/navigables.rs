@@ -581,17 +581,27 @@ impl RealmArena {
         }
         found
     }
-    // The realms of the active documents of realm `realm`'s document's child navigables, their containers in
-    // shadow-including tree order (HTML "descendant navigables": a document's navigable containers "in shadow-including
-    // tree order") — those stepped (`stepped_realm`), as `child_realms`.
-    pub(crate) fn child_realms_in_tree_order(&self, realm: i32) -> Vec<i32> {
-        let mut found: Vec<(NodeId, i32)> = self
-            .navigables
+    // Realm `realm`'s document's child navigables, each its container and the realm of its active document — those stepped
+    // (`stepped_realm`) — in no order.
+    fn child_containers(&self, realm: i32) -> Vec<(NodeId, i32)> {
+        self.navigables
             .children
             .iter()
             .filter(|&(&c, _)| self.get(c).is_some_and(|n| n.realm == realm))
             .filter_map(|(&c, child)| self.stepped_realm(c, child).map(|r| (c, r)))
-            .collect();
+            .collect()
+    }
+    // …those realms in the order the navigables were made (`navigable_order`), wherever their containers have gone since.
+    pub(crate) fn child_realms_as_made(&self, realm: i32) -> Vec<i32> {
+        let mut found = self.child_containers(realm);
+        found.sort_by_key(|&(c, r)| (self.navigable_order(c).unwrap_or(u64::MAX), r));
+        found.into_iter().map(|(_, r)| r).collect()
+    }
+    // The realms of the active documents of realm `realm`'s document's child navigables, their containers in
+    // shadow-including tree order (HTML "descendant navigables": a document's navigable containers "in shadow-including
+    // tree order") — those stepped (`stepped_realm`), as `child_realms`.
+    pub(crate) fn child_realms_in_tree_order(&self, realm: i32) -> Vec<i32> {
+        let mut found = self.child_containers(realm);
         if found.len() < 2 {
             return found.into_iter().map(|(_, r)| r).collect();
         }
@@ -617,27 +627,19 @@ impl RealmArena {
     // …and those of realm `root`'s inclusive descendant navigables' (HTML "inclusive descendant navigables"): its own,
     // then each child's inclusive descendants in turn — a tree order.
     pub(crate) fn inclusive_descendant_realms(&self, root: i32) -> Vec<i32> {
-        self.inclusive_descendants_walk(root, false)
+        self.inclusive_descendants_walk(root, Self::child_realms_in_tree_order)
     }
-    // …and in the order HTML "unload a document and its descendants" has them: each document after its descendants'.
-    pub(crate) fn inclusive_descendant_realms_children_first(&self, root: i32) -> Vec<i32> {
-        let mut found = self.inclusive_descendants_walk(root, true);
-        found.reverse();
-        found
+    // …each document's children in the order they were made.
+    pub(crate) fn inclusive_descendant_realms_as_made(&self, root: i32) -> Vec<i32> {
+        self.inclusive_descendants_walk(root, Self::child_realms_as_made)
     }
-    // (…the children of each taken last first where `mirrored`: that walk reversed is the children-first one)
-    fn inclusive_descendants_walk(&self, root: i32, mirrored: bool) -> Vec<i32> {
+    fn inclusive_descendants_walk(&self, root: i32, children_of: fn(&Self, i32) -> Vec<i32>) -> Vec<i32> {
         let mut found = Vec::new();
         let mut stack = vec![(root, 0)];
         while let Some((realm, depth)) = stack.pop() {
             found.push(realm);
             if depth < MAX_NESTING {
-                let children = self.child_realms_in_tree_order(realm).into_iter().map(|r| (r, depth + 1));
-                if mirrored {
-                    stack.extend(children);
-                } else {
-                    stack.extend(children.rev());
-                }
+                stack.extend(children_of(self, realm).into_iter().rev().map(|r| (r, depth + 1)));
             }
         }
         found
@@ -659,6 +661,11 @@ impl RealmArena {
             at = parent;
         }
         false
+    }
+    // …and whether it is a child navigable's active document still, of the document its container was in as it was made —
+    // whatever became of that one.
+    pub(crate) fn still_child(&self, realm: i32) -> bool {
+        self.navigables.parents.get(&realm).is_some_and(|&parent| self.realm_under(realm, parent))
     }
     // Whether realm `realm`'s document was a child navigable's active document whose navigable is destroyed now — its
     // container left its document (`discard_navigable`) — not one a navigation replaced, nor a top-level one's.
@@ -847,9 +854,9 @@ impl RealmArena {
     // to realm `source`'s: a top-level one's as the window that opened one has it (its page having disowned an earlier
     // one no matter), a child navigable's by that navigable (`child_openers`). Its own where it chose itself, as the
     // steps say, and kept by the documents it navigates to from then on: the opener browsing context is the browsing
-    // context's. The spec's explicit rule over both browsers — Chrome 157 / 158 sets a named frame's and another
-    // window's, never its own or its top's; Firefox 159 sets its own at once and a frame's stays, but a top-level
-    // window's is null again in the document `open(url, '_self')` navigated it to (measured 2026-12-08 and 12-09:
+    // context's — but for a window no script opened, whose next page has none (`forget_own_opener`). Where the browsers part
+    // the steps stand: Chrome sets a named frame's and another window's, never its own or its top's; Firefox sets its own at
+    // once, and a frame's and a pop-up's stay (measured 2026-12-08, 12-09 and 12-24:
     // win15/p `scen_op` O1-O6, rvw `K04`, `K10`, `L10`-`L16`; spec/window_open_identity_spec.rb).
     pub(crate) fn set_opener(&mut self, target: i32, source: i32) {
         let nav = &mut self.navigables;
@@ -887,6 +894,15 @@ impl RealmArena {
     pub(crate) fn terminating(&self) -> bool {
         !self.navigables.unloading.is_empty() || !self.navigables.prompting.is_empty()
     }
+    // …though realm `cid`'s document opens a window all the same as its page hides — in its `pagehide`, its
+    // `visibilitychange` — where the page or a window goes on to a new entry, it or a frame of it: Chrome 159 and Firefox
+    // 162 both, over HTML's window open steps, "If the event loop's termination nesting level is nonzero, then return
+    // null". (Theirs part, Chrome's null, as the document is replaced in its entry — `location.replace()`, a `javascript:`
+    // URL's — as it is reloaded, or left by a traversal; in `beforeunload` and `unload`, as a frame alone navigates and as
+    // a window closes: null, the text's.)
+    pub(crate) fn opens_as_hiding(&self, cid: i32) -> bool {
+        self.navigables.walks.hiding_with_page(cid) && crate::session_history::goes_on_from(self, cid)
+    }
     // (…HTML's opener browsing context is the browsing context's, null once disowned whatever document it shows next)
     // The window realm `realm`'s document is of let go of the session history it owns, which a Browser of its own takes as
     // the window leaves this isolate (browser.rb `hand_over_window_traversable`) — kept here, unowned, until the window's
@@ -918,6 +934,15 @@ impl RealmArena {
         for key in of_page {
             nav.openers.remove(&key);
             nav.frame_openers.remove(&key);
+        }
+    }
+    // The page a window no script opened navigates to: its browsing context's opener none where that was itself, as an
+    // `open(url, '_self')` of the last one's made it. HTML keeps it, the browsing context's; Chrome 159 and Firefox 162 both
+    // answer null there — of a window a script opened, which has another, they part.
+    pub(crate) fn forget_own_opener(&mut self) {
+        let nav = &mut self.navigables;
+        if nav.openers.get(&0) == Some(&0) && !nav.frame_openers.contains_key(&0) {
+            nav.openers.remove(&0);
         }
     }
     pub(crate) fn disown_opener(&mut self, key: i32) {
@@ -1490,15 +1515,19 @@ impl RealmArena {
     pub(crate) fn auxiliary_refused(&self, current: i32, target: &[u16]) -> bool {
         self.sandboxed(current, crate::sandbox::AUXILIARY_NAVIGATION) && self.choose_navigable(current, target) == Choice::New
     }
-    // What the navigable target name or keyword `target` chooses from realm `current`'s navigable (`Choice`): the one a
-    // keyword names where its document may navigate it (`keyword_navigable`), else the one `find_navigable` finds.
-    // A new one none while a document of the agent is being unloaded, or asked whether it may be (`terminating`): the
-    // window open steps say so of `open()` (step 1), and the rules it shares with a hyperlink's and a form's target say
-    // nothing of it — where Chrome and Firefox open none for a link clicked in an `unload` handler either (rvw `W02`;
-    // in `pagehide` Firefox alone, which is `open()`'s answer there too).
+    // What the target `target` of a hyperlink or a form chooses from realm `current`'s navigable, by the rules an `open()`
+    // shares (`choose_by_name`) — a new one none while a document of the agent is being unloaded, or asked whether it may
+    // be (`terminating`): the window open steps say so of `open()` alone, and Chrome and Firefox open none for a link
+    // clicked in an `unload` handler either (rvw `W02`; in `pagehide` they part).
     pub(crate) fn choose_navigable(&self, current: i32, target: &[u16]) -> Choice {
+        let choice = self.choose_by_name(current, target);
+        if choice == Choice::New && self.terminating() { Choice::Blocked } else { choice }
+    }
+    // HTML "the rules for choosing a navigable" for the navigable target name or keyword `target` (`Choice`): the one a
+    // keyword names where its document may navigate it (`keyword_navigable`), else the one `find_navigable` finds.
+    fn choose_by_name(&self, current: i32, target: &[u16]) -> Choice {
         let keyword = target_keyword(&String::from_utf16_lossy(target));
-        let choice = match keyword {
+        match keyword {
             TARGET_SELF => Choice::Current,
             TARGET_BLANK => Choice::New,
             TARGET_TOP | TARGET_PARENT => match self.keyword_navigable(current, keyword) {
@@ -1512,8 +1541,7 @@ impl RealmArena {
                 Chosen::Frame(_, (_, container)) => Choice::Frame(container),
                 Chosen::TopLevel(r) => Choice::TopLevel(r),
             },
-        };
-        if choice == Choice::New && self.terminating() { Choice::Blocked } else { choice }
+        }
     }
     // …the realm the active document of the navigable `choice` names is in, from realm `current`'s — none for a new one,
     // none chosen, or a frame's with no document yet.
@@ -1583,7 +1611,7 @@ impl RealmArena {
         }
     }
     // Where `window.open(url, target)` called in realm `current` goes (`OpenRoute`; HTML "window open steps": an empty
-    // target `_blank`, where a link's is its own navigable).
+    // target `_blank`, where a link's is its own navigable) — by `window_open`, which asks whether it may open any.
     pub(crate) fn open_route(&self, current: i32, target: &[u16]) -> OpenRoute {
         let blank: Vec<u16>;
         let target = if target.is_empty() {
@@ -1595,7 +1623,7 @@ impl RealmArena {
         // (…this realm's `parent` for `_parent`, and for a name its parent's navigable has)
         let parent_realm = self.live_container(current).and_then(|c| self.get(c)).map(|n| n.realm);
         let parent = target_keyword(&String::from_utf16_lossy(target)) == TARGET_PARENT;
-        match self.choose_navigable(current, target) {
+        match self.choose_by_name(current, target) {
             Choice::Current => OpenRoute::Own,
             Choice::TopLevel(r) | Choice::Window(r) if r == current => OpenRoute::Own,
             Choice::Frame(c) if self.frame_realm(c) == Some(current) => OpenRoute::Own,
@@ -2199,7 +2227,7 @@ fn new_window_members<'s>(scope: &mut v8::PinScope<'s, '_>, window: &NewWindow) 
 //   `origin_navigation_refused`) — `window` "top" where that is the top-level one, whose WindowProxy the call returns
 //   all the same (Firefox, as HTML has it once a navigable is chosen; Chrome null), else '' (null, both); "none" (step 1,
 //   the event loop's termination nesting level nonzero: a document of the agent being unloaded or asked whether it may
-//   be; one its sandbox does not let it navigate; or the calling realm's document not fully active: it has no browsing
+//   be, but one hiding its page as the top-level navigable goes on to another (`opens_as_hiding`); one its sandbox does not let it navigate; or the calling realm's document not fully active: it has no browsing
 //   context to choose a navigable from); "refused" (a new one its sandbox lets it make none of); "blocked" (a new one the
 //   pop-up blocker refuses: `popup_allowed`); or "new";
 // - `silent`: whether the call returns no WindowProxy of a navigable there was — the features set `noopener`, and the
@@ -2221,7 +2249,7 @@ fn window_open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     let keyword = matches!(target_keyword(&String::from_utf16_lossy(&target)), TARGET_TOP | TARGET_PARENT) || String::from_utf16_lossy(&target).eq_ignore_ascii_case("_self");
     let cid = realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
-    let route = if arena.terminating() || !arena.navigables.fully_active(cid) { OpenRoute::None } else { arena.open_route(cid, &target) };
+    let route = if (arena.terminating() && !arena.opens_as_hiding(cid)) || !arena.navigables.fully_active(cid) { OpenRoute::None } else { arena.open_route(cid, &target) };
     let mut made = None;
     let (kind, at, window, container) = match route {
         OpenRoute::Own => {

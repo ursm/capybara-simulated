@@ -347,14 +347,12 @@ RSpec.describe 'Key gestures' do
     expect(log(s)).to eq(['fr:blur p', 'fr:winblur', 'blur fr', 'focus a'])
   end
 
-  # `blur()` runs HTML's unfocusing steps: "If topDocument's node navigable has system focus, then run the focusing steps
-  # for topDocument's viewport" — topDocument the old chain's last entry, the top-level one. So a field blurred in a frame
-  # takes the focus out of the frame to the page's viewport: the field, the frame's Window and the `<iframe>` blurred, the
-  # frame's document's focused area emptied as the focus leaves it (HTML says nothing of the old chain's areas; Chrome and
-  # Firefox empty it). (Both keep the focus in the frame, on its viewport — the SPEC's explicit top-level viewport over
-  # them.) "If old focus target is not one of the entries in old chain, then return": blurred again, nothing.
-  it 'blurs a field in a frame to the top-level document\'s viewport' do
-    s = session_of(%(<input id=a><iframe id=fr srcdoc="<input id=p>"></iframe>))
+  # A field blurred in a frame leaves the focus in the frame, on its viewport — Chrome 159 and Firefox 162 both, over HTML's
+  # unfocusing steps, "run the focusing steps for topDocument's viewport", the top-level document's: the field alone is
+  # blurred, and the next Tab goes on in the frame. The `<iframe>` itself blurred takes the focus out to its own document's.
+  # "If old focus target is not one of the entries in old chain, then return": blurred again, nothing.
+  it 'blurs a field in a frame to the viewport of its document' do
+    s = session_of(%(<input id=a><iframe id=fr srcdoc="<input id=p><input id=q>"></iframe>))
     s.execute_script(<<~JS)
       const w = fr.contentWindow, d = w.document;
       for (const t of ['focus', 'blur']) {
@@ -367,9 +365,15 @@ RSpec.describe 'Key gestures' do
     log(s)
     state = "[document.activeElement.nodeName, fr.contentDocument.activeElement.id, document.hasFocus(), fr.contentDocument.hasFocus(), fr.contentDocument.querySelectorAll(':focus').length]"
     s.execute_script("fr.contentDocument.getElementById('p').blur()")
-    expect(s.evaluate_script(state)).to eq(['BODY', '', true, false, 0])
-    expect(log(s)).to eq(['fr:blur p', 'fr:winblur', 'blur fr'])
+    expect(s.evaluate_script(state)).to eq(['IFRAME', '', true, true, 0])
+    expect(log(s)).to eq(['fr:blur p'])
     s.execute_script("fr.contentDocument.getElementById('p').blur()")
     expect(log(s)).to eq([])
+    s.send_keys(:tab)
+    expect(s.evaluate_script('fr.contentDocument.activeElement.id')).to eq('q')
+    log(s)
+    s.execute_script('fr.blur()')
+    expect(s.evaluate_script(state)).to eq(['BODY', '', true, false, 0])
+    expect(log(s)).to eq(['fr:blur q', 'fr:winblur', 'blur fr'])
   end
 end

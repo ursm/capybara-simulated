@@ -1,22 +1,24 @@
 // The two walks HTML makes over a document's navigable tree as the document goes, which the engine keeps — the bindings
 // asking it for each next document and firing that one's events (dom-nodes.js):
 // - "checking if unloading is canceled": `beforeunload` at the active documents of the navigables it is given — a
-//   navigable's inclusive descendant navigables, in tree order — as they were when it began ("documentsToFireBeforeunload"),
-//   one destroyed since by a handler (its frame removed) skipped, as the task its event would be fired in is; each
-//   document's unload counter raised while its handlers run, so a navigation one of them makes is ignored — and one
+//   navigable's inclusive descendant navigables, each before its own, which go as they were made — as they were when it
+//   began ("documentsToFireBeforeunload"), one destroyed since by a handler (its frame removed) skipped, as the task its
+//   event would be fired in is; each document's unload counter raised while its handlers run, so a navigation one of them makes is ignored — and one
 //   whose frame its own handlers removed destroyed as they are done (HTML "destroy a child navigable": its removal could
 //   not dispose a realm whose script was on the stack, handles.js `discardBrowsingContext`), `end_walk`;
-// - "unload a document and its descendants": each document unloaded after the documents of its child navigables — those
-//   it has as its own unloading begins — its unload counter raised from then until the walk ends, after the documents
-//   are destroyed (the host disposes their realms, `dispose_order`); one a handler took out of the tree since skipped —
-//   and, its unloading begun (its children taken), destroyed with the rest: its removal left it to the walk, its counter
-//   raised. Which of its child navigables goes first HTML leaves open ("in what order?"): tree order, the prompt's.
+// - "unload a document and its descendants": each document unloaded before the documents of its child navigables — those it
+//   has once its own handlers are done — which go in the order they were made, its unload counter raised from then until
+//   the walk ends, after the documents are destroyed (the host disposes their realms, `walk_dispose_order`); one a handler
+//   took out of the tree before its turn skipped, its removal having unloaded it, and one it took out since destroyed with
+//   the rest, its removal having left it to the walk. HTML unloads each after its descendants', and asks those in tree
+//   order; Chrome 159 and Firefox 162 both go parent first, and both walks' children as they were made.
 // - "abort a document and its descendants": its descendant navigables in tree order — each document before its frames',
 //   HTML's flat list — their requests cancelled at once and then its own — no network's time here to have kept them from
 //   being answered first (Chrome and Firefox abort a frame's XHR with its parent's `stop()`) — and then the rest of each
 //   one's abort in the same order, before the document's own: at once for a document being parsed (its parser on the
 //   stack, a script of it stopping its parent: there is no next chunk of its for a task to come between, and Chrome and
-//   Firefox parse none of its markup after that script), else as a task queued on its own event loop (HTML).
+//   Firefox parse none of its markup after that script), or a `stop()`'s, else as a task queued on its own event loop
+//   (HTML — for a `stop()` too, which Chrome and Firefox are done with as it returns: bridge.entry.js `stopLoading`).
 //   What a teardown makes of each document it unloads and then of their realms is the walk's (`Teardown`): the bindings
 //   run each step it hands them (`teardownNext`) — fire a document's pagehide and unload, take its controls' state for
 //   the entry it leaves, drop its connections, dispose a realm — and decide none of it.
@@ -35,6 +37,16 @@ pub(crate) struct Walks {
     open: FxHashMap<u32, Walk>,
     // …and the frames being built, each container with its build's number.
     builds: FxHashMap<NodeId, u32>,
+    // The realms whose documents hide their pages now, their `pagehide` and `visibilitychange` firing, the last begun last:
+    // a handler can have another document unloaded.
+    hiding: Vec<i32>,
+}
+
+impl Walks {
+    // Whether realm `cid`'s document hides its page as the page or a window navigates away.
+    pub(crate) fn hiding_with_page(&self, cid: i32) -> bool {
+        self.hiding.contains(&cid) && self.open.values().any(|w| matches!(w.kind, Kind::Unload { teardown: Teardown::Host { closing: false }, .. }))
+    }
 }
 
 // The number of the last walk or build begun — one count across the process, which the host reads without entering an
@@ -54,15 +66,14 @@ pub(crate) fn begun_after(id: u32, mark: u32) -> bool {
 struct Walk {
     root: i32,
     kind: Kind,
-    // The documents still to go, by realm, the last next — an unload's each whether its children were taken yet, and how
-    // deep under the root it is (a walk goes no deeper than any page can nest: navigables.rs `MAX_NESTING`).
+    // The documents still to go, by realm, the last next — an unload's each whether it was reached, its children still to be
+    // taken, and how deep under the root it is (a walk goes no deeper than any page can nest: navigables.rs `MAX_NESTING`).
     pending: Vec<(i32, bool, usize)>,
     // …those the walk reached, in the order it did, and those whose unload counter it raised (not one raised already:
     // a document a walk under way is unloading, which a frame removed by its handler walks again).
     reached: Vec<i32>,
     raised: Vec<i32>,
-    // …and, a prompt's, the documents its handlers took out of the tree as they were asked: to destroy; an unload's, those
-    // whose navigable a handler destroyed after it took their children, which it destroys with the rest.
+    // …and, a prompt's, the documents its handlers took out of the tree as they were asked: to destroy.
     removed: Vec<i32>,
 }
 
@@ -74,8 +85,8 @@ enum Kind {
     // (…what it makes of the documents, and — once every one is unloaded — the realms still to dispose, the next last,
     // each with whether its WindowProxies are kept: `teardown_next`)
     Unload { teardown: Teardown, disposing: Option<Vec<(i32, bool)>> },
-    // (…its requests' phase still under way, and whether the root's rest is aborted yet)
-    Abort { requests: bool, root_done: bool },
+    // (…its requests' phase still under way, whether the root's rest is aborted yet, and whether every document's is at once)
+    Abort { requests: bool, root_done: bool, at_once: bool },
 }
 
 // A step of an abort (`abort_next`), its realm above the low bits: cancel the requests of its document, abort the rest of
@@ -101,10 +112,10 @@ pub(crate) enum Teardown {
     // but where (`unloaded`) a document above it is unloading, whose descendants HTML "unload a document and its
     // descendants" unloads first (Chrome alike).
     Destroyed { unloaded: bool },
-    // The page's or a window's, which the host navigates or closes: its documents unloaded, their realms the host's — its
+    // The page's or a window's, which the host navigates or (`closing`) closes: its documents unloaded, their realms the host's — its
     // frames' controls' state kept for a traversal back to take up (session_history.rs `left_frame_entry`), its own the
     // host's to keep.
-    Host,
+    Host { closing: bool },
 }
 // …by the number the bindings ask it with (dom-nodes.js).
 const TEARDOWN_NAVIGATED: u32 = 0;
@@ -112,6 +123,7 @@ const TEARDOWN_WINDOW_KEPT: u32 = 1;
 const TEARDOWN_DESTROYED: u32 = 2;
 const TEARDOWN_DESTROYED_UNLOADED: u32 = 3;
 const TEARDOWN_HOST: u32 = 4;
+const TEARDOWN_CLOSING: u32 = 5;
 impl Teardown {
     fn of(code: u32) -> Option<Self> {
         Some(match code {
@@ -119,7 +131,8 @@ impl Teardown {
             TEARDOWN_WINDOW_KEPT => Self::WindowKept,
             TEARDOWN_DESTROYED => Self::Destroyed { unloaded: false },
             TEARDOWN_DESTROYED_UNLOADED => Self::Destroyed { unloaded: true },
-            TEARDOWN_HOST => Self::Host,
+            TEARDOWN_HOST => Self::Host { closing: false },
+            TEARDOWN_CLOSING => Self::Host { closing: true },
             _ => return None,
         })
     }
@@ -152,7 +165,7 @@ const STEP_BITS: u32 = 3;
 impl RealmArena {
     fn begin_walk(&mut self, root: i32, kind: Kind) -> u32 {
         let pending = match kind {
-            Kind::Prompt { .. } => self.inclusive_descendant_realms(root).into_iter().rev().map(|r| (r, false, 0)).collect(),
+            Kind::Prompt { .. } => self.inclusive_descendant_realms_as_made(root).into_iter().rev().map(|r| (r, false, 0)).collect(),
             Kind::Unload { .. } => vec![(root, false, 0)],
             Kind::Abort { .. } => self.child_realms_in_tree_order(root).into_iter().rev().map(|r| (r, false, 1)).collect(),
         };
@@ -183,44 +196,31 @@ impl RealmArena {
         next
     }
     fn next_to_unload(&mut self, walk: &mut Walk) -> Option<i32> {
-        while let Some(&(realm, taken, depth)) = walk.pending.last() {
-            if !self.realm_under(realm, walk.root) {
-                walk.pending.pop();
-                // (…its navigable destroyed by a handler of a document it holds, its own removal skipping it as one being
-                // unloaded (handles.js `discardBrowsingContext`) — not one an atomic move took elsewhere, still a
-                // navigable's, nor one disposed already)
-                if taken && self.navigable_destroyed(realm) && self.navigables.fully_active(realm) {
-                    walk.removed.push(realm);
+        while let Some((realm, reached, depth)) = walk.pending.pop() {
+            if reached {
+                if depth < crate::navigables::MAX_NESTING {
+                    walk.pending.extend(self.child_realms_as_made(realm).into_iter().rev().map(|r| (r, false, depth + 1)));
                 }
-            } else if taken {
-                walk.pending.pop();
-                return Some(realm);
-            } else {
-                walk.pending.last_mut().expect("just read").1 = true;
+            } else if realm == walk.root || self.still_child(realm) {
+                walk.pending.push((realm, true, depth));
                 if self.navigables.unloading.insert(realm) {
                     walk.raised.push(realm);
                 }
-                if depth < crate::navigables::MAX_NESTING {
-                    let children = self.child_realms_in_tree_order(realm);
-                    walk.pending.extend(children.into_iter().rev().map(|r| (r, false, depth + 1)));
-                }
+                return Some(realm);
             }
         }
         None
     }
     // The realms whose documents go with walk `id`'s, in the order they are destroyed: those of the tree under its root
     // as it is now, each after its descendants', then those it unloaded that a handler took out of it since, the last
-    // reached first, and those it began to unload whose navigables a handler destroyed, with the documents still under
-    // them (a frame of one, taken but not reached, whose own navigable stands) — its root's among them only where
-    // `with_root`.
+    // reached first, each after the documents still under it — its root's among them only where `with_root`.
     pub(crate) fn walk_dispose_order(&self, id: u32, with_root: bool) -> Vec<i32> {
         let Some(walk) = self.navigables.walks.open.get(&id) else { return Vec::new() };
-        let mut order = self.inclusive_descendant_realms_children_first(walk.root);
-        let removed: &[i32] = if matches!(walk.kind, Kind::Unload { .. }) { &walk.removed } else { &[] };
-        let removed_trees = removed.iter().flat_map(|&r| self.inclusive_descendant_realms_children_first(r));
-        for realm in walk.reached.iter().rev().copied().chain(removed_trees) {
+        let mut order: Vec<i32> = Vec::new();
+        for realm in std::iter::once(walk.root).chain(walk.reached.iter().rev().copied()) {
             if !order.contains(&realm) {
-                order.push(realm);
+                let under = self.inclusive_descendant_realms_as_made(realm);
+                order.extend(under.into_iter().rev().filter(|r| !order.contains(r)).collect::<Vec<_>>());
             }
         }
         if !with_root {
@@ -246,6 +246,8 @@ impl RealmArena {
         }
         for realm in walk.raised {
             self.navigables.unloading.remove(&realm);
+            // (…its hiding left open by a termination)
+            self.navigables.walks.hiding.retain(|&r| r != realm);
         }
         walk.removed
     }
@@ -294,7 +296,7 @@ impl RealmArena {
                 let events = teardown != Teardown::Destroyed { unloaded: false };
                 let save = match teardown {
                     Teardown::Navigated | Teardown::WindowKept => realm == root,
-                    Teardown::Host => realm != root,
+                    Teardown::Host { .. } => realm != root,
                     Teardown::Destroyed { .. } => false,
                 };
                 return Some((realm, if events { STEP_EVENTS } else { 0 } | if save { STEP_SAVE } else { 0 }));
@@ -302,7 +304,7 @@ impl RealmArena {
             // (…the root's WindowProxies kept where its container still stands once its handlers have run: a frame
             // removed by one of them is destroyed with its navigable)
             let order = match teardown {
-                Teardown::Host => Vec::new(),
+                Teardown::Host { .. } => Vec::new(),
                 Teardown::WindowKept => self.walk_dispose_order(id, false),
                 Teardown::Navigated | Teardown::Destroyed { .. } => self.walk_dispose_order(id, true),
             };
@@ -316,9 +318,10 @@ impl RealmArena {
         let (realm, kept) = list.pop()?;
         Some((realm, STEP_DISPOSE | if kept { STEP_KEEP_PROXIES } else { 0 }))
     }
-    // An abort of realm `root`'s document and its descendants' begun (HTML "abort a document and its descendants").
-    pub(crate) fn begin_abort(&mut self, root: i32) -> u32 {
-        self.begin_walk(root, Kind::Abort { requests: true, root_done: false })
+    // An abort of realm `root`'s document and its descendants' begun (HTML "abort a document and its descendants") — `at_once`
+    // by a `stop()`, which leaves none of it to a task.
+    pub(crate) fn begin_abort(&mut self, root: i32, at_once: bool) -> u32 {
+        self.begin_walk(root, Kind::Abort { requests: true, root_done: false, at_once })
     }
     // The next step of abort `id` — its realm and what to do (`ABORT_*`) — none where it is done: the requests of each
     // document below the root's in tree order, a document before its frames', then the root's; then, in the same order,
@@ -331,7 +334,7 @@ impl RealmArena {
         step
     }
     fn next_to_abort(&mut self, walk: &mut Walk) -> Option<(i32, u32)> {
-        let Kind::Abort { requests, root_done } = walk.kind else { return None };
+        let Kind::Abort { requests, root_done, at_once } = walk.kind else { return None };
         while let Some((realm, _, depth)) = walk.pending.pop() {
             let Some(doc) = self.realm_document(realm) else { continue };
             if depth < crate::navigables::MAX_NESTING {
@@ -339,7 +342,7 @@ impl RealmArena {
             }
             let step = if requests {
                 ABORT_REQUESTS
-            } else if self.document_states.lifecycle(doc).is_parsing() {
+            } else if at_once || self.document_states.lifecycle(doc).is_parsing() {
                 ABORT_NOW
             } else {
                 ABORT_TASK
@@ -348,14 +351,14 @@ impl RealmArena {
         }
         let root = walk.root;
         if requests {
-            walk.kind = Kind::Abort { requests: false, root_done: false };
+            walk.kind = Kind::Abort { requests: false, root_done: false, at_once };
             walk.pending = self.child_realms_in_tree_order(root).into_iter().rev().map(|r| (r, false, 1)).collect();
             return Some((root, ABORT_REQUESTS));
         }
         if root_done {
             return None;
         }
-        walk.kind = Kind::Abort { requests: false, root_done: true };
+        walk.kind = Kind::Abort { requests: false, root_done: true, at_once };
         Some((root, ABORT_NOW))
     }
     // Every walk and build begun after number `mark` still open ended — none should be: the host's entry into the isolate
@@ -424,6 +427,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "teardownNext", teardown_next);
     crate::dom::register(scope, ns, "walkNext", walk_next);
     crate::dom::register(scope, ns, "walkEnd", walk_end);
+    crate::dom::register(scope, ns, "pageHiding", page_hiding);
     crate::dom::register(scope, ns, "endLeftOpenSince", end_left_open_since);
     crate::dom::register(scope, ns, "frameBuildBegin", frame_build_begin);
     crate::dom::register(scope, ns, "frameBuildEnd", frame_build_end);
@@ -457,10 +461,10 @@ fn prompt_verdict(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     let cid = realm_id(scope);
     rv.set_uint32(crate::dom::realm(scope, cid).prompt_verdict(id));
 }
-// __dom.abortWalk() -> the walk aborting this realm's document and its descendants' (`begin_abort`).
-fn abort_walk(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+// __dom.abortWalk(atOnce) -> the walk aborting this realm's document and its descendants' (`begin_abort`).
+fn abort_walk(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
-    rv.set_uint32(crate::dom::realm(scope, cid).begin_abort(cid));
+    rv.set_uint32(crate::dom::realm(scope, cid).begin_abort(cid, args.get(0).is_true()));
 }
 // __dom.abortNext(walk) -> the next step of the abort (`abort_next`): its realm shifted above `ABORT_BITS`, the step in
 // them — -1 for none.
@@ -502,6 +506,17 @@ fn walk_end(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     let items: Vec<v8::Local<'_, v8::Value>> = removed.iter().map(|&r| v8::Integer::new(scope, r).into()).collect();
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
+// __dom.pageHiding(whether) — the calling realm's document begins to hide its page, its `pagehide` and `visibilitychange`
+// to fire, or is done (navigables.rs `opens_as_hiding`).
+fn page_hiding(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
+    let hiding = &mut crate::dom::realm(scope, cid).navigables.walks.hiding;
+    if args.get(0).is_true() {
+        hiding.push(cid);
+    } else if let Some(i) = hiding.iter().rposition(|&r| r == cid) {
+        hiding.remove(i);
+    }
+}
 // __dom.endLeftOpenSince(mark) -> how many walks and builds begun after number `mark` were left open, each ended
 // (`end_left_open_since`) — and the synchronous host waits of the agent's scripts begun after it too (agent_clock.rs
 // `agentWait`): one left raised kept every script turn open from then on, the time between the host's polls counted
@@ -531,8 +546,8 @@ mod tests {
         arena.set_realm_document(realm, doc);
         element(arena, doc, "body")
     }
-    // The page (0) holds frames `a` and `b`, in that tree order, whose documents were made the other way round (realms 2
-    // and 1); `a`'s holds a frame `c` (realm 3).
+    // The page (0) holds frames `a` and `b`, in that tree order, which were made the other way round (realms 2 and
+    // 1); `a`'s holds a frame `c` (realm 3).
     fn page() -> (RealmArena, [NodeId; 3]) {
         let mut arena = RealmArena::default();
         let body = document(&mut arena, 0);
@@ -543,9 +558,10 @@ mod tests {
         document(&mut arena, 1);
         document(&mut arena, 3);
         arena.enter(0);
-        arena.set_frame_realm(b, Some(1));
-        arena.set_frame_realm(a, Some(2));
-        arena.set_frame_realm(c, Some(3));
+        for (container, realm) in [(b, 1), (a, 2), (c, 3)] {
+            arena.order_navigable(container);
+            arena.set_frame_realm(container, Some(realm));
+        }
         (arena, [a, b, c])
     }
     fn walk(arena: &mut RealmArena, id: u32) -> Vec<i32> {
@@ -553,15 +569,15 @@ mod tests {
     }
 
     #[test]
-    fn a_prompt_asks_the_tree_in_tree_order_each_while_its_handlers_run() {
+    fn a_prompt_asks_each_before_its_frames_as_they_were_made_while_its_handlers_run() {
         let (mut arena, _) = page();
         assert_eq!(arena.child_realms(0), vec![1, 2]);
         let id = arena.begin_walk(0, Kind::prompt(true));
         assert_eq!(arena.walk_next(id), Some(0));
         assert!(arena.unloading(0) && !arena.session_history_takes(0));
-        assert_eq!(arena.walk_next(id), Some(2));
-        assert!(!arena.unloading(0) && arena.unloading(2));
-        assert_eq!(walk(&mut arena, id), vec![3, 1]);
+        assert_eq!(arena.walk_next(id), Some(1));
+        assert!(!arena.unloading(0) && arena.unloading(1));
+        assert_eq!(walk(&mut arena, id), vec![2, 3]);
         arena.end_walk(id);
         assert!((0..4).all(|r| !arena.unloading(r)));
     }
@@ -585,16 +601,17 @@ mod tests {
     }
 
     #[test]
-    fn an_unload_goes_children_first_its_counters_raised_until_it_ends() {
+    fn an_unload_goes_parent_first_its_counters_raised_until_it_ends() {
         let (mut arena, [_, b, _]) = page();
-        let id = arena.begin_walk(0, Kind::Unload { teardown: Teardown::Host, disposing: None });
-        assert_eq!(arena.walk_next(id), Some(3));
-        assert!([0, 2, 3].iter().all(|&r| arena.unloading(r)) && !arena.unloading(1));
-        assert_eq!(arena.walk_next(id), Some(2));
-        // (…`b` removed by a handler of `a`'s: none of it unloaded here — its removal unloads it — nor destroyed with the
-        // page's)
+        let id = arena.begin_walk(0, Kind::Unload { teardown: Teardown::Host { closing: false }, disposing: None });
+        assert_eq!(arena.walk_next(id), Some(0));
+        assert!(arena.unloading(0) && (1..4).all(|r| !arena.unloading(r)));
+        // (…`b` removed by a handler of the page's: none of it unloaded here — its removal unloads it — nor destroyed with
+        // the page's)
         arena.discard_navigable(b);
-        assert_eq!(walk(&mut arena, id), vec![0]);
+        assert_eq!(arena.walk_next(id), Some(2));
+        assert_eq!(walk(&mut arena, id), vec![3]);
+        assert!([0, 2, 3].iter().all(|&r| arena.unloading(r)));
         assert_eq!(arena.walk_dispose_order(id, true), vec![3, 2, 0]);
         assert_eq!(arena.walk_dispose_order(id, false), vec![3, 2]);
         arena.end_walk(id);
@@ -605,32 +622,19 @@ mod tests {
     fn a_prompt_destroys_a_document_whose_own_handler_removed_its_frame_once_it_is_asked() {
         let (mut arena, [_, b, c]) = page();
         let id = arena.begin_walk(0, Kind::prompt(false));
-        assert_eq!([0, 2, 3].map(|_| arena.walk_next(id)), [Some(0), Some(2), Some(3)]);
-        // (…`c`'s handler removing `c` itself: asked still, its realm not yet to go)
-        arena.discard_navigable(c);
-        assert!(arena.unloading(3));
-        assert_eq!(arena.walk_next(id), Some(1));
-        assert!(!arena.unloading(3));
-        // (…`b`'s removing `b`, the last asked, as the walk ends)
+        assert_eq!([0, 1].map(|_| arena.walk_next(id)), [Some(0), Some(1)]);
+        // (…`b`'s handler removing `b` itself: asked still, its realm not yet to go)
         arena.discard_navigable(b);
-        assert_eq!(arena.end_walk(id), vec![3, 1]);
+        assert!(arena.unloading(1));
+        assert_eq!([2, 3].map(|_| arena.walk_next(id)), [Some(2), Some(3)]);
+        assert!(!arena.unloading(1));
+        // (…`c`'s removing `c`, the last asked, as the walk ends)
+        arena.discard_navigable(c);
+        assert_eq!(arena.end_walk(id), vec![1, 3]);
     }
 
     #[test]
-    fn an_unload_destroys_a_document_whose_navigable_a_handler_destroyed_after_its_children_were_taken() {
-        let (mut arena, [a, ..]) = page();
-        let id = arena.begin_walk(0, Kind::Unload { teardown: Teardown::Host, disposing: None });
-        assert_eq!(arena.walk_next(id), Some(3));
-        // (…`c`'s handler removing `a`, whose unloading had begun: none of its own fires, but it goes with the page's)
-        arena.discard_navigable(a);
-        assert_eq!(walk(&mut arena, id), vec![1, 0]);
-        assert_eq!(arena.walk_dispose_order(id, true), vec![1, 0, 3, 2]);
-        arena.end_walk(id);
-        assert!((0..4).all(|r| !arena.unloading(r)));
-    }
-
-    #[test]
-    fn an_unload_destroys_the_frames_under_a_document_whose_navigable_went_with_an_ancestor() {
+    fn an_unload_goes_on_under_a_document_whose_navigable_a_handler_destroyed_and_destroys_it() {
         // (…the page holds `a` (2) holding `c` (3) holding `d` (4))
         let (mut arena, [a, ..]) = page();
         let c_doc = arena.realm_document(3).expect("c's document");
@@ -639,24 +643,25 @@ mod tests {
         document(&mut arena, 4);
         arena.enter(0);
         arena.set_frame_realm(d, Some(4));
-        let id = arena.begin_walk(0, Kind::Unload { teardown: Teardown::Host, disposing: None });
-        assert_eq!(arena.walk_next(id), Some(4));
-        // (…`d`'s handler removing `a`, its grandparent: `c`, taken, has a navigable still — of a destroyed document)
+        let id = arena.begin_walk(0, Kind::Unload { teardown: Teardown::Host { closing: false }, disposing: None });
+        assert_eq!([0, 1, 2].map(|_| arena.walk_next(id)), [Some(0), Some(1), Some(2)]);
+        // (…`a`'s handler removing `a`, its own unloading begun, which its removal leaves to the walk)
         arena.discard_navigable(a);
         assert!(!arena.navigable_destroyed(3) && arena.navigable_destroyed(2));
-        assert_eq!(walk(&mut arena, id), vec![1, 0]);
+        assert_eq!(walk(&mut arena, id), vec![3, 4]);
         assert_eq!(arena.walk_dispose_order(id, true), vec![1, 0, 4, 3, 2]);
         arena.end_walk(id);
+        assert!((0..5).all(|r| !arena.unloading(r)));
     }
 
     #[test]
     fn walks_a_call_left_open_are_ended_but_none_begun_before_it() {
         let (mut arena, _) = page();
-        let running = arena.begin_walk(0, Kind::Unload { teardown: Teardown::Host, disposing: None });
-        assert_eq!(arena.walk_next(running), Some(3));
+        let running = arena.begin_walk(0, Kind::Unload { teardown: Teardown::Host { closing: false }, disposing: None });
+        assert_eq!([0, 1, 2].map(|_| arena.walk_next(running)), [Some(0), Some(1), Some(2)]);
         let mark = last_mark();
-        let unload = arena.begin_walk(2, Kind::Unload { teardown: Teardown::Host, disposing: None });
-        assert_eq!(arena.walk_next(unload), Some(3));
+        let unload = arena.begin_walk(2, Kind::Unload { teardown: Teardown::Host { closing: false }, disposing: None });
+        assert_eq!([2, 3].map(|_| arena.walk_next(unload)), [Some(2), Some(3)]);
         let prompt = arena.begin_walk(1, Kind::prompt(false));
         assert_eq!(arena.walk_next(prompt), Some(1));
         assert_eq!(arena.end_left_open_since(mark), 2);
@@ -669,8 +674,8 @@ mod tests {
         assert!(builds.begin_frame_build(b) && !builds.begin_frame_build(a));
         builds.end_frame_build(a);
         assert!(builds.begin_frame_build(a));
-        assert!(arena.unloading(0) && arena.unloading(2) && arena.unloading(3) && !arena.unloading(1));
-        assert_eq!(arena.walk_next(running), Some(2));
+        assert!((0..3).all(|r| arena.unloading(r)) && !arena.unloading(3));
+        assert_eq!(arena.walk_next(running), Some(3));
         arena.end_walk(running);
         assert!((0..4).all(|r| !arena.unloading(r)));
     }
@@ -681,28 +686,28 @@ mod tests {
         // (…`a` (2) navigated: its own entry's state saved, every realm disposed, its WindowProxies kept)
         let (mut arena, _) = page();
         let id = arena.begin_teardown(2, Teardown::Navigated);
-        assert_eq!(steps(&mut arena, id), vec![(3, STEP_EVENTS), (2, STEP_EVENTS | STEP_SAVE), (3, STEP_DISPOSE), (2, STEP_DISPOSE | STEP_KEEP_PROXIES)]);
+        assert_eq!(steps(&mut arena, id), vec![(2, STEP_EVENTS | STEP_SAVE), (3, STEP_EVENTS), (3, STEP_DISPOSE), (2, STEP_DISPOSE | STEP_KEEP_PROXIES)]);
         assert!(arena.unloading(2) && arena.unloading(3));
         arena.end_walk(id);
         assert!(!arena.unloading(2) && !arena.unloading(3));
         // (…its Window kept: its own realm left to the next document)
         let (mut arena, _) = page();
         let id = arena.begin_teardown(2, Teardown::WindowKept);
-        assert_eq!(steps(&mut arena, id), vec![(3, STEP_EVENTS), (2, STEP_EVENTS | STEP_SAVE), (3, STEP_DISPOSE)]);
+        assert_eq!(steps(&mut arena, id), vec![(2, STEP_EVENTS | STEP_SAVE), (3, STEP_EVENTS), (3, STEP_DISPOSE)]);
         arena.end_walk(id);
         // (…destroyed: no event, no state, none kept — but fired where a document above it unloads)
         let (mut arena, _) = page();
         let id = arena.begin_teardown(2, Teardown::Destroyed { unloaded: false });
-        assert_eq!(steps(&mut arena, id), vec![(3, 0), (2, 0), (3, STEP_DISPOSE), (2, STEP_DISPOSE)]);
+        assert_eq!(steps(&mut arena, id), vec![(2, 0), (3, 0), (3, STEP_DISPOSE), (2, STEP_DISPOSE)]);
         arena.end_walk(id);
         let (mut arena, _) = page();
         let id = arena.begin_teardown(2, Teardown::Destroyed { unloaded: true });
-        assert_eq!(steps(&mut arena, id), vec![(3, STEP_EVENTS), (2, STEP_EVENTS), (3, STEP_DISPOSE), (2, STEP_DISPOSE)]);
+        assert_eq!(steps(&mut arena, id), vec![(2, STEP_EVENTS), (3, STEP_EVENTS), (3, STEP_DISPOSE), (2, STEP_DISPOSE)]);
         arena.end_walk(id);
         // (…the host's: unloaded, nothing disposed)
         let (mut arena, _) = page();
-        let id = arena.begin_teardown(0, Teardown::Host);
-        assert_eq!(steps(&mut arena, id), vec![(3, STEP_EVENTS | STEP_SAVE), (2, STEP_EVENTS | STEP_SAVE), (1, STEP_EVENTS | STEP_SAVE), (0, STEP_EVENTS)]);
+        let id = arena.begin_teardown(0, Teardown::Host { closing: false });
+        assert_eq!(steps(&mut arena, id), vec![(0, STEP_EVENTS), (1, STEP_EVENTS | STEP_SAVE), (2, STEP_EVENTS | STEP_SAVE), (3, STEP_EVENTS | STEP_SAVE)]);
         arena.end_walk(id);
     }
 
@@ -710,9 +715,9 @@ mod tests {
     fn a_navigated_teardown_keeps_no_proxies_of_a_frame_its_handlers_removed() {
         let (mut arena, [a, ..]) = page();
         let id = arena.begin_teardown(2, Teardown::Navigated);
-        assert_eq!(arena.teardown_next(0, id), Some((3, STEP_EVENTS)));
-        arena.discard_navigable(a);
         assert_eq!(arena.teardown_next(0, id), Some((2, STEP_EVENTS | STEP_SAVE)));
+        arena.discard_navigable(a);
+        assert_eq!(arena.teardown_next(0, id), Some((3, STEP_EVENTS)));
         assert_eq!(std::iter::from_fn(|| arena.teardown_next(0, id)).collect::<Vec<_>>(), vec![(3, STEP_DISPOSE), (2, STEP_DISPOSE)]);
         arena.end_walk(id);
     }
@@ -744,7 +749,7 @@ mod tests {
         // (…`a`'s document (2) being parsed, `c`'s (3) and `b`'s (1) loaded: a{c}, b)
         let a_doc = arena.realm_document(2).expect("a's document");
         arena.document_states.lifecycle_mut(a_doc).ready = crate::document_lifecycle::READY_LOADING;
-        let id = arena.begin_abort(0);
+        let id = arena.begin_abort(0, false);
         let steps: Vec<_> = std::iter::from_fn(|| arena.abort_next(id)).collect();
         assert_eq!(
             steps,
@@ -754,15 +759,20 @@ mod tests {
             ]
         );
         arena.end_walk(id);
+        // (…a `stop()`'s every one at once)
+        let id = arena.begin_abort(0, true);
+        let steps: Vec<_> = std::iter::from_fn(|| arena.abort_next(id)).skip(4).collect();
+        assert_eq!(steps, vec![(2, ABORT_NOW), (3, ABORT_NOW), (1, ABORT_NOW), (0, ABORT_NOW)]);
+        arena.end_walk(id);
     }
 
     #[test]
     fn a_walk_lowers_only_the_counters_it_raised() {
         let (mut arena, _) = page();
-        let outer = arena.begin_walk(0, Kind::Unload { teardown: Teardown::Host, disposing: None });
-        assert_eq!(arena.walk_next(outer), Some(3));
-        let inner = arena.begin_walk(2, Kind::Unload { teardown: Teardown::Host, disposing: None });
-        assert_eq!(walk(&mut arena, inner), vec![3, 2]);
+        let outer = arena.begin_walk(0, Kind::Unload { teardown: Teardown::Host { closing: false }, disposing: None });
+        assert_eq!(walk(&mut arena, outer), vec![0, 1, 2, 3]);
+        let inner = arena.begin_walk(2, Kind::Unload { teardown: Teardown::Host { closing: false }, disposing: None });
+        assert_eq!(walk(&mut arena, inner), vec![2, 3]);
         arena.end_walk(inner);
         assert!(arena.unloading(2) && arena.unloading(3));
         let prompt = arena.begin_walk(2, Kind::prompt(false));

@@ -94,9 +94,9 @@ RSpec.describe 'focus' do
   end
 
   # `tabIndex` with no `tabindex`: 0 for the elements HTML lists — an SVG `<a>`, and a `<summary>` only as its details'
-  # summary, included — and -1 for the rest. Chrome and Firefox agree on every one (measured) but `<audio>` and
-  # `<video>`, which both answer 0 for, against the spec's list.
-  it 'defaults tabIndex by the HTML list' do
+  # summary, included — and for an `<audio>` or a `<video>`, controls or none, which the list leaves out and Chrome 159 and
+  # Firefox 162 both answer 0 for; -1 for the rest.
+  it 'defaults tabIndex by the HTML list, and to 0 for a media element' do
     s = session_with(<<~HTML)
       <a id=a1 href="#">a</a><a id=a2>a</a><button id=b>b</button><iframe id=f></iframe><object id=o></object>
       <details id=d><summary id=s1>x</summary><summary id=s2>y</summary></details><summary id=s3>z</summary>
@@ -106,9 +106,10 @@ RSpec.describe 'focus' do
     got = s.evaluate_script(<<~JS)
       ['a1', 'a2', 'b', 'f', 'o', 'd', 's1', 's2', 's3', 'e', 'v', 'ce', 'sa'].map((id) => document.getElementById(id).tabIndex)
         .concat([document.createElementNS('http://www.w3.org/2000/svg', 'input').tabIndex,
-                 document.createElementNS('http://www.w3.org/1999/xhtml', 'BUTTON').tabIndex])
+                 document.createElementNS('http://www.w3.org/1999/xhtml', 'BUTTON').tabIndex,
+                 new Audio().tabIndex, document.createElement('video').tabIndex])
     JS
-    expect(got).to eq([0, 0, 0, 0, 0, -1, 0, -1, -1, -1, -1, -1, 0, -1, -1])
+    expect(got).to eq([0, 0, 0, 0, 0, -1, 0, -1, -1, -1, 0, -1, 0, -1, -1, 0, 0])
   end
 
   # HTML "get the focusable area" of a shadow host that delegates focus: the focused element where it is under the host

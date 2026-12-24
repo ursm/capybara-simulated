@@ -181,16 +181,39 @@ RSpec.describe "a page form's planned navigation of a named frame" do
     expect(dest).to eq('frame')
   end
 
-  # A `javascript:` action into a frame just inserted is a navigation that ends the one to its `src`, as HTML "navigate" has
-  # it — the ruling here; Chrome and Firefox run the script and go on to the `src`.
-  it 'ends the navigation to a src with a javascript: action' do
+  # A `javascript:` action into a frame just inserted runs its script and leaves the navigation to its `src` to go on (Chrome
+  # and Firefox), where HTML "navigate" has it end that one.
+  it 'goes on to a src past a javascript: action' do
     hits = []
     session = session_with(hits)
     session.visit '/top'
     session.execute_script('window.ran = false; const e = document.createElement("iframe"); e.name = "m"; e.src = "/src"; document.body.append(e); f.method = "get"; f.target = "m"; f.action = "javascript:parent.ran = true"; f.submit()')
     session.evaluate_script('1')
     expect(session.evaluate_script('ran')).to be(true)
-    expect(hits).not_to include('GET /src')
+    expect(hits).to include('GET /src')
+  end
+
+  # (…a location of the page's or a frame's alike; a form's submission planned before it is replaced, as HTML and Firefox
+  # have it)
+  it 'goes on to a location past a javascript: action, and to none of a form submitted before it' do
+    hits = []
+    session = session_with(hits)
+    session.visit '/top'
+    session.execute_script(<<~JS)
+      const js = document.createElement('form');
+      js.id = 'js';
+      js.target = 'n';
+      js.action = 'javascript:void(sessionStorage.ran = "frame")';
+      document.body.append(js);
+      f.submit();
+      js.submit();
+    JS
+    expect(session.evaluate_script('[sessionStorage.ran, frames[0].location.pathname]')).to eq(['frame', '/blank'])
+    expect(hits).not_to include('POST /x')
+    session.execute_script('frames[0].location = "/y"; js.submit()')
+    expect(session.evaluate_script('frames[0].location.pathname')).to eq('/y')
+    session.execute_script('js.target = ""; js.action = "javascript:void(sessionStorage.ran = 1)"; location = "/next"; js.submit()')
+    expect(session.evaluate_script('[sessionStorage.ran, location.pathname]')).to eq(['1', '/next'])
   end
 
   # Every form that navigates a frame is planned by that frame's navigable as it is submitted, whichever document's it is — the

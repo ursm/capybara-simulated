@@ -456,13 +456,21 @@ struct Traversable {
     restores: bool,
     restored: FxHashSet<u32>,
     // Each navigable's ongoing navigation (HTML "set the ongoing navigation"), by its number — the one record of it, every
-    // way a navigation begins writing it: a location, hyperlink or form navigation planned, a `javascript:` URL's
-    // (navigation_plan.rs), a frame's `src` (frame_navigation.rs), the host's own (navigate.rs, `begin_navigation`) —
-    // one begun replacing the one before it, a traversal applied making it "traversal" (`go_to`). What a `javascript:`
-    // URL's task (javascript_urls.rs `javascriptURLSource`) and a navigation waiting to be made again (one deferred on an
-    // activating service worker: navigate.rs `defer`) are judged by.
+    // way a navigation begins writing it but a `javascript:` URL's (`javascript`): a location, hyperlink or form navigation
+    // planned (navigation_plan.rs), a frame's `src` (frame_navigation.rs), the host's own (navigate.rs,
+    // `begin_navigation`) — one begun replacing the one before it, a traversal applied making it "traversal" (`go_to`).
+    // What a navigation waiting to be made again (one deferred on an activating service worker: navigate.rs `defer`) is
+    // judged by.
     ongoing: FxHashMap<u32, u64>,
     next_ongoing: u64,
+    // …a window's the one it was opened with, `window.open(url)`'s (`opened`).
+    opened_with: Option<u64>,
+    // …and, for a navigable `javascript:` URLs have been navigated to since its last navigation or traversal, the number of
+    // the first of them (`begin_javascript`): the script of each numbered from there on is to run.
+    javascript: FxHashMap<u32, u64>,
+    // …and each frame's navigation to the document a `javascript:` URL's string makes, that document to come
+    // (`begin_javascript_document`).
+    javascript_documents: FxHashMap<u32, u64>,
     // …the page's one a traversal that kept its document ended, which its hyperlink still is followed by
     // (`is_page_navigation_ongoing`).
     ended_within: Option<u64>,
@@ -1241,9 +1249,38 @@ impl Traversable {
     // other ongoing navigations")
     fn begin_navigation(&mut self, nav: u32) -> u64 {
         self.navigations.remove(&nav);
+        self.javascript.remove(&nav);
         self.next_ongoing += 1;
         self.ongoing.insert(nav, self.next_ongoing);
         self.next_ongoing
+    }
+    // …and a `javascript:` URL's: its number, no ongoing navigation of the navigable's. It ends none, neither the one under
+    // way nor another `javascript:` URL's, and is ended by the navigation or the traversal after it (Chrome 159 and Firefox
+    // 162 alike). HTML "navigate" sets the ongoing navigation before it branches on the scheme, which would end the
+    // navigation an `onclick` of an `<a href="javascript:void(0)">` begins (whatwg/html#2590, #12120).
+    fn begin_javascript(&mut self, nav: u32) -> u64 {
+        self.next_ongoing += 1;
+        self.javascript.entry(nav).or_insert(self.next_ongoing);
+        self.next_ongoing
+    }
+    // …and whether the one numbered `id` has been ended by none.
+    fn javascript_due(&self, nav: u32, id: u64) -> bool {
+        self.javascript.get(&nav).is_some_and(|&first| id >= first)
+    }
+    // …and a frame's navigation to the document its string result makes begun, its number — none where the document of one
+    // before it is to come still, which both browsers go on to make — and that one ended as the document is made: whether
+    // it is still to be.
+    fn begin_javascript_document(&mut self, nav: u32) -> Option<u64> {
+        if self.javascript_documents.get(&nav).is_some_and(|&id| self.navigation_ongoing(nav, id)) {
+            return None;
+        }
+        let id = self.begin_navigation(nav);
+        self.javascript_documents.insert(nav, id);
+        Some(id)
+    }
+    fn take_javascript_document(&mut self, nav: u32, id: u64) -> bool {
+        self.javascript_documents.remove(&nav);
+        self.navigation_ongoing(nav, id)
     }
     fn navigation_ongoing(&self, nav: u32, id: u64) -> bool {
         self.ongoing.get(&nav) == Some(&id)
@@ -1252,6 +1289,7 @@ impl Traversable {
     // the history step"), any navigation of it ignored (HTML "navigate": "If navigable's ongoing navigation is
     // "traversal" … return") until the host applies it (`go_to`) or lets it go (`end_traversal`) — and whether it is.
     fn begin_traversal(&mut self, nav: u32) {
+        self.javascript.remove(&nav);
         self.ongoing.insert(nav, TRAVERSAL);
     }
     fn traversing(&self, nav: u32) -> bool {
@@ -1280,6 +1318,7 @@ impl Traversable {
         for (nav, id) in before {
             if after.get(&nav) != Some(&id) {
                 self.ongoing.remove(&nav);
+                self.javascript.remove(&nav);
                 self.navigations.remove(&nav);
             }
         }
@@ -1566,6 +1605,8 @@ impl Traversable {
         // (…its navigation under way, whose entry no document of it makes now, nor one of it ongoing)
         self.navigations.remove(&nav);
         self.ongoing.remove(&nav);
+        self.javascript.remove(&nav);
+        self.javascript_documents.remove(&nav);
         let build = self.build;
         let Some(doc) = self.state.parent_doc_of(nav, build) else { return };
         if let Some(nested) = self.state.docs.get_mut(&doc) {
@@ -1832,7 +1873,7 @@ impl SessionHistory {
     // follow all the same (`<a onclick="history.back()">` at an entry `pushState` made: Chrome 159 and Firefox 162 both end
     // on the link's document, where HTML's "apply the history step" would have its navigation ended). True of one with no
     // number (0).
-    fn is_page_navigation_ongoing(&self, id: u64) -> bool {
+    pub(crate) fn is_page_navigation_ongoing(&self, id: u64) -> bool {
         let t = self.lock();
         id == 0 || t.navigation_ongoing(TOP, id) || (t.ended_within == Some(id) && !t.ongoing.contains_key(&TOP))
     }
@@ -2111,6 +2152,15 @@ impl SessionHistory {
     pub(crate) fn ongoing_navigation(&self, nav: u32) -> Option<u64> {
         self.lock().ongoing.get(&nav).copied()
     }
+    // #opened: the window's navigation under way the one it was opened with — which asks no `beforeunload` of its initial
+    // about:blank, though a listener is on it by then (`opens`; Chrome 159, Firefox 162), as one after it does.
+    fn opened(&self) {
+        let mut t = self.lock();
+        t.opened_with = t.ongoing.get(&TOP).copied();
+    }
+    pub(crate) fn opens(&self, navigation: Option<u64>) -> bool {
+        navigation.is_some() && self.lock().opened_with == navigation
+    }
     // #clear: no entries at all, nor traversals queued, nor a document's URL.
     // (…a reset's: a fresh window's, what it knew of its opener and its documents gone with them)
     fn clear(&self) {
@@ -2125,6 +2175,9 @@ impl SessionHistory {
         t.starting_state = None;
         t.navigations.clear();
         t.ongoing.clear();
+        t.opened_with = None;
+        t.javascript.clear();
+        t.javascript_documents.clear();
         (t.closed, t.by_web_content, t.opening, t.popup_sandbox) = (false, false, false, 0);
         (t.popup, t.position) = (false, [0, 0]);
         t.opener_policy = crate::coop::Value::UnsafeNone;
@@ -2396,6 +2449,7 @@ pub(crate) fn define(native: magnus::RModule, ruby: &magnus::Ruby) -> Result<(),
     class.define_method("note_url_changes", method!(SessionHistory::note_url_changes, 1))?;
     class.define_method("flush_begin", method!(SessionHistory::flush_begin, 0))?;
     class.define_method("flush_end", method!(SessionHistory::flush_end, 0))?;
+    class.define_method("opened", method!(SessionHistory::opened, 0))?;
     class.define_method("page_navigation_ongoing?", method!(SessionHistory::is_page_navigation_ongoing, 1))?;
     class.define_method("hold_traversals", method!(SessionHistory::hold_traversals, 1))?;
     class.define_method("traversal_planned?", method!(SessionHistory::is_traversal_planned, 0))?;
@@ -2821,6 +2875,37 @@ mod tests {
         let third = h.begin_navigation(TOP);
         h.go_to(0);
         assert!(h.navigation_ongoing(TOP, third));
+    }
+
+    #[test]
+    fn a_javascript_urls_navigation_ends_none_and_is_ended_by_the_next_or_a_traversal() {
+        let h = history();
+        h.push(TOP, TOP, "/a".into(), false, Data::default());
+        let location = h.begin_navigation(TOP);
+        let first = h.lock().begin_javascript(TOP);
+        let second = h.lock().begin_javascript(TOP);
+        let frame = h.lock().begin_javascript(1);
+        assert!(h.navigation_ongoing(TOP, location));
+        assert!(h.lock().javascript_due(TOP, first));
+        assert!(h.lock().javascript_due(TOP, second));
+        h.begin_navigation(TOP);
+        assert!(!h.lock().javascript_due(TOP, first));
+        assert!(!h.lock().javascript_due(TOP, second));
+        assert!(h.lock().javascript_due(1, frame));
+        // (…one begun after it due, those before it none the more)
+        let third = h.lock().begin_javascript(TOP);
+        assert!(h.lock().javascript_due(TOP, third));
+        assert!(!h.lock().javascript_due(TOP, second));
+        h.lock().begin_traversal(TOP);
+        assert!(!h.lock().javascript_due(TOP, third));
+        // (…the document of a second one's string none while the first's is to come, unless another navigation ended that)
+        let document = h.lock().begin_javascript_document(1).unwrap();
+        assert_eq!(h.lock().begin_javascript_document(1), None);
+        assert!(h.lock().take_javascript_document(1, document));
+        let next = h.lock().begin_javascript_document(1).unwrap();
+        h.begin_navigation(1);
+        assert!(h.lock().begin_javascript_document(1).is_some());
+        assert!(!h.lock().take_javascript_document(1, next));
     }
 
     // A page's hyperlink is followed past a traversal within its document, and past none that makes another.
@@ -3287,6 +3372,14 @@ fn traversable_of(arena: &crate::dom::RealmArena, realm: i32) -> Option<(Arc<Mut
     }
     arena.window_history(realm).map(|(h, window)| (h.traversable.clone(), Some(window)))
 }
+// Whether the document of realm `realm`'s top-level traversable is being replaced by a navigation that goes on to an entry
+// after its own (`leaving`) — by none in place of it, a reload or a traversal.
+pub(crate) fn goes_on_from(arena: &crate::dom::RealmArena, realm: i32) -> bool {
+    traversable_of(arena, realm).is_some_and(|(t, _)| {
+        let t = lock(&t);
+        !t.restores && t.leaving.is_some_and(|(_, step)| step < t.state.current)
+    })
+}
 // The navigation of the navigable realm `realm`'s document is the active document of begun, its ongoing one now (HTML
 // "set the ongoing navigation", of its traversable: `Traversable::begin_navigation`) — or, `container` given, of that
 // container's child navigable in realm `realm`'s document (a frame's `src`): its number, 0 for a realm of no traversable
@@ -3329,8 +3422,26 @@ pub(crate) fn end_traversal_of(arena: &crate::dom::RealmArena, realm: i32) {
         lock(&t).end_traversal();
     }
 }
-pub(crate) fn navigation_ongoing_of(arena: &crate::dom::RealmArena, realm: i32, id: u64) -> bool {
-    traversable_of(arena, realm).map_or(id == 0, |(t, _)| lock(&t).navigation_ongoing(arena.realm_tree(realm).2, id))
+// …a `javascript:` URL's navigation of realm `realm`'s navigable begun (`Traversable::begin_javascript`): its number, 0 for a
+// realm of no traversable — and whether the one numbered `id` is still to run its script or make its document.
+pub(crate) fn begin_javascript_of(arena: &crate::dom::RealmArena, realm: i32) -> u64 {
+    traversable_of(arena, realm).map_or(0, |(t, _)| lock(&t).begin_javascript(arena.realm_tree(realm).2))
+}
+// …those begun so far ended.
+pub(crate) fn end_javascript_of(arena: &crate::dom::RealmArena, realm: i32) {
+    if let Some((t, _)) = traversable_of(arena, realm) {
+        lock(&t).javascript.remove(&arena.realm_tree(realm).2);
+    }
+}
+pub(crate) fn javascript_due_of(arena: &crate::dom::RealmArena, realm: i32, id: u64) -> bool {
+    traversable_of(arena, realm).map_or(id == 0, |(t, _)| lock(&t).javascript_due(arena.realm_tree(realm).2, id))
+}
+// …and a frame's navigation to the document its string makes (`Traversable::begin_javascript_document`).
+pub(crate) fn begin_javascript_document_of(arena: &crate::dom::RealmArena, realm: i32) -> Option<u64> {
+    traversable_of(arena, realm).map_or(Some(0), |(t, _)| lock(&t).begin_javascript_document(arena.realm_tree(realm).2))
+}
+pub(crate) fn take_javascript_document_of(arena: &crate::dom::RealmArena, realm: i32, id: u64) -> bool {
+    traversable_of(arena, realm).map_or(id == 0, |(t, _)| lock(&t).take_javascript_document(arena.realm_tree(realm).2, id))
 }
 // The session storage shed of the top-level traversable realm `realm`'s document is of (`session_storage`) — 0 for none (a
 // removed frame's document, a window's gone): no shed's, whose areas hold nothing (storage_areas.rs `area_key` takes

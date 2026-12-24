@@ -139,13 +139,13 @@ RSpec.describe 'a navigation into the scope of an activating service worker', :e
       expect(session.current_url).to eq('https://a.test/second')
     end
 
-    it "makes none a `javascript:` URL's navigation replaced" do
+    # (…which HTML "navigate" has it replace, and neither browser: session_history.rs `begin_javascript`)
+    it "makes one a `javascript:` URL's navigation was begun after" do
       session.execute_script("location.href = '/sw/first'")
       session.execute_script("location.href = 'javascript:void(document.title = \"JS\")'")
       expect(session).to have_title('JS')
       activate!
-      expect(session.has_title?('FROM-SW', wait: 0.5)).to be(false)
-      expect(session.current_url).to eq('https://a.test/reg')
+      expect(session).to have_title('FROM-SW')
     end
 
     # HTML "navigate": the page asked whether it may be unloaded first ("check if unloading is canceled", in parallel

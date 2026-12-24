@@ -674,35 +674,6 @@ impl RealmArena {
             None => false,
         }
     }
-    // …and the names they are reachable by (HTML §4.10.3 "supported property names"): element by element in tree
-    // order, its id, its name and then the past names map's for it, the oldest first — an empty one or one already
-    // given left out.
-    pub(crate) fn form_supported_names(&self, form: NodeId) -> Vec<Vec<u16>> {
-        let root = self.form_tree(form);
-        let past: &[(Vec<u16>, NodeId)] = self.form_past_names.get(&form).map_or(&[], Vec::as_slice);
-        let mut names: Vec<Vec<u16>> = Vec::new();
-        let mut given = std::collections::HashSet::new();
-        self.find_in_tree(root, |c, n| {
-            if c == root {
-                return false;
-            }
-            if self.is_form_named_candidate(form, c) {
-                for attr in ["id", "name"] {
-                    let value = n.get_attr_u16(attr).map(<[u16]>::to_vec).or_else(|| n.plain_attr(attr).map(|v| v.encode_utf16().collect()));
-                    if let Some(v) = value.filter(|v| !v.is_empty() && given.insert(v.clone())) {
-                        names.push(v);
-                    }
-                }
-            }
-            for (name, _) in past.iter().filter(|(_, el)| *el == c) {
-                if self.past_name_holds(form, c) && given.insert(name.clone()) {
-                    names.push(name.clone());
-                }
-            }
-            false
-        });
-        names
-    }
     // …and a fieldset's (its `elements`): its listed descendants in tree order, image buttons and nested fieldsets
     // included.
     pub(crate) fn fieldset_listed(&self, fieldset: NodeId) -> Vec<NodeId> {
@@ -1309,9 +1280,8 @@ impl RealmArena {
     // a hyperlink (an SVG one too) — an `<a>` with no `href` is none, which a summary or a label it is in still activates
     // past (WPT the-summary-element/anchor-without-link) — a button, an input of any type but hidden (HTML's input
     // activation behaviour, whatever its state's input activation behaviour is), the summary of its details, and a label with a
-    // labeled control. (A select has none; Chrome and Firefox, which follow a link past a button or a text input,
-    // depart from the HTML text here, which this follows.)
-    fn is_click_activatable(&self, id: NodeId) -> bool {
+    // labeled control. (A select has none. One that turns out to do nothing passes the click on: `activation_past`.)
+    pub(crate) fn is_click_activatable(&self, id: NodeId) -> bool {
         let Some(n) = self.get(id).filter(|n| n.kind == NodeKind::Element) else { return false };
         if n.is_hyperlink() {
             return true;

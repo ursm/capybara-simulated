@@ -54,9 +54,10 @@ const AUTOCAPITALIZE: u32 = 5;
 const AUTOCORRECT: u32 = 6;
 const SPELLCHECK: u32 = 7;
 const DRAGGABLE: u32 = 8;
-// The elements `tabIndex` defaults to 0 on (else -1): these HTML ones, an SVG `<a>`, and a summary that is its details'.
+// The elements `tabIndex` defaults to 0 on (else -1): these HTML ones, an SVG `<a>`, and a summary that is its details'. The
+// text's list has no audio or video, with `controls` or without: Chrome 159 and Firefox 162 answer 0 for both.
 // (…its local name as written: `createElementNS(HTML, "BUTTON")` is no button)
-const TABBABLE_BY_DEFAULT: [&str; 9] = ["a", "area", "button", "frame", "iframe", "input", "object", "select", "textarea"];
+const TABBABLE_BY_DEFAULT: [&str; 11] = ["a", "area", "audio", "button", "frame", "iframe", "input", "object", "select", "textarea", "video"];
 fn tab_index(arena: &crate::dom::RealmArena, id: crate::dom::NodeId) -> f64 {
     let Some(n) = arena.get(id) else { return -1.0 };
     let given = reflected(n.plain_attr("tabindex"), LONG, f64::NAN, 0.0, 0.0);

@@ -49,11 +49,10 @@ RSpec.describe 'document focus state' do
   end
 
   # DocumentOrShadowRoot's activeElement (HTML §6.6.4): the focused element retargeted against the root, none where that
-  # is in another tree, and — nothing focused — a document's body element, else its document element (the spec's step
-  # 6: a document with no body answers its root). Measured otherwise: Chrome 155 and Firefox 158 both answer null for
-  # `document.body.remove(); document.activeElement` (Firefox the root of an SVG document, Chrome null) — the spec's
-  # explicit step wins over both.
-  it 'retargets the focus against the root, and falls back to the body, then the document element' do
+  # is in another tree, and — nothing focused — a document's body element, else none of an `<html>` document (Chrome 159 and
+  # Firefox 162 both, over the spec's step, "If candidate has a document element, return that document element") and the
+  # root of another (the step, and Firefox; Chrome none).
+  it 'retargets the focus against the root, and falls back to the body, then to a root that is no html element' do
     s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset=utf-8><body>']] })
     s.visit '/'
     got = s.evaluate_script(<<~JS)
@@ -70,13 +69,15 @@ RSpec.describe 'document focus state' do
         input.blur();
         out.push(document.activeElement === document.body, outerRoot.activeElement);
         document.body.remove();
-        out.push(document.activeElement === document.documentElement);
+        out.push(document.activeElement);
         const parsed = new DOMParser().parseFromString('<p>', 'text/html');
         out.push(parsed.activeElement === parsed.body);
+        const svg = new DOMParser().parseFromString('<svg xmlns="http://www.w3.org/2000/svg"/>', 'image/svg+xml');
+        out.push(svg.activeElement === svg.documentElement);
         return out;
       })()
     JS
-    expect(got).to eq([true, true, true, nil, true, nil, true, true])
+    expect(got).to eq([true, true, true, nil, true, nil, nil, true, true])
   end
 
   # blur() on a delegatesFocus host unfocuses what it delegated to — one nested in another such host's shadow tree too,

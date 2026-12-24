@@ -168,6 +168,16 @@
 - `scrollIntoView()` of an element in a closed `<details>` or in `hidden="until-found"` scrolls nothing.
 - A page that reloads itself, or goes back, sends the `Sec-Fetch-Site` of the navigation that first led there:
   `cross-site` where another site's page did.
+- **A `javascript:` URL no longer cancels a navigation under way**, as in Chrome and Firefox: a handler of
+  `<a href="javascript:void(0)">` that sets `location` or submits a form gets where it goes.
+- A `location.reload()` a timer calls right after `location = url` was set reloads the page instead of going to the URL, as
+  in both browsers.
+- A fragment's element that a module script or a `DOMContentLoaded` listener adds is scrolled to.
+- `pagehide` and `unload` run in the page before its frames, those in the order they were made, and `window.open` works
+  in a `pagehide` handler of a page that goes on to another.
+- `document.close()` fires `DOMContentLoaded` before it returns, and `stop()` in a frame the `load` of the page it held up.
+- A `beforeunload` listener put on a pop-up right after `window.open(url)` isn't called for its going to that URL.
+- A page of a `Cross-Origin-Opener-Policy` that its `Content-Security-Policy: sandbox` sandboxes loads.
 
 ### Page APIs
 
@@ -178,6 +188,10 @@
   `requestAnimationFrame` callback is reported.
 - `innerText` separates table rows and cells by their computed `display`, and a changed `min`, `max`, `step`, `multiple`
   or `type` sanitizes an input's value.
+- `checkValidity()` and a form's submission validate each control as they reach it, so an `invalid` listener that fills in
+  or empties a later one is heeded.
+- `document.activeElement` is `null` in a page with no `<body>`, `tabIndex` is 0 for `<audio>` and `<video>`, and a form's
+  own property names leave out its controls'.
 - A CSS animation ends when its element is moved to where no rule names it.
 - **The Fullscreen API** works: `requestFullscreen()`, `exitFullscreen()`, `fullscreenElement`, their events and
   `:fullscreen`, in a frame too (`allowfullscreen`).
@@ -211,6 +225,9 @@
 - A file saved from a `blob:` URL is saved though the page revokes the URL as soon as it has clicked the link.
 - A window opened by a link, a form or `window.open(url)` whose URL turns out to be a download is closed again, so
   `window_opened_by` finds none.
+- **`focus()` leaves an element that is in view where it is**, and centres one that isn't; a `<textarea>` scrolls to its caret.
+- **A click on a button or a text field in a link follows the link**, unless the button does something of its own.
+- `blur()` of a field in a frame leaves the focus in the frame.
 - `submit` on a `<form>` element itself submits it, and a form whose action is `mailto:` is handed off instead of raising.
 - Tab stops at a frame with nothing focusable in it, and deleting next to a frame in an editor removes the frame alone.
 - Tab past the last field leaves the page, its `<body>` the active element, and stops at the buttons and fields in an

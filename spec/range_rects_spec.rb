@@ -110,6 +110,90 @@ RSpec.describe 'range rects' do
     expect(got).to eq([['#text', 5], ['#text', 5], ['#text', 1], ['DIV', 2]])
   end
 
+  # (…on a line of preserved spaces alone too, whose places are each past a space: the points Chrome 159's and Firefox
+  # 162's, `[3, 4, 5, 6]` for each)
+  it 'puts a caret between the spaces of a line that is nothing but preserved ones' do
+    body = '<!DOCTYPE html><textarea id=t style="position:absolute;left:0;top:0;border:0;padding:0;font:16px/20px monospace;width:200px;height:200px"></textarea>'
+    got = with_simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [body]] }) do |session|
+      session.visit '/'
+      textarea = session.find('#t')
+      ["ab\n   ", "ab\n   \ncd"].map {|text|
+        session.execute_script('t.value = arguments[0]', text)
+        points = session.evaluate_script('[0, 8, 17, 60].map((x) => document.caretPositionFromPoint(x, 30).offset)')
+        moves = [:home, :end].map {|key|
+          session.execute_script('t.setSelectionRange(5, 5)')
+          textarea.send_keys(key)
+          session.evaluate_script('t.selectionStart')
+        }
+        [points, moves]
+      }
+    end
+    expect(got).to eq([[[3, 4, 5, 6], [3, 6]]] * 2)
+  end
+
+  # (…from the right in a right-to-left one, on the lines before any text, and where the value has none: Chrome 159 and
+  # Firefox 162 alike)
+  it 'puts a caret on the lines of a textarea that hold no text, wherever they are' do
+    body = '<!DOCTYPE html><textarea id=t style="position:absolute;left:0;top:0;border:0;padding:0;font:16px/20px monospace;width:200px;height:200px"></textarea>'
+    got = with_simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [body]] }) do |session|
+      session.visit '/'
+      [["ab\n   ", 'rtl', 30], ["\n   \nab", 'ltr', 10], ["\n   \nab", 'ltr', 30], ["   \n  ", 'ltr', 10], ["   \n  ", 'ltr', 30]].map {|text, dir, y|
+        session.execute_script('t.value = arguments[0]; t.dir = arguments[1]', text, dir)
+        session.evaluate_script('[2, 12, 60, 180, 190, 198].map((x) => document.caretPositionFromPoint(x, arguments[0]).offset)', y)
+      }
+    end
+    expect(got).to eq([[6, 6, 6, 5, 4, 3], [0] * 6, [1, 2, 4, 4, 4, 4], [0, 1, 3, 3, 3, 3], [4, 5, 6, 6, 6, 6]])
+  end
+
+  # (…aligned as its other lines are, and in the frame of a vertical one: Chrome 159 and Firefox 162 alike)
+  it "puts a caret on a textarea's lines of spaces as they are aligned, and in a vertical one along it" do
+    got = with_simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><body style="margin:0"><textarea id=t></textarea>']] }) do |session|
+      session.visit '/'
+      session.evaluate_script(<<~'JS')
+        [['text-align:right', 'ab\n   \ncd', [[165, 30], [181, 30], [198, 30]]], ['text-align:center', 'ab\n   \ncd', [[80, 30], [95, 30], [120, 30]]],
+         ['writing-mode:vertical-rl', '\nab', [[5, 5], [100, 5], [150, 100], [190, 5]]]].map(([style, value, points]) => {
+          t.style.cssText = 'display:block;border:0;padding:0;font:16px/20px monospace;width:200px;height:200px;' + style;
+          t.value = value;
+          return points.map(([x, y]) => document.caretPositionFromPoint(x, y).offset);
+        })
+      JS
+    end
+    expect(got).to eq([[3, 4, 6], [3, 4, 6], [3, 3, 3, 0]])
+  end
+
+  # (…the spaces of a `pre-line` line collapse, its place past them, and a placeholder's lines hold no place of the value:
+  # Chrome 159 and Firefox 162 alike)
+  it "puts a caret past a line's collapsed spaces, and none in a placeholder" do
+    got = with_simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><body style="margin:0;font:16px/20px monospace"><div id=e contenteditable style="white-space:pre-line;width:200px;height:100px"></div><textarea id=t placeholder="&#10;&#10;" style="display:block;border:0;padding:0;font:16px/20px monospace"></textarea>']] }) do |session|
+      session.visit '/'
+      session.execute_script("e.append('ab\\n  \\n\\ncd')")
+      offset = ->(y) { session.evaluate_script('document.caretPositionFromPoint(9, arguments[0]).offset', y) }
+      moves = [:up, :down].map {|key|
+        session.execute_script('getSelection().collapse(e.firstChild, 5)')
+        session.find('#e').send_keys(key)
+        session.evaluate_script('getSelection().focusOffset')
+      }
+      [offset.(30), moves, offset.(125)]
+    end
+    expect(got).to eq([5, [0, 6], 0])
+  end
+
+  it 'finds the places of such a line in each of the text nodes its spaces are of' do
+    body = '<!DOCTYPE html><div id=e contenteditable style="position:absolute;left:0;top:0;font:16px/20px monospace;white-space:pre-wrap"></div>'
+    got = with_simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [body]] }) do |session|
+      session.visit '/'
+      session.evaluate_script(<<~'JS')
+        (() => {
+          const nodes = ['ab\n ', '  \ncd'].map((text) => e.appendChild(document.createTextNode(text)));
+          const points = [0, 11, 21, 60].map((x) => { const p = document.caretPositionFromPoint(x, 30); return [nodes.indexOf(p.offsetNode), p.offset]; });
+          const lefts = [[0, 3], [0, 4], [1, 1], [1, 2]].map(([n, at]) => { const r = document.createRange(); r.setStart(nodes[n], at); return Math.round(r.getBoundingClientRect().left / 9.6); });
+          return [points, lefts];
+        })()
+      JS
+    end
+    expect(got).to eq([[[0, 3], [0, 4], [1, 1], [1, 2]], [0, 1, 2, 3]])
+  end
+
   # The space a line starts with is no part of it — beside a float, after an indent, or inside the opening edge of an inline
   # box — where one after a letter is, whatever edge comes between. (Chrome and Firefox, `[x, width]`.)
   it 'leaves out the space a line starts with, wherever the line starts' do

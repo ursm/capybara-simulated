@@ -98,7 +98,7 @@ fn controller(partition: u64, url: &str, origin: Option<&str>, control: Control<
 
 // The order a navigation's commit replaces the document its navigable is at, one for the page, a window and a frame
 // (browser.rb `commit_steps`): the document it leaves unloaded with its descendants first (HTML "unload a document and
-// its descendants": each child navigable's document before its own — unload_walks.rs), as `pagehide` and `unload` run
+// its descendants", in the browsers' order, each before its frames' — unload_walks.rs), as `pagehide` and `unload` run
 // in it while it is fully active still; then its controls' state saved to the entry it leaves, as its handlers left it
 // (HTML "save persisted state", the active entry's, before the next is activated); then the traversable's document
 // state the next document's (its target name — `window.name` — the next one's) and the traversals the leaving document

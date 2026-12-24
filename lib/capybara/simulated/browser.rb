@@ -7165,8 +7165,12 @@ module Capybara
         case command
         when 'flush'
           host.started = true
-          flush_outgoing_page_init if (flushing = @timers_active)
-          flushing
+          return unless @timers_active
+
+          # (…nil where what an earlier flush planned is being taken: this one goes on whatever its own plans, which are
+          # let go — `restore_flushed_nav_intents` — so a page whose every task navigates again gets somewhere)
+          flush_outgoing_page_init
+          @runtime.call('flushedReload') == true unless @restoring_flushed_nav_intents
         when 'prompt'
           host.started = true
           navigation_prompt(host)
@@ -7973,6 +7977,7 @@ module Capybara
       def plan_window_realm_navigation(realm, url, initiator, activated, policy = '')
         window_history(realm).opening = true
         @runtime.realm_call(realm, 'navigateFrom', url.to_s, initiator.to_i, policy, activated)
+        window_history(realm)&.opened
       end
 
       # …or, opened at about:blank — `url`, a fragment of it its own; none for '' — its initial about:blank at that URL (HTML's
@@ -8112,12 +8117,13 @@ module Capybara
         nil
       end
       # The document-teardown pair (pagehide+unload), this window AND its nested
-      # frames, theirs first — fired as a navigation replaces the page's document
+      # frames, its own first — fired as a navigation replaces the page's document
       # (`boot_response_into_ctx`), and by the Driver before an explicitly-closed aux
       # window's VM is parked/disposed (redirect-keepalive "[new window][unload]").
       # (…at no page nothing has touched, where nothing listens)
-      def fire_document_teardown
-        @runtime.call('fireWindowUnloadDeep') unless @runtime.page_untouched?
+      # (…`closing` as its window closes: unload_walks.rs `Teardown`)
+      def fire_document_teardown(closing: false)
+        @runtime.call('fireWindowUnloadDeep', closing) unless @runtime.page_untouched?
       rescue StandardError
         nil
       end
@@ -8208,7 +8214,7 @@ module Capybara
       # …and that close: its document unloaded and its traversable closed at once (HTML "close a top-level traversable"),
       # what a window its script opened reads of its opener after (navigables.rs `opener_now`).
       def close!
-        fire_document_teardown
+        fire_document_teardown(closing: true)
         @session_history.close!
       end
       # …and, its window closed while windows `window.open` made in its isolate are open still — whose host it is kept

@@ -221,15 +221,14 @@ RSpec.describe 'the session history of each traversable', :app_answers_every_hos
       end
     end
 
-    # (…the ongoing navigation of the window, which a later one replaces: "if targetNavigable's ongoing navigation is no
-    # longer navigationId, then return")
-    it 'runs none a later navigation replaced, and replaces an earlier one' do
+    # (…"if targetNavigable's ongoing navigation is no longer navigationId, then return" — but an earlier one goes on, in
+    # Chrome 159 and Firefox 162, where HTML "navigate" has it ended: session_history.rs `begin_javascript`)
+    it 'runs none a later navigation replaced, and replaces none' do
       session.execute_script("window.w = window.open('/a')")
       session.execute_script("w.location = 'javascript:void(document.title = \"ran\")'; w.location = '/c'")
       expect(read('[w.document.title, w.location.pathname]')).to eq(['c', '/c'])
       session.execute_script("w.location = '/d'; w.location = 'javascript:void(document.title = \"ran\")'")
-      expect(read('[w.document.title, w.location.pathname]')).to eq(['ran', '/c'])
-      expect(hits('/d')).to eq(0)
+      expect(read('[w.document.title, w.location.pathname]')).to eq(['d', '/d'])
     end
   end
 
