@@ -268,6 +268,9 @@ fn load_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     crate::pointer::set_hovered(arena, doc, None);
     crate::sheet_owners::forget_cascade_key(arena, cid);
     arena.generations.bump(crate::dom::GEN_CASCADE);
+    if arena.document_states.lifecycle(doc).generation() != 0 {
+        arena.document_succeeded(cid);
+    }
     let states = &mut arena.document_states;
     states.load_anew(doc, pending.last_modified);
     let generation = states.next_generation();
@@ -393,6 +396,9 @@ fn open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_
         arena.set_state(doc, state & !crate::dom::STATE_INITIAL_ABOUT_BLANK);
     }
     let own = arena.realm_document(cid) == Some(doc);
+    if own {
+        crate::session_history::frames_written_anew(arena, cid);
+    }
     // (…the container whose navigable's active document it is, which another's load does not mute)
     let container = arena.live_container(cid).filter(|&c| own && arena.frame_realm(c) == Some(cid));
     let muted = container.is_some_and(|c| arena.frame_nav_has(c, crate::frame_navigation::LOAD_IN_PROGRESS));

@@ -906,7 +906,7 @@ mod tests {
         // (…a GET's none; a navigation no document began none either)
         let get = fetch(nav("GET", "http://a.test/x", "http://a.test/page"), true);
         assert_eq!(header(&get.request_headers(&get.st.borrow(), 0.0), "HTTP_ORIGIN"), None);
-        let users = fetch(Nav { initiator: None, ..nav("POST", "http://a.test/x", "http://a.test/page") }, false);
+        let users = fetch(Nav { initiator: None, site_from: None, ..nav("POST", "http://a.test/x", "http://a.test/page") }, false);
         let headers = users.request_headers(&users.st.borrow(), 0.0);
         assert_eq!(header(&headers, "HTTP_ORIGIN"), None);
         assert_eq!(header(&headers, "HTTP_SEC_FETCH_SITE").as_deref(), Some("none"));

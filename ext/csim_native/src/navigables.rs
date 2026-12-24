@@ -996,6 +996,11 @@ impl RealmArena {
     pub(crate) fn at_initial_about_blank(&self, realm: i32) -> bool {
         self.navigables.firsts.contains(&realm) && self.realm_state(realm).is_some_and(|s| crate::url_ops::url_matches_about_blank(s.location.href()))
     }
+    // …another document loading into realm `realm` in the place of the one it had: that of a string its `javascript:` `src`
+    // came to, or of a navigation that keeps its Window.
+    pub(crate) fn document_succeeded(&mut self, realm: i32) {
+        self.navigables.firsts.remove(&realm);
+    }
     // The child navigable of container `container`, by its number (`Child::id`) — none for an element that has none.
     pub(crate) fn child_navigable(&self, container: NodeId) -> Option<u32> {
         self.navigables.children.get(&container).map(|c| c.id)

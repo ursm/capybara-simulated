@@ -38,6 +38,8 @@ RSpec.describe 'the frames of a page a traversal makes again' do
                HTML
              when '/nest' then '<iframe id="outer" src="/inner"></iframe>'
              when '/inner' then '<iframe id="in" src="/a"></iframe>'
+             when '/written'
+               '<script>onload = () => setTimeout(() => { document.open(); document.write("<iframe src=/a></iframe>"); document.close() })</script>'
              when '/linking' then '<iframe id="linker" src="/link" referrerpolicy="no-referrer"></iframe>'
              when '/link' then '<a href="/b">on</a>'
              when '/a', '/b', '/pushed' then "<input id='field'><p style='height: 3000px'>#{env['PATH_INFO']}"
@@ -140,5 +142,17 @@ RSpec.describe 'the frames of a page a traversal makes again' do
     session.go_back
     expect(session.evaluate_script('[frames[0].location.pathname, frames[0].document.referrer]')).to eq(['/b', 'http://www.example.com/link'])
     expect(sent.select {|path,| path == '/b' }).to eq([['/b', 'http://www.example.com/link']] * 2)
+  end
+
+  # (…one a script opened a document to write no parser's of the page: Chrome and Firefox load its `src`)
+  it 'loads anew a frame written into a document a script opened' do
+    session.visit '/written'
+    expect(session).to have_css('iframe')
+    session.execute_script('frames[0].location.href = "/b"')
+    expect(session.evaluate_script('frames[0].location.pathname')).to eq('/b')
+    session.visit '/elsewhere'
+    session.go_back
+    expect(session).to have_css('iframe')
+    expect(session.evaluate_script('frames[0].location.pathname')).to eq('/a')
   end
 end

@@ -3050,7 +3050,7 @@ mod tests {
             h.push(TOP, TOP, "/top".into(), false, Data::default());
             h.seed(1, TOP, "/f".into());
             h.seed(2, 1, "/a".into());
-            h.push(2, 1, "/b".into(), false, Data::default());
+            h.push(2, 1, "http://a.test/b".into(), false, Data::default());
             let mut t = h.lock();
             for nested in t.state.docs.values_mut().flatten().filter(|n| n.navigable == 2) {
                 nested.place = Some(place(0));
@@ -3061,7 +3061,7 @@ mod tests {
             let taken = t.adopt(4, 1, &place(0)).map(|e| e.0);
             (taken, t.state.list(4, t.build).map(Vec::len), t.state.used_steps().len())
         };
-        assert_eq!(made(true), (Some("/b".to_owned()), Some(2), 2));
+        assert_eq!(made(true), (Some("http://a.test/b".to_owned()), Some(2), 2));
         assert_eq!(made(false), (None, None, 2));
     }
 
@@ -3656,6 +3656,13 @@ fn left_frame_entry(arena: &crate::dom::RealmArena, realm: i32) -> Option<(u64, 
 // `nav` (`Traversable::adopt`).
 pub(crate) fn restores_frames_of(arena: &crate::dom::RealmArena, cid: i32) -> bool {
     traversable_and_navigable(arena, cid).is_some_and(|(traversable, nav)| lock(&traversable).restored.contains(&nav))
+}
+// …realm `cid`'s document opened by a script (HTML document open steps): the frames written into it from here are new
+// ones, none of its page's (Chrome and Firefox load their `src`).
+pub(crate) fn frames_written_anew(arena: &crate::dom::RealmArena, cid: i32) {
+    if let Some((traversable, nav)) = traversable_and_navigable(arena, cid) {
+        lock(&traversable).restored.remove(&nav);
+    }
 }
 pub(crate) fn adopt_nested_history(arena: &crate::dom::RealmArena, cid: i32, nav: u32, place: &FramePlace) -> Option<(String, Arc<Data>)> {
     let (traversable, parent) = traversable_and_navigable(arena, cid)?;
