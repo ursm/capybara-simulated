@@ -475,6 +475,10 @@ struct Traversable {
     // sandboxed document that opened it, where they propagate to the windows it opens), which every document of it is
     // sandboxed by (`popup_sandbox_of`).
     popup_sandbox: u32,
+    // Whether its browsing context is a popup window's (HTML "is popup"), and the position on the screen its window was
+    // opened at: what `window.open`'s features asked for (navigables.rs `popup_requested`, `features_position`).
+    popup: bool,
+    position: [i32; 2],
     // The URL of the document its top-level navigable is at, a traversable a Browser hosts (the page's): the host's to
     // say as a navigation commits a document, its document's own to change by its URL and history update steps
     // (`pushState`, `replaceState`, a fragment navigation: `history_update`) — none before the first, nor for a window
@@ -2015,6 +2019,7 @@ impl SessionHistory {
         t.navigations.clear();
         t.ongoing.clear();
         (t.closed, t.by_web_content, t.popup_sandbox) = (false, false, 0);
+        (t.popup, t.position) = (false, [0, 0]);
         t.opener_policy = crate::coop::Value::UnsafeNone;
         t.queued.clear();
         t.flush_mark = None;
@@ -2047,6 +2052,11 @@ impl SessionHistory {
     // #popup_sandbox = flags: the sandboxing flags it was made with (`popup_sandbox`).
     pub(crate) fn set_popup_sandbox(&self, flags: u32) {
         self.lock().popup_sandbox = flags;
+    }
+    // #open_as(popup, left, top): the window `window.open`'s features asked for (`popup`, `position`).
+    fn open_as(&self, popup: bool, left: i32, top: i32) {
+        let mut t = self.lock();
+        (t.popup, t.position) = (popup, [left, top]);
     }
     // #loopback_stand_in = on (`loopback_stand_in`).
     fn set_loopback_stand_in(&self, on: bool) {
@@ -2240,6 +2250,7 @@ pub(crate) fn define(native: magnus::RModule, ruby: &magnus::Ruby) -> Result<(),
     class.define_method("ask_close", method!(SessionHistory::ask_close, 0))?;
     class.define_method("keep_open", method!(SessionHistory::keep_open, 0))?;
     class.define_method("by_web_content=", method!(SessionHistory::set_by_web_content, 1))?;
+    class.define_method("open_as", method!(SessionHistory::open_as, 3))?;
     class.define_method("popup_sandbox=", method!(SessionHistory::set_popup_sandbox, 1))?;
     class.define_method("opener_policy=", method!(SessionHistory::set_opener_policy, 1))?;
     class.define_method("opener_policy", method!(SessionHistory::opener_policy, 0))?;
@@ -3085,6 +3096,8 @@ fn plan_on(t: &mut Traversable, planned: Planned) {
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     crate::dom::register(scope, ns, "setSessionHistory", set_session_history);
     crate::dom::register(scope, ns, "sessionStorageShed", session_storage_shed_op);
+    crate::dom::register(scope, ns, "windowPopup", window_popup_op);
+    crate::dom::register(scope, ns, "windowPosition", window_position_op);
     crate::dom::register(scope, ns, "historyLength", history_length_op);
     crate::dom::register(scope, ns, "historyTraverse", history_traverse_op);
     crate::dom::register(scope, ns, "navigableTraversing", navigable_traversing_op);
@@ -3182,6 +3195,17 @@ pub(crate) fn session_storage_of(arena: &crate::dom::RealmArena, realm: i32) -> 
 // …and its popup sandboxing flag set (`Traversable::popup_sandbox`), none for a realm of none.
 pub(crate) fn popup_sandbox_of(arena: &crate::dom::RealmArena, realm: i32) -> u32 {
     traversable_of(arena, realm).map_or(0, |(t, _)| lock(&t).popup_sandbox)
+}
+// __dom.windowPopup() -> whether the calling realm's top-level browsing context is a popup window's (`Traversable::popup`),
+// false for one of none; __dom.windowPosition(axis) -> its window's on the screen, left (axis 0) or top (1).
+fn window_popup_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
+    rv.set_bool(traversable_of(&crate::dom::dom(scope).arena, cid).is_some_and(|(t, _)| lock(&t).popup));
+}
+fn window_position_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let axis = args.get(0).uint32_value(scope).unwrap_or(0) as usize;
+    let cid = crate::dom::realm_id(scope);
+    rv.set_int32(traversable_of(&crate::dom::dom(scope).arena, cid).map_or(0, |(t, _)| lock(&t).position[axis & 1]));
 }
 // __dom.sessionStorageShed(realm) -> realm `realm`'s (storage.js: the realm whose global's area it is, whichever realm's
 // method runs).

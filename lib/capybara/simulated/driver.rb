@@ -1005,9 +1005,13 @@ module Capybara
           planned:        true
         )
         window = window_browser(handle)
-        # (…its content area the size its features asked for, the default's for a dimension they left at 0)
-        size = made['size']
-        window.set_viewport(size[0] || window.viewport_width, size[1] || window.viewport_height) if size && window
+        # (…a popup window or not, at the position its features asked for, its content area the size they did — the
+        # default's for a dimension they left at 0)
+        if window
+          window.traversable.open_as(made['popup'], *made['position'])
+          size = made['size']
+          window.set_viewport(size[0] || window.viewport_width, size[1] || window.viewport_height) if size
+        end
         window.realm if window.is_a?(RealmWindow)
       end
 

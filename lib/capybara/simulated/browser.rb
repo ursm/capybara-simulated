@@ -8041,7 +8041,9 @@ module Capybara
         realm = window_realm_made(key) or return
         @runtime.dispose_frame_realm_tree(realm)
       end
-      # The top-level traversable of window realm `realm`, whose navigation response left its browsing context group for a
+      # Its top-level traversable: its session history, and what it was made with.
+      def window_traversable(realm) = window_history(realm)
+      # …of window realm `realm`, whose navigation response left its browsing context group for a
       # Browser of its own (Driver#move_window_to_new_group) — kept by the switch, which replaces the browsing context, not
       # the traversable: its session history, its target name, its session storage, the sandboxing its documents are made
       # with — handed over (navigables.rs `release_window_history`): the handle that owns it from now on.

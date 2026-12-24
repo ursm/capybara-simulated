@@ -61840,6 +61840,219 @@ html/browsers/the-window-object/open-close/open_fires_resize.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+html/browsers/the-window-object/window-open-popup-behavior.html:
+- name: ",noopener,noreferrer,popup (expect tab)"
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: location=yes,menubar=yes,scrollbars=yes,noopener (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: location=yes,menubar=yes,scrollbars=yes,noopener,noreferrer,popup (expect
+    tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: location=yes,menubar=yes,scrollbars=yes,noreferrer (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: location=yes,scrollbars=yes,status=yes,noopener (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: location=yes,scrollbars=yes,status=yes,noopener,noreferrer,popup (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: location=yes,scrollbars=yes,status=yes,noreferrer (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: location=yes,toolbar=yes,menubar=yes,noopener (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: location=yes,toolbar=yes,menubar=yes,noopener,noreferrer,popup (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: location=yes,toolbar=yes,menubar=yes,noreferrer (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: location=yes,toolbar=yes,menubar=yes,resizable=yes,scrollbars=yes,status=yes,noopener,noreferrer,popup
+    (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: location=yes,toolbar=yes,status=yes,noopener (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: location=yes,toolbar=yes,status=yes,noopener,noreferrer,popup (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: location=yes,toolbar=yes,status=yes,noreferrer (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: menubar=yes,resizable=yes,scrollbars=yes,noopener (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: menubar=yes,resizable=yes,scrollbars=yes,noopener,noreferrer,popup (expect
+    tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: menubar=yes,resizable=yes,scrollbars=yes,noreferrer (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: resizable=yes,scrollbars=yes,status=yes,noopener (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: resizable=yes,scrollbars=yes,status=yes,noopener,noreferrer,popup (expect
+    tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: resizable=yes,scrollbars=yes,status=yes,noreferrer (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: toolbar=yes,menubar=yes,resizable=yes,noopener (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: toolbar=yes,menubar=yes,resizable=yes,noopener,noreferrer,popup (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: toolbar=yes,menubar=yes,resizable=yes,noreferrer (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: toolbar=yes,resizable=yes,status=yes,noopener (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: toolbar=yes,resizable=yes,status=yes,noopener,noreferrer,popup (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: toolbar=yes,resizable=yes,status=yes,noreferrer (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
 html/browsers/the-window-object/window-reuse-in-nested-browsing-contexts.tentative.html:
 - name: after the first iframe load event, navigate iframe with initial src == "".
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux

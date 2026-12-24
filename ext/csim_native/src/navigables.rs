@@ -1651,7 +1651,7 @@ pub(crate) fn target_keyword(target: &str) -> u32 {
 }
 // The window open steps' features (HTML §7.2.2.1): `features` tokenized ("tokenize the features") — a name and a value
 // each, ASCII-lowercased, between feature separators (ASCII whitespace, `=` and `,`), a later one of a name replacing
-// the earlier — and what it sets: OPEN_NOOPENER where `noopener` is set or `noreferrer` is, which implies it,
+// the earlier, a legacy alias its feature's name ("normalize a feature name") — and what it sets: OPEN_NOOPENER where `noopener` is set or `noreferrer` is, which implies it,
 // OPEN_NOREFERRER where `noreferrer` is ("check if a window feature is set": its value parsed as a boolean feature).
 pub(crate) const OPEN_NOOPENER: u32 = 1;
 pub(crate) const OPEN_NOREFERRER: u32 = 2;
@@ -1662,7 +1662,14 @@ fn tokenize_features(features: &str) -> HashMap<String, String> {
     while !rest.is_empty() {
         rest = rest.trim_start_matches(separator);
         let end = rest.find(separator).unwrap_or(rest.len());
-        let name = rest[..end].to_ascii_lowercase();
+        let name = match rest[..end].to_ascii_lowercase().as_str() {
+            "screenx" => "left",
+            "screeny" => "top",
+            "innerwidth" => "width",
+            "innerheight" => "height",
+            name => name,
+        }
+        .to_owned();
         rest = &rest[end..];
         // (…the separators up to its `=`, one that is no separator or a `,` ending its name's: a name with no value)
         let to_eq = rest.find(|c: char| c == '=' || c == ',' || !separator(c)).unwrap_or(rest.len());
@@ -1702,16 +1709,33 @@ fn features_set(tokens: &HashMap<String, String>) -> u32 {
     }
 }
 // The size a new window's content area is asked for (CSSOM View "set up browsing context features"): each dimension
-// `width` / `innerWidth`, `height` / `innerHeight` parsed as an integer — "If this is an error, set x to 0" — and the
+// `width`, `height` parsed as an integer — "If this is an error, set x to 0" — and the
 // window resized by it only "If x is not 0" (a value at least 100: "clamped to … a minimum of 100"): one left out, 0 or no
 // integer keeps the user agent's default (Firefox, `width=500` alone: 500 × its default height). None for neither.
 fn features_size(tokens: &HashMap<String, String>) -> Option<(Option<u32>, Option<u32>)> {
-    let dimension = |names: [&str; 2]| {
-        let value = names.iter().find_map(|n| tokens.get(*n)).and_then(|v| crate::validity::parse_html_integer(v)).unwrap_or(0);
-        (value != 0).then(|| value.clamp(100, i64::from(u32::MAX)) as u32)
-    };
-    let size = (dimension(["width", "innerwidth"]), dimension(["height", "innerheight"]));
+    let dimension = |name| Some(feature_integer(tokens, name)).filter(|&n| n != 0).map(|n| n.clamp(100, i64::from(u32::MAX)) as u32);
+    let size = (dimension("width"), dimension("height"));
     (size.0.is_some() || size.1.is_some()).then_some(size)
+}
+// …and the position its window is asked for, the screen's corner where a coordinate is left out or no integer.
+fn features_position(tokens: &HashMap<String, String>) -> [i32; 2] {
+    ["left", "top"].map(|name| feature_integer(tokens, name).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32)
+}
+fn feature_integer(tokens: &HashMap<String, String>, name: &str) -> i64 {
+    tokens.get(name).and_then(|v| crate::validity::parse_html_integer(v)).unwrap_or(0)
+}
+// Whether the features ask for a popup window ("check if a popup window is requested"): `popup` as it says, else any
+// feature given (`noopener` and `noreferrer` are none of them) but for those that ask for all of a browser's interface.
+fn popup_requested(tokens: &HashMap<String, String>) -> bool {
+    if tokens.keys().all(|name| name == "noopener" || name == "noreferrer") {
+        return false;
+    }
+    if tokens.contains_key("popup") {
+        return feature_set(tokens, "popup");
+    }
+    let set = |name| feature_set(tokens, name);
+    let resizable = !tokens.contains_key("resizable") || set("resizable");
+    !((set("location") || set("toolbar")) && set("menubar") && resizable && set("scrollbars") && set("status"))
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
@@ -2078,7 +2102,8 @@ fn new_window_members<'s>(scope: &mut v8::PinScope<'s, '_>, window: &NewWindow) 
 //   document's browsing context its opener from here on (step 16.2, `set_opener`);
 // - `made`, for "new": the window the host makes — `opener`, `name`, `sandbox` (`NewWindow`, with its opener unless the
 //   features say `noopener`), `noreferrer` whether its navigation sends no Referer, `size` what the features ask its
-//   content area to be ([width, height], each null for the default: `features_size` — null for neither), `activated`
+//   content area to be ([width, height], each null for the default: `features_size` — null for neither), `position`
+//   where they ask it on the screen (`features_position`), `popup` whether they ask for a popup window, `activated`
 //   whether the calling window had transient activation, which choosing it consumed, `url` the URL the host opens it
 //   at — none ('') for a `javascript:` URL, whose script its initial about:blank runs where the calling document may
 //   (focus_update.rs `windowOpened`), no document of its own made.
@@ -2135,6 +2160,8 @@ fn window_open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
                 let size = [w, h].map(|d| d.map_or(null, |d| v8::Integer::new_from_unsigned(scope, d).into()));
                 v8::Array::new_with_elements(scope, &size).into()
             });
+            let position = features_position(&tokens).map(|c| v8::Integer::new(scope, c).into());
+            let position = v8::Array::new_with_elements(scope, &position).into();
             let [opener, name, sandbox] = new_window_members(scope, &window);
             let members = [
                 opener,
@@ -2142,6 +2169,8 @@ fn window_open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
                 sandbox,
                 ("noreferrer", v8::Boolean::new(scope, set & OPEN_NOREFERRER != 0).into()),
                 ("size", size),
+                ("position", position),
+                ("popup", v8::Boolean::new(scope, popup_requested(&tokens)).into()),
                 ("activated", v8::Boolean::new(scope, activated).into()),
                 ("url", v8::String::new(scope, if url.starts_with("javascript:") { "" } else { &url }).unwrap().into()),
             ];
@@ -2761,6 +2790,19 @@ mod tests {
         assert_eq!(target_keyword("frame"), TARGET_NAME);
     }
 
+    #[test]
+    fn a_popup_window_is_requested_by_any_feature_but_a_whole_browsers() {
+        let popup = |features| popup_requested(&tokenize_features(features));
+        assert!(!popup("") && !popup("noopener,noreferrer") && !popup("popup=0,location=no"));
+        assert!(popup("popup") && popup("noopener,popup") && popup("location=yes") && popup("resizable") && popup("left=0"));
+        assert!(!popup("location,menubar,scrollbars,status") && !popup("toolbar,menubar,resizable,scrollbars,status"));
+        assert!(popup("location,menubar,resizable=no,scrollbars,status") && popup("location,menubar,scrollbars"));
+    }
+    #[test]
+    fn the_window_is_asked_at_a_position_by_either_name() {
+        assert_eq!(features_position(&tokenize_features("left=141, screenY = -3")), [141, -3]);
+        assert_eq!(features_position(&tokenize_features("top=x")), [0, 0]);
+    }
     #[test]
     fn the_open_features_are_tokenized_and_their_booleans_parsed() {
         assert_eq!(open_features(""), 0);
