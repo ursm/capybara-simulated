@@ -82,9 +82,9 @@ RSpec.describe 'CSSOM bindings' do
       out.push(list.length - before);
       return out;
     JS
-    # (A constructed sheet's location is its document's base URL, CSSOM's "create a constructed CSSStyleSheet" says;
-    # Chrome and Firefox — measured — answer null.)
-    expect(out).to eq(['print', true, 'http://www.example.com/', 'NotAllowedError', 2, -1, 'i { color: green; }', 2, 'b', 'screen', 'SyntaxError', 1])
+    # (A constructed sheet's `href` is null, as Chrome and Firefox have it, where CSSOM's "create a constructed
+    # CSSStyleSheet" sets its location to its document's base URL.)
+    expect(out).to eq(['print', true, nil, 'NotAllowedError', 2, -1, 'i { color: green; }', 2, 'b', 'screen', 'SyntaxError', 1])
   end
 
   # A declaration block is the interface of its kind: an element's, a style rule's and a computed style a

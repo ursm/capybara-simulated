@@ -61,6 +61,24 @@ RSpec.describe 'Blob and File bindings' do
     ])
   end
 
+  # A SharedArrayBuffer, no member of the unions a Blob's parts, `send()` and `sendBeacon()` take, is a TypeError in Chrome
+  # and Firefox, where IDL has the string member take any object left over; a Response's body Chrome takes, Firefox not:
+  # the text's string.
+  it 'refuses a SharedArrayBuffer rather than stringify it' do
+    session.visit '/'
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const shared = new WebAssembly.Memory({initial: 1, maximum: 1, shared: true}).buffer;
+        const thrown = (f) => { try { f(); return 'ok'; } catch (e) { return e.name; } };
+        return [
+          () => new Blob([shared]), () => new File([shared], 'f'), () => navigator.sendBeacon('/', shared),
+          () => new XMLHttpRequest().send(shared), () => new FontFace('f', shared), () => new Response(shared)
+        ].map(thrown);
+      })()
+    JS
+    expect(got).to eq(['TypeError'] * 5 + ['ok'])
+  end
+
   # A blob's byte stream answers a BYOB read as any byte stream does: an empty one's done with an empty view (Chrome:
   # `{done: true, value: Uint8Array(0)}`), and one of bytes the bytes it holds, then done.
   it 'answers a BYOB read of an empty blob done' do

@@ -3,11 +3,11 @@ require_relative 'support/session_teardown'
 
 # Range's tree-building members as DOM and DOM Parsing say. createContextualFragment parses in the context of its start
 # node — a Text's parent element (a `<table>`'s text: `<tr>` makes a tbody, Chrome 155 and Firefox `TBODY`), an HTML
-# document's `html` element as a body, an XML document's by the XML parser. surroundContents empties its new parent by "replace all with null within
-# newParent": ONE mutation record of both children — where Chrome 155 and Firefox both record each removal (2 records);
-# the spec's step is explicit.
+# document's `html` element as a body, an XML document's by the XML parser. surroundContents empties its new parent child
+# by child, a mutation record each, as Chrome 159 (from the first) and Firefox 162 (from the last) do, where DOM's "replace
+# all with null within newParent" queues one of them all.
 RSpec.describe 'Range fragments' do
-  it 'parses in the start node’s context and empties the new parent at once' do
+  it 'parses in the start node’s context and empties the new parent child by child' do
     s = simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><meta charset="utf-8"><body>']] })
     s.visit '/'
     got = s.evaluate_script(<<~JS)
@@ -26,10 +26,10 @@ RSpec.describe 'Range fragments' do
         const r3 = document.createRange();
         r3.selectNodeContents(document.body.appendChild(document.createElement('i')));
         r3.surroundContents(p);
-        return [inTable, inRoot, mo.takeRecords().map((x) => x.removedNodes.length)];
+        return [inTable, inRoot, mo.takeRecords().map((x) => x.removedNodes[0].data)];
       })()
     JS
-    expect(got).to eq(['TBODY', 'P', [2]])
+    expect(got).to eq(['TBODY', 'P', %w[a b]])
   end
 
   # …and in an XML document by the XML fragment parsing algorithm (Chrome): a `<p>` of the root's default namespace, not

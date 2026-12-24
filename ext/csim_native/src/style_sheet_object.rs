@@ -21,10 +21,10 @@ fn document_of(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> (String, bool) {
     (base, arena.document_mode(doc).0)
 }
 
-// __dom.sheetConstruct(baseURL, media, disabled) -> [id, location, base URL] of a new constructed sheet, empty until it is
-// given text (CSSOM "create a constructed CSSStyleSheet"): its location its document's base URL, its stylesheet base URL
-// the `baseURL` given (null for none) parsed against that — a NotAllowedError where it is no URL — and its media list
-// `media` as the engine serializes it.
+// __dom.sheetConstruct(baseURL, media, disabled) -> [id, base URL] of a new constructed sheet, empty until it is given text
+// (CSSOM "create a constructed CSSStyleSheet"): its stylesheet base URL its document's, or the `baseURL` given (null for
+// none) parsed against that — a NotAllowedError where it is no URL — and its media list `media` as the engine serializes
+// it.
 fn construct_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
     let (location, quirks) = document_of(scope, cid);
@@ -38,7 +38,7 @@ fn construct_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
             }
         }
     } else {
-        location.clone()
+        location
     };
     let media = crate::cssom_rule::media_text(&args.get(1).to_rust_string_lossy(scope));
     let disabled = args.get(2).is_true();
@@ -53,7 +53,6 @@ fn construct_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     });
     let items = [
         v8::Integer::new_from_unsigned(scope, id).into(),
-        crate::subresource_obtain::text(scope, &location),
         crate::subresource_obtain::text(scope, &base),
     ];
     rv.set(v8::Array::new_with_elements(scope, &items).into());

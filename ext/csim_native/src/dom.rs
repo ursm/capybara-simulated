@@ -6068,8 +6068,8 @@ pub(crate) fn current_rule_faces(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> 
     made
 }
 
-// The sheet of `url` an `@import` (referred by `referrer`) waits for handed to realm `cid`'s engine — `css`, none for a
-// fetch that failed — at `location`: what ITS `@import`s wait for now. (A sheet whose imports all answered as those of
+// The sheet of `url` an `@import` (referred by `referrer`) waits for handed to realm `cid`'s engine — `css`, none for
+// one no sheet is made for — at `location`: what ITS `@import`s wait for now. (A sheet whose imports all answered as those of
 // the kept parse of its text did is that parse now, which the engine cascades in its place: sheets.rs `import`.)
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn style_import_in(

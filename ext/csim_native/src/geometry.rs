@@ -1961,7 +1961,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "clientRects", client_rects_op);
     register(scope, ns, "pointerRect", pointer_rect_op);
     register(scope, ns, "offsets", offsets_op);
-    register(scope, ns, "pageOrigin", page_origin);
+    register(scope, ns, "imagePosition", image_position);
 }
 
 // __dom.renderedBox(nid, out) / scrollSize(nid, out) -> whether `nid` has one: its box as the page measures it
@@ -2139,16 +2139,14 @@ fn css_zoom_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 fn offsets_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
     answer_into(scope, &args, rv, offsets);
 }
-// __dom.pageOrigin(nid, axis) -> where `nid`'s first box's border edge is on the page in `axis` (0 x, 1 y), its realm laid
-// out: an `<img>`'s `x` / `y` (CSSOM View: "the border edge of the first CSS layout box … relative to the initial
-// containing block's origin, ignoring any transforms") — the viewport's own scroll added back to where the engine finds
-// the box in it (`first_box_origin`), where Chrome and Firefox give the viewport's position — or 0 for one not rendered.
-fn page_origin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+// __dom.imagePosition(nid, axis) -> where `nid`'s first box's border edge is in the viewport in `axis` (0 x, 1 y), its
+// realm laid out: an `<img>`'s `x` / `y`, ignoring any transforms, or 0 for one not rendered — of the scrolled viewport, as
+// Chrome and Firefox have it, where CSSOM View says "relative to the initial containing block origin".
+fn image_position(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = crate::dom::realm_id(scope);
     let axis = (args.get(1).int32_value(scope).unwrap_or(0) as usize).min(1);
     let Some(id) = crate::dom::nid_arg(scope, &args, 0).filter(|_| crate::walk_ops::lay_out_realm(scope, cid).is_ok()) else { return };
-    let arena = crate::dom::realm(scope, cid);
-    let origin = first_box_origin(arena, id).map_or(0.0, |at| at[axis] + arena.layout_root.and_then(|r| arena.get(r)).map_or(0.0, |r| r.scroll[axis]));
+    let origin = first_box_origin(crate::dom::realm(scope, cid), id).map_or(0.0, |at| at[axis]);
     rv.set_double(origin.trunc());
 }
 // __dom.clientRects(nid) -> Float64Array: `nid`'s client rects, `[x, y, w, h]` each (`client_rects`), none for no box.

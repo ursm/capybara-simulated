@@ -502,8 +502,13 @@ fn surround<'s>(
     let (node, offset) = collapse.unwrap_or((sc, so));
     let object = object_of(scope, node)?;
     crate::ranges::set_points(scope, range, (object, node, offset), None);
-    if let Some(p) = new_parent.filter(|&p| realm(scope, cid).get(p).is_some_and(|n| !n.children.is_empty())) {
-        run.changes.push(crate::mutation::remove_all(scope, cid, cid, p, run.steps).ok_or(Stop::Threw)?);
+    // (…a child at a time, a mutation record each, as Chrome and Firefox have it — from the first, Chrome's order — where
+    // the text's "replace all with null within newParent" is one record)
+    for child in new_parent.and_then(|p| realm(scope, cid).get(p)).map_or_else(Vec::new, |n| n.children.to_vec()) {
+        // (…one a script's steps took elsewhere left there)
+        if realm(scope, cid).parent_of(child) == new_parent {
+            run.changes.push(crate::mutation::remove(scope, cid, cid, child, run.steps).ok_or(Stop::Threw)?);
+        }
     }
     insert_node(scope, cid, range, new_parent, run.steps, &mut run.changes)
 }

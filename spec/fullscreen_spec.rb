@@ -126,10 +126,12 @@ RSpec.describe 'fullscreen' do
     end
   end
 
-  it 'is matched by the host of the shadow tree holding it' do
+  # (…the element alone, not the host a document's `fullscreenElement` retargets it to, whose `:fullscreen` the text matches
+  # too: Fullscreen's "shadow host in the top layer" — Chrome 159 and Firefox 162, nested hosts too)
+  it 'is matched by no host of the shadow tree holding it' do
     js "w.attachShadow({mode: 'open'}).innerHTML = '<div id=in>x</div>'; b.onclick = () => ask(w.shadowRoot.getElementById('in'))"
     enter
-    expect(value("[w.matches(':fullscreen'), w.matches(':modal'), document.body.matches(':fullscreen'), document.fullscreenElement.id]")).to eq([true, false, false, 'w'])
+    expect(value("[w.matches(':fullscreen'), w.matches(':modal'), w.shadowRoot.getElementById('in').matches(':fullscreen'), document.fullscreenElement.id]")).to eq([false, false, true, 'w'])
   end
 
   it 'refuses a popover showing, and to show a fullscreen element as one' do

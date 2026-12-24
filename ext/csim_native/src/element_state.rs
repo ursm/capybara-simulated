@@ -753,13 +753,11 @@ impl RealmArena {
     pub(crate) fn is_popover_open(&self, id: NodeId) -> bool {
         self.has_state(id, STATE_POPOVER_OPEN) && self.is_connected(id)
     }
-    // `:fullscreen`: an element whose fullscreen flag is set — an iframe's as an element of its document is made so, too.
-    // …or a shadow host whose tree holds its document's fullscreen element (Fullscreen API: "the result of retargeting
-    // its node document's fullscreen element against element is element" — Chrome and Firefox match the element alone).
+    // `:fullscreen`: an element whose fullscreen flag is set — an iframe's as an element of its document is made so, too —
+    // and no shadow host of one, as Chrome and Firefox have it, where the Fullscreen API adds "element is a shadow host
+    // and the result of retargeting its node document's fullscreen element against element is element".
     pub(crate) fn is_fullscreen(&self, id: NodeId) -> bool {
-        let Some(n) = self.get(id) else { return false };
-        let hosts = || n.shadow_root.is_some() && self.fullscreen_element(n.realm).is_some_and(|el| crate::event_path::retarget_node(self, el, id) == id);
-        (n.state & STATE_FULLSCREEN != 0 || hosts()) && self.is_connected(id)
+        self.has_state(id, STATE_FULLSCREEN) && self.is_connected(id)
     }
     // `:modal`: an element made fullscreen, or a dialog whose is modal flag is set, in a document — which closing it or
     // taking it out of the document clears, and removing its `open` attribute does not (HTML: that runs the dialog

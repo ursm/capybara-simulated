@@ -11,9 +11,9 @@ require_relative 'support/poll_until'
 # `rel=stylesheet`, and CSS Cascade's `@import` — unless the document is in quirks mode and the sheet is same-origin,
 # where the type is ignored. Applied whatever its type, a page whose `@import` a catch-all app answered with the page
 # itself cascaded the page's HTML as 16,900 rules. Measured (a `text/plain` sheet): Chrome and Firefox apply neither in
-# a standards-mode document and both in a quirks-mode one, and expose each as a sheet with no rules — where the spec
-# makes none (HTML "process the linked resource": "If success is true: Create a CSS style sheet"; CSSOM "fetch a CSS
-# style sheet" returns before one), which this follows (ursm 2026-10-29): `.sheet` and `styleSheet` null. The link's
+# a standards-mode document and both in a quirks-mode one, and expose each as a sheet with no rules, which this follows —
+# where the spec makes none (HTML "process the linked resource": "If success is true: Create a CSS style sheet"; CSSOM
+# "fetch a CSS style sheet" returns before one): failed_sheet_spec.rb. The link's
 # event is the spec's `error` and Firefox's; Chrome fires `load` for a sheet it refuses to apply, a Blink quirk. A sheet
 # served with NO type both apply (as `application/x-unknown-content-type`, what a missing header is sniffed as). The
 # check is the response's, whoever made it: a service worker's `new Response(text)` — `text/plain` — is refused as the
@@ -60,9 +60,9 @@ RSpec.describe 'a stylesheet served as something other than CSS' do
     end
   end
 
-  it 'applies none served as anything else in a standards-mode document, and makes no sheet of it' do
-    expect(outcome(doctype: '<!DOCTYPE html>', type: 'text/plain')).to eq(['error', 'block', 'inline', nil, nil])
-    expect(outcome(doctype: '<!DOCTYPE html>', type: 'text/html')).to eq(['error', 'block', 'inline', nil, nil])
+  it 'applies none served as anything else in a standards-mode document, and makes an empty sheet of it' do
+    expect(outcome(doctype: '<!DOCTYPE html>', type: 'text/plain')).to eq(['error', 'block', 'inline', 0, 0])
+    expect(outcome(doctype: '<!DOCTYPE html>', type: 'text/html')).to eq(['error', 'block', 'inline', 0, 0])
   end
 
   it 'applies a same-origin one whatever its type in a quirks-mode document' do
@@ -73,7 +73,7 @@ RSpec.describe 'a stylesheet served as something other than CSS' do
   # "the resource is CORS-same-origin", a no-cors response tainted by the hop — whatever its final URL says)
   # (…the other origin served in-process)
   it 'applies none another origin redirected to it, in a quirks-mode document', :every_host_local do
-    expect(outcome(doctype: '', type: 'text/plain', back: true)).to eq(['error', 'block', 'inline', nil, nil])
+    expect(outcome(doctype: '', type: 'text/plain', back: true)).to eq(['error', 'block', 'inline', 'SecurityError', 'SecurityError'])
   end
 
   # (…the sheets answered by a service worker the page registered, its answer typed by `headers` — a string body with no
@@ -115,8 +115,8 @@ RSpec.describe 'a stylesheet served as something other than CSS' do
 
   it "judges a service worker's answer by its type as the network's" do
     standards = '<!DOCTYPE html>'
-    expect(outcome_from_worker(doctype: standards, headers: {})).to eq(['error', 'block', 'inline', nil, nil])
-    expect(outcome_from_worker(doctype: standards, headers: {'Content-Type' => 'text/html'})).to eq(['error', 'block', 'inline', nil, nil])
+    expect(outcome_from_worker(doctype: standards, headers: {})).to eq(['error', 'block', 'inline', 0, 0])
+    expect(outcome_from_worker(doctype: standards, headers: {'Content-Type' => 'text/html'})).to eq(['error', 'block', 'inline', 0, 0])
     expect(outcome_from_worker(doctype: standards, headers: {'Content-Type' => 'text/css'})).to eq(['load', 'none', 'none', 1, 1])
     expect(outcome_from_worker(doctype: standards, headers: {}, bytes: true)).to eq(['load', 'none', 'none', 1, 1])
     expect(outcome_from_worker(doctype: '', headers: {})).to eq(['load', 'none', 'none', 1, 1])
@@ -127,9 +127,9 @@ RSpec.describe 'a stylesheet served as something other than CSS' do
   # (…the other origin the app's to answer)
   it "judges a service worker's opaque answer by the response it hides", :app_answers_every_host do
     standards = '<!DOCTYPE html>'
-    expect(outcome_from_worker(doctype: standards, headers: {'content-type' => 'text/html'}, opaque: true)).to eq(['error', 'block', 'inline', nil, nil])
-    expect(outcome_from_worker(doctype: '', headers: {'content-type' => 'text/html'}, opaque: true)).to eq(['error', 'block', 'inline', nil, nil])
-    expect(outcome_from_worker(doctype: standards, headers: {'x-content-type-options' => 'nosniff'}, opaque: true)).to eq(['error', 'block', 'inline', nil, nil])
+    expect(outcome_from_worker(doctype: standards, headers: {'content-type' => 'text/html'}, opaque: true)).to eq(['error', 'block', 'inline', 'SecurityError', 'SecurityError'])
+    expect(outcome_from_worker(doctype: '', headers: {'content-type' => 'text/html'}, opaque: true)).to eq(['error', 'block', 'inline', 'SecurityError', 'SecurityError'])
+    expect(outcome_from_worker(doctype: standards, headers: {'x-content-type-options' => 'nosniff'}, opaque: true)).to eq(['error', 'block', 'inline', 'SecurityError', 'SecurityError'])
     expect(outcome_from_worker(doctype: standards, headers: {'content-type' => 'text/css'}, opaque: true)).to eq(['load', 'none', 'none', 'SecurityError', 'SecurityError'])
   end
 end
