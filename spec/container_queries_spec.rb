@@ -419,6 +419,29 @@ RSpec.describe 'container queries' do
     expect(got).to eq([none, none, shown, shown, none, none, shown])
   end
 
+  # …and one an animated custom property holds, at the read that follows: the restyle of animated values alone matches no
+  # rule. Chrome and Firefox.
+  it 'holds a style query by an animated custom property as it starts and as it goes' do
+    session = visit(
+      '@keyframes on { from, to { --on: 1 } } @container style(--on: 1) { p { color: green } } ' \
+      '#n { container-name: n } @container n style(--on: 1) { b { color: green } b::before { content: "x" } }',
+      '<div id=d><p id=p>t</p></div><div id=n><div style="--on: 0"><b id=b>t</b></div></div>'
+    )
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const el = (id) => document.getElementById(id), color = (id) => getComputedStyle(el(id)).color;
+        const read = () => [color('p'), color('b'), getComputedStyle(el('b'), '::before').content];
+        const all = [read()];
+        for (const animation of ['on 100s', '']) {
+          el('d').style.animation = el('n').style.animation = animation;
+          all.push(read());
+        }
+        return all;
+      })()
+    JS
+    expect(got).to eq([[black, black, 'none'], [green, green, '"x"'], [black, black, 'none']])
+  end
+
   # …and one in a length of the root's font, animated, of a pseudo-element not generated so far. Chrome (Firefox computes
   # the `content` and leaves the box it had).
   it "generates a pseudo-element by a query in rem as the root's font is animated" do

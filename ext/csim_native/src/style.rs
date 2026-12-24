@@ -325,8 +325,9 @@ pub(crate) struct StyleEngine {
     // The elements animated values displayed, which were `display: none`: their pseudo-elements' styles before that are no
     // before-change styles, there having been none to see. (The style engine sees to those its own traversal displays.)
     redisplayed: RefCell<rustc_hash::FxHashSet<NodeId>>,
-    // Whether a traversal of animated values alone displayed one, whose descendants it leaves unstyled: `ensure_styled`'s.
-    values_displayed: Cell<bool>,
+    // Whether a traversal of animated values alone left styles to `ensure_styled`: those below an element the values
+    // displayed, or the ones of the container style queries they may have moved.
+    values_unsettled: Cell<bool>,
     // Whether a traversal left the root another font or line height since the keyframes in `rem` and `rlh` were last
     // computed (`compute_effects`).
     root_font_moved: Cell<bool>,
@@ -741,7 +742,7 @@ impl StyleEngine {
             walked_restyled: Default::default(),
             walked_pruned: Default::default(),
             redisplayed: Default::default(),
-            values_displayed: Cell::new(false),
+            values_unsettled: Cell::new(false),
             root_font_moved: Cell::new(false),
         };
         engine.stylist.append_stylesheet(ua.sheet, &engine.lock.read());
@@ -2585,7 +2586,7 @@ impl StyleEngine {
             }
         }
         self.root_font_moved.set(moved_before || self.root_font_moved.get());
-        if self.values_displayed.take() {
+        if self.values_unsettled.take() {
             self.styled = None;
         }
         self.style_lazy_pseudos(arena, true);
@@ -4064,6 +4065,11 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
                     hint_element(child, RestyleHint::recascade_subtree());
                 }
             }
+            // (…the container style queries animated values may have moved, which a traversal of those alone matches no rule
+            // for: the next one's to ask, down to the descendants of a named container)
+            let queries = RestyleHint::RESTYLE_IF_AFFECTED_BY_STYLE_QUERIES | RestyleHint::RESTYLE_IF_AFFECTED_BY_NAMED_STYLE_CONTAINER;
+            let asked = context.shared.traversal_flags.for_animation_only() && el.arena().sheets.asks_containers;
+            let queried = if asked { data.hint & queries } else { RestyleHint::empty() };
             // (…the root's, whose line height the engine computes for `rlh` whether any style reads it or not:
             // `Faces::for_line_height`)
             let root = traversal_data.current_dom_depth == 0 && selectors::Element::is_root(&el);
@@ -4081,6 +4087,11 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
             }
             let after = styles_of(&data);
             let engine = el.engine();
+            if !queried.is_empty() {
+                data.hint.insert(queried);
+                mark_ancestors_dirty(el);
+                engine.values_unsettled.set(true);
+            }
             if let (true, Some(was), Some(is)) = (root, &before[0], &after[0]) {
                 if was.get_font() != is.get_font() {
                     engine.root_font_moved.set(true);
@@ -4100,7 +4111,7 @@ impl<'dom> DomTraversal<StyleNode<'dom>> for Recalc<'_> {
                 engine.redisplayed.borrow_mut().insert(el.id);
                 unsafe { el.set_dirty_descendants() };
                 mark_ancestors_dirty(el);
-                engine.values_displayed.set(true);
+                engine.values_unsettled.set(true);
                 // (…its pseudo-elements' animations start, whatever styles those had while it was hidden: stylo looks for a
                 // change of theirs alone)
                 for (pseudo, style) in PSEUDOS.iter().zip(&after[1..]) {
