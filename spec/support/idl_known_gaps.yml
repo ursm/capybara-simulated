@@ -18,8 +18,6 @@ Document:
   - convertQuadFromNode
   - convertRectFromNode
   - fragmentDirective
-  - fullscreen
-  - fullscreenEnabled
   - getBoxQuads
   - hasPrivateToken
   - hasRedemptionRecord
@@ -53,7 +51,6 @@ Element:
   - getSpatialNavigationContainer
   - pseudo
   - regionOverset
-  - requestFullscreen
   - requestPointerLock
   - setHTML
   - spatialNavigationSearch

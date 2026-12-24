@@ -48,7 +48,9 @@ pub(crate) fn allowed_to_use(arena: &mut RealmArena, realm: i32, feature: &str) 
         let node = container.and_then(|c| arena.get(c));
         let declared = node.and_then(|c| declared_origin(&parent_origin, container.and_then(|c| arena.sandbox_attribute(c)), c.plain_attr("srcdoc").is_some(), c.plain_attr("src"), &base));
         let named = node.and_then(|c| c.plain_attr("allow")).and_then(|allow| allow_attribute_grants(allow, feature, &own, &parent_origin, declared.as_deref()));
-        if !named.unwrap_or(same_origin) {
+        // (…HTML's `allowfullscreen`, its `allow` naming nothing for it: fullscreen of any origin)
+        let any_origin = feature == "fullscreen" && node.is_some_and(|c| c.plain_attr("allowfullscreen").is_some());
+        if !named.unwrap_or(same_origin || any_origin) {
             return false;
         }
         frame = parent;

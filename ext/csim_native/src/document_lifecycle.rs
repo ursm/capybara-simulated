@@ -222,6 +222,7 @@ fn renew_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     let arena = crate::dom::realm(scope, cid);
     crate::realm_location::renew_origin(arena, cid);
     crate::mutation_observers::forget_targets_in(arena, doc);
+    arena.renew_fullscreen(cid);
     let renewed = crate::dom::STATE_DESIGN_MODE | crate::dom::STATE_HIDDEN | crate::dom::STATE_INITIAL_ABOUT_BLANK;
     let had = arena.get(doc).map_or(0, |n| n.state);
     if had & renewed != 0 {

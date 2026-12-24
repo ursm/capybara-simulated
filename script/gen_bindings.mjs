@@ -128,7 +128,6 @@ const INTERFACES = [
       ARIANotifyMixin: 'ariaNotify: no accessibility tree to announce to'
     },
     omitMembers: {
-      requestFullscreen: 'no fullscreen',
       setHTML: 'the Sanitizer API is not implemented'
     }
   }],
@@ -149,8 +148,6 @@ const INTERFACES = [
       ARIANotifyMixin: 'ariaNotify: no accessibility tree to announce to'
     },
     omitMembers: {
-      fullscreenEnabled: 'no fullscreen',
-      fullscreen: 'no fullscreen',
       parseHTML: 'the Sanitizer API is not implemented',
       wasDiscarded: 'no discarding is modelled (Page Lifecycle)',
       pictureInPictureEnabled: 'no Picture-in-Picture',
@@ -1494,6 +1491,7 @@ function unionConversion(t, expr, where, checks, argExtAttrs) {
 // here, so a page's value is never read: web-animations-2's effect `playbackRate`, of the timing model whose group
 // effects no engine ships (Chrome and Firefox read no such member).
 const OMITTED_DICTIONARY_MEMBERS = {
+  'FullscreenOptions.screen': 'the Window Management API is not implemented: one screen',
   'EffectTiming.playbackRate': 'web-animations-2 effect playback rates: no engine ships them',
   'OptionalEffectTiming.playbackRate': 'web-animations-2 effect playback rates: no engine ships them'
 };

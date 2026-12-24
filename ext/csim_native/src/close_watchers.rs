@@ -292,5 +292,9 @@ fn close_request_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     let Some(doc) = crate::node_handle::nid_of(scope, args.get(0)) else { return };
     let arena = &dom(scope).arena;
     let Some(realm) = arena.get(doc).map(|d| d.realm).filter(|_| arena.document_fully_active(doc)) else { return };
+    if arena.fullscreen_element(realm).is_some() {
+        let top = arena.ancestor_realms(realm).last().copied().unwrap_or(realm);
+        return dom(scope).arena.fully_exit_fullscreen(top);
+    }
     process_close_watchers(scope, realm);
 }

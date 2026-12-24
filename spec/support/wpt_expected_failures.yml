@@ -7789,8 +7789,6 @@ css/css-scroll-anchoring/abspos-in-multicol-002.html:
 - Anchoring with text wrapping changes.
 css/css-scroll-anchoring/abspos-in-multicol-003.html:
 - Anchoring with text wrapping changes.
-css/css-scroll-anchoring/fullscreen-crash.html:
-- "[crashtest] never dropped test-wait"
 css/css-scroll-anchoring/reading-scroll-forces-anchoring.html:
 - Reading scroll position forces scroll anchoring adjustment.
 - "[harness] ERROR"
@@ -62518,28 +62516,10 @@ html/semantics/popovers/popover-remove-attribute-during-focusing-steps.html:
 - Remove popover attribute during the popover focusing steps
 html/semantics/popovers/popover-self-invoke.html:
 - touch on a popover button that is its own target should open it.
-html/semantics/popovers/popover-top-layer-combinations.html:
-- 'Popover combination: Fullscreen Open Non-modal Popover Dialog'
-- 'Popover combination: Fullscreen Popover'
-- 'Popover combination: Fullscreen Popover Dialog'
-html/semantics/popovers/popover-top-layer-interactions.html:
-- A Fullscreen Element should *not* close a Fullscreen Element.
-- A Fullscreen Element should *not* close a Modal Dialog.
-- A Fullscreen Element should close a Popover.
-- A Modal Dialog should *not* close a Fullscreen Element.
-- A Popover should *not* close a Fullscreen Element.
 html/semantics/popovers/popover-top-layer-nesting-hints.html:
-- Nested auto/hint ancestors with fullscreen
 - Nested auto/hint ancestors, target is auto with fullscreen
-- Single popover=hint ancestor with fullscreen
 - Unrelated hint, target=auto with fullscreen
 - Unrelated hint, target=hint with fullscreen
-html/semantics/popovers/popover-top-layer-nesting.html:
-- Nested popover=auto ancestors with fullscreen
-- Nested popover=auto ancestors, target is outer with fullscreen
-- Single popover=auto ancestor with fullscreen
-- Single popover=manual ancestor with fullscreen
-- Top layer inside of nested element with fullscreen
 html/semantics/scripting-1/the-script-element/css-module/load-error-events.html:
 - "[harness] ERROR"
 - "[harness] no subtests"

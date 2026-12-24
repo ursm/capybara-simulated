@@ -370,6 +370,11 @@ impl RealmArena {
             let id = self.navigables.reserved.remove(&container).unwrap_or_else(|| self.navigables.mint());
             self.navigables.children.insert(container, Child { realm: None, last: None, name, id });
         }
+        // (…the document it had leaves: Fullscreen's unloading document cleanup steps, whose documents above it are found
+        // by its container)
+        if let Some(old) = self.frame_realm(container).filter(|&old| realm != Some(old)) {
+            self.fully_exit_fullscreen(old);
+        }
         let went_on = self.navigated_blank(container);
         let nav = &mut self.navigables;
         let Some(child) = nav.children.get_mut(&container) else { return None };

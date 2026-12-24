@@ -8,7 +8,7 @@
 
 use crate::close_watchers::{OrTerminated, Owner, Stop};
 use crate::toggle_tasks::Tracker;
-use crate::dom::{dom, nid_arg, realm_id, NodeId, NodeKind, RealmArena, STATE_ACTIVE, STATE_FOCUSED, STATE_HOVERED, STATE_MODAL, STATE_POPOVER_OPEN};
+use crate::dom::{dom, nid_arg, realm_id, NodeId, NodeKind, RealmArena, STATE_ACTIVE, STATE_FOCUSED, STATE_FULLSCREEN, STATE_HOVERED, STATE_MODAL, STATE_POPOVER_OPEN};
 
 // What a request to close a dialog holds until its close watcher closes it (HTML "request to close the dialog"): whether
 // it enables the watcher, whatever the dialog's `closedby` ("enable close watcher for request close"), and the return
@@ -67,21 +67,25 @@ impl RealmArena {
     }
     // The removing steps (HTML §4.11.4, §6.12, §6.6.4) of `root`'s shadow-including inclusive descendants a removal takes
     // out of a document: a showing popover hidden — HTML "hide popover" with no event and no focus moved, which hides those
-    // above it in its lists alike — a dialog's cleanup steps run and it modal no more, and the document's focused and
-    // hovered element, where it left, neither any more: its focus is the viewport's (the "focus fixup rule": no event, as
-    // Firefox and WebKit — Chrome's `blur` on a removal is a Blink behavior its own intent is retiring) and what a focused
-    // text control armed for its blur is gone (change_on_blur.rs). Whether they changed an element's state.
-    // …and the hovered element, where it left `parent`, that parent: the pointer is over what is left there, and the
-    // ancestors it was over stay `:hover` (Chrome, Firefox).
+    // above it in its lists alike — a fullscreen element fullscreen no more, a dialog's cleanup steps run and it modal
+    // no more, and the document's focused and hovered element, where it left, neither any more: its focus is the
+    // viewport's (the "focus fixup rule": no event, as Firefox and WebKit — Chrome's `blur` on a removal is a Blink
+    // behavior its own intent is retiring) and what a focused text control armed for its blur is gone
+    // (change_on_blur.rs). Whether they changed an element's state. …and the hovered element, where it left `parent`,
+    // that parent: the pointer is over what is left there, and the ancestors it was over stay `:hover` (Chrome,
+    // Firefox).
     pub(crate) fn removing_steps(&mut self, root: NodeId, parent: Option<NodeId>) -> bool {
         const LEAVING: u32 = STATE_MODAL | STATE_FOCUSED | STATE_HOVERED | STATE_ACTIVE;
         let mut stack = vec![root];
-        let (mut leave, mut dialogs, mut popovers) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut leave, mut dialogs, mut popovers, mut fullscreen) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         while let Some(id) = stack.pop() {
             let Some(n) = self.get(id) else { continue };
             if n.kind == NodeKind::Element {
                 if n.state & STATE_POPOVER_OPEN != 0 {
                     popovers.push(id);
+                }
+                if n.state & STATE_FULLSCREEN != 0 {
+                    fullscreen.push(id);
                 }
                 if n.state & LEAVING != 0 {
                     leave.push(id);
@@ -90,10 +94,14 @@ impl RealmArena {
                     dialogs.push(id);
                 }
             }
-            stack.extend(n.children.iter().copied());
+            // (…in shadow-including tree order, as DOM's remove runs them)
+            stack.extend(n.children.iter().rev().copied());
             stack.extend(n.shadow_root);
         }
-        let changed = !leave.is_empty() || !popovers.is_empty();
+        let changed = !leave.is_empty() || !popovers.is_empty() || !fullscreen.is_empty();
+        for el in fullscreen {
+            self.fullscreen_removed(el);
+        }
         for popover in popovers {
             self.hide_popover_quietly(popover);
         }

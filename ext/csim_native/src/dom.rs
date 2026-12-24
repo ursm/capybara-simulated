@@ -330,9 +330,11 @@ pub(crate) const STATE_SELECTED: u32 = 1 << 4;
 pub(crate) const STATE_INDETERMINATE: u32 = 1 << 5;
 pub(crate) const STATE_POPOVER_OPEN: u32 = 1 << 6;
 pub(crate) const STATE_MODAL: u32 = 1 << 7;
-// …and what puts an element in its document's TOP LAYER (CSS Position 4 §3): a modal dialog, a showing popover — each
-// rendered as the root's sibling, over everything (`RealmState::top_layer`).
-pub(crate) const STATE_TOP_LAYER: u32 = STATE_POPOVER_OPEN | STATE_MODAL;
+// (…its fullscreen flag: fullscreen.rs)
+pub(crate) const STATE_FULLSCREEN: u32 = 1 << 27;
+// …and what puts an element in its document's TOP LAYER (CSS Position 4 §3): a modal dialog, a showing popover, an
+// element made fullscreen — each rendered as the root's sibling, over everything (`RealmState::top_layer`).
+pub(crate) const STATE_TOP_LAYER: u32 = STATE_POPOVER_OPEN | STATE_MODAL | STATE_FULLSCREEN;
 pub(crate) const STATE_FILTERED: u32 = 1 << 8;
 pub(crate) const STATE_FORM_ASSOCIATED: u32 = 1 << 9;
 pub(crate) const STATE_CUSTOM: u32 = 1 << 10;
@@ -1030,6 +1032,8 @@ pub(crate) struct RealmArena {
     pub(crate) dialog_requests: rustc_hash::FxHashMap<NodeId, crate::dialogs::RequestClose>,
     // The options selected since the last layout, for the next to show in their list boxes (list_box.rs).
     pub(crate) option_reveals: Vec<NodeId>,
+    // The iframes made fullscreen themselves, not for an element in them (their iframe fullscreen flag).
+    pub(crate) iframe_fullscreen: rustc_hash::FxHashSet<NodeId>,
     // Each media element's state, from its first use, and the resource its current load fetched, held for the media data
     // processing tasks that apply it (media.rs).
     pub(crate) media: rustc_hash::FxHashMap<NodeId, crate::media::Media>,
@@ -1385,9 +1389,12 @@ pub(crate) struct RealmState {
     // target a fragment navigation scrolled to, or where such a node was in the tree as it was removed (focus.rs
     // `StartingPoint`).
     pub(crate) focus_start: Option<crate::focus::StartingPoint>,
-    // Its documents' TOP LAYER: the modal dialogs and showing popovers, in the order they went in — the last rendered
-    // over the rest (hit_test.rs), the last modal one blocking its document (`is_inert`).
+    // Its documents' TOP LAYER: the modal dialogs, showing popovers and fullscreen elements, in the order they went in
+    // — the last rendered over the rest (hit_test.rs), the last modal one blocking its document (`is_inert`).
     pub(crate) top_layer: Vec<NodeId>,
+    // Its document's list of pending fullscreen events: a `fullscreenchange` (true) or a `fullscreenerror`, and its
+    // element.
+    pub(crate) fullscreen_events: Vec<(bool, NodeId)>,
     // Whether a shadow root of the realm's trees has had a host — its tree and attribute writes run the slot steps only
     // then (`slot_steps`): a web component in a frame costs the page around it nothing.
     pub(crate) shadow_hosts: bool,
@@ -1696,6 +1703,8 @@ impl RealmArena {
     }
     // Realm `cid` is gone: its state, and the nodes it made.
     pub(crate) fn drop_realm(&mut self, cid: i32) {
+        // (…Fullscreen's unloading document cleanup steps, where its navigable went on to no other: `set_frame_realm`)
+        self.fully_exit_fullscreen(cid);
         // (…and its timers, now and from then on: `is_dropped` refuses it any, where a disposal's mark did)
         self.drop_timers(cid);
         self.forget_reactions_of(cid);
@@ -1776,6 +1785,7 @@ impl RealmArena {
         self.owner_sheets.retain(|id, _| live(slots, id));
         self.dialog_return_values.retain(|id, _| live(slots, id));
         self.dialog_requests.retain(|id, _| live(slots, id));
+        self.iframe_fullscreen.retain(|id| live(slots, id));
         self.media.retain(|id, _| live(slots, id));
         self.media_arrived.retain(|id, _| live(slots, id));
         self.preloads.retain(|key, _| live(slots, &key.doc()));
@@ -2082,6 +2092,9 @@ impl RealmArena {
         }
         if !self.dialog_requests.is_empty() {
             self.dialog_requests.remove(&id);
+        }
+        if !self.iframe_fullscreen.is_empty() {
+            self.iframe_fullscreen.remove(&id);
         }
         if !self.media.is_empty() {
             self.media.remove(&id);
@@ -3925,6 +3938,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::script_fetch::install(scope, ns);
     crate::script_lists::install(scope, ns);
     crate::dialogs::install(scope, ns);
+    crate::fullscreen::install(scope, ns);
     crate::connection_steps::install(scope, ns, context_id);
     crate::text_selection::install(scope, ns);
     crate::intersection::install(scope, ns);

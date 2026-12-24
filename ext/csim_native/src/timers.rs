@@ -494,12 +494,12 @@ impl RealmArena {
         let due = self.agent_first().is_some_and(|((Due(due), ..), _)| due <= clock);
         (due || owed).then_some(clock)
     }
-    // Whether a rendering update is owed by any document of the event loop's: an animation frame callback requested, or a
-    // scroll event pending ("run the scroll steps").
+    // Whether a rendering update is owed by any document of the event loop's: an animation frame callback requested, the
+    // focus fixup owed, a fullscreen event, or a scroll event pending ("run the scroll steps").
     fn renders_owed(&self) -> bool {
         let mut owed = false;
         self.each_event_loop_realm(|r| {
-            owed |= self.realm_state(r).is_some_and(|s| !s.timers.frames.is_empty() || s.timers.focus_fixup_owed)
+            owed |= self.realm_state(r).is_some_and(|s| !s.timers.frames.is_empty() || s.timers.focus_fixup_owed || !s.fullscreen_events.is_empty())
                 || self.realm_document(r).is_some_and(|doc| self.has_scroll_events(doc));
         });
         owed
@@ -1264,7 +1264,7 @@ fn pending(scope: &mut v8::PinScope<'_, '_>, realm: i32, subtree: bool) -> bool 
 // there (rendered.rs `CssImages::owed`), or an autofocus candidate a flush is owed for.
 fn rendering_requested(arena: &crate::dom::RealmArena, realm: i32) -> bool {
     let own = arena.realm_state(realm).is_some_and(|st| {
-        !st.timers.frames.is_empty() || st.timers.focus_fixup_owed || st.generations.get(crate::dom::GEN_OBSERVATIONS) != 0 || st.css_images.borrow().owed()
+        !st.timers.frames.is_empty() || st.timers.focus_fixup_owed || !st.fullscreen_events.is_empty() || st.generations.get(crate::dom::GEN_OBSERVATIONS) != 0 || st.css_images.borrow().owed()
     });
     own || arena.realm_document(realm).is_some_and(|doc| arena.has_scroll_events(doc)) || arena.autofocus.pending_in(arena, realm)
 }
@@ -1598,7 +1598,9 @@ const RENDER_MUTATIONS: u8 = 12; // a backstop delivery of the mutation records 
 const RENDER_CHECKPOINT: u8 = 13;
 const RENDER_END: u8 = 14;
 const RENDER_REVEAL: u8 = 15; // "reveal": the document's first update, before the rest of it
-const RENDER_ORDER: [u8; 14] = [
+const RENDER_FULLSCREEN: u8 = 16; // "run the fullscreen steps", after the animations'
+const RENDER_STEPS: i32 = 32; // …the room a step has beside its realm's number (`render_next`)
+const RENDER_ORDER: [u8; 15] = [
     RENDER_REVEAL,
     RENDER_AUTOFOCUS,
     RENDER_RESIZE,
@@ -1609,6 +1611,7 @@ const RENDER_ORDER: [u8; 14] = [
     RENDER_SCROLL,
     RENDER_MEDIA,
     RENDER_ANIMATIONS,
+    RENDER_FULLSCREEN,
     RENDER_FRAMES,
     RENDER_STYLE,
     RENDER_COMMIT,
@@ -1661,6 +1664,7 @@ fn render_step_due(scope: &mut v8::PinScope<'_, '_>, realm: i32, step: u8) -> bo
     match step {
         // (…none where a frame is running already: an update begun under one of its callbacks)
         RENDER_FRAMES => arena.realm_state(realm).is_some_and(|s| !s.timers.frames.is_empty() && s.timers.running.is_empty()),
+        RENDER_FULLSCREEN => arena.owes_fullscreen_events(realm),
         RENDER_SCROLL => arena.realm_document(realm).is_some_and(|doc| arena.has_scroll_events(doc)),
         // (…none where the realm has no `matchMedia` list, or the screen they ask of has not moved since their last)
         RENDER_MEDIA => {
@@ -1700,8 +1704,8 @@ fn render_begins(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackAr
     event_loop.renders.push(RenderUpdate { realms: Vec::new(), step: 0, realm: 0, stepping: false });
 }
 
-// __dom.renderNext() -> the next step of the rendering update begun last, packed as `realm * 16 + step`, or -1 once it
-// is over — a step with nothing to do passed by. Its documents are taken, and their style engines are in it, from its
+// __dom.renderNext() -> the next step of the rendering update begun last, packed as `realm * RENDER_STEPS + step`, or -1
+// once it is over — a step with nothing to do passed by. Its documents are taken, and their style engines are in it, from its
 // first step on: the microtask checkpoint before that is the last task's (HTML computes "docs" after it), whose style
 // flushes make what a task makes (css.rs `fresh`), and a frame it inserts is one of them.
 fn render_next(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -1730,7 +1734,7 @@ fn render_next(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArgu
             {
                 dom(scope).arena.document_states.lifecycle_mut(doc).revealed = true;
             }
-            return rv.set_int32(realm * 16 + i32::from(step));
+            return rv.set_int32(realm * RENDER_STEPS + i32::from(step));
         }
     }
 }

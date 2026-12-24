@@ -3327,6 +3327,7 @@ fn element_state(arena: &RealmArena, id: NodeId, link: bool) -> ElementState {
     set(ElementState::READONLY, !read_write);
     set(ElementState::URLTARGET, arena.is_target(id));
     set(ElementState::DEFINED, arena.is_defined(id));
+    set(ElementState::FULLSCREEN, arena.is_fullscreen(id));
     set(ElementState::MODAL, arena.is_modal(id));
     set(ElementState::POPOVER_OPEN, arena.is_popover_open(id));
     let rtl = arena.is_rtl(id);
@@ -4504,7 +4505,7 @@ impl<'a> selectors::Element for StyleNode<'a> {
             NonTSPseudoClass::Focus => arena.is_focused(id),
             NonTSPseudoClass::FocusVisible => arena.is_focus_visible(id),
             NonTSPseudoClass::FocusWithin => arena.has_focus_within(id),
-            NonTSPseudoClass::Fullscreen => false,
+            NonTSPseudoClass::Fullscreen => arena.is_fullscreen(id),
             NonTSPseudoClass::Hover => arena.is_hovered(id),
             NonTSPseudoClass::Indeterminate => arena.is_indeterminate(id),
             NonTSPseudoClass::Invalid => arena.is_valid_pseudo(id) == Some(false),
