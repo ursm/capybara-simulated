@@ -498,8 +498,8 @@ struct Traversable {
     // Whether web content made it — a script's `window.open`, a link's or a form's target — which makes it
     // script-closable (HTML "is created by web content"), not the driver's own window.
     by_web_content: bool,
-    // Whether it was made for a navigation that has made no document yet: one that turns out a download leaves no window
-    // behind (`#close_for_download`).
+    // Whether it was made for a navigation that has not ended yet: one that turns out a download leaves no window behind
+    // (`#close_for_download`).
     opening: bool,
     // What was asked of it that its own event loop takes as tasks (`Asked`).
     asked: Asked,

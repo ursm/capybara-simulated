@@ -10860,7 +10860,9 @@ module Capybara
         url  = fetch.target
         referrer  = fetch.referrer
         case step
+        # (…a 204 / 205: the window stays, no download after it closing it)
         when 'none'
+          history.opening = false
           return
         when 'download'
           headers, body = hop ? [hop.headers, hop.rack_body || [hop.document]] : [{'content-type' => type.to_s}, [(payload || blob[:bytes]).to_s]]
@@ -12021,7 +12023,9 @@ module Capybara
         referrer = fetch.referrer
         forget_leaving_url_changes unless NO_DOCUMENT_STEPS.include?(step)
         case step
+        # (…a 204 / 205: the window stays, no download after it closing it)
         when 'none'
+          @session_history.opening = false
           navigation_made_no_document
         # A response that downloads makes no document: a window stays at the one it has.
         when 'download'

@@ -109,15 +109,17 @@ RSpec.describe 'a download' do
   it 'closes the window it was opened in, where it was opened for it' do
     s = simulated_session(lambda {|env|
       next [200, {'content-type' => 'text/plain', 'content-disposition' => 'attachment; filename="d.txt"'}, ['x']] if env['PATH_INFO'] == '/dl'
+      next [204, {}, []] if env['PATH_INFO'] == '/none'
       [200, {'content-type' => 'text/html'}, [<<~HTML]]
         <!DOCTYPE html><meta charset=utf-8><a href="/dl" target=_blank>link</a><a href="/dl" target=named rel=opener>opener</a>
         <form action="/dl" target=_blank><button>get</button></form><form action="/dl" target=_blank rel=opener method=post><button>post</button></form>
         <button onclick="w = window.open('/dl')">open</button><button onclick="w = window.open(); w.location = '/dl'">later</button>
         <button onclick="w = window.open('/page'); w.onload = () => { w.location = '/dl' }">second</button>
+        <button onclick="w = window.open('/none'); setTimeout(() => { w.document.body.innerHTML = '<a href=/dl>a</a>'; w.document.links[0].click() }, 50)">none</button>
       HTML
     })
     s.visit '/'
-    counts = %w[link opener get post open later second].to_h do |name|
+    counts = %w[link opener get post open later second none].to_h do |name|
       s.click_on name
       sleep 0.05 until File.exist?(File.join(@dir, 'd.txt')) || s.evaluate_script('false')
       File.delete File.join(@dir, 'd.txt')
@@ -126,7 +128,7 @@ RSpec.describe 'a download' do
       s.windows.drop(1).each(&:close)
       [name, count]
     end
-    expect(counts).to eq('link' => 1, 'opener' => 1, 'get' => 1, 'post' => 1, 'open' => 1, 'later' => 2, 'second' => 2)
+    expect(counts).to eq('link' => 1, 'opener' => 1, 'get' => 1, 'post' => 1, 'open' => 1, 'later' => 2, 'second' => 2, 'none' => 2)
   end
 
   # The blob is the one its URL named as the link was followed: a page revokes it as soon as `click()` returns.

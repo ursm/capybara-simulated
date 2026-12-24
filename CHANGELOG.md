@@ -186,7 +186,8 @@
   validity problem centre the field in the page and in the scroller it is in. `focus()` of what has the focus already, or
   can't take it, scrolls nothing.
 - A file saved from a `blob:` URL is saved though the page revokes the URL as soon as it has clicked the link.
-- A window opened by a link, a form or `window.open(url)` whose URL turns out to be a download is closed again.
+- A window opened by a link, a form or `window.open(url)` whose URL turns out to be a download is closed again, so
+  `window_opened_by` finds none.
 - `submit` on a `<form>` element itself submits it, and a form whose action is `mailto:` is handed off instead of raising.
 - Tab stops at a frame with nothing focusable in it, and deleting next to a frame in an editor removes the frame alone.
 - Tab past the last field leaves the page, its `<body>` the active element, and stops at the buttons and fields in an
