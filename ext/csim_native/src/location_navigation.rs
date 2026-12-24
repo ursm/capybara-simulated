@@ -33,7 +33,8 @@ fn entry_document(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Option<crate::d
 // navigate"'s source document), as `[url, initiatorRealm]`: none for a script whose document is no longer fully active — its
 // frame removed, its realm navigated away and dropped (Chrome, whose `Location::SetLocation` returns where the incumbent
 // window has no frame, and Firefox for a removed frame; HTML is silent) — nor for a `javascript:` URL across origins, and a
-// SecurityError where its sandboxing does not let it navigate that window (`navigation_verdict`). `words` the member's.
+// SecurityError where it may not navigate that window (`navigation_verdict`: its sandboxing, or a frame's navigation of one
+// above it). `words` the member's.
 fn allowed_navigation<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     target: i32,

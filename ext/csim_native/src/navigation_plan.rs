@@ -789,13 +789,15 @@ fn take_reload(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArgu
     }
 }
 // What `planFormSubmission` made of a submission: nothing the event loop's navigation turn takes, one it does, none at all —
-// a new window its document's sandbox refuses or the pop-up blocker does (what the bindings say so of) — or a new window
-// chosen, which the bindings have the host make before its navigation is planned (`planWindowSubmission`).
+// a new window its document's sandbox refuses or the pop-up blocker does, or a navigable above its own it may not navigate
+// (navigables.rs `ancestor_navigation_refused`; what the bindings say so of) — or a new window chosen, which the bindings
+// have the host make before its navigation is planned (`planWindowSubmission`).
 const FORM_PLANNED: u32 = 0;
 const FORM_PLANNED_TURN: u32 = 1;
 const FORM_POPUP_REFUSED: u32 = 2;
 const FORM_POPUP_BLOCKED: u32 = 3;
 const FORM_NEW_WINDOW: u32 = 4;
+const FORM_FORBIDDEN: u32 = 5;
 // __dom.planFormSubmission(formNid, request, interactive) -> FORM_*: HTML "submit" from its action on, the calling realm's
 // document's form's, its request as the bindings made it (form-fields.js `formSerialize`) — ended where the action is no
 // URL (step 14), the navigable it chooses is being unloaded ("navigate"; a teardown handler's submit: `unloading`) or its
@@ -831,6 +833,10 @@ fn plan_form_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     let (route, referrer) = target_route(&mut crate::dom::dom(scope).arena, cid, &target, &rel);
     if matches!(route, Route::Blocked) {
         return;
+    }
+    let arena = realm(scope, cid);
+    if arena.chosen_realm(cid, arena.choose_navigable(cid, &target)).is_some_and(|r| arena.ancestor_navigation_refused(cid, r, &action, false)) {
+        return rv.set_uint32(FORM_FORBIDDEN);
     }
     let activated = realm(scope, cid).transiently_activated(cid);
     // (…a new window chosen now, as it is submitted — HTML "submit" applies the rules for choosing a navigable — none

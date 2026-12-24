@@ -327,7 +327,11 @@ RSpec.describe "a navigation response's cross-origin opener policy", :every_host
     it 'leaves the group for about:blank from a frame of another origin' do
       session.visit('https://a.test/framed')
       window = popup('https://a.test/framed')
-      session.within_frame('fr') { session.execute_script("top.location = 'about:blank'") }
+      # (…the user's click there first, which a frame of another origin needs to navigate the page)
+      session.within_frame('fr') do
+        session.find(:css, 'body').click
+        session.execute_script("top.location = 'about:blank'")
+      end
       await_window("location.href === 'about:blank'")
       session.within_window(window) { expect(session.evaluate_script('opener === null')).to be(true) }
     end

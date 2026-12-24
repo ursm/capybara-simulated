@@ -117,6 +117,9 @@ struct FrameNavigation {
     // which that document's time origin is (HTML "create a new browsing context and document"), however much later its
     // realm is made: navigables.rs `set_frame_realm`.
     created: Option<f64>,
+    // …and where its navigable comes among those of its document, by the order they were made in (`order_navigable`), till
+    // its container leaves the document: an atomic move (`moveBefore`) keeps it.
+    order: Option<u64>,
     // The steps of its element's `load` for the navigations begun of it, the latest last (`LoadRun`) — and those that came
     // to run while its build was under way, held (`BUILDING`): what a build makes is what the frame's `load` follows and
     // another build begins from (`frameBuildEnd` hands them back).
@@ -242,6 +245,8 @@ pub(crate) struct FrameNavigations(FxHashMap<NodeId, FrameNavigation>, Plans);
 // supersedes it on whichever navigable it was for.
 #[derive(Default)]
 struct Plans {
+    // (…the navigables' numbers, `FrameNavigation::order`)
+    navigables: u64,
     // (…the parked builds' numbers, `FrameNavigation::deferred_at`)
     deferrals: u32,
     // (…the load runs' numbers, `LoadRun::id`)
@@ -388,6 +393,22 @@ impl RealmArena {
         let in_parents = |c: NodeId| self.get(c).is_some_and(|n| parents.contains(&n.realm));
         self.frame_navigations.0.iter().filter(|&(&c, nav)| ready(nav) && in_parents(c) && self.frame_realm(c).is_none() && self.is_connected(c)).map(|(&c, _)| c).collect()
     }
+    // Container `container`'s navigable made now, the last of its document's — an `<iframe>`'s or a `<frame>`'s as its
+    // post-insertion step runs, an `<object>`'s or an `<embed>`'s as its resource's document is made.
+    pub(crate) fn order_navigable(&mut self, container: NodeId) {
+        self.frame_navigations.1.navigables += 1;
+        let order = self.frame_navigations.1.navigables;
+        self.frame_navigation(container).order = Some(order);
+    }
+    // The containers whose navigables are made, each after its place in the order they were (`FrameNavigation::order`), as
+    // the map has them.
+    pub(crate) fn navigable_orders(&self) -> impl Iterator<Item = (u64, NodeId)> + '_ {
+        self.frame_navigations.0.iter().filter_map(|(&c, nav)| nav.order.map(|order| (order, c)))
+    }
+    // …and container `container`'s place among them, none for one whose navigable is not made.
+    pub(crate) fn navigable_order(&self, container: NodeId) -> Option<u64> {
+        self.frame_navigations.0.get(&container).and_then(|nav| nav.order)
+    }
     // …one more activation notification reaching such a frame's window, its last at `at` on the event loop's clock…
     pub(crate) fn note_unbuilt_activation(&mut self, container: NodeId, at: f64) {
         let nav = self.frame_navigation(container);
@@ -467,13 +488,15 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 }
 
 // HTML "shared attribute processing steps for iframe and frame elements" step 3, as the frame `container`'s attributes
-// are processed — it is inserted, its `src` or `srcdoc` set or removed: whether its `src` names a document a navigable
-// among the inclusive ancestors of its node navigable has, fragments aside (`RealmArena::ancestor_documents_at`), so that
+// are processed — it is inserted, its `src` or `srcdoc` set or removed: whether its `src` names a document two navigables
+// among the inclusive ancestors of its node navigable have, fragments aside (`RealmArena::ancestor_documents_at`), so that
 // the steps return null and it navigates nowhere — no document but the one it has, and no `load`. Not for a frame with
 // a `srcdoc`, nor one a navigation already carries a document for (a `javascript:` URL's), nor one in no document (it has
 // no navigable); and not where the URL matches about:blank — which an empty or absent `src` is too — though the step
-// matches that as well: an iframe in an about:blank document would never load, where Chrome and Firefox load it. (They
-// allow one level of a document framing itself, where HTML allows none.)
+// matches that as well: an iframe in an about:blank document would never load, where Chrome and Firefox load it.
+// Two, over HTML's text on purpose ("If the document's node navigable has an inclusive ancestor navigable whose active
+// document's URL equals url with exclude fragments set to true, then return null", which one is enough for): Chrome and
+// Firefox let a document frame itself once, and stop there (measured 2026-12-24; frame_recursion_spec.rb).
 fn src_nested(arena: &mut crate::dom::RealmArena, container: NodeId) -> bool {
     let carried = arena.frame_navigations.0.get(&container).is_some_and(|nav| nav.contents[CONTENT_NAV].is_some());
     let Some(node) = arena.get(container).filter(|n| !carried && srcdoc(n).is_none()) else { return false };
@@ -483,7 +506,7 @@ fn src_nested(arena: &mut crate::dom::RealmArena, container: NodeId) -> bool {
         return false;
     }
     let Some(url) = arena.parse_document_url(doc, &src) else { return false };
-    !crate::url_ops::matches_about_blank(&url) && arena.ancestor_documents_at(realm, url.href()) > 0
+    !crate::url_ops::matches_about_blank(&url) && arena.ancestor_documents_at(realm, url.href()) > 1
 }
 // …as the frame's attributes are processed, which is what its `src` stays refused by until they are again, or a
 // navigation of it begins (`SRC_REFUSED`): a build of it made later, on a read, loads none of it — though the ancestors'
@@ -1407,12 +1430,12 @@ impl RealmArena {
                 nav.deferred_at = at;
                 nav.flags &= !DEFERRED_LISTED;
             }
-            let now = self.event_loop.now();
-            let nav = self.frame_navigation(container);
-            if flags & CONTEXT_READY != 0 && nav.flags & CONTEXT_READY == 0 {
-                nav.created = Some(now);
+            if flags & CONTEXT_READY != 0 && !self.frame_nav_has(container, CONTEXT_READY) {
+                let now = self.event_loop.now();
+                self.frame_navigation(container).created = Some(now);
+                self.order_navigable(container);
             }
-            nav.flags |= flags;
+            self.frame_navigation(container).flags |= flags;
         } else if let Some(nav) = self.frame_navigations.0.get_mut(&container) {
             // (…a build parked no more no replay's either)
             let flags = if flags & DEFERRED_SW != 0 { flags | DEFERRED_LISTED } else { flags };
@@ -1422,6 +1445,7 @@ impl RealmArena {
             if flags & CONTEXT_READY != 0 {
                 nav.activation = None;
                 nav.created = None;
+                nav.order = None;
             }
         }
     }

@@ -8906,9 +8906,6 @@ dom/idlharness.window.js:
 - 'XSLTProcessor interface: operation transformToDocument(Node)'
 - 'XSLTProcessor interface: operation transformToFragment(Node, Document)'
 - XSLTProcessor must be primary interface of new XSLTProcessor()
-dom/nodes/insertion-removing-steps/insertion-removing-steps-iframe.window.js:
-- 'Insertion steps: load event fires synchronously *after* iframe DOM insertion, as
-  part of the iframe element''s insertion steps'
 dom/nodes/moveBefore/css-transition-trigger.html:
 - Node.moveBefore should trigger CSS transition state (left) if needed
 - "[harness] TIMEOUT"
@@ -8916,8 +8913,6 @@ dom/nodes/moveBefore/fullscreen-preserve.html:
 - Document#fullscreenElement
 dom/nodes/moveBefore/hover-style-update.html:
 - Element loses hover when moved to different position
-dom/nodes/moveBefore/iframe-document-preserve.window.js:
-- window.frames ordering does not change due to moveBefore()
 dom/nodes/moveBefore/moveBefore-range-iframe-crash.html:
 - "[crashtest] never dropped test-wait"
 dom/nodes/moveBefore/pointer-events.html:
@@ -60521,18 +60516,6 @@ html/browsers/browsing-the-web/navigating-across-documents/014.html:
 - " Link with javascript onclick form submission script order "
 html/browsers/browsing-the-web/navigating-across-documents/abort-document-window-stop.sub.window.js:
 - abort-document-window-stop
-html/browsers/browsing-the-web/navigating-across-documents/child-navigates-parent-cross-origin.window.js:
-- Child document attempts to navigate cross-origin parent via location
-- Child document attempts to navigate cross-origin parent via location.href
-- Child document attempts to navigate cross-origin parent via location.replace()
-html/browsers/browsing-the-web/navigating-across-documents/cross-origin-top-navigation-with-user-activation-in-parent.window.js:
-- Cross-origin top navigation is blocked without user activation, even if the parent
-  has user activation
-html/browsers/browsing-the-web/navigating-across-documents/cross-origin-top-navigation-without-user-activation-nested.window.js:
-- Cross-origin top navigation is blocked without user activation, even if iframe is
-  nested and its direct parent is same-site
-html/browsers/browsing-the-web/navigating-across-documents/cross-origin-top-navigation-without-user-activation.window.js:
-- Cross-origin top navigation is blocked without user activation
 html/browsers/browsing-the-web/navigating-across-documents/failure-check-sequence.https.html:
 - COEP check precedes X-Frame-Options check
 html/browsers/browsing-the-web/navigating-across-documents/grandparent_location_aboutsrcdoc.sub.window.js:
@@ -60585,23 +60568,6 @@ html/browsers/history/the-location-interface/allow_prototype_cycle_through_locat
 html/browsers/history/the-location-interface/create-script-set-location.html:
 - "[harness] ERROR"
 - "[harness] no subtests"
-html/browsers/history/the-location-interface/location-ancestor-origins.sub.html:
-- A -> about:blank -> B1 -> B2
-- A -> about:blank, that set iframe referrer policy=no-referrer -> B1 -> B2
-- Test same-origin referrer policy, A1 -> B1 -> A2 iframe attribute same-origin ->
-  B2
-- Test that loosening policy in policy container has no effect.
-- Test that mutating the iframe referrerpolicy attribute does not impact the hiding/non-hiding
-  when creating a grandchild browsing context (keep origins)
-- Test that mutating the iframe referrerpolicy attribute of B1 before creation of
-  B2 does not impact the hiding/non-hiding when creating a grandchild browsing context
-  (keep null)
-- Test that tightening policy using meta, does not affect list
-- "[harness] TIMEOUT"
-- about:blank's location.ancestorOrigin policy=no-referrer
-- about:blank's location.ancestorOrigin policy=null
-- test of toggle of masked at first origin != parentDocOrigin, A1 -> B1 -> B2 -> A2
-- test sandboxed iframe in A1, A1 iframe attribute sandbox -> C1 -> B1 -> C2
 html/browsers/history/the-location-interface/location-prototype-setting-goes-cross-origin-domain.sub.html:
 - 'Became cross-origin via document.domain: setting the prototype to an empty object
   via __proto__ should throw a "SecurityError" DOMException'
@@ -60712,8 +60678,6 @@ html/browsers/sandboxing/window-open-blank-from-different-initiator.html:
 # holds text whatwg/html #6530 withdrew and is out of scope (wpt_out_of_scope.yml).
 html/browsers/the-window-object/BarProp.window.js:
 - BarProp objects of an auxiliary Window
-html/browsers/the-window-object/accessing-other-browsing-contexts/indexed-browsing-contexts-01.html:
-- The window's length must return the number of child browsing contexts(in iframe)
 html/browsers/the-window-object/accessing-other-browsing-contexts/indexed-browsing-contexts-02.html:
 - Accessing child browsing contexts 1
 - Accessing child browsing contexts 3

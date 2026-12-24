@@ -532,10 +532,10 @@ impl RealmArena {
         });
         out
     }
-    // The named objects of the document's window with the name `name`, in tree order — by `kind`: 0 the containers of
-    // its document-tree child navigables whose target name it is (navigables.rs `holds_navigable`: the one its
-    // container's `name` gave it or the one it gave itself); 1 the elements whose id it is; 2 those and the embed, form,
-    // img and object elements whose `name` it is.
+    // The named objects of the document's window with the name `name` — by `kind`: 0 the containers of its document-tree
+    // child navigables whose target name it is (the one its container's `name` gave it or the one it gave itself), in
+    // their windows' order (navigables.rs `child_navigable_containers`); and, in tree order, 1 the elements whose id it
+    // is; 2 those and the embed, form, img and object elements whose `name` it is.
     pub(crate) fn window_named(&self, doc: NodeId, name: &[u16], kind: i32) -> Vec<NodeId> {
         if name.is_empty() {
             return Vec::new();
@@ -543,15 +543,15 @@ impl RealmArena {
         if kind == WINDOW_IDS {
             return self.elements_by_id(doc, name);
         }
+        if kind == WINDOW_NAVIGABLES {
+            let mut containers = self.child_navigable_containers(doc, usize::MAX);
+            containers.retain(|&c| self.get(c).is_some_and(|n| self.target_name_is(c, n, name)));
+            return containers;
+        }
         let mut out = Vec::new();
         each_element(self, doc, |id, n| {
             let named = |tags: &[&str]| n.ns == ns!(html) && tags.contains(&&*n.local_name) && n.plain_attr_is("name", name);
-            let takes = if kind == WINDOW_NAVIGABLES {
-                self.holds_navigable(id, n) && self.target_name_is(id, n, name)
-            } else {
-                named(&["embed", "form", "img", "object"]) || n.plain_attr_is("id", name)
-            };
-            if takes {
+            if named(&["embed", "form", "img", "object"]) || n.plain_attr_is("id", name) {
                 out.push(id);
             }
         });
