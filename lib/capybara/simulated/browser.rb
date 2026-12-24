@@ -11225,12 +11225,11 @@ module Capybara
 
         history.leave_frame(realm_id, id, url)
       end
-      # A frame's document unloaded (its pagehide and unload fired, its realm still alive): the history entry its
-      # navigation is leaving takes its form state as its handlers left it.
-      def frame_document_unloaded(realm_id)
-        return unless (history, = frame_entry(realm_id)) && (id = history.take_leaving_frame(realm_id))
-
-        history.update(id, {form_state: capture_frame_state(realm_id, id)})
+      # A frame's document unloaded (its pagehide and unload fired, its realm still alive): the history entry it leaves,
+      # `id` of session history `traversable` (session_history.rs `leftFrameEntry`), takes its form state as its handlers
+      # left it.
+      def frame_document_unloaded(realm_id, traversable, id)
+        traversable_history(traversable)&.update(id, {form_state: capture_frame_state(realm_id, id)})
       end
       # …and its realm disposed: the slots of the fetches it made let go of. (The entry a document left with no unload of it
       # — its navigation made no document, a window of it closed — stays noted under a realm number no realm has again,

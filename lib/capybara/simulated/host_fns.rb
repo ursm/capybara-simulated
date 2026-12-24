@@ -54,7 +54,7 @@ module Capybara
         'recordFrameNav'               => ->(b, realm, url, srcdoc, replace) { b.commit_frame_entry(realm.to_i, url, srcdoc: srcdoc, replace: replace == true); nil },
         # …and the outgoing document unloaded (its realm alive still): the entry takes its form state as its pagehide /
         # unload handlers left it.
-        'frameUnloaded'                => ->(b, realm) { b.frame_document_unloaded(realm.to_i); nil },
+        'frameUnloaded'                => ->(b, realm, traversable, id) { b.frame_document_unloaded(realm.to_i, traversable.to_i, id.to_i); nil },
         'setTimersActive'              => ->(b, active) { b.timers_active = !!active; nil },
         'navigationTurnQueued'         => ->(b) { b.navigation_turn_queued = true; nil },
         'getDocumentCookie'            => ->(b, url, context) { b.document_cookie(url.to_s, context) },

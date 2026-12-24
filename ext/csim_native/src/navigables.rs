@@ -40,6 +40,8 @@ struct Child {
 pub(crate) struct Navigables {
     children: FxHashMap<NodeId, Child>,
     made: u32,
+    // The number of a container's navigable given before it has a document (`reserve_navigable`).
+    reserved: FxHashMap<NodeId, u32>,
     // Each nested realm's container — kept once the container's navigable is gone (its container left its document): a
     // window whose browsing context is discarded is no top-level one, its name '' and not to be set.
     containers: FxHashMap<i32, NodeId>,
@@ -147,6 +149,11 @@ pub(crate) struct Navigables {
 }
 
 impl Navigables {
+    // A navigable's number, never given before.
+    fn mint(&mut self) -> u32 {
+        self.made += 1;
+        self.made
+    }
     // Whether realm `cid` is a frame's whose NAVIGABLE is gone — its container left its document, the context discarded
     // (`discarded`), its container kept — not one a navigation of the frame replaced, whose navigable (and the
     // WindowProxy a page holds of it) goes on in another realm. (One a navigation replaces reads so between its neutering
@@ -360,8 +367,7 @@ impl RealmArena {
                 return None;
             }
             let name = self.get(container).and_then(|n| n.plain_attr_units("name")).unwrap_or_default();
-            self.navigables.made += 1;
-            let id = self.navigables.made;
+            let id = self.navigables.reserved.remove(&container).unwrap_or_else(|| self.navigables.mint());
             self.navigables.children.insert(container, Child { realm: None, last: None, name, id });
         }
         let nav = &mut self.navigables;
@@ -476,10 +482,18 @@ impl RealmArena {
         let known = realm == 0 || nav.tops.contains_key(&realm) || nav.windows.contains(&realm) || nav.window_keys.contains_key(&realm);
         known.then(|| self.top_level_realm(realm))
     }
+    // The number `container`'s navigable is to have, which has no document yet: a frame's that takes up a nested history
+    // before it loads (session_history.rs `adopt_nested_history`).
+    pub(crate) fn reserve_navigable(&mut self, container: NodeId) -> u32 {
+        let id = self.navigables.mint();
+        self.navigables.reserved.insert(container, id);
+        id
+    }
     // `container`'s navigable destroyed — its container left its document. Whether that lost one between two documents
     // (`lost`), whose WindowProxies are then to be dropped.
     pub(crate) fn discard_navigable(&mut self, container: NodeId) -> bool {
         self.navigables.children.remove(&container);
+        self.navigables.reserved.remove(&container);
         self.note_linked();
         !self.navigables.newly_lost.is_empty()
     }
