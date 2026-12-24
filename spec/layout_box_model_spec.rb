@@ -736,4 +736,119 @@ RSpec.describe 'layout box model' do
         [[40, 0, 150, 0], [40, 0, 160, 66]]
     )
   end
+
+  # `width: stretch` (and `-webkit-fill-available`) makes the margin box as wide as the room it is in, whatever box it is (CSS
+  # Sizing 3 §4.2). Chrome's figures; Firefox's too, which knows the prefixed spelling alone.
+  it 'fills the room a box is in with its width where that is stretch' do
+    expect_boxes(
+      '<div style="width:200px"><span class="m" style="display:inline-block;width:stretch;margin:0 5px;padding:0 3px">aa</span></div>' =>
+        [[5, 0, 190, 22]],
+      '<div style="width:200px"><button class="m" style="width:-webkit-fill-available;border:0;margin:0">aa</button></div>' =>
+        [[0, 4, 200, 17]],
+      '<div style="width:200px"><div class="m" style="float:left;width:stretch;margin:0 3px">aa</div></div>' =>
+        [[3, 0, 194, 22]],
+      '<div style="width:200px;position:relative;height:50px"><div class="m" style="position:absolute;left:10px;width:stretch;margin:0 3px">aa</div></div>' =>
+        [[13, 0, 184, 22]],
+      '<div style="width:200px"><table class="m" cellspacing="0" cellpadding="0" style="width:stretch"><tr><td>aa</td></tr></table></div>' =>
+        [[0, 0, 200, 22]],
+      '<div style="width:200px;display:flex"><div class="m" style="width:stretch;margin:0 3px">aa</div><div class="m">bb</div></div>' =>
+        [[3, 0, 175, 22], [181, 0, 19, 22]],
+      '<div style="width:200px;display:flex;flex-direction:column;align-items:center"><div class="m" style="width:stretch;margin:0 3px">aa</div></div>' =>
+        [[3, 0, 194, 22]],
+      '<div style="width:200px;display:grid;justify-items:center;grid-template-columns:100px 1fr"><div class="m" style="width:stretch;margin:0 3px">aa</div></div>' =>
+        [[3, 0, 94, 22]],
+      '<div class="m" style="float:left"><div class="m" style="display:inline-block;width:stretch">aa</div><div>bbbb</div></div>' =>
+        [[0, 0, 38, 44], [0, 0, 38, 22]],
+      '<div style="width:200px"><div style="float:left;width:50px;height:30px"></div><div class="m" style="width:stretch;overflow:hidden">aa</div></div>' =>
+        [[50, 0, 150, 22]]
+    )
+  end
+
+  # …and `height: stretch` as tall as that where a percentage would find a height, and is `auto` where none would — the line's, for
+  # a flex item stretched to it.
+  it 'fills the room a box is in with its height where that is stretch' do
+    expect_boxes(
+      '<div style="height:100px;padding:1px"><div class="m" style="height:stretch;margin:5px;padding:2px">aa</div></div>' =>
+        [[6, 6, 288, 90]],
+      '<div style="height:100px;overflow:hidden"><div class="m" style="height:stretch;margin:5px 0">aa</div></div>' =>
+        [[0, 5, 300, 90]],
+      '<div style="height:100px"><div class="m" style="height:stretch;box-sizing:border-box;padding:5px"><div class="m" style="height:50%"></div></div></div>' =>
+        [[0, 0, 300, 100], [5, 5, 290, 45]],
+      '<div><div class="m" style="height:stretch;margin:5px 0">aa</div></div>' =>
+        [[0, 5, 300, 22]],
+      '<div style="height:100px;position:relative"><div class="m" style="position:absolute;top:10px;height:stretch;margin:5px">aa</div></div>' =>
+        [[5, 15, 19, 80]],
+      '<div style="height:100px;display:flex;align-items:center"><div class="m" style="height:stretch;margin:5px">aa</div></div>' =>
+        [[5, 5, 19, 90]],
+      '<div style="height:100px;display:flex;flex-direction:column"><div class="m" style="height:stretch;margin:5px">aa</div><div class="m">bb</div></div>' =>
+        [[5, 5, 290, 68], [0, 78, 300, 22]],
+      '<div style="display:flex"><div class="m" style="height:stretch;margin:5px">aa</div><div style="height:60px"></div></div>' =>
+        [[5, 5, 19, 50]],
+      '<div style="display:grid;align-items:center;grid-template-rows:60px"><div class="m" style="height:stretch;margin:5px">aa</div></div>' =>
+        [[5, 5, 290, 50]],
+      '<div style="height:100px;overflow:hidden"><div class="m" style="min-height:stretch;margin:5px">aa</div></div>' =>
+        [[5, 5, 290, 90]],
+      '<div style="height:30px;overflow:hidden"><div class="m" style="max-height:stretch;margin:5px 0"><div style="height:50px"></div></div></div>' =>
+        [[0, 5, 300, 20]],
+      '<div style="height:200px"><div style="height:stretch"><div class="m" style="position:relative;top:50%;height:20px"></div></div></div>' =>
+        [[0, 100, 300, 20]],
+      '<table cellspacing="0" cellpadding="0"><tr><td style="height:60px"><div class="m" style="height:stretch">aa</div></td></tr></table>' =>
+        [[0, 0, 19, 60]]
+    )
+  end
+
+  # §4.2: a block's margin counts for none where it would collapse with that of the box it is in, one with no border or padding
+  # on that side and no formatting context of its own. Chrome's figures; Firefox takes the margins off all the same (90).
+  it 'counts no margin that would collapse against a stretch height' do
+    expect_boxes(
+      '<div style="height:100px"><div class="m" style="height:stretch;margin:5px">aa</div></div>' =>
+        [[5, 5, 290, 100]],
+      '<div style="height:100px;border-top:1px solid"><div class="m" style="height:stretch;margin:5px">aa</div></div>' =>
+        [[5, 6, 290, 95]]
+    )
+  end
+
+  # CSS Sizing 4 §4: a ratio makes the inline size of a box of a vertical writing mode of its block size and the other way about,
+  # no smaller than its content; `min-height: min-content` is the height it makes; a border box squashed to its borders has the
+  # ratio of those; and a drop-down is no narrower than its options. Chrome's and Firefox's figures.
+  it 'sizes boxes by their aspect ratio' do
+    expect_boxes(
+      '<div class="m" style="writing-mode:vertical-lr;height:100px;aspect-ratio:1/2"><div style="width:100px"></div></div>' =>
+        [[0, 0, 100, 100]],
+      '<div class="m" style="writing-mode:vertical-lr;width:100px;aspect-ratio:2"><div style="height:100px"></div></div>' =>
+        [[0, 0, 100, 100]],
+      '<div style="width:100px;height:60px;position:relative"><div class="m" style="aspect-ratio:2;position:absolute;left:0;right:0;top:0;writing-mode:vertical-lr"></div></div>' =>
+        [[0, 0, 100, 50]],
+      '<div class="m" style="min-height:min-content;width:100px;aspect-ratio:4"><div style="height:50px"></div></div>' =>
+        [[0, 0, 100, 25]],
+      '<img class="m" style="display:block;box-sizing:border-box;border:20px solid;aspect-ratio:2;height:20px" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">' =>
+        [[0, 0, 80, 40]],
+      '<select class="m" style="display:block;height:50px;aspect-ratio:1;margin:0;padding:0;border:0;font:16px monospace;appearance:none"><option>aaaaaaaaaaaa</option></select>' =>
+        [[0, 0, 116, 50]]
+    )
+  end
+
+  # HTML §15.4.3: a canvas's natural ratio is of the integers its `width` and `height` parse as. Chrome's and Firefox's figures.
+  it 'makes the ratio of a canvas of the integers its attributes are' do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [<<~HTML]] })
+      <!DOCTYPE html><canvas width="50%" height="25"></canvas><canvas width="50.5" height="25px"></canvas><canvas width="-5" height="25"></canvas>
+    HTML
+    s.visit '/'
+    expect(s.evaluate_script('[...document.querySelectorAll("canvas")].map((c) => getComputedStyle(c).aspectRatio)')).to eq(['auto 50 / 25', 'auto 50 / 25', 'auto'])
+  end
+
+  # CSS 2 §8.3.1: a `stretch` height that comes to nothing keeps the margins of an empty box apart no more than an `auto` one.
+  # Chrome's and Firefox's figures.
+  it 'collapses the margins of a box through a stretch height of nothing' do
+    expect_boxes(
+      '<p class="m" style="margin:0;height:5px"></p><div class="m" style="margin:20px 0;height:stretch"></div><p class="m" style="margin:0;height:5px"></p>' =>
+        [[0, 0, 300, 5], [0, 25, 300, 0], [0, 25, 300, 5]],
+      '<p class="m" style="margin:0;height:5px"></p><div class="m" style="margin:20px 0;min-height:stretch"></div><p class="m" style="margin:0;height:5px"></p>' =>
+        [[0, 0, 300, 5], [0, 25, 300, 0], [0, 25, 300, 5]],
+      '<p class="m" style="margin:0;height:5px"></p><div class="m" style="margin:20px 0;height:-webkit-fill-available"><div style="height:7px"></div></div><p class="m" style="margin:0;height:5px"></p>' =>
+        [[0, 0, 300, 5], [0, 25, 300, 7], [0, 52, 300, 5]],
+      '<div style="height:40px"><p class="m" style="margin:0;height:5px"></p><div class="m" style="margin:20px 0;height:stretch"></div><p class="m" style="margin:0;height:5px"></p></div>' =>
+        [[0, 0, 300, 5], [0, 25, 300, 40], [0, 85, 300, 5]]
+    )
+  end
 end

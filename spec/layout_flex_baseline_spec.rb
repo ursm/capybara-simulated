@@ -247,4 +247,23 @@ RSpec.describe 'flex baseline alignment' do
         [[0, 0, 300, 120], [0, 0, 50, 120], [50, 0, 50, 22]]
     )
   end
+
+  # A column's baseline alignment runs across it, among the items whose lines run down it, and by an edge of any other (CSS Box
+  # Alignment 3 §9.1); `wrap-reverse` turns the side they line up from round. Chrome's and Firefox's figures.
+  it 'aligns the items of a column on the baselines of their vertical lines' do
+    expect_boxes(
+      '<div style="display:flex;flex-direction:column;align-items:baseline"><div class="m" style="writing-mode:vertical-rl">a</div><div class="m" style="writing-mode:vertical-rl;line-height:44px">b</div><div class="m">cc</div></div>' =>
+        [[267, 0, 22, 10], [256, 10, 44, 10], [0, 19, 19, 22]],
+      '<div style="display:flex;flex-direction:column;align-items:baseline"><div class="m" style="writing-mode:vertical-lr">a</div><div class="m" style="writing-mode:vertical-lr;line-height:44px">b</div></div>' =>
+        [[11, 0, 22, 10], [0, 10, 44, 10]],
+      '<div style="display:flex;flex-direction:column;align-items:last baseline"><div class="m" style="writing-mode:vertical-lr">a</div><div class="m" style="writing-mode:vertical-lr;line-height:44px">b</div><div class="m">cc</div></div>' =>
+        [[267, 0, 22, 10], [256, 10, 44, 10], [278, 19, 19, 22]],
+      '<div style="display:flex;flex-direction:column;align-items:baseline;direction:rtl"><div class="m" style="writing-mode:vertical-rl">a</div><div class="m" style="writing-mode:vertical-rl;line-height:44px">b</div><div class="m">cc</div></div>' =>
+        [[267, 0, 22, 10], [256, 10, 44, 10], [278, 19, 19, 22]],
+      '<div style="display:flex;flex-flow:column wrap-reverse;align-items:baseline"><div class="m" style="writing-mode:vertical-rl">a</div><div class="m" style="writing-mode:vertical-rl;line-height:44px">b</div><div class="m">cc</div></div>' =>
+        [[11, 0, 22, 10], [0, 10, 44, 10], [281, 19, 19, 22]],
+      '<div style="display:flex;writing-mode:vertical-rl;flex-direction:column;align-items:baseline;height:100px"><div class="m" style="writing-mode:horizontal-tb">a</div><div class="m" style="writing-mode:horizontal-tb;line-height:44px">b</div></div>' =>
+        [[10, 11, 10, 22], [0, 0, 10, 44]]
+    )
+  end
 end

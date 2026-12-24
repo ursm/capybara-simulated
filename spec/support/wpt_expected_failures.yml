@@ -2252,11 +2252,6 @@ css/css-conditional/container-queries/custom-property-style-query-multiline-var.
 css/css-conditional/container-queries/display-none.html:
 - getComputedStyle when display:none inner container has forced style
 - getComputedStyle when intermediate ancestor is display:none
-css/css-conditional/container-queries/font-relative-units.html:
-- cap relative inline-size
-- ex relative inline-size
-- rcap relative inline-size
-- rex relative inline-size
 css/css-conditional/container-queries/fragmented-container-001.html:
 - Children of fragmented inline-size container should match inline-size of first fragment
 css/css-conditional/container-queries/idlharness.html:
@@ -2542,90 +2537,8 @@ css/css-conditional/container-queries/scroll-state/scroll-state-stuck-writing-di
 - bottom edge matching inline-start for vertical-rl/rtl
 css/css-conditional/container-queries/scroll-state/scroll-state-target-query-change.html:
 - 'scroll-state(snapped) queried for #snapped after adding class to #target'
-css/css-flexbox/abspos/flex-abspos-staticpos-justify-content-vertWM-002.html:
-- ".container > div 11"
-- ".container > div 23"
 css/css-flexbox/align-content-rounding.html:
 - The last item should match the end edge.
-css/css-flexbox/align-items-baseline-column-horz.html:
-- "#target > div 1"
-- "#target > div 2"
-- "#target > div 3"
-- "#target > div 5"
-css/css-flexbox/align-items-baseline-column-vert-lr-flexbox-item.html:
-- "#target > div 2"
-css/css-flexbox/align-items-baseline-column-vert-lr-grid-item.html:
-- "#target > div 2"
-css/css-flexbox/align-items-baseline-column-vert-lr-items.html:
-- "#target > div 2"
-css/css-flexbox/align-items-baseline-column-vert-lr-table-item.html:
-- "#target > * 2"
-css/css-flexbox/align-items-baseline-column-vert-rl-flexbox-item.html:
-- "#target > div 1"
-- "#target > div 2"
-css/css-flexbox/align-items-baseline-column-vert-rl-grid-item.html:
-- "#target > div 1"
-- "#target > div 2"
-css/css-flexbox/align-items-baseline-column-vert-rl-items.html:
-- "#target > div 1"
-- "#target > div 2"
-css/css-flexbox/align-items-baseline-column-vert-rl-table-item.html:
-- "#target > * 1"
-- "#target > * 2"
-css/css-flexbox/align-items-baseline-column-vert.html:
-- "#target > div 2"
-- "#target > div 3"
-css/css-flexbox/align-items-baseline-vert-lr-column-horz-flexbox-item.html:
-- "#target > div 2"
-css/css-flexbox/align-items-baseline-vert-lr-column-horz-grid-item.html:
-- "#target > div 2"
-css/css-flexbox/align-items-baseline-vert-lr-column-horz-table-item.html:
-- "#target > div 1"
-css/css-flexbox/align-items-baseline-vert-rl-column-horz-flexbox-item.html:
-- "#target > div 2"
-css/css-flexbox/align-items-baseline-vert-rl-column-horz-grid-item.html:
-- "#target > div 2"
-css/css-flexbox/align-items-baseline-vert-rl-column-horz-table-item.html:
-- "#target > div 1"
-css/css-flexbox/alignment/flex-align-baseline-001.html:
-- "#target > div 1"
-- "#target > div 2"
-- "#target > div 3"
-- "#target > div 5"
-- "#target > div 6"
-css/css-flexbox/alignment/flex-align-baseline-004.html:
-- "#target > div 1"
-- "#target > div 3"
-- "#target > div 4"
-- "#target > div 5"
-- "#target > div 6"
-css/css-flexbox/alignment/flex-align-baseline-006.html:
-- "#target > div 2"
-- "#target > div 3"
-css/css-flexbox/alignment/flex-align-baseline-007.html:
-- "#target > div 2"
-- "#target > div 3"
-css/css-flexbox/alignment/multiline-align-self.html:
-- ".flexbox 13"
-- ".flexbox 15"
-- ".flexbox 21"
-- ".flexbox 22"
-- ".flexbox 23"
-- ".flexbox 24"
-- ".flexbox 29"
-- ".flexbox 30"
-- ".flexbox 31"
-- ".flexbox 32"
-- ".flexbox 37"
-- ".flexbox 38"
-- ".flexbox 39"
-- ".flexbox 40"
-- ".flexbox 45"
-- ".flexbox 46"
-- ".flexbox 47"
-- ".flexbox 48"
-- ".flexbox 5"
-- ".flexbox 7"
 css/css-flexbox/balance/balance-negative-margin-002.html:
 - "#flex > div 2"
 - "#flex > div 3"
@@ -2650,17 +2563,6 @@ css/css-flexbox/balance/flex-wrap-valid.html:
 - e.style['flex-wrap'] = "balance" should set the property value
 - e.style['flex-wrap'] = "wrap balance" should set the property value
 - e.style['flex-wrap'] = "wrap-reverse balance" should set the property value
-css/css-flexbox/flex-basis-013.html:
-- ".container 10"
-- ".container 16"
-- ".container 17"
-- ".container 18"
-- ".container 19"
-- ".container 20"
-- ".container 6"
-- ".container 7"
-- ".container 8"
-- ".container 9"
 css/css-flexbox/flex-basis-intrinsics-001.html:
 - ".flex-item 7"
 - ".flex-item 9"
@@ -2671,24 +2573,13 @@ css/css-flexbox/flex-minimum-size-001.html:
 css/css-flexbox/flex-minimum-size-single-axis-scroll-container.html:
 - ".item 2"
 - ".item 4"
-css/css-flexbox/flex-wrap-column-grow.html:
-- Single flex-grow item fills multi-line column container height
-- flex-grow distributes space proportionally
-- flex-grow respects max-height on individual items
-css/css-flexbox/flexbox-justify-content-wmvert-002.html:
-- ".flexitem 1"
-- ".flexitem 4"
-css/css-flexbox/inline-flexbox-wrap-vertically-width-calculation.html:
-- ".inline-flexbox 12"
-- ".inline-flexbox 14"
-- ".inline-flexbox 16"
-- ".inline-flexbox 4"
-- ".inline-flexbox 6"
-- ".inline-flexbox 8"
-css/css-flexbox/intrinsic-size/col-wrap-005.html:
-- body > div 1
-css/css-flexbox/intrinsic-size/col-wrap-019.html:
-- body > div 1
+# IN SCOPE, a row item's contribution as in row-wrap-001.html: current CSS Flexbox 1 §9.9.3 makes it "the larger of
+# its outer min-content size and outer preferred size if that is not an automatic size", then "capped by the item's
+# flex base size if the item is not growable, floored by the item's flex base size if the item is not shrinkable".
+# Chrome 159 and Firefox agree with the driver, against it, on subtests 1 to 3 (100, the test's 200) and 6 (400, its
+# 600); on 4 it is Firefox's 100 of the test's 300, Chrome's 250. On 5, 8 and 9 the driver is alone (100, 500 and
+# 1300, where the test and Chrome have 200, 600 and 700): a gap of its own (`flex_intrinsic_widths`, layout.rs;
+# measured 2026-12-24).
 css/css-flexbox/intrinsic-size/row-005.html:
 - ".floating-flexbox 1"
 - ".floating-flexbox 2"
@@ -2712,13 +2603,16 @@ css/css-flexbox/intrinsic-size/row-use-cases-001.html:
 - no overflow 2
 - same heights
 - zero width
+# IN SCOPE, the text against both engines: current CSS Flexbox 1 §9.9.3 has "The main-size min-content contribution
+# of a flex item is the larger of its outer min-content size and outer preferred size if that is not an automatic
+# size", so an item of `flex: 1 1 200px; width: 50px` with 100px of content contributes 100. Chrome 159 and Firefox
+# take the preferred size alone, 50, as the driver does (subtests 1, 4 and 5: 50, 350 and 350 of the test's 100, 450
+# and 450; measured 2026-12-24). On 2 it is 50, where the test has 100 and both engines 200.
 css/css-flexbox/intrinsic-size/row-wrap-001.html:
 - ".floating-flexbox 1"
 - ".floating-flexbox 2"
 - ".floating-flexbox 4"
 - ".floating-flexbox 5"
-css/css-flexbox/justify-content-007.html:
-- ".flexitem + .flexitem 1"
 css/css-flexbox/justify-content-rounding.html:
 - The last item should match the end edge.
 css/css-flexbox/main-axis-margin-rounding.html:
@@ -2730,9 +2624,6 @@ css/css-flexbox/percentage-size-quirks-002.html:
 css/css-flexbox/percentage-size-quirks-004.html:
 - 'Quirks: column flex with definite height, deep height: 100% in flex item'
 - 'Quirks: percentage height against auto parent resolves for top: 50%'
-css/css-flexbox/position-relative-stretch-height-001.html:
-- 'height: stretch against definite parent, top: 50%'
-- 'height: stretch inside stretched flex item, top: 50%'
 css/css-font-loading/idlharness.https.html:
 - 'FontFace interface: attribute features'
 - 'FontFace interface: attribute palettes'
@@ -7670,8 +7561,6 @@ css/css-multicol/columns-shorthand-reset-wrap.html:
 - multicol2
 css/css-multicol/fixed-in-nested-multicol-with-viewport-container.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
-css/css-multicol/max-height-stretch-relayout.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
 css/css-multicol/moz-multicol3-column-balancing-break-inside-avoid-1.html:
 - "== css/css-multicol/moz-multicol3-column-balancing-break-inside-avoid-1-ref.html"
 css/css-multicol/multicol-breaking-004.html:
@@ -7830,46 +7719,15 @@ css/css-shadow/part/pseudo-elements-after-part.html:
 - computed style for ::part()::search-text
 - computed style for ::part()::spelling-error
 - computed style for ::part()::target-text
-css/css-sizing/aspect-ratio/abspos-004.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
 css/css-sizing/aspect-ratio/aspect-ratio-minimum-size-single-axis-scroll-container.html:
 - ".target 2"
 - ".target 4"
-css/css-sizing/aspect-ratio/block-aspect-ratio-014.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/block-aspect-ratio-017.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/box-sizing-squashed.html:
-- ".item 2"
-- ".item 4"
-- ".item 6"
-- ".item 8"
-css/css-sizing/aspect-ratio/flex-aspect-ratio-013.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/flex-aspect-ratio-014.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/flex-aspect-ratio-019.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/flex-aspect-ratio-021.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/flex-aspect-ratio-024.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
 css/css-sizing/aspect-ratio/flex-aspect-ratio-038.html:
 - "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/flex-aspect-ratio-054.html:
-- "== css/reference/ref-filled-green-100px-square-only.html"
 css/css-sizing/aspect-ratio/flex-aspect-ratio-055.html:
 - "== css/reference/ref-filled-green-100px-square-only.html"
-css/css-sizing/aspect-ratio/grid-aspect-ratio-028.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/grid-aspect-ratio-029.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
-css/css-sizing/aspect-ratio/intrinsic-size-010.html:
-- "== css/reference/ref-filled-green-100px-square.xht"
 css/css-sizing/aspect-ratio/quirks-mode-003.html:
 - 'body height should match documentElement due to min-height: auto'
-css/css-sizing/aspect-ratio/select-element-001.html:
-- "== css/css-sizing/aspect-ratio/select-element-001-ref.html"
 css/css-transforms/3d-point-mapping-deep.html:
 - Point mapping through deeply nested 3D transforms, hittesting box8
 css/css-transforms/3d-point-mapping-origins.html:
@@ -60526,6 +60384,13 @@ html/browsers/browsing-the-web/navigating-across-documents/grandparent_location_
 - same-origin grandparent sets location in same-doc navigation
 - same-origin grandparent sets location to about:srcdoc
 - same-origin grandparent with sandboxed srcdoc grandchild that self navigates
+# IN SCOPE, against the test: it asserts that a `javascript:` URL's document has the referrer of the one it replaces
+# (`assert_equals(referrer, originalReferrer, ...)`). Current HTML "evaluate a javascript: URL" makes its navigation
+# params with "request: null", and "create and initialize a Document object" sets a referrer only "If
+# navigationParams's request is non-null"; the old referrer goes to the new entry's document state ("request
+# referrer: oldDocState's request referrer"), what a reload sends. So the document's is the empty string, a thing the
+# text itself asks: "this will cause the referrer of the resulting Document to be null; is that correct?". Chrome
+# keeps it, Firefox has none (measured 2026-11-07). Its `no-referrer` subtest passes either way.
 html/browsers/browsing-the-web/navigating-across-documents/javascript-url-referrer.window.js:
 - origin referrer policy used to create the starting page
 - unsafe-url referrer policy used to create the starting page
@@ -61868,17 +61733,6 @@ html/rendering/non-replaced-elements/form-controls/input-line-height-computed.ht
   no smaller than 'normal' (but should not literally be 'normal')
 html/rendering/non-replaced-elements/form-controls/resets.html:
 - "<textarea> - overflow"
-html/rendering/non-replaced-elements/tables/form-in-tables.html:
-- Computed display of form inside TABLE should be 'none'
-- Computed display of form inside TABLE should be 'none' (!important UA style))
-- Computed display of form inside TBODY should be 'none'
-- Computed display of form inside TBODY should be 'none' (!important UA style))
-- Computed display of form inside TFOOT should be 'none'
-- Computed display of form inside TFOOT should be 'none' (!important UA style))
-- Computed display of form inside THEAD should be 'none'
-- Computed display of form inside THEAD should be 'none' (!important UA style))
-- Computed display of form inside TR should be 'none'
-- Computed display of form inside TR should be 'none' (!important UA style))
 html/rendering/non-replaced-elements/tables/hidden-attr.html:
 - Computed display and visibility of col
 - Computed display and visibility of colgroup
@@ -61886,11 +61740,6 @@ html/rendering/non-replaced-elements/tables/hidden-attr.html:
 - Computed display and visibility of tfoot
 - Computed display and visibility of thead
 - Computed display and visibility of tr
-html/rendering/non-replaced-elements/tables/table-attribute.html:
-- table_td height attribute percentage is correct
-- table_th height attribute percentage is correct
-html/rendering/non-replaced-elements/tables/table-row-pagination-001-print.html:
-- "== html/rendering/non-replaced-elements/tables/table-row-pagination-001-print-ref.html"
 html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-painting-order.html:
 - "== html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/fieldset-painting-order-ref.html"
 html/rendering/non-replaced-elements/the-fieldset-and-legend-elements/legend-display-rendering.html:
@@ -61904,11 +61753,6 @@ html/rendering/non-replaced-elements/the-frameset-and-frame-elements/large-cols-
 - A large relative value should not produce weird sizes.
 html/rendering/non-replaced-elements/the-frameset-and-frame-elements/large-rows-relsize.html:
 - A large relative value should not produce weird sizes.
-html/rendering/replaced-elements/attributes-for-embedded-content-and-images/canvas-aspect-ratio.html:
-- 'Computed style test: canvas with {"width":"0.5","height":"1.5"}'
-- 'Computed style test: canvas with {"width":"10%","height":"20"}'
-html/rendering/replaced-elements/attributes-for-embedded-content-and-images/textarea-scrollheight-empty.html:
-- Textarea scrollHeight shouldn't collapse under a line height
 html/rendering/replaced-elements/attributes-for-embedded-content-and-images/video-intrinsic-width-height.html:
 - both width/height attributes and style keeping aspect-ratio
 html/rendering/replaced-elements/embedded-content-rendering-rules/audio-controls-001.html:

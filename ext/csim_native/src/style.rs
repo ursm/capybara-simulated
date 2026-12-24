@@ -89,11 +89,37 @@ use crate::walk::PSEUDOS;
 // parse and a build per frame's document.
 pub(crate) struct StyleLock(pub(crate) SharedRwLock, std::cell::OnceCell<UaSheets>);
 
-// …that pair: the user-agent sheet, and its quirks-mode half.
+// …those: the user-agent sheet, and what it adds in an HTML document and in quirks mode.
 #[derive(Clone)]
 struct UaSheets {
     sheet: DocumentStyleSheet,
+    html: DocumentStyleSheet,
     quirks: DocumentStyleSheet,
+}
+
+// A part of the user-agent sheet for some documents alone, and whether the stylist has it.
+struct ModeSheet {
+    sheet: DocumentStyleSheet,
+    on: bool,
+}
+
+impl ModeSheet {
+    fn new(sheet: DocumentStyleSheet) -> Self {
+        ModeSheet { sheet, on: false }
+    }
+    // The sheet put in or taken out of `stylist`; whether that changed anything.
+    fn set(&mut self, on: bool, stylist: &mut Stylist, guard: &style::shared_lock::SharedRwLockReadGuard<'_>) -> bool {
+        if on == self.on {
+            return false;
+        }
+        if on {
+            stylist.append_stylesheet(self.sheet.clone(), guard);
+        } else {
+            stylist.remove_stylesheet(self.sheet.clone(), guard);
+        }
+        self.on = on;
+        true
+    }
 }
 
 impl Default for StyleLock {
@@ -114,7 +140,7 @@ impl StyleLock {
                     );
                     DocumentStyleSheet(Arc::new(sheet))
                 };
-                UaSheets { sheet: parse(UA_SHEET), quirks: parse(UA_QUIRKS_SHEET) }
+                UaSheets { sheet: parse(UA_SHEET), html: parse(UA_HTML_SHEET), quirks: parse(UA_QUIRKS_SHEET) }
             })
             .clone()
     }
@@ -284,10 +310,9 @@ pub(crate) struct StyleEngine {
     // as it was then: where it began, and how many of its elements were looked at.
     scanned_epoch: u64,
     scanned_marks: (u64, usize),
-    // The user-agent sheet's quirks-mode half (`StyleLock::ua_sheets`), and whether the stylist has it: while the
-    // document is in quirks mode.
-    quirks_sheet: DocumentStyleSheet,
-    quirks_sheet_in: bool,
+    // What the user-agent sheet adds in an HTML document and in quirks mode (`StyleLock::ua_sheets`).
+    html_sheet: ModeSheet,
+    quirks_sheet: ModeSheet,
     // Every presentational-hint block made, by its text: elements with equal hints share one block (the style-sharing
     // cache compares blocks by identity).
     hint_blocks: RefCell<std::collections::HashMap<HintKey, Arc<Locked<PropertyDeclarationBlock>>>>,
@@ -703,7 +728,7 @@ impl StyleEngine {
             stylist: Stylist::new(device(arena.faces.clone(), quirks, screen, ColorSchemeFlags::empty()), quirks),
             url,
             quirks,
-            html_document,
+            html_document: false,
             screen,
             schemes: ColorSchemeFlags::empty(),
             doc: None,
@@ -722,8 +747,8 @@ impl StyleEngine {
             relative_structure: false,
             scanned_epoch: u64::MAX,
             scanned_marks: (0, 0),
-            quirks_sheet: ua.quirks,
-            quirks_sheet_in: false,
+            html_sheet: ModeSheet::new(ua.html),
+            quirks_sheet: ModeSheet::new(ua.quirks),
             hint_blocks: Default::default(),
             verify: env_flag("CSIM_STYLE_VERIFY"),
             verify_failures: Vec::new(),
@@ -746,6 +771,7 @@ impl StyleEngine {
             root_font_moved: Cell::new(false),
         };
         engine.stylist.append_stylesheet(ua.sheet, &engine.lock.read());
+        engine.set_html_document(html_document);
         engine.set_quirks(quirks);
         engine
     }
@@ -765,7 +791,7 @@ impl StyleEngine {
         let Some(mut engine) = current else { return StyleEngine::new(arena, quirks, html_document, screen, url) };
         engine.url = url;
         if engine.html_document != html_document {
-            engine.html_document = html_document;
+            engine.set_html_document(html_document);
             engine.styled = None;
             engine.restyle_all = true;
         }
@@ -804,21 +830,15 @@ impl StyleEngine {
         self.url.0.join(url).ok().map(|u| u.as_str().to_owned())
     }
 
-    // The user-agent sheet's quirks-mode half goes in or out with the mode.
+    // What the user-agent sheet adds in quirks mode goes in or out with the mode…
     fn set_quirks(&mut self, quirks: QuirksMode) {
         self.stylist.set_quirks_mode(quirks);
-        let on = quirks == QuirksMode::Quirks;
-        if on == self.quirks_sheet_in {
-            return;
-        }
-        let guard = self.lock.read();
-        if on {
-            self.stylist.append_stylesheet(self.quirks_sheet.clone(), &guard);
-        } else {
-            self.stylist.remove_stylesheet(self.quirks_sheet.clone(), &guard);
-        }
-        self.quirks_sheet_in = on;
-        self.rules_changed = true;
+        self.rules_changed |= self.quirks_sheet.set(quirks == QuirksMode::Quirks, &mut self.stylist, &self.lock.read());
+    }
+    // …and in an HTML document with that.
+    fn set_html_document(&mut self, html_document: bool) {
+        self.html_document = html_document;
+        self.rules_changed |= self.html_sheet.set(html_document, &mut self.stylist, &self.lock.read());
     }
 
     // The realm's nodes were freed for a new page: nothing the engine held of them means anything now.
@@ -4993,8 +5013,9 @@ const HINT_BLOCK_LIMIT: usize = 4096;
 // an animated `display` shows within one another, which no page nests this deep; what is left is the next flush's.
 const VALUES_ROUNDS: usize = 8;
 
-// The user-agent style sheet, and what it adds in quirks mode.
+// The user-agent style sheet, and what it adds in an HTML document and in quirks mode.
 const UA_SHEET: &str = include_str!("ua.css");
+const UA_HTML_SHEET: &str = include_str!("ua-html.css");
 const UA_QUIRKS_SHEET: &str = include_str!("ua-quirks.css");
 
 #[cfg(test)]
@@ -5015,7 +5036,7 @@ mod tests {
     // without a sound, and the default it carried with it.
     #[test]
     fn the_user_agent_sheets_parse_whole() {
-        for sheet in [UA_SHEET, UA_QUIRKS_SHEET] {
+        for sheet in [UA_SHEET, UA_HTML_SHEET, UA_QUIRKS_SHEET] {
             assert_parses_whole(sheet);
         }
     }

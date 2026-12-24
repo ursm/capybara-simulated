@@ -152,6 +152,19 @@ IN_SCOPE_NOTES = {
     'referrer: oldDocState\'s request referrer"), what a reload sends. So the document\'s is the empty string, a thing the ' \
     'text itself asks: "this will cause the referrer of the resulting Document to be null; is that correct?". Chrome ' \
     'keeps it, Firefox has none (measured 2026-11-07). Its `no-referrer` subtest passes either way.',
+  'css/css-flexbox/intrinsic-size/row-005.html' =>
+    'IN SCOPE, a row item\'s contribution as in row-wrap-001.html: current CSS Flexbox 1 §9.9.3 makes it "the larger of its ' \
+    'outer min-content size and outer preferred size if that is not an automatic size", then "capped by the item\'s flex ' \
+    'base size if the item is not growable, floored by the item\'s flex base size if the item is not shrinkable". Chrome 159 ' \
+    'and Firefox agree with the driver, against it, on subtests 1 to 3 (100, the test\'s 200) and 6 (400, its 600); on 4 it is ' \
+    'Firefox\'s 100 of the test\'s 300, Chrome\'s 250. On 5, 8 and 9 the driver is alone (100, 500 and 1300, where the test ' \
+    'and Chrome have 200, 600 and 700): a gap of its own (`flex_intrinsic_widths`, layout.rs; measured 2026-12-24).',
+  'css/css-flexbox/intrinsic-size/row-wrap-001.html' =>
+    'IN SCOPE, the text against both engines: current CSS Flexbox 1 §9.9.3 has "The main-size min-content contribution of a ' \
+    'flex item is the larger of its outer min-content size and outer preferred size if that is not an automatic size", so an ' \
+    'item of `flex: 1 1 200px; width: 50px` with 100px of content contributes 100. Chrome 159 and Firefox take the ' \
+    'preferred size alone, 50, as the driver does (subtests 1, 4 and 5: 50, 350 and 350 of the test\'s 100, 450 and 450; ' \
+    'measured 2026-12-24). On 2 it is 50, where the test has 100 and both engines 200.',
   'url/javascript-urls.window.js' =>
     'IN SCOPE, against the test: it asserts that both of two `javascript:` URL navigations begun in one task run ' \
     '("Property is ... once the navigation happened" after a second `anchor.click()` to `javascript:globalThis.verify()`). ' \

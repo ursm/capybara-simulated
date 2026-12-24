@@ -1312,4 +1312,61 @@ RSpec.describe 'table layout' do
       rows.(">#{cell.sub('0"', '0;height:10px"')}", ">#{cell}").sub('0"', '0;height:100px"') => [[0, 0, 20, 10], [0, 10, 20, 90]]
     )
   end
+
+  # CSS Tables 3 §3.10.5: a row's percentage of the table's height is the largest of its own and its cells'. Chrome's and
+  # Firefox's figures.
+  it 'gives a row the percentage of the table height its cells ask for' do
+    expect_boxes(
+      '<table cellspacing="0" cellpadding="0" style="height:300px"><tr class="m"><td style="height:20%">a</td></tr><tr class="m"><td style="height:30%">b</td></tr><tr class="m"><td>c</td></tr></table>' =>
+        [[0, 0, 10, 60], [0, 60, 10, 90], [0, 150, 10, 150]],
+      '<table cellspacing="0" cellpadding="0" style="height:300px"><tr class="m"><td height="20%">a</td><td height="10%">a</td></tr><tr class="m"><td>c</td></tr></table>' =>
+        [[0, 0, 19, 60], [0, 60, 19, 240]],
+      '<table cellspacing="0" cellpadding="0" style="height:300px"><tr class="m" style="height:20%"><td>a</td></tr><tr class="m"><td style="height:20%">c</td></tr></table>' =>
+        [[0, 0, 10, 150], [0, 150, 10, 150]],
+      '<table cellspacing="0" cellpadding="0"><tr class="m"><td style="height:20%">a</td></tr><tr class="m"><td>c</td></tr></table>' =>
+        [[0, 0, 10, 22], [0, 22, 10, 22]]
+    )
+  end
+
+  # HTML §15.3.8: a form that is a table part's child is no box of it, whatever display it declares, so it makes no row and no
+  # cell. Chrome's and Firefox's figures.
+  it 'gives a form among table parts no box' do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [<<~HTML]] })
+      <!DOCTYPE html><style>table { border-spacing: 0; font: 16px/22px monospace } td { padding: 0 }</style>
+      <table><form style="display: block"></form><tr><td>a</td></tr></table>
+    HTML
+    s.visit '/'
+    s.execute_script('document.querySelector("form").textContent = "b"')
+    expect(s.evaluate_script('[document.querySelector("form"), document.querySelector("table")].map((e) => [getComputedStyle(e).display, e.offsetHeight])')).to eq([['none', 0], ['table', 22]])
+  end
+
+  # …of what the other rows leave of that height, none of them squeezed and the table no taller: a `height: 100%` cell between a
+  # header and a footer. Chrome's and Firefox's figures.
+  it 'gives a percentage row no more than the other rows leave' do
+    expect_boxes(
+      '<table cellspacing="0" cellpadding="0" style="height:200px"><tr class="m"><td style="height:20px">h</td></tr><tr class="m"><td style="height:100%">b</td></tr><tr class="m"><td>f</td></tr></table>' =>
+        [[0, 0, 10, 22], [0, 22, 10, 156], [0, 178, 10, 22]],
+      '<table cellspacing="0" cellpadding="0" style="min-height:100px"><tr class="m"><td style="height:30px">h</td></tr><tr class="m" style="height:100%"><td>b</td></tr></table>' =>
+        [[0, 0, 10, 30], [0, 30, 10, 70]],
+      '<table cellspacing="0" cellpadding="0" style="height:200px"><tr class="m" style="height:50px"><td style="height:20%">h</td></tr><tr class="m"><td>b</td></tr></table>' =>
+        [[0, 0, 10, 50], [0, 50, 10, 150]],
+      '<table cellspacing="0" cellpadding="0" style="height:200px"><tr class="m"><td style="height:50%"><div style="height:120px"></div></td></tr><tr class="m"><td style="height:50%">b</td></tr></table>' =>
+        [[0, 0, 10, 120], [0, 120, 10, 80]],
+      '<div style="display:flex"><table cellspacing="0" cellpadding="0"><tr class="m"><td style="height:100%">x</td></tr><tr class="m"><td><div style="height:100%">x</div></td></tr></table></div>' =>
+        [[0, 0, 10, 22], [0, 22, 10, 22]]
+    )
+  end
+
+  # A cell with no height of its own has one for its content to fill where its table declares one, and none where a flex line
+  # stretches the table — but for a column's flexing one that declares a height. Chrome's and Firefox's figures.
+  it 'has no height for the content of a cell to fill in a table a flex line stretches' do
+    expect_boxes(
+      '<div style="display:flex;height:100px"><table class="m" cellspacing="0" cellpadding="0"><tr><td class="m">a<div class="m" style="height:100%"></div></td></tr></table></div>' =>
+        [[0, 0, 10, 100], [0, 0, 10, 100], [0, 61, 10, 0]],
+      '<div style="display:flex;height:100px"><table cellspacing="0" cellpadding="0"><tr><td>a<div class="m" style="height:stretch"></div></td></tr></table></div>' =>
+        [[0, 61, 10, 0]],
+      '<div style="display:flex;flex-direction:column;height:100px"><table cellspacing="0" cellpadding="0" style="height:50px;flex:1"><tr><td style="height:100%"><div class="m" style="height:100%">x</div></td></tr></table></div>' =>
+        [[0, 0, 300, 100]]
+    )
+  end
 end

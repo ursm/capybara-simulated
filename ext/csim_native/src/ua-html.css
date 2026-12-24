@@ -1,0 +1,6 @@
+/* HTML § 15's rules for an HTML document alone, an XML one's having none of them, added after the user-agent sheet there. */
+
+@namespace url(http://www.w3.org/1999/xhtml);
+
+/* 15.3.8 Tables: the form a parser leaves among a table's parts makes no box in it. */
+:is(table, thead, tbody, tfoot, tr) > form { display: none !important; }

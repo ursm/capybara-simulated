@@ -241,6 +241,10 @@ impl Faces {
     pub(crate) fn learn(&mut self, key: FaceKey, face: Option<Face>) -> Told {
         let asked = self.metrics_missing.iter().position(|k| *k == key).map(|at| self.metrics_missing.remove(at)).is_some();
         let unchanged = self.prior.remove(&key).is_some_and(|was| same_face(was, face));
+        // (…what was computed from it standing, and with it that it is to be asked for again)
+        if asked && unchanged {
+            self.note(&key, false);
+        }
         // (…no stand-in from here on: the caller computes the line height again with it, unless the root declares one by now)
         let root_line = self.root_line.as_mut().filter(|(k, _)| *k == key).map(|(_, stood_in)| *stood_in = false).is_some();
         let realm_bound = |f: &Face| crate::font::with_font(f.handle, crate::font::FontMetrics::asks_for_its_realm).unwrap_or(false);
@@ -1093,6 +1097,23 @@ fn anonymous_self(container: &ComputedValues) -> [u8; 2] {
     let (across, down) = (pos.justify_items.computed.0.0, pos.align_items.0);
     [safe_code(across, self_code(align_kw(across), false, reversed, reversed)), safe_code(down, self_code(align_kw(down), false, false, false))]
 }
+// A flex item's cross size, where it is one its line may stretch.
+#[derive(Clone, Copy, PartialEq)]
+enum CrossSize {
+    Auto,
+    Stretch,
+    Own,
+}
+impl CrossSize {
+    fn of(size: &style::values::computed::Size) -> CrossSize {
+        use style::values::generics::length::GenericSize as Size;
+        match size {
+            Size::Auto => CrossSize::Auto,
+            Size::Stretch | Size::WebkitFillAvailable => CrossSize::Stretch,
+            _ => CrossSize::Own,
+        }
+    }
+}
 // A size's intrinsic-size KEYWORD as a record codes it (layout.rs `Input::width_kw`, `Input::bound_kw`): 1 `min-content`,
 // 2 `max-content`, 3 `fit-content`, 4 `stretch` in either spelling, 0 none — a length, `auto`, an `anchor-size()`, or
 // `fit-content(<length>)`, which Chrome and Firefox take for invalid.
@@ -1102,16 +1123,16 @@ fn size_kw(size: &style::values::computed::Size) -> u8 {
         Size::MinContent => 1,
         Size::MaxContent => 2,
         Size::FitContent => 3,
-        Size::Stretch | Size::WebkitFillAvailable => 4,
+        Size::Stretch | Size::WebkitFillAvailable => STRETCH_KW,
         _ => 0,
     }
 }
-// …that keyword where it is one of the content's, `stretch` none: a `stretch` size, in either spelling, is taken for an
-// `auto` one, which is what it is for a block in normal flow — filling its containing block — and not for a flex item or
-// an out-of-flow box (a gap). `fit-content(<length>)` is the `auto` Chrome and Firefox give it: CSS Sizing 3's
+const STRETCH_KW: u8 = 4;
+// …that keyword where it is one of the content's, `stretch` none, being of the room as a percentage is
+// (`Input::stretch_sizes`). `fit-content(<length>)` is the `auto` Chrome and Firefox give it: CSS Sizing 3's
 // min(max-content, max(min-content, <length>)) wants its argument on the record, which has none.
 fn content_kw(kw: u8) -> u8 {
-    if kw == 4 { 0 } else { kw }
+    if kw == STRETCH_KW { 0 } else { kw }
 }
 // …and a maximum size's.
 fn max_size_kw(size: &style::values::computed::MaxSize) -> u8 {
@@ -1120,7 +1141,7 @@ fn max_size_kw(size: &style::values::computed::MaxSize) -> u8 {
         MaxSize::MinContent => 1,
         MaxSize::MaxContent => 2,
         MaxSize::FitContent => 3,
-        MaxSize::Stretch | MaxSize::WebkitFillAvailable => 4,
+        MaxSize::Stretch | MaxSize::WebkitFillAvailable => STRETCH_KW,
         _ => 0,
     }
 }
@@ -1237,20 +1258,6 @@ fn starts_at_right(style: &ComputedValues) -> bool {
     matches!(flow_sides(style)[2], Side::Right)
 }
 
-// Where a line's baseline alignment is asked: a row keeps it, a column reads it along the axis, an out-of-flow box's
-// static position in the flow.
-#[derive(Clone, Copy, PartialEq)]
-enum BaselineMode {
-    Keep,
-    Axis,
-    Flow,
-}
-impl BaselineMode {
-    fn of(plan: &FlexPlan) -> BaselineMode {
-        if plan.column { BaselineMode::Axis } else { BaselineMode::Keep }
-    }
-}
-
 // A flex container's axes, in a horizontal writing mode: where the main axis starts, the
 // cross axis starts, whether that is the far edge, and how the lines wrap (0 nowrap, 1 wrap, 2 wrap-reverse).
 pub(crate) struct FlexPlan {
@@ -1263,8 +1270,6 @@ pub(crate) struct FlexPlan {
     pub(crate) cross_far: bool,
     cross_flip: bool,
     wrap: u8,
-    // …and the side a line's left is on (`line_left`), which a vertical row's `justify-content: left` / `right` name)
-    line_left: Side,
 }
 impl FlexPlan {
     pub(crate) fn of(style: &ComputedValues) -> FlexPlan {
@@ -1310,24 +1315,21 @@ impl FlexPlan {
             cross_far: matches!(cross_start, Side::Right | Side::Bottom),
             cross_flip,
             wrap,
-            line_left: line_left(style),
         }
     }
-    // `justify-content` as the code the layout reads: physical `left` / `right` resolved against the
-    // main axis, a flow-relative keyword turned by a reversed direction.
-    fn justify_code(&self, flags: style::values::specified::align::AlignFlags) -> u8 {
+    // `justify-content` as the code the layout reads: `left` / `right` resolved against the
+    // main axis, a flow-relative keyword turned by a reversed direction — of a container of writing mode `wm`.
+    fn justify_code(&self, flags: style::values::specified::align::AlignFlags, wm: u8) -> u8 {
         let mut k = align_kw(flags);
         let mut physical = false;
         if matches!(k, Kw::Left | Kw::Right) {
-            // (…themselves on a horizontal main axis, line-left / line-right on a vertical INLINE one, and nothing on a
-            // vertical block axis, where they behave as `start`)
-            let target = if self.main_is_x {
-                Some(if k == Kw::Left { Side::Left } else { Side::Right })
-            } else if !self.column {
-                let opposite = if self.line_left == Side::Top { Side::Bottom } else { Side::Top };
-                Some(if k == Kw::Left { self.line_left } else { opposite })
-            } else {
-                None
+            // (…the line's own on an inline axis, the physical ones on a horizontal block axis, and nothing on a vertical
+            // one, where they behave as `start`)
+            let side = if k == Kw::Left { Side::Left } else { Side::Right };
+            let target = match self.column {
+                false => Some(side),
+                true if crate::writing_modes::is_vertical(wm) => Some(frame_side(wm, side)),
+                true => None,
             };
             match target {
                 Some(target) => {
@@ -1353,10 +1355,11 @@ impl FlexPlan {
             _ => 0,
         }
     }
-    // An item's cross alignment (PHYSICAL where `physical`): its `align-self` (`own`),
+    // An item's cross alignment — PHYSICAL where it is `in_flow`, along the flow where it is an out-of-flow box's static
+    // position, which no baseline takes part in: its `align-self` (`own`),
     // else the container's `align-items`, as a keyword along the cross axis — `self-start` / `self-end` by the item's
     // own flow (`own_sides`, its `flow_sides`).
-    fn cross_align(&self, items: Kw, own: Kw, own_sides: [Side; 4], mode: BaselineMode, physical: bool) -> Kw {
+    fn cross_align(&self, items: Kw, own: Kw, own_sides: [Side; 4], in_flow: bool) -> Kw {
         let align = if own != Kw::Auto { own } else { items };
         let (at_start, at_end) = if self.cross_flip { (Kw::FlexEnd, Kw::FlexStart) } else { (Kw::FlexStart, Kw::FlexEnd) };
         let a = match align {
@@ -1380,19 +1383,11 @@ impl FlexPlan {
             }
             Kw::Start => at_start,
             Kw::End => at_end,
-            Kw::LastBaseline => match mode {
-                BaselineMode::Keep => Kw::LastBaseline,
-                BaselineMode::Axis => Kw::FlexEnd,
-                BaselineMode::Flow => at_end,
-            },
-            Kw::Baseline => match mode {
-                BaselineMode::Keep => Kw::Baseline,
-                BaselineMode::Axis => Kw::FlexStart,
-                BaselineMode::Flow => at_start,
-            },
+            Kw::LastBaseline if !in_flow => at_end,
+            Kw::Baseline if !in_flow => at_start,
             a => a,
         };
-        if physical && self.cross_far {
+        if in_flow && self.cross_far {
             return match a {
                 Kw::FlexStart => Kw::FlexEnd,
                 Kw::FlexEnd => Kw::FlexStart,
@@ -2353,7 +2348,7 @@ pub(crate) fn widget_tag(tag: &str) -> bool {
 // nor one sized to its content (CSS Forms 1 §7.1: "the UA must stop treating the element as a replaced element for
 // min-content contribution"; Chrome, where Firefox compresses it).
 fn compressible(rec: &Input, node: &crate::dom::NodeData, style: &ComputedValues) -> [bool; 2] {
-    let percentage = |k: usize| !rec.pct_sizes[k].is_nan() || rec.pct_math[k] != crate::layout::NO_MATH;
+    let percentage = |k: usize| !rec.stretch_sizes[k] && !rec.pct_sizes[k].is_nan() || rec.pct_math[k] != crate::layout::NO_MATH;
     let incompressible = is_input(node, &["button", "reset", "submit", "color"]) || fits_field(node, style);
     // (…`pct_sizes` holds width, height, min-width, max-width, min-height, max-height)
     [!incompressible && (percentage(0) || (!rec.form_control && percentage(3))), !incompressible && percentage(1)]
@@ -2872,6 +2867,17 @@ impl<'a> Walk<'a> {
         // (…bounds by the content's INLINE size and BLOCK size, its frame's width and height)
         rec.bound_kw = [size_kw(&pos.min_width), max_size_kw(&pos.max_width)];
         rec.height_bound_kw = [size_kw(&pos.min_height), max_size_kw(&pos.max_height)];
+        if role != Role::Cell {
+            let stretches = |kw: u8| kw == STRETCH_KW;
+            rec.stretch_sizes = [
+                stretches(size_kw(&pos.width)),
+                stretches(size_kw(&pos.height)),
+                false,
+                false,
+                stretches(rec.height_bound_kw[0]),
+                stretches(rec.height_bound_kw[1])
+            ];
+        }
         rec.is_button = tag == "button" || (tag == "input" && fallback_text(self.arena, id, node).is_some());
         if !items && role != Role::Cell && intrinsic.is_none() {
             // (…an image button's text stays at the top: Chrome, Firefox)
@@ -2889,6 +2895,9 @@ impl<'a> Walk<'a> {
         ];
         let mut slots = [f64::NAN; 6];
         for (k, (lp, basis)) in sizes.iter().enumerate() {
+            if rec.stretch_sizes[k] && native_basis {
+                (rec.pct_sizes[k], rec.pct_px[k]) = (1.0, 0.0);
+            }
             let Some(lp) = lp else { continue };
             if !lp.has_percentage() {
                 slots[k] = length(lp)?;
@@ -2934,8 +2943,11 @@ impl<'a> Walk<'a> {
         [rec.decl_w, rec.decl_h, rec.decl_min_w, rec.decl_max_w, rec.decl_min_h, rec.decl_max_h] =
             [declared(0)?, declared(1)?, least(2)?, declared(3)?, least(4)?, declared(5)?];
         rec.pct_offset_y = position == Position::Relative && [&pos.top, &pos.bottom].iter().any(|i| inset_lp(i).ok().flatten().is_some_and(|lp| lp.has_percentage()));
-        rec.pct_h_decl = [1, 4, 5].iter().any(|&k| sizes[k].0.is_some_and(|lp| lp.has_percentage())) || rec.pct_offset_y;
+        rec.pct_h_decl = [1, 4, 5].iter().any(|&k| rec.stretch_sizes[k] || sizes[k].0.is_some_and(|lp| lp.has_percentage())) || rec.pct_offset_y;
         let edges = self.box_edges(id, &mut rec, &style, parent >= 0)?;
+        if parent < 0 {
+            rec = rec.stretched_to(room.w, room.h);
+        }
         // (…and the padding and borders at NO basis, what an intrinsic measure reads, and the horizontal margins: a
         // percentage in them is of zero, CSS Sizing 3 §5.2.1, so `calc(5% + 10px)` is 10px)
         let [_, mr, _, ml, pt, pr, pb, pl] = EdgeParts::values(&edges, 0.0)?;
@@ -4240,7 +4252,16 @@ impl<'a> Walk<'a> {
         if style.get_box().clone_appearance() == style::values::computed::Appearance::BaseSelect {
             return Ok(());
         }
-        let Some((text, placeholder)) = self.arena.shown_text(id).filter(|(t, _)| !t.is_empty()) else { return Ok(()) };
+        let textarea = self.node(id).rendering_tag() == "textarea";
+        let Some((text, placeholder)) = self.arena.shown_text(id).filter(|(t, _)| !t.is_empty()) else {
+            // (…a textarea a line for its caret with nothing in it, which it scrolls as tall as: Chrome and Firefox)
+            if textarea {
+                let lh = self.control_font(id, style, style)?.lh;
+                let r = &mut self.inputs[idx as usize];
+                (r.strut_lh, r.keeps_line) = (lh, true);
+            }
+            return Ok(());
+        };
         let own;
         let owner: &ComputedValues = if placeholder {
             own = self.placeholder_style(id)?;
@@ -4252,7 +4273,6 @@ impl<'a> Walk<'a> {
         let font = self.control_font(id, owner, style)?.centred(central);
         // (…in the case its `text-transform` lays it out in)
         let text = crate::rendered::case_transformed(&text, owner.get_inherited_text().text_transform, true).unwrap_or(text);
-        let textarea = self.node(id).rendering_tag() == "textarea";
         let ws_mode = match ws_mode_of(owner)? {
             _ if !textarea => WS_PRE,
             WS_NOWRAP => WS_PRE,
@@ -4449,10 +4469,11 @@ impl<'a> Walk<'a> {
         };
         let cross_gap = gap(if plan.column { &pos.column_gap } else { &pos.row_gap })?;
         let main_gap = gap(if plan.column { &pos.row_gap } else { &pos.column_gap })?;
+        let wm = self.wm(id);
         let r = &mut self.inputs[idx as usize];
         r.display = crate::layout::DISPLAY_FLEX;
         r.flex_main_is_x = plan.main_is_x;
-        r.flex_justify = plan.justify_code(justify);
+        r.flex_justify = plan.justify_code(justify, wm);
         r.flex_wrap = plan.wrap != 0;
         r.flex_cross_flip = plan.wrap == 2;
         r.flex_align_content = align_content_code(pos.align_content.primary());
@@ -4472,30 +4493,26 @@ impl<'a> Walk<'a> {
         }
         for (_, item) in items {
             let at = self.inputs.len() as i32;
-            let (own_align, own_sides, basis, cross_auto, auto) = match item {
+            let (own_align, own_sides, basis, cross, auto) = match item {
                 FlexItem::Element(c) => {
                     self.child_box(c, idx, style, Part::FlexItem)?;
                     let cs = self.style(c)?;
                     let (_, auto) = edge_lps(&cs)?;
                     let cpos = cs.get_position();
-                    use style::values::generics::length::GenericSize as Size;
                     // (…its sizes its own frame's, the other way round from the container's for an orthogonal item)
                     let cross_is_width = plan.main_is_x == self.inputs[at as usize].orthogonal;
-                    let cross_auto = if cross_is_width { matches!(cpos.width, Size::Auto) } else { matches!(cpos.height, Size::Auto) };
+                    let cross = CrossSize::of(if cross_is_width { &cpos.width } else { &cpos.height });
                     let (own_align, basis) = if legacy { (Kw::Auto, FlexBasisSpec::AUTO) } else { (align_kw(cpos.align_self.0), FlexBasisSpec::of(&cs)?) };
-                    (own_align, self.own_sides(c), basis, cross_auto, auto)
+                    (own_align, self.own_sides(c), basis, cross, auto)
                 }
                 item => {
                     self.anonymous_item(id, idx, style, &item)?;
-                    (Kw::Auto, flow_sides(style), FlexBasisSpec::AUTO, true, 0)
+                    (Kw::Auto, flow_sides(style), FlexBasisSpec::AUTO, CrossSize::Auto, 0)
                 }
             };
-            let mode = BaselineMode::of(&plan);
             let cross_auto_margin = if plan.main_is_x { auto & (4 | 8) != 0 } else { auto & (1 | 2) != 0 };
-            let align = match plan.cross_align(items_align, own_align, own_sides, mode, true) {
-                // (…a row whose main axis runs DOWN has no baseline geometry to align its items on: they sit at the start)
-                Kw::Baseline | Kw::LastBaseline if mode == BaselineMode::Keep && !plan.main_is_x => Kw::FlexStart,
-                // (…nor does an item take part in it whose `auto` cross margins place it: CSS Flexbox 1 §8.3)
+            let align = match plan.cross_align(items_align, own_align, own_sides, true) {
+                // (…an item takes no part in it whose `auto` cross margins place it: CSS Flexbox 1 §8.3)
                 Kw::Baseline | Kw::LastBaseline if cross_auto_margin => Kw::FlexStart,
                 align => align,
             };
@@ -4505,7 +4522,9 @@ impl<'a> Walk<'a> {
             r.flex_basis_cb = basis.px;
             r.flex_basis_math = basis_math;
             r.flex_basis_kw = basis.keyword;
-            r.flex_stretch = align == Kw::Stretch && cross_auto && !cross_auto_margin;
+            let stretches = align == Kw::Stretch && !cross_auto_margin;
+            r.flex_stretch = stretches && cross == CrossSize::Auto;
+            r.stretches_auto_cross = stretches && cross == CrossSize::Stretch;
             let align = if align == Kw::Stretch && plan.cross_far { Kw::FlexEnd } else { align };
             r.flex_cross_align = match align {
                 Kw::Center => 1,
@@ -4519,7 +4538,7 @@ impl<'a> Walk<'a> {
         for c in oof {
             let cs = self.style(c)?;
             let own = if legacy { Kw::Auto } else { align_kw(cs.get_position().align_self.0) };
-            let code = match plan.cross_align(items_align, own, self.own_sides(c), BaselineMode::Flow, false) {
+            let code = match plan.cross_align(items_align, own, self.own_sides(c), false) {
                 Kw::Center => 1,
                 Kw::FlexEnd => 2,
                 _ => 0,
@@ -4994,6 +5013,13 @@ impl<'a> Walk<'a> {
             let ci = self.inputs.len() as i32;
             let (valign, pct, pct_h_child) = match &cell.el {
                 CellEl::El(c) => {
+                    // (…a percentage of the row's the largest of its own and its cells': Chrome's and Firefox's `height: 20%`
+                    // cell in a 300px table makes its row 60 of it. A spanning cell's is no one row's, and counts for none.)
+                    if cell.row_span <= 1 {
+                        let share = size_lp(&self.style(*c)?.get_position().height).and_then(plain_percentage).unwrap_or(f64::NAN);
+                        let row = &mut self.inputs[at as usize];
+                        row.row_pct = row.row_pct.max(share);
+                    }
                     // (…a cell collapses by its OWN `border-collapse`, which it inherits but may declare apart)
                     use style::computed_values::border_collapse::T as BorderCollapse;
                     let halves = cell.halves.filter(|_| self.style(*c).is_ok_and(|cs| cs.get_inherited_table().border_collapse == BorderCollapse::Collapse));
@@ -5059,7 +5085,8 @@ impl<'a> Walk<'a> {
             return Ok(false);
         }
         let pos = cs.get_position();
-        if [size_lp(&pos.height), size_lp(&pos.min_height), max_size_lp(&pos.max_height)].iter().flatten().any(|lp| lp.has_percentage()) {
+        let stretches = [size_kw(&pos.height), size_kw(&pos.min_height), max_size_kw(&pos.max_height)].contains(&STRETCH_KW);
+        if stretches || [size_lp(&pos.height), size_lp(&pos.min_height), max_size_lp(&pos.max_height)].iter().flatten().any(|lp| lp.has_percentage()) {
             return Ok(true);
         }
         if size_lp(&pos.height).is_some() || matches!(self.laid_display(c, b).inside(), DisplayInside::Table) {
@@ -6593,6 +6620,7 @@ pub(crate) fn fresh_record() -> Input {
         flex_basis_frac: nan,
         flex_basis_math: NO_MATH,
         pct_sizes: [nan; 6],
+        stretch_sizes: [false; 6],
         pct_px: [0.0; 6],
         pct_math: [NO_MATH; 6],
         edge_frac: [0.0; 8],
@@ -6624,6 +6652,7 @@ pub(crate) fn fresh_record() -> Input {
         decl_margin_x: 0.0,
         decl_margin_left: 0.0,
         height_from_outside: false,
+        height_is_own: false,
         cell_pct: 0.0,
         height_is_floor: false,
         aspect: 0.0,
@@ -6646,6 +6675,7 @@ pub(crate) fn fresh_record() -> Input {
         track_collapsed: false,
         table_fixed: false,
         flex_stretch: false,
+        stretches_auto_cross: false,
         flex_dir_reverse: false,
         replaced: false,
         lays_out_children: false,
@@ -7302,13 +7332,13 @@ pub(crate) fn spacing(lp: &LengthPercentage, style: &ComputedValues) -> f64 {
     }
     f32_exact(lp.resolve(Length::new(fs as f32)).px())
 }
-// Does a height leave the box's margins adjoining — `auto`, an intrinsic keyword, or a zero length?
+// Does a height leave the box's margins adjoining, where the box comes to nothing — `auto`, a keyword, or a zero length?
 fn auto_or_zero(v: &style::values::computed::Size) -> bool {
     use style::values::generics::length::GenericSize as Size;
     match v {
         Size::LengthPercentage(lp) => lp.0.to_length().is_some_and(|l| l.px() == 0.0) || lp.0.to_percentage().is_some_and(|p| p.0 == 0.0),
-        // (…the intrinsic keywords are auto here, a `stretch` height a definite one)
-        Size::Auto | Size::MinContent | Size::MaxContent | Size::FitContent => true,
+        // (…a `stretch` one of a parent of no height being auto, and one of no room zero: Chrome)
+        Size::Auto | Size::MinContent | Size::MaxContent | Size::FitContent | Size::Stretch | Size::WebkitFillAvailable => true,
         _ => false,
     }
 }

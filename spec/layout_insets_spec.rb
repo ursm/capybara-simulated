@@ -270,4 +270,15 @@ RSpec.describe 'layout insets' do
         [[0, 0, 10, 44]]
     )
   end
+
+  # CSS Position 3 §3.5.1: with neither inset of an axis given, the room is what its static position leaves. Chrome's figures;
+  # Firefox has no `stretch`.
+  it 'stretches a box to what its static position leaves of its containing block' do
+    expect_boxes(
+      '<div style="position:relative;height:100px"><p style="margin:0;height:20px"></p><div class="m" style="position:absolute;height:stretch;width:9px"></div></div>' => [[0, 20, 9, 80]],
+      '<div style="position:relative;height:100px;width:200px;padding-left:30px"><div class="m" style="position:absolute;width:stretch;height:5px"></div></div>' => [[30, 0, 200, 5]],
+      '<div style="position:relative;height:100px"><div class="m" style="position:absolute;height:stretch;width:stretch;top:10px;left:7px"></div></div>' => [[7, 10, 293, 90]],
+      '<div style="position:relative;height:100px;width:200px;padding:8px"><p style="margin:0;height:20px"></p><div style="display:flex"><div class="m" style="position:absolute;height:stretch;width:9px"></div></div></div>' => [[8, 28, 9, 88]]
+    )
+  end
 end

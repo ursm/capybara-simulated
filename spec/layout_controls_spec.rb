@@ -415,4 +415,15 @@ RSpec.describe 'the layout of form controls' do
     got = s.evaluate_script("['s', 'o', 'l', 'n', 'p'].map((id) => getComputedStyle(document.getElementById(id)).lineHeight)")
     expect(got).to eq(%w[normal normal 77px 40px 40px])
   end
+
+  # An empty textarea has a line for its caret, which it scrolls as tall as — what a script that fits it to its text reads
+  # with its height at nothing. Chrome's figures; Firefox's font box is a pixel lower.
+  it 'scrolls an empty textarea as tall as a line' do
+    s = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, [<<~HTML]] })
+      <!DOCTYPE html><style>textarea { height: 1px; font: 16px/20px monospace }</style>
+      <textarea></textarea><textarea style="line-height: 40px"></textarea><textarea style="padding: 10px"></textarea>
+    HTML
+    s.visit '/'
+    expect(s.evaluate_script('[...document.querySelectorAll("textarea")].map((t) => t.scrollHeight)')).to eq([24, 44, 40])
+  end
 end

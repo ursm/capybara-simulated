@@ -126,4 +126,40 @@ RSpec.describe 'flex axes' do
         [[0, 0, 20, 50], [0, 0, 20, 50]]
     )
   end
+
+  # `left` and `right` are physical sides wherever the main axis is horizontal, a vertical writing mode's column among them, and
+  # `start` on a vertical block axis (CSS Box Alignment 3 §4.4). Chrome's and Firefox's figures.
+  it 'justifies to the left and the right of a horizontal block axis' do
+    expect_boxes(
+      '<div style="display:flex;flex-direction:column;writing-mode:vertical-rl;width:100px;justify-content:left"><div class="m" style="width:50px;height:50px"></div></div>' =>
+        [[0, 0, 50, 50]],
+      '<div style="display:flex;flex-direction:column;writing-mode:vertical-lr;width:100px;justify-content:right"><div class="m" style="width:50px;height:50px"></div></div>' =>
+        [[50, 0, 50, 50]],
+      '<div style="display:flex;flex-direction:column-reverse;writing-mode:vertical-rl;width:100px;justify-content:right"><div class="m" style="width:50px;height:50px"></div></div>' =>
+        [[50, 0, 50, 50]],
+      '<div style="display:flex;flex-direction:column;height:100px;justify-content:right"><div class="m" style="width:50px;height:50px"></div></div>' =>
+        [[0, 0, 50, 50]]
+    )
+  end
+
+  # An item of a wrapping column whose height is flexed is as wide as its ratio makes of that, and so is its line (CSS Flexbox 1
+  # §9.4 step 7). Chrome's and Firefox's figures.
+  it 'makes an item of a wrapping column as wide as its ratio makes of its flexed height' do
+    expect_boxes(
+      '<div style="display:inline-flex;flex-flow:column wrap;height:100px"><div class="m" style="aspect-ratio:1;min-height:0;height:50px;flex:1"></div></div>' =>
+        [[0, 0, 100, 100]],
+      '<div style="display:flex;flex-flow:column wrap;height:100px"><div class="m" style="flex:1 1 60px;aspect-ratio:1;min-height:0;align-self:start"></div><div class="m" style="flex:1 1 60px;aspect-ratio:2;min-height:0;align-self:start"></div></div>' =>
+        [[0, 0, 100, 100], [100, 0, 200, 100]]
+    )
+  end
+
+  # …and no narrower than its content where it declares a height. Chrome's and Firefox's figures.
+  it 'keeps an item of a column that its ratio sizes as wide as its content' do
+    expect_boxes(
+      '<div style="display:flex;flex-direction:column;flex-wrap:wrap;height:50px"><div class="m" style="height:25%;max-height:50%;aspect-ratio:2;flex:1 1 100px;align-self:start"><div style="width:200px"></div></div></div>' =>
+        [[0, 0, 200, 25]],
+      '<div style="display:flex;flex-direction:column;height:50px"><div class="m" style="height:25%;max-height:50%;aspect-ratio:2;flex:1 1 100px;align-self:start"><div style="width:200px"></div></div></div>' =>
+        [[0, 0, 200, 25]]
+    )
+  end
 end

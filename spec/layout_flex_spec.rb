@@ -531,4 +531,81 @@ RSpec.describe 'flex sizing' do
         [[0, 0, 300, 100], [0, 0, 300, 58], [0, 58, 300, 42]]
     )
   end
+
+  # CSS Sizing 3 §4.2: a `stretch` height fills an item its line made taller, and the line of a row that wraps where that is
+  # taller than the row; in an item no taller than its own content it finds no height, where a percentage does (§9.8).
+  # Chrome's figures; Firefox, which has no `stretch` height, agrees wherever that is `auto`.
+  it 'stretches a height in an item its line made taller, and in none as tall as its content' do
+    expect_boxes(
+      '<div style="display:flex"><div><i>x</i><div class="m" style="height:stretch"></div></div></div>' => [[0, 22, 10, 0]],
+      '<div style="display:flex"><div><i>x</i><div class="m" style="min-height:-webkit-fill-available"></div></div></div>' => [[0, 22, 10, 0]],
+      '<div style="display:flex"><div><i>x</i><div class="m" style="height:100%"></div></div></div>' => [[0, 22, 10, 22]],
+      '<div style="display:flex"><div style="height:60px;width:10px"></div><div><i>x</i><div class="m" style="height:stretch"></div></div></div>' => [[10, 22, 10, 60]],
+      '<div style="display:flex;flex-wrap:wrap;height:120px"><div class="m" style="height:stretch;width:10px"></div><div style="height:300px;width:10px"></div></div>' => [[0, 0, 10, 300]],
+      '<div style="display:flex;flex-wrap:wrap;height:120px"><div class="m" style="height:300px;max-height:stretch;width:10px"></div><div style="height:300px;width:10px"></div></div>' => [[0, 0, 10, 300]],
+      '<div style="display:flex;flex-wrap:wrap;height:120px"><div class="m" style="height:stretch;width:10px;writing-mode:vertical-lr"></div><div style="height:300px;width:10px"></div></div>' => [[0, 0, 10, 300]],
+      '<div style="display:flex;flex-wrap:wrap;height:120px"><div class="m" style="height:stretch;width:10px"></div><div style="height:60px;width:10px"></div></div>' => [[0, 0, 10, 120]]
+    )
+  end
+
+  # …whatever makes it no taller: its column's free space, a `max-height`, a box of its own that is as tall, or a height it
+  # declares in a column that has none. Chrome's and Firefox's figures.
+  it 'stretches no height in an item that is as tall as its content' do
+    expect_boxes(
+      '<div style="display:flex;flex-direction:column;height:100px"><div><b style="display:block;height:20px;width:20px"></b><div class="m" style="height:stretch">x</div></div></div>' => [[0, 20, 300, 22]],
+      '<div style="display:flex;flex-direction:column"><div style="height:50px"><b style="display:block;height:20px;width:20px"></b><div class="m" style="height:stretch">x</div></div></div>' => [[0, 20, 300, 22]],
+      '<div style="display:flex"><div style="max-height:25px;width:30px"><b style="display:block;height:20px;width:20px"></b><div class="m" style="height:stretch">x</div></div><div style="height:90px;width:5px"></div></div>' => [[0, 20, 30, 22]],
+      '<div style="display:flex"><div><div style="height:100%"><b style="display:block;height:20px;width:20px"></b><div class="m" style="height:stretch">x</div></div></div></div>' => [[0, 20, 20, 22]],
+      '<div style="display:flex"><div><div class="m" style="height:stretch"><div style="height:40px"></div><div style="height:stretch;margin:10px 0">x</div></div></div></div>' => [[0, 0, 10, 72]],
+      '<div style="display:flex"><div style="display:flex"><div><b style="display:block;height:20px;width:20px"></b><div class="m" style="height:stretch">x</div></div></div></div>' => [[0, 20, 20, 22]]
+    )
+  end
+
+  # …and none makes a box it is in wider: a canvas as tall as its row has its natural width in the row's. Chrome's figures, and
+  # Firefox's.
+  it 'counts a stretch height for nothing in an intrinsic width' do
+    expect_boxes(
+      '<div style="display:flex;height:100px"><div class="m" style="display:grid"><b style="display:block;height:20px;width:20px"></b><canvas width="20" height="10" style="height:stretch;display:block"></canvas></div></div>' => [[0, 0, 20, 100]]
+    )
+  end
+
+  # §9.7: an item shrinks by its flex base size, which its `max-height` does not clamp. Chrome's and Firefox's figures.
+  it 'shrinks an item of a column by the height it declares, not by its max-height' do
+    expect_boxes(
+      '<div style="display:flex;flex-direction:column;height:100px"><div class="m" style="height:20px"></div><div class="m" style="height:200px;max-height:100px;min-height:0"></div></div>' => [[0, 0, 300, 9], [0, 9, 300, 91]],
+      '<div style="display:flex;flex-direction:column;height:100px"><div class="m" style="height:20px"></div><div class="m" style="height:200px;max-height:100%;min-height:0"></div></div>' => [[0, 0, 300, 9], [0, 9, 300, 91]],
+      '<div style="display:flex;flex-direction:column;height:100px"><div class="m" style="height:20px"></div><div class="m" style="height:200px;max-height:stretch;min-height:0"></div></div>' => [[0, 0, 300, 9], [0, 9, 300, 91]],
+      '<div style="display:flex;flex-direction:column;height:100px;align-items:flex-start"><div class="m" style="height:20px"></div><canvas class="m" width="20" height="10" style="height:200px;max-height:100px;min-height:0"></canvas></div>' => [[0, 0, 0, 9], [0, 9, 182, 91]]
+    )
+  end
+
+  # §9.2 step 3 B: a `flex-basis: content` item of a definite height starts at the width its ratio makes of that, and §4.5: that
+  # width is what its content suggests its automatic minimum be. Chrome's and Firefox's figures.
+  it 'sizes a content basis and an automatic minimum by the ratio of a definite height' do
+    expect_boxes(
+      '<div style="display:flex"><div class="m" style="flex-basis:content;height:50px;aspect-ratio:1;min-width:0"></div><div class="m" style="flex-basis:content;height:50px;aspect-ratio:1;width:20px;min-width:0"></div><div class="m" style="flex-basis:content;height:20px;aspect-ratio:1"><div style="width:50px"></div></div></div>' =>
+        [[0, 0, 50, 50], [50, 0, 50, 50], [100, 0, 50, 20]],
+      '<div style="display:flex;width:0"><div class="m" style="aspect-ratio:1;width:100px;height:100px"></div></div>' =>
+        [[0, 0, 100, 100]],
+      '<div style="display:flex;width:0"><div class="m" style="aspect-ratio:1;width:50px;height:100px"></div></div>' =>
+        [[0, 0, 50, 100]]
+    )
+  end
+
+  # A table's `flex-basis: content` is its max-content width. Chrome's and Firefox's figures.
+  it 'sizes a table of a content basis by its columns' do
+    expect_boxes(
+      '<div style="display:flex"><table class="m" cellspacing="0" cellpadding="0" style="flex:0 1 content;width:200px"><tr><td>aaa bb</td></tr></table><i class="m">x</i></div>' =>
+        [[0, 0, 58, 22], [58, 0, 10, 22]]
+    )
+  end
+
+  # A row's item asks its content's widths twice over, for its contribution and for a keyword bound of it: once each however
+  # deep it is, where every level doubling them took minutes at this depth.
+  it 'sizes rows nested deep in one pass' do
+    level = '<div style="display: flex; flex: 1 1 100px; width: 90px; max-width: max-content">'
+    s     = simulated_session(->(_env) { [200, {'content-type' => 'text/html; charset=utf-8'}, ["<!DOCTYPE html>#{level * 40}a#{'</div>' * 40}"]] })
+    s.visit '/'
+    expect(s.evaluate_script('document.querySelector("div").offsetHeight')).to be > 0
+  end
 end

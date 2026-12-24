@@ -611,9 +611,8 @@ RSpec.describe 'native layout flex' do
     expect_layout(body)
     expect(item_boxes(body)).to eq([[0, 0, 20, 20], [0, 20, 20, 20], [100, 0, 20, 20]])
   end
-  # A WRAPPING auto-height column with a max-height breaks its lines against that capacity, and each line's main
-  # extent is its OWN — the cap where its items overrun it, else its content — with the box the TALLEST line: 30
-  # here, where one extent for every line made native's box the capacity (40). It declined until 2026-09-24.
+  # A WRAPPING auto-height column with a max-height breaks its lines against that capacity, and its main size is the
+  # TALLEST line's — the cap where its items overrun it, else their extent: 30 here, not the capacity (40).
   it 'places a wrapping auto-height column whose max-height breaks its lines, the box its tallest line' do
     body = '<div style="display:flex;flex-direction:column;flex-wrap:wrap;max-height:40px;width:300px"><div style="width:80px;height:30px"></div><div style="width:80px;height:30px"></div></div>'
     expect_layout(body)
@@ -625,29 +624,24 @@ RSpec.describe 'native layout flex' do
   # …and so is one that is itself a flex item (beside a sibling holding a percentage-height absolute box): its
   # height is still AUTO, not a declared one every line takes as its extent (a review found 867 of 2,000 of its
   # shapes read it as declared once).
-  # SHARED with Chrome's rule, not only this shape: Chrome justifies EVERY line within the box (the tallest line,
-  # 40), so the short line's third item sits at 20, where native justifies it within its own 20 and leaves it at 0.
+  # Every line is justified within the box (the tallest line, 40), so the short line's third item sits at 20.
   it 'justifies the lines of a wrapping max-height column that is itself a flex item' do
     body = '<div style="display:flex;align-items:flex-start;width:300px"><div id="c" style="display:flex;flex-direction:column;flex-wrap:wrap;' \
            'max-height:50px;width:200px;justify-content:flex-end"><div style="width:20px;height:20px"></div><div style="width:20px;height:20px"></div>' \
            '<div style="width:20px;height:20px"></div></div><div style="width:10px;height:10px"><div style="position:absolute;height:10%;width:2px"></div></div></div>'
     expect_layout(body)
-    a, b, c = item_boxes(body)
-    expect([a, b]).to eq([[0, 0, 20, 20], [0, 20, 20, 20]])   # Chrome
-    expect(c.values_at(0, 2, 3)).to eq([100, 20, 20])
-    expect_shared_gap(c[1], shared: 0, chrome: 20, what: "#{body}: c's y")
+    expect(item_boxes(body).first(3)).to eq([[0, 0, 20, 20], [0, 20, 20, 20], [100, 20, 20, 20]])   # Chrome
   end
-  # …and so is one with no DEFINITE height at all — a wrapping column inside a definite-height column, its items
-  # holding `min()` widths: its final box is no declared height for every line to justify within. Only a definite
-  # content height is one extent for every line. SHARED with Chrome's justify-in-the-box, which says 10.
-  it 'justifies each line of a wrapping column item with no definite height on its own' do
+  # …and one with no DEFINITE height at all — a wrapping column inside a definite-height column, its items
+  # holding `min()` widths.
+  it 'justifies each line of a wrapping column item with no definite height within the tallest' do
     item = '<div style="width:30px;height:20px"><div style="width:min(50%,10px);height:2px"></div></div>'
     body = '<div style="display:flex;flex-direction:column;height:120px"><div id="c" style="display:flex;flex-direction:column;flex-wrap:wrap;' \
            "width:70px;max-height:45px;justify-content:center\">#{item * 3}</div></div>"
     expect_layout(body)
     a, b, c = item_boxes(body)
     expect([a, b]).to eq([[0, 0, 30, 20], [0, 20, 30, 20]])   # Chrome
-    expect_shared_gap(c[1], shared: 0, chrome: 10, what: "#{body}: the third item's y")
+    expect(c[1]).to eq(10)                                    # Chrome
   end
   # A min-height ABOVE the max-height wins (CSS 2 §10.7): the column has room for all three, one line of 60.
   it 'lets a min-height above the max-height set the capacity a wrapping column breaks against' do

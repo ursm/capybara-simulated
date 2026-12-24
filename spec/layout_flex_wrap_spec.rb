@@ -2,6 +2,7 @@
 
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
+require_relative 'support/chrome_figures'
 require_relative 'support/layout_measure'
 
 # `flex-wrap` was not modelled at all: the row algorithm laid every item on ONE line and shrank them
@@ -319,5 +320,37 @@ RSpec.describe 'a wrapping flex container' do
   it 'breaks a row-reverse container from the right' do
     expect(xs('flex-direction:row-reverse')).to eq([40, 40, 40])
     expect(ys('flex-direction:row-reverse')).to eq([0, 30, 60])
+  end
+
+  # CSS Flexbox 1 §9.2: a column whose `max-height` breaks its lines is as tall as the longest of them, at that height at most,
+  # and that is what each line flexes to and is justified in. Chrome's and Firefox's figures.
+  it 'flexes and justifies each line of a max-height column in the longest' do
+    expect_boxes(
+      '<div style="display:flex;flex-flow:column wrap;max-height:100px;width:150px"><div class="m" style="height:20px;flex-grow:1">a</div><div class="m" style="height:30px;flex-grow:1">b</div><div class="m" style="height:100px">c</div></div>' =>
+        [[0, 0, 75, 45], [0, 45, 75, 55], [75, 0, 75, 100]],
+      '<div class="m" style="display:flex;flex-flow:column wrap;max-height:50px;width:150px;justify-content:center"><div class="m" style="height:60px">a</div><div class="m" style="height:30px">b</div><div class="m" style="height:10px">c</div></div>' =>
+        [[0, 0, 150, 50], [0, 0, 75, 50], [75, 5, 75, 30], [75, 35, 75, 10]],
+      '<div style="display:flex;flex-flow:column wrap;max-height:100px;width:150px"><div class="m" style="height:80px">a</div><div class="m" style="flex:1 1 30px"><div class="m" style="height:50%"></div></div></div>' =>
+        [[0, 0, 80, 80], [80, 0, 70, 80], [80, 0, 70, 40]],
+      '<div style="display:flex;flex-flow:column wrap;max-height:100px;width:150px"><div class="m" style="height:90px">a</div><div class="m" style="height:30px;margin-top:auto">b</div></div>' =>
+        [[0, 0, 75, 90], [75, 60, 75, 30]],
+      '<div style="display:flex;flex-flow:column-reverse wrap;max-height:100px;width:150px"><div class="m" style="height:90px">a</div><div class="m" style="height:30px">b</div></div>' =>
+        [[0, 0, 75, 90], [75, 60, 75, 30]]
+    )
+  end
+
+  # CSS Flexbox 1 §9.9.2: a column that breaks into lines wants the widths of them all, each item laid out in the widest's room.
+  # Chrome's figures; Firefox takes the widest item for the whole.
+  it 'sizes a shrink-to-fit column to all of its lines' do
+    expect_boxes(
+      '<div class="m" style="float:left;display:flex;flex-flow:column wrap;gap:5px 10px;height:60px;align-content:flex-start"><div class="m">aaaa bb</div><div class="m">cc dd ee</div><div class="m">ff</div><div class="m">gg hh</div></div>' =>
+        [[0, 0, 135, 60], [0, 0, 77, 22], [0, 27, 77, 22], [87, 0, 48, 22], [87, 27, 48, 22]],
+      '<div style="display:flex"><div class="m" style="display:flex;flex-flow:column wrap;height:50px;align-content:flex-start"><div class="m">aaaa</div><div class="m">bb</div><div class="m">cccccc</div></div><div class="m">z</div></div>' =>
+        [[0, 0, 96, 50], [0, 0, 38, 22], [0, 22, 38, 22], [38, 0, 58, 22], [96, 0, 10, 50]],
+      '<div style="height:50px;position:relative"><div class="m" style="position:absolute;right:0;display:flex;flex-flow:column wrap;height:100%"><div class="m">aaaa</div><div class="m">bb</div><div class="m">cccccc</div></div></div>' =>
+        [[204, 0, 96, 50], [204, 0, 38, 22], [204, 22, 38, 22], [242, 0, 58, 22]],
+      '<div class="m" style="float:left;display:flex;flex-flow:column wrap;max-height:50px"><div class="m" style="width:20px;height:40px"></div><div class="m" style="width:50%;height:40px"></div></div>' =>
+        [[0, 0, 20, 40], [0, 0, 20, 40], [20, 0, 10, 40]]
+    )
   end
 end
