@@ -7,9 +7,12 @@ require_relative 'support/every_host_local'
 
 # A reload's request is made by the document it reloads where the page asks for it (`location.reload()`: HTML "apply
 # the history step", no source snapshot given — the navigable's active document's is its fetch client), its
-# Sec-Fetch-Site and a re-post's Origin that document's — a GET's and a re-posted POST's alike, a page another site's
-# form led to too, one of an opaque origin cross-site (Chrome, measured 2026-10-30) — and by none where the user does
-# (the driver's `refresh`): `none`, as a visit is, a re-post's Origin the one it was first sent with.
+# re-post's Origin that document's, one of an opaque origin cross-site (Chrome, measured 2026-10-30) — and by none where
+# the user does (the driver's `refresh`): `none`, as a visit is, a re-post's Origin the one it was first sent with. The
+# Sec-Fetch-Site of the page's is measured from the initiator origin its entry's document state keeps, though ("create
+# navigation params by fetching"): `cross-site` where another site's page led to it, a traversal a script asks for alike
+# (Firefox 162, WPT history-traversal/document-state; Chrome 159 sends `same-origin`, measured 2026-12-24), and from the
+# document where it keeps none, the user's visit having made it.
 RSpec.describe 'the request a reload makes', :https do
   let(:seen) { [] }
   let(:session) {
@@ -48,15 +51,30 @@ RSpec.describe 'the request a reload makes', :https do
     ])
   end
 
-  it "is the page's own after another site's form led to it" do
+  it "is still cross-site after another site's form led to it" do
     session.visit 'https://other.test/form'
     session.click_button 'go'
     reload_by_page
     session.refresh
     expect(seen).to eq([
       ['POST', '/r', 'cross-site', 'https://other.test'],
-      ['POST', '/r', 'same-origin', 'https://www.example.com'],
+      ['POST', '/r', 'cross-site', 'https://www.example.com'],
       ['POST', '/r', 'none', 'https://other.test']
+    ])
+  end
+
+  it "is cross-site where a script goes back to a page another site's led to" do
+    session.visit 'https://other.test/form'
+    session.execute_script("location.href = 'https://www.example.com/r'")
+    session.evaluate_script('1')
+    session.execute_script("location.href = '/next'")
+    session.evaluate_script('1')
+    session.execute_script('history.back()')
+    session.evaluate_script('1')
+    expect(seen).to eq([
+      ['GET', '/r', 'cross-site', nil],
+      ['GET', '/next', 'same-origin', nil],
+      ['GET', '/r', 'cross-site', nil]
     ])
   end
 

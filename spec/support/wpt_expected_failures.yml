@@ -60480,11 +60480,6 @@ html/browsers/browsing-the-web/history-traversal/browsing_context_name_cross_ori
 - Restoring window.name on cross-origin history traversal
 html/browsers/browsing-the-web/history-traversal/browsing_context_name_cross_origin_3.html:
 - Restoring window.name on cross-origin history traversal
-html/browsers/browsing-the-web/history-traversal/document-state.https.html:
-- A navigation's initiator origin and referrer are stored in the document state and
-  used in the document repopulation case
-- A navigation's initiator origin and referrer are stored in the document state and
-  used on location.reload()
 html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-cross-origin.sub.html:
 - "[harness] ERROR"
 - pageswap on navigation from script

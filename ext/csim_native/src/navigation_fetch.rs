@@ -22,13 +22,15 @@ use crate::referrer::{cross_site_for_cookies, fetch_site, http_origin, wider_sit
 
 struct Nav {
     chain: RequestChain,
-    // The URL Sec-Fetch-Site and its cookies' site measure from (its initiating document's — an about:blank one's
-    // creator's), none for one no document began (a user's); whether that document's origin is opaque — of no site,
-    // cross-site to every URL — and whether it has a cross-site ancestor (HTML "has cross-site ancestor": the request's
-    // client's, Fetch's step 4 reads); the Sec-Fetch-Site latched over the hops so far.
+    // The URL its cookies' site measures from (its initiating document's — an about:blank one's creator's), none for one
+    // no document began (a user's); whether that document's origin is opaque — of no site, cross-site to every URL — and
+    // whether it has a cross-site ancestor (HTML "has cross-site ancestor": the request's client's, Fetch's step 4
+    // reads); the URL Sec-Fetch-Site measures from — the initiator, or the origin its entry keeps (`kept_initiator`) —
+    // and the Sec-Fetch-Site latched over the hops so far.
     initiator: Option<String>,
     initiator_opaque: bool,
     initiator_cross_site_ancestor: bool,
+    site_from: Option<String>,
     site: Option<&'static str>,
     // A traversal's top-level navigation initiator origin (Fetch's step 2): the origin of the document that began the
     // navigation its entry was made by, which HTML keeps in the entry's document state — serialized, `null` an opaque
@@ -274,8 +276,9 @@ const FETCH_SCHEMES: [&str; 6] = ["about:", "blob:", "data:", "file:", "http:", 
 
 // The request a navigation's fetch is made of (`NavigationFetch::of`), as navigate.rs chooses it: its `method`, `url`,
 // whether its body is empty (`body_empty`), its `referrer` (the referrer source, none none) and `referrer_policy`, its
-// `initiator` (the URL Sec-Fetch-Site and the request's origin are of, none none), its `origin` (the request's origin
-// serialized, where it is not its initiator's — a re-post's, the one it was first sent with: the document state's
+// `initiator` (the URL Sec-Fetch-Site and the request's origin are of, none none), its `kept_initiator` (a script's
+// replay's: the initiator origin its entry's document state keeps, serialized, which Sec-Fetch-Site measures from in the
+// initiator's place — none where it keeps none, or for any other navigation), its `origin` (the request's origin serialized, where it is not its initiator's — a re-post's, the one it was first sent with: the document state's
 // initiator origin), `origin_null` (an opaque initiator's: its origin `null`, its site cross-site),
 // `initiator_cross_site_ancestor` (whether the initiating document has a cross-site ancestor: referrer.rs
 // `requestClient`), `ancestors` (the document origins above the navigable its cookies are judged by — none none, each
@@ -299,6 +302,7 @@ pub(crate) struct FetchRequest {
     pub(crate) referrer: Option<String>,
     pub(crate) referrer_policy: String,
     pub(crate) initiator: Option<String>,
+    pub(crate) kept_initiator: Option<String>,
     pub(crate) origin: Option<String>,
     pub(crate) origin_null: bool,
     pub(crate) initiator_cross_site_ancestor: bool,
@@ -369,6 +373,7 @@ impl NavigationFetch {
             referrer,
             referrer_policy,
             initiator,
+            kept_initiator,
             origin,
             origin_null: initiator_opaque,
             initiator_cross_site_ancestor,
@@ -384,6 +389,10 @@ impl NavigationFetch {
             mut commit,
         } = request;
         let initiator = initiator.filter(|u| !u.is_empty());
+        let (site_from, site_opaque) = match kept_initiator {
+            Some(kept) => (Some(kept.clone()), kept == "null"),
+            None => (initiator.clone(), initiator_opaque),
+        };
         let given_origin = origin.filter(|o| !o.is_empty());
         let has_origin = initiator.is_some() || given_origin.is_some();
         let origin = given_origin.or_else(|| initiator.as_deref().and_then(http_origin));
@@ -429,7 +438,8 @@ impl NavigationFetch {
                 initiator,
                 initiator_opaque,
                 initiator_cross_site_ancestor,
-                site: initiator_opaque.then_some("cross-site"),
+                site_from,
+                site: site_opaque.then_some("cross-site"),
                 traversed_initiator: traversed_initiator.filter(|o| !o.is_empty()),
                 ancestors,
                 top_level: dest == "document",
@@ -481,7 +491,7 @@ impl NavigationFetch {
 
     // The headers a hop's network request carries of the navigation (its Rack env keys): its Fetch metadata (Fetch
     // "append the Fetch metadata headers for a request": Sec-Fetch-Site the initiator's relation to the hop widened across
-    // the chain — `none` a user's, an opaque initiator's cross-site — Sec-Fetch-Mode `navigate`, its destination, and
+    // the chain (`Nav::site_from`) — `none` a user's, an opaque initiator's cross-site — Sec-Fetch-Mode `navigate`, its destination, and
     // Sec-Fetch-User where its source snapshot had transient activation); its Referer (the chain's: its policy over the
     // source the previous hop left, as a URL is sent: referrer.rs `referrer_url`); its Origin, an unsafe method's alone
     // (Fetch "append a request `Origin` header": `null` once a redirect tainted it or its initiator is opaque, and where
@@ -490,7 +500,7 @@ impl NavigationFetch {
     // preload), which may set some, so the host attaches them then.
     fn request_headers(&self, st: &Nav, now: f64) -> Vec<(&'static str, Vec<u8>)> {
         let target = &st.chain.target;
-        let site = wider_site(st.site, fetch_site(st.initiator.as_deref().unwrap_or(""), target));
+        let site = wider_site(st.site, fetch_site(st.site_from.as_deref().unwrap_or(""), target));
         let mut out: Vec<(&'static str, Vec<u8>)> = vec![
             ("HTTP_SEC_FETCH_SITE", site.as_bytes().to_vec()),
             ("HTTP_SEC_FETCH_MODE", b"navigate".to_vec()),
@@ -580,7 +590,7 @@ impl NavigationFetch {
         let target = st.chain.target.clone();
         // (…the Referer it sent: the next hop's referrer source; the site it was at, latched)
         let sent = st.chain.referer();
-        st.site = Some(wider_site(st.site, fetch_site(st.initiator.as_deref().unwrap_or(""), &target)));
+        st.site = Some(wider_site(st.site, fetch_site(st.site_from.as_deref().unwrap_or(""), &target)));
         let judged = Judged { cors: false, origin: &self.origin, tainting_cors: false };
         match st.chain.follow(status, locations, &judged) {
             Followed::Follow(from, to_get) => {
@@ -845,6 +855,7 @@ mod tests {
             initiator: Some(initiator.to_owned()),
             initiator_opaque: false,
             initiator_cross_site_ancestor: false,
+            site_from: Some(initiator.to_owned()),
             site: None,
             traversed_initiator: None,
             ancestors: Some(vec![Some("http://a.test/top".to_owned())]),

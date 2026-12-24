@@ -353,7 +353,13 @@ impl Machine {
     // - its referrer and policy: a reload's or a traversal's those its entry's request was sent with ("referrer entry's
     //   document state's request referrer, referrer policy entry's document state's request referrer policy"), else those
     //   its source snapshot took — a link's policy over its document's; none of the user's;
-    // - its initiator, whose site Sec-Fetch-Site compares and whose origin its request is of: the initiating document as
+    // - the initiator origin its entry keeps, a script's replay's, which Sec-Fetch-Site compares in its initiator's place
+    //   ("set request's top-level navigation initiator origin to entry's document state's initiator origin", WPT
+    //   history-traversal/document-state): a page another site's link led to is `cross-site` again as it reloads itself, or
+    //   as a script goes back to it. Firefox 162 alike; Chrome 159 sends the reloading document's, `same-origin`
+    //   (measured 2026-12-24). Where it keeps none — the user's visit made it — the initiator's own, as Chrome's (Firefox's
+    //   `none`);
+    // - its initiator, whose site Sec-Fetch-Site compares else and whose origin its request is of: the initiating document as
     //   it is now (an about:blank one's its creator's), else — that one gone — the URL it referred by; none of a replay no
     //   document began (the user's, "as if navigable navigated itself": its client the navigable's own document,
     //   `client`, whose origin its redirect-taint is walked with and whose cross-site ancestor makes its cookies
@@ -418,6 +424,7 @@ impl Machine {
             referrer: source,
             referrer_policy: policy,
             initiator,
+            kept_initiator: if traversed { None } else { entry_origin.clone().filter(|_| replay) },
             origin,
             origin_null: opaque,
             initiator_cross_site_ancestor: cross_site_ancestor,
