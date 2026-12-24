@@ -335,6 +335,43 @@ impl RealmArena {
         self.apply_option_states(vec![(option, toggled)])
     }
 
+    // An option selected, which its list box shows once it is laid out (`options_to_reveal`): a script's selection, or
+    // its `selected` attribute's — where the user's gestures scroll the box is theirs (`picked_by_user`).
+    pub(crate) fn reveal_option(&mut self, option: NodeId) {
+        if !self.user_picks && self.option_reveals.last() != Some(&option) {
+            self.option_reveals.push(option);
+        }
+    }
+    pub(crate) fn picked_by_user<T>(&mut self, pick: impl FnOnce(&mut Self) -> T) -> T {
+        self.user_picks = true;
+        let picked = pick(self);
+        self.user_picks = false;
+        picked
+    }
+    // The list boxes the options selected since the last layout are in, each with the option it shows: the first it has
+    // selected (Chrome; Firefox the last a script selected), or, of none any more, the one last selected (both, measured
+    // 2026-12-24). An option not in the document waits for its insertion, and another realm's document's for that one's
+    // layout; one in a select not rendered is shown no more (both). (…shown by the layout a script's read forces too,
+    // where the engines show it as they next render: `scrollTop` read in the script that selected it is the old one
+    // there, and one it writes is scrolled over.)
+    pub(crate) fn options_to_reveal(&mut self) -> Vec<(NodeId, NodeId)> {
+        let mut out: Vec<(NodeId, NodeId)> = Vec::new();
+        let mut waiting = Vec::new();
+        for option in std::mem::take(&mut self.option_reveals).into_iter().rev() {
+            let Some(realm) = self.get(option).map(|n| n.realm) else { continue };
+            if realm != self.cur() || !self.is_connected(option) {
+                waiting.push(option);
+                continue;
+            }
+            let Some(select) = self.option_select(option).filter(|&s| self.is_list_box(s) && out.iter().all(|&(shown, _)| shown != s)) else { continue };
+            let first = self.selected_options(select, true).first().map(|&(_, o)| o);
+            out.push((select, first.unwrap_or(option)));
+        }
+        waiting.reverse();
+        self.option_reveals = waiting;
+        out
+    }
+
     // The user's interaction with a select noted (`:user-valid`), as its update notifications are sent (HTML "send select
     // update notifications": "Set element's user validity to true").
     pub(crate) fn note_user_picked(&mut self, select: NodeId) {

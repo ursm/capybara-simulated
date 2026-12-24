@@ -1028,7 +1028,7 @@ fn option_step(scope: &mut v8::PinScope<'_, '_>, step: Step) -> Option<(NodeId, 
         Step::PressOption(target) => match mouse.aimed {
             Some(option) => {
                 let select = arena.aimed_select(option)?;
-                let changed = arena.click_option(select, option);
+                let changed = arena.picked_by_user(|arena| arena.click_option(select, option));
                 if !changed.is_empty() {
                     mouse.steps.push_front(Step::NotifyPicked(Some(select)));
                 }
@@ -1038,17 +1038,17 @@ fn option_step(scope: &mut v8::PinScope<'_, '_>, step: Step) -> Option<(NodeId, 
                 let (select, option) = arena.pressed_option(target)?;
                 mouse.picking = Some(Picking { select, before: arena.picked_options(select) });
                 let press = arena.press_with(select, mouse.held);
-                (select, arena.press_option(select, option, press))
+                (select, arena.picked_by_user(|arena| arena.press_option(select, option, press)))
             }
         },
         Step::DragOption(at) => {
             let option = arena.html_ancestor(at, "option", true)?;
             let select = arena.option_select(option).filter(|&s| mouse.picking.as_ref().is_some_and(|p| p.select == s))?;
-            (select, arena.drag_to_option(select, option))
+            (select, arena.picked_by_user(|arena| arena.drag_to_option(select, option)))
         }
         Step::ClickOption(option) => {
             let select = arena.base_select_of(option)?;
-            let changed = arena.click_option(select, option);
+            let changed = arena.picked_by_user(|arena| arena.click_option(select, option));
             if !changed.is_empty() {
                 mouse.steps.push_front(Step::NotifyPicked(Some(select)));
             }

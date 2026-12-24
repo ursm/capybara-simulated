@@ -1241,10 +1241,10 @@ fn option_pick(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     // (…with no event of a press before it, a user's press on the option all the same — a mousedown in the select's list
     // — which activates its window as one does: HTML "activation notification")
     arena.activation_notify(cid);
-    let changed = match select.filter(|_| how == ALONE) {
+    let changed = arena.picked_by_user(|arena| match select.filter(|_| how == ALONE) {
         Some(select) => arena.select_option(select, |_, _, o| o == option),
         None => arena.user_pick(select, option, how != UNPICK),
-    };
+    });
     if let Some(select) = select.filter(|_| how != UNPICK || !changed.is_empty()) {
         arena.note_user_picked(select);
     }
@@ -1315,7 +1315,7 @@ fn option_key(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     if !arena.takes_option_key(select, &key, held) {
         return;
     }
-    let (changed, shown) = arena.option_key(select, &key, held);
+    let (changed, shown) = arena.picked_by_user(|arena| arena.option_key(select, &key, held));
     if !changed.is_empty() {
         arena.note_user_picked(select);
     }
@@ -1431,20 +1431,32 @@ fn selected_index(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     rv.set_int32(first);
 }
 
+// A script's selection of the option `pick` takes: the options whose selectedness that changed.
+fn script_selects(arena: &mut RealmArena, select: NodeId, pick: impl Fn(&RealmArena, usize, NodeId) -> bool) -> Vec<NodeId> {
+    let changed = arena.select_option(select, pick);
+    // (…one selected already shown again too: list_box.rs)
+    if arena.is_list_box(select) {
+        for (_, option) in arena.selected_options(select, true) {
+            arena.reveal_option(option);
+        }
+    }
+    changed
+}
+
 // __dom.selectIndex(selectNid, index) / __dom.selectValue(selectNid, value) -> the options whose selectedness changed
 // as the index-th option, or the first of that value, is picked (`select_option`), as `nodes_value` answers.
 fn select_index(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = crate::dom::realm_id(scope);
     let Some(select) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let index = args.get(1).integer_value(scope).unwrap_or(-1);
-    let changed = crate::dom::realm(scope, cid).select_option(select, |_, i, _| i as i64 == index);
+    let changed = script_selects(crate::dom::realm(scope, cid), select, |_, i, _| i as i64 == index);
     rv.set(crate::dom::nodes_value(scope, cid, &changed));
 }
 fn select_value(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = crate::dom::realm_id(scope);
     let Some(select) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let value = crate::dom::utf16_arg(scope, args.get(1));
-    let changed = crate::dom::realm(scope, cid).select_option(select, |arena, _, o| arena.option_value(o) == value);
+    let changed = script_selects(crate::dom::realm(scope, cid), select, |arena, _, o| arena.option_value(o) == value);
     rv.set(crate::dom::nodes_value(scope, cid, &changed));
 }
 

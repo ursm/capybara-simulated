@@ -97,6 +97,11 @@ pub(crate) fn lay_out(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> Result<(), 
 // …or laid out whether anything moved or not, recording what a painter draws as well (`paints`), which no other pass
 // does. (Styled first all the same: its container queries' settling lays it out too, for no painter.)
 fn pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, paints: bool) -> Result<(), Terminated> {
+    settle_layout(scope, cid, paints)?;
+    crate::scroll_into_view::reveal_selected(scope, cid);
+    Ok(())
+}
+fn settle_layout(scope: &mut v8::PinScope<'_, '_>, cid: i32, paints: bool) -> Result<(), Terminated> {
     let root = |scope: &mut v8::PinScope<'_, '_>| {
         let arena = realm(scope, cid);
         arena.realm_document(cid).and_then(|doc| arena.first_element_child(doc))
@@ -138,7 +143,7 @@ fn pass(scope: &mut v8::PinScope<'_, '_>, cid: i32, paints: bool) -> Result<(), 
                 counts.walked += 1;
                 // (…laid out again where a style the walk itself computed, a control's placeholder's, asked a container
                 // nothing had laid out to answer it)
-                return if crate::container_queries::settle_read(scope, cid) { pass(scope, cid, paints) } else { Ok(()) };
+                return if crate::container_queries::settle_read(scope, cid) { settle_layout(scope, cid, paints) } else { Ok(()) };
             }
             Some(why) => *counts.declined.entry(why).or_default() += 1,
         }

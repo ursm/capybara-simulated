@@ -989,6 +989,8 @@ pub(crate) struct RealmArena {
     realm_nodes: rustc_hash::FxHashMap<i32, Vec<u32>>,
     // Whether any shadow root has a host — `:focus` walks out of shadow trees only then.
     pub(crate) has_shadow_hosts: bool,
+    // Whether the options selected now are by the user's gesture (list_box.rs `picked_by_user`).
+    pub(crate) user_picks: bool,
     // The form the HTML parser's form element pointer gave a control it inserted (`<table><form>…<input>`: the form
     // is no ancestor of it), until a script moves it — the few controls whose form owner the tree can't tell.
     parser_form_owners: rustc_hash::FxHashMap<NodeId, NodeId>,
@@ -1026,6 +1028,8 @@ pub(crate) struct RealmArena {
     pub(crate) dialog_return_values: rustc_hash::FxHashMap<NodeId, Vec<u16>>,
     // …and what a request to close it holds until it closes it (dialogs.rs `RequestClose`).
     pub(crate) dialog_requests: rustc_hash::FxHashMap<NodeId, crate::dialogs::RequestClose>,
+    // The options selected since the last layout, for the next to show in their list boxes (list_box.rs).
+    pub(crate) option_reveals: Vec<NodeId>,
     // Each media element's state, from its first use, and the resource its current load fetched, held for the media data
     // processing tasks that apply it (media.rs).
     pub(crate) media: rustc_hash::FxHashMap<NodeId, crate::media::Media>,
@@ -2426,6 +2430,9 @@ impl RealmArena {
         }
         if (had ^ bits) & (STATE_CHECKED | STATE_CHECKED_DIRTY | STATE_SELECTED) != 0 {
             self.note_state_changed();
+        }
+        if bits & !had & STATE_SELECTED != 0 {
+            self.reveal_option(id);
         }
         let state = &mut self.state;
         for (bit, slot) in [(STATE_FOCUSED, &mut state.focus), (STATE_HOVERED, &mut state.hover), (STATE_ACTIVE, &mut state.active)] {
