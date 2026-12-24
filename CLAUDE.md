@@ -11,14 +11,17 @@ repeatedly cost us regressions or paint us into a corner.
 The Ruby side supports Ruby 3.3, so name block parameters (`{|x| … }`): the
 implicit `it` is Ruby 3.4+, and on 3.3 it raises only when the block runs.
 
-## 1. Spec conformance is the bar; real-browser behavior is how we check it
+## 1. Spec conformance is the bar; where both engines depart from it, they win
 
 This driver exists to run real app suites in-process, so it has to
 behave like a real browser. The **primary, objective correctness bar is
 spec conformance**, measured by the vendored web-platform-tests gate
 (`spec/wpt_gate/`, defined in `spec/support/wpt_gate.rb` — the same tests
 Chromium / Firefox hold themselves to). Fix the spec contract and every
-library built on it works for free.
+library built on it works for free. What a test wants to know, though, is
+what a real browser does with the page: where Chrome and Firefox both do
+something else than the spec's text, follow them ("When the spec and the
+engines disagree", below).
 
 The app suites (Avo / Discourse / Forem / Redmine / Mastodon) are the
 **integration check and regression early-warning** — they catch
@@ -26,10 +29,10 @@ real-world breakage WPT can't: library interaction, ordering across many
 APIs, the actual workflows the driver exists for. But they are **not a
 frozen-behavior contract**. Keeping every existing app test green with no
 changes is *not* a goal. When spec conformance conflicts with a behavior
-an app test happened to rely on, favor the spec: make the driver
-spec-correct and update the test. Do **not** grow a driver hack to
-preserve a quirk (that's rule 2), and don't spend effort chasing
-driver-dependent edge cases just to lift a green count.
+an app test happened to rely on and the browsers don't share, favor the
+spec: make the driver spec-correct and update the test. Do **not** grow a
+driver hack to preserve a quirk (that's rule 2), and don't spend effort
+chasing driver-dependent edge cases just to lift a green count.
 
 This is what lets us make foundational pieces more spec-faithful even
 when it shifts app-test timing — e.g. the event loop and its timer
@@ -56,13 +59,18 @@ driver bug) only when one of these holds:
    platform exotic object.
 3. **The test holds text the spec has since WITHDRAWN, and the current
    draft says the opposite.** The current draft wins over a stale test,
-   as it does over Blink. The reason must quote both texts, so the entry
-   can be re-checked when the test is updated. "It's only a draft" is
+   as it does over a single engine. The reason must quote both texts, so
+   the entry can be re-checked when the test is updated. "It's only a draft" is
    no argument either way: most CSS specs never leave Working Draft, and
    the latest draft is the spec. Example: css-transitions inherited
    transitions — the 2013 WD's "must not start a transition" vs the
    current WD / ED §3 "both transitions will run" (Firefox);
    `properties-value-inherit-001/003` `events` subtests.
+4. **Chrome and Firefox both fail it, doing the same thing**, and the driver
+   does what they do ("When the spec and the engines disagree", below). The
+   reason quotes the spec's text and gives both engines' answers and the
+   versions they were measured in. A test both fail in different ways, or
+   for want of the feature, is in scope as any other.
 
 Everything else is in scope — fix it, favouring spec over app-quirk.
 Cost and risk decide **priority and approach (incremental, perf-safe,
@@ -273,19 +281,65 @@ no Soft Update, its timer died with it, until a client's `update()` brings the r
 alternative is asynchronous navigation fetches and "Run Service Worker". List and justify these
 explicitly; don't let them multiply.
 
-Caveat: real-browser behavior is the tiebreak only where the spec does
-not say. Where the spec is silent or ambiguous, match Chromium / Firefox
-observable behavior (rule 2) — and where both engines agree on something
-the spec leaves open, follow them. Where the spec DOES say and one engine
-departs from it, the spec wins: Chrome is not the only browser, and a
-Blink quirk is not a contract (e.g. Chrome keeps a `<br>` a line break
-whatever `display` / `float` / `position` it declares; the spec, and
-Firefox, apply them). Check a second engine before calling a behavior
-"what browsers do" — Firefox is at `/usr/bin/firefox-bin` (headless
-`--screenshot`; it has no `--dump-dom`). Measure either one's figures for a
-spec with `FONTCONFIG_FILE=spec/fonts/fonts.conf` (its absolute path): the
-specs run in those vendored fonts, not the machine's. A behavior real browsers
-*do* have, that an app depends on, is in scope and must work.
+### When the spec and the engines disagree
+
+Two wants pull apart here: a browser's defect is not worth reproducing, and
+yet a page that works in every browser must work in the driver, and one that
+is broken in every browser must not pass in it. What tells a defect from the
+platform is whether a second, independent engine does the same. Work from the
+spec and the WPT as ever; where a measurement shows an engine doing something
+else, decide in this order:
+
+1. **Chrome and Firefox do the same thing: do that**, whether the spec is
+   silent, ambiguous or says otherwise. (Both lacking a feature is no behavior
+   to follow: whether the driver has it is a question of scope.)
+2. **They differ: the spec decides.** One engine's quirk is no contract (e.g.
+   Chrome keeps a `<br>` a line break whatever `display` / `float` /
+   `position` it declares; the spec, and Firefox, apply them).
+3. **They differ and the spec doesn't say:** choose for a stated reason — what
+   the rest of the model does, what an app depends on — and record it with
+   both engines' answers.
+
+Both engines agreeing is not followed in two cases only:
+- **One of them has accepted it as a bug** and means to change it (its tracker,
+  or the spec issue, says so): do what it is changing to.
+- **It would cost what a test driver is for**: determinism, or no request to
+  the network by default.
+
+Measure, don't recall: check a second engine before calling a behavior "what
+browsers do", in the very case at hand, and look for the case next to it where
+the two part. Read the CURRENT draft and the spec's open issues first — a text
+the working group has resolved to change is not the spec. Firefox is at
+`/usr/bin/firefox-bin` (headless `--screenshot`; it has no `--dump-dom`).
+Measure either one's figures for a spec with
+`FONTCONFIG_FILE=spec/fonts/fonts.conf` (its absolute path): the specs run in
+those vendored fonts, not the machine's. A behavior real browsers *do* have,
+that an app depends on, is in scope and must work.
+
+**Departures from the spec's text, both engines being against it.** Don't "fix"
+these back to the text. Add each new one here, with a spec that holds it; when
+the text or an engine changes, measure again. Measured in Chrome 159 and
+Firefox 162, but for those that give a date:
+- `dragenter` nobody cancels keeps its target, which HTML hands to the body
+  (whatwg/html#11608; 2026-12-09).
+- An `about:blank` or `blob:` document inherits its same-origin initiator's
+  cross-origin opener policy, which HTML's steps give none (whatwg/html#5198;
+  2026-11-06).
+- `X-Frame-Options: SAMEORIGIN` shows the page in an `<iframe sandbox>` without
+  `allow-same-origin`, whose opaque origin HTML would compare and refuse.
+- A `line-clamp` box's `scrollHeight` is its whole content's, which CSS
+  Overflow 4 §5.3 ends at the clamp (2026-12-21).
+- A fragment navigation in a frame without the focus leaves the focus where it
+  is, which HTML moves into the frame (2026-12-24).
+- A frame no user has activated can't navigate a parent or top of another
+  origin, but to a page of that one's own site.
+- A page frames itself one level deep, which HTML refuses.
+- `window[n]` is in the order the frames were inserted, HTML's in tree order.
+- A pop-up closed before it has loaded a page has its `pagehide` and
+  `visibilitychange`, which HTML keeps to a page that was showing.
+- `clipboard.readText()` of a clipboard with no text is `''`, not a rejection.
+- Closing a dialog in a shadow tree gives the focus back to an element slotted
+  into it.
 
 ## 2. No library-shaped hacks
 
@@ -299,10 +353,10 @@ The fix has to come from one of two places:
   fragment, `readystatechange` on `document.readyState` transitions,
   `<option value="">` serialization, …). Fix the contract and every
   library that depends on it works for free.
-- **Real-browser observable behavior.** Where the spec is silent or
-  ambiguous (e.g. `innerText` falling back to `textContent` when an
-  element isn't being rendered), match what Chromium / Firefox actually
-  do. Verify with a small repro page if necessary.
+- **Real-browser observable behavior.** Where Chromium and Firefox agree on
+  what the spec leaves open or says otherwise ("When the spec and the engines
+  disagree", rule 1), match what they actually do. Verify with a small repro
+  page if necessary.
 
 If the failing test is one library on top of standard surfaces, the
 fix lives in those surfaces. Specifically:
