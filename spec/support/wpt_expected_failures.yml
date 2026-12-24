@@ -60612,13 +60612,9 @@ html/browsers/browsing-the-web/navigating-across-documents/multiple-globals/cont
 html/browsers/browsing-the-web/navigating-across-documents/navigate_too_many_calls.optional.html:
 - fragment navigations through navigate are ignored after too many calls
 - rate-limited navigations cancel pending lazy-load iframe navigations
-html/browsers/browsing-the-web/navigating-across-documents/refresh/after-same-document-navigation.html:
-- Referrer from Refresh after Same-Document Navigation
 html/browsers/browsing-the-web/navigating-across-documents/refresh/navigate.window.js:
 - When navigating the Refresh header needs to be followed
 - "[harness] TIMEOUT"
-html/browsers/browsing-the-web/navigating-across-documents/refresh/same-document-refresh.html:
-- Same-Document Referrer from Refresh
 html/browsers/browsing-the-web/navigating-across-documents/refresh/subresource.any.js:
 - Refresh does not affect Fetch API.
 - Refresh does not affect XMLHttpRequest.
@@ -60677,19 +60673,6 @@ html/browsers/history/the-history-interface/traverse_the_history_write_after_loa
 - "[harness] TIMEOUT"
 html/browsers/history/the-location-interface/allow_prototype_cycle_through_location.sub.html:
 - cross-origin, but joined via document.domain, location cycle
-html/browsers/history/the-location-interface/assign-replace-from-iframe.html:
-- Browser sends Referer header in iframe request when location.assign is called from
-  an iframe
-- Browser sends Referer header in iframe request when location.replace is called from
-  an iframe
-html/browsers/history/the-location-interface/assign-replace-from-top-to-nested-iframe.html:
-- Browser sends Referer header in nested iframe request when location.assign is called
-  on an iframe
-- Browser sends Referer header in nested iframe request when location.replace is called
-  on an iframe
-html/browsers/history/the-location-interface/assign-with-nested-iframe.html:
-- Browser sends Referer header when location.assign is called in iframe document on
-  another nested iframe element
 html/browsers/history/the-location-interface/create-script-set-location.html:
 - "[harness] ERROR"
 - "[harness] no subtests"
@@ -60749,9 +60732,6 @@ html/browsers/history/the-location-interface/per-global.window.js:
 - Navigating from the initial about:blank must not replace window.location
 html/browsers/history/the-location-interface/reload_document_write_onload.html:
 - Reload document with document.written content written in load event
-html/browsers/history/the-location-interface/replace-with-nested-iframe.html:
-- Browser sends Referer header when location.replace is called in iframe document
-  on another nested iframe element
 html/browsers/history/the-location-interface/scripted_click_location_assign_during_load.html:
 - location.assign with click during load
 html/browsers/origin/cross-origin-objects/cross-origin-due-to-document-domain-only.html:

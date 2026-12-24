@@ -598,6 +598,9 @@ module WptRunner
       # …`{{headers[name]}}` the request's own header (empty for none) and `{{uuid()}}` a fresh UUID each time it is
       # written, as wptserve's are (fetch/metadata keys each subtest's recorded headers by one)
       when /\Aheaders\[([^\]]+)\]\z/    then escape.(headers["HTTP_#{Regexp.last_match(1).upcase.tr('-', '_')}"].to_s)
+      # …or, `{{header_or_default(name, default)}}`, the default written there for none
+      when /\Aheader_or_default\(\s*([^,\s]+)\s*,\s*(.*?)\s*\)\z/
+        escape.(headers["HTTP_#{Regexp.last_match(1).upcase.tr('-', '_')}"] || Regexp.last_match(2))
       when 'uuid()'                    then SecureRandom.uuid
       end
       next whole unless value
