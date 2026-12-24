@@ -1381,9 +1381,6 @@ pub(crate) struct RealmState {
     // target a fragment navigation scrolled to, or where such a node was in the tree as it was removed (focus.rs
     // `StartingPoint`).
     pub(crate) focus_start: Option<crate::focus::StartingPoint>,
-    // The element `focus()` last scrolled into view, and the generations it did so at — the layout's, the tree's, the
-    // style state's, the scroll's, its ancestor documents' too (focus_update.rs `centring_key`).
-    pub(crate) focus_centred: Option<(NodeId, ([u32; 8], u64))>,
     // Its documents' TOP LAYER: the modal dialogs and showing popovers, in the order they went in — the last rendered
     // over the rest (hit_test.rs), the last modal one blocking its document (`is_inert`).
     pub(crate) top_layer: Vec<NodeId>,

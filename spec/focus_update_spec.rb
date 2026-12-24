@@ -202,20 +202,16 @@ RSpec.describe 'Focus update steps' do
     expect(tall.evaluate_script("scrollTo(0, 0); fr.contentDocument.getElementById('y').scrollIntoView(); scrollY > 2000")).to be(true)
   end
 
-  # `focus({focusVisible: false})` of the element focused already leaves its ring as it was; `focusVisible: true`
-  # indicates focus all the same — HTML's step is unconditional (Chrome and Firefox show none for a focused button a click
-  # left without one).
-  it 'leaves the ring of an element focused already, but shows it where focusVisible is true' do
+  # `focus()` of the element focused already updates no focus, which HTML then neither indicates nor scrolls to ("If
+  # focusUpdated is true …"): its ring as it was, whatever `focusVisible` (Chrome 159, Firefox 162).
+  it 'leaves the ring of an element focused already' do
     session.click_button('b')
-    expect(session.evaluate_script("[b.matches(':focus-visible'), (b.focus({focusVisible: true}), b.matches(':focus-visible'))]")).to eq([false, true])
     got = session.evaluate_script(<<~JS)
-      (() => {
-        b.focus({focusVisible: true});
-        const first = b.matches(':focus-visible');
-        b.focus({focusVisible: false});
-        return [first, b.matches(':focus-visible')];
-      })()
+      [{focusVisible: true}, null, {focusVisible: true}, {focusVisible: false}].map((options) => {
+        options ? b.focus(options) : b.blur();
+        return b.matches(':focus-visible');
+      })
     JS
-    expect(got).to eq([true, true])
+    expect(got).to eq([false, false, true, true])
   end
 end

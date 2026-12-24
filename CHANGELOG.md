@@ -118,6 +118,9 @@
 - **A list box is selected in as in a browser**: at the press, `input` and `change` before the `click` and whether or not
   that is canceled; with Control and Shift held, and by a drag. Its keys, and a drop-down's, are Chrome's: the arrows with
   Shift and Control, Home, End, Page Up and Page Down, Space, Control + A and typing, the list scrolled to where they go.
+- **What is typed in or focused is scrolled into view**: `set`, `send_keys`, Tab, a click on a label and a reported
+  validity problem centre the field in the page and in the scroller it is in. `focus()` of what has the focus already, or
+  can't take it, scrolls nothing.
 - `submit` on a `<form>` element itself submits it, and a form whose action is `mailto:` is handed off instead of raising.
 - Tab stops at a frame with nothing focusable in it, and deleting next to a frame in an editor removes the frame alone.
 - A link followed by a scripted `click()` no longer replaces a navigation a timer began first.
