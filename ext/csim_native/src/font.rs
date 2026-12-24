@@ -23,6 +23,11 @@ use skrifa::{FontRef, MetadataProvider};
 pub(crate) fn central_ascent(h: f64) -> f64 {
     h - (h / 2.0).floor()
 }
+// The leading over the content box of a line `lh` tall, in whole px as Chrome and Firefox place it. (A line height is the
+// product of two f32s: 13.333333px at 1.2 comes out just under 16, and is 16.)
+pub(crate) fn half_leading(lh: f64, content_h: f64) -> f64 {
+    ((lh - content_h) / 2.0 + 1e-3).floor()
+}
 
 // One font's measured advances: printable ASCII (32..=126) as em-fractions (advance units / units-per-em), indexed
 // by byte; None where the font maps no glyph or a non-positive advance. `avg` is the mean of the present ASCII
@@ -435,7 +440,7 @@ impl FontMetrics {
             let v = self.glyph_metrics.borrow()[at as usize - 1];
             let bx = round(v.asc * size) + round(v.desc * size);
             let lh = bx + round(v.gap * size);
-            let asc = ((lh - bx) / 2.0).floor() + if central { central_ascent(bx) } else { round(v.asc * size) };
+            let asc = half_leading(lh, bx) + if central { central_ascent(bx) } else { round(v.asc * size) };
             let (a, d) = most.unwrap_or((0.0, 0.0));
             most = Some((a.max(asc), d.max(lh - asc)));
         }

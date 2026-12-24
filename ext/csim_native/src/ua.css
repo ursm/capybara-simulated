@@ -118,7 +118,7 @@ big { font-size: larger; }
 small { font-size: smaller; }
 sub { vertical-align: sub; }
 sup { vertical-align: super; }
-sub, sup { line-height: normal; font-size: smaller; }
+sub, sup { font-size: smaller; }
 ruby { display: ruby; }
 rt { display: ruby-text; }
 

@@ -489,7 +489,7 @@ impl Traits {
 
 // What the walk of a container's child box (`Part`) reads from outside the child's subtree, which splicing it back from
 // the last pass needs to be what it was (`Walk::splice`): whether it is a multi-column container's (what a
-// `column-span: all` box in it spans), its ancestors' `align` / `<center>` (`legacy_align`), the parent's direction,
+// `column-span: all` box in it spans), the parent's direction,
 // its writing mode (whether the child, of a `writing-mode` of its own, is an orthogonal flow in it), and the one a
 // flow-relative `float` / `clear` of its own is read in (`flow_relative_rtl`: no box between is its parent — an
 // anonymous cell's is the row's, a `display: contents` element's is none), whether it makes its children items, each of
@@ -499,7 +499,6 @@ impl Traits {
 #[derive(Clone, PartialEq)]
 pub(crate) struct Ctx {
     columned: bool,
-    legacy_align: u8,
     parent_rtl: bool,
     parent_wm: u8,
     flow_rtl: bool,
@@ -689,7 +688,6 @@ pub(crate) fn build(arena: &RealmArena, engine: Option<&StyleEngine>, root: Node
         root_font_size: None,
         first_line: None,
         holds_block: RefCell::new(FxHashMap::default()),
-        legacy_aligned: RefCell::new(FxHashMap::default()),
         counted_moved: None,
         quirky_lines: {
             let doc = arena.shadow_including_root(root);
@@ -1024,8 +1022,6 @@ struct Walk<'a> {
     first_line: Option<FirstLine>,
     // Which inline boxes hold a block-level one (`holds_block_level`), asked of each by every box up and down from it.
     holds_block: RefCell<FxHashMap<NodeId, bool>>,
-    // The alignment each element asked about gives its block-level descendants (`legacy_align`).
-    legacy_aligned: RefCell<FxHashMap<NodeId, u8>>,
     // The elements a tree-order text has moved under since the last kept pass (`counted_moved`), once asked.
     counted_moved: Option<rustc_hash::FxHashSet<NodeId>>,
     // Whether the document is in quirks or limited-quirks mode, where the line height calculation quirk takes the strut
@@ -1625,8 +1621,8 @@ pub(crate) fn view_box(v: &str) -> Option<(f64, f64)> {
     (n.len() == 4 && n.iter().all(|v| v.is_finite()) && n[2] > 0.0 && n[3] > 0.0).then(|| (n[2], n[3]))
 }
 
-// A table's structure (`tableGrid`): its rows in render order, its groups, captions, columns and out-of-flow children,
-// and how many columns it has.
+// A table's structure (`tableGrid`): its rows in render order, its groups, captions and columns, and how many columns it
+// has.
 struct TableGrid {
     // (…the table's element — None for an ANONYMOUS table around misparented table boxes (CSS 2.1 §17.2.1), which has
     // none — and the element whose style it inherits and whose alignment its cells take: the table, or the block the
@@ -1640,7 +1636,6 @@ struct TableGrid {
     // (…and each `<colgroup>` that defines its columns through `<col>` children, with them: its own border collapses
     // at the group's rim)
     column_groups: Vec<(NodeId, Vec<NodeId>)>,
-    oof: Vec<NodeId>,
     col_count: usize,
 }
 // A row — an element's, or an anonymous one around stray content — its group, its content, and its cells placed.
@@ -1655,6 +1650,8 @@ struct GridGroup {
     el: NodeId,
     first: i32,
     last: i32,
+    // (…and, of an empty one, how many rows come before it: before the render order is made, the ones written before it)
+    above: usize,
     // (…0 header, 1 body, 2 footer: the order a table renders its groups in, `rowGroupRankOf`)
     rank: u8,
 }
@@ -3002,7 +2999,7 @@ impl<'a> Walk<'a> {
         if intrinsic.is_none() && crate::geometry::takes_size_containment(self.arena, id, &style.get_box().clone_display()) {
             rec.contain_size = contained_size(&style, [0.0; 2]);
         }
-        rec.legacy_align = self.legacy_align(id);
+        rec.legacy_align = legacy_align(&style);
         rec.legend_align = self.legend_align(id, &style);
         // `position: relative` is a shift applied after the flow (§9.4.3), the root's included (Chrome and Firefox:
         // `html { position: relative; top: 10px }` moves the page down 10px), and a table cell's from where the table put
@@ -3189,7 +3186,6 @@ impl<'a> Walk<'a> {
         };
         Ok(Ctx {
             columned: self.columned,
-            legacy_align: self.parent_of(c).map_or(0, |p| self.legacy_align(p)),
             parent_rtl: parent_style.get_inherited_box().direction == Direction::Rtl,
             parent_wm: self.outer_wm(c),
             flow_rtl: self.style(c).is_ok_and(|s| flow_relative(s.get_box())) && self.flow_relative_rtl(c)?,
@@ -3234,6 +3230,18 @@ impl<'a> Walk<'a> {
             _ => None,
         };
         if [false, true].into_iter().any(|fixed| prior.reach[j].above[usize::from(fixed)].is_some_and(|was| above(fixed) != Some(was))) {
+            return false;
+        }
+        // (…nor where a table in it with a percentage column is in another kind of container now — an anonymous one's is not
+        // asked)
+        let moved = |x: &Input| match x.pct_columns {
+            0 => false,
+            was => match NodeId::from_i64(x.nid as i64) {
+                Some(table) if x.nid >= 0.0 => self.in_sizing_container(Some(table), c) != Ok(was == crate::layout::PCT_COLUMNS_ALONE),
+                _ => true,
+            },
+        };
+        if prior.reach[j].pct_columns && prior.inputs[j..end[0]].iter().any(moved) {
             return false;
         }
         let [end, runs_end, grids_end, inls_end] = end;
@@ -3819,7 +3827,7 @@ impl<'a> Walk<'a> {
         let face = self.face(owner)?;
         let normal = normal_line_height(font.size, face.asc, face.desc, face.gap);
         let lh = if drop_down { normal } else { font.lh.max(normal) };
-        Ok(FontInfo { lh, asc: ((lh - font.content_h) / 2.0).floor() + font.content_asc, ..font })
+        Ok(FontInfo { lh, asc: crate::font::half_leading(lh, font.content_h) + font.content_asc, ..font })
     }
     // The average and the maximum character width of a control's font (`FontMetrics::char_widths`), and its line's height.
     fn char_widths(&mut self, id: NodeId) -> Result<([f64; 2], f64), &'static str> {
@@ -3867,11 +3875,10 @@ impl<'a> Walk<'a> {
         let (indent, _) = indent(style)?;
         Ok((indent.px + self.measure(font, text)).max(0.0))
     }
-    // The height of a control's text in the font of `style`, and how far its line's baseline is down it.
-    fn font_box(&mut self, style: &ComputedValues, central: bool) -> Result<(f64, f64), &'static str> {
-        let face = self.face(style)?;
-        let h = content_height(style, &face);
-        Ok((h, if central { central_ascent(h) } else { content_ascent(style, &face) }))
+    // The height of the line of a control's text, in the font of `owner`, and how far its baseline is down it.
+    fn control_line(&mut self, id: NodeId, owner: &ComputedValues, style: &ComputedValues, central: bool) -> Result<(f64, f64), &'static str> {
+        let font = self.control_font(id, owner, style)?.centred(central);
+        Ok((font.lh, font.asc))
     }
     fn placeholder_style(&self, id: NodeId) -> Result<Arc<ComputedValues>, &'static str> {
         self.engine.and_then(|e| e.placeholder_style(self.arena, id)).ok_or("placeholder-unstyled")
@@ -4066,10 +4073,10 @@ impl<'a> Walk<'a> {
         let baseline = if draws_text {
             // (…its text on its own lines' baseline: the middle of its content box on a `central` one)
             let central = self.central_baseline(idx, style);
-            let (mut h, mut asc) = self.font_box(style, central)?;
+            let (mut h, mut asc) = self.control_line(id, style, style, central)?;
             // (…its placeholder's in a field that is as tall as that: Chrome)
             if tag == "input" && fits_field(node, style) && self.arena.shown_text(id).is_some_and(|(_, placeholder)| placeholder) {
-                let taller = self.font_box(&*self.placeholder_style(id)?, central)?;
+                let taller = self.control_line(id, &*self.placeholder_style(id)?, style, central)?;
                 if taller.0 > h {
                     (h, asc) = taller;
                 }
@@ -4104,9 +4111,9 @@ impl<'a> Walk<'a> {
             r.height_bound_kw = [0; 2];
         }
         match baseline {
-            Some((font_box, asc)) => {
+            Some((line_h, asc)) => {
                 // (…a list box's baseline is its content box's bottom, a textarea's its first line's, and a text control's
-                // its font box's: `Input::control_baseline`)
+                // its line's: `Input::control_baseline`)
                 r.control_baseline = match tag {
                     "textarea" => 4,
                     "input" if is_input(node, &["file"]) => 5,
@@ -4114,8 +4121,8 @@ impl<'a> Walk<'a> {
                     _ if list_box => 2,
                     _ => 1,
                 };
-                r.control_font_box = font_box;
-                r.control_font_asc = asc;
+                r.control_line_h = line_h;
+                r.control_line_asc = asc;
             }
             None if r.form_control && !is_input(node, &["image"]) => r.control_baseline = 3,
             None => {}
@@ -4556,7 +4563,7 @@ impl<'a> Walk<'a> {
 
     // A TABLE: its structure — its record, the
     // column declarations on the grids stream, a record per row group and row, its cells walked under their rows (an
-    // anonymous one around each run of stray content), its captions and its out-of-flow children.
+    // anonymous one around each run of stray content) and its captions.
     fn table(&mut self, id: NodeId, idx: i32, style: &ComputedValues, role: Role, parent: i32) -> Step {
         let kids: Vec<NodeId> = self.children(id).collect();
         self.table_of(Some(id), id, &kids, idx, style, role, parent)
@@ -4574,7 +4581,7 @@ impl<'a> Walk<'a> {
         rec.rtl = (style.get_inherited_box().direction == Direction::Rtl) as u8;
         // (…laid out in its container's frame, as an anonymous box inherits its writing mode)
         rec.wm = self.wm(container);
-        rec.legacy_align = self.legacy_align(container);
+        rec.legacy_align = legacy_align(style);
         rec
     }
     // A `<details>` whose contents are in a block of their own (`details_apart`): its summary — a line for the one its UA
@@ -4737,22 +4744,28 @@ impl<'a> Walk<'a> {
             self.grids.push(pct[k]);
         }
         // The rows, grouped as their groups hold them, in render order (header, body, footer).
+        let mut percentages = pct.iter().any(|&pct| pct > 0.0);
         let mut i = 0;
         while i < grid.rows.len() {
             let Some(gi) = grid.rows[i].group else {
-                self.table_row(&grid, i, idx, style)?;
+                percentages |= self.table_row(&grid, i, idx, style)?;
                 i += 1;
                 continue;
             };
             let g = grid.groups[gi].el;
             let at = self.table_part(g, idx, crate::layout::DISPLAY_TABLE_ROW_GROUP)?;
             while i < grid.rows.len() && grid.rows[i].group == Some(gi) {
-                self.table_row(&grid, i, at, style)?;
+                percentages |= self.table_row(&grid, i, at, style)?;
                 i += 1;
             }
         }
+        if percentages {
+            let alone = self.in_sizing_container(table, container)?;
+            self.inputs[idx as usize].pct_columns = if alone { crate::layout::PCT_COLUMNS_ALONE } else { crate::layout::PCT_COLUMNS_WIDEN };
+        }
         for g in grid.groups.iter().filter(|g| g.first < 0) {
-            self.table_part(g.el, idx, crate::layout::DISPLAY_TABLE_ROW_GROUP)?;
+            let at = self.table_part(g.el, idx, crate::layout::DISPLAY_TABLE_ROW_GROUP)?;
+            self.inputs[at as usize].cell_col = g.above;
         }
         let mut starts = rustc_hash::FxHashMap::default();
         let mut at = 0;
@@ -4773,9 +4786,6 @@ impl<'a> Walk<'a> {
             use style::computed_values::caption_side::T as CaptionSide;
             let bottom = self.style(cap)?.get_inherited_table().caption_side == CaptionSide::Bottom;
             self.inputs[at as usize].caption_side = bottom as u8;
-        }
-        for &c in &grid.oof {
-            self.out_of_flow(c, idx)?;
         }
         Ok(())
     }
@@ -4981,8 +4991,29 @@ impl<'a> Walk<'a> {
         }
         Ok(())
     }
-    // A row and its cells.
-    fn table_row(&mut self, grid: &TableGrid, i: usize, parent: i32, table_style: &ComputedValues) -> Step {
+    // Whether a flex or grid container or a table's cell is among the containing blocks of `table`, or of an anonymous one in
+    // `container`.
+    fn in_sizing_container(&self, table: Option<NodeId>, container: NodeId) -> Result<bool, &'static str> {
+        let around = |id: NodeId| -> Result<Option<NodeId>, &'static str> {
+            match self.style(id)?.get_box().clone_position() {
+                position @ (Position::Absolute | Position::Fixed) => self.containing_block(id, position == Position::Fixed),
+                _ => Ok(self.layout_parent(id).filter(|&p| self.node(p).kind == NodeKind::Element)),
+            }
+        };
+        let mut at = match table {
+            Some(table) => around(table)?,
+            None => Some(container),
+        };
+        while let Some(id) = at {
+            if matches!(self.laid_display(id, self.style(id)?.get_box()).inside(), DisplayInside::Flex | DisplayInside::Grid | DisplayInside::TableCell) {
+                return Ok(true);
+            }
+            at = around(id)?;
+        }
+        Ok(false)
+    }
+    // A row and its cells: whether a percentage of theirs sizes a column.
+    fn table_row(&mut self, grid: &TableGrid, i: usize, parent: i32, table_style: &ComputedValues) -> Result<bool, &'static str> {
         let row = &grid.rows[i];
         let at = match row.el {
             Some(el) => {
@@ -5014,6 +5045,7 @@ impl<'a> Walk<'a> {
             None => 1,
         };
         self.inputs[at as usize].row_rank = rank;
+        let mut percentages = false;
         for cell in &row.cells {
             let ci = self.inputs.len() as i32;
             let (valign, pct, pct_h_child) = match &cell.el {
@@ -5054,8 +5086,9 @@ impl<'a> Walk<'a> {
             r.cell_col = cell.col;
             r.cell_colspan = cell.col_span;
             r.cell_rowspan = cell.row_span;
+            percentages |= pct > 0.0;
         }
-        Ok(())
+        Ok(percentages)
     }
     // An ANONYMOUS cell around a run of a row's stray content (`anonTableCell`): no element, the TABLE's inherited
     // style, and the run as its children.
@@ -5101,7 +5134,7 @@ impl<'a> Walk<'a> {
     }
     // A table's structure (`tableGrid` / `placeCells`).
     fn table_grid(&self, table: Option<NodeId>, container: NodeId, kids: &[NodeId]) -> Result<TableGrid, &'static str> {
-        let mut grid = TableGrid { table, container, rows: Vec::new(), groups: Vec::new(), captions: Vec::new(), columns: Vec::new(), column_groups: Vec::new(), oof: Vec::new(), col_count: 0 };
+        let mut grid = TableGrid { table, container, rows: Vec::new(), groups: Vec::new(), captions: Vec::new(), columns: Vec::new(), column_groups: Vec::new(), col_count: 0 };
         self.collect_table(kids, None, &mut grid)?;
         // Each row's content as cells: a run of anything but a cell is an anonymous one.
         for row in &mut grid.rows {
@@ -5127,6 +5160,9 @@ impl<'a> Walk<'a> {
         let ranks: Vec<u8> = grid.rows.iter().map(|r| r.group.map_or(1, |g| grid.groups[g].rank)).collect();
         let mut order: Vec<usize> = (0..grid.rows.len()).collect();
         order.sort_by_key(|&i| ranks[i]);
+        for g in &mut grid.groups {
+            g.above = ranks.iter().enumerate().filter(|&(i, &rank)| rank < g.rank || rank == g.rank && i < g.above).count();
+        }
         let mut rows: Vec<GridRow> = Vec::with_capacity(grid.rows.len());
         let mut taken: Vec<Option<GridRow>> = std::mem::take(&mut grid.rows).into_iter().map(Some).collect();
         for i in order {
@@ -5169,14 +5205,12 @@ impl<'a> Walk<'a> {
                     if d.is_none() {
                         continue;
                     }
-                    if matches!(b.clone_position(), Position::Absolute | Position::Fixed) {
-                        grid.oof.push(c);
-                        continue;
-                    }
+                    // (…an out-of-flow box is stray content like any other, blockified as it is: the anonymous row and cell
+                    // around it take the room of any empty ones, CSS Tables 3 §2.1, Chrome and Firefox)
                     match (d.outside(), d.inside()) {
                         (DisplayOutside::InternalTable, DisplayInside::TableRow) => {
                             anon = None;
-                            let nodes = self.row_content(c, grid)?;
+                            let nodes = self.row_content(c)?;
                             grid.rows.push(GridRow { el: Some(c), group, nodes, pending: Vec::new(), cells: Vec::new() });
                         }
                         // (…a row GROUP, a caption or a column belongs to a table: inside a row group it is content
@@ -5186,12 +5220,14 @@ impl<'a> Walk<'a> {
                             if group.is_none() =>
                         {
                             anon = None;
+                            // (…one header and one footer: any other is a body where it stands, CSS 2 §17.2)
                             let rank = match inside {
                                 DisplayInside::TableHeaderGroup => 0,
                                 DisplayInside::TableFooterGroup => 2,
                                 _ => 1,
                             };
-                            grid.groups.push(GridGroup { el: c, first: -1, last: -1, rank });
+                            let rank = if grid.groups.iter().any(|g| g.rank == rank) { 1 } else { rank };
+                            grid.groups.push(GridGroup { el: c, first: -1, last: -1, above: grid.rows.len(), rank });
                             let gi = grid.groups.len() - 1;
                             let rows: Vec<NodeId> = self.children(c).collect();
                             self.collect_table(&rows, Some(gi), grid)?;
@@ -5234,31 +5270,18 @@ impl<'a> Walk<'a> {
         }
         Ok(())
     }
-    // A row's content (`rowContent`): its non-blank text and its elements, an out-of-flow one set apart.
-    fn row_content(&self, row: NodeId, grid: &mut TableGrid) -> Result<Vec<NodeId>, &'static str> {
+    // A row's content (`rowContent`): its non-blank text and its elements.
+    fn row_content(&self, row: NodeId) -> Result<Vec<NodeId>, &'static str> {
         let mut out = Vec::new();
-        for c in self.children(row).collect::<Vec<_>>() {
+        for c in self.children(row) {
             let n = self.node(c);
-            match n.kind {
-                NodeKind::Text => {
-                    if !js_trim_empty(&n.data) {
-                        out.push(c);
-                    }
-                }
-                NodeKind::Element => {
-                    let cs = self.style(c)?;
-                    let b = cs.get_box();
-                    let d = self.laid_display(c, b);
-                    if d.is_none() {
-                        continue;
-                    }
-                    if matches!(b.clone_position(), Position::Absolute | Position::Fixed) {
-                        grid.oof.push(c);
-                        continue;
-                    }
-                    out.push(c);
-                }
-                _ => {}
+            let holds = match n.kind {
+                NodeKind::Text => !js_trim_empty(&n.data),
+                NodeKind::Element => !self.laid_display(c, self.style(c)?.get_box()).is_none(),
+                _ => false,
+            };
+            if holds {
+                out.push(c);
             }
         }
         Ok(out)
@@ -6077,10 +6100,10 @@ impl<'a> Walk<'a> {
         use style::values::generics::font::GenericLineHeight as LineHeight;
         let lh = match &f.line_height {
             LineHeight::Normal => normal_line_height(size, face.asc, face.desc, face.gap),
-            LineHeight::Number(n) => js_round(f32_exact(n.0) * size),
-            LineHeight::Length(l) => js_round(f32_exact(l.0.px())),
+            LineHeight::Number(n) => f32_exact(n.0) * size,
+            LineHeight::Length(l) => f32_exact(l.0.px()),
         };
-        let asc = ((lh - (js_round(face.asc * size) + js_round(face.desc * size))) / 2.0).floor() + js_round(face.asc * size);
+        let asc = crate::font::half_leading(lh, js_round(face.asc * size) + js_round(face.desc * size)) + js_round(face.asc * size);
         // The tab stops: the BLOCK's font counts the spaces and gives the half-space minimum, the owner's `tab-size`
         // says how many.
         let block_face = self.face(block)?;
@@ -6492,44 +6515,6 @@ impl<'a> Walk<'a> {
         }
         flags
     }
-
-    // HTML's LEGACY alignment for this block's block-level descendants: `<center>`, or an `align` on a `div` / `p` /
-    // heading, the nearest ancestor-or-self deciding (`Input::legacy_align`: 1 center, 2 right, 3 left).
-    fn legacy_align(&self, id: NodeId) -> u8 {
-        let mut known = self.legacy_aligned.borrow_mut();
-        let (mut at, mut asked) = (id, 0);
-        let align = loop {
-            if let Some(&align) = known.get(&at) {
-                break align;
-            }
-            asked += 1;
-            let node = self.get(at).filter(|n| n.kind == NodeKind::Element);
-            match (node.and_then(own_legacy_align), node.and_then(|_| self.parent_of(at))) {
-                (Some(align), _) => break align,
-                (None, Some(parent)) => at = parent,
-                (None, None) => break 0,
-            }
-        };
-        known.extend(std::iter::successors(Some(id), |&at| self.parent_of(at)).take(asked).map(|at| (at, align)));
-        align
-    }
-}
-
-// …the one an element gives itself.
-fn own_legacy_align(node: &crate::dom::NodeData) -> Option<u8> {
-    let tag = node.rendering_tag();
-    if tag == "center" {
-        return Some(1);
-    }
-    if !matches!(tag, "div" | "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6") {
-        return None;
-    }
-    match node.get_attr("align")?.trim().to_ascii_lowercase().as_str() {
-        "center" | "middle" => Some(1),
-        "right" => Some(2),
-        "left" => Some(3),
-        _ => None,
-    }
 }
 
 // A fresh record, before the walk fills it in: every number 0 and every flag off, but the declared sizes, the
@@ -6679,6 +6664,7 @@ pub(crate) fn fresh_record() -> Input {
         row_rank: 0,
         track_collapsed: false,
         table_fixed: false,
+        pct_columns: 0,
         flex_stretch: false,
         stretches_auto_cross: false,
         flex_dir_reverse: false,
@@ -6689,8 +6675,8 @@ pub(crate) fn fresh_record() -> Input {
         form_control: false,
         compressible: [false; 2],
         control_baseline: 0,
-        control_font_box: 0.0,
-        control_font_asc: 0.0,
+        control_line_h: 0.0,
+        control_line_asc: 0.0,
         text_overflows: false,
         intrinsic_w: 0.0,
         intrinsic_h: 0.0,
@@ -6794,15 +6780,6 @@ fn edge_run(kind: u8, inline: usize, plain: f64, ws: u8) -> Run {
 fn same_font(a: &FontInfo, b: &FontInfo) -> bool {
     a.face == b.face && a.size == b.size && a.ls == b.ls && a.ws == b.ws && a.lh == b.lh && a.lh_normal == b.lh_normal && a.tab_px == b.tab_px && a.tab_min == b.tab_min
         && a.central == b.central && a.first == b.first
-}
-// The face's content box at the element's size (ascent + descent, each rounded) and its ascent (an inline box's on the
-// baseline).
-fn content_height(style: &ComputedValues, face: &Face) -> f64 {
-    let size = font_size(style);
-    js_round(face.asc * size) + js_round(face.desc * size)
-}
-fn content_ascent(style: &ComputedValues, face: &Face) -> f64 {
-    js_round(face.asc * font_size(style))
 }
 // The used font size: the computed one, 16 where that is 0.
 // (…0 for `font-size: 0`, whose text takes no room and makes no line taller — Chrome: `<div style="font-size:0">
@@ -7436,6 +7413,16 @@ pub(crate) fn line_align(style: &ComputedValues) -> u8 {
         TextAlign::Justify => 3,
         TextAlign::Start => start,
         TextAlign::End => end,
+    }
+}
+// HTML's LEGACY alignment of a block's block-level children (`Input::legacy_align`: 1 center, 2 right, 3 left), which a
+// `<center>` and an `align` attribute give their descendants with their text's: the value a table puts back (HTML §15.3.8).
+fn legacy_align(style: &ComputedValues) -> u8 {
+    match style.get_inherited_text().text_align {
+        TextAlign::MozCenter => 1,
+        TextAlign::MozRight => 2,
+        TextAlign::MozLeft => 3,
+        _ => 0,
     }
 }
 // Whether a block's bidi paragraphs each take the direction of their first strong character (`unicode-bidi:

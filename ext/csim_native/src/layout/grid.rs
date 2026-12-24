@@ -2196,11 +2196,10 @@ pub(super) fn measure_grid(
             Some(Some(b)) => if b.far { GRID_END } else { GRID_START },
             _ => item.grid_self[a],
         });
-        let (x, [ml, mr]) = item_place(item_w, area_w, [Input::m(item.ml), Input::m(item.mr)], [auto & 1 != 0, auto & 2 != 0], across_at, from_right);
-        let (y, [mt, mb]) = item_place(boxes[c].placed_size()[1], area_h, [Input::m(item.mt), Input::m(item.mb)], [auto & 4 != 0, auto & 8 != 0], down_at, false);
+        let (x, _) = item_place(item_w, area_w, [Input::m(item.ml), Input::m(item.mr)], [auto & 1 != 0, auto & 2 != 0], across_at, from_right);
+        let (y, _) = item_place(boxes[c].placed_size()[1], area_h, [Input::m(item.mt), Input::m(item.mb)], [auto & 4 != 0, auto & 8 != 0], down_at, false);
         boxes[c].x = content_left + left + x;
         boxes[c].y = content_top + rows.starts[down.start] + y;
-        boxes[c].used_margins = (auto != 0).then_some([mt, mr, mb, ml]);
     }
     // …those aligned by a baseline moved off that side by their shims, at the sizes they came to — the items of a subgrid by
     // that one's own layout, told how deep the groups they share are
@@ -2228,14 +2227,14 @@ pub(super) fn measure_grid(
         let c = laid.kids[k];
         let flags = laid.subgrids.iter().find(|subgrid| subgrid.0 == k).map_or([false; 2], |subgrid| subgrid.1);
         laid.hand(k, flags, [Some(&columns), Some(&rows)], [0, 1].map(|a| deepest[a].as_deref().or(known[a])));
-        let Box { x, y, w, h, used_margins, clamped_h, .. } = boxes[c];
+        let Box { x, y, w, h, clamped_h, .. } = boxes[c];
         let item = inputs[c].get();
         if stretches_down(&item) {
             measure_stretched(c, w, h, false, inputs, runs, run_texts, grids, children, boxes, failed);
         } else {
             measure(c, w, f64::NAN, inputs, runs, run_texts, grids, children, boxes, failed, &mut FloatCtx::new(), 0.0, 0.0);
         }
-        boxes[c] = Box { x, y, used_margins, clamped_h, ..boxes[c] };
+        boxes[c] = Box { x, y, clamped_h, ..boxes[c] };
     }
     if laid.holds_areas {
         laid.place_areas(i, &n, content_w, [&columns, &rows]);

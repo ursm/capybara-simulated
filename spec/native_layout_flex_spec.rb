@@ -1614,13 +1614,12 @@ RSpec.describe 'native layout flex' do
         expect(laid_out_rect(body)[index]).to eq(size)
       end
     end
-    # …where one parts from Chrome (the review of 34298827), pinned: a negative linear basis is not floored at zero (the
-    # grown item 100 wide, Chrome 135).
-    it 'resolves a negative percentage basis apart from Chrome (shared gap)' do
+    # …and one that comes to less than nothing is nothing.
+    it 'takes a negative percentage basis as zero' do
       body = '<div style="display:flex;width:300px"><div id="m" style="flex-basis:calc(10% - 100px);flex-grow:1;min-width:0">a</div>' \
              '<div style="flex:none;width:30px"></div><div style="flex:1 1 0px;min-width:0">b</div></div>'
       expect_layout(body)
-      expect_shared_gap(laid_out_rect(body)[2], shared: 100, chrome: 135, what: "#{body}: #m width")
+      expect(laid_out_rect(body)[2]).to eq(135)
     end
     # …and a column with only a `min-height` has no definite main size for one to be of.
     it 'resolves a percentage basis of a column that has only a min-height as its content' do

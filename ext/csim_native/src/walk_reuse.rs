@@ -191,7 +191,7 @@ pub(crate) struct KeptPass {
     pub(crate) counted: Option<std::rc::Rc<crate::counters::Counted>>,
 }
 
-// What the out-of-flow boxes in a subtree are placed against outside it (`Walk::splice`).
+// What the boxes in a subtree read outside it (`Walk::splice`), its out-of-flow ones what they are placed against.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Reach {
     // A box outside it — a record named by index, or an inline box's entry — which a splice would name where it no longer
@@ -200,6 +200,8 @@ pub(crate) struct Reach {
     // What an absolute and a fixed one is placed against that no splice moves, where it is: the viewport (`Above::Viewport`,
     // none of its ancestors contains one) or the root's record, always the first.
     pub(crate) above: [Option<Above>; 2],
+    // Whether a table in it has a percentage column, which asks what its containing blocks are (`Input::pct_columns`).
+    pub(crate) pct_columns: bool,
 }
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Above {
@@ -212,6 +214,13 @@ pub(crate) enum Above {
 fn reaches(inputs: &[Input], extents: &[Extent], ends: &[usize]) -> Vec<Reach> {
     let mut reach = vec![Reach::default(); inputs.len()];
     for (k, x) in inputs.iter().enumerate() {
+        if x.pct_columns != 0 {
+            let mut at = k as i32;
+            while at >= 0 && !reach[at as usize].pct_columns {
+                reach[at as usize].pct_columns = true;
+                at = inputs[at as usize].parent;
+            }
+        }
         let holds: Box<dyn Fn(usize) -> bool> = if x.cb_index >= 0 {
             let cb = x.cb_index as usize;
             Box::new(move |i: usize| (i..ends[i]).contains(&cb))

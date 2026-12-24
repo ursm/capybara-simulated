@@ -115,11 +115,12 @@ pub(crate) fn is_emoji_base(cp: u32) -> bool {
 
 // Whether UAX #14 forbids a line break between `prev` and `next` even where `word-break: break-all` has made every
 // letter breakable (which it does by reading letters and digits as ideographs, CSS Text 3 §5.2 — the PUNCTUATION keeps
-// its rules): none BEFORE a closing mark, `!` / `?`, an infix separator or a `/` (LB13), none AFTER an opening one
-// (LB14), none on either side of a quotation mark (LB19) or a word joiner (LB11), none before a combining mark or a
-// joiner (LB9, which binds one across an element boundary too), and none around a no-break space (LB12, LB12a — whose
-// break before one survives only after a space, a hyphen or a break-after character), and none after a currency sign
-// or before a `%` / `°` (LB23a / LB25, with letters read as ideographs: `ab$cd` is "ab" / "$cd").
+// its rules): none BEFORE a closing mark, `!` / `?`, an infix separator or a `/` (LB13), a hyphen or another character one
+// breaks after (LB21), none AFTER an opening one (LB14), none on either side of a quotation mark (LB19) or a word joiner
+// (LB11), none before a combining mark or a joiner (LB9, which binds one across an element boundary too), and none around
+// a no-break space (LB12, LB12a — whose break before one survives only after a space, a hyphen or a break-after
+// character), and none after a currency sign or before a `%` / `°` (LB23a / LB25, with letters read as ideographs:
+// `ab$cd` is "ab" / "$cd").
 // Chrome: `abc.` in 30px under break-all is "ab" / "c.", not "abc" / ".".
 pub(crate) fn line_break_glues(prev: u32, next: u32) -> bool {
     use icu_properties::props::LineBreak as Lb;
@@ -133,13 +134,16 @@ pub(crate) fn line_break_glues(prev: u32, next: u32) -> bool {
                 | Lb::Exclamation
                 | Lb::InfixNumeric
                 | Lb::BreakSymbols
+                | Lb::Hyphen
+                | Lb::UnambiguousHyphen
+                | Lb::BreakAfter
                 | Lb::Quotation
                 | Lb::WordJoiner
                 | Lb::CombiningMark
                 | Lb::ZWJ
                 | Lb::PostfixNumeric
         )
-        || (n == Lb::Glue && !matches!(p, Lb::Space | Lb::BreakAfter | Lb::Hyphen))
+        || (n == Lb::Glue && !matches!(p, Lb::Space | Lb::BreakAfter | Lb::Hyphen | Lb::UnambiguousHyphen))
 }
 
 // The first STRONG directional character of a text (HTML §3.2.6.4, `dir=auto`): Some(true) for one of Bidi_Class R or AL,

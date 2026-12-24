@@ -139,12 +139,8 @@ RSpec.describe 'native layout inline box fragments' do
     }.each do |body, chrome|
       expect_fragments(body, shared: [[0, 0, 48, 22]], shared_chrome: chrome)
     end
-    # SHARED: min-content. Chrome takes the opportunity there (48.02, `aaaa-` / `bb`); the intrinsic measure counts
-    # the hyphen as a candidate but opens no opportunity after a node's LAST piece, so `bb` joins the word.
-    expect_fragments(
-      '<div id="m" style="font:16px monospace;width:min-content">aaaa&shy;<span>bb</span></div>',
-      shared: [[0, 0, 57.6, 22]], shared_chrome: [[0, 0, 48.0156, 44]]
-    )
+    # …min-content's too: `aaaa-` / `bb`.
+    expect_fragments('<div id="m" style="font:16px monospace;width:min-content">aaaa&shy;<span>bb</span></div>', chrome: [[0, 0, 48.0156, 44]])
   end
 
   it 'gives an empty box the line it opened on, a forced break making that a line' do

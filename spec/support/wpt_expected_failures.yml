@@ -9065,15 +9065,6 @@ editing/run/bold.html:
   compare innerHTML'
 - '[["stylewithcss","true"],["bold",""]] "foo[<span style=\"font-weight: bold\">bar]</span>baz"
   queryCommandState("stylewithcss") before'
-editing/run/caret-navigation-around-line-break.html:
-- "<span> separator - move down"
-- "<span> separator - move left"
-- "<span> separator - move right"
-- "<span> separator - move up"
-- two <span> separators - move down
-- two <span> separators - move left
-- two <span> separators - move right
-- two <span> separators - move up
 editing/run/caretnavigation.html:
 - Move with ArrowLeft to BR following an img
 editing/run/createlink.html:
@@ -13993,8 +13984,6 @@ html/rendering/widgets/appearance/appearance-animation-002.html:
 - "== html/rendering/widgets/appearance/appearance-animation-002-ref.html"
 html/rendering/widgets/appearance/appearance-transition-003.html:
 - "== html/rendering/widgets/appearance/appearance-animation-002-ref.html"
-html/rendering/widgets/button-layout/anonymous-button-content-box.html:
-- "== html/rendering/widgets/button-layout/anonymous-button-content-box-ref.html"
 html/rendering/widgets/button-layout/display-other.html:
 - 'display: run-in'
 html/rendering/widgets/button-layout/inline-level.html:
@@ -14372,8 +14361,6 @@ html/semantics/forms/the-select-element/select-multiple-resize-does-not-autoscro
 - Resizing <select multiple> should not autoscroll the listbox.
 html/semantics/forms/the-select-element/select-multiple-size-1.html:
 - "!= html/semantics/forms/the-select-element/select-multiple-size-1-ref.html"
-html/semantics/forms/the-textarea-element/textarea-placeholder-lineheight.html:
-- Bounding rect height for textarea must be the same as line-height
 html/semantics/interactive-elements/the-details-element/details-toggle-source.html:
 - 'ToggleEvent.source on <details> elements: click details.'
 html/semantics/interactive-elements/the-dialog-element/backdrop-descendant-selector.html:

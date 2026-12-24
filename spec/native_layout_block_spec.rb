@@ -1314,6 +1314,12 @@ x</div>))
       expect_layout('<div align="center" style="width:400px"><div style="width:100px;height:10px;margin-left:auto"></div></div>')
       # …it reaches a DESCENDANT, not just a child (the attribute is inherited down the flow).
       expect_layout('<div align="center" style="width:400px"><div><div style="width:100px;height:10px"></div></div></div>')
+      # …a row's and a cell's too, and not past a table, nor past a `text-align` of the page's
+      expect_layout('<table style="width:200px"><tr align="right"><td><div style="width:50px;height:10px"></div></td><td align="center"><div style="width:50px;height:10px"></div>x</td></tr></table>')
+      expect_layout('<div align="right"><table style="width:200px"><caption style="width:50px">c</caption><tr><td><div style="width:50px;height:10px"></div>x</td></tr></table></div>')
+      expect_layout('<center><div style="width:300px;text-align:left"><div style="width:50px;height:10px"></div>x</div></center>')
+      # …and a heading aligns its text alone (Chrome; Firefox its descendants)
+      expect_layout('<h1 align="center" style="width:300px"><b style="display:block;width:50px;height:10px"></b>x</h1>')
     end
   end
 
