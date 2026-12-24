@@ -35,6 +35,27 @@ RSpec.describe 'Dialog focus' do
     expect(got).to eq(['d1 d1', 'd1close behind', 'd2 b2', 'd2close behind', 'd3 d3', 'd3close behind', 'd4show i4', 'd4close behind', 'refocus d1', 'tabIndex -1'])
   end
 
+  # (…over HTML's text on purpose, which gives focus back from a "shadow-including inclusive descendant" of the dialog
+  # alone, and an element slotted into it is none: Chrome 159 and Firefox 162, measured 2026-12-24. From one that is not
+  # slotted into it, or is outside, neither does)
+  it 'gives focus back from an element slotted into the dialog' do
+    session.visit '/'
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        document.body.insertAdjacentHTML('beforeend', '<div id=host><button id=slotted></button><p><button id=deeper></button></p><button id=other slot=other></button></div>');
+        const root = host.attachShadow({mode: 'open'});
+        root.innerHTML = '<dialog><div id=inner><slot></slot></div></dialog><slot name=other></slot>';
+        root.getElementById('inner').attachShadow({mode: 'open'}).innerHTML = '<slot></slot>';
+        const dialog = root.querySelector('dialog');
+        return [slotted, deeper, other].map((focused) => {
+          behind.focus(); dialog.show(); focused.focus(); dialog.close();
+          return document.activeElement.id;
+        });
+      })()
+    JS
+    expect(got).to eq(%w[behind behind other])
+  end
+
   it 'loses focus to keys sent to the document element, as WebDriver focuses the viewport' do
     session.visit '/'
     session.execute_script('document.addEventListener("keydown", (e) => window.k = e.target.tagName); d4.show()')

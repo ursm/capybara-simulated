@@ -8,8 +8,9 @@ require_relative 'support/engine_global'
 # Clipboard, ClipboardItem and ScreenOrientation, generated from their IDL. The figures are headless Chrome's, but where
 # the spec decides: a ClipboardItem's key is a MIME type (Chrome takes "bogus"), its options' presentationStyle an
 # enumeration ("unspecified" by default; Chrome has no attribute), its types the same frozen array each time; supports()
-# knows the optional text/uri-list this clipboard holds (Chrome: false); readText() of a clipboard with no text is a
-# NotFoundError; write() refuses a type no page may write — by its essence, so a key or a Blob type with parameters
+# knows the optional text/uri-list this clipboard holds (Chrome: false); readText() of a clipboard with no text is
+# '', as Chrome and Firefox have it (measured 2026-12-24: an empty one's, and one's of an image or markup alone) over the
+# draft's NotFoundError; write() refuses a type no page may write — by its essence, so a key or a Blob type with parameters
 # (`text/plain;charset=utf-8`, writeText's own) writes, where Chrome refuses it.
 RSpec.describe 'Clipboard bindings', engine_global: true do
   # (…a PNG of one pixel: `write()` refuses what doesn't decode)
@@ -101,7 +102,7 @@ RSpec.describe 'Clipboard bindings', engine_global: true do
       "InvalidStateError: Failed to execute 'getType' on 'ClipboardItem': The clipboard has changed since it was read.",
       ['text/html', 'text/plain'],
       "NotAllowedError: Failed to execute 'write' on 'Clipboard': Type application/zip not supported on write.",
-      "NotFoundError: Failed to execute 'readText' on 'Clipboard': No text in the clipboard.",
+      '',
       'done'
     ])
   end
@@ -164,7 +165,7 @@ RSpec.describe 'Clipboard bindings', engine_global: true do
       't',
       nil,
       ['text/html'],
-      'NotFoundError',
+      '',
       'done'
     ])
   end

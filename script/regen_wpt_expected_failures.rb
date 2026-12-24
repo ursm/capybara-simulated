@@ -123,21 +123,6 @@ def proposal_reason(rel)
   PROPOSAL_OUT[rel] || PROPOSAL_OUT.find {|key, _| key.end_with?('/') && rel.start_with?(key) }&.last
 end
 
-# …a `pagehide` an initial about:blank never fires: what close-method.window.js and self-et-al.window.js wait for.
-PAGEHIDE_OF_INITIAL_ABOUT_BLANK =
-  'IN SCOPE, against the test: it waits for a `pagehide` at a window `window.open()` made, closed while at its initial ' \
-  'about:blank ("const openee = window.open(); ... openee.onpagehide = t.step_func(...); openee.close();" — ' \
-  'self-et-al.window.js\'s `otherW` alike), which never comes. Current HTML "unload a document" step 10 fires it only ' \
-  'where the page is showing: "If oldDocument\'s page showing is true: Set oldDocument\'s page showing to false. Fire a ' \
-  'page transition event named pagehide at oldDocument\'s relevant global object ... Update the visibility state of ' \
-  'oldDocument to "hidden"." — and "page showing" is "initially false", set true only in parsing\'s "the end" ("Set the ' \
-  'Document\'s page showing to true") and in "reactivate", neither of which an initial about:blank goes through; its ' \
-  '`unload` fires. The text is not withdrawn, and no open whatwg/html issue proposes changing it (searched "pagehide", ' \
-  '"page showing", "initial about:blank pagehide" on 2026-10-31). Chrome and Firefox fire it (measured 2026-10-31); the ' \
-  'user ruled for the text over them. The same text, kept, decides a document replaced before its `load` by a ' \
-  '`javascript:` URL its parse or its DOMContentLoaded set: no `pagehide`, where both browsers fire one. Re-check when the ' \
-  'test or the text changes.'
-
 # The note of the transformed-iframe files that hold an edge-on frame's target to be out of sight.
 TARGET_IN_A_FRAME_ON_EDGE =
   'IN SCOPE, against the test: it turns the frame perpendicular to the viewport and asserts that the target in it does ' \
@@ -210,8 +195,6 @@ IN_SCOPE_NOTES = {
     'previous one, initially -1. Firefox 162 and the driver queue it, an entry of zeros; Chrome 159 none (measured ' \
     '2026-12-22). Re-check when the test or the text changes.',
   **%w[003-cross-origin 003-same-origin 004-cross-origin 004-same-origin].to_h {|name| ["intersection-observer/transformed-iframe-#{name}.html", TARGET_IN_A_FRAME_ON_EDGE] },
-  'html/browsers/the-window-object/close-method.window.js' => PAGEHIDE_OF_INITIAL_ABOUT_BLANK,
-  'html/browsers/the-window-object/self-et-al.window.js' => PAGEHIDE_OF_INITIAL_ABOUT_BLANK,
   'clipboard-apis/async-navigator-clipboard-basics.https.html' =>
     'IN SCOPE, against the test: `write()` of two items fails there, and one of an image that is none is a TypeError. ' \
     'Current Clipboard APIs "write(data)": "If data\'s size is greater than 1, and the current operating system does ' \
@@ -228,11 +211,6 @@ IN_SCOPE_NOTES = {
     'constructor steps: "Let mimeType be the result of parsing a MIME type given key. … If mimeType is failure, then ' \
     'throw a TypeError" — a space is no HTTP token code point. Firefox throws it, Chrome takes the key (measured ' \
     '2026-12-24). Re-check when the test or the text changes.',
-  'clipboard-apis/permissions/readText-granted.https.html' =>
-    'IN SCOPE, against the test: `readText()` of an empty clipboard succeeds there. Current Clipboard APIs ' \
-    '"readText()" ends in "Reject p with "NotFoundError" DOMException in realm" where no representation is text; ' \
-    'Chrome and Firefox resolve with the empty string (measured 2026-12-24). Re-check when the test or the text ' \
-    'changes.',
   'html/semantics/forms/the-button-element/active-onblur.html' =>
     'IN SCOPE, against the test: it asserts that `document.querySelector(\':active\')` is the button Space is held on, ' \
     'and says of itself "This behavior is not explicitly specified". HTML has a button "in a formal activation state" ' \
@@ -244,12 +222,6 @@ IN_SCOPE_NOTES = {
     'one\'s `value` is in another mode than "value", and ends in "Invoke the value sanitization algorithm", which ' \
     'leaves "#000000" a text input\'s value: the color state\'s own sanitization had set it. Chrome keeps it, Firefox ' \
     'does not (measured 2026-12-24). Re-check when the test or the text changes.',
-  'html/semantics/interactive-elements/the-dialog-element/dialog-focus-previous-outside.html' =>
-    'IN SCOPE, against the test: it asserts that closing a dialog in a shadow tree restores the focus from a button ' \
-    'slotted into it. Current HTML "close the dialog" restores it only "If subject\'s node document\'s focused area of ' \
-    'the document\'s DOM anchor is a shadow-including inclusive descendant of subject, or wasModal is true", and a ' \
-    'slotted element is a descendant of the host, not of the dialog. Chrome and Firefox restore it (measured ' \
-    '2026-12-24). Re-check when the test or the text changes.',
   'html/semantics/interactive-elements/the-dialog-element/dialog-showModal.html' =>
     'IN SCOPE, against the test: "the most recently opened is rendered on top" has a dialog whose `open` attribute was ' \
     'removed go on top as `showModal()` shows it again. Current HTML "show a modal dialog": "If subject\'s node document\'s ' \

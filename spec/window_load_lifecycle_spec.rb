@@ -2,6 +2,7 @@ require 'capybara/simulated'
 require 'rusty_racer'
 require_relative 'support/session_teardown'
 require_relative 'support/every_host_local'
+require_relative 'support/poll_until'
 
 # A window `window.open` opened at a URL — a realm of its opener's isolate — loads as a window does: made at its initial
 # about:blank, which fires no load, then navigated as a task of its own once its opener's script is done, its document
@@ -113,6 +114,41 @@ RSpec.describe 'the load of a pop-up', :app_answers_every_host do
     JS
     probe = '[window.seen, heard, w.document.visibilityState, w.document.hidden]'
     expect(read(probe)).to eq([',', %w[unload], 'visible', false])
+  end
+
+  # (…closed there, though: all three, over the same text on purpose — "If oldDocument's page showing is true: … Fire a page
+  # transition event named pagehide" — as Chrome 159 and Firefox 162 have it, measured 2026-12-24; Chrome hides the
+  # document before its `pagehide`, a loaded one's too, where Firefox and HTML hide it after)
+  {"by its opener's script" => ->(session) { session.execute_script('w.close()') },
+   'by its own'             => ->(session) { session.execute_script("w.eval('close()')") },
+   'by the user'            => ->(session) { session.windows.last.close }}.each do |by, close|
+    ['', "'about:blank'"].each do |url|
+      it "hides the initial about:blank of a window open(#{url}) made, closed #{by}" do
+        run(<<~JS)
+          window.heard = [];
+          window.w = open(#{url});
+          for (const type of ['pagehide', 'visibilitychange', 'unload'])
+            w.addEventListener(type, (e) => heard.push([type, w.document.visibilityState, e.persisted ?? null]), true);
+        JS
+        close.call(session)
+        expect(poll_until { read('w.closed && heard.length > 0 && heard') }).to eq([
+          ['pagehide', 'visible', false], ['visibilitychange', 'hidden', nil], ['unload', 'hidden', nil]
+        ])
+      end
+    end
+  end
+
+  # (…whatever its document: one written into, its load not fired yet, alike — both browsers)
+  it 'hides the document of a window it wrote and closed at once' do
+    run(<<~JS)
+      window.heard = [];
+      window.w = open();
+      w.document.write('<p>receipt');
+      w.document.close();
+      for (const type of ['pagehide', 'visibilitychange', 'unload']) w.addEventListener(type, () => heard.push(type), true);
+      w.close();
+    JS
+    expect(poll_until { read('w.closed && heard.length > 0 && heard') }).to eq(%w[pagehide visibilitychange unload])
   end
 
   # (…as a browser's one event loop does: the opener's listener, put on the Window first, runs first, in the load's own

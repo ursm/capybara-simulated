@@ -363,6 +363,21 @@ RSpec.describe 'a select under a user', :engine_global do
       keys 'long', 'b'
       expect([picked, scroll_top('long')]).to eq(['l1', 1])
     end
+
+    # (…as Firefox 162; Chrome 159 submits the form by its default button, at the keypress. HTML's "implicit submission"
+    # is of "a text control", and leaves the rest to the platform: "if the user agent supports letting the user submit a
+    # form implicitly (for example, on some platforms hitting the "enter" key while a text control is focused implicitly
+    # submits the form)" — the user ruled for Firefox's, 2026-12-24)
+    it 'submits no form at Enter in a list box' do
+      js(<<~JS)
+        f.append(Object.assign(document.createElement('button'), {textContent: 'go'}));
+        f.addEventListener('submit', (e) => { e.preventDefault(); log.push('submit'); });
+        document.getElementById('form').focus();
+      JS
+      log
+      session.find('#form').send_keys(:enter)
+      expect(log).to eq(['keydown@form', 'keypress@form', 'keyup@form'])
+    end
   end
   describe 'scrolled by a script' do
     it 'shows the option a script selects, by an index, a value or the option itself' do

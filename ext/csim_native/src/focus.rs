@@ -688,14 +688,13 @@ pub(crate) fn dialog_opening(arena: &mut RealmArena, dialog: NodeId) {
     };
 }
 // …and, closing it, that element — taken — where focus goes back to it: still in a document, and the dialog was modal
-// or holds the focus — HTML "close the dialog": "If subject's node document's focused area of the document's DOM anchor
-// is a shadow-including inclusive descendant of subject, or wasModal is true, then run the focusing steps for element".
-// An element SLOTTED into a dialog in a shadow tree is no shadow-including descendant of it, so a non-modal one keeps
-// the focus there: WPT dialog-focus-previous-outside asks for the flat tree (Chrome), against that explicit test.
+// or holds the focus — in the FLAT tree, over HTML on purpose: "close the dialog" asks that the focus be "a
+// shadow-including inclusive descendant of subject", which an element slotted into a dialog of a shadow tree is not, but
+// Chrome and Firefox both give the focus back from one (measured 2026-12-24; WPT dialog-focus-previous-outside).
 pub(crate) fn dialog_focus_restore(arena: &mut RealmArena, dialog: NodeId, was_modal: bool) -> Option<NodeId> {
     let previous = arena.previously_focused.remove(&dialog)?;
     let in_document = arena.get(arena.shadow_including_root(previous)).is_some_and(|r| r.kind == NodeKind::Document);
-    let holds = document_focus(arena, dialog).is_some_and(|f| arena.shadow_including_ancestor(dialog, f));
+    let holds = document_focus(arena, dialog).is_some_and(|f| crate::geometry::flat_inclusive_ancestor(arena, dialog, f));
     (in_document && (was_modal || holds)).then_some(previous)
 }
 
