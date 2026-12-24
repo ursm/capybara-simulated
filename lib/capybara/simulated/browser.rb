@@ -658,8 +658,8 @@ module Capybara
         # the host root. `navigate` handles `about:blank` specially — pass it
         # through untouched (open_new_window opens an about:blank tab).
         # A `data:` URL the same: its own document, which the address bar navigates to (navigation_fetch.rs
-        # `data_navigation`).
-        return s if s.match?(/\A(?:about|data):/i)
+        # `data_navigation`) — and a `blob:` one, the document of the blob a page of this session made it for.
+        return s if s.match?(/\A(?:about|blob|data):/i)
         # (…a fragment alone the current URL's, with that fragment)
         return parse_url(s, current.to_s)&.fetch(:href) || s if s.start_with?('#') && !current.to_s.empty?
         unless s =~ %r{\A[a-z]+://}i

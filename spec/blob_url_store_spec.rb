@@ -362,4 +362,16 @@ RSpec.describe 'the blob URL store', engine_global: true do
     expect(texts).to eq(['', 'PAGEBLOB'])
     expect(s.within_frame(2) { poll_until { s.evaluate_script('window.got') } }).to eq('failed')
   end
+
+  # …and by the driver's own navigation, as an address bar's: a `visit` of the URL its page made is of the blob, no path of
+  # the app's.
+  it 'is visited by the driver' do
+    s = simulated_session(->(env) { [200, {'content-type' => 'text/html'}, ["<!DOCTYPE html><title>app #{env['PATH_INFO']}</title>"]] })
+    s.visit '/'
+    url = s.evaluate_script("URL.createObjectURL(new Blob(['<!DOCTYPE html><title>blob</title>'], {type: 'text/html'}))")
+    s.visit url
+    expect([s.current_url, s.title, s.evaluate_script('origin')]).to eq([url, 'blob', 'http://www.example.com'])
+    s.go_back
+    expect(s.title).to eq('app /')
+  end
 end
