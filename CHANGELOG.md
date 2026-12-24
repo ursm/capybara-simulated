@@ -118,6 +118,12 @@
 - `innerText` separates table rows and cells by their computed `display`, and a changed `min`, `max`, `step`, `multiple`
   or `type` sanitizes an input's value.
 - A CSS animation ends when its element is moved to where no rule names it.
+- **The Fullscreen API** works: `requestFullscreen()`, `exitFullscreen()`, `fullscreenElement`, their events and
+  `:fullscreen`, in a frame too (`allowfullscreen`).
+- `getSelection().toString()` is the text as it is rendered: no hidden text, a line break between blocks.
+- A modal dialog takes the focus from what it blocks as it is shown, and one closed by a form submitted without a
+  submitter has the empty string for its `returnValue`.
+- An image that does not decode can't be written to the clipboard (`NotAllowedError`).
 - `:lang()` knows the page's `Content-Language`, `:host:has()` matches, and the `webkit…` animation and transition events
   are dispatched.
 - Web Crypto refuses malformed RSA keys it used to take, and its RSA no longer leaks a private key through timing
@@ -133,11 +139,16 @@
 - **A list box is selected in as in a browser**: at the press, `input` and `change` before the `click` and whether or not
   that is canceled; with Control and Shift held, and by a drag. Its keys, and a drop-down's, are Chrome's: the arrows with
   Shift and Control, Home, End, Page Up and Page Down, Space, Control + A and typing, the list scrolled to where they go.
+  It is scrolled to the option a script selects, too.
+- **The page's text can be selected by the mouse**: a click places the caret, a double click selects the word, and a drag
+  or a click with Shift held selects up to the pointer, `selectstart` first.
 - **What is typed in or focused is scrolled into view**: `set`, `send_keys`, Tab, a click on a label and a reported
   validity problem centre the field in the page and in the scroller it is in. `focus()` of what has the focus already, or
   can't take it, scrolls nothing.
 - `submit` on a `<form>` element itself submits it, and a form whose action is `mailto:` is handed off instead of raising.
 - Tab stops at a frame with nothing focusable in it, and deleting next to a frame in an editor removes the frame alone.
+- Tab past the last field leaves the page, its `<body>` the active element, and stops at the buttons and fields in an
+  editor. The session's `send_keys` reaches a field focused in a shadow tree.
 - A link followed by a scripted `click()` no longer replaces a navigation a timer began first.
 - A style sheet a service worker answers with is held to its MIME type, as one of the network's is.
 
