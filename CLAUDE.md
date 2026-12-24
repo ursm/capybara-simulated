@@ -217,8 +217,9 @@ are the next document's, so the proxy answers as a discarded browsing context's
 (`closed`, no `parent` / `top` / `opener`, `postMessage`, `close()` and its
 Location's navigations doing nothing) and reaches nothing of it
 (`realmHooks.evictWindowProxy`'s successor, platform-globals.js); and a window
-`window.open` made in its opener's isolate — or a frame, whose initial about:blank
-was read while its `src`'s navigation was under way — keeps its Window when its initial
+`window.open` made in its opener's isolate — but one opened at about:blank or at
+no URL — or a frame, whose initial about:blank was read while its `src`'s
+navigation was under way — keeps its Window when its initial
 about:blank navigates to a document of its origin, as HTML says, but keeps its
 Document object too, renewed (its listeners, handlers, observer registrations,
 adopted sheets, fonts, selection range, design mode, visibility and initial-about:blank flag
@@ -365,7 +366,8 @@ Firefox 162, but for those that give a date:
 - A `<link>` or an `@import` whose sheet failed to load has an empty one, in
   `styleSheets` too, where HTML makes none; a constructed sheet's `href` is null.
 - A `download` link to another origin is followed as any link is, and one to its
-  own origin is requested as a navigation (Sec-Fetch-Mode `navigate`).
+  own origin is requested as a navigation (Sec-Fetch-Mode `navigate`), which a
+  redirect to another origin makes one the page follows.
 - A top-level POST from a frame under another site's page sends its `SameSite`
   cookies, which Fetch's step 4 withholds.
 - What a service worker makes with `new Response()` is `basic`, not filtered by
@@ -415,6 +417,16 @@ Firefox 162, but for those that give a date:
 - `tabIndex` of `<audio>` and `<video>` is 0, HTML's -1;
   `document.activeElement` is null with no body, HTML's the root element; a
   form's own keys are its indices, where Web IDL adds its controls' names.
+- A form that posts to its document's own URL adds a history entry, which HTML
+  has replace the one there.
+- A navigation a page begins in its `pagehide` or `visibilitychange`, as it goes
+  on to a new entry of its own origin, is made from the next document, where HTML
+  ignores it; `open(url, '_self')` in `beforeunload` or `pagehide` returns its
+  window, HTML's null.
+- Removing the last frame a document's `load` waits for fires it before the call
+  returns, where HTML queues a task.
+- A pop-up opened at `about:blank` or at no URL gets a new Window as it navigates,
+  where HTML keeps the first one's for a document of its origin.
 
 **Kept to the text, against both engines**, by the first exception: an iframe
 removed from the page fires no `pagehide`, `visibilitychange` or `unload`
