@@ -790,7 +790,7 @@ fn take_reload(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArgu
 }
 // What `planFormSubmission` made of a submission: nothing the event loop's navigation turn takes, one it does, none at all —
 // a new window its document's sandbox refuses or the pop-up blocker does, or a navigable above its own it may not navigate
-// (navigables.rs `ancestor_navigation_refused`; what the bindings say so of) — or a new window chosen, which the bindings
+// (navigables.rs `origin_navigation_refused`; what the bindings say so of) — or a new window chosen, which the bindings
 // have the host make before its navigation is planned (`planWindowSubmission`).
 const FORM_PLANNED: u32 = 0;
 const FORM_PLANNED_TURN: u32 = 1;
@@ -835,7 +835,7 @@ fn plan_form_submission(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
         return;
     }
     let arena = realm(scope, cid);
-    if arena.chosen_realm(cid, arena.choose_navigable(cid, &target)).is_some_and(|r| arena.ancestor_navigation_refused(cid, r, &action, false)) {
+    if arena.chosen_realm(cid, arena.choose_navigable(cid, &target)).is_some_and(|r| arena.origin_navigation_refused(cid, r, &action, false)) {
         return rv.set_uint32(FORM_FORBIDDEN);
     }
     let activated = realm(scope, cid).transiently_activated(cid);

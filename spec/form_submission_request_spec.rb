@@ -508,14 +508,14 @@ RSpec.describe "a form submission's request", :app_answers_every_host do
   end
 
   # …the initiating document taken as the navigation begins (HTML's source snapshot): one its own navigation discards
-  # before its other is sent — a frame navigating its parent away, then a sibling of the page — still cross-site.
+  # before its other is sent — a frame navigating its parent away, then a frame of its origin the page has — still cross-site.
   it 'sends the Fetch metadata of the document that began a navigation, gone since', :every_host_local do
     seen = {}
     s = simulated_session(lambda {|env|
       key = "#{env['SERVER_NAME']}#{env['PATH_INFO']}"
       seen[key] = env['HTTP_SEC_FETCH_SITE']
       case key
-      when 'a.test/' then html.('<iframe src="https://b.test/p"></iframe><iframe src="/s"></iframe>')
+      when 'a.test/' then html.('<iframe src="https://b.test/p"></iframe><iframe src="https://c.test/s"></iframe>')
       when 'b.test/p' then html.('<iframe src="https://c.test/c"></iframe>')
       when 'c.test/c' then html.('<button onclick="go()">go</button><script>function go() { open("https://b.test/p2", "_parent"); top.frames[1].location.href = "https://a.test/t"; }</script>')
       else html.(env['PATH_INFO'])

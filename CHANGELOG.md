@@ -124,6 +124,10 @@
   frame goes on working; one whose embedded page (a payment or a sign-in widget, say) redirects the whole window by
   itself, from a timer or as it loads, now stays where it was, as it would in a browser. Frames of the page's own origin,
   a redirect to the page's own site, and a frame the page gives `sandbox="allow-top-navigation"` are not affected.
+- **A frame can't navigate another frame of another origin** either, as in Chrome and Firefox, clicked in or not:
+  `parent.frames[1].location = …` throws a `SecurityError`, and a link, a form or `window.open` that names one goes on to
+  the next frame of the name, or opens a new window. A frame of its own origin, or in a page of its own origin, it may
+  navigate; and the page may navigate each of its frames.
 - **A page can frame itself once**: the frame in the frame stays empty.
 - `window[0]`, `window[1]`, … and a frame's window by its name (`window.checkout`) go by the order the frames were
   inserted in, not where they stand in the page; a frame moved is the last.

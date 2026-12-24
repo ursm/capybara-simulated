@@ -1296,7 +1296,10 @@ impl RealmArena {
     // document may not navigate ("allowed by sandboxing to navigate": with the sandboxed navigation browsing context flag,
     // its own navigable and its descendants alone, and its top-level traversable where its sandboxing lets it navigate
     // that — `allow-top-navigation`, or `…-by-user-activation` with its window's transient activation) — Chrome leaves
-    // it as it was. Then the other top-level traversables of its browsing context group, each with its tree: the page's
+    // it as it was; and a frame it is no origin to navigate (`origin_reaches`) is none it finds, over HTML on purpose, which
+    // has the first of the name chosen whatever its origin: Chrome and Firefox go on to the next of the name, or open a
+    // new window (measured 2026-12-24; cross_origin_frame_navigation_spec.rb).
+    // Then the other top-level traversables of its browsing context group, each with its tree: the page's
     // window and the windows its script opened in this isolate (Chrome: `open('', name)` twice is one window), none of
     // which a document sandboxed against navigation may navigate.
     pub(crate) fn find_navigable(&self, current: i32, name: &[u16]) -> Chosen {
@@ -1307,12 +1310,17 @@ impl RealmArena {
         if let Some(found) = self.find_in(current, own, name, &|_| true) {
             return found;
         }
+        // (…whether the document may navigate a frame, for its origin — one with no document yet by its container's)
+        let reached = |found: &Chosen| match *found {
+            Chosen::Frame(frame, (parent, _)) => Some(self.origin_reaches(current, frame.unwrap_or(parent))),
+            _ => None,
+        };
         let mut top = current;
         while let Some(parent) = self.live_container(top).and_then(|c| self.get(c)).map(|n| n.realm) {
             top = parent;
         }
         if top != current {
-            match self.find_in(top, None, name, &|_| true) {
+            match self.find_in(top, None, name, &|found| reached(found).unwrap_or(true)) {
                 None => {}
                 Some(Chosen::TopLevel(_)) if self.top_navigation_allowed(current) => return Chosen::TopLevel(top),
                 Some(found) if !self.sandboxed(current, crate::sandbox::NAVIGATION) => return found,
@@ -1339,9 +1347,7 @@ impl RealmArena {
         let reachable = |w: i32| !sandboxed || self.opener_now(self.window_key(w)) == Some(current);
         let familiar = |found: &Chosen| match *found {
             Chosen::TopLevel(window) => self.familiar_with(current, window, 0),
-            Chosen::Frame(Some(frame), _) => self.familiar_with(current, frame, 0),
-            Chosen::Frame(None, (parent, _)) => self.familiar_with_frame_of(current, parent),
-            _ => false,
+            _ => reached(found) == Some(true),
         };
         for window in windows.filter(|&w| reachable(w)) {
             match self.find_in(window, None, name, &familiar) {
@@ -1362,7 +1368,7 @@ impl RealmArena {
         if !self.navigables.fully_active(source) {
             return "ignored";
         }
-        if check_allowed && (!self.navigation_allowed(source, target) || self.ancestor_navigation_refused(source, target, url, true)) {
+        if check_allowed && (!self.navigation_allowed(source, target) || self.origin_navigation_refused(source, target, url, true)) {
             return "refused";
         }
         let javascript = url.get(..11).is_some_and(|scheme| scheme.eq_ignore_ascii_case("javascript:"));
@@ -1376,11 +1382,6 @@ impl RealmArena {
             return true;
         }
         depth < 8 && self.window_opener(self.window_key(b)).is_some_and(|opener| self.familiar_with(a, opener, depth + 1))
-    }
-    // …and with a frame of realm `parent`'s document that has none of its own yet: an ancestor of it — `parent`, or one
-    // of its ancestors — of `a`'s origin.
-    fn familiar_with_frame_of(&self, a: i32, parent: i32) -> bool {
-        self.same_origin(a, parent) || self.ancestor_realms(parent).iter().any(|&r| self.same_origin(a, r))
     }
     // Whether realms `a`'s and `b`'s documents are of one origin — by their keys, as far as they are known
     // (`RealmLocation::known_origin_key`, none made: a realm that shares an opaque origin was given its key as it did, so
@@ -1411,29 +1412,33 @@ impl RealmArena {
         }
         !self.sandboxed(source, crate::sandbox::NAVIGATION) || (top_level && self.opener_now(self.window_key(target)) == Some(source))
     }
-    // Whether realm `source`'s document's navigation of realm `target`'s navigable, one above its own, to `url` is one Chrome
-    // and Firefox refuse a frame, though its sandboxing has nothing against it — `by_location` where it is a write of that
-    // window's `location`, not a hyperlink's, a form's or `window.open`'s. Over HTML on purpose, whose "allowed by sandboxing
-    // to navigate" is all it asks ("If source's active document's active sandboxing flag set does not have its sandboxed
-    // navigation browsing context flag set, then return true"): the user ruled for the engines (2026-12-24).
-    // Where the two differ, HTML's answer — allowed — stands. Measured 2026-12-24 (ancestor_navigation_spec.rb):
-    // - of a document of the origin of the target's, or of one above it: never refused;
-    // - of the top-level traversable: refused a document no user has activated — Firefox asks for transient activation,
-    //   Chrome for any (`ever_activated`) — unless it goes to the top-level document's own origin or registrable domain,
-    //   which Chrome lets through, or that origin sandboxed it, with `allow-top-navigation`: a frame of another origin
+    // Whether realm `source`'s document is of the origin, or origin-domain, of realm `target`'s or of one above it — itself or
+    // an ancestor of it among them.
+    fn origin_reaches(&self, source: i32, target: i32) -> bool {
+        std::iter::once(target).chain(self.ancestor_realms(target)).any(|r| self.same_origin(source, r) || self.realms_same_origin_domain(source, r))
+    }
+    // Whether realm `source`'s document's navigation of realm `target`'s navigable — a frame's, or the top-level one above its
+    // own — to `url` is one Chrome and Firefox refuse for its origin, though its sandboxing has nothing against it —
+    // `by_location` where it is a write of that window's `location`, not a hyperlink's, a form's or `window.open`'s. Over HTML
+    // on purpose, whose "allowed by sandboxing to navigate" is all it asks ("If source's active document's active sandboxing
+    // flag set does not have its sandboxed navigation browsing context flag set, then return true"): the user ruled for the
+    // engines (2026-12-24). Where the two differ, HTML's answer — allowed — stands. Measured 2026-12-24
+    // (ancestor_navigation_spec.rb, cross_origin_frame_navigation_spec.rb):
+    // - of a document of the origin of the target's, or of one above it (`origin_reaches`): never refused;
+    // - of the top-level traversable above it: refused a document no user has activated — Firefox asks for transient
+    //   activation, Chrome for any (`ever_activated`) — unless it goes to the top-level document's own origin or registrable
+    //   domain, which Chrome lets through, or that origin sandboxed it, with `allow-top-navigation`: a frame of another origin
     //   grants its own frames nothing by the attribute, nor a document itself by its Content-Security-Policy's `sandbox`;
-    // - of any other: refused through its `location`, activated or not, and by the rest without transient activation
-    //   (with it Firefox allows them, Chrome does not);
+    // - of a frame, wherever it is — above it, beside it, in another window: refused through its `location`, activated or
+    //   not, and its parent's by `_parent` without transient activation (with it Firefox allows it, Chrome does not); a name
+    //   finds none such (`find_navigable`);
     // - and a `javascript:` URL, which navigates nowhere across origins, is ignored, as Firefox and HTML have it.
-    pub(crate) fn ancestor_navigation_refused(&self, source: i32, target: i32, url: &str, by_location: bool) -> bool {
-        if !self.ancestor_realms(source).contains(&target) || crate::url_ops::is_javascript_url(url) {
+    pub(crate) fn origin_navigation_refused(&self, source: i32, target: i32, url: &str, by_location: bool) -> bool {
+        let frame = self.live_container(target).is_some();
+        if !(frame || self.ancestor_realms(source).contains(&target)) || crate::url_ops::is_javascript_url(url) || self.origin_reaches(source, target) {
             return false;
         }
-        let same_origin = |r: i32| self.same_origin(source, r) || self.realms_same_origin_domain(source, r);
-        if same_origin(target) || self.ancestor_realms(target).into_iter().any(same_origin) {
-            return false;
-        }
-        if self.live_container(target).is_some() {
+        if frame {
             return by_location || !self.transiently_activated(source);
         }
         let top = self.realm_state(target).and_then(|s| s.location.known_origin_key());
@@ -2136,8 +2141,8 @@ fn follow_hyperlink(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
 // __dom.linkRoute(target, nid, url) -> `[route, at, container]`: `RealmArena::link_route` of a hyperlink to `url` — the
-// element `nid` — followed in the calling realm: "none", "refused", "forbidden" (a navigable above its own, which it may
-// not navigate there: `ancestor_navigation_refused`), "frame" (`at` its realm), "unbuilt" (`at` the realm
+// element `nid` — followed in the calling realm: "none", "refused", "forbidden" (its parent or its top, which it may
+// not navigate there: `origin_navigation_refused`), "frame" (`at` its realm), "unbuilt" (`at` the realm
 // its container `container` is in), "auxiliary" (`at` the name, and whether the link's window had transient activation,
 // which choosing a new window consumed), "blocked" (a new window the pop-up blocker refuses), "navigate" (`at` the
 // realm), "plan" (`at` the target).
@@ -2150,7 +2155,7 @@ fn link_route(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     let link_realm = id.and_then(|id| arena.get(id)).map_or(cid, |n| n.realm);
     let mut activated = false;
     let (kind, at, container) = match arena.link_route(cid, link_realm, target) {
-        LinkRoute::Frame(realm) | LinkRoute::Navigate(realm) if arena.ancestor_navigation_refused(cid, realm, &url, false) => ("forbidden", None, None),
+        LinkRoute::Frame(realm) | LinkRoute::Navigate(realm) if arena.origin_navigation_refused(cid, realm, &url, false) => ("forbidden", None, None),
         LinkRoute::None => ("none", None, None),
         LinkRoute::Refused => ("refused", None, None),
         LinkRoute::Frame(realm) => ("frame", Some(v8::Integer::new(scope, realm).into()), None),
@@ -2186,8 +2191,8 @@ fn new_window_members<'s>(scope: &mut v8::PinScope<'s, '_>, window: &NewWindow) 
 // __dom.windowOpen(url, target, features) -> HTML's window open steps for `window.open` in the calling realm, from its
 // URL parsed (`url`, absolute; '' for none) to the navigable its target chooses (`RealmArena::open_route`), as a record:
 // - `route`: "own"; "navigable" — `realm` the one its document is in (-1 for none yet), `window` "top", "parent",
-//   "container" (`container` it) or "window"; "forbidden" (one above its own, which it may not navigate to `url`:
-//   `ancestor_navigation_refused`) — `window` "top" where that is the top-level one, whose WindowProxy the call returns
+//   "container" (`container` it) or "window"; "forbidden" (its parent or its top, which it may not navigate to `url`:
+//   `origin_navigation_refused`) — `window` "top" where that is the top-level one, whose WindowProxy the call returns
 //   all the same (Firefox, as HTML has it once a navigable is chosen; Chrome null), else '' (null, both); "none" (step 1,
 //   the event loop's termination nesting level nonzero: a document of the agent being unloaded or asked whether it may
 //   be; one its sandbox does not let it navigate; or the calling realm's document not fully active: it has no browsing
@@ -2221,7 +2226,7 @@ fn window_open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
             }
             ("own", None, "", None)
         }
-        OpenRoute::Navigable(Some(realm), _) if !url.is_empty() && arena.ancestor_navigation_refused(cid, realm, &url, false) => {
+        OpenRoute::Navigable(Some(realm), _) if !url.is_empty() && arena.origin_navigation_refused(cid, realm, &url, false) => {
             ("forbidden", None, if arena.live_container(realm).is_none() { "top" } else { "" }, None)
         }
         OpenRoute::Navigable(realm, window) => {
@@ -2726,7 +2731,7 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_of_another_origin_navigates_what_is_above_it_once_activated() {
+    fn a_document_navigates_a_frame_or_what_is_above_it_by_its_origin() {
         let mut arena = RealmArena::default();
         // The page (0) holds a frame (1), which holds another (2).
         let page = document(&mut arena, 0);
@@ -2736,14 +2741,14 @@ mod tests {
         document(&mut arena, 2);
         arena.set_frame_realm(outer, Some(1));
         arena.set_frame_realm(inner, Some(2));
-        let mut origins = |arena: &mut RealmArena, of: [&str; 3]| {
+        let origins = |arena: &mut RealmArena, of: [&str; 3]| {
             for (r, origin) in (0..).zip(of) {
                 arena.enter(r);
                 arena.location.set_document_origin(Some(origin.to_owned()));
             }
         };
         let (a, b, c) = ("https://www.a.test", "https://b.test", "https://c.test");
-        let refused = |arena: &RealmArena, target: i32, url: &str| [true, false].map(|by_location| arena.ancestor_navigation_refused(2, target, url, by_location));
+        let refused = |arena: &RealmArena, target: i32, url: &str| [true, false].map(|by_location| arena.origin_navigation_refused(2, target, url, by_location));
         origins(&mut arena, [a, b, c]);
         assert_eq!(refused(&arena, 0, "https://c.test/"), [true, true]);
         assert_eq!(refused(&arena, 1, "https://c.test/"), [true, true]);
@@ -2751,14 +2756,29 @@ mod tests {
         assert_eq!(refused(&arena, 0, "https://pay.a.test:8443/"), [false, false]);
         assert_eq!(refused(&arena, 0, "http://a.test/"), [true, true]);
         assert_eq!(refused(&arena, 0, "javascript:void 0"), [false, false]);
-        // (…itself, and what is under it, no navigable above it)
+        // (…itself, and what is under it)
         assert_eq!(refused(&arena, 2, "https://c.test/"), [false, false]);
-        assert!(!arena.ancestor_navigation_refused(0, 1, "https://c.test/", true));
+        assert!(!arena.origin_navigation_refused(0, 2, "https://c.test/", true));
         // (…of the origin of what it navigates, or of one above that)
         origins(&mut arena, [a, b, b]);
         assert_eq!((refused(&arena, 0, "https://c.test/"), refused(&arena, 1, "https://c.test/")), ([true, true], [false, false]));
         origins(&mut arena, [a, b, a]);
         assert_eq!((refused(&arena, 0, "https://c.test/"), refused(&arena, 1, "https://c.test/")), ([false, false], [false, false]));
+        // (…and a frame beside it, "s", which it finds by no name either but where its origin reaches it: the next of the name)
+        let units = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+        for (r, origin) in [(3, b), (4, c)] {
+            arena.enter(0);
+            let beside = element(&mut arena, page, "iframe", &[("name", "s")]);
+            document(&mut arena, r);
+            arena.set_frame_realm(beside, Some(r));
+            arena.location.set_document_origin(Some(origin.to_owned()));
+        }
+        origins(&mut arena, [a, b, c]);
+        assert!(arena.origin_navigation_refused(2, 3, "https://c.test/", true) && !arena.origin_navigation_refused(2, 4, "https://c.test/", true));
+        let found = |arena: &RealmArena, from: i32| arena.chosen_realm(from, arena.choose_navigable(from, &units("s")));
+        assert_eq!((found(&arena, 1), found(&arena, 2), found(&arena, 0)), (Some(3), Some(4), Some(3)));
+        origins(&mut arena, [a, b, "https://d.test"]);
+        assert_eq!(arena.choose_navigable(2, &units("s")), Choice::New);
     }
 
     #[test]
@@ -2772,6 +2792,10 @@ mod tests {
         let body = document(&mut arena, 1);
         let b = element(&mut arena, body, "iframe", &[("name", "b")]);
         arena.set_frame_realm(a, Some(1));
+        for r in [0, 1] {
+            arena.enter(r);
+            arena.location.set_document_origin(Some("https://a.test".to_owned()));
+        }
         let choose = |arena: &RealmArena, from: i32, target: &str| arena.choose_navigable(from, &units(target));
         assert_eq!(choose(&arena, 1, ""), Choice::Current);
         assert_eq!(choose(&arena, 1, "_SELF"), Choice::Current);
