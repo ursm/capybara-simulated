@@ -52,6 +52,9 @@
   lines in one height; an item of a column shrinks by the height it declares, whatever its `max-height`; a shrink-to-fit
   row (a nested one, a float, `width: max-content`) takes an item that may grow and shrink for as wide as its `width` or
   its content, not its `flex-basis`, and one that may not grow or shrink for as wide as its content or its `flex-basis`;
+  a `<table>` with a `flex-basis` of `max-content`, `min-content` or `fit-content` is laid out by its columns, where the
+  whole page had no layout; those keywords size an image, a form control, an item with an `aspect-ratio` and a vertical one,
+  which were 0 wide; and `fit-content` leaves room for the item's padding and borders;
   `justify-content: left` / `right` are sides of the page.
 - **`aspect-ratio`** sizes a flex item from the height its line or its column gives it, a grid item stretched down its area,
   a box of a vertical writing mode and a form control.

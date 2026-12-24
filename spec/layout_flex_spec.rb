@@ -608,4 +608,48 @@ RSpec.describe 'flex sizing' do
     s.visit '/'
     expect(s.evaluate_script('document.querySelector("div").offsetHeight')).to be > 0
   end
+
+  it "sizes a flex-basis keyword by a table's columns, and `fit-content` by the room its edges leave" do
+    table = ->(style) { %(<table class=m style="border-spacing: 0; border: 3px solid; #{style}"><tr><td style="padding: 0"><i></i><i></i></table>) }
+    row   = ->(width, item) { %(<style>.r { display: flex } .r i { display: inline-block; width: 50px; height: 10px }</style><div class=r style="width: #{width}">#{item}</div>) }
+    expect_boxes(
+      row.('max-content', table.('flex: 1 1 max-content'))                                               => [[0, 0, 106, 28]],
+      row.('200px', table.('flex: 0 0 max-content; width: 20px'))                                        => [[0, 0, 106, 28]],
+      row.('200px', table.('flex: 0 0 min-content'))                                                     => [[0, 0, 56, 50]],
+      row.('80px', table.('flex: 0 0 fit-content'))                                                      => [[0, 0, 80, 50]],
+      row.('80px', '<div class=m style="flex: 0 0 fit-content; border: 3px solid"><i></i><i></i></div>') => [[0, 0, 80, 50]]
+    )
+  end
+
+  it "sizes a flex-basis keyword by a replaced box's own size, a ratio's and a vertical item's block size" do
+    row = ->(item) { %(<style>.r { display: flex } .r i { display: inline-block; width: 50px; height: 10px }</style><div class=r style="width: 250px">#{item}</div>) }
+    expect_boxes(
+      row.('<canvas class=m width=80 height=40 style="flex: 0 0 max-content"></canvas>')                              => [[0, 0, 80, 40]],
+      row.('<canvas class=m width=80 height=40 style="flex: 0 0 min-content"></canvas>')                              => [[0, 0, 80, 40]],
+      row.('<input class=m style="flex: 0 0 max-content; box-sizing: border-box; width: 177px; height: 20px">')       => [[0, 0, 185, 20]], # Firefox 180, its text field
+      row.('<svg class=m width=80 height=20 style="flex: 0 0 fit-content"></svg>')                                    => [[0, 0, 80, 20]],
+      row.('<div class=m style="flex: 0 0 max-content; aspect-ratio: 2; height: 30px"></div>')                        => [[0, 0, 60, 30]],
+      row.('<div class=m style="flex: 0 0 max-content; writing-mode: vertical-lr; height: 20px"><i></i><i></i></div>') => [[0, 0, 50, 20]],
+      row.('<div class=m style="flex: 0 1 20px; writing-mode: vertical-lr; height: 20px"><i></i><i></i></div>')       => [[0, 0, 50, 20]]
+    )
+  end
+
+  # (…whether a table's columns are fixed being of its `width`, not of the keyword, and a `min-width` no part of the size)
+  it 'sizes a flex-basis keyword past the width and the min-width the item declares' do
+    fixed    = ->(style) { %(<table class=m style="border-spacing: 0; table-layout: fixed; #{style}"><tr><td style="padding: 0"><i></i><i></i><td style="padding: 0"><i></i></table>) }
+    vertical = ->(style) { %(<div class=m style="writing-mode: vertical-lr; height: 20px; #{style}"><i></i><i></i></div>) }
+    empty    = '<div style="flex: 1 1 0px; min-width: 0"></div>'
+    beside   = '<div style="flex: 1 1 100px"></div>'
+    row      = ->(items) { %(<style>.r { display: flex } .r i { display: inline-block; width: 50px; height: 10px }</style><div class=r style="width: 250px">#{items}</div>) }
+    expect_boxes(
+      row.(fixed.('flex: 0 0 min-content') + empty)                                       => [[0, 0, 100, 44]],
+      row.(fixed.('flex: 1 0 min-content') + empty)                                       => [[0, 0, 175, 22]],
+      row.(fixed.('flex: 1 0 min-content; width: max-content') + empty)                   => [[0, 0, 175, 22]],
+      row.(fixed.('flex: 0 1 max-content; width: 50%') + empty)                           => [[0, 0, 250, 22]],
+      row.(fixed.('flex: 0 0 fit-content; width: 50%'))                                   => [[0, 0, 250, 22]],
+      row.(vertical.('flex: 1 1 max-content; min-width: 90px') + beside)                  => [[0, 0, 100, 20]],
+      row.(vertical.('flex: 1 1 content; min-width: 90px') + beside)                      => [[0, 0, 100, 20]],
+      row.(vertical.('flex: 1 1 max-content; min-width: 90px; padding: 0 12px') + beside) => [[0, 0, 114, 20]]
+    )
+  end
 end

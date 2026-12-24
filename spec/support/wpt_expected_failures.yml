@@ -2563,9 +2563,6 @@ css/css-flexbox/balance/flex-wrap-valid.html:
 - e.style['flex-wrap'] = "balance" should set the property value
 - e.style['flex-wrap'] = "wrap balance" should set the property value
 - e.style['flex-wrap'] = "wrap-reverse balance" should set the property value
-css/css-flexbox/flex-basis-intrinsics-001.html:
-- ".flex-item 7"
-- ".flex-item 9"
 css/css-flexbox/flex-item-compressible-002.html:
 - ".flexbox 12"
 css/css-flexbox/flex-minimum-size-single-axis-scroll-container.html:

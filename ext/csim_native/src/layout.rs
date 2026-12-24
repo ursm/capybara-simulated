@@ -1578,6 +1578,15 @@ impl Input {
             bounded(self.flex_basis_frac * main + self.flex_basis_cb, self.flex_basis_math, main)
         }
     }
+    // This record with no width declared, nor a bound on one, but the keyword `width_kw`.
+    fn undeclared(self, width_kw: u8) -> Input {
+        let none = f64::NAN;
+        let mut n = Input { width: none, min_w: none, max_w: none, decl_w: none, decl_min_w: none, decl_max_w: none, width_kw, bound_kw: [0; 2], compressible: [false; 2], ..self };
+        for k in [0, 2, 3] {
+            (n.pct_sizes[k], n.pct_math[k]) = (f64::NAN, NO_MATH);
+        }
+        n
+    }
     // Whether its `flex-basis` is `auto`: its preferred main size's.
     fn auto_basis(&self) -> bool {
         is_auto(self.flex_basis) && is_auto(self.flex_basis_frac) && self.flex_basis_math == NO_MATH && self.flex_basis_kw == 0
@@ -7804,13 +7813,9 @@ fn flex_row_sizes(
             basis + extra
         } else if matches!(k.flex_basis_kw, 2 | 3 | 4) {
             content_based[p] = true;
-            let (wmin, wmax) = content_intrinsic(c, inputs, runs, run_texts, grids, children)?;
-            let inner = match k.flex_basis_kw {
-                2 => wmin,
-                3 => wmax,
-                _ => wmin.max((content_w - Input::m(k.ml) - Input::m(k.mr)).max(0.0)).min(wmax),
-            };
-            inner + edges
+            let kw = k.flex_basis_kw - 1;
+            let (min, max) = undeclared_widths(c, kw, inputs, runs, run_texts, grids, children)?;
+            keyword_width(kw, min, max, content_w - Input::m(k.ml) - Input::m(k.mr), edges - k.decl_edges_x)
         } else if k.flex_basis_kw != 1 && !is_auto(k.width) {
             k.width + extra
         } else if k.replaced {
@@ -7820,20 +7825,14 @@ fn flex_row_sizes(
             content_based[p] = true;
             // What the item's CONTENT wants, its BASIS-LESS edges corrected to the real ones: a percentage
             // padding resolves against nothing in an intrinsic measure but against this container's content width
-            // in the item's box. The two arms differ in BOTH of the ways that
-            // matters: `flex-basis: content` looks PAST a declared width, which only `content_intrinsic` does
-            // (`intrinsic_widths` would pin the base to it) — and it answers a CONTENT width, so the real edges
-            // go on whole, where `intrinsic_widths` already carries the basis-less ones. Using `content_intrinsic`
-            // for BOTH loses the per-display dispatch a nested flex / grid / table item needs (it would be
-            // measured as a stack of blocks) — two css-flexbox WPT tests caught exactly that.
+            // in the item's box. `flex-basis: content` looks PAST a declared width, which only `undeclared_widths` does
+            // (`intrinsic_widths` would pin the base to it).
             // (…through its preferred aspect ratio where its height is definite, §9.2 step 3 B)
             if let Some(w) = ratio_width(&k).filter(|_| k.flex_basis_kw == 1) {
                 content_based[p] = false;
                 w
-            } else if k.flex_basis_kw == 1 && k.display == DISPLAY_TABLE {
-                table_intrinsic_widths(c, inputs, runs, run_texts, grids, children)?.1 + k.pct_edges_x()
             } else if k.flex_basis_kw == 1 {
-                content_intrinsic(c, inputs, runs, run_texts, grids, children)?.1 + edges
+                undeclared_widths(c, 0, inputs, runs, run_texts, grids, children)?.1 + edges - k.decl_edges_x
             } else {
                 let (min, max) = intrinsic_widths(c, inputs, runs, run_texts, grids, children)?;
                 let pct = edges - k.decl_edges_x;
@@ -7846,7 +7845,7 @@ fn flex_row_sizes(
     // other auto-minimum item's floor is asked by its hypothetical size.
     let floor_of = |p: usize, inputs: &[Cell<Input>]| -> Option<f64> {
         let (c, k) = (kids[p], inputs[kids[p]].get().outer());
-        Some(if k.scrolls_x { k.edges_x() } else { min_content_width(c, inputs, runs, run_texts, grids, children)? })
+        Some(if k.scrolls_x { k.edges_x() } else { automatic_min_width(c, &k, inputs, runs, run_texts, grids, children)? })
     };
     for &p in flow {
         if is_auto(item(p).min_w) && !content_based[p] {
@@ -10313,7 +10312,7 @@ fn within_bounds(i: usize, n: &Input, (min, max): (f64, f64), inputs: &[Cell<Inp
     let [least, most] = if inputs[i].get().orthogonal != n.orthogonal || !(n.content_bound(0) || n.content_bound(1)) || (!n.replaced && ratio_width(n).is_some()) {
         declared
     } else {
-        let (min, max) = own_widths(i, inputs, runs, run_texts, grids, children)?;
+        let (min, max) = own_widths(i, 0, inputs, runs, run_texts, grids, children)?;
         // (…a `stretch` one is as `auto` and `none` are to the box's own sizes: CSS Sizing 4 §3.1)
         [0, 1].map(|k| match n.bound_kw[k] {
             1 => [min; 2],
@@ -10339,16 +10338,30 @@ fn table_least(i: usize, n: &Input, inputs: &[Cell<Input>], runs: &[Run], run_te
     }
     Some(table_intrinsic_widths(i, inputs, runs, run_texts, grids, children)?.0)
 }
-// What a keyword `min-width` or `max-width` of box `i` is of: the widths it would have were it to declare none.
-fn own_widths(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Widths {
-    let mut n = Input { width: f64::NAN, min_w: f64::NAN, max_w: f64::NAN, decl_w: f64::NAN, decl_min_w: f64::NAN, decl_max_w: f64::NAN, width_kw: 0, bound_kw: [0; 2], compressible: [false; 2], ..inputs[i].get() };
-    for k in [0, 2, 3] {
-        (n.pct_sizes[k], n.pct_math[k]) = (f64::NAN, NO_MATH);
-    }
+// What a keyword `min-width` or `max-width` of box `i` is of: the widths it would have were it to declare none, or `width_kw`.
+fn own_widths(i: usize, width_kw: u8, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Widths {
+    let n = inputs[i].get().undeclared(width_kw);
     let mut held = Held::new(inputs);
     held.hold(i, n);
     // (…apart from the answers of the record as it is)
-    remembered_widths(i, IwMemo::key(&n).wrapping_add(1), || intrinsic_widths_of(i, inputs, runs, run_texts, grids, children))
+    remembered_widths(i, IwMemo::key(&n).wrapping_add(1 + width_kw as u64), || intrinsic_widths_of(i, inputs, runs, run_texts, grids, children))
+}
+// …of item `c` of a flex row, as the row reads it: an orthogonal one's are its block size, and those of a table that may be
+// a fixed one its columns' as it is, which the width it declares makes fixed and the keyword of a `flex-basis` does not.
+fn undeclared_widths(c: usize, width_kw: u8, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Widths {
+    let n = inputs[c].get();
+    if n.display == DISPLAY_TABLE && n.table_fixed && !n.orthogonal {
+        return table_intrinsic_widths(c, inputs, runs, run_texts, grids, children);
+    }
+    if !n.orthogonal {
+        return own_widths(c, width_kw, inputs, runs, run_texts, grids, children);
+    }
+    let mut held = Held::new(inputs);
+    held.hold(c, inputs[c].get().through_outer(|o| o.undeclared(0)));
+    let n = inputs[c].get();
+    // (…once for the inline size it has, which is its own frame's width and the room for it)
+    let key = IwMemo::key(&n.outer()) ^ n.orth_room.to_bits().rotate_left(17);
+    remembered_widths(c, key.wrapping_add(6), || orthogonal_contribution(c, inputs, runs, run_texts, grids, children))
 }
 // A box's keyword `min-width` and `max-width` in a containing block that leaves it `room`, written into its record as a
 // length's are.
@@ -10359,7 +10372,7 @@ fn resolve_keyword_bounds(c: usize, room: f64, inputs: &[Cell<Input>], runs: &[R
     }
     // (…its own widths asked only of a content keyword: `stretch` is of the room alone, and asking costs a pass of the
     // subtree of its own)
-    let own = if n.content_bound(0) || n.content_bound(1) { own_widths(c, inputs, runs, run_texts, grids, children) } else { Some((f64::NAN, f64::NAN)) };
+    let own = if n.content_bound(0) || n.content_bound(1) { own_widths(c, 0, inputs, runs, run_texts, grids, children) } else { Some((f64::NAN, f64::NAN)) };
     let Some((min, max)) = own else { return failed.set(true) };
     // (…an orthogonal flow root's inline sizes of the inline space it has, its margins along that axis the parent's
     // vertical ones, CSS Writing Modes 4 §7.3.1)
@@ -10570,13 +10583,9 @@ fn content_min_width(i: usize, n: &Input, inputs: &[Cell<Input>], runs: &[Run], 
     }
     Some(content_intrinsic(i, inputs, runs, run_texts, grids, children)?.0 + n.edges_x())
 }
-// A box's min-content WIDTH as a flex item's automatic minimum (§4.5): the content's min-content plus the box's
-// RESOLVED edges (this is a floor on a used size, not an intrinsic contribution — see the body), capped by the width it
-// declares (border-box per `box-sizing`).
-fn min_content_width(i: usize, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Option<f64> {
-    automatic_min_width(i, &inputs[i].get(), inputs, runs, run_texts, grids, children)
-}
-// …as `n` has it, its record or one of what it declares alone.
+// A flex item's automatic minimum width (§4.5), `n` its record as its row reads it, or one of what it declares alone: the
+// content's min-content plus the box's RESOLVED edges (this is a floor on a used size, not an intrinsic contribution — see
+// the body), capped by the width it declares (border-box per `box-sizing`).
 fn automatic_min_width(i: usize, n: &Input, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Option<f64> {
     // (…the specified size suggestion, a percentage against the container resolved: its size is settled here)
     let suggested = |content: f64| if is_auto(n.width) { content } else { content.min(n.width + if n.border_box { 0.0 } else { n.edges_x() }) };
@@ -10585,6 +10594,9 @@ fn automatic_min_width(i: usize, n: &Input, inputs: &[Cell<Input>], runs: &[Run]
     }
     if let Some(w) = Some(n).filter(|n| n.replaced && !n.lays_out_children).and_then(|n| replaced_own_width(n, None)) {
         return Some(suggested(w));
+    }
+    if inputs[i].get().orthogonal {
+        return Some(suggested(undeclared_widths(i, 0, inputs, runs, run_texts, grids, children)?.0 + n.pct_edges_x()));
     }
     let content = content_min_width(i, n, inputs, runs, run_texts, grids, children)?;
     if n.display == DISPLAY_TABLE {
@@ -10687,21 +10699,13 @@ fn main_contribution(c: usize, k: &Input, (min, max): (f64, f64), inputs: &[Cell
     };
     within_bounds(c, k, (contribution(min), contribution(max)), inputs, runs, run_texts, grids, children)
 }
-// The automatic minimum main size of item `c` of a flex row, `k` as the row reads it, that its contribution goes by: what
-// `min_content_width` is of its used size, of the one it declares and with no percentage of its edges. Of an orthogonal item,
-// whose main size is its block size, that of its contents.
+// The automatic minimum main size of item `c` of a flex row, `k` as the row reads it, that its contribution goes by: that of
+// the size it declares, not of its used one, and with no percentage of its edges.
 fn automatic_contribution(c: usize, k: &Input, inputs: &[Cell<Input>], runs: &[Run], run_texts: &[RunText], grids: &[f64], children: &[Vec<usize>]) -> Option<f64> {
-    if inputs[c].get().orthogonal {
-        let mut held = Held::new(inputs);
-        held.hold(c, inputs[c].get().through_outer(|o| Input { width: f64::NAN, decl_w: f64::NAN, width_kw: 0, ..o }));
-        let content = orthogonal_contribution(c, inputs, runs, run_texts, grids, children)?.0;
-        let declared = k.decl_w + if k.decl_border_box { 0.0 } else { k.decl_edges_x };
-        return Some(if is_auto(declared) { content } else { content.min(declared) });
-    }
     let n = Input { width: k.decl_w, border_box: k.decl_border_box, ..k.with_percent_edges(0.0) };
     // (…apart from the answers of the record as it is, and from `own_widths`')
     let least = || automatic_min_width(c, &n, inputs, runs, run_texts, grids, children).map(|w| (w, w));
-    Some(remembered_widths(c, IwMemo::key(&n).wrapping_add(2), least)?.0)
+    Some(remembered_widths(c, IwMemo::key(&n).wrapping_add(5), least)?.0)
 }
 // The max-content width of a flex column `i` that breaks its items into lines: the widths of those added up, each item laid
 // out in the widest one's max-content contribution, `room` (CSS Flexbox §9.9.2) — Chrome's; Firefox takes the widest item
