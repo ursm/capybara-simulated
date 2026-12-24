@@ -385,6 +385,7 @@ impl Commit {
                 self.history.commit_frame_navigation(self.nav, token, redirect, data);
             }
             None => {
+                self.history.frame_made_again(self.nav, self.traverses);
                 if let Some(id) = self.replayed() {
                     self.made_again(id, origin);
                 }

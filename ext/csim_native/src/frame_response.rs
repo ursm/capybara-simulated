@@ -435,9 +435,9 @@ fn navigate<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Functi
     // (…a reload's made by the document reloading, referred as its entry's request was: session_history.rs
     // `frame_reload_referrer` — another's by the container's document, under the policy its `referrerpolicy` sets)
     // (…and one that takes up its session history entry's as that entry's was: `RealmArena::frame_restores`)
-    let referrer = match reloaded {
-        Some(id) => Some(crate::session_history::frame_reload_referrer(arena, id)),
-        None => arena.frame_restores(container).and_then(|(_, data)| data.referred(true)),
+    let (referrer, kept_origin) = match reloaded {
+        Some(id) => (Some(crate::session_history::frame_reload_referrer(arena, id)), crate::session_history::frame_kept_origin(arena, id)),
+        None => arena.frame_restores(container).map_or((None, None), |(_, data)| (data.referred(true), data.text("origin").map(str::to_owned))),
     };
     let embedder = arena.csp_request_check();
     let controlled = crate::dom::dom(scope).arena.sw_may_control_navigation(cid, Some(container));
@@ -458,6 +458,7 @@ fn navigate<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Functi
         ("containerRealm", v8::Integer::new(scope, cid).into()),
         ("referrerPolicy", text(scope, policy)),
         ("initiatorRealm", reloaded.map_or_else(|| v8::null(scope).into(), |id| v8::Integer::new(scope, id).into())),
+        ("keptOrigin", text_or_null(scope, kept_origin.as_deref())),
         ("sandbox", text_or_null(scope, sandbox.as_deref())),
         ("activated", v8::Boolean::new(scope, activated).into()),
         ("replacesRealm", active.map_or_else(|| v8::null(scope).into(), |id| v8::Integer::new(scope, id).into())),

@@ -176,6 +176,7 @@ module Capybara
               container_realm:  r['containerRealm'],
               referrer_policy:  r['referrerPolicy'],
               initiator_realm:  r['initiatorRealm'],
+              kept_origin:      r['keptOrigin'],
               sandbox:          [r['sandbox']],
               user_activated:   r['activated'] == true,
               replaces_realm:   r['replacesRealm']

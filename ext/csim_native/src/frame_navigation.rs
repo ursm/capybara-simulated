@@ -517,11 +517,9 @@ fn place_parsed_frame(arena: &mut crate::dom::RealmArena, cid: i32, container: N
     let Some(node) = arena.get(container).filter(|n| n.is_frame()) else { return false };
     let name = node.plain_attr_units("name").unwrap_or_default();
     let script = srcdoc(node).is_none() && node.plain_attr("src").is_some_and(|src| crate::url_ops::is_javascript_url(src));
-    let beside = arena.frame_navigations.0.iter().filter(|&(&c, ref nav)| {
-        c != container && nav.place.as_ref().is_some_and(|p| p.name == name) && arena.get(c).is_some_and(|n| n.realm == cid)
-    });
-    let nth = beside.count();
-    let place = FramePlace { name, nth };
+    let placed = arena.placed_frames.entry(name.clone()).or_default();
+    let place = FramePlace { name, nth: *placed };
+    *placed += 1;
     arena.frame_navigation(container).place = Some(place.clone());
     if script || !crate::session_history::restores_frames_of(arena, cid) {
         return false;
@@ -578,8 +576,7 @@ impl RealmArena {
     pub(crate) fn frame_srcdoc_fragment(&self, container: NodeId) -> String {
         self.frame_navigations.0.get(&container).map_or_else(String::new, |nav| nav.srcdoc_fragment.clone())
     }
-    // The markup of the about:srcdoc document the container's navigable is at, none for another (`document_srcdoc`).
-    // …where its parser left it (`FrameNavigation::place`)…
+    // Where the container's parser left it (`FrameNavigation::place`)…
     pub(crate) fn frame_place(&self, container: NodeId) -> Option<FramePlace> {
         self.frame_navigations.0.get(&container)?.place.clone()
     }
@@ -591,6 +588,7 @@ impl RealmArena {
     pub(crate) fn take_frame_restores(&mut self, container: NodeId) -> Option<(String, Arc<EntryData>)> {
         self.frame_navigations.0.get_mut(&container)?.restores.take()
     }
+    // The markup of the about:srcdoc document the container's navigable is at, none for another (`document_srcdoc`).
     pub(crate) fn frame_document_srcdoc(&self, container: NodeId) -> Option<String> {
         self.frame_navigations.0.get(&container).and_then(|nav| nav.document_srcdoc.clone())
     }

@@ -248,10 +248,13 @@ pub(crate) struct Kept(State, u64);
 #[derive(Clone)]
 struct Nested {
     navigable: u32,
+    // …the page document build it is a navigable's in, `GONE` where a navigation within that build made its parent's
+    // document again, and it is none's.
     build: u32,
     place: Option<FramePlace>,
     entries: Vec<Entry>,
 }
+const GONE: u32 = u32::MAX;
 // Where a frame its document's parser made stands in it: its container's `name`, and how many the parser made of that name
 // before it. What a child navigable is known by when its document is made again — HTML: "A nested history's id … will
 // later contain ways to identify a child navigable across reloads" — as Chrome (a unique name made of the frame's `name`
@@ -979,23 +982,42 @@ impl Traversable {
     }
     // Navigable `nav`, a new one of the container at `place` in the document of navigable `parent`, taking up the nested
     // history of the one that stood there as the document's navigable last left it, where that document was made again by a
-    // traversal (`restored`) — a reload makes its frames anew (Chrome and Firefox: each loads its `src`) — the last
-    // build's where several stood there: its active entry's URL and what its document is made again of. None where there is
+    // traversal (`restored`) — a reload makes its frames anew (Chrome and Firefox: each loads its `src`) — the last of
+    // them where several stood there: its active entry's URL and what its document is made again of. None where there is
     // none; nor for one a POST made, whose traversal sends none again (navigation_commit.rs `posts_none`): the frame loads
-    // its `src`.
+    // its `src`, the form's page as a rule, where Chrome and Firefox (`no-store`) show an error document in its place.
     fn adopt(&mut self, nav: u32, parent: u32, place: &FramePlace) -> Option<(String, Arc<Data>)> {
         if !self.restored.contains(&parent) {
             return None;
         }
         let (build, step) = (self.build, self.state.current);
         let doc = self.state.current_entry(parent, build)?.doc;
-        let stood = self.state.docs.get_mut(&doc)?.iter_mut().filter(|n| n.build != build && n.place.as_ref() == Some(place));
-        let nested = stood.max_by_key(|n| n.build)?;
+        let nested = self.state.docs.get_mut(&doc)?.iter_mut().rev().find(|n| n.build != build && n.place.as_ref() == Some(place))?;
         let entry = active(&nested.entries, step).filter(|e| e.data.post.is_none() && traversable(&e.url, &e.data))?;
         let made_of = (entry.url.clone(), entry.data.clone());
         (nested.navigable, nested.build) = (nav, build);
         self.restored.insert(nav);
         Some(made_of)
+    }
+    // The document of frame `nav`'s current entry made again within the page document's build, by a traversal or
+    // (`traversed` false) a reload: the nested histories under it no navigable's now — a traversal's taken up by the
+    // frames its parser makes (`adopt`), a reload's by none.
+    fn frame_made_again(&mut self, nav: u32, traversed: bool) {
+        self.restored.remove(&nav);
+        let Some(entry) = self.state.current_entry(nav, self.build) else { return };
+        let mut docs = vec![entry.doc];
+        while let Some(doc) = docs.pop() {
+            for nested in self.state.docs.get_mut(&doc).into_iter().flatten().filter(|n| n.build == self.build) {
+                nested.build = GONE;
+                if !traversed {
+                    nested.place = None;
+                }
+                docs.extend(nested.entries.iter().map(|e| e.doc));
+            }
+        }
+        if traversed {
+            self.restored.insert(nav);
+        }
     }
     // `run` with the history as the page's document leaves it (`leaving`): the entry that document is of its navigable's
     // current one, at the step it was at — none where none is noted. (…held there, as a navigable a traversal left at its
@@ -1939,6 +1961,15 @@ impl SessionHistory {
     fn take_prompted(&self, nav: u32) -> bool {
         self.lock().take_prompted(nav)
     }
+    // #frame_made_again(navigable): frame `navigable`'s document made again by a traversal through no fetch of its own (a
+    // srcdoc's, a `data:` URL's, a blob's) — and one navigation_commit.rs commits, by a traversal or a reload
+    // (`Traversable::frame_made_again`).
+    fn frame_made_again_for_ruby(&self, nav: u32) {
+        self.frame_made_again(nav, true);
+    }
+    pub(crate) fn frame_made_again(&self, nav: u32, traversed: bool) {
+        self.lock().frame_made_again(nav, traversed);
+    }
     pub(crate) fn frame_document_made(&self, nav: u32) {
         self.lock().document_made(nav);
     }
@@ -2362,6 +2393,7 @@ pub(crate) fn define(native: magnus::RModule, ruby: &magnus::Ruby) -> Result<(),
     class.define_method("next_step", method!(SessionHistory::next_step, 2))?;
     class.define_method("end_apply", method!(SessionHistory::end_apply, 1))?;
     class.define_method("take_prompted", method!(SessionHistory::take_prompted, 1))?;
+    class.define_method("frame_made_again", method!(SessionHistory::frame_made_again_for_ruby, 1))?;
     class.define_method("made_no_document", method!(SessionHistory::made_no_document, 1))?;
     class.define_singleton_method("applying?", function!(SessionHistory::is_applying, 0))?;
     class.define_method("rebuilt", method!(SessionHistory::rebuilt, 0))?;
@@ -3008,6 +3040,31 @@ mod tests {
         assert!(t.next_command(token, Answer::Nothing).is_none());
     }
 
+    // A frame's document a traversal within its page makes again has the frames its parser makes take up the nested
+    // histories under its entry, theirs too, the last at a place first; one a reload makes, none.
+    #[test]
+    fn a_frame_made_again_has_its_frames_taken_up() {
+        let place = |nth| FramePlace { name: Vec::new(), nth };
+        let made = |traversed: bool| {
+            let h = history();
+            h.push(TOP, TOP, "/top".into(), false, Data::default());
+            h.seed(1, TOP, "/f".into());
+            h.seed(2, 1, "/a".into());
+            h.push(2, 1, "/b".into(), false, Data::default());
+            let mut t = h.lock();
+            for nested in t.state.docs.values_mut().flatten().filter(|n| n.navigable == 2) {
+                nested.place = Some(place(0));
+            }
+            t.frame_made_again(1, traversed);
+            assert!(t.state.list(2, t.build).is_none());
+            assert_eq!(t.adopt(3, 1, &place(1)).map(|e| e.0), None);
+            let taken = t.adopt(4, 1, &place(0)).map(|e| e.0);
+            (taken, t.state.list(4, t.build).map(Vec::len), t.state.used_steps().len())
+        };
+        assert_eq!(made(true), (Some("/b".to_owned()), Some(2), 2));
+        assert_eq!(made(false), (None, None, 2));
+    }
+
     // …and one the user declines to unload the page for is aborted: no document made again.
     #[test]
     fn a_traversal_the_user_declines_is_aborted() {
@@ -3643,6 +3700,12 @@ pub(crate) fn frame_reload_referrer(arena: &crate::dom::RealmArena, realm: i32) 
         let referrer = arena.realm_document(realm).and_then(|doc| arena.document_states.referrer(doc)).unwrap_or_default();
         (referrer.to_owned(), "unsafe-url".to_owned())
     })
+}
+// …and the initiator origin that entry's document state keeps, which its Sec-Fetch-Site measures from (navigate.rs
+// `request`) — none where it keeps none.
+pub(crate) fn frame_kept_origin(arena: &crate::dom::RealmArena, realm: i32) -> Option<String> {
+    let (history, id) = frame_entry_of(arena, realm)?;
+    history.replayed(id)?.1.text("origin").map(str::to_owned)
 }
 // __dom.frameEntry(realm, create) -> [traversable, entry] of frame realm `realm`'s active entry (`frame_entry`), the
 // host's — null for none.

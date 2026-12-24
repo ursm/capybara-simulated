@@ -659,7 +659,9 @@ module Capybara
         # through untouched (open_new_window opens an about:blank tab).
         # A `data:` URL the same: its own document, which the address bar navigates to (navigation_fetch.rs
         # `data_navigation`) — and a `blob:` one, the document of the blob a page of this session made it for.
-        return s if s.match?(/\A(?:about|blob|data):/i)
+        return s if s.match?(/\A(?:about|data):/i)
+        return parse_url(s)&.fetch(:href) || s if s.match?(/\Ablob:/i)
+
         # (…a fragment alone the current URL's, with that fragment)
         return parse_url(s, current.to_s)&.fetch(:href) || s if s.start_with?('#') && !current.to_s.empty?
         unless s =~ %r{\A[a-z]+://}i
@@ -7010,7 +7012,8 @@ module Capybara
       # one referring as its own container's does — under the policy the container's `referrerpolicy` attribute sets,
       # else that document's (`navigation_source`); a reload by the document reloading (`initiator_realm`), referred as
       # its entry's request was (`referrer`: frame_response.rs, session_history.rs `frame_reload_referrer`; Chrome: the
-      # container's attribute none of its). Its hops through a service worker that controls it where every ancestor is a
+      # container's attribute none of its), and one that takes up a session history entry likewise — either's
+      # Sec-Fetch-Site measured from the initiator origin that entry keeps, where it does (`kept_origin`). Its hops through a service worker that controls it where every ancestor is a
       # secure context (`secure_ancestors`, the JS caller's chain), matched in the frame's container's top-level site. A
       # request into the scope of a worker still activating waits for it — but a caller in a script (`defer_ok`: the
       # iframe build) can't block for it, the settling message perhaps this very page's script's to send:
@@ -7030,6 +7033,7 @@ module Capybara
         embedder: nil,
         referrer_policy: nil,
         initiator_realm: nil,
+        kept_origin: nil,
         sandbox: nil,
         download_realm: container_realm,
         user_activated: false,
@@ -7040,13 +7044,15 @@ module Capybara
           from_document(download_realm.to_i) { save_data_url(url.to_s, sandbox: sandbox) } if download_realm
           return {'no_document' => true}
         end
-        # (…the container's document's, where the document reloading is gone)
+        # (…the container's document's, referring as itself, where the document reloading is gone)
         initiator = navigation_source(initiator_realm) if initiator_realm
+        replays   = initiator || !initiator_realm
         navigation = new_navigation({
           kind:         'container',
           url:          url.to_s,
           initiator:    initiator || navigation_source(container_realm, referrer_policy),
-          referrer:     (referrer if initiator),
+          referrer:     (referrer if replays),
+          kept_origin:  (kept_origin if replays),
           activated:    user_activated,
           reload:       is_reload,
           defers:       defer_ok,
@@ -11347,6 +11353,7 @@ module Capybara
         if srcdoc || route == 'local'
           return unless prompt_to_unload_frame(realm_id)
 
+          traversed_frame(realm_id) {|h, nav| h.frame_made_again(nav) }
           return frame_realm_host_call(parent, 'navigateFrameByRealm', realm_id, url, nil, true, srcdoc)
         end
         restored = {restore_state: entry[:form_state]}
@@ -11354,7 +11361,10 @@ module Capybara
           return unless prompt_to_unload_frame(realm_id)
 
           blob = host_blob(frame_realm_host_call(parent, 'takeFrameNavBlob', realm_id, url, false, false))
-          return reload_frame_realm_by_id(realm_id, url, blob ? blob[:bytes] : '', blob ? blob[:type] : 'text/html', **restored, history_state: [entry[:state]])
+          return commit_frame_error_document(realm_id, url) unless blob
+
+          traversed_frame(realm_id) {|h, nav| h.frame_made_again(nav) }
+          return reload_frame_realm_by_id(realm_id, url, blob[:bytes], blob[:type], **restored, history_state: [entry[:state]])
         end
         navigate_realm_self(realm_id, url, handling: 'traverse', replayed: id, initiator: (realm_id unless by_user), restored: restored)
       end

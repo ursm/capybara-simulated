@@ -17,9 +17,11 @@ require_relative 'support/session_teardown'
 # A control's value comes back in Chrome and not in Firefox: it does here, as the page's own does.
 RSpec.describe 'the frames of a page a traversal makes again' do
   let(:requests) { [] }
+  let(:sent) { [] }
   let(:app) do
     lambda {|env|
       requests << env['PATH_INFO']
+      sent << env.values_at('PATH_INFO', 'HTTP_REFERER')
       body = case env['PATH_INFO']
              when '/page'
                <<~HTML
@@ -36,6 +38,8 @@ RSpec.describe 'the frames of a page a traversal makes again' do
                HTML
              when '/nest' then '<iframe id="outer" src="/inner"></iframe>'
              when '/inner' then '<iframe id="in" src="/a"></iframe>'
+             when '/linking' then '<iframe id="linker" src="/link" referrerpolicy="no-referrer"></iframe>'
+             when '/link' then '<a href="/b">on</a>'
              when '/a', '/b', '/pushed' then "<input id='field'><p style='height: 3000px'>#{env['PATH_INFO']}"
              else 'elsewhere'
              end
@@ -109,5 +113,32 @@ RSpec.describe 'the frames of a page a traversal makes again' do
     session.visit '/elsewhere'
     session.go_back
     expect(session.evaluate_script('[frames[0].location.pathname, frames[0].frames[0].location.pathname, frames[0].frames[0].scrollY]')).to eq(['/inner', '/b', 400])
+  end
+
+  # (…the frames of a frame a traversal within the page makes again too: Chrome and Firefox, measured 2026-12-24)
+  it 'has a frame of a frame where it was left, the frame alone gone back to' do
+    session.visit '/nest'
+    inner = 'frames[0].frames[0].location.pathname'
+    session.execute_script('frames[0].frames[0].location.href = "/b"')
+    expect(session.evaluate_script(inner)).to eq('/b')
+    session.execute_script('frames[0].location.href = "/a"')
+    expect(session.evaluate_script('frames[0].location.pathname')).to eq('/a')
+    length = session.evaluate_script('history.length')
+    session.go_back
+    expect(session.evaluate_script("[frames[0].location.pathname, #{inner}]")).to eq(['/inner', '/b'])
+    session.go_back
+    expect(session.evaluate_script("[frames[0].location.pathname, #{inner}, history.length]")).to eq(['/inner', '/a', length])
+  end
+
+  # (…requested as its entry was, none of its container: HTML "create navigation params by fetching", Chrome and Firefox)
+  it 'refers the request of each as the navigation that led there' do
+    session.visit '/linking'
+    sent.clear
+    session.within_frame('linker') { session.click_link 'on' }
+    expect(session.evaluate_script('frames[0].location.pathname')).to eq('/b')
+    session.visit '/elsewhere'
+    session.go_back
+    expect(session.evaluate_script('[frames[0].location.pathname, frames[0].document.referrer]')).to eq(['/b', 'http://www.example.com/link'])
+    expect(sent.select {|path,| path == '/b' }).to eq([['/b', 'http://www.example.com/link']] * 2)
   end
 end

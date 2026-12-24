@@ -1399,6 +1399,8 @@ pub(crate) struct RealmState {
     pub(crate) target: Option<DocumentTarget>,
     // What its document's load scrolled its viewport to, nothing having scrolled it since (document_scroll.rs).
     pub(crate) load_scrolled: Option<crate::document_scroll::LoadScroll>,
+    // How many frames of each name the document's parser made (session_history.rs `FramePlace`).
+    pub(crate) placed_frames: rustc_hash::FxHashMap<Vec<u16>, usize>,
     // The realm's URL, as its `Location` reads it, and its document's target fragment (realm_location.rs).
     pub(crate) location: crate::realm_location::RealmLocation,
     // Its document's CSP list, and the violations its checks found still to be reported (csp.rs).
@@ -2174,6 +2176,7 @@ impl RealmArena {
         self.active_controls.clear();
         self.target = None;
         self.load_scrolled = None;
+        self.placed_frames.clear();
         // (…what the old page's parse changed has no pass left to correct: the next page's are kept from its first)
         self.parsed = Default::default();
         // (…nor is a list of scripts to execute after the old page's parse, one it left before its end, the new one's)

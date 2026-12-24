@@ -23,6 +23,8 @@ RSpec.describe 'the request a reload makes', :https do
         seen << [req.request_method, req.path, env['HTTP_SEC_FETCH_SITE'], env['HTTP_ORIGIN']] unless req.path == '/form'
         headers = {'content-type' => 'text/html'}
         headers['content-security-policy'] = 'sandbox allow-scripts' if req.path == '/boxed'
+        next [200, headers, ['<!DOCTYPE html><meta charset=utf-8><iframe src="https://other.test/framed"></iframe>']] if req.path == '/framing'
+
         page = '<!DOCTYPE html><meta charset=utf-8><body><form action="https://www.example.com/r" method="post"><button>go</button></form>'
         [200, headers, [page]]
       })
@@ -76,6 +78,18 @@ RSpec.describe 'the request a reload makes', :https do
       ['GET', '/next', 'same-origin', nil],
       ['GET', '/r', 'cross-site', nil]
     ])
+  end
+
+  # (…and so is that of a frame's entry the page made again takes up, not from the page its container is in: Chrome,
+  # Firefox)
+  it "is measured from the frame's own document where a page gone back to takes its frame up" do
+    session.visit '/framing'
+    session.within_frame(0) { session.execute_script("location.href = '/within'") }
+    session.within_frame(0) { session.evaluate_script('1') }
+    session.visit '/next'
+    session.go_back
+    session.within_frame(0) { session.evaluate_script('1') }
+    expect(seen.select {|_, path| path == '/within' }).to eq([['GET', '/within', 'same-origin', nil]] * 2)
   end
 
   # (…a sandboxed page's of no site at all, as each of its navigations is)

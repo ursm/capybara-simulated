@@ -174,9 +174,11 @@ RSpec.describe 'a frame traversal request' do
       poll_until { s.evaluate_script('frames[0].location.pathname') == '/a' }
       s.execute_script('URL.revokeObjectURL(u)') if revoked
       s.go_back
-      poll_until { s.evaluate_script('frames[0].location.protocol') == 'blob:' }
-
-      expect(s.evaluate_script('frames[0].document.body?.textContent || ""')).to eq(revoked ? '' : 'B')
+      # (…the error document's of an opaque origin, which the page can read nothing of: Chrome)
+      shown = <<~JS
+        (() => { try { return frames[0].location.protocol + frames[0].document.body.textContent } catch (e) { return e.name } })()
+      JS
+      expect(poll_until { s.evaluate_script(shown) == (revoked ? 'SecurityError' : 'blob:B') }).to be(true)
     end
   end
 end
