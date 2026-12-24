@@ -9109,8 +9109,6 @@ editing/run/delete.html:
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["delete",""]] "<p><u>foo</u><p>[]bar" queryCommandValue("defaultparagraphseparator")
   before'
-- '[["defaultparagraphseparator","div"],["delete",""]] "<p>foo</p>{<p>bar}</p><p>baz</p>"
-  compare innerHTML'
 - '[["defaultparagraphseparator","div"],["delete",""]] "<ul><li>foo</ul><p>{}<br></p><ul><li>bar</ul>"
   compare innerHTML'
 - '[["defaultparagraphseparator","div"],["delete",""]] "foo<blockquote style=\"color:
@@ -9134,8 +9132,6 @@ editing/run/delete.html:
 - '[["defaultparagraphseparator","p"],["delete",""]] "<ol><li>foo</ol><p>{}<br></p><ol><li>bar</ol>"
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["delete",""]] "<ol><li>foo[</ol><p>bar]<ol><li>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["delete",""]] "<p>foo</p>{<p>bar}</p><p>baz</p>"
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["delete",""]] "<ul><li>foo</ul><p>{}<br></p><ul><li>bar</ul>"
   compare innerHTML'
@@ -9377,8 +9373,6 @@ editing/run/forwarddelete.html:
   queryCommandValue("defaultparagraphseparator") before'
 - '[["defaultparagraphseparator","div"],["forwarddelete",""]] "<ol><li>foo[]<li><p>bar</ol>"
   queryCommandValue("defaultparagraphseparator") before'
-- '[["defaultparagraphseparator","div"],["forwarddelete",""]] "<p>foo</p>{<p>bar}</p><p>baz</p>"
-  compare innerHTML'
 - '[["defaultparagraphseparator","div"],["forwarddelete",""]] "foo[]<blockquote><div>bar</div></blockquote>"
   queryCommandValue("defaultparagraphseparator") before'
 - '[["defaultparagraphseparator","div"],["forwarddelete",""]] "foo{}<p>" compare innerHTML'
@@ -9387,8 +9381,6 @@ editing/run/forwarddelete.html:
 - '[["defaultparagraphseparator","p"],["forwarddelete",""]] "<ol><li>foo</ol><p>[bar<ol><li><p>]baz</ol>"
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["forwarddelete",""]] "<ol><li>foo[</ol><p>bar]<ol><li>baz</ol>"
-  compare innerHTML'
-- '[["defaultparagraphseparator","p"],["forwarddelete",""]] "<p>foo</p>{<p>bar}</p><p>baz</p>"
   compare innerHTML'
 - '[["defaultparagraphseparator","p"],["forwarddelete",""]] "foo{}<p>" compare innerHTML'
 - '[["forwarddelete",""]] "<b>foo[] </b> bar" compare innerHTML'

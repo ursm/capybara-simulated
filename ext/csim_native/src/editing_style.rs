@@ -13,6 +13,10 @@ use crate::editing_terms::{Override, Overrides, Point, Style, Terms, FONT_SIZES,
 type Scope<'s, 'i> = v8::PinScope<'s, 'i>;
 
 impl Terms<'_> {
+    // The editable link `node` is in.
+    fn link_round(&self, node: NodeId) -> Option<NodeId> {
+        self.ancestors(node).find(|&a| self.is_link(a) && self.is_editable(a))
+    }
     // A node's effective value of a style — of its size, what an element says of it: one in a script shows smaller.
     fn said_value(&mut self, node: NodeId, style: Style) -> Option<String> {
         match style {
@@ -374,6 +378,7 @@ impl Draft<'_, '_> {
             self.overrides().set(style, value);
             return Some(());
         }
+        let first = if value.is_some_and(|value| value != "normal") { self.first_in_block(scope) } else { None };
         self.split_ends(scope)?;
         let range = self.range();
         let elements = self.ask(scope, |t| t.effectively_in(range, |t, n| t.arena.is_element(n) && t.is_editable(n)));
@@ -399,7 +404,29 @@ impl Draft<'_, '_> {
                 self.force_value(scope, node, style, value)?;
             }
         }
+        // (…a selection from right before a block from the first it takes in that one: what is typed over it goes there,
+        // `{<p>a}</p>`, bold and `q` typed, is `<p><b>q</b></p>`: Chrome, Firefox — not where a style is taken off, which
+        // Firefox leaves the selection of as it is)
+        if let Some((first, holder)) = first {
+            // (…what is no text, before the element made round it)
+            let round = self.ask(scope, |t| std::iter::successors(Some(first), |&n| t.arena.parent_of(n)).find(|&n| t.arena.parent_of(n) == Some(holder)));
+            let start = match round {
+                Some(round) if !self.is_text(scope, first) => (holder, self.index(scope, round)),
+                _ => (first, 0),
+            };
+            self.select((start, self.range().1));
+        }
         Some(())
+    }
+    // The first of what the selection takes, and its parent, where the selection starts right before the block that one is in.
+    fn first_in_block(&mut self, scope: &mut Scope<'_, '_>) -> Option<(NodeId, NodeId)> {
+        let (start, end) = self.range();
+        self.ask(scope, |t| {
+            let after = t.children(start.0).get(start.1 as usize..)?.to_vec();
+            let next = after.into_iter().find(|&n| t.is_visible(n)).filter(|&n| t.is_block(n))?;
+            let first = t.formattable_in((start, end)).first().copied().filter(|&n| n != next && t.arena.is_inclusive_ancestor(next, n))?;
+            Some((first, t.arena.parent_of(first)?))
+        })
     }
     // "If the active range's start node is an editable Text node, and its start offset is neither zero nor its start node's
     // length, call splitText() …" — and its end's: the text it takes in nodes of its own.
@@ -461,6 +488,7 @@ impl Draft<'_, '_> {
         }
         // (…what the selection leaves of a link to where it was, as in both engines, where the draft has all of it to the new
         // place: Chrome's split round the selection, Firefox leaving the whole link alone)
+        let mut across = false;
         if at != end {
             self.split_ends(scope)?;
             let range = self.range();
@@ -468,11 +496,12 @@ impl Draft<'_, '_> {
                 let nodes = t.formattable_in(range);
                 let mut parts = nodes.clone();
                 parts.retain(|&n| {
-                    let link = t.ancestors(n).find(|&a| t.is_link(a) && t.is_editable(a));
+                    let link = t.link_round(n);
                     link.is_some_and(|link| !t.is_effectively_contained(link, range) && t.specified_value(link, Style::Link).as_ref() != Some(&value))
                 });
                 (nodes, parts)
             });
+            across = self.ask(scope, |t| !parts.is_empty() && nodes.first().map(|&n| t.link_round(n)) != nodes.last().map(|&n| t.link_round(n)));
             for &node in &parts {
                 self.push_down_values(scope, node, Style::Link, None)?;
             }
@@ -488,6 +517,14 @@ impl Draft<'_, '_> {
         // (…to the code unit, a lone surrogate's too, which a style's value has none of)
         if !value.encode_utf16().eq(href.iter().copied()) {
             self.set_links(scope, href);
+        }
+        // (…one that took part of a link, and more than is in it, ending past the new one: what is typed over it is in no link,
+        // as in both engines)
+        let end = self.range().1;
+        let left = |t: &mut Terms<'_>| t.link_round(end.0).filter(|&link| across && crate::editing_delete::ends(t.arena, link, end));
+        if let Some(link) = self.ask(scope, left) {
+            let past = (self.parent(scope, link)?, self.index(scope, link) + 1);
+            self.select((self.range().0, past));
         }
         Some(())
     }

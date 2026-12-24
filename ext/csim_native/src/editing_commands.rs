@@ -1136,6 +1136,10 @@ fn edit_insert_fragment(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
         stack.extend(arena.get(id).map_or(&[][..], |n| &n.children[..]).iter().rev());
     }
     let (mut changes, mut copies, mut written, mut held) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    // (…what its steps ask of the styles, the page's as they are now)
+    if crate::dom::flush_style(scope, cid).is_err() {
+        return;
+    }
     let edit = Edit { cid, caller, steps, host, changes: &mut changes, copies: &mut copies, written: &mut written, held: &mut held };
     let doc = crate::dom::node_document(scope, host);
     let settings = doc.and_then(|doc| crate::dom::dom(scope).arena.document_states.editing(doc)).cloned().unwrap_or_default();

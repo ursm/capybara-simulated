@@ -634,13 +634,13 @@ impl Draft<'_, '_> {
                 last = fixed;
             }
         }
-        // (…whose spaces at the ends of the lines it is on now show as they did: Chrome, Firefox)
+        // (…whose spaces beside it show as they did, `a&nbsp;<i>z</i>b`: Chrome, Firefox)
         for (text, end) in [(left, true), (right, false)] {
             if let Some(text) = text.filter(|&n| self.parent(scope, n).is_some()) {
                 let edge = if end { self.length(scope, text) } else { 0 };
                 let data = &realm(scope, self.edit.cid).get(text)?.data;
                 if (if end { data.last() } else { data.first() }) == Some(&0x20) {
-                    crate::editing::rebalance_space(scope, self.edit.caller, text, edge, edge)?;
+                    crate::editing::rebalance_typed(scope, self.edit.caller, text, edge, edge)?;
                 }
             }
         }

@@ -281,7 +281,9 @@ impl StyleEngine {
     fn white_space_origin(&self, arena: &RealmArena, id: NodeId) -> Option<CascadeOrigin> {
         let style = primary_style(arena, id)?;
         let guard = self.lock.read();
-        let says = |rule: &StrongRuleNode| rule.style_source().is_some_and(|s| s.read(&guard).contains(PropertyDeclarationId::Longhand(LonghandId::WhiteSpaceCollapse)));
+        // (…either of the longhands it is read from: the user agent's sheet gives a `<select>` `text-wrap-mode` alone)
+        let longhands = [LonghandId::WhiteSpaceCollapse, LonghandId::TextWrapMode].map(PropertyDeclarationId::Longhand);
+        let says = |rule: &StrongRuleNode| rule.style_source().is_some_and(|s| longhands.iter().any(|&longhand| s.read(&guard).contains(longhand)));
         style.rules.as_ref()?.self_and_ancestors().find(|&rule| says(rule)).map(|rule| rule.cascade_level().origin())
     }
 }

@@ -390,7 +390,8 @@ RSpec.describe "execCommand's draft algorithms" do
     ['<p><b><i>x[]</i></b></p>', [['insertParagraph'], ['delete'], ['insertText', 'q']], '<p><b><i>xq</i></b></p>', 'CF'],
     ['<h1><i>x[]</i></h1>', [['insertParagraph'], ['delete']], '<h1><i>x</i></h1>', 'CF'],
     ['<p><b>[]x</b></p>', [['insertParagraph'], ['delete'], ['insertText', 'q']], '<p><b>qx</b></p>', 'CF'],
-    ['<p>x[]</p><p><b><br></b></p>', [['forwardDelete']], '<p>x</p>', 'CF']
+    ['<p>x[]</p><p><b><br></b></p>', [['forwardDelete']], '<p>x</p>', 'CF'],
+    ['<p><br></p><p>{}<select><option>v</option></select>y</p>', [['delete']], '<p><select><option>v</option></select>y</p>', 'CF']
   )
   shapes(
     'keeps a heading beside those made of its name',
@@ -427,7 +428,47 @@ RSpec.describe "execCommand's draft algorithms" do
     ['<p>a[]<b>x</b></p>', [['insertText', ' ']], '<p>a&nbsp;<b>x</b></p>', 'CF'],
     ['<p>a<b>x</b>[]b</p>', [['insertHTML', '<span contenteditable="false">@m</span>&nbsp;'], ['insertText', 'q']], '<p>a<b>x</b><span contenteditable="false">@m</span>&nbsp;qb</p>', 'CF'],
     ['<p>a[]b</p>', [['insertText', ' ']], '<p>a b</p>', 'CF'],
-    ['<p>a[x]b</p>', [['bold'], ['bold'], ['insertText', ' '], ['insertText', 'q']], '<p>a qb</p>', 'CF']
+    ['<p>a[x]b</p>', [['bold'], ['bold'], ['insertText', ' '], ['insertText', 'q']], '<p>a qb</p>', 'CF'],
+    ['<p>a[x]b</p>', [['bold'], ['bold'], ['insertText', ' '], ['insertHTML', '<i>z</i>']], '<p>a&nbsp;<i>z</i>b</p>', 'CF'],
+    ['<p>a [x] b</p>', [['insertHTML', '<i>z</i>']], '<p>a&nbsp;<i>z</i>&nbsp;b</p>', 'CF'],
+    ['<p>a []b</p>', [['formatBlock', 'pre'], ['insertHTML', '<i>z</i>']], '<pre>a <i>z</i>b</pre>', 'CF']
+  )
+  shapes(
+    'takes the block a selection from before a block ends in with it, but keeps the item one starts at',
+    ['{<hr><p>a]</p>', [['insertText', 'q']], 'q', 'CF'],
+    ['{<hr><p>a]</p>', [['delete']], '<br>', 'CF'],
+    ['{<hr><p>a]b</p>', [['insertText', 'q']], '<p>qb</p>', 'CF'],
+    ['<p>x</p>{<hr><p>a]</p>', [['insertText', 'q']], '<p>x</p>q', 'CF'],
+    ['{<table><tr><td>z</td></tr></table><p>a]</p>', [['insertText', 'q']], 'q', 'CF'],
+    ['{<p>z</p><ul><li>a]</li></ul>', [['insertText', 'q']], 'q', 'F'],
+    ['{<p>a}</p><p>b</p>', [['delete']], '<br><p>b</p>', 'F'],
+    ['{<p>a]</p>b', [['insertText', 'q']], 'qb', 'F'],
+    ['x{<p>a]</p>b', [['insertText', 'q']], 'xq<br>b', 'C'],
+    ['<ul>{<li>b</li><li>c]</li></ul>', [['insertText', 'q']], '<ul><li>q</li></ul>', 'CF'],
+    ['<ul>{<li>b</li><li>c] </li></ul>', [['insertText', 'q']], '<ul><li>q</li></ul>', 'CF'],
+    ['<ol>{<li>a</li><li><p>b]</p></li></ol>', [['insertText', 'q']], '<ol><li>q</li></ol>', 'CF'],
+    ['<ul>{<li><img><br>}</li></ul>', [['delete'], ['insertText', 'q']], '<ul><li>q</li></ul>', 'CF'],
+    ['<dl>{<dt>a</dt><dd>b]</dd></dl>', [['insertText', 'q']], '<dl><dt>q</dt></dl>', 'CF'],
+    ['<dl>{<dt>a</dt><dd>b]c</dd></dl>', [['insertText', 'q']], '<dl><dd>qc</dd></dl>', 'CF'],
+    ['<ul>{<li>a</li></ul><p>b]c</p>', [['insertText', 'q']], '<ul><li>qc</li></ul>', 'CF'],
+    ['<ul><li>{<h1>z</h1><p>a]</p></li></ul>', [['insertText', 'q']], '<ul><li><h1>q</h1></li></ul>', 'CF'],
+    ['{<p>a}</p>', [['bold'], ['insertText', 'q']], '<p><b>q</b></p>', 'CF'],
+    ['{<p><img>}</p>', [['bold'], ['insertLineBreak']], '<p><br><br></p>', 'CF'],
+    ['{<p><b>a}</b></p>', [['removeFormat'], ['insertText', 'q']], 'q', 'F']
+  )
+  shapes(
+    'types over what it linked in the link, but out of one that took part of another',
+    ['<p>x[b]c</p>', [['createLink', 'n'], ['insertText', 'q']], '<p>x<a href="n">q</a>c</p>', 'C'],
+    ['<p><a href=u>a[b<br>}</a></p>', [['createLink', 'n'], ['insertText', 'q']], '<p><a href="u">a</a><a href="n">q</a><a href="u"><br></a></p>', 'C'],
+    ['<p>[x<a href=u>b]c</a></p>', [['createLink', 'n'], ['insertText', 'q']], '<p>q<a href="u">c</a></p>', 'CF'],
+    ['<p>z<a href=u>a[b</a>c]</p>', [['createLink', 'n'], ['insertText', 'q']], '<p>z<a href="u">a</a>q</p>', 'CF']
+  )
+  shapes(
+    'types over the end of a line, and from the end of a styled text',
+    ['<p>[xb]<br></p>', [['insertText', 'q']], '<p>q<br></p>', 'CF'],
+    ['<p>[xb]<br></p>', [['delete'], ['insertText', 'q']], '<p>q</p>', 'CF'],
+    ['[a<p>b] </p>', [['insertText', 'q']], 'q', 'CF'],
+    ['<b>x{</b><p>a]</p>', [['insertText', 'q']], '<b>xq</b>', 'CF']
   )
 
   # …and the block `queryCommandValue` says a selection is in: terms and descriptions of one list in that list, an item in

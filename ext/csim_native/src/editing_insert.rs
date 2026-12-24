@@ -85,8 +85,8 @@ pub(crate) fn insertion<'s>(
     }
     let arena = &crate::dom::dom(scope).arena;
     let (host, range) = selection_host(arena, anchor, focus)?;
-    let range = crate::editing_delete::of_items(arena, range);
-    let ((sc, so), (ec, _)) = range;
+    let range = crate::editing_delete::taken(arena, host, range);
+    let ((sc, so), (ec, eo)) = range;
     let collapsed = range.0 == range.1;
     let cid = crate::dom::dom(scope).arena.get(host).map(|n| n.realm)?;
     // (…what its steps ask of the styles, the page's as they are now)
@@ -110,6 +110,8 @@ pub(crate) fn insertion<'s>(
         let arena = realm(scope, cid);
         let link = link_of(arena, sc);
         typing.linked = link.is_some() && link == link_of(arena, ec);
+        let ended = arena.sibling(ec, 1).filter(|&n| eo == crate::range_contents::node_length(arena, ec) && arena.get(n).is_some_and(|d| d.is_html_named("br")));
+        typing.ended = ended.filter(|_| block_of(arena, sc, host) == block_of(arena, ec, host));
         let gone = link.is_some_and(|link| !within(arena, link, ec) && crate::editing_delete::starts(arena, link, (sc, so)));
         let leave = crate::editing_delete::Leave { wrappers: (kind != PARAGRAPH && !gone).then_some(sc), joined_apart: false };
         if let Some(at) = crate::editing_delete::delete(scope, &mut edit, range, took, false, false, leave)? {
@@ -141,6 +143,9 @@ struct Typing {
     settings: Option<Settings>,
     // Whether a link the selection was in holds what is typed over it, at its edge too, until text is typed.
     linked: bool,
+    // The `<br>` that ended the line the selection took the end of, which what is typed over it leaves: `<p>[ab]<br></p>`,
+    // `q` typed, is `<p>q<br></p>` (Chrome, Firefox).
+    ended: Option<NodeId>,
 }
 impl Typing {
     fn at(settings: Settings, range: Range) -> Typing {
@@ -148,6 +153,7 @@ impl Typing {
             separator: settings.separator(),
             settings: Some(settings).filter(|s| s.overrides.any_of(range)),
             linked: false,
+            ended: None,
         }
     }
 }
@@ -426,7 +432,7 @@ impl<'s> Edit<'s, '_> {
             let end = rest.iter().position(|&u| u == 0x0d || u == 0x0a).unwrap_or(rest.len());
             if end > 0 {
                 let place = if std::mem::take(&mut typing.linked) { beside_text(realm(scope, self.cid), caret) } else { insertion_point(realm(scope, self.cid), caret) };
-                if let Some(at) = self.text(scope, place, &rest[..end], pasted) {
+                if let Some(at) = self.text(scope, place, &rest[..end], pasted, typing.ended) {
                     (caret, inserted) = (at, true);
                     if let Some(settings) = typing.settings.take() {
                         caret = self.styled(scope, ((at.0, at.1 - end as u32), at), &settings)?;
@@ -464,13 +470,13 @@ impl<'s> Edit<'s, '_> {
     }
 
     // `text` at a place `insertion_point` gave: into the text there, or a text of its own — taking the place of a
-    // placeholder `<br>` — and the white space at either edge of it rebalanced (what it holds as it is: Chrome). Where the
-    // caret goes: after it.
-    fn text(&mut self, scope: &mut v8::PinScope<'_, '_>, (node, offset): (NodeId, u32), text: &[u16], whole: bool) -> Option<(NodeId, u32)> {
+    // placeholder `<br>`, but `ended` — and the white space at either edge of it rebalanced (what it holds as it is:
+    // Chrome). Where the caret goes: after it.
+    fn text(&mut self, scope: &mut v8::PinScope<'_, '_>, (node, offset): (NodeId, u32), text: &[u16], whole: bool, ended: Option<NodeId>) -> Option<(NodeId, u32)> {
         let arena = realm(scope, self.cid);
         let (target, at) = if arena.get(node)?.kind == NodeKind::Text {
             let taken = holding_feed(arena, node, offset as usize) as usize;
-            let br = arena.sibling(node, 1).filter(|&b| offset as usize == arena.get(node).map_or(0, |n| n.data.len()) && placeholder(arena, b));
+            let br = arena.sibling(node, 1).filter(|&b| offset as usize == arena.get(node).map_or(0, |n| n.data.len()) && Some(b) != ended && placeholder(arena, b));
             if let Some(br) = br {
                 self.remove(scope, br)?;
             }
@@ -478,7 +484,7 @@ impl<'s> Edit<'s, '_> {
             (node, offset)
         } else {
             let before = arena.get(node)?.children.get(offset as usize).copied();
-            let (placeholder, next) = match before.filter(|&b| placeholder(arena, b)) {
+            let (placeholder, next) = match before.filter(|&b| Some(b) != ended && placeholder(arena, b)) {
                 Some(br) => (Some(br), arena.sibling(br, 1)),
                 None => (None, before),
             };
@@ -509,7 +515,7 @@ impl<'s> Edit<'s, '_> {
         let place = insertion_point(realm(scope, self.cid), caret);
         let said = crate::rendered::with_engine_in(scope, self.cid, |engine, arena, _| engine.page_white_space(arena, place.0)).flatten();
         if said.is_some_and(|ws| !matches!(ws, "normal" | "nowrap")) {
-            let (text, end) = self.text(scope, place, &[0x0A], false)?;
+            let (text, end) = self.text(scope, place, &[0x0A], false, None)?;
             let arena = realm(scope, self.cid);
             if end as usize == arena.get(text)?.data.len() && line_edge(arena, text, true) == Edge::Block {
                 let parent = arena.parent_of(text)?;
