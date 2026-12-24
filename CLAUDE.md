@@ -382,10 +382,41 @@ Firefox 162, but for those that give a date:
   `<span>` there; `outdent` removes a `<blockquote>` whatever its attributes; a
   list inserted in an `<li>` becomes its siblings, and a sublist stays in its
   item; what is typed over bold text, or once it is deleted, is bold.
+- A `javascript:` URL's navigation ends no other, where HTML's ends the one under
+  way; of two that return strings the first makes the document (whatwg/html#2590,
+  #12120).
+- A click on a button or an input with nothing to do follows the link it is in,
+  where HTML has one activation target (whatwg/html#1567) — but not a click a
+  label passed on to it, nor a user's on a file or colour input, where the two
+  part.
+- `focus()` scrolls nothing along an axis the element is shown on, where HTML
+  centres it all the same; a textarea also scrolls to its caret. `blur()` in a
+  frame leaves the focus in the frame's document, not the top one's.
+- A fragment's element is looked for once more after `DOMContentLoaded`, where
+  HTML stops as the parser does.
+- Each control is validated as its turn comes, where HTML collects the invalid
+  ones before the first `invalid`.
+- A document is unloaded before its frames, those in the order they were made
+  (`beforeunload` in that order too), where HTML unloads the frames first.
+- `window.open()` in a `pagehide` or `visibilitychange` handler opens a window as
+  the page goes on to a new entry, where HTML returns null; as the document is
+  replaced in its entry, reloaded or traversed from, the two part, so null.
+  `open(url)` asks no `beforeunload` of the pop-up's initial `about:blank`, and a
+  window no script opened that navigated itself with `open(url, '_self')` has no
+  `opener` in the next document.
+- `document.close()` fires `DOMContentLoaded`, and `stop()` the loads it lets go,
+  before they return, where HTML queues tasks.
+- A page its own CSP sandboxes loads under a cross-origin opener policy, where
+  HTML has a network error (whatwg/html#8481).
+- `tabIndex` of `<audio>` and `<video>` is 0, HTML's -1;
+  `document.activeElement` is null with no body, HTML's the root element; a
+  form's own keys are its indices, where Web IDL adds its controls' names.
 
 **Kept to the text, against both engines**, by the first exception: an iframe
 removed from the page fires no `pagehide`, `visibilitychange` or `unload`
-(whatwg/html#10194: Chromium is trying the text's way; 2026-12-24).
+(whatwg/html#10194: Chromium is trying the text's way; 2026-12-24); and a
+`commandfor` button in a form, untyped or a reset one, has no target popover
+(whatwg/html#12184, crbug.com/530875852, bugzil.la/2051243).
 
 ## 2. No library-shaped hacks
 
