@@ -968,6 +968,13 @@ RSpec.describe 'native layout L2 text-block' do
     expect_layout('<div style="font:16px/1.2 monospace"><div style="font-size:smaller;line-height:1.2">b</div></div>')
   end
 
+  # HTML's UA sheet gives `sub` and `sup` a `line-height: normal` (§15.3.4), which neither Chrome nor Firefox does: the
+  # line's own is inherited.
+  it 'sets a sub and a sup in the line-height around them' do
+    expect_layout('<div style="line-height:40px">aa <sup>big</sup> cc <sub>low</sub> dd</div><p>z</p>')
+    expect_layout('<div style="line-height:12px">aa <sup>big</sup> cc <sub>low</sub> dd</div><p>z</p>')
+  end
+
   it 'matches a fixed line-height with mixed font metrics (ascent/descent line box)' do
     # A LENGTH line-height does not scale per run, so the taller 28px run's ascent grows the line box
     # past the 40px line-height — max(ascent)+max(descent), not max(line-height). Diverges unless native
