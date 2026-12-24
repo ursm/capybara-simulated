@@ -229,7 +229,7 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
             }
             if r.came == Came::NetworkError && defer && !plugin {
                 let arena = realm(scope, cid);
-                let error = ErrorDocument { url: r.url.clone(), sandbox: arena.take_frame_sandbox(container), source: arena.take_frame_source(container) };
+                let error = ErrorDocument { url: r.url.clone(), target: arena.take_frame_target(container), source: arena.take_frame_source(container) };
                 arena.take_frame_src_url(container);
                 arena.keep_error_document(container, error);
                 return Ok(code(scope, FRAME_ERROR, 0.0));
@@ -264,12 +264,12 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
     }
     // The document's origins and sandboxing flags, as this realm — its creator's — makes them.
     let arena = realm(scope, cid);
-    // (…the sandboxing its initial about:blank document is made with the container's as it stands, which leaves the
+    // (…what its initial about:blank document takes of the container as the container stands, which leaves the
     // navigation its own: HTML "create a new child navigable")
-    let sandbox = match &error_document {
-        Some(error) => error.sandbox.clone(),
-        None if initial => arena.frame_sandbox(container),
-        None => arena.take_frame_sandbox(container),
+    let target = match &error_document {
+        Some(error) => error.target.clone(),
+        None if initial => arena.frame_target(container),
+        None => arena.take_frame_target(container),
     };
     // (…and the policy container of the document that began its navigation, where another than this one did: a sibling
     // frame's script, a link targeting it — `take_frame_source` — which a document of a local URL clones; the CSP-derived
@@ -280,13 +280,16 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
         None if initial => None,
         None => arena.take_frame_source(container),
     };
-    let mut created = crate::realm_location::frame_origins(arena, cid, &r.url, sandbox.as_deref(), r.csp.as_deref());
+    let mut created = crate::realm_location::frame_origins(arena, cid, &r.url, target.sandbox.as_deref(), r.csp.as_deref());
     if r.opaque {
         created.document = Some("null".to_owned());
     }
-    // The response is in: the URL the navigation started with let go of.
+    // The response is in: the URL the navigation started with let go of — and the entry it takes up, whose classic history
+    // API state the document starts with and whose controls' state it is given (v8_runtime.rb `load_frame_document`).
+    let mut restores = None;
     if !initial {
         arena.take_frame_src_url(container);
+        restores = arena.take_frame_restores(container);
     }
     // The URL its location reports — about:srcdoc for a srcdoc, about:blank for none and for a javascript: URL's, whose
     // result's document keeps its initial one's — and the base URL an about: one inherits from its creator, this
@@ -350,17 +353,27 @@ fn frame_response<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::
         ("location_origin", text_or_null(scope, created.location)),
         ("about_base", text_or_null(scope, base.as_deref())),
         ("frame_sandbox", v8::Integer::new_from_unsigned(scope, created.sandbox).into()),
+        ("frame_policy", text(scope, target.referrer_policy)),
         ("referrer", text_or_null(scope, r.referrer.as_deref())),
         ("initiator", source),
         ("response", v8::Array::new_with_elements(scope, &response).into()),
     ];
     let init = record(scope, &init);
+    let (history_state, form_state) = match restores {
+        Some((_, data)) => {
+            let state = state_or_null(scope, data.state());
+            (v8::Array::new_with_elements(scope, &[state]).into(), state_or_null(scope, data.form_state()))
+        }
+        None => (v8::null(scope).into(), v8::null(scope).into()),
+    };
     let load = [
         ("url", text(scope, &href)),
         ("body", r.body),
         ("jsUrlSource", text_or_null(scope, r.javascript.as_deref())),
         ("clientId", text_or_null(scope, r.client_id.as_deref())),
         ("keepsWindow", v8::Boolean::new(scope, keeps).into()),
+        ("historyState", history_state),
+        ("formState", form_state),
         ("init", init),
     ];
     let load = record(scope, &load);
@@ -373,6 +386,14 @@ fn record<'s>(scope: &mut v8::PinScope<'s, '_>, fields: &[(&str, v8::Local<'s, v
     let values: Vec<_> = fields.iter().map(|&(_, v)| v).collect();
     let null = v8::null(scope).into();
     v8::Object::with_prototype_and_properties(scope, null, &keys, &values).into()
+}
+
+// A session history entry's serialized state, null for none.
+fn state_or_null<'s>(scope: &mut v8::PinScope<'s, '_>, state: Option<&[u8]>) -> v8::Local<'s, v8::Value> {
+    match state {
+        Some(state) => crate::dom::u8_array(scope, state.to_vec()),
+        None => v8::null(scope).into(),
+    }
 }
 
 // The `data:` or `blob:` URL a build's `source` is of, its content carried or not — none of any other.
@@ -407,13 +428,17 @@ fn navigate<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Functi
     let node = arena.get(container);
     let dest = crate::frame_navigation::destination(arena, container);
     let policy = node.map_or("", crate::url_ops::referrer_policy_attribute);
-    let sandbox = arena.frame_sandbox(container);
+    let sandbox = arena.frame_target(container).sandbox;
     let activated = arena.frame_navigation_activated(container);
     let active = arena.frame_realm(container);
     let reloaded = active.filter(|_| reload);
     // (…a reload's made by the document reloading, referred as its entry's request was: session_history.rs
     // `frame_reload_referrer` — another's by the container's document, under the policy its `referrerpolicy` sets)
-    let referrer = reloaded.map(|id| crate::session_history::frame_reload_referrer(arena, id));
+    // (…and one that takes up its session history entry's as that entry's was: `RealmArena::frame_restores`)
+    let (referrer, kept_origin) = match reloaded {
+        Some(id) => (Some(crate::session_history::frame_reload_referrer(arena, id)), crate::session_history::frame_kept_origin(arena, id)),
+        None => arena.frame_restores(container).map_or((None, None), |(_, data)| (data.referred(true), data.text("origin").map(str::to_owned))),
+    };
     let embedder = arena.csp_request_check();
     let controlled = crate::dom::dom(scope).arena.sw_may_control_navigation(cid, Some(container));
     // (…the host's request of it, by name: host_fns.rb `frameNavigationFetch`)
@@ -433,6 +458,7 @@ fn navigate<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Functi
         ("containerRealm", v8::Integer::new(scope, cid).into()),
         ("referrerPolicy", text(scope, policy)),
         ("initiatorRealm", reloaded.map_or_else(|| v8::null(scope).into(), |id| v8::Integer::new(scope, id).into())),
+        ("keptOrigin", text_or_null(scope, kept_origin.as_deref())),
         ("sandbox", text_or_null(scope, sandbox.as_deref())),
         ("activated", v8::Boolean::new(scope, activated).into()),
         ("replacesRealm", active.map_or_else(|| v8::null(scope).into(), |id| v8::Integer::new(scope, id).into())),

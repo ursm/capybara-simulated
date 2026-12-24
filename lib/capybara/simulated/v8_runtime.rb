@@ -1380,7 +1380,8 @@ module Capybara
       # nid: a new realm's, linked to its navigable), 'margins' what it gives its body; 'init' what the engine makes its
       # document of (document_init.rs: its type, its origins, its base URL, its sandboxing, its referrer, the fields of its
       # response, its initiator's policy container, whether it is a PDF's viewer), 'status' and 'headers' a host fetch's; 'clientId' the
-      # client its navigation reserved; 'jsUrlSource' a `javascript:` URL's script, 'historyState' a traversal's `[state]`.
+      # client its navigation reserved; 'jsUrlSource' a `javascript:` URL's script, 'historyState' a traversal's `[state]`
+      # and 'formState' what its controls were left as.
       def create_frame_realm(parent_ctx, load)
         parent_id, link = load['parent'].to_i, load['container']
         realm = parent_ctx.create_context
@@ -1481,6 +1482,7 @@ module Capybara
           # window's (`create_window_realm`).
           retarget_window_proxies(retarget_from, realm.id) if retarget_from >= 0
         end
+        V8Runtime.engine_call(realm, 'restoreFormState', load['formState']) if load['formState']
         # (…its service-worker client record made as it was created — bridge.entry.js `initializeDocument` — a navigation's
         # reserved one let go of where it made none)
         @browser.sw_document_loaded(realm.id)

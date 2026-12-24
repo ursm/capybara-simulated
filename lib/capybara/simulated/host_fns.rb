@@ -54,7 +54,7 @@ module Capybara
         'recordFrameNav'               => ->(b, realm, url, srcdoc, replace) { b.commit_frame_entry(realm.to_i, url, srcdoc: srcdoc, replace: replace == true); nil },
         # …and the outgoing document unloaded (its realm alive still): the entry takes its form state as its pagehide /
         # unload handlers left it.
-        'frameUnloaded'                => ->(b, realm) { b.frame_document_unloaded(realm.to_i); nil },
+        'frameUnloaded'                => ->(b, realm, traversable, id) { b.frame_document_unloaded(realm.to_i, traversable.to_i, id.to_i); nil },
         'setTimersActive'              => ->(b, active) { b.timers_active = !!active; nil },
         'navigationTurnQueued'         => ->(b) { b.navigation_turn_queued = true; nil },
         'getDocumentCookie'            => ->(b, url, context) { b.document_cookie(url.to_s, context) },
@@ -76,7 +76,7 @@ module Capybara
         # browsing context group a realm of this isolate (its number), one without its opener a browsing context group of
         # its own (nil). `opener` is the opener's realm id (for wiring window.opener), `made` the window as the engine says
         # it is made.
-        'windowOpen'                   => ->(b, opener, made) { b.open_child_window(opener, made) },
+        'windowOpen'                   => ->(b, opener, made, source) { b.open_child_window(opener, made, source) },
         # A `target=_blank`/named link/area activation from a frame or window realm: a new auxiliary window opened (the
         # realm's VM isn't rebuilt — a fresh window is). `opener` = rel=opener (target=_blank defaults to noopener).
         'openAuxFromRealm'             => lambda {|b, r|
@@ -176,6 +176,7 @@ module Capybara
               container_realm:  r['containerRealm'],
               referrer_policy:  r['referrerPolicy'],
               initiator_realm:  r['initiatorRealm'],
+              kept_origin:      r['keptOrigin'],
               sandbox:          [r['sandbox']],
               user_activated:   r['activated'] == true,
               replaces_realm:   r['replacesRealm']

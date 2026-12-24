@@ -558,4 +558,67 @@ RSpec.describe 'the joint session history' do
       expect(session.evaluate_script('w.location.pathname')).to eq('/b')
     end
   end
+
+  # A History's members act on its own document whichever realm's they are, and throw the exceptions of the realm they
+  # are of (Web IDL: a DOMException is created in the current realm; Chrome 159 and Firefox 162, measured 2026-12-24).
+  it "acts on the document of the History a member of another realm's is called on" do
+    session.visit '/top'
+    expect(session.evaluate_script(<<~JS)).to eq([true, '/pushed', 2, '/top', *['caller'] * 3])
+      (() => {
+        const frame = frames[0], own = frame.history, h = History.prototype;
+        const thrower = (f) => { try { f(); return 'none' } catch (e) { return e instanceof DOMException ? 'caller' : e instanceof frame.DOMException ? 'frame' : String(e) } };
+        h.pushState.call(own, {a: 1}, '', 'pushed');
+        const made = [own.state instanceof frame.Object, frame.location.pathname, history.length, location.pathname];
+        const thrown = [thrower(() => h.pushState.call(own, () => 1, '')), thrower(() => h.replaceState.call(own, 1, '', 'http://other.test/'))];
+        document.querySelector('iframe').remove();
+        return [...made, ...thrown, thrower(() => h.go.call(own, 0))];
+      })()
+    JS
+  end
+
+  # The initial about:blank's entry is replaced by its pushes, but the document its `javascript:` `src` came to is another
+  # one, whose pushes are steps (Chrome and Firefox, measured 2026-12-24 — but that Firefox throws on the push of a frame
+  # whose `javascript:` `src` came to nothing).
+  it "steps by the push of the document a frame's javascript: src made, not by its initial about:blank's" do
+    session.visit '/b'
+    # (…its window read before the `src` is navigated to, or not)
+    cases   = ['', 'about:blank', 'about:blank#a', 'javascript:void 0', 'javascript:"<p>made"'].product([false, true])
+    lengths = cases.map {|src, read|
+      session.evaluate_async_script(<<~JS, src, read)
+        const [src, read, done] = arguments, frame = document.createElement('iframe');
+        if (src) frame.src = src;
+        document.body.append(frame);
+        if (read) frame.contentWindow.document;
+        setTimeout(() => {
+          const before = history.length;
+          frame.contentWindow.history.pushState(1, '');
+          done(history.length - before);
+        }, 50);
+      JS
+    }
+    expect(lengths).to eq([0, 0, 0, 0, 0, 0, 0, 0, 1, 1])
+  end
+
+  # …nor is about:blank navigated to after it, whether a script looked into the frame before or not, or the document a script
+  # of its own opened its initial one as (HTML document open steps) — Chrome and Firefox, measured 2026-12-24.
+  it 'steps by the push of a frame navigated to about:blank again, or whose own script opened its document' do
+    session.visit '/b'
+    lengths = ['src', 'read', 'open'].map {|how|
+      session.evaluate_async_script(<<~JS, how)
+        const [how, done] = arguments, frame = document.createElement('iframe');
+        document.body.append(frame);
+        setTimeout(() => {
+          if (how === 'read') frame.contentDocument;
+          if (how === 'open') frame.contentWindow.setTimeout('document.write("x"); document.close()', 0);
+          else frame.src = 'about:blank';
+          setTimeout(() => {
+            const before = history.length;
+            frame.contentWindow.history.pushState(1, '');
+            done(history.length - before);
+          }, 50);
+        }, 50);
+      JS
+    }
+    expect(lengths).to eq([1, 1, 1])
+  end
 end

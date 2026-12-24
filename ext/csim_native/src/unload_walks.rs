@@ -101,7 +101,9 @@ pub(crate) enum Teardown {
     // but where (`unloaded`) a document above it is unloading, whose descendants HTML "unload a document and its
     // descendants" unloads first (Chrome alike).
     Destroyed { unloaded: bool },
-    // The page's or a window's, which the host navigates or closes: its documents unloaded, their realms the host's.
+    // The page's or a window's, which the host navigates or closes: its documents unloaded, their realms the host's — its
+    // frames' controls' state kept for a traversal back to take up (session_history.rs `left_frame_entry`), its own the
+    // host's to keep.
     Host,
 }
 // …by the number the bindings ask it with (dom-nodes.js).
@@ -290,7 +292,11 @@ impl RealmArena {
         if disposing.is_none() {
             if let Some(realm) = self.walk_next(id) {
                 let events = teardown != Teardown::Destroyed { unloaded: false };
-                let save = realm == root && matches!(teardown, Teardown::Navigated | Teardown::WindowKept);
+                let save = match teardown {
+                    Teardown::Navigated | Teardown::WindowKept => realm == root,
+                    Teardown::Host => realm != root,
+                    Teardown::Destroyed { .. } => false,
+                };
                 return Some((realm, if events { STEP_EVENTS } else { 0 } | if save { STEP_SAVE } else { 0 }));
             }
             // (…the root's WindowProxies kept where its container still stands once its handlers have run: a frame
@@ -696,7 +702,7 @@ mod tests {
         // (…the host's: unloaded, nothing disposed)
         let (mut arena, _) = page();
         let id = arena.begin_teardown(0, Teardown::Host);
-        assert_eq!(steps(&mut arena, id), vec![(3, STEP_EVENTS), (2, STEP_EVENTS), (1, STEP_EVENTS), (0, STEP_EVENTS)]);
+        assert_eq!(steps(&mut arena, id), vec![(3, STEP_EVENTS | STEP_SAVE), (2, STEP_EVENTS | STEP_SAVE), (1, STEP_EVENTS | STEP_SAVE), (0, STEP_EVENTS)]);
         arena.end_walk(id);
     }
 

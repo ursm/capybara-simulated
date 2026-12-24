@@ -27,6 +27,9 @@ pub(crate) struct RealmLocation {
     // Its document's active sandboxing flag set (sandbox.rs), which every frame it makes inherits — its origin a NEW
     // opaque one where that has the sandboxed origin flag.
     pub(crate) sandbox: u32,
+    // Its document's internal ancestor origin objects list (`ancestor_origins`): each one's serialization, and the key it is
+    // matched by, none for a masked one's new opaque origin.
+    ancestors: Vec<(String, Option<String>)>,
     // Whether its browsing context group is cross-origin isolated (`setCrossOriginIsolation`), and whether its agent
     // cluster is keyed by its origin, not its site, once its document's agent is obtained (`origin_keyed_cluster`) — and
     // a worker's agent cluster key, the one the host gives it (`setAgentClusterKey`): a dedicated one's its owner's, a
@@ -65,6 +68,7 @@ impl Default for RealmLocation {
             domain: None,
             origin_record: new_origin_record(),
             sandbox: 0,
+            ancestors: Vec::new(),
             cross_origin_isolated: false,
             worker_secure: None,
             origin_keyed: None,
@@ -171,6 +175,10 @@ impl RealmLocation {
         }
         let key = if keyed { key } else { site(&key).unwrap_or(key) };
         format!("{group}|{key}")
+    }
+    // Its document's ancestor origins list: its ancestors' origins, serialized, the nearest first.
+    pub(crate) fn ancestor_origins(&self) -> Vec<String> {
+        self.ancestors.iter().map(|(origin, _)| origin.clone()).collect()
     }
     // The fragments to look for the target element by: the target fragment as it stands, then percent-decoded and UTF-8
     // decoded (the one when they say the same) — none for an empty fragment.
@@ -314,8 +322,9 @@ pub(crate) fn popup_origins(arena: &mut RealmArena, cid: i32) -> Creation {
     let flags = crate::sandbox::popup_flags(arena.location.sandbox);
     creation(arena, cid, "", flags)
 }
-// `[document, location, sandbox]` of a `Creation`, each origin null for its URL's.
-fn creation_value<'s>(scope: &mut v8::PinScope<'s, '_>, created: Creation) -> v8::Local<'s, v8::Value> {
+// `[document, location, sandbox]` of a `Creation`, each origin null for its URL's, then the referrer policy `policy` of its
+// container.
+fn creation_value<'s>(scope: &mut v8::PinScope<'s, '_>, created: Creation, policy: &str) -> v8::Local<'s, v8::Value> {
     let mut items: Vec<v8::Local<v8::Value>> = Vec::new();
     for text in [created.document.as_deref(), created.location] {
         items.push(match text.and_then(|t| v8::String::new(scope, t)) {
@@ -324,16 +333,19 @@ fn creation_value<'s>(scope: &mut v8::PinScope<'s, '_>, created: Creation) -> v8
         });
     }
     items.push(v8::Integer::new_from_unsigned(scope, created.sandbox).into());
+    items.push(v8::String::new(scope, policy).unwrap().into());
     v8::Array::new_with_elements(scope, &items).into()
 }
-// __dom.frameOrigins(url, sandbox, csp) -> `frame_origins`.
+// __dom.frameOrigins(containerNid, url) -> `frame_origins` of the document the container's navigation makes at `url`, of
+// what the navigation took of the container as it began — which that document takes (`take_frame_target`).
 fn frame_origins_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let text = |scope: &mut v8::PinScope<'_, '_>, i: i32| (!args.get(i).is_null_or_undefined()).then(|| args.get(i).to_rust_string_lossy(scope));
-    let url = text(scope, 0).unwrap_or_default();
-    let (sandbox, csp) = (text(scope, 1), text(scope, 2));
+    let Some(container) = nid_arg(scope, &args, 0) else { return };
+    let url = args.get(1).to_rust_string_lossy(scope);
     let cid = realm_id(scope);
-    let created = frame_origins(realm(scope, cid), cid, &url, sandbox.as_deref(), csp.as_deref());
-    let value = creation_value(scope, created);
+    let arena = realm(scope, cid);
+    let target = arena.take_frame_target(container);
+    let created = frame_origins(arena, cid, &url, target.sandbox.as_deref(), None);
+    let value = creation_value(scope, created, target.referrer_policy);
     rv.set(value);
 }
 // The origins and sandboxing (`Creation`) of the about:blank document a navigation the document of realm `initiator`
@@ -379,13 +391,16 @@ pub(crate) fn seed_top_level_document(scope: &mut v8::PinScope<'_, '_>, cid: i32
     location.set_sandbox(flags);
     location.set_document_origin(document);
     location.origin_override = location_origin;
+    location.ancestors = Vec::new();
 }
 // …a frame's: its sandboxing flags `sandbox` (its container's and its creator's: `frame_origins`), its origin `origin`
 // (none: its URL's) — a tuple one inherited from realm `parent`'s document the record that one is (`inherit_origin`), its
 // domain with it — and its location's `location_origin` (none: its URL's), sandboxed by its policy container's CSP list
 // `csp` too, as a top-level document's is: the final sandboxing flag set the navigable's with the policy container's
-// CSP-derived ones, a new opaque origin where they say so (`set_sandbox`).
-pub(crate) fn seed_frame_document(scope: &mut v8::PinScope<'_, '_>, cid: i32, parent: i32, sandbox: u32, origin: Option<String>, location_origin: Option<String>, csp: Option<&str>) {
+// CSP-derived ones, a new opaque origin where they say so (`set_sandbox`) — and its ancestors' origins, masked by its
+// container's referrer policy `policy`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn seed_frame_document(scope: &mut v8::PinScope<'_, '_>, cid: i32, parent: i32, sandbox: u32, policy: &str, origin: Option<String>, location_origin: Option<String>, csp: Option<&str>) {
     let arena = realm(scope, cid);
     arena.location.set_sandbox(sandbox);
     let inherits = origin.is_some();
@@ -399,6 +414,25 @@ pub(crate) fn seed_frame_document(scope: &mut v8::PinScope<'_, '_>, cid: i32, pa
         let flags = arena.location.sandbox | added;
         arena.location.set_sandbox(flags);
     }
+    let own = arena.location.origin_key(cid);
+    let ancestors = arena.realm_state_mut(parent).map(|p| ancestor_origins(&mut p.location, parent, &own, policy)).unwrap_or_default();
+    arena.location.ancestors = ancestors;
+}
+// HTML's internal ancestor origin objects list creation steps, of a document of origin key `own` in a frame of realm
+// `parent`'s document, whose container's referrer policy is `policy`: that document's origin, then its ancestors' — it and
+// those nearest that are same origin with it masked, each a new opaque origin, where the policy is "no-referrer", or
+// "same-origin" for a document of another origin.
+fn ancestor_origins(parent: &mut RealmLocation, realm: i32, own: &str, policy: &str) -> Vec<(String, Option<String>)> {
+    let key = parent.origin_key(realm);
+    let mut masked = policy == "no-referrer" || (policy == "same-origin" && key != own);
+    let nearest = (parent.origin().to_owned(), Some(key.clone()));
+    std::iter::once(&nearest)
+        .chain(&parent.ancestors)
+        .map(|ancestor| {
+            masked = masked && ancestor.1.as_ref() == Some(&key);
+            if masked { ("null".to_owned(), None) } else { ancestor.clone() }
+        })
+        .collect()
 }
 // __dom.sandboxed(flag, nid) -> whether the document of the realm node `nid` is in — the calling realm's for null — is
 // sandboxed by `flag`, one of sandbox.rs's the bindings ask (document-origin.js `SANDBOXED_*`): against scripts
@@ -1020,6 +1054,34 @@ mod tests {
         assert_eq!(origins(&mut arena, "", None, None), (Some("null".to_owned()), Some("null")));
         // (…what this document restricts restricted still, whatever the frame's attribute lifts)
         assert!(frame_origins(&mut arena, 0, "", Some("allow-forms"), None).sandbox & crate::sandbox::FORMS != 0);
+    }
+
+    // …the example of HTML's "ancestor origins", a.test in b.test in a.test in c.test: a container's policy masks its
+    // document and the nearest of the same origin, none past one of another.
+    #[test]
+    fn ancestor_origins_are_masked_by_a_containers_policy() {
+        let of = |parent: &RealmLocation, policy: &str, href: &str| {
+            let mut location = at(href);
+            location.ancestors = ancestor_origins(&mut at_with(parent), 1, &at(href).origin_key(2), policy);
+            location
+        };
+        fn at_with(parent: &RealmLocation) -> RealmLocation {
+            let mut location = at(parent.href());
+            location.ancestors = parent.ancestors.clone();
+            location
+        }
+        let (a, b, c) = ("http://a.test", "http://b.test", "http://c.test");
+        let top = at(a);
+        let child = of(&top, "", b);
+        assert_eq!(child.ancestor_origins(), [a]);
+        let grandchild = of(&child, "", a);
+        assert_eq!(grandchild.ancestor_origins(), [b, a]);
+        assert_eq!(of(&grandchild, "no-referrer", c).ancestor_origins(), ["null", b, a]);
+        let masked = of(&of(&top, "no-referrer", b), "", a);
+        assert_eq!(masked.ancestor_origins(), [b, "null"]);
+        assert_eq!(of(&of(&top, "", a), "no-referrer", b).ancestor_origins(), ["null", "null"]);
+        assert_eq!(of(&of(&top, "", a), "same-origin", a).ancestor_origins(), [a, a]);
+        assert_eq!(of(&of(&top, "", a), "same-origin", b).ancestor_origins(), ["null", "null"]);
     }
 
     #[test]

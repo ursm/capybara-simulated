@@ -469,9 +469,10 @@ RSpec.describe 'Sandboxing' do
   end
 
   # The window `open()` chooses is the one the page holds for that navigable — a sibling frame's its container's realm's
-  # — and a top-level navigation it makes from a frame refers as that frame, as a `target=_top` link's does (Chrome,
-  # measured).
-  it "returns the page's own window for the frame open() chooses, and refers as the frame that called it" do
+  # — and a top-level navigation it makes from a frame refers as the document whose script called it (HTML "window open
+  # steps": "Let sourceDocument be the entry global object's associated Document"; Chrome 159 and Firefox 162, measured
+  # 2026-12-24): the page's that calls the frame's `open`, the frame's its own.
+  it "returns the page's own window for the frame open() chooses, and refers as the document whose script called it" do
     referers = []
     s = simulated_session(lambda {|env|
       case env['PATH_INFO']
@@ -488,7 +489,10 @@ RSpec.describe 'Sandboxing' do
     JS
     s.execute_script("document.getElementById('f').contentWindow.open('/landed', '_top')")
     expect(s).to have_css('#at')
-    expect(referers).to eq(['http://www.example.com/frame'])
+    s.visit '/'
+    s.within_frame('f') { s.execute_script("open('/landed', '_top')") }
+    expect(s).to have_css('#at')
+    expect(referers).to eq(%w[http://www.example.com/ http://www.example.com/frame])
   end
 
   # …and navigates it as its own location would be: a javascript: URL evaluated there (a same-origin one), a window

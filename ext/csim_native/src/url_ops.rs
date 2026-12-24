@@ -640,6 +640,11 @@ pub(crate) fn set_part(url: &mut Url, part: &str, value: &str) -> bool {
     }
 }
 
+// Whether a URL is a `javascript:` one — absolute, as every such one is.
+pub(crate) fn is_javascript_url(url: &str) -> bool {
+    ada_url::Url::parse(url, None).is_ok_and(|u| u.protocol() == "javascript:")
+}
+
 // The script a `javascript:` URL runs (HTML "evaluate a javascript: URL"): its serialization with the scheme taken off,
 // percent-decoded and UTF-8 decoded — an escape that is no UTF-8 U+FFFD, a `%` without two hex digits after it itself.
 pub(crate) fn javascript_url_source(href: &str) -> String {

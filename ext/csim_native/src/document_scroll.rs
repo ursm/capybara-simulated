@@ -2,8 +2,8 @@
 // load's once its parser stops — and the scroll position data a session history entry keeps of its document
 // (session_history.rs `KeptScroll`), which a traversal and a reload restore. The VIEWPORT's alone: a document made again
 // restores no scroller of its own, which Firefox does not either (measured 2026-12-24; Chrome shows the document it kept,
-// its scrollers where they were), nor does a traversal within a document (Chrome and Firefox). Nor its frames, whose
-// navigables and their entries are made anew with it, where both browsers show each where it was: a gap.
+// its scrollers where they were), nor does a traversal within a document (Chrome and Firefox). Each of its frames comes back
+// to the entry it was left at (session_history.rs `Traversable::adopt`), and so to where that was scrolled.
 
 use crate::dom::{dom, realm, realm_id, NodeId, RealmArena};
 use crate::scroll_boxes::{scroll_box, viewport_box};

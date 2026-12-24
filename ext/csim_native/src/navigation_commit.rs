@@ -317,6 +317,7 @@ impl Commit {
     fn commit(&mut self, origin: Option<&str>) {
         let active = self.history.active(0);
         self.history.start_with_state_of(None);
+        self.history.set_restores(matches!(self.handling, Handling::Traverse(..)));
         if self.handling.replays() {
             let Some(id) = self.replayed() else { return };
             if let Handling::Traverse(step, _) = self.handling {
@@ -384,6 +385,7 @@ impl Commit {
                 self.history.commit_frame_navigation(self.nav, token, redirect, data);
             }
             None => {
+                self.history.frame_made_again(self.nav, self.traverses);
                 if let Some(id) = self.replayed() {
                     self.made_again(id, origin);
                 }

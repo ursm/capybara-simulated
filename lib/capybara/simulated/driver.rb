@@ -865,7 +865,8 @@ module Capybara
       # may close, not the driver's `open_new_window`: HTML "is created by web content", its traversable's)
       # (…`element_policy` the referrer policy the element that opened it sets — a link's `referrerpolicy`, `noreferrer`'s
       # `no-referrer` — '' for its document's own: the engine refers by that document under it, Browser#navigation_initiator)
-      def open_aux_window(url = nil, made:, source: nil, realm: nil, activated: true, blob_snapshot: nil, post: nil, element_policy: '',
+      # (…`initiator` the realm of the document its navigation is by, `realm`'s, its opener's, but for a script of another's)
+      def open_aux_window(url = nil, made:, source: nil, realm: nil, initiator: realm, activated: true, blob_snapshot: nil, post: nil, element_policy: '',
                           form_check: nil, by_script: true, planned: false)
         opener, name, sandbox = made.values_at('opener', 'name', 'sandbox')
         about_blank = url.to_s.empty? || Native.about_blank_url(url.to_s)
@@ -881,6 +882,7 @@ module Capybara
             url.to_s,
             name:            name.to_s,
             opener_realm:   realm.to_i,
+            initiator:      initiator.to_i,
             planned:        planned,
             element_policy: element_policy,
             activated:      activated
@@ -917,7 +919,7 @@ module Capybara
         unless about_blank
           plan = {
             source:          source,
-            initiator_realm: realm,
+            initiator_realm: initiator,
             element_policy:  element_policy,
             form_check:      form_check,
             user_activated:  activated
@@ -935,7 +937,8 @@ module Capybara
       # A new window of `host`'s browsing context group, opened by the document of its realm `opener_realm`, in its
       # isolate: its initial about:blank of its creator's origin and base URL, named `name` — at `url` where that is
       # about:blank or none (Browser#initial_document_at), its initial about:blank still — or, opened for another, that
-      # navigation, by the same document, its source snapshot's activation `activated`: planned for the window, which its event loop takes as a task of its own
+      # navigation, by the document of its realm `initiator`, its source snapshot's activation `activated`: planned for the
+      # window, which its event loop takes as a task of its own
       # (Browser#consume_pending_window_nav) — HTML's window open steps and "follow the hyperlink" both "navigate" the
       # navigable they chose, the rest of which runs in parallel: what the opener queued before it comes first, a zero
       # timer its click handler set before the new document's script (Chrome 158 and Firefox 159: rvw `L01`, `L05`,
@@ -943,7 +946,7 @@ module Capybara
       # `javascript:` URL's run as the window's own task (location_navigation.rs `navigateFrom`) — under the referrer policy a
       # hyperlink set (`element_policy`), a script's `open()` its document's. Its handle returned, nil where the isolate
       # made no realm for it.
-      private def open_realm_window(host, url, name:, opener_realm:, planned:, element_policy:, activated:)
+      private def open_realm_window(host, url, name:, opener_realm:, initiator:, planned:, element_policy:, activated:)
         realm = host.open_window_realm(name: name, opener_realm_id: opener_realm)
         return unless realm
 
@@ -951,7 +954,7 @@ module Capybara
         if url.empty? || Native.about_blank_url(url)
           host.initial_document_at(realm, url)
         else
-          host.plan_window_realm_navigation(realm, url, opener_realm, activated == true, planned ? '' : element_policy.to_s)
+          host.plan_window_realm_navigation(realm, url, initiator, activated == true, planned ? '' : element_policy.to_s)
         end
         window.window_handle
       end
@@ -993,21 +996,27 @@ module Capybara
       # ('' for none): the window a realm of its isolate — its number returned, which the script's `open()` hands out as
       # a WindowProxy of that realm, its navigation, if any, planned as a task of its own — or, without its opener, a
       # Browser of its own, nil returned: `window.open` returns null, its about:blank document a new opaque origin, not
-      # the opener's. (…its navigation referred by the calling document, under `element_policy`: `noreferrer`'s, or '')
-      def open_script_window(source, made, realm:, element_policy:)
+      # the opener's. (…its navigation by the document of realm `initiator`, referred under `element_policy`: `noreferrer`'s,
+      # or '')
+      def open_script_window(source, made, realm:, initiator:, element_policy:)
         handle = open_aux_window(
           made['url'].to_s,
           made:           made,
           source:         source,
           realm:          realm,
+          initiator:      initiator,
           activated:      made['activated'] == true,
           element_policy: element_policy,
           planned:        true
         )
         window = window_browser(handle)
-        # (…its content area the size its features asked for, the default's for a dimension they left at 0)
-        size = made['size']
-        window.set_viewport(size[0] || window.viewport_width, size[1] || window.viewport_height) if size && window
+        # (…a popup window or not, at the position its features asked for, its content area the size they did — the
+        # default's for a dimension they left at 0)
+        if window
+          window.traversable.open_as(made['popup'], *made['position'])
+          size = made['size']
+          window.set_viewport(size[0] || window.viewport_width, size[1] || window.viewport_height) if size
+        end
         window.realm if window.is_a?(RealmWindow)
       end
 

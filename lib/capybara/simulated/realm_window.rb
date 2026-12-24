@@ -83,7 +83,9 @@ module Capybara
       def close!   = host.close_window_realm(key)
       def discard! = host.discard_window_realm(key)
 
-      # The top-level traversable its dialogs are of, by its session history's number (Browser#traversable_id).
+      # Its top-level traversable, and that one's session history's number, which its dialogs are of
+      # (Browser#traversable_id).
+      def traversable    = host.window_traversable(realm!)
       def traversable_id = (r = realm) ? host.traversable_id_of(r) : -1
 
       # ── What it shares with its host: its isolate's busy-ness, the permissions its pages are granted, its cookie jar,

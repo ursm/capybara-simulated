@@ -29,6 +29,8 @@ pub(crate) struct Lifecycle {
     load_fired: bool,
     page_showing: bool,
     pub(crate) completely_loaded: bool,
+    // Its first rendering update came (HTML "has been revealed"): what fired its `pagereveal`, once.
+    pub(crate) revealed: bool,
     // Opened (HTML document open steps) since it was loaded: what is written into it the document "the end" is owed for
     // from then on, whose load its container's follows — but where its mute iframe load flag is set: opened while its
     // container's `load` was being fired, the load its written document comes to fires none at that container.
@@ -65,6 +67,7 @@ impl Default for Lifecycle {
             load_fired: false,
             page_showing: false,
             completely_loaded: false,
+            revealed: false,
             opened: false,
             mute_iframe_load: false,
             load_firing: false,
@@ -265,6 +268,9 @@ fn load_begin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     crate::pointer::set_hovered(arena, doc, None);
     crate::sheet_owners::forget_cascade_key(arena, cid);
     arena.generations.bump(crate::dom::GEN_CASCADE);
+    if arena.document_states.lifecycle(doc).generation() != 0 {
+        arena.document_succeeded(cid);
+    }
     let states = &mut arena.document_states;
     states.load_anew(doc, pending.last_modified);
     let generation = states.next_generation();
@@ -390,6 +396,10 @@ fn open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_
         arena.set_state(doc, state & !crate::dom::STATE_INITIAL_ABOUT_BLANK);
     }
     let own = arena.realm_document(cid) == Some(doc);
+    if own {
+        arena.document_succeeded(cid);
+        crate::session_history::frames_written_anew(arena, cid);
+    }
     // (…the container whose navigable's active document it is, which another's load does not mute)
     let container = arena.live_container(cid).filter(|&c| own && arena.frame_realm(c) == Some(cid));
     let muted = container.is_some_and(|c| arena.frame_nav_has(c, crate::frame_navigation::LOAD_IN_PROGRESS));

@@ -8,6 +8,7 @@ use style::values::generics::length::GenericLengthPercentageOrAuto;
 
 use crate::dom::{dom, nid_arg, realm, realm_id, NodeId, RealmArena};
 use crate::geometry::{box_style, edges, inverse_homography, is_fixed, is_table_box, laid, laid_out_box, rendered_box, scroll_range, scrolled_by, transform_chain, transformed_rect};
+use crate::rendered::Skipped;
 use crate::walk::Side;
 use crate::layout::CLIP_SCROLLS;
 use crate::scroll_boxes::{scroll_holder, scroll_move};
@@ -362,11 +363,17 @@ fn make(scope: &mut v8::PinScope<'_, '_>, cid: i32, moves: Vec<(NodeId, [f64; 2]
 // …And on out through the documents of the navigables this one's is in, to the first not of its origin ("If the Document
 // associated with the element is not same origin with the Document associated with the scrolling box, terminate these
 // steps"): each with the box where it then is in the last one's viewport (`frame_plan`).
+// …And nothing scrolled for an element in contents its page skips — a `hidden=until-found`'s, a closed `<details>`' — which
+// are measured but not shown (Chrome, Firefox): a fragment navigation reveals its target first (document_scroll.rs).
 pub(crate) fn scroll_into_view(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, block: Align, inline: Align) {
     if lay_out_realm(scope, cid).is_err() {
         return;
     }
-    let plan = cssom_plan(realm(scope, cid), id, block, inline);
+    let arena = realm(scope, cid);
+    if Skipped::default().node(arena, id) {
+        return;
+    }
+    let plan = cssom_plan(arena, id, block, inline);
     make(scope, cid, plan);
     let mut inner = cid;
     let mut target = rendered_box(realm(scope, cid), id);

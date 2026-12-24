@@ -111,6 +111,8 @@ struct Machine {
     begun: Option<u64>,
     initiator: Option<Initiator>,
     referrer: Option<(String, String)>,
+    // The initiator origin the session history entry a container's build takes up, or reloads, keeps: the host's.
+    kept_origin: Option<String>,
     // The policy container of the document that initiated it as it began, `(referrer policy, CSP list)` (HTML's source
     // snapshot params' source policy container): the host's, of the initiator's realm (`source_policy`).
     source_policy: Option<(String, Option<String>)>,
@@ -200,7 +202,8 @@ impl Machine {
     // top-level one), `begun` (its ongoing navigation's number, where a plan began it), `initiator` (the initiating
     // document as it is now: browser.rb `navigation_source` — none where it is gone, or none began it — its `referrer`
     // and `policy_container` what its source snapshot params take where the navigation names none), `referrer`
-    // ([referrer source, policy] a plan's source snapshot params took as it began: else the initiator's),
+    // ([referrer source, policy] a plan's source snapshot params took as it began: else the initiator's), `kept_origin`
+    // (a container's whose build makes a session history entry's document again: the initiator origin that one keeps),
     // `source_policy` (likewise, else the initiator's policy container), `activated` (its source snapshot's transient
     // activation), `reload` (a container's reload), `sw` (none where no registration could answer it, else [partition,
     // whether its navigable may be controlled at an HTTPS URL, the top-level site a frame's registration is matched
@@ -277,6 +280,7 @@ impl Machine {
             begun: Option::<u64>::try_convert(get("begun")?)?.filter(|n| *n != 0),
             initiator,
             referrer: Option::<(Option<String>, Option<String>)>::try_convert(referrer)?.map(|(s, p)| (s.unwrap_or_default(), p.unwrap_or_default())),
+            kept_origin: text("kept_origin")?,
             source_policy: Option::<(Option<String>, Option<String>)>::try_convert(source_policy)?.map(|(p, csp)| (p.unwrap_or_default(), csp)),
             activated: get("activated")?.to_bool(),
             reload: get("reload")?.to_bool(),
@@ -353,7 +357,13 @@ impl Machine {
     // - its referrer and policy: a reload's or a traversal's those its entry's request was sent with ("referrer entry's
     //   document state's request referrer, referrer policy entry's document state's request referrer policy"), else those
     //   its source snapshot took — a link's policy over its document's; none of the user's;
-    // - its initiator, whose site Sec-Fetch-Site compares and whose origin its request is of: the initiating document as
+    // - the initiator origin its entry keeps, a script's replay's or a container's build's of an entry, which Sec-Fetch-Site compares in its initiator's place
+    //   ("set request's top-level navigation initiator origin to entry's document state's initiator origin", WPT
+    //   history-traversal/document-state): a page another site's link led to is `cross-site` again as it reloads itself, or
+    //   as a script goes back to it. Firefox 162 alike; Chrome 159 sends the reloading document's, `same-origin`
+    //   (measured 2026-12-24). Where it keeps none — the user's visit made it — the initiator's own, as Chrome's (Firefox's
+    //   `none`);
+    // - its initiator, whose site Sec-Fetch-Site compares else and whose origin its request is of: the initiating document as
     //   it is now (an about:blank one's its creator's), else — that one gone — the URL it referred by; none of a replay no
     //   document began (the user's, "as if navigable navigated itself": its client the navigable's own document,
     //   `client`, whose origin its redirect-taint is walked with and whose cross-site ancestor makes its cookies
@@ -418,6 +428,7 @@ impl Machine {
             referrer: source,
             referrer_policy: policy,
             initiator,
+            kept_initiator: if traversed { None } else { entry_origin.clone().filter(|_| replay).or_else(|| self.kept_origin.clone()) },
             origin,
             origin_null: opaque,
             initiator_cross_site_ancestor: cross_site_ancestor,

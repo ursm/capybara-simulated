@@ -10,8 +10,9 @@
 // The entries here are what the joint history is made of — their steps, their document states, their URLs — and what a
 // replay of one sends and restores (`Data`), which the host gives and reads by the entry's id (browser.rb). A frame's
 // navigable is the id navigables.rs gives it, and that of the page document build it was made under (`rebuilt`): a
-// document the page traverses back to is made again with navigables of its own, which the nested histories its document
-// state kept from before are not (they still count their steps).
+// document the page traverses back to is made again with navigables of its own, each of a frame its parser made taking up
+// the nested history its document state kept of the one in its place (`Traversable::adopt`); any other nested history of
+// before is no navigable's (it still counts its steps).
 
 use std::collections::BTreeSet;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -167,6 +168,17 @@ impl Data {
     pub(crate) fn blob(&self) -> Option<&(Arc<[u8]>, String)> {
         self.blob.as_ref()
     }
+    // …the markup of an about:srcdoc document, the classic history API state it starts with, and its controls' state as it
+    // was last left.
+    pub(crate) fn srcdoc(&self) -> Option<&str> {
+        self.srcdoc.as_deref()
+    }
+    pub(crate) fn state(&self) -> Option<&[u8]> {
+        self.state.as_deref()
+    }
+    pub(crate) fn form_state(&self) -> Option<&[u8]> {
+        self.form_state.as_deref()
+    }
     pub(crate) fn cross_site(&self) -> Option<bool> {
         self.cross_site
     }
@@ -236,8 +248,22 @@ pub(crate) struct Kept(State, u64);
 #[derive(Clone)]
 struct Nested {
     navigable: u32,
+    // …the page document build it is a navigable's in, `GONE` where a navigation within that build made its parent's
+    // document again, and it is none's.
     build: u32,
+    place: Option<FramePlace>,
     entries: Vec<Entry>,
+}
+const GONE: u32 = u32::MAX;
+// Where a frame its document's parser made stands in it: its container's `name`, and how many the parser made of that name
+// before it. What a child navigable is known by when its document is made again — HTML: "A nested history's id … will
+// later contain ways to identify a child navigable across reloads" — as Chrome (a unique name made of the frame's `name`
+// or its position) and Firefox (its position among the document's static children) both know it: a frame a script inserted
+// is none's again (measured 2026-12-24).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) struct FramePlace {
+    pub(crate) name: Vec<u16>,
+    pub(crate) nth: usize,
 }
 
 #[derive(Clone, Default)]
@@ -395,6 +421,8 @@ struct EntrySeed {
     srcdoc: Option<Arc<str>>,
     origin: String,
     container: Option<(String, String)>,
+    // (…where its container stands in its document: `Nested::place`)
+    place: Option<FramePlace>,
 }
 
 #[derive(Default)]
@@ -417,10 +445,16 @@ struct Traversable {
     navigations: FxHashMap<u32, FrameNavigation>,
     navigation_tokens: u64,
     // The page's entry a navigation of its document leaves, noted as it commits another (navigation_commit.rs
-    // `set_leaving`), which takes that document's controls' state as it unloads (`#take_leaving`) — and each of its
-    // frames' a navigation of its document leaves, by that document's realm (`#leave_frame`, `#take_leaving_frame`).
-    leaving: Option<u64>,
+    // `set_leaving`), which takes that document's controls' state as it unloads (`#take_leaving`) — with the step it was
+    // at, which its frames are at as they unload with it (`as_left`) — and each of its frames' a navigation of its
+    // document leaves, by that document's realm (`#leave_frame`).
+    leaving: Option<(u64, i64)>,
     leaving_frames: FxHashMap<i32, u64>,
+    // Whether the page's next document is a traversal's, made again of its entry (navigation_commit.rs) — and, once it is
+    // (`rebuilt`), the navigables whose documents were: the top-level one, and each frame that took up its nested history
+    // (`adopt`), whose own frames take up theirs.
+    restores: bool,
+    restored: FxHashSet<u32>,
     // Each navigable's ongoing navigation (HTML "set the ongoing navigation"), by its number — the one record of it, every
     // way a navigation begins writing it: a location, hyperlink or form navigation planned, a `javascript:` URL's
     // (navigation_plan.rs), a frame's `src` (frame_navigation.rs), the host's own (navigate.rs, `begin_navigation`) —
@@ -475,6 +509,10 @@ struct Traversable {
     // sandboxed document that opened it, where they propagate to the windows it opens), which every document of it is
     // sandboxed by (`popup_sandbox_of`).
     popup_sandbox: u32,
+    // Whether its browsing context is a popup window's (HTML "is popup"), and the position on the screen its window was
+    // opened at: what `window.open`'s features asked for (navigables.rs `popup_requested`, `features_position`).
+    popup: bool,
+    position: [i32; 2],
     // The URL of the document its top-level navigable is at, a traversable a Browser hosts (the page's): the host's to
     // say as a navigation commits a document, its document's own to change by its URL and history update steps
     // (`pushState`, `replaceState`, a fragment navigation: `history_update`) — none before the first, nor for a window
@@ -906,6 +944,10 @@ impl Traversable {
     // …made of `seed` (`EntrySeed`): what its document was made with kept by it where it has none.
     fn seed_entry(&mut self, seed: &EntrySeed) -> Option<u64> {
         let id = self.ensure(seed.nav, seed.parent, &seed.url)?;
+        let build = self.build;
+        if let Some(nested) = self.state.docs.values_mut().flatten().find(|n| n.navigable == seed.nav && n.build == build) {
+            nested.place.clone_from(&seed.place);
+        }
         let entry = self.state.entry_mut(id)?;
         if entry.data.text("referrer").is_none() {
             Arc::make_mut(&mut entry.data).set_text("referrer", seed.referrer.clone());
@@ -935,8 +977,60 @@ impl Traversable {
         let step = parent_list.iter().filter(|e| e.doc == doc).map(|e| e.step).min()?;
         let (id, entry_doc) = (self.mint(), self.mint());
         let entry = Entry { id, step, url: url.to_owned(), doc: entry_doc, data: Default::default() };
-        self.state.docs.entry(doc).or_default().push(Nested { navigable: nav, build, entries: vec![entry] });
+        self.state.docs.entry(doc).or_default().push(Nested { navigable: nav, build, place: None, entries: vec![entry] });
         Some(id)
+    }
+    // Navigable `nav`, a new one of the container at `place` in the document of navigable `parent`, taking up the nested
+    // history of the one that stood there as the document's navigable last left it, where that document was made again by a
+    // traversal (`restored`) — a reload makes its frames anew (Chrome and Firefox: each loads its `src`) — the last of
+    // them where several stood there: its active entry's URL and what its document is made again of. None where there is
+    // none; nor for one a POST made, whose traversal sends none again (navigation_commit.rs `posts_none`): the frame loads
+    // its `src`, the form's page as a rule, where Chrome and Firefox (`no-store`) show an error document in its place.
+    fn adopt(&mut self, nav: u32, parent: u32, place: &FramePlace) -> Option<(String, Arc<Data>)> {
+        if !self.restored.contains(&parent) {
+            return None;
+        }
+        let (build, step) = (self.build, self.state.current);
+        let doc = self.state.current_entry(parent, build)?.doc;
+        let nested = self.state.docs.get_mut(&doc)?.iter_mut().rev().find(|n| n.build != build && n.place.as_ref() == Some(place))?;
+        let entry = active(&nested.entries, step).filter(|e| e.data.post.is_none() && traversable(&e.url, &e.data))?;
+        let made_of = (entry.url.clone(), entry.data.clone());
+        (nested.navigable, nested.build) = (nav, build);
+        self.restored.insert(nav);
+        Some(made_of)
+    }
+    // The document of frame `nav`'s current entry made again within the page document's build, by a traversal or
+    // (`traversed` false) a reload: the nested histories under it no navigable's now — a traversal's taken up by the
+    // frames its parser makes (`adopt`), a reload's by none.
+    fn frame_made_again(&mut self, nav: u32, traversed: bool) {
+        self.restored.remove(&nav);
+        let Some(entry) = self.state.current_entry(nav, self.build) else { return };
+        let mut docs = vec![entry.doc];
+        while let Some(doc) = docs.pop() {
+            for nested in self.state.docs.get_mut(&doc).into_iter().flatten().filter(|n| n.build == self.build) {
+                nested.build = GONE;
+                if !traversed {
+                    nested.place = None;
+                }
+                docs.extend(nested.entries.iter().map(|e| e.doc));
+            }
+        }
+        if traversed {
+            self.restored.insert(nav);
+        }
+    }
+    // `run` with the history as the page's document leaves it (`leaving`): the entry that document is of its navigable's
+    // current one, at the step it was at — none where none is noted. (…held there, as a navigable a traversal left at its
+    // entry is)
+    fn as_left<R>(&mut self, run: impl FnOnce(&mut Self) -> R) -> Option<R> {
+        let left = self.leaving?;
+        let held = self.state.held.insert(TOP, left);
+        let result = run(self);
+        match held {
+            Some(held) => self.state.held.insert(TOP, held),
+            None => self.state.held.remove(&TOP),
+        };
+        Some(result)
     }
 
     // A navigation of `nav` to `url` committed: an entry of the step after the current one (its forward entries, and
@@ -1446,7 +1540,8 @@ impl Traversable {
     }
 
     // Its top-level navigable's document made anew — the page's, a window's — whose frames are new navigables: the nested
-    // histories the document state kept from before none of them, though they still count their steps.
+    // histories the document state kept from before none of them but as one takes its own up (`adopt`), though they still
+    // count their steps.
     // (…and a traversal its document planned gone with that document's plan — a flush's let go as the navigation it ran
     // before commits: none of its navigables traversing)
     fn rebuilt(&mut self) {
@@ -1455,6 +1550,10 @@ impl Traversable {
         self.leaving_frames.clear();
         self.late.clear();
         self.state.held.clear();
+        self.restored.clear();
+        if self.restores {
+            self.restored.insert(TOP);
+        }
         self.end_traversal();
     }
 
@@ -1862,6 +1961,15 @@ impl SessionHistory {
     fn take_prompted(&self, nav: u32) -> bool {
         self.lock().take_prompted(nav)
     }
+    // #frame_made_again(navigable): frame `navigable`'s document made again by a traversal through no fetch of its own (a
+    // srcdoc's, a `data:` URL's, a blob's) — and one navigation_commit.rs commits, by a traversal or a reload
+    // (`Traversable::frame_made_again`).
+    fn frame_made_again_for_ruby(&self, nav: u32) {
+        self.frame_made_again(nav, true);
+    }
+    pub(crate) fn frame_made_again(&self, nav: u32, traversed: bool) {
+        self.lock().frame_made_again(nav, traversed);
+    }
     pub(crate) fn frame_document_made(&self, nav: u32) {
         self.lock().document_made(nav);
     }
@@ -1909,7 +2017,12 @@ impl SessionHistory {
     // The entry the page's document leaves as a navigation of it commits another (navigation_commit.rs), none where it
     // leaves none (`leaving`).
     pub(crate) fn set_leaving(&self, id: Option<u64>) {
-        self.lock().leaving = id;
+        let mut t = self.lock();
+        t.leaving = id.map(|id| (id, t.state.current));
+    }
+    // …and whether the document it commits is made again by a traversal (`restores`).
+    pub(crate) fn set_restores(&self, on: bool) {
+        self.lock().restores = on;
     }
     // …its entry, of the step after the current one or, `replace`, in place of the active one (`#push`, `#replace`).
     pub(crate) fn record_page_entry(&self, url: String, replace: bool, data: Data) -> Option<u64> {
@@ -1951,27 +2064,22 @@ impl SessionHistory {
             let data = Arc::make_mut(&mut e.data);
             (data.state, data.scroll) = (None, None);
         }
-        t.leaving.take_if(|left| *left == id);
+        t.leaving.take_if(|left| left.0 == id);
     }
     // #take_leaving -> the entry the page's document leaves (`leaving`), taken as it unloads.
     fn take_leaving(&self) -> Option<u64> {
-        self.lock().leaving.take()
+        self.lock().leaving.take().map(|(id, _)| id)
     }
     // #leave_frame(realm, entry, url): the document of frame realm `realm` leaving its entry, which keeps how it was
     // reached and takes the URL the document is at now — and its controls' state as the document unloads
-    // (`#take_leaving_frame`).
+    // (`left_frame_entry`). (One whose realm goes with no unload of it — its navigation made no document, a window of it
+    // closed — stays under a realm number no realm is given again, until the history is rebuilt or cleared.)
     fn leave_frame(&self, realm: i32, id: u64, url: String) {
         let mut t = self.lock();
         if let Some(e) = t.state.entry_mut(id) {
             e.url = url;
         }
         t.leaving_frames.insert(realm, id);
-    }
-    // #take_leaving_frame(realm) -> the entry frame realm `realm`'s document leaves, taken as it unloads — nil for none.
-    // (One whose realm goes with no unload of it — its navigation made no document, a window of it closed — stays under a
-    // realm number no realm is given again, until the history is rebuilt or cleared.)
-    fn take_leaving_frame(&self, realm: i32) -> Option<u64> {
-        self.lock().leaving_frames.remove(&realm)
     }
     // The navigation of frame `nav` of number `token` its document made, or none (`Traversable::commit_frame_navigation`,
     // `abandon_frame_navigation`): navigation_commit.rs `Commit`'s, as the host's fetch of it ends — and
@@ -2015,6 +2123,7 @@ impl SessionHistory {
         t.navigations.clear();
         t.ongoing.clear();
         (t.closed, t.by_web_content, t.popup_sandbox) = (false, false, 0);
+        (t.popup, t.position) = (false, [0, 0]);
         t.opener_policy = crate::coop::Value::UnsafeNone;
         t.queued.clear();
         t.flush_mark = None;
@@ -2047,6 +2156,11 @@ impl SessionHistory {
     // #popup_sandbox = flags: the sandboxing flags it was made with (`popup_sandbox`).
     pub(crate) fn set_popup_sandbox(&self, flags: u32) {
         self.lock().popup_sandbox = flags;
+    }
+    // #open_as(popup, left, top): the window `window.open`'s features asked for (`popup`, `position`).
+    fn open_as(&self, popup: bool, left: i32, top: i32) {
+        let mut t = self.lock();
+        (t.popup, t.position) = (popup, [left, top]);
     }
     // #loopback_stand_in = on (`loopback_stand_in`).
     fn set_loopback_stand_in(&self, on: bool) {
@@ -2240,6 +2354,7 @@ pub(crate) fn define(native: magnus::RModule, ruby: &magnus::Ruby) -> Result<(),
     class.define_method("ask_close", method!(SessionHistory::ask_close, 0))?;
     class.define_method("keep_open", method!(SessionHistory::keep_open, 0))?;
     class.define_method("by_web_content=", method!(SessionHistory::set_by_web_content, 1))?;
+    class.define_method("open_as", method!(SessionHistory::open_as, 3))?;
     class.define_method("popup_sandbox=", method!(SessionHistory::set_popup_sandbox, 1))?;
     class.define_method("opener_policy=", method!(SessionHistory::set_opener_policy, 1))?;
     class.define_method("opener_policy", method!(SessionHistory::opener_policy, 0))?;
@@ -2278,12 +2393,12 @@ pub(crate) fn define(native: magnus::RModule, ruby: &magnus::Ruby) -> Result<(),
     class.define_method("next_step", method!(SessionHistory::next_step, 2))?;
     class.define_method("end_apply", method!(SessionHistory::end_apply, 1))?;
     class.define_method("take_prompted", method!(SessionHistory::take_prompted, 1))?;
+    class.define_method("frame_made_again", method!(SessionHistory::frame_made_again_for_ruby, 1))?;
     class.define_method("made_no_document", method!(SessionHistory::made_no_document, 1))?;
     class.define_singleton_method("applying?", function!(SessionHistory::is_applying, 0))?;
     class.define_method("rebuilt", method!(SessionHistory::rebuilt, 0))?;
     class.define_method("take_leaving", method!(SessionHistory::take_leaving, 0))?;
     class.define_method("leave_frame", method!(SessionHistory::leave_frame, 3))?;
-    class.define_method("take_leaving_frame", method!(SessionHistory::take_leaving_frame, 1))?;
     class.define_method("take_starting_state", method!(SessionHistory::take_starting_state, 0))?;
     class.define_method("commit_frame_navigation", method!(SessionHistory::commit_frame_navigation_for_ruby, 2))?;
     class.define_method("abandon_frame_navigation", method!(SessionHistory::abandon_frame_navigation, 2))?;
@@ -2925,6 +3040,31 @@ mod tests {
         assert!(t.next_command(token, Answer::Nothing).is_none());
     }
 
+    // A frame's document a traversal within its page makes again has the frames its parser makes take up the nested
+    // histories under its entry, theirs too, the last at a place first; one a reload makes, none.
+    #[test]
+    fn a_frame_made_again_has_its_frames_taken_up() {
+        let place = |nth| FramePlace { name: Vec::new(), nth };
+        let made = |traversed: bool| {
+            let h = history();
+            h.push(TOP, TOP, "/top".into(), false, Data::default());
+            h.seed(1, TOP, "/f".into());
+            h.seed(2, 1, "/a".into());
+            h.push(2, 1, "http://a.test/b".into(), false, Data::default());
+            let mut t = h.lock();
+            for nested in t.state.docs.values_mut().flatten().filter(|n| n.navigable == 2) {
+                nested.place = Some(place(0));
+            }
+            t.frame_made_again(1, traversed);
+            assert!(t.state.list(2, t.build).is_none());
+            assert_eq!(t.adopt(3, 1, &place(1)).map(|e| e.0), None);
+            let taken = t.adopt(4, 1, &place(0)).map(|e| e.0);
+            (taken, t.state.list(4, t.build).map(Vec::len), t.state.used_steps().len())
+        };
+        assert_eq!(made(true), (Some("http://a.test/b".to_owned()), Some(2), 2));
+        assert_eq!(made(false), (None, None, 2));
+    }
+
     // …and one the user declines to unload the page for is aborted: no document made again.
     #[test]
     fn a_traversal_the_user_declines_is_aborted() {
@@ -3085,6 +3225,8 @@ fn plan_on(t: &mut Traversable, planned: Planned) {
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     crate::dom::register(scope, ns, "setSessionHistory", set_session_history);
     crate::dom::register(scope, ns, "sessionStorageShed", session_storage_shed_op);
+    crate::dom::register(scope, ns, "windowPopup", window_popup_op);
+    crate::dom::register(scope, ns, "windowPosition", window_position_op);
     crate::dom::register(scope, ns, "historyLength", history_length_op);
     crate::dom::register(scope, ns, "historyTraverse", history_traverse_op);
     crate::dom::register(scope, ns, "navigableTraversing", navigable_traversing_op);
@@ -3094,6 +3236,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "historyScrollRestoration", history_scroll_restoration_op);
     crate::dom::register(scope, ns, "frameNavigable", frame_navigable_op);
     crate::dom::register(scope, ns, "frameEntry", frame_entry_op);
+    crate::dom::register(scope, ns, "leftFrameEntry", left_frame_entry_op);
     crate::dom::register(scope, ns, "beginFrameEntry", begin_frame_entry_op);
 }
 
@@ -3182,6 +3325,17 @@ pub(crate) fn session_storage_of(arena: &crate::dom::RealmArena, realm: i32) -> 
 // …and its popup sandboxing flag set (`Traversable::popup_sandbox`), none for a realm of none.
 pub(crate) fn popup_sandbox_of(arena: &crate::dom::RealmArena, realm: i32) -> u32 {
     traversable_of(arena, realm).map_or(0, |(t, _)| lock(&t).popup_sandbox)
+}
+// __dom.windowPopup() -> whether the calling realm's top-level browsing context is a popup window's (`Traversable::popup`),
+// false for one of none; __dom.windowPosition(axis) -> its window's on the screen, left (axis 0) or top (1).
+fn window_popup_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
+    rv.set_bool(traversable_of(&crate::dom::dom(scope).arena, cid).is_some_and(|(t, _)| lock(&t).popup));
+}
+fn window_position_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let axis = args.get(0).uint32_value(scope).unwrap_or(0) as usize;
+    let cid = crate::dom::realm_id(scope);
+    rv.set_int32(traversable_of(&crate::dom::dom(scope).arena, cid).map_or(0, |(t, _)| lock(&t).position[axis & 1]));
 }
 // __dom.sessionStorageShed(realm) -> realm `realm`'s (storage.js: the realm whose global's area it is, whichever realm's
 // method runs).
@@ -3453,6 +3607,7 @@ fn entry_seeds(arena: &crate::dom::RealmArena, realm: i32) -> Option<(FrameNavig
                 let policy = arena.realm_document(at).map_or("", |doc| arena.document_referrer_policy(doc));
                 (policy.to_owned(), s.csp.made_with().unwrap_or("").to_owned())
             }),
+            place: arena.live_container(at).and_then(|c| arena.frame_place(c)),
         });
         if frame.parent_nav == TOP {
             break;
@@ -3461,6 +3616,63 @@ fn entry_seeds(arena: &crate::dom::RealmArena, realm: i32) -> Option<(FrameNavig
     }
     seeds.reverse();
     Some((frame_navigable(arena, realm)?, seeds))
+}
+// __dom.leftFrameEntry(realm) -> [traversable, entry] of the entry the document of frame realm `realm` leaves as it unloads,
+// which is to keep what it was left as (HTML "save persisted state") — null for none: the one its navigation noted
+// (`Traversable::leaving_frames`), taken; or, unloaded with the page's or a window's, its navigable's active one as that
+// document left it, made where it has none — of a frame its parser made, whose ancestors' parsers made them, alone: one
+// that may take it up again (`Traversable::adopt`).
+fn left_frame_entry_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let realm = args.get(0).int32_value(scope).unwrap_or(0);
+    let cid = crate::dom::realm_id(scope);
+    let Some((traversable, id)) = left_frame_entry(crate::dom::realm(scope, cid), realm) else { return rv.set_null() };
+    let items = [v8::Number::new(scope, traversable as f64).into(), v8::Number::new(scope, id as f64).into()];
+    rv.set(v8::Array::new_with_elements(scope, &items).into());
+}
+fn left_frame_entry(arena: &crate::dom::RealmArena, realm: i32) -> Option<(u64, u64)> {
+    let frame = frame_navigable(arena, realm)?;
+    let noted = {
+        let mut t = lock(&frame.traversable);
+        let noted = t.leaving_frames.remove(&realm);
+        if noted.is_none() && t.leaving.is_none() {
+            return None;
+        }
+        noted
+    };
+    let id = match noted {
+        Some(id) => id,
+        None => {
+            let (_, seeds) = entry_seeds(arena, realm)?;
+            if seeds.iter().any(|seed| seed.place.is_none()) {
+                return None;
+            }
+            lock(&frame.traversable).as_left(|t| seeds.iter().fold(None, |_, seed| t.seed_entry(seed)))??
+        }
+    };
+    Some((frame.traversable_id, id))
+}
+// Whether realm `cid`'s document was made again by a traversal, its parser's frames to take up the nested histories it had
+// (`Traversable::restored`) — and the one a new frame of it takes up, of the container at `place`, its navigable to be
+// `nav` (`Traversable::adopt`).
+pub(crate) fn restores_frames_of(arena: &crate::dom::RealmArena, cid: i32) -> bool {
+    traversable_and_navigable(arena, cid).is_some_and(|(traversable, nav)| lock(&traversable).restored.contains(&nav))
+}
+// …realm `cid`'s document opened by a script (HTML document open steps): the frames written into it from here are new
+// ones, none of its page's (Chrome and Firefox load their `src`).
+pub(crate) fn frames_written_anew(arena: &crate::dom::RealmArena, cid: i32) {
+    if let Some((traversable, nav)) = traversable_and_navigable(arena, cid) {
+        lock(&traversable).restored.remove(&nav);
+    }
+}
+pub(crate) fn adopt_nested_history(arena: &crate::dom::RealmArena, cid: i32, nav: u32, place: &FramePlace) -> Option<(String, Arc<Data>)> {
+    let (traversable, parent) = traversable_and_navigable(arena, cid)?;
+    let made_of = lock(&traversable).adopt(nav, parent, place);
+    made_of
+}
+fn traversable_and_navigable(arena: &crate::dom::RealmArena, cid: i32) -> Option<(Arc<Mutex<Traversable>>, u32)> {
+    let (traversable, window) = traversable_of(arena, cid)?;
+    let top = window.map_or(cid == 0, |window| window == cid);
+    Some((traversable, if top { TOP } else { arena.realm_tree(cid).2 }))
 }
 // …made where frame realm `realm` has none: what a document its document's URL moves away from keeps (the document open
 // steps: document_lifecycle.rs `take_entry_url`).
@@ -3496,6 +3708,12 @@ pub(crate) fn frame_reload_referrer(arena: &crate::dom::RealmArena, realm: i32) 
         (referrer.to_owned(), "unsafe-url".to_owned())
     })
 }
+// …and the initiator origin that entry's document state keeps, which its Sec-Fetch-Site measures from (navigate.rs
+// `request`) — none where it keeps none.
+pub(crate) fn frame_kept_origin(arena: &crate::dom::RealmArena, realm: i32) -> Option<String> {
+    let (history, id) = frame_entry_of(arena, realm)?;
+    history.replayed(id)?.1.text("origin").map(str::to_owned)
+}
 // __dom.frameEntry(realm, create) -> [traversable, entry] of frame realm `realm`'s active entry (`frame_entry`), the
 // host's — null for none.
 fn frame_entry_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -3524,9 +3742,7 @@ fn begin_frame_entry_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     }
     let cid = crate::dom::realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
-    let initial = frame_entry(arena, realm, false).is_none()
-        && arena.realm_tree(realm).3
-        && arena.realm_state(realm).and_then(|s| ada_url::Url::parse(s.location.href(), None).ok()).is_some_and(|u| crate::url_ops::matches_about_blank(&u));
+    let initial = arena.at_initial_about_blank(realm);
     let Some((frame, mut seeds)) = entry_seeds(arena, realm) else { return rv.set_null() };
     let mut t = lock(&frame.traversable);
     // (…a replacement too under a top-level navigable at its initial about:blank, which makes the frame no entry at all
@@ -3567,6 +3783,9 @@ fn history_update(arena: &mut crate::dom::RealmArena, cid: i32, url: &str, state
     if !arena.session_history_takes(cid) {
         return;
     }
+    // (…a frame's initial about:blank's entry replaced, whatever its page asks: "If document's is initial about:blank is
+    // true, then set historyHandling to "replace"", "navigate" the same of a fragment — a window's has none)
+    let push = push && !arena.at_initial_about_blank(cid);
     // (…the entry a new one comes after keeping where its document is scrolled to: HTML "save persisted state")
     if push {
         if let Some((_, id)) = active_entry(arena, cid, true) {

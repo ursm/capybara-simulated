@@ -40,6 +40,8 @@ struct Child {
 pub(crate) struct Navigables {
     children: FxHashMap<NodeId, Child>,
     made: u32,
+    // The number of a container's navigable given before it has a document (`reserve_navigable`).
+    reserved: FxHashMap<NodeId, u32>,
     // Each nested realm's container — kept once the container's navigable is gone (its container left its document): a
     // window whose browsing context is discarded is no top-level one, its name '' and not to be set.
     containers: FxHashMap<i32, NodeId>,
@@ -147,6 +149,11 @@ pub(crate) struct Navigables {
 }
 
 impl Navigables {
+    // A navigable's number, never given before.
+    fn mint(&mut self) -> u32 {
+        self.made += 1;
+        self.made
+    }
     // Whether realm `cid` is a frame's whose NAVIGABLE is gone — its container left its document, the context discarded
     // (`discarded`), its container kept — not one a navigation of the frame replaced, whose navigable (and the
     // WindowProxy a page holds of it) goes on in another realm. (One a navigation replaces reads so between its neutering
@@ -360,10 +367,10 @@ impl RealmArena {
                 return None;
             }
             let name = self.get(container).and_then(|n| n.plain_attr_units("name")).unwrap_or_default();
-            self.navigables.made += 1;
-            let id = self.navigables.made;
+            let id = self.navigables.reserved.remove(&container).unwrap_or_else(|| self.navigables.mint());
             self.navigables.children.insert(container, Child { realm: None, last: None, name, id });
         }
+        let went_on = self.navigated_blank(container);
         let nav = &mut self.navigables;
         let Some(child) = nav.children.get_mut(&container) else { return None };
         if let Some(old) = child.realm.take() {
@@ -373,7 +380,7 @@ impl RealmArena {
             }
         }
         child.realm = realm;
-        let first = child.last.is_none();
+        let first = child.last.is_none() && !went_on;
         let navigable = child.id;
         let previous = realm.and_then(|r| child.last.replace(r).filter(|&last| last != r));
         if let Some(realm) = realm {
@@ -476,10 +483,18 @@ impl RealmArena {
         let known = realm == 0 || nav.tops.contains_key(&realm) || nav.windows.contains(&realm) || nav.window_keys.contains_key(&realm);
         known.then(|| self.top_level_realm(realm))
     }
+    // The number `container`'s navigable is to have, which has no document yet: a frame's that takes up a nested history
+    // before it loads (session_history.rs `adopt_nested_history`).
+    pub(crate) fn reserve_navigable(&mut self, container: NodeId) -> u32 {
+        let id = self.navigables.mint();
+        self.navigables.reserved.insert(container, id);
+        id
+    }
     // `container`'s navigable destroyed — its container left its document. Whether that lost one between two documents
     // (`lost`), whose WindowProxies are then to be dropped.
     pub(crate) fn discard_navigable(&mut self, container: NodeId) -> bool {
         self.navigables.children.remove(&container);
+        self.navigables.reserved.remove(&container);
         self.note_linked();
         !self.navigables.newly_lost.is_empty()
     }
@@ -977,6 +992,17 @@ impl RealmArena {
         }
         (nav.parents.get(&realm).copied().unwrap_or(0), depth, nav.navigable_ids.get(&realm).copied().unwrap_or(0), nav.firsts.contains(&realm))
     }
+    // Whether frame realm `realm`'s document is its navigable's initial about:blank (HTML "is initial about:blank"): the
+    // first document it had, about:blank yet — whatever fragment it was navigated to or URL a script gave it.
+    pub(crate) fn at_initial_about_blank(&self, realm: i32) -> bool {
+        self.navigables.firsts.contains(&realm) && self.realm_state(realm).is_some_and(|s| crate::url_ops::url_matches_about_blank(s.location.href()))
+    }
+    // …another document in realm `realm` in the place of the one it had: that of a string its `javascript:` `src` came to,
+    // of a navigation that keeps its Window, or one a script opens (HTML document open steps: "Set document's is initial
+    // about:blank to false").
+    pub(crate) fn document_succeeded(&mut self, realm: i32) {
+        self.navigables.firsts.remove(&realm);
+    }
     // The child navigable of container `container`, by its number (`Child::id`) — none for an element that has none.
     pub(crate) fn child_navigable(&self, container: NodeId) -> Option<u32> {
         self.navigables.children.get(&container).map(|c| c.id)
@@ -1363,13 +1389,13 @@ impl RealmArena {
     // that is a download may save it — refused where its sandboxing, or the target's, has the sandboxed downloads flag:
     // the target a frame realm `target`'s navigable (none: a top-level one), whose flags are those its document would be
     // made with (its container's `sandbox` attribute as the navigation began — `begun`, where the navigation carries it,
-    // else as `frame_sandbox` has it — with its container document's flags).
+    // else as `frame_target` has it — with its container document's flags).
     pub(crate) fn download_allowed(&self, source: Option<i32>, target: Option<i32>, begun: Option<Option<&str>>) -> bool {
         let flags = |realm: i32| self.realm_state(realm).map_or(0, |s| s.location.sandbox);
         let target = match target.and_then(|t| self.live_container(t)) {
             Some(c) => {
                 let around = self.get(c).map_or(0, |n| flags(n.realm));
-                let attribute = begun.map_or_else(|| self.frame_sandbox(c), |b| b.map(str::to_owned));
+                let attribute = begun.map_or_else(|| self.frame_target(c).sandbox, |b| b.map(str::to_owned));
                 around | crate::sandbox::sandboxing(None, attribute.as_deref())
             }
             // (…a frame with no document yet — its first navigation's — sandboxed by the attribute it began with, the
@@ -1609,7 +1635,7 @@ impl RealmArena {
         // (…the document the frame is in, for a frame's — its own realm's container's for a realm's own navigation)
         let frame = container.or_else(|| self.live_container(realm)).and_then(|c| self.get(c));
         let around = frame.map(|n| n.realm);
-        let own = container.or_else(|| self.live_container(realm)).and_then(|c| self.frame_sandbox(c));
+        let own = container.or_else(|| self.live_container(realm)).and_then(|c| self.frame_target(c).sandbox);
         if !self.secure_context(around.unwrap_or(realm)) {
             return false;
         }
@@ -1651,7 +1677,7 @@ pub(crate) fn target_keyword(target: &str) -> u32 {
 }
 // The window open steps' features (HTML §7.2.2.1): `features` tokenized ("tokenize the features") — a name and a value
 // each, ASCII-lowercased, between feature separators (ASCII whitespace, `=` and `,`), a later one of a name replacing
-// the earlier — and what it sets: OPEN_NOOPENER where `noopener` is set or `noreferrer` is, which implies it,
+// the earlier, a legacy alias its feature's name ("normalize a feature name") — and what it sets: OPEN_NOOPENER where `noopener` is set or `noreferrer` is, which implies it,
 // OPEN_NOREFERRER where `noreferrer` is ("check if a window feature is set": its value parsed as a boolean feature).
 pub(crate) const OPEN_NOOPENER: u32 = 1;
 pub(crate) const OPEN_NOREFERRER: u32 = 2;
@@ -1662,7 +1688,14 @@ fn tokenize_features(features: &str) -> HashMap<String, String> {
     while !rest.is_empty() {
         rest = rest.trim_start_matches(separator);
         let end = rest.find(separator).unwrap_or(rest.len());
-        let name = rest[..end].to_ascii_lowercase();
+        let name = match rest[..end].to_ascii_lowercase().as_str() {
+            "screenx" => "left",
+            "screeny" => "top",
+            "innerwidth" => "width",
+            "innerheight" => "height",
+            name => name,
+        }
+        .to_owned();
         rest = &rest[end..];
         // (…the separators up to its `=`, one that is no separator or a `,` ending its name's: a name with no value)
         let to_eq = rest.find(|c: char| c == '=' || c == ',' || !separator(c)).unwrap_or(rest.len());
@@ -1702,16 +1735,36 @@ fn features_set(tokens: &HashMap<String, String>) -> u32 {
     }
 }
 // The size a new window's content area is asked for (CSSOM View "set up browsing context features"): each dimension
-// `width` / `innerWidth`, `height` / `innerHeight` parsed as an integer — "If this is an error, set x to 0" — and the
+// `width`, `height` parsed as an integer — "If this is an error, set x to 0" — and the
 // window resized by it only "If x is not 0" (a value at least 100: "clamped to … a minimum of 100"): one left out, 0 or no
 // integer keeps the user agent's default (Firefox, `width=500` alone: 500 × its default height). None for neither.
 fn features_size(tokens: &HashMap<String, String>) -> Option<(Option<u32>, Option<u32>)> {
-    let dimension = |names: [&str; 2]| {
-        let value = names.iter().find_map(|n| tokens.get(*n)).and_then(|v| crate::validity::parse_html_integer(v)).unwrap_or(0);
-        (value != 0).then(|| value.clamp(100, i64::from(u32::MAX)) as u32)
-    };
-    let size = (dimension(["width", "innerwidth"]), dimension(["height", "innerheight"]));
+    let dimension = |name| Some(feature_integer(tokens, name)).filter(|&n| n != 0).map(|n| n.clamp(100, i64::from(u32::MAX)) as u32);
+    let size = (dimension("width"), dimension("height"));
     (size.0.is_some() || size.1.is_some()).then_some(size)
+}
+// …and the position of its window: the one asked for — the screen's corner where a coordinate is left out or no integer —
+// its own corner kept on the screen (CSSOM View: "Optionally, clamp x in a user-agent-defined manner so that the window
+// does not move outside the Web-exposed available screen area"; Chrome 159 and Firefox 162 keep all of it there, which
+// on a screen as small as this one would move what WPT open-features-non-integer-* asks for).
+fn features_position(tokens: &HashMap<String, String>) -> [i32; 2] {
+    [("left", 0), ("top", 1)].map(|(name, axis)| feature_integer(tokens, name).clamp(0, crate::viewport::SCREEN[axis] as i64 - 1) as i32)
+}
+fn feature_integer(tokens: &HashMap<String, String>, name: &str) -> i64 {
+    tokens.get(name).and_then(|v| crate::validity::parse_html_integer(v)).unwrap_or(0)
+}
+// Whether the features ask for a popup window ("check if a popup window is requested"): `popup` as it says, else any
+// feature given (`noopener` and `noreferrer` are none of them) but for those that ask for all of a browser's interface.
+fn popup_requested(tokens: &HashMap<String, String>) -> bool {
+    if tokens.keys().all(|name| name == "noopener" || name == "noreferrer") {
+        return false;
+    }
+    if tokens.contains_key("popup") {
+        return feature_set(tokens, "popup");
+    }
+    let set = |name| feature_set(tokens, name);
+    let resizable = !tokens.contains_key("resizable") || set("resizable");
+    !((set("location") || set("toolbar")) && set("menubar") && resizable && set("scrollbars") && set("status"))
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
@@ -1962,7 +2015,7 @@ fn auxiliary_refused(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
 }
 // __dom.downloadAllowed(source, target[, begun]) -> `RealmArena::download_allowed`, each realm -1 for none, `begun` the
 // `[attribute]` the navigation carries where it is no frame's own (else the container's snapshot: frame_navigation.rs
-// `frame_sandbox`).
+// `frame_target`).
 fn download_allowed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let realm = |scope: &mut v8::PinScope<'_, '_>, i: i32| args.get(i).int32_value(scope).filter(|r| *r >= 0);
     let (source, target) = (realm(scope, 0), realm(scope, 1));
@@ -2078,7 +2131,8 @@ fn new_window_members<'s>(scope: &mut v8::PinScope<'s, '_>, window: &NewWindow) 
 //   document's browsing context its opener from here on (step 16.2, `set_opener`);
 // - `made`, for "new": the window the host makes — `opener`, `name`, `sandbox` (`NewWindow`, with its opener unless the
 //   features say `noopener`), `noreferrer` whether its navigation sends no Referer, `size` what the features ask its
-//   content area to be ([width, height], each null for the default: `features_size` — null for neither), `activated`
+//   content area to be ([width, height], each null for the default: `features_size` — null for neither), `position`
+//   where on the screen it is to be (`features_position`), `popup` whether they ask for a popup window, `activated`
 //   whether the calling window had transient activation, which choosing it consumed, `url` the URL the host opens it
 //   at — none ('') for a `javascript:` URL, whose script its initial about:blank runs where the calling document may
 //   (focus_update.rs `windowOpened`), no document of its own made.
@@ -2135,6 +2189,8 @@ fn window_open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
                 let size = [w, h].map(|d| d.map_or(null, |d| v8::Integer::new_from_unsigned(scope, d).into()));
                 v8::Array::new_with_elements(scope, &size).into()
             });
+            let position = features_position(&tokens).map(|c| v8::Integer::new(scope, c).into());
+            let position = v8::Array::new_with_elements(scope, &position).into();
             let [opener, name, sandbox] = new_window_members(scope, &window);
             let members = [
                 opener,
@@ -2142,6 +2198,8 @@ fn window_open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
                 sandbox,
                 ("noreferrer", v8::Boolean::new(scope, set & OPEN_NOREFERRER != 0).into()),
                 ("size", size),
+                ("position", position),
+                ("popup", v8::Boolean::new(scope, popup_requested(&tokens)).into()),
                 ("activated", v8::Boolean::new(scope, activated).into()),
                 ("url", v8::String::new(scope, if url.starts_with("javascript:") { "" } else { &url }).unwrap().into()),
             ];
@@ -2412,6 +2470,10 @@ fn listener_realm_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallba
 // `same_origin_domain`). An entered context of no realm's may not: fail CLOSED.
 fn check_location_access(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
+    location_accessible(scope, cid);
+}
+// …realm `cid`'s: whether it may, the SecurityError thrown where not.
+fn location_accessible(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> bool {
     let entry = entry_realm(scope, cid);
     let arena = &crate::dom::dom(scope).arena;
     // (…its relevant Document its browsing context's active one: the next document's where a navigation replaced its own)
@@ -2420,6 +2482,7 @@ fn check_location_access(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCa
     if !allowed {
         crate::clone::throw_named(scope, "SecurityError", "Blocked a frame from accessing a cross-origin frame.");
     }
+    allowed
 }
 // __dom.incumbentOperation(steps, name, length) -> an operation `name` of `length` arguments, a native function of this
 // realm, whose call is `steps.call(this, incumbent, ...args)` — `incumbent` the global of the incumbent realm, HTML's
@@ -2482,12 +2545,21 @@ fn frame_element_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbac
     let container = container.filter(|&c| arena.get(c).is_some_and(|n| arena.realms_same_origin_domain(cid, n.realm)));
     rv.set(crate::dom::node_value(scope, container));
 }
-// __dom.ancestorOrigins() -> the origins of the calling realm's document's ancestors, nearest first: its parent's, its
-// parent's parent's, … — "null" for an opaque one, and for one whose realm is gone (HTML's Location `ancestorOrigins`).
+// __dom.ancestorOrigins() -> the calling realm's document's ancestor origins list (HTML's Location `ancestorOrigins`):
+// its ancestors' origins, nearest first, as they were when it was made (realm_location.rs `ancestor_origins`) — null where
+// the Location has no relevant Document: its browsing context gone, or gone on to another document (HTML's of a document
+// destroyed, no bfcache keeping one here; Chrome and Firefox alike, WPT location-ancestor-origins-inactive-document) —
+// else a SecurityError where `check_location_access` says so.
 fn ancestor_origins_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = realm_id(scope);
-    let arena = crate::dom::realm(scope, cid);
-    let origins: Vec<String> = arena.ancestor_realms(cid).into_iter().map(|r| arena.realm_state_mut(r).map_or_else(|| "null".to_owned(), |st| st.location.origin().to_owned())).collect();
+    let arena = &crate::dom::dom(scope).arena;
+    if arena.browsing_context_gone(cid) || arena.browsing_context_realm(cid) != cid {
+        return rv.set_null();
+    }
+    if !location_accessible(scope, cid) {
+        return;
+    }
+    let origins = crate::dom::realm(scope, cid).location.ancestor_origins();
     let items: Vec<v8::Local<v8::Value>> = origins.iter().filter_map(|o| v8::String::new(scope, o)).map(Into::into).collect();
     rv.set(v8::Array::new_with_elements(scope, &items).into());
 }
@@ -2761,6 +2833,21 @@ mod tests {
         assert_eq!(target_keyword("frame"), TARGET_NAME);
     }
 
+    #[test]
+    fn a_popup_window_is_requested_by_any_feature_but_a_whole_browsers() {
+        let popup = |features| popup_requested(&tokenize_features(features));
+        assert!(!popup("") && !popup("noopener,noreferrer") && !popup("popup=0,location=no"));
+        assert!(popup("popup") && popup("noopener,popup") && popup("location=yes") && popup("resizable") && popup("left=0"));
+        assert!(!popup("location,menubar,scrollbars,status") && !popup("toolbar,menubar,resizable,scrollbars,status"));
+        assert!(popup("location,menubar,resizable=no,scrollbars,status") && popup("location,menubar,scrollbars"));
+    }
+    #[test]
+    fn the_window_is_asked_at_a_position_by_either_name() {
+        let position = |features| features_position(&tokenize_features(features));
+        assert_eq!(position("left=141, screenY = 3"), [141, 3]);
+        assert_eq!(position("top=x"), [0, 0]);
+        assert_eq!(position("left=-204,top=5000"), [0, 767]);
+    }
     #[test]
     fn the_open_features_are_tokenized_and_their_booleans_parsed() {
         assert_eq!(open_features(""), 0);

@@ -43,6 +43,24 @@ FileAPI/url/sandboxed-iframe.html:
     test-harness/GC-helper gap in the constructed iframe, not a driver gap — surfaced
     once the WindowProxy event.source fix let the collection complete (the standalone
     url-with-fetch.any.js variant, which loads gc.js, passes).
+IndexedDB/back-forward-cache-open-connection.window.js:
+- name: back-forward-cache-open-connection
+  reason: 'Needs a back/forward cache, which HTML leaves to the user agent: "when
+    a Document is not fully active, it''s possible for it to be destroyed to free
+    resources … The URL and other data in the session history entry and document state
+    is then used to bring a new Document into being"; the tests take one for a precondition.
+    Every document a navigation leaves is destroyed here, its realm its successor''s
+    (CLAUDE.md, one document per realm), so a traversal makes it again. CLAUDE.md
+    rule 1.'
+IndexedDB/back-forward-cache-open-transaction.window.js:
+- name: back-forward-cache-open-transaction
+  reason: 'Needs a back/forward cache, which HTML leaves to the user agent: "when
+    a Document is not fully active, it''s possible for it to be destroyed to free
+    resources … The URL and other data in the session history entry and document state
+    is then used to bring a new Document into being"; the tests take one for a precondition.
+    Every document a navigation leaves is destroyed here, its realm its successor''s
+    (CLAUDE.md, one document per realm), so a traversal makes it again. CLAUDE.md
+    rule 1.'
 IndexedDB/storage-buckets.https.any.js:
 - name: Basic test that buckets create independent databases.
   reason: "[WICG] Storage Buckets (wicg.github.io/storage-buckets, a WICG draft that
@@ -61795,6 +61813,34 @@ fetch/metadata/generated/header-link.https.sub.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+html/browsers/browsing-the-web/history-traversal/pagereveal/order-in-bfcache-restore.html:
+- name: pagereveal event fires and in correct order on restoration from BFCache
+  reason: 'Needs a back/forward cache, which HTML leaves to the user agent: "when
+    a Document is not fully active, it''s possible for it to be destroyed to free
+    resources … The URL and other data in the session history entry and document state
+    is then used to bring a new Document into being"; the tests take one for a precondition.
+    Every document a navigation leaves is destroyed here, its realm its successor''s
+    (CLAUDE.md, one document per realm), so a traversal makes it again. CLAUDE.md
+    rule 1.'
+html/browsers/browsing-the-web/history-traversal/pagereveal/order-in-bfcache-restore-iframe.html:
+- name: pagereveal event in iframe fires and in correct order on restoration from
+    BFCache
+  reason: 'Needs a back/forward cache, which HTML leaves to the user agent: "when
+    a Document is not fully active, it''s possible for it to be destroyed to free
+    resources … The URL and other data in the session history entry and document state
+    is then used to bring a new Document into being"; the tests take one for a precondition.
+    Every document a navigation leaves is destroyed here, its realm its successor''s
+    (CLAUDE.md, one document per realm), so a traversal makes it again. CLAUDE.md
+    rule 1.'
+html/browsers/browsing-the-web/history-traversal/pagereveal/order-in-prerender-activation.https.html:
+- name: "[harness] ERROR"
+  reason: 'Needs prerendering by speculation rules (`<script type=speculationrules>`),
+    a WICG proposal (wicg.github.io/nav-speculation) no page here activates. CLAUDE.md
+    rule 1: unratified.'
+- name: "[harness] no subtests"
+  reason: 'Needs prerendering by speculation rules (`<script type=speculationrules>`),
+    a WICG proposal (wicg.github.io/nav-speculation) no page here activates. CLAUDE.md
+    rule 1: unratified.'
 html/browsers/browsing-the-web/navigating-across-documents/010.tentative.html:
 - name: 'Link with onclick form submit to javascript url with delayed document.write
     and href navigation '
@@ -61810,6 +61856,100 @@ html/browsers/browsing-the-web/navigating-across-documents/010.tentative.html:
     reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
       specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
       path/suffix. CLAUDE.md rule 1.
+html/browsers/history/the-history-interface/history-state-after-bfcache.window.js:
+- name: history-state-after-bfcache
+  reason: 'Needs a back/forward cache, which HTML leaves to the user agent: "when
+    a Document is not fully active, it''s possible for it to be destroyed to free
+    resources … The URL and other data in the session history entry and document state
+    is then used to bring a new Document into being"; the tests take one for a precondition.
+    Every document a navigation leaves is destroyed here, its realm its successor''s
+    (CLAUDE.md, one document per realm), so a traversal makes it again. CLAUDE.md
+    rule 1.'
+html/browsers/history/the-history-interface/history_go_too_many_calls.optional.html:
+- name: history go too many calls
+  reason: 'HTML leaves this rate limit to the user agent: a navigable has "an allowed
+    to perform a navigation or history update algorithm, which is implementation-defined
+    and returns either allowed or blocked" ("For example, this can return blocked
+    if invoked too many times times within a certain timespan"), and WPT names the
+    file .optional. Ours is always allowed: blocking would fail an app test that only
+    runs faster than a user. CLAUDE.md rule 1.'
+html/browsers/history/the-history-interface/history_pushstate_too_many_calls.optional.html:
+- name: history pushState too many calls
+  reason: 'HTML leaves this rate limit to the user agent: a navigable has "an allowed
+    to perform a navigation or history update algorithm, which is implementation-defined
+    and returns either allowed or blocked" ("For example, this can return blocked
+    if invoked too many times times within a certain timespan"), and WPT names the
+    file .optional. Ours is always allowed: blocking would fail an app test that only
+    runs faster than a user. CLAUDE.md rule 1.'
+html/browsers/history/the-history-interface/history_pushstate_too_many_calls_ordering.optional.html:
+- name: pushState checks whether the URL can be rewritten before checking the rate
+    limit
+  reason: 'HTML leaves this rate limit to the user agent: a navigable has "an allowed
+    to perform a navigation or history update algorithm, which is implementation-defined
+    and returns either allowed or blocked" ("For example, this can return blocked
+    if invoked too many times times within a certain timespan"), and WPT names the
+    file .optional. Ours is always allowed: blocking would fail an app test that only
+    runs faster than a user. CLAUDE.md rule 1.'
+- name: pushState parses the URL before checking the rate limit
+  reason: 'HTML leaves this rate limit to the user agent: a navigable has "an allowed
+    to perform a navigation or history update algorithm, which is implementation-defined
+    and returns either allowed or blocked" ("For example, this can return blocked
+    if invoked too many times times within a certain timespan"), and WPT names the
+    file .optional. Ours is always allowed: blocking would fail an app test that only
+    runs faster than a user. CLAUDE.md rule 1.'
+- name: pushState serializes state before checking the rate limit
+  reason: 'HTML leaves this rate limit to the user agent: a navigable has "an allowed
+    to perform a navigation or history update algorithm, which is implementation-defined
+    and returns either allowed or blocked" ("For example, this can return blocked
+    if invoked too many times times within a certain timespan"), and WPT names the
+    file .optional. Ours is always allowed: blocking would fail an app test that only
+    runs faster than a user. CLAUDE.md rule 1.'
+html/browsers/history/the-history-interface/history_replacestate_too_many_calls.optional.html:
+- name: history replaceState too many calls
+  reason: 'HTML leaves this rate limit to the user agent: a navigable has "an allowed
+    to perform a navigation or history update algorithm, which is implementation-defined
+    and returns either allowed or blocked" ("For example, this can return blocked
+    if invoked too many times times within a certain timespan"), and WPT names the
+    file .optional. Ours is always allowed: blocking would fail an app test that only
+    runs faster than a user. CLAUDE.md rule 1.'
+html/browsers/history/the-history-interface/history_replacestate_too_many_calls_ordering.optional.html:
+- name: replaceState checks whether the URL can be rewritten before checking the rate
+    limit
+  reason: 'HTML leaves this rate limit to the user agent: a navigable has "an allowed
+    to perform a navigation or history update algorithm, which is implementation-defined
+    and returns either allowed or blocked" ("For example, this can return blocked
+    if invoked too many times times within a certain timespan"), and WPT names the
+    file .optional. Ours is always allowed: blocking would fail an app test that only
+    runs faster than a user. CLAUDE.md rule 1.'
+- name: replaceState parses the URL before checking the rate limit
+  reason: 'HTML leaves this rate limit to the user agent: a navigable has "an allowed
+    to perform a navigation or history update algorithm, which is implementation-defined
+    and returns either allowed or blocked" ("For example, this can return blocked
+    if invoked too many times times within a certain timespan"), and WPT names the
+    file .optional. Ours is always allowed: blocking would fail an app test that only
+    runs faster than a user. CLAUDE.md rule 1.'
+- name: replaceState serializes state before checking the rate limit
+  reason: 'HTML leaves this rate limit to the user agent: a navigable has "an allowed
+    to perform a navigation or history update algorithm, which is implementation-defined
+    and returns either allowed or blocked" ("For example, this can return blocked
+    if invoked too many times times within a certain timespan"), and WPT names the
+    file .optional. Ours is always allowed: blocking would fail an app test that only
+    runs faster than a user. CLAUDE.md rule 1.'
+html/browsers/browsing-the-web/navigating-across-documents/navigate_too_many_calls.optional.html:
+- name: fragment navigations through navigate are ignored after too many calls
+  reason: 'HTML leaves this rate limit to the user agent: a navigable has "an allowed
+    to perform a navigation or history update algorithm, which is implementation-defined
+    and returns either allowed or blocked" ("For example, this can return blocked
+    if invoked too many times times within a certain timespan"), and WPT names the
+    file .optional. Ours is always allowed: blocking would fail an app test that only
+    runs faster than a user. CLAUDE.md rule 1.'
+- name: rate-limited navigations cancel pending lazy-load iframe navigations
+  reason: 'HTML leaves this rate limit to the user agent: a navigable has "an allowed
+    to perform a navigation or history update algorithm, which is implementation-defined
+    and returns either allowed or blocked" ("For example, this can return blocked
+    if invoked too many times times within a certain timespan"), and WPT names the
+    file .optional. Ours is always allowed: blocking would fail an app test that only
+    runs faster than a user. CLAUDE.md rule 1.'
 html/browsers/sandboxing/sandbox-disallow-scripts-via-unsandboxed-popup.tentative.html:
 - name: Sandboxed => unsandboxed popup
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -61840,6 +61980,225 @@ html/browsers/the-window-object/open-close/open_fires_resize.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+html/browsers/the-window-object/security-window/window-security.https.html:
+- name: A SecurityError exception must be thrown when window.onmousewheel is accessed
+    from a different origin.
+  reason: 'The test asks for `onmousewheel` on Window, which HTML''s GlobalEventHandlers
+    does not have ("attribute EventHandler onwheel;"): a Chromium and WebKit extension
+    Firefox has not either. CLAUDE.md rule 1: a stale test.'
+html/browsers/the-window-object/window-open-popup-behavior.html:
+- name: ",noopener,noreferrer,popup (expect tab)"
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: location=yes,menubar=yes,scrollbars=yes,noopener (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: location=yes,menubar=yes,scrollbars=yes,noopener,noreferrer,popup (expect
+    tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: location=yes,menubar=yes,scrollbars=yes,noreferrer (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: location=yes,scrollbars=yes,status=yes,noopener (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: location=yes,scrollbars=yes,status=yes,noopener,noreferrer,popup (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: location=yes,scrollbars=yes,status=yes,noreferrer (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: location=yes,toolbar=yes,menubar=yes,noopener (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: location=yes,toolbar=yes,menubar=yes,noopener,noreferrer,popup (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: location=yes,toolbar=yes,menubar=yes,noreferrer (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: location=yes,toolbar=yes,menubar=yes,resizable=yes,scrollbars=yes,status=yes,noopener,noreferrer,popup
+    (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: location=yes,toolbar=yes,status=yes,noopener (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: location=yes,toolbar=yes,status=yes,noopener,noreferrer,popup (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: location=yes,toolbar=yes,status=yes,noreferrer (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: menubar=yes,resizable=yes,scrollbars=yes,noopener (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: menubar=yes,resizable=yes,scrollbars=yes,noopener,noreferrer,popup (expect
+    tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: menubar=yes,resizable=yes,scrollbars=yes,noreferrer (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: resizable=yes,scrollbars=yes,status=yes,noopener (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: resizable=yes,scrollbars=yes,status=yes,noopener,noreferrer,popup (expect
+    tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: resizable=yes,scrollbars=yes,status=yes,noreferrer (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: toolbar=yes,menubar=yes,resizable=yes,noopener (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: toolbar=yes,menubar=yes,resizable=yes,noopener,noreferrer,popup (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: toolbar=yes,menubar=yes,resizable=yes,noreferrer (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: toolbar=yes,resizable=yes,status=yes,noopener (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: toolbar=yes,resizable=yes,status=yes,noopener,noreferrer,popup (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
+- name: toolbar=yes,resizable=yes,status=yes,noreferrer (expect tab)
+  reason: 'Holds what HTML''s current text contradicts (CLAUDE.md rule 1, case 3):
+    the test wants a `noopener` / `noreferrer` window to be a tab whatever other features
+    are given, where the window open steps say "If windowType is either "new and
+    unrestricted" or "new with no opener": Set targetNavigable''s active browsing
+    context''s is popup to the result of checking if a popup window is requested,
+    given tokenizedFeatures", and give `globalThis.open(…, "noopener,popup")` as
+    their example. Firefox makes the pop-up; Chrome a tab.'
 html/browsers/the-window-object/window-reuse-in-nested-browsing-contexts.tentative.html:
 - name: after the first iframe load event, navigate iframe with initial src == "".
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -70248,6 +70607,23 @@ html/editing/dnd/the-dropzone-attribute/dropzone_attribute.html:
     "6.11.7 The draggable attribute", "6.11.8 Security risks in the drag-and-drop
     model" and names no `dropzone` anywhere (read 2026-12-09), so `div.dropzone` is
     undefined. Re-check if the test is removed upstream.'
+html/editing/the-hidden-attribute/beforematch-scroll-to-text-fragment.html:
+- name: Verifies that beforematch is only fired on elements targeted by a text fragment
+    when there is both a text fragment and an element fragment.
+  reason: 'Text fragments (`#:~:text=`): a WICG Community Group report (wicg.github.io/scroll-to-text-fragment),
+    which HTML''s "scroll to the fragment" says nothing of. CLAUDE.md rule 1: unratified.'
+- name: Verifies that the beforematch event bubbles with scroll to text fragment.
+  reason: 'Text fragments (`#:~:text=`): a WICG Community Group report (wicg.github.io/scroll-to-text-fragment),
+    which HTML''s "scroll to the fragment" says nothing of. CLAUDE.md rule 1: unratified.'
+- name: Verifies that the beforematch event is fired on the matching element of a
+    ScrollToTextFragment navigation.
+  reason: 'Text fragments (`#:~:text=`): a WICG Community Group report (wicg.github.io/scroll-to-text-fragment),
+    which HTML''s "scroll to the fragment" says nothing of. CLAUDE.md rule 1: unratified.'
+html/editing/the-hidden-attribute/hidden-until-found-text-fragment.html:
+- name: Verifies that the beforematch event is fired on the matching element of a
+    ScrollToTextFragment navigation.
+  reason: 'Text fragments (`#:~:text=`): a WICG Community Group report (wicg.github.io/scroll-to-text-fragment),
+    which HTML''s "scroll to the fragment" says nothing of. CLAUDE.md rule 1: unratified.'
 html/interaction/focus/focusgroup/tentative/ax-role-inference-children.html:
 - name: Button child gets implied menuitem role in menu
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -71698,6 +72074,11 @@ html/rendering/non-replaced-elements/the-page/Document-documentElement-remove-cl
     blank-comparison guard (WptRunner::REFTEST_BLANK_SUFFIX) cannot tell this apart
     from a painter that drew nothing — which is exactly the case that comment says
     belongs here with this reason. No driver fix can ever clear it.'
+html/rendering/the-details-element/auto-expand-details-text-fragment.html:
+- name: Verifies that the target page has scrolled as a result of a ScrollToTextFragment
+    navigation.
+  reason: 'Text fragments (`#:~:text=`): a WICG Community Group report (wicg.github.io/scroll-to-text-fragment),
+    which HTML''s "scroll to the fragment" says nothing of. CLAUDE.md rule 1: unratified.'
 html/rendering/widgets/baseline-alignment-and-overflow.tentative.html:
 - name: '<input type="checkbox" style="overflow: hidden; appearance: auto;">'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -81294,38 +81675,69 @@ web-animations/timing-model/timelines/update-and-send-events.html:
     cancels in call order, and sends no `animationcancel` for a CSS animation a script
     cancels.'
 web-locks/bfcache/abort.tentative.https.html:
-- name: "[harness] ERROR"
+- name: An immediately aborted lock on a nested worker should not prevent bfcache
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: "[harness] no subtests"
+- name: An immediately aborted lock on a shared worker should not prevent bfcache
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: An immediately aborted lock on a worker should not prevent bfcache
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: An immediately aborted lock on main thread should not prevent bfcache
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 web-locks/bfcache/held.tentative.https.html:
-- name: "[harness] ERROR"
+- name: A held lock on a nested worker should not prevent bfcache
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: "[harness] no subtests"
+- name: A held lock on a shared worker should not prevent bfcache
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: A held lock on a worker should not prevent bfcache
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: A held lock on the main thread should not prevent bfcache
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 web-locks/bfcache/release-across-thread.tentative.https.html:
-- name: "[harness] ERROR"
+- name: A held lock on main thread should not prevent bfcache even after worker releases
+    locks
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: "[harness] no subtests"
+- name: A held lock on shared worker should not prevent bfcache even after main thread
+    releases locks
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: A held lock on worker should not prevent bfcache even after main thread releases
+    locks
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
 web-locks/bfcache/release.tentative.https.html:
-- name: "[harness] ERROR"
+- name: A released lock on a nested worker should not prevent bfcache
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-- name: "[harness] no subtests"
+- name: A released lock on a shared worker should not prevent bfcache
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: A released lock on a worker should not prevent bfcache
+  reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
+    specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
+    path/suffix. CLAUDE.md rule 1.
+- name: A released lock on the main thread should not prevent bfcache
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
@@ -81418,11 +81830,38 @@ websockets/back-forward-cache-with-closed-websocket-connection-ccns.tentative.wi
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+websockets/back-forward-cache-with-closed-websocket-connection.window.js:
+- name: back-forward-cache-with-closed-websocket-connection
+  reason: 'Needs a back/forward cache, which HTML leaves to the user agent: "when
+    a Document is not fully active, it''s possible for it to be destroyed to free
+    resources … The URL and other data in the session history entry and document state
+    is then used to bring a new Document into being"; the tests take one for a precondition.
+    Every document a navigation leaves is destroyed here, its realm its successor''s
+    (CLAUDE.md, one document per realm), so a traversal makes it again. CLAUDE.md
+    rule 1.'
+websockets/back-forward-cache-with-open-websocket-connection-and-close-it-in-pagehide.window.js:
+- name: back-forward-cache-with-open-websocket-connection-and-close-it-in-pagehide
+  reason: 'Needs a back/forward cache, which HTML leaves to the user agent: "when
+    a Document is not fully active, it''s possible for it to be destroyed to free
+    resources … The URL and other data in the session history entry and document state
+    is then used to bring a new Document into being"; the tests take one for a precondition.
+    Every document a navigation leaves is destroyed here, its realm its successor''s
+    (CLAUDE.md, one document per realm), so a traversal makes it again. CLAUDE.md
+    rule 1.'
 websockets/back-forward-cache-with-open-websocket-connection-ccns.tentative.window.js:
 - name: back-forward-cache-with-open-websocket-connection-ccns
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+websockets/back-forward-cache-with-open-websocket-connection.window.js:
+- name: back-forward-cache-with-open-websocket-connection
+  reason: 'Needs a back/forward cache, which HTML leaves to the user agent: "when
+    a Document is not fully active, it''s possible for it to be destroyed to free
+    resources … The URL and other data in the session history entry and document state
+    is then used to bring a new Document into being"; the tests take one for a precondition.
+    Every document a navigation leaves is destroyed here, its realm its successor''s
+    (CLAUDE.md, one document per realm), so a traversal makes it again. CLAUDE.md
+    rule 1.'
 websockets/cookies/cross-origin-cookie-set.html:
 - name: Cookie should be set
   reason: The test encodes RFC 6265 (2011), which had no SameSite, against the current
