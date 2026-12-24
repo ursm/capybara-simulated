@@ -459,8 +459,8 @@ impl Draft<'_, '_> {
         if at == end && self.ask(scope, none) {
             return Some(());
         }
-        // (…what the selection leaves of a link to where it was: Chrome, Firefox, where the draft has all of it to the new
-        // place)
+        // (…what the selection leaves of a link to where it was, as in both engines, where the draft has all of it to the new
+        // place: Chrome's split round the selection, Firefox leaving the whole link alone)
         if at != end {
             self.split_ends(scope)?;
             let range = self.range();

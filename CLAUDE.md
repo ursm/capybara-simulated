@@ -375,6 +375,13 @@ Firefox 162, but for those that give a date:
   nothing set leaves the clipboard as it was; `unwrapKey('jwk')` of no JSON
   object is a DataError, an `ImageData` side past 2³¹ an IndexSizeError, and a
   SharedArrayBuffer to `Blob`, XHR, WebSocket or `sendBeacon` a TypeError.
+- `execCommand`, where its draft says otherwise (`exec_command_draft_spec.rb`):
+  an alignment goes on the block itself, with no `<div>` round it; a list
+  toggled off leaves bare lines; `createLink` and `unlink` leave what isn't
+  selected of a link as it was; a second colour or size goes on the `<font>` or
+  `<span>` there; `outdent` removes a `<blockquote>` whatever its attributes; a
+  list inserted in an `<li>` becomes its siblings, and a sublist stays in its
+  item; what is typed over bold text, or once it is deleted, is bold.
 
 **Kept to the text, against both engines**, by the first exception: an iframe
 removed from the page fires no `pagehide`, `visibilitychange` or `unload`
