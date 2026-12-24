@@ -17,10 +17,6 @@
 FileAPI/url/sandboxed-iframe.html:
 - Blob URL fragment is implemented.
 - Blob URLs can be used in iframes, and are treated same origin
-IndexedDB/back-forward-cache-open-connection.window.js:
-- back-forward-cache-open-connection
-IndexedDB/back-forward-cache-open-transaction.window.js:
-- back-forward-cache-open-transaction
 IndexedDB/file_support.sub.html:
 - Composed slices of a file can be stored and retrieved from IndexedDB
 - Saves and loads back File objects from IndexedDB
@@ -60489,9 +60485,6 @@ html/browsers/browsing-the-web/history-traversal/document-state.https.html:
   used in the document repopulation case
 - A navigation's initiator origin and referrer are stored in the document state and
   used on location.reload()
-html/browsers/browsing-the-web/history-traversal/pagereveal/order-in-prerender-activation.https.html:
-- "[harness] ERROR"
-- "[harness] no subtests"
 html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-cross-origin.sub.html:
 - "[harness] ERROR"
 - pageswap on navigation from script
@@ -60580,9 +60573,6 @@ html/browsers/browsing-the-web/navigating-across-documents/javascript-url-securi
 - Using location.href
 html/browsers/browsing-the-web/navigating-across-documents/javascript-url-security-check-same-origin-domain.sub.html:
 - 'javascript: URL security check for same-origin-domain but not same-origin'
-html/browsers/browsing-the-web/navigating-across-documents/navigate_too_many_calls.optional.html:
-- fragment navigations through navigate are ignored after too many calls
-- rate-limited navigations cancel pending lazy-load iframe navigations
 html/browsers/browsing-the-web/navigating-across-documents/refresh/navigate.window.js:
 - When navigating the Refresh header needs to be followed
 - "[harness] TIMEOUT"
@@ -60602,26 +60592,8 @@ html/browsers/browsing-the-web/navigating-across-documents/top-level-data-url.wi
   "", "undefined")
 html/browsers/history/the-history-interface/001.html:
 - pushState must remove any tasks queued by the history traversal task source
-html/browsers/history/the-history-interface/history-state-after-bfcache.window.js:
-- history-state-after-bfcache
-html/browsers/history/the-history-interface/history_go_too_many_calls.optional.html:
-- history go too many calls
 html/browsers/history/the-history-interface/history_go_undefined.html:
 - history.forward() with session history
-html/browsers/history/the-history-interface/history_go_zero_which_document.window.js:
-- history_go_zero_which_document
-html/browsers/history/the-history-interface/history_pushstate_too_many_calls.optional.html:
-- history pushState too many calls
-html/browsers/history/the-history-interface/history_pushstate_too_many_calls_ordering.optional.html:
-- pushState checks whether the URL can be rewritten before checking the rate limit
-- pushState parses the URL before checking the rate limit
-- pushState serializes state before checking the rate limit
-html/browsers/history/the-history-interface/history_replacestate_too_many_calls.optional.html:
-- history replaceState too many calls
-html/browsers/history/the-history-interface/history_replacestate_too_many_calls_ordering.optional.html:
-- replaceState checks whether the URL can be rewritten before checking the rate limit
-- replaceState parses the URL before checking the rate limit
-- replaceState serializes state before checking the rate limit
 html/browsers/history/the-history-interface/joint_session_history/002.html:
 - Navigating second iframe
 html/browsers/history/the-history-interface/traverse_the_history_1.html:
@@ -60791,9 +60763,6 @@ html/browsers/the-window-object/named-access-on-the-window-object/cross-origin-n
 - Accessing a cross-origin child global by name returns undefined
 html/browsers/the-window-object/open-close/close_script_defer.html:
 - Running defer script in window.close()
-html/browsers/the-window-object/security-window/window-security.https.html:
-- A SecurityError exception must be thrown when window.onmousewheel is accessed from
-  a different origin.
 # IN SCOPE, against the test: it waits for a `pagehide` at a window `window.open()` made, closed while at its initial
 # about:blank ("const openee = window.open(); ... openee.onpagehide = t.step_func(...); openee.close();" —
 # self-et-al.window.js's `otherW` alike), which never comes. Current HTML "unload a document" step 10 fires it only
@@ -61957,15 +61926,6 @@ html/editing/dnd/platform/mousedown-drag-select-input-display-change.html:
 - text click after selecting some characters should collapse selection to middle of
   the value
 - text selection drag should still work when mousedown a display change
-html/editing/the-hidden-attribute/beforematch-scroll-to-text-fragment.html:
-- Verifies that beforematch is only fired on elements targeted by a text fragment
-  when there is both a text fragment and an element fragment.
-- Verifies that the beforematch event bubbles with scroll to text fragment.
-- Verifies that the beforematch event is fired on the matching element of a ScrollToTextFragment
-  navigation.
-html/editing/the-hidden-attribute/hidden-until-found-text-fragment.html:
-- Verifies that the beforematch event is fired on the matching element of a ScrollToTextFragment
-  navigation.
 html/interaction/focus/document-level-focus-apis/document-has-system-focus.html:
 - Top-level document receives blur/focus events and loses system focus during opening/closing
   of a popup
@@ -62064,9 +62024,6 @@ html/rendering/replaced-elements/the-select-element/customizable-select/min-size
 - "== html/rendering/replaced-elements/the-select-element/customizable-select/min-size-empty-002-ref.html"
 html/rendering/sections/headingoffset-and-headingreset.html:
 - "== html/rendering/sections/headingoffset-and-headingreset-ref.html"
-html/rendering/the-details-element/auto-expand-details-text-fragment.html:
-- Verifies that the target page has scrolled as a result of a ScrollToTextFragment
-  navigation.
 html/rendering/the-details-element/details-content-pseudo-attr.html:
 - "== html/rendering/the-details-element/details-content-pseudo-attr-ref.html"
 html/rendering/the-details-element/details-pseudo-elements-001.html:
@@ -64004,12 +63961,6 @@ websockets/Create-invalid-urls.any.js:
 - '[dedicatedworker] new WebSocket("http://www.example.com/#") should throw a "SyntaxError"
   DOMException'
 - new WebSocket("http://www.example.com/#") should throw a "SyntaxError" DOMException
-websockets/back-forward-cache-with-closed-websocket-connection.window.js:
-- back-forward-cache-with-closed-websocket-connection
-websockets/back-forward-cache-with-open-websocket-connection-and-close-it-in-pagehide.window.js:
-- back-forward-cache-with-open-websocket-connection-and-close-it-in-pagehide
-websockets/back-forward-cache-with-open-websocket-connection.window.js:
-- back-forward-cache-with-open-websocket-connection
 websockets/constructor/014.html:
 - 'WebSockets: serialize establish a connection'
 - 'WebSockets: serialize establish a connection'
