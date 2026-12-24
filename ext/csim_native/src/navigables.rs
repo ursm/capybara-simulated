@@ -1736,9 +1736,14 @@ fn features_size(tokens: &HashMap<String, String>) -> Option<(Option<u32>, Optio
     let size = (dimension("width"), dimension("height"));
     (size.0.is_some() || size.1.is_some()).then_some(size)
 }
-// …and the position its window is asked for, the screen's corner where a coordinate is left out or no integer.
-fn features_position(tokens: &HashMap<String, String>) -> [i32; 2] {
-    ["left", "top"].map(|name| feature_integer(tokens, name).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32)
+// …and the position of its window: the one asked for — the screen's corner where a coordinate is left out or no integer —
+// "clamp[ed] … so that the window does not move outside the Web-exposed available screen area", as Chrome 159 and
+// Firefox 162 do: at the corner a negative one, and as far in as its size (`size`, the display's where left out) needs.
+fn features_position(tokens: &HashMap<String, String>, size: Option<(Option<u32>, Option<u32>)>) -> [i32; 2] {
+    let (width, height) = size.unwrap_or_default();
+    let [screen_width, screen_height] = crate::viewport::SCREEN.map(|v| v as i64);
+    let clamped = |name, screen: i64, size: Option<u32>| feature_integer(tokens, name).clamp(0, (screen - size.map_or(screen, i64::from)).max(0)) as i32;
+    [clamped("left", screen_width, width), clamped("top", screen_height, height)]
 }
 fn feature_integer(tokens: &HashMap<String, String>, name: &str) -> i64 {
     tokens.get(name).and_then(|v| crate::validity::parse_html_integer(v)).unwrap_or(0)
@@ -2122,7 +2127,7 @@ fn new_window_members<'s>(scope: &mut v8::PinScope<'s, '_>, window: &NewWindow) 
 // - `made`, for "new": the window the host makes — `opener`, `name`, `sandbox` (`NewWindow`, with its opener unless the
 //   features say `noopener`), `noreferrer` whether its navigation sends no Referer, `size` what the features ask its
 //   content area to be ([width, height], each null for the default: `features_size` — null for neither), `position`
-//   where they ask it on the screen (`features_position`), `popup` whether they ask for a popup window, `activated`
+//   where on the screen it is to be (`features_position`), `popup` whether they ask for a popup window, `activated`
 //   whether the calling window had transient activation, which choosing it consumed, `url` the URL the host opens it
 //   at — none ('') for a `javascript:` URL, whose script its initial about:blank runs where the calling document may
 //   (focus_update.rs `windowOpened`), no document of its own made.
@@ -2175,11 +2180,12 @@ fn window_open(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     let null: v8::Local<'_, v8::Value> = v8::null(scope).into();
     let made = match made {
         Some((window, activated)) => {
-            let size = features_size(&tokens).map_or(null, |(w, h)| {
+            let asked = features_size(&tokens);
+            let size = asked.map_or(null, |(w, h)| {
                 let size = [w, h].map(|d| d.map_or(null, |d| v8::Integer::new_from_unsigned(scope, d).into()));
                 v8::Array::new_with_elements(scope, &size).into()
             });
-            let position = features_position(&tokens).map(|c| v8::Integer::new(scope, c).into());
+            let position = features_position(&tokens, asked).map(|c| v8::Integer::new(scope, c).into());
             let position = v8::Array::new_with_elements(scope, &position).into();
             let [opener, name, sandbox] = new_window_members(scope, &window);
             let members = [
@@ -2833,8 +2839,15 @@ mod tests {
     }
     #[test]
     fn the_window_is_asked_at_a_position_by_either_name() {
-        assert_eq!(features_position(&tokenize_features("left=141, screenY = -3")), [141, -3]);
-        assert_eq!(features_position(&tokenize_features("top=x")), [0, 0]);
+        let position = |features| {
+            let tokens = tokenize_features(features);
+            features_position(&tokens, features_size(&tokens))
+        };
+        assert_eq!(position("width=300,height=200,left=141, screenY = 3"), [141, 3]);
+        assert_eq!(position("width=300,height=200,top=x"), [0, 0]);
+        // (…on the display: its far edge the window's, a window as large as it at its corner)
+        assert_eq!(position("width=300,height=200,left=-204,top=5000"), [0, 568]);
+        assert_eq!(position("left=204,height=9999,top=1"), [0, 0]);
     }
     #[test]
     fn the_open_features_are_tokenized_and_their_booleans_parsed() {
