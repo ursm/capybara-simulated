@@ -7918,11 +7918,18 @@ module Capybara
       # make it (navigables.rs `windowOpen`: its opener, name and sandboxing, the URL it opens at, the base URL its
       # about:blank takes, whether its navigation sends no Referer, the size its features ask for, the activation it was
       # chosen with): its realm's number, or nil for one opened without its opener (Driver#open_script_window). Its
-      # navigation's referrer the calling document, realm `opener_realm_id`'s — none for `noreferrer`.
-      def open_child_window(opener_realm_id, made)
+      # navigation's initiator the entry settings object's document, realm `source_realm_id`'s — the opener's own but where
+      # another realm's script called its `open` — and its referrer, none for `noreferrer`.
+      def open_child_window(opener_realm_id, made, source_realm_id)
         return nil unless @driver.respond_to?(:open_script_window)
 
-        @driver.open_script_window(self, made, realm: opener_realm_id.to_i, element_policy: made['noreferrer'] ? 'no-referrer' : '')
+        @driver.open_script_window(
+          self,
+          made,
+          realm:          opener_realm_id.to_i,
+          initiator:      source_realm_id.to_i,
+          element_policy: made['noreferrer'] ? 'no-referrer' : ''
+        )
       end
 
       # A `target=_blank`/named link/area activation from frame or window realm `realm_id` in THIS browser opens a new

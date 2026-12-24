@@ -76,7 +76,7 @@ module Capybara
         # browsing context group a realm of this isolate (its number), one without its opener a browsing context group of
         # its own (nil). `opener` is the opener's realm id (for wiring window.opener), `made` the window as the engine says
         # it is made.
-        'windowOpen'                   => ->(b, opener, made) { b.open_child_window(opener, made) },
+        'windowOpen'                   => ->(b, opener, made, source) { b.open_child_window(opener, made, source) },
         # A `target=_blank`/named link/area activation from a frame or window realm: a new auxiliary window opened (the
         # realm's VM isn't rebuilt — a fresh window is). `opener` = rel=opener (target=_blank defaults to noopener).
         'openAuxFromRealm'             => lambda {|b, r|

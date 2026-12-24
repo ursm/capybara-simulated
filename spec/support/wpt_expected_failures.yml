@@ -60590,8 +60590,6 @@ html/browsers/browsing-the-web/navigating-across-documents/javascript-url-securi
 - Using location.href
 html/browsers/browsing-the-web/navigating-across-documents/javascript-url-security-check-same-origin-domain.sub.html:
 - 'javascript: URL security check for same-origin-domain but not same-origin'
-html/browsers/browsing-the-web/navigating-across-documents/multiple-globals/context-for-window-open.html:
-- Fetch client and URL resolution for window.open()
 html/browsers/browsing-the-web/navigating-across-documents/navigate_too_many_calls.optional.html:
 - fragment navigations through navigate are ignored after too many calls
 - rate-limited navigations cancel pending lazy-load iframe navigations
