@@ -42,8 +42,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
 
 // __dom.beaconURL(url) -> the URL `sendBeacon` posts to (Beacon step 3): `url` parsed by the URL parser — UTF-8, whatever
 // the document's encoding — against the relevant settings object's API base URL, its document's base URL; a TypeError for
-// one that does not parse, or whose scheme is not "http" or "https". (Chrome and Firefox encode its query in the
-// document's encoding: `%E9` for `é` on a windows-1252 page, where the spec's parser makes `%C3%A9`.)
+// one that does not parse, or whose scheme is not "http" or "https".
 fn beacon_url_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let url = args.get(0).to_rust_string_lossy(scope);
     let cid = realm_id(scope);

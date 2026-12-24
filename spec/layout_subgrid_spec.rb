@@ -206,12 +206,15 @@ RSpec.describe 'subgrids' do
     )
   end
 
-  # Where the text has a rule neither engine follows: "[a subgrid's automatic] grid span is determined from its
-  # <line-name-list>" (§8), where Chrome and Firefox have it one track wide — "so the author doesn't have to specify the span
-  # number in multiple places", its editors say of it (csswg-drafts #6905).
-  it 'spans as many tracks as a subgrid names lines' do
+  # An automatic span is one track, a subgrid's as any item's, in Chrome and Firefox — where the text takes it "from the
+  # number of explicit tracks specified for that axis by its grid-template-* properties" (§9; "so the author doesn't have
+  # to specify the span number in multiple places", its editors say of it, csswg-drafts #6905), here two.
+  it 'spans one track however many lines it names' do
+    inner = '<div class="m">a</div><div class="m">b</div>'
     expect_boxes(
-      '<div style="display:grid;grid-template-columns:50px 60px 70px"><div class="m" style="display:grid;grid-template-columns:subgrid [x] [y] [z]"><div class="m">a</div><div class="m">b</div></div></div>' =>
+      %(<div style="display:grid;grid-template-columns:50px 60px 70px"><div class="m" style="display:grid;grid-template-columns:subgrid [x] [y] [z]">#{inner}</div><div class="m">n</div></div>) =>
+        [[0, 0, 50, 44], [0, 0, 50, 22], [0, 22, 50, 22], [50, 0, 60, 44]],
+      %(<div style="display:grid;grid-template-columns:50px 60px 70px"><div class="m" style="display:grid;grid-column:span 2;grid-template-columns:subgrid [x] [y] [z]">#{inner}</div></div>) =>
         [[0, 0, 110, 22], [0, 0, 50, 22], [50, 0, 60, 22]]
     )
   end

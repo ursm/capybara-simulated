@@ -704,7 +704,7 @@ impl<'a> Painting<'a> {
 }
 
 // Is `id`'s box under the viewport point VISUALLY SUPPRESSED (CSS Overflow 4 §5.3) — "treated as content hidden by
-// 'overflow: clip'", and so not hit? Chrome and Firefox still hit it; the explicit text decides. It is where it, or a box
+// 'overflow: clip'", and so not hit, as in Firefox, where Chrome hits it. It is where it, or a box
 // it is in, is one the layout suppressed (`Box::suppressed`), or where the fragment of an inline box under the point is
 // on a line after the clamp point — of the container's own flow, through plain blocks alone, not the lines of an
 // inline-block or another formatting context of their own — short of a line-clamp container that has one (an inner
@@ -712,13 +712,14 @@ impl<'a> Painting<'a> {
 // block keeps its hit however far below the clamp point it reaches.
 fn suppressed_at(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> bool {
     let Some(node) = arena.get(id) else { return false };
-    // (…the fragment's top in layout coordinates, unscrolled, as the clamp point is)
-    let fragment_top = || -> Option<f64> {
+    // (…the fragment's middle in layout coordinates, unscrolled, as the clamp point is: its glyphs' box starts above its
+    // line where they are taller than that)
+    let fragment_middle = || -> Option<f64> {
         let frags = crate::geometry::line_frags(arena, node)?;
         let [px, py] = untransformed(arena, id, x, y)?;
         let [sx, sy] = crate::geometry::scroll_shift(arena, id);
         let (px, py) = (px + sx, py + sy);
-        frags.iter().find(|&&[fx, fy, fw, fh]| px >= fx && px < fx + fw && py >= fy && py < fy + fh).map(|f| f[1])
+        frags.iter().find(|&&[fx, fy, fw, fh]| px >= fx && px < fx + fw && py >= fy && py < fy + fh).map(|f| f[1] + f[3] / 2.0)
     };
     let plain_block = |at: NodeId| {
         let d = arena.get(at).zip(box_style(arena, at)).map(|(n, s)| s.get_box().walk_display(n.rendering_tag()));
@@ -749,7 +750,7 @@ fn suppressed_at(arena: &RealmArena, id: NodeId, x: f64, y: f64) -> bool {
                 return true;
             }
             let line = crate::geometry::placed_box(arena, p).map(|b| b[1] + clamp);
-            if line.zip(fragment_top()).is_some_and(|(line, top)| top >= line) && in_flow(p) {
+            if line.zip(fragment_middle()).is_some_and(|(line, middle)| middle >= line) && in_flow(p) {
                 return true;
             }
         }

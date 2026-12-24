@@ -1530,17 +1530,13 @@ module Capybara
         end
       end
 
-      # A hyperlink's download of the document of realm `realm` — the frame whose link it is — as HTML "download the
-      # hyperlink" makes its request: "a new request whose URL is urlString, client is entry settings object, initiator is
-      # 'download', destination is the empty string" — no navigation request: its mode the default, "no-cors", its
-      # credentials mode the default, "same-origin". So it is fetched as that document's subresource request is
-      # (`rack_fetch`): its redirects followed, its Fetch Metadata Sec-Fetch-Mode `no-cors` and Sec-Fetch-Dest `empty`,
-      # its SameSite cookies judged as a subresource's by Fetch's "determine the same-site mode" — no Lax exception, its
-      # response storing no SameSite cookie of another site — and none of another origin sent or stored at all. Its
-      # Referer the document's under the link's referrer policy (`link_policy`: its `rel=noreferrer` / `referrerpolicy`,
-      # '' none). Chrome 156 and Firefox 159 both make it a navigation instead (measured 2026-10-31: Sec-Fetch-Mode
-      # `navigate`, Sec-Fetch-Dest `empty` / `document`; a cross-site one's Lax cookie sent; Chrome refers through
-      # `rel=noreferrer`); HTML's text is explicit, and the spec wins.
+      # A hyperlink's download of the document of realm `realm` — the frame whose link it is — which Chrome and Firefox make
+      # a navigation's request, Sec-Fetch-Mode `navigate` with its credentials included, where HTML "download the hyperlink"
+      # makes "a new request whose URL is urlString, client is entry settings object, initiator is 'download', destination
+      # is the empty string", its mode so "no-cors". Its Sec-Fetch-Dest is that `empty` one (Chrome; Firefox's is
+      # `document`), and its Referer the document's under the link's referrer policy (`link_policy`: its `rel=noreferrer` /
+      # `referrerpolicy`, '' none; Chrome refers through `rel=noreferrer`). Of the document's own origin, or none
+      # (navigables.rs `follow_hyperlink`) — what a redirect leads it to included, which the browsers navigate to instead.
       def download_link(url, filename_hint, realm, link_policy)
         client = client_for(realm, link_policy)
         result = rack_fetch(
@@ -1549,8 +1545,8 @@ module Capybara
           '',
           {},
           'follow',
-          'no-cors',
-          credentials:     'same-origin',
+          'navigate',
+          credentials:     'include',
           referrer_policy: client[:policy],
           referrer:        client[:referrer],
           client_url:      client[:url],
@@ -1560,11 +1556,6 @@ module Capybara
           dest:            '',
           body_raw:        true
         )
-        # (…another origin's an opaque response, whose bytes, status, headers and URL HTML's "handle as a download" saves
-        # all the same: the side channel a host-side consumer reads, `opaque_render`)
-        if result&.dig('type') == 'opaque'
-          result = {'status' => result['render_status'], 'headers' => result['render_headers'], 'body_raw' => result['opaque_render'], 'url' => result['render_url']}
-        end
         return unless result && result['status'].to_i == 200
 
         # (…named by the link's `download` value where its Content-Disposition names nothing, else by its response's URL:
@@ -2195,15 +2186,15 @@ module Capybara
       def saved_downloads = @saved_downloads || []
 
       # A download's resource saved to `downloads_directory` — `download` the one a hyperlink planned (navigation_plan.rs
-      # `takeDownload`: its URL, file name, the realm whose document planned it and the link's referrer policy), by that
-      # document, which its sandbox may refuse (`save_downloaded_response`): a `blob:` URL's bytes from the page, a `data:`
-      # URL's its own, anything else fetched — each named as any download is (downloads.rs `filename`: the hint a file's
+      # `takeDownload`: its URL, file name, the realm whose document planned it, the link's referrer policy and a `blob:`
+      # URL's blob as it was followed), by that document, which its sandbox may refuse (`save_downloaded_response`): a
+      # `blob:` URL's bytes from the page — or, another window's, the registry — a `data:` URL's its own, anything else fetched — each named as any download is (downloads.rs `filename`: the hint a file's
       # name alone, never a path).
       def save_download(download)
         url, filename, realm = download['url'].to_s, download['filename'].to_s, download['realm'].to_i
         from_document(realm) do
           if url.start_with?('blob:')
-            blob = read_blob_for_window(url)
+            blob = host_blob(download['blob']) || read_blob_for_window(url)
             save_downloaded_response(url, {'content-type' => blob[:type]}, [blob[:bytes].to_s], hint: filename) if blob
           elsif url.match?(/\Adata:/i)
             save_data_url(url, hint: filename)
@@ -7980,6 +7971,7 @@ module Capybara
       # activation `activated`: whether that document's window had it before the new window consumed it — under the
       # referrer policy `policy`, a hyperlink's ('' for the document's).
       def plan_window_realm_navigation(realm, url, initiator, activated, policy = '')
+        window_history(realm).opening = true
         @runtime.realm_call(realm, 'navigateFrom', url.to_s, initiator.to_i, policy, activated)
       end
 
@@ -10868,11 +10860,14 @@ module Capybara
         url  = fetch.target
         referrer  = fetch.referrer
         case step
+        # (…a 204 / 205: the window stays, no download after it closing it)
         when 'none'
+          history.opening = false
           return
         when 'download'
           headers, body = hop ? [hop.headers, hop.rack_body || [hop.document]] : [{'content-type' => type.to_s}, [(payload || blob[:bytes]).to_s]]
           from_document(source) { save_downloaded_response(url, headers, body) }
+          @runtime.realm_call(realm_id, 'closeWindow') if history.close_for_download
           return
         # (…a network error an error document at the URL it failed at, as the page's is: `commit_error_document`)
         when 'error'
@@ -11490,7 +11485,11 @@ module Capybara
           element_policy: route[:referrer][1].to_s,
           form_check:     spec['formCheck']
         }
-        return @driver.window_browser(@driver.open_aux_window(**window))&.realm if made['opener']
+        if made['opener']
+          window = @driver.window_browser(@driver.open_aux_window(**window)) or return
+          window_history(window.realm).opening = true
+          return window.realm
+        end
 
         method, url, body, content_type = request
         @driver.open_aux_window(url, **window, post: ({body: body, content_type: content_type} unless method == 'GET')) if url
@@ -12024,13 +12023,16 @@ module Capybara
         referrer = fetch.referrer
         forget_leaving_url_changes unless NO_DOCUMENT_STEPS.include?(step)
         case step
+        # (…a 204 / 205: the window stays, no download after it closing it)
         when 'none'
+          @session_history.opening = false
           navigation_made_no_document
         # A response that downloads makes no document: a window stays at the one it has.
         when 'download'
           headers, body = hop ? [hop.headers, hop.rack_body || [hop.document]] : [{'content-type' => type.to_s}, [(payload || blob[:bytes]).to_s]]
           save_downloaded_response(url, headers, body)
           navigation_made_no_document
+          script_close if @session_history.close_for_download
         when 'error'
           commit_error_document(url, coop_switch: fetch.coop_switch?, referrer: referrer)
         # HTML "create a document for inline content that doesn't have a DOM", a PDF's — its viewer's (mime.rs

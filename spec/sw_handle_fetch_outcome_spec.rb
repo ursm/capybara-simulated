@@ -448,7 +448,10 @@ RSpec.describe 'Handle Fetch outcomes', :app_answers_every_host do
     end
   end
 
-  context "with a response a handler makes, by its request's tainting" do
+  # A `new Response()` is a page's to read whatever its request (Chrome, Firefox), where Fetch's main fetch filters it by the
+  # request's tainting: "cors" or "opaque", another origin's. An image's still taints a canvas and a style sheet's hides its
+  # rules, as the text and Firefox have it and Chrome does not.
+  context 'with a response a handler makes' do
     let(:worker) {
       <<~JS
         self.addEventListener('install', () => self.skipWaiting());
@@ -457,12 +460,14 @@ RSpec.describe 'Handle Fetch outcomes', :app_answers_every_host do
         self.addEventListener('fetch', e => {
           const u = new URL(e.request.url);
           if (u.pathname === '/made.png') e.respondWith(new Response(PNG, {headers: {'content-type': 'image/png'}}));
+          if (u.pathname === '/made.css') e.respondWith(new Response('p {}', {headers: {'content-type': 'text/css'}}));
+          if (u.pathname === '/made.js') e.respondWith(new Response('throw new Error("made")', {headers: {'content-type': 'text/javascript'}}));
           if (u.pathname === '/made') e.respondWith(new Response('made', {headers: {'x-mine': '1', 'x-shown': '2', 'access-control-expose-headers': 'x-shown', 'content-type': 'text/plain'}}));
         });
       JS
     }
 
-    it 'filters it as main fetch does: "basic", "cors" with what it exposes, "opaque" hiding all, and a canvas tainted' do
+    it 'hands it to a fetch and a script whole, an image and a style sheet of another origin tainted' do
       session = controlled_session
       seen = session.evaluate_async_script(<<~JS)
         const done = arguments[0];
@@ -478,21 +483,34 @@ RSpec.describe 'Handle Fetch outcomes', :app_answers_every_host do
           i.onerror = () => ok('error');
           i.src = src;
         });
+        const rules = () => new Promise(ok => {
+          const l = Object.assign(document.createElement('link'), {rel: 'stylesheet', href: 'http://other.test/made.css'});
+          l.onload = () => { try { ok(l.sheet.cssRules.length); } catch (x) { ok(x.name); } };
+          document.head.append(l);
+        });
+        const message = () => new Promise(ok => {
+          onerror = (m) => { ok(m.includes('made')); return true; };
+          document.head.append(Object.assign(document.createElement('script'), {src: 'http://other.test/made.js'}));
+        });
         (async () => done([
           await look(await fetch('/made')),
           await look(await fetch(other)),
           await look(await fetch(other, {mode: 'no-cors'})),
           await draws('/made.png'),
-          await draws('http://other.test/made.png')
+          await draws('http://other.test/made.png'),
+          await rules(),
+          await message()
         ]))();
       JS
       expect(seen).to eq(
         [
           ['basic', 200, '1', '2', 'made'],
-          ['cors', 200, nil, '2', 'made'],
-          ['opaque', 0, nil, nil, ''],
+          ['basic', 200, '1', '2', 'made'],
+          ['basic', 200, '1', '2', 'made'],
           'clean',
-          'SecurityError'
+          'SecurityError',
+          'SecurityError',
+          true
         ]
       )
     end
@@ -629,7 +647,7 @@ RSpec.describe 'Handle Fetch outcomes', :app_answers_every_host do
         addEventListener('unhandledrejection', (e) => seen.push(String(e.reason)));
         fetch('http://other.test/err', {mode: 'no-cors'}).then((r) => setTimeout(() => done([r.type, seen]), 100));
       JS
-      expect(got).to eq(['opaque', []])
+      expect(got).to eq(['basic', []])
     end
 
     it "cancels the worker's stream as it is aborted" do
@@ -680,9 +698,9 @@ RSpec.describe 'Handle Fetch outcomes', :app_answers_every_host do
     expect(poll_until { session.evaluate_script('globalThis.__controlled === true') }).to be(true)
     got = session.evaluate_async_script(<<~JS)
       const done = arguments[0];
-      fetch('http://other.test/never', {mode: 'no-cors'}).then(r => done([r.type, r.status, r.body]));
+      fetch('http://other.test/never', {mode: 'no-cors'}).then(r => done([r.type, r.status, r.body !== null]));
     JS
-    expect(got).to eq(['opaque', 0, nil])
+    expect(got).to eq(['basic', 200, true])
   end
 
   it "gives a frame's navigation the document it replaces, a cross-origin one's none" do

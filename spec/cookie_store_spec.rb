@@ -320,13 +320,11 @@ RSpec.describe 'the cookie store', :app_answers_every_host do
     expect(seen).to eq('/echo-open' => ['s=1; l=1', 'same-origin'], '/echo-set' => ['l=1', 'cross-site'])
   end
 
-  # Fetch's "determine the same-site mode" step 4, "If request's client's has cross-site ancestor is true, then return
-  # 'unset-or-less'", reads a navigation's INITIATOR (its client the initiating document's environment): a form's POST
-  # to the top from a frame of a's under b's page sends no SameSite cookie, where the same frame under a's page sends
-  # them all. (A top-level GET never reaches step 4 — step 3 returns first.) Chrome 156 and Firefox 159 both send the
-  # Strict and the Lax cookie there (measured 2026-10-31: a form's POST into a new window from a's frame under b's page);
-  # Fetch's text is explicit, and the spec wins.
-  it "judges a navigation's POST by whether its initiator has a cross-site ancestor" do
+  # A form's POST to a top-level navigable from a frame of a's under b's page sends a its Strict and its Lax cookie, as one
+  # under a's own page does, in Chrome 159 and Firefox 162 (a new window's; Chrome's to the top as well) — where Fetch's
+  # "determine the same-site mode" step 4, "If request's client's has cross-site ancestor is true, then return
+  # 'unset-or-less'", reads a navigation's INITIATOR and would send neither.
+  it "judges a top-level navigation's POST by its initiator, whatever is above that" do
     seen = []
     app = lambda {|env|
       req = Rack::Request.new(env)
@@ -346,7 +344,7 @@ RSpec.describe 'the cookie store', :app_answers_every_host do
       s.within_frame(0) { s.click_button 'go' }
       poll_until { seen.size == %w[a b].index(host) + 1 }
     end
-    expect(seen).to eq([['POST', 's=1; l=1'], ['POST', '']])
+    expect(seen).to eq([['POST', 's=1; l=1']] * 2)
   end
 
   # A chain a service worker redirects keeps its redirect-taint into the network leg after it: a page of a's fetch() of
@@ -443,28 +441,24 @@ RSpec.describe 'the cookie store', :app_answers_every_host do
     )
   end
 
-  # A hyperlink's download is HTML's "download the hyperlink" request: "a new request whose URL is urlString, client is
-  # entry settings object, initiator is 'download', destination is the empty string" — no navigation request, its mode
-  # the default "no-cors" and its credentials mode the default "same-origin". So it is the document's whose link it is,
-  # its redirects followed, its Fetch Metadata Sec-Fetch-Mode `no-cors` and Sec-Fetch-Dest `empty`, no Sec-Fetch-User;
-  # its Referer that document's under the link's own policy (`rel=noreferrer` none); and its cookies a subresource's:
-  # a frame of b's download of a's file sends none (another origin's, with credentials "same-origin"), the page of a's
-  # own its Strict and Lax ones. Chrome 156 and Firefox 159 both make it a navigation instead (measured 2026-10-31:
-  # Sec-Fetch-Mode `navigate`, Sec-Fetch-Dest `empty` / `document`, a cross-site one's Lax cookie sent, Chrome's
-  # Referer through `rel=noreferrer`); HTML's text is explicit, and the spec wins.
-  it 'downloads as the frame whose link it is, through its redirects' do
+  # A `download` link to another origin is followed as any link is, and one to its document's own is downloaded by a
+  # navigation's request, in Chrome 159 and Firefox 162: Sec-Fetch-Mode `navigate`, its cookies a navigation's — where HTML's
+  # "download the hyperlink" makes both "a new request whose URL is urlString, client is entry settings object, initiator is
+  # 'download', destination is the empty string", its mode so "no-cors" and its credentials "same-origin". The two part on
+  # the download's Sec-Fetch-Dest (Chrome's is the text's `empty`, Firefox's `document`), and on its Referer through
+  # `rel=noreferrer` (Chrome sends one, Firefox and the text none).
+  it "downloads its own origin's resource alone, by a navigation's request" do
     seen = []
     app = lambda {|env|
       req = Rack::Request.new(env)
       case req.path
       when '/set'   then [200, {'content-type' => 'text/html', 'set-cookie' => ['s=1; SameSite=Strict; Path=/', 'l=1; SameSite=Lax; Path=/']}, ['set']]
-      when '/top'   then [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><iframe src="https://b.test/links"></iframe><a href="/file?home" download="h.txt">h</a>']]
-      when '/links' then [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><a href="https://a.test/moved" download>d</a><a href="https://a.test/file?n" rel="noreferrer" download="n.txt">n</a>']]
-      when '/moved' then [302, {'location' => 'https://a.test/file'}, ['']]
+      when '/links' then [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html><a href="/moved" download>d</a><a href="/file?n" rel="noreferrer" download="n.txt">n</a><a href="https://a.test/file?other" download>o</a>']]
+      when '/moved' then [302, {'location' => '/file'}, ['']]
       else
-        fetched = %w[SITE MODE DEST USER].map {|h| env["HTTP_SEC_FETCH_#{h}"] }
+        fetched = %w[SITE MODE DEST].map {|h| env["HTTP_SEC_FETCH_#{h}"] }
         seen << [req.fullpath, env['HTTP_COOKIE'].to_s, env['HTTP_REFERER'], *fetched]
-        [200, {'content-type' => 'text/plain', 'content-disposition' => 'attachment; filename="got.txt"'}, ['file']]
+        [200, {'content-type' => 'text/html'}, ['<!DOCTYPE html>file']]
       end
     }
     Dir.mktmpdir do |dir|
@@ -472,21 +466,22 @@ RSpec.describe 'the cookie store', :app_answers_every_host do
       ENV['CSIM_DOWNLOADS_DIR'] = dir
       s = every_host_local { simulated_session(app) }
       s.visit 'https://a.test/set'
-      s.visit 'https://a.test/top'
-      s.within_frame(0) { s.click_link 'd' }
-      poll_until { File.exist?(File.join(dir, 'got.txt')) }
-      s.within_frame(0) { s.click_link 'n' }
-      poll_until { seen.size == 2 }
-      s.click_link 'h'
-      poll_until { seen.size == 3 }
-      expect([seen, File.read(File.join(dir, 'got.txt'))]).to eq([
+      s.visit 'https://a.test/links'
+      s.click_link 'd'
+      s.click_link 'n'
+      poll_until { Dir.children(dir).size == 2 }
+      expect([seen, s.current_url]).to eq([
         [
-          ['/file', '', 'https://b.test/', 'cross-site', 'no-cors', 'empty', nil],
-          ['/file?n', '', nil, 'cross-site', 'no-cors', 'empty', nil],
-          ['/file?home', 's=1; l=1', 'https://a.test/top', 'same-origin', 'no-cors', 'empty', nil]
+          ['/file', 's=1; l=1', 'https://a.test/links', 'same-origin', 'navigate', 'empty'],
+          ['/file?n', 's=1; l=1', nil, 'same-origin', 'navigate', 'empty']
         ],
-        'file'
+        'https://a.test/links'
       ])
+
+      s.visit 'https://b.test/links'
+      s.click_link 'o'
+      expect(s).to have_text('file')
+      expect([seen.last, s.current_url, Dir.children(dir).size]).to eq([['/file?other', 'l=1', 'https://b.test/', 'cross-site', 'navigate', 'document'], 'https://a.test/file?other', 2])
     ensure
       ENV['CSIM_DOWNLOADS_DIR'] = prev
     end

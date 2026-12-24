@@ -403,12 +403,14 @@ RSpec.describe 'Clipboard actions' do
       expect(clipboard_text).to eq('input value')
     end
 
-    # (…the spec's "write content to the clipboard": cleared — where Chrome and Firefox leave it as it was)
-    it 'clears the clipboard where a listener cleared the data and canceled' do
-      script("selectText(); document.addEventListener('copy', (e) => { e.clipboardData.clearData(); e.preventDefault(); }, {once: true});")
-      press 'c'
-      session.driver.grant_permissions('clipboard-read')
-      expect(awaited('navigator.clipboard.read().then((items) => items.length)')).to eq(0)
+    # (…as Chrome 159 and Firefox 162 leave it, where the text's "write content to the clipboard" clears it, or takes the
+    # types cleared off it)
+    ['clearData()', "clearData('text/plain')", "setData('text/plain', 'X'); e.clipboardData.clearData()"].each do |cleared|
+      it "leaves the clipboard as it was where a listener canceled after #{cleared}" do
+        script("selectText(); document.addEventListener('copy', (e) => { e.clipboardData.#{cleared}; e.preventDefault(); }, {once: true});")
+        press 'c'
+        expect(clipboard_text).to eq('input value')
+      end
     end
 
     # (…Chrome's custom data, a type of a page's own its paste event reads back; Firefox drops it)

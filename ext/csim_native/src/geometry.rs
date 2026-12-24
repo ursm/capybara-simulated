@@ -568,7 +568,7 @@ pub(crate) fn scroll_range(arena: &RealmArena, id: NodeId) -> Option<[[f64; 2]; 
         arena.viewport
     } else {
         let b = laid(arena, arena.get(id)?)?;
-        let e = b.edges.unwrap_or([0.0; 12]);
+        let e = scrollport_edges(arena, id, b.edges);
         [b.w - e[5] - e[7], b.h - e[4] - e[6]]
     };
     let span = |size: f64, port: f64, from_start: f64| {
@@ -1107,7 +1107,8 @@ pub(crate) fn rendered_box(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
 // `id`'s CLIENT box as CSSOM reports it, `[clientLeft, clientTop, clientWidth, clientHeight]`, each rounded: its padding
 // box — the scrollport — as the layout sized it, with the top and left borders it lies inside. What a `transform` draws
 // it as is no part of it (Chrome: a 100px scroller under `scale(0.5)` keeps a clientHeight of 100), and a TABLE box's is
-// its whole BORDER box in Blink, its border (and, separate-mode, its padding) not subtracted. None where it has none: no
+// its whole BORDER box in Blink, its border (and, separate-mode, its padding) not subtracted; a text field's lies inside
+// its inline padding too (`scrollport_edges`). None where it has none: no
 // box, a box-less one, a non-replaced inline one. (A scrollbar on the left in RTL would add to `clientLeft`: none is
 // modelled.)
 pub(crate) fn client_box(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
@@ -1116,7 +1117,7 @@ pub(crate) fn client_box(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
         return None;
     }
     let [_, _, w, h] = own_box(arena, id)?;
-    let e = declared_edges(arena, id).unwrap_or([0.0; 12]);
+    let e = scrollport_edges(arena, id, declared_edges(arena, id));
     let zoom = zoom_of(arena, id);
     let round = |v: f64| crate::walk::js_round(v / zoom);
     let [w, h] = if is_table_box(arena, id, &style) { [w, h] } else { [w - e[5] - e[7], h - e[4] - e[6]] };
@@ -1614,7 +1615,7 @@ fn scroll_region(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
     let scrolls = b.clip & CLIP_SCROLLS != 0;
     // (…its padding box starting inside the border it declares — but a scrolling fieldset scrolls the box of its content
     // alone, after its legend: Chrome and Firefox)
-    let e = if scrolls { b.edges } else { declared_edges(arena, id) }.unwrap_or([0.0; 12]);
+    let e = scrollport_edges(arena, id, if scrolls { b.edges } else { declared_edges(arena, id) });
     let [pt, pr, pb, pl, bt, br, bb, bl] = [e[0], e[1], e[2], e[3], e[4], e[5], e[6], e[7]];
     // (…a border-collapse TABLE's region runs to its BORDER box's far corner: Chrome counts the far outer-half border in)
     let to_border = is_collapsing_table(&style);
@@ -1638,7 +1639,34 @@ fn scroll_region(arena: &RealmArena, id: NodeId) -> Option<[f64; 4]> {
     }
     let w = axis(from_left, pad[0], pad[2], kid[0], kid[2], inflow[0], inflow[2]);
     let h = axis(from_top, pad[1], pad[3], kid[1], kid[3], inflow[1], inflow[3]);
+    // (…a text field's one line across its box alone: Chrome and Firefox)
+    let [w, h] = match edited_line(arena, id) {
+        Some(0) => [w, pad[3] - pad[1]],
+        Some(_) => [pad[2] - pad[0], h],
+        None => [w, h],
+    };
     Some([w, h, f64::from(u8::from(from_left)), f64::from(u8::from(from_top))])
+}
+// The axis the line of the text field `id` runs in — 0 across, 1 down — None for anything else.
+fn edited_line(arena: &RealmArena, id: NodeId) -> Option<usize> {
+    arena.get(id).filter(|n| crate::walk::edits_line(n))?;
+    Some(usize::from(box_style(arena, id)?.writing_mode.is_vertical()))
+}
+// `id`'s edges, `e` (its record's, or its declared ones), as its scrollport lies inside them: a text field's
+// padding at either end of its line counted with its border, its line scrolling between them — clientLeft 25 for a border
+// of 5 and a padding of 20, scrollWidth the text's own where it is wider than the field (Chrome 159 and Firefox 162; CSS
+// Working Group resolution of csswg-drafts#13502, 2026-04-29), where CSSOM View's client area is the padding box.
+fn scrollport_edges(arena: &RealmArena, id: NodeId, e: Option<[f64; 12]>) -> [f64; 12] {
+    let mut e = e.unwrap_or([0.0; 12]);
+    let ends = match edited_line(arena, id) {
+        Some(0) => [1, 3],
+        Some(_) => [0, 2],
+        None => return e,
+    };
+    for side in ends {
+        e[4 + side] += std::mem::take(&mut e[side]);
+    }
+    e
 }
 fn is_collapsing_table(style: &ComputedValues) -> bool {
     use style::computed_values::border_collapse::T as BorderCollapse;
@@ -1961,7 +1989,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     register(scope, ns, "clientRects", client_rects_op);
     register(scope, ns, "pointerRect", pointer_rect_op);
     register(scope, ns, "offsets", offsets_op);
-    register(scope, ns, "pageOrigin", page_origin);
+    register(scope, ns, "imagePosition", image_position);
 }
 
 // __dom.renderedBox(nid, out) / scrollSize(nid, out) -> whether `nid` has one: its box as the page measures it
@@ -2139,16 +2167,14 @@ fn css_zoom_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
 fn offsets_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, rv: v8::ReturnValue<'_, v8::Value>) {
     answer_into(scope, &args, rv, offsets);
 }
-// __dom.pageOrigin(nid, axis) -> where `nid`'s first box's border edge is on the page in `axis` (0 x, 1 y), its realm laid
-// out: an `<img>`'s `x` / `y` (CSSOM View: "the border edge of the first CSS layout box … relative to the initial
-// containing block's origin, ignoring any transforms") — the viewport's own scroll added back to where the engine finds
-// the box in it (`first_box_origin`), where Chrome and Firefox give the viewport's position — or 0 for one not rendered.
-fn page_origin(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+// __dom.imagePosition(nid, axis) -> where `nid`'s first box's border edge is in the viewport in `axis` (0 x, 1 y), its
+// realm laid out: an `<img>`'s `x` / `y`, ignoring any transforms, or 0 for one not rendered — of the scrolled viewport, as
+// Chrome and Firefox have it, where CSSOM View says "relative to the initial containing block origin".
+fn image_position(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = crate::dom::realm_id(scope);
     let axis = (args.get(1).int32_value(scope).unwrap_or(0) as usize).min(1);
     let Some(id) = crate::dom::nid_arg(scope, &args, 0).filter(|_| crate::walk_ops::lay_out_realm(scope, cid).is_ok()) else { return };
-    let arena = crate::dom::realm(scope, cid);
-    let origin = first_box_origin(arena, id).map_or(0.0, |at| at[axis] + arena.layout_root.and_then(|r| arena.get(r)).map_or(0.0, |r| r.scroll[axis]));
+    let origin = first_box_origin(crate::dom::realm(scope, cid), id).map_or(0.0, |at| at[axis]);
     rv.set_double(origin.trunc());
 }
 // __dom.clientRects(nid) -> Float64Array: `nid`'s client rects, `[x, y, w, h]` each (`client_rects`), none for no box.

@@ -56,6 +56,18 @@ RSpec.describe 'DOMParser bindings' do
     ])
   end
 
+  # HTML makes the Document it parses XML into a plain one; Chrome 159 and Firefox 162 an XMLDocument, as
+  # `createDocument()`'s and an XHR's are (whatwg/html#11372) — one of a parse error, and a clone, too.
+  it 'makes an XML document an XMLDocument' do
+    got = session.evaluate_script(<<~JS)
+      ['text/xml', 'application/xml', 'application/xhtml+xml', 'image/svg+xml', 'text/html'].map((type) => {
+        const parse = (markup) => new DOMParser().parseFromString(markup, type);
+        return [parse('<a/>'), parse('<a>'), parse('<a/>').cloneNode()].map((doc) => doc instanceof XMLDocument);
+      })
+    JS
+    expect(got).to eq([[true] * 3] * 4 + [[false] * 3])
+  end
+
   # XHR "set a document response": its URL the response's — the request's fragment too, which responseURL drops — its
   # content type the final MIME type (Chrome) — and parsed, as a
   # document body serialized, by the driver's own parser and serializer, whatever a page does to the globals.

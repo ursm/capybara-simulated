@@ -289,8 +289,8 @@ RSpec.describe 'Small interface bindings' do
   end
 
   # An XMLDocument is made by the platform alone — createDocument, a clone of one — never by a page's `new` (Chrome:
-  # TypeError); an XML DOMParser parse is a Document (HTML's parseFromString: "a new Document"; Chrome and Firefox:
-  # XMLDocument), an XHR's XML response an XMLDocument (XHR: "a document"; Chrome and Firefox).
+  # TypeError); an XML DOMParser parse is one (dom_parser_spec.rb), and an XHR's XML response (XHR: "a document"; Chrome
+  # and Firefox).
   it 'makes XMLDocuments' do
     got = session.evaluate_script(<<~JS)
       (() => {
@@ -306,7 +306,7 @@ RSpec.describe 'Small interface bindings' do
       })()
     JS
     expect(got).to eq([
-      '[object XMLDocument]', '[object Document]', '[object Document]', '[object XMLDocument]', '[object Document]',
+      '[object XMLDocument]', '[object XMLDocument]', '[object Document]', '[object XMLDocument]', '[object Document]',
       'TypeError', true, false
     ])
 

@@ -36,12 +36,12 @@ impl Align {
 }
 
 // The plan for CSSOM View §12.4's `scrollIntoView`: for EVERY ancestor scrolling box, innermost outwards — the
-// viewport the last of them — the move that aligns `id`'s border box, grown by its `scroll-margin`, as `block` and
-// `inline` ask, clamped to the box's range. Empty for an element with no box (§12.4 stops there: running the alignment
+// viewport the last of them — the move that aligns `id`'s border box, grown by its `scroll-margin`, as `aligns` asks on
+// the axes `[x, y]` (`physical`), clamped to the box's range. Empty for an element with no box (§12.4 stops there: running the alignment
 // against a zero rect scrolled the page toward its top) or a fixed one, which no scroller moves; and none past a fixed
 // ancestor, which carries `id` with it — scrolling what lies outside it would move the page under it, and the target
 // not at all.
-fn cssom_plan(arena: &mut RealmArena, id: NodeId, block: Align, inline: Align) -> Vec<(NodeId, [f64; 2])> {
+fn cssom_plan(arena: &mut RealmArena, id: NodeId, aligns: [Align; 2]) -> Vec<(NodeId, [f64; 2])> {
     let root = arena.layout_root;
     if rendered_box(arena, id).is_none() || Some(id) != root && arena.get(id).and_then(|n| laid(arena, n)).is_some_and(is_fixed) {
         return Vec::new();
@@ -50,7 +50,7 @@ fn cssom_plan(arena: &mut RealmArena, id: NodeId, block: Align, inline: Align) -
     // fixed header keeps an anchor from landing under it)
     let margin = scroll_margin(arena, id);
     let start = if let Some(root) = root.filter(|&r| r == id) { Some((root, true)) } else { scrolled_by(arena, id) };
-    align_through(arena, start, |arena| rendered_box(arena, id), margin, block, inline).0
+    align_through(arena, start, |arena| rendered_box(arena, id), margin, aligns).0
 }
 // The gaps a page asks to be left around `id` as it is scrolled to, `[top, right, bottom, left]` (CSS Scroll Snap 1 §5.1).
 pub(crate) fn scroll_margin(arena: &RealmArena, id: NodeId) -> [f64; 4] {
@@ -79,16 +79,16 @@ pub(crate) fn inset([x, y, w, h]: [f64; 4], [top, right, bottom, left]: [f64; 4]
 // container's document's part of it: its scrolling boxes from the container's out (CSSOM View "scroll a target into
 // view": "for each ancestor element or viewport that establishes a scrolling box", the documents of ancestor navigables
 // among them), the box carried by each, and where it is in this document's viewport once they moved.
-fn frame_plan(arena: &mut RealmArena, container: NodeId, rect: [f64; 4], block: Align, inline: Align) -> (Vec<(NodeId, [f64; 2])>, Option<[f64; 4]>) {
+fn frame_plan(arena: &mut RealmArena, container: NodeId, rect: [f64; 4], aligns: [Align; 2]) -> (Vec<(NodeId, [f64; 2])>, Option<[f64; 4]>) {
     let in_viewport = |arena: &RealmArena| {
         let [x, y, ..] = rendered_box(arena, container)?;
         let e = edges(arena, container).unwrap_or([0.0; 12]);
         Some([x + e[7] + e[3] + rect[0], y + e[4] + e[0] + rect[1], rect[2], rect[3]])
     };
-    align_through(arena, Some((container, true)), in_viewport, [0.0; 4], block, inline)
+    align_through(arena, Some((container, true)), in_viewport, [0.0; 4], aligns)
 }
 // The moves of every scrolling box from `start` out — the viewport the last — that align the target box (`target`: where
-// it is in the viewport as the boxes stand), grown by `margin`, as `block` and `inline` ask; none past a fixed box, which
+// it is in the viewport as the boxes stand), grown by `margin`, as `aligns` asks; none past a fixed box, which
 // carries it; and where the target is once they moved. Up the boxes whose scrolling carries it (`scrolled_by`): an
 // out-of-flow box's containing block chain, so no scroller between an absolute box and its containing block — nor any
 // ancestor of an element in the top layer — is moved for it, as no such scroll would move it.
@@ -97,8 +97,7 @@ fn align_through(
     start: Option<(NodeId, bool)>,
     target: impl Fn(&RealmArena) -> Option<[f64; 4]>,
     margin: [f64; 4],
-    block: Align,
-    inline: Align,
+    [ax, ay]: [Align; 2],
 ) -> (Vec<(NodeId, [f64; 2])>, Option<[f64; 4]>) {
     let root = arena.layout_root;
     let mut plan = Plan::default();
@@ -109,7 +108,6 @@ fn align_through(
         if is_root || scrolls_it && pb.is_some_and(|b| b.clip & CLIP_SCROLLS != 0) {
             if let (Some(port), Some(rect)) = (viewing_region(arena, p, is_root), target(arena).and_then(|r| rect_in(arena, r, p))) {
                 let [x, y, w, h] = grown(rect, margin);
-                let [ax, ay] = physical(arena, p, block, inline);
                 let dy = align_delta(y - port[1], h, port[3], ay);
                 let dx = align_delta(x - port[0], w, port[2], ax);
                 if dx != 0.0 || dy != 0.0 {
@@ -256,11 +254,12 @@ pub(crate) fn rect_in(arena: &RealmArena, r: [f64; 4], p: NodeId) -> Option<[f64
     }
 }
 
-// `block` and `inline` as the alignments on `p`'s physical axes, `[x, y]` (CSSOM View §12.3 reads them in the scroll
-// box's writing mode): a vertical mode's block axis is the horizontal one, and an axis whose start is its right or
+// `block` and `inline` as the alignments on the physical axes, `[x, y]`, of every box scrolled to show `id` — read in
+// `id`'s own writing mode, as Chrome and Firefox read them (csswg-drafts#11796 resolved it so), where CSSOM View §6.1's
+// text has them in the scrolling box's: a vertical mode's block axis is the horizontal one, and an axis whose start is its right or
 // bottom edge — an rtl inline axis, a `vertical-rl` block axis — has its start and end the other way about.
-fn physical(arena: &RealmArena, p: NodeId, block: Align, inline: Align) -> [Align; 2] {
-    let Some(style) = box_style(arena, p) else { return [inline, block] };
+fn physical(arena: &RealmArena, id: NodeId, block: Align, inline: Align) -> [Align; 2] {
+    let Some(style) = box_style(arena, id) else { return [inline, block] };
     let [block_start, _, inline_start, _] = crate::walk::flow_sides(&style);
     let flip = |a: Align, far: bool| match (a, far) {
         (Align::Start, true) => Align::End,
@@ -373,7 +372,8 @@ pub(crate) fn scroll_into_view(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: N
     if Skipped::default().node(arena, id) {
         return;
     }
-    let plan = cssom_plan(arena, id, block, inline);
+    let aligns = physical(arena, id, block, inline);
+    let plan = cssom_plan(arena, id, aligns);
     make(scope, cid, plan);
     let mut inner = cid;
     let mut target = rendered_box(realm(scope, cid), id);
@@ -385,7 +385,7 @@ pub(crate) fn scroll_into_view(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: N
             return;
         }
         let plan;
-        (plan, target) = frame_plan(realm(scope, outer), container, rect, block, inline);
+        (plan, target) = frame_plan(realm(scope, outer), container, rect, aligns);
         make(scope, outer, plan);
         inner = outer;
     }

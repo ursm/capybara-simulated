@@ -201,10 +201,13 @@ fn style_sheet(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v
 // an `<?xml-stylesheet?>`'s as no element's, with no `charset` of its own) under its `media` — fetched once for the
 // sheet it obtains (its count, `NodeData::sheet_gen`), whose text makes it again in another mode or under another media
 // list — at the URL its response came from, origin-clean where that was CORS-same-origin, its `@import`s decoded in the
-// encoding it decoded in. Where it was not fetched — its `href` no URL, or no response to use: a network error, a
-// status not ok, a type not text/css — none (HTML "process the linked resource": a CSS style sheet is created only
-// where it succeeded, and an associated one removed first), its `.sheet` null; not asked again until it obtains another
-// (its request's `made_none`, sheet_fetch.rs). A `<link>`'s none until its load task has processed its fetch (its
+// encoding it decoded in. One with no response to use — a network error, a status not ok, a type not text/css, a fetch its
+// document's abort cancelled — is an EMPTY sheet at the URL asked for, its owner's `.sheet` and in the style sheet list,
+// as Chrome and Firefox make it (whose rules the page may add to where it is origin-clean), where HTML's "process the
+// linked resource" creates a CSS style sheet only of a success. None where the browsers part or have none — its `href`
+// empty, no URL or of a scheme no fetch knows (Chrome a sheet, Firefox none), its integrity refused (Firefox one, Chrome
+// none), its document's policy refusing it (Chrome one, Firefox none) — not asked again until it obtains another (its
+// request's `made_none`, sheet_fetch.rs). A `<link>`'s none until its load task has processed its fetch (its
 // request's `processed`): HTML "process the linked resource" is what makes the sheet, and nothing sees it before —
 // `.sheet` null, `document.styleSheets` and the cascade without it (Chrome and Firefox, rv-sh-probe `q01_gcs_ins`,
 // `q02_gcs_parser`, `q30_link_gcs_early_load`).
@@ -219,7 +222,7 @@ fn fetched_sheet(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_,
     } else {
         (n.plain_attr("href").map(str::to_owned), n.plain_attr("media").map(str::to_owned))
     };
-    let Some(href) = href else { return Ok(None) };
+    let Some(href) = href.filter(|h| !h.is_empty()) else { return Ok(None) };
     let media = media.unwrap_or_default();
     let count = n.sheet_gen;
     let doc = document_of(arena, owner);
@@ -248,16 +251,15 @@ fn fetched_sheet(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_,
         }
         None => {
             let sheet = match &url {
-                Some(url) if crate::sheet_fetch::sheet_refused(scope, cid, owner, Some(url)) => None,
+                Some(url) if !crate::sheet_fetch::makes_sheet(url) || crate::sheet_fetch::sheet_refused(scope, cid, owner, Some(url)) => None,
                 Some(url) => Some(crate::sheet_fetch::fetch(scope, cid, host, (!pi).then_some(crate::sheet_fetch::Owner { id: owner, doc }), url, None, None)?),
                 None => None,
             };
+            let request = crate::sheet_fetch::request_of(realm(scope, cid), owner);
+            request.made_none |= sheet.is_none();
             match sheet {
-                Some(crate::sheet_fetch::Sheet { text: Some(text), clean, location, .. }) => (Rc::from(text), location, clean),
-                _ => {
-                    crate::sheet_fetch::request_of(realm(scope, cid), owner).made_none = true;
-                    return Ok(None);
-                }
+                Some(sheet) if !request.made_none => (Rc::from(sheet.text.unwrap_or_default()), sheet.location, sheet.clean),
+                _ => return Ok(None),
             }
         }
     };
@@ -283,7 +285,7 @@ fn made_anew(scope: &mut v8::PinScope<'_, '_>, cid: i32, owner: NodeId, make: im
 }
 
 // The sheets of `owners` — a document's or a shadow root's that take part, in order (`sheet_set`) — each one's id: none
-// for one whose sheet was not fetched (`fetched_sheet`).
+// for one that has none (`fetched_sheet`).
 fn owner_sheet_ids(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, owners: &[NodeId]) -> Result<Vec<u32>, Terminated> {
     let mut ids = Vec::with_capacity(owners.len());
     for &owner in owners {

@@ -917,6 +917,7 @@ module Capybara
           aux.lose_system_focus
         end
         unless about_blank
+          aux.traversable.opening = true
           plan = {
             source:          source,
             initiator_realm: initiator,

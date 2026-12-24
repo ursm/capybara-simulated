@@ -164,7 +164,8 @@ RSpec.describe 'Web Crypto bindings' do
   # An operation's steps in their order (WebCrypto §14.3; Chrome alike): importKey's data must be of its format's kind
   # (a TypeError); an AlgorithmIdentifier is any object, a function too, its name converted to a string; deriveKey
   # normalizes the derived key's type — for its import and its length — before it checks the key, and gets the length
-  # after. A params dictionary's `length` converts as IDL says: a required AES one missing, or one out of its range, a
+  # after. An unwrapped key that is no JSON of a JsonWebKey is a DataError, as Chrome and Firefox have it, where Web Crypto's
+  # "parse a JWK" throws JSON's SyntaxError or IDL's TypeError on. A params dictionary's `length` converts as IDL says: a required AES one missing, or one out of its range, a
   # TypeError.
   it 'follows the operations steps' do
     got = run(<<~JS)
@@ -189,14 +190,16 @@ RSpec.describe 'Web Crypto bindings' do
         await t(s.deriveKey(by, ecdh.privateKey, {name: 'HMAC', hash: 'SHA-256', length: 0}, false, ['sign'])),
         await t(s.deriveKey(by, ecdh.privateKey, {name: 'AES-GCM', length: 1e9}, false, ['encrypt'])),
         await t(s.generateKey({name: 'AES-GCM'}, false, ['encrypt'])),
-        await s.unwrapKey('jwk', await s.encrypt({name: 'AES-GCM', iv}, wrapper, new TextEncoder().encode('5')), wrapper,
-                          {name: 'AES-GCM', iv}, 'AES-GCM', false, ['encrypt']).catch((e) => e.message)
+        await Promise.all(['5', 'null', '{nope', '', '[]'].map(async (jwk) => {
+          const wrapped = await s.encrypt({name: 'AES-GCM', iv}, wrapper, new TextEncoder().encode(jwk));
+          return t(s.unwrapKey('jwk', wrapped, wrapper, {name: 'AES-GCM', iv}, 'AES-GCM', false, ['encrypt']));
+        }))
       ];
     JS
     expect(got).to eq([
       'TypeError', 'TypeError', '[object ArrayBuffer]', '[object ArrayBuffer]', 'TypeError', '[object CryptoKey]',
       'NotSupportedError', 'InvalidAccessError', 'OperationError', 'TypeError', 'TypeError', 'TypeError',
-      "Failed to execute 'unwrapKey' on 'SubtleCrypto': The provided value is not of type 'JsonWebKey'."
+      ['DataError'] * 5
     ])
   end
 end

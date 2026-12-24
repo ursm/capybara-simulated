@@ -2267,9 +2267,13 @@ fn labelled_input(node: &crate::dom::NodeData) -> bool {
 fn fits_field(node: &crate::dom::NodeData, style: &ComputedValues) -> bool {
     style.get_ui().clone_field_sizing() == style::computed_values::field_sizing::T::Content
         && match node.rendering_tag() {
-            "input" => matches!(node.input_type(), "text" | "search" | "url" | "tel" | "email" | "password" | "number"),
+            "input" => edits_line(node),
             tag => matches!(tag, "select" | "textarea"),
         }
+}
+// Whether an `<input>` holds a line of text to edit, which its inner editor scrolls.
+pub(crate) fn edits_line(node: &crate::dom::NodeData) -> bool {
+    node.rendering_tag() == "input" && matches!(node.input_type(), "text" | "search" | "url" | "tel" | "email" | "password" | "number")
 }
 // The least a field sized to its content is across, its caret's width, whatever it shows (Chrome; HTML §15.5.6 and §15.5.18
 // let it count, and Firefox counts none).
@@ -2543,10 +2547,11 @@ impl<'a> Walk<'a> {
         }
     }
     // An element no UA renders though its style says it is there (`uaNotRendered`): an `<embed>` with no resource, which
-    // Chrome gives no box at all while its computed `display` stays `inline` — so it is no child of any box here.
+    // Chrome gives no box at all while its computed `display` stays `inline` — so it is no child of any box here; and an
+    // SVG element outside an `<svg>`'s content.
     fn not_rendered(&self, c: NodeId) -> bool {
         let n = self.node(c);
-        n.rendering_tag() == "embed" && n.get_attr("src").is_none()
+        n.rendering_tag() == "embed" && n.get_attr("src").is_none() || crate::svg_geometry::unrendered(self.arena, n)
     }
     // The `white-space` a text node collapses by: the box-less element's it is spliced out of where it is (the one
     // inherited property it takes from there that decides whether its white space is content), else `ws_mode`, its box's.

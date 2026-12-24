@@ -251,21 +251,11 @@ impl Walk<'_> {
                 continue;
             };
             let own = self.style(*c)?;
-            let mut named = lines_of(&own);
-            let templates = [&own.get_position().grid_template_columns, &own.get_position().grid_template_rows];
-            // (…"if it has an automatic grid span, then its used grid span is taken from the number of explicit tracks
-            // specified for that axis by its grid-template-* properties, floored at one")
-            for (a, subgrid) in self.subgridded(*c, &own).into_iter().enumerate().filter(|&(_, subgrid)| subgrid) {
-                holds_subgrids |= subgrid;
-                if named[a * 2].is_auto() && named[a * 2 + 1].is_auto() {
-                    let mut own = AxisSpec::default();
-                    Self::subgrid(templates[a], &mut own);
-                    let written = own.areas - own.repeat[1] as usize;
-                    named[a * 2].is_span = true;
-                    named[a * 2].line_num = written.saturating_sub(1).max(1) as i32;
-                }
-            }
-            lines.push(Some(named));
+            // (…an automatic span one track, a subgrid's too, however many lines its `subgrid` names: Chrome and Firefox,
+            // where the text has "its used grid span … taken from the number of explicit tracks specified for that axis by
+            // its grid-template-* properties", §9)
+            holds_subgrids |= self.subgridded(*c, &own).contains(&true);
+            lines.push(Some(lines_of(&own)));
         }
         // (…the lines' names only where an item names one, or a subgrid's may)
         let named = holds_subgrids || lines.iter().flatten().flatten().any(|line| !line.ident.0.is_empty());

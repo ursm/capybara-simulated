@@ -395,20 +395,23 @@ mod tests {
     }
 
     #[test]
-    fn a_response_not_filtered_is_filtered_by_its_request_s_tainting() {
-        let o = "https://a.test";
-        assert_eq!(response_filter("default", 200, "cors", "https://a.test/x", o), "basic");
-        assert_eq!(response_filter("default", 200, "no-cors", "https://a.test/x", o), "basic");
-        assert_eq!(response_filter("default", 200, "navigate", "https://b.test/x", o), "basic");
-        assert_eq!(response_filter("default", 200, "cors", "https://b.test/x", o), "cors");
-        assert_eq!(response_filter("default", 200, "no-cors", "https://b.test/x", o), "opaque");
-        assert_eq!(response_filter("default", 302, "no-cors", "https://b.test/x", o), "");
-        assert_eq!(response_filter("basic", 200, "no-cors", "https://b.test/x", o), "");
-        let names: Vec<Vec<u8>> = ["Content-Type", "Set-Cookie", "X-Own", "set-cookie2"].iter().map(|n| n.as_bytes().to_vec()).collect();
-        assert_eq!(kept_headers("basic", &names, None, false), [0, 2]);
-        assert_eq!(kept_headers("cors", &names, Some("x-own, set-cookie"), false), [0, 2]);
-        assert_eq!(kept_headers("cors", &names, Some("*"), true), [0]);
-        assert_eq!(kept_headers("opaque", &names, Some("*"), false), Vec::<usize>::new());
+    fn a_response_not_filtered_is_basic_but_an_elements_of_another_origin() {
+        let filter = |kind, status, mode, url, destination| response_filter(kind, status, mode, url, "https://a.test", destination);
+        for (mode, url, destination) in [
+            ("cors", "https://a.test/x", ""),
+            ("no-cors", "https://a.test/x", "image"),
+            ("navigate", "https://b.test/x", "document"),
+            ("cors", "https://b.test/x", "image"),
+            ("no-cors", "https://b.test/x", ""),
+            ("no-cors", "https://b.test/x", "script"),
+        ] {
+            assert_eq!(filter("default", 200, mode, url, destination), "basic", "{mode} {url} {destination}");
+        }
+        assert_eq!(filter("default", 200, "no-cors", "https://b.test/x", "image"), "opaque");
+        assert_eq!(filter("default", 200, "no-cors", "https://b.test/x", "style"), "opaque");
+        assert_eq!(filter("default", 302, "no-cors", "https://b.test/x", ""), "");
+        assert_eq!(filter("basic", 200, "no-cors", "https://b.test/x", ""), "");
+        assert!(keeps_header("basic", b"X-Own") && !keeps_header("basic", b"Set-Cookie") && !keeps_header("opaque", b"X-Own"));
     }
 
     #[test]
@@ -732,50 +735,43 @@ fn soft_update_due_op(scope: &mut v8::PinScope<'_, '_>, _args: v8::FunctionCallb
 }
 
 // Fetch's main fetch on a response that is not filtered, a `new Response()` of a handler's or a cache's ("If response is not a
-// network error and response is not a filtered response"): the filtered response of a request's tainting — "basic" for a
-// request of a mode `navigate`, or of the client's origin; "opaque" for a `no-cors` one; else "cors". (A redirect isn't filtered:
-// HTTP fetch follows it first. Chrome and Firefox leave such a response "basic" whatever the request, its headers and body
-// intact: the text rules, the app reading its own no-cors synthetic body the cost.) Empty for one already filtered.
-fn response_filter(kind: &str, status: i32, mode: &str, url: &str, origin: &str) -> &'static str {
+// network error and response is not a filtered response"): "basic", its headers and body a page's to read — where the text
+// makes the filtered response of its request's tainting, "cors" or "opaque" for one of another origin, Chrome and Firefox
+// leave it "basic" for a `fetch()` of any mode and for a script, whose errors are not muted. Another element's no-cors
+// request of another origin is `opaque`, as the text has it: there the two part, an image tainting its canvas and a style
+// sheet hiding its rules in Firefox alone. (A redirect isn't filtered: HTTP fetch follows it first.) Empty for one already
+// filtered.
+fn response_filter(kind: &str, status: i32, mode: &str, url: &str, origin: &str, destination: &str) -> &'static str {
     if kind != "default" || matches!(status, 301 | 302 | 303 | 307 | 308) {
         return "";
     }
-    if mode == "navigate" || Url::parse(url, None).is_ok_and(|u| u.origin() == origin) {
-        return "basic";
-    }
-    if mode == "no-cors" { "opaque" } else { "cors" }
+    let muted = mode == "no-cors" && !matches!(destination, "" | "script");
+    if muted && !Url::parse(url, None).is_ok_and(|u| u.origin() == origin) { "opaque" } else { "basic" }
 }
-// The headers a filtered response of `filter` keeps, of those named `names` (their indices): a "basic" one's all but the
-// forbidden response-header names; a "cors" one's those the CORS-safelisted response-header names and its
-// `Access-Control-Expose-Headers` (`expose`; its `*` not for a `credentialed` request) expose, none forbidden
-// (`cors::exposed`); an "opaque" one's none (Fetch "basic filtered response", "CORS filtered response", "opaque filtered
-// response").
-fn kept_headers(filter: &str, names: &[Vec<u8>], expose: Option<&str>, credentialed: bool) -> Vec<usize> {
-    match filter {
-        "basic" => (0..names.len()).filter(|&i| !crate::fetch_rules::forbidden_response_header(&names[i].to_ascii_lowercase())).collect(),
-        "cors" => crate::cors::exposed(names.iter().map(Vec::as_slice), expose, credentialed),
-        _ => Vec::new(),
-    }
+// Whether a filtered response of `filter` keeps a header named `name`: a "basic" one all but the forbidden response-header
+// names, an "opaque" one none (Fetch "basic filtered response", "opaque filtered response").
+fn keeps_header(filter: &str, name: &[u8]) -> bool {
+    filter == "basic" && !crate::fetch_rules::forbidden_response_header(&name.to_ascii_lowercase())
 }
-// __dom.swResponseFilter(type, status, mode, url, origin) -> `response_filter`, `origin` the client's.
+// __dom.swResponseFilter(type, status, mode, url, origin, destination) -> `response_filter`, `origin` the client's.
 fn response_filter_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let kind = args.get(0).to_rust_string_lossy(scope);
     let status = args.get(1).int32_value(scope).unwrap_or(0);
-    let [mode, url, origin] = [2, 3, 4].map(|i| args.get(i).to_rust_string_lossy(scope));
-    if let Some(s) = v8::String::new(scope, response_filter(&kind, status, &mode, &url, &origin)) {
+    let [mode, url, origin, destination] = [2, 3, 4, 5].map(|i| args.get(i).to_rust_string_lossy(scope));
+    if let Some(s) = v8::String::new(scope, response_filter(&kind, status, &mode, &url, &origin, &destination)) {
         rv.set(s.into());
     }
 }
-// __dom.swFilterAnswer(wire, filter, credentialed): a handler's answer — `wire`, the wire form of a Response
-// (response-wire.js) — the filtered response of `filter` (`response_filter`; '' none) a request, `credentialed` or not, is
-// handed over, in place: its `type` the filter's and its headers those it keeps (`kept_headers`); an opaque one's status,
+// __dom.swFilterAnswer(wire, filter): a handler's answer — `wire`, the wire form of a Response
+// (response-wire.js) — the filtered response of `filter` (`response_filter`; '' none) its
+// request is handed over, in place: its `type` the filter's and its headers those it keeps (`keeps_header`); an opaque one's status,
 // headers, body and URL none, its status, Content-Type, `X-Content-Type-Options`, URL and bytes riding apart (`render_*`) as an
 // opaque network response's do, for what renders it.
 fn filter_answer_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Ok(wire) = v8::Local::<v8::Object>::try_from(args.get(0)) else { return };
     let filter = args.get(1).to_rust_string_lossy(scope);
     let filter = filter.as_str();
-    if !matches!(filter, "basic" | "cors" | "opaque") {
+    if !matches!(filter, "basic" | "opaque") {
         return;
     }
     let set = |scope: &mut v8::PinScope<'_, '_>, key: &str, value: v8::Local<'_, v8::Value>| {
@@ -816,12 +812,10 @@ fn filter_answer_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
         set(scope, "body_null", yes);
         set(scope, "status", zero);
     }
-    let expose = header(scope, b"access-control-expose-headers");
-    let kept = kept_headers(filter, &bytes, expose.as_deref(), args.get(2).boolean_value(scope));
     let shown = v8::Object::new(scope);
-    for i in kept {
-        if let Some(value) = headers.and_then(|h| h.get(scope, names[i])) {
-            shown.set(scope, names[i], value);
+    for (name, _) in names.iter().zip(&bytes).filter(|(_, bytes)| keeps_header(filter, bytes)) {
+        if let Some(value) = headers.and_then(|h| h.get(scope, *name)) {
+            shown.set(scope, *name, value);
         }
     }
     set(scope, "headers", shown.into());

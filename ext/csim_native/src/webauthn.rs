@@ -148,8 +148,8 @@ impl Caller {
     // "effectiveDomain" and the RP ID of a request, `requested` or that domain (§5.1.3 steps 6-8, §5.1.4.1, §5.1.10.1):
     // an opaque origin a NotAllowedError, and a SecurityError for a host that is no valid domain and for a requested ID
     // that is none either (§4: "a valid domain string"), or is neither the domain nor a registrable domain suffix of it
-    // (no public suffix). The check is of the domain it parses to, so `LOCALHOST` passes on `localhost`; the RP ID stays
-    // as it was given.
+    // (no public suffix). One that is not the domain it parses to is none: Chrome and Firefox refuse `LOCALHOST`, a circled
+    // `ⓛocalhost` or one with a soft hyphen on `localhost`, where the text's check is of that domain.
     fn rp_id(&self, requested: Option<&str>) -> Outcome<String> {
         let Some(domain) = self.effective_domain.as_deref() else {
             return fail("NotAllowedError", "The origin is opaque.");
@@ -159,7 +159,7 @@ impl Caller {
         }
         match requested {
             None => Ok(domain.to_owned()),
-            Some(rp_id) if crate::realm_location::valid_domain(rp_id).is_some_and(|host| crate::realm_location::registrable_domain_suffix(&host, domain)) => Ok(rp_id.to_owned()),
+            Some(rp_id) if crate::realm_location::valid_domain(rp_id).is_some_and(|host| host == rp_id && crate::realm_location::registrable_domain_suffix(&host, domain)) => Ok(rp_id.to_owned()),
             Some(rp_id) => fail("SecurityError", format!("The relying party ID '{rp_id}' is not a registrable domain suffix of, nor equal to the current domain.")),
         }
     }
@@ -1543,8 +1543,11 @@ mod tests {
     #[test]
     fn an_rp_id_is_a_valid_domain_string() {
         for (requested, host, ok) in [
-            ("LOCALHOST", "localhost", true),
-            ("B.EXAMPLE.com", "a.b.example.com", true),
+            ("localhost", "localhost", true),
+            ("b.example.com", "a.b.example.com", true),
+            ("foo_bar.test", "foo_bar.test", true),
+            ("LOCALHOST", "localhost", false),
+            ("B.EXAMPLE.com", "a.b.example.com", false),
             ("a b", "localhost", false),
             ("OTHER.test", "localhost", false),
             ("b%2eexample.test", "b.example.test", false),
@@ -1558,7 +1561,7 @@ mod tests {
                 assert_eq!(got.ok().unwrap(), requested);
             }
         }
-        assert_eq!(name(caller("http://foo_bar.test", "foo_bar.test").rp_id(None)), "SecurityError");
+        assert_eq!(caller("http://foo_bar.test", "foo_bar.test").rp_id(None).ok().as_deref(), Some("foo_bar.test"));
         assert_eq!(name(caller("http://1.2.3.4", "1.2.3.4").rp_id(None)), "SecurityError");
         assert_eq!(name(caller("http://a.0x10", "a.0x10").rp_id(None)), "SecurityError");
     }

@@ -1328,8 +1328,6 @@ content-security-policy/securitypolicyviolation/upgrade-insecure-requests-report
 - "[harness] TIMEOUT"
 content-security-policy/style-src/inline-style-allowed-while-cloning-objects.sub.html:
 - non-HTML namespace
-content-security-policy/style-src/style-allowed.sub.html:
-- 'Expecting logs: ["PASS"]'
 content-security-policy/style-src/style-blocked.html:
 - document.styleSheets should contain an item for the blocked CSS.
 content-security-policy/wasm-unsafe-eval/postMessage-wasm-module.html:
@@ -61955,8 +61953,6 @@ html/semantics/forms/the-select-element/customizable-select/select-appearance-wr
 html/semantics/forms/the-select-element/customizable-select/select-base-appearance-computed-style.html:
 - UA styles of base appearance ::picker(select)
 - UA styles of base appearance <legend>.
-- UA styles of base appearance <optgroup>.
-- UA styles of base appearance <option> in <optgroup>.
 - UA styles of base appearance <option>.
 - UA styles of base appearance <select>.
 - UA styles of base appearance option::checkmark.

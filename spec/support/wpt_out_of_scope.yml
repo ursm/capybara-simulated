@@ -41866,109 +41866,6 @@ css/cssom/caretRangeFromPoint.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-css/cssom/link-element-stylesheet-title.html:
-- name: Executing setAttribute('title', '') results in the title being set to null
-  reason: 'Assumes a <link rel=stylesheet> whose fetch fails (the 404s it links to:
-    no such file in WPT) still makes a sheet, as Chrome and Firefox do (an empty one,
-    in document.styleSheets). HTML "process the linked resource" for a stylesheet:
-    ''If el has an associated CSS style sheet, remove the CSS style sheet.'' ... ''If
-    success is true: Create a CSS style sheet ...'' ''Otherwise, fire an event named
-    error at el.'' (success false for a status not ok or a type not text/css) — no
-    sheet, `.sheet` null. Spec over browsers (ursm 2026-10-29, reversing the 10-28
-    status quo); re-check if HTML adopts the browsers'' empty sheet.'
-- name: StyleSheet.title
-  reason: 'Assumes a <link rel=stylesheet> whose fetch fails (the 404s it links to:
-    no such file in WPT) still makes a sheet, as Chrome and Firefox do (an empty one,
-    in document.styleSheets). HTML "process the linked resource" for a stylesheet:
-    ''If el has an associated CSS style sheet, remove the CSS style sheet.'' ... ''If
-    success is true: Create a CSS style sheet ...'' ''Otherwise, fire an event named
-    error at el.'' (success false for a status not ok or a type not text/css) — no
-    sheet, `.sheet` null. Spec over browsers (ursm 2026-10-29, reversing the 10-28
-    status quo); re-check if HTML adopts the browsers'' empty sheet.'
-css/cssom/stylesheet-same-origin.sub.html:
-- name: Origin-clean check in loading error CSSOM Stylesheets
-  reason: 'Assumes a <link rel=stylesheet> whose fetch fails (the 404s it links to:
-    no such file in WPT) still makes a sheet, as Chrome and Firefox do (an empty one,
-    in document.styleSheets). HTML "process the linked resource" for a stylesheet:
-    ''If el has an associated CSS style sheet, remove the CSS style sheet.'' ... ''If
-    success is true: Create a CSS style sheet ...'' ''Otherwise, fire an event named
-    error at el.'' (success false for a status not ok or a type not text/css) — no
-    sheet, `.sheet` null. Spec over browsers (ursm 2026-10-29, reversing the 10-28
-    status quo); re-check if HTML adopts the browsers'' empty sheet.'
-css/cssom/ttwf-cssom-doc-ext-load-count.html:
-- name: stylesheet-1.css should be loaded and styleSheets.length === 1
-  reason: 'Assumes a <link rel=stylesheet> whose fetch fails (the 404s it links to:
-    no such file in WPT) still makes a sheet, as Chrome and Firefox do (an empty one,
-    in document.styleSheets). HTML "process the linked resource" for a stylesheet:
-    ''If el has an associated CSS style sheet, remove the CSS style sheet.'' ... ''If
-    success is true: Create a CSS style sheet ...'' ''Otherwise, fire an event named
-    error at el.'' (success false for a status not ok or a type not text/css) — no
-    sheet, `.sheet` null. Spec over browsers (ursm 2026-10-29, reversing the 10-28
-    status quo); re-check if HTML adopts the browsers'' empty sheet.'
-- name: stylesheet.css should be loaded and styleSheets.length === 1
-  reason: 'Assumes a <link rel=stylesheet> whose fetch fails (the 404s it links to:
-    no such file in WPT) still makes a sheet, as Chrome and Firefox do (an empty one,
-    in document.styleSheets). HTML "process the linked resource" for a stylesheet:
-    ''If el has an associated CSS style sheet, remove the CSS style sheet.'' ... ''If
-    success is true: Create a CSS style sheet ...'' ''Otherwise, fire an event named
-    error at el.'' (success false for a status not ok or a type not text/css) — no
-    sheet, `.sheet` null. Spec over browsers (ursm 2026-10-29, reversing the 10-28
-    status quo); re-check if HTML adopts the browsers'' empty sheet.'
-- name: stylesheet.css should be unloaded and styleSheets.length === 0
-  reason: 'Assumes a <link rel=stylesheet> whose fetch fails (the 404s it links to:
-    no such file in WPT) still makes a sheet, as Chrome and Firefox do (an empty one,
-    in document.styleSheets). HTML "process the linked resource" for a stylesheet:
-    ''If el has an associated CSS style sheet, remove the CSS style sheet.'' ... ''If
-    success is true: Create a CSS style sheet ...'' ''Otherwise, fire an event named
-    error at el.'' (success false for a status not ok or a type not text/css) — no
-    sheet, `.sheet` null. Spec over browsers (ursm 2026-10-29, reversing the 10-28
-    status quo); re-check if HTML adopts the browsers'' empty sheet.'
-css/cssom/ttwf-cssom-doc-ext-load-tree-order.html:
-- name: styleSheets item 0 title must be alpha
-  reason: 'Assumes a <link rel=stylesheet> whose fetch fails (the 404s it links to:
-    no such file in WPT) still makes a sheet, as Chrome and Firefox do (an empty one,
-    in document.styleSheets). HTML "process the linked resource" for a stylesheet:
-    ''If el has an associated CSS style sheet, remove the CSS style sheet.'' ... ''If
-    success is true: Create a CSS style sheet ...'' ''Otherwise, fire an event named
-    error at el.'' (success false for a status not ok or a type not text/css) — no
-    sheet, `.sheet` null. Spec over browsers (ursm 2026-10-29, reversing the 10-28
-    status quo); re-check if HTML adopts the browsers'' empty sheet.'
-- name: styleSheets item 0 title must be kilo
-  reason: 'Assumes a <link rel=stylesheet> whose fetch fails (the 404s it links to:
-    no such file in WPT) still makes a sheet, as Chrome and Firefox do (an empty one,
-    in document.styleSheets). HTML "process the linked resource" for a stylesheet:
-    ''If el has an associated CSS style sheet, remove the CSS style sheet.'' ... ''If
-    success is true: Create a CSS style sheet ...'' ''Otherwise, fire an event named
-    error at el.'' (success false for a status not ok or a type not text/css) — no
-    sheet, `.sheet` null. Spec over browsers (ursm 2026-10-29, reversing the 10-28
-    status quo); re-check if HTML adopts the browsers'' empty sheet.'
-- name: styleSheets item 0 title must be zebra
-  reason: 'Assumes a <link rel=stylesheet> whose fetch fails (the 404s it links to:
-    no such file in WPT) still makes a sheet, as Chrome and Firefox do (an empty one,
-    in document.styleSheets). HTML "process the linked resource" for a stylesheet:
-    ''If el has an associated CSS style sheet, remove the CSS style sheet.'' ... ''If
-    success is true: Create a CSS style sheet ...'' ''Otherwise, fire an event named
-    error at el.'' (success false for a status not ok or a type not text/css) — no
-    sheet, `.sheet` null. Spec over browsers (ursm 2026-10-29, reversing the 10-28
-    status quo); re-check if HTML adopts the browsers'' empty sheet.'
-- name: styleSheets item 1 title must be zebra
-  reason: 'Assumes a <link rel=stylesheet> whose fetch fails (the 404s it links to:
-    no such file in WPT) still makes a sheet, as Chrome and Firefox do (an empty one,
-    in document.styleSheets). HTML "process the linked resource" for a stylesheet:
-    ''If el has an associated CSS style sheet, remove the CSS style sheet.'' ... ''If
-    success is true: Create a CSS style sheet ...'' ''Otherwise, fire an event named
-    error at el.'' (success false for a status not ok or a type not text/css) — no
-    sheet, `.sheet` null. Spec over browsers (ursm 2026-10-29, reversing the 10-28
-    status quo); re-check if HTML adopts the browsers'' empty sheet.'
-- name: styleSheets.length must be 5
-  reason: 'Assumes a <link rel=stylesheet> whose fetch fails (the 404s it links to:
-    no such file in WPT) still makes a sheet, as Chrome and Firefox do (an empty one,
-    in document.styleSheets). HTML "process the linked resource" for a stylesheet:
-    ''If el has an associated CSS style sheet, remove the CSS style sheet.'' ... ''If
-    success is true: Create a CSS style sheet ...'' ''Otherwise, fire an event named
-    error at el.'' (success false for a status not ok or a type not text/css) — no
-    sheet, `.sheet` null. Spec over browsers (ursm 2026-10-29, reversing the 10-28
-    status quo); re-check if HTML adopts the browsers'' empty sheet.'
 custom-elements/element-internals-behaviors.tentative.html:
 - name: Behavior state is preserved across disconnect and reconnect
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -43440,6 +43337,26 @@ dom/processing-instruction-attributes.html:
   reason: 'As above: the source has no element, so its document is a parsererror one.'
 - name: 'check attribute value: "some<>" (source: "xml-parser")'
   reason: 'As above: the source has no element, so its document is a parsererror one.'
+domparsing/DOMParser-parseFromString-xml.html:
+- name: XMLDocument interface for correctly parsed document with type application/xhtml+xml
+  reason: 'Asserts the document is no XMLDocument. HTML "parseFromString": "Let document
+    be a new Document, whose content type is type". Chrome 159.0.8154.112 and Firefox
+    162.0.2 both answer an XMLDocument, for one with a parse error too, and fail this
+    subtest; whatwg/html#11372 has the text to change to theirs.'
+- name: XMLDocument interface for correctly parsed document with type application/xml
+  reason: 'The same as "XMLDocument interface for correctly parsed document with type application/xhtml+xml".'
+- name: XMLDocument interface for correctly parsed document with type image/svg+xml
+  reason: 'The same as "XMLDocument interface for correctly parsed document with type application/xhtml+xml".'
+- name: XMLDocument interface for correctly parsed document with type text/xml
+  reason: 'The same as "XMLDocument interface for correctly parsed document with type application/xhtml+xml".'
+- name: XMLDocument interface for incorrectly parsed document with type application/xhtml+xml
+  reason: 'The same as "XMLDocument interface for correctly parsed document with type application/xhtml+xml".'
+- name: XMLDocument interface for incorrectly parsed document with type application/xml
+  reason: 'The same as "XMLDocument interface for correctly parsed document with type application/xhtml+xml".'
+- name: XMLDocument interface for incorrectly parsed document with type image/svg+xml
+  reason: 'The same as "XMLDocument interface for correctly parsed document with type application/xhtml+xml".'
+- name: XMLDocument interface for incorrectly parsed document with type text/xml
+  reason: 'The same as "XMLDocument interface for correctly parsed document with type application/xhtml+xml".'
 domparsing/XMLSerializer-serializeToString.html:
 - name: Check if a prefix bound to an empty namespace URI ("no namespace") serialize
   reason: 'Mutually contradictory with the ''redundant/inconsistent xmlns="..." is
@@ -61850,6 +61767,20 @@ fetch/metadata/generated/css-images.sub.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+fetch/metadata/generated/element-a.https.sub.html:
+- name: 'sec-fetch-mode - attributes: download'
+  reason: 'Expects "no-cors" of a `download` link''s request, as HTML "download the
+    hyperlink" makes it: "a new request whose URL is urlString, client is entry settings
+    object, initiator is ''download'', destination is the empty string", its mode the
+    default. Chrome 159.0.8154.112 and Firefox 162.0.2 both send Sec-Fetch-Mode "navigate"
+    for a link to the page''s own origin (measured 2026-12-24).'
+fetch/metadata/generated/element-area.https.sub.html:
+- name: 'sec-fetch-mode - attributes: download'
+  reason: 'Expects "no-cors" of a `download` link''s request, as HTML "download the
+    hyperlink" makes it: "a new request whose URL is urlString, client is entry settings
+    object, initiator is ''download'', destination is the empty string", its mode the
+    default. Chrome 159.0.8154.112 and Firefox 162.0.2 both send Sec-Fetch-Mode "navigate"
+    for a link to the page''s own origin (measured 2026-12-24).'
 fetch/metadata/generated/header-link.https.sub.tentative.html:
 - name: sec-fetch-dest rel=stylesheet
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -63846,14 +63777,6 @@ html/canvas/element/manual/imagebitmap/createImageBitmap-flipY.html:
     (BT.709 with a gamut conversion) — beyond the test''s 3-unit tolerance either
     way. The spec leaves an untagged stream''s colour to the UA, and other browsers
     diverge (rule 2).'
-html/canvas/element/pixel-manipulation/2d.imageData.object.ctor.basics.html:
-- name: Testing different type of ImageData constructor
-  reason: 'Holds `new ImageData(1 << 31, 1 << 31)` to an IndexSizeError (Chrome''s
-    and Firefox''s), where HTML has said since whatwg/html#520 (2016, fixing #197)
-    that "initialize an ImageData" rethrows the RangeError its pixel array''s allocation
-    throws ("If the storage ArrayBuffer could not be allocated, then rethrow the RangeError
-    thrown by JavaScript"); no step throws an IndexSizeError for a size. Every other
-    assertion of the subtest is held in spec/image_data_bindings_spec.rb.'
 html/canvas/element/pixel-manipulation/2d.imageData.object.ctor.pixelFormat.html:
 - name: Testing ImageData constructor pixelFormat behaviors
   reason: 'Holds `new ImageData(new Float16Array(200), 10, 5, {pixelFormat: "rgba-unorm8"})`
@@ -82475,20 +82398,6 @@ websockets/stream/tentative/write.any.js:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
-xhr/send-data-sharedarraybuffer.any.js:
-- name: "[dedicatedworker] sending a SharedArrayBuffer"
-  reason: The same as "sending a SharedArrayBuffer", in a dedicated worker.
-- name: sending a SharedArrayBuffer
-  reason: 'The test asserts a TypeError for a raw SharedArrayBuffer body, which a
-    union conversion whose ArrayBuffer step took every object with an [[ArrayBufferData]]
-    slot gave. Web IDL''s union conversion (webidl.spec.whatwg.org, convert to a union)
-    no longer does: its ArrayBuffer step is "If V is an Object, V has an [[ArrayBufferData]]
-    internal slot, and IsSharedArrayBuffer(V) is false", and the shared one "If types
-    includes SharedArrayBuffer" — XMLHttpRequestBodyInit has neither SharedArrayBuffer
-    nor object, so the value reaches "If types includes a string type, then return
-    the result of converting V to that type" and is stringified. Chrome and Firefox
-    still throw; an explicit spec rule wins (CLAUDE.md rule 1, case 3). The views
-    backed by one are still refused (not [AllowShared]).'
 xhr/sync-xhr-supported-by-permissions-policy.tentative.html:
 - name: document.permissionsPolicy.features should advertise sync-xhr.
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux

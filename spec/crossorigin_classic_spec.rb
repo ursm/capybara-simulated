@@ -101,8 +101,8 @@ RSpec.describe 'a crossorigin classic script or style sheet', :https, :every_hos
       session.evaluate_script("(() => { const s = #{sheet}; if (s === null) return 'null'; try { return String(s.cssRules.length); } catch (e) { return e.name; } })()")
     }
     links = %w[plain cors data missing].map { read.("document.getElementById('#{_1}').sheet") }
-    # (…and a missing one none: HTML creates a CSS style sheet only where its fetch succeeded)
-    expect(links).to eq(%w[SecurityError 1 1 null])
+    # (…and a missing one empty: failed_sheet_spec.rb)
+    expect(links).to eq(%w[SecurityError 1 1 0])
     expect([read.('imported(0)'), read.('imported(1)')]).to eq(%w[SecurityError 1])
   end
 

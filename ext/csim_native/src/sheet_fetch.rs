@@ -47,8 +47,11 @@ pub(crate) struct SheetRequest {
     answered: Option<(String, v8::Global<v8::Value>)>,
     // (…a `blob:` URL's sheet texts, by URL, `charset` and integrity)
     blob_texts: HashMap<String, Option<String>>,
-    // (…and whether it made none — its fetch failed — which asking again would only fetch again)
+    // (…and whether it made none — its policy, its integrity metadata or its URL refused — which asking again would only
+    // fetch again)
     pub(crate) made_none: bool,
+    // (…and whether its document's abort cancelled its fetch: a network error, whatever asks)
+    cancelled: bool,
     // (…and whether its link's load task has processed it yet — HTML "process the linked resource" makes its sheet, which
     // nothing reads before: `fetch_land` — and whether the cascade was handed none for it as it waited, which it is to be
     // handed again)
@@ -105,7 +108,7 @@ pub(crate) struct ImportTree {
 }
 // …one of them: its request (url, referrer) — its key, where its fetch is a flight of its own — the environment it is
 // decoded in, how deep in the tree it is, when the sheet importing it came in, which its fetch is dated by, and
-// whether its document's CSP list refuses it, a network error.
+// whether it is a network error with no fetch: its document's CSP list refuses it, its document's abort cancelled it.
 struct Import {
     url: String,
     referrer: Option<String>,
@@ -237,13 +240,14 @@ pub(crate) enum TreeLanded {
 // dated as their sheets came in (`hand_over`).
 pub(crate) fn imports_land(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, el: NodeId) -> Result<TreeLanded, Terminated> {
     let Some(state) = realm(scope, cid).realm_state_mut(cid) else { return Ok(TreeLanded::Done(true)) };
-    if state.sheet_fetches.cancelled.remove(&el) {
-        state.sheet_fetches.trees.remove(&el);
+    let cancelled = state.sheet_fetches.cancelled.remove(&el);
+    let Some(mut tree) = state.sheet_fetches.trees.remove(&el) else { return Ok(TreeLanded::Done(!cancelled)) };
+    let mut landed = std::mem::take(&mut tree.under_way);
+    if cancelled {
         state.sheet_fetches.drop_unjoined();
-        return Ok(TreeLanded::Done(false));
+        landed.iter_mut().for_each(|import| import.refused = true);
+        tree.failed = true;
     }
-    let Some(mut tree) = state.sheet_fetches.trees.remove(&el) else { return Ok(TreeLanded::Done(true)) };
-    let landed = std::mem::take(&mut tree.under_way);
     let moved = !landed.is_empty();
     hand_over(scope, cid, host, landed, true, &mut tree)?;
     let arena = realm(scope, cid);
@@ -284,7 +288,7 @@ pub(crate) fn fetch_land(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::L
     let cancelled = arena.realm_state_mut(cid).is_some_and(|s| s.sheet_fetches.cancelled.remove(&el));
     processed_now(arena, cid, el);
     let request = request_of(arena, el);
-    request.made_none |= cancelled;
+    request.cancelled |= cancelled;
     if cancelled || request.refused == Some(true) {
         return Ok(false);
     }
@@ -337,8 +341,8 @@ fn forget_flight(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_,
 }
 
 // A sheet as a response of it makes it: its text — None where it failed (none, none to use, or one that is no style
-// sheet: a status not ok, a type not text/css outside quirks mode — HTML "process the linked resource", CSSOM "fetch a CSS
-// style sheet": no sheet) — whether it is CORS-same-origin, which makes the sheet origin-clean (CSSOM; HTML's link "process the
+// sheet: a status not ok, a type not text/css outside quirks mode), which makes an empty sheet (sheet_feed.rs
+// `fetched_sheet`, `hand_over`) — whether it is CORS-same-origin, which makes the sheet origin-clean (CSSOM; HTML's link "process the
 // linked resource": a response of type `basic` or `cors`, an HTTP error's too, none of another origin nor a network
 // error), its location (the URL its response came from — a redirect's last, a worker's answer's — `url` for a
 // scheme's), its `Referrer-Policy`, the host's facts of the response (`meta`) and the worker's answer (`answer`), and
@@ -396,6 +400,12 @@ pub(crate) fn request_of(arena: &mut crate::dom::RealmArena, id: NodeId) -> &mut
     arena.sheet_requests.get_mut(&id).expect("just made")
 }
 
+// Whether a `<link>` or an `<?xml-stylesheet?>` makes a sheet of `url` even where its fetch fails: one of a scheme Fetch
+// knows, or a `javascript:` URL (Chrome makes one of any URL, Firefox none of another scheme).
+pub(crate) fn makes_sheet(url: &str) -> bool {
+    ada_url::Url::parse(url, None).is_ok_and(|u| matches!(u.protocol(), "http:" | "https:" | "data:" | "blob:" | "about:" | "file:" | "javascript:"))
+}
+
 // Whether the CSP list of its document refuses the sheet the owner `id` obtains now — a `<style>`'s block (`url` none:
 // HTML "update a style block", step 4), or its request for `url` (Fetch "main fetch") — asked once per sheet, as its
 // block is updated or its request made, whichever of its readers comes first: a policy added later governs none of what
@@ -430,7 +440,8 @@ fn env(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>) -> R
 }
 
 // The verdict on a sheet's response (`judge`, J_SHEET) from `source` — `body` its bytes, hashed where its owner's request
-// has integrity metadata — kept per source for the sheet its owner obtains.
+// has integrity metadata — kept per source for the sheet its owner obtains, which it makes none of where that metadata is
+// what refuses it.
 fn judge_sheet(scope: &mut v8::PinScope<'_, '_>, cid: i32, env: &Env, owner: Option<Owner>, facts: &Facts, source: u32, body: &dyn Fn() -> Vec<u8>) -> u32 {
     let quirks = realm(scope, cid).document_mode(env.doc).0;
     let verdict = |integrity: &str| {
@@ -448,7 +459,10 @@ fn judge_sheet(scope: &mut v8::PinScope<'_, '_>, cid: i32, env: &Env, owner: Opt
     }
     let integrity = request.integrity.clone();
     let v = verdict(&integrity);
-    request_of(realm(scope, cid), owner.id).verdicts.insert(source, v);
+    let refused = v & V_OK == 0 && verdict("") & V_OK != 0;
+    let request = request_of(realm(scope, cid), owner.id);
+    request.verdicts.insert(source, v);
+    request.made_none |= refused;
     v
 }
 
@@ -477,8 +491,14 @@ fn style_sheet(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v
     let env = env(scope, host)?;
     match fetch_route(url, 0, "") {
         ROUTE_DATA => return Ok(Sheet { text: data_sheet_text(scope, cid, &env, url, owner, environment), clean: true, ..Sheet::none(url) }),
-        ROUTE_BLOB => return Ok(Sheet { text: blob_sheet_text(scope, cid, host, &env, url, owner, environment)?, clean: true, ..Sheet::none(url) }),
+        ROUTE_BLOB => {
+            let text = blob_sheet_text(scope, cid, host, &env, url, owner, environment)?;
+            return Ok(Sheet { clean: text.is_some(), text: text.flatten(), ..Sheet::none(url) });
+        }
         _ => {}
+    }
+    if owner.is_some_and(|o| request_of(realm(scope, cid), o.id).cancelled) {
+        return Ok(Sheet::none(url));
     }
     if let Some(sheet) = preloaded_sheet(scope, cid, host, &env, url, owner, environment, referrer)? {
         return Ok(sheet);
@@ -510,10 +530,11 @@ fn data_sheet_text(scope: &mut v8::PinScope<'_, '_>, cid: i32, env: &Env, url: &
     Some(decode(scope, cid, env, url, &body, &mime, owner, environment))
 }
 
-// …a `blob:` URL's: its blob's bytes, as their type makes them a sheet (`judge`), decoded — once per URL, `charset` and
+// …a `blob:` URL's: its blob's bytes, as their type makes them a sheet (`judge`), decoded — None within where it does not,
+// None for no blob at all, a network error — once per URL, `charset` and
 // integrity for its owner, per URL and environment for an `@import`.
 #[allow(clippy::too_many_arguments)]
-fn blob_sheet_text(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, env: &Env, url: &str, owner: Option<Owner>, environment: Option<&str>) -> Result<Option<String>, Terminated> {
+fn blob_sheet_text(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, env: &Env, url: &str, owner: Option<Owner>, environment: Option<&str>) -> Result<Option<Option<String>>, Terminated> {
     let key = match owner {
         Some(o) => {
             let charset = realm(scope, cid).get(o.id).and_then(|n| n.plain_attr("charset")).unwrap_or("").to_owned();
@@ -527,7 +548,7 @@ fn blob_sheet_text(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'
         None => realm(scope, cid).realm_state_mut(cid).and_then(|s| s.sheet_fetches.blob_texts.get(&key).cloned()),
     };
     if let Some(text) = known {
-        return Ok(text);
+        return Ok(Some(text));
     }
     let Some((bytes, content_type)) = crate::subresource_obtain::scheme_response(scope, host, url)? else { return Ok(None) };
     let facts = crate::subresource_obtain::scheme_facts(content_type.clone());
@@ -543,7 +564,7 @@ fn blob_sheet_text(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'
             }
         }
     }
-    Ok(text)
+    Ok(Some(text))
 }
 
 // …the preload its request takes (Fetch "fetch": "consume a preloaded resource") — its owner's taken once for the sheet
@@ -552,7 +573,13 @@ fn blob_sheet_text(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'
 #[allow(clippy::too_many_arguments)]
 fn preloaded_sheet(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, env: &Env, url: &str, owner: Option<Owner>, environment: Option<&str>, referrer: Option<&str>) -> Result<Option<Sheet>, Terminated> {
     let Some(response) = sheet_preload(scope, cid, host, env, url, owner, referrer)? else { return Ok(None) };
-    let Some(resp) = response else { return Ok(Some(Sheet::none(url))) };
+    let Some(resp) = response else {
+        // (…a preload's network error: no sheet, as the text has it for any — Chrome none, Firefox an empty one)
+        if let Some(owner) = owner {
+            request_of(realm(scope, cid), owner.id).made_none = true;
+        }
+        return Ok(Some(Sheet::none(url)));
+    };
     let facts = resp.facts();
     let verdict = judge_sheet(scope, cid, env, owner, &facts, SRC_NETWORK, &|| resp.body().to_vec());
     let text = (verdict & V_OK != 0).then(|| decode(scope, cid, env, url, resp.body(), resp.header("content-type").unwrap_or(""), owner, environment));
@@ -794,6 +821,8 @@ pub(crate) fn encoding_of(arena: &mut crate::dom::RealmArena, cid: i32, url: &st
 // the encoding of the sheet that imports it (CSS Cascade 5 §2.2: `environment` the first ones'), handed to the engine
 // (dom.rs `style_import_in`). An import CYCLE would ask for ever, so a chain deeper than any real page nests is answered
 // with nothing.
+// One that fails is an empty sheet, its rule's `styleSheet`, as a `<link>`'s is (sheet_feed.rs `fetched_sheet`): Chrome and
+// Firefox, whatever failed its fetch. (One whose URL doesn't parse is fetched by no one, and its `styleSheet` null.)
 // Each is fetched in parallel (`begin_import`), dated as the sheet importing it came in; one of the sheet `made` of
 // `owner`, a `<style>`'s or a `<link>`'s, is handed over as its owner's load task lands it — its rules none before, nor
 // its Resource Timing entry — however soon its response came in (`ImportTree`, `imports_land`): Chrome and Firefox,
@@ -836,7 +865,7 @@ fn hand_over(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8:
     type Request = (String, Option<String>);
     let owned = tree.made.is_some();
     let controlled = call(scope, host, H_CONTROLLER, &[])?.is_some_and(|c| v8::Local::new(scope, c).uint32_value(scope).unwrap_or(0) != 0);
-    let mut fetched: HashMap<Request, (Option<String>, bool, String, f64)> = HashMap::new();
+    let mut fetched: HashMap<Request, (String, bool, String, f64)> = HashMap::new();
     let mut pending = imports;
     let mut defer = owned && !landing;
     while !pending.is_empty() {
@@ -862,10 +891,10 @@ fn hand_over(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8:
                     sheet
                 };
                 tree.failed |= sheet.text.is_none();
-                fetched.insert(request.clone(), (sheet.text, sheet.clean, sheet.location, arrives));
+                fetched.insert(request.clone(), (sheet.text.unwrap_or_default(), sheet.clean, sheet.location, arrives));
             }
             let (text, clean, location, arrives) = &fetched[&request];
-            let text = text.as_deref().filter(|_| import.depth < IMPORT_DEPTH_LIMIT);
+            let text = Some(text.as_str()).filter(|_| import.depth < IMPORT_DEPTH_LIMIT);
             // (…none further where the engine's hand-over panicked: its exception what the op ends with)
             let mut children = None;
             let (url, referrer) = (&import.url, import.referrer.as_deref());

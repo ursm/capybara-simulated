@@ -962,14 +962,15 @@ fn size_tracks(tracks: &[Track], gap: f64, items: &[Contribution], room: Room, c
     sizing.lift_limits();
     sizing.resolve_intrinsic(items);
     // §12.6, maximize: the room left to the tracks that may grow, equally — every one to its limit where the axis is
-    // indefinite, but for what its `max-width` / `max-height` leaves.
+    // indefinite, past the `max-height` of the container as well: Chrome and Firefox (bugzilla 1990170, WPT
+    // css/css-grid/layout-algorithm/grid-track-ignores-max-size-001.html), where the text has them grow in "the grid
+    // container's inner size as limited by its max-width/height".
     let all = Tracks { start: 0, len: tracks.len() };
     let definite = !is_auto(room.size);
     if constraint != Constraint::MinContent && !tracks.is_empty() {
         let grows: Vec<(f64, f64)> = sizing.limit.iter().zip(&sizing.base).map(|(limit, base)| (limit - base, 1.0)).collect();
         let wanted: f64 = grows.iter().map(|g| g.0).sum();
-        let most = if definite { room.size } else { room.max };
-        let free = if is_auto(most) { wanted } else { wanted.min(most - total(&sizing.base, gap)) };
+        let free = if definite { wanted.min(room.size - total(&sizing.base, gap)) } else { wanted };
         let mut grown = vec![0.0; tracks.len()];
         share_out(free, &grows, &mut grown);
         for (base, grown) in sizing.base.iter_mut().zip(grown) {
@@ -1989,14 +1990,18 @@ impl<'a> Laid<'a> {
     fn rows_in_columns(mut self, n: &Input, columns: &Sized, boxes: &mut [Box], failed: &std::cell::Cell<bool>) -> Sized {
         let mut laid_out = vec![None; self.kids.len()];
         let sized = self.size_rows(n, columns, &mut laid_out, boxes, failed);
-        self.settle_rows(n, columns, sized, &mut laid_out, boxes, failed)
+        let height = total(&sized.1.tracks, self.gaps[1]);
+        self.settle_rows(n, columns, height, sized, &mut laid_out, boxes, failed)
     }
-    // …and, the container as tall as those make it, its rows in that height (§12): between its least and its most, with their
-    // percentages of it.
+    // …and, the container `height` tall, its rows in that height (§12): between its least and its most, with their
+    // percentages of it — but for rows of neither those nor `fr`s, which run over one they are too tall for as they are
+    // (`size_tracks`), aligned in it.
+    #[allow(clippy::too_many_arguments)]
     fn settle_rows(
         &mut self,
         n: &Input,
         columns: &Sized,
+        height: f64,
         (asked, rows): (Vec<Contribution>, Sized),
         laid_out: &mut [Option<LaidItem>],
         boxes: &mut [Box],
@@ -2005,14 +2010,17 @@ impl<'a> Laid<'a> {
         if !is_auto(self.rows_room.size) {
             return rows;
         }
-        let height = total(&rows.tracks, self.gaps[1]);
         let resolved = clamp_min_max(height, self.rows_room.min, self.rows_room.max);
         if self.resolve_rows(resolved) {
             return self.size_rows(n, columns, laid_out, boxes, failed).1;
         }
-        if resolved != height || self.tracks[1].iter().any(|t| t.flex().is_some()) {
+        let own = total(&rows.tracks, self.gaps[1]);
+        if resolved > own || self.tracks[1].iter().any(|t| t.flex().is_some()) {
             // (…in the height they came to themselves only flexible ones are other sizes: `0.5fr` is half of it)
             return self.rows_round(n, &asked);
+        }
+        if resolved < own && self.sized[1].is_none() {
+            return Sized::new(rows.tracks, self.gaps[1], resolved, n.grid_align);
         }
         rows
     }
@@ -2124,6 +2132,9 @@ pub(super) fn measure_grid(
     let mut laid_out = vec![None; laid.kids.len()];
     let mut columns = laid.size_columns(&n, &wanted, content_w);
     let (mut asked, mut rows) = laid.size_rows(&n, &columns, &mut laid_out, boxes, failed);
+    // …which is how tall the container is: the text (§5.2, §12.1) doesn't say whether it is as tall as these rows or as the
+    // ones sized again below — Chrome and Firefox take these, and let the others run over
+    let height = total(&rows.tracks, laid.gaps[1]);
     // (…again where an item's width hangs on its area's height, at the heights the rows have now)
     if !wanted.is_empty() && laid.kids.iter().any(|&c| reads_height(c, inputs)) {
         let Some(again) = laid.column_contributions(&n, true, [Some(&columns), Some(&rows)], &|k| rows.area(laid.cells[k][1])) else {
@@ -2137,8 +2148,7 @@ pub(super) fn measure_grid(
             (asked, rows) = laid.size_rows(&n, &columns, &mut laid_out, boxes, failed);
         }
     }
-    let height = total(&rows.tracks, laid.gaps[1]);
-    let rows = laid.settle_rows(&n, &columns, (asked, rows), &mut laid_out, boxes, failed);
+    let rows = laid.settle_rows(&n, &columns, height, (asked, rows), &mut laid_out, boxes, failed);
     let from_right = n.from_right();
     // (…the deepest of each baseline-sharing group, where it is known before the items are laid out: a subgrid's)
     let known = laid.lines.each_ref().map(|lines| lines.axis.handed.as_ref().and_then(|handed| handed.deepest.as_deref()));
@@ -2155,11 +2165,11 @@ pub(super) fn measure_grid(
         let stretched = stretches_down(&item);
         let room = stretched_height(&item, area_h);
         // (…laid out as it was to size the rows where it comes out the same: at the same width, with no percentage in it
-        // that its area's height now answers, and as tall as its area stretches it — or a block of flow content, whose
-        // height places nothing in it)
+        // that its area's height now answers, and as tall as its area stretches it by its content, not a bound of its own,
+        // which its content was not laid out in — or a block of flow content, whose height places nothing in it)
         let as_was = laid_out[k].filter(|laid| laid.w == item_w && !laid.indefinite && !item.pct_h_decl && item.subgrid_tracks == 0);
         let flows = matches!(item.display, DISPLAY_BLOCK | DISPLAY_TEXT_BLOCK) && !item.replaced && !(item.aspect > 0.0) && item.block_align == 0 && !own.orthogonal;
-        if stretched && !(as_was.is_some() && (flows || boxes[c].h == room)) {
+        if stretched && !(as_was.is_some() && (flows || boxes[c].h == room && !boxes[c].clamped_h)) {
             measure_stretched(c, item_w, room, laid_out[k].is_some() && item.height_at(room) == boxes[c].h, inputs, runs, run_texts, grids, children, boxes, failed);
         } else {
             if !as_was.is_some_and(|laid| laid.stands) {

@@ -165,8 +165,11 @@ pub(crate) fn rendered(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId,
                 if INVISIBLE_TAGS.contains(&tag(n)) || (cur != id && has_fallback_only_content(arena, n)) {
                     return false;
                 }
-                // (…nor in SVG content its conditional processing excludes, or an `<svg>` whose `display` computes to `none`)
-                if crate::svg_geometry::is_svg(n) && crate::svg_geometry::undisplayed(arena, cur, n, primary_style(arena, cur).as_deref()) {
+                // (…nor in SVG content its conditional processing excludes, an `<svg>` whose `display` computes to `none`, or
+                // what is never drawn where it is)
+                if crate::svg_geometry::unrendered(arena, n)
+                    || crate::svg_geometry::is_svg(n) && crate::svg_geometry::undisplayed(arena, cur, n, primary_style(arena, cur).as_deref())
+                {
                     return false;
                 }
                 if honour_skips && cur != id && tag(n) == "details" && n.plain_attr("open").is_none() && !summary_seen {
@@ -203,7 +206,7 @@ pub(crate) fn rendered(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId,
 // shown by the engine and not skipping its contents — whose text renders nothing, not even the breaks around it
 // (Chrome: "A||" for `A|<div hidden=until-found>uf</div>|`). `visibility` is the walk's own, per node.
 pub(crate) fn generates_text_box(engine: &mut StyleEngine, arena: &RealmArena, id: NodeId, n: &NodeData, now: f64) -> bool {
-    if INVISIBLE_TAGS.contains(&tag(n)) || has_fallback_only_content(arena, n) || ua_not_rendered(n) {
+    if INVISIBLE_TAGS.contains(&tag(n)) || has_fallback_only_content(arena, n) || ua_not_rendered(n) || crate::svg_geometry::unrendered(arena, n) {
         return false;
     }
     engine.shown(arena, id, now) != 0 && !engine.skips(arena, id, now)
@@ -1307,7 +1310,12 @@ pub(crate) fn rendered_in(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId
     if let Some(r) = Answered::of(crate::dom::realm(scope, cid), cid, id).and_then(|a| a.rendered.get(&id)?[way]) {
         return Some(r);
     }
-    let r = with_engine_in(scope, cid, |engine, arena, now| rendered(engine, arena, id, ignore_visibility, honour_skips, None, now))?;
+    // (…`checkVisibility()`'s way of asking, an SVG resource's box too)
+    let unseen = ignore_visibility && honour_skips;
+    let r = with_engine_in(scope, cid, |engine, arena, now| {
+        let mut shown = |id| rendered(engine, arena, id, ignore_visibility, honour_skips, None, now);
+        shown(id) || (unseen && crate::svg_geometry::unseen_box_in(arena, id).is_some_and(shown) && !Skipped::default().node(arena, id))
+    })?;
     if let Some(a) = Answered::of(crate::dom::realm(scope, cid), cid, id) {
         a.rendered.entry(id).or_default()[way] = Some(r);
     }

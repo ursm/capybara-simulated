@@ -2099,10 +2099,12 @@ fn download_allowed(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
 // the user asked for a new window (`newWindow`: a trusted click with Control, Meta or Shift held), else its own
 // (url_ops.rs `element_target`). A `javascript:` URL's script run in another navigable that target
 // chooses goes through the window open steps ("open", `features` its noopener's: a new window with none has
-// an opaque origin, which runs no javascript: URL of this document's — Chrome); a `download` link's resource planned to
-// be saved (none from a document sandboxed against downloads: HTML "allowed to download"), under the referrer policy its
+// an opaque origin, which runs no javascript: URL of this document's — Chrome); a `download` link's resource of
+// this document's origin, a `blob:` or `data:` URL's included, planned to be saved (none from a document sandboxed
+// against downloads: HTML "allowed to download"), under the referrer policy its
 // `rel` / `referrerpolicy` set (Firefox 159 follows both and Chrome 156 the attribute: measured 2026-10-31); anything
-// else navigated there ("navigate").
+// else navigated there ("navigate") — another origin's `download` link too, in Chrome and Firefox, where the text has the
+// attribute alone decide: what comes is a page to show, but for a response that downloads of itself.
 fn follow_hyperlink(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::dom::nid_arg(scope, &args, 0) else { return };
     let new_window = args.get(1).is_true();
@@ -2123,10 +2125,12 @@ fn follow_hyperlink(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
         }
         let rel = arena.get(id).and_then(|n| n.plain_attr("rel")).unwrap_or_default();
         ("open", if crate::token_list::noopener(crate::token_list::link_types(rel), &String::from_utf16_lossy(&target)) { "noopener" } else { "" })
-    } else if let Some(download) = download {
+    } else if let Some(download) = download.filter(|_| matches!(url.protocol(), "blob:" | "data:") || url.origin() == arena.location.origin()) {
         let realm = arena.get(id).map_or(cid, |n| n.realm);
         if !arena.sandboxed(realm, crate::sandbox::DOWNLOADS) {
-            arena.navigation_plan.plan_download(url.href().to_owned(), download, policy.to_owned());
+            let policy = policy.to_owned();
+            let blob = crate::blob_urls::navigation_blob(scope, url.href());
+            crate::dom::realm(scope, cid).navigation_plan.plan_download(url.href().to_owned(), download, policy, blob);
         }
         return;
     } else {

@@ -736,28 +736,29 @@ RSpec.describe 'WebAuthn bindings', :app_answers_every_host do
   end
 
   # An RP ID is a valid domain string (§4; URL's strict domain parser), and HTML "is a registrable domain suffix of or is
-  # equal to" compares what it parses to: capitals pass, and stay as given (Chrome and Firefox both say SecurityError,
-  # measured: the rule is explicit), where a percent sign and a tab are no such string (both browsers alike), nor an
-  # underscore, in the page's own host either (both browsers take it, measured: UseSTD3ASCIIRules is explicit).
+  # equal to" compares what it parses to: a percent sign and a tab are no such string. Chrome and Firefox refuse capitals, a
+  # circled letter and a soft hyphen, though they parse to the domain, and take an underscore, in the page's own host too, which UseSTD3ASCIIRules forbids.
   it 'checks the host an RP ID parses to' do
     session = simulated_session(app)
     session.visit 'https://a.rp.example.test/'
     session.driver.browser.webauthn.add_virtual_authenticator({})
     out = run(session, <<~JS)
       #{base64url}
-      const made = await navigator.credentials.create(options({rp: {name: 'x', id: 'RP.Example.TEST'}}));
+      const made = await navigator.credentials.create(options({rp: {name: 'x', id: 'rp.example.test'}}));
       const refused = (id) => rejection(navigator.credentials.create(options({rp: {name: 'x', id}})));
-      return [b64(made.response.getAuthenticatorData()), await refused('a b'), await refused('rp%2eexample.test'), await refused('%72p.example.test'), await refused('rp.example.test\t')];
+      return [b64(made.response.getAuthenticatorData()), await refused('RP.Example.TEST'), await refused('ⓡp.example.test'), await refused('r\u00adp.example.test'), await refused('a b'), await refused('rp%2eexample.test'), await refused('%72p.example.test'), await refused('rp.example.test\t')];
     JS
-    expect(WebauthnVerifier.authenticator_data(WebauthnVerifier.decode(out[0]))[:rp_id_hash]).to eq(Digest::SHA256.digest('RP.Example.TEST'))
-    expect(out[1..]).to eq(%w[SecurityError SecurityError SecurityError SecurityError])
+    expect(WebauthnVerifier.authenticator_data(WebauthnVerifier.decode(out[0]))[:rp_id_hash]).to eq(Digest::SHA256.digest('rp.example.test'))
+    expect(out[1..]).to eq(['SecurityError'] * 7)
 
     session.visit 'https://foo_bar.example.test/'
     out = run(session, <<~JS)
       #{base64url}
-      return [location.hostname, await rejection(navigator.credentials.create(options())), await rejection(navigator.credentials.get({publicKey: {challenge: new Uint8Array(1)}}))];
+      const made = await navigator.credentials.create(options());
+      return [location.hostname, b64(made.response.getAuthenticatorData())];
     JS
-    expect(out).to eq(%w[foo_bar.example.test SecurityError SecurityError])
+    expect(out[0]).to eq('foo_bar.example.test')
+    expect(WebauthnVerifier.authenticator_data(WebauthnVerifier.decode(out[1]))[:rp_id_hash]).to eq(Digest::SHA256.digest('foo_bar.example.test'))
   end
 
   # Active credential types are the settings object's: a document renewed in its realm (a frame's or a window's initial

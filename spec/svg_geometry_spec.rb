@@ -504,4 +504,67 @@ RSpec.describe 'SVG geometry' do
     boxes = s.evaluate_script('[a, b, c, d].map((el) => [el.getBBox().x, el.getBBox().width])')
     expect(boxes).to match([[300, 66.78], [300, 78.34], [193.61, 106.39], [300, 45.41]].map {|box| box.map {|v| be_within(0.5).of(v) } })
   end
+
+  # What an `<svg>` keeps to draw by reference is `display: inline` to a computed style and takes an author's, in Chrome 159
+  # and Firefox 162, where SVG 2's UA stylesheet has it `display: none !important` — and is drawn nowhere either way.
+  it 'draws no element of an svg that is drawn by reference alone, whatever its display' do
+    names = %w[clipPath mask marker pattern linearGradient radialGradient filter symbol defs title desc metadata]
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><svg width=100 height=100>#{names.map {|n| "<#{n} class=k><text>#{n}</text></#{n}>" }.join}<text>seen</text></svg>
+      <svg width=100 height=100><symbol id=none style="display:none"><rect width=10 height=10 /></symbol><use id=u href="#none"/></svg>
+    HTML
+    s.visit '/'
+    displays = "[...new Set([...document.querySelectorAll('.k')].map((e) => getComputedStyle(e).display))]"
+    expect(s.evaluate_script(displays)).to eq(['inline'])
+    expect(s.find('svg', match: :first).text).to eq('seen')
+    s.execute_script("document.querySelectorAll('.k').forEach((e) => { e.style.display = 'block' })")
+    expect(s.evaluate_script(displays)).to eq(['block'])
+    expect(s.find('svg', match: :first).text).to eq('seen')
+    expect(s.evaluate_script('(b => [b.width, b.height])(u.getBBox())')).to eq([0, 0])
+  end
+
+  # `checkVisibility()` answers for a box: such an element has one in an `<svg>` that is shown, none under contents that are
+  # skipped or in no `<svg>`, where no SVG element has any — in Chrome 159 and Firefox 162.
+  it 'gives an SVG element a box in a rendered svg alone' do
+    names = %w[symbol defs clipPath g rect]
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><body style="margin:0;font:16px/22px monospace">
+      <svg width=9 height=9><defs id=a><rect id=b width=9 height=9 /></defs></svg>
+      <div style="content-visibility:hidden"><svg><defs id=c><rect id=d width=9 height=9 /></defs></svg></div>
+      <details><summary>s</summary><svg><defs id=e></defs></svg></details><div id=out></div>
+    HTML
+    s.visit '/'
+    expect(s.evaluate_script('[a, b, c, d, e].map((el) => el.checkVisibility())')).to eq([true, true, false, false, false])
+    expect(s.evaluate_script(<<~JS)).to eq([[false, 0]] * names.size)
+      #{names.to_json}.map((name) => {
+        const el = document.createElementNS('http://www.w3.org/2000/svg', name);
+        el.append('text');
+        out.replaceChildren(el);
+        return [el.checkVisibility(), out.offsetHeight];
+      })
+    JS
+  end
+
+  # …nor has an SVG element in a `<foreignObject>`, whose content is CSS boxes, or anything else in an SVG one's content,
+  # whose button no user can click.
+  it 'gives no box to HTML in SVG content, nor to an SVG element in that of a `<foreignObject>`' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!doctype html><meta charset=utf-8><svg width=99 height=99><desc><button id=b>AA</button></desc><g id=g></g>
+        <foreignObject id=fo width=50 height=50><p id=p>P</p></foreignObject></svg>
+    HTML
+    s.visit '/'
+    expect(s.evaluate_script(<<~JS)).to eq([[false] * 5, true, [0, 0], 'P'])
+      (() => {
+        const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+        text.textContent = 'TX';
+        fo.append(text);
+        const div = document.createElement('div');
+        div.innerHTML = 'HTM<svg><rect width=5 height=5 /></svg>';
+        g.append(div);
+        const els = [b, text, div, div.querySelector('svg'), div.querySelector('rect')];
+        return [els.map((el) => el.checkVisibility()), p.checkVisibility(), [text, div].map((el) => el.getClientRects().length), document.body.innerText];
+      })()
+    JS
+    expect(s.has_button?('AA')).to be(false)
+  end
 end

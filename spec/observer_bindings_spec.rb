@@ -8,8 +8,7 @@ require_relative 'support/poll_until'
 # their IDL: arguments required and converted, brands checked, state in slots. The figures are headless Chrome's, but for two the spec
 # decides: IntersectionObserverEntry has a constructor (the IDL's; Chrome's is illegal), and trackVisibility clamps a
 # delay below 100 to 100 (the spec's "set delay to 100"; Chrome throws NotSupportedError); and so do a margin's absolute
-# units, an entry for an intersecting state that changed alone, and observe({entryTypes, buffered}) refused — each where
-# its test says.
+# units and an entry for an intersecting state that changed alone — each where its test says.
 RSpec.describe 'Observer bindings' do
   let(:app) {
     lambda do |env|
@@ -261,6 +260,8 @@ RSpec.describe 'Observer bindings' do
     expect(poll_until { session.evaluate_script('window.got') }).to eq([true, true, 1, true, true])
   end
 
+  # (…observe({entryTypes}) with another member too, which the text refuses, taken without it, as Chrome and Firefox take
+  # it: w3c/performance-timeline#215)
   it 'is what the PerformanceObserver IDL says' do
     got = session.evaluate_script(<<~JS)
       (() => {
@@ -290,8 +291,8 @@ RSpec.describe 'Observer bindings' do
       "TypeError: Failed to execute 'observe' on 'PerformanceObserver': An observe() call must not include both entryTypes and type arguments.",
       "InvalidModificationError: Failed to execute 'observe' on 'PerformanceObserver': This observer has performed observe({entryTypes:...}, therefore it cannot perform observe({type:...})",
       "InvalidModificationError: Failed to execute 'observe' on 'PerformanceObserver': This PerformanceObserver has performed observe({type:...}, therefore it cannot perform observe({entryTypes:...})",
-      "TypeError: Failed to execute 'observe' on 'PerformanceObserver': An observe() call must not include both entryTypes and other arguments.",
-      "TypeError: Failed to execute 'observe' on 'PerformanceObserver': An observe() call must not include both entryTypes and other arguments.",
+      'none',
+      'none',
       "TypeError: Failed to construct 'PerformanceObserverEntryList': Illegal constructor",
       'TypeError: Illegal invocation',
       [true, true],

@@ -177,11 +177,11 @@ RSpec.describe 'Rust walk coverage', engine_global: true do
 
   # …and the viewport scrolls from where the root sits: a `vertical-rl` page wider than the viewport, or an rtl one, is
   # reached by NEGATIVE offsets (CSSOM View §6), where the left of it was out of reach — Chrome: scrollWidth 2016,
-  # `scrollTo(-500, 0)` at -500; rtl 2008 / -500. `scrollIntoView` of the box at the far left goes as far as the range
-  # lets it, -992 (the box then at 8): its `block: start` is the block-start edge OF THE SCROLLING BOX (CSSOM View §6.1,
-  # "the beginning edge in the block flow direction of scrolling box") — the viewport's right edge in a `vertical-rl`
-  # page. Chrome and Firefox both read it in the TARGET's writing mode instead (a horizontal-tb box's block start is its
-  # top, and its inline `nearest` leaves it at 0, -984), which the spec says explicitly it is not.
+  # `scrollTo(-500, 0)` at -500; rtl 2008 / -500. `scrollIntoView` of the box at the far left takes its `block: start` and
+  # its inline `nearest` in the TARGET's writing mode: a horizontal-tb box's block start is its top, and `nearest` brings
+  # it just in, 0 from the left at -984 (Chrome 159 and Firefox 162 alike), where the text, "the beginning edge in the
+  # block flow direction of scrolling box" (CSSOM View §6.1), has it at the right of the viewport of a `vertical-rl` page,
+  # which its range stops at -992. csswg-drafts#11796 resolved it the engines' way.
   it 'scrolls a page that starts at the right with negative offsets', :aggregate_failures do
     probe = lambda {|html_attrs|
       s = page(
@@ -198,8 +198,32 @@ RSpec.describe 'Rust walk coverage', engine_global: true do
         })()
       JS
     }
-    expect(probe.call('style="writing-mode: vertical-rl; font: 16px monospace"')).to eq([2016, -500, -992, 8])
+    expect(probe.call('style="writing-mode: vertical-rl; font: 16px monospace"')).to eq([2016, -500, -984, 0])
     expect(probe.call('dir="rtl" style="font: 16px monospace"')).to eq([2008, -500, 0, 1006])
+  end
+
+  # …for every scrolling box the target is in, whatever that one's own mode is: Chrome and Firefox alike, each shape's
+  # `block: start` at each `inline`, then its `block: end`.
+  it 'aligns a box scrolled to by the writing mode of its own', :aggregate_failures do
+    landings = lambda {|scroller, target|
+      s = page(<<~HTML)
+        <!DOCTYPE html><style>body { margin: 0 } #s { width: 100px; height: 100px; overflow: scroll; scrollbar-width: none }
+        #w { width: 1000px; height: 1000px; position: relative } #t { position: absolute; left: 300px; top: 400px; width: 20px; height: 30px }</style>
+        <div id="s" style="#{scroller}"><div id="w"><div id="t" style="#{target}"></div></div></div>
+      HTML
+      s.evaluate_script(<<~JS)
+        ['start', 'end'].flatMap(block => ['start', 'end'].map(inline => {
+          s.scrollTo(0, 0);
+          t.scrollIntoView({block, inline});
+          const [at, port] = [t, s].map(e => e.getBoundingClientRect());
+          return [at.x - port.x, at.y - port.y];
+        }))
+      JS
+    }
+    expect(landings.call('', 'direction: rtl')).to eq([[80, 0], [0, 0], [80, 70], [0, 70]])
+    expect(landings.call('direction: rtl', 'direction: ltr')).to eq([[0, 0], [80, 0], [0, 70], [80, 70]])
+    expect(landings.call('', 'writing-mode: vertical-rl')).to eq([[80, 0], [80, 70], [0, 0], [0, 70]])
+    expect(landings.call('writing-mode: vertical-rl', 'writing-mode: horizontal-tb')).to eq([[0, 0], [80, 0], [0, 70], [80, 70]])
   end
 
   # A fieldset's RENDERED legend is a block box to the readers whatever inline-level display it declares (HTML blockifies

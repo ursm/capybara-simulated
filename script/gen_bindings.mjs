@@ -1424,6 +1424,10 @@ const BUFFER_TYPES = new Set([
 ]);
 const STRING_TYPES = new Set(['DOMString', 'USVString', 'ByteString', 'CSSOMString']);
 const NUMERIC_TYPES = new Set(['unsigned short', 'short', 'unsigned long', 'long', 'unsigned long long', 'long long', 'double', 'unrestricted double', 'float', 'unrestricted float']);
+// The members of a union with a string and an ArrayBuffer that take a SharedArrayBuffer, which the union has not, as the
+// string it converts to — the text's step for any object left over — where every other refuses it as Chrome and Firefox do
+// (a TypeError): Chrome takes one for a Request's or a Response's body, Firefox does not, so the text stands there.
+const SHARED_BUFFER_STRINGIFIED = new Set(['RequestInit.body', 'Response.undefined']);
 function unionConversion(t, expr, where, checks, argExtAttrs) {
   const label = `${where.iface ?? where.dictionary}.${where.member}`;
   const { members, includesNullable } = flattenUnion(t);
@@ -1470,6 +1474,10 @@ function unionConversion(t, expr, where, checks, argExtAttrs) {
   // (…a buffer source of one of its types its conversion: an ArrayBuffer, a SharedArrayBuffer, a DataView, a typed
   // array — whose sharing and resizing that refuses)
   for (const u of buffers) steps.push([`isBufferOf(${expr}, ${JSON.stringify(u.idlType)})`, convert({ ...u, checked: true })]);
+  const [unshared] = of((u) => u.idlType === 'ArrayBuffer');
+  if (string && unshared && !buffers.some((u) => u.idlType === 'SharedArrayBuffer') && !SHARED_BUFFER_STRINGIFIED.has(label)) {
+    steps.push([`isBufferOf(${expr}, "SharedArrayBuffer")`, convert(unshared)]);
+  }
   // (…an object with an @@iterator the sequence's)
   for (const u of sequences) {
     steps.push([`isIterable(${expr}, ${failure(where)})`, convert(u)]);

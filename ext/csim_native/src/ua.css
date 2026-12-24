@@ -308,6 +308,14 @@ input, select, textarea { text-align: initial; }
 input:is([type=reset i], [type=button i], [type=submit i]), button { text-align: center; }
 input, button, select, textarea { display: inline-block; }
 optgroup, option { display: block; }
+optgroup { font-weight: bolder; }
+optgroup option { font-weight: normal; }
+/* (…and what the section leaves out and Chrome and Firefox agree on: a push button's label as its value has it, on one
+   line, and not to be selected; a drop-down's text, a file input's and an option's on one line; a label's cursor) */
+input:is([type=reset i], [type=button i], [type=submit i]) { white-space: pre; user-select: none; }
+select, input[type=file i] { text-wrap-mode: nowrap; }
+option { white-space: nowrap; }
+label { cursor: default; }
 /* (…and in a LIST BOX an option is a row: Chrome pads its end and floors it at 1.2em — 17px in a 13.33px select, the
    row the list box's height counts — where Firefox pads 2px all round and makes it 22; the spec leaves the row to the
    engine, and the list box is sized by Chrome's. Only there: an option anywhere else renders as the block it is, as
@@ -323,8 +331,7 @@ select:-servo-list-box option, select:-servo-list-box optgroup::before {
 }
 select:-servo-list-box optgroup::before { content: attr(label); display: block; }
 select:-servo-list-box :is(option, optgroup) { line-height: normal !important; }
-select:-servo-list-box optgroup { font-weight: bolder; }
-select:-servo-list-box optgroup option { padding-inline-start: 20px; font-weight: normal; }
+select:-servo-list-box optgroup option { padding-inline-start: 20px; }
 input[type=hidden i], input[type=file i], input[type=image i] { appearance: none; }
 input:is([type=radio i], [type=checkbox i], [type=reset i], [type=button i], [type=submit i],
 [type=color i], [type=search i]), select, button {
@@ -353,7 +360,9 @@ input:is([type=date i], [type=datetime-local i], [type=month i], [type=week i], 
   font-family: monospace;
   padding-block: 0;
   padding-inline: 1px 0;
+  cursor: default;
 }
+input[type=hidden i] { border: 0 none; padding: 0; }
 input:is([type=button i], [type=submit i], [type=reset i]), button {
   border: 2px outset rgb(0, 0, 0);
   padding-block: 1px;
@@ -380,6 +389,7 @@ input[type=color i] {
   padding-block: 1px;
   padding-inline: 2px;
   background-color: rgb(239, 239, 239);
+  cursor: default;
 }
 textarea {
   font-family: monospace;
@@ -491,10 +501,10 @@ body { margin: 8px; }
 
 /* SVG 2, Appendix A: the SVG user agent style sheet. */
 svg|svg:not(:root), svg|symbol, svg|image, svg|marker, svg|pattern, svg|foreignObject { overflow: hidden; }
-svg|defs, svg|clipPath, svg|mask, svg|marker, svg|desc, svg|title, svg|metadata, svg|pattern,
-svg|linearGradient, svg|radialGradient, svg|script, svg|style, svg|symbol {
-  display: none !important;
-}
+/* (…its `display: none !important` for the elements never drawn themselves — `defs`, `clipPath`, `symbol` … — left out, as
+   Chrome's and Firefox's sheets leave it: they compute `inline`, and what keeps them from being drawn is what they are,
+   svg_geometry.rs `NOT_RENDERED`. Chrome drops it for these two as well, Firefox does not.) */
+svg|script, svg|style { display: none !important; }
 /* (…its box a block container's whatever it declares: Chrome's sheet says so, where Firefox's computes `inline`) */
 svg|foreignObject { display: block; }
 svg|a:any-link { cursor: pointer; }

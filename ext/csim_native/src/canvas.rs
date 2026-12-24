@@ -1847,7 +1847,9 @@ fn copy_rect(src: &[u8], src_size: [i64; 2], [sx, sy, w, h]: [i64; 4], dst: &mut
 // for a pixel array past any (whatwg/html#520), the check before the attempt, as an absurd size would abort the isolate
 // rather than throw; for an array given, an InvalidStateError for a length no whole number of pixels, an IndexSizeError for
 // one that is no multiple of its width or does not make its height, and an InvalidStateError for an array of the other
-// pixel format's type, refused only after those.
+// pixel format's type, refused only after those; and an IndexSizeError for a side past a signed 32-bit integer, as Chrome
+// and Firefox have it, where the text's allocation fails with the RangeError (which Chrome keeps for a smaller one of too
+// many bytes, Firefox for none).
 const IMAGE_DATA_NO_AREA: u32 = 1;
 const IMAGE_DATA_TAINTED: u32 = 2;
 const IMAGE_DATA_TOO_LARGE: u32 = 3;
@@ -1855,9 +1857,13 @@ const IMAGE_DATA_BAD_LENGTH: u32 = 4;
 const IMAGE_DATA_BAD_WIDTH: u32 = 5;
 const IMAGE_DATA_BAD_HEIGHT: u32 = 6;
 const IMAGE_DATA_BAD_TYPE: u32 = 7;
+const IMAGE_DATA_PAST_INT: u32 = 8;
 fn image_data_area_refusal([w, h]: [f64; 2], float16: bool) -> Option<u32> {
     if w == 0.0 || h == 0.0 {
         return Some(IMAGE_DATA_NO_AREA);
+    }
+    if w.max(h) > f64::from(i32::MAX) {
+        return Some(IMAGE_DATA_PAST_INT);
     }
     let component_bytes = if float16 { 2.0 } else { 1.0 };
     (w.abs() * h.abs() * 4.0 * component_bytes > crate::canvas_image::MAX_IMAGE_BYTES as f64).then_some(IMAGE_DATA_TOO_LARGE)
@@ -2193,6 +2199,8 @@ mod tests {
         assert_eq!(get_image_data_refusal(false, [0.0, 1.0], false), Some(IMAGE_DATA_NO_AREA));
         assert_eq!(get_image_data_refusal(false, [1e9, 1e9], false), Some(IMAGE_DATA_TAINTED));
         assert_eq!(get_image_data_refusal(true, [1e9, -1e9], false), Some(IMAGE_DATA_TOO_LARGE));
+        assert_eq!(image_data_area_refusal([1.0, 2147483648.0], false), Some(IMAGE_DATA_PAST_INT));
+        assert_eq!(get_image_data_refusal(true, [2147483647.0, 1.0], false), Some(IMAGE_DATA_TOO_LARGE));
         // (…a float16 array's bytes twice an 8-bit one's)
         assert_eq!(get_image_data_refusal(true, [32767.0, 32767.0], false), None);
         assert_eq!(get_image_data_refusal(true, [32767.0, 32767.0], true), Some(IMAGE_DATA_TOO_LARGE));

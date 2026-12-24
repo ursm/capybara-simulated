@@ -76,6 +76,40 @@ pub(crate) fn has_css_box(arena: &RealmArena, n: &NodeData) -> bool {
 // The elements whose content is never rendered: their subtrees are templates, resources, metadata.
 pub(crate) const NOT_RENDERED: [&str; 12] =
     ["defs", "symbol", "clipPath", "mask", "marker", "pattern", "linearGradient", "radialGradient", "filter", "title", "desc", "metadata"];
+// …whether the element `n` is one, or is where Chrome and Firefox give it no box: an SVG one but an `<svg>` outside an SVG
+// one's content (a `<g>` in a `<div>` or in a `<foreignObject>`), and any other in that (a `<div>` in a `<g>` or a `<desc>`).
+pub(crate) fn unrendered(arena: &RealmArena, n: &NodeData) -> bool {
+    let in_svg = n.parent.and_then(|p| arena.get(p)).is_some_and(|p| is_svg(p) && !is_foreign_object(p));
+    if is_svg(n) { NOT_RENDERED.contains(&&*n.local_name) || !in_svg && !is_viewport(n) } else { in_svg }
+}
+// …whether `id` is so, or in one that is, up to the `<svg>` a CSS box is: rendered nowhere itself, whatever its style.
+pub(crate) fn never_drawn(arena: &RealmArena, id: NodeId) -> bool {
+    let mut at = Some(id);
+    while let Some(n) = at.and_then(|at| arena.get(at)).filter(|n| is_svg(n) && !has_css_box(arena, n)) {
+        if unrendered(arena, n) {
+            return true;
+        }
+        at = n.parent;
+    }
+    false
+}
+// …and whether Chrome and Firefox make it a box no geometry read finds, which `checkVisibility()` answers for (CSSOM View
+// has only "an associated box"): a resource, or an element drawn where one draws — not what describes, nor what a
+// gradient or a filter is made of — each shown by its style: the `<svg>` with a CSS box it has it in, where that one is rendered.
+pub(crate) fn unseen_box_in(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
+    const DESCRIBES: [&str; 3] = ["title", "desc", "metadata"];
+    const PAINTS: [&str; 3] = ["linearGradient", "radialGradient", "filter"];
+    let mut at = Some(id);
+    while let Some((cur, n)) = at.and_then(|at| Some((at, arena.get(at)?))).filter(|(_, n)| is_svg(n) && !has_css_box(arena, n)) {
+        let name = &*n.local_name;
+        let left_out = DESCRIBES.contains(&name) || (cur != id && PAINTS.contains(&name)) || !(renders_children(n) || cur == id || NOT_RENDERED.contains(&name));
+        if left_out || style(arena, cur).is_none_or(|s| undisplayed(arena, cur, n, Some(&s))) {
+            return None;
+        }
+        at = n.parent;
+    }
+    at.filter(|&at| at != id && arena.get(at).is_some_and(is_viewport))
+}
 // The containers whose children are rendered: a shape's, a text's, an image's are not.
 const CONTAINERS: [&str; 4] = ["svg", "g", "a", "switch"];
 pub(crate) fn renders_children(n: &NodeData) -> bool {
@@ -1027,9 +1061,9 @@ fn use_bbox(arena: &RealmArena, id: NodeId, n: &NodeData, s: Option<&Arc<Compute
 }
 // …the instance's: the referenced element's box, and the map from it to the `<use>`'s user space.
 fn instance_bbox(arena: &RealmArena, target: NodeId, tn: &NodeData, n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2], of: Extent) -> Option<([f64; 4], Affine)> {
-    // (…a `display: none` referenced element none — but a `<symbol>`, whose UA style is that, as its instance is an `<svg>`)
+    // (…a `display: none` referenced element none)
     let ts = style(arena, target);
-    if &*tn.local_name != "symbol" && ts.as_ref().is_some_and(|ts| ts.get_box().clone_display().is_none()) {
+    if ts.as_ref().is_some_and(|ts| ts.get_box().clone_display().is_none()) {
         return None;
     }
     let place = |name: &str, basis: f64| attr_length(n, s, name, basis).filter(|_| !s.is_some_and(boxless)).unwrap_or(0.0);

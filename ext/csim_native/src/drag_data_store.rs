@@ -70,22 +70,6 @@ struct Store {
     drop_effect: u8,
     effect_allowed: u8,
     operation: u8,
-    // (…what a clipboard event's page cleared: Clipboard API "fire a clipboard event", its clear-was-called flag and
-    // types-to-clear list)
-    clear_was_called: bool,
-    types_to_clear: Vec<Vec<u16>>,
-}
-
-// What a canceled copy or cut does with what its page left in the event's store (Clipboard API, "write content to the
-// clipboard"): the items' strings held instead — every part given the type the page gave it, as Chrome's custom data, a
-// file's bytes being the bindings' — the clipboard cleared, those types taken off it (the text's "at risk" feature: its
-// own note says it "doesn't seem all that important, and it's unclear if it can be implemented easily"), or nothing.
-#[derive(Debug, PartialEq)]
-enum ClipboardWrite {
-    Items(Vec<(String, Vec<u8>)>),
-    Clear,
-    Remove(Vec<String>),
-    Nothing,
 }
 
 fn ascii_lower(units: &[u16]) -> Vec<u16> {
@@ -124,7 +108,6 @@ impl Store {
             return Err(Refused::Duplicate);
         }
         self.next += 1;
-        self.note_added(&kind_type);
         self.items.push(Item { number: self.next, file, kind_type, data });
         self.changed();
         Ok(self.next)
@@ -137,7 +120,6 @@ impl Store {
         let kind_type = normalize_format(format);
         self.items.retain(|i| i.file || i.kind_type != kind_type);
         self.next += 1;
-        self.note_added(&kind_type);
         self.items.push(Item { number: self.next, file: false, kind_type, data });
         self.changed();
     }
@@ -149,8 +131,6 @@ impl Store {
         let kind_type = format.map(normalize_format);
         let held = self.items.len();
         self.items.retain(|i| i.file || kind_type.as_ref().is_some_and(|t| *t != i.kind_type));
-        self.clear_was_called = true;
-        self.types_to_clear.extend(kind_type);
         self.removed_from(held);
     }
     // …the list changed where an item left it: one that removed nothing leaves `types` the array it was.
@@ -159,35 +139,18 @@ impl Store {
             self.changed();
         }
     }
-    // Clipboard API: an item of a type the page cleared set again takes that clear back — every clear, for one with no
-    // type.
-    fn note_added(&mut self, kind_type: &[u16]) {
-        if !self.clear_was_called {
-            return;
-        }
-        if self.types_to_clear.is_empty() {
-            self.clear_was_called = false;
-        } else if let Some(at) = self.types_to_clear.iter().position(|t| t == kind_type) {
-            self.types_to_clear.remove(at);
-            self.clear_was_called = !self.types_to_clear.is_empty();
-        }
-    }
-    fn clipboard_write(&self) -> ClipboardWrite {
+    // What a canceled copy or cut writes to the clipboard of what its page left here (Clipboard API, "write content to the
+    // clipboard"): the strings, each under the type the page gave it, as Chrome's custom data — one set empty no part of
+    // it (Chrome). None for a store with no string, the clipboard left as it was: one the page cleared, as Chrome and
+    // Firefox have it, where the text clears the clipboard too, or takes the types cleared off it; one of files alone,
+    // whose bytes are the bindings' (Firefox; Chrome holds the file).
+    fn clipboard_write(&self) -> Option<Vec<(String, Vec<u8>)>> {
         let text = |units: &[u16]| String::from_utf16_lossy(units);
-        // (…a string set empty no part of it: Chrome)
-        if self.items.iter().any(|i| !i.file) {
-            let strings = self.items.iter().filter(|i| !i.file && !i.data.is_empty());
-            return ClipboardWrite::Items(strings.map(|i| (text(&i.kind_type), text(&i.data).into_bytes())).collect());
+        if self.items.iter().all(|i| i.file) {
+            return None;
         }
-        // (…only a file's, whose bytes are the bindings': the clipboard as it was, Firefox; Chrome holds the file)
-        if !self.items.is_empty() {
-            return ClipboardWrite::Nothing;
-        }
-        match (self.clear_was_called, self.types_to_clear.is_empty()) {
-            (false, _) => ClipboardWrite::Nothing,
-            (true, true) => ClipboardWrite::Clear,
-            (true, false) => ClipboardWrite::Remove(self.types_to_clear.iter().map(|t| text(t)).collect()),
-        }
+        let strings = self.items.iter().filter(|i| !i.file && !i.data.is_empty());
+        Some(strings.map(|i| (text(&i.kind_type), text(&i.data).into_bytes())).collect())
     }
     // getData(): none once the store is gone or while protected; a "url" the first URL of its text/uri-list.
     fn get_data(&self, format: &[u16]) -> &[u16] {
@@ -284,7 +247,7 @@ fn construct(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgumen
     let obj = args.this();
     let brand = v8::External::new(scope, std::ptr::addr_of!(BRAND) as *mut std::ffi::c_void);
     obj.set_internal_field(0, brand.into());
-    let store = Store { mode: Mode::ReadWrite, items: Vec::new(), next: 0, version: 0, drop_effect: NONE, effect_allowed: NONE, operation: NONE, clear_was_called: false, types_to_clear: Vec::new() };
+    let store = Store { mode: Mode::ReadWrite, items: Vec::new(), next: 0, version: 0, drop_effect: NONE, effect_allowed: NONE, operation: NONE };
     let handle = DragDataStoreHandle { store: RefCell::new(store) };
     let heap = scope.get_cpp_heap().expect("DragDataStoreBase is installed only on an isolate with a C++ heap");
     // SAFETY: the handle is moved onto the cppgc heap and its pointer straight into the wrapper, which traces it.
@@ -425,10 +388,7 @@ fn remove(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
     }
     let held = store.items.len();
     match index {
-        None => {
-            store.items.clear();
-            store.clear_was_called = true;
-        }
+        None => store.items.clear(),
         Some(i) if i < held => {
             store.items.remove(i);
         }
@@ -463,11 +423,8 @@ pub(crate) fn add_strings(scope: &mut v8::PinScope<'_, '_>, store: v8::Local<'_,
 // `store` written to the session's clipboard (`Store::clipboard_write`).
 pub(crate) fn write_to_clipboard(scope: &mut v8::PinScope<'_, '_>, store: v8::Local<'_, v8::Value>, partition: u64) {
     let Some(h) = handle(scope, store) else { return };
-    match h.store.borrow().clipboard_write() {
-        ClipboardWrite::Items(entries) => crate::system_clipboard::write(partition, entries),
-        ClipboardWrite::Clear => crate::system_clipboard::write(partition, Vec::new()),
-        ClipboardWrite::Remove(types) => crate::system_clipboard::remove_types(partition, &types),
-        ClipboardWrite::Nothing => {}
+    if let Some(entries) = h.store.borrow().clipboard_write() {
+        crate::system_clipboard::write(partition, entries);
     }
 }
 // __dom.dragStoreGetData(store, format) -> `Store::get_data`.
@@ -583,7 +540,7 @@ mod tests {
     use super::*;
 
     fn store() -> Store {
-        Store { mode: Mode::ReadWrite, items: Vec::new(), next: 0, version: 0, drop_effect: NONE, effect_allowed: NONE, operation: NONE, clear_was_called: false, types_to_clear: Vec::new() }
+        Store { mode: Mode::ReadWrite, items: Vec::new(), next: 0, version: 0, drop_effect: NONE, effect_allowed: NONE, operation: NONE }
     }
 
     fn u(s: &str) -> Vec<u16> {
@@ -614,30 +571,18 @@ mod tests {
     #[test]
     fn a_canceled_clipboard_event_writes_what_its_page_left() {
         let mut s = store();
-        assert_eq!(s.clipboard_write(), ClipboardWrite::Nothing);
+        assert_eq!(s.clipboard_write(), None);
         s.set_data(&u("text/plain"), u("over"));
         s.set_data(&u("text/x-custom"), u("c"));
-        assert_eq!(
-            s.clipboard_write(),
-            ClipboardWrite::Items(vec![("text/plain".to_owned(), b"over".to_vec()), ("text/x-custom".to_owned(), b"c".to_vec())])
-        );
-        // (…a clear of everything, the clipboard cleared; taken back by what is set after it)
+        let over = ("text/plain".to_owned(), b"over".to_vec());
+        assert_eq!(s.clipboard_write(), Some(vec![over.clone(), ("text/x-custom".to_owned(), b"c".to_vec())]));
+        // (…a type cleared no part of it, everything cleared nothing written)
+        s.clear_data(Some(&u("text/x-custom")));
+        assert_eq!(s.clipboard_write(), Some(vec![over]));
         s.clear_data(None);
-        assert_eq!(s.clipboard_write(), ClipboardWrite::Clear);
-        s.set_data(&u("text/plain"), u("x"));
-        assert!(!s.clear_was_called);
-        // (…a clear of a type, that type taken off; taken back by that type alone)
-        let mut s = store();
-        s.clear_data(Some(&u("text/plain")));
-        assert_eq!(s.clipboard_write(), ClipboardWrite::Remove(vec!["text/plain".to_owned()]));
-        s.add(false, &u("text/html"), u("h")).ok();
-        s.clear_data(Some(&u("text/html")));
-        assert_eq!(s.clipboard_write(), ClipboardWrite::Remove(vec!["text/plain".to_owned(), "text/html".to_owned()]));
-        s.set_data(&u("text/html"), u("h"));
-        s.clear_data(None);
-        assert_eq!(s.clipboard_write(), ClipboardWrite::Remove(vec!["text/plain".to_owned()]));
-        s.set_data(&u("text/plain"), u("p"));
-        assert!(!s.clear_was_called);
+        assert_eq!(s.clipboard_write(), None);
+        s.set_data(&u("text/plain"), Vec::new());
+        assert_eq!(s.clipboard_write(), Some(Vec::new()));
     }
 
     #[test]

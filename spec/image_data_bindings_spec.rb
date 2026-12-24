@@ -13,9 +13,9 @@ RSpec.describe 'ImageData bindings' do
 
   def error(js) = "(() => { try { #{js}; return 'none'; } catch (e) { return e.name; } })()"
 
-  # 2d.imageData.object.ctor.basics.html's assertions, but one: it holds `new ImageData(1 << 31, 1 << 31)` to an
-  # IndexSizeError (Chrome's and Firefox's), where "initialize an ImageData" has rethrown the allocation's RangeError since
-  # whatwg/html#520 (2016) — the subtest is out of scope on that alone (wpt_out_of_scope.yml), and these keep the rest.
+  # 2d.imageData.object.ctor.basics.html's assertions. "Initialize an ImageData" has rethrown the allocation's RangeError
+  # since whatwg/html#520 (2016), but for a side of 2^31 or more Chrome and Firefox throw the test's IndexSizeError; of a
+  # smaller size too large to allocate Chrome throws the text's, Firefox the IndexSizeError again.
   it 'constructs as HTML says' do
     got = session.evaluate_script(<<~JS)
       [
@@ -25,6 +25,8 @@ RSpec.describe 'ImageData bindings' do
         #{error('new ImageData(10, 0)')},
         #{error("new ImageData('width', 'height')")},
         #{error('new ImageData(1 << 31, 1 << 31)')},
+        #{error('new ImageData(1, 2 ** 31)')},
+        #{error('new ImageData(2 ** 31 - 1, 1)')},
         #{error('new ImageData(new Uint8ClampedArray(0))')},
         #{error('new ImageData(new Uint8Array(100), 25)')},
         #{error('new ImageData(new Uint8ClampedArray(27), 2)')},
@@ -39,7 +41,7 @@ RSpec.describe 'ImageData bindings' do
       ]
     JS
     expect(got).to eq(%w[
-      TypeError TypeError IndexSizeError IndexSizeError IndexSizeError RangeError TypeError IndexSizeError
+      TypeError TypeError IndexSizeError IndexSizeError IndexSizeError IndexSizeError IndexSizeError RangeError TypeError IndexSizeError
       InvalidStateError IndexSizeError IndexSizeError TypeError TypeError IndexSizeError IndexSizeError TypeError
     ] + [1])
   end

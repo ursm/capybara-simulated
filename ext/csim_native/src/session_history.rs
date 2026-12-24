@@ -498,6 +498,9 @@ struct Traversable {
     // Whether web content made it — a script's `window.open`, a link's or a form's target — which makes it
     // script-closable (HTML "is created by web content"), not the driver's own window.
     by_web_content: bool,
+    // Whether it was made for a navigation that has not ended yet: one that turns out a download leaves no window behind
+    // (`#close_for_download`).
+    opening: bool,
     // What was asked of it that its own event loop takes as tasks (`Asked`).
     asked: Asked,
     // Its session storage shed (storage_areas.rs, HTML "session storage map" of the top-level traversable): the page's
@@ -2122,7 +2125,7 @@ impl SessionHistory {
         t.starting_state = None;
         t.navigations.clear();
         t.ongoing.clear();
-        (t.closed, t.by_web_content, t.popup_sandbox) = (false, false, 0);
+        (t.closed, t.by_web_content, t.opening, t.popup_sandbox) = (false, false, false, 0);
         (t.popup, t.position) = (false, [0, 0]);
         t.opener_policy = crate::coop::Value::UnsafeNone;
         t.queued.clear();
@@ -2152,6 +2155,16 @@ impl SessionHistory {
     // #by_web_content = whether web content made it (`by_web_content`).
     fn set_by_web_content(&self, by: bool) {
         self.lock().by_web_content = by;
+    }
+    // #opening = whether it is made for a navigation (`opening`).
+    fn set_opening(&self, opening: bool) {
+        self.lock().opening = opening;
+    }
+    // #close_for_download -> whether the download its navigation turned out to be closes it: the one it was made for, as
+    // Chrome 159 and Firefox 162 close the window of an attachment that a link, a form or a script's `open(url)` opened —
+    // not one whose script navigated it from the about:blank it was opened at.
+    fn close_for_download(&self) -> bool {
+        std::mem::take(&mut self.lock().opening)
     }
     // #popup_sandbox = flags: the sandboxing flags it was made with (`popup_sandbox`).
     pub(crate) fn set_popup_sandbox(&self, flags: u32) {
@@ -2194,6 +2207,7 @@ impl SessionHistory {
     // by, and its creation URL let go of.
     fn commit_opener_policy(&self, name: String) {
         let mut t = self.lock();
+        t.opening = false;
         t.opener_policy = crate::coop::Value::named(&name);
         t.creation_url = None;
     }
@@ -2355,6 +2369,8 @@ pub(crate) fn define(native: magnus::RModule, ruby: &magnus::Ruby) -> Result<(),
     class.define_method("keep_open", method!(SessionHistory::keep_open, 0))?;
     class.define_method("by_web_content=", method!(SessionHistory::set_by_web_content, 1))?;
     class.define_method("open_as", method!(SessionHistory::open_as, 3))?;
+    class.define_method("opening=", method!(SessionHistory::set_opening, 1))?;
+    class.define_method("close_for_download", method!(SessionHistory::close_for_download, 0))?;
     class.define_method("popup_sandbox=", method!(SessionHistory::set_popup_sandbox, 1))?;
     class.define_method("opener_policy=", method!(SessionHistory::set_opener_policy, 1))?;
     class.define_method("opener_policy", method!(SessionHistory::opener_policy, 0))?;

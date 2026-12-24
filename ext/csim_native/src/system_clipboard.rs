@@ -308,11 +308,6 @@ pub(crate) fn write(partition: u64, entries: Vec<(String, Vec<u8>)>) {
     let count = LAST_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
     reg.insert(partition, Clipboard { entries, count });
 }
-// …less the representations of `types`, its change count moved on.
-pub(crate) fn remove_types(partition: u64, types: &[String]) {
-    let entries = lock().get(&partition).map_or_else(Vec::new, |c| c.entries.clone());
-    write(partition, entries.into_iter().filter(|(ty, _)| !types.contains(ty)).collect());
-}
 // What the session's clipboard holds as text of a type, UTF-8 decoded: what a paste inserts.
 pub(crate) fn text_of(partition: u64, ty: &str) -> Vec<u16> {
     let reg = lock();
@@ -338,9 +333,6 @@ mod tests {
         assert_eq!(lock().get(&partition).map(|c| c.count), count);
         write_selected(partition, "t", "<b>t</b>");
         assert_eq!(lock().get(&partition).map(|c| c.entries.iter().map(|(ty, _)| ty.clone()).collect::<Vec<_>>()), Some(vec!["text/plain".to_owned(), "text/html".to_owned()]));
-        remove_types(partition, &["text/plain".to_owned()]);
-        assert_eq!(text_of(partition, "text/plain"), Vec::<u16>::new());
-        assert_eq!(lock().get(&partition).map(|c| c.entries.len()), Some(1));
         clear(partition);
     }
 

@@ -185,12 +185,37 @@
 - **What is typed in or focused is scrolled into view**: `set`, `send_keys`, Tab, a click on a label and a reported
   validity problem centre the field in the page and in the scroller it is in. `focus()` of what has the focus already, or
   can't take it, scrolls nothing.
+- A file saved from a `blob:` URL is saved though the page revokes the URL as soon as it has clicked the link.
+- A window opened by a link, a form or `window.open(url)` whose URL turns out to be a download is closed again, so
+  `window_opened_by` finds none.
 - `submit` on a `<form>` element itself submits it, and a form whose action is `mailto:` is handed off instead of raising.
 - Tab stops at a frame with nothing focusable in it, and deleting next to a frame in an editor removes the frame alone.
 - Tab past the last field leaves the page, its `<body>` the active element, and stops at the buttons and fields in an
   editor. The session's `send_keys` reaches a field focused in a shadow tree.
 - A link followed by a scripted `click()` no longer replaces a navigation a timer began first.
 - A style sheet a service worker answers with is held to its MIME type, as one of the network's is.
+
+### Where Chrome and Firefox agree against the specification
+
+A page that works in every browser is to work here, so what both engines do goes before what a specification says:
+
+- **A `<link>` whose style sheet failed to load** (a 404, a wrong MIME type, no connection) has an empty `sheet`, in
+  `document.styleSheets` as well; so has a failed `@import`. `error` is fired as before.
+- **A `download` link to another origin is followed as any link is**, and only a response that downloads of itself
+  (`Content-Disposition: attachment`) is saved. One to the page's own origin is requested as a navigation.
+- A form posted to a new window, or to the top, from a frame under another site's page sends its `SameSite` cookies.
+- `clientWidth`, `scrollWidth` and `clientLeft` of a text field leave its inline padding out. `img.x` and `img.y` are where
+  the image is in the viewport.
+- `scrollIntoView` reads `block` and `inline` in the writing mode of the element, not of its scroller.
+- A grid's `auto` rows are as tall as what is in them past the grid's `max-height`; a grid whose rows are sized a second
+  time keeps the height of the first; a `subgrid` spans one track unless it says more.
+- `<defs>`, `<clipPath>`, `<symbol>` and the like compute to `display: inline`, and are drawn no more than before. An SVG element in
+  no `<svg>`, and HTML in a `<g>` or a `<desc>`, have no box.
+- `DOMParser` answers an `XMLDocument` for XML. `PerformanceObserver.observe` takes `buffered` beside `entryTypes`.
+  `surroundContents` makes a mutation record for each node it moves. `copy` canceled with nothing set leaves the clipboard.
+- What a service worker makes with `new Response()` is `basic`, for a request of another origin too.
+- A buffer that is shared is refused by `Blob`, `XMLHttpRequest`, `WebSocket` and `sendBeacon`; WebAuthn takes a host with
+  an underscore and no RP ID with a capital.
 
 ## 1.0.0 (2026-12-20)
 

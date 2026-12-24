@@ -388,7 +388,7 @@ impl SheetStore {
         self.dirty_imports.contains(url)
     }
 
-    // The sheet at `url` arrived as `css` (None: it could not be fetched) for the requests referred by `referrer` (None
+    // The sheet at `url` arrived as `css` (None: no sheet is made for it) for the requests referred by `referrer` (None
     // its document), of a CORS-same-origin response where `clean`, at `location` — the URL its response came from, a
     // redirect's last — which its URLs resolve against: every `@import` waiting for it takes it, and the URLs its own
     // `@import`s wait for are returned, referred by that location — with the sheets that are a kept parse now, their
