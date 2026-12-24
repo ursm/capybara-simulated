@@ -558,4 +558,21 @@ RSpec.describe 'the joint session history' do
       expect(session.evaluate_script('w.location.pathname')).to eq('/b')
     end
   end
+
+  # A History's members act on its own document whichever realm's they are, and throw the exceptions of the realm they
+  # are of (Web IDL: a DOMException is created in the current realm; Chrome 159 and Firefox 162, measured 2026-12-24).
+  it "acts on the document of the History a member of another realm's is called on" do
+    session.visit '/top'
+    expect(session.evaluate_script(<<~JS)).to eq([true, '/pushed', 2, '/top', *['caller'] * 3])
+      (() => {
+        const frame = frames[0], own = frame.history, h = History.prototype;
+        const thrower = (f) => { try { f(); return 'none' } catch (e) { return e instanceof DOMException ? 'caller' : e instanceof frame.DOMException ? 'frame' : String(e) } };
+        h.pushState.call(own, {a: 1}, '', 'pushed');
+        const made = [own.state instanceof frame.Object, frame.location.pathname, history.length, location.pathname];
+        const thrown = [thrower(() => h.pushState.call(own, () => 1, '')), thrower(() => h.replaceState.call(own, 1, '', 'http://other.test/'))];
+        document.querySelector('iframe').remove();
+        return [...made, ...thrown, thrower(() => h.go.call(own, 0))];
+      })()
+    JS
+  end
 end
