@@ -46,6 +46,15 @@ unsafe impl GarbageCollected for SelectionHandle {
 }
 
 impl SelectionHandle {
+    // "Whenever … the active range's boundary points change …" the state and value overrides of the document's commands are
+    // unset (editing_terms.rs `Overrides`) — none, as almost always, asked nothing more.
+    fn forget_overrides(&self, scope: &mut v8::PinScope<'_, '_>) {
+        let Some(doc) = self.document.get().filter(|&doc| crate::dom::dom(scope).arena.document_states.editing(doc).is_some_and(|s| !s.overrides.is_empty())) else { return };
+        let range = self.range(scope).and_then(|range| points(scope, range.into()));
+        if let Some(settings) = crate::dom::dom(scope).arena.document_states.editing_mut(doc) {
+            settings.overrides.moved(range.map(|[start, end]| (start, end)));
+        }
+    }
     fn range<'s>(&self, scope: &mut v8::PinScope<'s, '_>) -> Option<v8::Local<'s, v8::Object>> {
         // SAFETY: the main thread reads the reference; nothing else writes it meanwhile.
         unsafe { (*self.range.get()).get(scope) }
@@ -55,6 +64,7 @@ impl SelectionHandle {
         // SAFETY: as `range`.
         unsafe { (*self.range.get()).reset(scope, range) };
         self.direction.set(direction);
+        self.forget_overrides(scope);
     }
 }
 
@@ -117,6 +127,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
         ns.set(scope, name.into(), base.into());
     }
     crate::dom::register(scope, ns, "selectionGet", selection_get);
+    crate::dom::register(scope, ns, "selectionHost", selection_host);
     crate::dom::register(scope, ns, "selectionSet", selection_set);
     crate::dom::register(scope, ns, "selectionDirect", selection_direct);
     crate::dom::register(scope, ns, "selectionCollapse", selection_collapse);
@@ -206,6 +217,18 @@ pub(crate) fn caret_points(scope: &mut v8::PinScope<'_, '_>, cid: i32, value: v8
     let Some(s) = selected(scope, cid, sel) else { return (None, None) };
     let connected = in_document(realm(scope, cid), sel, s.start.0).then_some([s.start, s.end]);
     (Some(s.focus()), connected)
+}
+
+// __dom.selectionHost(selection) -> the editing host the selection is all in where it is an element's `contenteditable` and
+// has not the focus — what selecting in it focuses — or undefined.
+fn selection_host(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = realm_id(scope);
+    let (_, Some([start, end])) = caret_points(scope, cid, args.get(0)) else { return };
+    let arena = realm(scope, cid);
+    let Some(host) = arena.editing_root(start.0).filter(|&h| arena.get(h).is_some_and(|n| n.contenteditable_state() == Some(true))) else { return };
+    if arena.editing_root(end.0) == Some(host) && arena.realm_state(cid).and_then(|st| st.focus) != Some(host) {
+        rv.set(crate::dom::node_value(scope, Some(host)));
+    }
 }
 
 // The object of a point the range has: its start's container (0) or its end's (1).

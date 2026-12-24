@@ -1,0 +1,635 @@
+// The execCommand draft's inline formatting commands (§ "Inline formatting command definitions"): a value set on
+// everything the selection takes some of (`set_selection_value`) — cleared from the elements that say another
+// (`clear_value`), pushed down out of the ancestors that do (`push_down_values`), and forced by an element of its own
+// (`force_value`) where that leaves a node without it — or, where it takes nothing, kept as the document's override for what
+// is typed there next.
+
+use std::collections::HashSet;
+
+use crate::dom::NodeId;
+use crate::editing_draft::Draft;
+use crate::editing_terms::{Override, Overrides, Point, Style, Terms, FONT_SIZES, RECORDED};
+
+type Scope<'s, 'i> = v8::PinScope<'s, 'i>;
+
+impl Terms<'_> {
+    // A node's effective value of a style — of its size, what an element says of it: one in a script shows smaller.
+    fn said_value(&mut self, node: NodeId, style: Style) -> Option<String> {
+        match style {
+            Style::Size => self.nearest_specified(node, style).map(|(_, value)| value).or_else(|| self.effective_value(node, style)),
+            _ => self.effective_value(node, style),
+        }
+    }
+    // Whether the caret `at` has text after it on its line that has none of the styles `over` says.
+    pub(crate) fn precedes_plain_text(&mut self, at: Point, over: &Overrides) -> bool {
+        let mut next = if self.is_text(at.0) && at.1 < self.length(at.0) { Some(at.0) } else { self.child(at).or_else(|| self.next_after(at.0)) };
+        while let Some(n) = next.filter(|&n| !self.is_block(n) && !self.is_html(n, &["br"]) && self.in_same_host(n, at.0)) {
+            if self.is_text(n) && self.length(n) != 0 {
+                return over.all().into_iter().all(|(style, over)| {
+                    let said = self.said_value(n, style);
+                    match over {
+                        Override::State(state) => said.is_some_and(|v| style.activated().contains(&v.as_str())) != state,
+                        Override::Value(value) => !self.loosely_equivalent(style, said.as_deref(), Some(&value)),
+                    }
+                });
+            }
+            next = self.next(n);
+        }
+        false
+    }
+}
+
+impl Draft<'_, '_> {
+    // ── the values ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+    // "To reorder modifiable descendants of a node node, given a command command and a value new value, …": the simple
+    // element beneath it that says the value, the only child all the way down, put round it.
+    fn reorder_modifiable_descendants(&mut self, scope: &mut Scope<'_, '_>, node: Option<NodeId>, style: Style, value: &str, tag: &str) -> Option<()> {
+        let Some(node) = node else { return Some(()) };
+        let found = self.ask(scope, |t| {
+            let says = |t: &mut Terms<'_>, n: NodeId| {
+                let specified = t.specified_value(n, style);
+                t.is_html(n, &[tag]) && t.is_simple_modifiable(n) && t.equivalent(style, specified.as_deref(), Some(value))
+            };
+            let mut at = node;
+            while t.is_modifiable(at) && t.children(at).len() == 1 && t.is_modifiable(t.children(at)[0]) && !says(t, at) {
+                at = t.children(at)[0];
+            }
+            if at == node || !says(t, at) {
+                return None;
+            }
+            let effective = t.effective_value(at, style);
+            t.loosely_equivalent(style, effective.as_deref(), Some(value)).then_some(at)
+        });
+        let Some(candidate) = found else { return Some(()) };
+        let parent = self.parent(scope, candidate)?;
+        for child in self.children(scope, candidate) {
+            let index = self.index(scope, candidate);
+            self.move_to(scope, child, parent, index)?;
+        }
+        self.remove(scope, candidate)?;
+        self.insert_after(scope, candidate, node)?;
+        self.move_to_end(scope, node, candidate)
+    }
+    // "To clear the value of an element element, …": what the element itself says of the command gone — the element with it
+    // where that is all it says.
+    fn clear_value(&mut self, scope: &mut Scope<'_, '_>, element: NodeId, style: Style) -> Option<()> {
+        let (says, simple) = self.ask(scope, |t| {
+            let says = t.is_editable(element) && t.specified_value(element, style).is_some();
+            (says, says && t.is_simple_modifiable(element))
+        });
+        if !says {
+            return Some(());
+        }
+        if simple {
+            return self.unwrap(scope, element).map(|_| ());
+        }
+        if let Style::Strike | Style::Underline = style {
+            let lines = self.ask(scope, |t| t.inline_value(element, "text-decoration-line"));
+            let line = style.activated()[0];
+            let kept: Vec<&str> = lines.split(' ').filter(|&l| l != line).collect();
+            if kept.is_empty() {
+                self.set_style(scope, element, "text-decoration", None);
+            } else if kept.len() != lines.split(' ').count() {
+                self.set_style(scope, element, "text-decoration-line", Some(&kept.join(" ")));
+            }
+        }
+        if let Style::Sub | Style::Super = style {
+            self.set_style(scope, element, "vertical-align", None);
+            // (…a `span` that said nothing else gone: Chrome, Firefox and the draft's tests)
+            if self.ask(scope, |t| t.is_html(element, &["span"]) && t.arena.get(element).is_some_and(|n| n.attributes.is_empty())) {
+                return self.unwrap(scope, element).map(|_| ());
+            }
+        }
+        if let Some(property) = style.property() {
+            self.set_style(scope, element, property, None);
+        }
+        let attribute = match style {
+            Style::Color => "color",
+            Style::Font => "face",
+            Style::Size => "size",
+            Style::Link => "href",
+            _ => "",
+        };
+        if self.is_html(scope, element, &[if style == Style::Link { "a" } else { "font" }]) && !attribute.is_empty() {
+            self.set_attribute(scope, element, attribute, None);
+        }
+        // (…a link that said its style too, no link: `<a href style>` is `<span style>`, Chrome, Firefox and the draft's
+        // tests — and one with other attributes gone with them: Chrome, Firefox)
+        if style == Style::Link {
+            return match self.ask(scope, |t| t.arena.get(element).is_some_and(|n| n.plain_attr("style").is_some())) {
+                true => self.set_tag_name(scope, element, "span").map(|_| ()),
+                false => self.unwrap(scope, element).map(|_| ()),
+            };
+        }
+        if self.ask(scope, |t| t.specified_value(element, style).is_some()) {
+            self.set_tag_name(scope, element, "span")?;
+        }
+        Some(())
+    }
+    // "To push down values to a node node, …": the ancestors that say another value of it cleared, and what they said forced
+    // on the rest of what they held.
+    pub(crate) fn push_down_values(&mut self, scope: &mut Scope<'_, '_>, node: NodeId, style: Style, value: Option<&str>) -> Option<()> {
+        let (ancestors, mut propagated) = self.ask(scope, |t| {
+            // (…a style with a property has a value everywhere: none has none)
+            let valued = value.is_none() && style.property().is_some();
+            let has = |t: &mut Terms<'_>, n: NodeId| {
+                !valued && {
+                    let effective = t.effective_value(n, style);
+                    t.loosely_equivalent(style, effective.as_deref(), value)
+                }
+            };
+            let mut ancestors: Vec<NodeId> = Vec::new();
+            if !t.arena.parent_of(node).is_some_and(|p| t.arena.is_element(p)) || has(t, node) {
+                return (ancestors, None);
+            }
+            let mut at = t.arena.parent_of(node);
+            let host = at.and_then(|p| t.host_of(p));
+            while let Some(a) = at.filter(|&a| host.is_some_and(|h| h != a) && t.arena.is_element(a)) {
+                if has(t, a) {
+                    break;
+                }
+                ancestors.push(a);
+                at = t.arena.parent_of(a);
+            }
+            let Some(&top) = ancestors.last() else { return (ancestors, None) };
+            let propagated = t.specified_value(top, style);
+            let over = value.is_some() && !t.arena.parent_of(top).is_some_and(|p| has(t, p));
+            // (…where a font is to be forced on it all the same, the elements that only say another are split round it
+            // rather than hold it — as they do a weight or a background —: `<font size=1>foo[bar]baz</font>`, given 4, is
+            // three, Chrome, Firefox and the draft's tests)
+            if (propagated.is_none() && value.is_some()) || over {
+                if !matches!(style, Style::Color | Style::Font | Style::Size) {
+                    return (Vec::new(), None);
+                }
+                let kept = ancestors.iter().position(|&a| t.specified_value(a, style).is_some() && !t.is_simple_modifiable(a) && !t.is_plain_font(a));
+                ancestors.truncate(kept.unwrap_or(ancestors.len()));
+                while ancestors.last().is_some_and(|&a| t.specified_value(a, style).is_none()) {
+                    ancestors.pop();
+                }
+                return (ancestors, None);
+            }
+            (ancestors, propagated)
+        });
+        for k in (0..ancestors.len()).rev() {
+            let (ancestor, next) = (ancestors[k], k.checked_sub(1).map(|k| ancestors[k]));
+            let (own, simple) = self.ask(scope, |t| (t.specified_value(ancestor, style), t.is_simple_modifiable(ancestor)));
+            // (…no value to take from it, nor to give the rest of it)
+            if own.is_none() && propagated.is_none() {
+                continue;
+            }
+            let children = self.children(scope, ancestor);
+            if let Some(own) = own {
+                propagated = Some(own);
+                let target = next.unwrap_or(node);
+                // (…a font that says more too, and a link, whatever else it has, split round it: Chrome, Firefox)
+                if !simple && (style == Style::Link || self.ask(scope, |t| t.is_plain_font(ancestor))) {
+                    let part = self.isolate(scope, ancestor, target)?;
+                    self.clear_value(scope, part, style)?;
+                    continue;
+                }
+                if simple {
+                    // (…the rest left in it, as the page wrote it: `<em>b[a]r</em>`, made no italic, is
+                    // `<em>b</em>a<em>r</em>`)
+                    self.split_parent(scope, &[target])?;
+                    continue;
+                }
+                self.clear_value(scope, ancestor, style)?;
+            }
+            for child in children {
+                if child == node || Some(child) == next {
+                    continue;
+                }
+                let other = self.ask(scope, |t| {
+                    let own = t.specified_value(child, style);
+                    own.is_some() && !t.equivalent(style, own.as_deref(), propagated.as_deref())
+                });
+                if !other {
+                    self.force_value(scope, child, style, propagated.as_deref())?;
+                }
+            }
+        }
+        Some(())
+    }
+    // `element` split round its child `child`: the part of it that has that alone.
+    fn isolate(&mut self, scope: &mut Scope<'_, '_>, element: NodeId, child: NodeId) -> Option<NodeId> {
+        if self.sibling(scope, child, -1).is_some() {
+            self.part(scope, element, child)?;
+        }
+        match self.sibling(scope, child, 1) {
+            Some(next) => {
+                self.part(scope, element, next)?;
+                self.sibling(scope, element, -1)
+            }
+            None => Some(element),
+        }
+    }
+    // "To force the value of a node node, …"
+    pub(crate) fn force_value(&mut self, scope: &mut Scope<'_, '_>, node: NodeId, style: Style, value: Option<&str>) -> Option<()> {
+        let (Some(value), Some(_)) = (value, self.parent(scope, node)) else { return Some(()) };
+        let holds = |t: &mut Terms<'_>, n: NodeId| {
+            let effective = t.effective_value(n, style);
+            t.loosely_equivalent(style, effective.as_deref(), Some(value))
+        };
+        let spans = self.ask(scope, |t| t.allowed_in(node, "span"));
+        if spans {
+            // (…joined to what is beside it only where that is the element it would be put in: `<strong>foo</strong>[bar]`
+            // is `<strong>foo</strong><b>bar</b>`, Chrome, Firefox and the draft's tests, where it has them one)
+            let (tag, _) = self.value_tag(scope, style, value);
+            for side in [-1, 1] {
+                let beside = self.sibling(scope, node, side);
+                self.reorder_modifiable_descendants(scope, beside, style, value, tag)?;
+            }
+            let says = |t: &mut Terms<'_>, n: NodeId| {
+                let specified = t.specified_value(n, style);
+                t.is_html(n, &[tag]) && t.is_simple_modifiable(n) && t.equivalent(style, specified.as_deref(), Some(value)) && holds(t, n)
+            };
+            self.wrap(scope, &[node], says, |_, _| Some(None))?;
+        }
+        if self.ask(scope, |t| !t.is_visible(node) || holds(t, node)) {
+            return Some(());
+        }
+        if !spans {
+            return self.force_on_children(scope, node, style, value);
+        }
+        let holder = self.value_element(scope, node, style, value)?;
+        self.insert_before(scope, holder, node)?;
+        if let Some(property) = style.property() {
+            if !self.ask(scope, |t| holds(t, holder)) {
+                self.set_style(scope, holder, property, Some(value));
+            }
+        }
+        if let Style::Strike | Style::Underline = style {
+            if !self.ask(scope, |t| holds(t, holder)) {
+                self.set_style(scope, holder, "text-decoration", Some(value));
+            }
+        }
+        self.move_to_end(scope, node, holder)?;
+        let overridden = self.ask(scope, |t| {
+            let effective = t.effective_value(node, style);
+            t.arena.is_element(node) && !t.loosely_equivalent(style, effective.as_deref(), Some(value))
+        });
+        if overridden {
+            let (parent, index) = (self.parent(scope, holder)?, self.index(scope, holder));
+            self.move_to(scope, node, parent, index)?;
+            self.remove(scope, holder)?;
+            self.force_on_children(scope, node, style, value)?;
+        }
+        Some(())
+    }
+    // The value put on an element there is that holds `node` with no more than the rest of `covered`, the nodes it is put
+    // on, or that is `node`, rather than on one of its own nested with it (Chrome, Firefox): a font's on a `font`; what a
+    // style says on a `span` with attributes, or on the inline element that is all its block holds.
+    fn say_on_holder(&mut self, scope: &mut Scope<'_, '_>, node: NodeId, style: Style, value: &str, covered: &HashSet<NodeId>) -> bool {
+        let said = self.value_tag(scope, style, value);
+        let holder = self.ask(scope, |t| {
+            let effective = t.effective_value(node, style);
+            if !t.is_visible(node) || t.loosely_equivalent(style, effective.as_deref(), Some(value)) {
+                return None;
+            }
+            let whole = |t: &mut Terms<'_>, n: NodeId, from: NodeId| {
+                t.children(n).to_vec().into_iter().all(|c| c == from || covered.contains(&c) || !t.is_visible(c))
+            };
+            let mut at = t.arena.is_element(node).then_some(node).or_else(|| t.arena.parent_of(node))?;
+            let mut from = node;
+            while t.is_editable(at) && t.is_inline(at) && t.host_of(at) != Some(at) && whole(t, at, from) {
+                let takes = match said.0 {
+                    "font" => t.is_html(at, &["font"]),
+                    "span" => t.takes_style(at, style, at != node),
+                    _ => false,
+                };
+                if takes {
+                    return Some(at);
+                }
+                from = at;
+                at = t.arena.parent_of(at)?;
+            }
+            None
+        });
+        match (holder, said.1) {
+            (Some(font), Some((attribute, said))) => self.set_text_attribute(scope, font, attribute, &said),
+            (Some(holder), None) => self.set_style(scope, holder, style.property().unwrap_or("text-decoration"), Some(value)),
+            _ => return false,
+        }
+        true
+    }
+    // (…on each child of `node` that says no other value itself)
+    fn force_on_children(&mut self, scope: &mut Scope<'_, '_>, node: NodeId, style: Style, value: &str) -> Option<()> {
+        let children = self.ask(scope, |t| {
+            let children = t.children(node).to_vec();
+            let same = |t: &mut Terms<'_>, n: NodeId| {
+                let own = t.specified_value(n, style);
+                own.is_none() || t.equivalent(style, own.as_deref(), Some(value))
+            };
+            children.into_iter().filter(|&n| same(t, n)).collect::<Vec<_>>()
+        });
+        for child in children {
+            self.force_value(scope, child, style, Some(value))?;
+        }
+        Some(())
+    }
+    // The element that says `value` of the command, round `node`.
+    fn value_element(&mut self, scope: &mut Scope<'_, '_>, node: NodeId, style: Style, value: &str) -> Option<NodeId> {
+        if style == Style::Link {
+            // "While ancestor is not null: If ancestor is an a, set the tag name of ancestor to "span""
+            let links = self.ask(scope, |t| t.ancestors(node).filter(|&a| t.is_html(a, &["a"]) && t.is_editable(a)).collect::<Vec<_>>());
+            for link in links {
+                self.set_tag_name(scope, link, "span")?;
+            }
+        }
+        let (name, attribute) = self.value_tag(scope, style, value);
+        let made = self.element(scope, name);
+        if let Some((attribute, value)) = attribute {
+            self.set_text_attribute(scope, made, attribute, &value);
+        }
+        Some(made)
+    }
+    // …its name, and the attribute that says it, where the two do — a `span` else, for its style to. (`strike`, where the
+    // draft says `s`: Chrome, Firefox and its tests.)
+    fn value_tag(&mut self, scope: &mut Scope<'_, '_>, style: Style, value: &str) -> (&'static str, Option<(&'static str, String)>) {
+        let size = FONT_SIZES.iter().position(|&(keyword, _)| keyword == value).filter(|_| style == Style::Size);
+        match style {
+            Style::Link => ("a", Some(("href", value.to_owned()))),
+            Style::Sub | Style::Super if value == "subscript" => ("sub", None),
+            Style::Sub | Style::Super if value == "superscript" => ("sup", None),
+            Style::Size if size.is_some_and(|k| !self.css || k == FONT_SIZES.len() - 1) => ("font", size.map(|k| ("size", (k + 1).to_string()))),
+            _ if self.css => ("span", None),
+            Style::Bold if matches!(value, "bold" | "700") => ("b", None),
+            Style::Italic if value == "italic" => ("i", None),
+            Style::Strike => ("strike", None),
+            Style::Underline => ("u", None),
+            Style::Font => ("font", Some(("face", value.to_owned()))),
+            Style::Color => match self.ask(scope, |t| t.simple_color(value)) {
+                Some(color) => ("font", Some(("color", color))),
+                None => ("span", None),
+            },
+            _ => ("span", None),
+        }
+    }
+
+    // "To set the selection's value to new value, …"
+    pub(crate) fn set_selection_value(&mut self, scope: &mut Scope<'_, '_>, style: Style, value: Option<&str>) -> Option<()> {
+        let range = self.range();
+        if self.ask(scope, |t| t.formattable_in(range)).is_empty() {
+            self.overrides().set(style, value);
+            return Some(());
+        }
+        self.split_ends(scope)?;
+        let range = self.range();
+        let elements = self.ask(scope, |t| t.effectively_in(range, |t, n| t.arena.is_element(n) && t.is_editable(n)));
+        for element in elements {
+            self.clear_value(scope, element, style)?;
+        }
+        let range = self.range();
+        let nodes = self.ask(scope, |t| {
+            let formattable = t.formattable_in(range);
+            // (…in an element the selection is in, all of what it holds, rather than round it: `<i>[foo]</i>`, made bold, is
+            // `<i><b>foo</b></i>`, Chrome, Firefox and the draft's tests)
+            let inside = |t: &Terms<'_>, n: NodeId| t.arena.is_element(n) && [range.0 .0, range.1 .0].iter().any(|&end| t.arena.is_inclusive_ancestor(n, end));
+            let round = |t: &Terms<'_>, n: NodeId| formattable.iter().all(|&f| t.arena.is_inclusive_ancestor(n, f));
+            t.effectively_in(range, |t, n| t.is_editable(n) && !(value.is_some() && inside(t, n) && round(t, n)))
+        });
+        let covered: HashSet<NodeId> = nodes.iter().copied().collect();
+        for node in nodes {
+            self.push_down_values(scope, node, style, value)?;
+            if value.is_some_and(|value| self.say_on_holder(scope, node, style, value, &covered)) {
+                continue;
+            }
+            if self.ask(scope, |t| t.allowed_in(node, "span")) {
+                self.force_value(scope, node, style, value)?;
+            }
+        }
+        Some(())
+    }
+    // "If the active range's start node is an editable Text node, and its start offset is neither zero nor its start node's
+    // length, call splitText() …" — and its end's: the text it takes in nodes of its own.
+    fn split_ends(&mut self, scope: &mut Scope<'_, '_>) -> Option<()> {
+        let inside = |d: &mut Self, scope: &mut Scope<'_, '_>, (node, offset): Point| {
+            offset != 0 && d.is_text(scope, node) && offset != d.length(scope, node) && d.ask(scope, |t| t.is_editable(node))
+        };
+        let (start, _) = self.range();
+        if inside(self, scope, start) {
+            let new = self.split_text(scope, start.0, start.1)?;
+            self.points[0] = (new, 0);
+        }
+        let (start, end) = self.range();
+        if inside(self, scope, end) {
+            self.split_text(scope, end.0, end.1)?;
+            self.select((start, end));
+        }
+        Some(())
+    }
+
+    // ── the commands ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+    // Whether the selection has a command's state: its override, or what everything it takes is (`queryCommandState`).
+    pub(crate) fn state(&mut self, scope: &mut Scope<'_, '_>, style: Style) -> bool {
+        let range = self.range();
+        match self.overrides().state(style) {
+            Some(state) => state,
+            None => self.ask(scope, |t| crate::command_state::activated(t, style, range)),
+        }
+    }
+    // A command with a state: taken off what has it all, given what hasn't.
+    pub(crate) fn toggle(&mut self, scope: &mut Scope<'_, '_>, style: Style) -> Option<()> {
+        let on = self.state(scope, style);
+        let value = match (style, on) {
+            (Style::Bold | Style::Italic, true) => Some("normal"),
+            (_, true) => None,
+            _ => Some(style.activated()[0]),
+        };
+        if let Style::Sub | Style::Super = style {
+            self.set_selection_value(scope, style, None)?;
+        }
+        if on && value.is_none() && matches!(style, Style::Sub | Style::Super) {
+            return Some(());
+        }
+        self.set_selection_value(scope, style, value)
+    }
+    // "createLink": the links the selection is in or holds given the address, and what it takes in none a link of its own.
+    pub(crate) fn create_link(&mut self, scope: &mut Scope<'_, '_>, href: &[u16]) -> Option<()> {
+        let value = String::from_utf16_lossy(href);
+        // (…none of what is typed on an empty line: Chrome, Firefox; nor in a link, which it would split: Firefox, where
+        // Chrome nests one in it)
+        let (at, end) = self.range();
+        let none = |t: &mut Terms<'_>| {
+            let empty = !crate::editing::has_content(t.arena, crate::editing::block_of(t.arena, at.0, t.host_of(at.0).unwrap_or(at.0)));
+            empty || t.ancestors(at.0).any(|a| t.is_link(a) && t.is_editable(a))
+        };
+        if at == end && self.ask(scope, none) {
+            return Some(());
+        }
+        // (…what the selection leaves of a link to where it was: Chrome, Firefox, where the draft has all of it to the new
+        // place)
+        if at != end {
+            self.split_ends(scope)?;
+            let range = self.range();
+            let (nodes, parts) = self.ask(scope, |t| {
+                let nodes = t.formattable_in(range);
+                let mut parts = nodes.clone();
+                parts.retain(|&n| {
+                    let link = t.ancestors(n).find(|&a| t.is_link(a) && t.is_editable(a));
+                    link.is_some_and(|link| !t.is_effectively_contained(link, range) && t.specified_value(link, Style::Link).as_ref() != Some(&value))
+                });
+                (nodes, parts)
+            });
+            for &node in &parts {
+                self.push_down_values(scope, node, Style::Link, None)?;
+            }
+            // (…the selection round all it took, out of the links now)
+            if let (false, Some(&first), Some(&last)) = (parts.is_empty(), nodes.first(), nodes.last()) {
+                let start = if self.is_text(scope, first) { (first, 0) } else { (self.parent(scope, first)?, self.index(scope, first)) };
+                let end = if self.is_text(scope, last) { (last, self.length(scope, last)) } else { (self.parent(scope, last)?, self.index(scope, last) + 1) };
+                self.select((start, end));
+            }
+        }
+        self.set_links(scope, href);
+        self.set_selection_value(scope, Style::Link, Some(&value))?;
+        // (…to the code unit, a lone surrogate's too, which a style's value has none of)
+        if !value.encode_utf16().eq(href.iter().copied()) {
+            self.set_links(scope, href);
+        }
+        Some(())
+    }
+    // Every editable link round what the selection takes, to `href`.
+    fn set_links(&mut self, scope: &mut Scope<'_, '_>, href: &[u16]) {
+        let range = self.range();
+        let links = self.ask(scope, |t| {
+            let mut links = Vec::new();
+            for node in t.effectively_in(range, |_, _| true) {
+                for link in t.ancestors(node).filter(|&a| t.is_link(a) && t.is_editable(a)) {
+                    if !links.contains(&link) {
+                        links.push(link);
+                    }
+                }
+            }
+            links
+        });
+        for link in links {
+            self.set_attribute(scope, link, "href", Some(href));
+        }
+    }
+    // "unlink": what the selection takes some of out of the links it is in, each split round it, and those it holds no
+    // longer links. (…Chrome and Firefox, where the draft unlinks the whole of every link it touches)
+    pub(crate) fn unlink(&mut self, scope: &mut Scope<'_, '_>) -> Option<()> {
+        let range = self.range();
+        if range.0 == range.1 {
+            return Some(());
+        }
+        self.split_ends(scope)?;
+        let range = self.range();
+        let nodes = self.ask(scope, |t| t.formattable_in(range));
+        for node in nodes {
+            self.push_down_values(scope, node, Style::Link, None)?;
+        }
+        Some(())
+    }
+    // "removeFormat": the formatting elements the selection holds taken off, and it out of those it is in; and every value
+    // the inline commands set.
+    pub(crate) fn remove_format(&mut self, scope: &mut Scope<'_, '_>) -> Option<()> {
+        let (start, end) = self.range();
+        if start == end {
+            return RECORDED.into_iter().try_for_each(|style| self.set_selection_value(scope, style, None));
+        }
+        const FORMATTING: [&str; 29] = [
+            "abbr", "acronym", "b", "bdi", "bdo", "big", "blink", "cite", "code", "dfn", "em", "font", "i", "ins", "kbd", "mark", "nobr", "q", "s", "samp",
+            "small", "span", "strike", "strong", "sub", "sup", "tt", "u", "var",
+        ];
+        let range = self.range();
+        let elements = self.ask(scope, |t| t.effectively_in(range, |t, n| t.is_html(n, &FORMATTING) && t.is_editable(n)));
+        for element in elements {
+            self.unwrap(scope, element)?;
+        }
+        self.split_ends(scope)?;
+        let range = self.range();
+        let nodes = self.ask(scope, |t| t.effectively_in(range, |t, n| t.is_editable(n)));
+        for node in nodes {
+            while self.ask(scope, |t| t.arena.parent_of(node).is_some_and(|p| t.is_html(p, &FORMATTING) && t.is_editable(p))) {
+                self.split_parent(scope, &[node])?;
+            }
+        }
+        for style in RECORDED {
+            self.set_selection_value(scope, style, None)?;
+        }
+        Some(())
+    }
+
+    // ── the overrides ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    // "To record current states and values, …": what the elements round the first text the selection takes some of say of
+    // each command — none for none, nor for what a style sheet says of its place, which what goes there has by it — with the
+    // overrides it has over them. `typed`: for what is typed over it, which has them wherever that text is; what follows a
+    // deletion has none of an element the selection enters from its line's middle and leaves some of (`a[<b>b]c</b>`: Chrome
+    // and the draft's tests, where Firefox has them).
+    pub(crate) fn record_overrides(&mut self, scope: &mut Scope<'_, '_>, typed: bool) -> Overrides {
+        let range = self.range();
+        let had = self.ask(scope, |t| {
+            let nodes = t.formattable_in(range);
+            let Some(node) = nodes.first().copied().filter(|&n| t.is_text(n)) else { return Vec::new() };
+            // (…none of another block's than the line it starts at the end of: Chrome, Firefox)
+            let host = t.host_of(range.0.0).unwrap_or(node);
+            let block = |t: &Terms<'_>, n: NodeId| crate::editing::block_of(t.arena, n, host);
+            if !crate::editing::line_starts_at(t.arena, range.0) && block(t, node) != block(t, range.0.0) {
+                return Vec::new();
+            }
+            let entered = !typed && !crate::editing::line_starts_at(t.arena, range.0);
+            let mut had = Vec::new();
+            for style in RECORDED.into_iter().chain([Style::Super]) {
+                let Some((holder, _)) = t.nearest_specified(node, style) else { continue };
+                let left = |t: &mut Terms<'_>, holder| !crate::editing::within(t.arena, holder, range.0.0) && !t.is_effectively_contained(holder, range);
+                if entered && nodes.last().and_then(|&n| t.nearest_specified(n, style)).into_iter().any(|(last, _)| left(t, last)) {
+                    continue;
+                }
+                // (…a link's where it has all of them: Chrome, Firefox)
+                if style == Style::Link && !nodes.iter().all(|&n| crate::editing::within(t.arena, holder, n)) {
+                    continue;
+                }
+                // (…no colour said round a link, which has its own in it)
+                if style == Style::Color && t.ancestors(node).take_while(|&a| a != holder).any(|a| t.is_link(a)) {
+                    continue;
+                }
+                had.push((style, t.said_value(node, style)));
+            }
+            had
+        });
+        let mut recorded = Overrides::default();
+        recorded.of(range);
+        for (style, value) in had {
+            if style.activated().is_empty() {
+                if let Some(value) = value {
+                    recorded.set_value(style, &value);
+                }
+            } else {
+                recorded.set_state(style, value.is_some_and(|v| style.activated().contains(&v.as_str())));
+            }
+        }
+        recorded.add(&self.overrides().clone(), range);
+        recorded
+    }
+    // "To restore states and values specified by a list overrides …": the commands carried out for what differs — or, with
+    // nothing there to format, those overrides the selection's.
+    pub(crate) fn restore_overrides(&mut self, scope: &mut Scope<'_, '_>, recorded: &Overrides) -> Option<()> {
+        let range = self.range();
+        let formats = !self.ask(scope, |t| t.formattable_in(range)).is_empty();
+        for (style, over) in recorded.all() {
+            let range = self.range();
+            let value = self.ask(scope, |t| {
+                let node = t.formattable_in(range).first().copied().unwrap_or(range.0 .0);
+                t.said_value(node, style)
+            });
+            match over {
+                Override::State(state) if formats && self.state(scope, style) != state => self.toggle(scope, style)?,
+                Override::State(state) if !formats && value.as_deref().is_some_and(|v| style.activated().contains(&v)) != state => self.overrides().set_state(style, state),
+                Override::Value(new) if !self.ask(scope, |t| t.loosely_equivalent(style, value.as_deref(), Some(&new))) => {
+                    if formats {
+                        self.set_selection_value(scope, style, Some(&new))?;
+                    } else {
+                        self.overrides().set_value(style, &new);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Some(())
+    }
+}

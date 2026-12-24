@@ -9,7 +9,8 @@ use crate::dom::{NodeData, NodeId, NodeKind, RealmArena};
 use crate::style::{primary_style, StyleEngine};
 use crate::subresource_plan::{J_CSS_IMAGE, J_CSS_MASK};
 use crate::walk::WalkDisplay;
-use style::properties::ComputedValues;
+use style::properties::{ComputedValues, LonghandId, PropertyDeclarationId};
+use style::rule_tree::{CascadeOrigin, StrongRuleNode};
 use style::values::computed::text::TextTransform;
 use style::values::specified::box_::{Display, DisplayInside, DisplayOutside};
 
@@ -257,6 +258,32 @@ fn inherited_ws(arena: &RealmArena, id: Option<NodeId>) -> Ws {
         at = arena.get(n).and_then(|d| d.parent);
     }
     Ws::Normal
+}
+impl StyleEngine {
+    // The `white-space` keyword a page gives what is in `id`: its nearest ancestor's or its own, or the initial one; none
+    // where the user agent's sheet does (a `<pre>`'s, a `<textarea>`'s), or no keyword says it.
+    pub(crate) fn page_white_space(&self, arena: &RealmArena, id: NodeId) -> Option<&'static str> {
+        let says = std::iter::successors(Some(id), |&n| arena.parent_of(n)).find_map(|n| self.white_space_origin(arena, n));
+        if says == Some(CascadeOrigin::UA) {
+            return None;
+        }
+        let element = std::iter::successors(Some(id), |&n| arena.parent_of(n)).find(|&n| arena.is_element(n))?;
+        Some(match own_ws(&*primary_style(arena, element)?)? {
+            Ws::Normal => "normal",
+            Ws::Nowrap => "nowrap",
+            Ws::Pre => "pre",
+            Ws::PreWrap => "pre-wrap",
+            Ws::PreLine => "pre-line",
+            Ws::BreakSpaces => "break-spaces",
+        })
+    }
+    // What says an element's `white-space`, a rule's origin or its `style`'s; none where it inherits it.
+    fn white_space_origin(&self, arena: &RealmArena, id: NodeId) -> Option<CascadeOrigin> {
+        let style = primary_style(arena, id)?;
+        let guard = self.lock.read();
+        let says = |rule: &StrongRuleNode| rule.style_source().is_some_and(|s| s.read(&guard).contains(PropertyDeclarationId::Longhand(LonghandId::WhiteSpaceCollapse)));
+        style.rules.as_ref()?.self_and_ancestors().find(|&rule| says(rule)).map(|rule| rule.cascade_level().origin())
+    }
 }
 // Whether a text child of `parent` collapses its white space (the mode in force there keeps none of it).
 pub(crate) fn collapses_white_space(arena: &RealmArena, parent: Option<NodeId>) -> bool {

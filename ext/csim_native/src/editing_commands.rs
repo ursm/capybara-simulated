@@ -1,17 +1,15 @@
-// `document.execCommand`'s editing commands in an editing host — the engine's edit of each: a list toggled, retagged
-// or wrapped around the selection's block; the selected text wrapped innermost in a formatting element (superscript and
-// subscript exclusive), a link or a span; the block wrapped in a blockquote, or out of one; the host's inline content
-// wrapped in a block to align; a horizontal rule at the caret; the links the selection touches unwrapped. Each a plain
-// shape of the edit — the shapes editors and the exec-command tests take — not the Editing spec's styling algorithm
-// (merging runs, `<font>`, lists inside blocks), which is in-scope backlog. Every change of children the engine's; the
-// bindings finish them, set the CSS a command gives the elements it answers (a colour, a font, an alignment, a cleared
-// style), put the selection where it says, and fire `input`. And how a command is carried out (`commandGesture`), which
-// holds the clipboard's actions too, whichever of a script and the user asks: what is decided here, and what the bindings
-// walk, firing the events it names — page code runs between them, so each part of the plan is asked after the last's has.
+// `document.execCommand`'s editing commands: which there are, what each acts on, and how one is carried out
+// (`commandGesture`) — the clipboard's actions too, whichever of a script and the user asks: what is decided here, and
+// what the bindings walk, firing the events it names — page code runs between them, so each part of the plan is asked after
+// the last's has. The edit of an editing host itself (`editCommand`) is, of the formatting commands, the execCommand
+// draft's (editing_style.rs, editing_blocks.rs), of the ones that type and delete the engine's own (editing_insert.rs,
+// editing_delete.rs); the bindings finish the changes it made, put the selection where it says, and fire `input`.
 
 use crate::deep_stack::on_deep_stack;
 use crate::dom::{realm, NodeId, NodeKind, RealmArena};
+use crate::editing_draft::Draft;
 use crate::editing_insert::Edit;
+use crate::editing_terms::{Style, FONT_SIZES};
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     crate::dom::register(scope, ns, "editCommand", edit_command);
@@ -27,28 +25,47 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "pasteRemovals", paste_removals_op);
 }
 
-// What carrying a command out comes to, beyond `inputType`'s `input`: the engine's edit of it alone; text inserted (the
-// selection deleted, for none); the selection's deletion, backward or forward; a line break, a paragraph; a span carrying
-// a CSS property; the block aligned (its `text-align`); the styles cleared; a link; the clipboard's cut, copy and paste;
-// markup — in a text control, its text; in an editing host, the edit; everything selected.
+// What carrying a command out comes to, beyond `inputType`'s `input`: an edit of the draft's; text inserted (the
+// selection deleted, for none); the selection's deletion, backward or forward; a line break, a paragraph; the clipboard's
+// cut, copy and paste; markup — in a text control, its text; in an editing host, the edit; everything selected; a setting
+// of the document's, whatever is selected.
 #[derive(Clone, Copy, PartialEq)]
 enum Action {
-    Edit,
+    Edit(Format),
     Text,
     Delete,
     ForwardDelete,
     LineBreak,
     Paragraph,
-    Style(&'static str),
-    FontSize,
-    Align(&'static str),
-    RemoveFormat,
-    Link,
     Cut,
     Copy,
     Paste,
     Html,
     SelectAll,
+    Setting(Setting),
+}
+// …an edit: a style toggled, or set to the command's value; the selection's blocks aligned, made a list, indented; ….
+#[derive(Clone, Copy, PartialEq)]
+enum Format {
+    Toggle(Style),
+    Set(Style),
+    RemoveFormat,
+    Link,
+    Unlink,
+    Align(&'static str),
+    List(&'static str),
+    Indent,
+    Outdent,
+    Block,
+    Rule,
+    Image,
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Setting {
+    StyleWithCss,
+    // (…its old name, which says the opposite)
+    UseCss,
+    Separator,
 }
 
 // The commands `execCommand` carries out, by name (matched ASCII case-insensitively), each with whether it is one a
@@ -56,30 +73,32 @@ enum Action {
 // the `inputType` of the `input` event it fires (Input Events §5.1, as Chrome names each; '' for none: `unlink`'s
 // `input` carries none, `copy` fires no `input`), and what the bindings do for it (`Action`). (…`paste` among them, which a
 // script is allowed only with the permission granted: `clipboard_allowed`.)
-const COMMANDS: [(&str, bool, &str, Action); 33] = [
-    ("bold", false, "formatBold", Action::Edit),
-    ("italic", false, "formatItalic", Action::Edit),
-    ("underline", false, "formatUnderline", Action::Edit),
-    ("strikethrough", false, "formatStrikeThrough", Action::Edit),
-    ("superscript", false, "formatSuperscript", Action::Edit),
-    ("subscript", false, "formatSubscript", Action::Edit),
-    ("forecolor", false, "formatFontColor", Action::Style("color")),
-    ("backcolor", false, "formatBackColor", Action::Style("background-color")),
-    ("hilitecolor", false, "formatBackColor", Action::Style("background-color")),
-    ("fontname", false, "formatFontName", Action::Style("font-family")),
-    ("fontsize", false, "", Action::FontSize),
-    ("justifycenter", false, "formatJustifyCenter", Action::Align("center")),
-    ("justifyfull", false, "formatJustifyFull", Action::Align("justify")),
-    ("justifyright", false, "formatJustifyRight", Action::Align("right")),
-    ("justifyleft", false, "formatJustifyLeft", Action::Align("left")),
-    ("removeformat", false, "formatRemove", Action::RemoveFormat),
-    ("indent", false, "formatIndent", Action::Edit),
-    ("outdent", false, "formatOutdent", Action::Edit),
-    ("createlink", false, "insertLink", Action::Link),
-    ("unlink", false, "", Action::Edit),
-    ("inserthorizontalrule", false, "insertHorizontalRule", Action::Edit),
-    ("insertorderedlist", false, "insertOrderedList", Action::Edit),
-    ("insertunorderedlist", false, "insertUnorderedList", Action::Edit),
+const COMMANDS: [(&str, bool, &str, Action); 38] = [
+    ("bold", false, "formatBold", Action::Edit(Format::Toggle(Style::Bold))),
+    ("italic", false, "formatItalic", Action::Edit(Format::Toggle(Style::Italic))),
+    ("underline", false, "formatUnderline", Action::Edit(Format::Toggle(Style::Underline))),
+    ("strikethrough", false, "formatStrikeThrough", Action::Edit(Format::Toggle(Style::Strike))),
+    ("superscript", false, "formatSuperscript", Action::Edit(Format::Toggle(Style::Super))),
+    ("subscript", false, "formatSubscript", Action::Edit(Format::Toggle(Style::Sub))),
+    ("forecolor", false, "formatFontColor", Action::Edit(Format::Set(Style::Color))),
+    ("backcolor", false, "formatBackColor", Action::Edit(Format::Set(Style::Background))),
+    ("hilitecolor", false, "formatBackColor", Action::Edit(Format::Set(Style::Background))),
+    ("fontname", false, "formatFontName", Action::Edit(Format::Set(Style::Font))),
+    ("fontsize", false, "", Action::Edit(Format::Set(Style::Size))),
+    ("justifycenter", false, "formatJustifyCenter", Action::Edit(Format::Align("center"))),
+    ("justifyfull", false, "formatJustifyFull", Action::Edit(Format::Align("justify"))),
+    ("justifyright", false, "formatJustifyRight", Action::Edit(Format::Align("right"))),
+    ("justifyleft", false, "formatJustifyLeft", Action::Edit(Format::Align("left"))),
+    ("removeformat", false, "formatRemove", Action::Edit(Format::RemoveFormat)),
+    ("formatblock", false, "", Action::Edit(Format::Block)),
+    ("indent", false, "formatIndent", Action::Edit(Format::Indent)),
+    ("outdent", false, "formatOutdent", Action::Edit(Format::Outdent)),
+    ("createlink", false, "insertLink", Action::Edit(Format::Link)),
+    ("unlink", false, "", Action::Edit(Format::Unlink)),
+    ("inserthorizontalrule", false, "insertHorizontalRule", Action::Edit(Format::Rule)),
+    ("insertimage", false, "", Action::Edit(Format::Image)),
+    ("insertorderedlist", false, "insertOrderedList", Action::Edit(Format::List("ol"))),
+    ("insertunorderedlist", false, "insertUnorderedList", Action::Edit(Format::List("ul"))),
     ("inserttext", true, "insertText", Action::Text),
     ("inserthtml", true, "", Action::Html),
     ("insertlinebreak", true, "insertLineBreak", Action::LineBreak),
@@ -90,6 +109,9 @@ const COMMANDS: [(&str, bool, &str, Action); 33] = [
     ("copy", true, "", Action::Copy),
     ("paste", true, "insertFromPaste", Action::Paste),
     ("selectall", true, "", Action::SelectAll),
+    ("stylewithcss", false, "", Action::Setting(Setting::StyleWithCss)),
+    ("usecss", false, "", Action::Setting(Setting::UseCss)),
+    ("defaultparagraphseparator", false, "", Action::Setting(Setting::Separator)),
 ];
 fn command(name: &str) -> Option<&'static (&'static str, bool, &'static str, Action)> {
     COMMANDS.iter().find(|(c, _, _, _)| c.eq_ignore_ascii_case(name))
@@ -111,10 +133,10 @@ fn command_support_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
 // selection's anchor is in (its own range's, a shadow tree's too — the anchor, which the engine's edits go by:
 // element_state.rs `editing_root` — a `contenteditable=true` nested in an editable element no root of its own, the
 // body in design mode), its kind deciding — a `plaintext-only` one takes the text commands alone (`TARGET_HOST`). None
-// for no range at all, and for `unlink` and `cut` with one that selects nothing. `selectAll` selects in any focused text control,
-// a readonly or disabled one's too (Chrome), and in no host the document's body — its document element where it has
-// none, and none at all (`TARGET_HOST` with no node: the selection emptied) where it has no document element either
-// (the Editing draft's selectAll; Chrome).
+// for no range at all, and for `cut` with one that selects nothing (Chrome has `unlink` so too, the Editing draft and
+// Firefox not). `selectAll` selects in any focused text control, a readonly or disabled one's too (Chrome), and in no host
+// the document's body — its document element where it has none, and none at all (`TARGET_HOST` with no node: the selection
+// emptied) where it has no document element either (the Editing draft's selectAll; Chrome).
 const TARGET_NONE: u32 = 0;
 const TARGET_CONTROL: u32 = 1;
 const TARGET_HOST: u32 = 2;
@@ -138,7 +160,7 @@ fn command_target(scope: &mut v8::PinScope<'_, '_>, cid: i32, name: &str, active
         (TARGET_HOST, arena.relative(doc, crate::dom::RELATIVE_BODY).or_else(|| arena.get(doc)?.children.iter().copied().find(|&c| arena.is_element(c))))
     };
     let Some((anchor, collapsed)) = crate::selection::document_anchor(scope, cid, selection) else { return page(scope) };
-    if (cut || name.eq_ignore_ascii_case("unlink")) && collapsed {
+    if cut && collapsed {
         return (TARGET_NONE, None);
     }
     // (…the arena again: reading the selection needed the scope it was borrowed from)
@@ -146,7 +168,7 @@ fn command_target(scope: &mut v8::PinScope<'_, '_>, cid: i32, name: &str, active
     let Some(host) = arena.editing_root(anchor) else { return page(scope) };
     if support != 1 && arena.get(host).is_some_and(plaintext_only) { (TARGET_NONE, None) } else { (TARGET_HOST, Some(host)) }
 }
-fn plaintext_only(n: &crate::dom::NodeData) -> bool {
+pub(crate) fn plaintext_only(n: &crate::dom::NodeData) -> bool {
     n.plain_attr("contenteditable").is_some_and(|v| v.eq_ignore_ascii_case("plaintext-only"))
 }
 // Whether a script may ask this clipboard command of the page: an action of the clipboard's by what `script_may_access`
@@ -213,7 +235,7 @@ const PLAN_PASTED_FRAGMENT: u32 = 32;
 const PLAN_TARGET_RANGES: u32 = 64;
 fn plan_flags(step: u32, action: Action, asked: u32, plaintext: bool, pasted_markup: bool) -> u32 {
     // (…a user's: a clipboard action's edit, or a formatting command a key asks — Control + B — keys.rs `Command`)
-    let user_edit = asked == GESTURE_AFTER_EVENT && matches!(action, Action::Cut | Action::Paste | Action::Edit);
+    let user_edit = asked == GESTURE_AFTER_EVENT && matches!(action, Action::Cut | Action::Paste | Action::Edit(_));
     let html = action == Action::Html;
     (if action == Action::Cut && asked != GESTURE_EDIT { PLAN_WRITE_SELECTION } else { 0 })
         | (if user_edit && step == STEP_HOST { PLAN_TARGET_RANGES } else { 0 })
@@ -573,6 +595,20 @@ fn end_command(scope: &mut v8::PinScope<'_, '_>, cmd: &Command) {
 const BY_SCRIPT: u32 = 0;
 #[allow(dead_code)]
 const BY_USER: u32 = 1;
+// A setting's command: what the document's commands go by from then on ("If value is an ASCII case-insensitive match for the
+// string "false", set the CSS styling flag to false. Otherwise, set the CSS styling flag to true." — `useCSS` the other way
+// round) — whether there is such a value.
+fn set(settings: &mut crate::editing_terms::Settings, setting: Setting, value: &str) -> bool {
+    match setting {
+        Setting::StyleWithCss => settings.css = !value.eq_ignore_ascii_case("false"),
+        Setting::UseCss => settings.css = value.eq_ignore_ascii_case("false"),
+        Setting::Separator => {
+            let Some(name) = ["div", "p"].into_iter().find(|name| value.eq_ignore_ascii_case(name)) else { return false };
+            settings.paragraphs = name == "p";
+        }
+    }
+    true
+}
 // __dom.commandGesture(docNid, command, value, who, partition, activeNid | -1, selection | null, hasView) -> the first
 // step of `command` carried out in the document — by a script (`BY_SCRIPT`) or by the user's keys — its focused
 // element, its selection's state and whether it has a browsing context given; or what it answers: false for no such
@@ -584,6 +620,11 @@ fn command_gesture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     let Some(&(canonical, _, input_type, action)) = command(&name) else { return };
     let by_script = args.get(3).uint32_value(scope) == Some(BY_SCRIPT);
     let clipboard = matches!(action, Action::Cut | Action::Copy | Action::Paste);
+    if let Action::Setting(setting) = action {
+        let value = args.get(2).to_rust_string_lossy(scope);
+        let doc = crate::dom::nid_arg(scope, &args, 0);
+        return rv.set_bool(doc.is_some_and(|doc| set(crate::dom::dom(scope).arena.document_states.editing_entry(doc), setting, &value)));
+    }
     let guarded = crate::dom::nid_arg(scope, &args, 0).filter(|_| by_script || !clipboard);
     if guarded.is_some_and(|doc| !crate::dom::dom(scope).arena.document_states.command_begin(doc)) {
         return;
@@ -841,14 +882,13 @@ fn control_command(arena: &mut RealmArena, id: NodeId, action: Action, input_typ
     }
     edited
 }
-// The style attribute a styling command's span carries, and the `input` event's `data`: `property: value` as an inline
-// style of the document serializes it, in its mode (a quirks one's hashless colour) — '' for a value that does not parse,
-// which styles nothing; the data a colour as the value's CSS serialization — a legacy-syntax one's (a name, a hex, rgb()),
-// lowercased where it is a bare word, `currentcolor` and the CSS-wide keywords so; the string itself where it does not
-// parse — Chrome's report; a font name as given.
-fn command_style(scope: &mut v8::PinScope<'_, '_>, cid: i32, quirks: bool, property: &str, value: &str) -> (String, String) {
-    let key = crate::cssom_decl::Key::new("", crate::cssom_decl::Kind::Style, quirks, "about:blank");
-    let text = crate::cssom_decl::set(&key, None, property, value, false).map(|w| w.text).unwrap_or_default();
+// Whether a styling command's value is one of its property — one that is not styles nothing — and the `input` event's
+// `data`: a colour as the value's CSS serialization — a legacy-syntax one's (a name, a hex, rgb()), lowercased where it is
+// a bare word, `currentcolor` and the CSS-wide keywords so; the string itself where it does not parse — Chrome's report; a
+// font name as given.
+fn command_style(scope: &mut v8::PinScope<'_, '_>, cid: i32, property: &str, value: &str) -> (bool, String) {
+    let key = crate::cssom_decl::Key::new("", crate::cssom_decl::Kind::Style, false, "about:blank");
+    let valid = crate::cssom_decl::set(&key, None, property, value, false).is_some();
     let data = if property.ends_with("color") {
         let trimmed = value.trim_matches(|c: char| c.is_ascii_whitespace());
         let d = crate::dom::dom(scope);
@@ -866,12 +906,7 @@ fn command_style(scope: &mut v8::PinScope<'_, '_>, cid: i32, quirks: bool, prope
     } else {
         value.to_owned()
     };
-    (text, data)
-}
-
-// (…an element of the local name `tag`, ASCII case-insensitively, in any namespace: the tags the commands compare)
-fn tag_is(arena: &RealmArena, id: NodeId, tag: &str) -> bool {
-    arena.get(id).is_some_and(|n| n.kind == NodeKind::Element && (*n.local_name).eq_ignore_ascii_case(tag))
+    (valid, data)
 }
 
 // Where the selection goes after a command: left where it is, collapsed at a place, around a node; or collapsed at a
@@ -889,12 +924,12 @@ const CARET_AROUND: i32 = 2;
 const CARET_MOVED: i32 = 3;
 
 // __dom.editCommand(hostNid, anchorNid, anchorOffset, focusNid, focusOffset, command, value, documentNid, steps) -> [fire,
-// data, alignment, caret, place…, styled, nodes…, copies, changes…], or undefined for a command it does not know or a
+// data, caret, place…, written, (element, change)…, copies, changes…], or undefined for a command it does not know or a
 // selection out of the host: the edit of `command` (`value` its argument) in the editing host `host` over the selection —
-// whether the bindings fire `input` for it, with what `data`; the `text-align` they give the elements it answers ('' to
-// clear their style); where the selection goes (`Caret`: 0 left, 1 collapsed: node, offset, 2 around: node, offset, node,
-// offset, 3 collapsed, a change to announce: node, offset); the elements whose CSS the bindings set; then, as `editInsert`
-// answers them, the elements it copied and the changes of children it made.
+// whether the bindings fire `input` for it, with what `data`; where the selection goes (`Caret`: 0 left, 1 collapsed: node,
+// offset, 2 around: node, offset, node, offset, 3 collapsed, a change to announce: node, offset); the attributes it wrote,
+// each with its element (attributes.rs `changed_value`); then, as `editInsert` answers them, the elements it copied and the
+// changes of children it made.
 //
 // The commands of the plain text kinds — text, markup's text, a deletion, a break, a cut and a paste — say whether anything went in or
 // came out, and answer the same for a selection nowhere they can edit: `input` is fired where it did and none where it
@@ -903,7 +938,7 @@ const CARET_MOVED: i32 = 3;
 fn edit_command(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (Some(host), Some(anchor), Some(focus)) = (crate::dom::nid_arg(scope, &args, 0), crate::dom::nid_arg(scope, &args, 1), crate::dom::nid_arg(scope, &args, 3)) else { return };
     let (ao, fo) = (args.get(2).uint32_value(scope).unwrap_or(0), args.get(4).uint32_value(scope).unwrap_or(0));
-    let Some(&(canonical, _, _, action)) = command(&args.get(5).to_rust_string_lossy(scope)) else { return };
+    let Some(&(_, _, _, action)) = command(&args.get(5).to_rust_string_lossy(scope)) else { return };
     let value = crate::dom::utf16_arg(scope, args.get(6));
     let Ok(steps) = v8::Local::<v8::Array>::try_from(args.get(8)) else { return };
     let caller = crate::dom::realm_id(scope);
@@ -911,8 +946,8 @@ fn edit_command(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
     crate::cloning::begin_clone(scope);
     let steps = v8::Local::new(scope, steps);
     let (a, f) = ((anchor, ao), (focus, fo));
-    let (mut fire, mut data, mut align, mut caret, mut styled) = (false, None, "", Caret::Keep, Vec::new());
-    let (mut changes, mut copies, mut held) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut fire, mut data, mut caret) = (false, None, Caret::Keep);
+    let (mut changes, mut copies, mut written, mut held) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     match action {
         Action::Text | Action::Html | Action::Paste | Action::LineBreak | Action::Paragraph if !(matches!(action, Action::Text | Action::Html) && value.is_empty()) => {
             let kind = match action {
@@ -923,8 +958,8 @@ fn edit_command(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
             };
             if let Some(made) = crate::editing_insert::insertion(scope, caller, steps, a, f, kind, &value) {
                 fire = true;
-                caret = made.caret.map_or(Caret::Keep, |(node, offset)| Caret::Moved(node, offset));
-                (changes, copies, held) = (made.changes, made.copies, made.held);
+                caret = made.place();
+                (written, changes, copies, held) = (made.written, made.changes, made.copies, made.held);
             }
             if action == Action::Text {
                 data = Some(value);
@@ -934,97 +969,152 @@ fn edit_command(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
             // (…of a selection, where these ask one: `execCommand('insertText', false, '')` at a caret, none)
             let selection_only = matches!(action, Action::Text | Action::Html | Action::Cut);
             if !(selection_only && a == f) {
-                if let Some((_, place, made)) = crate::editing_delete::deletion(scope, steps, a, f, action == Action::ForwardDelete, false) {
+                if let Some(made) = crate::editing_delete::deletion(scope, steps, a, f, action == Action::ForwardDelete, false) {
                     fire = true;
-                    caret = Caret::Moved(place.0, place.1);
-                    changes = made;
+                    caret = made.place();
+                    (written, changes, copies, held) = (made.written, made.changes, made.copies, made.held);
+                }
+                // (…nothing inserted for the styles of what was there: Chrome, Firefox)
+                if let Some(doc) = crate::dom::node_document(scope, host).filter(|_| matches!(action, Action::Text | Action::Html)) {
+                    crate::dom::dom(scope).arena.document_states.set_overrides(doc, Default::default());
                 }
             }
             if action == Action::Text {
                 data = Some(value);
             }
         }
-        _ => {
+        Action::Edit(format) => {
             // (…its range as the selection's in the editing host it is in — its anchor's, the focus clamped to it, nothing
             // selected in a comment: editing.rs `selection_host` — where `host` is the anchor's root editable element (a
             // `contenteditable=true` nested in an editable one edits in its own, the outer root firing `input`); a selection
             // of another host's, or none, edits nothing: Chrome)
+            let Some(doc) = crate::dom::nid_arg(scope, &args, 7) else { return };
             let arena = realm(scope, cid);
             let Some((host, range)) = crate::editing::selection_host(arena, a, f).filter(|_| arena.editing_root(anchor) == Some(host)) else { return };
-            let mut edit = Edit { cid, caller, steps, host, changes: &mut changes, copies: &mut copies, held: &mut held };
-            let value_text = String::from_utf16_lossy(&value);
-            let done = match action {
-                Action::Style(property) => {
-                    let quirks = crate::dom::quirks_arg(scope, &args, 7);
-                    let (style, reported) = command_style(scope, cid, quirks, property, &value_text);
-                    data = Some(reported.encode_utf16().collect());
-                    // (…a value that styles nothing makes no span: the `input` alone where it would have styled the
-                    // selection — none for a caret, as a value that styles fires none there: Chrome)
-                    if style.is_empty() {
-                        Some((range.0 != range.1, Caret::Keep, Vec::new()))
-                    } else {
-                        let units: Vec<u16> = style.encode_utf16().collect();
-                        wrap(scope, &mut edit, range, "span", None, Some(("style", &units[..])), false)
-                    }
+            let settings = arena.document_states.editing(doc).cloned().unwrap_or_default();
+            let edit = Edit { cid, caller, steps, host, changes: &mut changes, copies: &mut copies, written: &mut written, held: &mut held };
+            let mut draft = Draft::new(edit, range, &settings);
+            let done = format_edit(scope, &mut draft, format, &value);
+            // (…where a copy's shadow root threw, what it changed answered all the same for the bindings to finish before
+            // they throw it: `takeCloneException`)
+            match done {
+                Some(Formatted::Refused) => return,
+                // (…its `input` fired whether it changed anything or not, but for an inline style's at a caret: Chrome)
+                Some(Formatted::Done(reported)) => {
+                    data = reported;
+                    fire = range.0 != range.1 || matches!(format, Format::Align(_) | Format::List(_) | Format::Indent | Format::Outdent | Format::Block);
                 }
-                Action::FontSize => {
-                    let Some(size) = legacy_font_size(&value_text).map(|s| s.to_string()) else { return };
-                    // (…nothing to wrap where everything selected is that size already — `3` over plain text, `4` in a
-                    // `<font size=4>` — and the command is carried out all the same)
-                    if crate::command_state::font_size_of(scope, cid, range).as_deref() == Some(&size) {
-                        Some((false, Caret::Keep, Vec::new()))
-                    } else {
-                        let units: Vec<u16> = size.encode_utf16().collect();
-                        wrap(scope, &mut edit, range, "font", None, Some(("size", &units[..])), true)
-                    }
-                }
-                Action::Align(alignment) => {
-                    align = alignment;
-                    justify(scope, &mut edit, range.0)
-                }
-                Action::RemoveFormat => {
-                    let block = selection_block(realm(scope, cid), host, range.0, true);
-                    Some((true, Caret::Keep, block.filter(|&b| b != host).into_iter().collect()))
-                }
-                Action::Link => {
-                    data = Some(value.clone());
-                    wrap(scope, &mut edit, range, "a", None, Some(("href", &value[..])), false)
-                }
-                Action::Edit => match canonical {
-                    "insertorderedlist" => list(scope, &mut edit, range, "ol"),
-                    "insertunorderedlist" => list(scope, &mut edit, range, "ul"),
-                    "bold" => wrap(scope, &mut edit, range, "b", None, None, false),
-                    "italic" => wrap(scope, &mut edit, range, "i", None, None, false),
-                    "underline" => wrap(scope, &mut edit, range, "u", None, None, false),
-                    "strikethrough" => wrap(scope, &mut edit, range, "strike", None, None, false),
-                    "superscript" => wrap(scope, &mut edit, range, "sup", Some("sub"), None, false),
-                    "subscript" => wrap(scope, &mut edit, range, "sub", Some("sup"), None, false),
-                    "indent" => indent(scope, &mut edit, range.0),
-                    "outdent" => outdent(scope, &mut edit, range.0),
-                    "unlink" => unlink(scope, &mut edit, range),
-                    "inserthorizontalrule" => horizontal_rule(scope, &mut edit, range),
-                    _ => return,
-                },
-                _ => return,
-            };
-            // (…where a copy's shadow root threw, what it changed answered all the same, the selection kept, for the
-            // bindings to finish before they throw it: `takeCloneException`)
-            (fire, caret, styled) = match done {
-                Some(done) => done,
-                None if crate::dom::dom(scope).clone_exception.is_some() => (false, Caret::Keep, Vec::new()),
+                None if crate::dom::dom(scope).clone_exception.is_some() => {}
                 None => return,
-            };
+            }
+            let now = draft.range();
+            let overrides = std::mem::take(draft.overrides());
+            if !(changes.is_empty() && written.is_empty()) {
+                fire = true;
+                caret = Caret::Around(now.0 .0, now.0 .1, now.1 .0, now.1 .1);
+            }
+            crate::dom::dom(scope).arena.document_states.set_overrides(doc, overrides);
+        }
+        _ => return,
+    }
+    answer_edit(scope, &mut rv, cid, fire, data.as_deref(), caret, &written, &copies, &changes, held);
+}
+// What a formatting command came to: not one for its value; or carried out — a value that styles nothing too — with its
+// `input`'s `data`.
+enum Formatted {
+    Refused,
+    Done(Option<Vec<u16>>),
+}
+fn format_edit(scope: &mut v8::PinScope<'_, '_>, draft: &mut Draft<'_, '_>, format: Format, value: &[u16]) -> Option<Formatted> {
+    let mut text = String::from_utf16_lossy(value);
+    // (…the overrides kept through a command that leaves a caret: "preserves overrides")
+    let overrides = draft.overrides().clone();
+    let mut data = None;
+    // (…a list or a block nowhere the host may hold one, a `<span>` or a `<p>`: Chrome, Firefox and web-platform-tests)
+    let host = draft.edit.host;
+    match format {
+        Format::Toggle(style) => draft.toggle(scope, style)?,
+        Format::Set(Style::Size) => {
+            let Some(size) = legacy_font_size(&text) else { return Some(Formatted::Refused) };
+            draft.set_selection_value(scope, Style::Size, Some(FONT_SIZES[size as usize - 1].0))?;
+        }
+        Format::Set(style) => {
+            let property = style.property()?;
+            let (mut valid, mut reported) = command_style(scope, draft.edit.cid, property, &text);
+            // "If value is not a valid CSS color, prepend "#" to it."
+            if !valid && matches!(style, Style::Color | Style::Background) {
+                let hashed = format!("#{text}");
+                let (is_color, color) = command_style(scope, draft.edit.cid, property, &hashed);
+                if is_color {
+                    (valid, reported, text) = (true, color, hashed);
+                }
+            }
+            data = Some(reported.encode_utf16().collect());
+            if !valid {
+                return Some(Formatted::Done(data));
+            }
+            draft.set_selection_value(scope, style, Some(&text))?;
+        }
+        Format::RemoveFormat => draft.remove_format(scope)?,
+        Format::Link if value.is_empty() => return Some(Formatted::Refused),
+        Format::Link => {
+            data = Some(value.to_vec());
+            draft.create_link(scope, value)?;
+        }
+        Format::Unlink => draft.unlink(scope)?,
+        Format::Align(alignment) => {
+            let (at, _) = draft.range().0;
+            let made = draft.ask(scope, |t| t.alignment(at) != alignment).then_some("div");
+            draft.onto_lines(scope, made)?;
+            draft.justify(scope, alignment)?;
+        }
+        Format::List(tag) if !draft.ask(scope, |t| t.allows(host, tag)) => return Some(Formatted::Refused),
+        Format::List(tag) => {
+            draft.onto_lines(scope, Some(tag))?;
+            draft.toggle_lists(scope, tag)?;
+        }
+        Format::Indent => {
+            draft.onto_lines(scope, Some("blockquote"))?;
+            draft.indent(scope)?;
+        }
+        Format::Outdent => {
+            draft.onto_lines(scope, None)?;
+            draft.outdent(scope)?;
+        }
+        Format::Block => {
+            let name = text.strip_prefix('<').and_then(|t| t.strip_suffix('>')).unwrap_or(&text);
+            let Some(name) = crate::editing_blocks::FORMATTABLE_BLOCKS.into_iter().find(|b| b.eq_ignore_ascii_case(name)) else { return Some(Formatted::Refused) };
+            // (…a term or a description in a list of its own)
+            let holder = if matches!(name, "dt" | "dd") { "dl" } else { name };
+            if !draft.ask(scope, |t| t.allows(host, holder)) {
+                return Some(Formatted::Refused);
+            }
+            draft.onto_lines(scope, Some(name))?;
+            draft.format_block(scope, name)?;
+        }
+        Format::Rule => {
+            draft.delete_apart(scope)?;
+            draft.horizontal_rule(scope)?;
+        }
+        Format::Image if value.is_empty() => return Some(Formatted::Refused),
+        Format::Image => {
+            draft.delete(scope)?;
+            draft.image(scope, value)?;
         }
     }
-    answer_edit(scope, &mut rv, cid, fire, data.as_deref(), align, caret, &styled, &copies, &changes, held);
+    let inline = matches!(format, Format::Toggle(_) | Format::Set(_) | Format::RemoveFormat | Format::Link | Format::Unlink);
+    let (start, end) = draft.range();
+    if !inline && start == end {
+        // (…a link's not past an image, as with a line break)
+        draft.overrides().keep(if format == Format::Image { overrides.unlinked() } else { overrides });
+    }
+    Some(Formatted::Done(data))
 }
-
-// __dom.editInsertFragment(hostNid, anchorNid, anchorOffset, focusNid, focusOffset, fragmentNid, steps, pasted) -> as
+// __dom.editInsertFragment(hostNid, anchorNid, anchorOffset, focusNid, focusOffset, fragmentNid, steps) -> as
 // `editCommand` answers (`input` fired; its `data` none), or undefined where nothing goes in: the children of `fragment`, a
 // document fragment of the document's, at the start of the selection in the editing host `host` (the Editing draft's
-// insertHTML: the selection deleted before the fragment is made, in the place that left), the caret after the last of
-// them (`Edit::fragment`) — where the draft says; `pasted`, which it does not, at the end of what the last holds: Chrome,
-// Firefox.
+// insertHTML: the selection deleted before the fragment is made, in the place that left: `Draft::fragment`), the caret at
+// the end of what the last of them holds (Chrome, Firefox and web-platform-tests, where the draft has it after that).
 fn edit_insert_fragment(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let (Some(host), Some(anchor), Some(focus), Some(fragment)) = (crate::dom::nid_arg(scope, &args, 0), crate::dom::nid_arg(scope, &args, 1), crate::dom::nid_arg(scope, &args, 3), crate::dom::nid_arg(scope, &args, 5)) else { return };
     let (ao, fo) = (args.get(2).uint32_value(scope).unwrap_or(0), args.get(4).uint32_value(scope).unwrap_or(0));
@@ -1039,18 +1129,22 @@ fn edit_insert_fragment(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
     if kids.is_empty() {
         return;
     }
-    let pasted = args.get(7).is_true();
     let mut descendants = Vec::new();
     let mut stack: Vec<NodeId> = kids.iter().rev().copied().collect();
     while let Some(id) = stack.pop() {
         descendants.push(id);
         stack.extend(arena.get(id).map_or(&[][..], |n| &n.children[..]).iter().rev());
     }
-    let (mut changes, mut copies, mut held) = (Vec::new(), Vec::new(), Vec::new());
-    let mut edit = Edit { cid, caller, steps, host, changes: &mut changes, copies: &mut copies, held: &mut held };
-    let caret = match edit.fragment(scope, range.0, &kids, &descendants) {
-        Some((node, offset)) if pasted => {
-            // (…what shows nothing told by the styles the pasted nodes have: they are styled first — a paste, no keystroke)
+    let (mut changes, mut copies, mut written, mut held) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let edit = Edit { cid, caller, steps, host, changes: &mut changes, copies: &mut copies, written: &mut written, held: &mut held };
+    let doc = crate::dom::node_document(scope, host);
+    let settings = doc.and_then(|doc| crate::dom::dom(scope).arena.document_states.editing(doc)).cloned().unwrap_or_default();
+    let mut draft = Draft::new(edit, (range.0, range.0), &settings);
+    let done = draft.fragment(scope, &kids, &descendants);
+    let ((node, offset), _) = draft.range();
+    let caret = match done {
+        Some(()) => {
+            // (…what shows nothing told by the styles the nodes have: they are styled first — markup, no keystroke)
             let place = crate::rendered::with_engine_in(scope, cid, |engine, arena, now| {
                 engine.flush(arena, now);
                 let before = arena.get(node).map_or(&[][..], |n| &n.children[..(offset as usize).min(n.children.len())]);
@@ -1059,13 +1153,22 @@ fn edit_insert_fragment(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCall
             let (node, offset) = place.flatten().unwrap_or((node, offset));
             Caret::At(node, offset)
         }
-        Some((node, offset)) => Caret::At(node, offset),
         None if crate::dom::dom(scope).clone_exception.is_some() => Caret::Keep,
         None => return,
     };
-    answer_edit(scope, &mut rv, cid, true, None, "", caret, &[], &copies, &changes, held);
+    answer_edit(scope, &mut rv, cid, true, None, caret, &written, &copies, &changes, held);
 }
 
+// What the engine's own typing and deleting made (editing_insert.rs `Inserted`), answered as `editCommand` answers.
+pub(crate) fn answer_made(scope: &mut v8::PinScope<'_, '_>, rv: &mut v8::ReturnValue<'_, v8::Value>, fire: bool, data: Option<&[u16]>, made: crate::editing_insert::Inserted) {
+    let caret = made.place();
+    answer_edit(scope, rv, made.cid, fire, data, caret, &made.written, &made.copies, &made.changes, made.held);
+}
+impl crate::editing_insert::Inserted {
+    fn place(&self) -> Caret {
+        self.caret.map_or(Caret::Keep, |(node, offset)| Caret::Moved(node, offset))
+    }
+}
 // (…what `editCommand` answers)
 #[allow(clippy::too_many_arguments)]
 fn answer_edit(
@@ -1074,9 +1177,8 @@ fn answer_edit(
     cid: i32,
     fire: bool,
     data: Option<&[u16]>,
-    align: &str,
     caret: Caret,
-    styled: &[NodeId],
+    written: &[crate::attributes::Changed],
     copies: &crate::cloning::BindingsSteps,
     changes: &[crate::mutation::Change],
     held: Vec<v8::cppgc::Persistent<crate::node_handle::NodeHandle>>,
@@ -1084,7 +1186,6 @@ fn answer_edit(
     let mut out: Vec<v8::Local<'_, v8::Value>> = vec![
         v8::Boolean::new(scope, fire).into(),
         data_value(scope, data),
-        str_value(scope, align),
     ];
     let places: Vec<(NodeId, u32)> = match caret {
         Caret::Keep => {
@@ -1111,11 +1212,12 @@ fn answer_edit(
         }
         out.push(v8::Integer::new_from_unsigned(scope, offset).into());
     }
-    out.push(v8::Integer::new_from_unsigned(scope, styled.len() as u32).into());
-    let styled = crate::dom::nodes_value(scope, cid, styled);
-    let Ok(styled) = v8::Local::<v8::Array>::try_from(styled) else { return };
-    for k in 0..styled.length() {
-        out.push(styled.get_index(scope, k).unwrap_or_else(|| v8::null(scope).into()));
+    out.push(v8::Integer::new_from_unsigned(scope, written.len() as u32).into());
+    let elements: Vec<NodeId> = written.iter().map(|w| w.element).collect();
+    let Ok(elements) = v8::Local::<v8::Array>::try_from(crate::dom::nodes_value(scope, cid, &elements)) else { return };
+    for (k, changed) in written.iter().enumerate() {
+        out.push(elements.get_index(scope, k as u32).unwrap_or_else(|| v8::null(scope).into()));
+        out.push(crate::attributes::changed_value(scope, changed));
     }
     out.push(v8::Integer::new_from_unsigned(scope, copies.len() as u32).into());
     out.extend(crate::cloning::bindings_value(scope, cid, copies));
@@ -1189,64 +1291,6 @@ fn paste_removals_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     rv.set(v8::Array::new_with_elements(scope, &out).into());
 }
 
-// A command's result: whether `input` fires for it, where the selection goes, and the elements whose CSS the bindings
-// set. None where a change could not be made (a node factory's exception, the page's).
-type Done = Option<(bool, Caret, Vec<NodeId>)>;
-
-// The block container holding the selection's start (editing.rs `edit_ancestor`), entering an element start's child at
-// its offset with `descend`.
-fn selection_block(arena: &RealmArena, host: NodeId, (node, offset): (NodeId, u32), descend: bool) -> Option<NodeId> {
-    crate::editing::block_container_of(arena, host, node, offset, descend)
-}
-
-// insertOrderedList / insertUnorderedList: in a list item of a list of `tag`, the list toggled off — each item's
-// children lifted out in its place; of the other kind, the list retagged; in none, the block holding the caret (the
-// host's inline content where it has none) wrapped in a list of one item, the caret at its end.
-// The selection a block command leaves: the range it was asked with, kept — the nodes of its boundary points were moved,
-// not made again — a point in an element the command replaced (`from`) in the one that took its children (`to`). (The
-// execCommand draft's "record the values" / "restore the values" around a block's children; Chrome and Firefox keep
-// `[foo]` selected through `insertOrderedList`.)
-fn kept((start, end): ((NodeId, u32), (NodeId, u32)), from: NodeId, to: NodeId) -> Caret {
-    let at = |n: NodeId| if n == from { to } else { n };
-    Caret::Around(at(start.0), start.1, at(end.0), end.1)
-}
-fn list(scope: &mut v8::PinScope<'_, '_>, edit: &mut Edit<'_, '_>, range: ((NodeId, u32), (NodeId, u32)), tag: &str) -> Done {
-    let (node, offset) = range.0;
-    let arena = realm(scope, edit.cid);
-    let item = crate::editing::list_item_of(arena, edit.host, node, offset);
-    if let Some(item) = item {
-        let list = arena.parent_of(item)?;
-        let parent = arena.parent_of(list)?;
-        if tag_is(arena, list, tag) {
-            let items = arena.get(list)?.children.to_vec();
-            // (…a point in an item or in the list itself has nowhere of its own to be kept)
-            let inside = |n: NodeId| n == list || items.contains(&n);
-            let caret = if inside(range.0 .0) || inside(range.1 .0) { Caret::Keep } else { kept(range, list, list) };
-            for i in items {
-                let kids = realm(scope, edit.cid).get(i).map_or_else(Vec::new, |n| n.children.to_vec());
-                edit.move_before(scope, parent, &kids, Some(list))?;
-            }
-            edit.remove(scope, list)?;
-            return Some((true, caret, Vec::new()));
-        }
-        let kids = arena.get(list)?.children.to_vec();
-        let retagged = edit.element(scope, list, tag);
-        edit.move_into(scope, retagged, &kids)?;
-        edit.replace(scope, list, retagged)?;
-        return Some((true, kept(range, list, retagged), Vec::new()));
-    }
-    let block = selection_block(arena, edit.host, (node, offset), false).unwrap_or(edit.host);
-    let (item, list) = (edit.element(scope, block, "li"), edit.element(scope, block, tag));
-    edit.insert(scope, list, &[item], None)?;
-    let kids = realm(scope, edit.cid).get(block)?.children.to_vec();
-    edit.move_into(scope, item, &kids)?;
-    if block == edit.host {
-        edit.insert(scope, block, &[list], None)?;
-    } else {
-        edit.replace(scope, block, list)?;
-    }
-    Some((true, kept(range, block, item), Vec::new()))
-}
 // The `fontSize` command's value as the legacy font size it sets (execCommand draft, "The fontSize command"): "If value
 // is not a valid floating point number, and would not be a valid floating point number if a single leading "+"
 // character were stripped, return false." — then its sign taken off as the mode, "the rules for parsing non-negative
@@ -1289,192 +1333,6 @@ fn valid_float(s: &str) -> bool {
         }
         None => rest.is_empty(),
     }
-}
-
-// The selected text wrapped innermost — each text node the range covers split at the slice's edges, the slice moved
-// into a new `tag` element (with `attribute` set: a link's `href`, a span's `style`) where it was, so chained commands nest — `exclusive` (superscript and
-// subscript) first unwrapping a conflicting element that wraps the selected text alone; the selection around a single
-// wrapped run. `input` only where it wrapped any, as Chrome.
-fn wrap(scope: &mut v8::PinScope<'_, '_>, edit: &mut Edit<'_, '_>, (start, end): ((NodeId, u32), (NodeId, u32)), tag: &str, exclusive: Option<&str>, attribute: Option<(&str, &[u16])>, in_text: bool) -> Done {
-    if start == end {
-        return Some((false, Caret::Keep, Vec::new()));
-    }
-    let runs = realm(scope, edit.cid).covered_text(start, end);
-    let mut targets = Vec::with_capacity(runs.len());
-    for (node, from, to) in runs {
-        let len = realm(scope, edit.cid).get(node).map_or(0, |n| n.data.len() as u32);
-        if to < len {
-            edit.split_at(scope, (node, to))?;
-        }
-        let target = if from > 0 { edit.split_at(scope, (node, from))?.1? } else { node };
-        targets.push(target);
-    }
-    let selected: rustc_hash::FxHashSet<NodeId> = if exclusive.is_some() { targets.iter().copied().collect() } else { Default::default() };
-    let mut wrappers = Vec::with_capacity(targets.len());
-    for &t in &targets {
-        if let Some(other) = exclusive {
-            unwrap_exclusive(scope, edit, t, other, &selected)?;
-        }
-        let parent = realm(scope, edit.cid).parent_of(t)?;
-        let wrapper = edit.element(scope, parent, tag);
-        if let Some((name, units)) = attribute {
-            let lossy = String::from_utf16_lossy(units);
-            let exact = if lossy.encode_utf16().eq(units.iter().copied()) { Vec::new() } else { vec![(name.to_owned(), units.to_vec())] };
-            crate::dom::replace_attributes(scope, edit.cid, wrapper, vec![(name.to_owned(), lossy)], exact, None);
-        }
-        edit.insert(scope, parent, &[wrapper], Some(t))?;
-        edit.move_into(scope, wrapper, &[t])?;
-        wrappers.push(wrapper);
-    }
-    let caret = match wrappers.as_slice() {
-        // (…the selection in the text it wrapped, where the command leaves it there: `fontSize`, Chrome and Firefox)
-        [..] if in_text && !targets.is_empty() => {
-            let (first, last) = (targets[0], targets[targets.len() - 1]);
-            let end = realm(scope, edit.cid).get(last).map_or(0, |n| n.data.len() as u32);
-            Caret::Around(first, 0, last, end)
-        }
-        [only] => {
-            let arena = realm(scope, edit.cid);
-            let parent = arena.parent_of(*only)?;
-            let at = arena.child_index(*only) as u32;
-            Caret::Around(parent, at, parent, at + 1)
-        }
-        _ => Caret::Keep,
-    };
-    Some((!wrappers.is_empty(), caret, Vec::new()))
-}
-// …the element of `other` immediately around `text` — not the host — unwrapped where every text it holds that shows any
-// is selected (`targets`); one that also formats unselected text is left (a slice-scoped unwrap is editing backlog).
-fn unwrap_exclusive(scope: &mut v8::PinScope<'_, '_>, edit: &mut Edit<'_, '_>, text: NodeId, other: &str, targets: &rustc_hash::FxHashSet<NodeId>) -> Option<()> {
-    let arena = realm(scope, edit.cid);
-    let Some(conflict) = arena.parent_of(text).filter(|&p| p != edit.host && tag_is(arena, p, other)) else { return Some(()) };
-    let mut stack = vec![conflict];
-    while let Some(n) = stack.pop() {
-        let d = arena.get(n)?;
-        if d.kind == NodeKind::Text && !d.data.is_empty() && !targets.contains(&n) {
-            return Some(());
-        }
-        stack.extend(d.children.iter());
-    }
-    let (parent, kids) = (arena.parent_of(conflict)?, arena.get(conflict)?.children.to_vec());
-    edit.move_before(scope, parent, &kids, Some(conflict))?;
-    edit.remove(scope, conflict)
-}
-
-// The justify commands' block — the block holding the selection, or, the host's inline content where it has none, a
-// `<div>` wrapped around that, the caret at its start — answered for its `text-align`.
-fn justify(scope: &mut v8::PinScope<'_, '_>, edit: &mut Edit<'_, '_>, start: (NodeId, u32)) -> Done {
-    let arena = realm(scope, edit.cid);
-    if let Some(block) = selection_block(arena, edit.host, start, true).filter(|&b| b != edit.host) {
-        return Some((true, Caret::Keep, vec![block]));
-    }
-    let kids = arena.get(edit.host)?.children.to_vec();
-    let div = edit.element(scope, edit.host, "div");
-    edit.move_into(scope, div, &kids)?;
-    edit.insert(scope, edit.host, &[div], None)?;
-    Some((true, Caret::At(div, 0), vec![div]))
-}
-
-// indent: the block holding the selection wrapped in a `<blockquote>` — the host's content where it is the host.
-fn indent(scope: &mut v8::PinScope<'_, '_>, edit: &mut Edit<'_, '_>, start: (NodeId, u32)) -> Done {
-    let arena = realm(scope, edit.cid);
-    let block = selection_block(arena, edit.host, start, true).filter(|&b| b != edit.host);
-    let quote = edit.element(scope, edit.host, "blockquote");
-    match block {
-        Some(block) => {
-            let parent = realm(scope, edit.cid).parent_of(block)?;
-            edit.insert(scope, parent, &[quote], Some(block))?;
-            edit.move_into(scope, quote, &[block])?;
-        }
-        None => {
-            let kids = realm(scope, edit.cid).get(edit.host)?.children.to_vec();
-            edit.move_into(scope, quote, &kids)?;
-            edit.insert(scope, edit.host, &[quote], None)?;
-        }
-    }
-    Some((true, Caret::Keep, Vec::new()))
-}
-// outdent: the nearest `<blockquote>` at or above the block holding the selection unwrapped — its children lifted out
-// in its place — so an indent and an outdent give the tree back.
-fn outdent(scope: &mut v8::PinScope<'_, '_>, edit: &mut Edit<'_, '_>, start: (NodeId, u32)) -> Done {
-    let arena = realm(scope, edit.cid);
-    let quote = selection_block(arena, edit.host, start, true).and_then(|b| crate::editing::blockquote_of(arena, edit.host, b));
-    if let Some(quote) = quote {
-        let (parent, kids) = (arena.parent_of(quote)?, arena.get(quote)?.children.to_vec());
-        edit.move_before(scope, parent, &kids, Some(quote))?;
-        edit.remove(scope, quote)?;
-    }
-    Some((true, Caret::Keep, Vec::new()))
-}
-
-// unlink: every `<a>` the selection touches — those in the range, and those it starts in, short of the host — unwrapped,
-// its children lifted out in its place.
-fn unlink(scope: &mut v8::PinScope<'_, '_>, edit: &mut Edit<'_, '_>, (start, end): ((NodeId, u32), (NodeId, u32))) -> Done {
-    let arena = realm(scope, edit.cid);
-    let common = crate::ranges::common_ancestor(arena, start.0, end.0);
-    let root = if arena.is_element(common) { common } else { arena.parent_of(common).unwrap_or(common) };
-    let intersects = |n: NodeId| {
-        let Some(parent) = arena.parent_of(n) else { return true };
-        let at = arena.child_index(n) as u32;
-        crate::ranges::compare_points(arena, start, (parent, at + 1)) == Some(std::cmp::Ordering::Less)
-            && crate::ranges::compare_points(arena, end, (parent, at)) == Some(std::cmp::Ordering::Greater)
-    };
-    let mut anchors = Vec::new();
-    let mut stack = vec![root];
-    while let Some(n) = stack.pop() {
-        let Some(d) = arena.get(n) else { continue };
-        if tag_is(arena, n, "a") && intersects(n) {
-            anchors.push(n);
-        }
-        stack.extend(d.children.iter().rev());
-    }
-    let mut at = Some(start.0);
-    while let Some(n) = at.filter(|&n| n != edit.host) {
-        if tag_is(arena, n, "a") && !anchors.contains(&n) {
-            anchors.push(n);
-        }
-        at = arena.parent_of(n);
-    }
-    for a in anchors {
-        let arena = realm(scope, edit.cid);
-        let (Some(parent), Some(kids)) = (arena.parent_of(a), arena.get(a).map(|n| n.children.to_vec())) else { continue };
-        edit.move_before(scope, parent, &kids, Some(a))?;
-        edit.remove(scope, a)?;
-    }
-    Some((true, Caret::Keep, Vec::new()))
-}
-
-// insertHorizontalRule: the selection's contents deleted, an `<hr>` where that left the range — inside a text there, the
-// text split at it — and the caret after it.
-fn horizontal_rule<'s>(scope: &mut v8::PinScope<'s, '_>, edit: &mut Edit<'s, '_>, (start, end): ((NodeId, u32), (NodeId, u32))) -> Done {
-    let arena = realm(scope, edit.cid);
-    let place = if start != end {
-        // (…where DOM "delete the contents" leaves the range: after the start's highest ancestor the end is not in)
-        let mut reference = None;
-        if !crate::editing::within(arena, start.0, end.0) {
-            let mut at = start.0;
-            while let Some(p) = arena.parent_of(at).filter(|&p| !crate::editing::within(arena, p, end.0)) {
-                at = p;
-            }
-            reference = Some(at);
-        }
-        let (made, _) = crate::range_contents::delete(scope, edit.cid, edit.caller, edit.steps, start.0, start.1, end.0, end.1)?;
-        edit.changes.extend(made);
-        match reference {
-            Some(r) => {
-                let arena = realm(scope, edit.cid);
-                (arena.parent_of(r)?, arena.child_index(r) as u32 + 1)
-            }
-            None => start,
-        }
-    } else {
-        start
-    };
-    let (parent, before) = edit.split_at(scope, place)?;
-    let rule = edit.element(scope, parent, "hr");
-    edit.insert(scope, parent, &[rule], before)?;
-    let at = realm(scope, edit.cid).child_index(rule) as u32 + 1;
-    Some((true, Caret::At(parent, at), Vec::new()))
 }
 
 #[cfg(test)]

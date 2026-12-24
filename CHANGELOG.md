@@ -34,6 +34,29 @@
 - **`<frameset>`** lays its frames out by its `rows` and `cols`, nested ones and the room of their borders included.
 - `<meta name=color-scheme>` is read: a page it says is dark has a dark canvas and dark system colours.
 
+### Editing
+
+- **`document.execCommand` carries out the formatting commands**, over any selection, as Chrome and Firefox do where they
+  agree and by the execCommand draft where they differ: `bold` and the other inline styles, `foreColor` / `hiliteColor` /
+  `fontName` / `fontSize`, `createLink` / `unlink`, lists, `indent` / `outdent`, the `justify…` commands, `formatBlock`,
+  `removeFormat`, `insertHorizontalRule` and `insertImage`, with `styleWithCSS` and `defaultParagraphSeparator`. A style
+  turned on with nothing selected applies to what is typed next, and `queryCommandState` / `Value` / `Indeterm` agree with
+  it all.
+- What a command leaves behind is the browsers' markup: `createLink` and `unlink` leave the rest of a link as it was, a
+  second colour or size goes on the `<font>` or `<span>` that is there, an alignment on the paragraph itself, a list
+  toggled off leaves bare lines, and `outdent` takes a `<blockquote>` off whatever its attributes.
+- **A space typed beside an element is a no-break space** (`<a>link</a>&nbsp;x`), as Chrome and Firefox have it: match
+  such text by `have_text`, which takes it for a space, rather than by its HTML.
+- **Enter in an editor's own text makes two paragraphs** (`foo|bar` is `<div>foo</div><div>bar</div>`, as in Firefox;
+  Chrome leaves the first line bare), a line break in a `plaintext-only` one, and a paragraph split in two no longer
+  repeats its `id`.
+- **Backspace and Delete between blocks** join two of the same kind whole and otherwise the first line alone, keep the
+  `white-space` and styles of what they move, delete a run of collapsed spaces as the one space it shows as, and empty
+  the table cells a selection spans without removing them. Delete takes a whole user-perceived character.
+- `insertHTML` and `insertImage` put what they insert outside the inline styles at the caret, a list inserted in a list item
+  becomes its siblings, and a selection a script sets in an editing host focuses that host. On an XML document the editing
+  APIs throw an `InvalidStateError`.
+
 ### Layout
 
 - **Vertical writing modes** (`writing-mode: vertical-rl` / `vertical-lr`), boxes of another writing mode than their

@@ -265,7 +265,7 @@ impl StyleSlot {
 pub(crate) struct StyleEngine {
     // (…the faces of the realm it styles, which its font metrics read)
     faces: crate::walk::SharedFaces,
-    lock: SharedRwLock,
+    pub(crate) lock: SharedRwLock,
     stylist: Stylist,
     url: UrlExtraData,
     quirks: QuirksMode,
@@ -310,6 +310,9 @@ pub(crate) struct StyleEngine {
     // as it was then: where it began, and how many of its elements were looked at.
     scanned_epoch: u64,
     scanned_marks: (u64, usize),
+    // …and whether they are left as they were compared for now: an editing command's questions, between its own changes,
+    // which move none a style it asks of reads (editing_draft.rs `ask`) — the flush after it looks.
+    pub(crate) states_held: bool,
     // What the user-agent sheet adds in an HTML document and in quirks mode (`StyleLock::ua_sheets`).
     html_sheet: ModeSheet,
     quirks_sheet: ModeSheet,
@@ -746,6 +749,7 @@ impl StyleEngine {
             relative_host: false,
             relative_structure: false,
             scanned_epoch: u64::MAX,
+            states_held: false,
             scanned_marks: (0, 0),
             html_sheet: ModeSheet::new(ua.html),
             quirks_sheet: ModeSheet::new(ua.quirks),
@@ -1455,7 +1459,7 @@ impl StyleEngine {
     // ancestors and the labeled controls that followed them (`PointerMarks`) — a click's or a hover's look at
     // a 2000-element page is a look at a dozen — and among every element otherwise.
     fn snapshot_moved_states(&mut self, arena: &RealmArena) {
-        if self.scanned_epoch == arena.state_epoch {
+        if self.scanned_epoch == arena.state_epoch || self.states_held {
             return;
         }
         let marks = &arena.pointer_marks;
@@ -3299,12 +3303,32 @@ impl StyleEngine {
     // The style `getComputedStyle` reads of `id` — or of its `pseudo`-element — brought up to date: one not rendered
     // has the style it would have (`undisplayed_style`); None for an element not in the document.
     pub(crate) fn computed_style(&mut self, arena: &RealmArena, id: NodeId, pseudo: Option<&str>, now_ms: f64) -> Option<Arc<ComputedValues>> {
-        self.flush(arena, now_ms);
+        if !self.stands(arena, id, now_ms) {
+            self.flush(arena, now_ms);
+        }
         let primary = primary_style(arena, id).or_else(|| self.undisplayed_style(arena, id))?;
         match pseudo {
             None => Some(primary),
             Some(pseudo) => self.pseudo_style(arena, id, pseudo_named(pseudo), &primary),
         }
+    }
+    // Whether, while the states are held (`states_held`), what was written since the last flush leaves `id`'s style as it is
+    // — or, one put in since, to be resolved on its own: nothing is to restyle it or an element above it, so an editing
+    // command's question between two of its changes costs no visit of the page.
+    fn stands(&self, arena: &RealmArena, id: NodeId, now_ms: f64) -> bool {
+        if !self.states_held || self.styled.is_none() || self.restyle_all || self.rules_changed || !self.snapshots.is_empty() || !self.animated_to(now_ms) {
+            return false;
+        }
+        in_arena(arena, self, || {
+            let mut styled = false;
+            let mut chain = std::iter::successors(Some(StyleNode::new(arena, id)), TElement::traversal_parent);
+            let unmoved = chain.all(|el| {
+                let data = el.borrow_data();
+                styled |= data.is_some();
+                data.map_or(!styled, |data| data.hint.is_empty())
+            });
+            styled && unmoved
+        })
     }
     // …and a longhand's computed value in it, serialized.
     pub(crate) fn longhand_value(&self, arena: &RealmArena, id: NodeId, style: &ComputedValues, longhand: PropertyDeclarationId) -> String {

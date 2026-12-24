@@ -410,13 +410,18 @@ fn attr_write(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
         }
     };
     let Some(changed) = change(scope, cid, caller, element, id, &key, value.as_deref(), record) else { return };
-    let (steps, old, local) = changed;
-    // (…what the element shows, and what is inside it — a `class` or `style` written, or an attribute a selector reads,
-    // reaches what is measured inside it too — moved in the realm whose tree it is in, and the change observable there and
-    // in the calling realm, whose memos of that tree key on its own generations: a script's write, not one a step of the
-    // engine's makes inside it — a type change's value, a parser's details closed — which the change around it covers)
-    // …and a `<picture>`'s `<source>` that selects or sizes its images each sibling `<img>`'s box, which its dimension
-    // attributes map onto (`STEP_PICTURE`).
+    noted(scope, cid, caller, id, changed.0);
+    let changed = Changed { element: id, steps: changed.0, key, old: changed.1, local: changed.2 };
+    let value = changed_value(scope, &changed);
+    rv.set(value);
+}
+// (…what the element shows, and what is inside it — a `class` or `style` written, or an attribute a selector reads,
+// reaches what is measured inside it too — moved in the realm whose tree it is in, and the change observable there and
+// in the calling realm, whose memos of that tree key on its own generations: a script's write, not one a step of the
+// engine's makes inside it — a type change's value, a parser's details closed — which the change around it covers)
+// …and a `<picture>`'s `<source>` that selects or sizes its images each sibling `<img>`'s box, which its dimension
+// attributes map onto (`STEP_PICTURE`).
+fn noted(scope: &mut v8::PinScope<'_, '_>, cid: i32, caller: i32, id: NodeId, steps: u32) {
     let arena = realm(scope, cid);
     let images = if steps & STEP_PICTURE != 0 {
         let siblings = arena.parent_of(id).and_then(|p| arena.get(p)).map_or(&[][..], |p| &p.children[..]);
@@ -433,11 +438,41 @@ fn attr_write(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
     if caller != cid {
         realm(scope, caller).note_state_changed();
     }
-    let key_value = v8::String::new(scope, &key).map_or_else(|| v8::undefined(scope).into(), Into::into);
-    let old_value = units_or_null(scope, old.as_deref());
-    let local_value = v8::String::new(scope, &local).map_or_else(|| v8::undefined(scope).into(), Into::into);
-    let values = [v8::Integer::new_from_unsigned(scope, steps).into(), key_value, old_value, local_value];
-    rv.set(v8::Array::new_with_elements(scope, &values).into());
+}
+// An attribute's change as the bindings finish it (dom-nodes.js `attributeChanged`): `[steps, key, old | null, local]`.
+pub(crate) struct Changed {
+    pub(crate) element: NodeId,
+    steps: u32,
+    key: String,
+    old: Option<Vec<u16>>,
+    local: String,
+}
+pub(crate) fn changed_value<'s>(scope: &mut v8::PinScope<'s, '_>, changed: &Changed) -> v8::Local<'s, v8::Value> {
+    let key = v8::String::new(scope, &changed.key).map_or_else(|| v8::undefined(scope).into(), Into::into);
+    let old = units_or_null(scope, changed.old.as_deref());
+    let local = v8::String::new(scope, &changed.local).map_or_else(|| v8::undefined(scope).into(), Into::into);
+    let values = [v8::Integer::new_from_unsigned(scope, changed.steps).into(), key, old, local];
+    v8::Array::new_with_elements(scope, &values).into()
+}
+// The attribute under `key` of `id` set to `value`, or removed, by an algorithm of the engine's own a script asked (an
+// editing command) — a new one in a namespace with `record` — as a script's own write is: what the bindings finish, none
+// for a removal of none.
+pub(crate) fn write(scope: &mut v8::PinScope<'_, '_>, cid: i32, caller: i32, id: NodeId, key: &str, value: Option<&[u16]>, record: Option<(Vec<u16>, Vec<u16>)>) -> Option<Changed> {
+    let element = crate::dom::node_value(scope, Some(id));
+    if element.is_null() {
+        return None;
+    }
+    let (steps, old, local) = change(scope, cid, caller, element, id, key, value, record)?;
+    noted(scope, cid, caller, id, steps);
+    Some(Changed { element: id, steps, key: key.to_owned(), old, local })
+}
+// Each attribute of `id`: its key, its value as the page wrote it, and its record where it is in a namespace.
+#[allow(clippy::type_complexity)]
+pub(crate) fn all_of(arena: &RealmArena, id: NodeId) -> Vec<(String, Vec<u16>, Option<(Vec<u16>, Vec<u16>)>)> {
+    let Some(n) = arena.get(id) else { return Vec::new() };
+    let units = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+    let record = |key: &str| Some(n.attribute_name(key)).filter(|(ns, _)| !ns.is_empty()).map(|(ns, local)| (units(ns), units(local)));
+    n.attributes.iter().map(|(key, _)| (key.to_string(), n.attr_units(key).map_or_else(Vec::new, |u| u.into_owned()), record(key))).collect()
 }
 
 // The attribute `name` in no namespace of `id` removed by an algorithm of the engine's own (a parser's insertion steps

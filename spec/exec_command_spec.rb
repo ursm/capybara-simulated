@@ -3,11 +3,9 @@
 require 'capybara/simulated'
 require_relative 'support/session_teardown'
 
-# `document.execCommand`'s editing commands in an editing host are the engine's edit (editing_commands.rs `editCommand`):
-# a list toggled, retagged or wrapped; the selected text wrapped innermost (superscript and subscript exclusive), a link,
-# a styled span; a block indented, outdented, aligned or its style cleared; a horizontal rule at the caret; the links
-# the selection touches unwrapped — each the plain shape the driver has made of it (the Editing spec's styling
-# algorithm is backlog), with the selection it leaves and the `input` it fires.
+# `document.execCommand`'s editing commands in an editing host are the engine's edit (editing_commands.rs `editCommand`), by
+# the execCommand draft's algorithms (exec_command_draft_spec.rb): here the shape each leaves, with the selection it leaves
+# and the `input` it fires.
 RSpec.describe 'execCommand in an editing host' do
   cases = [
     ['abcd', 't', 1, 3, ['bold']], ['abcd', 't', 1, 3, ['bold', 'italic']], ['ab<b>cd</b>ef', 'b', 0, 2, ['italic']],
@@ -48,24 +46,24 @@ RSpec.describe 'execCommand in an editing host' do
       JS
     }
     expect(got).to eq([
-      ['a<b>bc</b>d', 'DIV@1-DIV@2', 'formatBold'],
-      ['a<b><i>bc</i></b>d', 'B@0-B@1', 'formatBold,formatItalic'],
-      ['ab<b><i>cd</i></b>ef', 'B@0-B@1', 'formatItalic'],
-      # (…a list command keeps the selection where it was, in the text it moved: Chrome, Firefox)
+      ['a<b>bc</b>d', '"bc"@0-"bc"@2', 'formatBold'],
+      ['a<b><i>bc</i></b>d', '"bc"@0-"bc"@2', 'formatBold,formatItalic'],
+      ['ab<b><i>cd</i></b>ef', '"cd"@0-"cd"@2', 'formatItalic'],
       ['<ol><li>one</li></ol><p>two</p>', '"one"@1-"one"@1', 'insertOrderedList'],
       ['a', '"a"@0-"a"@0', 'insertOrderedList'],
       ['<ul><li>a</li></ul>', '"a"@0-"a"@0', 'insertUnorderedList'],
       ['<ul><li>abc</li></ul>', '"abc"@1-"abc"@1', 'insertUnorderedList'],
-      ['<blockquote><p>x</p></blockquote>', 'DIV@1-DIV@1', 'formatIndent'],
-      ['<p>x</p>', 'DIV@1-DIV@1', 'formatIndent,formatOutdent'],
-      ['<blockquote>abc</blockquote>', 'DIV@0-DIV@0', 'formatIndent'],
-      ['<a href="http://x/">abc</a>', 'DIV@0-DIV@1', 'insertLink=http://x/'],
-      ['abcd', 'DIV@1-DIV@1', ''],
-      ['a<sub>bc</sub>d', 'DIV@1-DIV@2', 'formatSuperscript,formatSubscript'],
-      ['a<span style="color: red;">bc</span>d', 'DIV@1-DIV@2', 'formatFontColor=rgb(255, 0, 0)'],
+      ['<blockquote><p>x</p></blockquote>', '"x"@0-"x"@0', 'formatIndent'],
+      ['<p>x</p>', '"x"@0-"x"@0', 'formatIndent,formatOutdent'],
+      ['<blockquote>abc</blockquote>', '"abc"@0-"abc"@0', 'formatIndent'],
+      ['<a href="http://x/">abc</a>', '"abc"@0-"abc"@3', 'insertLink=http://x/'],
+      ['<a href="#">a</a>b<a href="#">c</a>d', '"b"@0-"b"@1', ''],
+      ['a<sub>bc</sub>d', '"bc"@0-"bc"@2', 'formatSuperscript,formatSubscript'],
+      ['a<font color="#ff0000">bc</font>d', '"bc"@0-"bc"@2', 'formatFontColor=rgb(255, 0, 0)'],
+      # (…as Chrome styles it, where Firefox gives it an `align`)
       ['<p style="text-align: center;">abc</p>', '"abc"@1-"abc"@1', 'formatJustifyCenter'],
-      ['<div style="text-align: right;">abc</div>', 'DIV@0-DIV@0', 'formatJustifyRight'],
-      ['<p style="">abc</p>', '"abc"@1-"abc"@1', 'formatRemove'],
+      ['<div style="text-align: right;">abc</div>', '"abc"@1-"abc"@1', 'formatJustifyRight'],
+      ['<p style="color:red">abc</p>', '"abc"@1-"abc"@1', ''],
       ['ab<hr>cd', 'DIV@2-DIV@2', 'insertHorizontalRule'],
       ['a<hr>d', 'DIV@2-DIV@2', 'insertHorizontalRule'],
       ['<p>a</p><p>b</p>', '"a"@0-"a"@0', '']
@@ -117,9 +115,9 @@ RSpec.describe 'execCommand in an editing host' do
       [false, 'abc', 'out', ''],
       [false, 'abc', 'out', ''],
       [true, 'a<b>bc</b>', 'out', 'c:DIV+1-0 c:#text+0-0 c:DIV+1-0 c:DIV+0-1 c:B+1-0'],
-      [true, '<span style="color: red;">abc</span>', 'out', 'c:DIV+1-0 c:DIV+0-1 c:SPAN+1-0'],
-      [true, "<a href=\"\u{FFFD}z\">abc</a> (href exact)", 'out', 'c:DIV+1-0 c:DIV+0-1 c:A+1-0'],
-      [true, '<ol><li>a</li></ol>', 'out', 'c:UL+0-1 c:DIV+1-1']
+      [true, '<font color="#ff0000">abc</font>', 'out', 'c:DIV+1-0 c:DIV+0-1 c:FONT+1-0'],
+      [true, "<a href=\"\u{FFFD}z\">abc</a> (href exact)", 'out', 'c:DIV+1-0 c:DIV+0-1 c:A+1-0 a:A+0-0@href'],
+      [true, '<ol><li>a</li></ol>', 'out', 'c:DIV+1-0 c:UL+0-1 c:OL+1-0 c:DIV+0-1']
     ])
   end
 
@@ -148,9 +146,9 @@ RSpec.describe 'execCommand in an editing host' do
       })()
     JS
     expect(got).to eq([
-      'bold,BOLD,insertText,delete,copy,paste,selectAll',
+      'bold,BOLD,insertText,delete,copy,paste,styleWithCSS,selectAll',
       'selectAll',
-      'bold,BOLD,insertText,delete,copy,paste,selectAll',
+      'bold,BOLD,insertText,delete,copy,paste,styleWithCSS,selectAll',
       'insertText,delete,copy,paste,selectAll'
     ])
   end
@@ -176,8 +174,9 @@ RSpec.describe 'execCommand in an editing host' do
   end
 
   # A colour or a font the style attribute refuses styles nothing: no span, the `input` alone where a selection was —
-  # the DOM as it was (Chrome: true, `hi`), and no `input` at a caret. A quirks document parses the colour in its mode: a hashless hex is one there.
-  it "makes no span of a value that styles nothing, and takes a quirks document's hashless colour" do
+  # the DOM as it was (Chrome: true, `hi`), and no `input` at a caret. A hashless hex is a colour, by
+  # its `#` in a document in standards mode (the draft, Chrome, Firefox).
+  it "makes no element of a value that styles nothing, and takes a hashless colour" do
     pick = lambda {|doctype|
       session = simulated_session(lambda {|_env|
         [200, {'content-type' => 'text/html'}, ["#{doctype}<meta charset=utf-8><div id=e contenteditable>hi</div>"]]
@@ -199,8 +198,8 @@ RSpec.describe 'execCommand in an editing host' do
         })()
       JS
     }
-    expect(pick.call('<!DOCTYPE html>')).to eq(['not a color', 'true', 'hi', 'a;color:red', 'true', 'hi', 'ff0000', 'true', 'hi', 'true'])
-    expect(pick.call('').last(3)).to eq(['true', '<span style="color: rgb(255, 0, 0);">hi</span>', 'true'])
+    expect(pick.call('<!DOCTYPE html>')).to eq(['not a color', 'true', 'hi', 'a;color:red', 'true', 'hi', 'rgb(255, 0, 0)', 'true', '<font color="#ff0000">hi</font>', 'true'])
+    expect(pick.call('').last(3)).to eq(['true', '<font color="#ff0000">hi</font>', 'true'])
   end
 
   # `insertHTML` into a text control types the markup's text — an input's `input` an insertText's, its data what went
