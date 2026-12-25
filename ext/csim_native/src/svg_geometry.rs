@@ -443,8 +443,8 @@ pub(crate) fn element_transform(arena: &RealmArena, id: NodeId, n: &NodeData, s:
     // Firefox)
     let [x, y] = match &*n.local_name {
         _ if matches!(b.transform_box, TransformBox::ViewBox) => [0.0; 2],
-        "use" => [("x", 0), ("y", 1)].map(|(name, axis)| attr_length(arena, n, Some(s), name, vp[axis]).unwrap_or(0.0)),
-        "svg" => {
+        "use" => use_origin(arena, n, Some(s), vp),
+        "svg" | "symbol" => {
             let [x, y, ..] = inner_viewport(arena, n, Some(s), vp);
             [x, y]
         }
@@ -515,23 +515,17 @@ fn content_box_in(arena: &RealmArena, svg: NodeId, frame: Frame) -> Option<[f64;
     let e = crate::geometry::edges(arena, svg).unwrap_or([0.0; 12]);
     Some([x + e[7] + e[3], y + e[4] + e[0], (w - e[5] - e[7] - e[1] - e[3]).max(0.0), (h - e[4] - e[6] - e[0] - e[2]).max(0.0)])
 }
-// An inner `<svg>`'s viewport, in its parent's user space: its `x`, `y`, `width` and `height` (the whole parent
-// viewport's size where it has none).
+// An inner `<svg>`'s viewport, in its parent's user space — or a `<symbol>`'s in its `<use>`'s: its `x`, `y`, `width` and
+// `height` (the whole parent viewport's size where it has none, or a negative one: an error) — its attributes', whatever CSS
+// says of the properties (Chrome and Firefox).
 pub(crate) fn inner_viewport(arena: &RealmArena, n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> [f64; 4] {
-    let geometry = |prop: Option<f64>, attr: &str, basis: f64, or: f64| prop.or_else(|| attr_length(arena, n, s, attr, basis)).unwrap_or(or);
-    let zoom = zoom_of(s);
-    let svg = s.map(|s| s.get_svg());
-    let pos = s.map(|s| s.get_position());
-    let size = |v: Option<&style::values::computed::Size>, basis: f64| match v {
-        Some(style::values::generics::length::GenericSize::LengthPercentage(lp)) => Some(px(&lp.0, basis, zoom)),
-        _ => None,
-    };
-    [
-        geometry(svg.map(|g| px(&g.x, vp[0], zoom)).filter(|&v| v != 0.0), "x", vp[0], 0.0),
-        geometry(svg.map(|g| px(&g.y, vp[1], zoom)).filter(|&v| v != 0.0), "y", vp[1], 0.0),
-        geometry(size(pos.map(|p| &p.width), vp[0]), "width", vp[0], vp[0]),
-        geometry(size(pos.map(|p| &p.height), vp[1]), "height", vp[1], vp[1]),
-    ]
+    let place = |name: &str, basis: f64| attr_length(arena, n, s, name, basis).unwrap_or(0.0);
+    let [width, height] = viewport_size(arena, n, s, vp);
+    [place("x", vp[0]), place("y", vp[1]), width.unwrap_or(vp[0]), height.unwrap_or(vp[1])]
+}
+// …the `width` and `height` it is given, by it or by the `<use>` of it.
+pub(crate) fn viewport_size(arena: &RealmArena, n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> [Option<f64>; 2] {
+    [("width", vp[0]), ("height", vp[1])].map(|(name, basis)| attr_length(arena, n, s, name, basis).filter(|&v| v >= 0.0))
 }
 
 // The map from `id`'s user space — its own transform applied — to its outer `<svg>`'s content box, and the size of the
@@ -599,6 +593,22 @@ pub(crate) fn foreign_objects(arena: &RealmArena, svg: NodeId) -> Vec<NodeId> {
         }
     }
     out
+}
+// Whether nothing a layout walk reads is of the attribute `written` of `id`, or — none — of its style: an `<svg>` draws it
+// in the box it has, whatever its content is, and asks of that content the faces of its text (walk.rs `svg_text_faces`), which
+// a `<text>`'s own style names, and the box of a `<foreignObject>`, where the attributes and the style of the elements it is
+// in put it — so everything is read of a document that has laid one out (its own style names one laid out the next time).
+pub(crate) fn only_drawn(arena: &RealmArena, id: NodeId, written: Option<&str>) -> bool {
+    let Some(n) = arena.get(id).filter(|n| is_svg(n) && n.kind == NodeKind::Element) else { return false };
+    if arena.foreign_laid || n.realm != arena.cur() {
+        return false;
+    }
+    match &*n.local_name {
+        "g" | "path" | "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon" | "image" | "use" | "defs" | "symbol" | "clipPath" | "mask" | "marker"
+        | "pattern" | "linearGradient" | "radialGradient" | "stop" => !matches!(written, Some("requiredExtensions" | "systemLanguage")),
+        "text" | "tspan" => matches!(written, Some("x" | "y" | "dx" | "dy" | "rotate" | "transform")),
+        _ => false,
+    }
 }
 // Where the layout puts the box of the `<foreignObject>` `id` of the outer `<svg>` `outer`, whose content box is `size`:
 // at its geometry in its user space, zoomed as its content is, from the corner of that content box — which
@@ -1121,6 +1131,17 @@ fn use_bbox(arena: &RealmArena, id: NodeId, n: &NodeData, s: Option<&Arc<Compute
     let (b, m) = expand_use(arena, id, s, target, || instance_bbox(arena, target, tn, n, s.map(|s| &**s), vp, of))??;
     union_points([[b[0], b[1]], [b[2], b[1]], [b[0], b[3]], [b[2], b[3]]].map(|[x, y]| apply(&m, x, y)).into_iter())
 }
+// Where a `<use>` puts it, by its geometry properties `x` and `y` — its `width` and `height` are its attributes' alone
+// (Chrome and Firefox).
+pub(crate) fn use_origin(arena: &RealmArena, n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> [f64; 2] {
+    match s {
+        Some(s) => {
+            let (svg, zoom) = (s.get_svg(), zoom_of(Some(s)));
+            [px(&svg.x, vp[0], zoom), px(&svg.y, vp[1], zoom)]
+        }
+        None => [("x", vp[0]), ("y", vp[1])].map(|(name, basis)| attr_length(arena, n, None, name, basis).unwrap_or(0.0)),
+    }
+}
 // …the instance's: the referenced element's box, and the map from it to the `<use>`'s user space.
 fn instance_bbox(arena: &RealmArena, target: NodeId, tn: &NodeData, n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2], of: Extent) -> Option<([f64; 4], Affine)> {
     // (…a `display: none` referenced element none)
@@ -1128,18 +1149,14 @@ fn instance_bbox(arena: &RealmArena, target: NodeId, tn: &NodeData, n: &NodeData
     if ts.as_ref().is_some_and(|ts| ts.get_box().clone_display().is_none()) {
         return None;
     }
-    let place = |name: &str, basis: f64| attr_length(arena, n, s, name, basis).filter(|_| !s.is_some_and(boxless)).unwrap_or(0.0);
-    let at = translation(place("x", vp[0]), place("y", vp[1]));
-    let size = |name: &str, basis: f64, own: f64| attr_length(arena, n, s, name, basis).unwrap_or(own);
+    let [x, y] = if s.is_some_and(boxless) { [0.0; 2] } else { use_origin(arena, n, s, vp) };
+    let at = translation(x, y);
     match &*tn.local_name {
-        "symbol" => {
-            let (map, inner) = viewbox_map(tn, size("width", vp[0], vp[0]), size("height", vp[1], vp[1]));
-            Some((children_bbox(arena, tn, inner, &map, of)?, at))
-        }
-        "svg" => {
+        "symbol" | "svg" => {
+            let [width, height] = viewport_size(arena, n, s, vp);
             let (own, own_vp) = of.zoom.into(arena, target, tn, ts.as_deref(), vp);
             let [x, y, w, h] = inner_viewport(arena, tn, ts.as_deref(), own_vp);
-            let (map, inner) = viewbox_map(tn, size("width", vp[0], w), size("height", vp[1], h));
+            let (map, inner) = viewbox_map(tn, width.unwrap_or(w), height.unwrap_or(h));
             let m = then(&then(&at, &own), &translation(x, y));
             Some((children_bbox(arena, tn, inner, &map, of)?, m))
         }
@@ -1159,20 +1176,25 @@ pub(crate) fn text_bbox(arena: &RealmArena, text: NodeId, part: Option<NodeId>, 
 }
 // A stretch of a `<text>`'s characters set in one go: the element whose font and paint draw them, where its left edge is
 // on its baseline in the text's user space, the angle its glyph is turned by, its advance, its ascent and descent, its
-// letter and word spacing, and whether it is `part`'s (every one where none is given).
+// letter and word spacing, the text node its characters are of and where in it each is, and whether it is `part`'s (every
+// one where none is given).
 pub(crate) struct Fragment {
     pub(crate) owner: NodeId,
     pub(crate) chars: Vec<u16>,
     pub(crate) x: f64,
+    // …the baseline its glyphs stand on, `baseline` above the one they are aligned by.
     pub(crate) y: f64,
+    pub(crate) baseline: f64,
     pub(crate) rotate: f64,
     pub(crate) advance: f64,
     pub(crate) face: crate::walk::Face,
     pub(crate) size: f64,
     pub(crate) spacing: [f64; 2],
-    asc: f64,
-    desc: f64,
-    in_part: bool,
+    pub(crate) text: NodeId,
+    pub(crate) offsets: Vec<u32>,
+    pub(crate) asc: f64,
+    pub(crate) desc: f64,
+    pub(crate) in_part: bool,
     // Whether it reads right to left, and the shift its own `dx` gives it.
     pub(crate) rtl: bool,
     dx: f64,
@@ -1210,19 +1232,24 @@ const POSITIONS: [&str; 5] = ["x", "y", "dx", "dy", "rotate"];
 pub(crate) fn text_layout(arena: &RealmArena, text: NodeId, part: Option<NodeId>, vp: [f64; 2]) -> Option<Vec<Fragment>> {
     use style::properties::longhands::text_anchor::computed_value::T as Anchor;
     const SPACE: u16 = b' ' as u16;
-    // A stretch of the line: its characters, the element whose font draws them, and whether it is `part`'s.
+    // A stretch of the line: its characters, the text node they are of and where in it each is, the element whose font
+    // draws them, and whether it is `part`'s.
     struct Stretch {
         chars: Vec<u16>,
+        text: NodeId,
+        offsets: Vec<u32>,
         owner: NodeId,
         in_part: bool,
     }
-    // …all of them, with the characters taken so far and the position each was given.
+    // …all of them, with the units taken so far, where each character begins among them — a code point, which the lists of
+    // positions number (SVG 2 §11.1.1, and Chrome; Firefox numbers UTF-16 units) — and the position each was given.
     struct Gathered<'a> {
         arena: &'a RealmArena,
         part: Option<NodeId>,
         vp: [f64; 2],
         stretches: Vec<Stretch>,
         count: usize,
+        starts: Vec<usize>,
         positions: std::collections::BTreeMap<usize, Position>,
     }
     impl Gathered<'_> {
@@ -1235,17 +1262,20 @@ pub(crate) fn text_layout(arena: &RealmArena, text: NodeId, part: Option<NodeId>
                 match cn.kind {
                     NodeKind::Text => {
                         let mut last = self.stretches.iter().rev().find_map(|s| s.chars.last().copied());
-                        let mut chars = Vec::new();
-                        for &u in &cn.data {
+                        let (mut chars, mut offsets) = (Vec::new(), Vec::new());
+                        for (&u, offset) in cn.data.iter().zip(0..) {
                             let u = if [b'\t', b'\n', b'\r'].iter().any(|&w| u == u16::from(w)) { SPACE } else { u };
                             if u != SPACE || last.is_some_and(|l| l != SPACE) {
                                 chars.push(u);
+                                offsets.push(offset);
                                 last = Some(u);
                             }
                         }
                         if !chars.is_empty() {
+                            let paired = |i: usize| i > 0 && (0xDC00..0xE000).contains(&chars[i]) && (0xD800..0xDC00).contains(&chars[i - 1]);
+                            self.starts.extend((0..chars.len()).filter(|&i| !paired(i)).map(|i| self.count + i));
                             self.count += chars.len();
-                            self.stretches.push(Stretch { chars, owner: id, in_part });
+                            self.stretches.push(Stretch { chars, text: c, offsets, owner: id, in_part });
                         }
                     }
                     // (…a `display: none` element's characters, which are not rendered, none of it — nor of what the style
@@ -1260,25 +1290,29 @@ pub(crate) fn text_layout(arena: &RealmArena, text: NodeId, part: Option<NodeId>
                 self.position(id, n, from);
             }
         }
-        // The positions `id`'s own attributes give its characters, from the one numbered `from` on: each where no element
+        // The positions `id`'s own attributes give its characters, from the unit numbered `from` on: each where no element
         // inside it has given one; its last `rotate` every one's after.
         fn position(&mut self, id: NodeId, n: &NodeData, from: usize) {
+            let starts = &self.starts[self.starts.partition_point(|&at| at < from)..];
             for (k, name) in POSITIONS.iter().enumerate() {
                 let Some(list) = n.plain_attr(name) else { continue };
                 let s = style(self.arena, id);
                 let basis = if k % 2 == 0 { self.vp[0] } else { self.vp[1] };
                 let lengths = Lengths::new(self.arena, s.as_deref());
-                let words = list.split(|c: char| c == ',' || c.is_ascii_whitespace()).filter(|t| !t.is_empty());
-                let values: Vec<f64> = words.map_while(|t| lengths.px(t, basis)).collect();
+                // (…none of a list that has an item that is no length, as Chrome and Firefox, nor of one with a comma more than
+                // between two, as Firefox)
+                let item = |t: &str| lengths.px(t, basis);
+                let run = |part: &str| (!part.trim_ascii().is_empty()).then(|| part.split_ascii_whitespace().map(item).collect::<Option<Vec<f64>>>())?;
+                let Some(values) = list.split(',').map(run).collect::<Option<Vec<_>>>().map(|runs| runs.concat()) else { continue };
                 let Some(&last) = values.last() else { continue };
-                let count = if *name == "rotate" { self.count - from } else { values.len().min(self.count - from) };
-                for i in 0..count {
-                    self.positions.entry(from + i).or_default().0[k].get_or_insert(values.get(i).copied().unwrap_or(last));
+                let count = if *name == "rotate" { starts.len() } else { values.len() };
+                for (i, &at) in starts.iter().enumerate().take(count) {
+                    self.positions.entry(at).or_default().0[k].get_or_insert(values.get(i).copied().unwrap_or(last));
                 }
             }
         }
     }
-    let mut gathered = Gathered { arena, part, vp, stretches: Vec::new(), count: 0, positions: Default::default() };
+    let mut gathered = Gathered { arena, part, vp, stretches: Vec::new(), count: 0, starts: Vec::new(), positions: Default::default() };
     gathered.gather(text, part.is_none());
     let Gathered { mut stretches, positions, .. } = gathered;
     if let Some(last) = stretches.last_mut().filter(|s| s.chars.last() == Some(&SPACE)) {
@@ -1308,6 +1342,13 @@ pub(crate) fn text_layout(arena: &RealmArena, text: NodeId, part: Option<NodeId>
     let mut orders: Vec<Vec<unicode_bidi::Level>> = Vec::new();
     let mut y = 0.0;
     let mut at = 0;
+    // (…what a cluster's characters past its first are moved by, which moves what comes after it — their `x`, `y` and `rotate`
+    // are of nothing: SVG 2 §11.5)
+    let moved_in = |units: std::ops::Range<usize>| {
+        let inner = positions.range(units).map(|(_, p)| [p.0[2], p.0[3]].map(|d| d.unwrap_or(0.0)));
+        inner.fold([0.0; 2], |sum, d| [sum[0] + d[0], sum[1] + d[1]])
+    };
+    let mut owed = [0.0; 2];
     for st in stretches.iter().filter(|st| !st.chars.is_empty()) {
         let os = style(arena, st.owner)?;
         let font = os.get_font();
@@ -1316,25 +1357,34 @@ pub(crate) fn text_layout(arena: &RealmArena, text: NodeId, part: Option<NodeId>
         let inherited = os.get_inherited_text();
         let spacing = [crate::walk::spacing(&inherited.letter_spacing.0, &os) / zoom, crate::walk::spacing(&inherited.word_spacing, &os) / zoom];
         let (asc, desc) = (crate::walk::js_round(face.asc * size * scale) / scale, crate::walk::js_round(face.desc * size * scale) / scale);
-        let lift = off_baseline(arena, st.owner, text, scale);
+        let [baseline, shift] = off_baseline(arena, st.owner, text, scale);
         let mut from = 0;
         while from < st.chars.len() {
             let own = positions.get(&(at + from)).copied().unwrap_or_default().0;
             let rotate = own[4].unwrap_or(0.0);
-            // (…up to the next character with a position of its own: a turned one alone, a low surrogate with its high one)
-            let to = (from + 1..st.chars.len())
-                .find(|&i| !(0xDC00..0xE000).contains(&st.chars[i]) && (rotate != 0.0 || positions.contains_key(&(at + i)) || level(at + i) != level(at + from)))
-                .unwrap_or(st.chars.len());
+            let dx = own[2].unwrap_or(0.0) + if own[0].is_none() { owed[0] } else { 0.0 };
+            let dy = own[3].unwrap_or(0.0) + if own[1].is_none() { owed[1] } else { 0.0 };
+            // (…up to the next cluster with a position of its own, or moved by the one before: a turned one alone)
+            let len = st.chars.len();
+            let mut to = from;
+            while to < len {
+                let cluster = to;
+                to = crate::layout::cluster_end(&st.chars, cluster, len, true);
+                owed = moved_in(at + cluster + 1..at + to);
+                if rotate != 0.0 || owed != [0.0; 2] || positions.contains_key(&(at + to)) || level(at + to) != level(at + from) {
+                    break;
+                }
+            }
             if fragments.is_empty() || own[0].is_some() || own[1].is_some() {
                 chunks.push((fragments.len(), st.owner, own[0]));
                 orders.push(Vec::new());
             }
-            y = own[1].unwrap_or(y) + own[3].unwrap_or(0.0);
+            y = own[1].unwrap_or(y) + dy;
             orders.last_mut()?.push(level(at + from));
-            let chars = st.chars[from..to].to_vec();
+            let (chars, offsets) = (st.chars[from..to].to_vec(), st.offsets[from..to].to_vec());
             let advance = crate::font::with_font(face.handle, |m| m.measure_run(&chars, size, spacing[0], spacing[1], 0.0, 0.0, 0.0))?;
-            let (rtl, dx) = (level(at + from).is_rtl(), own[2].unwrap_or(0.0));
-            fragments.push(Fragment { owner: st.owner, chars, x: 0.0, y: y - lift, rotate, advance, face, size, spacing, asc, desc, in_part: st.in_part, rtl, dx });
+            let rtl = level(at + from).is_rtl();
+            fragments.push(Fragment { owner: st.owner, chars, x: 0.0, y: y - baseline - shift, baseline, rotate, advance, face, size, spacing, text: st.text, offsets, asc, desc, in_part: st.in_part, rtl, dx });
             from = to;
         }
         at += st.chars.len();
@@ -1384,16 +1434,16 @@ fn bidi_levels<'a>(stretches: impl Iterator<Item = &'a [u16]>, rtl: bool) -> Vec
     let bidi = unicode_bidi::BidiInfo::new_with_data_source(&crate::bidi::Classes, &text, Some(base));
     text.char_indices().flat_map(|(i, c)| std::iter::repeat_n(bidi.levels[i], c.len_utf16())).collect()
 }
-// How far above the baseline of its `<text>` the characters of `id` are set: to the baseline its `alignment-baseline`
-// names, else its `dominant-baseline`, by its face — and each `baseline-shift` of it and of the elements it is in, up to
+// How far above the baseline of its `<text>` the characters of `id` are set: for the baseline its `alignment-baseline`
+// names, else its `dominant-baseline`, by its face — and by each `baseline-shift` of it and of the elements it is in, up to
 // `text`, a `sub` and a `super` half its font's height, a percentage of its font size. (Chrome 158 at 20px, an ascent of
 // 18 and a descent of 4: `middle` 5.281 down, half the x-height; `central` 7; `hanging` 14.4, 0.8 of the ascent;
 // `mathematical` 9; `text-before-edge` 18; `ideographic` and `text-after-edge` 4 up; `sub` 11 down, `super` 11 up.)
-fn off_baseline(arena: &RealmArena, id: NodeId, text: NodeId, scale: f64) -> f64 {
+fn off_baseline(arena: &RealmArena, id: NodeId, text: NodeId, scale: f64) -> [f64; 2] {
     use style::values::generics::box_::{BaselineShiftKeyword as Shift, GenericBaselineShift as BaselineShift};
     use style::values::specified::box_::{AlignmentBaseline as Alignment, DominantBaseline as Dominant};
     let up = |&at: &NodeId| arena.get(at).and_then(|n| n.parent).filter(|_| at != text);
-    let mut lift = 0.0;
+    let (mut baseline, mut shift) = (0.0, 0.0);
     for at in std::iter::successors(Some(id), up) {
         let Some(s) = style(arena, at) else { continue };
         let font = s.get_font();
@@ -1418,7 +1468,7 @@ fn off_baseline(arena: &RealmArena, id: NodeId, text: NodeId, scale: f64) -> f64
             };
             if !matches!(dominant, Dominant::Auto | Dominant::Alphabetic) {
                 let [asc, desc, xh] = metrics();
-                lift -= match dominant {
+                baseline -= match dominant {
                     Dominant::Auto | Dominant::Alphabetic => 0.0,
                     Dominant::Middle => xh / 2.0,
                     Dominant::Central => (asc - desc) / 2.0,
@@ -1431,7 +1481,7 @@ fn off_baseline(arena: &RealmArena, id: NodeId, text: NodeId, scale: f64) -> f64
         }
         // (…a `<text>`'s own none: the property is of what is in one)
         if at != text {
-            lift += match &b.baseline_shift {
+            shift += match &b.baseline_shift {
                 BaselineShift::Keyword(Shift::Super) => (metrics()[0] + metrics()[1]) / 2.0,
                 BaselineShift::Keyword(Shift::Sub) => -(metrics()[0] + metrics()[1]) / 2.0,
                 BaselineShift::Keyword(_) => 0.0,
@@ -1439,7 +1489,7 @@ fn off_baseline(arena: &RealmArena, id: NodeId, text: NodeId, scale: f64) -> f64
             };
         }
     }
-    lift
+    [baseline, shift]
 }
 // The scale a map draws at: its axes' mean (1 for none).
 pub(crate) fn scale_of(m: &Affine) -> f64 {
@@ -1451,7 +1501,7 @@ pub(crate) fn rendered_text(arena: &RealmArena, id: NodeId) -> bool {
     style(arena, id).is_some_and(|s| arena.get(id).is_some_and(|n| !undisplayed(arena, id, n, Some(&s))))
 }
 // The `<text>` an SVG element is part of, where it is inside one.
-fn text_of(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
+pub(crate) fn text_of(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
     let mut at = arena.get(id)?.parent;
     while let Some(p) = at {
         let n = arena.get(p).filter(|n| is_svg(n))?;
@@ -1463,7 +1513,7 @@ fn text_of(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
     None
 }
 
-fn union_points(points: impl Iterator<Item = [f64; 2]>) -> Option<[f64; 4]> {
+pub(crate) fn union_points(points: impl Iterator<Item = [f64; 2]>) -> Option<[f64; 4]> {
     let mut out: Option<[f64; 4]> = None;
     for [x, y] in points {
         out = Some(match out {
@@ -1613,8 +1663,9 @@ fn clips_viewport(s: Option<&ComputedValues>) -> bool {
 // first (no container: Chrome and Firefox), and with them each `<foreignObject>` that may be, whose place among them its
 // boxes, hit as the page's are, take: rendered (not in a resource, shown, not inert), in its parent `<svg>`s'
 // viewports (an inner one clips to its own, `overflow` not visible), and taking the point by its `pointer-events`
-// (`visiblePainted` initially: its fill where it has one, its stroke where it has one, visible). None of them for the
-// `<svg>`'s own background. The map down is carried along the walk, each element's transform taken once.
+// (`visiblePainted` initially: its fill where it has one, its stroke where it has one, visible) — a `<use>` by what its
+// instance draws. None of them for the `<svg>`'s own background. The map down is carried along the walk, each element's
+// transform taken once.
 pub(crate) fn hit(arena: &RealmArena, svg: NodeId, x: f64, y: f64) -> Vec<NodeId> {
     hit_in(arena, svg, x, y).unwrap_or_default()
 }
@@ -1636,16 +1687,29 @@ fn hit_in(arena: &RealmArena, svg: NodeId, x: f64, y: f64) -> Option<Vec<NodeId>
         return None;
     }
     let (root_map, root_vp) = root_map(arena, svg, w, h)?;
+    let mut found = graphics_at(arena, on_top(arena.get(svg)?, (root_map, root_vp)), [px, py]);
+    // (…what else leaves one unrendered asked of these few)
+    found.retain(|&id| !undisplayed_in(arena, id, svg));
+    found.reverse();
+    Some(found)
+}
+// The children of `n`, whose content's user space is `space`, for a walk that takes the last first.
+fn on_top(n: &NodeData, space: Space) -> Vec<(NodeId, Space)> {
+    n.children.iter().rev().map(|&c| (c, space)).collect()
+}
+// …those in the subtrees of `stack`, each with its parent's user space, undermost first — or, in a `<use>`'s instance
+// (`expand`), those of its clone, which are inert as the `<use>` is, not as what it refers to (a sprite behind a modal).
+fn graphics_at(arena: &RealmArena, mut stack: Vec<(NodeId, Space)>, [px, py]: [f64; 2]) -> Vec<NodeId> {
+    let instance = in_use_instance();
     let mut found = Vec::new();
-    let mut stack: Vec<(NodeId, Affine, [f64; 2])> = arena.get(svg)?.children.iter().rev().map(|&c| (c, root_map, root_vp)).collect();
-    while let Some((id, parent_map, vp)) = stack.pop() {
+    while let Some((id, (parent_map, vp))) = stack.pop() {
         let Some(n) = arena.get(id).filter(|n| is_svg(n)) else { continue };
         if NOT_RENDERED.contains(&&*n.local_name) {
             continue;
         }
-        let styles = crate::style::element_styles(arena, id);
-        let s = borrowed(&styles);
-        if s.is_some_and(|s| s.get_box().clone_display().is_none()) {
+        let (styles, cloned) = if instance { (None, style(arena, id)) } else { (crate::style::element_styles(arena, id), None) };
+        let s = borrowed(&styles).or(cloned.as_deref());
+        if s.is_some_and(|s| s.get_box().clone_display().is_none()) || instance && undisplayed(arena, id, n, s) {
             continue;
         }
         let (own, vp) = into(arena, id, n, s, vp);
@@ -1662,26 +1726,58 @@ fn hit_in(arena: &RealmArena, svg: NodeId, x: f64, y: f64) -> Option<Vec<NodeId>
                     continue;
                 }
             }
-            let (map, child_vp) = content_space(arena, n, s, (m, vp));
-            for &c in n.children.iter().rev() {
-                stack.push((c, map, child_vp));
+            stack.extend(on_top(n, content_space(arena, n, s, (m, vp))));
+            continue;
+        }
+        // (…none of an instance's, whose content has no boxes)
+        if is_foreign_object(n) {
+            if !instance {
+                found.push(id);
             }
             continue;
         }
-        if is_foreign_object(n) {
-            found.push(id);
+        if &*n.local_name == "use" {
+            if (instance || !arena.is_inert(id)) && instance_at(arena, id, n, (m, vp), [px, py]) {
+                found.push(id);
+            }
             continue;
         }
         let Some(sh) = shape(arena, n, s, vp) else { continue };
         let Some([ux, uy]) = invert(&m).map(|inv| apply(&inv, px, py)) else { continue };
-        if takes_point(s, &sh, ux, uy, vp) && !arena.is_inert(id) {
+        if takes_point(s, &sh, ux, uy, vp) && (instance || !arena.is_inert(id)) {
             found.push(id);
         }
     }
-    // (…what else leaves one unrendered asked of these few)
-    found.retain(|&id| !undisplayed_in(arena, id, svg));
-    found.reverse();
-    Some(found)
+    found
+}
+// Whether the instance the `<use>` `id` of the user space `space` makes has graphics at the point.
+fn instance_at(arena: &RealmArena, id: NodeId, n: &NodeData, (m, vp): Space, p: [f64; 2]) -> bool {
+    let s = style(arena, id);
+    let [x, y] = if s.as_deref().is_some_and(boxless) { [0.0; 2] } else { use_origin(arena, n, s.as_deref(), vp) };
+    let at = then(&m, &translation(x, y));
+    let Some((target, tn)) = use_target(arena, id, n).and_then(|t| Some((t, arena.get(t)?))) else { return false };
+    let drawn = || {
+        if !matches!(&*tn.local_name, "symbol" | "svg") {
+            return !graphics_at(arena, vec![(target, (at, vp))], p).is_empty();
+        }
+        // (…its viewport the size the `<use>` gives it, if any)
+        let ts = style(arena, target);
+        if undisplayed(arena, target, tn, ts.as_deref()) {
+            return false;
+        }
+        let [width, height] = viewport_size(arena, n, s.as_deref(), vp);
+        let (own, vp) = into(arena, target, tn, ts.as_deref(), vp);
+        let [x, y, w, h] = inner_viewport(arena, tn, ts.as_deref(), vp);
+        let [w, h] = [width.unwrap_or(w), height.unwrap_or(h)];
+        let m = then(&then(&at, &own), &translation(x, y));
+        let inside = || invert(&m).is_some_and(|inv| { let [x, y] = apply(&inv, p[0], p[1]); (0.0..=w).contains(&x) && (0.0..=h).contains(&y) });
+        if clips_viewport(ts.as_deref()) && !inside() {
+            return false;
+        }
+        let (map, inner) = viewbox_map(tn, w, h);
+        !graphics_at(arena, on_top(tn, (then(&m, &map), inner)), p).is_empty()
+    };
+    expand_use(arena, id, s.as_ref(), target, drawn) == Some(true)
 }
 
 // Whether the `clip-path` of the SVG element `id` leaves the point `p` of its user space: its reference boxes its
@@ -1761,11 +1857,11 @@ fn clip_child_holds(arena: &RealmArena, id: NodeId, p: [f64; 2], vp: [f64; 2]) -
     let p = apply(&inverse, p[0], p[1]);
     let inside = match &*n.local_name {
         "use" => {
-            let at = |name: &str, basis: f64| attr_length(arena, n, s, name, basis).unwrap_or(0.0);
+            let [x, y] = use_origin(arena, n, s, vp);
             // (…a shape or a text: a `<use>` of anything else is none of a clip's)
             use_target(arena, id, n)
                 .filter(|&t| arena.get(t).is_some_and(|t| &*t.local_name != "use"))
-                .is_some_and(|t| clip_child_holds(arena, t, [p[0] - at("x", vp[0]), p[1] - at("y", vp[1])], vp))
+                .is_some_and(|t| clip_child_holds(arena, t, [p[0] - x, p[1] - y], vp))
         }
         "text" => local_bbox(arena, id, vp).is_some_and(|[x0, y0, x1, y1]| p[0] >= x0 && p[0] < x1 && p[1] >= y0 && p[1] < y1),
         // (…neither of which is a shape or a text: Chrome and Firefox clip everything away)
@@ -1845,8 +1941,7 @@ fn clip_child_region(arena: &RealmArena, id: NodeId, vp: [f64; 2]) -> Option<Reg
     invert(&m)?;
     let inside = match &*n.local_name {
         "use" => {
-            let at = |name: &str, basis: f64| attr_length(arena, n, s, name, basis).unwrap_or(0.0);
-            let (x, y) = (at("x", vp[0]), at("y", vp[1]));
+            let [x, y] = use_origin(arena, n, s, vp);
             let target = use_target(arena, id, n).filter(|&t| arena.get(t).is_some_and(|t| &*t.local_name != "use"))?;
             clip_child_region(arena, target, vp)?.map(&|(px, py)| (px + x, py + y))
         }
@@ -2337,7 +2432,8 @@ mod tests {
 
     #[test]
     fn rounded_rects() {
-        let rounded = |n: &NodeData, r: [f64; 4]| corner_radii(arena, n, None, r, [0.0, 0.0]).map(|c| rounded_segments(r, [c; 4]));
+        let arena = RealmArena::default();
+        let rounded = |n: &NodeData, r: [f64; 4]| corner_radii(&arena, n, None, r, [0.0, 0.0]).map(|c| rounded_segments(r, [c; 4]));
         let mut n = NodeData::of_kind(NodeKind::Element, Vec::new());
         n.attributes = vec![("rx".into(), "10".into())];
         // (`ry` auto is `rx`: two straights of 80, two of 30, and a whole ellipse of radius 10 at the corners)
@@ -2364,7 +2460,7 @@ mod tests {
         // (meet, centred: a 100x50 viewport over a square viewBox scales by 1 and centres x)
         assert_eq!(apply(&viewbox_map(&n, 100.0, 50.0).0, 0.0, 0.0), [25.0, 0.0]);
         n.attributes = vec![("x".into(), "2em".into())];
-        assert_eq!(attr_length(&n, None, "x", 100.0), Some(32.0));
+        assert_eq!(Lengths::default().attr(&n, "x", 100.0), Some(32.0));
     }
 }
 
@@ -2563,18 +2659,6 @@ fn nearest_viewport_map(arena: &RealmArena, id: NodeId, outer: NodeId) -> Option
     map_from(arena, id, viewport, start, Zoom::Dom, |_| true).map(|(m, _)| m)
 }
 
-// SVGTextContentElement `getNumberOfChars()` and `getComputedTextLength()`: the characters `id` renders — a `<text>`'s
-// all, an element inside one its own — in UTF-16 code units, and their advance along the line; none and 0 for one that
-// renders none, or is in no rendered `<text>`.
-pub(crate) fn text_length(arena: &RealmArena, id: NodeId) -> (usize, f64) {
-    let vp = viewport_of(arena, id);
-    let fragments = vp.and_then(|vp| match text_of(arena, id) {
-        Some(text) => text_layout(arena, text, Some(id), vp),
-        None => text_layout(arena, id, None, vp),
-    });
-    fragments.iter().flatten().filter(|f| f.in_part).fold((0, 0.0), |(c, w), f| (c + f.chars.len(), w + f.advance))
-}
-
 // SVGGeometryElement `isPointInFill(point)` / `isPointInStroke(point)`: whether (x, y) of `id`'s user space is in its
 // fill area (by its `fill-rule`) or its stroke area (by its `stroke-width`, painted or not), whatever its
 // `pointer-events` and visibility; false for an element of no geometry, or not rendered.
@@ -2592,7 +2676,7 @@ pub(crate) fn point_in(arena: &RealmArena, id: NodeId, x: f64, y: f64, stroke: b
 }
 // The viewport the percentages of `id`'s lengths are of in the SVG DOM's user space, `bbox`'s, where it is placed
 // (`placed`); none — percentages of 0 — elsewhere.
-fn viewport_of(arena: &RealmArena, id: NodeId) -> Option<[f64; 2]> {
+pub(crate) fn viewport_of(arena: &RealmArena, id: NodeId) -> Option<[f64; 2]> {
     placed(arena, id, Zoom::Dom).map(|(_, _, vp)| vp)
 }
 // What a length's percentages are of: its viewport's width, its height, or its diagonal (a circle's `r`).
@@ -2683,13 +2767,12 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "svgIsOutermost", is_outermost_op);
     crate::dom::register(scope, ns, "svgBBox", bbox_op);
     crate::dom::register(scope, ns, "svgCTM", ctm_op);
-    crate::dom::register(scope, ns, "svgTextLength", text_length_op);
     crate::dom::register(scope, ns, "svgPointIn", point_in_op);
     crate::dom::register(scope, ns, "svgTotalLength", total_length_op);
     crate::dom::register(scope, ns, "svgPointAtLength", point_at_length_op);
 }
 
-fn numbers_value<'s>(scope: &mut v8::PinScope<'s, '_>, values: &[f64]) -> v8::Local<'s, v8::Value> {
+pub(crate) fn numbers_value<'s>(scope: &mut v8::PinScope<'s, '_>, values: &[f64]) -> v8::Local<'s, v8::Value> {
     let elements: Vec<v8::Local<v8::Value>> = values.iter().map(|&v| v8::Number::new(scope, v).into()).collect();
     v8::Array::new_with_elements(scope, &elements).into()
 }
@@ -2704,7 +2787,7 @@ fn is_outermost_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 }
 
 // What `ask` measures of the realm the op works in, again once a face it is measured by is told.
-fn measured<R>(scope: &mut v8::PinScope<'_, '_>, ask: impl Fn(&RealmArena) -> R) -> R {
+pub(crate) fn measured<R>(scope: &mut v8::PinScope<'_, '_>, ask: impl Fn(&RealmArena) -> R) -> R {
     let cid = crate::dom::realm_id(scope);
     crate::font_resolve::with_style_faces(scope, cid, |scope| ask(crate::dom::realm(scope, cid)))
 }
@@ -2731,13 +2814,6 @@ fn ctm_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<
     let screen = args.get(1).is_true();
     let m = measured(scope, |arena| ctm(arena, id, screen));
     let value = numbers_value(scope, &m);
-    rv.set(value);
-}
-// __dom.svgTextLength(element) -> [its number of characters, their advance] (`text_length`).
-fn text_length_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let Some(id) = crate::node_handle::node_arg(scope, args.get(0)) else { return };
-    let (chars, advance) = measured(scope, |arena| text_length(arena, id));
-    let value = numbers_value(scope, &[chars as f64, advance]);
     rv.set(value);
 }
 // __dom.svgPointIn(element, x, y, stroke) -> `point_in`.

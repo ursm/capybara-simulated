@@ -182,6 +182,13 @@
 - A text's rectangles leave out the white space its line starts with, and a grid or flex container is no
   narrower than its own padding and borders.
 - An image's `sizes` takes every length CSS has: `min()`, `max()`, `clamp()`, container units.
+- **The document of a frame that is not rendered** (`display: none`, or in what is) is not laid out: what is in it has no
+  size, is not visible and is hit by no point, and its CSS animations don't run, until the frame is shown. Its scripts run
+  and its computed styles are as before.
+- An SVG attribute's `ch`, `ex`, `lh`, `rem`, `vw` and other relative units are of the element's own font, the root's and
+  the viewport, on lines, text, gradients, markers, patterns and nested `<svg>`s too. A `<use>` is placed by CSS `x` and `y`.
+- `elementFromPoint()` and a click find a `<use>` where what it draws is, an icon of a sprite: they found the `<svg>`.
+- An SVG image's `width` and `height` in `ex`, `ch`, `lh` and the like size it by the initial font.
 - A disabled control's computed colours, a list box's selected option's, and a `<textarea>`'s `resize: both` are the ones
   Chrome reports.
 
@@ -248,6 +255,9 @@
   units, the axis a percentage is of and an absent attribute's initial value; `viewBox` and `preserveAspectRatio`; a marker's
   `orientType` and `orientAngle`; and the enumerations, numbers, integers and booleans of gradients, patterns, masks, clip
   paths, markers and filter primitives, with their interfaces and constants, `createSVGAngle()` and `setOrientToAngle()`.
+- **The characters of an SVG text**: `getStartPositionOfChar()`, `getEndPositionOfChar()`, `getExtentOfChar()`,
+  `getRotationOfChar()`, `getSubStringLength()`, `getCharNumAtPosition()` and `selectSubString()`.
+- Moving or resizing a shape lays the page out no more, and changing one point of a long `points` writes that one alone.
 - `Object.keys(window)`, `'0' in window` and `getOwnPropertyDescriptor(window, 0)` have the window's frames.
 - `ResizeObserver` gives an SVG element its bounding box, not 0x0, and has no false "loop completed" error for a target
   observed again. `IntersectionObserver` applies `scrollMargin`, and clips by `clip-path` and svg viewports.
@@ -355,6 +365,9 @@ A page that works in every browser is to work here, so what both engines do goes
 - An SVG element where it is not rendered (a `<tspan>` in no text, a `<stop>`, an animation, a shape in a `<text>`) is not
   visible to `checkVisibility()`; an empty `<g>`, `<a>`, `<path>` or `<text>` has a client rect of no size; and
   `ResizeObserver` and `IntersectionObserver` see what is in a `<defs>`, a `<symbol>` or a `<clipPath>`.
+- `SVGPoint`, `SVGRect` and `SVGMatrix` are interfaces of their own, which no page constructs or clones, not other names of
+  `DOMPoint`, `DOMRect` and `DOMMatrix`: `getBBox()` answers an `SVGRect`, `getCTM()` an `SVGMatrix`. An inner `<svg>`'s and a
+  `<symbol>`'s `x`, `y`, `width` and `height` are the attributes', whatever CSS says, and so are a `<use>`'s last two.
 - **A response of a `text/*` type nobody knows is shown as text** (`text/markdown`, `text/yaml`, `text/x-log`), where it was
   downloaded, and one of an unknown XML type (`application/soap+xml`) is downloaded, where it made a document.
 - An `@import` whose URL does not parse has an empty `styleSheet`, and keeps its media.

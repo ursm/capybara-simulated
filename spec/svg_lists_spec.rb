@@ -118,7 +118,7 @@ RSpec.describe 'SVG DOM lists' do
     expect(js(<<~JS)).to eq([
       const g = add('g', {transform: 'translate(10,20) rotate(30) scale(2)'}), list = g.transform.baseVal, t = list[0], out = [];
       const text = () => g.getAttribute('transform').split(' rotate(30)')[0];
-      out.push(transforms(list), [g.transform === g.transform, t.matrix === t.matrix, t.matrix instanceof DOMMatrix]);
+      out.push(transforms(list), [g.transform === g.transform, t.matrix === t.matrix, t.matrix instanceof SVGMatrix]);
       t.setTranslate(1, 2); out.push(text());
       t.setRotate(90, 10, 20); out.push(text(), matrix(t));
       t.setRotate(45, 0, 0); out.push(text());
@@ -127,15 +127,36 @@ RSpec.describe 'SVG DOM lists' do
       t.setSkewY(45); out.push(text());
       t.setMatrix({a: 2, e: 5}); out.push(text(), t.type);
       t.matrix.f = 9; out.push(text());
-      t.matrix.translateSelf(1, 1); out.push(text());
       list[1].matrix.e = 5;
       out.push([list[1].type, list[1].angle]);
       return out;
     JS
       [[2, 0, 1, 0, 0, 1, 10, 20], [4, 30, 0.866, 0.5, -0.5, 0.866, 0, 0], [3, 0, 2, 0, 0, 2, 0, 0]], [true, true, true],
       'translate(1, 2)', 'rotate(90, 10, 20)', [0, 1, -1, 0, 30, 10], 'rotate(45)', 'scale(2, 3)', 'skewX(45)', 45, 'skewY(45)',
-      'matrix(2, 0, 0, 1, 5, 0)', 1, 'matrix(2, 0, 0, 1, 5, 9)', 'matrix(2, 0, 0, 1, 7, 10)', [1, 0]
+      'matrix(2, 0, 0, 1, 5, 0)', 1, 'matrix(2, 0, 0, 1, 5, 9)', [1, 0]
     ])
+  end
+
+  # (…the text the list wrote kept but for the item, whichever it is: what writing every item again gives)
+  it 'writes a changed item in the text of the others' do
+    expect(js(<<~JS)).to eq(['9,2 3,4 5,6', '9,2 3,4 7,8', '9,2 0.5,-1 7,8', '9,2 0.5,-1 1,1', '1em 2px 7', '1em 2px 9%', '4 5 6', 'a, b', 'a, a, b, x'])
+      const p = add('polygon', {points: '1 2 3 4 5 6'}), t = add('text', {x: '1em, 2px, 3', rotate: '4,5,7'}), out = [], {points} = p;
+      const put = (f) => { f(); out.push(p.getAttribute('points')); };
+      put(() => { points[0].x = 9; });
+      put(() => points.replaceItem(point(7, 8), 2));
+      put(() => { points[1].x = 0.5; points[1].y = -1; });
+      put(() => { points[2] = point(1, 1); });
+      t.x.baseVal[2].value = 7; out.push(t.getAttribute('x'));
+      t.x.baseVal[2].valueAsString = '9%'; out.push(t.getAttribute('x'));
+      t.rotate.baseVal[2].value = 6; out.push(t.getAttribute('rotate'));
+      const r = add('rect', {systemLanguage: 'a,c'});
+      r.systemLanguage.replaceItem('b', 1); out.push(r.getAttribute('systemLanguage'));
+      // (…a string may have the separator in it)
+      r.systemLanguage.replaceItem('a, b', 1);
+      r.systemLanguage.appendItem('c');
+      r.systemLanguage.replaceItem('x', 2); out.push(r.getAttribute('systemLanguage'));
+      return out;
+    JS
   end
 
   it 'has a drag handler move an element' do
@@ -260,7 +281,7 @@ RSpec.describe 'SVG DOM lists' do
       t.x.baseVal.appendItem(length);
       turn.setRotate(5, 0, 0);
       g.transform.baseVal.appendItem(turn);
-      // (…none of it whole for each: a point more takes far less than a change that does write the whole list)
+      // (…none of it whole for each: a point more, or moved, takes far less than one taken out, which does write the whole list)
       const many = add('polyline', {points: Array.from({length: 5000}, (_, i) => `${i + 0.5},${i}`).join(' ')}).points;
       const took = (change) => {
         const from = performance.now();
@@ -268,8 +289,8 @@ RSpec.describe 'SVG DOM lists' do
         return performance.now() - from;
       };
       many.appendItem(point(0, 0));
-      const appending = took((i) => many.appendItem(point(i, i))), writing = took((i) => { many[0].x = i; });
-      return [p.getAttribute('points'), q.getAttribute('points'), t.getAttribute('x'), g.getAttribute('transform'), appending * 3 < writing || [appending, writing]];
+      const appending = took((i) => many.appendItem(point(i, i))), moving = took((i) => { many[i * 50].x = i; }), writing = took(() => many.removeItem(0));
+      return [p.getAttribute('points'), q.getAttribute('points'), t.getAttribute('x'), g.getAttribute('transform'), Math.max(appending, moving) * 3 < writing || [appending, moving, writing]];
     JS
   end
 

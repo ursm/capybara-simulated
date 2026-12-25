@@ -94,8 +94,8 @@ impl Math {
     }
 }
 
-// What an element's lengths are resolved by: its style — none, the initial font's — and what else its document gives, none of
-// it in an image's, which has neither a page's fonts nor its viewport.
+// What an element's lengths are resolved by: its style and what else its document gives — in an image, which has none of a
+// page's, the initial font and a viewport of no size (Chrome and Firefox).
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Lengths<'a> {
     pub(crate) arena: Option<&'a RealmArena>,
@@ -145,14 +145,17 @@ impl<'a> Lengths<'a> {
         if unit == "em" {
             return Some(size);
         }
-        let figures = crate::style_fonts::figures(&self.arena?.faces, style?);
+        let figures = match (self.arena, style) {
+            (Some(arena), Some(style)) => crate::style_fonts::figures(&arena.faces, style),
+            _ => crate::style_fonts::initial_figures(),
+        };
         Some(figures.map_or_else(|| if matches!(unit, "ex" | "ch") { size / 2.0 } else { size }, |f| f.unit(unit) / f.zoom))
     }
     // …and of the viewport, the small, the large and the dynamic one (Chrome; Firefox takes no `vi` nor `vb` here, nor any of
     // the three).
     fn viewport_unit(&self, unit: &str) -> Option<f64> {
         let side = ["sv", "lv", "dv", "v"].iter().find_map(|prefix| unit.strip_prefix(prefix))?;
-        let [w, h] = self.arena?.window_viewport.size();
+        let [w, h] = self.arena.map_or([0.0; 2], |arena| arena.window_viewport.size());
         let vertical = self.style.is_some_and(|s| s.writing_mode.is_vertical());
         let size = match side {
             "w" => w,
@@ -181,13 +184,13 @@ pub(crate) fn absolute(unit: &str) -> Option<f64> {
 fn root_style(arena: &RealmArena) -> Option<style::servo_arc::Arc<ComputedValues>> {
     crate::style::primary_style(arena, crate::scroll_boxes::viewport_box(arena, arena.cur())?)
 }
-// …and a number, or a percentage of 1, which is no length: a stop's `offset`, a `pathLength`.
+// …and what is no length: a number — a `pathLength`, the `dx` of a filter primitive — or, a stop's `offset`, that or a
+// percentage of 1.
+pub(crate) fn number(text: &str) -> Option<f64> {
+    length(text.trim_ascii()).and_then(|[number, unit]| (unit == 0.0).then_some(number))
+}
 pub(crate) fn number_or_percentage(text: &str) -> Option<f64> {
-    match length(text.trim_ascii())? {
-        [number, 0.0] => Some(number),
-        [number, 1.0] => Some(number / 100.0),
-        _ => None,
-    }
+    number(text).or_else(|| length(text.trim_ascii()).and_then(|[number, unit]| (unit == 1.0).then_some(number / 100.0)))
 }
 
 #[cfg(test)]

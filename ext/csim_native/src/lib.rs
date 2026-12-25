@@ -252,6 +252,7 @@ mod subresources;
 mod svg_geometry;
 mod svg_lengths;
 mod svg_paint;
+mod svg_text;
 mod svg_values;
 mod tables;
 mod attributes;

@@ -37,6 +37,24 @@ pub(crate) fn figures(faces: &crate::walk::SharedFaces, style: &style::propertie
     })
 }
 
+// …those of the initial font, 16px of the standard one: what an image's document, which has no style here, is in.
+pub(crate) fn initial_figures() -> Option<crate::cssom_decl::FontBase> {
+    const SIZE: f64 = 16.0;
+    let handle = crate::font::register_path(&crate::system_fonts::standard(crate::font_faces::Styling::REGULAR)?);
+    crate::font::with_font(handle, |m| {
+        let (vertical, _, ex) = m.face([None; 3])?;
+        Some(crate::cssom_decl::FontBase {
+            size: SIZE,
+            line: crate::walk::normal_line_height(SIZE, vertical.asc, vertical.desc, vertical.gap),
+            ex: ex * SIZE,
+            ch: m.zero_advance() * SIZE,
+            cap: m.cap_height().unwrap_or(vertical.asc) * SIZE,
+            ic: m.ideographic_advance().unwrap_or(1.0) * SIZE,
+            zoom: 1.0,
+        })
+    })?
+}
+
 #[derive(Debug)]
 pub(crate) struct Metrics {
     pub(crate) faces: crate::walk::SharedFaces,

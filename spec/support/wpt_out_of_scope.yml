@@ -41857,6 +41857,23 @@ css/cssom/caretRangeFromPoint.tentative.html:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+css/geometry/idlharness.any.js:
+- name: 'DOMMatrix interface: legacy window alias'
+  reason: 'The test holds Geometry Interfaces 1''s `LegacyWindowAlias=(SVGMatrix,
+    WebKitCSSMatrix)`, `window.SVGMatrix` being `DOMMatrix` itself. In Chrome 159
+    and Firefox 162 `SVGMatrix === DOMMatrix` is false: it is an interface of its
+    own, SVG 1.1''s, whose constructor throws (measured 2026-12-26), as the driver
+    has it. CLAUDE.md rule 1, case 4.'
+- name: 'DOMPoint interface: legacy window alias'
+  reason: 'The test holds Geometry Interfaces 1''s `LegacyWindowAlias=(SVGPoint)`,
+    `window.SVGPoint` being `DOMPoint` itself. In Chrome 159 and Firefox 162 `SVGPoint
+    === DOMPoint` is false: it is an interface of its own, SVG 1.1''s, whose constructor
+    throws (measured 2026-12-26), as the driver has it. CLAUDE.md rule 1, case 4.'
+- name: 'DOMRect interface: legacy window alias'
+  reason: 'The test holds Geometry Interfaces 1''s `LegacyWindowAlias=(SVGRect)`,
+    `window.SVGRect` being `DOMRect` itself. In Chrome 159 and Firefox 162 `SVGRect
+    === DOMRect` is false: it is an interface of its own, SVG 1.1''s, whose constructor
+    throws (measured 2026-12-26), as the driver has it. CLAUDE.md rule 1, case 4.'
 custom-elements/element-internals-behaviors.tentative.html:
 - name: Behavior state is preserved across disconnect and reconnect
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
@@ -75438,6 +75455,31 @@ streams/readable-streams/owning-type.tentative.any.js:
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux
     specs bakes in churn). Re-enters in-scope automatically when WPT drops the tentative
     path/suffix. CLAUDE.md rule 1.
+svg/idlharness.window.js:
+- name: 'SVGAnimatedRect interface: objects.svg.viewBox must inherit property "animVal"
+    with the proper type'
+  reason: The test holds SVG 2's IDL, `[SameObject] readonly attribute DOMRectReadOnly
+    animVal`. In Chrome 159 and Firefox 162 the value is SVG 1.1's `SVGRect`, an interface
+    of its own and no instance of DOMRect (measured 2026-12-26), as in the driver.
+    CLAUDE.md rule 1, case 4.
+- name: 'SVGAnimatedRect interface: objects.svg.viewBox must inherit property "baseVal"
+    with the proper type'
+  reason: The test holds SVG 2's IDL, `[SameObject] readonly attribute DOMRect baseVal`.
+    In Chrome 159 and Firefox 162 the value is SVG 1.1's `SVGRect`, an interface of
+    its own and no instance of DOMRect (measured 2026-12-26), as in the driver. CLAUDE.md
+    rule 1, case 4.
+- name: 'SVGSVGElement interface: objects.svg must inherit property "currentTranslate"
+    with the proper type'
+  reason: The test holds SVG 2's IDL, `[SameObject] readonly attribute DOMPointReadOnly
+    currentTranslate`. In Chrome 159 and Firefox 162 the value is SVG 1.1's `SVGPoint`,
+    an interface of its own and no instance of DOMPoint (measured 2026-12-26), as
+    in the driver. CLAUDE.md rule 1, case 4.
+- name: 'SVGTransform interface: objects.svg.createSVGTransform() must inherit property
+    "matrix" with the proper type'
+  reason: The test holds SVG 2's IDL, `[SameObject] readonly attribute DOMMatrix matrix`.
+    In Chrome 159 and Firefox 162 the value is SVG 1.1's `SVGMatrix`, an interface
+    of its own and no instance of DOMMatrix (measured 2026-12-26), as in the driver.
+    CLAUDE.md rule 1, case 4.
 urlpattern/urlpattern-compare.tentative.any.js:
 - name: 'Component: hash Left: {"hash":"a"} Right: {"hash":"b"}'
   reason: Unratified `.tentative` spec — auto-classified out-of-scope (chasing in-flux

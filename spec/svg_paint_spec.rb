@@ -383,6 +383,20 @@ RSpec.describe 'painted SVG' do
     expect_pixels(image, {[30, 30] => [0, 128, 128], [65, 40] => [255, 0, 0], [30, 65] => [255, 0, 0], [75, 40] => white, [65, 5] => white})
   end
 
+  # (…a percentage of the viewport in a primitive's region; none in an offset or a `pathLength`, a number each — a
+  # `pathLength` Firefox's, and the text's, Chrome's dash 400 long; a region of no width filters nothing, by a `calc()`
+  # too: Chrome's, Firefox's filters)
+  it "resolves a filter primitive's percentages, and takes none for a number" do
+    image = painted(<<~HTML, css: 'div{width:40px;height:40px;background:red}')
+      <svg width=200 height=20><path d="M0 10H400" stroke=red stroke-width=10 pathLength="50%" stroke-dasharray="20 1000"/></svg>
+      <svg width=80 height=40><filter id=p x=0 y=0 width=1 height=1><feFlood x="25%" width="25%" height="50%" flood-color=blue /></filter><rect width=80 height=40 filter="url(#p)"/></svg>
+      <svg width=0 height=0 style="position:absolute"><filter id=o primitiveUnits=objectBoundingBox><feOffset dx="50%"/></filter><filter id=z width="calc(0px)"><feFlood flood-color=blue /></filter></svg>
+      <div style="filter:url(#o)"></div><div style="filter:url(#z)"></div><div style="filter:url(#p)"></div>
+    HTML
+    expect_pixels(image, {[10, 10] => [255, 0, 0], [30, 10] => white, [10, 30] => white, [30, 30] => [0, 0, 255], [50, 30] => white, [30, 50] => white})
+    expect_pixels(image, {[10, 80] => [255, 0, 0], [50, 80] => white, [10, 120] => [255, 0, 0], [5, 150] => white, [15, 150] => [0, 0, 255], [25, 150] => white, [15, 170] => white})
+  end
+
   it 'filters a text over its em box, and fades a part of it' do
     image = painted(<<~HTML)
       <svg width=200 height=100><filter id=f x=0 y=0 width=1 height=1><feFlood flood-color=red /></filter><text x=10 y=40 font-size=40 filter="url(#f)">nnn</text>

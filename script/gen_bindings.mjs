@@ -316,18 +316,7 @@ const INTERFACES = [
   ['SVG', 'SVGPolylineElement', { install: true }],
   ['SVG', 'SVGPolygonElement', { install: true }],
   ['svg-paths', 'SVGPathElement', { install: true, omit: { SVGPathData: 'getPathData / setPathData: SVGPathSegment is not implemented' }, omitMembers: { getPathSegmentAtLength: 'SVGPathSegment is not implemented' } }],
-  ['SVG', 'SVGTextContentElement', {
-    install: true,
-    omitMembers: {
-      getSubStringLength: 'the positions of a text\'s characters are not exposed',
-      getStartPositionOfChar: 'the positions of a text\'s characters are not exposed',
-      getEndPositionOfChar: 'the positions of a text\'s characters are not exposed',
-      getExtentOfChar: 'the positions of a text\'s characters are not exposed',
-      getRotationOfChar: 'the positions of a text\'s characters are not exposed',
-      getCharNumAtPosition: 'the positions of a text\'s characters are not exposed',
-      selectSubString: 'the positions of a text\'s characters are not exposed'
-    }
-  }],
+  ['SVG', 'SVGTextContentElement', { install: true }],
   ['SVG', 'SVGTextPositioningElement', { install: true }],
   ['SVG', 'SVGTextElement', { install: true }],
   ['SVG', 'SVGTSpanElement', { install: true }],
@@ -546,6 +535,9 @@ const INTERFACES = [
   ['html', 'OffscreenCanvasRenderingContext2D', { shell: true, platform: 1, engine: 'engine' }],
   ['html', 'OffscreenCanvas', { shell: true }],
   ['SVG', 'SVGAnimatedString'],
+  ['engines', 'SVGPoint', { asAsked: true }],
+  ['engines', 'SVGRect', { asAsked: true }],
+  ['engines', 'SVGMatrix', { asAsked: true }],
   ['SVG', 'SVGNumber', { asAsked: true }],
   ['SVG', 'SVGLength', { asAsked: true }],
   ['SVG', 'SVGAngle', { asAsked: true }],
@@ -1007,7 +999,12 @@ all['chrome-legacy'] = parseIdl(`
 // …and an interface HTML §3.1.1 has as another name of Document's alone ("for historical reasons", in prose), which Chrome
 // and Firefox make one of its own: an HTML document's; and what SVG's specs left out of their IDL as they gave an element
 // an attribute, or a value of one: a `<textPath>`'s `side`, which both engines reflect, and the number of a
-// `<feComposite>`'s `lighter`, which Firefox and the WPT have; and a `<filter>`'s `href`, which both engines do.
+// `<feComposite>`'s `lighter`, which Firefox and the WPT have; and a `<filter>`'s `href`, which both engines do. And SVG
+// 1.1's point, rectangle and matrix, which the Geometry Interfaces make other names of DOMPoint, DOMRect and DOMMatrix
+// ([LegacyWindowAlias]) and both engines keep as interfaces of their own: their numbers `float`s, but a matrix's, whose are
+// DOMMatrix's `double`s (Chrome; Firefox's `float`s), and a matrix taken as SVG 2's methods take one (Firefox; an SVGMatrix
+// alone in Chrome).
+const SVG_INTERFACES_OF_THEIR_OWN = { DOMPoint: 'SVGPoint', DOMRect: 'SVGRect', DOMMatrix: 'SVGMatrix' };
 all.engines = parseIdl(`
   [Exposed=Window] interface HTMLDocument : Document {};
   partial interface SVGTextPathElement {
@@ -1017,6 +1014,36 @@ all.engines = parseIdl(`
     [SameObject] readonly attribute SVGAnimatedEnumeration side;
   };
   SVGFilterElement includes SVGURIReference;
+  [Exposed=Window] interface SVGPoint {
+    attribute float x;
+    attribute float y;
+    [NewObject] SVGPoint matrixTransform(optional DOMMatrix2DInit matrix = {});
+  };
+  [Exposed=Window] interface SVGRect {
+    attribute float x;
+    attribute float y;
+    attribute float width;
+    attribute float height;
+  };
+  [Exposed=Window] interface SVGMatrix {
+    attribute double a;
+    attribute double b;
+    attribute double c;
+    attribute double d;
+    attribute double e;
+    attribute double f;
+    [NewObject] SVGMatrix multiply(optional DOMMatrix2DInit secondMatrix = {});
+    [NewObject] SVGMatrix inverse();
+    [NewObject] SVGMatrix translate(float x, float y);
+    [NewObject] SVGMatrix scale(float scaleFactor);
+    [NewObject] SVGMatrix scaleNonUniform(float scaleFactorX, float scaleFactorY);
+    [NewObject] SVGMatrix rotate(float angle);
+    [NewObject] SVGMatrix rotateFromVector(float x, float y);
+    [NewObject] SVGMatrix flipX();
+    [NewObject] SVGMatrix flipY();
+    [NewObject] SVGMatrix skewX(float angle);
+    [NewObject] SVGMatrix skewY(float angle);
+  };
   partial interface SVGFECompositeElement { const unsigned short SVG_FECOMPOSITE_OPERATOR_LIGHTER = 7; };`);
 // …and what a draft redefines of another spec's, which @webref/idl still gives as that spec has it — each its draft's IDL,
 // word for word, with the draft it is from; each member takes the other's place. One @webref/idl has come to agree with is
@@ -1316,10 +1343,12 @@ function conversionError(where, what) {
     : `parameter ${where.index + 1} is not of type '${what}'.`);
 }
 
-// The interfaces' [LegacyWindowAlias] names, by interface — each a name of the interface as a type too (SVG's SVGPoint).
+// The interfaces' [LegacyWindowAlias] names, by interface, but those the engines keep an interface of their own by
+// (`SVG_INTERFACES_OF_THEIR_OWN`) — each a name of the interface as a type too.
 const legacyWindowAliases = Object.fromEntries([...definitions.values()].flatMap((d) => {
   const alias = d.type === 'interface' && (d.extAttrs || []).find((e) => e.name === 'LegacyWindowAlias');
-  const names = alias ? (alias.rhs.type === 'identifier' ? [alias.rhs.value] : alias.rhs.value.map((v) => v.value)) : [];
+  const names = (alias ? (alias.rhs.type === 'identifier' ? [alias.rhs.value] : alias.rhs.value.map((v) => v.value)) : [])
+    .filter((name) => name !== SVG_INTERFACES_OF_THEIR_OWN[d.name]);
   return names.length ? [[d.name, names]] : [];
 }).sort(([a], [b]) => (a < b ? -1 : 1)));
 for (const [name, aliases] of Object.entries(legacyWindowAliases)) for (const alias of aliases) typedefs.set(alias, { idlType: name, union: false, generic: '', extAttrs: [], nullable: false });
