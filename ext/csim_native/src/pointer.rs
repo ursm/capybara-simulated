@@ -9,6 +9,9 @@ use std::f64::consts::{FRAC_PI_2, PI};
 
 use crate::dom::{NodeId, NodeKind, RealmArena, STATE_ACTIVE, STATE_HOVERED};
 use crate::drag_and_drop::Drag;
+use crate::input_value::ValueKey;
+use crate::paint::{part_at, ControlPart};
+use crate::temporal_fields::is_temporal;
 use crate::text_selection::Direction;
 
 // [tiltX, tiltY, altitudeAngle, azimuthAngle] from an init's members (None for one not given).
@@ -175,6 +178,10 @@ pub(crate) struct MousePointer {
     selecting: Option<Selecting>,
     // …and the text control pressed, as its value is selected in (`ControlPress`).
     in_control: Option<ControlPress>,
+    // …the number field its spinner stepped, whose change the release commits.
+    spun: Option<NodeId>,
+    // …and what the press is on in a control besides its text, taken before the page hears of it.
+    on_part: Option<(NodeId, ControlPart)>,
     pressed_at: u32,
     // The modifier keys held (keys.rs's bits), and the `<option>` a WebDriver element click is of: what a press selects in
     // a list box (list_box.rs).
@@ -287,6 +294,11 @@ enum Step {
     // that press moves (`true`; `place_in_control`), a caret set at its release (`ControlCaret`) — and what the engine selected told the
     // page, with a `select` where that is some text (`ControlSelected`).
     Control(NodeId, bool),
+    // …a press on a half of a number field's spinner, which steps it up or down (Chrome, Firefox).
+    Spin(NodeId, bool),
+    // …and its `change` at the release: HTML's explicit commit, "when the user let go of the knob" (Chrome; Firefox's at the
+    // press).
+    CommitSpin(NodeId),
     ControlCaret(NodeId, u32, (u32, u32)),
     ControlSelected(NodeId, bool),
     // What the pointer does to a select's options, which the engine does (`option_step`): a press selects in a list box, a
@@ -671,6 +683,8 @@ impl MousePointer {
         self.focus_selected = false;
         self.selecting = None;
         self.in_control = None;
+        self.on_part = None;
+        self.spun = None;
         (self.held_prevented, self.drag_begun, self.taken_by_drag) = (false, false, false);
         self.press_point = self.point;
         self.press_path.clear();
@@ -679,7 +693,7 @@ impl MousePointer {
         }
         self.buttons |= button_bit(self.button);
         self.steps.push_back(Step::Active(Some(target)));
-        if is_text_control(arena, target) {
+        if is_text_control(arena, target) || arena.get(target).is_some_and(|n| n.is_html_named("input") && is_temporal(n.input_type())) {
             self.steps.push_back(Step::Control(target, false));
         }
         self.fire("pointerdown", target, None, button, 0, When::Always);
@@ -738,6 +752,9 @@ impl MousePointer {
         self.fire("mouseup", target, None, button, self.detail, When::CompatRelease);
         if self.picking.is_some() {
             self.steps.push_back(Step::NotifyPicked(None));
+        }
+        if let Some(control) = self.spun.take() {
+            self.steps.push_back(Step::CommitSpin(control));
         }
         // (…before the `click`, whose listener may select: Firefox — Chrome after it)
         if let Some(ControlPress { control, selecting: InControl::Collapse(at, selected), .. }) = self.in_control.take() {
@@ -893,6 +910,21 @@ impl MousePointer {
                 // (…the caret set where the press is in an editing host, none on an atom a caret is placed beside — an
                 // image, a `<br>` — whose click selects it, ProseMirror's `selectClickedLeaf` an `<img>` a collapse made
                 // first would fight)
+                Step::Caret(_) if self.on_part.is_some() => {
+                    let Some((control, part)) = self.on_part.take() else { continue };
+                    let focused = crate::focus::document_focus(arena, control) == Some(control);
+                    match part {
+                        ControlPart::Spinner { up } if self.button == 0 => {
+                            let editable = arena.get(control).is_some_and(|n| !n.is_read_only());
+                            if focused && editable {
+                                self.spun = Some(control);
+                                return Some(Step::Spin(control, up));
+                            }
+                        }
+                        ControlPart::Field(part) if focused => arena.press_temporal(control, part),
+                        _ => {}
+                    }
+                }
                 Step::Caret(_) if self.in_control.is_some() => {
                     if let Some(step) = self.press_in_control(arena) {
                         return Some(step);
@@ -1038,6 +1070,10 @@ const CONTROL_SELECTED: u32 = 16;
 // …`[PICKED, select, changed]`: the options whose selectedness the pointer changed, for the bindings to show
 // (form-fields.js `userPicked`); `[NOTIFY_PICKED, select]`: its `input` and `change` to fire.
 const PICKED: u32 = 11;
+// …`[SPIN, control, key]`: a number field's value stepped by its spinner, as `key` steps it (input_value.rs `ValueKey`).
+const SPIN: u32 = 17;
+// …`[COMMIT_SPIN, control]`: its change committed.
+const COMMIT_SPIN: u32 = 18;
 const NOTIFY_PICKED: u32 = 12;
 // …`[READ_TEXT, source]`: the text geometry made current (layout.js `ensureLayout`), and the step answered.
 const READ_TEXT: u32 = 9;
@@ -1063,6 +1099,8 @@ fn step_value<'s>(scope: &mut v8::PinScope<'s, '_>, step: Step, number: u32) -> 
         Step::PressExtend(node, _) => (PRESS_EXTEND, node),
         Step::Word(el) => (WORD, el),
         Step::NotifyPicked(Some(select)) => (NOTIFY_PICKED, select),
+        Step::Spin(control, _) => (SPIN, control),
+        Step::CommitSpin(control) => (COMMIT_SPIN, control),
         Step::DragBegin(el) => (DRAG_BEGIN, el),
         Step::ReadText(el) => (READ_TEXT, el),
         Step::Drag(..)
@@ -1077,7 +1115,7 @@ fn step_value<'s>(scope: &mut v8::PinScope<'s, '_>, step: Step, number: u32) -> 
     };
     let kind = v8::Integer::new_from_unsigned(scope, kind).into();
     let el = crate::dom::node_value(scope, Some(el));
-    if matches!(step, Step::Caret(_) | Step::Select(_) | Step::Control(..) | Step::ControlSelected(..) | Step::Collapse(..) | Step::CollapseOutside(..) | Step::Extend(..) | Step::PressExtend(..)) {
+    if matches!(step, Step::Caret(_) | Step::Select(_) | Step::Control(..) | Step::ControlSelected(..) | Step::Spin(..) | Step::Collapse(..) | Step::CollapseOutside(..) | Step::Extend(..) | Step::PressExtend(..)) {
         let number = v8::Integer::new_from_unsigned(scope, number).into();
         return v8::Array::new_with_elements(scope, &[kind, el, number]).into();
     }
@@ -1239,6 +1277,7 @@ fn answer_next(scope: &mut v8::PinScope<'_, '_>, mut rv: v8::ReturnValue<'_, v8:
                     0
                 }
                 Step::ControlSelected(_, ranged) => u32::from(ranged),
+                Step::Spin(_, up) => (if up { ValueKey::Up } else { ValueKey::Down }) as u32,
                 Step::Collapse(_, offset) | Step::CollapseOutside(_, offset) | Step::Extend(_, offset) | Step::PressExtend(_, offset) => offset,
                 _ => 0,
             };
@@ -1402,6 +1441,7 @@ fn place_in_control(scope: &mut v8::PinScope<'_, '_>, control: NodeId, drag: boo
     let d = crate::dom::dom(scope);
     if !drag {
         d.mouse.pressed_at = at;
+        d.mouse.on_part = d.arena.enter_known(cid).and_then(|arena| part_at(arena, control, (x, y))).map(|part| (control, part));
         return;
     }
     let Some(ControlPress { selecting: InControl::From(start, end), .. }) = d.mouse.in_control else { return };

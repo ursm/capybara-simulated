@@ -81,10 +81,20 @@ pub(crate) enum Answer {
     Text(String),
 }
 
+// What of `range` a command's state is of: the line breaks only where there is nothing else (Chrome, Firefox: `[x<br>y]`, both
+// bold, is bold; the draft asks a `<br>` too).
+fn stated_in(t: &mut Terms<'_>, range: Range) -> Vec<NodeId> {
+    let mut nodes = t.formattable_in(range);
+    let shown = |t: &Terms<'_>, n: NodeId| !t.is_html(n, &["br"]);
+    if nodes.iter().any(|&n| shown(t, n)) {
+        nodes.retain(|&n| shown(t, n));
+    }
+    nodes
+}
 // Whether what a command takes of `range` is what the command makes: its "state".
 pub(crate) fn activated(t: &mut Terms<'_>, style: Style, range: Range) -> bool {
     let on = |t: &mut Terms<'_>, n: NodeId| t.effective_value(n, style).is_some_and(|v| style.activated().contains(&v.as_str()));
-    let nodes = t.formattable_in(range);
+    let nodes = stated_in(t, range);
     // ("…or if there is no such node, the effective command value of the active range's start node is one of the given
     // values": a selection outside every editing host holds no formattable node, so one in a `<b>` there is bold — the
     // draft's words; Chrome and Firefox answer false where nothing is editable)

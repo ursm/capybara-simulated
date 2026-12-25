@@ -97,7 +97,7 @@ RSpec.describe "a caret on the lines of an editing host" do
       expect(after_keys(s, text, key).tr('^', '|')).to end_with(line), key.to_s
     end
     expect(after_keys(s, '<p style="width:60px"><img>{} ab cd ef</p>', :home)).to end_with('>|<img> ab cd ef</p>')
-    expect(after_keys(s, "<p style=\"white-space:pre\"><img>{}\n<b>cd</b></p>", :end)).to end_with("<img>|\n<b>cd</b></p>")
+    expect(after_keys(s, "<p style=\"white-space:pre\"><img>{}\n<b>cd</b></p>", :end).tr('^', '|')).to end_with("<img>|\n<b>cd</b></p>")
   end
 
   # (…Chrome and Firefox in a flex container; in a grid Chrome alone, Firefox going item by item)
@@ -150,13 +150,6 @@ RSpec.describe "a caret on the lines of an editing host" do
     expect(collapse.('<p>א😀</p>[]', 0, 2, :left)).to eq([0, 0])
   end
 
-  it 'goes to the near side of the image it comes to in a row of flex or grid items' do
-    s = session_for('')
-    row = '<div style="display:grid;grid-template-columns:auto auto">'
-    expect(after_keys(s, "<p>ab[]</p>#{row}<img><img></div><p>c</p>", :down)).to eq("<p>ab</p>#{row}|<img><img></div><p>c</p>")
-    expect(after_keys(s, '<div style="display:flex"><input><img></div><p><img>{}</p>', :up)).to eq('<div style="display:flex"><input>|<img></div><p><img></p>')
-  end
-
   # (…the text of the line all past the middle of the image is no next line)
   it 'stays on the last line, after an image taller than its text, for Down' do
     s = session_for('width:200px;font:16px/20px "Liberation Sans"')
@@ -201,5 +194,82 @@ RSpec.describe "a caret on the lines of an editing host" do
     expect(after_keys(s, "<p dir=\"rtl\">\u05d0\u05d1[]\u05d2</p>", :right)).to eq("<p dir=\"rtl\">\u05d0^\u05d1\u05d2</p>")
     expect(after_keys(s, "<p dir=\"rtl\">\u05d0[\u05d1\u05d2]\u05d3</p>", :left)).to eq("<p dir=\"rtl\">\u05d0\u05d1\u05d2^\u05d3</p>")
     expect(after_keys(s, '<p dir="rtl">ab[]c</p>', :left)).to eq('<p dir="rtl">abc^</p>')
+  end
+  # (…where nothing is drawn at the caret's place — off any line, in white space a line leaves out — the line and the x of
+  # the place it is drawn at)
+  it 'moves from where it is drawn' do
+    s     = session_for('font:16px/20px "Liberation Sans"')
+    chip  = '<span contenteditable="false">I</span>'
+    block = '<img style="display:block">'
+    flex  = '<div style="display:flex"><textarea></textarea><img style="display:block;height:10px"></div>'
+    {
+      ['<p>abcdefgh[]</p><p dir="rtl"><b>אב</b> </p>', :down] => '<p>abcdefgh</p><p dir="rtl"><b>אב^</b> </p>',
+      ['<p>abcdefgh[]</p><p style="white-space:pre-wrap;direction:rtl">אב גד </p>', :down] =>
+        '<p>abcdefgh</p><p style="white-space:pre-wrap;direction:rtl">אב גד ^</p>',
+      ['<p>ab[]cd</p><p style="white-space:pre">ab </p>', :down] => '<p>abcd</p><p style="white-space:pre">ab^ </p>',
+      ["<p>ab</p><p><b>#{block}</b>{}</p>", :down]               => "<p>ab</p><p><b>#{block}|</b></p>",
+      ['<p>ab</p>{}<p>cd</p><p>ef</p>', :down]                   => '<p>ab</p><p>cd</p><p>^ef</p>',
+      ["<p>ab{}#{chip}</p><p>cdefgh</p>", :down]                 => "<p>ab#{chip}</p><p>cd^efgh</p>",
+      ["{}#{flex}", :up]                                         => flex.sub('<textarea>', '|<textarea>'),
+      ['<p>ab<br>cd</p>{}', :up]                                 => '<p>ab^<br>cd</p>',
+      ["<p>ab</p><p>cd#{chip}{}</p>", :up]                       => "<p>ab^</p><p>cd#{chip}</p>",
+      ['<p>ab</p>{}', :home]                                     => '<p>^ab</p>',
+      ['<p>ab  []</p>', :home]                                   => '<p>^ab  </p>',
+      ["<p>x#{block}{}<img><img></p>", :home]                    => "<p>x#{block}|<img><img></p>",
+      ['{}<p>ab</p><p>cd</p>', :end]                             => '<p>ab^</p><p>cd</p>',
+      ['<ul>{}<li>ab</li><li>cd</li></ul>', :end]                => '<ul><li>ab^</li><li>cd</li></ul>',
+      ['<p>ab<img> {}</p>', :end]                                => '<p>ab<img>| </p>',
+      ["<p>#{chip}<i>{}</i></p>", :end]                          => "<p>#{chip}<i>|</i></p>"
+    }.each {|(markup, key), moved| expect(after_keys(s, markup, key)).to eq(moved), "#{markup} #{key}" }
+  end
+
+  # (…from the start of the line after it, or the end of the last)
+  it 'goes a character or a word on from between blocks, as from where it is drawn' do
+    s = session_for('')
+    {
+      ['<p>ab</p>{}<p>xy</p>', :right]                 => '<p>ab</p><p>x^y</p>',
+      ['<p>ab</p>{}<p>xy</p>', :left]                  => '<p>ab^</p><p>xy</p>',
+      ['<p>ab</p>{}', :left]                           => '<p>a^b</p>',
+      ['<ul>{}<li>xy</li></ul>', :right]               => '<ul><li>x^y</li></ul>',
+      ['<p>ab</p>{}<p>xy z</p>', [:control, :right]]   => '<p>ab</p><p>xy^ z</p>',
+      ['<div style="float:left">xy</div>{}', :left]    => '<div style="float:left">x^y</div>',
+      ['<hr>{}<p>ab</p>', :home]                       => '<hr><p>^ab</p>',
+      ['<img style="display:block">{}<p>ab</p>', :end] => '<img style="display:block"><p>ab^</p>'
+    }.each {|(markup, key), moved| expect(after_keys(s, markup, key)).to eq(moved), "#{markup} #{key}" }
+  end
+
+  # (…up into a flex container's of images and fields: Chrome. Firefox stops before the last)
+  it 'comes into a row of flex or grid items by its first going down, and by its last going up' do
+    s = session_for('')
+    {
+      ['grid', '<canvas></canvas><img>', :up]                                        => '<canvas></canvas><img>|',
+      ['grid', '<canvas></canvas><button>b</button>', :up]                           => '<canvas></canvas><button>^b</button>',
+      ['grid;grid-template-columns:1fr 1fr', '<input><canvas></canvas>', :down]      => '|<input><canvas></canvas>',
+      ['grid;grid-template-columns:60px 60px 60px', '<b>x</b><img><b>z</b>', :down]  => '<b>^x</b><img><b>z</b>',
+      ['grid;grid-template-columns:60px 60px 60px', '<b>x</b><b>y</b><b>z</b>', :up] => '<b>x</b><b>y</b><b>^z</b>',
+      ['grid;grid-template-columns:auto auto', '<img><img>', :down]                  => '|<img><img>',
+      ['flex', '<img><img>', :up]                                                    => '<img><img>|',
+      ['flex', '<input><img>', :up]                                                  => '<input><img>|'
+    }.each do |(display, items, key), moved|
+      row    = ->(items) { "<div style=\"display:#{display}\">#{items}</div>" }
+      markup = key == :up ? "<p>ab</p>#{row.(items)}<p>[]cd</p>" : "<p>[]ab</p>#{row.(items)}<p>cd</p>"
+      expect(after_keys(s, markup, key)).to eq("<p>ab</p>#{row.(moved)}<p>cd</p>"), "#{display} #{items}"
+    end
+  end
+
+  it 'takes a text area for an image, and the white space kept beside images for theirs' do
+    s = session_for('')
+    expect(after_keys(s, '<p>[]ab</p><p><textarea></textarea></p><p>cd</p>', :down)).to eq('<p>ab</p><p>|<textarea></textarea></p><p>cd</p>')
+    kept = ->(inner) { "<p style=\"white-space:pre-wrap\">#{inner}</p>" }
+    expect(after_keys(s, kept.('<img>  []'), :home)).to eq(kept.('|<img>  '))
+    expect(after_keys(s, kept.('abcdefghijk[]<br><img>  '), :down)).to eq(kept.('abcdefghijk<br><img>  ^'))
+  end
+
+  it 'stays for a page key where it is at the edge of the text already' do
+    s = session_for('')
+    expect(after_keys(s, '<p>ab</p><p><b>cd []</b></p>', :page_down)).to eq('<p>ab</p><p><b>cd ^</b></p>')
+    expect(after_keys(s, '{}<p></p>', :page_up)).to eq('|<p></p>')
+    expect(after_keys(s, '<ul><li>a</li><li> {}</li></ul>', :page_down)).to eq('<ul><li>a</li><li> |</li></ul>')
+    expect(after_keys(s, '<p>ab  []cd</p>', :page_up)).to eq('<p>^ab  cd</p>')
   end
 end

@@ -98,6 +98,14 @@ RSpec.describe 'the keys that scroll' do
     expect(page_scrolled(editor, [:control, :home], [:backspace, [:control, :end]], focus: '#e')).to eq([0, 1200 - 2 - 768])
   end
 
+  it 'stays for a key that moves no caret' do
+    {'<input id=f value=ab>' => :up, '<textarea id=f>ab</textarea>' => :up, '<div id=f contenteditable>ab</div>' => :left}.each do |field, key|
+      start = "#{field}#{LINES_TO_SCROLL}<script>f.focus(); f.setSelectionRange?.(0, 0)</script>"
+      expect(page_scrolled(start, key, from: 500)).to eq([500]), field
+      expect(page_scrolled(start, :right, from: 500)).to match([be < 20]), field
+    end
+  end
+
   # (…a date's and a range's, which show no caret, leave it: Chrome, Firefox)
   it 'comes back to no field without a caret' do
     {'date' => :up, 'range' => :right}.each do |type, key|

@@ -88,6 +88,14 @@ pub(crate) fn rtl_text(text: &[u16]) -> bool {
     false
 }
 
+// Whether all of `text`, a paragraph of a block that is `rtl` or not, is at that direction's own level: it holds nothing
+// that starts another — in right-to-left text a left-to-right letter, a number or a formatting character.
+pub(crate) fn runs_one_way(text: &str, rtl: bool) -> bool {
+    use BidiClass as C;
+    let turns = |c| matches!(bidi_class(c), C::L | C::EN | C::AN | C::LRE | C::LRO | C::RLE | C::RLO | C::PDF | C::LRI | C::RLI | C::FSI | C::PDI);
+    !(if rtl { text.contains(turns) } else { text.contains(rtl_char) })
+}
+
 // Whether a block's lines need reordering at all: its paragraphs are right-to-left or find their own direction, it
 // overrides its content's direction (`code`, its own `unicode-bidi` — whose `embed` and `isolate` a block container, which
 // the UA sheet gives most of them, already is: §2.4.1), an inline box in it is rtl, or its text can be right-to-left

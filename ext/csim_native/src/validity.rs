@@ -303,7 +303,8 @@ impl RealmArena {
         let tag = &*n.local_name;
         let ty = if tag == "input" { n.input_type() } else { "" };
         if v & BAD_INPUT != 0 {
-            return "Please enter a number.".into();
+            let half_filled = "Please enter a valid value. The field is incomplete or has an invalid date.";
+            return if ty == "number" { "Please enter a number." } else { half_filled }.into();
         }
         if v & VALUE_MISSING != 0 {
             let message = match (tag, ty) {
@@ -436,6 +437,8 @@ impl RealmArena {
             if !raw.is_empty() && crate::validity::parse_number_field(&raw).is_none() {
                 v |= BAD_INPUT;
             }
+        } else if self.is_half_filled(id) {
+            v |= BAD_INPUT;
         }
         // valueMissing: a radio by its GROUP — some member required, none checked; any other where `required`
         // applies, on a mutable control (disabled / readonly spare only the types readonly applies to), when empty.

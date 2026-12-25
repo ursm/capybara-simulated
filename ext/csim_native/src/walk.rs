@@ -2190,7 +2190,7 @@ const SELECT_ARROW: f64 = 20.0;
 // …a textarea's scroll bar.
 const SCROLL_BAR: f64 = 15.0;
 // …and a number field's spinner beside its digits, where its bounds say how many (`number_columns`).
-const NUMBER_SPINNER: f64 = 15.0;
+pub(crate) const NUMBER_SPINNER: f64 = 15.0;
 // The characters the numbers a number field takes are written in: the longest integer part of its `min`, `max` and `step`
 // and the longest fraction, with the point before it — of a number JavaScript writes with a positive exponent, its
 // significant digits. None where one of the bounds is missing or its step is `any`: such a field is as wide as one without
@@ -3864,18 +3864,18 @@ impl<'a> Walk<'a> {
         }
         Ok(sized(width, lines.len() as f64 * font.lh))
     }
-    // A date or time `<input>`'s content box: its fields (`input_value::temporal_parts`), each with 1px of padding around
+    // A date or time `<input>`'s content box: its fields (`temporal_fields::Part`), each with 1px of padding around
     // it, beside the button that opens its picker — a glyph of the font's size in 2px of padding, a clock's in 3px, a little
     // larger and 8px apart (Chrome).
     fn temporal_size(&mut self, id: NodeId) -> Result<Intrinsic, &'static str> {
-        use crate::input_value::Part;
+        use crate::temporal_fields::Part;
         let style = self.style(id)?;
         let font = self.font_info(&style, &style)?;
         let zoom = style.effective_zoom.value() as f64;
         let node = self.node(id);
         let ty = node.input_type();
         let wide = |font: &FontInfo, text: &str| self.measure(font, &text.encode_utf16().collect::<Vec<_>>());
-        let fields: f64 = crate::input_value::temporal_parts(ty, &self.arena.sanitized_value(node, ty), &crate::input_value::Attrs::of(node))
+        let fields: f64 = self.arena.temporal_parts(id)
             .iter()
             .map(|part| match part {
                 // (…a text of nothing but a narrow no-break space, the one before AM / PM, drawing no letter spacing: Chrome's

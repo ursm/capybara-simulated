@@ -245,6 +245,12 @@ RSpec.describe 'typing into a text control' do
     s.find(:css, '#m').send_keys('5', '.', :up)
     s.find(:css, '#z').click
     expect(s.evaluate_script('L')).to eq(%w[a:input:3 a:input:4 a:change:4 b:input:2 b:change:2 m:input:5 m:input:5 m:change:5])
+
+    # (…one that ends in its decimal point too, blurred: Chrome, Firefox)
+    s.execute_script("m.value = ''")
+    s.find(:css, '#m').send_keys('4', '.')
+    s.find(:css, '#z').click
+    expect(s.evaluate_script('L.at(-1)')).to eq('m:change:4')
   end
 
   # …after a `beforeinput` with the value it is to have — none where it stays, at its max. Chrome 159, whose `inputType` it

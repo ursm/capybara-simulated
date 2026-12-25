@@ -399,8 +399,11 @@ impl<'s, 'a> Draft<'s, 'a> {
             }
             self.remove(scope, next)?;
         }
-        // (…the `<br>` that ended the line before it kept: Chrome, Firefox)
-        self.remove_extraneous_at_end(scope, holder)?;
+        // (…the `<br>` that ended the line before it kept: Chrome, Firefox — and the one of a line an inline element is put
+        // round: `<b>a<br></b>`, Firefox; `<b>a</b><br>`, Chrome)
+        if self.ask(scope, |t| t.is_block(holder)) {
+            self.remove_extraneous_at_end(scope, holder)?;
+        }
         Some(Some(holder))
     }
     // …into a new element of the name `name`.

@@ -461,6 +461,13 @@ fn date_now_fast(_receiver: v8::Local<v8::Value>, options: *mut v8::fast_api::Fa
     crate::dom::fast_dom_mut(options).map_or(0.0, |(d, cid)| date_of(read(d, cid, true)))
 }
 const DATE_NOW_FAST: &[v8::fast_api::CFunction] = &[v8::fast_api::CFunction::new(date_now_fast as _, &NUMBER_FAST)];
+// …the year of it where the machine is, to the host.
+pub(crate) fn year(d: &mut Dom, cid: i32) -> u32 {
+    let seconds = (date_of(read(d, cid, false)) / 1000.0).floor() as libc::time_t;
+    let mut local: libc::tm = unsafe { std::mem::zeroed() };
+    unsafe { libc::localtime_r(&seconds, &mut local) };
+    (local.tm_year + 1900).max(1) as u32
+}
 fn date_of(mut read: Read<'_>) -> f64 {
     let origin = read.epoch + read.travel;
     (origin + read.hr_now()).floor()

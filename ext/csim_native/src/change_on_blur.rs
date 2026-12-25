@@ -21,10 +21,10 @@ fn is_change_on_blur_control(n: &NodeData) -> bool {
 }
 
 impl RealmArena {
-    // Its value as the `value` getter reads it: a `<textarea>`'s API value, an `<input>`'s sanitized for its type.
+    // Its value as the `value` getter reads it: a `<textarea>`'s API value, an `<input>`'s by its type (`input_value`).
     fn change_value(&self, n: &NodeData) -> Vec<u16> {
         if n.is_html_named("input") {
-            self.sanitized_value(n, n.input_type()).encode_utf16().collect()
+            self.input_value(n, n.input_type(), &str::to_owned).map_or_else(Vec::new, crate::dom::Text::into_units)
         } else {
             self.raw_value_units(n)
         }

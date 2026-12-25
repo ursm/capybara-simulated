@@ -15,6 +15,15 @@ pub(crate) fn caret_void(arena: &RealmArena, n: &NodeData) -> bool {
     CARET_VOID_TAGS.contains(&&*n.local_name) && !(n.is_html_named("object") && crate::rendered::renders_object_fallback(arena, n))
 }
 
+// Whether a caret goes beside it, never in it: one of them, or a control.
+pub(crate) fn caret_atom(arena: &RealmArena, n: &NodeData) -> bool {
+    caret_void(arena, n) || holds_value(n)
+}
+// …a control whose value's lines are its own, none of the content it is in.
+pub(crate) fn holds_value(n: &NodeData) -> bool {
+    matches!(&*n.local_name, "input" | "select" | "textarea")
+}
+
 // A replaced element or a control, whose content is no text of the page's.
 fn is_widget_tag(tag: &str) -> bool {
     CARET_VOID_TAGS.contains(&tag) || matches!(tag, "select" | "textarea" | "meter" | "progress")
@@ -138,6 +147,30 @@ impl RealmArena {
             }
         }
         None
+    }
+    // Where a caret at `offset` of the element `node` is drawn, where that is between blocks: the start of the line after it,
+    // or the end of the last — what an arrow moves it from (`<p>ab</p>{}<p>xy</p>` to the right is `x|y`: Chrome, Firefox).
+    pub(crate) fn between_blocks(&self, engine: &mut StyleEngine, now: f64, node: NodeId, offset: u32) -> Option<(NodeId, u32)> {
+        let kids = self.get(node).filter(|n| n.kind == NodeKind::Element).map(|n| &n.children[..])?;
+        let block = |k: Option<usize>| k.and_then(|k| kids.get(k)).is_some_and(|&c| crate::rendered::is_inline_level(self, c) == Some(false));
+        if !block(Some(offset as usize)) && !block((offset as usize).checked_sub(1)) {
+            return None;
+        }
+        let mut near = |forward: bool| {
+            let mut walk = self.walk(engine, now, node, offset, forward)?.peekable();
+            if walk.peek().is_some_and(|pass| !matches!(pass, Pass::LineEnd)) {
+                return Some(Err(()));
+            }
+            walk.find_map(|pass| match pass {
+                Pass::Char { leaf, from, .. } => Some((leaf, from)),
+                Pass::Br { parent, from, .. } | Pass::Atom { parent, from, .. } => Some((parent, from)),
+                Pass::LineEnd | Pass::Editable => None,
+            }).map(Ok)
+        };
+        match (near(true), near(false)) {
+            (Some(Err(())), _) | (_, Some(Err(()))) => None,
+            (after, before) => after.or(before)?.ok(),
+        }
     }
     // The stop beside an atom at `parent`'s child index `at` — past a non-editable island (`past_island`), the place in
     // the text that goes on beside it where one does (Chrome and Firefox: past `<span contenteditable=false>abc</span>`

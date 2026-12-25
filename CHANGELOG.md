@@ -74,6 +74,12 @@
 - **An image laid out as a block** (`img { display: block }`, as many a reset has it) is a line of its own: the caret stops on
   either side of it, what is typed there goes on its own line, and Backspace at the start of the text after it, or Delete at
   the end of the text before it, no longer deletes the image.
+- **A caret between blocks, or in white space the page does not show**, moves by the arrows, Home, End and the page keys from
+  where a browser draws it: the text beside it, or the block after it. Down into a row of flex or grid items goes to its
+  first, Up to its last; and a key that moves no caret scrolls nothing.
+- Formatting a long selection is nearly as fast in a page whose style sheet has `:nth-child()`, `:last-child` or `p + p`
+  rules as in one without them.
+- A style put on text keeps the `<br>` that ends its paragraph, and leaves that text selected, inside what is round it.
 - Delete in an empty flex item, float or positioned box removes it and goes on to the next line. Enter after a line feed that
   `white-space: pre` keeps leaves the first part as tall as it was, and a subscript put in an element with a `vertical-align`
   of its own splits the element.
@@ -84,6 +90,13 @@
   `input` events (`historyUndo` / `historyRedo`) and the selection put back. A run of typing is one step, and each command,
   cut and paste another; an edit whose `beforeinput` a page cancels leaves none, and a `value` a script sets clears the
   field's history.
+- **Date and time fields take keys as their browsers' do**: each of the month, the day, the year, the hour … is stepped by Up
+  and Down and typed on its own (`send_keys('03152026')`), Left, Right and Tab going from one to the next — Tab leaves the
+  control after its last and its picker's button; Backspace empties one, and a control half filled in is invalid. Up and Down
+  keep to `min`, `max` and `step`, as in Chrome. A value sent whole (`send_keys('2026-03-15')`) is still the field's, in place
+  of the one it had.
+- A click on a half of a number field's spinner steps it, and a range moves by Left, Right, Page Up, Page Down, Home and End.
+- A number typed as far as its decimal point (`4.`) says `change` as the field is left.
 
 ### Layout
 

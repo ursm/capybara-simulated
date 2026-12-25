@@ -1005,6 +1005,8 @@ pub(crate) struct RealmArena {
     pub(crate) walked_lazily: std::cell::RefCell<crate::style::LazyStyles>,
     // An element's custom validity (validity.rs `set_custom_validity`), for the few that have one.
     pub(crate) custom_validity: rustc_hash::FxHashMap<NodeId, crate::validity::CustomValidity>,
+    // What a user has filled in of the fields of a date or time control (temporal_fields.rs), for those one has edited.
+    pub(crate) temporal_edits: rustc_hash::FxHashMap<NodeId, crate::temporal_fields::Editing>,
     // Each document's and shadow root's `adoptedStyleSheets` (CSSOM §6.6: the list the bindings' ObservableArray reads
     // and writes through `adoptedSheet*`) — the only one there is.
     pub(crate) adopted_sheets: rustc_hash::FxHashMap<NodeId, crate::adopted_sheets::AdoptedSheets>,
@@ -1794,6 +1796,7 @@ impl RealmArena {
         self.chosen_files.retain(|id, _| live(slots, id));
         self.walked_lazily.get_mut().retain(|id, _| live(slots, id));
         self.custom_validity.retain(|id, _| live(slots, id));
+        self.temporal_edits.retain(|id, _| live(slots, id));
         self.script_lines.retain(|id, _| live(slots, id));
         self.adopted_sheets.retain(|id, _| live(slots, id));
         self.text_selections.retain(|id, _| live(slots, id));
@@ -2193,6 +2196,9 @@ impl RealmArena {
         if !self.custom_validity.is_empty() {
             self.custom_validity.remove(&id);
         }
+        if !self.temporal_edits.is_empty() {
+            self.temporal_edits.remove(&id);
+        }
         if !self.adopted_sheets.is_empty() {
             self.adopted_sheets.remove(&id);
         }
@@ -2497,6 +2503,10 @@ impl RealmArena {
         let focus_moved = (had ^ bits) & STATE_FOCUSED != 0;
         if focus_moved && bits & STATE_FOCUSED != 0 {
             state.focus_start = Some(crate::focus::StartingPoint::Node(id));
+        } else if focus_moved {
+            if let Some(edit) = self.temporal_edits.get_mut(&id) {
+                edit.leave();
+            }
         }
         // (…and a dialog shown modally or a popover shown goes on top of the top layer, one closed or hidden out of it)
         if was_top != (bits & STATE_TOP_LAYER != 0) {
@@ -2535,7 +2545,12 @@ impl RealmArena {
     pub(crate) fn write_live_value(&mut self, id: NodeId, units: Option<Box<[u16]>>) -> bool {
         let Some(node) = self.get_mut_quietly(id) else { return false };
         node.state &= !STATE_CLEAN_VALUE;
-        if node.value == units {
+        let same = node.value == units;
+        // (…a date's or a time's fields half typed left by the value they made: Chrome, Firefox)
+        if !same || units.as_ref().is_none_or(|units| units.is_empty()) {
+            self.forget_temporal_numbers(id);
+        }
+        if same {
             return false;
         }
         let Some(node) = self.get_mut(id) else { return false };

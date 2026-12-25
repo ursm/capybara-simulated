@@ -2,8 +2,6 @@
 // number written back as its value (`valueAsNumber`, `valueAsDate`), and the step `stepUp()` / `stepDown()` take —
 // what constraint validation (validity.rs) and the page's `value` accessors read alike.
 
-use std::borrow::Cow;
-
 use crate::civil::{civil_from_days, days_from_civil};
 use crate::dom::{NodeData, Text};
 use crate::numbers::{to_js_string, to_precision};
@@ -223,11 +221,11 @@ pub(crate) fn month_of_date(ms: f64) -> String {
 // ── sanitization ──
 // What an `<input>`'s value sanitization reads of its attributes.
 pub(crate) struct Attrs<'a> {
-    min: Option<&'a str>,
-    max: Option<&'a str>,
-    step: Option<&'a str>,
-    value: Option<&'a str>,
-    multiple: bool,
+    pub(crate) min: Option<&'a str>,
+    pub(crate) max: Option<&'a str>,
+    pub(crate) step: Option<&'a str>,
+    pub(crate) value: Option<&'a str>,
+    pub(crate) multiple: bool,
 }
 impl<'a> Attrs<'a> {
     pub(crate) fn of(n: &'a NodeData) -> Attrs<'a> {
@@ -312,7 +310,7 @@ fn range_value(v: &str, a: &Attrs<'_>) -> f64 {
     let min = a.min.and_then(parse_float).unwrap_or(0.0);
     let max = a.max.and_then(parse_float).unwrap_or(100.0).max(min);
     let n = parse_float(v).unwrap_or(min + (max - min) / 2.0).clamp(min, max);
-    if a.step.is_some_and(|s| s.eq_ignore_ascii_case("any")) {
+    if max == min || a.step.is_some_and(|s| s.eq_ignore_ascii_case("any")) {
         return n;
     }
     let step = a.step.and_then(parse_float).filter(|&s| s > 0.0).unwrap_or(1.0);
@@ -326,7 +324,10 @@ fn range_value(v: &str, a: &Attrs<'_>) -> f64 {
     if snapped > max {
         snapped -= step;
     }
-    to_precision(snapped, 15)
+    // (…to 15 digits of the greatest number it is made of: 7 less 66 steps of 0.1 is 0.4)
+    let magnitude = |x: f64| x.abs().log10().floor();
+    let lost = if snapped == 0.0 { 0.0 } else { (magnitude(base).max(magnitude(step)) - magnitude(snapped)).max(0.0) };
+    if lost < 15.0 { to_precision(snapped, 15 - lost as usize) } else { 0.0 }
 }
 
 // How far along it a range has the value `v`: 0 at its minimum, 1 at its maximum — None for one it cannot have.
@@ -337,78 +338,21 @@ pub(crate) fn range_position(v: &str, a: &Attrs<'_>) -> Option<f64> {
     Some(if max > min { (at - min) / (max - min) } else { 0.0 })
 }
 
-// ── the fields a date or time control shows ──
-// What such a control of type `ty` holding the value `v` draws, in order, as Chrome lays it out in en-US: a text between
-// two fields, or a FIELD, what it shows now and all it may show, the widest of which it is as wide as. (HTML leaves both to
-// the engine.)
-pub(crate) enum Part {
-    Text(&'static str),
-    Field { now: Cow<'static, str>, shown: Vec<Cow<'static, str>> },
-}
-pub(crate) fn temporal_parts(ty: &str, v: &str, a: &Attrs<'_>) -> Vec<Part> {
-    let held = number_of(ty, v).is_some();
-    // (…the number between two places of the value; of a value of a date and a time, the time's from its `T`)
-    let (day, clock) = match ty {
-        "time" => ("", v),
-        "datetime-local" => v.split_once(['T', ' ']).unwrap_or((v, "")),
-        _ => (v, ""),
-    };
-    let field = |shown: &[&'static str], now: Option<String>| Part::Field {
-        now: now.filter(|_| held).map_or(shown[0].into(), Cow::Owned),
-        shown: shown.iter().map(|&s| s.into()).collect(),
-    };
-    let day_part = |k: usize| day.split('-').nth(k).map(|part| part.trim_start_matches('W').to_owned());
-    let clock_part = |k: usize| clock.split([':', '.']).nth(k).map(str::to_owned);
-    let hour = clock_part(0).and_then(|h| h.parse::<u32>().ok());
-    // (…a year as long as the last one it takes, of `max` or of any)
-    let year = |empty: &'static str| {
-        let digits = a.max.filter(|max| number_of(ty, max).is_some()).and_then(|max| max.find('-')).unwrap_or(6);
-        let now = day_part(0).filter(|_| held).map_or(empty.into(), Cow::Owned);
-        Part::Field { now, shown: vec![empty.into(), "0".repeat(digits).into()] }
-    };
-    let date = || vec![field(&["mm", "00"], day_part(1)), Part::Text("/"), field(&["dd", "00"], day_part(2)), Part::Text("/"), year("yyyy")];
-    // (…its seconds where its step, its step base or its value has any, and their fraction likewise)
-    let time = || {
-        let (step, base) = allowed_step(ty, a).unwrap_or((60_000.0, 0.0));
-        let whole = |unit: f64| [step, base, number_of(ty, v).unwrap_or(0.0)].iter().all(|n| n % unit == 0.0);
-        let twelve = hour.map(|h| format!("{:02}", (h + 11) % 12 + 1));
-        let mut parts = vec![field(&["--", "00"], twelve), Part::Text(":"), field(&["--", "00"], clock_part(1))];
-        if !whole(60_000.0) {
-            parts.extend([Part::Text(":"), field(&["--", "00"], Some(clock_part(2).unwrap_or_else(|| "00".to_owned())))]);
-        }
-        if !whole(1000.0) {
-            parts.extend([Part::Text("."), field(&["---", "000"], Some(format!("{:0<3}", clock_part(3).unwrap_or_default())))]);
-        }
-        parts.extend([Part::Text("\u{202f}"), field(&["--", "AM", "PM"], hour.map(|h| if h < 12 { "AM" } else { "PM" }.to_owned()))]);
-        parts
-    };
-    match ty {
-        "date" => date(),
-        "time" => time(),
-        "datetime-local" => date().into_iter().chain([Part::Text(", ")]).chain(time()).collect(),
-        "month" => {
-            let name = day_part(1).and_then(|m| MONTHS.get(m.parse::<usize>().ok()?)).map(|&m| m.to_owned());
-            vec![field(&MONTHS, name), Part::Text(" "), year("----")]
-        }
-        "week" => vec![Part::Text("Week "), field(&["--", "00"], day_part(1)), Part::Text(", "), year("----")],
-        _ => Vec::new(),
-    }
-}
-const MONTHS: [&str; 13] = [
-    "---------", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
-];
-
 // ── stepping ──
-// The allowed value step of a control and its step base, as numbers of its type — the base its `min`, else its `value`
-// attribute, else the type's own — None where it has no step: its type has none, or it is `any`.
-fn allowed_step(ty: &str, a: &Attrs<'_>) -> Option<(f64, f64)> {
+// The allowed value step of a control and its step base, as numbers of its type — None where it has no step: its type has
+// none, or it is `any`.
+pub(crate) fn allowed_step(ty: &str, a: &Attrs<'_>) -> Option<(f64, f64)> {
     let (scale, default_step) = step_scale(ty)?;
     if a.step.is_some_and(|s| s.eq_ignore_ascii_case("any")) {
         return None;
     }
     let step = a.step.and_then(parse_float).filter(|&s| s > 0.0).unwrap_or(default_step) * scale;
+    Some((step, step_base(ty, a)))
+}
+// …that base: its `min`, else its `value` attribute, else the type's own.
+pub(crate) fn step_base(ty: &str, a: &Attrs<'_>) -> f64 {
     let base = [a.min, a.value].into_iter().flatten().find_map(|v| number_of(ty, v));
-    Some((step, base.unwrap_or_else(|| if ty == "week" { number_of("week", "1970-W01").unwrap_or(0.0) } else { 0.0 })))
+    base.unwrap_or_else(|| if ty == "week" { number_of("week", "1970-W01").unwrap_or(0.0) } else { 0.0 })
 }
 // What `stepUp(delta)` / `stepDown(-delta)` make of the value `v` (§4.10.5.4): Err where the type has no allowed step
 // (no numeric type, or step `any`) — an InvalidStateError; Ok(None) where nothing changes (a reversed range, or a
@@ -468,6 +412,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "inputValueWrite", input_value_write);
     crate::dom::register(scope, ns, "inputValueAs", input_value_as);
     crate::dom::register(scope, ns, "inputValueFrom", input_value_from);
+    crate::dom::register(scope, ns, "steppedByKey", stepped_by_key);
     crate::dom::register(scope, ns, "inputStep", input_step);
 }
 
@@ -495,7 +440,7 @@ impl crate::dom::RealmArena {
     }
 }
 
-const NO_ATTRS: Attrs<'static> = Attrs { min: None, max: None, step: None, value: None, multiple: false };
+pub(crate) const NO_ATTRS: Attrs<'static> = Attrs { min: None, max: None, step: None, value: None, multiple: false };
 
 // A colour input's value for `v`: the colour the style engine parses it as, opaque sRGB `#rrggbb` — `#000000` for none.
 pub(crate) fn colour_value(engine: Option<&crate::style::StyleEngine>, arena: &crate::dom::RealmArena, v: &str) -> String {
@@ -526,11 +471,88 @@ fn input_sanitize(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
     rv.set(out);
 }
 
-// What a step up (`up`) or down makes of the number field `id`, where that is another value than it has.
-pub(crate) fn stepped(arena: &crate::dom::RealmArena, id: crate::dom::NodeId, up: bool) -> Option<String> {
-    let n = arena.get(id).filter(|n| n.input_type() == "number")?;
-    let value = String::from_utf16_lossy(&arena.input_value(n, "number", &|v| v.to_owned())?.into_units());
-    step("number", &value, &Attrs::of(n), if up { 1.0 } else { -1.0 }).ok()?.filter(|next| *next != value)
+// What a key does to a number field's value or a range's, which has more of them.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum ValueKey {
+    Up,
+    Down,
+    Right,
+    Left,
+    PageUp,
+    PageDown,
+    Home,
+    End,
+}
+impl ValueKey {
+    const ALL: [ValueKey; 8] = {
+        use ValueKey::*;
+        [Up, Down, Right, Left, PageUp, PageDown, Home, End]
+    };
+    // The one the key `key` is to an input of type `ty`.
+    pub(crate) fn of(ty: &str, key: &[u16]) -> Option<ValueKey> {
+        const KEYS: [&str; 8] = ["ArrowUp", "ArrowDown", "ArrowRight", "ArrowLeft", "PageUp", "PageDown", "Home", "End"];
+        let taken = match ty {
+            "number" => 2,
+            "range" => 8,
+            _ => 0,
+        };
+        KEYS[..taken].iter().position(|k| crate::keys::is_units(key, k)).map(|i| ValueKey::ALL[i])
+    }
+}
+// What `key` makes of the value of the number field or range `id`, its line `reversed` (right to left), where that is
+// another than it has. A range's moves by its step, by a tenth of its length, no less than a step, or to an end, onto its
+// step grid — by a hundredth of it where it has no step (Chrome; Firefox by 1) — whichever way it is drawn. (Chrome,
+// Firefox, 2026-12-26 — but ArrowUp takes from a vertical one in Chrome, as ArrowRight adds in a reversed vertical one.)
+pub(crate) fn stepped(arena: &crate::dom::RealmArena, id: crate::dom::NodeId, key: ValueKey, reversed: bool) -> Option<String> {
+    use ValueKey::*;
+    let n = arena.get(id)?;
+    let (ty, a) = (n.input_type(), Attrs::of(n));
+    let value = String::from_utf16_lossy(&arena.input_value(n, ty, &|v| v.to_owned())?.into_units());
+    let sign = match key {
+        Up | PageUp => 1.0,
+        Down | PageDown => -1.0,
+        Right => if reversed { -1.0 } else { 1.0 },
+        Left => if reversed { 1.0 } else { -1.0 },
+        Home | End => 0.0,
+    };
+    if ty == "number" {
+        return step(ty, &value, &a, sign).ok()?.filter(|next| *next != value);
+    }
+    // (…a control its `beforeinput` made another: none)
+    if ty != "range" {
+        return None;
+    }
+    let bound = |v: Option<&str>, default: f64| v.and_then(parse_float).unwrap_or(default);
+    let (min, max) = (bound(a.min, 0.0), bound(a.max, 100.0));
+    let length = (max - min).max(0.0);
+    let step = allowed_step(ty, &a).map(|(step, _)| step);
+    let by = match key {
+        PageUp | PageDown => (length / 10.0).max(step.unwrap_or(0.0)),
+        _ => step.unwrap_or(length / 100.0),
+    };
+    let next = match key {
+        Home => min,
+        End => max,
+        _ => parse_float(&value)? + sign * by,
+    };
+    let next = to_js_string(to_precision(range_value(&to_js_string(next), &a), 15));
+    (next != value).then_some(next)
+}
+// __dom.steppedByKey(input, key) -> what a key (`ValueKey`, its place in them) makes of its value (`stepped`); null for no
+// change.
+fn stepped_by_key(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let cid = crate::dom::realm_id(scope);
+    let id = crate::dom::nid_arg(scope, &args, 0);
+    let key = ValueKey::ALL.get(args.get(1).uint32_value(scope).unwrap_or(0) as usize);
+    let (Some(id), Some(&key)) = (id, key) else { return rv.set_null() };
+    let sideways = matches!(key, ValueKey::Left | ValueKey::Right);
+    let reversed = sideways
+        && crate::rendered::with_engine_in(scope, cid, |engine, arena, now| {
+            engine.computed_style(arena, id, None, now).is_some_and(|s| !s.writing_mode.is_bidi_ltr())
+        })
+        .unwrap_or(false);
+    let next = stepped(crate::dom::realm(scope, cid), id, key, reversed);
+    rv.set(crate::subresource_obtain::text_or_null(scope, next.as_deref()));
 }
 
 // __dom.inputValueOf(input) -> what its `value` getter returns (`input_value`) — null for a file input, whose files the
@@ -633,25 +655,6 @@ mod tests {
         Attrs { min, max, step, value: None, multiple: false }
     }
 
-    #[test]
-    fn a_date_or_time_control_shows_its_value_in_its_fields() {
-        let shown = |ty: &str, v: &str, a: Attrs<'_>| {
-            let part = |part: &Part| match part {
-                Part::Text(text) => (*text).to_owned(),
-                Part::Field { now, .. } => now.to_string(),
-            };
-            temporal_parts(ty, v, &a).iter().map(part).collect::<String>()
-        };
-        assert_eq!(shown("date", "2026-01-02", NO_ATTRS), "01/02/2026");
-        assert_eq!(shown("date", "", NO_ATTRS), "mm/dd/yyyy");
-        assert_eq!(shown("month", "2026-12", NO_ATTRS), "December 2026");
-        assert_eq!(shown("week", "2026-W07", NO_ATTRS), "Week 07, 2026");
-        assert_eq!(shown("time", "00:05", NO_ATTRS), "12:05\u{202f}AM");
-        assert_eq!(shown("time", "12:34:07.25", NO_ATTRS), "12:34:07.250\u{202f}PM");
-        assert_eq!(shown("time", "", Attrs { step: Some("1"), ..NO_ATTRS }), "--:--:--\u{202f}--");
-        assert_eq!(shown("time", "13:00", Attrs { step: Some("1"), ..NO_ATTRS }), "01:00:00\u{202f}PM");
-        assert_eq!(shown("datetime-local", "2026-12-23T23:59", NO_ATTRS), "12/23/2026, 11:59\u{202f}PM");
-    }
     #[test]
     fn a_range_has_a_place_for_each_value_it_can_have() {
         let a = Attrs { min: Some("-5"), max: Some("5"), step: Some("3"), ..NO_ATTRS };

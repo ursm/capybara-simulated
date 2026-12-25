@@ -1011,6 +1011,94 @@ RSpec.describe 'directionality' do
   end
 end
 
+# A style asked for between mutations is brought up to date for the element asked about alone — its ancestors' and its
+# siblings' standing in the structural selectors read as it goes — and what else a mutation reached waits for the next
+# flush. (CSIM_STYLE_VERIFY holds each answer against styling the whole document again.)
+RSpec.describe 'style asked for between mutations', engine_global: true do
+  around do |example|
+    saved = ENV['CSIM_STYLE_VERIFY']
+    ENV['CSIM_STYLE_VERIFY'] = '1'
+    example.run
+  ensure
+    ENV['CSIM_STYLE_VERIFY'] = saved
+  end
+
+  def session_of(css, body = '')
+    html = "<!DOCTYPE html><meta charset=utf-8><style>#{css}</style><section id=s>#{body}</section>"
+    simulated_session(->(_env) { [200, {'content-type' => 'text/html'}, [html]] }).tap {|s| s.visit '/' }
+  end
+
+  # Children put in, taken out, renamed and moved one at a time, one of them asked about after each, and all at the end.
+  it 'answers for one element as for all, under each structural selector', :aggregate_failures do
+    selectors = [
+      'p + p', 'p ~ .x', 'p:nth-child(odd)', 'p:nth-last-child(3n)', 'p:nth-of-type(2)', 'p:nth-child(2 of .x)', 'p:last-child', 'p:first-child > b',
+      'p:only-child', 'p:has(b)', 'p:has(+ .x)', 'section:has(> .x) p', 'p:empty', '.x > b', 'section > * + * b'
+    ]
+    selectors.each do |selector|
+      s = session_of("#{selector} { color: rgb(1, 2, 3); --w: 1 } p { --w: 0 }", '<p><b>b</b></p>' * 12)
+      wrong = s.evaluate_script(<<~JS)
+        (() => {
+          const at = (e) => getComputedStyle(e).color + getComputedStyle(e).getPropertyValue('--w');
+          const fresh = () => { const b = document.createElement('p'); b.innerHTML = '<b>c</b>'; return b };
+          const steps = [
+            (k) => k[4].remove(), (k) => k[2].before(fresh()), (k) => k[5].replaceWith(document.createElement('h2')),
+            (k) => k[1].classList.add('x'), (k) => k[7].firstChild?.remove(), (k) => k[9].after(k[0]), (k) => k[3].classList.add('x'),
+            (k) => k[1].classList.remove('x'), (k) => s.append(fresh(), fresh()), (k) => k[6].append(fresh())
+          ];
+          const wrong = [];
+          for (let asked = 0; asked < 12; asked += 1) {
+            for (const step of steps) {
+              step(s.children);
+              at(s.children[(asked * 5) % s.children.length]);
+            }
+            const now = [...s.querySelectorAll('*')].map(at);
+            const copy = s.cloneNode(true);
+            s.replaceWith(copy);
+            const anew = [...copy.querySelectorAll('*')].map(at);
+            copy.replaceWith(s);
+            now.forEach((c, i) => { if (c !== anew[i]) wrong.push([asked, i, c, anew[i]]) });
+          }
+          return wrong;
+        })()
+      JS
+      expect([selector, wrong]).to eq([selector, []])
+    end
+  end
+
+  # …and an element never styled, beside others a flush was put off for.
+  it 'styles an element put in after a flush was put off' do
+    s = session_of('p + p { color: rgb(1, 2, 3) }', '<p>a</p><p>b</p><p>c</p><p>d</p>')
+    expect(s.evaluate_script(<<~JS)).to eq(%w[1 1 1 1 0])
+      (() => {
+        const k = s.children, p = document.createElement('p');
+        const at = (e) => getComputedStyle(e).color === 'rgb(1, 2, 3)' ? '1' : '0';
+        at(k[3]);
+        k[0].remove();
+        at(k[2]);
+        k[0].after(p);
+        const first = at(p);
+        return [first, at(k[2]), at(k[3]), at(p), at(k[0])];
+      })()
+    JS
+  end
+
+  # Several nodes put in at once, or taken out, between an element and the sibling its `:has()` asks for: each of the
+  # new ones is beside others that are new.
+  it 'follows :has(+ …) past several siblings put in or taken out at once', :aggregate_failures do
+    {
+      "b.after('x', document.createElement('i'), document.createElement('i'))"                                       => 'b',
+      "b.insertAdjacentHTML('afterend', '<i></i><i></i><i></i>')"                                                     => 'b',
+      "b.insertAdjacentHTML('afterend', '<i class=c></i><i></i>'); s.lastElementChild.remove()"                       => 'c',
+      "b.after(document.createElement('i'), document.createElement('i')); s.replaceChildren(b, s.lastElementChild)"   => 'c'
+    }.each do |change, now|
+      s = session_of('b { color: rgb(0, 0, 1) } b:has(+ .c) { color: rgb(1, 2, 3) }', '<b id=b></b><div class=c></div>')
+      before, after = s.evaluate_script("(() => { const at = () => getComputedStyle(b).color; const before = at(); #{change}; return [before, at()] })()")
+      expect(before).to eq('rgb(1, 2, 3)')
+      expect(after).to eq(now == 'c' ? 'rgb(1, 2, 3)' : 'rgb(0, 0, 1)'), change
+    end
+  end
+end
+
 # The cascade's own order of sheets: a `<style>` written after a `<link>` wins over it.
 RSpec.describe 'style sheet order' do
   it 'cascades <style> and <link> in tree order' do

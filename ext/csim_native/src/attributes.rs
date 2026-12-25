@@ -634,6 +634,7 @@ fn change(
         }
     }
     if let Some((ty, selectable)) = input_type_change.filter(|_| old.as_deref() != value) {
+        realm(scope, cid).temporal_edits.remove(&id);
         steps |= type_change(scope, cid, caller, element, id, ty, selectable);
     }
     if let Some(before) = before {
