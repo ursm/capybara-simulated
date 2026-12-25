@@ -1015,10 +1015,16 @@ impl Navigation {
     fn coop_switch(&self) -> bool {
         self.0.borrow().fetch.as_ref().is_some_and(NavigationFetch::coop_switch)
     }
-    // #navigated(fetched, encoded, decoded): how the navigation came to the document it makes, as the document's timing
+    // #timing(redirected, responded): what the entry a frame's container's document files of it is told of its hops, whose
+    // servers took so long (resource_timing.rs `Chain`), as a subresource's plan tells it (`FetchPlan#timing`).
+    fn timing(&self, redirected: f64, responded: f64) -> (bool, bool, bool, f64, f64) {
+        let chain = self.0.borrow().fetch.as_ref().map(NavigationFetch::timing).unwrap_or_default();
+        (chain.allowed, chain.crossed, self.redirected(), redirected, responded)
+    }
+    // #navigated(fetched, encoded, decoded, took): how the navigation came to the document it makes, as the document's timing
     // reads it (navigation_timing.rs `navigated_of`) — `fetched` whether a response made it, its body's sizes on the wire
-    // and decoded.
-    fn navigated(ruby: &Ruby, rb_self: &Self, fetched: bool, encoded: f64, decoded: f64) -> RArray {
+    // and decoded, `took` how long its servers did (`Fetched`).
+    fn navigated(ruby: &Ruby, rb_self: &Self, fetched: bool, encoded: f64, decoded: f64, took: [f64; 3]) -> RArray {
         let m = rb_self.0.borrow();
         let kind = match m.handling {
             Some(Handling::Reload) => NavigationType::Reload,
@@ -1026,7 +1032,7 @@ impl Navigation {
             _ => NavigationType::Navigate,
         };
         let out = ruby.ary_new_from_values(&[kind.name().into_value_with(ruby)]);
-        if let Some(f) = m.fetch.as_ref().filter(|_| fetched).map(|fetch| fetch.fetched(encoded, decoded)) {
+        if let Some(f) = m.fetch.as_ref().filter(|_| fetched).map(|fetch| fetch.fetched(encoded, decoded, took)) {
             let facts = [
                 f.status.into_value_with(ruby),
                 f.redirects.into_value_with(ruby),
@@ -1037,6 +1043,7 @@ impl Navigation {
                 f.server_timing.into_value_with(ruby),
             ];
             let _ = out.cat(&facts);
+            let _ = out.cat(&f.took.map(|ms| ms.into_value_with(ruby)));
         }
         out
     }
@@ -1063,7 +1070,8 @@ pub(crate) fn define(native: RModule, ruby: &Ruby) -> Result<(), Error> {
     class.define_method("redirected?", method!(Navigation::redirected, 0))?;
     class.define_method("referrer", method!(Navigation::referrer, 0))?;
     class.define_method("coop_switch?", method!(Navigation::coop_switch, 0))?;
-    class.define_method("navigated", method!(Navigation::navigated, 3))?;
+    class.define_method("timing", method!(Navigation::timing, 2))?;
+    class.define_method("navigated", method!(Navigation::navigated, 4))?;
     class.define_method("deferred?", method!(Navigation::deferred, 0))?;
     class.define_method("superseded?", method!(Navigation::superseded, 0))?;
     class.define_method("resume", method!(Navigation::resume, 0))?;

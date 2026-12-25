@@ -380,6 +380,7 @@ pub(crate) fn resource_timing_meta(ruby: &Ruby, wire: RHash) -> Result<RHash, Er
     out.aset("type", get("type"))?;
     out.aset("tainted", truth("tainted"))?;
     out.aset("tao", get("tao"))?;
+    out.aset("timing", get("timing"))?;
     out.aset("serverTiming", get("serverTiming"))?;
     out.aset("contentEncoding", get("contentEncoding"))?;
     Ok(out)

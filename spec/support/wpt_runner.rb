@@ -264,6 +264,14 @@ module WptRunner
     @py_handler = nil
   end
 
+  # A response's body `bytes`, which its server took `seconds` over after its headers.
+  SlowBody = Struct.new(:bytes, :seconds) {
+    def each
+      Capybara::Simulated::SleepHook.slept(seconds)
+      yield bytes
+    end
+  }
+
   # Run a vendored WPT `.py` request handler through script/wpt_py_handler.py (a
   # minimal wptserve shim), returning a Rack `[status, headers, [body]]` — or nil to
   # fall through (handler missing / python3 unavailable / malformed output) so the
@@ -359,14 +367,16 @@ module WptRunner
     # A custom HTTP reason phrase (status.py's `status = (code, "text")`): what the response's status line would read,
     # which the driver takes from the request's env (Browser::REASON_PHRASE_ENV).
     req.env[REASON_PHRASE_ENV] ||= meta['status_text'].to_s if meta['status_text']
-    # (…the time its `time.sleep`s modeled the server's, as an app's sleep is)
-    slept = meta['slept'].to_f
+    # (…the time its `time.sleep`s modeled the server's, as an app's sleep is: before its first byte, and as its body is
+    # read)
+    responded, streamed = meta['slept'].map(&:to_f)
     if block_given?
-      yield slept
-    elsif slept.positive?
-      Capybara::Simulated::SleepHook.slept(slept)
+      yield responded + streamed
+    else
+      Capybara::Simulated::SleepHook.slept(responded) if responded.positive?
+      rbody = SlowBody.new(rbody, streamed) if streamed.positive?
     end
-    [meta['status'].to_i, hdrs, [rbody]]
+    [meta['status'].to_i, hdrs, rbody.is_a?(SlowBody) ? rbody : [rbody]]
   rescue StandardError, JSON::ParserError
     nil
   end

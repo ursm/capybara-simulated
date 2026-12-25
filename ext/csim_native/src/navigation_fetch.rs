@@ -49,9 +49,9 @@ struct Nav {
     // hop's cookie context (cookie_jar.rs `request_context`), its response's Set-Cookie stored in.
     cross: bool,
     cookies: u32,
-    // What its document's timing says of its responses (navigation_timing.rs): each redirect's Timing-Allow-Origin, and
-    // the last one's status, Content-Encoding and Server-Timing.
-    redirects_allow: Vec<Option<String>>,
+    // What its document's timing says of its responses (navigation_timing.rs): each one's Timing-Allow-Origin, and the
+    // last one's status, Content-Encoding and Server-Timing.
+    allow: Vec<Option<String>>,
     answered: (u32, Option<String>, Option<String>),
 }
 
@@ -450,7 +450,7 @@ impl NavigationFetch {
                 reloaded_cross: reloaded_cross_site,
                 cross: false,
                 cookies: 0,
-                redirects_allow: Vec::new(),
+                allow: Vec::new(),
                 answered: (0, None, None),
             }),
             dest,
@@ -554,8 +554,8 @@ impl NavigationFetch {
         if !self.enforce_coop(fields, facts) {
             return Outcome::Fail;
         }
+        self.st.borrow_mut().allow.push(fields.timing_allow_origin.clone());
         if let Some(locations) = fields.redirect_locations(status) {
-            self.st.borrow_mut().redirects_allow.push(fields.timing_allow_origin.clone());
             return self.redirect(status, &locations, fields.referrer_policy);
         }
         self.st.borrow_mut().answered = (status, fields.content_encoding.clone(), fields.server_timing.clone());
@@ -652,13 +652,19 @@ impl NavigationFetch {
         self.st.borrow().chain.referer()
     }
     // How the document its last response makes came, its body of `encoded` bytes on the wire and `decoded` undone — a local
-    // scheme's of no response of the network's, its status 200 (navigation_timing.rs).
-    pub(crate) fn fetched(&self, encoded: f64, decoded: f64) -> crate::navigation_timing::Fetched {
+    // scheme's of no response of the network's, its status 200 — its servers having taken `took` over it
+    // (navigation_timing.rs).
+    pub(crate) fn fetched(&self, encoded: f64, decoded: f64, took: [f64; 3]) -> crate::navigation_timing::Fetched {
         let st = self.st.borrow();
         let hidden = st.chain.ref_policy.as_deref() == Some("no-referrer");
-        let (redirects, crossed_origins) = crate::navigation_timing::redirects_shown(&st.chain.url_list(), &st.redirects_allow, hidden);
+        let (redirects, crossed_origins) = crate::navigation_timing::redirects_shown(&st.chain.url_list(), &st.allow, hidden);
         let (status, content_encoding, server_timing) = st.answered.clone();
-        crate::navigation_timing::Fetched { status: if status == 0 { 200 } else { status }, redirects, crossed_origins, encoded, decoded, content_encoding, server_timing }
+        crate::navigation_timing::Fetched { status: if status == 0 { 200 } else { status }, redirects, crossed_origins, encoded, decoded, content_encoding, server_timing, took }
+    }
+    // …and what the entry its container's document files of it is told of its hops.
+    pub(crate) fn timing(&self) -> crate::resource_timing::Chain {
+        let st = self.st.borrow();
+        crate::resource_timing::Chain::of_navigation(&self.origin, &st.chain.url_list(), &st.allow)
     }
     pub(crate) fn cross_site(&self) -> bool {
         self.st.borrow().cross
@@ -880,7 +886,7 @@ mod tests {
             reloaded_cross: None,
             cross: false,
             cookies: 0,
-            redirects_allow: Vec::new(),
+            allow: Vec::new(),
             answered: (0, None, None),
         }
     }

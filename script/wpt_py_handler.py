@@ -307,23 +307,33 @@ HORIZON_BYTES = 16 * 1024 * 1024
 
 
 class Writer:
-    """wptserve response.writer: handlers that stream status/headers/body directly."""
-    def __init__(self):
-        self.used = False
+    """wptserve response.writer: handlers that stream status/headers/body directly. `slept` is how long the handler had
+    slept (`now()`) as it first wrote: its response's first byte."""
+    def __init__(self, now=lambda: 0.0):
+        self._now = now
+        self.slept = None
         self.status = None
         self.headers = []
         self.body = bytearray()
 
+    @property
+    def used(self):
+        return self.slept is not None
+
+    def _use(self):
+        if self.slept is None:
+            self.slept = self._now()
+
     def write_status(self, code):
-        self.used = True
+        self._use()
         self.status = int(code)
 
     def write_header(self, name, value):
-        self.used = True
+        self._use()
         self.headers.append((_b(name), _b(value)))
 
     def end_headers(self):
-        self.used = True
+        self._use()
 
     def write_content(self, data):
         self.write(data)
@@ -333,7 +343,7 @@ class Writer:
         self.write(data)
 
     def write(self, data):
-        self.used = True
+        self._use()
         self.body += _to_bytes(data)
         if len(self.body) > HORIZON_BYTES:
             raise _PastTheHorizon()
@@ -463,7 +473,7 @@ class Request:
 
 
 class Response:
-    def __init__(self):
+    def __init__(self, now=lambda: 0.0):
         self.status = 200
         self.headers = Headers()
         # Default to a str so a handler that BUILDS content incrementally
@@ -472,7 +482,7 @@ class Response:
         # either form at the end.
         self.content = ''
         self.add_required_headers = True
-        self.writer = Writer()
+        self.writer = Writer(now)
 
     @property
     def status_code(self):
@@ -491,8 +501,7 @@ class Response:
     def write_status_headers(self):
         # wptserve: flush the status line + the headers set so far, then let the
         # handler stream the (possibly chunked) body via response.writer.write.
-        self.writer.used    = True
-        self.writer.status  = self.status_code
+        self.writer.write_status(self.status_code)
         self.writer.headers = [(_b(k), _b(v)) for k, v in self.headers]
 
     def set_cookie(self, name, value, expires=None, secure=False, path=b'/',
@@ -672,7 +681,8 @@ def register_wptserve_stub():
 def handle(handler_path, method, url, headers, doc_root, body):
     """One request: its (meta, body bytes)."""
     request = Request(method, url, headers, body, doc_root)
-    response = Response()
+    _accum_sleep = [0.0]
+    response = Response(lambda: _accum_sleep[0])
 
     register_wptserve_stub()
     # A handler that `time.sleep`s to delay/trickle its response (delay.py, trickle.py) would block
@@ -682,7 +692,6 @@ def handle(handler_path, method, url, headers, doc_root, body):
     # (wpt_runner.rb `run_py_handler`, SleepHook.slept) — an async XHR's response then comes in that
     # many VIRTUAL ms later, so a shorter x.timeout wins the race (xhr timeout cluster). The handler
     # returns immediately.
-    _accum_sleep = [0.0]
     def _virtual_sleep(s=0):
         _accum_sleep[0] += float(s) if s else 0.0
         if _accum_sleep[0] > HORIZON_SECONDS:
@@ -786,12 +795,14 @@ def handle(handler_path, method, url, headers, doc_root, body):
         if b'content-length' not in have:
             hdrs.append((b'Content-Length', str(len(out_body)).encode('latin-1')))
 
+    responded = _accum_sleep[0] if response.writer.slept is None else response.writer.slept
     meta = {
         'status': status,
         'status_text': status_reason,
         'headers': [[k.decode('latin-1'), v.decode('latin-1')] for k, v in hdrs],
         'body_len': len(out_body),
-        'slept': _accum_sleep[0],
+        # (…before its first byte, and after it)
+        'slept': [responded, _accum_sleep[0] - responded],
     }
     return meta, out_body
 

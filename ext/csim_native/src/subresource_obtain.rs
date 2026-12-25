@@ -681,7 +681,9 @@ pub(crate) fn link_obtain(
 ) -> Result<Option<bool>, Terminated> {
     use crate::link_resource::{OBTAINS_PRELOAD, OBTAINS_STYLESHEET};
     let obtains = kind >> 8;
-    let started = now(scope, host)?;
+    // (…a style sheet's as its fetch began, when its link was connected)
+    let took = if obtains & OBTAINS_STYLESHEET != 0 { crate::sheet_fetch::flight_took(realm(scope, cid), el) } else { 0.0 };
+    let started = now(scope, host)? - took;
     let client = realm(scope, cid).get(el).map(|n| n.realm);
     let r = Request { cid, kind, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity, preload: None, load: 0, asked: None, initiator: "link", started };
     let route = crate::fetch_rules::fetch_route(&r.url, 0, "");

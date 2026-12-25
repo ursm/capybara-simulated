@@ -45,6 +45,8 @@ pub(crate) struct SheetRequest {
     // (…and what the fetch its link began as it was connected answered — the cache's at once, or its slot's as its load task
     // took it: `fetch_begin` — which its readers take rather than ask the cache again)
     answered: Option<(String, v8::Global<v8::Value>)>,
+    // (…and how long that slot's took on the clock, in ms, as its load task lands: its entry's start that long before)
+    took: f64,
     // (…a `blob:` URL's sheet texts, by URL, `charset` and integrity)
     blob_texts: HashMap<String, Option<String>>,
     // (…and whether it made none — its policy, its integrity metadata or its URL refused — which asking again would only
@@ -67,8 +69,7 @@ pub(crate) struct SheetRequest {
 pub(crate) struct RealmSheets {
     // A `<link>`'s fetch of its sheet under way, begun as it was connected (`fetch_begin`): the host's slot, by owner —
     // and the owners whose fetch its document's abort cancelled (`fetches_abort`).
-    // (…each its slot, its request — `"{plan & PLAN_REQUEST} {url}"` — and when its response comes in on the clock)
-    flights: FxHashMap<NodeId, (u32, String, f64)>,
+    flights: FxHashMap<NodeId, LinkFlight>,
     cancelled: rustc_hash::FxHashSet<NodeId>,
     // …and an `@import`'s fetch under way, by request — `"{plan & PLAN_REQUEST} {url}"` — whoever's sheet asked for it
     // first (`resolve_imports`): its slot, and when its response comes in on the clock.
@@ -93,6 +94,14 @@ impl RealmSheets {
         let trees = &self.trees;
         self.import_answers.retain(|key, _| trees.values().any(|t| t.under_way.iter().any(|i| i.key.as_deref() == Some(key.as_str()))));
     }
+}
+// …the host's slot of one, its request — `"{plan & PLAN_REQUEST} {url}"` — and when it began and its response comes in,
+// on the clock.
+struct LinkFlight {
+    slot: u32,
+    request: String,
+    began: f64,
+    due_at: f64,
 }
 // The `@import`s a sheet owner's sheet `made` (its id and rev, sheet_feed.rs `make`) asked for, its whole tree as far as
 // it is known: those still under way, handed to the style engine — their rules applied — only as its owner's load task
@@ -135,10 +144,8 @@ pub(crate) fn fetch_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::
     let key = format!("{} {url}", plan & PLAN_REQUEST);
     let arena = realm(scope, cid);
     let clock = arena.event_loop.now();
-    if let Some((_, k, due_at)) = arena.realm_state(cid).and_then(|s| s.sheet_fetches.flights.get(&el)) {
-        if *k == key {
-            return Ok((due_at - clock).max(0.0));
-        }
+    if let Some(flight) = arena.realm_state(cid).and_then(|s| s.sheet_fetches.flights.get(&el)).filter(|flight| flight.request == key) {
+        return Ok((flight.due_at - clock).max(0.0));
     }
     forget_flight(scope, cid, host, el)?;
     // (…none where its response is in at once — a scheme's (sheet_feed.rs `fetched_sheet` reads one at once), its sheet's
@@ -160,9 +167,9 @@ pub(crate) fn fetch_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::
     }
     let began = crate::script_fetch::began_at(realm(scope, cid), cid, scanned);
     match begin_flight(scope, cid, host, Some(el), url, plan, None, began)? {
-        Flight::Slot(id, due) => {
+        Flight::Slot(slot, due) => {
             if let Some(s) = realm(scope, cid).realm_state_mut(cid) {
-                s.sheet_fetches.flights.insert(el, (id, key, clock + due));
+                s.sheet_fetches.flights.insert(el, LinkFlight { slot, request: key, began, due_at: clock + due });
             }
             Ok(due)
         }
@@ -292,13 +299,19 @@ pub(crate) fn fetch_land(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::L
     if cancelled || request.refused == Some(true) {
         return Ok(false);
     }
-    let Some((id, _, _)) = arena.realm_state_mut(cid).and_then(|s| s.sheet_fetches.flights.remove(&el)) else { return Ok(true) };
-    let id = v8::Integer::new_from_unsigned(scope, id).into();
+    let Some(flight) = arena.realm_state_mut(cid).and_then(|s| s.sheet_fetches.flights.remove(&el)) else { return Ok(true) };
+    let took = arena.event_loop.now() - flight.began;
+    request_of(arena, el).took = took;
+    let id = v8::Integer::new_from_unsigned(scope, flight.slot).into();
     if let Some(answer) = call(scope, host, crate::subresource_obtain::H_SCRIPT_TAKE, &[id])? {
         let answer = v8::Local::new(scope, answer);
         keep_answer(scope, cid, el, url, plan, answer);
     }
     Ok(true)
+}
+// …and how long it took, which its load files its entry by (`SheetRequest::took`): once.
+pub(crate) fn flight_took(arena: &mut crate::dom::RealmArena, el: NodeId) -> f64 {
+    std::mem::take(&mut request_of(arena, el).took)
 }
 // …what answered the fetch, kept for the sheet its owner obtains: an answer of the asset cache's shape alone.
 fn keep_answer(scope: &mut v8::PinScope<'_, '_>, cid: i32, el: NodeId, url: &str, plan: u32, answer: v8::Local<'_, v8::Value>) {
@@ -315,7 +328,7 @@ pub(crate) fn fetches_abort(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8
     let Some(state) = realm(scope, cid).realm_state_mut(cid) else { return Ok(Vec::new()) };
     let fetches = &mut state.sheet_fetches;
     let mut owners: Vec<NodeId> = fetches.flights.keys().copied().collect();
-    let mut slots: Vec<u32> = fetches.flights.drain().map(|(_, (id, _, _))| id).collect();
+    let mut slots: Vec<u32> = fetches.flights.drain().map(|(_, flight)| flight.slot).collect();
     // (…and the owners whose `@import` tree has a fetch under way: their load tasks' to fire `error`, rv-sh-probe
     // `q16_stop_style_import`, Firefox `stopped serr lerr`)
     owners.extend(fetches.trees.iter().filter(|(_, t)| t.under_way.iter().any(|i| i.key.as_ref().is_some_and(|k| fetches.import_flights.contains_key(k)))).map(|(&el, _)| el));
@@ -335,7 +348,7 @@ pub(crate) fn fetches_abort(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8
 fn forget_flight(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, el: NodeId) -> Result<(), Terminated> {
     let Some(state) = realm(scope, cid).realm_state_mut(cid) else { return Ok(()) };
     state.sheet_fetches.cancelled.remove(&el);
-    let Some((id, _, _)) = state.sheet_fetches.flights.remove(&el) else { return Ok(()) };
+    let Some(LinkFlight { slot: id, .. }) = state.sheet_fetches.flights.remove(&el) else { return Ok(()) };
     let id = v8::Integer::new_from_unsigned(scope, id).into();
     call(scope, host, crate::subresource_obtain::H_SCRIPT_FORGET, &[id]).map(drop)
 }
@@ -886,7 +899,7 @@ fn hand_over(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8:
                 let sheet = if import.refused {
                     Sheet::none(&import.url)
                 } else {
-                    let started = now(scope, host)?;
+                    let started = now(scope, host)? - (realm(scope, cid).event_loop.now() - import.since);
                     let sheet = fetch(scope, cid, host, None, &import.url, import.env.as_deref(), import.referrer.as_deref())?;
                     file_import(scope, host, &import.url, started, &sheet)?;
                     sheet

@@ -409,6 +409,7 @@ module Capybara
         # the hijacked pipe; main settle drains the Queue and
         # dispatches via `deliverHijackedFetches`.
         @hijack_fetch_seq     = 0
+        @server_slept         = 0.0
         @hijack_fetch_threads = {}
         @hijack_fetch_queue   = Thread::Queue.new
         # (…each hijacked fetch's URL, credentials mode, cookie context and realm, which its delivery answers by)
@@ -3662,7 +3663,10 @@ module Capybara
       # (…its last millisecond the clock's alone, the loop stepping whole ones: V8Runtime#run_loop_step)
       SERVER_TIE_MS = 1
       def server_slept_ms(ms)
-        return unless ms.positive? && !@ticking && !@runtime.call('scriptOnStack')
+        return unless ms.positive?
+
+        @server_slept += ms
+        return if @ticking || @runtime.call('scriptOnStack')
 
         tick_real_time(step_ms: ms - SERVER_TIE_MS, drain: false) if ms > SERVER_TIE_MS
         @runtime.call('clockOn', [ms, SERVER_TIE_MS].min)
@@ -3677,6 +3681,10 @@ module Capybara
         @runtime.call('agentExcuse', slept)
         server_slept_ms(slept)
       end
+      # How long the servers of the requests made on this thread have slept, in ms: a fetch's between two points of it is what
+      # its hops took, which its entry in the timeline tells apart (resource_timing.rs) — as counted where they are, else as
+      # they ran on the event loop.
+      def server_slept = Thread.current.thread_variable_get(:csim_server_slept)&.fetch(:slept) || @server_slept
       # A request the app answers on this thread inside the block, its server's sleeps counted rather than run on the event
       # loop (`SleepHook`'s thread variable): its answer, a Hash, with how long they came to, `'slept'` (none for none) — a
       # frame navigation's whose build waits for that much virtual time as a script's fetch lands (frame_response.rs).
@@ -4348,27 +4356,35 @@ module Capybara
         # the thread ends as its work did)
         Thread.handle_interrupt(EventSourceCancelled => :immediate) do
           Thread.current[:csim_event_stream_unreached] = false
-          status, headers, body, url = rack_fetch_request(request, nil, transport: method(:event_stream_transport), stream: true)
+          status, headers, body, url, redirected, timing = rack_fetch_request(request, nil, transport: method(:event_stream_transport), stream: true)
           content_type = body && header_field(headers, 'content-type')
           case Native.event_stream_response(body && status.to_i, content_type ? header_text(content_type) : '', Thread.current[:csim_event_stream_unreached] == true)
           when 'reconnect'
             queue << {id: id, type: '__reconnect', lastEventId: request.dig('headers', 'Last-Event-ID').to_s, retry: nil}
             return
           when 'fail'
-            queue << {id: id, type: '__error', message: body ? "HTTP #{status}" : 'network error'}
+            queue << {
+              id:      id,
+              type:    '__error',
+              message: body ? "HTTP #{status}" : 'network error',
+              resp:    body && event_stream_facts(status, headers, url, redirected, timing),
+              bytes:   body ? header_field(headers, 'content-length').to_i : 0
+            }
             return
           end
-          queue << {id: id, type: '__open', url: url}
+          queue << {id: id, type: '__open', url: url, resp: event_stream_facts(status, headers, url, redirected, timing)}
+          bytes = 0
           # (…its stream of the last event ID string the source had: a reconnection's request says it — its body decoded of
           # its content codings as it comes)
           coding = header_field(headers, 'content-encoding')
           parser = Native.event_stream_open(request.dig('headers', 'Last-Event-ID').to_s, coding ? header_text(coding) : '')
           begin
             body.each do |chunk|
+              bytes += chunk.bytesize
               # (…bytes that fail to decode a network error, which ends it)
               events = Native.event_stream_feed(parser, chunk) or break
               events.each do |type, data, event_id|
-                queue << {id: id, type: type, data: data, lastEventId: event_id}
+                queue << {id: id, type: type, data: data, lastEventId: event_id, bytes: bytes}
               end
             end
           rescue IOError, SystemCallError, OpenSSL::SSL::SSLError
@@ -4376,7 +4392,7 @@ module Capybara
           end
           # HTML "reestablish the connection": the stream over, the source reconnects, asking with what it left.
           last_event_id, retry_ms = Native.event_stream_reconnection(parser)
-          queue << {id: id, type: '__reconnect', lastEventId: last_event_id, retry: retry_ms}
+          queue << {id: id, type: '__reconnect', lastEventId: last_event_id, retry: retry_ms, bytes: bytes}
         end
       rescue EventSourceCancelled
         # (…the session closed it: nothing to tell the page, which closed it itself or is gone)
@@ -4404,6 +4420,13 @@ module Capybara
             @event_source_workers.delete(id)
           end
         end
+      end
+
+      # …what its connection's entry in the page's timeline is made of besides the size of what came of its body, which each
+      # event says as of then (`bytes`): the facts of its response (event-source.js `fileConnection`).
+      private def event_stream_facts(status, headers, url, redirected, timing)
+        wire = Native.response_wire(status.to_i, headers, '', url, redirected: redirected) or return nil
+        Native.resource_timing_meta(wire.merge!('timing' => timing))
       end
 
       # How an event stream's request reaches its server (`rack_fetch`'s `transport`): a connection of its own, raw TCP /
@@ -7049,7 +7072,7 @@ module Capybara
       # (swRetryDeferredNavs). Returns rackFetch's response wire shape (the JS frame builder reads body / headers / url /
       # redirected / charset), `{'error' => true, 'url'}` for a failed navigation (respondWith network error / redirect
       # loop / a blocked opener policy), its URL the hop it failed at — or `{'no_document' => true}` for one that made
-      # none: a 204 / 205, a hand-off, a download (saved by the container's document, `download_realm`).
+      # none: a 204 / 205, a hand-off, a `download` (saved by the container's document, `download_realm`).
       def frame_navigation_fetch(
         url,
         container_realm:,
@@ -7070,7 +7093,7 @@ module Capybara
         # (…a `data:` URL's here only one that makes no document — frame_response.rs: saved as a download is below)
         if url.to_s.match?(/\Adata:/i)
           from_document(download_realm.to_i) { save_data_url(url.to_s, sandbox: sandbox) } if download_realm
-          return {'no_document' => true}
+          return {'no_document' => true, 'download' => true}
         end
         # (…the container's document's, referring as itself, where the document reloading is gone)
         initiator = navigation_source(initiator_realm) if initiator_realm
@@ -7122,8 +7145,12 @@ module Capybara
         case step
         when 'error'
           return failed
-        # (…none made where a redirect hands it off, nor of a 204 / 205: the frame stays at the document it is at)
+        # (…none made where a redirect hands it off, nor of a 204 / 205: the frame stays at the document it is at, its
+        # entry its response's: frame_response.rs)
         when 'none'
+          response = Native.response_wire(hop.status.to_i, hop.headers, '', target, redirected: fetch.redirected?, status_text: hop.status_text) if [204, 205].include?(hop.status.to_i)
+          return {**response, 'no_document' => true, 'timing' => fetch.timing(hop.redirected, hop.responded)} if response
+
           return {'no_document' => true}
         # (…nor of a download, handed off — saved — the frame staying at the document it is at: HTML "navigate"; the
         # frame builder's, whose container's document `download_realm` is)
@@ -7131,7 +7158,7 @@ module Capybara
           if host.download_realm
             from_document(host.download_realm.to_i) { save_downloaded_response(target, hop.headers, hop.rack_body || [hop.document.to_s], sandbox: host.sandbox) }
             hop.rack_body = nil
-            return {'no_document' => true}
+            return {'no_document' => true, 'download' => true}
           end
           document = hop.document || take_rack_body(hop)
         end
@@ -7149,6 +7176,7 @@ module Capybara
         # the referrer of the document it makes)
         out['method'] = fetch.request_method
         out['navigated'] = navigated
+        out['timing'] = fetch.timing(hop.redirected, hop.responded)
         sent = fetch.referrer
         out['referrer'] = sent if sent
         out
@@ -7177,9 +7205,26 @@ module Capybara
       # What a navigation's hops hold of the last one's response: its status, headers and body — a Rack one unread
       # (`rack_body`) or a service worker's bytes (`document`) — its reserved client id and the MIME type its document is
       # made as where its body said it (`document_type`, MIME Sniffing's computed type: its headers left as the server
-      # sent them), the reason phrase it came with (`status_text`: `said_reason_phrase`) and its body's size as the
-      # server sent it (`encoded_size`).
-      NavigationHop = Struct.new(:status, :headers, :rack_body, :document, :client_id, :document_type, :status_text, :encoded_size)
+      # sent them), the reason phrase it came with (`status_text`: `said_reason_phrase`), its body's size as the
+      # server sent it (`encoded_size`) and how long the navigation's servers had slept (`server_slept`) as its first request
+      # was made, as its last was, and as that one's response came (`began_at`, `asked_at`, `answered_at`).
+      NavigationHop = Struct.new(
+        :status,
+        :headers,
+        :rack_body,
+        :document,
+        :client_id,
+        :document_type,
+        :status_text,
+        :encoded_size,
+        :began_at,
+        :asked_at,
+        :answered_at
+      ) {
+        # How long its redirects took their servers and its last response's headers after them, in ms.
+        def redirected = asked_at ? asked_at - began_at : 0.0
+        def responded = asked_at ? answered_at - asked_at : 0.0
+      }
       # What a navigation's host steps read of its navigable (`run_navigation`): its kind (:page, :window, :frame,
       # :container) and realm (0 the page), its session history, the initiating document's realm and the URL it referred
       # by as it began (a local scheme's document's origins: `inherited_opener_policy`, document_init.rs `creator`), and
@@ -7284,7 +7329,10 @@ module Capybara
       private def navigation_network_hop(hop, target, method, headers, body, content_type, cookie_context)
         close_rack_body(hop.rack_body) if hop.rack_body
         hop.rack_body = hop.document = nil
+        hop.asked_at = hop.answered_at = server_slept
+        hop.began_at ||= hop.asked_at
         response = dispatch_navigation_hop(target, method, headers, body: body, content_type: content_type, cookie_context: cookie_context) or return nil
+        hop.answered_at = server_slept
         app_served(target) if reaches_app?(target)
         hop.status, hop.headers, hop.rack_body, hop.status_text = response
         [hop.status, hop.headers]
@@ -7380,11 +7428,13 @@ module Capybara
         end
       end
       # …how it came to that document, as the document's timing has it (navigation_timing.rs): its response's body sizes, as
-      # it came and as it is read — a local scheme's the one, a worker's too — none for one no response made.
+      # it came and as it is read — a local scheme's the one, a worker's too — and its servers' time; none for one no
+      # response made.
       private def document_navigated(navigation, (name, _, payload), hop, document, blob)
         body    = document || payload || blob&.fetch(:bytes)
         decoded = body.is_a?(String) ? body.bytesize : 0
-        navigation.navigated(%w[document inline blob_document].include?(name), (hop&.encoded_size || decoded).to_f, decoded.to_f)
+        took    = hop&.answered_at ? [hop.redirected, hop.responded, server_slept - hop.answered_at] : [0.0, 0.0, 0.0]
+        navigation.navigated(%w[document inline blob_document].include?(name), (hop&.encoded_size || decoded).to_f, decoded.to_f, took)
       end
 
       # Whether a service worker may control a navigation of realm `realm_id`'s own navigable — the engine's
@@ -10421,6 +10471,7 @@ module Capybara
           cors_preflight:, origin_null:, client_url:, client_origin:, ancestors:, client_realm:, csp:, cookie_cross_site:,
           navigation_cross_site:, nav_dest:, dest:, ua_headers:
         ) or return nil
+        began = redirected_at = responded_at = server_slept
         loop do
           return nil if block_given? && plan.redirected? && http_url?(plan.target) && !yield(plan.target)
 
@@ -10456,10 +10507,11 @@ module Capybara
             # Cached asset — log headers/type/size but skip the (boring) body.
             trace_network(method, target, cache_entry.status, headers, body, cache_headers, nil, t0, false)
             out = Native.response_wire(cache_entry.status, cache_headers, cache_entry.body, target, redirected: plan.redirected?, body_raw: body_raw, cached: 'cache', encoded: cache_entry.encoded, status_text: cache_entry.status_text)
-            return chain_response(out, plan, args[0])
+            return chain_response(out, plan, args[0], plan.timing(cache_headers, redirected_at - began, 0))
           when 'cache_follow'
             # (…a redirect the cache answered followed through it, to the next hop the cache may answer too)
             trace_network(method, args[0], cache_entry.status, headers, body, cache_headers, nil, t0, true)
+            plan.time_hop(cache_headers)
             next
           when 'opaque_redirect_cached'
             return Native.opaque_redirect_wire(cache_entry.status, cache_headers, cache_entry.body, target)
@@ -10486,6 +10538,7 @@ module Capybara
           end
           response = dispatch_rack_or_http(target, env, method: method, body: body, transport: transport) or return nil
           status, resp_headers, resp_body, reason = response
+          responded_at = server_slept
           step, *args = plan.response(status.to_i, response_fields(resp_headers), env.key?('HTTP_AUTHORIZATION'))
           # Transparent HTTP Basic auth (RFC 7617; http_auth.rs `answers_challenge`): a request carrying CHALLENGE
           # credentials (open() user/pass / URL userinfo) re-sent ONCE with them where a 401 "Basic" challenge asks; only
@@ -10500,6 +10553,7 @@ module Capybara
             presented = presented.merge('HTTP_AUTHORIZATION' => args[0].dup.freeze)
             response = dispatch_rack_or_http(target, env, method: method, body: body, transport: transport) or return nil
             status, resp_headers, resp_body, reason = response
+            responded_at = server_slept
             step, *args = plan.response(status.to_i, response_fields(resp_headers), true)
           end
           # (…its Set-Cookie stored in the hop's cookie context — not at all where it includes no credentials: Fetch
@@ -10520,7 +10574,7 @@ module Capybara
             expose, tainted = args
             cached_headers = expose.nil? ? cache_headers : cors_exposed_headers(cache_headers, expose)
             out = Native.response_wire(cache_entry.status, cached_headers, cache_entry.body, target, redirected: plan.redirected?, body_raw: body_raw, cached: 'validated', raw_headers: cache_headers, encoded: cache_entry.encoded, status_text: cache_entry.status_text)
-            return chain_response(out, plan, tainted)
+            return chain_response(out, plan, tainted, plan.timing(cache_headers, redirected_at - began, responded_at - redirected_at))
           when 'error'
             message, store_redirect = args
             # (…a redirect that fails to be followed logged and stored all the same: HTTP-network-or-cache fetch stores
@@ -10548,12 +10602,15 @@ module Capybara
             @http_cache.store(target, status.to_i, reason, resp_headers, '', nil, presented) if store_redirect
             body = nil if to_get
             close_rack_body(resp_body)
+            plan.time_hop(resp_headers)
+            redirected_at = server_slept
             next
           end
           kind, null_body, store, expose, tainted = args
+          timing = plan.timing(resp_headers, redirected_at - began, responded_at - redirected_at)
           if stream
             trace_network(method, target, status, hop_headers, body, resp_headers, nil, t0, false)
-            return [status.to_i, expose.nil? ? resp_headers : cors_exposed_headers(resp_headers, expose), resp_body, target]
+            return [status.to_i, expose.nil? ? resp_headers : cors_exposed_headers(resp_headers, expose), resp_body, target, plan.redirected?, timing]
           end
           # (…a body the wire cut short read as far as it came, and then fails — no response the cache keeps)
           cut_short = resp_body.is_a?(CutShortBody)
@@ -10574,10 +10631,13 @@ module Capybara
           @http_cache.store(target, status.to_i, reason, resp_headers, body_str, encoded_size, presented) if store && !cut_short
           # A no-cors cross-origin response is OPAQUE: status 0, empty body, no exposed headers, empty URL (cors-basic
           # "Opaque filter") — what its load's own steps read past the filter beside it (response_wire.rs).
-          return Native.opaque_response_wire(status.to_i, resp_headers, body_str, target, encoded_size, body_raw) if kind == 'opaque'
+          if kind == 'opaque'
+            out = Native.opaque_response_wire(status.to_i, resp_headers, body_str, target, encoded_size, body_raw)
+            return out.merge!('timing' => timing)
+          end
 
           out = Native.response_wire(status.to_i, exposed_headers, body_str, target, redirected: plan.redirected?, type: kind, body_null: null_body, body_cut_short: cut_short, body_raw: body_raw, encoded: encoded_size, status_text: reason, raw_headers: resp_headers)
-          return chain_response(out, plan, tainted)
+          return chain_response(out, plan, tainted, timing)
         end
       rescue StandardError => e
         warn "[capybara-simulated] rack_fetch failed: #{e.class}: #{e.message[0, 200]}"
@@ -13260,11 +13320,13 @@ module Capybara
       # A response `plan`'s chain of hops ended in, as its host reads it: marked tainted where the chain left its client's
       # origin though its mode makes it no CORS one — what a mode-less load's resource is not CORS-same-origin by (a sheet's
       # origin-clean flag unset, sheet_fetch.rs `fetch`) — and carrying the URLs its redirects went through to it (its URL
-      # list, where it was redirected: the network's hops alone where a service worker's redirects came before them).
-      def chain_response(out, plan, tainted)
+      # list, where it was redirected: the network's hops alone where a service worker's redirects came before them) and
+      # what its entry in the timeline is told of the chain (`FetchPlan#timing`).
+      def chain_response(out, plan, tainted, timing)
         return out unless out
 
         out['tainted']  = true if tainted
+        out['timing']   = timing
         out['url_list'] = plan.url_list if plan.redirected?
         out
       end

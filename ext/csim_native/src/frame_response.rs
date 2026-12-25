@@ -492,6 +492,9 @@ fn navigate<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Functi
     crate::csp::collect(scope);
     let slept = resp.filter(|_| fresh && defer).and_then(|resp| member(scope, resp, "slept")).and_then(|s| s.number_value(scope)).filter(|ms| *ms > 0.0);
     if let (Some(slept), Some(held)) = (slept, resp) {
+        // (…the real time its server took none of the script's that built the frame, as a fetch()'s: agent_clock.rs
+        // `agent_excuse`)
+        crate::agent_clock::excuse(crate::dom::dom(scope), slept);
         let held = v8::Global::new(scope, v8::Local::<v8::Value>::from(held));
         realm(scope, cid).hold_frame_response(container, generation, started, held);
         r.later = slept;
@@ -503,17 +506,6 @@ fn navigate<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Functi
     // entry's URL to each a redirect goes on to — Chrome and Firefox, measured 2026-11-01, traverse back to it)
     let failed_at = flag(scope, "error").then(|| resp.and_then(|resp| member(scope, resp, "url")).map(|v| v.to_rust_string_lossy(scope))).flatten();
     let resp = resp.filter(|_| failed_at.is_none());
-    if no_document {
-        let arena = realm(scope, cid);
-        arena.take_frame_history_url(container);
-        arena.supersede_frame_nav(container);
-        call(scope, host, H_LOAD_BLOCKER_SETTLED, &[])?;
-        let arena = realm(scope, cid);
-        if arena.frame_nav_has(container, COMMIT_PENDING) {
-            arena.set_frame_nav(container, COMMIT_PENDING, false);
-            return Ok(FRAME_KEPT);
-        }
-    }
     if flag(scope, "deferred") {
         // (…shelved with no realm made and no `load`: the replay — or a read of its window meanwhile, which parks it
         // again — builds it, its `load` re-armed to fire then)
@@ -523,7 +515,8 @@ fn navigate<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Functi
         return Ok(FRAME_DEFERRED);
     }
     // (…its entry the frame's — an `iframe` / `frame` initiator's — named by the URL it asked for, a network error's too:
-    // resource-timing iframe-failed-commit)
+    // resource-timing iframe-failed-commit — a 204's and a 205's its response's; none a download's, handed off: Chrome
+    // and Firefox)
     let entry = v8::Object::new(scope);
     let resp_value: v8::Local<v8::Value> = resp.map_or_else(|| v8::null(scope).into(), Into::into);
     let fields = [
@@ -537,7 +530,23 @@ fn navigate<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Functi
         let k = text(scope, k);
         entry.set(scope, k, v);
     }
-    call(scope, host, H_FILE, &[entry.into()])?;
+    if !flag(scope, "download") {
+        call(scope, host, H_FILE, &[entry.into()])?;
+    }
+    if no_document {
+        let arena = realm(scope, cid);
+        arena.take_frame_history_url(container);
+        arena.supersede_frame_nav(container);
+        call(scope, host, H_LOAD_BLOCKER_SETTLED, &[])?;
+        let arena = realm(scope, cid);
+        if arena.frame_nav_has(container, COMMIT_PENDING) {
+            arena.set_frame_nav(container, COMMIT_PENDING, false);
+            return Ok(FRAME_KEPT);
+        }
+        (r.came, r.url) = (Came::NoDocument, "about:blank".to_owned());
+        r.body = crate::dom::u8_array(scope, Vec::new());
+        return Ok(FRAME_BUILD);
+    }
     let Some(resp) = resp else {
         (r.opaque, r.came) = (true, Came::NetworkError);
         realm(scope, cid).set_frame_nav(container, ERROR_LOADED, true);
@@ -590,10 +599,6 @@ fn navigate<'s>(scope: &mut v8::PinScope<'s, '_>, host: v8::Local<'_, v8::Functi
         r.content_type = "text/html".to_owned();
         (r.csp, r.policy, r.refresh, r.origin_agent_cluster, r.last_modified, r.language, r.reporting_endpoints) = (None, None, None, false, None, None, None);
         (r.opaque, r.came) = (true, Came::Viewer);
-    }
-    if no_document {
-        r.came = Came::NoDocument;
-        r.url = "about:blank".to_owned();
     }
     Ok(FRAME_BUILD)
 }

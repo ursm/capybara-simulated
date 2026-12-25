@@ -131,44 +131,52 @@ pub(crate) fn timing_allowed(tao: &str, origin: &str) -> bool {
     crate::headers::decode_split(tao).iter().any(|v| v == "*" || (!v.is_empty() && v == origin))
 }
 
-// What a resource's entry lets the document see (Resource Timing §4.7, Fetch): whether its timing is allowed — a
-// response that is not opaque, of the document's own origin (or a URL with none) or admitted by its
-// `Timing-Allow-Origin`, and, where a redirect crossed origins, its final URL so too (the hops between are not kept) —
-// and whether its response's status and type are exposed: not an opaque response, not a cross-origin document's (a
-// frame's), not a no-cors element load's of a cross-origin URL.
-pub(crate) struct Exposure {
+// What a resource's entry is told of the hops its response came through (`FetchPlan#timing`, `NavigationFetch::timing`):
+// whether the document may time them — every response's "TAO check" passed, that of one at another origin, or of any
+// after it, by its `Timing-Allow-Origin` — whether one was at another origin than the document's, and how long, in
+// milliseconds, the redirects took their servers and the last response's headers did after them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Chain {
     pub(crate) allowed: bool,
-    pub(crate) exposed: bool,
+    pub(crate) crossed: bool,
+    pub(crate) redirected: f64,
+    pub(crate) responded: f64,
 }
-pub(crate) fn exposure(name: &str, final_url: &str, document_origin: &str, tao: Option<&str>, opaque: bool, document: bool, no_cors: bool) -> Exposure {
-    let origin_of = |url: &str| ada_url::Url::parse(url, None).ok().map(|u| u.origin());
-    let here = (!document_origin.is_empty()).then_some(document_origin);
-    let allowed_for = |url: &str| {
-        !opaque
-            && match origin_of(url) {
-                None => true,
-                Some(there) => Some(there.as_str()) == here || tao.is_some_and(|t| timing_allowed(t, here.unwrap_or_default())),
+impl Chain {
+    // …of a response no plan of the host's hops made (a service worker's answer, a held connection's), as its URL — the
+    // one it ended at where that is another, `final_url` — and its `Timing-Allow-Origin` say.
+    fn of_response(name: &str, final_url: &str, document_origin: &str, tao: Option<&str>) -> Self {
+        let here = (!document_origin.is_empty()).then_some(document_origin);
+        let crossed = [name, final_url].iter().any(|url| ada_url::Url::parse(url, None).is_ok_and(|u| Some(u.origin().as_str()) != here));
+        Chain { allowed: !crossed || tao.is_some_and(|t| timing_allowed(t, here.unwrap_or_default())), crossed, ..Chain::default() }
+    }
+    // …of a frame's document, whose request — of origin `origin` — went through `urls`, each response's
+    // `Timing-Allow-Origin` in `allow`.
+    pub(crate) fn of_navigation(origin: &str, urls: &[String], allow: &[Option<String>]) -> Self {
+        let (mut crossed, mut allowed, mut taint) = (false, true, crate::referrer::RedirectTaint::default());
+        let mut last: Option<&str> = None;
+        for (i, url) in urls.iter().enumerate() {
+            if let Some(last) = last {
+                taint = taint.step(origin, last, url);
             }
-    };
-    let cross_origin_chain = final_url != name && origin_of(final_url) != origin_of(name);
-    let cross_origin = origin_of(name).as_deref() != here;
-    Exposure {
-        allowed: allowed_for(name) && (!cross_origin_chain || allowed_for(final_url)),
-        exposed: !opaque && !(cross_origin && (document || no_cors)),
+            last = Some(url);
+            crossed |= crate::referrer::http_origin(url).as_deref() != Some(origin);
+            let sent = if taint.origin_tainted() { "null" } else { origin };
+            allowed &= !crossed || allow.get(i).and_then(Option::as_deref).is_some_and(|tao| timing_allowed(tao, sent));
+        }
+        Chain { allowed, crossed, ..Chain::default() }
     }
 }
 
 // What a fetch tells its entry (Resource Timing §4.6 "mark resource timing" — the response's facts as the host has them):
-// its URL and the one it ended at, the document's origin, the response's `Timing-Allow-Origin`, whether it is opaque, a
-// frame's document or a no-cors element load, when it started and ended, whether it came from the cache ("cache") or
+// its URL, what its hops let the document see of it (`Chain`), whether it is opaque, a frame's document or a no-cors
+// element load, when it started and ended, whether it came from the cache ("cache") or
 // was revalidated ("validated"), its body's encoded and decoded sizes, whether it was redirected, its status, its
 // `Content-Type`, `Content-Encoding` and `Server-Timing` headers, whether it blocked rendering; and whether it failed
 // (a network error: nothing but its times).
 pub(crate) struct Facts {
     pub(crate) name: String,
-    pub(crate) final_url: String,
-    pub(crate) document_origin: String,
-    pub(crate) tao: Option<String>,
+    pub(crate) chain: Chain,
     pub(crate) opaque: bool,
     pub(crate) document: bool,
     pub(crate) no_cors: bool,
@@ -185,11 +193,14 @@ pub(crate) struct Facts {
     pub(crate) render_blocking: bool,
     pub(crate) failed: bool,
 }
-// …and what the entry's attributes are made of them: a timing not allowed reads 0 (or ""), as its sizes and its
-// `Server-Timing`; a status and a content type not exposed too. Its times are the fetch's start, but `responseEnd` (the
-// network the driver models is instantaneous), a TLS handshake only for an https: URL, a redirect's only where one was;
+// …and what the entry's attributes are made of them: a timing not allowed reads 0 (or ""), as its `transferSize` and its
+// `Server-Timing`; a status, a type, a coding and a body's sizes not exposed — an opaque response's, one of another
+// origin's to a frame's document or a no-cors element load — too (Fetch: the response body info a CORS check gives, the
+// timing the "TAO check"; Firefox 162 so, Chrome 159 the sizes by the TAO check still). Its times are the fetch's start and the time its servers took after it (the
+// network the driver models is instantaneous): a redirect's, then the last response's headers'; a TLS handshake only for an https: URL, a redirect's only where one was;
 // its `transferSize` the body's encoded size and 300 octets of headers — nothing from the cache, the headers alone for a
 // revalidation.
+const REDIRECT_MS: f64 = 0.1;
 pub(crate) enum Field {
     Number(f64),
     Text(String),
@@ -197,44 +208,49 @@ pub(crate) enum Field {
 }
 pub(crate) fn entry_fields(f: &Facts) -> Vec<(&'static str, Field)> {
     use Field::{Metrics, Number, Text};
-    let Exposure { allowed, exposed } =
-        if f.failed { Exposure { allowed: false, exposed: false } } else { exposure(&f.name, &f.final_url, &f.document_origin, f.tao.as_deref(), f.opaque, f.document, f.no_cors) };
-    let at = |yes: bool| Number(if yes { f.start } else { 0.0 });
+    let allowed = !f.failed && f.chain.allowed;
+    let exposed = !f.failed && !f.opaque && !(f.chain.crossed && (f.document || f.no_cors));
+    // (…a redirect's a tick of the clock at least, as its answer took time to come)
+    let fetched = if allowed && f.redirected { (f.start + f.chain.redirected.max(REDIRECT_MS)).min(f.end) } else { f.start };
+    let responded = (fetched + f.chain.responded).min(f.end);
+    let only = |yes: bool, time: f64| Number(if yes { time } else { 0.0 });
+    let at = |yes: bool| only(yes, fetched);
     let cached = f.cached.as_deref();
+    let (encoded, decoded) = if exposed { (f.encoded, f.decoded) } else { (0.0, 0.0) };
     let transfer = match (allowed, cached) {
         (false, _) | (true, Some("cache")) => 0.0,
         (true, Some("validated")) => 300.0,
-        (true, _) => f.encoded + 300.0,
+        (true, _) => encoded + 300.0,
     };
     let shown = |yes: bool, s: String| Text(if yes { s } else { String::new() });
     vec![
         ("deliveryType", shown(allowed && cached == Some("cache"), "cache".to_owned())),
         ("nextHopProtocol", shown(allowed, "http/1.1".to_owned())),
         ("workerStart", Number(0.0)),
-        ("redirectStart", at(allowed && f.redirected)),
+        ("redirectStart", only(allowed && f.redirected, f.start)),
         ("redirectEnd", at(allowed && f.redirected)),
-        ("fetchStart", Number(f.start)),
+        ("fetchStart", Number(fetched)),
         ("domainLookupStart", at(allowed)),
         ("domainLookupEnd", at(allowed)),
         ("connectStart", at(allowed)),
         ("connectEnd", at(allowed)),
         ("secureConnectionStart", at(allowed && f.name.get(..6).is_some_and(|s| s.eq_ignore_ascii_case("https:")))),
         ("requestStart", at(allowed)),
-        ("finalResponseHeadersStart", at(allowed)),
+        ("finalResponseHeadersStart", only(allowed, responded)),
         ("firstInterimResponseStart", Number(0.0)),
-        ("responseStart", at(allowed)),
+        ("responseStart", only(allowed, responded)),
         ("responseEnd", Number(f.end)),
         ("workerRouterEvaluationStart", Number(0.0)),
         ("workerCacheLookupStart", Number(0.0)),
         ("workerMatchedRouterSource", Text(String::new())),
         ("workerFinalRouterSource", Text(String::new())),
         ("transferSize", Number(transfer)),
-        ("encodedBodySize", Number(if allowed { f.encoded } else { 0.0 })),
-        ("decodedBodySize", Number(if allowed { f.decoded } else { 0.0 })),
+        ("encodedBodySize", Number(encoded)),
+        ("decodedBodySize", Number(decoded)),
         ("responseStatus", Number(if exposed { f.status } else { 0.0 })),
         ("renderBlockingStatus", Text(if f.render_blocking { "blocking" } else { "non-blocking" }.to_owned())),
         ("contentType", shown(exposed, f.content_type.as_deref().map(minimize_mime).unwrap_or_default())),
-        ("contentEncoding", shown(allowed, f.content_encoding.as_deref().map(content_encoding).unwrap_or_default())),
+        ("contentEncoding", shown(exposed, f.content_encoding.as_deref().map(content_encoding).unwrap_or_default())),
         ("serverTiming", Metrics(if allowed { f.server_timing.as_deref().map(server_timing).unwrap_or_default() } else { Vec::new() })),
     ]
 }
@@ -356,7 +372,7 @@ fn filed_once(realm: &mut crate::dom::RealmArena, kind: u32, nid: Option<crate::
 // of no network scheme, or that the page files no more. `desc` what the fetch tells of it: `{ name, kind, nid, plan,
 // initiatorType, startTime, endTime, resp, answer, body, renderBlocking, noCors, cached, encoded, decoded, status,
 // headers, type, redirected, broken }`, `resp` a response hash (status / headers / bytes / encoded / cached / redirected / type /
-// url / tao / contentEncoding / serverTiming) the rest defaults from — none for a network error, an entry of its times
+// url / tao / timing / contentEncoding / serverTiming) the rest defaults from — none for a network error, an entry of its times
 // alone, but where `status` is given — `answer` a controlling service worker's (`{bytes | body, status, type,
 // contentType, headers}`, `{blocked[, status]}` for none that is a response, sw-client.js), `body` a text body of the
 // asset cache's that sizes one with no hash — its
@@ -458,11 +474,22 @@ fn entry_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgument
     if end <= start && !(memory_cached && cached.as_deref() == Some("cache")) {
         end = crate::agent_clock::perf_answered(crate::dom::dom(scope), cid, start);
     }
+    let opaque = response_type.as_deref() == Some("opaque");
+    let (chain, redirected) = match member(scope, resp, "timing").and_then(|v| v8::Local::<v8::Array>::try_from(v).ok()) {
+        Some(told) => {
+            let item = |i: u32| told.get_index(scope, i).map_or((false, 0.0), |v| (v.is_true(), v.number_value(scope).unwrap_or(0.0)));
+            // (…redirected too where its response, an opaque one, does not say it)
+            (Chain { allowed: item(0).0, crossed: item(1).0, redirected: item(3).1, responded: item(4).1 }, redirected || item(2).0)
+        }
+        None => {
+            let tao = string_of(scope, resp, "tao", false).or(tao_header);
+            let chain = Chain::of_response(&name, final_url.as_deref().unwrap_or(&name), crate::dom::realm(scope, cid).location.origin(), tao.as_deref());
+            (Chain { allowed: chain.allowed && !opaque, ..chain }, redirected)
+        }
+    };
     let facts = Facts {
-        final_url: final_url.unwrap_or_else(|| name.clone()),
-        document_origin: crate::dom::realm(scope, cid).location.origin().to_owned(),
-        tao: string_of(scope, resp, "tao", false).or(tao_header),
-        opaque: response_type.as_deref() == Some("opaque"),
+        chain,
+        opaque,
         document: navigation || matches!(initiator.as_str(), "iframe" | "frame" | "object" | "embed"),
         no_cors,
         start,
@@ -523,9 +550,7 @@ mod tests {
     fn facts() -> Facts {
         Facts {
             name: "https://a.test/x.js".into(),
-            final_url: "https://a.test/x.js".into(),
-            document_origin: "https://a.test".into(),
-            tao: None,
+            chain: Chain { allowed: true, ..Chain::default() },
             opaque: false,
             document: false,
             no_cors: false,
@@ -561,13 +586,46 @@ mod tests {
         let own = entry_fields(&facts());
         assert_eq!((number(&own, "transferSize"), number(&own, "secureConnectionStart"), number(&own, "responseStatus")), (400.0, 10.0, 200.0));
         assert_eq!((string(&own, "contentType"), string(&own, "contentEncoding"), string(&own, "renderBlockingStatus")), ("text/javascript".into(), "gzip".into(), "blocking".into()));
-        let cross = entry_fields(&Facts { name: "https://b.test/x.js".into(), final_url: "https://b.test/x.js".into(), ..facts() });
+        let cross = entry_fields(&Facts { name: "https://b.test/x.js".into(), chain: Chain { crossed: true, ..Chain::default() }, ..facts() });
         assert_eq!((number(&cross, "transferSize"), number(&cross, "connectStart"), number(&cross, "responseStatus")), (0.0, 0.0, 200.0));
         assert_eq!((string(&cross, "contentEncoding"), string(&cross, "nextHopProtocol")), ("".into(), "".into()));
         let cached = entry_fields(&Facts { cached: Some("cache".into()), ..facts() });
         assert_eq!((number(&cached, "transferSize"), string(&cached, "deliveryType")), (0.0, "cache".into()));
         let failed = entry_fields(&Facts { failed: true, ..facts() });
         assert_eq!((number(&failed, "fetchStart"), number(&failed, "responseEnd"), number(&failed, "requestStart")), (10.0, 12.0, 0.0));
+    }
+
+    #[test]
+    fn a_chain_is_timed_where_every_response_that_has_to_lets_it() {
+        let of = |hops: &[(&str, Option<&str>)]| {
+            let urls: Vec<String> = hops.iter().map(|(url, _)| format!("https://{url}.test/")).collect();
+            let allow: Vec<Option<String>> = hops.iter().map(|(_, tao)| tao.map(str::to_owned)).collect();
+            let chain = Chain::of_navigation("https://a.test", &urls, &allow);
+            (chain.allowed, chain.crossed)
+        };
+        let (any, own) = (Some("*"), Some("https://a.test"));
+        assert_eq!(of(&[("a", None), ("a", None)]), (true, false));
+        assert_eq!(of(&[("b", None)]), (false, true));
+        assert_eq!(of(&[("a", None), ("b", own)]), (true, true));
+        // (…back at its own origin from another, tainted: by a header still, and no longer by its name — Chrome and Firefox)
+        assert_eq!(of(&[("b", any), ("a", None)]), (false, true));
+        assert_eq!(of(&[("a", None), ("b", None), ("a", any)]), (false, true));
+        assert_eq!(of(&[("a", None), ("b", any), ("a", any)]), (true, true));
+        assert_eq!(of(&[("a", None), ("b", own), ("a", own)]), (false, true));
+        let answered = |final_url, tao| Chain::of_response("https://a.test/x", final_url, "https://a.test", tao);
+        assert!(answered("https://a.test/x", None).allowed && !answered("https://b.test/y", None).allowed && answered("https://b.test/y", any).allowed);
+    }
+
+    #[test]
+    fn an_entrys_times_are_those_its_servers_took() {
+        let slow = Chain { allowed: true, redirected: 3.0, responded: 4.0, ..Chain::default() };
+        let times = |f: Facts| {
+            let fields = entry_fields(&f);
+            ["redirectStart", "redirectEnd", "fetchStart", "requestStart", "responseStart", "responseEnd"].map(|k| number(&fields, k))
+        };
+        assert_eq!(times(Facts { chain: slow, redirected: true, end: 20.0, ..facts() }), [10.0, 13.0, 13.0, 13.0, 17.0, 20.0]);
+        assert_eq!(times(Facts { chain: slow, redirected: true, ..facts() }), [10.0, 12.0, 12.0, 12.0, 12.0, 12.0]);
+        assert_eq!(times(Facts { chain: Chain { allowed: false, ..slow }, redirected: true, end: 20.0, ..facts() }), [0.0, 0.0, 10.0, 0.0, 0.0, 20.0]);
     }
 
     fn st(value: &str) -> Vec<(String, f64, String)> {
@@ -603,16 +661,6 @@ mod tests {
         assert_eq!(content_encoding("gzip, br"), "multiple");
         assert_eq!(content_encoding("identity"), "@unknown");
         assert!(timing_allowed(" https://a.test , *", "https://b.test"));
-        let seen = |name, final_url, tao, opaque, document, no_cors| {
-            let e = exposure(name, final_url, "https://a.test", tao, opaque, document, no_cors);
-            (e.allowed, e.exposed)
-        };
-        assert_eq!(seen("https://a.test/x", "https://a.test/x", None, false, false, false), (true, true));
-        assert_eq!(seen("https://b.test/x", "https://b.test/x", None, false, false, false), (false, true));
-        assert_eq!(seen("https://b.test/x", "https://b.test/x", Some("https://a.test"), false, false, true), (true, false));
-        assert_eq!(seen("https://a.test/x", "https://b.test/y", None, false, false, false), (false, true));
-        assert_eq!(seen("https://a.test/x", "https://a.test/x", None, true, false, false), (false, false));
-        assert_eq!(seen("https://b.test/f", "https://b.test/f", Some("*"), false, true, false), (true, false));
         assert!(!timing_allowed("https://a.test", "https://b.test"));
     }
 }
