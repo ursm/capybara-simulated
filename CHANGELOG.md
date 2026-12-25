@@ -12,6 +12,8 @@
   `report-to`. **An app's report controller now runs in its tests, so an error it raises fails the test**, as any server
   error does. No find or visit waits for a report; `page.driver.await_reports` does, for a test of what the app did with
   it.
+- **A policy's `'report-sha256'`, `'report-sha384'` and `'report-sha512'`** have the hash of each script reported to its
+  `report-to` endpoint.
 
 ### Screenshots
 
@@ -200,13 +202,24 @@
   and its computed styles are as before.
 - An SVG attribute's `ch`, `ex`, `lh`, `rem`, `vw` and other relative units are of the element's own font, the root's and
   the viewport, on lines, text, gradients, markers, patterns and nested `<svg>`s too. A `<use>` is placed by CSS `x` and `y`.
-- `elementFromPoint()` and a click find a `<use>` where what it draws is, an icon of a sprite: they found the `<svg>`.
+- `elementFromPoint()` and a click find a `<use>` where what it draws is, an icon of a sprite: they found the `<svg>` — as
+  they did for an SVG text, found by the character at the point. A second hit of a page whose sheet of icons has not
+  changed takes a fraction of the first's time.
+- An `inert` attribute on an SVG element does nothing, as in browsers; an SVG element inside an inert HTML one is inert.
+  `<use>`s that reference each other in a cycle draw nothing, and a shape of no size takes no point, by its stroke either.
 - An SVG image's `width` and `height` in `ex`, `ch`, `lh` and the like size it by the initial font.
 - A disabled control's computed colours, a list box's selected option's, and a `<textarea>`'s `resize: both` are the ones
   Chrome reports.
 
 ### Navigation
 
+- **A page the HTTP cache has fresh is shown with no request**, a `visit`'s, a link's and a frame's alike, as in Chrome and
+  Firefox: an action whose response allows it (`expires_in`, `Cache-Control: max-age`) no longer runs again on the next
+  visit — but for a reload, a POST's redirect to it and its own `<meta http-equiv=refresh>`. No page is kept from one test
+  for the next: after `Capybara.reset_sessions!` each is asked of the app again, where the browsers would still show it
+  (a service worker's own `fetch` and `cache.add` are answered by the HTTP cache as any script's are).
+- **Going back to a page a form's POST made shows the response it had**, with no request, as in both browsers; it was an
+  empty page. One sent with `Cache-Control: no-store` still is.
 - **A link to a fragment scrolls to it**, as `location.hash` and a page loaded at one do: a `scroll` listener runs, a
   closed `<details>` or `hidden="until-found"` around the target opens (`beforematch`), and `#top` goes to the top.
 - **Going back, forward and reloading restore the scroll position** of the page, unless `history.scrollRestoration` is
@@ -261,9 +274,18 @@
 - **Navigation Timing**: `performance.getEntriesByType('navigation')`, `performance.timing` and `performance.navigation`
   — which a page that reads `performance.timing.navigationStart` threw at — for the page, its frames and pop-ups, on the
   virtual clock. `performance.now()` is past 0 from a page's first script on, as in a browser.
+- **Resource Timing** goes by each response of a chain of redirects: its times by their `Timing-Allow-Origin`, its sizes by
+  their CORS, and its steps as long as the app's `sleep`s made them. An `EventSource` has an entry for each connection, a
+  frame's 204 one, and what another origin's style sheet asks for none. A page still being sent has no `responseEnd`, and
+  `notRestoredReasons` is there.
+- A prefetch says so (`Sec-Purpose: prefetch`). A `<link>` whose `href` is no URL fires no `error`. A `fetch()` whose
+  body fails to decode resolves, and reading its body rejects. A request's own `Cache-Control: no-cache` or `max-age=0` has
+  the cached response validated.
 - **The lists of the SVG DOM**: `points`, `transform.baseVal` (and `gradientTransform`, `patternTransform`), a text's `x` /
   `y` / `dx` / `dy` / `rotate`, `requiredExtensions` and `systemLanguage`, each live with its attribute, with
   `createSVGTransform()` and the other makers of an item — what drag handlers and charting code set.
+- `SVGSVGElement`'s `getCurrentTime()`, `setCurrentTime()`, `pauseAnimations()`, `unpauseAnimations()` and
+  `animationsPaused()`, `document.rootElement`, and an SVG `<a>`'s `download`, `ping`, `referrerPolicy`, `hreflang` and `type`.
 - **The other values of the SVG DOM**, live with their attributes: `rect.width.baseVal` and the other lengths, with their
   units, the axis a percentage is of and an absent attribute's initial value; `viewBox` and `preserveAspectRatio`; a marker's
   `orientType` and `orientAngle`; and the enumerations, numbers, integers and booleans of gradients, patterns, masks, clip
@@ -299,6 +321,15 @@
 
 ### Actions
 
+- **`set` and `send_keys` refuse a field a user can't type into**, as Selenium does — one not displayed (`display: none`,
+  `visibility: hidden`, in a closed `<details>`), disabled or inert — with `ElementNotInteractable`, which Capybara retries
+  for as long as it waits; its value was written before. A field cleared (`set('')`), a checkbox changed, or an editing
+  host filled needs a size, and to be under no overlay that covers the page, too. A file input takes its files hidden or
+  not, and a range, a color, and a `Date` or `Time` given to a date or time field are written all the same. A test that
+  fills in a hidden field sets its value by `execute_script`.
+- `choose` clicks a radio button that is chosen already, as Selenium does, and a checkbox or a radio button is given the
+  focus by its click, no longer before it.
+- **Nothing in a frame that has no size, or that was hidden before it was ever shown, is visible.**
 - **`select`, `unselect` and `option.click` are a click on the select**, as a user's and Selenium's are: it is scrolled to,
   gets the pointer's and the mouse's events, the focus, `input` and `change`, and then a `click` — where `select` fired
   `input` and `change` alone, and `option.click` fired them after a `click` on a drop-down's option, which has no box. A
@@ -548,7 +579,7 @@ frames).
 - **Every non-document response is a download**, not only a `Content-Disposition: attachment` one: following a link
   to a `text/csv`, an `application/zip` or a binary body with no `Content-Type` saves a file and leaves the page where
   it was, instead of showing the body as the page.
-- **The HTTP cache is per session and keeps more across `reset!`**: any response still fresh by its own
+- **The HTTP cache is per session and keeps more across `reset!`**: any response but a page still fresh by its own
   `Cache-Control` / `Expires` is reused, where 0.11 kept only immutable responses, scripts, style sheets and fonts. A
   test whose app serves new bytes at a URL it served as cacheable calls `page.driver.clear_http_cache` (or
   `Capybara::Simulated.clear_http_cache` from a hook).

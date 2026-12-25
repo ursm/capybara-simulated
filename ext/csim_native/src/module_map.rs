@@ -29,7 +29,7 @@ use crate::subresource_obtain::{call, next_slot, slept_ms, text};
 //   H_MODULE_START (url, plan, referrer, integrity, type, began, id)
 //                                     a module's fetch begun at `began`, its request made now, filed as slot `id`: the
 //                                     time its server took — null where none began (a URL that resolves to none)
-//   H_MODULE_TAKE (id, type, plan, url, integrity, started, initiator)
+//   H_MODULE_TAKE (id, type, plan, url, integrity, started, initiator, hash check)
 //                                     its answer as it lands — its request's URL, module type and integrity metadata
 //                                     the entry's, its Resource Timing entry timed from `started` on the page's clock and
 //                                     filed as the consumer kind `initiator` — made a record: `[record, requests, base
@@ -41,7 +41,8 @@ use crate::subresource_obtain::{call, next_slot, slept_ms, text};
 //                                     mismatch) — or how many milliseconds later it lands (a controlling worker let it
 //                                     through to a server that took time); the record naming the referring script of
 //                                     the fetch options `plan` and its base URL (`referring_number`) for the
-//                                     `import()`s it makes
+//                                     `import()`s it makes; its response's hash reported by the check `hash check`
+//                                     (csp.rs `csp_hash_check`), null for none
 //   H_MODULE_RECORD (source, base URL, type, plan, inline)
 //                                     a module script's source the engine has made a record, answered as `H_MODULE_TAKE`
 //                                     answers: an `inline` one's, or a `data:` or `blob:` URL's text
@@ -814,7 +815,7 @@ fn land(scope: &mut v8::PinScope<'_, '_>, cid: i32, key: &Key, fetch: Fetch) -> 
     let (due, options) = (fetch.due, fetch.options.clone());
     let script = match &fetch.source {
         Source::Url(None) => None,
-        Source::Url(Some(local)) if !module_response(&local.bytes, &local.mime, key.1 as u32, &fetch.integrity) => None,
+        Source::Url(Some(local)) if !scheme_module_response(scope, cid, local, key, &fetch.integrity) => None,
         Source::Url(Some(local)) => compile(scope, cid, &String::from_utf8_lossy(&local.bytes), &key.0, key.1, options, false)?,
         &Source::Host(slot) => {
             let answer = take(scope, cid, key, slot, &fetch)?;
@@ -835,9 +836,19 @@ fn land(scope: &mut v8::PinScope<'_, '_>, cid: i32, key: &Key, fetch: Fetch) -> 
     }
     Ok(())
 }
+// Whether what a `data:` or a `blob:` URL answered is the module `key`'s (`module_response`), its hash reported where a
+// Content Security Policy asks for it.
+fn scheme_module_response(scope: &mut v8::PinScope<'_, '_>, cid: i32, local: &Local, key: &Key, integrity: &str) -> bool {
+    if key.1 == ModuleType::JavaScript && !crate::integrity::integrity_refuses(&local.bytes, integrity, false) {
+        crate::csp::response_hashed(scope, cid, &key.0, "script", || Some(local.bytes.to_vec()));
+    }
+    module_response(&local.bytes, &local.mime, key.1 as u32, integrity)
+}
 // …what the host answers of its slot `slot` (`H_MODULE_TAKE`).
 fn take(scope: &mut v8::PinScope<'_, '_>, cid: i32, key: &Key, slot: u32, fetch: &Fetch) -> Result<Option<v8::Global<v8::Value>>, Terminated> {
     let Some(host) = host_of(scope, cid) else { return Ok(None) };
+    let hash_check = Some(key.1).filter(|ty| *ty == ModuleType::JavaScript).and_then(|_| crate::dom::realm(scope, cid).csp_hash_check());
+    let hash_check = hash_check.map_or_else(|| v8::null(scope).into(), |number| v8::Number::new(scope, number as f64).into());
     let args = [
         v8::Integer::new_from_unsigned(scope, slot).into(),
         v8::Integer::new_from_unsigned(scope, key.1 as u32).into(),
@@ -846,6 +857,7 @@ fn take(scope: &mut v8::PinScope<'_, '_>, cid: i32, key: &Key, slot: u32, fetch:
         text(scope, &fetch.integrity),
         v8::Number::new(scope, fetch.started).into(),
         v8::Integer::new_from_unsigned(scope, fetch.initiator).into(),
+        hash_check,
     ];
     call(scope, host, H_MODULE_TAKE, &args)
 }

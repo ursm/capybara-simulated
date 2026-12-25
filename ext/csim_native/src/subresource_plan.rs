@@ -86,11 +86,11 @@ pub(crate) fn fields(plan: u32) -> (&'static str, &'static str, &'static str, bo
         plan & OPAQUE != 0,
     )
 }
-// Capybara::Simulated::Native.subresource_plan_fields(plan) -> `fields`, for the host's request, its destination and its
-// `Accept`.
-pub(crate) fn fields_for_ruby(plan: u32) -> (String, String, String, bool, String, String) {
+// Capybara::Simulated::Native.subresource_plan_fields(plan) -> `fields`, for the host's request, its destination, its
+// `Accept` and whether its initiator is `prefetch`.
+pub(crate) fn fields_for_ruby(plan: u32) -> (String, String, String, bool, String, String, bool) {
     let (mode, credentials, policy, opaque) = fields(plan);
-    (mode.to_owned(), credentials.to_owned(), policy.to_owned(), opaque, destination(plan).to_owned(), accept(plan).to_owned())
+    (mode.to_owned(), credentials.to_owned(), policy.to_owned(), opaque, destination(plan).to_owned(), accept(plan).to_owned(), prefetch(plan))
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {

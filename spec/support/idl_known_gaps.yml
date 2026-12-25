@@ -34,7 +34,6 @@ Document:
   - permissionsPolicy
   - pictureInPictureEnabled
   - prerendering
-  - rootElement
   - startViewTransition
   - wasDiscarded
 Element:

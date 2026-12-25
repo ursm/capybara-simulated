@@ -63,6 +63,8 @@ module Capybara
         'deleteAllCookies'             => ->(b) { b.delete_all_cookies; nil },
         # A window `window.open` made in this isolate closing, or closed (window.js): its RealmWindow asks again.
         'windowRealmsChanged'          => ->(b) { b.window_realms_changed; nil },
+        # The page refreshing itself: its response of the HTTP cache let go.
+        'forgetCachedDocument'         => ->(b, url) { b.forget_cached_document(url); nil },
         'modalDialog'                  => ->(b, type, message, default_value, realm) { b.handle_modal(type, message, default_value, realm) },
         'logConsole'                   => ->(b, severity, message, error) { b.page_console(severity, message, error); nil },
         'eventSourceOpen'              => ->(b, request) { b.event_source_open(request) },

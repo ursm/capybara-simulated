@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex, Weak};
 
 use crate::dom::{NodeId, RealmArena};
 use crate::reporting::{strip_url, Outgoing, Reporting};
+use crate::webcrypto::Hash;
 
 const ASCII_WS: [char; 5] = ['\t', '\n', '\x0c', '\r', ' '];
 
@@ -198,6 +199,13 @@ impl Policy {
     fn governing(&self, effective: &str) -> Option<&Directive> {
         fallback_list(effective).iter().find_map(|name| self.directive(name))
     }
+    // The algorithm a script-like request's response is reported by the hash of, of the directive that has it: the last
+    // of `HASHES` it names.
+    fn reported_hash(&self, destination: &str) -> Option<(&'static str, Hash)> {
+        let directive = effective_directive(destination).filter(|_| script_like(destination))?;
+        let d = self.governing(directive).filter(|d| directive == "script-src-elem" || d.name == "script-src")?;
+        HASHES.into_iter().rev().find(|&(_, hash)| has_keyword(&d.sources, Keyword::ReportHash(hash)))
+    }
     // "Does resource hint request violate policy?" (§6.7.2.2): a prefetch, no one directive's, allowed what any of the
     // policy's fetch directives allows — its `default-src` among them, which the algorithm's list of names leaves out but
     // its prose has ("governed by the union of servers allowed in all of a policy's directives' source lists", §6.1.3),
@@ -278,7 +286,7 @@ fn script_like(destination: &str) -> bool {
 enum Expression {
     Keyword(Keyword),
     Nonce(String),
-    Hash(crate::webcrypto::Hash, String),
+    Hash(Hash, String),
     Scheme(String),
     Host { scheme: Option<String>, host: String, port: Option<String>, path: Option<String> },
     Star,
@@ -295,15 +303,17 @@ enum Keyword {
     ReportSample,
     WasmUnsafeEval,
     UnsafeAllowRedirects,
+    ReportHash(Hash),
 }
 
 fn is_base64_value(s: &str) -> bool {
     let body = s.trim_end_matches('=');
     !body.is_empty() && s.len() - body.len() <= 2 && body.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'-' | b'_'))
 }
-fn hash_algorithm(name: &str) -> Option<crate::webcrypto::Hash> {
-    use crate::webcrypto::Hash;
-    [("sha256", Hash::Sha256), ("sha384", Hash::Sha384), ("sha512", Hash::Sha512)].into_iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, h)| h)
+const HASHES: [(&str, Hash); 3] =
+    [("sha256", Hash::Sha256), ("sha384", Hash::Sha384), ("sha512", Hash::Sha512)];
+fn hash_algorithm(name: &str) -> Option<Hash> {
+    HASHES.into_iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, h)| h)
 }
 fn is_scheme(s: &str) -> bool {
     let mut bytes = s.bytes();
@@ -313,7 +323,7 @@ fn is_scheme(s: &str) -> bool {
 impl Expression {
     fn parse(token: &str) -> Expression {
         if let Some(quoted) = token.strip_prefix('\'').and_then(|t| t.strip_suffix('\'')) {
-            const KEYWORDS: [(&str, Keyword); 9] = [
+            const KEYWORDS: [(&str, Keyword); 12] = [
                 ("none", Keyword::None),
                 ("self", Keyword::SelfOrigin),
                 ("unsafe-inline", Keyword::UnsafeInline),
@@ -323,6 +333,9 @@ impl Expression {
                 ("report-sample", Keyword::ReportSample),
                 ("wasm-unsafe-eval", Keyword::WasmUnsafeEval),
                 ("unsafe-allow-redirects", Keyword::UnsafeAllowRedirects),
+                ("report-sha256", Keyword::ReportHash(Hash::Sha256)),
+                ("report-sha384", Keyword::ReportHash(Hash::Sha384)),
+                ("report-sha512", Keyword::ReportHash(Hash::Sha512)),
             ];
             if let Some(&(_, k)) = KEYWORDS.iter().find(|(name, _)| name.eq_ignore_ascii_case(quoted)) {
                 return Expression::Keyword(k);
@@ -511,7 +524,7 @@ fn allows_all_inline(list: &[Expression], ty: InlineType) -> bool {
     }
     allow
 }
-fn hash_matches(hash: crate::webcrypto::Hash, expected: &str, source: &[u8]) -> bool {
+fn hash_matches(hash: Hash, expected: &str, source: &[u8]) -> bool {
     crate::data_url::base64_encode(&hash.digest(source)) == expected.replace('-', "+").replace('_', "/")
 }
 
@@ -563,7 +576,7 @@ fn script_request_allowed(list: &[Expression], r: &Request<'_>, origin: Option<&
         return true;
     }
     if list.iter().any(|e| matches!(e, Expression::Hash(..))) {
-        let metadata: Vec<(crate::webcrypto::Hash, &str)> = r
+        let metadata: Vec<(Hash, &str)> = r
             .integrity
             .split(ASCII_WS)
             .filter_map(|token| {
@@ -632,7 +645,7 @@ pub(crate) struct Csp {
     // How much of `list` its document was made with: before any `<meta>` of its own.
     made_with: usize,
     policies: Arc<Vec<Policy>>,
-    pending: Vec<Violation>,
+    pending: Vec<Finding>,
     // What its requests the host makes are checked by (`RequestCheck`), the list's as it is now last: none before a request
     // asks for it.
     checks: Checks,
@@ -687,7 +700,7 @@ impl Csp {
             .filter(|_| p.governing(directive).is_some_and(|d| has_keyword(&d.sources, Keyword::ReportSample)))
             .map(|s| s.chars().take(40).collect())
             .unwrap_or_default();
-        self.pending.push(Violation { sample, element, ..p.violation(directive, resource) });
+        self.pending.push(Finding::Violation(Violation { sample, element, ..p.violation(directive, resource) }));
         p.disposition == Disposition::Enforce
     }
     // §4.2.3 — `nonce` the element's where it is nonceable.
@@ -712,6 +725,9 @@ impl Csp {
             self.settle(r, origin);
         }
         blocked
+    }
+    fn has_reported_hash(&self, destination: &str) -> bool {
+        self.policies.iter().any(|p| p.reported_hash(destination).is_some())
     }
     // …whether one of `destination` to `url` would violate any — with no URL yet, whether any governs it — none reported.
     fn may_violate(&self, url: Option<&str>, destination: &str, origin: Option<&Origin>) -> bool {
@@ -770,6 +786,58 @@ impl Csp {
     }
 }
 
+// What a policy finds of a request's response, kept for its document's thread: a violation, or the hash of a script it
+// asks to have reported.
+#[derive(Debug)]
+enum Finding {
+    Violation(Violation),
+    Hash(HashReport),
+}
+// A "csp hash report" (§5) of the request for `url`, of `destination`: `hash` '' of a response that is not
+// CORS-same-origin — to the endpoint named `endpoint`.
+#[derive(Debug)]
+struct HashReport {
+    endpoint: String,
+    url: String,
+    destination: String,
+    hash: String,
+}
+impl HashReport {
+    // Its body, a JSON text, of the document of the URL `document`, stripped.
+    fn body(&self, document: &str) -> String {
+        serde_json::json!({
+            "destination": self.destination,
+            "documentURL": document,
+            "hash": self.hash,
+            "subresourceURL": self.url,
+            "type": "subresource",
+        })
+        .to_string()
+    }
+}
+// "Potentially report hash" (§4.1.4) of the response to the request for `url`, of `destination`, by each policy whose
+// directive runs the script directives' post-request check on it (§6.7.1.2) — a worker's `script-src` alone, any other
+// that governs it running worker-src's — `body` its body's bytes, none for a response that is not CORS-same-origin. A
+// policy with no `report-to` reports none. (Chrome 159 reports no worker's and no `data:` URL's, which the text does;
+// Firefox 162 has no such expression. A classic script of a failed status, whose body the host lets go of, is reported
+// by neither Chrome nor this driver)
+fn hashes(policies: &[Policy], url: &str, destination: &str, body: impl FnOnce() -> Option<Vec<u8>>) -> Vec<Finding> {
+    let asking = |p: &Policy| {
+        let Delivery::To(endpoint) = &p.delivery else { return None };
+        p.reported_hash(destination).map(|algorithm| (algorithm, endpoint.clone()))
+    };
+    let asked: Vec<_> = policies.iter().filter_map(asking).collect();
+    if asked.is_empty() {
+        return Vec::new();
+    }
+    let body = body();
+    let report = |((name, algorithm), endpoint): ((&str, Hash), String)| {
+        let hash = body.as_ref().map_or_else(String::new, |body| format!("{name}-{}", crate::data_url::base64_encode(&algorithm.digest(body))));
+        Finding::Hash(HashReport { endpoint, url: url.to_owned(), destination: destination.to_owned(), hash })
+    };
+    asked.into_iter().map(report).collect()
+}
+
 // The policies of `policies` the request `r` violates (§6.7.2.1 "Does request violate policy?"), each with the directive
 // it violates — but those of the mask `settled`.
 fn violated(policies: &[Policy], r: &Request<'_>, origin: Option<&Origin>, settled: u64) -> Vec<(usize, &'static str)> {
@@ -812,7 +880,7 @@ pub(crate) struct RequestCheck {
     // the first's redirects)
     settled: Mutex<HashMap<(String, String), Settled>>,
     // (…none kept once its document or worker is gone, which would have reported them: `Checks`)
-    found: Mutex<Option<Vec<Violation>>>,
+    found: Mutex<Option<Vec<Finding>>>,
 }
 impl PartialEq for RequestCheck {
     fn eq(&self, other: &Self) -> bool {
@@ -936,14 +1004,17 @@ impl RequestCheck {
     fn found(&self, violations: impl Iterator<Item = Violation>) -> bool {
         let violations = Vec::from_iter(violations);
         let blocks = violations.iter().any(|v| v.disposition == Disposition::Enforce);
-        if let Some(found) = lock(&self.found).as_mut() {
-            FOUND.fetch_add(violations.len(), Ordering::Release);
-            found.extend(violations);
-        }
+        self.keep(violations.into_iter().map(Finding::Violation).collect());
         blocks
     }
+    fn keep(&self, findings: Vec<Finding>) {
+        if let Some(found) = lock(&self.found).as_mut() {
+            FOUND.fetch_add(findings.len(), Ordering::Release);
+            found.extend(findings);
+        }
+    }
     // What was found taken, `then` in its place.
-    fn take_found(&self, then: Option<Vec<Violation>>) -> Vec<Violation> {
+    fn take_found(&self, then: Option<Vec<Finding>>) -> Vec<Finding> {
         let found = std::mem::replace(&mut *lock(&self.found), then).unwrap_or_default();
         FOUND.fetch_sub(found.len(), Ordering::Release);
         found
@@ -964,6 +1035,28 @@ impl RequestCheck {
 // for `url` of `destination`.
 pub(crate) fn request_blocked_for_ruby(number: Option<u64>, url: String, destination: String) -> bool {
     number.and_then(request_check).is_some_and(|check| check.blocks(&url, &destination))
+}
+// Native.csp_response_hashed(number, url, destination, integrity, body) — `hashes` of the response of `body` to a
+// CORS-same-origin request the host made, by the check numbered `number` (nil none); of one its integrity metadata
+// refuses, none.
+pub(crate) fn response_hashed_for_ruby(number: Option<u64>, url: String, destination: String, integrity: String, body: magnus::RString) {
+    let Some(check) = number.and_then(request_check) else { return };
+    // (…read at once, nothing of Ruby's running meanwhile)
+    let bytes = unsafe { body.as_slice() };
+    if !check.policies.iter().any(|p| p.reported_hash(&destination).is_some()) || crate::integrity::integrity_refuses(bytes, &integrity, false) {
+        return;
+    }
+    check.keep(hashes(&check.policies, &url, &destination, || Some(bytes.to_vec())));
+}
+// …and of realm `cid`'s response the engine took: `body` its bytes, None where it is not CORS-same-origin.
+pub(crate) fn response_hashed(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &str, destination: &str, body: impl FnOnce() -> Option<Vec<u8>>) {
+    let csp = &mut crate::dom::realm(scope, cid).csp;
+    csp.pending.extend(hashes(&csp.policies, url, destination, body));
+    flush(scope, cid);
+}
+// …whether any of its policies asks for the hash of a response to a request of `destination`.
+pub(crate) fn reports_hash(arena: &RealmArena, destination: &str) -> bool {
+    !arena.csp.is_empty() && arena.csp.has_reported_hash(destination)
 }
 // The violations the host found of this isolate's realms' requests (`RequestCheck`) reported, each its own realm's: asked wherever the
 // event loop looks for its next task.
@@ -986,6 +1079,10 @@ fn collect_found(scope: &mut v8::PinScope<'_, '_>, by_script: bool) {
     }
 }
 impl RealmArena {
+    // …of a script the host takes the response of, where a policy asks for its hash (`csp_request_check`).
+    pub(crate) fn csp_hash_check(&mut self) -> Option<u64> {
+        if reports_hash(self, "script") { self.csp_request_check() } else { None }
+    }
     // The number of the check of the calling realm's requests the host makes (`RequestCheck`), none where it has no policy.
     pub(crate) fn csp_request_check(&mut self) -> Option<u64> {
         if self.csp.is_empty() {
@@ -1180,7 +1277,7 @@ pub(crate) fn flush(scope: &mut v8::PinScope<'_, '_>, cid: i32) {
     report(scope, cid, pending, true);
 }
 // …`pending` of its, found by the script running now, where one is (`by_script`), or by the host's own work.
-fn report(scope: &mut v8::PinScope<'_, '_>, cid: i32, pending: Vec<Violation>, by_script: bool) {
+fn report(scope: &mut v8::PinScope<'_, '_>, cid: i32, pending: Vec<Finding>, by_script: bool) {
     if pending.is_empty() {
         return;
     }
@@ -1192,7 +1289,17 @@ fn report(scope: &mut v8::PinScope<'_, '_>, cid: i32, pending: Vec<Violation>, b
     let referrer = arena.realm_document(cid).and_then(|doc| arena.document_states.referrer(doc)).map(strip_url).unwrap_or_default();
     let here = if by_script { current_location(scope, &href).or_else(|| crate::dom::realm(scope, cid).csp.asked_from.clone()) } else { None };
     let Some(step) = crate::dom::host_step(scope, "securityPolicyViolation") else { return };
-    for violation in pending {
+    for finding in pending {
+        let violation = match finding {
+            Finding::Violation(violation) => violation,
+            Finding::Hash(hash) => {
+                // (…"If global is not a Window, return")
+                if crate::dom::realm(scope, cid).realm_document(cid).is_some() {
+                    report_hash(scope, cid, &hash, &document);
+                }
+                continue;
+            }
+        };
         // (…an element's the line its text began on, where the parser made it and no script is running)
         let source = here.clone().or_else(|| {
             let line = *crate::dom::realm(scope, cid).script_lines.get(&violation.element?)?;
@@ -1212,6 +1319,14 @@ fn report(scope: &mut v8::PinScope<'_, '_>, cid: i32, pending: Vec<Violation>, b
         let realm = v8::Integer::new(scope, cid).into();
         crate::timers::queue_task_at(scope, cid, step, &[realm, element, fields, delivery]);
     }
+}
+// …a hash's report generated and queued, of the document of the URL `document` — a task's, as a violation's is.
+fn report_hash(scope: &mut v8::PinScope<'_, '_>, cid: i32, hash: &HashReport, document: &str) {
+    let Some(step) = crate::dom::host_step(scope, "cspHashReport") else { return };
+    let realm = v8::Integer::new(scope, cid).into();
+    let endpoint = crate::subresource_obtain::text(scope, &hash.endpoint);
+    let body = crate::subresource_obtain::text(scope, &hash.body(document));
+    crate::timers::queue_task_at(scope, cid, step, &[realm, endpoint, body]);
 }
 // …what is delivered of `r`, a violation of realm `cid`'s of the URL `href`, once its event has fired: the requests of its
 // `report-uri`, `[request, body]` each, or its `report-to`'s name and body, `[name, body]`, for the report the bindings
@@ -1612,7 +1727,7 @@ mod tests {
         let check = csp.request_check(Origin::of("http://a.test").as_ref()).unwrap();
         assert!(!request_blocked_for_ruby(Some(check.number), "http://a.test/w.js".to_owned(), "worker".to_owned()));
         assert!(check.blocks_redirect("http://a.test/w.js", "http://b.test/w.js", "worker"));
-        assert!(matches!(lock(&check.found).as_deref(), Some([Violation { directive: "worker-src", resource: Resource::Url(url), .. }]) if url == "http://a.test/w.js"));
+        assert!(matches!(lock(&check.found).as_deref(), Some([Finding::Violation(Violation { directive: "worker-src", resource: Resource::Url(url), .. })]) if url == "http://a.test/w.js"));
         assert!(check.blocks_response("http://a.test/w.js", "http://b.test/w.js", "worker", false));
         assert!(!check.blocks_response("http://a.test/w.js", "", "worker", false));
         let paths = list("img-src http://a.test/img/").request_check(None).unwrap();
@@ -1625,6 +1740,31 @@ mod tests {
         assert!(lock(&check.found).is_none());
         drop(check);
         assert!(!request_blocked_for_ruby(Some(number), "http://b.test/w.js".to_owned(), "worker".to_owned()));
+    }
+
+    #[test]
+    fn a_script_is_reported_by_the_strongest_hash_its_directive_names() {
+        let hashed = |policy: &str, destination: &str| {
+            let csp = list(policy);
+            hashes(&csp.policies, "http://a.test/a.js#f", destination, || Some(b"x".to_vec()))
+                .into_iter()
+                .map(|f| match f {
+                    Finding::Hash(h) => h.hash,
+                    Finding::Violation(_) => unreachable!(),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(hashed("script-src * 'report-sha256'; report-to e", "script"), ["sha256-LXEWQrcmsEQBYnyp+6wy9chTD7GQPMTbAiWHF5IaSIE="]);
+        assert!(hashed("default-src * 'report-sha512' 'report-sha256'; report-to e", "script")[0].starts_with("sha512-"));
+        assert_eq!(hashed("script-src * 'report-sha256'; report-to e", "worker").len(), 1);
+        for (policy, destination) in [
+            ("script-src * 'report-sha256'", "script"),
+            ("script-src * 'report-sha256'; script-src-elem *; report-to e", "script"),
+            ("default-src * 'report-sha256'; report-to e", "worker"),
+            ("default-src * 'report-sha256'; report-to e", "style"),
+        ] {
+            assert!(hashed(policy, destination).is_empty(), "{policy} {destination}");
+        }
     }
 
     #[test]

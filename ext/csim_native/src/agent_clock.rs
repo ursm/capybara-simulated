@@ -749,8 +749,10 @@ impl AgentTime {
 // Browser#planned_external_asset), which the virtual clock shows as far as it shows them at all.
 fn agent_excuse(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let ms = args.get(0).number_value(scope).filter(|ms| ms.is_finite() && *ms > 0.0).unwrap_or(0.0);
-    let time = &mut dom(scope).agent_time;
-    time.excuse(ms, Instant::now());
+    excuse(dom(scope), ms);
+}
+pub(crate) fn excuse(d: &mut Dom, ms: f64) {
+    d.agent_time.excuse(ms, Instant::now());
 }
 impl AgentTime {
     fn excuse(&mut self, ms: f64, at: Instant) {

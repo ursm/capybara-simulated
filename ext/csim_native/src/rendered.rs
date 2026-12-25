@@ -1410,6 +1410,10 @@ fn kept_text(scope: &mut v8::PinScope<'_, '_>, id: NodeId, inner: bool) -> Optio
     let cid = crate::dom::realm_id(scope);
     let arena = crate::dom::realm(scope, cid);
     let textarea = arena.get(id).is_some_and(|n| n.kind == NodeKind::Element && tag(n) == "textarea");
+    // (…a viewport of no size shows a driver nothing: displayed.rs)
+    if !inner && arena.window_viewport.size().contains(&0.0) {
+        return Some([].into());
+    }
     if !textarea {
         if let Some(text) = Answered::of(arena, cid, id).and_then(|a| a.texts.get(&(id, inner)).cloned()) {
             return Some(text);

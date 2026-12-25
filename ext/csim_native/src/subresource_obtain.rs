@@ -228,8 +228,12 @@ fn from_network(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Functi
     Ok(resp)
 }
 
-// The entry of `request` filed (performance.js `recordResourceTiming`).
+// The entry of `request` filed (performance.js `recordResourceTiming`) — none of an image's or a font's a sheet that is
+// not origin-clean asked for (sheet_fetch.rs `tells_of_fetches`).
 fn file(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, r: &Request, answered: Answered) -> Result<(), Terminated> {
+    if r.initiator == "css" && !crate::sheet_fetch::tells_of_fetches(realm(scope, r.cid), r.cid, r.referrer.as_deref()) {
+        return Ok(());
+    }
     let desc = entry_desc(scope, r, answered);
     let desc = v8::Local::new(scope, desc);
     call(scope, host, H_FILE, &[desc]).map(drop)
@@ -681,7 +685,9 @@ pub(crate) fn link_obtain(
 ) -> Result<Option<bool>, Terminated> {
     use crate::link_resource::{OBTAINS_PRELOAD, OBTAINS_STYLESHEET};
     let obtains = kind >> 8;
-    let started = now(scope, host)?;
+    // (…a style sheet's as its fetch began, when its link was connected)
+    let took = if obtains & OBTAINS_STYLESHEET != 0 { crate::sheet_fetch::flight_took(realm(scope, cid), el) } else { 0.0 };
+    let started = now(scope, host)? - took;
     let client = realm(scope, cid).get(el).map(|n| n.realm);
     let r = Request { cid, kind, url, el: Some(el), doc: Some(doc), plan, client, referrer: None, integrity, preload: None, load: 0, asked: None, initiator: "link", started };
     let route = crate::fetch_rules::fetch_route(&r.url, 0, "");
@@ -892,7 +898,7 @@ pub(crate) fn run_preload(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, 
     let mut args = request_args(scope, &r).to_vec();
     let (binary, integrity) = (v8::Boolean::new(scope, true).into(), text(scope, &r.integrity));
     args.extend([binary, integrity]);
-    let (ok, answered, response) = if let Some(answer) = call(scope, host, H_SW_ANSWER, &args)? {
+    let (ok, facts, answered, response) = if let Some(answer) = call(scope, host, H_SW_ANSWER, &args)? {
         let local = v8::Local::new(scope, &answer);
         let obj = v8::Local::<v8::Object>::try_from(local).ok();
         let bytes = obj.and_then(|a| member(scope, a, "bytes"));
@@ -900,7 +906,7 @@ pub(crate) fn run_preload(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, 
         let facts = facts_of(scope, obj, kind, SRC_SW_SYNC);
         let ok = link_verdict(scope, &r, &facts, SRC_SW_SYNC | no_body, bytes, "no-cors", ("", destination));
         let response = crate::preload_map::response_of(scope, obj);
-        (ok, Answered::Worker(answer), response)
+        (ok, facts, Answered::Worker(answer), response)
     } else if matches!(destination, "style" | "script") && crate::fetch_rules::fetch_route(&r.url, 0, "") == crate::fetch_rules::ROUTE_NETWORK {
         let args = request_args(scope, &r);
         let got = call(scope, host, H_ASSET, &args)?.map(|g| v8::Local::new(scope, g));
@@ -927,7 +933,7 @@ pub(crate) fn run_preload(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, 
             (None, Some(held)) => Some(crate::preload_map::Response::of_body(held)),
             (resp, None) => resp,
         };
-        (ok, Answered::Network(meta.map(|m| v8::Global::new(scope, v8::Local::<v8::Value>::from(m)))), response)
+        (ok, facts, Answered::Network(meta.map(|m| v8::Global::new(scope, v8::Local::<v8::Value>::from(m)))), response)
     } else {
         let args = request_args(scope, &r);
         let resp = call(scope, host, H_FETCH, &args)?.map(|resp| v8::Local::new(scope, resp));
@@ -936,9 +942,12 @@ pub(crate) fn run_preload(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, 
         let bytes = resp.and_then(|resp| member(scope, resp, "body_bytes"));
         let ok = link_verdict(scope, &r, &facts, SRC_NETWORK, bytes, "no-cors", ("", destination));
         let response = crate::preload_map::response_of(scope, resp);
-        (ok, Answered::Network(resp.map(|resp| v8::Global::new(scope, v8::Local::<v8::Value>::from(resp)))), response)
+        (ok, facts, Answered::Network(resp.map(|resp| v8::Global::new(scope, v8::Local::<v8::Value>::from(resp)))), response)
     };
     file(scope, host, &r, answered)?;
+    if let Some(resp) = response.as_ref().filter(|_| destination == "script") {
+        report_hash(scope, &r, &facts, 0, resp.body());
+    }
     let response = response.filter(|resp| !crate::integrity::integrity_refuses(resp.body(), &r.integrity, resp.opaque()));
     let arena = realm(scope, r.cid);
     if let Some(doc) = r.doc {
@@ -1260,7 +1269,8 @@ pub(crate) fn classic_script_land(scope: &mut v8::PinScope<'_, '_>, cid: i32, ho
     let facts = facts_of(scope, meta, J_CLASSIC_SCRIPT, source);
     let no_body = if body.is_none() { S_NO_BODY } else { 0 };
     let kept = kept.and_then(|b| view_bytes(scope, b));
-    let bytes = if r.integrity.is_empty() { Vec::new() } else { kept.clone().unwrap_or_else(|| body.map_or_else(Vec::new, |b| b.to_rust_string_lossy(scope).into_bytes())) };
+    let judged_by_bytes = !r.integrity.is_empty() || reports_hash(scope, &r);
+    let bytes = if judged_by_bytes { kept.clone().unwrap_or_else(|| body.map_or_else(Vec::new, |b| b.to_rust_string_lossy(scope).into_bytes())) } else { Vec::new() };
     let v = classic_verdict(scope, cid, &r, &facts, source | no_body, &bytes);
     let content_type = header_of(scope, meta, "content-type");
     let answered = match (source, meta) {
@@ -1270,10 +1280,24 @@ pub(crate) fn classic_script_land(scope: &mut v8::PinScope<'_, '_>, cid: i32, ho
     let host_text = body.map(|b| v8::Global::new(scope, b));
     Ok(classic_answer(scope, cid, &r, (v, content_type, Some(answered)), (false, kept, host_text)))
 }
+// Whether a Content Security Policy asks for the hash of a response to `r`, a script's request (csp.rs `hashes`).
+fn reports_hash(scope: &mut v8::PinScope<'_, '_>, r: &Request) -> bool {
+    crate::csp::reports_hash(realm(scope, r.client.unwrap_or(r.cid)), "script")
+}
+// …which is reported, of the response of `facts` from `source` and its body's bytes `bytes`: a network error's is not,
+// nor a response its integrity metadata refuses.
+fn report_hash(scope: &mut v8::PinScope<'_, '_>, r: &Request, facts: &crate::subresource_judge::Facts, source: u32, bytes: &[u8]) {
+    let cross_origin = facts.tainted || facts.response_type == "opaque";
+    let refused = facts.network_error || source & crate::subresource_judge::S_NO_BODY != 0 || crate::integrity::integrity_refuses(bytes, &r.integrity, cross_origin);
+    if !refused && reports_hash(scope, r) {
+        crate::csp::response_hashed(scope, r.client.unwrap_or(r.cid), &r.url, "script", || (!cross_origin).then(|| bytes.to_vec()));
+    }
+}
 // The verdict on a classic script's response (`judge`), its body's bytes `bytes` checked against its integrity metadata
-// (none asked of a request with none).
+// (none asked of a request with none) and its hash reported.
 fn classic_verdict(scope: &mut v8::PinScope<'_, '_>, cid: i32, r: &Request, facts: &crate::subresource_judge::Facts, source: u32, bytes: &[u8]) -> u32 {
     use crate::subresource_judge::{judge, Consumer, J_CLASSIC_SCRIPT};
+    report_hash(scope, r, facts, source, bytes);
     let bytes = if r.integrity.is_empty() { &[][..] } else { bytes };
     let quirks = realm(scope, cid).document_mode(r.doc).0;
     let consumer = Consumer { kind: J_CLASSIC_SCRIPT, obtains: 0, module_destination: "", preload_destination: "", integrity: &r.integrity, body: bytes, mode: "no-cors", quirks };

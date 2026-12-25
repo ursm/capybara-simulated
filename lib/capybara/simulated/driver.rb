@@ -168,7 +168,8 @@ module Capybara
         # Cookies: the session's cookie store in the engine (cookie_jar.rs), every window's.
         @cookie_jar      = Native.cookie_jar_new
         # The HTTP cache: the session's — a browser profile's — every window's and worker's, kept across `reset!`
-        # (`clear_http_cache`), never another session's: a second session, of this app or another one, starts with its own.
+        # but for its pages (`clear_http_cache`), never another session's: a second session, of this app or another one,
+        # starts with its own.
         @http_cache      = Native::HttpCache.new
         # HTTP authentication: the session's entries in the engine (http_auth.rs), every window's.
         @auth_cache      = Native.http_auth_new
@@ -652,17 +653,21 @@ module Capybara
 
         reset_windows!
         @browser.reset!
+      ensure
+        # (…what a request of the last test's still under way stores is of before it too: `rack_fetch`)
+        @http_cache.session_reset
       end
 
       # Start the next fetches from a cold HTTP cache: the session's RFC 9111 store behind `rack_fetch`, with what it keeps
       # of its responses (http_cache.rs: script / stylesheet source, @font-face files), and the source maps. `reset!`
       # keeps the cache, as Chrome's and Firefox's profiles keep theirs across Capybara's reset — what a response's own
-      # Cache-Control / Expires / validators allow is reused, a page Rails serves `max-age=0, must-revalidate` asked of
-      # the app again — so a test whose app serves NEW bytes at a URL it said would stay fresh (Discourse's colour-palette
-      # stylesheet, `immutable` and digested from a DB row's id + version, both reused across rolled-back examples) asks
-      # for the cold cache a fresh Playwright / Cuprite context starts with. Content-addressed caches (bytecode, parsed
-      # sheets, decoded images, font files) stay: they can't go stale. Documents already loaded keep their in-memory
-      # subresources, as a browser's per-document memory cache does — the next fetch is what hits the network.
+      # Cache-Control / Expires / validators allow is reused, but for a page, which is asked of the app again
+      # (http_cache.rs `lookup_page`) — so a test whose app serves NEW bytes at a URL it said would stay fresh
+      # (Discourse's colour-palette stylesheet, `immutable` and digested from a DB row's id + version, both reused
+      # across rolled-back examples) asks for the cold cache a fresh Playwright / Cuprite context starts with.
+      # Content-addressed caches (bytecode, parsed sheets, decoded images, font files) stay: they can't go stale.
+      # Documents already loaded keep their in-memory subresources, as a browser's per-document memory cache does — the
+      # next fetch is what hits the network.
       def clear_http_cache
         @http_cache.clear
         StackResolver.clear

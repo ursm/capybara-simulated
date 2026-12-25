@@ -120,6 +120,17 @@ RSpec.describe 'a frame not rendered' do
     expect(session.evaluate_script('[seen, sizes, resized]')).to eq([[true, false, true], [50, 0, 50], 0])
   end
 
+  # (…Selenium's answers in Chrome and Firefox alike, of a frame hidden before it was ever shown, or of no size)
+  ['display: none', 'width: 0; height: 0'].each do |style|
+    it "shows a driver nothing in one of `#{style}` from the start" do
+      session.execute_script("around.innerHTML = `<iframe id='f' src='/child' style='#{style}'></iframe>`")
+      session.within_frame(session.find('#f', visible: :all)) do
+        expect(session.all(:css, 'p, b, div, svg, rect', visible: :all).map(&:visible?)).to all(be(false))
+        expect([session.find('p', visible: :all).text, session.has_css?('p')]).to eq(['', false])
+      end
+    end
+  end
+
   # (…Selenium's answers in Chrome, whose atoms know no hidden frame; Firefox's find nothing displayed)
   it 'leaves a driver switched to it what it read there' do
     session.within_frame('f') do

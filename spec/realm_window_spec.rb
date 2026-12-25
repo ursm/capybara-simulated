@@ -7,8 +7,10 @@ require_relative 'support/every_host_local'
 # switches to it, finds, clicks, fills, evaluates, reads its URL and title, navigates it, resizes it, paints it and
 # closes it — its documents' realms addressed in their host, its opener's page left as it is.
 RSpec.describe 'a window made in its opener\'s isolate', :app_answers_every_host do
+  let(:requests) { [] }
   let(:app) {
     lambda do |env|
+      requests << "#{env['REQUEST_METHOD']} #{env['PATH_INFO']}"
       body = case env['PATH_INFO']
       when '/'
         <<~HTML
@@ -366,8 +368,8 @@ RSpec.describe 'a window made in its opener\'s isolate', :app_answers_every_host
     session.within_window(session.windows.last) { expect(session).to have_current_path('/dir/next') }
   end
 
-  # (…a form of its opener's posted to it by its name, a traversal back to that entry posting none again: an error
-  # document at its URL — navigation_commit.rs `posts_none`)
+  # (…a form of its opener's posted to it by its name, a traversal back to that entry posting none again: the
+  # response it had — navigation_commit.rs `posted`)
   it 'posts not again for a traversal back to an entry a form posted to it' do
     session.execute_script("window.w = window.open('', 'named'); w.location = '/second';")
     session.within_window(session.windows.last) { expect(session).to have_css('#second') }
@@ -380,9 +382,9 @@ RSpec.describe 'a window made in its opener\'s isolate', :app_answers_every_host
       session.go_back
       expect(session).to have_css('#second')
       session.go_forward
-      expect(session).to have_current_path('/posted')
-      expect(session).to have_no_text('POST k=v')
+      expect(session).to have_text('POST k=v')
     end
+    expect(requests.count('POST /posted')).to eq(1)
   end
 
   # (…a navigation to a javascript: URL ending none planned before it, ended by one planned after it: Chrome 159 and

@@ -39,6 +39,11 @@ struct State {
     chain: RequestChain,
     crossed: bool,
     tainted: bool,
+    // The origin its response must let time it (Fetch "TAO check": the request's, serialized), from the first hop at
+    // another origin than its client's on — none needed before — and whether every response so far that had to has: the
+    // request's "timing allow failed" flag, unset.
+    timed_as: Option<String>,
+    timed: bool,
     // This hop's: the Referer it sent, whether it is a CORS hop to another origin, whether it sent cookies (its cookie
     // context), its Origin and Sec-Fetch, whether it drops its Content-Length, whether it revalidates a stored response,
     // whether it answered a challenge.
@@ -260,6 +265,8 @@ impl FetchPlan {
                 },
                 crossed: false,
                 tainted: false,
+                timed_as: None,
+                timed: true,
                 referer: None,
                 cross_origin: false,
                 send_cookies: false,
@@ -344,6 +351,10 @@ impl FetchPlan {
         let tainted_origin = st.chain.effective_origin.as_deref() == Some("null");
         st.crossed |= plan.doc_origin.as_deref().is_some_and(|d| tainted_origin || target_origin.as_deref() != Some(d));
         st.tainted |= plan.client_origin.as_deref() == Some("null") || target_origin.as_deref() != plan.client_origin.as_deref();
+        if st.tainted {
+            let origin = plan.client_origin.as_ref().filter(|_| !st.chain.taint.origin_tainted());
+            st.timed_as = Some(origin.cloned().unwrap_or_else(|| "null".to_owned()));
+        }
         if plan.same_origin && st.crossed {
             return Some(command(ruby, "error", &[ruby.qnil().as_value()]));
         }
@@ -398,21 +409,22 @@ impl FetchPlan {
     }
 
     // #select(cache, now) -> how the hop's request is answered, the stored response it matches being `cache` ([status,
-    // fresh, location fields] or nil; the host keeps the store), `now` the monotonic clock the preflight cache runs on:
+    // fresh, age, location fields] or nil; the host keeps the store), `now` the monotonic clock the preflight cache
+    // runs on:
     // - ['error', message] — a network error (`message` one the host raises with, nil for none);
     // - ['serve_cache', tainted] — the stored response is the answer;
     // - ['cache_follow', from] — a stored redirect followed from the cache (`from` the hop it was of, for the trace);
     // - ['opaque_redirect_cached'] — a stored redirect, its request's redirect mode "manual";
     // - ['dispatch', revalidate, preflight] — the request to send, conditional on the stored response's validators
     //   where `revalidate` says so, the CORS-preflight first where `preflight` [unsafe names, Origin] says so.
-    fn select(ruby: &Ruby, rb_self: &Self, cache: Option<(u32, bool, RArray)>, now: f64) -> Result<RArray, Error> {
+    fn select(ruby: &Ruby, rb_self: &Self, cache: Option<(u32, bool, f64, RArray)>, now: f64) -> Result<RArray, Error> {
         let plan = rb_self;
         let mut st = plan.st.borrow_mut();
         let read = Self::reads_cache(&st, plan);
         let stored = cache.filter(|_| read);
         st.revalidating = stored.is_some();
-        if let Some((status, fresh, locations)) = &stored {
-            if SERVE_STALE.contains(&plan.cache_mode.as_str()) || (*fresh && plan.cache_mode != "no-cache") {
+        if let Some((status, fresh, age, locations)) = &stored {
+            if SERVE_STALE.contains(&plan.cache_mode.as_str()) || (*fresh && plan.cache_mode != "no-cache" && crate::http_cache::taken_as_is(&st.chain.headers, *age)) {
                 if redirect_status(*status) {
                     match plan.redirect_mode.as_str() {
                         "error" => return Ok(command(ruby, "error", &[REDIRECT_ERROR.into_value_with(ruby)])),
@@ -560,6 +572,25 @@ impl FetchPlan {
         ))
     }
 
+    // #time_hop(headers) -> whether the hops so far let its client time them, the last one's response headers
+    // `headers`: Fetch's "TAO check", each response's.
+    fn time_hop(&self, headers: Value) -> Result<bool, Error> {
+        let mut st = self.st.borrow_mut();
+        if let Some(origin) = st.timed_as.clone().filter(|_| st.timed) {
+            let tao = crate::response_headers::ResponseFields::read(Some(headers))?.timing_allow_origin;
+            st.timed = tao.is_some_and(|tao| crate::resource_timing::timing_allowed(&tao, &origin));
+        }
+        Ok(st.timed)
+    }
+    // #timing(headers, redirected, responded) -> what the entry of the fetch is told of its chain of hops, ended in the
+    // response whose headers are `headers` (resource_timing.rs `Chain`): [whether its client may time it, whether it
+    // left its client's origin, whether it was redirected, how long its redirects took its servers and how long its
+    // last response's headers did after them, in milliseconds].
+    fn timing(&self, headers: Value, redirected: f64, responded: f64) -> Result<(bool, bool, bool, f64, f64), Error> {
+        let timed = self.time_hop(headers)?;
+        Ok((timed, self.st.borrow().tainted, self.redirected(), redirected, responded))
+    }
+
     // Fetch "HTTP-redirect fetch" (fetch_chain.rs `follow`), the request judged as this fetch's mode has it.
     fn follow(&self, st: &mut State, status: u32, locations: RArray) -> Result<Followed, Error> {
         let locations = locations.into_iter().map(|l| magnus::RString::try_convert(l).map(crate::fetch_rules::ruby_bytes)).collect::<Result<Vec<_>, _>>()?;
@@ -582,6 +613,8 @@ pub(crate) fn define(native: RModule, ruby: &Ruby) -> Result<(), Error> {
     class.define_method("select", method!(FetchPlan::select, 2))?;
     class.define_method("preflight_answer", method!(FetchPlan::preflight_answer, 2))?;
     class.define_method("response", method!(FetchPlan::response, 3))?;
+    class.define_method("time_hop", method!(FetchPlan::time_hop, 1))?;
+    class.define_method("timing", method!(FetchPlan::timing, 3))?;
     // Native.client_origin(client_url, client_origin, top_url) -> the origin a request of that client is made as, as a
     // plan judges it (`request_client`); nil for none.
     native.define_module_function("client_origin", function!(|url: Option<String>, origin: Option<String>, top: Option<String>| request_client(url, origin, top).1, 3))?;

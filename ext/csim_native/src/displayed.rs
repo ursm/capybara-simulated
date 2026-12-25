@@ -142,7 +142,8 @@ impl Displayedness<'_> {
     // Whether the layout, wherever it puts `id`, leaves it displayed: what most finds need none for, a page polled between two
     // changes of it. (…an option or an image map's area is asked of another element)
     fn shown_wherever_laid(&mut self, id: NodeId, kept: &mut Kept) -> bool {
-        let Some(n) = self.arena.get(id) else { return false };
+        // (…a viewport of no size — a frame's hidden before it was ever shown, or of none — shows nothing)
+        let Some(n) = self.arena.get(id).filter(|_| !self.viewport.contains(&0.0)) else { return false };
         !["option", "optgroup", "area", "map"].iter().any(|tag| named(n, tag)) && self.holds_text(id, n) && self.in_flow(id, kept)
     }
     // …of some size whatever its box's: it holds text, its overflow not hidden.
@@ -459,6 +460,20 @@ fn displayed_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgu
         Some(None) => {}
         Some(Some(answer)) => rv.set_bool(answer),
     }
+}
+// Whether element `id` of realm `cid` is displayed whatever its opacity: what WebDriver clears.
+pub(crate) fn displayed_but_for_opacity(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId) -> bool {
+    if crate::walk_ops::lay_out_realm(scope, cid).is_err() {
+        return false;
+    }
+    let viewport = crate::viewport::of(scope, cid);
+    crate::rendered::with_engine_in(scope, cid, |engine, arena, now| {
+        let mut ask = Displayedness { engine, arena, viewport, by: By::Styles, now };
+        ask.shown(id, true) && {
+            ask.by = By::Layout;
+            ask.shown(id, true)
+        }
+    }) == Some(true)
 }
 // The answers kept of realm `cid`, as it stands now.
 fn kept<'s>(scope: &'s mut v8::PinScope<'_, '_>, cid: i32, viewport: [f64; 2]) -> &'s mut Kept {

@@ -1155,6 +1155,8 @@ pub(crate) struct RealmArena {
     pub(crate) internal_attributes: crate::element_references::InternalAttributes,
     // Each text control's selection, once it has one (text_selection.rs).
     pub(crate) text_selections: rustc_hash::FxHashMap<NodeId, crate::text_selection::TextSelection>,
+    // The timelines of the SVG document fragments, by their outermost `<svg>`s (svg_timelines.rs).
+    pub(crate) svg_timelines: rustc_hash::FxHashMap<NodeId, crate::svg_timelines::SvgTimeline>,
     // What the user can undo of each text control and each document's editing hosts (edit_history.rs).
     pub(crate) histories: crate::edit_history::Histories,
     // …and the control a press focuses, with whether its selection was set since (pointer.rs `ControlPress`).
@@ -1486,6 +1488,8 @@ pub(crate) struct RealmState {
     // …and which layout that is (numbered across every realm's: `RealmArena::layouts`): a node laid out by an earlier one
     // has no box in this one.
     pub(crate) layout_pass: u64,
+    // The event loop's time as its document's load event began, none until then: its `<svg>`s' timelines begin there.
+    pub(crate) loaded_at: Option<f64>,
     // …whether it laid out any `<foreignObject>`: a box inside elements that have none.
     pub(crate) foreign_laid: bool,
     // …and whether it laid out a box that has a transform (`layout::TRAIT_TRANSFORMS`): the geometry of a page of none maps
@@ -1800,6 +1804,7 @@ impl RealmArena {
         self.script_lines.retain(|id, _| live(slots, id));
         self.adopted_sheets.retain(|id, _| live(slots, id));
         self.text_selections.retain(|id, _| live(slots, id));
+        self.svg_timelines.retain(|id, _| live(slots, id));
         self.histories.retain(|id| live(slots, id));
         self.change_baselines.retain(|id, _| live(slots, id));
         self.explicit_elements.retain(|(id, _), _| live(slots, id));
@@ -2177,6 +2182,9 @@ impl RealmArena {
         }
         if !self.parser_form_owners.is_empty() {
             self.parser_form_owners.remove(&id);
+        }
+        if !self.svg_timelines.is_empty() {
+            self.svg_timelines.remove(&id);
         }
         if !self.text_selections.is_empty() {
             self.text_selections.remove(&id);
@@ -3500,8 +3508,8 @@ fn arena_and_engine<'s>(
 // Whether a node can decide a directionality of its own (`is_rtl`): a `dir` on it, or its being a `<bdi>` or a telephone
 // `<input>` — a telephone one only: almost every app page has an input, and each one latched the whole realm into the
 // per-element walk (a 1500-row append 290 → 530 ms).
-fn notes_inert(n: &NodeData) -> bool {
-    n.kind == NodeKind::Element && n.plain_attr("inert").is_some()
+pub(crate) fn notes_inert(n: &NodeData) -> bool {
+    n.is_html() && n.plain_attr("inert").is_some()
 }
 fn notes_editing(n: &NodeData) -> bool {
     n.kind == NodeKind::Element && n.plain_attr("contenteditable").is_some()
@@ -3970,6 +3978,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::scroll_into_view::install(scope, ns);
     crate::rendered::install(scope, ns);
     crate::displayed::install(scope, ns);
+    crate::interactable::install(scope, ns);
     crate::focus::install(scope, ns);
     crate::focus_update::install(scope, ns);
     crate::autofocus::install(scope, ns);
@@ -3993,6 +4002,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::character_data::install(scope, ns);
     crate::element_references::install(scope, ns);
     crate::svg_geometry::install(scope, ns);
+    crate::svg_timelines::install(scope, ns);
     crate::svg_text::install(scope, ns);
     crate::svg_values::install(scope, ns);
     crate::cloning::install(scope, ns);
@@ -4787,10 +4797,10 @@ pub(crate) fn insert_nodes(scope: &mut v8::PinScope<'_, '_>, cid: i32, parent: N
     slot_steps(scope, cid, parent, &inserted, false);
     insertion_steps(scope, cid, &inserted);
 }
-// The insertion steps of the inserted nodes' elements the engine runs: the radio buttons' (`radio_insertion_steps`).
+// The insertion steps of the inserted nodes' elements the engine runs (`element_insertion_steps`).
 fn insertion_steps(scope: &mut v8::PinScope<'_, '_>, cid: i32, nodes: &[NodeId]) {
     let arena = realm(scope, cid);
-    arena.radio_insertion_steps(nodes);
+    arena.element_insertion_steps(nodes);
     let released = arena.registry_insertion_steps(nodes);
     arena.scoped_document_steps(nodes);
     if !released.is_empty() {

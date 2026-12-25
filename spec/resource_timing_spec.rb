@@ -399,7 +399,8 @@ RSpec.describe 'resource timing', :app_answers_every_host do
 
   # …and where the client followed redirects the worker answered with (its own chain of hops), the entry is
   # redirected, of the URL it ended at: a same-origin chain's timings shown, one through another origin answering no
-  # Timing-Allow-Origin hidden. (A redirect the worker followed inside its answer is none of the entry's.)
+  # Timing-Allow-Origin hidden — but its body's size, which its CORS lets the page read. (A redirect the worker followed
+  # inside its answer is none of the entry's.)
   it "reports the redirects a client followed through its worker's answers" do
     worker = <<~JS
       self.addEventListener('install', () => self.skipWaiting());
@@ -421,7 +422,7 @@ RSpec.describe 'resource timing', :app_answers_every_host do
     expect(poll_until { s.evaluate_script("navigator.serviceWorker.controller?.state === 'activated'") }).to be true
     s.evaluate_async_script("const d = arguments[0]; Promise.all([fetch('/hop').then((r) => r.text()), fetch('/xhop').then((r) => r.text())]).then(() => d())")
     entries = s.evaluate_script("performance.getEntriesByType('resource').filter((e) => /hop$/.test(e.name)).map((e) => [e.name.split('/').pop(), e.redirectStart > 0, e.encodedBodySize])")
-    expect(entries.sort).to eq([['hop', true, 5], ['xhop', false, 0]])
+    expect(entries.sort).to eq([['hop', true, 5], ['xhop', false, 6]])
   end
 
   it 'gives an image the document already holds no second entry' do

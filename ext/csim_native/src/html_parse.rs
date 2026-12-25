@@ -2190,7 +2190,7 @@ impl<'s> Build<'s> {
         for &c in &self.contents {
             roots.extend(arena.get(c).map_or(&[][..], |n| &n.children[..]).iter().copied());
         }
-        arena.radio_insertion_steps(&roots);
+        arena.element_insertion_steps(&roots);
         // (…and the slots of each shadow tree it attached assigned, as the insertions into a live one assign them)
         for &shadow in &self.shadows {
             crate::dom::assign_slots_in(scope, self.cid, Some(shadow), &[]);

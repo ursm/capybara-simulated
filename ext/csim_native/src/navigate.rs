@@ -30,6 +30,7 @@
 //    navigations": `superseded`);
 // 9. the step the host takes (`commit`): the document it makes, a download, none.
 
+use crate::http_cache::Posted;
 use std::cell::RefCell;
 use std::sync::Arc;
 
@@ -96,6 +97,8 @@ struct Response {
     status: u32,
     fields: Option<ResponseFields>,
     from_worker: bool,
+    // …and, a POST's from the network, as its entry keeps it (`NavigationFetch::keep_posted`), where it may.
+    posted: Option<Posted>,
 }
 
 #[derive(Default)]
@@ -674,6 +677,10 @@ impl Machine {
                             end_hops!(Outcome::Fail);
                         }
                     }
+                    let posts = self.fetch.as_ref().is_some_and(|f| f.request_method() == "POST");
+                    if posts && !self.response.from_worker && !headers.is_nil() {
+                        self.response.posted = Posted::of(status, headers)?;
+                    }
                     self.response.status = status;
                     self.response.fields = Some(ResponseFields::read(if headers.is_nil() { None } else { Some(headers) })?);
                     self.phase = Phase::Facts;
@@ -732,11 +739,15 @@ impl Machine {
                         outcome => end_hops!(outcome),
                     }
                 }
-                Phase::Read => end_hops!(if matches!(given, Answer::Bool(false)) { Outcome::Fail } else { Outcome::Document }),
+                Phase::Read => {
+                    self.read(&given)?;
+                    end_hops!(if matches!(given, Answer::Bool(false)) { Outcome::Fail } else { Outcome::Document })
+                }
                 Phase::Sniffed => {
                     if matches!(given, Answer::Bool(false)) {
                         end_hops!(Outcome::Fail);
                     }
+                    self.read(&given)?;
                     let supplied = self.response.fields.take().and_then(|f| f.content_type);
                     let head = given.value().filter(|v| !v.is_nil()).map(RString::try_convert).transpose()?.map(crate::fetch_rules::ruby_bytes).unwrap_or_default();
                     let outcome = match crate::mime::load(supplied.as_deref(), &head[..head.len().min(1445)]) {
@@ -774,12 +785,28 @@ impl Machine {
                         return Ok(Some(cmd(ruby, "superseded", &[rid.into_value_with(ruby)])));
                     }
                     let fetch = self.fetch.as_ref().expect("made");
+                    // (…none of a response that makes no document, which leaves the one there and what made it)
+                    if fetch.request_method() == "POST" {
+                        match self.outcome {
+                            Some(Outcome::Document | Outcome::Inline) => fetch.keep_posted(self.response.posted.take()),
+                            Some(Outcome::Fail) => fetch.keep_posted(None),
+                            _ => {}
+                        }
+                    }
                     let step = fetch.response_commit(self.outcome);
                     return Ok(Some(self.commit(ruby, step)));
                 }
                 Phase::Done => return Ok(None),
             }
         }
+    }
+
+    // A POST's response's body read, `given` the host's answer.
+    fn read(&mut self, given: &Answer) -> Result<(), Error> {
+        if let (Some(posted), Answer::Value(body)) = (&mut self.response.posted, given) {
+            posted.body = crate::fetch_rules::ruby_bytes(RString::try_convert(*body)?);
+        }
+        Ok(())
     }
 
     // The hops begun: its body, its reserved client, and — a top-level one's — the mark its supersession is judged by
@@ -833,6 +860,11 @@ impl Machine {
         let hop = fetch.hop(now);
         self.phase = Phase::Answered;
         self.response = Response::default();
+        // (…a traversal's back to what a POST made its entry's own: none is sent again)
+        if let Some(posted) = fetch.posted() {
+            let status = posted.status.into_value_with(ruby);
+            return Ok(Some(cmd(ruby, "kept", &[status, posted.headers_for_ruby(ruby)?.as_value(), ruby.str_from_slice(&posted.body).as_value()])));
+        }
         let Some(worker_site) = hop.worker_site.clone() else {
             return self.network_of(ruby, hop, None);
         };
@@ -877,6 +909,8 @@ impl Machine {
     }
     fn network_of(&mut self, ruby: &Ruby, hop: Hop, cookie_context: Option<u32>) -> Result<Option<Cmd>, Error> {
         let body = if self.body.is_empty() { ruby.qnil().as_value() } else { ruby.str_from_slice(&self.body).as_value() };
+        // (…nor the GET a POST's redirect goes on as: the page as the POST left it — Chrome 159 and Firefox 162)
+        let cacheable = !matches!(self.handling, Some(Handling::Reload)) && !self.reload && self.post.is_none();
         Ok(Some(cmd(ruby, "network", &[
                 hop.target.into_value_with(ruby),
                 hop.method.into_value_with(ruby),
@@ -884,6 +918,8 @@ impl Machine {
                 body,
                 self.content_type.clone().into_value_with(ruby),
                 cookie_context.into_value_with(ruby),
+                cacheable.into_value_with(ruby),
+                hop.frame_cross.into_value_with(ruby),
             ],
         )))
     }
@@ -957,7 +993,8 @@ impl Navigation {
     }
     // #next(answer, now) -> its next step for the host, `[name, *payload]`, which answered the last with `answer` — nil
     // once it is done (`Machine::advance`):
-    // - ['flush'] -> whether the page's tasks, run, planned a reload of it (navigation_plan.rs `flushedReload`), nil where none ran or it goes on whatever they planned; ['prompt'] -> whether its document may be unloaded;
+    // - ['flush'] -> whether the page's tasks, run, planned a reload of it (navigation_plan.rs `flushedReload`), nil
+    //   where none ran or it goes on whatever they planned; ['prompt'] -> whether its document may be unloaded;
     // - ['wait_sw', url, site] -> whether the worker it waits on activated ("stalled": false); ['defer']: parked — #next
     //   again, once the worker activated or died, goes on with it where it is still its navigable's ongoing navigation;
     //   ['deferred'] (a container's): none — its build parks it;
@@ -966,10 +1003,12 @@ impl Navigation {
     //   URL's blob, nil none;
     // - ['awaited'] -> what is planned that no number records yet (navigation_plan.rs `navigationAwaited`);
     // - ['sw_fetch', url, request] -> a worker's response [status, headers] (its body the host's), nil none (the network
-    //   next), false a network error; ['network', url, method, headers, body, content type, cookie context] -> [status, headers], nil a
-    //   network error; ['read_body'] -> the response's body, its content codings undone — false where they fail to
-    //   decode; ['coop_facts'] -> [origin, initial about:blank, popup
-    //   sandboxing flags] of the document it leaves; ['report', reports]: a frame's response's own reports (`ancestors_reports`);
+    //   next), false a network error; ['network', url, method, headers, body, content type, cookie context,
+    //   whether the HTTP cache may answer it, whether it is a frame's under another site's page] -> [status, headers],
+    //   nil a network error; ['kept', status, headers, body]: the response its entry kept of a POST, answered as the
+    //   network's; ['read_body'] -> the response's body, its content codings undone — false where they fail to decode;
+    //   ['coop_facts'] -> [origin, initial about:blank, popup sandboxing flags] of the document it leaves; ['report',
+    //   reports]: a frame's response's own reports (`ancestors_reports`);
     //   ['discard_client', id]: a reserved client let go;
     // - ['superseded', client id], ['unmodeled'], ['commit', step, client id, document type, blob, made] (the step:
     //   navigation_fetch.rs `step_for_ruby`; a `blob:` URL's blob [type, bytes]; what a top-level one's document is made of
@@ -1015,10 +1054,17 @@ impl Navigation {
     fn coop_switch(&self) -> bool {
         self.0.borrow().fetch.as_ref().is_some_and(NavigationFetch::coop_switch)
     }
-    // #navigated(fetched, encoded, decoded): how the navigation came to the document it makes, as the document's timing
-    // reads it (navigation_timing.rs `navigated_of`) — `fetched` whether a response made it, its body's sizes on the wire
-    // and decoded.
-    fn navigated(ruby: &Ruby, rb_self: &Self, fetched: bool, encoded: f64, decoded: f64) -> RArray {
+    // #timing(redirected, responded): what the entry a frame's container's document files of it is told of its hops,
+    // whose servers took so long (resource_timing.rs `Chain`), as a subresource's plan tells it (`FetchPlan#timing`).
+    fn timing(&self, redirected: f64, responded: f64) -> (bool, bool, bool, f64, f64) {
+        let chain = self.0.borrow().fetch.as_ref().map(NavigationFetch::timing).unwrap_or_default();
+        (chain.allowed, chain.crossed, self.redirected(), redirected, responded)
+    }
+    // #navigated(fetched, encoded, decoded, took, cached): how the navigation came to the document it makes, as the
+    // document's timing reads it (navigation_timing.rs `navigated_of`) — `fetched` whether a response made it, its
+    // body's sizes on the wire and decoded, `took` how long its servers did, `cached` whether it came of a cache
+    // (`Fetched`).
+    fn navigated(ruby: &Ruby, rb_self: &Self, fetched: bool, encoded: f64, decoded: f64, took: [f64; 3], cached: bool) -> RArray {
         let m = rb_self.0.borrow();
         let kind = match m.handling {
             Some(Handling::Reload) => NavigationType::Reload,
@@ -1026,7 +1072,7 @@ impl Navigation {
             _ => NavigationType::Navigate,
         };
         let out = ruby.ary_new_from_values(&[kind.name().into_value_with(ruby)]);
-        if let Some(f) = m.fetch.as_ref().filter(|_| fetched).map(|fetch| fetch.fetched(encoded, decoded)) {
+        if let Some(f) = m.fetch.as_ref().filter(|_| fetched).map(|fetch| fetch.fetched(encoded, decoded, took, cached)) {
             let facts = [
                 f.status.into_value_with(ruby),
                 f.redirects.into_value_with(ruby),
@@ -1037,6 +1083,8 @@ impl Navigation {
                 f.server_timing.into_value_with(ruby),
             ];
             let _ = out.cat(&facts);
+            let _ = out.cat(&f.took.map(|ms| ms.into_value_with(ruby)));
+            let _ = out.push(f.cached);
         }
         out
     }
@@ -1063,7 +1111,8 @@ pub(crate) fn define(native: RModule, ruby: &Ruby) -> Result<(), Error> {
     class.define_method("redirected?", method!(Navigation::redirected, 0))?;
     class.define_method("referrer", method!(Navigation::referrer, 0))?;
     class.define_method("coop_switch?", method!(Navigation::coop_switch, 0))?;
-    class.define_method("navigated", method!(Navigation::navigated, 3))?;
+    class.define_method("timing", method!(Navigation::timing, 2))?;
+    class.define_method("navigated", method!(Navigation::navigated, 5))?;
     class.define_method("deferred?", method!(Navigation::deferred, 0))?;
     class.define_method("superseded?", method!(Navigation::superseded, 0))?;
     class.define_method("resume", method!(Navigation::resume, 0))?;

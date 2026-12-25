@@ -6,9 +6,9 @@
 // a page that reads none of it pays for those numbers alone.
 //
 // The driver's network is instantaneous, so the steps before the document was made have places in its clock's first
-// millisecond (`REDIRECT_START` …): its time origin is that long before it — and as long again as the `unload` of the
-// document it replaced ran — so that a page reads what a browser's reads, a `responseStart` past 0 and before its
-// `performance.now()`, the same every run.
+// millisecond (`REDIRECT_START` …), and what its servers took of their own between them (`Fetched`): its time origin is
+// that long before it — and as long again as the `unload` of the document it replaced ran — so that a page reads what a
+// browser's reads, a `responseStart` past 0 and before its `performance.now()`, the same every run.
 
 use crate::dom::{dom, realm, realm_id, register, Dom, NodeId};
 use crate::resource_timing::{content_encoding, minimize_mime, server_timing, set_fields, timing_allowed, Field};
@@ -78,7 +78,9 @@ const NAVIGATION_MS: f64 = 1.0;
 
 // How the response a document is made of came: its status, how many redirects its request was made by — those its entry
 // may show (`redirects`), and whether all were of its own origin, which Level 1 and the unload of the document it
-// replaces ask — its body's size on the wire and decoded, and its Content-Encoding and Server-Timing fields.
+// replaces ask — its body's size on the wire and decoded, its Content-Encoding and Server-Timing fields, and how long,
+// in milliseconds, its redirects took their servers, its last response's headers after them, and its body after those;
+// and whether it came of a cache, the HTTP cache's or its session history entry's, none of it over the wire.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Fetched {
     pub(crate) status: u32,
@@ -88,9 +90,15 @@ pub(crate) struct Fetched {
     pub(crate) decoded: f64,
     pub(crate) content_encoding: Option<String>,
     pub(crate) server_timing: Option<String>,
+    pub(crate) took: [f64; 3],
+    pub(crate) cached: bool,
 }
 
 impl Fetched {
+    // How long its servers took of the navigation.
+    fn waited(&self) -> f64 {
+        self.took.iter().sum()
+    }
     // …of a `data:` or `blob:` URL, a body of `size` bytes.
     pub(crate) fn local(size: usize) -> Self {
         Fetched { status: 200, encoded: size as f64, decoded: size as f64, ..Fetched::default() }
@@ -98,7 +106,7 @@ impl Fetched {
 }
 
 // How many of a navigation's redirects its document's timing shows, and whether they crossed origins, its request's URL
-// list `urls`, each redirect response's Timing-Allow-Origin `allow` and its referrer policy `no-referrer` or not
+// list `urls`, each response's Timing-Allow-Origin `allow` and its referrer policy `no-referrer` or not
 // (`unreferred`): all of them where every URL is of the document's origin, or where every redirect's response lets that
 // origin time it — HTML "create the navigation timing entry", its response's "has cross-origin redirects" and its
 // request's "redirect taint". (…a chain that began at another origin than it ended at shows none even where that one's own
@@ -108,12 +116,13 @@ pub(crate) fn redirects_shown(urls: &[String], allow: &[Option<String>], unrefer
     let Some((last, passed)) = urls.split_last().filter(|(_, passed)| !passed.is_empty()) else { return (0, false) };
     let here = origin_of(last);
     let crossed = passed.iter().any(|url| origin_of(url) != here);
-    let allowed = || !unreferred && allow.len() == passed.len() && allow.iter().flatten().filter(|tao| timing_allowed(tao, &here)).count() == passed.len();
+    let allowed = || !unreferred && allow.get(..passed.len()).is_some_and(|each| each.iter().all(|tao| tao.as_ref().is_some_and(|tao| timing_allowed(tao, &here))));
     (if !crossed || allowed() { passed.len() as u32 } else { 0 }, crossed)
 }
 
 // `navigated`, what the host hands `documentInit` of how a navigation came to its document: `[type]` one of no fetch,
-// `[type, status, redirects, crossed origins, encoded size, decoded size, Content-Encoding, Server-Timing]` a response's.
+// `[type, status, redirects, crossed origins, encoded size, decoded size, Content-Encoding, Server-Timing, the three
+// times its servers took, whether the HTTP cache had it]` a response's.
 pub(crate) fn navigated_value<'s>(scope: &mut v8::PinScope<'s, '_>, kind: NavigationType, fetched: Option<&Fetched>) -> v8::Local<'s, v8::Value> {
     let mut items = vec![text(scope, kind.name())];
     if let Some(f) = fetched {
@@ -121,6 +130,8 @@ pub(crate) fn navigated_value<'s>(scope: &mut v8::PinScope<'s, '_>, kind: Naviga
         items.push(v8::Boolean::new(scope, f.crossed_origins).into());
         items.extend([f.encoded, f.decoded].map(|n| -> v8::Local<'_, v8::Value> { v8::Number::new(scope, n).into() }));
         items.extend([&f.content_encoding, &f.server_timing].map(|t| text_or_null(scope, t.as_deref())));
+        items.extend(f.took.map(|ms| -> v8::Local<'_, v8::Value> { v8::Number::new(scope, ms).into() }));
+        items.push(v8::Boolean::new(scope, f.cached).into());
     }
     v8::Array::new_with_elements(scope, &items).into()
 }
@@ -137,6 +148,8 @@ pub(crate) fn navigated_of(scope: &mut v8::PinScope<'_, '_>, facts: v8::Local<'_
         decoded,
         content_encoding: item(6).map(|(.., t)| t),
         server_timing: item(7).map(|(.., t)| t),
+        took: [8, 9, 10].map(number),
+        cached: item(11).is_some_and(|(_, yes, _)| yes),
     });
     (kind, fetched)
 }
@@ -163,23 +176,32 @@ impl NavigationTiming {
     fn new(serial: u32, url: &str, kind: NavigationType, fetched: Option<Fetched>, content_type: Option<String>, base: f64, unload: Option<f64>) -> Self {
         let mut times = [0.0; PERFORMANCE_TIMING_NAMES.len()];
         if let Some(fetched) = &fetched {
+            let [redirected, responded, received] = fetched.took;
+            let fetch = base + redirected;
             if fetched.redirects > 0 {
-                (times[REDIRECT_START], times[REDIRECT_END]) = (base + REDIRECTED_AT, base + FETCHED_AT);
+                (times[REDIRECT_START], times[REDIRECT_END]) = (base + REDIRECTED_AT, fetch + FETCHED_AT);
             }
-            times[FETCH_START..=CONNECT_END].fill(base + FETCHED_AT);
+            times[FETCH_START..=CONNECT_END].fill(fetch + FETCHED_AT);
             if url.get(..6).is_some_and(|s| s.eq_ignore_ascii_case("https:")) {
-                times[SECURE_CONNECTION_START] = base + FETCHED_AT;
+                times[SECURE_CONNECTION_START] = fetch + FETCHED_AT;
             }
-            (times[REQUEST_START], times[RESPONSE_START], times[RESPONSE_END]) = (base + REQUESTED_AT, base + RESPONDED_AT, base + RECEIVED_AT);
+            (times[REQUEST_START], times[RESPONSE_START], times[RESPONSE_END]) = (fetch + REQUESTED_AT, fetch + responded + RESPONDED_AT, fetch + responded + received + RECEIVED_AT);
         }
         if let Some(ran) = unload {
+            let base = base + fetched.as_ref().map_or(0.0, Fetched::waited);
             (times[UNLOAD_START], times[UNLOAD_END]) = (base + UNLOADED_AT, base + UNLOADED_AT + ran);
         }
         NavigationTiming { serial, url: url.encode_utf16().collect(), queued: false, kind, fetched, content_type, times }
     }
-    // The time of attribute `at`.
+    // The time of attribute `at`: none of its response's end while it is still coming (`receiving`).
     pub(crate) fn time(&self, at: usize) -> f64 {
-        self.times.get(at).copied().unwrap_or(0.0)
+        self.times.get(at).copied().filter(|_| at != RESPONSE_END || !self.receiving()).unwrap_or(0.0)
+    }
+    // Whether its response's body is still coming, as its document sees it: one its server took time over, until its
+    // parser is through with it — the driver has the whole of it before it parses any. (…Chrome 159: `responseEnd` and
+    // the body's sizes 0 until then; Firefox 162 the sizes alone, its `responseEnd` the `responseStart`)
+    fn receiving(&self) -> bool {
+        self.times[DOM_INTERACTIVE] == 0.0 && self.fetched.as_ref().is_some_and(|f| f.took[2] > 0.0)
     }
     // …as `performance.timing` has it, of a realm whose time origin is `origin`: a whole number of milliseconds since the
     // epoch, 0 where it was not reached — and a redirect's where one crossed origins, whatever it allows.
@@ -203,7 +225,7 @@ impl NavigationTiming {
         vec![
             ("name", Text(url)),
             ("initiatorType", words("navigation")),
-            ("deliveryType", words("")),
+            ("deliveryType", words(if fetched.cached { "cache" } else { "" })),
             ("nextHopProtocol", words(if http { "http/1.1" } else { "" })),
             ("workerStart", Number(0.0)),
             ("redirectStart", time(REDIRECT_START)),
@@ -218,12 +240,13 @@ impl NavigationTiming {
             ("finalResponseHeadersStart", if http { time(RESPONSE_START) } else { Number(0.0) }),
             ("firstInterimResponseStart", Number(0.0)),
             ("responseStart", time(RESPONSE_START)),
+            // (…until it is in, 0: `receiving`, which the bindings ask as they read it)
             ("responseEnd", time(RESPONSE_END)),
             ("workerRouterEvaluationStart", Number(0.0)),
             ("workerCacheLookupStart", Number(0.0)),
             ("workerMatchedRouterSource", words("")),
             ("workerFinalRouterSource", words("")),
-            ("transferSize", Number(if self.fetched.is_some() { fetched.encoded + 300.0 } else { 0.0 })),
+            ("transferSize", Number(if self.fetched.is_some() && !fetched.cached { fetched.encoded + 300.0 } else { 0.0 })),
             ("encodedBodySize", Number(fetched.encoded)),
             ("decodedBodySize", Number(fetched.decoded)),
             ("responseStatus", Number(f64::from(fetched.status))),
@@ -280,8 +303,8 @@ pub(crate) fn document_left(d: &mut Dom, walk: u32) {
 }
 
 // The document of realm `cid`, at `url`, made — `navigated` how its navigation came to it (`navigated_of`) — its timing
-// begun: its realm's time origin as much before now as its navigation took (`NAVIGATION_MS`), but where its Window is an
-// earlier document's, whose origin was taken then.
+// begun: its realm's time origin as much before now as its navigation took (`NAVIGATION_MS`, its servers' time), but
+// where its Window is an earlier document's, whose origin was taken then.
 pub(crate) fn created(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &str, navigated: Option<v8::Local<'_, v8::Array>>, content_type: Option<String>) {
     let (kind, fetched) = navigated.map_or_else(Default::default, |facts| navigated_of(scope, facts));
     let d = dom(scope);
@@ -290,7 +313,7 @@ pub(crate) fn created(scope: &mut v8::PinScope<'_, '_>, cid: i32, url: &str, nav
     let own = d.arena.realm_state(cid).map(|s| s.location.origin().to_owned());
     let crossed = fetched.as_ref().is_some_and(|f| f.crossed_origins);
     let unload = left.filter(|left| !crossed && own.as_ref() == Some(&left.origin)).and_then(|left| left.ran);
-    let took = NAVIGATION_MS + unload.unwrap_or(0.0);
+    let took = NAVIGATION_MS + unload.unwrap_or(0.0) + fetched.as_ref().map_or(0.0, Fetched::waited);
     let base = crate::agent_clock::navigation_began(d, cid, took);
     let timeline = &mut d.arena.enter(cid).perf_timeline;
     let serial = timeline.next_serial();
@@ -326,6 +349,7 @@ pub(crate) fn reached(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, a
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     register(scope, ns, "navigationEntry", entry_op);
     register(scope, ns, "navigationTime", time_op);
+    register(scope, ns, "navigationReceiving", receiving_op);
     register(scope, ns, "legacyTiming", legacy_timing_op);
     register(scope, ns, "legacyNavigation", legacy_navigation_op);
 }
@@ -355,6 +379,12 @@ fn time_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
     let at = attribute_arg(scope, &args, 1);
     let cid = realm_id(scope);
     rv.set_double(realm(scope, cid).perf_timeline.navigations.iter().find(|n| n.serial == serial).map_or(0.0, |n| n.time(at)));
+}
+// __dom.navigationReceiving(serial) -> whether the response of the navigation timing kept by `serial` is still coming.
+fn receiving_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let serial = args.get(0).uint32_value(scope).unwrap_or(0);
+    let cid = realm_id(scope);
+    rv.set_bool(realm(scope, cid).perf_timeline.navigations.iter().any(|n| n.serial == serial && n.receiving()));
 }
 // __dom.legacyTiming(name) -> `performance.timing`'s attribute `name` (`NavigationTiming::legacy`), of the realm's document.
 fn legacy_timing_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -400,6 +430,12 @@ mod tests {
         let steps = [REDIRECT_START, REDIRECT_END, FETCH_START, CONNECT_END, REQUEST_START, RESPONSE_START, RESPONSE_END, UNLOAD_START, UNLOAD_END];
         assert!(timing.time(REDIRECT_START) > 5.0 && steps.windows(2).all(|w| timing.time(w[0]) <= timing.time(w[1])));
         assert_eq!((timing.time(DOM_LOADING), timing.time(LOAD_END)), (0.0, 0.0));
+        let mut slow = NavigationTiming::new(1, "https://a.test/", NavigationType::Navigate, Some(Fetched { took: [10.0, 20.0, 40.0], ..fetched.clone() }), None, 0.0, Some(3.0));
+        // (…its response's end 0 until its parser is at its end: a server still sending it)
+        assert!(slow.receiving() && slow.time(RESPONSE_END) == 0.0);
+        slow.times[DOM_INTERACTIVE] = 80.0;
+        let at = [REDIRECT_START, REDIRECT_END, FETCH_START, REQUEST_START, RESPONSE_START, RESPONSE_END, UNLOAD_START].map(|at| slow.time(at).floor());
+        assert_eq!(at, [0.0, 10.0, 10.0, 10.0, 30.0, 70.0, 70.0]);
         assert_eq!(timing.legacy(REDIRECT_START, 1000.5), 1005.0);
         assert_eq!((timing.legacy(0, 1000.5), timing.legacy(LOAD_END, 1000.5)), (1000.0, 0.0));
         // (…one that crossed origins none of Level 1's; a document of no fetch none of its fetch's)
