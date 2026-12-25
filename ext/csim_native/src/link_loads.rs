@@ -136,8 +136,11 @@ fn link_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8
     // names no preload destination, one with no `href`; a modulepreload whose `as` names no module fails without a
     // fetch. (…a style sheet's load under way runs to nothing where it fetches no more — Firefox `dcl dis load`, rv-sh-probe
     // `q06_disabled_mid`, `q05_rel_toggle`; Chrome fires its `load` all the same)
+    // (…nor one whose `href` names no URL: HTML "create a link request" makes none, and nothing is processed of it, no
+    // event fired — Firefox 162; Chrome 159 fires `error`)
     let plan = crate::link_resource::link_plan_here(scope, cid, el);
-    if plan.verdict != PLAN_FAIL && plan.verdict != PLAN_FETCH {
+    let doc = crate::node_handle::node_document_of(scope, el);
+    if (plan.verdict != PLAN_FAIL && plan.verdict != PLAN_FETCH) || !names_a_url(scope, cid, doc, el) {
         if let Some(loads) = loads_of(realm(scope, cid), cid) {
             loads.owners.remove(&el);
         }
@@ -151,7 +154,6 @@ fn link_begin(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8
     // credentials by its `crossorigin`; its `referrerpolicy`, else the policy its document had as it was inserted, none
     // set then the default, whatever a later `<meta>` sets)
     let kind = crate::subresource_judge::J_LINK | (plan.obtains << 8);
-    let doc = crate::node_handle::node_document_of(scope, el);
     let planned = crate::subresource_plan::plan_in(realm(scope, cid), kind, Some(el), doc, None);
     let arena = realm(scope, cid);
     let (href, attr_integrity) = arena.get(el).map_or((None, None), |n| (n.plain_attr("href").map(str::to_owned), n.plain_attr("integrity").map(str::to_owned)));
@@ -430,6 +432,11 @@ fn as_it_begins(scope: &mut v8::PinScope<'_, '_>, cid: i32, planned: u32, el: No
     let doc = crate::node_handle::node_document_of(scope, el);
     let now = crate::subresource_plan::plan_in(realm(scope, cid), kind, Some(el), doc, None);
     (planned & !PLAN_REQUEST) | (now & PLAN_REQUEST)
+}
+// Whether the `href` of the link `el`, of node document `doc`, names a URL.
+fn names_a_url(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: Option<NodeId>, el: NodeId) -> bool {
+    let href = realm(scope, cid).get(el).and_then(|n| n.plain_attr("href")).unwrap_or("").to_owned();
+    doc.is_none_or(|doc| crate::dom::dom(scope).arena.parse_document_url(doc, &href).is_some())
 }
 // The URL a link's `href` names, parsed relative to its node document `doc` — the value as it is where it parses to none.
 fn url_of(scope: &mut v8::PinScope<'_, '_>, doc: Option<NodeId>, href: Option<&str>) -> String {

@@ -9,6 +9,7 @@
 
 use crate::dom::{realm, realm_id, NodeData, NodeId, RealmArena, Text, STATE_CLEAN_VALUE, STATE_CUSTOM, STATE_SELECTED, STATE_SELECTED_DIRTY, STATE_SELECTED_INIT, STATE_XML_DOCUMENT};
 use crate::namespaces::{valid_attribute_local_name, validate_and_extract};
+use crate::token_list::{link_types, LINK_MODULEPRELOAD, LINK_PRELOAD, LINK_STYLESHEET};
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     crate::dom::register(scope, ns, "attrKey", attr_key);
@@ -689,7 +690,8 @@ fn steps_of(arena: &RealmArena, id: NodeId, tag: &str, ns: &str, local: &str, ke
     // which changes nothing: the same resource, Chrome 155 keeps the sheet and fetches no preload again — and of those a
     // `<link>`'s that may name another resource or ask for it another way: its `rel`, its `href`, its `crossorigin`, its
     // `type` — which obtains it a new sheet, made as its fetch is processed again (HTML: "when the type attribute … is set
-    // or changed") — its `disabled` removed)
+    // or changed") — its `disabled` removed — but a prefetch's `crossorigin`, which asks for it no more than once: Chrome
+    // 159 and Firefox 162)
     // (…a sheet owner's: an HTML or SVG `<style>`, an HTML `<link>`)
     let owner = crate::sheet_owners::is_sheet_owner(n);
     let link_sheet = owner
@@ -700,7 +702,11 @@ fn steps_of(arena: &RealmArena, id: NodeId, tag: &str, ns: &str, local: &str, ke
             _ => false,
         };
     steps |= flag(link_sheet || (owner && tag == "style" && matches!(local, "media" | "title" | "type")), STEP_SHEET);
-    steps |= flag(link_sheet && (matches!(local, "rel" | "href" | "crossorigin" | "type") || (local == "disabled" && !set)), STEP_LINK_RESOURCE);
+    let asks_again = |local: &str| match local {
+        "crossorigin" => link_types(n.plain_attr("rel").unwrap_or("")) & (LINK_STYLESHEET | LINK_PRELOAD | LINK_MODULEPRELOAD) != 0,
+        _ => matches!(local, "rel" | "href" | "type"),
+    };
+    steps |= flag(link_sheet && (asks_again(local) || (local == "disabled" && !set)), STEP_LINK_RESOURCE);
     steps |= flag(matches!(local, "id" | "name") && value.is_some_and(|v| !v.is_empty()), STEP_NAMED);
     steps |= flag(html && tag == "canvas" && matches!(local, "width" | "height"), STEP_CANVAS);
     steps |= flag(html && tag == "details" && local == "open" && came_or_went, STEP_DETAILS);

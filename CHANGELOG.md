@@ -209,6 +209,12 @@
 
 ### Navigation
 
+- **A page the HTTP cache has fresh is shown with no request**, a `visit`'s, a link's and a frame's alike, as in Chrome and
+  Firefox: an action whose response allows it (`expires_in`, `Cache-Control: max-age`) no longer runs again on the next
+  visit — but for a reload, a POST's redirect to it and its own `<meta http-equiv=refresh>`.
+  `page.driver.clear_http_cache` empties the cache.
+- **Going back to a page a form's POST made shows the response it had**, with no request, as in both browsers; it was an
+  empty page. One sent with `Cache-Control: no-store` still is.
 - **A link to a fragment scrolls to it**, as `location.hash` and a page loaded at one do: a `scroll` listener runs, a
   closed `<details>` or `hidden="until-found"` around the target opens (`beforematch`), and `#top` goes to the top.
 - **Going back, forward and reloading restore the scroll position** of the page, unless `history.scrollRestoration` is
@@ -263,6 +269,13 @@
 - **Navigation Timing**: `performance.getEntriesByType('navigation')`, `performance.timing` and `performance.navigation`
   — which a page that reads `performance.timing.navigationStart` threw at — for the page, its frames and pop-ups, on the
   virtual clock. `performance.now()` is past 0 from a page's first script on, as in a browser.
+- **Resource Timing** goes by each response of a chain of redirects: its times by their `Timing-Allow-Origin`, its sizes by
+  their CORS, and its steps as long as the app's `sleep`s made them. An `EventSource` has an entry for each connection, a
+  frame's 204 one, and what another origin's style sheet asks for none. A page still being sent has no `responseEnd`, and
+  `notRestoredReasons` is there.
+- A prefetch says so (`Sec-Purpose: prefetch`). A `<link>` whose `href` is no URL fires no `error`. A `fetch()` whose
+  body fails to decode resolves, and reading its body rejects. A request's own `Cache-Control: no-cache` or `max-age=0` has
+  the cached response validated.
 - **The lists of the SVG DOM**: `points`, `transform.baseVal` (and `gradientTransform`, `patternTransform`), a text's `x` /
   `y` / `dx` / `dy` / `rotate`, `requiredExtensions` and `systemLanguage`, each live with its attribute, with
   `createSVGTransform()` and the other makers of an item — what drag handlers and charting code set.

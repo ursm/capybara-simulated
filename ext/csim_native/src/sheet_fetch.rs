@@ -86,6 +86,8 @@ pub(crate) struct RealmSheets {
     encodings: HashMap<String, &'static str>,
     answers: HashMap<String, Option<v8::Global<v8::Value>>>,
     blob_texts: HashMap<String, Option<String>>,
+    // The locations of its sheets that are not origin-clean (`tells_of_fetches`).
+    unclean: rustc_hash::FxHashSet<String>,
 }
 
 impl RealmSheets {
@@ -496,8 +498,23 @@ fn decode(scope: &mut v8::PinScope<'_, '_>, cid: i32, env: &Env, url: &str, byte
 // its location, which the requests it is responsible for are made under (url_ops.rs `note_sheet_policy`).
 pub(crate) fn fetch(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, owner: Option<Owner>, url: &str, environment: Option<&str>, referrer: Option<&str>) -> Result<Sheet, Terminated> {
     let sheet = style_sheet(scope, cid, host, owner, url, environment, referrer)?;
-    realm(scope, cid).note_sheet_policy(&sheet.location, sheet.policy.as_deref());
+    let arena = realm(scope, cid);
+    arena.note_sheet_policy(&sheet.location, sheet.policy.as_deref());
+    if let Some(state) = arena.realm_state_mut(cid).filter(|_| sheet.text.is_some()) {
+        let unclean = &mut state.sheet_fetches.unclean;
+        if sheet.clean {
+            unclean.remove(&sheet.location);
+        } else {
+            unclean.insert(sheet.location.clone());
+        }
+    }
     Ok(sheet)
+}
+// Whether the page may see that the sheet at `location` fetched what it names: its origin-clean flag is set (CSS Values 4
+// "fetch a style resource": "If sheet's origin-clean flag is set, set req's initiator type to "css"" — a request of none
+// files no entry: another origin's no-cors sheet says nothing of what is in it). The document's own, None, always is.
+pub(crate) fn tells_of_fetches(arena: &crate::dom::RealmArena, cid: i32, location: Option<&str>) -> bool {
+    location.is_none_or(|at| arena.realm_state(cid).is_none_or(|s| !s.sheet_fetches.unclean.contains(at)))
 }
 fn style_sheet(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8::Function>, owner: Option<Owner>, url: &str, environment: Option<&str>, referrer: Option<&str>) -> Result<Sheet, Terminated> {
     use crate::fetch_rules::{fetch_route, ROUTE_BLOB, ROUTE_DATA};
@@ -901,7 +918,9 @@ fn hand_over(scope: &mut v8::PinScope<'_, '_>, cid: i32, host: v8::Local<'_, v8:
                 } else {
                     let started = now(scope, host)? - (realm(scope, cid).event_loop.now() - import.since);
                     let sheet = fetch(scope, cid, host, None, &import.url, import.env.as_deref(), import.referrer.as_deref())?;
-                    file_import(scope, host, &import.url, started, &sheet)?;
+                    if tells_of_fetches(realm(scope, cid), cid, import.referrer.as_deref()) {
+                        file_import(scope, host, &import.url, started, &sheet)?;
+                    }
                     sheet
                 };
                 tree.failed |= sheet.text.is_none();

@@ -14,6 +14,7 @@
 // the nested history its document state kept of the one in its place (`Traversable::adopt`); any other nested history of
 // before is no navigable's (it still counts its steps).
 
+use crate::http_cache::Posted;
 use std::collections::BTreeSet;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -53,6 +54,8 @@ pub(crate) type Post = (Arc<[u8]>, Option<String>);
 #[derive(Clone, Default)]
 pub(crate) struct Data {
     post: Option<Post>,
+    // …and the response it came to, where it may be kept, which a traversal makes its document of again.
+    posted: Option<Arc<Posted>>,
     // (…by `TEXT_FIELDS`)
     texts: [Option<String>; 9],
     cross_site: Option<bool>,
@@ -161,9 +164,15 @@ impl Data {
             None => self.text("referrer").filter(|_| nested).map(|referrer| (referrer.to_owned(), "unsafe-url".to_owned())),
         }
     }
-    // …the POST that made its document, the blob it was made of, and whether its request's cookies were cross-site.
+    // …the POST that made its document and its response, the blob it was made of, and whether its request's cookies were cross-site.
     pub(crate) fn post(&self) -> Option<&Post> {
         self.post.as_ref()
+    }
+    pub(crate) fn posted(&self) -> Option<&Arc<Posted>> {
+        self.posted.as_ref()
+    }
+    pub(crate) fn set_posted(&mut self, posted: Option<Posted>) {
+        self.posted = posted.map(Arc::new);
     }
     pub(crate) fn blob(&self) -> Option<&(Arc<[u8]>, String)> {
         self.blob.as_ref()
@@ -195,13 +204,16 @@ impl Data {
     // document state keeps (HTML), which a traversal back to it sends: Chrome 157's frame and Firefox 159's page and frame,
     // measured 2026-11-08, refer a Post/Redirect/Get page's by the form's page.
     pub(crate) fn forget_resource(&mut self) {
-        self.post = None;
+        (self.post, self.posted) = (None, None);
     }
     // …and what `reached` names of how it was reached — its request, its referrer, whether its cookies were cross-site —
     // in place of what it had.
     fn reached_by(&mut self, reached: Data) {
         if reached.post.is_some() {
             self.post = reached.post;
+        }
+        if reached.posted.is_some() {
+            self.posted = reached.posted;
         }
         for (field, given) in self.texts.iter_mut().zip(reached.texts) {
             if given.is_some() {
@@ -2088,6 +2100,12 @@ impl SessionHistory {
         let t = &mut *guard;
         if let Some(e) = t.state.entry_mut(id) {
             Arc::make_mut(&mut e.data).set_text(key, value);
+        }
+    }
+    // The response entry `id`'s POST came to, as it was sent again (`Data::posted`).
+    pub(crate) fn set_posted(&self, id: u64, posted: Option<Posted>) {
+        if let Some(e) = self.lock().state.entry_mut(id) {
+            Arc::make_mut(&mut e.data).set_posted(posted);
         }
     }
     // The next document of its top-level navigable made with entry `id`'s classic history API state — none where `id` is

@@ -15,6 +15,7 @@
 // — the document of a response, of about:blank, of a blob, an error document, a viewer's — or that it makes none. The
 // host has the transport, the blobs and the documents; the decisions are here.
 
+use crate::http_cache::Posted;
 use crate::referrer::http_origin;
 use crate::session_history::{Data, SessionHistory, TOP};
 
@@ -273,11 +274,26 @@ impl Commit {
         }
     }
     // Whether it sends no POST again: a traversal's (HTML "apply the history step": allowPOST its entry's reload pending,
-    // false — no fetch, an error document; Chrome 157 and Firefox 159, measured 2026-11-08 with no service worker, re-POST
-    // none, an error page where no cache has the response) — a reload's re-posts. (…the reload's by the text's evident
+    // false — no fetch, an error document but where its entry kept the response, `posted`; Chrome 159 and Firefox 162
+    // re-POST none, an error page where no cache has the response) — a reload's re-posts. (…the reload's by the text's evident
     // intent, not its literal order: the step sets reload pending to false before allowPOST reads it, whatwg/html#12760)
     pub(crate) fn posts_none(&self) -> bool {
         matches!(self.handling, Handling::Traverse(..)) || self.traverses
+    }
+
+    // …the response its entry kept of that POST, which it makes its document of again: none of a reload's.
+    pub(crate) fn posted(&self) -> Option<std::sync::Arc<Posted>> {
+        let id = self.replayed().filter(|_| self.posts_none())?;
+        self.history.replayed(id)?.1.posted().cloned()
+    }
+    // …and the response a POST it sends came to (`Data::posted`, none one not to be kept), its entry's: the one it makes,
+    // or a reload's again.
+    pub(crate) fn keep_posted(&mut self, posted: Option<Posted>) {
+        match self.replayed() {
+            _ if self.posts_none() => {}
+            Some(id) => self.history.set_posted(id, posted),
+            None => self.data.set_posted(posted),
+        }
     }
 
     // …ended, at `url`, in `step`, its document's origin a new opaque one where `sandboxed` (its response's

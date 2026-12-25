@@ -79,7 +79,8 @@ const NAVIGATION_MS: f64 = 1.0;
 // How the response a document is made of came: its status, how many redirects its request was made by — those its entry
 // may show (`redirects`), and whether all were of its own origin, which Level 1 and the unload of the document it
 // replaces ask — its body's size on the wire and decoded, its Content-Encoding and Server-Timing fields, and how long, in
-// milliseconds, its redirects took their servers, its last response's headers after them, and its body after those.
+// milliseconds, its redirects took their servers, its last response's headers after them, and its body after those; and
+// whether it came of a cache, the HTTP cache's or its session history entry's, none of it over the wire.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Fetched {
     pub(crate) status: u32,
@@ -90,6 +91,7 @@ pub(crate) struct Fetched {
     pub(crate) content_encoding: Option<String>,
     pub(crate) server_timing: Option<String>,
     pub(crate) took: [f64; 3],
+    pub(crate) cached: bool,
 }
 
 impl Fetched {
@@ -120,7 +122,7 @@ pub(crate) fn redirects_shown(urls: &[String], allow: &[Option<String>], unrefer
 
 // `navigated`, what the host hands `documentInit` of how a navigation came to its document: `[type]` one of no fetch,
 // `[type, status, redirects, crossed origins, encoded size, decoded size, Content-Encoding, Server-Timing, the three times
-// its servers took]` a response's.
+// its servers took, whether the HTTP cache had it]` a response's.
 pub(crate) fn navigated_value<'s>(scope: &mut v8::PinScope<'s, '_>, kind: NavigationType, fetched: Option<&Fetched>) -> v8::Local<'s, v8::Value> {
     let mut items = vec![text(scope, kind.name())];
     if let Some(f) = fetched {
@@ -129,6 +131,7 @@ pub(crate) fn navigated_value<'s>(scope: &mut v8::PinScope<'s, '_>, kind: Naviga
         items.extend([f.encoded, f.decoded].map(|n| -> v8::Local<'_, v8::Value> { v8::Number::new(scope, n).into() }));
         items.extend([&f.content_encoding, &f.server_timing].map(|t| text_or_null(scope, t.as_deref())));
         items.extend(f.took.map(|ms| -> v8::Local<'_, v8::Value> { v8::Number::new(scope, ms).into() }));
+        items.push(v8::Boolean::new(scope, f.cached).into());
     }
     v8::Array::new_with_elements(scope, &items).into()
 }
@@ -146,6 +149,7 @@ pub(crate) fn navigated_of(scope: &mut v8::PinScope<'_, '_>, facts: v8::Local<'_
         content_encoding: item(6).map(|(.., t)| t),
         server_timing: item(7).map(|(.., t)| t),
         took: [8, 9, 10].map(number),
+        cached: item(11).is_some_and(|(_, yes, _)| yes),
     });
     (kind, fetched)
 }
@@ -189,9 +193,15 @@ impl NavigationTiming {
         }
         NavigationTiming { serial, url: url.encode_utf16().collect(), queued: false, kind, fetched, content_type, times }
     }
-    // The time of attribute `at`.
+    // The time of attribute `at`: none of its response's end while it is still coming (`receiving`).
     pub(crate) fn time(&self, at: usize) -> f64 {
-        self.times.get(at).copied().unwrap_or(0.0)
+        self.times.get(at).copied().filter(|_| at != RESPONSE_END || !self.receiving()).unwrap_or(0.0)
+    }
+    // Whether its response's body is still coming, as its document sees it: one its server took time over, until its parser
+    // is through with it — the driver has the whole of it before it parses any. (…Chrome 159: `responseEnd` and the body's
+    // sizes 0 until then; Firefox 162 the sizes alone, its `responseEnd` the `responseStart`)
+    fn receiving(&self) -> bool {
+        self.times[DOM_INTERACTIVE] == 0.0 && self.fetched.as_ref().is_some_and(|f| f.took[2] > 0.0)
     }
     // …as `performance.timing` has it, of a realm whose time origin is `origin`: a whole number of milliseconds since the
     // epoch, 0 where it was not reached — and a redirect's where one crossed origins, whatever it allows.
@@ -215,7 +225,7 @@ impl NavigationTiming {
         vec![
             ("name", Text(url)),
             ("initiatorType", words("navigation")),
-            ("deliveryType", words("")),
+            ("deliveryType", words(if fetched.cached { "cache" } else { "" })),
             ("nextHopProtocol", words(if http { "http/1.1" } else { "" })),
             ("workerStart", Number(0.0)),
             ("redirectStart", time(REDIRECT_START)),
@@ -230,12 +240,13 @@ impl NavigationTiming {
             ("finalResponseHeadersStart", if http { time(RESPONSE_START) } else { Number(0.0) }),
             ("firstInterimResponseStart", Number(0.0)),
             ("responseStart", time(RESPONSE_START)),
+            // (…until it is in, 0: `receiving`, which the bindings ask as they read it)
             ("responseEnd", time(RESPONSE_END)),
             ("workerRouterEvaluationStart", Number(0.0)),
             ("workerCacheLookupStart", Number(0.0)),
             ("workerMatchedRouterSource", words("")),
             ("workerFinalRouterSource", words("")),
-            ("transferSize", Number(if self.fetched.is_some() { fetched.encoded + 300.0 } else { 0.0 })),
+            ("transferSize", Number(if self.fetched.is_some() && !fetched.cached { fetched.encoded + 300.0 } else { 0.0 })),
             ("encodedBodySize", Number(fetched.encoded)),
             ("decodedBodySize", Number(fetched.decoded)),
             ("responseStatus", Number(f64::from(fetched.status))),
@@ -338,6 +349,7 @@ pub(crate) fn reached(scope: &mut v8::PinScope<'_, '_>, cid: i32, doc: NodeId, a
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     register(scope, ns, "navigationEntry", entry_op);
     register(scope, ns, "navigationTime", time_op);
+    register(scope, ns, "navigationReceiving", receiving_op);
     register(scope, ns, "legacyTiming", legacy_timing_op);
     register(scope, ns, "legacyNavigation", legacy_navigation_op);
 }
@@ -367,6 +379,12 @@ fn time_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
     let at = attribute_arg(scope, &args, 1);
     let cid = realm_id(scope);
     rv.set_double(realm(scope, cid).perf_timeline.navigations.iter().find(|n| n.serial == serial).map_or(0.0, |n| n.time(at)));
+}
+// __dom.navigationReceiving(serial) -> whether the response of the navigation timing kept by `serial` is still coming.
+fn receiving_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
+    let serial = args.get(0).uint32_value(scope).unwrap_or(0);
+    let cid = realm_id(scope);
+    rv.set_bool(realm(scope, cid).perf_timeline.navigations.iter().any(|n| n.serial == serial && n.receiving()));
 }
 // __dom.legacyTiming(name) -> `performance.timing`'s attribute `name` (`NavigationTiming::legacy`), of the realm's document.
 fn legacy_timing_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -412,7 +430,10 @@ mod tests {
         let steps = [REDIRECT_START, REDIRECT_END, FETCH_START, CONNECT_END, REQUEST_START, RESPONSE_START, RESPONSE_END, UNLOAD_START, UNLOAD_END];
         assert!(timing.time(REDIRECT_START) > 5.0 && steps.windows(2).all(|w| timing.time(w[0]) <= timing.time(w[1])));
         assert_eq!((timing.time(DOM_LOADING), timing.time(LOAD_END)), (0.0, 0.0));
-        let slow = NavigationTiming::new(1, "https://a.test/", NavigationType::Navigate, Some(Fetched { took: [10.0, 20.0, 40.0], ..fetched.clone() }), None, 0.0, Some(3.0));
+        let mut slow = NavigationTiming::new(1, "https://a.test/", NavigationType::Navigate, Some(Fetched { took: [10.0, 20.0, 40.0], ..fetched.clone() }), None, 0.0, Some(3.0));
+        // (…its response's end 0 until its parser is at its end: a server still sending it)
+        assert!(slow.receiving() && slow.time(RESPONSE_END) == 0.0);
+        slow.times[DOM_INTERACTIVE] = 80.0;
         let at = [REDIRECT_START, REDIRECT_END, FETCH_START, REQUEST_START, RESPONSE_START, RESPONSE_END, UNLOAD_START].map(|at| slow.time(at).floor());
         assert_eq!(at, [0.0, 10.0, 10.0, 10.0, 30.0, 70.0, 70.0]);
         assert_eq!(timing.legacy(REDIRECT_START, 1000.5), 1005.0);

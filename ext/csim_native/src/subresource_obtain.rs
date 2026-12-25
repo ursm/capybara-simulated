@@ -228,8 +228,12 @@ fn from_network(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Functi
     Ok(resp)
 }
 
-// The entry of `request` filed (performance.js `recordResourceTiming`).
+// The entry of `request` filed (performance.js `recordResourceTiming`) — none of an image's or a font's a sheet that is
+// not origin-clean asked for (sheet_fetch.rs `tells_of_fetches`).
 fn file(scope: &mut v8::PinScope<'_, '_>, host: v8::Local<'_, v8::Function>, r: &Request, answered: Answered) -> Result<(), Terminated> {
+    if r.initiator == "css" && !crate::sheet_fetch::tells_of_fetches(realm(scope, r.cid), r.cid, r.referrer.as_deref()) {
+        return Ok(());
+    }
     let desc = entry_desc(scope, r, answered);
     let desc = v8::Local::new(scope, desc);
     call(scope, host, H_FILE, &[desc]).map(drop)

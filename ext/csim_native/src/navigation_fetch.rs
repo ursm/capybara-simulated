@@ -9,6 +9,7 @@
 // on every one. The host keeps the transport, a service worker's round-trip, the document, the session history; it
 // is asked this twice a hop (`hop`, `respond`) by the navigation it is of (navigate.rs).
 
+use crate::http_cache::Posted;
 use std::cell::RefCell;
 
 use magnus::{prelude::*, IntoValue, RArray, Ruby, Value};
@@ -623,12 +624,22 @@ impl NavigationFetch {
     // URL that matches about:blank (url_ops.rs `matches_about_blank`), a document made of none, whatever its method —
     // `blob` — a GET of a `blob:` URL, its blob's document — `fail` — a network error: any other `about:` URL
     // (`about:BLANK` too: Fetch "scheme fetch" answers about:blank alone), any request but a GET to a URL no HTTP(S) one
-    // (a `blob:` URL is fetched by a GET alone), a traversal's of an entry a POST made (`Commit::posts_none`) — `data` —
+    // (a `blob:` URL is fetched by a GET alone), a traversal's of an entry a POST made (`Commit::posts_none`) that kept no
+    // response of it (`posted`) — `data` —
     // a `data:` URL, its own response (`data_navigation`) — or `fetch`, its hops to make (`hop`).
     pub(crate) fn start(&self) -> &'static str {
-        let posts_none = self.commit.borrow().as_ref().is_some_and(Commit::posts_none);
+        let posts_none = self.commit.borrow().as_ref().is_some_and(|c| c.posts_none() && c.posted().is_none());
         let st = self.st.borrow();
         if posts_none && st.chain.method == "POST" { "fail" } else { start(&st.chain.target, &st.chain.method, false) }
+    }
+
+    // The response a traversal's POST came to as its entry kept it, which answers it (`Commit::posted`); and the one a POST
+    // sent now does, its entry's to keep.
+    pub(crate) fn posted(&self) -> Option<std::sync::Arc<Posted>> {
+        self.commit.borrow().as_ref().filter(|_| self.request_method() == "POST").and_then(Commit::posted)
+    }
+    pub(crate) fn keep_posted(&self, posted: Option<Posted>) {
+        self.commit_with(|c| c.keep_posted(posted));
     }
 
     // Whether the navigation's responses need a browsing context group switch (`enforce_coop`).
@@ -654,12 +665,12 @@ impl NavigationFetch {
     // How the document its last response makes came, its body of `encoded` bytes on the wire and `decoded` undone — a local
     // scheme's of no response of the network's, its status 200 — its servers having taken `took` over it
     // (navigation_timing.rs).
-    pub(crate) fn fetched(&self, encoded: f64, decoded: f64, took: [f64; 3]) -> crate::navigation_timing::Fetched {
+    pub(crate) fn fetched(&self, encoded: f64, decoded: f64, took: [f64; 3], cached: bool) -> crate::navigation_timing::Fetched {
         let st = self.st.borrow();
         let hidden = st.chain.ref_policy.as_deref() == Some("no-referrer");
         let (redirects, crossed_origins) = crate::navigation_timing::redirects_shown(&st.chain.url_list(), &st.allow, hidden);
         let (status, content_encoding, server_timing) = st.answered.clone();
-        crate::navigation_timing::Fetched { status: if status == 0 { 200 } else { status }, redirects, crossed_origins, encoded, decoded, content_encoding, server_timing, took }
+        crate::navigation_timing::Fetched { status: if status == 0 { 200 } else { status }, redirects, crossed_origins, encoded, decoded, content_encoding, server_timing, took, cached }
     }
     // …and what the entry its container's document files of it is told of its hops.
     pub(crate) fn timing(&self) -> crate::resource_timing::Chain {

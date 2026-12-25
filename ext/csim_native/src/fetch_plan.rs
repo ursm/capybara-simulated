@@ -409,21 +409,21 @@ impl FetchPlan {
     }
 
     // #select(cache, now) -> how the hop's request is answered, the stored response it matches being `cache` ([status,
-    // fresh, location fields] or nil; the host keeps the store), `now` the monotonic clock the preflight cache runs on:
+    // fresh, age, location fields] or nil; the host keeps the store), `now` the monotonic clock the preflight cache runs on:
     // - ['error', message] — a network error (`message` one the host raises with, nil for none);
     // - ['serve_cache', tainted] — the stored response is the answer;
     // - ['cache_follow', from] — a stored redirect followed from the cache (`from` the hop it was of, for the trace);
     // - ['opaque_redirect_cached'] — a stored redirect, its request's redirect mode "manual";
     // - ['dispatch', revalidate, preflight] — the request to send, conditional on the stored response's validators
     //   where `revalidate` says so, the CORS-preflight first where `preflight` [unsafe names, Origin] says so.
-    fn select(ruby: &Ruby, rb_self: &Self, cache: Option<(u32, bool, RArray)>, now: f64) -> Result<RArray, Error> {
+    fn select(ruby: &Ruby, rb_self: &Self, cache: Option<(u32, bool, f64, RArray)>, now: f64) -> Result<RArray, Error> {
         let plan = rb_self;
         let mut st = plan.st.borrow_mut();
         let read = Self::reads_cache(&st, plan);
         let stored = cache.filter(|_| read);
         st.revalidating = stored.is_some();
-        if let Some((status, fresh, locations)) = &stored {
-            if SERVE_STALE.contains(&plan.cache_mode.as_str()) || (*fresh && plan.cache_mode != "no-cache") {
+        if let Some((status, fresh, age, locations)) = &stored {
+            if SERVE_STALE.contains(&plan.cache_mode.as_str()) || (*fresh && plan.cache_mode != "no-cache" && crate::http_cache::taken_as_is(&st.chain.headers, *age)) {
                 if redirect_status(*status) {
                     match plan.redirect_mode.as_str() {
                         "error" => return Ok(command(ruby, "error", &[REDIRECT_ERROR.into_value_with(ruby)])),

@@ -77,7 +77,7 @@ RSpec.describe 'a style sheet whose fetch fails' do
         const link = Object.assign(document.createElement('link'), {rel: 'stylesheet', integrity});
         link.setAttribute('href', href);
         link.onload = link.onerror = () => resolve(link);
-        if (href === '') setTimeout(resolve, 0, link);
+        if (href === '' || href === 'http://a b/') setTimeout(resolve, 0, link);
         document.head.append(link);
       }))).then((made) => done(made.map(({sheet}) => { try { return sheet && sheet.cssRules.length; } catch (e) { return e.name; } })));
     JS

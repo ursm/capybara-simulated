@@ -746,9 +746,10 @@ const INTERFACES = [
   ['resource-timing', 'PerformanceResourceTiming', { shell: true, platform: 1 }],
   ['navigation-timing', 'PerformanceNavigationTiming', {
     shell: true, platform: 2,
-    omit: { 'prerendering-revamped': 'activationStart: prerendering is not implemented (only Chrome ships it)' },
-    omitMembers: { notRestoredReasons: 'NotRestoredReasons is not implemented (no document is kept in a back/forward cache; only Chrome ships it)' }
+    omit: { 'prerendering-revamped': 'activationStart: prerendering is not implemented (only Chrome ships it)' }
   }],
+  ['html', 'NotRestoredReasonDetails', { shell: true, platform: 1, slots: ['reason'] }],
+  ['html', 'NotRestoredReasons', { shell: true, platform: 6, slots: ['src', 'id', 'name', 'url', 'reasons', 'children'] }],
   ['navigation-timing', 'PerformanceTimingConfidence', { shell: true, platform: 2, slots: ['randomizedTriggerRate', 'value'] }],
   ['navigation-timing', 'PerformanceTiming', { shell: true, platform: 1 }],
   ['navigation-timing', 'PerformanceNavigation', { shell: true, platform: 1 }],

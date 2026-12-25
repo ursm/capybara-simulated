@@ -196,9 +196,9 @@ pub(crate) struct Facts {
 // …and what the entry's attributes are made of them: a timing not allowed reads 0 (or ""), as its `transferSize` and its
 // `Server-Timing`; a status, a type, a coding and a body's sizes not exposed — an opaque response's, one of another
 // origin's to a frame's document or a no-cors element load — too (Fetch: the response body info a CORS check gives, the
-// timing the "TAO check"; Firefox 162 so, Chrome 159 the sizes by the TAO check still). Its times are the fetch's start and the time its servers took after it (the
-// network the driver models is instantaneous): a redirect's, then the last response's headers'; a TLS handshake only for an https: URL, a redirect's only where one was;
-// its `transferSize` the body's encoded size and 300 octets of headers — nothing from the cache, the headers alone for a
+// timing the "TAO check"; Firefox 162 so, Chrome 159 the sizes by the TAO check still). Its times are the fetch's start and
+// the time its servers took after it (the network the driver models is instantaneous): a redirect's, then the last
+// response's headers'; a TLS handshake only for an https: URL, a redirect's only where one was; its `transferSize` the body's encoded size and 300 octets of headers — nothing from the cache, the headers alone for a
 // revalidation.
 const REDIRECT_MS: f64 = 0.1;
 pub(crate) enum Field {
@@ -224,7 +224,7 @@ pub(crate) fn entry_fields(f: &Facts) -> Vec<(&'static str, Field)> {
     };
     let shown = |yes: bool, s: String| Text(if yes { s } else { String::new() });
     vec![
-        ("deliveryType", shown(allowed && cached == Some("cache"), "cache".to_owned())),
+        ("deliveryType", shown(allowed && cached.is_some(), "cache".to_owned())),
         ("nextHopProtocol", shown(allowed, "http/1.1".to_owned())),
         ("workerStart", Number(0.0)),
         ("redirectStart", only(allowed && f.redirected, f.start)),
@@ -588,9 +588,14 @@ mod tests {
         assert_eq!((string(&own, "contentType"), string(&own, "contentEncoding"), string(&own, "renderBlockingStatus")), ("text/javascript".into(), "gzip".into(), "blocking".into()));
         let cross = entry_fields(&Facts { name: "https://b.test/x.js".into(), chain: Chain { crossed: true, ..Chain::default() }, ..facts() });
         assert_eq!((number(&cross, "transferSize"), number(&cross, "connectStart"), number(&cross, "responseStatus")), (0.0, 0.0, 200.0));
-        assert_eq!((string(&cross, "contentEncoding"), string(&cross, "nextHopProtocol")), ("".into(), "".into()));
+        // (…what its CORS lets the page read of its body shown all the same, and of an opaque one nothing)
+        assert_eq!((string(&cross, "contentEncoding"), string(&cross, "nextHopProtocol"), number(&cross, "encodedBodySize")), ("gzip".into(), "".into(), 100.0));
+        let opaque = entry_fields(&Facts { name: "https://b.test/x.js".into(), no_cors: true, chain: Chain { crossed: true, ..Chain::default() }, ..facts() });
+        assert_eq!((string(&opaque, "contentEncoding"), number(&opaque, "encodedBodySize")), ("".into(), 0.0));
         let cached = entry_fields(&Facts { cached: Some("cache".into()), ..facts() });
         assert_eq!((number(&cached, "transferSize"), string(&cached, "deliveryType")), (0.0, "cache".into()));
+        let validated = entry_fields(&Facts { cached: Some("validated".into()), ..facts() });
+        assert_eq!((number(&validated, "transferSize"), string(&validated, "deliveryType")), (300.0, "cache".into()));
         let failed = entry_fields(&Facts { failed: true, ..facts() });
         assert_eq!((number(&failed, "fetchStart"), number(&failed, "responseEnd"), number(&failed, "requestStart")), (10.0, 12.0, 0.0));
     }

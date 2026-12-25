@@ -267,6 +267,41 @@ RSpec.describe 'navigation timing', :app_answers_every_host do
     expect(session.evaluate_script(times)).to eq(before)
   end
 
+  # A response still coming as a script of its page reads the entry: Chrome 159's, its `responseEnd` and body sizes 0
+  # until its parser is done with it, a length sent with it or not. (Firefox 162 has `responseEnd` its first byte's and
+  # `transferSize` 0 then.)
+  [false, true].each do |framed|
+    it "has no end of a response still coming#{', whose length it knows' if framed}" do
+      read = "JSON.stringify((({responseStart, responseEnd, transferSize, encodedBodySize}) => [responseStart > 0, Math.round(responseEnd / 100), transferSize - encodedBodySize, encodedBodySize > 0])(performance.getEntriesByType('navigation')[0]))"
+      head = "<!doctype html><meta charset=\"utf-8\"><script>window.first = #{read}; onload = () => { window.loaded = #{read}; };</script>"
+      tail = '<p>done'
+      s = simulated_session(lambda {|_env|
+        [200, {'content-type' => 'text/html', 'content-length' => ((head + tail).bytesize.to_s if framed)}.compact, Enumerator.new {|y|
+          y << head
+          sleep 0.6
+          y << tail
+        }]
+      })
+      s.visit '/'
+      expect(s.evaluate_script('[first, loaded].map(JSON.parse)')).to eq([[true, 0, 300, false], [true, 6, 300, true]])
+    end
+  end
+
+  # HTML "the NotRestoredReasons interface": why the page a traversal came back to was made again — Chrome 159's
+  # `masked`, a user agent's own reason, beside those its back/forward cache had; Firefox 162 has no such interface.
+  it 'says why a page gone back to was not kept, and nothing of any other' do
+    reasons = "JSON.stringify(performance.getEntriesByType('navigation')[0].notRestoredReasons)"
+    session.visit '/a'
+    expect(session.evaluate_script(reasons)).to eq('null')
+    session.visit '/steps'
+    session.go_back
+    expect(JSON.parse(session.evaluate_script(reasons))).to eq(
+      'src' => nil, 'id' => nil, 'name' => nil, 'url' => session.current_url, 'reasons' => [{'reason' => 'masked'}], 'children' => []
+    )
+    session.refresh
+    expect(session.evaluate_script(reasons)).to eq('null')
+  end
+
   it 'is measured from by the names of its times' do
     session.visit '/steps'
     poll_until { session.evaluate_script('!!steps.pageshow') }

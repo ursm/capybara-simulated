@@ -181,7 +181,7 @@ RSpec.describe "a form submission's request", :app_answers_every_host do
   end
 
   # …and a reload re-posting it sends the origin it was first sent with (HTML: the document state's initiator origin);
-  # a traversal back to it re-posts none, an error document at its URL (navigation_commit.rs `posts_none`).
+  # a traversal back to it re-posts none, showing the response it had (below).
   it 'sends the Origin it was first sent with on a re-post from its session history entry' do
     origins = []
     app = lambda {|env|
@@ -199,33 +199,86 @@ RSpec.describe "a form submission's request", :app_answers_every_host do
     session.go_back
     expect(session).to have_current_path('/r')
     expect(origins).to eq(['http://www.example.com'] * 2)
-    expect(session.evaluate_script('document.body.textContent')).to eq('')
+    expect(session.evaluate_script('document.body.textContent')).to eq('r')
   end
 
-  # …and a traversal forward to it alike: no request at all, an error document at its URL (HTML "apply the history step":
+  # …and a traversal forward to it alike: no request at all, the response the POST had shown again, whatever its status and
+  # its freshness (Chrome 159 and Firefox 162, measured 2026-12-25, their caches keeping it for its entry). One sent
+  # `Cache-Control: no-store` or `Vary: *` is kept by neither: an error document at its URL (HTML "apply the history step":
   # allowPOST is its reload pending, false, so "attempt to populate the history entry's document" fetches no POST
-  # resource, and a navigable with no navigation params gets a document for inline content — an error document). No
-  # resubmission prompt to answer: the text has none. Chrome 157 and Firefox 159, measured 2026-11-19 (a POST result
-  # sent `Cache-Control: no-store`): Chrome's forward makes no request — ERR_CACHE_MISS, its "Confirm Form Resubmission"
-  # error page, no dialog — Firefox's none either, its "Document Expired" page; one Chrome's HTTP cache holds it shows
-  # from there, which this driver keeps no cache of.
-  it 'makes no request on a traversal forward to a POST result, an error document at its URL' do
+  # resource, and a navigable with no navigation params gets a document for inline content — an error document; Chrome's
+  # "Confirm Form Resubmission" page, Firefox's "Document Expired"). No resubmission prompt to answer: the text has none.
+  {
+    [200, {}]                                 => 'done',
+    [422, {}]                                 => 'done',
+    [200, {'cache-control' => 'no-cache'}]    => 'done',
+    [200, {'cache-control' => 'max-age=0, private, must-revalidate', 'etag' => 'W/"1"'}] => 'done',
+    [200, {'cache-control' => 'no-store'}]    => '',
+    [200, {'vary' => '*'}]                    => ''
+  }.each do |(status, headers), shown|
+    it "makes no request on a traversal to a POST result of #{status} #{headers}: #{shown.empty? ? 'an error document' : 'the response it had'}" do
+      requests = []
+      app = lambda {|env|
+        requests << "#{env['REQUEST_METHOD']} #{env['PATH_INFO']}"
+        next [status, {'content-type' => 'text/html', **headers}, ["<!doctype html><title>#{shown}</title><body>#{shown.empty? ? 'gone' : shown}"]] if env['PATH_INFO'] == '/done'
+
+        html.('<title>Home</title><body><form action="/done" method="post"><input name=q value=1><button>go</button></form>')
+      }
+      session = simulated_session(app)
+      session.visit '/'
+      session.click_button('go')
+      session.go_back
+      expect(session).to have_title('Home')
+      session.go_forward
+      expect(session).to have_current_path('/done')
+      facts = "[document.title, document.body.textContent, performance.getEntriesByType('navigation')[0].type]"
+      expect(session.evaluate_script(facts)).to eq([shown, shown, 'back_forward'])
+      expect(requests).to eq(['GET /', 'POST /done', 'GET /'])
+    end
+  end
+
+  # …and one a reload of it asked for that made no document leaves it: a download, no content.
+  [[204, {}], [200, {'content-disposition' => 'attachment; filename=x.bin'}]].each do |status, headers|
+    it "shows the response a POST had after a reload answered with #{status} #{headers}" do
+      posts   = 0
+      session = simulated_session(lambda {|env|
+        next html.('<body><form action="/done" method="post"><button>go</button></form>') unless env['PATH_INFO'] == '/done'
+
+        posts += 1
+        posts == 1 ? html.('<body>done') : [status, {'content-type' => 'application/octet-stream', **headers}, []]
+      })
+      session.visit '/'
+      session.click_button('go')
+      session.refresh
+      expect([posts, session.text]).to eq([2, 'done'])
+      session.visit '/'
+      session.go_back
+      expect([session.current_path, session.text]).to eq(['/done', 'done'])
+    end
+  end
+
+  # …in a frame as in the page.
+  it 'shows the response a POST in a frame had on a traversal back to it' do
     requests = []
     app = lambda {|env|
       requests << "#{env['REQUEST_METHOD']} #{env['PATH_INFO']}"
-      next html.('<title>Done</title><body>done') if env['PATH_INFO'] == '/done'
-
-      html.('<title>Home</title><body><form action="/done" method="post"><input name=q value=1><button>go</button></form>')
+      case env['PATH_INFO']
+      when '/' then html.('<body><iframe src=/form></iframe>')
+      when '/form' then html.('<body><form action="/done" method="post"><button>go</button></form>')
+      when '/done' then html.('<body>done <a href=/next>next</a>')
+      else html.('<body>next')
+      end
     }
     session = simulated_session(app)
     session.visit '/'
-    session.click_button('go')
+    session.within_frame(0) do
+      session.click_button('go')
+      session.click_link('next')
+      expect(session).to have_text('next')
+    end
     session.go_back
-    expect(session).to have_title('Home')
-    session.go_forward
-    expect(session).to have_current_path('/done')
-    expect(session.evaluate_script('[document.title, document.body.textContent]')).to eq(['', ''])
-    expect(requests).to eq(['GET /', 'POST /done', 'GET /'])
+    session.within_frame(0) { expect(session).to have_text('done') }
+    expect(requests.tally['POST /done']).to eq(1)
   end
 
   # …under the referrer policy it was first sent under, not the page it reached's: a `no-referrer` form page's POST is
