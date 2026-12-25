@@ -498,12 +498,20 @@ Firefox 162, but for those that give a date:
   `setStdDeviation(3, 3)` too; `value` set on an `SVGLength` or an `SVGAngle` keeps
   its unit; a marker's `orientType` set to an angle leaves an angle as it is, and
   its `orientAngle` takes `'auto'`; `<textPath>` has `side`, and `<filter>` `href`.
+- `inert` on an SVG element does nothing; an SVG `<a>` has `hreflang` and `type`, which
+  SVG 2 dropped.
+- A navigation that began as a POST, and a page's refresh to its own URL, go past a
+  fresh response the HTTP cache has; going back to a POST's page shows the response it
+  had, with no request, but one sent with `no-store` or `Vary: *`.
 
 **Kept to the text, against both engines**, by the first exception: an iframe
 removed from the page fires no `pagehide`, `visibilitychange` or `unload`
 (whatwg/html#10194: Chromium is trying the text's way; 2026-12-24); and a
 `commandfor` button in a form, untyped or a reset one, has no target popover
 (whatwg/html#12184, crbug.com/530875852, bugzil.la/2051243).
+By the second, determinism: no page the HTTP cache has from before a session's
+`reset!` answers a navigation after it, where both show it again
+(`navigation_http_cache_spec.rb`; 2026-12-26).
 
 ## 2. No library-shaped hacks
 
