@@ -202,7 +202,11 @@
   and its computed styles are as before.
 - An SVG attribute's `ch`, `ex`, `lh`, `rem`, `vw` and other relative units are of the element's own font, the root's and
   the viewport, on lines, text, gradients, markers, patterns and nested `<svg>`s too. A `<use>` is placed by CSS `x` and `y`.
-- `elementFromPoint()` and a click find a `<use>` where what it draws is, an icon of a sprite: they found the `<svg>`.
+- `elementFromPoint()` and a click find a `<use>` where what it draws is, an icon of a sprite: they found the `<svg>` — as
+  they did for an SVG text, found by the character at the point. A second hit of a page whose sheet of icons has not
+  changed takes a fraction of the first's time.
+- An `inert` attribute on an SVG element does nothing, as in browsers; an SVG element inside an inert HTML one is inert.
+  `<use>`s that reference each other in a cycle draw nothing, and a shape of no size takes no point, by its stroke either.
 - An SVG image's `width` and `height` in `ex`, `ch`, `lh` and the like size it by the initial font.
 - A disabled control's computed colours, a list box's selected option's, and a `<textarea>`'s `resize: both` are the ones
   Chrome reports.
@@ -279,6 +283,8 @@
 - **The lists of the SVG DOM**: `points`, `transform.baseVal` (and `gradientTransform`, `patternTransform`), a text's `x` /
   `y` / `dx` / `dy` / `rotate`, `requiredExtensions` and `systemLanguage`, each live with its attribute, with
   `createSVGTransform()` and the other makers of an item — what drag handlers and charting code set.
+- `SVGSVGElement`'s `getCurrentTime()`, `setCurrentTime()`, `pauseAnimations()`, `unpauseAnimations()` and
+  `animationsPaused()`, `document.rootElement`, and an SVG `<a>`'s `download`, `ping`, `referrerPolicy`, `hreflang` and `type`.
 - **The other values of the SVG DOM**, live with their attributes: `rect.width.baseVal` and the other lengths, with their
   units, the axis a percentage is of and an absent attribute's initial value; `viewBox` and `preserveAspectRatio`; a marker's
   `orientType` and `orientAngle`; and the enumerations, numbers, integers and booleans of gradients, patterns, masks, clip

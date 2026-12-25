@@ -234,13 +234,12 @@ pub(crate) fn style(arena: &RealmArena, id: NodeId) -> Option<Arc<ComputedValues
 // test, no engine at hand — none, and an element of an instance has the style it has in place, or is rendered with none.
 thread_local! {
     static INSTANCE_STYLES: std::cell::Cell<*const crate::style::StyleEngine> = const { std::cell::Cell::new(std::ptr::null()) };
-    static RESOLVED: std::cell::RefCell<rustc_hash::FxHashMap<(u32, NodeId), Option<Arc<ComputedValues>>>> = Default::default();
 }
 fn instance_style(arena: &RealmArena, id: NodeId, instance: &Expansion) -> Option<Arc<ComputedValues>> {
     let engine = INSTANCE_STYLES.get();
     // SAFETY: set only for the extent of `with_instance_styles`, which borrows the engine for it.
     let engine = unsafe { engine.as_ref() }?;
-    if let Some(found) = RESOLVED.with_borrow(|resolved| resolved.get(&(instance.serial, id)).cloned()) {
+    if let Some(found) = instance.resolved.borrow().get(&id).cloned() {
         return found;
     }
     let cloned = instance.inherits.as_ref().filter(|_| arena.shadow_including_inclusive_ancestor(instance.root, id));
@@ -251,7 +250,7 @@ fn instance_style(arena: &RealmArena, id: NodeId, instance: &Expansion) -> Optio
         }
         None => crate::style::primary_style(arena, id).or_else(|| engine.undisplayed_style(arena, id)),
     };
-    RESOLVED.with_borrow_mut(|resolved| resolved.insert((instance.serial, id), style.clone()));
+    instance.resolved.borrow_mut().insert(id, style.clone());
     style
 }
 pub(crate) fn with_instance_styles<R>(engine: &crate::style::StyleEngine, ask: impl FnOnce() -> R) -> R {
@@ -259,9 +258,6 @@ pub(crate) fn with_instance_styles<R>(engine: &crate::style::StyleEngine, ask: i
     impl Drop for Restore {
         fn drop(&mut self) {
             INSTANCE_STYLES.set(self.0);
-            if self.0.is_null() {
-                RESOLVED.with_borrow_mut(|resolved| resolved.clear());
-            }
         }
     }
     let _restore = Restore(INSTANCE_STYLES.replace(engine));
@@ -966,16 +962,19 @@ fn local_bbox(arena: &RealmArena, id: NodeId, vp: [f64; 2]) -> Option<[f64; 4]> 
     bbox_in(arena, id, vp, Extent::DRAWN)
 }
 // What a bounding box is of: each shape's stroke too, where it is stroked (SVGBoundingBoxOptions' `stroke`) — `still`: one
-// that does not scale among them — and which user spaces.
+// that does not scale among them — or all that may take a point (`takes_point`: a stroke that is not painted too); and
+// which user spaces.
 #[derive(Clone, Copy)]
 struct Extent {
     stroke: bool,
+    hit: bool,
     still: bool,
     zoom: Zoom,
 }
 impl Extent {
-    const DRAWN: Extent = Extent { stroke: false, still: true, zoom: Zoom::Drawn };
-    const STROKED: Extent = Extent { stroke: true, still: true, zoom: Zoom::Drawn };
+    const DRAWN: Extent = Extent { stroke: false, hit: false, still: true, zoom: Zoom::Drawn };
+    const STROKED: Extent = Extent { stroke: true, ..Extent::DRAWN };
+    const HIT: Extent = Extent { hit: true, ..Extent::DRAWN };
 }
 fn bbox_in(arena: &RealmArena, id: NodeId, vp: [f64; 2], of: Extent) -> Option<[f64; 4]> {
     let n = arena.get(id).filter(|n| is_svg(n))?;
@@ -992,6 +991,9 @@ fn bbox_in(arena: &RealmArena, id: NodeId, vp: [f64; 2], of: Extent) -> Option<[
     if !renders_children(n) {
         let sh = shape(arena, n, s.as_deref(), vp)?;
         let fill = shape_bbox(&sh);
+        if of.hit {
+            return fill.map(|b| grown(b, hit_margin(s.as_deref(), vp)));
+        }
         return match (of.stroke, s.as_deref()) {
             (true, Some(s)) if of.still || !still_stroke(s) => union_boxes(fill, stroke_bbox(&sh, s, vp)),
             _ => fill,
@@ -1027,10 +1029,13 @@ fn children_bbox(arena: &RealmArena, n: &NodeData, vp: [f64; 2], map: &Affine, o
 // Whether a shape's geometry disables its rendering (SVG 2 §10, §12): a rect's (an image's, a foreignObject's) width
 // or height 0, a circle's or an ellipse's radius.
 pub(crate) fn disabled(arena: &RealmArena, n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> bool {
-    match shape(arena, n, s, vp) {
-        Some(Shape::Rect([_, _, w, h])) => w <= 0.0 || h <= 0.0,
-        Some(Shape::Ellipse([_, _, rx, ry])) => rx <= 0.0 || ry <= 0.0,
-        _ => false,
+    shape(arena, n, s, vp).is_some_and(|sh| empty(&sh))
+}
+fn empty(sh: &Shape) -> bool {
+    match *sh {
+        Shape::Rect([_, _, w, h]) => w <= 0.0 || h <= 0.0,
+        Shape::Ellipse([_, _, rx, ry]) => rx <= 0.0 || ry <= 0.0,
+        Shape::Path(..) => false,
     }
 }
 
@@ -1040,24 +1045,27 @@ pub(crate) fn disabled(arena: &RealmArena, n: &NodeData, s: Option<&ComputedValu
 // symbol's 100% each where the `<use>` has none, an `<svg>`'s its own — fitted by its `viewBox` (§5.6.3, both). The
 // referenced subtree is rendered as the `<use>`'s clone of it is, wherever it is (`in_use_instance`: a `<symbol>`'s, a
 // `<defs>`'s content), styled as its clone is (`instance_style`): a referenced element of `display: none`, or one in
-// it, renders none of it. None for a reference to nothing, or one that comes back to an element being expanded (a
-// circular reference, an error: never rendered — Chrome's box of nothing).
+// it, renders none of it. None for a reference to nothing, or a circular one, which is in error and never rendered: to an
+// element being expanded, or to a shadow-including ancestor of the `<use>` — of the ones whose instances it is in, too
+// (§5.5; Chrome: two `<g>`s whose `<use>`s reference each other each draw the other's shapes once).
 thread_local! {
     static EXPANDING: std::cell::RefCell<Vec<Expansion>> = const { std::cell::RefCell::new(Vec::new()) };
     // (…and every instance a top-level `<use>`'s expansion has made: past `USE_INSTANCES`, none of the rest — `<use>`s
     // each referencing the next twice are 2ⁿ instances, a box no page waits that long for; a box of more instances than
     // that is the browsers' and not this one, smaller)
     static INSTANCES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-    static EXPANSIONS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 const USE_INSTANCES: u32 = 10_000;
 // What is being taken: a `<use>`'s instance of `root`, inheriting from the `<use>`'s style — or a resource's content, its
-// elements in place (`inherits` none) — and its number, which its elements' styles are kept under.
+// elements in place (`inherits` none) — and its elements'
+// styles as each is resolved, let go with it.
 #[derive(Clone)]
 struct Expansion {
     root: NodeId,
+    // The `<use>` that makes the instance, if one does.
+    by: Option<NodeId>,
     inherits: Option<Arc<ComputedValues>>,
-    serial: u32,
+    resolved: std::rc::Rc<std::cell::RefCell<rustc_hash::FxHashMap<NodeId, Option<Arc<ComputedValues>>>>>,
 }
 pub(crate) fn in_use_instance() -> bool {
     EXPANDING.with_borrow(|stack| !stack.is_empty())
@@ -1067,31 +1075,30 @@ pub(crate) fn expanding(root: NodeId) -> bool {
 }
 // `take` run on the content of `root`, a resource's.
 pub(crate) fn expand<R>(root: NodeId, take: impl FnOnce() -> R) -> R {
-    expand_as(root, None, take)
+    expand_as(root, None, None, take)
 }
-fn expand_as<R>(root: NodeId, inherits: Option<Arc<ComputedValues>>, take: impl FnOnce() -> R) -> R {
+fn expand_as<R>(root: NodeId, by: Option<NodeId>, inherits: Option<Arc<ComputedValues>>, take: impl FnOnce() -> R) -> R {
     struct Pop;
     impl Drop for Pop {
         fn drop(&mut self) {
             EXPANDING.with_borrow_mut(|stack| stack.pop());
         }
     }
-    let serial = EXPANSIONS.get().wrapping_add(1);
-    EXPANSIONS.set(serial);
-    EXPANDING.with_borrow_mut(|stack| stack.push(Expansion { root, inherits, serial }));
+    EXPANDING.with_borrow_mut(|stack| stack.push(Expansion { root, by, inherits, resolved: Default::default() }));
     let _pop = Pop;
     on_deep_stack(take)
 }
 // …and on the instance the `<use>` `id`, of style `s`, makes of `target`: None for one that makes none.
 pub(crate) fn expand_use<R>(arena: &RealmArena, id: NodeId, s: Option<&Arc<ComputedValues>>, target: NodeId, take: impl FnOnce() -> R) -> Option<R> {
-    if arena.shadow_including_inclusive_ancestor(target, id) || expanding(target) {
+    let around = |of: NodeId| arena.shadow_including_inclusive_ancestor(target, of);
+    if around(id) || expanding(target) || EXPANDING.with_borrow(|stack| stack.iter().any(|e| e.by.is_some_and(around))) {
         return None;
     }
     if !in_use_instance() {
         INSTANCES.set(0);
     }
     INSTANCES.set(INSTANCES.get() + 1);
-    (INSTANCES.get() <= USE_INSTANCES).then(|| expand_as(target, s.cloned(), take))
+    (INSTANCES.get() <= USE_INSTANCES).then(|| expand_as(target, Some(id), s.cloned(), take))
 }
 pub(crate) fn use_target(arena: &RealmArena, id: NodeId, n: &NodeData) -> Option<NodeId> {
     referenced(arena, id, n.hyperlink_href()?)
@@ -1156,8 +1163,13 @@ fn instance_bbox(arena: &RealmArena, target: NodeId, tn: &NodeData, n: &NodeData
             let [width, height] = viewport_size(arena, n, s, vp);
             let (own, own_vp) = of.zoom.into(arena, target, tn, ts.as_deref(), vp);
             let [x, y, w, h] = inner_viewport(arena, tn, ts.as_deref(), own_vp);
-            let (map, inner) = viewbox_map(tn, width.unwrap_or(w), height.unwrap_or(h));
+            let [w, h] = [width.unwrap_or(w), height.unwrap_or(h)];
             let m = then(&then(&at, &own), &translation(x, y));
+            // (…a point in none of its content past its viewport, which is cheaper told)
+            if of.hit && clips_viewport(ts.as_deref()) {
+                return Some(([0.0, 0.0, w, h], m));
+            }
+            let (map, inner) = viewbox_map(tn, w, h);
             Some((children_bbox(arena, tn, inner, &map, of)?, m))
         }
         _ => {
@@ -1204,6 +1216,13 @@ impl Fragment {
     pub(crate) fn map(&self) -> Affine {
         let (sin, cos) = self.rotate.to_radians().sin_cos();
         [cos, sin, -sin, cos, self.x, self.y]
+    }
+    // …and whether the point is in its cells, turned as they are.
+    fn holds(&self, [x, y]: [f64; 2]) -> bool {
+        invert(&self.map()).is_some_and(|inv| {
+            let [x, y] = apply(&inv, x, y);
+            (0.0..=self.advance).contains(&x) && (-self.asc..=self.desc).contains(&y)
+        })
     }
     fn bbox(&self) -> Option<[f64; 4]> {
         if self.rotate == 0.0 {
@@ -1737,16 +1756,43 @@ fn graphics_at(arena: &RealmArena, mut stack: Vec<(NodeId, Space)>, [px, py]: [f
             continue;
         }
         if &*n.local_name == "use" {
-            if (instance || !arena.is_inert(id)) && instance_at(arena, id, n, (m, vp), [px, py]) {
+            // (…most of a sheet's icons nowhere near the point, which their boxes tell: an instance's elements are styled each
+            // time it is taken)
+            let elsewhere = || !instance && match (instance_box(arena, id, n, vp), invert(&m)) {
+                (Some(b), Some(inv)) => outside(b, apply(&inv, px, py)),
+                _ => true,
+            };
+            if (instance || !arena.is_inert(id)) && !elsewhere() && instance_at(arena, id, n, (m, vp), [px, py]) {
                 found.push(id);
             }
             continue;
         }
-        let Some(sh) = shape(arena, n, s, vp) else { continue };
+        if &*n.local_name == "text" {
+            let owner = invert(&m).and_then(|inv| text_at(arena, id, apply(&inv, px, py), vp));
+            found.extend(owner.filter(|&owner| instance || !arena.is_inert(owner)));
+            continue;
+        }
+        let Some(sh) = shape(arena, n, s, vp).filter(|sh| !empty(sh)) else { continue };
         let Some([ux, uy]) = invert(&m).map(|inv| apply(&inv, px, py)) else { continue };
         if takes_point(s, &sh, ux, uy, vp) && (instance || !arena.is_inert(id)) {
             found.push(id);
         }
+    }
+    found
+}
+// What of the user space of the `<use>` `id`, in no instance itself, its instance may take a point in: None for nothing.
+fn instance_box(arena: &RealmArena, id: NodeId, n: &NodeData, vp: [f64; 2]) -> Option<[f64; 4]> {
+    kept_box(arena, id, || use_bbox(arena, id, n, style(arena, id).as_ref(), vp, Extent::HIT))
+}
+// The box `find` gives of the element `id`, in no instance: kept until a box may have moved — but not of a text's whose
+// face is still to be told.
+fn kept_box(arena: &RealmArena, id: NodeId, find: impl FnOnce() -> Option<[f64; 4]>) -> Option<[f64; 4]> {
+    if let Some(kept) = crate::geometry::kept_graphics_box(arena, id) {
+        return kept;
+    }
+    let found = find();
+    if arena.faces.with(|faces| faces.metrics_missing().is_empty()) {
+        crate::geometry::keep_graphics_box(arena, id, found);
     }
     found
 }
@@ -1962,39 +2008,68 @@ fn clip_child_region(arena: &RealmArena, id: NodeId, vp: [f64; 2]) -> Option<Reg
     Some(region.map(&mapped(m)))
 }
 
-// Whether a shape takes the point (ux, uy) of its user space, by its `pointer-events`: its fill area and its stroke
-// area, each where it is painted (`visiblePainted`, `painted`), or whatever its paint (`visibleFill`, `fill`, …);
-// visible or not as the value asks; none for `none`.
-fn takes_point(s: Option<&ComputedValues>, sh: &Shape, ux: f64, uy: f64, vp: [f64; 2]) -> bool {
+// Which of its fill area and its stroke area an element of the style `s` takes a point in, by its `pointer-events`: each
+// where it is painted (`visiblePainted`, `painted`), or whatever its paint (`visibleFill`, `fill`, …); visible or not as
+// the value asks; none for `none`.
+fn areas_taking(s: &ComputedValues) -> (bool, bool) {
     use style::computed_values::pointer_events::T as PE;
     use style::values::generics::svg::GenericSVGPaintKind as Paint;
-    let Some(s) = s else { return in_fill(sh, ux, uy, true) };
     let visible = s.get_inherited_box().visibility == style::computed_values::visibility::T::Visible;
     let svg = s.get_inherited_svg();
-    let fill_painted = !matches!(svg.fill.kind, Paint::None);
-    let stroke_painted = !matches!(svg.stroke.kind, Paint::None);
-    let (needs_visible, fill, stroke) = match s.get_inherited_ui().pointer_events {
-        PE::None => return false,
-        PE::Auto | PE::Visiblepainted => (true, fill_painted, stroke_painted),
-        PE::Visiblefill => (true, true, false),
-        PE::Visiblestroke => (true, false, true),
-        PE::Visible => (true, true, true),
-        PE::Painted => (false, fill_painted, stroke_painted),
-        PE::Fill => (false, true, false),
-        PE::Stroke => (false, false, true),
-        PE::All => (false, true, true),
+    let painted = (!matches!(svg.fill.kind, Paint::None), !matches!(svg.stroke.kind, Paint::None));
+    let (needs_visible, areas) = match s.get_inherited_ui().pointer_events {
+        PE::None => (true, (false, false)),
+        PE::Auto | PE::Visiblepainted => (true, painted),
+        PE::Visiblefill => (true, (true, false)),
+        PE::Visiblestroke => (true, (false, true)),
+        PE::Visible => (true, (true, true)),
+        PE::Painted => (false, painted),
+        PE::Fill => (false, (true, false)),
+        PE::Stroke => (false, (false, true)),
+        PE::All => (false, (true, true)),
     };
-    if needs_visible && !visible {
+    if needs_visible && !visible { (false, false) } else { areas }
+}
+// Whether a shape takes the point (ux, uy) of its user space (`areas_taking`).
+fn takes_point(s: Option<&ComputedValues>, sh: &Shape, ux: f64, uy: f64, vp: [f64; 2]) -> bool {
+    let Some(s) = s else { return in_fill(sh, ux, uy, true) };
+    let (fill, stroke) = areas_taking(s);
+    if !fill && !stroke {
+        return false;
+    }
+    let svg = s.get_inherited_svg();
+    let nonzero = !matches!(svg.fill_rule, style::values::generics::basic_shape::FillRule::Evenodd);
+    // (…none outside its bounding box, grown by the stroke it takes: a path's edges are not walked for those)
+    if shape_bbox(sh).is_some_and(|b| outside(grown(b, if stroke { hit_margin(Some(s), vp) } else { HIT_SLACK }), [ux, uy])) {
         return false;
     }
     let half = half_stroke(s, vp);
-    let nonzero = !matches!(svg.fill_rule, style::values::generics::basic_shape::FillRule::Evenodd);
-    // (…none outside its bounding box, grown by the stroke it takes: a path's edges are not walked for those)
-    let margin = if stroke { half.max(0.0) } else { 0.0 } + 1e-6;
-    if shape_bbox(sh).is_some_and(|[x0, y0, x1, y1]| ux < x0 - margin || ux > x1 + margin || uy < y0 - margin || uy > y1 + margin) {
-        return false;
-    }
     (fill && in_fill(sh, ux, uy, nonzero)) || (stroke && half > 0.0 && in_stroke(sh, ux, uy, half))
+}
+// …and the element whose character of the `<text>` `id` has the point in its cell and takes it, the topmost: its fill and
+// its stroke are the whole cell (SVG 2 §13.7).
+fn text_at(arena: &RealmArena, id: NodeId, p: [f64; 2], vp: [f64; 2]) -> Option<NodeId> {
+    // (…most of a chart's labels nowhere near it)
+    let elsewhere = || kept_box(arena, id, || text_bbox(arena, id, None, vp)).is_none_or(|b| outside(b, p));
+    if !in_use_instance() && elsewhere() {
+        return None;
+    }
+    let takes = |owner| style(arena, owner).is_none_or(|s| {
+        let (fill, stroke) = areas_taking(&s);
+        fill || stroke
+    });
+    text_layout(arena, id, None, vp)?.iter().rev().find(|f| f.holds(p) && takes(f.owner)).map(|f| f.owner)
+}
+// How far past its geometry's box a shape of the style `s` may take a point: half its stroke, and what a float rounds.
+fn hit_margin(s: Option<&ComputedValues>, vp: [f64; 2]) -> f64 {
+    s.map_or(0.0, |s| half_stroke(s, vp).max(0.0)) + HIT_SLACK
+}
+const HIT_SLACK: f64 = 1e-6;
+fn grown([x0, y0, x1, y1]: [f64; 4], by: f64) -> [f64; 4] {
+    [x0 - by, y0 - by, x1 + by, y1 + by]
+}
+fn outside([x0, y0, x1, y1]: [f64; 4], [x, y]: [f64; 2]) -> bool {
+    x < x0 || x > x1 || y < y0 || y > y1
 }
 // Whether a shape's stroke is of one width whatever its transform (SVG 2 §8.12).
 pub(crate) fn still_stroke(s: &ComputedValues) -> bool {
@@ -2603,7 +2678,7 @@ pub(crate) fn bbox(arena: &RealmArena, id: NodeId, fill: bool, stroke: bool) -> 
     // (…a `<foreignObject>`'s its box's, which nothing in a `<defs>` or the like makes: Chrome and Firefox)
     let n = arena.get(id).filter(|n| !out_of_place(arena, id) && !(is_foreign_object(n) && never_drawn(arena, id)))?;
     let bounds = |stroke| {
-        let of = Extent { stroke, still: true, zoom: Zoom::Dom };
+        let of = Extent { stroke, zoom: Zoom::Dom, ..Extent::DRAWN };
         if matches!(&*n.local_name, "svg" | "symbol") { children_bbox(arena, n, vp, &IDENTITY, of) } else { bbox_in(arena, id, vp, of) }
     };
     let b = if stroke { union_boxes(bounds(false).filter(|_| fill), bounds(true)) } else { bounds(false) }?;

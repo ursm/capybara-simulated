@@ -137,7 +137,6 @@ const INTERFACES = [
     incumbent: ['location'],
     omit: {
       ...NO_TOUCH,
-      SVG: 'rootElement: the SVG document is not modelled',
       'css-regions': 'namedFlows: CSS Regions are not implemented',
       'css-view-transitions': 'startViewTransition / activeViewTransition: View Transitions are not implemented',
       GeometryUtils: 'getBoxQuads / convert*FromNode (cssom-view) are not implemented',
@@ -292,7 +291,6 @@ const INTERFACES = [
   ['SVG', 'SVGGeometryElement', { install: true }],
   ['SVG', 'SVGSVGElement', {
     install: true,
-    omit: { 'svg-animations': 'pauseAnimations / setCurrentTime / …: SMIL animation is not implemented' },
     omitMembers: {
       getIntersectionList: 'the hit test of a rectangle is not implemented',
       getEnclosureList: 'the hit test of a rectangle is not implemented',
@@ -333,12 +331,7 @@ const INTERFACES = [
   // (…SVG's `<a>`: its link types, which no other SVG element has)
   ['SVG', 'SVGAElement', {
     install: true,
-    omit: { HyperlinkElementUtils: "the URL decomposition members are HTML's <a>'s alone here" },
-    omitMembers: {
-      download: 'an SVG link follows no download',
-      ping: 'an SVG link sends no hyperlink auditing',
-      referrerPolicy: 'an SVG link follows with the document\'s policy'
-    }
+    omit: { HyperlinkElementUtils: "the URL decomposition members are HTML's <a>'s alone here" }
   }],
   ['SVG', 'SVGViewElement', { install: true }],
   ['css-masking', 'SVGClipPathElement', { install: true }],
@@ -1000,7 +993,8 @@ all['chrome-legacy'] = parseIdl(`
 // …and an interface HTML §3.1.1 has as another name of Document's alone ("for historical reasons", in prose), which Chrome
 // and Firefox make one of its own: an HTML document's; and what SVG's specs left out of their IDL as they gave an element
 // an attribute, or a value of one: a `<textPath>`'s `side`, which both engines reflect, and the number of a
-// `<feComposite>`'s `lighter`, which Firefox and the WPT have; and a `<filter>`'s `href`, which both engines do. And SVG
+// `<feComposite>`'s `lighter`, which Firefox and the WPT have; a `<filter>`'s `href`, and the `hreflang` and `type` SVG 2 no longer
+// gives an `<a>`, which both engines do. And SVG
 // 1.1's point, rectangle and matrix, which the Geometry Interfaces make other names of DOMPoint, DOMRect and DOMMatrix
 // ([LegacyWindowAlias]) and both engines keep as interfaces of their own: their numbers `float`s, but a matrix's, whose are
 // DOMMatrix's `double`s (Chrome; Firefox's `float`s), and a matrix taken as SVG 2's methods take one (Firefox; an SVGMatrix
@@ -1015,6 +1009,10 @@ all.engines = parseIdl(`
     [SameObject] readonly attribute SVGAnimatedEnumeration side;
   };
   SVGFilterElement includes SVGURIReference;
+  partial interface SVGAElement {
+    [Reflect] attribute DOMString hreflang;
+    [Reflect] attribute DOMString type;
+  };
   [Exposed=Window] interface SVGPoint {
     attribute float x;
     attribute float y;
@@ -1183,6 +1181,7 @@ const REFLECT_ENUMS = {
   'HTMLTableCellElement.scope': { keywords: ['row', 'col', 'rowgroup', 'colgroup'] },
   'HTMLAnchorElement.referrerPolicy': { keywords: REFERRER_POLICIES },
   'HTMLAreaElement.referrerPolicy': { keywords: REFERRER_POLICIES },
+  'SVGAElement.referrerPolicy': { keywords: REFERRER_POLICIES },
   'HTMLLinkElement.referrerPolicy': { keywords: REFERRER_POLICIES },
   'HTMLScriptElement.referrerPolicy': { keywords: REFERRER_POLICIES },
   'HTMLLinkElement.crossOrigin': CORS_SETTINGS,

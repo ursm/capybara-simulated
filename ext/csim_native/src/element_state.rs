@@ -318,13 +318,11 @@ impl RealmArena {
         });
         group
     }
-    // The radio buttons' insertion steps (HTML §4.10.5.1.15: a checked one that "becomes connected" or whose "form owner
-    // changes" unchecks the rest of its group): of the radios among `nodes` and their shadow-including descendants, each
-    // checked one unchecks the checked others of its group, the last in tree order winning — each is visited in reverse
-    // tree order, and one an earlier visit unchecked is passed by. One neither connected nor with a form owner has no
-    // group to uncheck. (Each unchecking a state write: `set_state` moves what it moves.)
-    pub(crate) fn radio_insertion_steps(&mut self, nodes: &[NodeId]) {
-        let mut radios = Vec::new();
+    // The insertion steps of the elements among `nodes` and their shadow-including descendants: the radio buttons', and, in
+    // a document that has loaded, those of the `<svg>`s that begin a timeline (svg_timelines.rs) — found on one walk.
+    pub(crate) fn element_insertion_steps(&mut self, nodes: &[NodeId]) {
+        let loaded = self.loaded_at.is_some();
+        let (mut radios, mut svgs) = (Vec::new(), Vec::new());
         for &root in nodes {
             let mut stack = vec![root];
             while let Some(c) = stack.pop() {
@@ -332,11 +330,22 @@ impl RealmArena {
                 if n.is_html_named("input") && n.input_type() == "radio" && self.is_checked(c) {
                     radios.push(c);
                 }
+                if loaded && crate::svg_geometry::is_svg(n) && &*n.local_name == "svg" && crate::svg_geometry::outer_svg(self, c).is_none() {
+                    svgs.push(c);
+                }
                 stack.extend(n.children.iter().rev());
                 stack.extend(n.shadow_root);
             }
         }
-        for &r in &radios {
+        self.radio_insertion_steps(&radios);
+        self.begin_svg_timelines(&svgs);
+    }
+    // The radio buttons' insertion steps (HTML §4.10.5.1.15: a checked one that "becomes connected" or whose "form owner
+    // changes" unchecks the rest of its group), of the checked `radios` inserted: each unchecks the checked others of its
+    // group, the last in tree order winning — each is visited in reverse tree order, and one an earlier visit unchecked is
+    // passed by. One neither connected nor with a form owner has no group to uncheck. (Each unchecking a state write: `set_state` moves what it moves.)
+    fn radio_insertion_steps(&mut self, radios: &[NodeId]) {
+        for &r in radios {
             self.note_radio(r);
         }
         // (…one neither connected nor with a form owner neither became connected nor changed owners: nothing to uncheck)
@@ -1318,7 +1327,8 @@ impl RealmArena {
         let Some(parent) = self.parent_of(id).and_then(|p| self.get(p)).filter(|p| p.is_html_named("details")) else { return false };
         parent.children.iter().find(|&&c| self.get(c).is_some_and(|c| c.is_html_named("summary"))) == Some(&id)
     }
-    // Is `id` INERT (HTML §6.6.2)? An element in the flat tree under one with the `inert` attribute (up through the slot a
+    // Is `id` INERT (HTML §6.6.2)? An element in the flat tree under an HTML one with the `inert` attribute, which SVG and
+    // MathML have none of (Chrome and Firefox: a `<g inert>` is hit and focused) (up through the slot a
     // node is assigned to, and from a shadow root to its host: Chrome and Firefox, measured — an `inert` around the slot
     // makes its assigned content inert), or one a modal dialog
     // blocks: the topmost one shown, where `id` is no flat-tree inclusive descendant of it — the rest of its document is
@@ -1334,7 +1344,7 @@ impl RealmArena {
         let mut in_modal = modal.is_none();
         for e in std::iter::successors(Some(id), up) {
             let Some(n) = self.get(e) else { break };
-            if n.kind == NodeKind::Element && n.plain_attr("inert").is_some() {
+            if crate::dom::notes_inert(n) {
                 return true;
             }
             in_modal |= Some(e) == modal;

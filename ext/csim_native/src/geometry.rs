@@ -134,6 +134,8 @@ pub(crate) struct Memo {
     extents: rustc_hash::FxHashMap<NodeId, Extent>,
     // …and the out-of-flow boxes in each that are content of a box further out (`extent`), where it has any.
     escaping: rustc_hash::FxHashMap<NodeId, Vec<NodeId>>,
+    // …and the box an SVG `<use>`'s instance, or a `<text>`, may take a point in (svg_geometry.rs `kept_box`).
+    graphics: rustc_hash::FxHashMap<NodeId, Option<[f64; 4]>>,
     // Whether an extent is being measured, and how many times a scroll was asked for meanwhile (`scroll_asked_of_extent`).
     measuring: bool,
     misasked: std::cell::Cell<u32>,
@@ -177,8 +179,15 @@ fn memo(arena: &RealmArena) -> std::cell::RefMut<'_, Memo> {
         memo.boxes_epoch = boxes_epoch;
         memo.extents.clear();
         memo.escaping.clear();
+        memo.graphics.clear();
     }
     memo
+}
+pub(crate) fn kept_graphics_box(arena: &RealmArena, id: NodeId) -> Option<Option<[f64; 4]>> {
+    memo(arena).graphics.get(&id).copied()
+}
+pub(crate) fn keep_graphics_box(arena: &RealmArena, id: NodeId, found: Option<[f64; 4]>) {
+    memo(arena).graphics.insert(id, found);
 }
 
 // Is this the box of a `position: fixed` element laid out against the VIEWPORT — which no scrolling moves?
