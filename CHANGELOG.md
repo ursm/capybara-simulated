@@ -293,6 +293,7 @@ A page that works in every browser is to work here, so what both engines do goes
   `ResizeObserver` and `IntersectionObserver` see what is in a `<defs>`, a `<symbol>` or a `<clipPath>`.
 - **A response of a `text/*` type nobody knows is shown as text** (`text/markdown`, `text/yaml`, `text/x-log`), where it was
   downloaded, and one of an unknown XML type (`application/soap+xml`) is downloaded, where it made a document.
+- An `@import` whose URL does not parse has an empty `styleSheet`, and keeps its media.
 
 ## 1.0.0 (2026-12-20)
 

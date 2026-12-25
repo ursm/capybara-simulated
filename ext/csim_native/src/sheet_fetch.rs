@@ -822,7 +822,8 @@ pub(crate) fn encoding_of(arena: &mut crate::dom::RealmArena, cid: i32, url: &st
 // (dom.rs `style_import_in`). An import CYCLE would ask for ever, so a chain deeper than any real page nests is answered
 // with nothing.
 // One that fails is an empty sheet, its rule's `styleSheet`, as a `<link>`'s is (sheet_feed.rs `fetched_sheet`): Chrome and
-// Firefox, whatever failed its fetch. (One whose URL doesn't parse is fetched by no one, and its `styleSheet` null.)
+// Firefox, whatever failed its fetch. (One whose URL doesn't parse is fetched by no one, its sheet made with its rule: sheets.rs
+// `Loader`.)
 // Each is fetched in parallel (`begin_import`), dated as the sheet importing it came in; one of the sheet `made` of
 // `owner`, a `<style>`'s or a `<link>`'s, is handed over as its owner's load task lands it — its rules none before, nor
 // its Resource Timing entry — however soon its response came in (`ImportTree`, `imports_land`): Chrome and Firefox,

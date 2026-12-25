@@ -49,6 +49,21 @@ RSpec.describe 'a style sheet whose fetch fails' do
       .to eq(['7px 0px 9px', 'http://www.example.com/plain.css'])
   end
 
+  # (…and that of an `@import` whose URL does not parse, its media kept, its rules unreadable in Chrome, none in Firefox;
+  # an empty URL's too, CSS Values' "invalid resource", which has none in Chrome)
+  it "is an @import's whose URL does not parse" do
+    session.visit '/'
+    got = session.evaluate_script(<<~JS)
+      (() => {
+        const s = document.head.appendChild(document.createElement('style'));
+        s.textContent = '@import url(http://[bad/) print; @import "";';
+        return [...s.sheet.cssRules].map((r) => r.styleSheet && [r.styleSheet.media.mediaText, r.styleSheet.ownerRule === r, r.cssText]);
+      })()
+    JS
+    expect(got).to eq([['print', true, '@import url("http://[bad/") print;'], ['', true, '@import url("");']])
+    expect(hits.keys).to eq(['/'])
+  end
+
   # (…the rules of a network error's no page's to read: no response of its origin made it. Chrome and Firefox part over
   # the rest: an `href` of no URL or of an unknown scheme and one the policy refuses are a sheet in Chrome alone, one its
   # integrity metadata refuses in Firefox alone — none, as the text has it)
