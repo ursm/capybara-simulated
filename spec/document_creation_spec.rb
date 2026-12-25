@@ -65,6 +65,17 @@ RSpec.describe 'documents a script makes' do
     expect(shapes).to eq([['HTMLDocument', true]] * 3 + [['XMLDocument', false]] * 2)
   end
 
+  # (…each engine's clone of its own interface; an XMLDocument has no named properties: both)
+  it "clones a navigation's document of its interface, and finds nothing by name on an XMLDocument" do
+    body = '<html xmlns="http://www.w3.org/1999/xhtml"><form name="ff"/></html>'
+    got = %w[application/xhtml+xml text/xml].map {|type|
+      s = simulated_session(->(_env) { [200, {'content-type' => type}, [body]] })
+      s.visit '/'
+      s.evaluate_script("[document.cloneNode().constructor.name, document.cloneNode().contentType, typeof document.ff, 'ff' in document, Object.keys(document).includes('ff')]")
+    }
+    expect(got).to eq([['HTMLDocument', 'application/xhtml+xml', 'object', true, true], ['XMLDocument', 'text/xml', 'undefined', false, false]])
+  end
+
   it "makes createDocument's content type by its namespace" do
     expect(read(<<~JS)).to eq([%w[application/xhtml+xml a:r true], %w[image/svg+xml null true], %w[application/xml null true]])
       const of = (ns, name) => {

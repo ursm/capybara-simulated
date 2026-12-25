@@ -6,7 +6,7 @@
 use web_atoms::{ns, LocalName};
 
 use crate::document_state::{
-    ALLOWS_DECLARATIVE, NO_BROWSING_CONTEXT, TEMPLATE_CONTENTS, TEXT_ABOUT_BASE, TEXT_BASE_OVERRIDE, TEXT_CONTENT_TYPE, TEXT_ENCODING, TEXT_URL, XML_DOCUMENT_BRAND,
+    ALLOWS_DECLARATIVE, HTML_DOCUMENT_BRAND, NO_BROWSING_CONTEXT, TEMPLATE_CONTENTS, TEXT_ABOUT_BASE, TEXT_BASE_OVERRIDE, TEXT_CONTENT_TYPE, TEXT_ENCODING, TEXT_URL, XML_DOCUMENT_BRAND,
 };
 use crate::dom::{nid_arg, realm_id, register, utf16_arg, NodeData, NodeId, NodeKind, RealmArena, STATE_XML_DOCUMENT};
 
@@ -46,15 +46,16 @@ fn set_content_type_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallb
     let branded = xml && content_type.as_deref() != Some("application/xhtml+xml");
     let arena = &mut crate::dom::dom(scope).arena;
     arena.document_states.set_flags(doc, XML_DOCUMENT_BRAND, branded);
+    arena.document_states.set_flags(doc, HTML_DOCUMENT_BRAND, !branded);
     arena.set_typed(doc, content_type, xml);
 }
 
-// __dom.documentMade(docNid, xmlDocument) — a document with no browsing context: no children, its URL about:blank, its
-// content type application/xml, its mode no-quirks and complete (document_state.rs's defaults); an XMLDocument with
-// `xmlDocument`.
+// __dom.documentMade(docNid, brand) — a document with no browsing context: no children, its URL about:blank, its
+// content type application/xml, its mode no-quirks and complete (document_state.rs's defaults); of the interface
+// `brand` names (`XML_DOCUMENT_BRAND`, `HTML_DOCUMENT_BRAND`; 0, a Document alone).
 fn document_made(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(doc) = nid_arg(scope, &args, 0) else { return };
-    let brand = if args.get(1).is_true() { XML_DOCUMENT_BRAND } else { 0 };
+    let brand = args.get(1).uint32_value(scope).unwrap_or(0) & (XML_DOCUMENT_BRAND | HTML_DOCUMENT_BRAND);
     let arena = &mut crate::dom::dom(scope).arena;
     arena.document_states.set_flags(doc, NO_BROWSING_CONTEXT | brand, true);
     arena.document_states.set_text(doc, TEXT_URL, Some("about:blank".into()));

@@ -50,17 +50,18 @@ RSpec.describe 'a style sheet whose fetch fails' do
   end
 
   # (…and that of an `@import` whose URL does not parse, its media kept, its rules unreadable in Chrome, none in Firefox;
-  # an empty URL's too, CSS Values' "invalid resource", which has none in Chrome)
+  # an empty URL's too, CSS Values' "invalid resource", which has none in Chrome; its `href` Firefox's, where Chrome has
+  # the URL as written)
   it "is an @import's whose URL does not parse" do
     session.visit '/'
     got = session.evaluate_script(<<~JS)
       (() => {
         const s = document.head.appendChild(document.createElement('style'));
         s.textContent = '@import url(http://[bad/) print; @import "";';
-        return [...s.sheet.cssRules].map((r) => r.styleSheet && [r.styleSheet.media.mediaText, r.styleSheet.ownerRule === r, r.cssText]);
+        return [...s.sheet.cssRules].map((r) => r.styleSheet && [r.styleSheet.media.mediaText, r.styleSheet.ownerRule === r, r.cssText, r.styleSheet.href]);
       })()
     JS
-    expect(got).to eq([['print', true, '@import url("http://[bad/") print;'], ['', true, '@import url("");']])
+    expect(got).to eq([['print', true, '@import url("http://[bad/") print;', 'about:invalid'], ['', true, '@import url("");', 'about:invalid']])
     expect(hits.keys).to eq(['/'])
   end
 
