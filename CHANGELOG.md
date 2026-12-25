@@ -64,7 +64,7 @@
   `<blockquote>` as Chrome does, and `foreColor` splits a `<font>` that says the colour already. An `align` that says the
   alignment asked for stays.
 - Delete before a non-editable block, or several, joins the next line there is past them, and does nothing where there is none.
-  A rule or a list put in the place of a selection across blocks leaves no empty block and no `<br>` behind. Text typed after
+  A rule or a list put in the place of a selection across blocks leaves no empty block behind. Text typed after
   deleting back to the end of a link is in none of the link's styles, and an undo puts a `<br>` typing moved back in its place.
 - **A selection in a shadow tree** is one `getSelection()` shows, as in both browsers. `styleWithCSS` and
   `defaultParagraphSeparator` can be set whatever has the focus.

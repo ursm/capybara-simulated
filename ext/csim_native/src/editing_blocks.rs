@@ -446,17 +446,17 @@ impl Draft<'_, '_> {
     pub(crate) fn justify(&mut self, scope: &mut Scope<'_, '_>, alignment: &'static str) -> Option<()> {
         let (range, host) = (self.range(), self.edit.host);
         let css = self.css;
+        // (…but one whose `align` says this one already, where no styles are asked for: Chrome, Firefox)
+        let kept = |t: &mut Terms<'_>, n: NodeId| {
+            let align = t.arena.get(n).and_then(|d| d.plain_attr("align")).is_some_and(|a| a.eq_ignore_ascii_case(alignment));
+            !css && align && t.inline_value(n, "text-align").is_empty() && t.alignment(n) == alignment
+        };
         let aligned = self.ask(scope, |t| {
             let extended = t.block_extend(range);
-            // (…but one whose `align` says this one already, where no styles are asked for: Chrome, Firefox)
-            let said = |t: &mut Terms<'_>, n: NodeId| {
-                let align = t.arena.get(n).and_then(|d| d.plain_attr("align")).is_some_and(|a| a.eq_ignore_ascii_case(alignment));
-                !css && align && t.inline_value(n, "text-align").is_empty() && t.alignment(n) == alignment
-            };
             let says = |t: &mut Terms<'_>, n: NodeId| {
                 t.is_editable_in(n, host) && !t.is_inline(n) && (t.arena.get(n).is_some_and(|d| d.plain_attr("align").is_some()) || t.is_html(n, &["center"]) || !t.inline_value(n, "text-align").is_empty())
             };
-            t.contained_in(extended, |t, n| t.arena.is_element(n) && says(t, n) && !said(t, n), false)
+            t.contained_in(extended, |t, n| t.arena.is_element(n) && says(t, n) && !kept(t, n), false)
         });
         for &element in &aligned {
             self.set_attribute(scope, element, "align", None);
@@ -469,7 +469,7 @@ impl Draft<'_, '_> {
             }
         }
         // (…one that said another by the new one, though it have that without)
-        let said = |t: &Terms<'_>, n: NodeId| t.is_html(n, &ALIGNED) && aligned.iter().any(|&a| crate::editing::within(t.arena, n, a));
+        let said = |t: &mut Terms<'_>, n: NodeId| t.is_html(n, &ALIGNED) && !kept(t, n) && aligned.iter().any(|&a| crate::editing::within(t.arena, n, a));
         let nodes = self.blocks(scope, |t, n| t.allowed_in(n, "div") && (t.alignment(n) != alignment || said(t, n)));
         let mut nodes = VecDeque::from(nodes);
         while let Some(&first) = nodes.front() {
@@ -573,9 +573,10 @@ impl Draft<'_, '_> {
         }
         Some(())
     }
-    // …left as they are ("block merging" false), but for what shows nothing then: the blocks and elements the range ended in,
-    // the inline elements it started in, and the `<br>` before the start with them (`<p>a[b</p><p>c]</p>`, an `<hr>` in their
-    // place, is `<p>a</p><hr>`: Chrome, Firefox).
+    // …left as they are ("block merging" false), but for what shows nothing then — the blocks and elements the range ended in,
+    // the elements it started in — and the `<br>` that ended the line it ended on (`<p>a[b</p><p>c]</p>`, an `<hr>` in their
+    // place, is `<p>a</p><hr>`: Chrome, Firefox). The place is after the block it started in, where it reaches out of that
+    // (Chrome, where Firefox joins the two) — but in a list's item or a cell, in it.
     pub(crate) fn delete_apart(&mut self, scope: &mut Scope<'_, '_>) -> Option<()> {
         let (start, end) = self.range();
         if start == end {
@@ -583,12 +584,25 @@ impl Draft<'_, '_> {
         }
         let host = self.edit.host;
         let arena = realm(scope, self.edit.cid);
-        let across = crate::editing::block_of(arena, start.0, host) != crate::editing::block_of(arena, end.0, host);
+        let (start_block, end_block) = (crate::editing::block_of(arena, start.0, host), crate::editing::block_of(arena, end.0, host));
+        let across = start_block != end_block;
+        let item = self.is_html(scope, start_block, &["li"]);
+        // (…an item whole: what the end's line has left goes on in it, `<ul><li>[b</li><li>c]d</li></ul>` being
+        // `<ul><li><hr>d</li></ul>`: Chrome, Firefox)
+        let arena = realm(scope, self.edit.cid);
+        if across && item && crate::editing_delete::starts(arena, start_block, start) {
+            self.delete(scope)?;
+            return self.fill_placeholder(scope);
+        }
+        let out = across && !crate::editing::within(arena, start_block, end.0) && !crate::editing::table_part(arena, start_block) && !item;
+        let br = crate::editing_insert::br_after(arena, end).filter(|_| across && !crate::editing::table_part(arena, end_block));
         self.edit.delete_contents(scope, (start, end))?;
         self.moved_to(start);
+        if let Some(br) = br {
+            self.remove(scope, br)?;
+        }
         let emptied = |t: &mut Terms<'_>, node: NodeId| {
-            let shows = |t: &Terms<'_>, n: NodeId| t.arena.get(n).is_some_and(|d| d.children.is_empty()) && crate::editing::has_content(t.arena, n) && !crate::editing::blank(t.arena, n);
-            node != host && !crate::editing::table_part(t.arena, node) && !shows(t, node) && !t.has_descendant(node, shows)
+            node != host && !crate::editing::table_part(t.arena, node) && !t.shows_something(node) && !t.has_descendant(node, Terms::shows_something)
         };
         let mut at = end.0;
         while !crate::editing::within(realm(scope, self.edit.cid), at, start.0) && self.ask(scope, |t| emptied(t, at)) {
@@ -596,26 +610,24 @@ impl Draft<'_, '_> {
             self.remove(scope, at)?;
             at = parent;
         }
-        let ended = across && at != end.0;
         let mut at = start.0;
-        while self.ask(scope, |t| t.is_inline(at) && emptied(t, at)) {
+        while self.ask(scope, |t| (t.is_text(at) || t.is_inline(at) || (out && at == start_block)) && emptied(t, at)) {
             let place = (self.parent(scope, at)?, self.index(scope, at));
             self.remove(scope, at)?;
             self.moved_to(place);
             at = place.0;
         }
-        if ended {
-            let place = self.points[0];
-            let line = crate::editing_insert::before_line_end(realm(scope, self.edit.cid), place);
-            if line != place {
-                let br = self.children(scope, line.0)[line.1 as usize];
-                self.remove(scope, br)?;
-                self.moved_to(line);
-            }
+        // (…and the `<br>` before the start with the one after the end: Chrome, Firefox)
+        let place = self.points[0];
+        let line = crate::editing_insert::before_line_end(realm(scope, self.edit.cid), place);
+        let joined = br.is_some() && line != place;
+        if joined {
+            let br = self.children(scope, line.0)[line.1 as usize];
+            self.remove(scope, br)?;
+            self.moved_to(line);
         }
-        // (…at the end of what holds no block, after it)
         let (mut at, mut offset) = self.points[0];
-        while at != host && offset == self.length(scope, at) && self.ask(scope, |t| (t.is_text(at) || !t.allows(at, "hr")) && crate::editing::has_content(t.arena, at)) {
+        while at != host && offset == self.length(scope, at) && self.ask(scope, |t| (t.is_text(at) || !t.allows(at, "hr") || (out && !joined && at == start_block)) && !emptied(t, at)) {
             (at, offset) = (self.parent(scope, at)?, self.index(scope, at) + 1);
         }
         self.moved_to((at, offset));
@@ -701,7 +713,8 @@ impl Draft<'_, '_> {
         self.fill_placeholder(scope)?;
         if block && joined {
             let place = self.points[0];
-            if let Some(br) = crate::editing_insert::line_end_after(&crate::dom::dom(scope).arena, place) {
+            let arena = &crate::dom::dom(scope).arena;
+            if let Some(br) = crate::editing_insert::br_after(arena, place).filter(|&br| crate::editing::line_edge(arena, br, true) == crate::editing::Edge::Block) {
                 self.remove(scope, br)?;
             }
         }

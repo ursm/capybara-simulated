@@ -516,10 +516,10 @@ RSpec.describe "execCommand's draft algorithms" do
   )
   shapes(
     'drops the hidden spaces of a line a line feed ends',
-    ["<div style=\"white-space: pre-line\">[a] \nb</div>", [['delete']], "<div style=\"white-space: pre-line\">\nb</div>", 'CF'],
-    ["<div style=\"white-space: pre-line\">c[a] \nb</div>", [['insertText', ' ']], "<div style=\"white-space: pre-line\">c&nbsp;\nb</div>", 'CF'],
-    ["<div style=\"white-space: pre-line\">c\n [a]\nb</div>", [['delete']], "<div style=\"white-space: pre-line\">c\n\nb</div>", 'CF'],
-    ["<div style=\"white-space: pre-line\">c [a]\nb</div>", [['delete']], "<div style=\"white-space: pre-line\">c&nbsp;\nb</div>", 'CF']
+    ["<div style=\"white-space: pre-line\">[a] \nb</div>", [%w[delete]], "<div style=\"white-space: pre-line\">\nb</div>", 'CF'],
+    ["<div style=\"white-space: pre-line\">c[a] \nb</div>", [["insertText", " "]], "<div style=\"white-space: pre-line\">c&nbsp;\nb</div>", 'CF'],
+    ["<div style=\"white-space: pre-line\">c\n [a]\nb</div>", [%w[delete]], "<div style=\"white-space: pre-line\">c\n\nb</div>", 'CF'],
+    ["<div style=\"white-space: pre-line\">c [a]\nb</div>", [%w[delete]], "<div style=\"white-space: pre-line\">c&nbsp;\nb</div>", 'CF']
   )
   shapes(
     'leaves the `<br>` that ends a line out of the style beside it',
@@ -580,7 +580,7 @@ RSpec.describe "execCommand's draft algorithms" do
   )
   shapes(
     'breaks the last line of a <pre> before the line feed that ends it',
-    ["<pre>foo\n[]</pre>", [['insertParagraph']], "<pre>foo<br>\n</pre>", 'CF'],
+    ["<pre>foo\n[]</pre>", [%w[insertParagraph]], "<pre>foo<br>\n</pre>", 'CF'],
     ["<pre>foo\n[]</pre>", [['insertParagraph'], ['insertText', 'q']], '<pre>foo<br>q</pre>', 'CF']
   )
   shapes(
@@ -599,6 +599,10 @@ RSpec.describe "execCommand's draft algorithms" do
     ["<p>a[]</p><div>#{island}</div><div>#{island}</div>", [['forwardDelete']], "<p>a</p><div>#{island}</div><div>#{island}</div>", 'CF'],
     ["<div>#{island}</div><div>#{island}</div>[]a", [['delete']], "<div>#{island}</div><div>#{island}</div>a", 'CF'],
     ["<p>b</p><div>#{island}</div>#{island}<p>[]a</p>", [['delete']], '<p>ba</p>', 'C'],
+    ["<p>a[]</p>#{island}<span contenteditable=\"false\">s</span>c", [['forwardDelete']], '<p>ac</p>', 'CF'],
+    ["{}#{island}#{island}<p><input></p>", [['forwardDelete']], "#{island}#{island}<p><input></p>", 'CF'],
+    ["{}#{island}<p></p>", [['forwardDelete']], "#{island}<p></p>", 'CF'],
+    ["<p>b</p>#{island}#{island}{}", [['delete']], "<p>b</p>#{island}#{island}", 'C'],
     ["<p>b</p><div>#{island}</div>{}<span contenteditable=\"false\">s</span>c", [['delete']],
      "<p>b</p><div>#{island}</div><span contenteditable=\"false\">s</span>c", 'CF']
   )
@@ -615,7 +619,24 @@ RSpec.describe "execCommand's draft algorithms" do
     ['<p>a<b>[b</b></p><p><i>c]</i></p>', [['insertHorizontalRule']], '<p>a</p><hr>', 'CF'],
     ['<p>a[b</p><ul><li>c]</li><li>d</li></ul>', [['insertHorizontalRule']], '<p>a</p><hr><ul><li>d</li></ul>', 'CF'],
     ['<div><p>a[b</p></div><div><p>c]</p><p>d</p></div>', [['insertHorizontalRule']], '<div><p>a</p><hr></div><div><p>d</p></div>', 'CF'],
-    ['<p>a<br>[b</p><p>c]d</p>', [['insertHorizontalRule']], '<p>a<br></p><hr><p>d</p>', 'CF']
+    ['<p>a<br>[b</p><p>c]d</p>', [['insertHorizontalRule']], '<p>a<br></p><hr><p>d</p>', 'CF'],
+    ['<p>a<br>[b</p><p>c]<b>d</b></p>', [['insertHorizontalRule']], '<p>a<br></p><hr><p><b>d</b></p>', 'CF'],
+    ['<ul><li>a<br>[b</li><li>c]</li></ul>', [['insertHorizontalRule']], '<ul><li>a<br><hr></li></ul>', 'CF'],
+    ['<ul><li>[b</li><li>c]</li></ul>', [['insertHorizontalRule']], '<ul><li><hr></li></ul>', 'CF'],
+    ['<ul><li>[b</li><li>c]d</li></ul>', [['insertHorizontalRule']], '<ul><li><hr>d</li></ul>', 'CF'],
+    ['<table><tbody><tr><td>[a</td><td>b]<br></td></tr></tbody></table>', [['insertHorizontalRule']], '<table><tbody><tr><td><hr></td><td><br></td></tr></tbody></table>', 'CF'],
+    ['<div>[a</div><div>b]</div>', [['insertHorizontalRule']], '<hr>', 'CF'],
+    ['<div>a[b</div><div>c]d</div>', [['insertHorizontalRule']], '<div>a</div><hr><div>d</div>', 'C'],
+    ['<p>a[b</p><p>c]<br>d</p>', [['insertHorizontalRule']], '<p>a</p><hr><p>d</p>', 'C'],
+    ['<p>a<br>[b</p><p>c]<br>d</p>', [['insertHorizontalRule']], '<p>a</p><hr><p>d</p>', 'C']
+  )
+  shapes(
+    'keeps what still shows round the place of a rule: a control, white space a <pre> keeps, a line',
+    ['<p>a[b</p><p>c]<textarea></textarea></p>', [['insertHorizontalRule']], '<p>a</p><hr><p><textarea></textarea></p>', 'CF'],
+    ['<p>a<b><textarea></textarea>[b</b></p><p>c]d</p>', [['insertHorizontalRule']], '<p>a<b><textarea></textarea></b></p><hr><p>d</p>', 'CF'],
+    ['<pre>a[b</pre><pre>c]  </pre>', [['insertHorizontalRule']], '<pre>a</pre><hr><pre>  </pre>', 'CF'],
+    ['<pre><b>[a] </b>c</pre>', [['insertHorizontalRule']], '<hr><pre><b> </b>c</pre>', 'CF'],
+    ['<p>a<b><br>[b</b></p><p>c]d</p>', [['insertHorizontalRule']], '<p>a<b><br></b></p><hr><p>d</p>', 'CF']
   )
   shapes(
     'leaves the caret before the style after a line broken over a selection',

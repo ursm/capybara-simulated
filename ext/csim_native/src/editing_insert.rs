@@ -208,14 +208,14 @@ pub(crate) fn before_line_end(arena: &RealmArena, (node, offset): (NodeId, u32))
     let ends = |&b: &NodeId| arena.get(b).is_some_and(|d| d.is_html_named("br")) && line_edge(arena, b, true) == Edge::Block;
     (node, (k - k.checked_sub(1).and_then(|i| n.children.get(i)).is_some_and(ends) as usize) as u32)
 }
-// The `<br>` right after a place, past the end of the inline elements it is in, that ends its block's last line.
-pub(crate) fn line_end_after(arena: &RealmArena, (node, offset): (NodeId, u32)) -> Option<NodeId> {
+// The `<br>` right after a place, past the end of the inline elements it is in.
+pub(crate) fn br_after(arena: &RealmArena, (node, offset): (NodeId, u32)) -> Option<NodeId> {
     let (mut at, mut offset) = (node, offset as usize);
     loop {
         let n = arena.get(at)?;
         let length = if n.kind == NodeKind::Text { n.data.len() } else { n.children.len() };
         if offset < length {
-            return n.children.get(offset).copied().filter(|&c| arena.get(c).is_some_and(|d| d.is_html_named("br")) && line_edge(arena, c, true) == Edge::Block);
+            return n.children.get(offset).copied().filter(|&c| arena.get(c).is_some_and(|d| d.is_html_named("br")));
         }
         if n.kind != NodeKind::Text && inline_level(arena, at) != Some(true) {
             return None;
@@ -248,7 +248,7 @@ pub(crate) fn island_line_end(arena: &RealmArena, (node, offset): (NodeId, u32))
 }
 // The start of the text a line begins with, `next` its first node, in the inline elements that hold it: where a line break
 // before it leaves the caret — `a[]<b>c</b>` is `a<br><b>[]c</b>` (Chrome, Firefox).
-fn line_start(arena: &RealmArena, next: NodeId) -> Option<(NodeId, u32)> {
+pub(crate) fn line_start(arena: &RealmArena, next: NodeId) -> Option<(NodeId, u32)> {
     let within = |&n: &NodeId| side_child(arena, n, true).filter(|_| inline_level(arena, n) == Some(true) && holds_caret(arena, n));
     let first = std::iter::successors(Some(next), within).last()?;
     arena.get(first).filter(|n| n.kind == NodeKind::Text).map(|_| (first, 0))

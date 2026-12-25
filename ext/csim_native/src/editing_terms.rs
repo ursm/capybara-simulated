@@ -917,6 +917,21 @@ impl Terms<'_> {
     pub(crate) fn ancestors(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
         std::iter::successors(self.arena.parent_of(id), |&n| self.arena.parent_of(n))
     }
+    // Whether a node shows something in itself, empty as it may be: text — white space alone where that is kept —, a `<br>`, a
+    // control, another void element or atom, what is not to be edited.
+    pub(crate) fn shows_something(&self, id: NodeId) -> bool {
+        let Some(n) = self.arena.get(id) else { return false };
+        match n.kind {
+            NodeKind::Text => !n.data.is_empty() && (!crate::editing::blank(self.arena, id) || !crate::rendered::collapses_white_space(self.arena, n.parent)),
+            NodeKind::Element => {
+                self.is_html(id, &["br", "textarea", "select", "button", "meter", "progress"])
+                    || crate::caret::caret_void(self.arena, n)
+                    || crate::rendered::is_atomic_inline(self.arena, id)
+                    || !self.is_editable(id)
+            }
+            _ => false,
+        }
+    }
     pub(crate) fn has_descendant(&self, id: NodeId, pick: impl Fn(&Self, NodeId) -> bool) -> bool {
         let stop = self.next_after(id);
         let mut at = self.next(id);

@@ -49,33 +49,45 @@ pub(crate) fn nearest(arena: &RealmArena, parent: NodeId, at: u32, forward: bool
 }
 // The nearest line past a block island whose place in `parent` is `at`, further on (`forward`) or back: the place at its
 // near edge, past the end of the blocks the island's place is the edge of, short of `host` and of a table's cell
-// (`<ul><li>a</li><li contenteditable=false>x</li></ul><p>b</p>`: the `<p>`'s), and past every other island before it — none
-// where a table, a void block or an island that holds a host is.
-fn line_past(arena: &RealmArena, (parent, at): (NodeId, u32), host: NodeId, forward: bool) -> Option<(NodeId, u32)> {
+// (`<ul><li>a</li><li contenteditable=false>x</li></ul><p>b</p>`: the `<p>`'s), and past every other island before it, an
+// inline one its line starts with too — none where a table, a void block or an island that holds a host is. From a place
+// `on_line` or from one between blocks: from that a line that starts with text alone, and back no island past the first
+// (Chrome, Firefox).
+fn line_past(arena: &RealmArena, (parent, at): (NodeId, u32), host: NodeId, forward: bool, on_line: bool) -> Option<(NodeId, u32)> {
     let limit = cell_of(arena, parent, host);
     let past = |n: NodeId| arena.child_index(n) as u32 + forward as u32;
+    let island = |n: NodeId| arena.is_element(n) && arena.editing_host(n).is_none() && !holds_host(arena, n);
     let (mut up, mut at) = (parent, at);
+    let (mut entered, mut inline) = (false, false);
     loop {
         let Some(n) = nearest(arena, up, at, forward) else {
-            if up == limit {
+            if up == limit || inline {
                 return None;
             }
             (up, at) = (arena.parent_of(up)?, past(up));
             continue;
         };
         let d = arena.get(n)?;
+        let on = d.is_html_named("br") || inline_content(arena, n);
         if d.kind == NodeKind::Text {
             return Some((n, if forward { 0 } else { d.data.len() as u32 }));
-        } else if d.is_html_named("br") || inline_content(arena, n) {
+        } else if on && forward && on_line && !entered && island(n) {
+            (at, inline) = (past(n), true);
+        } else if on {
+            if !on_line && crate::editing_insert::line_start(arena, n).is_none() {
+                return None;
+            }
             // (…back, before the `<br>` that ends it)
             return Some((up, arena.child_index(n) as u32 + (!forward && !d.is_html_named("br")) as u32));
+        } else if inline {
+            return None;
         } else if d.kind == NodeKind::Element && joinable(arena, n) {
             let length = d.children.len() as u32;
             if nearest(arena, n, if forward { 0 } else { length }, forward).is_none() {
-                return Some((n, 0));
+                return on_line.then_some((n, 0));
             }
-            (up, at) = (n, if forward { 0 } else { length });
-        } else if d.kind != NodeKind::Element || (arena.editing_host(n).is_none() && !holds_host(arena, n)) {
+            (up, at, entered) = (n, if forward { 0 } else { length }, true);
+        } else if d.kind != NodeKind::Element || (island(n) && (on_line || forward)) {
             at = past(n);
         } else {
             return None;
@@ -390,7 +402,7 @@ pub(crate) fn deletion_range(
                     }
                     // (…a block island only where the line on its far side joins across it, and with it every other before
                     // that line: Chrome)
-                    to = line_past(arena, to, host, forward)?;
+                    to = line_past(arena, to, host, forward, !between_blocks(arena, (sc, so)))?;
                     Took::Step
                 } else {
                     Took::Step
