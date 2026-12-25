@@ -14914,6 +14914,411 @@ shadow-dom/wheel-event-related-target.html:
 - wheel relatedTarget should be retargeted to shadow host when entering shadow DOM
 streams/readable-streams/global.html:
 - Reader objects in correct global
+svg/idlharness.window.js:
+- 'Document interface: attribute rootElement'
+- 'SVGAElement interface: attribute download'
+- 'SVGAElement interface: attribute hash'
+- 'SVGAElement interface: attribute host'
+- 'SVGAElement interface: attribute hostname'
+- 'SVGAElement interface: attribute hreflang'
+- 'SVGAElement interface: attribute origin'
+- 'SVGAElement interface: attribute password'
+- 'SVGAElement interface: attribute pathname'
+- 'SVGAElement interface: attribute ping'
+- 'SVGAElement interface: attribute port'
+- 'SVGAElement interface: attribute protocol'
+- 'SVGAElement interface: attribute referrerPolicy'
+- 'SVGAElement interface: attribute search'
+- 'SVGAElement interface: attribute type'
+- 'SVGAElement interface: attribute username'
+- 'SVGAElement interface: objects.a must inherit property "download" with the proper
+  type'
+- 'SVGAElement interface: objects.a must inherit property "hash" with the proper type'
+- 'SVGAElement interface: objects.a must inherit property "host" with the proper type'
+- 'SVGAElement interface: objects.a must inherit property "hostname" with the proper
+  type'
+- 'SVGAElement interface: objects.a must inherit property "hreflang" with the proper
+  type'
+- 'SVGAElement interface: objects.a must inherit property "origin" with the proper
+  type'
+- 'SVGAElement interface: objects.a must inherit property "password" with the proper
+  type'
+- 'SVGAElement interface: objects.a must inherit property "pathname" with the proper
+  type'
+- 'SVGAElement interface: objects.a must inherit property "ping" with the proper type'
+- 'SVGAElement interface: objects.a must inherit property "port" with the proper type'
+- 'SVGAElement interface: objects.a must inherit property "protocol" with the proper
+  type'
+- 'SVGAElement interface: objects.a must inherit property "referrerPolicy" with the
+  proper type'
+- 'SVGAElement interface: objects.a must inherit property "search" with the proper
+  type'
+- 'SVGAElement interface: objects.a must inherit property "type" with the proper type'
+- 'SVGAElement interface: objects.a must inherit property "username" with the proper
+  type'
+- SVGAnimateElement interface object length
+- SVGAnimateElement interface object name
+- 'SVGAnimateElement interface: existence and properties of interface object'
+- 'SVGAnimateElement interface: existence and properties of interface prototype object'
+- 'SVGAnimateElement interface: existence and properties of interface prototype object''s
+  "constructor" property'
+- 'SVGAnimateElement interface: existence and properties of interface prototype object''s
+  @@unscopables property'
+- SVGAnimateElement must be primary interface of objects.animate
+- SVGAnimateMotionElement interface object length
+- SVGAnimateMotionElement interface object name
+- 'SVGAnimateMotionElement interface: existence and properties of interface object'
+- 'SVGAnimateMotionElement interface: existence and properties of interface prototype
+  object'
+- 'SVGAnimateMotionElement interface: existence and properties of interface prototype
+  object''s "constructor" property'
+- 'SVGAnimateMotionElement interface: existence and properties of interface prototype
+  object''s @@unscopables property'
+- SVGAnimateMotionElement must be primary interface of objects.animateMotion
+- SVGAnimateTransformElement interface object length
+- SVGAnimateTransformElement interface object name
+- 'SVGAnimateTransformElement interface: existence and properties of interface object'
+- 'SVGAnimateTransformElement interface: existence and properties of interface prototype
+  object'
+- 'SVGAnimateTransformElement interface: existence and properties of interface prototype
+  object''s "constructor" property'
+- 'SVGAnimateTransformElement interface: existence and properties of interface prototype
+  object''s @@unscopables property'
+- SVGAnimateTransformElement must be primary interface of objects.animateTransform
+- SVGAnimationElement interface object length
+- SVGAnimationElement interface object name
+- 'SVGAnimationElement interface: attribute onbegin'
+- 'SVGAnimationElement interface: attribute onend'
+- 'SVGAnimationElement interface: attribute onrepeat'
+- 'SVGAnimationElement interface: attribute requiredExtensions'
+- 'SVGAnimationElement interface: attribute systemLanguage'
+- 'SVGAnimationElement interface: attribute targetElement'
+- 'SVGAnimationElement interface: calling beginElementAt(float) on objects.animate
+  with too few arguments must throw TypeError'
+- 'SVGAnimationElement interface: calling beginElementAt(float) on objects.animateMotion
+  with too few arguments must throw TypeError'
+- 'SVGAnimationElement interface: calling beginElementAt(float) on objects.animateTransform
+  with too few arguments must throw TypeError'
+- 'SVGAnimationElement interface: calling beginElementAt(float) on objects.set with
+  too few arguments must throw TypeError'
+- 'SVGAnimationElement interface: calling endElementAt(float) on objects.animate with
+  too few arguments must throw TypeError'
+- 'SVGAnimationElement interface: calling endElementAt(float) on objects.animateMotion
+  with too few arguments must throw TypeError'
+- 'SVGAnimationElement interface: calling endElementAt(float) on objects.animateTransform
+  with too few arguments must throw TypeError'
+- 'SVGAnimationElement interface: calling endElementAt(float) on objects.set with
+  too few arguments must throw TypeError'
+- 'SVGAnimationElement interface: existence and properties of interface object'
+- 'SVGAnimationElement interface: existence and properties of interface prototype
+  object'
+- 'SVGAnimationElement interface: existence and properties of interface prototype
+  object''s "constructor" property'
+- 'SVGAnimationElement interface: existence and properties of interface prototype
+  object''s @@unscopables property'
+- 'SVGAnimationElement interface: objects.animate must inherit property "beginElement()"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animate must inherit property "beginElementAt(float)"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animate must inherit property "endElement()"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animate must inherit property "endElementAt(float)"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animate must inherit property "getCurrentTime()"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animate must inherit property "getSimpleDuration()"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animate must inherit property "getStartTime()"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animate must inherit property "onbegin"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animate must inherit property "onend" with
+  the proper type'
+- 'SVGAnimationElement interface: objects.animate must inherit property "onrepeat"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animate must inherit property "requiredExtensions"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animate must inherit property "systemLanguage"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animate must inherit property "targetElement"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animateMotion must inherit property "beginElement()"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animateMotion must inherit property "beginElementAt(float)"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animateMotion must inherit property "endElement()"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animateMotion must inherit property "endElementAt(float)"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animateMotion must inherit property "getCurrentTime()"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animateMotion must inherit property "getSimpleDuration()"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animateMotion must inherit property "getStartTime()"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animateMotion must inherit property "onbegin"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animateMotion must inherit property "onend"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animateMotion must inherit property "onrepeat"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animateMotion must inherit property "requiredExtensions"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animateMotion must inherit property "systemLanguage"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animateMotion must inherit property "targetElement"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animateTransform must inherit property "beginElement()"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animateTransform must inherit property "beginElementAt(float)"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animateTransform must inherit property "endElement()"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animateTransform must inherit property "endElementAt(float)"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animateTransform must inherit property "getCurrentTime()"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animateTransform must inherit property "getSimpleDuration()"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animateTransform must inherit property "getStartTime()"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animateTransform must inherit property "onbegin"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animateTransform must inherit property "onend"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animateTransform must inherit property "onrepeat"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animateTransform must inherit property "requiredExtensions"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animateTransform must inherit property "systemLanguage"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.animateTransform must inherit property "targetElement"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.set must inherit property "beginElement()"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.set must inherit property "beginElementAt(float)"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.set must inherit property "endElement()"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.set must inherit property "endElementAt(float)"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.set must inherit property "getCurrentTime()"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.set must inherit property "getSimpleDuration()"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.set must inherit property "getStartTime()"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.set must inherit property "onbegin" with
+  the proper type'
+- 'SVGAnimationElement interface: objects.set must inherit property "onend" with the
+  proper type'
+- 'SVGAnimationElement interface: objects.set must inherit property "onrepeat" with
+  the proper type'
+- 'SVGAnimationElement interface: objects.set must inherit property "requiredExtensions"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.set must inherit property "systemLanguage"
+  with the proper type'
+- 'SVGAnimationElement interface: objects.set must inherit property "targetElement"
+  with the proper type'
+- 'SVGAnimationElement interface: operation beginElement()'
+- 'SVGAnimationElement interface: operation beginElementAt(float)'
+- 'SVGAnimationElement interface: operation endElement()'
+- 'SVGAnimationElement interface: operation endElementAt(float)'
+- 'SVGAnimationElement interface: operation getCurrentTime()'
+- 'SVGAnimationElement interface: operation getSimpleDuration()'
+- 'SVGAnimationElement interface: operation getStartTime()'
+- SVGMPathElement interface object length
+- SVGMPathElement interface object name
+- 'SVGMPathElement interface: attribute href'
+- 'SVGMPathElement interface: existence and properties of interface object'
+- 'SVGMPathElement interface: existence and properties of interface prototype object'
+- 'SVGMPathElement interface: existence and properties of interface prototype object''s
+  "constructor" property'
+- 'SVGMPathElement interface: existence and properties of interface prototype object''s
+  @@unscopables property'
+- 'SVGMPathElement interface: objects.mpath must inherit property "href" with the
+  proper type'
+- SVGMPathElement must be primary interface of objects.mpath
+- 'SVGSVGElement interface: calling checkEnclosure(SVGElement, DOMRectReadOnly) on
+  objects.svg with too few arguments must throw TypeError'
+- 'SVGSVGElement interface: calling checkIntersection(SVGElement, DOMRectReadOnly)
+  on objects.svg with too few arguments must throw TypeError'
+- 'SVGSVGElement interface: calling getEnclosureList(DOMRectReadOnly, SVGElement?)
+  on objects.svg with too few arguments must throw TypeError'
+- 'SVGSVGElement interface: calling getIntersectionList(DOMRectReadOnly, SVGElement?)
+  on objects.svg with too few arguments must throw TypeError'
+- 'SVGSVGElement interface: calling setCurrentTime(float) on objects.svg with too
+  few arguments must throw TypeError'
+- 'SVGSVGElement interface: objects.svg must inherit property "animationsPaused()"
+  with the proper type'
+- 'SVGSVGElement interface: objects.svg must inherit property "checkEnclosure(SVGElement,
+  DOMRectReadOnly)" with the proper type'
+- 'SVGSVGElement interface: objects.svg must inherit property "checkIntersection(SVGElement,
+  DOMRectReadOnly)" with the proper type'
+- 'SVGSVGElement interface: objects.svg must inherit property "getCurrentTime()" with
+  the proper type'
+- 'SVGSVGElement interface: objects.svg must inherit property "getEnclosureList(DOMRectReadOnly,
+  SVGElement?)" with the proper type'
+- 'SVGSVGElement interface: objects.svg must inherit property "getIntersectionList(DOMRectReadOnly,
+  SVGElement?)" with the proper type'
+- 'SVGSVGElement interface: objects.svg must inherit property "pauseAnimations()"
+  with the proper type'
+- 'SVGSVGElement interface: objects.svg must inherit property "setCurrentTime(float)"
+  with the proper type'
+- 'SVGSVGElement interface: objects.svg must inherit property "unpauseAnimations()"
+  with the proper type'
+- 'SVGSVGElement interface: operation animationsPaused()'
+- 'SVGSVGElement interface: operation checkEnclosure(SVGElement, DOMRectReadOnly)'
+- 'SVGSVGElement interface: operation checkIntersection(SVGElement, DOMRectReadOnly)'
+- 'SVGSVGElement interface: operation getCurrentTime()'
+- 'SVGSVGElement interface: operation getEnclosureList(DOMRectReadOnly, SVGElement?)'
+- 'SVGSVGElement interface: operation getIntersectionList(DOMRectReadOnly, SVGElement?)'
+- 'SVGSVGElement interface: operation pauseAnimations()'
+- 'SVGSVGElement interface: operation setCurrentTime(float)'
+- 'SVGSVGElement interface: operation unpauseAnimations()'
+- SVGSetElement interface object length
+- SVGSetElement interface object name
+- 'SVGSetElement interface: existence and properties of interface object'
+- 'SVGSetElement interface: existence and properties of interface prototype object'
+- 'SVGSetElement interface: existence and properties of interface prototype object''s
+  "constructor" property'
+- 'SVGSetElement interface: existence and properties of interface prototype object''s
+  @@unscopables property'
+- SVGSetElement must be primary interface of objects.set
+- 'SVGTextContentElement interface: calling getCharNumAtPosition(optional DOMPointInit)
+  on objects.text with too few arguments must throw TypeError'
+- 'SVGTextContentElement interface: calling getCharNumAtPosition(optional DOMPointInit)
+  on objects.textPath with too few arguments must throw TypeError'
+- 'SVGTextContentElement interface: calling getCharNumAtPosition(optional DOMPointInit)
+  on objects.tspan with too few arguments must throw TypeError'
+- 'SVGTextContentElement interface: calling getEndPositionOfChar(unsigned long) on
+  objects.text with too few arguments must throw TypeError'
+- 'SVGTextContentElement interface: calling getEndPositionOfChar(unsigned long) on
+  objects.textPath with too few arguments must throw TypeError'
+- 'SVGTextContentElement interface: calling getEndPositionOfChar(unsigned long) on
+  objects.tspan with too few arguments must throw TypeError'
+- 'SVGTextContentElement interface: calling getExtentOfChar(unsigned long) on objects.text
+  with too few arguments must throw TypeError'
+- 'SVGTextContentElement interface: calling getExtentOfChar(unsigned long) on objects.textPath
+  with too few arguments must throw TypeError'
+- 'SVGTextContentElement interface: calling getExtentOfChar(unsigned long) on objects.tspan
+  with too few arguments must throw TypeError'
+- 'SVGTextContentElement interface: calling getRotationOfChar(unsigned long) on objects.text
+  with too few arguments must throw TypeError'
+- 'SVGTextContentElement interface: calling getRotationOfChar(unsigned long) on objects.textPath
+  with too few arguments must throw TypeError'
+- 'SVGTextContentElement interface: calling getRotationOfChar(unsigned long) on objects.tspan
+  with too few arguments must throw TypeError'
+- 'SVGTextContentElement interface: calling getStartPositionOfChar(unsigned long)
+  on objects.text with too few arguments must throw TypeError'
+- 'SVGTextContentElement interface: calling getStartPositionOfChar(unsigned long)
+  on objects.textPath with too few arguments must throw TypeError'
+- 'SVGTextContentElement interface: calling getStartPositionOfChar(unsigned long)
+  on objects.tspan with too few arguments must throw TypeError'
+- 'SVGTextContentElement interface: calling getSubStringLength(unsigned long, unsigned
+  long) on objects.text with too few arguments must throw TypeError'
+- 'SVGTextContentElement interface: calling getSubStringLength(unsigned long, unsigned
+  long) on objects.textPath with too few arguments must throw TypeError'
+- 'SVGTextContentElement interface: calling getSubStringLength(unsigned long, unsigned
+  long) on objects.tspan with too few arguments must throw TypeError'
+- 'SVGTextContentElement interface: calling selectSubString(unsigned long, unsigned
+  long) on objects.text with too few arguments must throw TypeError'
+- 'SVGTextContentElement interface: calling selectSubString(unsigned long, unsigned
+  long) on objects.textPath with too few arguments must throw TypeError'
+- 'SVGTextContentElement interface: calling selectSubString(unsigned long, unsigned
+  long) on objects.tspan with too few arguments must throw TypeError'
+- 'SVGTextContentElement interface: objects.text must inherit property "getCharNumAtPosition(optional
+  DOMPointInit)" with the proper type'
+- 'SVGTextContentElement interface: objects.text must inherit property "getEndPositionOfChar(unsigned
+  long)" with the proper type'
+- 'SVGTextContentElement interface: objects.text must inherit property "getExtentOfChar(unsigned
+  long)" with the proper type'
+- 'SVGTextContentElement interface: objects.text must inherit property "getRotationOfChar(unsigned
+  long)" with the proper type'
+- 'SVGTextContentElement interface: objects.text must inherit property "getStartPositionOfChar(unsigned
+  long)" with the proper type'
+- 'SVGTextContentElement interface: objects.text must inherit property "getSubStringLength(unsigned
+  long, unsigned long)" with the proper type'
+- 'SVGTextContentElement interface: objects.text must inherit property "selectSubString(unsigned
+  long, unsigned long)" with the proper type'
+- 'SVGTextContentElement interface: objects.textPath must inherit property "getCharNumAtPosition(optional
+  DOMPointInit)" with the proper type'
+- 'SVGTextContentElement interface: objects.textPath must inherit property "getEndPositionOfChar(unsigned
+  long)" with the proper type'
+- 'SVGTextContentElement interface: objects.textPath must inherit property "getExtentOfChar(unsigned
+  long)" with the proper type'
+- 'SVGTextContentElement interface: objects.textPath must inherit property "getRotationOfChar(unsigned
+  long)" with the proper type'
+- 'SVGTextContentElement interface: objects.textPath must inherit property "getStartPositionOfChar(unsigned
+  long)" with the proper type'
+- 'SVGTextContentElement interface: objects.textPath must inherit property "getSubStringLength(unsigned
+  long, unsigned long)" with the proper type'
+- 'SVGTextContentElement interface: objects.textPath must inherit property "selectSubString(unsigned
+  long, unsigned long)" with the proper type'
+- 'SVGTextContentElement interface: objects.tspan must inherit property "getCharNumAtPosition(optional
+  DOMPointInit)" with the proper type'
+- 'SVGTextContentElement interface: objects.tspan must inherit property "getEndPositionOfChar(unsigned
+  long)" with the proper type'
+- 'SVGTextContentElement interface: objects.tspan must inherit property "getExtentOfChar(unsigned
+  long)" with the proper type'
+- 'SVGTextContentElement interface: objects.tspan must inherit property "getRotationOfChar(unsigned
+  long)" with the proper type'
+- 'SVGTextContentElement interface: objects.tspan must inherit property "getStartPositionOfChar(unsigned
+  long)" with the proper type'
+- 'SVGTextContentElement interface: objects.tspan must inherit property "getSubStringLength(unsigned
+  long, unsigned long)" with the proper type'
+- 'SVGTextContentElement interface: objects.tspan must inherit property "selectSubString(unsigned
+  long, unsigned long)" with the proper type'
+- 'SVGTextContentElement interface: operation getCharNumAtPosition(optional DOMPointInit)'
+- 'SVGTextContentElement interface: operation getEndPositionOfChar(unsigned long)'
+- 'SVGTextContentElement interface: operation getExtentOfChar(unsigned long)'
+- 'SVGTextContentElement interface: operation getRotationOfChar(unsigned long)'
+- 'SVGTextContentElement interface: operation getStartPositionOfChar(unsigned long)'
+- 'SVGTextContentElement interface: operation getSubStringLength(unsigned long, unsigned
+  long)'
+- 'SVGTextContentElement interface: operation selectSubString(unsigned long, unsigned
+  long)'
+- 'SVGUseElement interface: attribute animatedInstanceRoot'
+- 'SVGUseElement interface: attribute instanceRoot'
+- 'SVGUseElement interface: objects.use must inherit property "animatedInstanceRoot"
+  with the proper type'
+- 'SVGUseElement interface: objects.use must inherit property "instanceRoot" with
+  the proper type'
+- SVGUseElementShadowRoot interface object length
+- SVGUseElementShadowRoot interface object name
+- 'SVGUseElementShadowRoot interface: existence and properties of interface object'
+- 'SVGUseElementShadowRoot interface: existence and properties of interface prototype
+  object'
+- 'SVGUseElementShadowRoot interface: existence and properties of interface prototype
+  object''s "constructor" property'
+- 'SVGUseElementShadowRoot interface: existence and properties of interface prototype
+  object''s @@unscopables property'
+- ShadowAnimation interface object length
+- ShadowAnimation interface object name
+- 'ShadowAnimation interface: attribute sourceAnimation'
+- 'ShadowAnimation interface: existence and properties of interface object'
+- 'ShadowAnimation interface: existence and properties of interface prototype object'
+- 'ShadowAnimation interface: existence and properties of interface prototype object''s
+  "constructor" property'
+- 'ShadowAnimation interface: existence and properties of interface prototype object''s
+  @@unscopables property'
+- Stringification of objects.animate
+- Stringification of objects.animateMotion
+- Stringification of objects.animateTransform
+- Stringification of objects.mpath
+- Stringification of objects.set
+- TimeEvent interface object length
+- TimeEvent interface object name
+- 'TimeEvent interface: attribute detail'
+- 'TimeEvent interface: attribute view'
+- 'TimeEvent interface: existence and properties of interface object'
+- 'TimeEvent interface: existence and properties of interface prototype object'
+- 'TimeEvent interface: existence and properties of interface prototype object''s
+  "constructor" property'
+- 'TimeEvent interface: existence and properties of interface prototype object''s
+  @@unscopables property'
+- 'TimeEvent interface: operation initTimeEvent(DOMString, optional Window?, optional
+  long)'
 svg/types/scripted/SVGGeometryElement.getPointAtLength-05.svg:
 - 'SVGGeometryElement.getPointAtLength: ''display'' and empty path, circle with display:
   default and an empty path'
