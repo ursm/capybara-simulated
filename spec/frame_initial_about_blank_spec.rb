@@ -162,6 +162,41 @@ RSpec.describe "a frame's initial about:blank document" do
     end
   end
 
+  # …the initial about:blank's Window kept for that navigation's document as it would be for the `src`'s own: Chrome 159 and
+  # Firefox 162. (…where the frame had no `src`, its about:blank loaded, both make another.)
+  {
+    'its location set'             => "w.location = '/second'",
+    '`location.replace()`'         => "w.location.replace('/second')",
+    '`open()` of the frame itself' => "w.open('/second', '_self')",
+    'its location set in a timer'  => "setTimeout(() => { w.location = '/second' }, 20)"
+  }.each do |how, navigate|
+    it "keeps its Window for a navigation that overtook its src's: #{how}" do
+      app = lambda {|env|
+        if env['PATH_INFO'] == '/first'
+          sleep 0.2
+          next html.('<body>first')
+        end
+        next html.('<body><script>parent.log.push(`${location.pathname} ${window.foo}`)</script>') if env['PATH_INFO'] == '/second'
+
+        html.(<<~HTML)
+          <body><script>
+            var log = [];
+            addEventListener('load', () => {
+              const f = document.createElement('iframe'); f.src = '/first'; document.body.append(f);
+              const w = f.contentWindow; w.foo = 1;
+              w.addEventListener('load', () => log.push('listener'));
+              f.onload = () => log.push('container ' + f.contentWindow.foo);
+              #{navigate};
+            });
+          </script>
+        HTML
+      }
+      session = simulated_session(app)
+      session.visit '/'
+      expect(session.evaluate_async_script('setTimeout(() => arguments[0](log), 600)')).to eq(['/second 1', 'listener', 'container 1'])
+    end
+  end
+
   # A frame of another origin, an app's embed, which is not built as it connects: read while its navigation is under way,
   # it is the initial about:blank, of the parent's origin, and the embed's document after. Chrome 156.
   it "is an embed's of another origin until its document is in" do

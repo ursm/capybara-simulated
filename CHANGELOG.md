@@ -295,6 +295,8 @@ A page that works in every browser is to work here, so what both engines do goes
 - **A response of a `text/*` type nobody knows is shown as text** (`text/markdown`, `text/yaml`, `text/x-log`), where it was
   downloaded, and one of an unknown XML type (`application/soap+xml`) is downloaded, where it made a document.
 - An `@import` whose URL does not parse has an empty `styleSheet`, and keeps its media.
+- A frame whose `src` is still loading keeps its `contentWindow`'s properties and listeners when that window's `location` is
+  set, or `open()` navigates it, as it does for the `src`'s own document.
 
 ## 1.0.0 (2026-12-20)
 
