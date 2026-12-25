@@ -319,7 +319,7 @@ RSpec.describe 'SVG DOM values' do
     JS
   end
 
-  it 'has no value for a relative length of no element, and a clone of a view box as it is now' do
+  it 'has no value for a relative length of no element, and a view box as it is now' do
     expect(js(<<~JS)).to eq(['NotSupportedError', 'NotSupportedError', [5, 6, 7, 8]])
       const l = S.createSVGLength(), svg = make('svg', {viewBox: '1 2 3 4'}), b = svg.viewBox.baseVal, out = [];
       for (const text of ['2vw', '2em']) {
@@ -327,8 +327,39 @@ RSpec.describe 'SVG DOM values' do
         out.push(name(() => l.value));
       }
       svg.setAttribute('viewBox', '5 6 7 8');
-      return [...out, box(structuredClone(b))];
+      return [...out, box(b)];
     JS
+  end
+
+  # Interfaces of their own, SVG 1.1's, where SVG 2 §4.7 has them aliases of DOMPoint, DOMRect and DOMMatrix: Chrome 159 and
+  # Firefox 162. A matrix's numbers are doubles (Chrome's; Firefox's are floats), and what one is multiplied by any
+  # DOMMatrix2DInit (Firefox's and SVG 2's; Chrome takes an SVGMatrix alone).
+  it 'has points, rects and matrices of interfaces no page makes or clones' do
+    expect(js(<<~JS)).to eq([[true, 'TypeError', '[object SVGPoint]', false, 'DataCloneError', '{}']].cycle.first(3).each_with_index.map {|(own, error, _, dom, clone, json), i| [own, error, "[object SVG#{%w[Point Rect Matrix][i]}]", dom, clone, json] })
+      return [['Point', S.createSVGPoint()], ['Rect', make('svg', {viewBox: '1 2 3 4'}).viewBox.baseVal], ['Matrix', S.createSVGMatrix()]].map(([kind, value]) => {
+        const Own = window['SVG' + kind], Dom = window['DOM' + kind];
+        return [value instanceof Own, name(() => new Own()), Object.prototype.toString.call(value), Own === Dom || value instanceof Dom,
+                name(() => structuredClone(value)), JSON.stringify(value)];
+      });
+    JS
+  end
+
+  it 'reckons with matrices and points' do
+    expect(js(<<~JS)).to eq([
+      const entries = (m) => ['a', 'b', 'c', 'd', 'e', 'f'].map((k) => +m[k].toFixed(3));
+      const m = Object.assign(S.createSVGMatrix(), {a: 1.1, b: 0.2, c: 0.3, d: 1.4, e: 5, f: 6}), p = Object.assign(S.createSVGPoint(), {x: 1, y: 2});
+      const moved = p.matrixTransform(m), flat = S.createSVGMatrix();
+      flat.a = 0;
+      return [m.scale(2), m.scaleNonUniform(2, 3), m.translate(2, 3), m.rotate(30), m.rotateFromVector(1, 2), m.flipX(), m.flipY(), m.skewX(10), m.skewY(10), m.inverse(), m.multiply(m)].map(entries).concat([
+        [+moved.x.toFixed(3), +moved.y.toFixed(3), moved instanceof SVGPoint], p.matrixTransform({e: 5}).x,
+        name(() => flat.inverse()), name(() => m.rotateFromVector(0, 0)), name(() => { m.a = NaN; }), name(() => { p.x = Infinity; }), entries(m)
+      ]);
+    JS
+      [2.2, 0.4, 0.6, 2.8, 5, 6], [2.2, 0.4, 0.9, 4.2, 5, 6], [1.1, 0.2, 0.3, 1.4, 8.1, 10.6], [1.103, 0.873, -0.29, 1.112, 5, 6],
+      [0.76, 1.342, -0.85, 0.447, 5, 6], [-1.1, -0.2, 0.3, 1.4, 5, 6], [1.1, 0.2, -0.3, -1.4, 5, 6], [1.1, 0.2, 0.494, 1.435, 5, 6],
+      [1.153, 0.447, 0.3, 1.4, 5, 6], [0.946, -0.135, -0.203, 0.743, -3.514, -3.784], [1.27, 0.5, 0.75, 2.02, 12.3, 15.4],
+      [6.7, 9, true], 6, 'InvalidStateError', 'InvalidAccessError', 'TypeError', 'TypeError', [1.1, 0.2, 0.3, 1.4, 5, 6]
+    ])
   end
 
   it 'reads as it does under a page that changes the prototype of objects' do
@@ -344,6 +375,18 @@ RSpec.describe 'SVG DOM values' do
   end
 
   # Where both engines depart from the text.
+  # (…of more digits than are written)
+  it 'writes a value that differs from the one the attribute has, though it would be written alike' do
+    expect(js(<<~JS)).to eq([['123457', 123457], ['123457,0 1,1', 123456], ['translate(123457)', 123457], ['1', 1]])
+      const r = add('rect', {width: '123456.789', height: 1}), p = add('polygon', {points: '123456.7 0 1 1'}), g = add('g', {transform: 'translate(123456.7 0)'}), near = add('rect', {width: '1.0000004', height: 1});
+      r.width.baseVal.value = 123457;
+      p.points[0].x = 123457;
+      g.transform.baseVal[0].setTranslate(123457, 0);
+      near.width.baseVal.value = 1;
+      return [[r.getAttribute('width'), r.getBBox().width], [p.getAttribute('points'), p.getBBox().width], [g.getAttribute('transform'), g.getCTM().e], [near.getAttribute('width'), near.cloneNode().width.baseVal.value]];
+    JS
+  end
+
   it 'keeps the unit of a value set, an angle that is one, and takes `auto` for one' do
     expect(js(<<~JS)).to eq(['2.5em', '1grad', '10deg', 'auto', 1, ['width'], %w[left right]])
       const r = add('rect', {width: '1em'}), m = make('marker', {orient: '100grad'}), a = m.orientAngle.baseVal;
@@ -368,6 +411,29 @@ RSpec.describe 'SVG DOM values' do
       out.push(seen.takeRecords().map((record) => record.attributeName));
       const path = make('textPath'), sides = [SVGTextPathElement.TEXTPATH_SIDETYPE_LEFT, SVGTextPathElement.TEXTPATH_SIDETYPE_RIGHT];
       return [...out, sides.map((side) => { path.side.baseVal = side; return path.getAttribute('side'); })];
+    JS
+  end
+
+  # (…the attribute keeps its spelling, as Firefox has it, where Chrome writes its own with no mutation told; where it had
+  # none of the value, or a bad one, SVG 2's text has it written, as Firefox does and Chrome does with no mutation told)
+  it 'leaves an attribute as it is spelled where its value is set to what it is' do
+    expect(js(<<~JS)).to eq([[]] * 11 + [['matrix(1, 0, 0, 1, 1, 2)'], ['0'], ['0'], ['0 0 0 0']])
+      const zero = (e) => { e.width.baseVal.value = 0; };
+      return [
+        ['rect', {width: ' 5.0 '}, (e) => { e.width.baseVal.value = 5; }], ['rect', {width: '5.0PX'}, (e) => { e.width.baseVal.valueAsString = '5px'; }],
+        ['stop', {offset: '50%'}, (e) => { e.offset.baseVal = 0.5; }], ['feTurbulence', {numOctaves: '+3'}, (e) => { e.numOctaves.baseVal = 3; }],
+        ['svg', {viewBox: '0, 0,10 10'}, (e) => { e.viewBox.baseVal.x = 0; }], ['svg', {preserveAspectRatio: 'xMidYMid'}, (e) => { e.preserveAspectRatio.baseVal.align = 6; }],
+        ['polygon', {points: '1 2 3 4'}, (e) => { e.points[0].x = 1; }], ['g', {transform: 'translate(1,2)'}, (e) => e.transform.baseVal[0].setTranslate(1, 2)],
+        ['text', {x: '1,2'}, (e) => { e.x.baseVal[0].value = 1; }], ['marker', {orient: '45.0'}, (e) => { e.orientAngle.baseVal.value = 45; }],
+        ['feGaussianBlur', {stdDeviation: '3,3'}, (e) => { e.setStdDeviation(3, 3); }],
+        ['g', {transform: 'translate(1,2)'}, (e) => { e.transform.baseVal[0].matrix.e = 1; }], ['rect', {width: 'bad'}, zero], ['rect', {}, zero],
+        ['svg', {viewBox: '1 2'}, (e) => { e.viewBox.baseVal.x = 0; }]
+      ].map(([tag, attrs, change]) => {
+        const e = make(tag, attrs), seen = new MutationObserver(() => {});
+        seen.observe(e, {attributes: true});
+        change(e);
+        return seen.takeRecords().map((record) => e.getAttribute(record.attributeName));
+      });
     JS
   end
 

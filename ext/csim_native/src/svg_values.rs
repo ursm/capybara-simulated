@@ -3,14 +3,9 @@
 // and the one a rect's `width` or a marker's `orient` has. An attribute that is not of its grammar is the empty list, or its
 // initial value, as it is to Chrome and Firefox.
 
-use crate::dom::{f64_arg, f64_array, realm, realm_id, register, NodeId};
+use crate::dom::{f64_arg, f64_array, realm, realm_id, register};
 use crate::svg_geometry::{number_list, then, transform_functions, Affine, Axis, TransformFunction, IDENTITY};
-use cssparser::{Parser, ParserInput};
-use style::stylesheets::CssRuleType;
-use style::values::specified::calc::{AllowAnchorPositioningFunctions, CalcNode, Leaf};
-use style::values::specified::length::NoCalcLength;
-use style_traits::values::specified::AllowedNumericType;
-use style_traits::ToCss as _;
+use crate::svg_lengths::{absolute, dimension, length, Lengths, Math, UNITS};
 
 // An SVGTransform's numbers, flat: its type (`SVG_TRANSFORM_*`), its angle, the centre it turns about, its matrix.
 const TRANSFORM_NUMBERS: usize = 10;
@@ -78,32 +73,8 @@ fn transform_text(t: &[f64]) -> String {
     }
 }
 
-// The units a length of these lists has: those SVGLength numbers from 1 (`SVG_LENGTHTYPE_*`, a number's none), and after
-// them the ones it knows no number of: the rest of CSS's (Values 4 §6), but for a container's.
-const UNITS: [&str; 45] = [
-    "", "%", "em", "ex", "px", "cm", "mm", "in", "pt", "pc", "q", "ch", "cap", "ic", "lh", "rem", "rex", "rch", "rcap", "ric", "rlh",
-    "vw", "vh", "vi", "vb", "vmin", "vmax", "svw", "svh", "svi", "svb", "svmin", "svmax", "lvw", "lvh", "lvi", "lvb", "lvmin", "lvmax",
-    "dvw", "dvh", "dvi", "dvb", "dvmin", "dvmax",
-];
 // …and an angle's, `SVG_ANGLETYPE_*` as far as those go.
 const ANGLE_UNITS: [&str; 5] = ["", "deg", "rad", "grad", "turn"];
-// A length as [its number, its unit's place in `UNITS`], and so any dimension by its table of units.
-fn length(s: &str) -> Option<[f64; 2]> {
-    dimension(s, &UNITS)
-}
-fn dimension(s: &str, units: &[&str]) -> Option<[f64; 2]> {
-    let digits = s.len() - s.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '+' | '-' | '.')).len();
-    // (…an exponent of digits alone: `3em` is three ems)
-    let exponent = s[digits..].strip_prefix(['e', 'E']).map_or(0, |rest| {
-        let unsigned = rest.strip_prefix(['+', '-']).unwrap_or(rest);
-        let count = unsigned.len() - unsigned.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-        if count == 0 { 0 } else { 1 + rest.len() - unsigned.len() + count }
-    });
-    let (number, unit) = s.split_at(digits + exponent);
-    let at = units.iter().position(|u| u.eq_ignore_ascii_case(unit))?;
-    let numbers = number_list(number)?;
-    (numbers.len() == 1).then(|| [numbers[0], at as f64])
-}
 fn lengths(s: &str) -> Option<Vec<f64>> {
     let s = s.trim_ascii();
     if s.is_empty() {
@@ -122,57 +93,6 @@ fn integers(s: &str) -> Option<Vec<f64>> {
     let numbers = number_list(s).filter(|_| s.chars().all(of_digits))?;
     Some(numbers.iter().map(|n| n.clamp(f64::from(i32::MIN), f64::from(i32::MAX))).collect())
 }
-// A length that is a math function (`calc()`, `min()` …: CSS Values 4 §10), a number's too: as it is written, and the user
-// units it comes to, each length and percentage in it `px` of a number and its unit's place in `UNITS`.
-struct Math(CalcNode);
-impl Math {
-    fn of(text: &str) -> Option<Self> {
-        let text = text.trim_ascii();
-        // (…no value of a function has one that is no math function's)
-        text.ends_with(')').then_some(())?;
-        let url = crate::cssom_decl::url_data("");
-        let context = crate::cssom_decl::rule_context(&url, CssRuleType::Style, false);
-        let parsed = |number: bool| {
-            let mut input = ParserInput::new(text);
-            let mut parser = Parser::new(&mut input);
-            let location = parser.current_source_location();
-            let name = parser.expect_function().ok()?.clone();
-            let function = CalcNode::math_function(&context, &name, location).ok()?;
-            let node = if number {
-                CalcNode::parse_number(&context, &mut parser, AllowedNumericType::All, function).ok()?.node
-            } else {
-                CalcNode::parse_length_or_percentage(&context, &mut parser, AllowedNumericType::All, function, AllowAnchorPositioningFunctions::No).ok()?.0.node
-            };
-            // (…nor is one of a unit or a function nothing here resolves: a container's, a sibling's)
-            Some(Self(node)).filter(|math| parser.is_exhausted() && math.px(|number, _| Some(number)).is_some())
-        };
-        parsed(false).or_else(|| parsed(true))
-    }
-    fn text(&self) -> String {
-        self.0.to_css_string()
-    }
-    fn px(&self, mut px: impl FnMut(f64, usize) -> Option<f64>) -> Option<f64> {
-        let mut user_units = |number: f32, unit: &str| {
-            let at = UNITS.iter().position(|u| *u == unit).ok_or(())?;
-            // (…a number that is none 0, and an infinite one the greatest: CSS Values 4 §10.9)
-            let number = if number.is_nan() { 0.0 } else { f64::from(number).clamp(f64::from(f32::MIN), f64::from(f32::MAX)) };
-            Ok(Leaf::Length(NoCalcLength::from_px((px(number, at).ok_or(())?) as f32)))
-        };
-        let resolved = self.0.resolve_map(|leaf| match leaf {
-            Leaf::Number(_) => Ok(leaf.clone()),
-            Leaf::Length(l) => user_units(l.unitless_value(), l.unit()),
-            Leaf::Percentage(p) => user_units(p.get() * 100.0, "%"),
-            _ => Err(()),
-        });
-        match resolved.ok()? {
-            Leaf::Length(l) => Some(f64::from(l.unitless_value())),
-            Leaf::Number(n) => Some(f64::from(n.value())),
-            _ => None,
-        }
-        .map(|px: f64| px.clamp(f64::from(f32::MIN), f64::from(f32::MAX)))
-    }
-}
-
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
     register(scope, ns, "svgPoints", points_op);
     register(scope, ns, "svgPointsText", points_text_op);
@@ -294,26 +214,30 @@ fn axis_arg(scope: &mut v8::PinScope<'_, '_>, axis: v8::Local<'_, v8::Value>) ->
     }
 }
 fn unit_px(scope: &mut v8::PinScope<'_, '_>, element: v8::Local<'_, v8::Value>, unit: usize, axis: Axis) -> Option<f64> {
-    let id = crate::node_handle::node_arg(scope, element);
-    let cid = realm_id(scope);
-    match UNITS.get(unit).copied()? {
-        "%" => {
-            let id = id?;
-            crate::walk_ops::lay_out_realm(scope, cid).ok()?;
-            crate::svg_geometry::percent_in(realm(scope, cid), id, axis)
-        }
-        unit if FONT_UNITS.contains(&unit) => {
-            let id = id?;
-            crate::sheet_feed::styled_realm(scope, cid).ok()?;
-            font_unit_px(scope, element, id, unit)
-        }
-        unit if unit.contains('v') => {
-            let id = id?;
-            crate::sheet_feed::styled_realm(scope, cid).ok()?;
-            viewport_unit_px(scope, id, unit)
-        }
-        unit => crate::svg_geometry::unit_px(unit, None, 0.0),
+    let unit = UNITS.get(unit).copied()?;
+    if let Some(px) = absolute(unit) {
+        return Some(px);
     }
+    let id = crate::node_handle::node_arg(scope, element)?;
+    let cid = realm_id(scope);
+    if unit == "%" {
+        crate::walk_ops::lay_out_realm(scope, cid).ok()?;
+        return crate::svg_geometry::percent_in(realm(scope, cid), id, axis);
+    }
+    if unit.starts_with('r') {
+        let doc = crate::dom::node_document(scope, id)?;
+        crate::scroll_boxes::document_element(realm(scope, cid), doc)?;
+    } else if !unit.contains('v') && !realm(scope, cid).is_connected(id) {
+        return None;
+    }
+    crate::font_resolve::with_style_faces(scope, cid, |scope| {
+        crate::rendered::ask_engine(scope, id, |engine, arena, now| {
+            let style = engine.computed_style(arena, id, None, now);
+            Lengths::new(arena, style.as_deref()).unit(unit)
+        })
+        .flatten()
+        .flatten()
+    })
 }
 // __dom.svgMathText(text) -> the math function a length is, as it is written; null for text that is none.
 fn math_text_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
@@ -341,46 +265,6 @@ fn angle_unit_text_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallba
     let at = args.get(0).uint32_value(scope).unwrap_or(0) as usize;
     set_text(scope, &mut rv, ANGLE_UNITS.get(at).copied().unwrap_or_default());
 }
-const FONT_UNITS: [&str; 12] = ["em", "ex", "ch", "cap", "ic", "lh", "rem", "rex", "rch", "rcap", "ric", "rlh"];
-// …of a unit of `id`'s font's, or of its root element's (`rem` …), as either is with no `zoom`; none where it is in no
-// document, or that has no root element.
-fn font_unit_px(scope: &mut v8::PinScope<'_, '_>, element: v8::Local<'_, v8::Value>, id: NodeId, unit: &str) -> Option<f64> {
-    let cid = realm_id(scope);
-    let root = unit.starts_with('r');
-    if root {
-        let doc = crate::dom::node_document(scope, id)?;
-        crate::scroll_boxes::document_element(realm(scope, cid), doc)?;
-    } else if !realm(scope, cid).is_connected(id) {
-        return None;
-    }
-    let font = crate::canvas_state::font_base(scope, element, root);
-    let px = match unit.strip_prefix('r').unwrap_or(unit) {
-        "em" => font.size,
-        "ex" => font.ex,
-        "ch" => font.ch,
-        "cap" => font.cap,
-        "ic" => font.ic,
-        _ => font.line,
-    };
-    Some(px / font.zoom)
-}
-// …and of the viewport's, which is the small, the large and the dynamic one; none for another's.
-fn viewport_unit_px(scope: &mut v8::PinScope<'_, '_>, id: NodeId, unit: &str) -> Option<f64> {
-    let side = ["sv", "lv", "dv", "v"].iter().find_map(|prefix| unit.strip_prefix(prefix))?;
-    let [w, h] = crate::viewport::here(scope);
-    let cid = realm_id(scope);
-    let vertical = crate::style::primary_style(realm(scope, cid), id).is_some_and(|s| s.writing_mode.is_vertical());
-    let size = match side {
-        "w" => w,
-        "h" => h,
-        "i" => if vertical { h } else { w },
-        "b" => if vertical { w } else { h },
-        "min" => w.min(h),
-        _ => w.max(h),
-    };
-    Some(size / 100.0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -433,23 +317,5 @@ mod tests {
         let angle = |s: &str| dimension(s, &ANGLE_UNITS);
         assert_eq!((angle("5"), angle("-.5Rad"), angle("1turn")), (Some([5.0, 0.0]), Some([-0.5, 2.0]), Some([1.0, 4.0])));
         assert_eq!((angle("5px"), angle(""), angle("5 deg"), angle("auto")), (None, None, None, None));
-    }
-    #[test]
-    fn reads_a_length_that_is_a_math_function() {
-        // (…an em 20 user units, a percent 2)
-        let px = |number: f64, unit: usize| match UNITS[unit] {
-            "px" => Some(number),
-            "em" => Some(number * 20.0),
-            "%" => Some(number * 2.0),
-            _ => None,
-        };
-        let read = |s: &str| Math::of(s).map(|m| (m.text(), m.px(px)));
-        let math = |text: &str, px: f64| Some((text.to_owned(), Some(px)));
-        assert_eq!(read(" calc( 50% + 10px ) "), math("calc(50% + 10px)", 110.0));
-        assert_eq!((read("min(1em, 5px)"), read("calc(-5px)"), read("calc(3 * 2)")), (math("min(1em, 5px)", 5.0), math("calc(-5px)", -5.0), math("calc(6)", 6.0)));
-        assert_eq!(read("calc(1em + 1vw)").and_then(|(_, px)| px), None);
-        for bad in ["calc(1px + 2deg)", "calc(5px + 3)", "calc(5px) 3", "calc(5px", "var(--x)", "env(x)", "10px", "auto", "", "calc(1cqw)", "calc(1px * sibling-index())"] {
-            assert!(Math::of(bad).is_none(), "{bad}");
-        }
     }
 }

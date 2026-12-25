@@ -1873,7 +1873,7 @@ impl RealmArena {
     // …and one the style engine RESTYLED: stamped, as a write is, and marked to be laid out again with its subtree — the
     // engine decides what a class, a state or a sheet reaches.
     pub(crate) fn note_restyled(&self, id: NodeId) {
-        self.stamp_change(id);
+        if crate::svg_geometry::only_drawn(self, id, None) { self.boxes_moved() } else { self.stamp_change(id) }
         self.mark_shown(1);
     }
     // The style text `css` is the realm's: what it may ask of a page that asks nothing of it otherwise.
@@ -1945,9 +1945,17 @@ impl RealmArena {
         self.mutations += 1;
         self.get_mut_quietly(id)
     }
-    // …the write of the attribute `name`.
+    // …the write of the attribute `name`: no layout walk's to read where an `<svg>` only draws by it.
     fn get_mut_attribute(&mut self, id: NodeId, name: &str) -> Option<&mut NodeData> {
-        if attribute_reads_state(name) { self.get_mut(id) } else { self.get_mut_styled(id) }
+        if !attribute_reads_state(name) {
+            self.get_mut_styled(id)
+        } else if crate::svg_geometry::only_drawn(self, id, Some(name)) {
+            self.mutations += 1;
+            self.boxes_moved();
+            self.get_mut_quietly(id)
+        } else {
+            self.get_mut(id)
+        }
     }
     // The element `id`'s namespace prefix becomes `prefix` (and its exact units `units`, where it carries a lone
     // surrogate).
@@ -3970,6 +3978,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::character_data::install(scope, ns);
     crate::element_references::install(scope, ns);
     crate::svg_geometry::install(scope, ns);
+    crate::svg_text::install(scope, ns);
     crate::svg_values::install(scope, ns);
     crate::cloning::install(scope, ns);
     crate::range_contents::install(scope, ns);

@@ -38,6 +38,11 @@ impl Viewport {
     pub(crate) fn size(&self) -> [f64; 2] {
         self.window.unwrap_or(SCREEN)
     }
+    // Whether it is a frame's whose container is not rendered, `display: none` or in what is: nothing of its document is
+    // laid out, or drawn, or has a box — its style computed all the same (Chrome; Firefox gives it no style either).
+    pub(crate) fn unrendered(&self) -> bool {
+        self.given == Some(None)
+    }
     // (…the size before a first change, where no resize steps took one: a resize before any rendering update is a resize
     // all the same)
     fn hold_baseline(&mut self) {
@@ -77,7 +82,7 @@ impl Viewport {
     // rendered has no viewport to have been resized (Chrome and Firefox: no `resize` as one is hidden, one as it is shown
     // again at another size).
     fn resize_steps(&mut self) -> bool {
-        if self.given == Some(None) {
+        if self.unrendered() {
             return false;
         }
         let size = self.size();
@@ -234,8 +239,18 @@ fn give_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
     let realm = crate::dom::realm(scope, cid);
     realm.window_viewport.given_in = given_in;
     let was = realm.window_viewport.size();
+    let shown = realm.window_viewport.given.flatten().is_some();
     let moved = realm.window_viewport.give(size);
     media_moved(realm, was);
+    // (…and what is laid out in it, or read of what is rendered there, with any of the two: its size, or that it has none)
+    if moved {
+        realm.generations.bump(crate::dom::GEN_DIRTY);
+    }
+    // (…its animations canceled as it is hidden, whatever is read of it, for new ones to start as it is shown again: Chrome and
+    // Firefox. What the flush threw is the script's to see)
+    if shown && size.is_none() && crate::dom::flush_style(scope, cid).is_err() {
+        return;
+    }
     rv.set_bool(moved);
 }
 

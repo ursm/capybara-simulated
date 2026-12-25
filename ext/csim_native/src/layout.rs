@@ -5450,47 +5450,11 @@ fn soft_hyphen_width(run: &Run) -> Option<f64> {
 //   (UAX #29), and a ZWJ joins a cluster only from a pictograph — through any Extend after it — to a pictograph
 //   (GB11): `🏳️‍🌈` and `👩🏽‍💻` stay whole there, `c‍d` breaks.
 fn break_unit_len(text: &[u16], u: usize, end: usize, per_char: bool, grapheme: bool) -> usize {
-    // A PAIRED high surrogate is two units; an unpaired one is a lone unit, exactly as `measure_run` slices it
-    // (a disagreement there would measure a slice the break did not cut).
-    let cp_len = |i: usize| {
-        let paired = (0xD800u16..=0xDBFF).contains(&text[i])
-            && i + 1 < end
-            && (0xDC00u16..=0xDFFF).contains(&text[i + 1]);
-        if paired { 2 } else { 1 }
-    };
-    let cp_at = |i: usize| -> u32 {
-        match (text[i], text.get(i + 1)) {
-            (h @ 0xD800..=0xDBFF, Some(&l @ 0xDC00..=0xDFFF)) if i + 1 < end => 0x10000 + (((h as u32) - 0xD800) << 10) + ((l as u32) - 0xDC00),
-            (c, _) => c as u32,
-        }
-    };
-    let pict = crate::unicode::is_extended_pictographic;
-    // One character and what attaches to it — and, across a joiner, what the breaking at hand joins.
-    let cluster = |at: usize| -> usize {
-        let mut pictograph = pict(cp_at(at));
-        let mut p = at + cp_len(at);
-        let mut after_zwj = false;
-        while p < end {
-            let c = cp_at(p);
-            if after_zwj {
-                if grapheme && !(pictograph && pict(c)) {
-                    break;
-                }
-                pictograph = pict(c);
-                after_zwj = false;
-            } else if c == 0x200D {
-                after_zwj = true;
-            } else if !attaches(c) {
-                break;
-            }
-            p += cp_len(p);
-        }
-        p
-    };
+    let cluster = |at: usize| cluster_end(text, at, end, grapheme);
     // (…with the ideographic spaces after it, and the marks after those that no line starts with)
     let with_spaces = |mut e: usize| {
         let mut spaced = text[e - 1] == IDEOGRAPHIC_SPACE;
-        while e < end && (text[e] == IDEOGRAPHIC_SPACE || spaced && crate::unicode::line_break_glues(IDEOGRAPHIC_SPACE.into(), cp_at(e))) {
+        while e < end && (text[e] == IDEOGRAPHIC_SPACE || spaced && crate::unicode::line_break_glues(IDEOGRAPHIC_SPACE.into(), code_point(text, e, end))) {
             spaced = true;
             e = cluster(e);
         }
@@ -5505,9 +5469,9 @@ fn break_unit_len(text: &[u16], u: usize, end: usize, per_char: bool, grapheme: 
         // whatever the punctuation's own rules glue to it: `c.` is one unit, and so is `(c` (`line_break_glues`).
         let mut e = first;
         if !grapheme {
-            let mut base = cp_at(u);
-            while e < end && crate::unicode::line_break_glues(base, cp_at(e)) {
-                base = cp_at(e);
+            let mut base = code_point(text, u, end);
+            while e < end && crate::unicode::line_break_glues(base, code_point(text, e, end)) {
+                base = code_point(text, e, end);
                 e = cluster(e);
             }
         }
@@ -5518,6 +5482,45 @@ fn break_unit_len(text: &[u16], u: usize, end: usize, per_char: bool, grapheme: 
         e = cluster(e);
     }
     with_spaces(e) - u
+}
+// The code point at `text[at]`, before `end` — a PAIRED surrogate's, or the unit itself.
+fn code_point(text: &[u16], at: usize, end: usize) -> u32 {
+    match (text[at], text.get(at + 1)) {
+        (h @ 0xD800..=0xDBFF, Some(&l @ 0xDC00..=0xDFFF)) if at + 1 < end => 0x10000 + (((h as u32) - 0xD800) << 10) + ((l as u32) - 0xDC00),
+        (c, _) => c as u32,
+    }
+}
+// Where the character at `at` ends, with what attaches to it — and, across a joiner, with what the breaking at hand joins
+// (`break_unit_len`). An unpaired high surrogate is a lone unit, exactly as `measure_run` slices it (a disagreement there
+// would measure a slice the break did not cut).
+pub(crate) fn cluster_end(text: &[u16], at: usize, end: usize, grapheme: bool) -> usize {
+    let pict = crate::unicode::is_extended_pictographic;
+    let len = |cp: u32| if cp > 0xFFFF { 2 } else { 1 };
+    let first = code_point(text, at, end);
+    let mut pictograph = pict(first);
+    let mut p = at + len(first);
+    let mut after_zwj = false;
+    // (…a flag's two letters, UAX #29 GB12)
+    if grapheme && p < end && [first, code_point(text, p, end)].iter().all(|c| (0x1F1E6..=0x1F1FF).contains(c)) {
+        p += 2;
+    }
+    while p < end {
+        let c = code_point(text, p, end);
+        if after_zwj {
+            if grapheme && !(pictograph && pict(c)) {
+                break;
+            }
+            pictograph = pict(c);
+            after_zwj = false;
+        } else if c == 0x200D {
+            after_zwj = true;
+        } else if !(attaches(c) || grapheme && matches!(c, 0x0E33 | 0x0EB3) && (0x0E00..=0x0EFF).contains(&first)) {
+            // (…a Thai or a Lao AM, whose mark goes on the letter before it, in a grapheme cluster: GB9a)
+            break;
+        }
+        p += len(c);
+    }
+    p
 }
 // Whether `cp` attaches to the character before it, never a break unit of its own (UAX #14 LB9, UAX #29 GB9): a
 // combining mark, a variation selector, an emoji modifier, a tag character.

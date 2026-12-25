@@ -427,7 +427,7 @@ fn visible_targets(scope: &mut v8::PinScope<'_, '_>, targets: &[NodeId]) -> Vec<
     }
     let mut shown = Vec::new();
     for (r, list) in by_realm {
-        shown.extend(crate::hit_test::painting_in(scope, r, |p| list.into_iter().filter(|&t| p.visible(t)).collect::<Vec<_>>()).unwrap_or_default());
+        shown.extend(crate::hit_test::painting_in(scope, r, |p| list.iter().copied().filter(|&t| p.visible(t)).collect::<Vec<_>>()).unwrap_or_default());
     }
     shown
 }

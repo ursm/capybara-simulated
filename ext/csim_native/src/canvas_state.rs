@@ -702,34 +702,11 @@ fn styled_element(scope: &mut v8::PinScope<'_, '_>, canvas: v8::Local<'_, v8::Va
 fn current_color(scope: &mut v8::PinScope<'_, '_>, canvas: v8::Local<'_, v8::Value>) -> String {
     read_style(scope, canvas, false, |_, _, s| style_traits::ToCss::to_css_string(&s.get_inherited_text().color)).unwrap_or_else(|| "black".into())
 }
-// …its font, which the relative units of a `font` — and of an SVGLength (svg_values.rs) — resolve against (`FontBase`):
-// its size, and its line height and the metrics of its face as the style engine computes `lh`, `ex`, `ch`, `cap` and `ic`
-// by, with their fallbacks (style_fonts.rs: `normal` the line box's, `cap` the ascent, `ic` 1em). Where it has none — an
+// …its font, which the relative units of a `font` resolve against (style_fonts.rs `figures`). Where it has none — an
 // OffscreenCanvas, an element of no style, and for that its root too — the default font, 10px sans-serif (HTML
 // §4.12.5.1.4), measured the same way by the face its text would be drawn in.
 pub(crate) fn font_base(scope: &mut v8::PinScope<'_, '_>, canvas: v8::Local<'_, v8::Value>, root: bool) -> FontBase {
-    use style::values::computed::font::QueryFontMetricsFlags;
-    let read = |scope: &mut v8::PinScope<'_, '_>| {
-        read_style(scope, canvas, root, |engine, arena, style| {
-            let f = style.get_font();
-            let length = f.font_size.computed_size();
-            let size = f64::from(length.px());
-            // (…none where the face is not resolved yet, which style_fonts.rs then gives no x-height or line height for either)
-            arena.faces.with(|faces| faces.for_metrics(crate::walk::face_key(f)))?;
-            let line = f64::from(engine.line_height(f).px());
-            let metrics = engine.font_metrics(f, length, QueryFontMetricsFlags::NEEDS_CH | QueryFontMetricsFlags::NEEDS_IC);
-            let px = |l: style::values::computed::Length| f64::from(l.px());
-            Some(FontBase {
-                size,
-                line,
-                ex: px(metrics.x_height_or_default(length)),
-                ch: px(metrics.zero_advance_measure_or_default(length, false)),
-                cap: px(metrics.cap_height_or_default()),
-                ic: px(metrics.ic_width_or_default(length)),
-                zoom: f64::from(style.effective_zoom.value()),
-            })
-        })
-    };
+    let read = |scope: &mut v8::PinScope<'_, '_>| read_style(scope, canvas, root, |_, arena, style| crate::style_fonts::figures(&arena.faces, style));
     // (…a face the engine has not been told of resolved, as a style flush has them be, and asked again — by the realm the
     // element is of, whose bindings fetch and settle its faces: font_resolve.rs `teach_style_faces`)
     let mut base = read(scope);

@@ -631,4 +631,175 @@ RSpec.describe 'SVG geometry' do
     JS
     expect(s.has_button?('AA')).to be(false)
   end
+
+  # An attribute that is no CSS property is of the units one is: a line's, a text's, a `<use>`'s, beside a rect's `width` and
+  # the SVG DOM's `value`. Chrome 159's figures; Firefox 162 takes no `vi`, `vb`, nor small, large or dynamic viewport's
+  # unit in such an attribute, where the text (CSS Values 4 §6.1) has them, and its own metrics of a face are Chrome's.
+  it 'resolves the lengths of attributes by the font, the root and the viewport' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!DOCTYPE html><html style="font-size:20px"><meta charset=utf-8><body style="margin:0;font:18px/1.5 serif">
+      <svg id=s width=400 height=300 style="font-size:30px;font-family:sans-serif"></svg><svg width=0 height=0><rect id=q width=10 height=10 /></svg>
+      <script>
+        const make = (tag, attrs, into = s) => {
+          const e = into.appendChild(document.createElementNS('http://www.w3.org/2000/svg', tag));
+          for (const k in attrs) e.setAttribute(k, attrs[k]);
+          return e;
+        };
+        const round = (n) => +n.toFixed(2);
+        const figures = (unit) => {
+          const line = make('line', {x2: `2${unit}`, y2: `4${unit}`}), box = line.getBoundingClientRect();
+          const text = make('text', {x: `1${unit}`, dx: `1${unit}`}), use = make('use', {x: `2${unit}`, href: '#q'}), inner = make('svg', {width: `2${unit}`, height: 9});
+          text.textContent = 'A';
+          make('rect', {width: '100%', height: 9}, inner);
+          const all = [line.x2.baseVal.value, box.width, box.height / 2, text.getBBox().x, use.getBBox().x, inner.getBBox().width, make('rect', {width: `2${unit}`, height: 1}).getBBox().width];
+          return [...new Set(all.map(round))];
+        };
+      </script>
+    HTML
+    s.visit '/'
+    figures = {
+      'em' => 60, 'ex' => 31.7, 'ch' => 33.37, 'cap' => 41.28, 'ic' => 60, 'lh' => 90, 'rem' => 40, 'rex' => 18.36, 'rch' => 20, 'rcap' => 26.19, 'ric' => 40, 'rlh' => 46,
+      'vw' => 20.48, 'vh' => 15.36, 'vi' => 20.48, 'vb' => 15.36, 'vmin' => 15.36, 'vmax' => 20.48, 'svw' => 20.48, 'lvh' => 15.36, 'dvmin' => 15.36, 'cm' => 75.59, 'Q' => 1.89, 'pt' => 2.67
+    }
+    expect(figures.keys.to_h {|unit| [unit, s.evaluate_script("figures('#{unit}')")] }).to eq(figures.transform_values {|px| [px] })
+    # (…and of a math function, by a face nothing on the page is in)
+    expect(s.evaluate_script(<<~JS)).to eq([70, 26.4])
+      (() => {
+        const width = (x2, style = '') => round(make('line', {x2, style}).getBoundingClientRect().width);
+        return [width('calc(2em + 10px)'), width('2ch', 'font-family: monospace; font-size: 22px')];
+      })()
+    JS
+  end
+
+  # A `<use>`'s `x` and `y` are CSS's to give, where its `width` and `height`, and an inner `<svg>`'s and a `<symbol>`'s all
+  # four, are read off the attributes alone: Chrome 159 and Firefox 162, where SVG 2 §7 has the properties give each — and
+  # a `<symbol>`'s own geometry is that of the viewport it makes.
+  it 'places what is used by its style, and sizes it by its attributes' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!DOCTYPE html><meta charset=utf-8><body style="margin:0">
+      <svg width=400 height=300><symbol id=y viewBox="0 0 10 10"><rect width=10 height=10 /></symbol><svg id=v viewBox="0 0 10 10" width=30 height=30><rect width=10 height=10 /></svg>
+      <symbol id=own transform="translate(5,5)" width=50 height=50 x=9 y="10%" viewBox="0 0 10 10"><rect width=10 height=10 /></symbol>
+      <use id=a href="#y" style="x:50px;y:20px;width:40px;height:20px"/><use id=b href="#v" style="width:60px;height:60px"/>
+      <use id=c href="#y" x=5 width=20 height=20 style="x:70px;width:auto;height:50%"/><use id=d href="#y" width=20 height=20 style="x:calc(10% + 1em)"/>
+      <use id=e href="#own"/><use id=f href="#own" x=3 width=20 height="50%"/>
+      <svg id=g x=5 y=6 width=20 height=30 style="x:0;y:0px;width:auto;height:50px"><rect id=h width="100%" height="100%"/></svg></svg>
+    HTML
+    s.visit '/'
+    got = s.evaluate_script(<<~JS)
+      Object.fromEntries([...'abcdefh'].map((id) => {
+        const b = document.getElementById(id).getBBox();
+        return [id, [b.x, b.y, b.width, b.height]];
+      }))
+    JS
+    expect(got).to eq(
+      'a' => [100, 20, 300, 300], 'b' => [0, 0, 30, 30], 'c' => [70, 0, 20, 20], 'd' => [56, 0, 20, 20],
+      'e' => [14, 35, 50, 50], 'f' => [17, 100, 20, 20], 'h' => [0, 0, 20, 30]
+    )
+    expect(s.evaluate_script("(({x, y}) => [x, y])(document.getElementById('h').getBoundingClientRect())")).to eq([5, 6])
+  end
+
+  # What an `<svg>` draws in its box is no layout walk's to read: moving it lays nothing out again — but where a
+  # `<foreignObject>`'s content is laid out at what is written, or a `<text>`'s font is.
+  it 'moves a shape with no layout, and a foreign object with one', engine_global: true do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!DOCTYPE html><meta charset=utf-8><style>body{margin:0;font:16px sans-serif} .big{font-size:40px;font-family:serif} .far{x:90px}</style>
+      <svg width=400 height=300><g id=g><rect id=r width="10%" height=10 /><text id=t y=20>abc</text></g><use id=u href="#r"/></svg>
+      <script>
+        const find = (id) => document.getElementById(id);
+        const left = (id) => find(id).getBoundingClientRect().x;
+        // The walks a change has, and where it leaves `id`.
+        const after = (change, id = 'r') => {
+          left(id);
+          const before = RustyRacer.steps.layoutPasses();
+          change();
+          const at = left(id);
+          return [at, RustyRacer.steps.layoutPasses() - before];
+        };
+      </script>
+    HTML
+    s.visit '/'
+    expect(s.evaluate_script(<<~JS)).to eq([[30, 0], [50, 0], [35, 0], [110, 0], [7, 0], [27, 0]])
+      [after(() => find('r').setAttribute('x', 30)), after(() => find('g').setAttribute('transform', 'translate(20)')),
+       after(() => find('u').setAttribute('x', 5), 'u'), after(() => find('r').setAttribute('class', 'far')),
+       after(() => { find('g').removeAttribute('transform'); find('t').setAttribute('x', 7); }, 't'),
+       after(() => { find('g').style.transform = 'translate(20px)'; }, 't')]
+    JS
+    expect(s.evaluate_script(<<~JS)).to eq([[80, 90], [true, 20, 30], [true, 40, 30]])
+      (() => {
+        const width = () => find('t').getBoundingClientRect().width, was = width();
+        find('t').setAttribute('class', 'big');
+        const text = [Math.round(find('t').getBBox().height) > 40 && width() > 2 * was];
+        const g = find('g'), object = document.createElementNS('http://www.w3.org/2000/svg', 'foreignObject');
+        g.style.transform = '';
+        object.setAttribute('width', 50);
+        object.setAttribute('height', 50);
+        object.innerHTML = '<div xmlns="http://www.w3.org/1999/xhtml" id="in">x</div>';
+        g.appendChild(object);
+        object.setAttribute('x', 20);
+        const box = () => [find('in').getBoundingClientRect().x, find('in').offsetWidth - 20];
+        const out = [[...text, ...box()]];
+        g.setAttribute('transform', 'translate(20)');
+        out.push([...text, ...box()]);
+        object.setAttribute('x', 60);
+        object.setAttribute('width', 110);
+        return [box(), ...out];
+      })()
+    JS
+  end
+
+  def on_page(body, js)
+    session = simulated_session(->(_) { [200, {'content-type' => 'text/html; charset=utf-8'}, ["<!doctype html><style>body{margin:0;font:20px 'Liberation Sans'}</style>#{body}"]] })
+    session.visit '/'
+    session.evaluate_script(js)
+  end
+
+  # (…an icon of a sprite, which is no element of the page there)
+  it 'finds a use by what its instance draws' do
+    hits = on_page(<<~HTML, '[[5, 5], [55, 5], [80, 5], [115, 15], [105, 5], [135, 15], [205, 45], [5, 65], [55, 65], [105, 65], [155, 65]].map(([x, y]) => document.elementFromPoint(x, y).id)')
+      <svg id=sv width=300 height=100 style="display:block"><defs><rect id=dr width=30 height=30 /><g id=dg><rect width=20 height=20 /></g><rect id=dn width=30 height=30 pointer-events=none /><use id=du href=#dr /></defs>
+      <symbol id=sy x=10 y=10 width=20 height=20><rect width=40 height=40 /></symbol><use id=a href=#dr /><use id=b href=#dg x=50 /><use id=c href=#sy x=100 /><rect id=vis x=200 width=30 height=30 /><use id=d href=#vis y=40 />
+      <use id=e href=#dr y=60 fill=none /><use id=f href=#dn x=50 y=60 /><use id=g href=#du x=100 y=60 /><use id=h href=#dr x=150 y=60 style="pointer-events:none"/></svg>
+    HTML
+    expect(hits).to eq(%w[a b sv c sv sv d sv sv g sv])
+  end
+
+  # (…inert as the use is, and rendered as its conditional processing says)
+  it 'finds a use of a sprite behind a modal, and none that draws nothing' do
+    hits = on_page(<<~HTML, "(document.querySelector('dialog').showModal(), [[5, 5], [35, 5], [65, 5]].map(([x, y]) => document.elementFromPoint(x, y).id))")
+      <svg width=0 height=0 style="position:absolute"><symbol id=sy><rect width=20 height=20 /></symbol><rect id=re width=20 height=20 /><symbol id=no systemLanguage="xx"><rect width=20 height=20 /></symbol></svg>
+      <dialog style="position:fixed;inset:0;margin:0;padding:0;border:0"><svg id=icons width=100 height=20><use id=a href=#sy /><use id=b href=#re x=30 /><use id=c href=#no x=60 /></svg></dialog>
+    HTML
+    expect(hits).to eq(%w[a b icons])
+  end
+
+  # (…a comma too many, Firefox's and the text's; Chrome takes the items there are)
+  it 'places a text by no list that has an item that is none' do
+    places = on_page(<<~HTML, "[...document.querySelectorAll('text')].map((t) => [t.getBBox().x, t.getRotationOfChar(0)])")
+      <svg><text x="10 1foo 40">abc</text><text x="5 -">abc</text><text rotate="30 x">abc</text><text x="10,,20">abc</text><text x="1em calc(2em + 5px),50%">abc</text><text x="10 , 20">abc</text></svg>
+    HTML
+    expect(places).to eq([[0, 0], [0, 0], [0, 0], [0, 0], [0, 0], [10, 0]])
+  end
+
+  it 'measures a text of several faces at the first ask' do
+    text = "<svg><defs><text id=t y=20><tspan font-family='Liberation Sans'>aa</tspan><tspan font-family='Liberation Serif'>bb</tspan><tspan font-family='Liberation Mono'>cc</tspan></text></defs><use id=u href=#t /></svg>"
+    first, second = on_page(text, "[0, 1].map(() => document.getElementById('u').getBBox().width)")
+    expect(first).to be > 40
+    expect(first).to eq(second)
+  end
+
+  # (…the initial font's and a viewport's of no size)
+  it 'has an image of the size its relative lengths come to' do
+    sizes = on_page(<<~HTML, 'window.sizes')
+      <script>
+        window.sizes = {};
+        for (const width of ['5ex', '5ch', '2rem', '1lh', '1cap', '1ic', '10vw', '50%']) {
+          const img = new Image();
+          img.onload = () => { sizes[width] = img.naturalWidth; };
+          img.src = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="37"/>`);
+          document.body?.append(img);
+        }
+      </script>
+    HTML
+    expect(sizes).to eq('5ex' => 37, '5ch' => 40, '2rem' => 32, '1lh' => 18, '1cap' => 10, '1ic' => 16, '10vw' => 0, '50%' => 300)
+  end
 end

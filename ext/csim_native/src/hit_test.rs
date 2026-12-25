@@ -950,23 +950,25 @@ fn is_inert_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     rv.set_bool(inert);
 }
 // One painting question asked with the realm's arena and its style engine's animations at the event loop's clock.
-pub(crate) fn painting<R>(scope: &mut v8::PinScope<'_, '_>, ask: impl FnOnce(&mut Painting<'_>) -> R) -> Option<R> {
+pub(crate) fn painting<R>(scope: &mut v8::PinScope<'_, '_>, ask: impl Fn(&mut Painting<'_>) -> R) -> Option<R> {
     let cid = crate::dom::realm_id(scope);
     painting_in(scope, cid, ask)
 }
 // …of realm `cid`, whichever realm's op asks.
-pub(crate) fn painting_in<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, ask: impl FnOnce(&mut Painting<'_>) -> R) -> Option<R> {
-    let d = crate::dom::dom(scope);
-    let now = d.arena.timeline_time(cid);
-    let arena = d.arena.enter_known(cid)?;
-    let engine = d.styles.get_mut(&cid);
-    let engine = engine.map(|engine| {
-        if engine.web_animations.timeline_time != Some(now) {
-            engine.web_animations_op(|model| model.set_timeline_time(now));
-        }
-        &*engine
-    });
-    Some(on_deep_stack(|| ask(&mut Painting::new(arena, engine))))
+pub(crate) fn painting_in<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, ask: impl Fn(&mut Painting<'_>) -> R) -> Option<R> {
+    crate::font_resolve::with_style_faces(scope, cid, |scope| {
+        let d = crate::dom::dom(scope);
+        let now = d.arena.timeline_time(cid);
+        let arena = d.arena.enter_known(cid)?;
+        let engine = d.styles.get_mut(&cid);
+        let engine = engine.map(|engine| {
+            if engine.web_animations.timeline_time != Some(now) {
+                engine.web_animations_op(|model| model.set_timeline_time(now));
+            }
+            &*engine
+        });
+        Some(on_deep_stack(|| ask(&mut Painting::new(arena, engine))))
+    })
 }
 
 // __dom.hitTest(x, y) -> the topmost element a hit at the viewport point lands on (`Painting::hit`), or null.
@@ -976,10 +978,11 @@ fn hit_test_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     rv.set(crate::dom::node_value(scope, hit));
 }
 // Whether the viewport point is inside realm `cid`'s viewport: CSSOM View's point members answer nothing outside it,
-// however far a box reaches past it (Chrome: null at x = 900 over a 2000px-wide box in an 800px window).
+// however far a box reaches past it (Chrome: null at x = 900 over a 2000px-wide box in an 800px window) — nor anywhere in a
+// frame that is not rendered (Chrome and Firefox).
 pub(crate) fn inside_viewport(scope: &mut v8::PinScope<'_, '_>, cid: i32, x: f64, y: f64) -> bool {
     let [w, h] = crate::viewport::of(scope, cid);
-    x >= 0.0 && y >= 0.0 && x < w && y < h
+    !crate::dom::realm(scope, cid).window_viewport.unrendered() && x >= 0.0 && y >= 0.0 && x < w && y < h
 }
 // __dom.elementsFromPoint(scope, x, y, all) -> CSSOM View's `elementsFromPoint` of a document or a shadow root, as
 // `nodes_value` answers: the elements painted at the viewport point, topmost first (only the topmost unless `all`), each

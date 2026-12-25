@@ -383,6 +383,20 @@ RSpec.describe 'painted SVG' do
     expect_pixels(image, {[30, 30] => [0, 128, 128], [65, 40] => [255, 0, 0], [30, 65] => [255, 0, 0], [75, 40] => white, [65, 5] => white})
   end
 
+  # (…a percentage of the viewport in a primitive's region; none in an offset or a `pathLength`, a number each — a
+  # `pathLength` Firefox's, and the text's, Chrome's dash 400 long; a region of no width filters nothing, by a `calc()`
+  # too: Chrome's, Firefox's filters)
+  it "resolves a filter primitive's percentages, and takes none for a number" do
+    image = painted(<<~HTML, css: 'div{width:40px;height:40px;background:red}')
+      <svg width=200 height=20><path d="M0 10H400" stroke=red stroke-width=10 pathLength="50%" stroke-dasharray="20 1000"/></svg>
+      <svg width=80 height=40><filter id=p x=0 y=0 width=1 height=1><feFlood x="25%" width="25%" height="50%" flood-color=blue /></filter><rect width=80 height=40 filter="url(#p)"/></svg>
+      <svg width=0 height=0 style="position:absolute"><filter id=o primitiveUnits=objectBoundingBox><feOffset dx="50%"/></filter><filter id=z width="calc(0px)"><feFlood flood-color=blue /></filter></svg>
+      <div style="filter:url(#o)"></div><div style="filter:url(#z)"></div><div style="filter:url(#p)"></div>
+    HTML
+    expect_pixels(image, {[10, 10] => [255, 0, 0], [30, 10] => white, [10, 30] => white, [30, 30] => [0, 0, 255], [50, 30] => white, [30, 50] => white})
+    expect_pixels(image, {[10, 80] => [255, 0, 0], [50, 80] => white, [10, 120] => [255, 0, 0], [5, 150] => white, [15, 150] => [0, 0, 255], [25, 150] => white, [15, 170] => white})
+  end
+
   it 'filters a text over its em box, and fades a part of it' do
     image = painted(<<~HTML)
       <svg width=200 height=100><filter id=f x=0 y=0 width=1 height=1><feFlood flood-color=red /></filter><text x=10 y=40 font-size=40 filter="url(#f)">nnn</text>
@@ -432,5 +446,33 @@ RSpec.describe 'painted SVG' do
       <g transform="translate(180) scale(-1 1)" filter="url(#f)"><rect x=20 y=20 width=40 height=40 /></g></svg>
     HTML
     expect_pixels(image, {[15, 50] => [255, 0, 0], [30, 65] => [255, 0, 0], [65, 50] => white, [115, 50] => [255, 0, 0], [140, 65] => [255, 0, 0], [165, 50] => white})
+  end
+
+  # (…at 20px, a `ch` 11.12 and an `lh` 23, and a `vw` of the 240px viewport 2.4)
+  it 'draws a gradient, a pattern, a marker, a mask and a filter at lengths of a font and of the viewport' do
+    image = painted(<<~HTML, css: 'svg{font:20px "Liberation Sans"}')
+      <svg width=240 height=200>
+        <linearGradient id=g gradientUnits=userSpaceOnUse x2="10ch"><stop offset=.5 stop-color=red /><stop offset=.5 stop-color=blue /></linearGradient><rect width=200 height=20 fill="url(#g)"/>
+        <pattern id=p patternUnits=userSpaceOnUse width="2lh" height=20><rect width="1lh" height=20 fill=green /></pattern><rect y=20 width=200 height=20 fill="url(#p)"/>
+        <marker id=m markerUnits=userSpaceOnUse markerWidth="20vw" markerHeight=20><rect width=99 height=99 fill=orange /></marker><path d="M0 40H1" marker-start="url(#m)"/>
+        <mask id=k maskUnits=userSpaceOnUse x="1ch" y=60 width="50vw" height="1lh"><rect y=60 width=240 height=99 fill=white /></mask><rect y=60 width=240 height=40 mask="url(#k)"/>
+        <filter id=f filterUnits=userSpaceOnUse x="1ch" y=100 width="50vw" height="1lh"><feFlood flood-color=teal /></filter><rect y=100 width=240 height=40 filter="url(#f)"/>
+        <filter id=f2 filterUnits=userSpaceOnUse x=0 y=140 width=240 height=60><feFlood flood-color=teal x="1ch" y=140 width="50vw" height="1lh"/></filter><rect y=140 width=240 height=40 filter="url(#f2)"/>
+      </svg>
+    HTML
+    teal = [0, 128, 128]
+    masked = {[8, 5] => white, [14, 5] => black, [128, 5] => black, [135, 5] => white, [60, 20] => black, [60, 26] => white}
+    expect_pixels(image, {
+      [52, 10]                                                   => [255, 0, 0],
+      [59, 10]                                                   => [0, 0, 255],
+      [20, 30]                                                   => [0, 128, 0],
+      [26, 30]                                                   => white,
+      [49, 30]                                                   => [0, 128, 0],
+      [45, 50]                                                   => [255, 165, 0],
+      [51, 50]                                                   => white,
+      **masked.transform_keys {|x, y| [x, y + 60] },
+      **masked.to_h {|(x, y), color| [[x, y + 100], color == black ? teal : white] },
+      **masked.to_h {|(x, y), color| [[x, y + 140], color == black ? teal : white] }
+    })
   end
 end

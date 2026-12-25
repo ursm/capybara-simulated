@@ -542,6 +542,19 @@ pub(crate) struct FontBase {
     pub(crate) ic: f64,
     pub(crate) zoom: f64,
 }
+impl FontBase {
+    // The px one of a font's unit is.
+    pub(crate) fn unit(&self, unit: &str) -> f64 {
+        match unit {
+            "em" => self.size,
+            "ex" => self.ex,
+            "ch" => self.ch,
+            "cap" => self.cap,
+            "ic" => self.ic,
+            _ => self.line,
+        }
+    }
+}
 // …the canvas element's (`em`, `ex`, `ch`, `cap`, `ic`, `lh`, a percentage) and its root element's (`rem`, `rex`, …).
 pub(crate) struct FontBases {
     pub(crate) own: FontBase,
