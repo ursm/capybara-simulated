@@ -306,7 +306,7 @@ RSpec.describe 'Small interface bindings' do
       })()
     JS
     expect(got).to eq([
-      '[object XMLDocument]', '[object XMLDocument]', '[object Document]', '[object XMLDocument]', '[object Document]',
+      '[object XMLDocument]', '[object XMLDocument]', '[object HTMLDocument]', '[object XMLDocument]', '[object Document]',
       'TypeError', true, false
     ])
 
@@ -342,7 +342,7 @@ RSpec.describe 'Small interface bindings' do
       })()
     JS
     expect(got).to eq([
-      '[object Document]', 1, false, '[object DocumentFragment]', '[object DocumentFragment]', '[object Document]'
+      '[object HTMLDocument]', 1, false, '[object DocumentFragment]', '[object DocumentFragment]', '[object HTMLDocument]'
     ])
   end
 end

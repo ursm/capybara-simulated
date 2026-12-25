@@ -24,6 +24,9 @@ impl RealmArena {
     // `doc`'s content type is `content_type` (none: text/html's, unsaid), and with it whether `doc` is an XML document.
     fn set_content_type(&mut self, doc: NodeId, content_type: Option<String>) {
         let xml = content_type.as_deref().is_some_and(crate::mime::is_xml);
+        self.set_typed(doc, content_type, xml);
+    }
+    fn set_typed(&mut self, doc: NodeId, content_type: Option<String>, xml: bool) {
         self.document_states.set_text(doc, TEXT_CONTENT_TYPE, content_type);
         let had = self.get(doc).map_or(0, |n| n.state);
         let state = if xml { had | STATE_XML_DOCUMENT } else { had & !STATE_XML_DOCUMENT };
@@ -33,11 +36,17 @@ impl RealmArena {
     }
 }
 
-// __dom.setContentType(docNid, type) — the document's content type, undefined for a window's whose load says none.
+// __dom.setContentType(docNid, type) — the content type of a document a navigation makes, undefined for one whose load says
+// none: an XML document where one of its type loads as one (mime.rs `document_kind`: a `text/foo+xml` is a text document),
+// and then an XMLDocument, but of `application/xhtml+xml` (dom-nodes.js `setLoadedType`).
 fn set_content_type_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, _rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(doc) = nid_arg(scope, &args, 0) else { return };
     let content_type = (!args.get(1).is_null_or_undefined()).then(|| args.get(1).to_rust_string_lossy(scope));
-    crate::dom::dom(scope).arena.set_content_type(doc, content_type);
+    let xml = content_type.as_deref().is_some_and(|t| crate::mime::document_kind(t) == crate::mime::DOCUMENT_XML);
+    let branded = xml && content_type.as_deref() != Some("application/xhtml+xml");
+    let arena = &mut crate::dom::dom(scope).arena;
+    arena.document_states.set_flags(doc, XML_DOCUMENT_BRAND, branded);
+    arena.set_typed(doc, content_type, xml);
 }
 
 // __dom.documentMade(docNid, xmlDocument) — a document with no browsing context: no children, its URL about:blank, its

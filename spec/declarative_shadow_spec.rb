@@ -82,8 +82,7 @@ RSpec.describe 'declarative shadow roots' do
   end
 
   # `Document.parseHTMLUnsafe` makes a document that allows them — one with no browsing context, as DOMParser's: nothing
-  # constructed or run, `<noscript>` markup, about:blank its URL. (HTML makes it "a new Document"; Chrome an
-  # HTMLDocument.)
+  # constructed or run, `<noscript>` markup, about:blank its URL.
   it 'attaches the ones Document.parseHTMLUnsafe parses' do
     s = session_for(<<~HTML)
       <!DOCTYPE html><body><script>customElements.define('x-a', class extends HTMLElement { constructor() { super(); window.made = 1; } });</script>

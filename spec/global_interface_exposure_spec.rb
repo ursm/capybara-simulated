@@ -44,8 +44,8 @@ RSpec.describe 'interface objects on the global' do
     expect(session.evaluate_script('window.enumerated')).to eq([])
   end
 
-  # Each where it is [Exposed] alone, whatever made it: a worker has no Window interface's legacy factory function nor
-  # alias, nor ResizeObserver; a window none of a worker's interfaces (Chrome agrees, HTMLDocument included).
+  # Each where it is [Exposed] alone, whatever made it: a worker has no Window interface's legacy factory function, nor
+  # HTMLDocument, nor ResizeObserver; a window none of a worker's interfaces (Chrome agrees).
   it 'exposes each interface object in the globals its IDL names' do
     session.execute_script(<<~JS)
       const names = ['Option', 'Image', 'Audio', 'HTMLDocument', 'ResizeObserver', 'WorkerNavigator', 'FileReaderSync', 'XMLHttpRequest', 'FetchEvent'];

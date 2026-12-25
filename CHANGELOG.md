@@ -276,7 +276,8 @@ A page that works in every browser is to work here, so what both engines do goes
   time keeps the height of the first; a `subgrid` spans one track unless it says more.
 - `<defs>`, `<clipPath>`, `<symbol>` and the like compute to `display: inline`, and are drawn no more than before. An SVG element in
   no `<svg>`, and HTML in a `<g>` or a `<desc>`, have no box.
-- `DOMParser` answers an `XMLDocument` for XML. `PerformanceObserver.observe` takes `buffered` beside `entryTypes`.
+- `HTMLDocument` is an interface of its own, an HTML page's `document` one of it and an XML page's an `XMLDocument`; and
+  `DOMParser` answers an `XMLDocument` for XML. `PerformanceObserver.observe` takes `buffered` beside `entryTypes`.
   `surroundContents` makes a mutation record for each node it moves. `copy` canceled with nothing set leaves the clipboard.
 - What a service worker makes with `new Response()` is `basic`, for a request of another origin too.
 - A buffer that is shared is refused by `Blob`, `XMLHttpRequest`, `WebSocket` and `sendBeacon`; WebAuthn takes a host with
