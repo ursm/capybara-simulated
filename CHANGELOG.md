@@ -300,6 +300,7 @@ A page that works in every browser is to work here, so what both engines do goes
 - **A frame's document opened by `document.open()` or `write()` holds its parent's `load` until it is closed**, or its frame
   removed.
 - `navigator.sendBeacon()` encodes its URL's query in the document's encoding, as an XHR does.
+- A frame's document written and closed by a promise its `load` handler awaited fires no second `load` at the frame.
 
 ## 1.0.0 (2026-12-20)
 

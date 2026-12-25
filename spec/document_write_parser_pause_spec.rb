@@ -258,6 +258,21 @@ RSpec.describe 'a script document.write wrote that is not ready' do
     end
   end
 
+  # (…by a microtask of its listener too, the event not over till those have run; and written and closed there, the
+  # container has no second load: Chrome, Firefox)
+  it "holds no load, and fires no second one, for one opened by a microtask of its container's load" do
+    expect(log_of(<<~HTML)).to eq('fload load end:complete:loading:1')
+      <iframe id=fr src="/selfopen.html"></iframe><iframe id=closed src="/selfopen.html"></iframe><script>
+      window.onload = () => L.push('load');
+      const f = document.getElementById('fr'), c = document.getElementById('closed');
+      let n = 0;
+      f.onload = async () => { f.onload = null; for (let i = 0; i < 3; i++) await 0; f.contentDocument.open(); f.contentDocument.write('zz'); };
+      c.onload = async () => { n++; if (n > 1) return; await 0; const d = c.contentDocument; d.open(); d.write('zz'); d.close(); L.length = 0; L.push('fload'); };
+      setTimeout(() => { L.push(['end', document.readyState, f.contentDocument.readyState, n].join(':')); #{PARSER_PAUSE_DONE} }, 400);
+      </script>
+    HTML
+  end
+
   it "holds no load for one opened as its container's load is fired" do
     expect(log_of(<<~HTML)).to eq('opened load end:complete:loading')
       <iframe id=fr src="/selfopen.html"></iframe><script>
