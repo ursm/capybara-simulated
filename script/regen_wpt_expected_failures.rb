@@ -145,6 +145,10 @@ IN_SCOPE_NOTES = {
     'returns success", and Fetch\'s "navigation TAO check" has "If taoValues contains "*", then continue" — ' \
     'redirect-tao.html asserts as much. Chrome 159 and the driver count both, Firefox 162 none (measured 2026-12-25). ' \
     'Re-check when the test or the text changes.',
+  'svg/types/scripted/SVGLength-px.html' =>
+    'IN SCOPE, against the test: it asserts the `value` of a detached SVGLength in %, em and ex, as SVG 2 has it (a basis ' \
+    'of 100, the initial font size). Chrome 159 and Firefox 162 both throw there, as the driver does; that one is ' \
+    'converted to such a unit first, Chrome refuses too and the driver, by the text, does not (measured 2026-12-25).',
   'html/browsers/the-window-object/BarProp.window.js' =>
     'IN SCOPE, a justified gap (CLAUDE.md, rule 1): "BarProp objects of an auxiliary Window" asserts that the Document of ' \
     "a pop-up's initial about:blank is replaced as its navigation to a document of its origin commits " \

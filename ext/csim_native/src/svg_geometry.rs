@@ -294,8 +294,12 @@ pub(crate) fn attr_length_of(v: &str, s: Option<&ComputedValues>, basis: f64) ->
     let split = v.find(|c: char| c.is_ascii_alphabetic() || c == '%').unwrap_or(v.len());
     let (num, unit) = v.split_at(split);
     let num: f64 = num.trim().parse().ok().filter(|v: &f64| v.is_finite())?;
+    Some(num * unit_px(unit, s, basis)?)
+}
+// …the user units one of `unit` is, none for no unit of a length.
+pub(crate) fn unit_px(unit: &str, s: Option<&ComputedValues>, basis: f64) -> Option<f64> {
     let font = s.map_or(16.0, font_size);
-    let per = match unit.to_ascii_lowercase().as_str() {
+    Some(match unit.to_ascii_lowercase().as_str() {
         "" | "px" => 1.0,
         "%" => basis / 100.0,
         "em" => font,
@@ -308,8 +312,7 @@ pub(crate) fn attr_length_of(v: &str, s: Option<&ComputedValues>, basis: f64) ->
         "pt" => 96.0 / 72.0,
         "pc" => 16.0,
         _ => return None,
-    };
-    Some(num * per)
+    })
 }
 // …and the numbers of a list attribute (`viewBox`, `points`), commas or white space between.
 pub(crate) fn numbers(s: &str) -> Vec<f64> {
@@ -355,38 +358,84 @@ fn transform_attr(n: &NodeData) -> Affine {
     n.plain_attr("transform").map_or(IDENTITY, transform_list)
 }
 pub(crate) fn transform_list(list: &str) -> Affine {
-    let mut m = IDENTITY;
-    let mut rest = list;
-    while let Some(open) = rest.find('(') {
-        let name = rest[..open].trim_matches(|c: char| c.is_ascii_whitespace() || c == ',');
-        let Some(close) = rest[open..].find(')') else { break };
-        let Some(args) = arguments(&rest[open + 1..open + close]) else { return IDENTITY };
-        rest = &rest[open + close + 1..];
-        let arg = |i: usize, or: f64| args.get(i).copied().unwrap_or(or);
-        let step: Affine = match name {
-            "matrix" if args.len() == 6 => [args[0], args[1], args[2], args[3], args[4], args[5]],
-            "translate" if matches!(args.len(), 1 | 2) => translation(arg(0, 0.0), arg(1, 0.0)),
-            "scale" if matches!(args.len(), 1 | 2) => [arg(0, 1.0), 0.0, 0.0, arg(1, arg(0, 1.0)), 0.0, 0.0],
-            "rotate" if matches!(args.len(), 1 | 3) => {
-                let (s, c) = arg(0, 0.0).to_radians().sin_cos();
-                let rot = [c, s, -s, c, 0.0, 0.0];
-                let (cx, cy) = (arg(1, 0.0), arg(2, 0.0));
-                then(&then(&translation(cx, cy), &rot), &translation(-cx, -cy))
-            }
-            "skewX" if args.len() == 1 => [1.0, 0.0, arg(0, 0.0).to_radians().tan(), 1.0, 0.0, 0.0],
-            "skewY" if args.len() == 1 => [1.0, arg(0, 0.0).to_radians().tan(), 0.0, 1.0, 0.0, 0.0],
-            _ => return IDENTITY,
-        };
-        m = then(&m, &step);
-    }
-    if rest.trim_matches(|c: char| c.is_ascii_whitespace() || c == ',').is_empty() { m } else { IDENTITY }
+    transform_functions(list).map_or(IDENTITY, |functions| functions.iter().fold(IDENTITY, |m, f| then(&m, &f.matrix())))
 }
-// …a function's arguments: numbers, a comma or white space between.
-fn arguments(s: &str) -> Option<Vec<f64>> {
+// …its functions, each with its numbers; none for a list that is not of the grammar.
+pub(crate) fn transform_functions(list: &str) -> Option<Vec<TransformFunction>> {
+    let mut functions = Vec::new();
+    let mut rest = list.trim_ascii();
+    while !rest.is_empty() {
+        let (name, after) = rest.split_once('(')?;
+        let (args, after) = after.split_once(')')?;
+        functions.push(TransformFunction::of(name.trim_ascii_end(), &number_list(args)?)?);
+        let next = after.trim_ascii_start();
+        rest = next.strip_prefix(',').map_or(next, str::trim_ascii_start);
+        if rest.is_empty() && !next.is_empty() {
+            return None;
+        }
+    }
+    Some(functions)
+}
+// The numbers of a list attribute whose grammar is its whole value's (SVG 2 `<list-of-numbers>`, "comma-wsp" between two):
+// none for one with anything else in it, a `5.` of no digit after its point, or one past a single-precision number.
+pub(crate) fn number_list(s: &str) -> Option<Vec<f64>> {
     let s = s.trim_ascii();
     let mut scan = Scanner { s: s.as_bytes(), i: 0 };
-    let args: Vec<f64> = std::iter::from_fn(|| scan.number()).collect();
-    (scan.i == s.len() && !s.starts_with(',') && !s.ends_with(',')).then_some(args)
+    let mut out = Vec::new();
+    while scan.i < s.len() {
+        let from = scan.i;
+        out.push(scan.number().filter(|v| (*v as f32).is_finite())?);
+        let mut after_points = s.as_bytes()[from..scan.i].split(|&b| b == b'.').skip(1);
+        if after_points.any(|digits| !digits.first().is_some_and(u8::is_ascii_digit)) {
+            return None;
+        }
+        // (…one comma at most, and none before the first)
+        let commas = s.as_bytes()[from..scan.i].iter().filter(|&&b| b == b',').count();
+        if commas > usize::from(from > 0) {
+            return None;
+        }
+    }
+    Some(out)
+}
+// A transform function of a list, of the types SVG 1.1's DOM numbers: `translate(x, y)`, `scale(x, y)` and
+// `rotate(angle, cx, cy)` with the numbers they leave out.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum TransformFunction {
+    Matrix(Affine),
+    Translate(f64, f64),
+    Scale(f64, f64),
+    Rotate(f64, f64, f64),
+    SkewX(f64),
+    SkewY(f64),
+}
+impl TransformFunction {
+    fn of(name: &str, args: &[f64]) -> Option<Self> {
+        Some(match (name, args) {
+            ("matrix", &[a, b, c, d, e, f]) => Self::Matrix([a, b, c, d, e, f]),
+            ("translate", &[x]) => Self::Translate(x, 0.0),
+            ("translate", &[x, y]) => Self::Translate(x, y),
+            ("scale", &[s]) => Self::Scale(s, s),
+            ("scale", &[x, y]) => Self::Scale(x, y),
+            ("rotate", &[angle]) => Self::Rotate(angle, 0.0, 0.0),
+            ("rotate", &[angle, cx, cy]) => Self::Rotate(angle, cx, cy),
+            ("skewX", &[angle]) => Self::SkewX(angle),
+            ("skewY", &[angle]) => Self::SkewY(angle),
+            _ => return None,
+        })
+    }
+    pub(crate) fn matrix(&self) -> Affine {
+        match *self {
+            Self::Matrix(m) => m,
+            Self::Translate(x, y) => translation(x, y),
+            Self::Scale(x, y) => [x, 0.0, 0.0, y, 0.0, 0.0],
+            Self::Rotate(angle, cx, cy) => {
+                let (s, c) = angle.to_radians().sin_cos();
+                then(&then(&translation(cx, cy), &[c, s, -s, c, 0.0, 0.0]), &translation(-cx, -cy))
+            }
+            Self::SkewX(angle) => [1.0, 0.0, angle.to_radians().tan(), 1.0, 0.0, 0.0],
+            Self::SkewY(angle) => [1.0, angle.to_radians().tan(), 0.0, 1.0, 0.0, 0.0],
+        }
+    }
 }
 
 // An element's own transform in its parent's user space: `translate`, `rotate` and `scale`, then the `transform` property's
@@ -2569,6 +2618,10 @@ pub(crate) fn point_in(arena: &RealmArena, id: NodeId, x: f64, y: f64, stroke: b
 // (`placed`); none — percentages of 0 — elsewhere.
 fn viewport_of(arena: &RealmArena, id: NodeId) -> Option<[f64; 2]> {
     placed(arena, id, Zoom::Dom).map(|(_, _, vp)| vp)
+}
+// …the user units a percent of it is along `axis`; none where `id` is not placed.
+pub(crate) fn percent_in(arena: &RealmArena, id: NodeId, axis: usize) -> Option<f64> {
+    Some(viewport_of(arena, id)?[axis] / 100.0)
 }
 
 // SVGGeometryElement's path: `id`'s geometry as its equivalent path — a rect's from its top left corner, an ellipse's from

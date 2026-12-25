@@ -250,6 +250,7 @@ mod subresource_plan;
 mod subresources;
 mod svg_geometry;
 mod svg_paint;
+mod svg_values;
 mod tables;
 mod attributes;
 mod selected_content;

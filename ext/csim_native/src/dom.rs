@@ -3944,6 +3944,7 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_, ()>, ctx: &v8::Global<v8:
     crate::character_data::install(scope, ns);
     crate::element_references::install(scope, ns);
     crate::svg_geometry::install(scope, ns);
+    crate::svg_values::install(scope, ns);
     crate::cloning::install(scope, ns);
     crate::range_contents::install(scope, ns);
     crate::editing_commands::install(scope, ns);

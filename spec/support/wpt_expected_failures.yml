@@ -6889,10 +6889,7 @@ css/css-masking/clip-path/clip-path-viewBox-1d.html:
 css/css-masking/idlharness.html:
 - 'SVGClipPathElement interface: [object SVGClipPathElement] must inherit property
   "clipPathUnits" with the proper type'
-- 'SVGClipPathElement interface: [object SVGClipPathElement] must inherit property
-  "transform" with the proper type'
 - 'SVGClipPathElement interface: attribute clipPathUnits'
-- 'SVGClipPathElement interface: attribute transform'
 - 'SVGMaskElement interface: [object SVGMaskElement] must inherit property "height"
   with the proper type'
 - 'SVGMaskElement interface: [object SVGMaskElement] must inherit property "maskContentUnits"
@@ -8058,8 +8055,6 @@ css/css-transforms/composited-under-rotateY-180deg.html:
 - "== css/css-transforms/composited-under-rotateY-180deg-ref.html"
 css/css-transforms/css-transform-3d-transform-style.html:
 - "== css/css-transforms/reference/css-transform-3d-transform-style-ref.html"
-css/css-transforms/css-transforms-transformlist.html:
-- "== css/css-transforms/reference/css-transforms-transformlist-ref.html"
 css/css-transforms/hittest-preserve-3d-2.html:
 - Hit test preserve-3d descendant
 - "[harness] ERROR"
@@ -15507,6 +15502,659 @@ shadow-dom/wheel-event-related-target.html:
 - wheel relatedTarget should be retargeted to shadow host when entering shadow DOM
 streams/readable-streams/global.html:
 - Reader objects in correct global
+svg/types/scripted/SVGAnimatedAngle-initial-values.html:
+- SVGAnimatedAngle, initial values, SVGMarkerElement.prototype.orientAngle (invalid
+  value)
+- SVGAnimatedAngle, initial values, SVGMarkerElement.prototype.orientAngle (remove)
+svg/types/scripted/SVGAnimatedAngle.html:
+- SVGAnimatedAngle interface - utilizing the orientAngle property of SVGMarkerElement
+svg/types/scripted/SVGAnimatedBoolean.html:
+- SVGAnimatedBoolean interface - utilizing the preserveAlpha property of SVGFEConvolveMatrixElement
+svg/types/scripted/SVGAnimatedEnumeration-SVGClipPathElement.html:
+- Use of SVGAnimatedEnumeration within SVGClipPathElement
+svg/types/scripted/SVGAnimatedEnumeration-SVGComponentTransferFunctionElement.html:
+- Use of SVGAnimatedEnumeration within SVGComponentTransferFunctionElement
+svg/types/scripted/SVGAnimatedEnumeration-SVGFEColorMatrixElement.html:
+- Use of SVGAnimatedEnumeration within SVGFEColorMatrixElement
+svg/types/scripted/SVGAnimatedEnumeration-SVGFECompositeElement.html:
+- Use of SVGAnimatedEnumeration within SVGFECompositeElement
+svg/types/scripted/SVGAnimatedEnumeration-SVGFEConvolveMatrixElement.html:
+- Use of SVGAnimatedEnumeration within SVGFEConvolveMatrixElement
+svg/types/scripted/SVGAnimatedEnumeration-SVGFEDisplacementMapElement.html:
+- Use of SVGAnimatedEnumeration within SVGFEDisplacementMapElement
+svg/types/scripted/SVGAnimatedEnumeration-SVGFEMorphologyElement.html:
+- Use of SVGAnimatedEnumeration within SVGFEMorphologyElement
+svg/types/scripted/SVGAnimatedEnumeration-SVGFETurbulenceElement.html:
+- Use of SVGAnimatedEnumeration within SVGFETurbulenceElement
+svg/types/scripted/SVGAnimatedEnumeration-SVGFilterElement.html:
+- Use of SVGAnimatedEnumeration within SVGFilterElement
+svg/types/scripted/SVGAnimatedEnumeration-SVGGradientElement.html:
+- Use of SVGAnimatedEnumeration within SVGGradientElement
+svg/types/scripted/SVGAnimatedEnumeration-SVGMarkerElement.html:
+- Test SVGAnimatedEnumeration
+- Test SVGOrient
+- Test auto-start-reverse
+- Test grad units
+- Test turn units
+svg/types/scripted/SVGAnimatedEnumeration-SVGMaskElement.html:
+- Use of SVGAnimatedEnumeration within SVGMaskElement
+svg/types/scripted/SVGAnimatedEnumeration-SVGPatternElement.html:
+- Use of SVGAnimatedEnumeration within SVGPatternElement
+svg/types/scripted/SVGAnimatedEnumeration-SVGTextContentElement.html:
+- Use of SVGAnimatedEnumeration within SVGTextContentElement
+svg/types/scripted/SVGAnimatedEnumeration-SVGTextPathElement.html:
+- Use of SVGAnimatedEnumeration within SVGTextPathElement
+- Use of SVGAnimatedEnumeration within SVGTextPathElement 1
+- Use of SVGAnimatedEnumeration within SVGTextPathElement 2
+svg/types/scripted/SVGAnimatedEnumeration-initial-values.html:
+- SVGAnimatedEnumeration, initial values, SVGClipPathElement.prototype.clipPathUnits
+  (invalid value)
+- SVGAnimatedEnumeration, initial values, SVGClipPathElement.prototype.clipPathUnits
+  (remove)
+- SVGAnimatedEnumeration, initial values, SVGComponentTransferFunctionElement.prototype.type
+  (invalid value)
+- SVGAnimatedEnumeration, initial values, SVGComponentTransferFunctionElement.prototype.type
+  (remove)
+- SVGAnimatedEnumeration, initial values, SVGFEBlendElement.prototype.mode (invalid
+  value)
+- SVGAnimatedEnumeration, initial values, SVGFEBlendElement.prototype.mode (remove)
+- SVGAnimatedEnumeration, initial values, SVGFEColorMatrixElement.prototype.type (invalid
+  value)
+- SVGAnimatedEnumeration, initial values, SVGFEColorMatrixElement.prototype.type (remove)
+- SVGAnimatedEnumeration, initial values, SVGFECompositeElement.prototype.operator
+  (invalid value)
+- SVGAnimatedEnumeration, initial values, SVGFECompositeElement.prototype.operator
+  (remove)
+- SVGAnimatedEnumeration, initial values, SVGFEConvolveMatrixElement.prototype.edgeMode
+  (invalid value)
+- SVGAnimatedEnumeration, initial values, SVGFEConvolveMatrixElement.prototype.edgeMode
+  (remove)
+- SVGAnimatedEnumeration, initial values, SVGFEDisplacementMapElement.prototype.xChannelSelector
+  (invalid value)
+- SVGAnimatedEnumeration, initial values, SVGFEDisplacementMapElement.prototype.xChannelSelector
+  (remove)
+- SVGAnimatedEnumeration, initial values, SVGFEDisplacementMapElement.prototype.yChannelSelector
+  (invalid value)
+- SVGAnimatedEnumeration, initial values, SVGFEDisplacementMapElement.prototype.yChannelSelector
+  (remove)
+- SVGAnimatedEnumeration, initial values, SVGFEMorphologyElement.prototype.operator
+  (invalid value)
+- SVGAnimatedEnumeration, initial values, SVGFEMorphologyElement.prototype.operator
+  (remove)
+- SVGAnimatedEnumeration, initial values, SVGFETurbulenceElement.prototype.stitchTiles
+  (invalid value)
+- SVGAnimatedEnumeration, initial values, SVGFETurbulenceElement.prototype.stitchTiles
+  (remove)
+- SVGAnimatedEnumeration, initial values, SVGFETurbulenceElement.prototype.type (invalid
+  value)
+- SVGAnimatedEnumeration, initial values, SVGFETurbulenceElement.prototype.type (remove)
+- SVGAnimatedEnumeration, initial values, SVGFilterElement.prototype.filterUnits (invalid
+  value)
+- SVGAnimatedEnumeration, initial values, SVGFilterElement.prototype.filterUnits (remove)
+- SVGAnimatedEnumeration, initial values, SVGFilterElement.prototype.primitiveUnits
+  (invalid value)
+- SVGAnimatedEnumeration, initial values, SVGFilterElement.prototype.primitiveUnits
+  (remove)
+- SVGAnimatedEnumeration, initial values, SVGGradientElement.prototype.gradientUnits
+  (invalid value)
+- SVGAnimatedEnumeration, initial values, SVGGradientElement.prototype.gradientUnits
+  (remove)
+- SVGAnimatedEnumeration, initial values, SVGGradientElement.prototype.spreadMethod
+  (invalid value)
+- SVGAnimatedEnumeration, initial values, SVGGradientElement.prototype.spreadMethod
+  (remove)
+- SVGAnimatedEnumeration, initial values, SVGMarkerElement.prototype.markerUnits (invalid
+  value)
+- SVGAnimatedEnumeration, initial values, SVGMarkerElement.prototype.markerUnits (remove)
+- SVGAnimatedEnumeration, initial values, SVGMarkerElement.prototype.orientType (invalid
+  value)
+- SVGAnimatedEnumeration, initial values, SVGMarkerElement.prototype.orientType (remove)
+- SVGAnimatedEnumeration, initial values, SVGMaskElement.prototype.maskContentUnits
+  (invalid value)
+- SVGAnimatedEnumeration, initial values, SVGMaskElement.prototype.maskContentUnits
+  (remove)
+- SVGAnimatedEnumeration, initial values, SVGMaskElement.prototype.maskUnits (invalid
+  value)
+- SVGAnimatedEnumeration, initial values, SVGMaskElement.prototype.maskUnits (remove)
+- SVGAnimatedEnumeration, initial values, SVGPatternElement.prototype.patternContentUnits
+  (invalid value)
+- SVGAnimatedEnumeration, initial values, SVGPatternElement.prototype.patternContentUnits
+  (remove)
+- SVGAnimatedEnumeration, initial values, SVGPatternElement.prototype.patternUnits
+  (invalid value)
+- SVGAnimatedEnumeration, initial values, SVGPatternElement.prototype.patternUnits
+  (remove)
+- SVGAnimatedEnumeration, initial values, SVGTextContentElement.prototype.lengthAdjust
+  (invalid value)
+- SVGAnimatedEnumeration, initial values, SVGTextContentElement.prototype.lengthAdjust
+  (remove)
+- SVGAnimatedEnumeration, initial values, SVGTextPathElement.prototype.method (invalid
+  value)
+- SVGAnimatedEnumeration, initial values, SVGTextPathElement.prototype.method (remove)
+- SVGAnimatedEnumeration, initial values, SVGTextPathElement.prototype.spacing (invalid
+  value)
+- SVGAnimatedEnumeration, initial values, SVGTextPathElement.prototype.spacing (remove)
+svg/types/scripted/SVGAnimatedEnumeration.html:
+- SVGAnimatedEnumeration interface - utilizing the clipPathUnits property of SVGClipPathElement
+svg/types/scripted/SVGAnimatedInteger-initial-values.html:
+- SVGAnimatedInteger, initial values, SVGFEConvolveMatrixElement.prototype.orderX
+  (invalid value)
+- SVGAnimatedInteger, initial values, SVGFEConvolveMatrixElement.prototype.orderX
+  (remove)
+- SVGAnimatedInteger, initial values, SVGFEConvolveMatrixElement.prototype.orderY
+  (invalid value)
+- SVGAnimatedInteger, initial values, SVGFEConvolveMatrixElement.prototype.orderY
+  (remove)
+- SVGAnimatedInteger, initial values, SVGFEConvolveMatrixElement.prototype.targetX
+  (invalid value)
+- SVGAnimatedInteger, initial values, SVGFEConvolveMatrixElement.prototype.targetX
+  (remove)
+- SVGAnimatedInteger, initial values, SVGFEConvolveMatrixElement.prototype.targetY
+  (invalid value)
+- SVGAnimatedInteger, initial values, SVGFEConvolveMatrixElement.prototype.targetY
+  (remove)
+- SVGAnimatedInteger, initial values, SVGFETurbulenceElement.prototype.numOctaves
+  (invalid value)
+- SVGAnimatedInteger, initial values, SVGFETurbulenceElement.prototype.numOctaves
+  (remove)
+svg/types/scripted/SVGAnimatedInteger.html:
+- SVGAnimatedInteger interface - utilizing the targetX property of SVGFEConvolveMatrix
+svg/types/scripted/SVGAnimatedLength-initial-values.html:
+- SVGAnimatedLength, initial values, SVGCircleElement.prototype.cx (invalid value)
+- SVGAnimatedLength, initial values, SVGCircleElement.prototype.cx (remove)
+- SVGAnimatedLength, initial values, SVGCircleElement.prototype.cy (invalid value)
+- SVGAnimatedLength, initial values, SVGCircleElement.prototype.cy (remove)
+- SVGAnimatedLength, initial values, SVGCircleElement.prototype.r (invalid value)
+- SVGAnimatedLength, initial values, SVGCircleElement.prototype.r (remove)
+- SVGAnimatedLength, initial values, SVGEllipseElement.prototype.cx (invalid value)
+- SVGAnimatedLength, initial values, SVGEllipseElement.prototype.cx (remove)
+- SVGAnimatedLength, initial values, SVGEllipseElement.prototype.cy (invalid value)
+- SVGAnimatedLength, initial values, SVGEllipseElement.prototype.cy (remove)
+- SVGAnimatedLength, initial values, SVGEllipseElement.prototype.rx (invalid value)
+- SVGAnimatedLength, initial values, SVGEllipseElement.prototype.rx (remove)
+- SVGAnimatedLength, initial values, SVGEllipseElement.prototype.ry (invalid value)
+- SVGAnimatedLength, initial values, SVGEllipseElement.prototype.ry (remove)
+- SVGAnimatedLength, initial values, SVGFilterElement.prototype.height (invalid value)
+- SVGAnimatedLength, initial values, SVGFilterElement.prototype.height (remove)
+- SVGAnimatedLength, initial values, SVGFilterElement.prototype.width (invalid value)
+- SVGAnimatedLength, initial values, SVGFilterElement.prototype.width (remove)
+- SVGAnimatedLength, initial values, SVGFilterElement.prototype.x (invalid value)
+- SVGAnimatedLength, initial values, SVGFilterElement.prototype.x (remove)
+- SVGAnimatedLength, initial values, SVGFilterElement.prototype.y (invalid value)
+- SVGAnimatedLength, initial values, SVGFilterElement.prototype.y (remove)
+- SVGAnimatedLength, initial values, SVGFilterPrimitiveStandardAttributes.prototype.height
+  (invalid value)
+- SVGAnimatedLength, initial values, SVGFilterPrimitiveStandardAttributes.prototype.height
+  (remove)
+- SVGAnimatedLength, initial values, SVGFilterPrimitiveStandardAttributes.prototype.width
+  (invalid value)
+- SVGAnimatedLength, initial values, SVGFilterPrimitiveStandardAttributes.prototype.width
+  (remove)
+- SVGAnimatedLength, initial values, SVGFilterPrimitiveStandardAttributes.prototype.x
+  (invalid value)
+- SVGAnimatedLength, initial values, SVGFilterPrimitiveStandardAttributes.prototype.x
+  (remove)
+- SVGAnimatedLength, initial values, SVGFilterPrimitiveStandardAttributes.prototype.y
+  (invalid value)
+- SVGAnimatedLength, initial values, SVGFilterPrimitiveStandardAttributes.prototype.y
+  (remove)
+- SVGAnimatedLength, initial values, SVGForeignObjectElement.prototype.height (invalid
+  value)
+- SVGAnimatedLength, initial values, SVGForeignObjectElement.prototype.height (remove)
+- SVGAnimatedLength, initial values, SVGForeignObjectElement.prototype.width (invalid
+  value)
+- SVGAnimatedLength, initial values, SVGForeignObjectElement.prototype.width (remove)
+- SVGAnimatedLength, initial values, SVGForeignObjectElement.prototype.x (invalid
+  value)
+- SVGAnimatedLength, initial values, SVGForeignObjectElement.prototype.x (remove)
+- SVGAnimatedLength, initial values, SVGForeignObjectElement.prototype.y (invalid
+  value)
+- SVGAnimatedLength, initial values, SVGForeignObjectElement.prototype.y (remove)
+- SVGAnimatedLength, initial values, SVGImageElement.prototype.height (invalid value)
+- SVGAnimatedLength, initial values, SVGImageElement.prototype.height (remove)
+- SVGAnimatedLength, initial values, SVGImageElement.prototype.width (invalid value)
+- SVGAnimatedLength, initial values, SVGImageElement.prototype.width (remove)
+- SVGAnimatedLength, initial values, SVGImageElement.prototype.x (invalid value)
+- SVGAnimatedLength, initial values, SVGImageElement.prototype.x (remove)
+- SVGAnimatedLength, initial values, SVGImageElement.prototype.y (invalid value)
+- SVGAnimatedLength, initial values, SVGImageElement.prototype.y (remove)
+- SVGAnimatedLength, initial values, SVGLineElement.prototype.x1 (invalid value)
+- SVGAnimatedLength, initial values, SVGLineElement.prototype.x1 (remove)
+- SVGAnimatedLength, initial values, SVGLineElement.prototype.x2 (invalid value)
+- SVGAnimatedLength, initial values, SVGLineElement.prototype.x2 (remove)
+- SVGAnimatedLength, initial values, SVGLineElement.prototype.y1 (invalid value)
+- SVGAnimatedLength, initial values, SVGLineElement.prototype.y1 (remove)
+- SVGAnimatedLength, initial values, SVGLineElement.prototype.y2 (invalid value)
+- SVGAnimatedLength, initial values, SVGLineElement.prototype.y2 (remove)
+- SVGAnimatedLength, initial values, SVGLinearGradientElement.prototype.x1 (invalid
+  value)
+- SVGAnimatedLength, initial values, SVGLinearGradientElement.prototype.x1 (remove)
+- SVGAnimatedLength, initial values, SVGLinearGradientElement.prototype.x2 (invalid
+  value)
+- SVGAnimatedLength, initial values, SVGLinearGradientElement.prototype.x2 (remove)
+- SVGAnimatedLength, initial values, SVGLinearGradientElement.prototype.y1 (invalid
+  value)
+- SVGAnimatedLength, initial values, SVGLinearGradientElement.prototype.y1 (remove)
+- SVGAnimatedLength, initial values, SVGLinearGradientElement.prototype.y2 (invalid
+  value)
+- SVGAnimatedLength, initial values, SVGLinearGradientElement.prototype.y2 (remove)
+- SVGAnimatedLength, initial values, SVGMarkerElement.prototype.markerHeight (invalid
+  value)
+- SVGAnimatedLength, initial values, SVGMarkerElement.prototype.markerHeight (remove)
+- SVGAnimatedLength, initial values, SVGMarkerElement.prototype.markerWidth (invalid
+  value)
+- SVGAnimatedLength, initial values, SVGMarkerElement.prototype.markerWidth (remove)
+- SVGAnimatedLength, initial values, SVGMarkerElement.prototype.refX (invalid value)
+- SVGAnimatedLength, initial values, SVGMarkerElement.prototype.refX (remove)
+- SVGAnimatedLength, initial values, SVGMarkerElement.prototype.refY (invalid value)
+- SVGAnimatedLength, initial values, SVGMarkerElement.prototype.refY (remove)
+- SVGAnimatedLength, initial values, SVGMaskElement.prototype.height (invalid value)
+- SVGAnimatedLength, initial values, SVGMaskElement.prototype.height (remove)
+- SVGAnimatedLength, initial values, SVGMaskElement.prototype.width (invalid value)
+- SVGAnimatedLength, initial values, SVGMaskElement.prototype.width (remove)
+- SVGAnimatedLength, initial values, SVGMaskElement.prototype.x (invalid value)
+- SVGAnimatedLength, initial values, SVGMaskElement.prototype.x (remove)
+- SVGAnimatedLength, initial values, SVGMaskElement.prototype.y (invalid value)
+- SVGAnimatedLength, initial values, SVGMaskElement.prototype.y (remove)
+- SVGAnimatedLength, initial values, SVGPatternElement.prototype.height (invalid value)
+- SVGAnimatedLength, initial values, SVGPatternElement.prototype.height (remove)
+- SVGAnimatedLength, initial values, SVGPatternElement.prototype.width (invalid value)
+- SVGAnimatedLength, initial values, SVGPatternElement.prototype.width (remove)
+- SVGAnimatedLength, initial values, SVGPatternElement.prototype.x (invalid value)
+- SVGAnimatedLength, initial values, SVGPatternElement.prototype.x (remove)
+- SVGAnimatedLength, initial values, SVGPatternElement.prototype.y (invalid value)
+- SVGAnimatedLength, initial values, SVGPatternElement.prototype.y (remove)
+- SVGAnimatedLength, initial values, SVGRadialGradientElement.prototype.cx (invalid
+  value)
+- SVGAnimatedLength, initial values, SVGRadialGradientElement.prototype.cx (remove)
+- SVGAnimatedLength, initial values, SVGRadialGradientElement.prototype.cy (invalid
+  value)
+- SVGAnimatedLength, initial values, SVGRadialGradientElement.prototype.cy (remove)
+- SVGAnimatedLength, initial values, SVGRadialGradientElement.prototype.fr (invalid
+  value)
+- SVGAnimatedLength, initial values, SVGRadialGradientElement.prototype.fr (remove)
+- SVGAnimatedLength, initial values, SVGRadialGradientElement.prototype.fx (invalid
+  value)
+- SVGAnimatedLength, initial values, SVGRadialGradientElement.prototype.fx (remove)
+- SVGAnimatedLength, initial values, SVGRadialGradientElement.prototype.fy (invalid
+  value)
+- SVGAnimatedLength, initial values, SVGRadialGradientElement.prototype.fy (remove)
+- SVGAnimatedLength, initial values, SVGRadialGradientElement.prototype.r (invalid
+  value)
+- SVGAnimatedLength, initial values, SVGRadialGradientElement.prototype.r (remove)
+- SVGAnimatedLength, initial values, SVGRectElement.prototype.height (invalid value)
+- SVGAnimatedLength, initial values, SVGRectElement.prototype.height (remove)
+- SVGAnimatedLength, initial values, SVGRectElement.prototype.rx (invalid value)
+- SVGAnimatedLength, initial values, SVGRectElement.prototype.rx (remove)
+- SVGAnimatedLength, initial values, SVGRectElement.prototype.ry (invalid value)
+- SVGAnimatedLength, initial values, SVGRectElement.prototype.ry (remove)
+- SVGAnimatedLength, initial values, SVGRectElement.prototype.width (invalid value)
+- SVGAnimatedLength, initial values, SVGRectElement.prototype.width (remove)
+- SVGAnimatedLength, initial values, SVGRectElement.prototype.x (invalid value)
+- SVGAnimatedLength, initial values, SVGRectElement.prototype.x (remove)
+- SVGAnimatedLength, initial values, SVGRectElement.prototype.y (invalid value)
+- SVGAnimatedLength, initial values, SVGRectElement.prototype.y (remove)
+- SVGAnimatedLength, initial values, SVGSVGElement.prototype.height (invalid value)
+- SVGAnimatedLength, initial values, SVGSVGElement.prototype.height (remove)
+- SVGAnimatedLength, initial values, SVGSVGElement.prototype.width (invalid value)
+- SVGAnimatedLength, initial values, SVGSVGElement.prototype.width (remove)
+- SVGAnimatedLength, initial values, SVGSVGElement.prototype.x (invalid value)
+- SVGAnimatedLength, initial values, SVGSVGElement.prototype.x (remove)
+- SVGAnimatedLength, initial values, SVGSVGElement.prototype.y (invalid value)
+- SVGAnimatedLength, initial values, SVGSVGElement.prototype.y (remove)
+- SVGAnimatedLength, initial values, SVGTextContentElement.prototype.textLength (invalid
+  value)
+- SVGAnimatedLength, initial values, SVGTextContentElement.prototype.textLength (remove)
+- SVGAnimatedLength, initial values, SVGTextPathElement.prototype.startOffset (invalid
+  value)
+- SVGAnimatedLength, initial values, SVGTextPathElement.prototype.startOffset (remove)
+- SVGAnimatedLength, initial values, SVGUseElement.prototype.height (invalid value)
+- SVGAnimatedLength, initial values, SVGUseElement.prototype.height (remove)
+- SVGAnimatedLength, initial values, SVGUseElement.prototype.width (invalid value)
+- SVGAnimatedLength, initial values, SVGUseElement.prototype.width (remove)
+- SVGAnimatedLength, initial values, SVGUseElement.prototype.x (invalid value)
+- SVGAnimatedLength, initial values, SVGUseElement.prototype.x (remove)
+- SVGAnimatedLength, initial values, SVGUseElement.prototype.y (invalid value)
+- SVGAnimatedLength, initial values, SVGUseElement.prototype.y (remove)
+svg/types/scripted/SVGAnimatedLength.html:
+- SVGAnimatedLength interface - utilizing the width property of SVGRectElement
+svg/types/scripted/SVGAnimatedNumber-initial-values.html:
+- SVGAnimatedNumber, initial values, SVGComponentTransferFunctionElement.prototype.amplitude
+  (invalid value)
+- SVGAnimatedNumber, initial values, SVGComponentTransferFunctionElement.prototype.amplitude
+  (remove)
+- SVGAnimatedNumber, initial values, SVGComponentTransferFunctionElement.prototype.exponent
+  (invalid value)
+- SVGAnimatedNumber, initial values, SVGComponentTransferFunctionElement.prototype.exponent
+  (remove)
+- SVGAnimatedNumber, initial values, SVGComponentTransferFunctionElement.prototype.intercept
+  (invalid value)
+- SVGAnimatedNumber, initial values, SVGComponentTransferFunctionElement.prototype.intercept
+  (remove)
+- SVGAnimatedNumber, initial values, SVGComponentTransferFunctionElement.prototype.offset
+  (invalid value)
+- SVGAnimatedNumber, initial values, SVGComponentTransferFunctionElement.prototype.offset
+  (remove)
+- SVGAnimatedNumber, initial values, SVGComponentTransferFunctionElement.prototype.slope
+  (invalid value)
+- SVGAnimatedNumber, initial values, SVGComponentTransferFunctionElement.prototype.slope
+  (remove)
+- SVGAnimatedNumber, initial values, SVGFECompositeElement.prototype.k1 (invalid value)
+- SVGAnimatedNumber, initial values, SVGFECompositeElement.prototype.k1 (remove)
+- SVGAnimatedNumber, initial values, SVGFECompositeElement.prototype.k2 (invalid value)
+- SVGAnimatedNumber, initial values, SVGFECompositeElement.prototype.k2 (remove)
+- SVGAnimatedNumber, initial values, SVGFECompositeElement.prototype.k3 (invalid value)
+- SVGAnimatedNumber, initial values, SVGFECompositeElement.prototype.k3 (remove)
+- SVGAnimatedNumber, initial values, SVGFECompositeElement.prototype.k4 (invalid value)
+- SVGAnimatedNumber, initial values, SVGFECompositeElement.prototype.k4 (remove)
+- SVGAnimatedNumber, initial values, SVGFEConvolveMatrixElement.prototype.bias (invalid
+  value)
+- SVGAnimatedNumber, initial values, SVGFEConvolveMatrixElement.prototype.bias (remove)
+- SVGAnimatedNumber, initial values, SVGFEConvolveMatrixElement.prototype.divisor
+  (invalid value)
+- SVGAnimatedNumber, initial values, SVGFEConvolveMatrixElement.prototype.divisor
+  (remove)
+- SVGAnimatedNumber, initial values, SVGFEConvolveMatrixElement.prototype.kernelUnitLengthX
+  (invalid value)
+- SVGAnimatedNumber, initial values, SVGFEConvolveMatrixElement.prototype.kernelUnitLengthX
+  (remove)
+- SVGAnimatedNumber, initial values, SVGFEConvolveMatrixElement.prototype.kernelUnitLengthY
+  (invalid value)
+- SVGAnimatedNumber, initial values, SVGFEConvolveMatrixElement.prototype.kernelUnitLengthY
+  (remove)
+- SVGAnimatedNumber, initial values, SVGFEDiffuseLightingElement.prototype.diffuseConstant
+  (invalid value)
+- SVGAnimatedNumber, initial values, SVGFEDiffuseLightingElement.prototype.diffuseConstant
+  (remove)
+- SVGAnimatedNumber, initial values, SVGFEDiffuseLightingElement.prototype.kernelUnitLengthX
+  (invalid value)
+- SVGAnimatedNumber, initial values, SVGFEDiffuseLightingElement.prototype.kernelUnitLengthX
+  (remove)
+- SVGAnimatedNumber, initial values, SVGFEDiffuseLightingElement.prototype.kernelUnitLengthY
+  (invalid value)
+- SVGAnimatedNumber, initial values, SVGFEDiffuseLightingElement.prototype.kernelUnitLengthY
+  (remove)
+- SVGAnimatedNumber, initial values, SVGFEDiffuseLightingElement.prototype.surfaceScale
+  (invalid value)
+- SVGAnimatedNumber, initial values, SVGFEDiffuseLightingElement.prototype.surfaceScale
+  (remove)
+- SVGAnimatedNumber, initial values, SVGFEDisplacementMapElement.prototype.scale (invalid
+  value)
+- SVGAnimatedNumber, initial values, SVGFEDisplacementMapElement.prototype.scale (remove)
+- SVGAnimatedNumber, initial values, SVGFEDistantLightElement.prototype.azimuth (invalid
+  value)
+- SVGAnimatedNumber, initial values, SVGFEDistantLightElement.prototype.azimuth (remove)
+- SVGAnimatedNumber, initial values, SVGFEDistantLightElement.prototype.elevation
+  (invalid value)
+- SVGAnimatedNumber, initial values, SVGFEDistantLightElement.prototype.elevation
+  (remove)
+- SVGAnimatedNumber, initial values, SVGFEDropShadowElement.prototype.dx (invalid
+  value)
+- SVGAnimatedNumber, initial values, SVGFEDropShadowElement.prototype.dx (remove)
+- SVGAnimatedNumber, initial values, SVGFEDropShadowElement.prototype.dy (invalid
+  value)
+- SVGAnimatedNumber, initial values, SVGFEDropShadowElement.prototype.dy (remove)
+- SVGAnimatedNumber, initial values, SVGFEDropShadowElement.prototype.stdDeviationX
+  (invalid value)
+- SVGAnimatedNumber, initial values, SVGFEDropShadowElement.prototype.stdDeviationX
+  (remove)
+- SVGAnimatedNumber, initial values, SVGFEDropShadowElement.prototype.stdDeviationY
+  (invalid value)
+- SVGAnimatedNumber, initial values, SVGFEDropShadowElement.prototype.stdDeviationY
+  (remove)
+- SVGAnimatedNumber, initial values, SVGFEGaussianBlurElement.prototype.stdDeviationX
+  (invalid value)
+- SVGAnimatedNumber, initial values, SVGFEGaussianBlurElement.prototype.stdDeviationX
+  (remove)
+- SVGAnimatedNumber, initial values, SVGFEGaussianBlurElement.prototype.stdDeviationY
+  (invalid value)
+- SVGAnimatedNumber, initial values, SVGFEGaussianBlurElement.prototype.stdDeviationY
+  (remove)
+- SVGAnimatedNumber, initial values, SVGFEMorphologyElement.prototype.radiusX (invalid
+  value)
+- SVGAnimatedNumber, initial values, SVGFEMorphologyElement.prototype.radiusX (remove)
+- SVGAnimatedNumber, initial values, SVGFEMorphologyElement.prototype.radiusY (invalid
+  value)
+- SVGAnimatedNumber, initial values, SVGFEMorphologyElement.prototype.radiusY (remove)
+- SVGAnimatedNumber, initial values, SVGFEOffsetElement.prototype.dx (invalid value)
+- SVGAnimatedNumber, initial values, SVGFEOffsetElement.prototype.dx (remove)
+- SVGAnimatedNumber, initial values, SVGFEOffsetElement.prototype.dy (invalid value)
+- SVGAnimatedNumber, initial values, SVGFEOffsetElement.prototype.dy (remove)
+- SVGAnimatedNumber, initial values, SVGFEPointLightElement.prototype.x (invalid value)
+- SVGAnimatedNumber, initial values, SVGFEPointLightElement.prototype.x (remove)
+- SVGAnimatedNumber, initial values, SVGFEPointLightElement.prototype.y (invalid value)
+- SVGAnimatedNumber, initial values, SVGFEPointLightElement.prototype.y (remove)
+- SVGAnimatedNumber, initial values, SVGFEPointLightElement.prototype.z (invalid value)
+- SVGAnimatedNumber, initial values, SVGFEPointLightElement.prototype.z (remove)
+- SVGAnimatedNumber, initial values, SVGFESpecularLightingElement.prototype.kernelUnitLengthX
+  (invalid value)
+- SVGAnimatedNumber, initial values, SVGFESpecularLightingElement.prototype.kernelUnitLengthX
+  (remove)
+- SVGAnimatedNumber, initial values, SVGFESpecularLightingElement.prototype.kernelUnitLengthY
+  (invalid value)
+- SVGAnimatedNumber, initial values, SVGFESpecularLightingElement.prototype.kernelUnitLengthY
+  (remove)
+- SVGAnimatedNumber, initial values, SVGFESpecularLightingElement.prototype.specularConstant
+  (invalid value)
+- SVGAnimatedNumber, initial values, SVGFESpecularLightingElement.prototype.specularConstant
+  (remove)
+- SVGAnimatedNumber, initial values, SVGFESpecularLightingElement.prototype.specularExponent
+  (invalid value)
+- SVGAnimatedNumber, initial values, SVGFESpecularLightingElement.prototype.specularExponent
+  (remove)
+- SVGAnimatedNumber, initial values, SVGFESpecularLightingElement.prototype.surfaceScale
+  (invalid value)
+- SVGAnimatedNumber, initial values, SVGFESpecularLightingElement.prototype.surfaceScale
+  (remove)
+- SVGAnimatedNumber, initial values, SVGFESpotLightElement.prototype.limitingConeAngle
+  (invalid value)
+- SVGAnimatedNumber, initial values, SVGFESpotLightElement.prototype.limitingConeAngle
+  (remove)
+- SVGAnimatedNumber, initial values, SVGFESpotLightElement.prototype.pointsAtX (invalid
+  value)
+- SVGAnimatedNumber, initial values, SVGFESpotLightElement.prototype.pointsAtX (remove)
+- SVGAnimatedNumber, initial values, SVGFESpotLightElement.prototype.pointsAtY (invalid
+  value)
+- SVGAnimatedNumber, initial values, SVGFESpotLightElement.prototype.pointsAtY (remove)
+- SVGAnimatedNumber, initial values, SVGFESpotLightElement.prototype.pointsAtZ (invalid
+  value)
+- SVGAnimatedNumber, initial values, SVGFESpotLightElement.prototype.pointsAtZ (remove)
+- SVGAnimatedNumber, initial values, SVGFESpotLightElement.prototype.specularExponent
+  (invalid value)
+- SVGAnimatedNumber, initial values, SVGFESpotLightElement.prototype.specularExponent
+  (remove)
+- SVGAnimatedNumber, initial values, SVGFESpotLightElement.prototype.x (invalid value)
+- SVGAnimatedNumber, initial values, SVGFESpotLightElement.prototype.x (remove)
+- SVGAnimatedNumber, initial values, SVGFESpotLightElement.prototype.y (invalid value)
+- SVGAnimatedNumber, initial values, SVGFESpotLightElement.prototype.y (remove)
+- SVGAnimatedNumber, initial values, SVGFESpotLightElement.prototype.z (invalid value)
+- SVGAnimatedNumber, initial values, SVGFESpotLightElement.prototype.z (remove)
+- SVGAnimatedNumber, initial values, SVGFETurbulenceElement.prototype.baseFrequencyX
+  (invalid value)
+- SVGAnimatedNumber, initial values, SVGFETurbulenceElement.prototype.baseFrequencyX
+  (remove)
+- SVGAnimatedNumber, initial values, SVGFETurbulenceElement.prototype.baseFrequencyY
+  (invalid value)
+- SVGAnimatedNumber, initial values, SVGFETurbulenceElement.prototype.baseFrequencyY
+  (remove)
+- SVGAnimatedNumber, initial values, SVGFETurbulenceElement.prototype.seed (invalid
+  value)
+- SVGAnimatedNumber, initial values, SVGFETurbulenceElement.prototype.seed (remove)
+- SVGAnimatedNumber, initial values, SVGGeometryElement.prototype.pathLength (invalid
+  value)
+- SVGAnimatedNumber, initial values, SVGGeometryElement.prototype.pathLength (remove)
+- SVGAnimatedNumber, initial values, SVGStopElement.prototype.offset (invalid value)
+- SVGAnimatedNumber, initial values, SVGStopElement.prototype.offset (remove)
+svg/types/scripted/SVGAnimatedNumber.html:
+- SVGAnimatedNumber interface - utilizing the surfaceScale property of SVGFESpecularLightingElement
+svg/types/scripted/SVGAnimatedPreserveAspectRatio.html:
+- SVGAnimatedPreserveAspectRatio interface - utilizing the preserveAspectRatio property
+  of SVGSVGElement
+svg/types/scripted/SVGAnimatedRect.html:
+- SVGAnimatedRect interface - utilizing the viewBox property of SVGSVGElement
+- baseVal/animVal are zero rects when the viewBox attribute is unset
+- baseVal/animVal return the same SVGRect across reads
+- removeAttribute('viewBox') resets baseVal/animVal to a zero rect
+- setAttribute('viewBox', ...) is reflected in baseVal/animVal
+svg/types/scripted/SVGGeometryElement.getPointAtLength-05.svg:
+- 'SVGGeometryElement.getPointAtLength: ''display'' and empty path, circle with display:
+  default and an empty path'
+- 'SVGGeometryElement.getPointAtLength: ''display'' and empty path, circle with display:
+  none and an empty path'
+- 'SVGGeometryElement.getPointAtLength: ''display'' and empty path, ellipse with display:
+  default and an empty path'
+- 'SVGGeometryElement.getPointAtLength: ''display'' and empty path, ellipse with display:
+  none and an empty path'
+- 'SVGGeometryElement.getPointAtLength: ''display'' and empty path, rect with display:
+  default and an empty path'
+- 'SVGGeometryElement.getPointAtLength: ''display'' and empty path, rect with display:
+  none and an empty path'
+svg/types/scripted/SVGGeometryElement.getTotalLength-01.svg:
+- SVGGeometryElement.prototype.getTotalLength(), getTotalLength - path modified with
+  setPathData
+svg/types/scripted/SVGGeometryElement.getTotalLength-02.html:
+- 'SVGGeometryElement.getTotalLength: ''display:none'''
+svg/types/scripted/SVGGeometryElement.isPointInStroke-01.svg:
+- SVGGeometryElement.prototype.isPointInStroke, 'pathLength'.
+- SVGGeometryElement.prototype.isPointInStroke, 'stroke-dasharray'.
+- SVGGeometryElement.prototype.isPointInStroke, 'stroke-dashoffset'.
+- SVGGeometryElement.prototype.isPointInStroke, 'stroke-miterlimit'.
+- SVGGeometryElement.prototype.isPointInStroke, 'vector-effect'.
+svg/types/scripted/SVGGeometryElement.isPointInStroke-02.svg:
+- isPointInStroke w/dashes works properly at large scale factors
+svg/types/scripted/SVGGraphicsElement-clone.svg:
+- check animVal equals baseVal by default
+- check clone does not copy the animated value
+svg/types/scripted/SVGGraphicsElement-padding.svg:
+- getScreenCTM with padding-left, rotation and content-box
+- getScreenCTM with padding-left, scale
+svg/types/scripted/SVGGraphicsElement.getBBox-03.html:
+- circle
+- ellipse3
+- ellipse4
+- foreign1
+- foreign2
+- image3
+- image4
+- rect1
+- rect2
+svg/types/scripted/SVGGraphicsElement.getBBox-05.html:
+- foreignObject with fill, stroke, markers and clipping
+- image with fill, stroke, markers and clipping
+- masking-path-07-b.html with fill, stroke, markers and clipping
+- path with fill and clipping
+- path with fill, stroke, markers and clipping
+- path with markers
+- use with fill, stroke, markers and clipping
+svg/types/scripted/SVGGraphicsElement.getBBox-06.html:
+- Non-rendered symbol with rect returns zero bbox
+svg/types/scripted/SVGGraphicsElement.getBBox-07.html:
+- circle with no r attribute (default 0)
+- circle with zero radius
+- ellipse with both rx and ry negative
+- ellipse with zero rx (not rendered)
+- ellipse with zero rx and ry
+- ellipse with zero ry (not rendered)
+- getBBox on circle inside defs does not throw and returns zero bbox
+- getBBox on rect inside clipPath does not throw and returns zero bbox
+- getBBox on rect inside defs does not throw and returns zero bbox
+- getBBox on rect inside group inside defs does not throw and returns zero bbox
+- getBBox on rect inside mask does not throw and returns zero bbox
+- path with multiple MoveTo commands (last moveto position)
+- rect with both width and height negative
+- rect with no width/height attributes (default auto resolves to 0)
+- rect with zero height
+- rect with zero width
+- rect with zero width and height
+- use element referencing zero-dimension rect returns zero bbox
+svg/types/scripted/SVGGraphicsElement.getBBox-08.html:
+- foreignObject with no width/height attributes
+- foreignObject with zero height
+- foreignObject with zero width
+- foreignObject with zero width and height
+- image with no width/height attributes
+- image with zero height
+- image with zero width
+- image with zero width and height
+- rect with negative width and scale(2) (not rendered)
+- zero-dim rect inside rotated group (not rendered)
+- zero-radius circle with translate (not rendered)
+- zero-width rect with scale(3) (not rendered)
+svg/types/scripted/SVGGraphicsElement.getBBox-09.html:
+- 'stroked ellipse with zero rx: not rendered, stroke bbox is all zeros'
+- 'stroked path MoveTo only with round linecap: stroke bbox same as fill bbox'
+- 'stroked zero-dim rect: not rendered, fill bbox is all zeros'
+- 'stroked zero-dim rect: not rendered, stroke bbox is all zeros'
+- 'stroked zero-height rect: not rendered, fill bbox is all zeros'
+- 'stroked zero-height rect: not rendered, stroke bbox is all zeros'
+- 'stroked zero-radius circle: not rendered, fill bbox is all zeros'
+- 'stroked zero-radius circle: not rendered, stroke bbox is all zeros'
+- 'stroked zero-width rect: not rendered, fill bbox is all zeros'
+- 'stroked zero-width rect: not rendered, stroke bbox is all zeros'
+svg/types/scripted/SVGGraphicsElement.getBBox-10.html:
+- text with zoom
+svg/types/scripted/SVGGraphicsElement.getScreenCTM.html:
+- "<svg> should give correct screen CTM for transform:scale(0.5) on self"
+- "<svg> should give correct screen CTM for transform:scale(2,1) on ancestor"
+- "<svg> should give correct screen CTM with many forms of offsets on ancestor and
+  self"
+- "<svg> should give correct screen CTM with many forms of offsets on self, and rotated
+  ancestor"
+- "<svg> should give correct screen CTM with many forms of offsets on self, and rotated
+  self"
+- "<svg> should give identity screen CTM with friendly rotations on ancestor and self
+  that add up to 360deg"
+svg/types/scripted/SVGLength-convertToSpecifiedUnits-font-change.html:
+- "[harness] ERROR"
+- "[harness] no subtests"
+svg/types/scripted/SVGLength-convertToSpecifiedUnits-non-px-source.html:
+- "[harness] ERROR"
+- "[harness] no subtests"
+svg/types/scripted/SVGLength-convertToSpecifiedUnits-percentage-directionality.html:
+- "[harness] ERROR"
+- "[harness] no subtests"
+svg/types/scripted/SVGLength-convertToSpecifiedUnits-readonly.html:
+- SVGLength, convertToSpecifiedUnits on read-only animVal, animVal throws NoModificationAllowedError
+- SVGLength, convertToSpecifiedUnits on read-only animVal, animVal throws for ems
+- SVGLength, convertToSpecifiedUnits on read-only animVal, animVal throws for percentage
+- SVGLength, convertToSpecifiedUnits on read-only animVal, animVal unchanged after
+  failed conversion
+- SVGLength, convertToSpecifiedUnits on read-only animVal, baseVal still accepts conversion
+svg/types/scripted/SVGLength-convertToSpecifiedUnits-reserialization.html:
+- SVGLength, convertToSpecifiedUnits reserialization of reflected attribute, double
+  conversion reserializes both times
+- SVGLength, convertToSpecifiedUnits reserialization of reflected attribute, px to
+  cm
+- SVGLength, convertToSpecifiedUnits reserialization of reflected attribute, px to
+  in
+- SVGLength, convertToSpecifiedUnits reserialization of reflected attribute, px to
+  mm
+- SVGLength, convertToSpecifiedUnits reserialization of reflected attribute, px to
+  percentage
+- SVGLength, convertToSpecifiedUnits reserialization of reflected attribute, px to
+  pt
+- SVGLength, convertToSpecifiedUnits reserialization of reflected attribute, px to
+  unitless
+svg/types/scripted/SVGLength-px-with-context.html:
+- "[harness] ERROR"
+- "[harness] no subtests"
+# IN SCOPE, against the test: it asserts the `value` of a detached SVGLength in %, em and ex, as SVG 2 has it (a
+# basis of 100, the initial font size). Chrome 159 and Firefox 162 both throw there, as the driver does; that one is
+# converted to such a unit first, Chrome refuses too and the driver, by the text, does not (measured 2026-12-25).
+svg/types/scripted/SVGLength-px.html:
+- SVGLength, converting from 'px' to other units (detached), ems
+- SVGLength, converting from 'px' to other units (detached), exs
+- SVGLength, converting from 'px' to other units (detached), percentage
+svg/types/scripted/SVGLength-rem.html:
+- "[harness] ERROR"
+- "[harness] no subtests"
+svg/types/scripted/SVGLength-viewport.html:
+- "[harness] ERROR"
+- "[harness] no subtests"
+svg/types/scripted/SVGLength-zoom.html:
+- SVGLength in zoomed div should be unchanged
+svg/types/scripted/SVGRect.html:
+- SVGRect interface, assignment, invalid values
 wasm/serialization/module/serialization-via-notifications-api.any.js:
 - 'WebAssembly.Module cloning via the Notifications API''s data member: basic case'
 - 'WebAssembly.Module cloning via the Notifications API''s data member: is interleaved

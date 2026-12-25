@@ -702,12 +702,12 @@ fn styled_element(scope: &mut v8::PinScope<'_, '_>, canvas: v8::Local<'_, v8::Va
 fn current_color(scope: &mut v8::PinScope<'_, '_>, canvas: v8::Local<'_, v8::Value>) -> String {
     read_style(scope, canvas, false, |_, _, s| style_traits::ToCss::to_css_string(&s.get_inherited_text().color)).unwrap_or_else(|| "black".into())
 }
-// …its font, which the relative units of a `font` resolve against (`FontBase`): its size, and its line height and the
+// …its font, which the relative units of a `font` — and of an SVGLength (svg_values.rs) — resolve against (`FontBase`): its size, and its line height and the
 // metrics of its face as the style engine computes `lh`, `ex`, `ch`, `cap` and `ic` by, with their fallbacks
 // (style_fonts.rs: `normal` the line box's, `cap` the ascent, `ic` 1em). Where it has none — an element not rendered, an
 // OffscreenCanvas, and for that its root too — the default font, 10px sans-serif (HTML §4.12.5.1.4), measured the same
 // way by the face its text would be drawn in.
-fn font_base(scope: &mut v8::PinScope<'_, '_>, canvas: v8::Local<'_, v8::Value>, root: bool) -> FontBase {
+pub(crate) fn font_base(scope: &mut v8::PinScope<'_, '_>, canvas: v8::Local<'_, v8::Value>, root: bool) -> FontBase {
     use style::values::computed::font::QueryFontMetricsFlags;
     let read = |scope: &mut v8::PinScope<'_, '_>| {
         read_style(scope, canvas, root, |engine, arena, style| {

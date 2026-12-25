@@ -82,6 +82,8 @@ const TREES = [
                                        // monotonicity + timeOrigin — the gate for the sub-ms clock
   'navigation-timing',                 // PerformanceNavigationTiming and Level 1's `performance.timing` /
                                        // `performance.navigation`: a document's own navigation, its load's steps
+  'svg/types/scripted',                // The SVG DOM's values: SVGPointList, SVGTransformList, SVGLengthList … and
+                                       // their items, live with the attributes they reflect
   'css/css-font-loading',              // FontFace / FontFaceSet: CSS-connected faces, load(), ready, events
   'css/css-fonts',                     // SELECTED files only (`SELECTED_FILES`): the font matching algorithm
                                        // (CSS Fonts 4 §5.2) — which of a family's faces a weight, a slant and a
