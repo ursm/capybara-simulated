@@ -409,8 +409,10 @@ Firefox 162, but for those that give a date:
   whatever its `display`; a subscript or a superscript splits an element with a
   `vertical-align` of its own; a link or a `<mark>` amid text that is given a colour
   keeps its own; what ends a fragment inserted at a block's end goes in no copy of
-  that block; and what is typed after a line break that ends an inline element is
-  out of it.
+  that block; what is typed after a line break that ends an inline element is
+  out of it; an inline command draws the selection in to the text it styled, and a
+  style put on a paragraph keeps the `<br>` that ends it; `insertLineBreak` over an
+  image drops the elements round it; and a command's state asks no `<br>` beside text.
 - A user's keys in an editing host, over the same draft (`editing_lines_spec.rb`,
   `editing_block_atoms_spec.rb`): Backspace and Delete leave an `<img>` laid out as a
   block, a line of its own, from the line beside it, and Delete between one or an
@@ -443,6 +445,8 @@ Firefox 162, but for those that give a date:
   `open(url)` asks no `beforeunload` of the pop-up's initial `about:blank`, and a
   window no script opened that navigated itself with `open(url, '_self')` has no
   `opener` in the next document.
+- A key that changes a range, a date or a time field fires `change` with its `input`,
+  where HTML has it wait for the user to commit the value (`field_keys_spec.rb`).
 - `selectionDirection` is `forward` where it is not `backward`: `none`, which HTML
   leaves to the platform, is neither engine's.
 - `stepUp()` of an empty number field whose `max` is below 0 gives the greatest value
