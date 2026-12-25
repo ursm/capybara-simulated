@@ -79,6 +79,7 @@
   first, Up to its last; and a key that moves no caret scrolls nothing.
 - Formatting a long selection is nearly as fast in a page whose style sheet has `:nth-child()`, `:last-child` or `p + p`
   rules as in one without them.
+- A style put on text keeps the `<br>` that ends its paragraph, and leaves that text selected, inside what is round it.
 - Delete in an empty flex item, float or positioned box removes it and goes on to the next line. Enter after a line feed that
   `white-space: pre` keeps leaves the first part as tall as it was, and a subscript put in an element with a `vertical-align`
   of its own splits the element.

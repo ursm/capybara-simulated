@@ -421,7 +421,6 @@ impl Draft<'_, '_> {
             self.overrides().set(style, value);
             return Some(());
         }
-        let first = if value.is_some_and(|value| value != "normal") { self.first_in_block(scope) } else { None };
         self.split_ends(scope)?;
         let range = self.range();
         let elements = self.ask(scope, |t| t.effectively_in(range, |t, n| t.arena.is_element(n) && t.is_editable(n)));
@@ -453,29 +452,43 @@ impl Draft<'_, '_> {
                 self.put_in_value(scope, node, style, value, wholes.contains(&node))?;
             }
         }
-        // (…a selection from right before a block from the first it takes in that one: what is typed over it goes there,
-        // `{<p>a}</p>`, bold and `q` typed, is `<p><b>q</b></p>`: Chrome, Firefox — not where a style is taken off, which
-        // Firefox leaves the selection of as it is)
-        if let Some((first, holder)) = first {
-            // (…what is no text, before the element made round it)
-            let round = self.ask(scope, |t| std::iter::successors(Some(first), |&n| t.arena.parent_of(n)).find(|&n| t.arena.parent_of(n) == Some(holder)));
-            let start = match round {
-                Some(round) if !self.is_text(scope, first) => (holder, self.index(scope, round)),
-                _ => (first, 0),
-            };
-            self.select((start, self.range().1));
-        }
+        self.tighten(scope, value.is_some_and(|value| value != "normal"));
         Some(())
     }
-    // The first of what the selection takes, and its parent, where the selection starts right before the block that one is in.
-    fn first_in_block(&mut self, scope: &mut Scope<'_, '_>) -> Option<(NodeId, NodeId)> {
+    // The selection from the first of what it takes to the last, once a command has been over it, in the elements those are
+    // in: `[<a>b</a>]`, bold, is `<b><a>[b]</a></b>`, where what is typed over it goes too (Chrome, Firefox; the draft leaves
+    // the selection where it is). An end of it stays where it is in a text of another block than the last it takes (`]` in
+    // `[a<p>b</p>]c`: Chrome, Firefox), or in a block that is not round it (Firefox) — and, where a style
+    // is taken off (`given` none), where that is in another block at all (Firefox).
+    fn tighten(&mut self, scope: &mut Scope<'_, '_>, given: bool) {
         let (start, end) = self.range();
-        self.ask(scope, |t| {
-            let after = t.children(start.0).get(start.1 as usize..)?.to_vec();
-            let next = after.into_iter().find(|&n| t.is_visible(n)).filter(|&n| t.is_block(n))?;
-            let first = t.formattable_in((start, end)).first().copied().filter(|&n| n != next && t.arena.is_inclusive_ancestor(next, n))?;
-            Some((first, t.arena.parent_of(first)?))
-        })
+        let tight = self.ask(scope, |t| {
+            let atom = |t: &Terms<'_>, n: NodeId| t.arena.get(n).is_some_and(|d| d.local_name.as_ref() != "br" && crate::caret::caret_atom(t.arena, d));
+            let taken = t.effectively_in((start, end), |t, n| t.is_formattable(n) || atom(t, n));
+            let (Some(&first), Some(&last)) = (taken.first(), taken.last()) else { return None };
+            let block = |n: NodeId| crate::editing::block_of(t.arena, n, t.host_of(n).unwrap_or(n));
+            let into = |from: Point, node: NodeId, past: bool| {
+                let (round, of) = (block(from.0), block(node));
+                if round != of && !(given && !(t.is_text(from.0) && t.length(from.0) > 0) && t.arena.is_inclusive_ancestor(round, of)) {
+                    from
+                } else if t.is_text(node) {
+                    (node, if past { t.length(node) } else { 0 })
+                } else {
+                    t.arena.parent_of(node).map_or(from, |parent| (parent, t.arena.child_index(node) as u32 + u32::from(past)))
+                }
+            };
+            // (…but neither, where a style was taken off, into an element beside it — `{<a>b</a>]`, typed over, is in no link:
+            // Chrome, Firefox)
+            let beside = |(holder, offset): Point, node: NodeId, past: u32| {
+                let child = offset.checked_sub(past).and_then(|at| t.arena.get(holder)?.children.get(at as usize).copied());
+                !given && child.is_some_and(|child| t.arena.is_inclusive_ancestor(child, node))
+            };
+            let (from, to) = (if beside(start, first, 0) { start } else { into(start, first, false) }, if beside(end, last, 1) { end } else { into(end, last, true) });
+            Some((from, to))
+        });
+        if let Some(range) = tight {
+            self.select(range);
+        }
     }
     // "If the active range's start node is an editable Text node, and its start offset is neither zero nor its start node's
     // length, call splitText() …" — and its end's: the text it takes in nodes of its own.
@@ -608,6 +621,7 @@ impl Draft<'_, '_> {
         for node in nodes {
             self.push_down_values(scope, node, Style::Link, None)?;
         }
+        self.tighten(scope, false);
         Some(())
     }
     // "removeFormat": the formatting elements the selection holds taken off, and it out of those it is in; and every value

@@ -733,6 +733,42 @@ RSpec.describe "execCommand's draft algorithms" do
     ['<p>a</p>{}', [['forwardDelete']], '<p>a</p>', 'CF']
   )
 
+  shapes(
+    'keeps the `<br>` that ends a paragraph a style is put on whole',
+    ['<p>{ab<br>}</p>', [['bold']], '<p><b>ab<br></b></p>', 'F'],
+    ['<p>{ab<br>}</p>', [['foreColor', '#ff0000']], '<p><font color="#ff0000">ab<br></font></p>', 'F']
+  )
+
+  # …and the selection drawn in to the text the style is put on: Chrome 159, Firefox 162, 2026-12-26; the draft leaves it.
+  # (…where it was for a link taken off: Firefox)
+  it 'selects what it styled' do
+    got = session.evaluate_script(<<~JS)
+      ['bold', 'fontSize', 'unlink'].map((command) => {
+        const e = document.getElementById('e');
+        e.innerHTML = '<p>a<a href="u">b</a></p>';
+        const s = getSelection(), p = e.firstChild;
+        s.setBaseAndExtent(p, 0, p, 2);
+        document.execCommand(command, false, '5');
+        return [e.innerHTML, s.anchorNode.data, s.anchorOffset, s.focusNode.data, s.focusOffset];
+      })
+    JS
+    expect(got).to eq([
+      ['<p><b>a<a href="u">b</a></b></p>', 'a', 0, 'b', 1],
+      ['<p><font size="5">a<a href="u">b</a></font></p>', 'a', 0, 'b', 1],
+      ['<p>ab</p>', nil, 0, nil, 2]
+    ])
+  end
+
+  shapes(
+    'types over what it took a style off in none of the links it began before',
+    ['<p>{<a href="u"><b>ab</b></a>}cd</p>', [['bold'], ['insertText', 'q']], '<p>qcd</p>', 'CF'],
+    ['<p>{<br><a href="u">x]</a></p>', [['underline'], ['insertText', 'q']], '<p>q</p>', 'CF'],
+    ['<p>a<code>{</code><b>x]x</b></p>', [['bold'], ['insertText', 'q']], '<p>a<code></code>q<b>x</b></p>', 'CF'],
+    ['<p>x[<a href="u"><b>ab</b></a>]y</p>', [['bold'], ['insertText', 'q']], '<p>x<a href="u">q</a>y</p>', 'CF'],
+    ['<p>{<br></p><p><br>}</p>', [['bold'], ['insertText', 'q']], '<p>q</p>', 'C'],
+    ['<p><b>{<br>ab</b></p><p><b>]x</b></p>', [['insertText', 'q']], '<p><b>qx</b></p>', 'CF']
+  )
+
   # …a text with no characters, which a script leaves, no more than its place: Chrome 159, Firefox 162, 2026-12-25.
   it 'takes the place of an empty text the caret is in' do
     got = session.evaluate_script(<<~JS)

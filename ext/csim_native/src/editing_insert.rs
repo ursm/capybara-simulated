@@ -118,7 +118,12 @@ pub(crate) fn insertion<'s>(
         let ended = arena.sibling(ec, 1).filter(|&n| eo == crate::range_contents::node_length(arena, ec) && arena.get(n).is_some_and(|d| d.is_html_named("br")));
         typing.ended = ended.filter(|_| block_of(arena, sc, host) == block_of(arena, ec, host));
         let gone = link.is_some_and(|link| !within(arena, link, ec) && crate::editing_delete::starts(arena, link, (sc, so)));
-        let leave = crate::editing_delete::Leave { wrappers: (kind != PARAGRAPH && !gone).then_some(sc), joined_apart: false };
+        // (…a line broken over an image and what follows it, in none of the elements round that: `<b>{<img>}</b>`, Chrome,
+        // Firefox — nor what is typed over one, or a `<br>`, and on into another block: Chrome, where Firefox types in them)
+        let atom = || arena.get(sc)?.children.get(so as usize).and_then(|&c| arena.get(c)).map(|n| crate::caret::caret_atom(arena, n));
+        let across = block_of(arena, sc, host) != block_of(arena, ec, host);
+        let kept = kind != PARAGRAPH && !((kind == LINE_BREAK || across) && atom() == Some(true));
+        let leave = crate::editing_delete::Leave { wrappers: (kept && !gone).then_some(sc), joined_apart: false };
         if let Some(at) = crate::editing_delete::delete(scope, &mut edit, range, took, false, leave)? {
             caret = at;
         } else if matches!(kind, TEXT | PASTED_TEXT) {

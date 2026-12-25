@@ -56216,6 +56216,12 @@ editing/run/multitest.html:
     and Firefox 162.0.2 both keep nothing of what a command set for the text typed
     next past inserted markup, as the driver does: "serif". CLAUDE.md rule 1, case
     4.'
+- name: '[["fontsize","2"],["subscript",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
+  reason: 'Both engines make the same of it, not the test''s: the draft''s value of a
+    size in a script is the size it shows at, which leaves the size out
+    ("foo<sub>a</sub>bar"). Chrome 159.0.8154.112 and Firefox 162.0.2 both type
+    `foo<font size="2"><sub>a</sub></font>bar` (measured 2026-12-26), and the driver
+    with them. CLAUDE.md rule 1, case 4.'
 - name: '[["fontsize","4"],["inserthtml","ab<b>c</b>d"],["inserttext","a"]] "foo[]bar"
     compare innerHTML'
   reason: 'The execCommand draft: "After taking the action, if the active range is

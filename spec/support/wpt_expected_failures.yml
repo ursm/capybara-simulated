@@ -10780,7 +10780,6 @@ editing/run/multitest.html:
   innerHTML'
 - '[["fontname","sans-serif"],["outdent",""],["inserttext","a"]] "foo[]bar" compare
   innerHTML'
-- '[["fontsize","2"],["subscript",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
 - '[["fontsize","2"],["subscript",""],["inserttext","a"]] "foo[]bar" queryCommandValue("fontsize")
   after'
 - '[["fontsize","3"],["subscript",""],["inserttext","a"]] "foo[]bar" compare innerHTML'
