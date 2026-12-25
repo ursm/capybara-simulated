@@ -1,5 +1,6 @@
 require 'capybara/simulated'
 require 'tmpdir'
+require_relative 'support/engine_global'
 require_relative 'support/raster'
 require_relative 'support/session_teardown'
 
