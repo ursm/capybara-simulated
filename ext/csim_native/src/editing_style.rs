@@ -684,7 +684,8 @@ impl Draft<'_, '_> {
         });
         let Some(br) = br else { return Some(()) };
         let mut emptied = self.parent(scope, br)?;
-        self.insert_before(scope, br, rest?)?;
+        let (line, at) = (self.parent(scope, rest?)?, self.index(scope, rest?));
+        self.move_to(scope, br, line, at)?;
         while self.children(scope, emptied).is_empty() {
             let parent = self.parent(scope, emptied)?;
             self.remove(scope, emptied)?;

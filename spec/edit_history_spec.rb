@@ -334,6 +334,90 @@ RSpec.describe 'Undo and redo', engine_global: true do
     expect(session.evaluate_script('refs.map((pair) => pair.filter((r) => r.deref()).length)')).to eq([0] * 8)
   end
 
+  # What typing moved out of a style is back in it (Chrome, Firefox).
+  it 'puts a `<br>` back in the element typing moved it out of' do
+    session = page('<div id=h contenteditable><b><br></b>x</div>')
+    session.execute_script <<~JS
+      h.focus();
+      getSelection().collapse(h.firstChild, 0);
+      document.execCommand('bold');
+      document.execCommand('insertText', false, 'q');
+    JS
+    expect(session.evaluate_script('h.innerHTML')).to eq('q<br>x')
+    session.execute_script "document.execCommand('undo')"
+    expect(session.evaluate_script('h.innerHTML')).to eq('<b><br></b>x')
+  end
+
+  # An edited host moved to another document begins with no history there, and leaves none behind (Chrome; Firefox keeps it
+  # where the host comes back); what is typed in it from then on is the new document's to undo.
+  it "leaves an adopted host's history behind" do
+    session = page('<div id=h contenteditable>a</div><iframe id=f></iframe>')
+    got     = session.evaluate_script(<<~JS)
+      (() => {
+        const { h } = window, d = f.contentDocument, out = [], state = (doc) => [doc.queryCommandEnabled('undo'), doc.execCommand('undo'), h.textContent];
+        const type = (doc, text) => {
+          h.focus();
+          doc.getSelection().collapse(h.firstChild, h.firstChild.length);
+          doc.execCommand('insertText', false, text);
+        };
+        type(document, 'b');
+        d.body.append(h);
+        out.push(state(document), state(d));
+        type(d, 'c');
+        out.push(state(document), state(d));
+        type(d, 'd');
+        document.body.append(h);
+        out.push(state(d), state(document));
+        return out;
+      })()
+    JS
+    expect(got).to eq([
+      [false, false, 'ab'],
+      [false, false, 'ab'],
+      [false, false, 'abc'],
+      [true,  true,  'ab'],
+      [false, false, 'abd'],
+      [false, false, 'abd']
+    ])
+  end
+
+  # A frame removed as it is edited: before the edit, which the document of the frame has all the same, and a step back of;
+  # or after it, when it is no more to be edited than one removed before (Chrome, Firefox).
+  it 'edits the document of a frame removed' do
+    session = page('')
+    got     = session.evaluate_script(<<~JS)
+      [['kept', ''], ['beforeinput', 'undo'], ['beforeinput', 'redo'], ['input', 'undo'], ['input', 'redo']].map(([when, then]) => {
+        const f = document.body.appendChild(document.createElement('iframe'));
+        const d = f.contentDocument;
+        d.body.innerHTML = '<div contenteditable>a</div>';
+        const host = d.querySelector('div');
+        host.focus();
+        d.getSelection().collapse(host.firstChild, 1);
+        const run = (command) => [d.execCommand(command, false, 'b'), host.textContent];
+        const remove = () => host.addEventListener(when, () => f.remove(), {once: true});
+        if (when === 'kept') {
+          run('insertText');
+          f.remove();
+          return [run('undo'), run('insertText')];
+        }
+        if (then === 'redo') {
+          run('insertText');
+          remove();
+          return [run('undo'), run('redo')];
+        }
+        remove();
+        return [run('insertText'), run('undo')];
+      })
+    JS
+    expect(got).to eq([
+      [[false, 'ab'], [false, 'ab']],
+      [[true,  'ab'], [true,  'a']],
+      [[true,  'a'],  [true,  'ab']],
+      [[true,  'ab'], [false, 'ab']],
+      [[true,  'a'],  [false, 'a']]
+    ])
+  end
+
   # The selection stays where it is where the text the step would put it in is shorter now (Chrome, Firefox).
   it 'puts the selection in no place a script has taken away' do
     session = page('<div id=h contenteditable><p id=p>abcdef</p><p id=q>x</p></div>')
