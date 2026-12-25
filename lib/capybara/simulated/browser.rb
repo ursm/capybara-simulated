@@ -1506,7 +1506,7 @@ module Capybara
         end
         case action['kind']
         when 'intercepted', 'not_interactable'
-          raise_click_refusal(action)
+          raise_if_refused action
         when 'navigate'
           # What the page planned is the page's own navigation — a frame's own link navigates within it, and a link
           # whose target chose a new window had it made as it was followed, each routed by its realm
@@ -1585,12 +1585,6 @@ module Capybara
         tick_real_time
         invalidate_find_cache
         ensure_alive_after_tick(handle)
-        case dom_call('inert', handle)
-        when 'click'
-          raise Capybara::Simulated::ClickIntercepted, "element click intercepted: #{describe_node_handle(handle)} is inert"
-        when 'keys'
-          raise Capybara::Simulated::ElementNotInteractable, "element not interactable: #{describe_node_handle(handle)} is inert"
-        end
         # `attach_file` hands us a Pathname (or Array of Pathnames);
         # the marshaller rejects non-primitive types. Coerce to a path-list
         # form V8 can hold — the actual multipart upload happens later
@@ -1609,6 +1603,10 @@ module Capybara
         coerced = [coerced.to_s] if value.is_a?(Pathname)
         if !coerced.is_a?(Array) && coerced.is_a?(String) && file_input?(handle)
           coerced = [coerced]
+        end
+        # (…a file input takes its files whatever it looks like: nothing asked)
+        unless coerced.is_a?(Array)
+          raise_if_refused dom_call('setRefusal', handle, coerced, value.is_a?(Date) || value.is_a?(Time))
         end
         if coerced.is_a?(Array)
           paths = coerced.reject(&:empty?)
@@ -1653,16 +1651,15 @@ module Capybara
       # WebDriver's obscured-click refusal, shared by the click chains that don't
       # route through `clickResolve`.
       private def raise_if_click_intercepted(handle, init)
-        r = dom_call('clickInterceptedAt', handle, init)
-        raise_click_refusal(r) if r.is_a?(Hash)
+        raise_if_refused dom_call('clickInterceptedAt', handle, init)
       end
 
-      # A click refused before anything was dispatched: its point covered by an unrelated element, or the element of no
-      # size or clipped away there (WebDriver "element click intercepted" / "element not interactable"). Retryable
-      # (invalid_element_errors): Capybara re-finds and re-clicks until the overlay goes or the element shows, as with a
-      # real driver.
-      private def raise_click_refusal(r)
-        case r['kind']
+      # A click, a `set` or typing refused before anything was dispatched — nil or anything else where it is not: the
+      # point covered by an unrelated element, or the element of no size or clipped away there, not displayed, inert or
+      # disabled (WebDriver "element click intercepted" / "element not interactable"). Retryable (invalid_element_errors):
+      # Capybara re-finds and does it again until the overlay goes or the element shows, as with a real driver.
+      private def raise_if_refused(r)
+        case r.is_a?(Hash) && r['kind']
         when 'intercepted'
           raise Capybara::Simulated::ClickIntercepted,
                 "element click intercepted: #{r['target']} is not clickable at point " \
@@ -1895,7 +1892,10 @@ module Capybara
         mark_action_baseline
         tick_real_time
         invalidate_find_cache
-        ensure_alive_after_tick(handle) unless handle.zero?
+        unless handle.zero?
+          ensure_alive_after_tick(handle)
+          raise_if_refused dom_call('keysRefusal', handle)
+        end
         play_keys('sendKeys', handle, keys.map {|k| key_atom(k) })
         drain_after_user_action
       end

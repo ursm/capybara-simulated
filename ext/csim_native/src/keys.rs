@@ -407,9 +407,9 @@ pub(crate) fn send_target(engine: &mut crate::style::StyleEngine, arena: &RealmA
 // (a read-only control; a select with no option of the value the user can pick), the value typed over what it held (a
 // textarea's, a text-like input's — cut at `maxlength`, the caret at its end), the value as given (a number field keeps
 // what was typed, out of range or not), the value sanitized (a range's UI can only land on its range and step), a
-// checkbox or radio button clicked where that changes it — no click unchecks a radio button — or left as it is, the
+// checkbox clicked where that changes it, a radio button to be checked — no click unchecks one — or left as it is, the
 // `value` content attribute written (a checkbox's or radio's set to no boolean), an option picked, an editing host's
-// content replaced as typed — and whether it is focused first (a text control or an editing host, as Selenium's typing
+// content replaced as typed — and whether it is focused first (a field written or an editing host, as Selenium's typing
 // focuses it), is an input or a textarea (a user's edit: `tooShort` / `tooLong` can apply), and is submitted after (a
 // field's value ending in a line feed, the feed no part of it: Enter pressed).
 pub(crate) const SET_NONE: u32 = 0;
@@ -430,6 +430,18 @@ pub(crate) const SET_SUBMIT: u32 = 1 << 6;
 pub(crate) enum SetValue {
     Bool(bool),
     Text(Vec<u16>),
+}
+
+// …of a script's value; None where making a string of it threw.
+pub(crate) fn set_value_arg(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<'_, v8::Value>) -> Option<SetValue> {
+    if value.is_boolean() {
+        return Some(SetValue::Bool(value.is_true()));
+    }
+    if value.is_null_or_undefined() {
+        return Some(SetValue::Text(Vec::new()));
+    }
+    let text = value.to_string(scope)?;
+    Some(SetValue::Text(crate::dom::utf16_arg(scope, text.into())))
 }
 
 // `set_plan` of `id` given `value`: its bits, the text it writes, and the option it picks.
@@ -471,7 +483,8 @@ pub(crate) fn set_plan(arena: &RealmArena, id: NodeId, value: &SetValue) -> (u32
                 };
                 match want {
                     None => SET_VALUE_ATTRIBUTE,
-                    Some(want) if want != arena.is_checked(id) && (want || kind == "checkbox") => SET_CLICK,
+                    // (…a radio button's click made whether it is checked already or not, as Selenium's is)
+                    Some(want) if if kind == "radio" { want } else { want != arena.is_checked(id) } => SET_CLICK,
                     Some(_) => SET_UNCHANGED,
                 }
             },
@@ -495,6 +508,10 @@ pub(crate) fn set_plan(arena: &RealmArena, id: NodeId, value: &SetValue) -> (u32
     } else {
         SET_LIVE
     };
+    // (…a click moves the focus itself, and one not made moves none)
+    if matches!(kind, SET_CLICK | SET_UNCHANGED) {
+        flags &= !SET_FOCUS;
+    }
     (flags | kind, text, None)
 }
 
@@ -2105,15 +2122,7 @@ fn gesture_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgume
             gesture
         },
         SET => {
-            let value = args.get(2);
-            let value = if value.is_boolean() {
-                SetValue::Bool(value.is_true())
-            } else if value.is_null_or_undefined() {
-                SetValue::Text(Vec::new())
-            } else {
-                let Some(text) = value.to_string(scope) else { return };
-                SetValue::Text(crate::dom::utf16_arg(scope, text.into()))
-            };
+            let Some(value) = set_value_arg(scope, args.get(2)) else { return };
             // The element vanished between the test's `find` and the `set`: Forem's reply form focuses its textarea in a
             // timer that `set`'s `tick_real_time` runs, whose focus handler hands off to Preact's `replaceTextArea` and
             // removes the original — so whatever the page just focused, what the test meant to type into, where it is a

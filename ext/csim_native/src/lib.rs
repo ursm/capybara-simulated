@@ -111,6 +111,7 @@ mod hit_test;
 mod host_reads;
 mod input_value;
 mod input_types;
+mod interactable;
 mod intersection;
 mod intersection_observers;
 mod observations;

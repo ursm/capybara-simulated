@@ -93,8 +93,8 @@ RSpec.describe 'click activation' do
     expect([s.current_path, s.windows.size]).to eq(['/', 2])
   end
 
-  # Capybara's check / uncheck / choose click the control as a user's pointer does (Selenium's), and only where that
-  # changes it; a required checkbox the user unchecked matches :user-invalid (Chrome, two real clicks). A disabled one a
+  # Capybara's check / uncheck / choose click the control as a user's pointer does (Selenium's), a checkbox only
+  # where that changes it; a required checkbox the user unchecked matches :user-invalid (Chrome, two real clicks). A disabled one a
   # user clicks gets no click at all (Chrome).
   it 'checks and unchecks with a pointer click, and clicks no disabled control' do
     s = page_session('/' => <<~HTML)
@@ -116,8 +116,9 @@ RSpec.describe 'click activation' do
     s.uncheck('C')
     expect([taken.call, s.evaluate_script('c.matches(":user-invalid")')]).to eq([['click:c:1,mouse', 'input:c', 'change:c'], true])
     s.choose('R')
-    s.choose('R')
     expect(taken.call).to eq(['click:r:1,mouse', 'input:r', 'change:r'])
+    s.choose('R')
+    expect(taken.call).to eq(['click:r:1,mouse'])
     s.find(:css, '#d').click
     expect([taken.call, s.evaluate_script('d.checked')]).to eq([[], false])
   end

@@ -299,6 +299,15 @@
 
 ### Actions
 
+- **`set` and `send_keys` refuse a field a user can't type into**, as Selenium does — one not displayed (`display: none`,
+  `visibility: hidden`, in a closed `<details>`), disabled or inert — with `ElementNotInteractable`, which Capybara retries
+  for as long as it waits; its value was written before. A field cleared (`set('')`), a checkbox changed, or an editing
+  host filled needs a size, and to be under no overlay that covers the page, too. A file input takes its files hidden or
+  not, and a range, a color, and a `Date` or `Time` given to a date or time field are written all the same. A test that
+  fills in a hidden field sets its value by `execute_script`.
+- `choose` clicks a radio button that is chosen already, as Selenium does, and a checkbox or a radio button is given the
+  focus by its click, no longer before it.
+- **Nothing in a frame that has no size, or that was hidden before it was ever shown, is visible.**
 - **`select`, `unselect` and `option.click` are a click on the select**, as a user's and Selenium's are: it is scrolled to,
   gets the pointer's and the mouse's events, the focus, `input` and `change`, and then a `click` — where `select` fired
   `input` and `change` alone, and `option.click` fired them after a `click` on a drop-down's option, which has no box. A

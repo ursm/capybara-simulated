@@ -16,6 +16,7 @@ use crate::geometry::{box_style, flat_parent, laid, laid_frags, laid_out_box, re
 use crate::layout::{TRAIT_ORDERS, TRAIT_SKIPS};
 use crate::walk::WalkDisplay;
 use rustc_hash::FxHashMap;
+use style::computed_values::visibility::T as Visibility;
 use style::properties::ComputedValues;
 use style::values::specified::box_::{DisplayInside, DisplayOutside};
 
@@ -126,7 +127,7 @@ impl<'a> Painting<'a> {
     // background, which a popover's is not by the UA sheet, or what is behind it, filtered (all of which is taken to of a
     // realm without a style engine).
     fn backdrop(&self, id: NodeId) -> Backdrop {
-        use style::computed_values::{pointer_events::T as PointerEvents, visibility::T as Visibility};
+        use style::computed_values::pointer_events::T as PointerEvents;
         let Some(engine) = self.engine else { return Backdrop { hit: true, inked: true } };
         let Some(s) = engine.backdrop_style(self.arena, id) else { return Backdrop { hit: false, inked: false } };
         let shows = s.get_box().clone_display() != style::values::computed::Display::None && s.get_inherited_box().visibility == Visibility::Visible;
@@ -934,7 +935,6 @@ pub(crate) fn box_parent(arena: &RealmArena, id: NodeId) -> Option<NodeId> {
 }
 
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Object>) {
-    crate::dom::register(scope, ns, "isInert", is_inert_op);
     crate::dom::register(scope, ns, "hitTest", hit_test_op);
     crate::dom::register(scope, ns, "elementsFromPoint", elements_from_point_op);
     crate::dom::register(scope, ns, "pointerTarget", pointer_target_op);
@@ -943,12 +943,6 @@ pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, ns: v8::Local<'_, v8::Ob
     crate::dom::register(scope, ns, "obscured", obscured_op);
 }
 
-// __dom.isInert(nid) -> whether the node is inert (`RealmArena::is_inert`): the driver refuses to click it.
-fn is_inert_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
-    let cid = crate::dom::realm_id(scope);
-    let inert = crate::dom::nid_arg(scope, &args, 0).is_some_and(|id| crate::dom::realm(scope, cid).is_inert(id));
-    rv.set_bool(inert);
-}
 // One painting question asked with the realm's arena and its style engine's animations at the event loop's clock.
 pub(crate) fn painting<R>(scope: &mut v8::PinScope<'_, '_>, ask: impl Fn(&mut Painting<'_>) -> R) -> Option<R> {
     let cid = crate::dom::realm_id(scope);
@@ -1026,8 +1020,9 @@ fn pointer_target_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbac
     rv.set(crate::dom::node_value(scope, Some(at.unwrap_or(target))));
 }
 // __dom.clickRefusal(nid, x, y, sized, clipped) -> why an element click aimed at the element at the viewport point is
-// refused ("element not interactable"), or undefined where it is not: it is SKIPPED (`rendered::Skipped`), the part of its box in view (`sized`) has no area,
-// the boxes around it clip all of it (`clipped`), or a `clip` or a `clip-path` clips it away there (`ClippedOff`). (…an
+// refused ("element not interactable"), or undefined where it is not: it is SKIPPED (`rendered::Skipped`), its own
+// `visibility` hides it, the part of its box in view (`sized`) has no area, the boxes around it clip all of it
+// (`clipped`), or a `clip` or a `clip-path` clips it away there (`ClippedOff`). (…an
 // `<option>` is picked in its `<select>`'s picker and an `<area>` in its image, neither by a box of its own)
 fn click_refusal_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(target) = crate::dom::nid_arg(scope, &args, 0) else { return };
@@ -1038,6 +1033,7 @@ fn click_refusal_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallback
         match () {
             () if boxless => None,
             () if crate::rendered::Skipped::default().node(p.arena, target) => Some("is in contents that are skipped"),
+            () if crate::style::primary_style(p.arena, target).is_some_and(|s| s.get_inherited_box().visibility != Visibility::Visible) => Some("is not visible"),
             () if clipped || p.clipped_off(target, x, y) => Some("is clipped from view"),
             () if !sized => Some("has no size in view"),
             () => None,

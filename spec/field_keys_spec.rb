@@ -89,8 +89,7 @@ RSpec.describe 'field keys' do
         ['type=time', '1900']                              => '19:00',
         ['type=time', '0', :tab, '30a']                    => '00:30',
         ['type=time value=11:30', :right, :right, 'p']     => '23:30',
-        ['type=date value=2026-03-15 readonly', :up, '4']  => '2026-03-15',
-        ['type=date value=2026-03-15 disabled', :up]       => '2026-03-15'
+        ['type=date value=2026-03-15 readonly', :up, '4']  => '2026-03-15'
       }.each do |(field, *keys), value|
         expect(after_keys(field, *keys)).to eq(value), "#{field} #{keys}"
       end
@@ -259,7 +258,6 @@ RSpec.describe 'field keys' do
       expect(keys.map {|key| value.('value=50', key) }).to eq(%w[51 51 49 49 60 40 0 100])
       expect(keys.map {|key| value.('min=0 max=10 step=3 value=3', key) }).to eq(%w[6 6 0 0 6 0 0 9])
       expect(%i[right left up].map {|key| value.('value=50 dir=rtl', key) }).to eq(%w[49 51 51])
-      expect(%i[right home].map {|key| value.('value=50 disabled', key) }).to eq(%w[50 50])
       # (Chrome: a hundredth of it; Firefox 1)
       expect(value.('min=0 max=1 step=any value=0.5', :right)).to eq('0.51')
     end
