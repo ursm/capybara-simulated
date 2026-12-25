@@ -161,7 +161,7 @@ pub(crate) fn is_json(essence: &str) -> bool {
 }
 
 // What document a navigation response of the MIME type `essence` loads as (HTML "loading a document"): an XML one for an
-// XML MIME type both engines or one of them shows as such (`XML_DOCUMENTS`); a text one — the text in a `<pre>`, "convert
+// XML MIME type the two engines don't agree on another use for (`XML_DOCUMENTS`); a text one — the text in a `<pre>`, "convert
 // to a preformatted document" — for a JavaScript or a JSON MIME type and for any `text/*` but the few of an application of
 // their own (`HANDED_OFF_TEXT`), where HTML names `text/css`, `text/plain` and `text/vtt` alone; an HTML one for any other
 // a document is made of (`makes_document`).
@@ -179,11 +179,13 @@ pub(crate) fn document_kind(essence: &str) -> u32 {
     }
 }
 // The XML MIME types a document is made of: any `+xml` to HTML, but Chrome 159 and Firefox 162 both download one they don't
-// know (`application/soap+xml`) and show a `text/foo+xml` as text; of these each shows some.
-const XML_DOCUMENTS: [&str; 8] = [
+// know (`application/soap+xml`) and show a `text/foo+xml` as text. Of these one or the other makes a document, or — a
+// feed's, text to Chrome and a download to Firefox — the two part, and HTML decides.
+const XML_DOCUMENTS: [&str; 9] = [
     "text/xml",
     "application/xml",
     "application/xhtml+xml",
+    "application/vnd.wap.xhtml+xml",
     "image/svg+xml",
     "application/atom+xml",
     "application/rss+xml",
@@ -446,6 +448,7 @@ mod tests {
         assert_eq!(document_kind("text/html"), DOCUMENT_HTML);
         assert_eq!(document_kind("image/svg+xml"), DOCUMENT_XML);
         assert_eq!(document_kind("text/xml"), DOCUMENT_XML);
+        assert_eq!(document_kind("application/vnd.wap.xhtml+xml"), DOCUMENT_XML);
         for text in ["text/plain", "text/css", "text/vtt", "text/javascript", "application/json", "application/ld+json", "text/markdown", "text/x-foo", "text/foo+xml"] {
             assert_eq!(document_kind(text), DOCUMENT_TEXT, "{text}");
         }
