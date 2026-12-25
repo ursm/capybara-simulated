@@ -1997,6 +1997,8 @@ fn set_frame_realm(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     let realm = args.get(1).int32_value(scope).filter(|&r| r >= 0);
     let cid = realm_id(scope);
     rv.set_int32(crate::dom::realm(scope, cid).set_frame_realm(container, realm).unwrap_or(-1));
+    // (…an `<object>`'s navigable made with its first document)
+    crate::window_indices::reflect(scope, container);
 }
 
 // __dom.frameRealm(containerNid) -> the realm the container's navigable's active document is in, or -1.

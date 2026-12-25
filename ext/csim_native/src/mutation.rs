@@ -596,6 +596,8 @@ fn move_child_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArg
     let Some(old) = move_child(scope, cid, caller, parent, node, child) else { return };
     // (…into an inert or a hidden subtree: a focused descendant loses the focus)
     crate::focus_update::changed_around(scope, node);
+    // (…a frame moved into a shadow tree is none of its window's any more, one moved out of it is)
+    crate::window_indices::reflect(scope, node);
     rv.set(node_value(scope, old));
 }
 

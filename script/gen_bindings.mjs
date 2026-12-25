@@ -1768,8 +1768,8 @@ function crossOriginTable(name, members, table) {
 }
 
 // The named properties object of a [Global] interface that supports named properties (Web IDL §3.7.4) — the function its
-// install answers that makes it, of the prototype it is given (and what stands in for the global's WindowProxy at an
-// index: webidl.js `namedPropertiesObject`) — or null.
+// install answers that makes it, of the prototype it is given (webidl.js `namedPropertiesObject`)
+// — or null.
 function globalNamedProperties(def) {
   if (!(def.extAttrs || []).some((e) => e.name === 'Global')) return null;
   const { specials, extAttrs } = specialsOf(def);
@@ -1777,7 +1777,7 @@ function globalNamedProperties(def) {
   if (specials['named setter'] || specials['named deleter'] || specials['indexed getter']) throw new Error(`${def.name}: a [Global] interface's indexed properties or named setter / deleter are not generated yet`);
   const kind = [`named: (global, name) => impl.${specialStep(specials['named getter'], 'named getter')}(global, name)`];
   if (extAttrs.has('LegacyUnenumerableNamedProperties')) kind.push('unenumerable: true');
-  return `(proto, standIn) => namedPropertiesObject(proto, globalThis, { __proto__: null, ${kind.join(', ')} }, '${def.name}Properties', standIn)`;
+  return `(proto) => namedPropertiesObject(proto, globalThis, { __proto__: null, ${kind.join(', ')} }, '${def.name}Properties')`;
 }
 // A legacy platform object (Web IDL §3.9): an interface that supports indexed or named properties — an indexed or
 // named property getter of its own or of an interface it inherits, the derived-most one of each kind the one there is,

@@ -12757,14 +12757,6 @@ html/browsers/the-window-object/named-access-on-the-window-object/cross-origin-n
 - Accessing a cross-origin child global by name returns undefined
 html/browsers/the-window-object/open-close/close_script_defer.html:
 - Running defer script in window.close()
-html/browsers/the-window-object/window-indexed-access-vs-named-access.html:
-- 'Window prototype: document-tree child navigable with target name 1 (named access)'
-- 'Window prototype: document-tree child navigable with target name 2 (named access)'
-- 'Window prototype: document-tree child navigable with target name 3 (named access)'
-- 'Window prototype: element with id 0 (named access)'
-- 'Window prototype: element with id 4 (named access)'
-- 'WindowProxy: document-tree child navigable with target name 3 (named access)'
-- 'WindowProxy: element with id 4 (named access)'
 html/browsers/the-window-object/window-indexed-properties-delete-no-cache.html:
 - Absence of index '0' is not cached
 - Presence of index '0' is not cached
@@ -12772,13 +12764,10 @@ html/browsers/the-window-object/window-indexed-properties-strict.html:
 - 'Borderline numeric key: 2 ** 32 - 2 is an index (strict mode)'
 - Indexed properties of the window object (strict mode) 1
 - Indexed properties of the window object (strict mode) 2
-- Indexed properties of the window object (strict mode) 3
 html/browsers/the-window-object/window-indexed-properties.html:
 - 'Borderline numeric key: 2 ** 32 - 2 is an index'
-- Ensure indexed properties have the correct configuration
 - Indexed properties of the window object (non-strict mode) 1
 - Indexed properties of the window object (non-strict mode) 2
-- Indexed properties of the window object (non-strict mode) 3
 html/browsers/the-window-object/window-open-noopener.html:
 - noopener window.open targeting _parent
 - noopener window.open targeting _self
