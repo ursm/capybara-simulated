@@ -12,6 +12,8 @@
   `report-to`. **An app's report controller now runs in its tests, so an error it raises fails the test**, as any server
   error does. No find or visit waits for a report; `page.driver.await_reports` does, for a test of what the app did with
   it.
+- **A policy's `'report-sha256'`, `'report-sha384'` and `'report-sha512'`** have the hash of each script reported to its
+  `report-to` endpoint.
 
 ### Screenshots
 

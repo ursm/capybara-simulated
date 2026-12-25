@@ -1,5 +1,6 @@
 require 'capybara/simulated'
 require 'json'
+require 'openssl'
 require_relative 'support/session_teardown'
 
 # Where a Content Security Policy's violations are reported beside their event (CSP Level 3 §5.5): each to the URLs of its
@@ -301,6 +302,71 @@ RSpec.describe "A Content Security Policy's reports" do
       session = session_of('/' => [{'reporting-endpoints' => 'main="/reports"'}, page])
       session.visit '/'
       expect(report.path).to eq('/reports')
+    end
+  end
+
+  # A script's hash (§4.1.4), which its directive's 'report-sha256' and the like ask for. Chrome 159 sends the same for what the
+  # first two examples have, but reports no worker and no `data:` URL, and a preload once whatever script takes it, where
+  # the text has each; Firefox 162 has none of it.
+  describe "of a script's hash" do
+    js = {'content-type' => 'text/javascript', 'access-control-allow-origin' => '*'}
+
+    define_method(:hashed) do |directives, body, pages = {}|
+      headers = policy("#{directives}; report-to e").merge('reporting-endpoints' => 'e="/r"')
+      session = session_of({'/' => [headers, body]}.merge(pages))
+      session.visit '/'
+      session.evaluate_async_script('setTimeout(arguments[0], 50)')
+      session.driver.await_reports
+      Array.new(reports.size) { reports.pop }.flat_map(&:json)
+    end
+    def sha(name, text) = "#{name}-#{[OpenSSL::Digest.new(name).digest(text)].pack('m0')}"
+    def urls(got) = got.map {|r| r['body'].values_at('subresourceURL', 'hash') }.sort
+
+    it 'sends the hash of each script to the endpoint, and shows an observer none' do
+      got = hashed("script-src * 'unsafe-inline' 'report-sha256'", <<~HTML, '/a.js' => [js, 'a'], '/m.js' => [js, 'import "/n.js"'], '/n.js' => [js, 'n'], '/plain.js' => [{'content-type' => 'image/png'}, 'p'])
+        <script>window.seen = 0; new ReportingObserver(() => seen++).observe()</script>
+        <script src="/a.js"></script><script src="/plain.js"></script><script type="module" src="/m.js"></script>
+        <script src="/a.js" integrity="sha256-AAAA"></script><script onerror="document.title = seen" src="/none.js"></script>
+      HTML
+      expect(got.map {|r| r['type'] }.uniq).to eq(['csp-hash'])
+      expect(got.first['body']).to eq(
+        'destination'    => 'script',
+        'documentURL'    => 'http://www.example.com/',
+        'hash'           => sha('sha256', 'a'),
+        'subresourceURL' => 'http://www.example.com/a.js',
+        'type'           => 'subresource'
+      )
+      expect(urls(got)).to eq([
+        ['http://www.example.com/a.js', sha('sha256', 'a')],
+        ['http://www.example.com/m.js', sha('sha256', 'import "/n.js"')],
+        ['http://www.example.com/n.js', sha('sha256', 'n')],
+        ['http://www.example.com/plain.js', sha('sha256', 'p')]
+      ])
+    end
+
+    it 'sends the strongest the directive names' do
+      got = hashed("default-src * 'report-sha512' 'report-sha256'", '<script src="/a.js"></script>', '/a.js' => [js, 'é'])
+      expect(urls(got)).to eq([['http://www.example.com/a.js', sha('sha512', 'é')]])
+    end
+
+    it "sends a worker's and a data: URL's" do
+      got = hashed("script-src * data: 'unsafe-inline' 'report-sha384'", <<~HTML, '/w.js' => [js, 'postMessage(1)'])
+        <script src="data:text/javascript,window.d=1"></script><script type="module" src="data:text/javascript,window.e=1"></script>
+        <script>new Worker('/w.js')</script>
+      HTML
+      expect(got.to_h {|r| [r['body']['subresourceURL'], r['body'].values_at('destination', 'hash')] }).to eq(
+        'data:text/javascript,window.d=1' => ['script', sha('sha384', 'window.d=1')],
+        'data:text/javascript,window.e=1' => ['script', sha('sha384', 'window.e=1')],
+        'http://www.example.com/w.js'     => ['worker', sha('sha384', 'postMessage(1)')]
+      )
+    end
+
+    it 'sends none of a policy with no report-to, nor of a directive that names no hash' do
+      session = session_of('/' => [policy("script-src * 'report-sha256'; report-uri /r"), '<script src="/a.js"></script>'], '/a.js' => [js, 'a'])
+      session.visit '/'
+      session.driver.await_reports
+      expect(reports).to be_empty
+      expect(hashed("default-src * 'report-sha256'; script-src *", '<script src="/a.js"></script>', '/a.js' => [js, 'a'])).to eq([])
     end
   end
 

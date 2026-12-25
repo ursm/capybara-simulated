@@ -5138,7 +5138,9 @@ module Capybara
         body = if service
           sw_body
         elsif !script_fetch
-          local_worker_script(target, client_url)
+          local_worker_script(target, client_url).tap {|script|
+            Native.csp_response_hashed(csp_check, target, shared ? 'sharedworker' : 'worker', '', script) if script
+          }
         end
         # A blob: worker script that didn't resolve (revoked / unavailable) fails the
         # same way — fire onerror rather than spawn a worker that runs nothing.
@@ -5397,6 +5399,7 @@ module Capybara
           next if step == 'follow'
           break unless step
 
+          Native.csp_response_hashed(csp, url.to_s, shared ? 'sharedworker' : 'worker', '', body.to_s) unless step == 'fail'
           return worker_script_answer(step) { worker_script_facts(fetch, body, fetch.answer_timing) }
         end
         res = rack_fetch('GET', fetch.target, '', {}, 'follow', 'same-origin', credentials: credentials, client_url: client_url, client_origin: client_origin,
@@ -5404,6 +5407,7 @@ module Capybara
                                                                                redirected_from: (url.to_s if fetch.redirected?), redirects: fetch.redirects)
         return :error unless resource_loaded?(res)
 
+        Native.csp_response_hashed(csp, url.to_s, shared ? 'sharedworker' : 'worker', '', res['body'].to_s)
         headers = res['headers'] || {}
         policy  = Array(header_field(headers, 'referrer-policy')).join(',')
         fields  = %w[content-security-policy content-security-policy-report-only reporting-endpoints].map {|name| Array(header_field(headers, name)).map(&:to_s) }
@@ -6627,8 +6631,10 @@ module Capybara
         # an open issue, w3c/ServiceWorker#755)
         return {'error' => 'blocked'} if Native.csp_request_blocked(client_csp, script_url.to_s, 'serviceworker')
 
-        fetch.script_response(rack_fetch('GET', script_url.to_s, '', {'Service-Worker' => 'script'}, 'manual', 'same-origin', cache_mode: fetch.cache_mode, client_origin: url_origin(script_url.to_s).to_s,
-                                                                                                                             referrer: client_referrer, referrer_policy: client_policy, credentials: credentials, dest: 'serviceworker'))
+        response = rack_fetch('GET', script_url.to_s, '', {'Service-Worker' => 'script'}, 'manual', 'same-origin', cache_mode: fetch.cache_mode, client_origin: url_origin(script_url.to_s).to_s,
+                                                                                                                  referrer: client_referrer, referrer_policy: client_policy, credentials: credentials, dest: 'serviceworker')
+        Native.csp_response_hashed(client_csp, script_url.to_s, 'serviceworker', '', response['body'].to_s) if resource_loaded?(response)
+        fetch.script_response(response)
         referrer = script_type.to_s == 'module' ? script_url.to_s : client_referrer
         while (import = fetch.next_import)
           url, cache_mode, cors, dest = import
@@ -8680,7 +8686,10 @@ module Capybara
           content_type = meta&.dig('headers', 'content-type')
           base = meta&.[]('url').to_s.empty? ? url : meta['url']
         end
-        return nil unless source && RuntimeShared.module_response?(source, Array(content_type).join(', '), r['type'].to_i, r['integrity'].to_s)
+        return nil unless source
+
+        Native.csp_response_hashed(r['hashCheck'].to_i, url, 'script', r['integrity'].to_s, source) if r['hashCheck']
+        return nil unless RuntimeShared.module_response?(source, Array(content_type).join(', '), r['type'].to_i, r['integrity'].to_s)
 
         note_module_source_map(url, source)
         {source: source, base: base}
