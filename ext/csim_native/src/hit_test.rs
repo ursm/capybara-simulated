@@ -950,23 +950,25 @@ fn is_inert_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     rv.set_bool(inert);
 }
 // One painting question asked with the realm's arena and its style engine's animations at the event loop's clock.
-pub(crate) fn painting<R>(scope: &mut v8::PinScope<'_, '_>, ask: impl FnOnce(&mut Painting<'_>) -> R) -> Option<R> {
+pub(crate) fn painting<R>(scope: &mut v8::PinScope<'_, '_>, ask: impl Fn(&mut Painting<'_>) -> R) -> Option<R> {
     let cid = crate::dom::realm_id(scope);
     painting_in(scope, cid, ask)
 }
 // …of realm `cid`, whichever realm's op asks.
-pub(crate) fn painting_in<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, ask: impl FnOnce(&mut Painting<'_>) -> R) -> Option<R> {
-    let d = crate::dom::dom(scope);
-    let now = d.arena.timeline_time(cid);
-    let arena = d.arena.enter_known(cid)?;
-    let engine = d.styles.get_mut(&cid);
-    let engine = engine.map(|engine| {
-        if engine.web_animations.timeline_time != Some(now) {
-            engine.web_animations_op(|model| model.set_timeline_time(now));
-        }
-        &*engine
-    });
-    Some(on_deep_stack(|| ask(&mut Painting::new(arena, engine))))
+pub(crate) fn painting_in<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, ask: impl Fn(&mut Painting<'_>) -> R) -> Option<R> {
+    crate::font_resolve::with_style_faces(scope, cid, |scope| {
+        let d = crate::dom::dom(scope);
+        let now = d.arena.timeline_time(cid);
+        let arena = d.arena.enter_known(cid)?;
+        let engine = d.styles.get_mut(&cid);
+        let engine = engine.map(|engine| {
+            if engine.web_animations.timeline_time != Some(now) {
+                engine.web_animations_op(|model| model.set_timeline_time(now));
+            }
+            &*engine
+        });
+        Some(on_deep_stack(|| ask(&mut Painting::new(arena, engine))))
+    })
 }
 
 // __dom.hitTest(x, y) -> the topmost element a hit at the viewport point lands on (`Painting::hit`), or null.

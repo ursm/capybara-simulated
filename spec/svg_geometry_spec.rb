@@ -631,4 +631,43 @@ RSpec.describe 'SVG geometry' do
     JS
     expect(s.has_button?('AA')).to be(false)
   end
+
+  # An attribute that is no CSS property is of the units one is: a line's, a text's, a `<use>`'s, beside a rect's `width` and
+  # the SVG DOM's `value`. Chrome 159's figures; Firefox 162 takes no `vi`, `vb`, nor small, large or dynamic viewport's
+  # unit in such an attribute, where the text (CSS Values 4 §6.1) has them, and its own metrics of a face are Chrome's.
+  it 'resolves the lengths of attributes by the font, the root and the viewport' do
+    s = simulated_session(->(_) { [200, {'content-type' => 'text/html'}, [<<~HTML]] })
+      <!DOCTYPE html><html style="font-size:20px"><meta charset=utf-8><body style="margin:0;font:18px/1.5 serif">
+      <svg id=s width=400 height=300 style="font-size:30px;font-family:sans-serif"></svg><svg width=0 height=0><rect id=q width=10 height=10 /></svg>
+      <script>
+        const make = (tag, attrs, into = s) => {
+          const e = into.appendChild(document.createElementNS('http://www.w3.org/2000/svg', tag));
+          for (const k in attrs) e.setAttribute(k, attrs[k]);
+          return e;
+        };
+        const round = (n) => +n.toFixed(2);
+        const figures = (unit) => {
+          const line = make('line', {x2: `2${unit}`, y2: `4${unit}`}), box = line.getBoundingClientRect();
+          const text = make('text', {x: `1${unit}`, dx: `1${unit}`}), use = make('use', {x: `2${unit}`, href: '#q'}), inner = make('svg', {width: `2${unit}`, height: 9});
+          text.textContent = 'A';
+          make('rect', {width: '100%', height: 9}, inner);
+          const all = [line.x2.baseVal.value, box.width, box.height / 2, text.getBBox().x, use.getBBox().x, inner.getBBox().width, make('rect', {width: `2${unit}`, height: 1}).getBBox().width];
+          return [...new Set(all.map(round))];
+        };
+      </script>
+    HTML
+    s.visit '/'
+    figures = {
+      'em' => 60, 'ex' => 31.7, 'ch' => 33.37, 'cap' => 41.28, 'ic' => 60, 'lh' => 90, 'rem' => 40, 'rex' => 18.36, 'rch' => 20, 'rcap' => 26.19, 'ric' => 40, 'rlh' => 46,
+      'vw' => 20.48, 'vh' => 15.36, 'vi' => 20.48, 'vb' => 15.36, 'vmin' => 15.36, 'vmax' => 20.48, 'svw' => 20.48, 'lvh' => 15.36, 'dvmin' => 15.36, 'cm' => 75.59, 'Q' => 1.89, 'pt' => 2.67
+    }
+    expect(figures.keys.to_h {|unit| [unit, s.evaluate_script("figures('#{unit}')")] }).to eq(figures.transform_values {|px| [px] })
+    # (…and of a math function, by a face nothing on the page is in)
+    expect(s.evaluate_script(<<~JS)).to eq([70, 26.4])
+      (() => {
+        const width = (x2, style = '') => round(make('line', {x2, style}).getBoundingClientRect().width);
+        return [width('calc(2em + 10px)'), width('2ch', 'font-family: monospace; font-size: 22px')];
+      })()
+    JS
+  end
 end

@@ -230,7 +230,7 @@ fn adobe_app14(bytes: &[u8]) -> bool {
 // size: an image's document has no other; a negative length is none; one past Chrome's largest layout unit, 33554428px,
 // is that)
 pub(crate) fn svg_natural_size<'a>(attribute: impl Fn(&str) -> Option<&'a str>) -> NaturalSize {
-    let length = |name: &str| attribute(name).and_then(|v| crate::walk::svg_length(v, 16.0, 16.0)).map(|v| v.clamp(0.0, 33_554_428.0));
+    let length = |name: &str| attribute(name).and_then(|v| crate::svg_lengths::Lengths::default().declared(v)).map(|v| v.clamp(0.0, 33_554_428.0));
     NaturalSize { width: length("width"), height: length("height"), view_box: attribute("viewBox").and_then(crate::walk::view_box) }
 }
 

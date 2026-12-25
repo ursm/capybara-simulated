@@ -323,6 +323,14 @@ pub(crate) fn teach_style_faces(scope: &mut v8::PinScope<'_, '_>, cid: i32) -> b
     !wanted.is_empty() && teach(scope, cid, &wanted, false).is_ok()
 }
 
+// What `ask` answers of realm `cid`, asked again once a face it went without — an `<svg>`'s text's, one its lengths are in
+// units of (svg_lengths.rs) — is told (`teach_style_faces`).
+pub(crate) fn with_style_faces<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, ask: impl Fn(&mut v8::PinScope<'_, '_>) -> R) -> R {
+    let answer = ask(scope);
+    let missed = dom(scope).arena.enter_known(cid).is_some_and(|arena| arena.faces.with(|faces| !faces.metrics_missing().is_empty()));
+    if missed && teach_style_faces(scope, cid) { ask(scope) } else { answer }
+}
+
 // …those of the realm whose arena holds `el`: this realm's told here, another's asked of it (its bindings' `teachStyleFacesOf`,
 // which hand it to that realm's `teachStyleFaces`).
 pub(crate) fn teach_style_faces_of(scope: &mut v8::PinScope<'_, '_>, el: crate::dom::NodeId) {

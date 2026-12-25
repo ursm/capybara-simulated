@@ -2032,6 +2032,13 @@ pub(crate) fn content_size(arena: &RealmArena, id: NodeId) -> Option<[f64; 2]> {
         Some([(w - e[1] - e[3] - e[5] - e[7]).max(0.0), (h - e[0] - e[2] - e[4] - e[6]).max(0.0)].map(|v| v / zoom_of(arena, id)))
     })
 }
+// What `read` measures of `id` in realm `cid` — a graphics element's again once a face it is measured by is told.
+fn of_element<R>(scope: &mut v8::PinScope<'_, '_>, cid: i32, id: NodeId, read: fn(&RealmArena, NodeId) -> R) -> R {
+    if !crate::dom::realm(scope, cid).get(id).is_some_and(crate::svg_geometry::is_svg) {
+        return read(crate::dom::realm(scope, cid), id);
+    }
+    crate::font_resolve::with_style_faces(scope, cid, |scope| read(crate::dom::realm(scope, cid), id))
+}
 fn answer_into<const N: usize>(
     scope: &mut v8::PinScope<'_, '_>,
     args: &v8::FunctionCallbackArguments<'_>,
@@ -2039,7 +2046,7 @@ fn answer_into<const N: usize>(
     read: fn(&RealmArena, NodeId) -> Option<[f64; N]>,
 ) {
     let cid = crate::dom::realm_id(scope);
-    let answer = crate::dom::nid_arg(scope, args, 0).and_then(|id| read(crate::dom::realm(scope, cid), id));
+    let answer = crate::dom::nid_arg(scope, args, 0).and_then(|id| of_element(scope, cid, id, read));
     if let Some(vals) = answer {
         crate::dom::write_f64s(args.get(1), &vals);
     }
@@ -2189,7 +2196,7 @@ fn image_position(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackAr
 fn client_rects_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let cid = crate::dom::realm_id(scope);
     let flat: Vec<f64> = crate::dom::nid_arg(scope, &args, 0)
-        .and_then(|id| client_rects(crate::dom::realm(scope, cid), id))
+        .and_then(|id| of_element(scope, cid, id, client_rects))
         .map(|rects| rects.into_iter().flatten().collect())
         .unwrap_or_default();
     rv.set(crate::dom::f64_array(scope, &flat).into());

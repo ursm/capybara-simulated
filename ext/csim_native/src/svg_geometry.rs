@@ -26,6 +26,7 @@ use crate::clip_path::{Clips, Left};
 use crate::deep_stack::on_deep_stack;
 use crate::dom::{NodeData, NodeId, NodeKind, RealmArena};
 use crate::geometry::Frame;
+use crate::svg_lengths::Lengths;
 
 // An affine map `[a, b, c, d, e, f]`: (x, y) → (a·x + c·y + e, b·x + d·y + f).
 pub(crate) type Affine = [f64; 6];
@@ -275,7 +276,7 @@ fn zoom_of(s: Option<&ComputedValues>) -> f64 {
 pub(crate) fn px(lp: &style::values::computed::LengthPercentage, basis: f64, zoom: f64) -> f64 {
     f64::from(lp.resolve(Length::new((basis * zoom) as f32)).px() / zoom as f32)
 }
-fn font_size(s: &ComputedValues) -> f64 {
+pub(crate) fn font_size(s: &ComputedValues) -> f64 {
     f64::from(s.get_font().font_size.computed_size().px() / s.effective_zoom.value())
 }
 // The normalized diagonal a length that is neither horizontal nor vertical (an `r`) is a percentage of.
@@ -284,37 +285,11 @@ pub(crate) fn diagonal(vp: [f64; 2]) -> f64 {
 }
 
 // A length attribute that is no CSS property (a line's `x1`, an inner `<svg>`'s `x` where it is not styled) in user
-// units: a number, a CSS length — an `em` and an `ex` by the element's font size, the absolute units by their ratios — or a
-// percentage of `basis`; none where absent or no length.
-pub(crate) fn attr_length(n: &NodeData, s: Option<&ComputedValues>, name: &str, basis: f64) -> Option<f64> {
-    attr_length_of(n.plain_attr(name)?, s, basis)
+// units, a percentage of `basis` (svg_lengths.rs); none where absent or no length.
+pub(crate) fn attr_length(arena: &RealmArena, n: &NodeData, s: Option<&ComputedValues>, name: &str, basis: f64) -> Option<f64> {
+    Lengths::new(arena, s).attr(n, name, basis)
 }
-pub(crate) fn attr_length_of(v: &str, s: Option<&ComputedValues>, basis: f64) -> Option<f64> {
-    let v = v.trim();
-    let split = v.find(|c: char| c.is_ascii_alphabetic() || c == '%').unwrap_or(v.len());
-    let (num, unit) = v.split_at(split);
-    let num: f64 = num.trim().parse().ok().filter(|v: &f64| v.is_finite())?;
-    Some(num * unit_px(unit, s, basis)?)
-}
-// …the user units one of `unit` is, none for no unit of a length.
-pub(crate) fn unit_px(unit: &str, s: Option<&ComputedValues>, basis: f64) -> Option<f64> {
-    let font = s.map_or(16.0, font_size);
-    Some(match unit.to_ascii_lowercase().as_str() {
-        "" | "px" => 1.0,
-        "%" => basis / 100.0,
-        "em" => font,
-        "ex" => font / 2.0,
-        "rem" => 16.0,
-        "in" => 96.0,
-        "cm" => 96.0 / 2.54,
-        "mm" => 96.0 / 25.4,
-        "q" => 96.0 / 101.6,
-        "pt" => 96.0 / 72.0,
-        "pc" => 16.0,
-        _ => return None,
-    })
-}
-// …and the numbers of a list attribute (`viewBox`, `points`), commas or white space between.
+// The numbers of a list attribute (`viewBox`, `points`), commas or white space between.
 pub(crate) fn numbers(s: &str) -> Vec<f64> {
     let mut out = Vec::new();
     let mut scan = Scanner { s: s.as_bytes(), i: 0 };
@@ -468,9 +443,9 @@ pub(crate) fn element_transform(arena: &RealmArena, id: NodeId, n: &NodeData, s:
     // Firefox)
     let [x, y] = match &*n.local_name {
         _ if matches!(b.transform_box, TransformBox::ViewBox) => [0.0; 2],
-        "use" => [("x", 0), ("y", 1)].map(|(name, axis)| attr_length(n, Some(s), name, vp[axis]).unwrap_or(0.0)),
+        "use" => [("x", 0), ("y", 1)].map(|(name, axis)| attr_length(arena, n, Some(s), name, vp[axis]).unwrap_or(0.0)),
         "svg" => {
-            let [x, y, ..] = inner_viewport(n, Some(s), vp);
+            let [x, y, ..] = inner_viewport(arena, n, Some(s), vp);
             [x, y]
         }
         _ => [0.0; 2],
@@ -542,8 +517,8 @@ fn content_box_in(arena: &RealmArena, svg: NodeId, frame: Frame) -> Option<[f64;
 }
 // An inner `<svg>`'s viewport, in its parent's user space: its `x`, `y`, `width` and `height` (the whole parent
 // viewport's size where it has none).
-pub(crate) fn inner_viewport(n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> [f64; 4] {
-    let geometry = |prop: Option<f64>, attr: &str, basis: f64, or: f64| prop.or_else(|| attr_length(n, s, attr, basis)).unwrap_or(or);
+pub(crate) fn inner_viewport(arena: &RealmArena, n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> [f64; 4] {
+    let geometry = |prop: Option<f64>, attr: &str, basis: f64, or: f64| prop.or_else(|| attr_length(arena, n, s, attr, basis)).unwrap_or(or);
     let zoom = zoom_of(s);
     let svg = s.map(|s| s.get_svg());
     let pos = s.map(|s| s.get_position());
@@ -593,16 +568,16 @@ fn map_from(arena: &RealmArena, id: NodeId, top: NodeId, start: Space, zoom: Zoo
         let n = arena.get(el)?;
         let s = style(arena, el);
         let (own, vp) = zoom.into(arena, el, n, s.as_deref(), space.1);
-        space = content_space(n, s.as_deref(), (then(&space.0, &own), vp));
+        space = content_space(arena, n, s.as_deref(), (then(&space.0, &own), vp));
     }
     Some(space)
 }
 // …that of what is in an element, given its own: an inner `<svg>`'s its viewport's under its `viewBox`, where it has a box.
-fn content_space(n: &NodeData, s: Option<&ComputedValues>, (m, vp): Space) -> Space {
+fn content_space(arena: &RealmArena, n: &NodeData, s: Option<&ComputedValues>, (m, vp): Space) -> Space {
     if &*n.local_name != "svg" || s.is_some_and(boxless) {
         return (m, vp);
     }
-    let [x, y, w, h] = inner_viewport(n, s, vp);
+    let [x, y, w, h] = inner_viewport(arena, n, s, vp);
     let (inner, size) = viewbox_map(n, w, h);
     (then(&then(&m, &translation(x, y)), &inner), size)
 }
@@ -631,7 +606,7 @@ pub(crate) fn foreign_objects(arena: &RealmArena, svg: NodeId) -> Vec<NodeId> {
 pub(crate) fn foreign_rect(arena: &RealmArena, id: NodeId, outer: NodeId, [w, h]: [f64; 2]) -> Option<[f64; 4]> {
     let (_, vp) = map_from(arena, id, outer, root_map(arena, outer, w, h)?, Zoom::Drawn, renders_children)?;
     let s = style(arena, id);
-    let Shape::Rect(rect) = shape(arena.get(id)?, s.as_deref(), vp)? else { return None };
+    let Shape::Rect(rect) = shape(arena, arena.get(id)?, s.as_deref(), vp)? else { return None };
     Some(rect.map(|v| v * zoom_of(s.as_deref())))
 }
 // …and the figures it is of, its `x`, `y`, `width` and `height`, where they are of that content box itself — a child of a
@@ -786,19 +761,19 @@ fn path_geometry(n: &NodeData, s: Option<&ComputedValues>) -> PathGeometry {
         },
     )
 }
-pub(crate) fn shape(n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> Option<Shape> {
+pub(crate) fn shape(arena: &RealmArena, n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> Option<Shape> {
     let svg = s.map(|s| s.get_svg());
     let zoom = zoom_of(s);
     let len = |get: &dyn Fn(&style::properties::style_structs::SVG) -> f64, attr: &str, basis: f64| {
-        svg.map_or_else(|| attr_length(n, s, attr, basis).unwrap_or(0.0), get)
+        svg.map_or_else(|| attr_length(arena, n, s, attr, basis).unwrap_or(0.0), get)
     };
     let size = |v: Option<&style::values::computed::Size>, attr: &str, basis: f64| match v {
         Some(style::values::generics::length::GenericSize::LengthPercentage(lp)) => px(&lp.0, basis, zoom).max(0.0),
         Some(_) => 0.0,
-        None => attr_length(n, s, attr, basis).unwrap_or(0.0).max(0.0),
+        None => attr_length(arena, n, s, attr, basis).unwrap_or(0.0).max(0.0),
     };
     let pos = s.map(|s| s.get_position());
-    let attr = |name: &str, basis: f64| attr_length(n, s, name, basis).unwrap_or(0.0);
+    let attr = |name: &str, basis: f64| attr_length(arena, n, s, name, basis).unwrap_or(0.0);
     Some(match &*n.local_name {
         "rect" => {
             let r = [
@@ -807,7 +782,7 @@ pub(crate) fn shape(n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> O
                 size(pos.map(|p| &p.width), "width", vp[0]),
                 size(pos.map(|p| &p.height), "height", vp[1]),
             ];
-            match corner_radii(n, s, r, vp) {
+            match corner_radii(arena, n, s, r, vp) {
                 Some(radii) => Shape::rounded(r, [radii; 4]),
                 None => Shape::Rect(r),
             }
@@ -859,14 +834,14 @@ pub(crate) fn shape(n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> O
 }
 // A rect's corner radii (SVG 2 §10.2): `rx` and `ry`, the one `auto` the other's, each at most half its side; none where
 // either is 0.
-fn corner_radii(n: &NodeData, s: Option<&ComputedValues>, [_, _, w, h]: [f64; 4], vp: [f64; 2]) -> Option<[f64; 2]> {
+fn corner_radii(arena: &RealmArena, n: &NodeData, s: Option<&ComputedValues>, [_, _, w, h]: [f64; 4], vp: [f64; 2]) -> Option<[f64; 2]> {
     use style::values::generics::length::GenericLengthPercentageOrAuto as Auto;
     let radius = |name: &str, basis: f64| match s.map(|s| s.get_svg()) {
         Some(svg) => match if name == "rx" { &svg.rx } else { &svg.ry } {
             Auto::LengthPercentage(lp) => Some(px(&lp.0, basis, zoom_of(s)).max(0.0)),
             Auto::Auto => None,
         },
-        None => attr_length(n, s, name, basis).map(|r| r.max(0.0)),
+        None => attr_length(arena, n, s, name, basis).map(|r| r.max(0.0)),
     };
     let (rx, ry) = (radius("rx", vp[0]), radius("ry", vp[1]));
     let (rx, ry) = (rx.or(ry).unwrap_or(0.0).min(w / 2.0), ry.or(rx).unwrap_or(0.0).min(h / 2.0));
@@ -905,12 +880,12 @@ fn data_text(data: &style::values::specified::svg_path::SVGPathData) -> String {
 }
 // A shape's geometry as its equivalent path's data (SVG 2 §10: a rect's from its top left corner, an ellipse's from its
 // rightmost point, each clockwise) — a path's as written; None for an element of no geometry.
-pub(crate) fn equivalent_path(n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> Option<String> {
+pub(crate) fn equivalent_path(arena: &RealmArena, n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> Option<String> {
     if &*n.local_name == "path" {
         return Some(path_data(n, s));
     }
-    let rect = |r: [f64; 4]| rounded_segments(r, [corner_radii(n, s, r, vp).unwrap_or_default(); 4]);
-    let segs = match shape(n, s, vp)? {
+    let rect = |r: [f64; 4]| rounded_segments(r, [corner_radii(arena, n, s, r, vp).unwrap_or_default(); 4]);
+    let segs = match shape(arena, n, s, vp)? {
         Shape::Rect(r) => rect(r),
         Shape::Ellipse([cx, cy, rx, ry]) => vec![Seg::Move([cx + rx, cy]), Seg::Arc([cx, cy], [rx, ry], [0.0, 1.0], 0.0, std::f64::consts::TAU, [cx + rx, cy]), Seg::Close],
         Shape::Path(_, Some([x0, y0, x1, y1])) if &*n.local_name == "rect" => rect([x0, y0, x1 - x0, y1 - y0]),
@@ -1005,14 +980,14 @@ fn bbox_in(arena: &RealmArena, id: NodeId, vp: [f64; 2], of: Extent) -> Option<[
         return use_bbox(arena, id, n, s.as_ref(), vp, of);
     }
     if !renders_children(n) {
-        let sh = shape(n, s.as_deref(), vp)?;
+        let sh = shape(arena, n, s.as_deref(), vp)?;
         let fill = shape_bbox(&sh);
         return match (of.stroke, s.as_deref()) {
             (true, Some(s)) if of.still || !still_stroke(s) => union_boxes(fill, stroke_bbox(&sh, s, vp)),
             _ => fill,
         };
     }
-    let (map, vp) = content_space(n, s.as_deref(), (IDENTITY, vp));
+    let (map, vp) = content_space(arena, n, s.as_deref(), (IDENTITY, vp));
     children_bbox(arena, n, vp, &map, of)
 }
 // …a container's: the union of its rendered children's, each under its own transform and `map`, in a viewport of `vp`.
@@ -1028,7 +1003,7 @@ fn children_bbox(arena: &RealmArena, n: &NodeData, vp: [f64; 2], map: &Affine, o
             continue;
         }
         let (own, vp) = of.zoom.into(arena, c, cn, cs.as_deref(), vp);
-        if disabled(cn, cs.as_deref(), vp) {
+        if disabled(arena, cn, cs.as_deref(), vp) {
             continue;
         }
         let Some(b) = on_deep_stack(|| bbox_in(arena, c, vp, of)) else { continue };
@@ -1041,8 +1016,8 @@ fn children_bbox(arena: &RealmArena, n: &NodeData, vp: [f64; 2], map: &Affine, o
 
 // Whether a shape's geometry disables its rendering (SVG 2 §10, §12): a rect's (an image's, a foreignObject's) width
 // or height 0, a circle's or an ellipse's radius.
-pub(crate) fn disabled(n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> bool {
-    match shape(n, s, vp) {
+pub(crate) fn disabled(arena: &RealmArena, n: &NodeData, s: Option<&ComputedValues>, vp: [f64; 2]) -> bool {
+    match shape(arena, n, s, vp) {
         Some(Shape::Rect([_, _, w, h])) => w <= 0.0 || h <= 0.0,
         Some(Shape::Ellipse([_, _, rx, ry])) => rx <= 0.0 || ry <= 0.0,
         _ => false,
@@ -1153,9 +1128,9 @@ fn instance_bbox(arena: &RealmArena, target: NodeId, tn: &NodeData, n: &NodeData
     if ts.as_ref().is_some_and(|ts| ts.get_box().clone_display().is_none()) {
         return None;
     }
-    let place = |name: &str, basis: f64| attr_length(n, s, name, basis).filter(|_| !s.is_some_and(boxless)).unwrap_or(0.0);
+    let place = |name: &str, basis: f64| attr_length(arena, n, s, name, basis).filter(|_| !s.is_some_and(boxless)).unwrap_or(0.0);
     let at = translation(place("x", vp[0]), place("y", vp[1]));
-    let size = |name: &str, basis: f64, own: f64| attr_length(n, s, name, basis).unwrap_or(own);
+    let size = |name: &str, basis: f64, own: f64| attr_length(arena, n, s, name, basis).unwrap_or(own);
     match &*tn.local_name {
         "symbol" => {
             let (map, inner) = viewbox_map(tn, size("width", vp[0], vp[0]), size("height", vp[1], vp[1]));
@@ -1163,7 +1138,7 @@ fn instance_bbox(arena: &RealmArena, target: NodeId, tn: &NodeData, n: &NodeData
         }
         "svg" => {
             let (own, own_vp) = of.zoom.into(arena, target, tn, ts.as_deref(), vp);
-            let [x, y, w, h] = inner_viewport(tn, ts.as_deref(), own_vp);
+            let [x, y, w, h] = inner_viewport(arena, tn, ts.as_deref(), own_vp);
             let (map, inner) = viewbox_map(tn, size("width", vp[0], w), size("height", vp[1], h));
             let m = then(&then(&at, &own), &translation(x, y));
             Some((children_bbox(arena, tn, inner, &map, of)?, m))
@@ -1292,8 +1267,9 @@ pub(crate) fn text_layout(arena: &RealmArena, text: NodeId, part: Option<NodeId>
                 let Some(list) = n.plain_attr(name) else { continue };
                 let s = style(self.arena, id);
                 let basis = if k % 2 == 0 { self.vp[0] } else { self.vp[1] };
+                let lengths = Lengths::new(self.arena, s.as_deref());
                 let words = list.split(|c: char| c == ',' || c.is_ascii_whitespace()).filter(|t| !t.is_empty());
-                let values: Vec<f64> = words.map_while(|t| attr_length_of(t, s.as_deref(), basis)).collect();
+                let values: Vec<f64> = words.map_while(|t| lengths.px(t, basis)).collect();
                 let Some(&last) = values.last() else { continue };
                 let count = if *name == "rotate" { self.count - from } else { values.len().min(self.count - from) };
                 for i in 0..count {
@@ -1623,9 +1599,9 @@ fn container(arena: &RealmArena, p: NodeId, space: Option<Space>) -> (Option<Spa
     let m = then(&m, &own);
     clips.extend(clip_region(arena, p, s, vp, None).map(|region| (m, region)));
     if &*n.local_name == "svg" && clips_viewport(s) {
-        clips.push((m, Region::rect(inner_viewport(n, s, vp))));
+        clips.push((m, Region::rect(inner_viewport(arena, n, s, vp))));
     }
-    (Some(content_space(n, s, (m, vp))).filter(|_| renders_children(n)), clips)
+    (Some(content_space(arena, n, s, (m, vp))).filter(|_| renders_children(n)), clips)
 }
 
 // Whether an inner `<svg>` clips its content to its viewport.
@@ -1680,13 +1656,13 @@ fn hit_in(arena: &RealmArena, svg: NodeId, x: f64, y: f64) -> Option<Vec<NodeId>
         }
         if renders_children(n) {
             if &*n.local_name == "svg" {
-                let [vx, vy, vw, vh] = inner_viewport(n, s, vp);
+                let [vx, vy, vw, vh] = inner_viewport(arena, n, s, vp);
                 let inside = invert(&m).map(|inv| apply(&inv, px, py)).is_some_and(|[ux, uy]| ux >= vx && ux <= vx + vw && uy >= vy && uy <= vy + vh);
                 if clips_viewport(s) && !inside {
                     continue;
                 }
             }
-            let (map, child_vp) = content_space(n, s, (m, vp));
+            let (map, child_vp) = content_space(arena, n, s, (m, vp));
             for &c in n.children.iter().rev() {
                 stack.push((c, map, child_vp));
             }
@@ -1696,7 +1672,7 @@ fn hit_in(arena: &RealmArena, svg: NodeId, x: f64, y: f64) -> Option<Vec<NodeId>
             found.push(id);
             continue;
         }
-        let Some(sh) = shape(n, s, vp) else { continue };
+        let Some(sh) = shape(arena, n, s, vp) else { continue };
         let Some([ux, uy]) = invert(&m).map(|inv| apply(&inv, px, py)) else { continue };
         if takes_point(s, &sh, ux, uy, vp) && !arena.is_inert(id) {
             found.push(id);
@@ -1785,7 +1761,7 @@ fn clip_child_holds(arena: &RealmArena, id: NodeId, p: [f64; 2], vp: [f64; 2]) -
     let p = apply(&inverse, p[0], p[1]);
     let inside = match &*n.local_name {
         "use" => {
-            let at = |name: &str, basis: f64| attr_length(n, s, name, basis).unwrap_or(0.0);
+            let at = |name: &str, basis: f64| attr_length(arena, n, s, name, basis).unwrap_or(0.0);
             // (…a shape or a text: a `<use>` of anything else is none of a clip's)
             use_target(arena, id, n)
                 .filter(|&t| arena.get(t).is_some_and(|t| &*t.local_name != "use"))
@@ -1794,7 +1770,7 @@ fn clip_child_holds(arena: &RealmArena, id: NodeId, p: [f64; 2], vp: [f64; 2]) -
         "text" => local_bbox(arena, id, vp).is_some_and(|[x0, y0, x1, y1]| p[0] >= x0 && p[0] < x1 && p[1] >= y0 && p[1] < y1),
         // (…neither of which is a shape or a text: Chrome and Firefox clip everything away)
         "image" | "foreignObject" => false,
-        _ => shape(n, s, vp).is_some_and(|sh| {
+        _ => shape(arena, n, s, vp).is_some_and(|sh| {
             let evenodd = s.is_some_and(|s| s.get_inherited_svg().clip_rule == style::values::generics::basic_shape::FillRule::Evenodd);
             sh.holds(p, !evenodd)
         }),
@@ -1869,7 +1845,7 @@ fn clip_child_region(arena: &RealmArena, id: NodeId, vp: [f64; 2]) -> Option<Reg
     invert(&m)?;
     let inside = match &*n.local_name {
         "use" => {
-            let at = |name: &str, basis: f64| attr_length(n, s, name, basis).unwrap_or(0.0);
+            let at = |name: &str, basis: f64| attr_length(arena, n, s, name, basis).unwrap_or(0.0);
             let (x, y) = (at("x", vp[0]), at("y", vp[1]));
             let target = use_target(arena, id, n).filter(|&t| arena.get(t).is_some_and(|t| &*t.local_name != "use"))?;
             clip_child_region(arena, target, vp)?.map(&|(px, py)| (px + x, py + y))
@@ -1881,7 +1857,7 @@ fn clip_child_region(arena: &RealmArena, id: NodeId, vp: [f64; 2]) -> Option<Reg
         "image" | "foreignObject" => return None,
         _ => {
             let evenodd = s.is_some_and(|s| s.get_inherited_svg().clip_rule == style::values::generics::basic_shape::FillRule::Evenodd);
-            Region::Fill(shape(n, s, vp)?.rings(), evenodd)
+            Region::Fill(shape(arena, n, s, vp)?.rings(), evenodd)
         }
     };
     let region = match clip_region(arena, id, s, vp, None) {
@@ -2361,7 +2337,7 @@ mod tests {
 
     #[test]
     fn rounded_rects() {
-        let rounded = |n: &NodeData, r: [f64; 4]| corner_radii(n, None, r, [0.0, 0.0]).map(|c| rounded_segments(r, [c; 4]));
+        let rounded = |n: &NodeData, r: [f64; 4]| corner_radii(arena, n, None, r, [0.0, 0.0]).map(|c| rounded_segments(r, [c; 4]));
         let mut n = NodeData::of_kind(NodeKind::Element, Vec::new());
         n.attributes = vec![("rx".into(), "10".into())];
         // (`ry` auto is `rx`: two straights of 80, two of 30, and a whole ellipse of radius 10 at the corners)
@@ -2583,7 +2559,7 @@ fn nearest_viewport_map(arena: &RealmArena, id: NodeId, outer: NodeId) -> Option
     };
     let vn = arena.get(viewport)?;
     let (_, _, vp) = placed(arena, vn.parent?, Zoom::Dom)?;
-    let start = content_space(vn, style(arena, viewport).as_deref(), (IDENTITY, vp));
+    let start = content_space(arena, vn, style(arena, viewport).as_deref(), (IDENTITY, vp));
     map_from(arena, id, viewport, start, Zoom::Dom, |_| true).map(|(m, _)| m)
 }
 
@@ -2606,7 +2582,7 @@ pub(crate) fn point_in(arena: &RealmArena, id: NodeId, x: f64, y: f64, stroke: b
     let vp = viewport_of(arena, id).unwrap_or_default();
     let Some(n) = arena.get(id).filter(|n| is_svg(n)) else { return false };
     let s = style(arena, id);
-    let Some(sh) = shape(n, s.as_deref(), vp) else { return false };
+    let Some(sh) = shape(arena, n, s.as_deref(), vp) else { return false };
     if stroke {
         let half = s.as_deref().map_or(0.5, |s| half_stroke(s, vp));
         half > 0.0 && in_stroke(&sh, x, y, half)
@@ -2653,7 +2629,7 @@ fn outline(arena: &RealmArena, id: NodeId) -> Option<Subpaths> {
     let vp = viewport_of(arena, id).unwrap_or_default();
     let n = arena.get(id).filter(|n| is_svg(n))?;
     let s = style(arena, id);
-    Some(match shape(n, s.as_deref(), vp)? {
+    Some(match shape(arena, n, s.as_deref(), vp)? {
         Shape::Rect([x, y, w, h]) => vec![(vec![[x, y], [x + w, y], [x + w, y + h], [x, y + h]], true)],
         Shape::Ellipse([cx, cy, rx, ry]) => {
             let at = |i: usize| {
@@ -2665,7 +2641,7 @@ fn outline(arena: &RealmArena, id: NodeId) -> Option<Subpaths> {
         Shape::Path(..) if &*n.local_name == "path" => flatten_in(&segments(&path_data(n, s.as_deref())), LENGTH_STEPS),
         Shape::Path(_, Some([x0, y0, x1, y1])) if &*n.local_name == "rect" => {
             let r = [x0, y0, x1 - x0, y1 - y0];
-            flatten_in(&rounded_segments(r, [corner_radii(n, s.as_deref(), r, vp)?; 4]), LENGTH_STEPS)
+            flatten_in(&rounded_segments(r, [corner_radii(arena, n, s.as_deref(), r, vp)?; 4]), LENGTH_STEPS)
         }
         Shape::Path(subpaths, _) => (*subpaths).clone(),
     })
@@ -2727,11 +2703,20 @@ fn is_outermost_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
     rv.set_bool(parent.is_none_or(|p| p.ns != web_atoms::ns!(svg) || &*p.local_name == "foreignObject"));
 }
 
+// What `ask` measures of the realm the op works in, again once a face it is measured by is told.
+fn measured<R>(scope: &mut v8::PinScope<'_, '_>, ask: impl Fn(&RealmArena) -> R) -> R {
+    let cid = crate::dom::realm_id(scope);
+    crate::font_resolve::with_style_faces(scope, cid, |scope| ask(crate::dom::realm(scope, cid)))
+}
+
 // __dom.svgBBox(element, fill, stroke) -> `bbox`'s [x, y, w, h], or null for an empty box.
 fn bbox_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::node_handle::node_arg(scope, args.get(0)) else { return rv.set_null() };
     let (fill, stroke) = (args.get(1).is_true(), args.get(2).is_true());
-    let answer = crate::rendered::with_engine(scope, |engine, arena, _| with_instance_styles(engine, || bbox(arena, id, fill, stroke)));
+    let cid = crate::dom::realm_id(scope);
+    let answer = crate::font_resolve::with_style_faces(scope, cid, |scope| {
+        crate::rendered::with_engine_in(scope, cid, |engine, arena, _| with_instance_styles(engine, || bbox(arena, id, fill, stroke)))
+    });
     match answer.flatten() {
         Some(b) => {
             let value = numbers_value(scope, &b);
@@ -2744,16 +2729,14 @@ fn bbox_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments
 fn ctm_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::node_handle::node_arg(scope, args.get(0)) else { return };
     let screen = args.get(1).is_true();
-    let cid = crate::dom::realm_id(scope);
-    let m = ctm(crate::dom::realm(scope, cid), id, screen);
+    let m = measured(scope, |arena| ctm(arena, id, screen));
     let value = numbers_value(scope, &m);
     rv.set(value);
 }
 // __dom.svgTextLength(element) -> [its number of characters, their advance] (`text_length`).
 fn text_length_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::node_handle::node_arg(scope, args.get(0)) else { return };
-    let cid = crate::dom::realm_id(scope);
-    let (chars, advance) = text_length(crate::dom::realm(scope, cid), id);
+    let (chars, advance) = measured(scope, |arena| text_length(arena, id));
     let value = numbers_value(scope, &[chars as f64, advance]);
     rv.set(value);
 }
@@ -2763,14 +2746,12 @@ fn point_in_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArgum
     let x = args.get(1).number_value(scope).unwrap_or(0.0);
     let y = args.get(2).number_value(scope).unwrap_or(0.0);
     let stroke = args.get(3).is_true();
-    let cid = crate::dom::realm_id(scope);
-    rv.set_bool(point_in(crate::dom::realm(scope, cid), id, x, y, stroke));
+    rv.set_bool(measured(scope, |arena| point_in(arena, id, x, y, stroke)));
 }
 // __dom.svgTotalLength(element) -> `total_length`, or null.
 fn total_length_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::node_handle::node_arg(scope, args.get(0)) else { return rv.set_null() };
-    let cid = crate::dom::realm_id(scope);
-    match total_length(crate::dom::realm(scope, cid), id) {
+    match measured(scope, |arena| total_length(arena, id)) {
         Some(len) => rv.set_double(len),
         None => rv.set_null(),
     }
@@ -2779,8 +2760,7 @@ fn total_length_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackA
 fn point_at_length_op(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments<'_>, mut rv: v8::ReturnValue<'_, v8::Value>) {
     let Some(id) = crate::node_handle::node_arg(scope, args.get(0)) else { return rv.set_null() };
     let distance = args.get(1).number_value(scope).unwrap_or(0.0);
-    let cid = crate::dom::realm_id(scope);
-    match point_at_length(crate::dom::realm(scope, cid), id, distance) {
+    match measured(scope, |arena| point_at_length(arena, id, distance)) {
         Some(p) => {
             let value = numbers_value(scope, &p);
             rv.set(value);

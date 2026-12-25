@@ -9,6 +9,34 @@ use style::font_metrics::FontMetrics;
 use style::values::computed::font::{GenericFontFamily, QueryFontMetricsFlags};
 use style::values::computed::{CSSPixelLength, Length};
 
+// What the relative units of a style's font are of: its size, and its line height and the metrics of its face as the style
+// engine computes `lh`, `ex`, `ch`, `cap` and `ic` by, with their fallbacks (`cap` the ascent, `ic` 1em) — asked where a
+// length is resolved out of the style engine, a canvas's `font` (canvas_state.rs `font_base`) and an SVG attribute's
+// (svg_lengths.rs). None where the face is not told yet.
+pub(crate) fn figures(faces: &crate::walk::SharedFaces, style: &style::properties::ComputedValues) -> Option<crate::cssom_decl::FontBase> {
+    use style::values::computed::font::LineHeight;
+    let font = style.get_font();
+    faces.with(|faces| faces.for_metrics(crate::walk::face_key(font)))?;
+    let size = font.font_size.computed_size();
+    let provider = Metrics { faces: faces.clone() };
+    let metrics = provider.query_font_metrics(false, font, size, QueryFontMetricsFlags::NEEDS_CH | QueryFontMetricsFlags::NEEDS_IC);
+    let line = match font.line_height {
+        LineHeight::Normal => provider.normal_line_height(font).unwrap_or(Length::new(0.0)),
+        LineHeight::Number(number) => size * number.0,
+        LineHeight::Length(length) => length.0,
+    };
+    let px = |length: Length| f64::from(length.px());
+    Some(crate::cssom_decl::FontBase {
+        size: px(size),
+        line: px(line),
+        ex: px(metrics.x_height_or_default(size)),
+        ch: px(metrics.zero_advance_measure_or_default(size, false)),
+        cap: px(metrics.cap_height_or_default()),
+        ic: px(metrics.ic_width_or_default(size)),
+        zoom: f64::from(style.effective_zoom.value()),
+    })
+}
+
 #[derive(Debug)]
 pub(crate) struct Metrics {
     pub(crate) faces: crate::walk::SharedFaces,
