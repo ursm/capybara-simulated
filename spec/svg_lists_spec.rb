@@ -260,15 +260,16 @@ RSpec.describe 'SVG DOM lists' do
       t.x.baseVal.appendItem(length);
       turn.setRotate(5, 0, 0);
       g.transform.baseVal.appendItem(turn);
-      // (…none of it whole for each: the last thousand of six takes about what the first does)
-      const many = add('polyline'), thousand = () => {
+      // (…none of it whole for each: a point more takes far less than a change that does write the whole list)
+      const many = add('polyline', {points: Array.from({length: 5000}, (_, i) => `${i + 0.5},${i}`).join(' ')}).points;
+      const took = (change) => {
         const from = performance.now();
-        for (let i = 0; i < 1000; i++) many.points.appendItem(point(i + 0.5, i));
+        for (let i = 0; i < 100; i++) change(i);
         return performance.now() - from;
       };
-      const first = thousand();
-      for (let i = 0; i < 4; i++) thousand();
-      return [p.getAttribute('points'), q.getAttribute('points'), t.getAttribute('x'), g.getAttribute('transform'), thousand() < first * 5 + 50];
+      many.appendItem(point(0, 0));
+      const appending = took((i) => many.appendItem(point(i, i))), writing = took((i) => { many[0].x = i; });
+      return [p.getAttribute('points'), q.getAttribute('points'), t.getAttribute('x'), g.getAttribute('transform'), appending * 3 < writing || [appending, writing]];
     JS
   end
 
