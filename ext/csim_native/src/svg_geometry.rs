@@ -2619,9 +2619,30 @@ pub(crate) fn point_in(arena: &RealmArena, id: NodeId, x: f64, y: f64, stroke: b
 fn viewport_of(arena: &RealmArena, id: NodeId) -> Option<[f64; 2]> {
     placed(arena, id, Zoom::Dom).map(|(_, _, vp)| vp)
 }
-// …the user units a percent of it is along `axis`; none where `id` is not placed.
-pub(crate) fn percent_in(arena: &RealmArena, id: NodeId, axis: usize) -> Option<f64> {
-    Some(viewport_of(arena, id)?[axis] / 100.0)
+// What a length's percentages are of: its viewport's width, its height, or its diagonal (a circle's `r`).
+#[derive(Clone, Copy)]
+pub(crate) enum Axis {
+    Horizontal,
+    Vertical,
+    Neither,
+}
+// …the user units a percent of one of `id`'s lengths is: of an inner `<svg>`'s own, of the viewport it is in, and of an outer
+// one's, of the content box it has (Chrome, and Firefox but for one with a `viewBox`, which it takes that of); 0 where there
+// is no such viewport, its `<svg>` not rendered or in none, and none of an element in no document (Chrome).
+pub(crate) fn percent_in(arena: &RealmArena, id: NodeId, axis: Axis) -> Option<f64> {
+    let svg = arena.get(id).filter(|n| is_svg(n) && &*n.local_name == "svg");
+    let vp = match svg {
+        Some(n) if outer_svg(arena, id).is_some() => n.parent.and_then(|p| viewport_of(arena, p)),
+        Some(_) => content_box(arena, id).map(|[_, _, w, h]| [w, h].map(|side| side / zoom_of(style(arena, id).as_deref()))),
+        None => viewport_of(arena, id),
+    };
+    let vp = vp.or_else(|| arena.is_connected(id).then_some([0.0; 2]))?;
+    let basis = match axis {
+        Axis::Horizontal => vp[0],
+        Axis::Vertical => vp[1],
+        Axis::Neither => diagonal(vp),
+    };
+    Some(basis / 100.0)
 }
 
 // SVGGeometryElement's path: `id`'s geometry as its equivalent path — a rect's from its top left corner, an ellipse's from

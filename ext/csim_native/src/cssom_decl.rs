@@ -531,7 +531,7 @@ pub(crate) struct CanvasFont {
 // What a canvas `font`'s relative units resolve against (HTML §4.12.5.1.4: "relative to the computed values of the font
 // properties of the canvas element … if the canvas element is not being rendered or … not associated with an element,
 // relative to the default font, 10px sans-serif"): a font's size, line height, x-height, `0` advance, cap height and
-// ideographic advance, in px — NaN where it has none to give, which refuses a size in that unit.
+// ideographic advance, in px — NaN where it has none to give, which refuses a size in that unit — and the `zoom` they are at.
 #[derive(Clone, Copy)]
 pub(crate) struct FontBase {
     pub(crate) size: f64,
@@ -540,6 +540,7 @@ pub(crate) struct FontBase {
     pub(crate) ch: f64,
     pub(crate) cap: f64,
     pub(crate) ic: f64,
+    pub(crate) zoom: f64,
 }
 // …the canvas element's (`em`, `ex`, `ch`, `cap`, `ic`, `lh`, a percentage) and its root element's (`rem`, `rex`, …).
 pub(crate) struct FontBases {

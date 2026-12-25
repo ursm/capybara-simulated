@@ -236,6 +236,10 @@
 - **The lists of the SVG DOM**: `points`, `transform.baseVal` (and `gradientTransform`, `patternTransform`), a text's `x` /
   `y` / `dx` / `dy` / `rotate`, `requiredExtensions` and `systemLanguage`, each live with its attribute, with
   `createSVGTransform()` and the other makers of an item — what drag handlers and charting code set.
+- **The other values of the SVG DOM**, live with their attributes: `rect.width.baseVal` and the other lengths, with their
+  units, the axis a percentage is of and an absent attribute's initial value; `viewBox` and `preserveAspectRatio`; a marker's
+  `orientType` and `orientAngle`; and the enumerations, numbers, integers and booleans of gradients, patterns, masks, clip
+  paths, markers and filter primitives, with their interfaces and constants, `createSVGAngle()` and `setOrientToAngle()`.
 - `Object.keys(window)`, `'0' in window` and `getOwnPropertyDescriptor(window, 0)` have the window's frames.
 - `ResizeObserver` gives an SVG element its bounding box, not 0x0, and has no false "loop completed" error for a target
   observed again. `IntersectionObserver` applies `scrollMargin`, and clips by `clip-path` and svg viewports.
